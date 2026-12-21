@@ -190,13 +190,15 @@ extension PreviewCheck {
         //   preview setting off (no link is under the pointer then, though the file is on this Mac and PhpStorm runs),
         //   with a preview that shows a notice in place of the code (its panel says the click opens GitHub), and with no
         //   file on this Mac; with no row of local.tsv the file is the one of the worktree that worktrees.tsv names for
-        //   the link's commit, though a clone of the repository has the file too;
+        //   the link's commit, though a clone of the repository has the file too; a click whose editor does not start
+        //   opens no link and leaves the notice that the editor did not open for the Status bar;
         //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
         //   when the click comes (the mouse-down a real click starts with, CodePreviews.mouseDown, included), the editor
         //   gets the link's own line and not the moved one, the first button of the preview is not the editor the click
         //   opens (an editor with no icon lost its button), a link with no file starts an editor, a link whose preview
         //   shows a notice starts one, a click starts one while the setting is off, or the HUD leaves worktrees.tsv unread
-        //   (another file name, or the table left out of its lookup) and the clone's file opens;
+        //   (another file name, or the table left out of its lookup) and the clone's file opens; or a click whose
+        //   launcher answers false opens the browser, or says nothing;
         //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
         //   U482 hands CodeLink.localFile its rows as text and dw-check reads the rows dw writes, so no case read
         //   worktrees.tsv through the HUD's own lookup;
@@ -206,7 +208,8 @@ extension PreviewCheck {
         //   setting is switched off through the store, as W10 does, and the pointer is brought to the link with it off;
         //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
         //   src/status/missing.ts, whose entry in the index says that the commit has no such file; for the last act
-        //   worktrees.tsv names a folder that holds that copy and clones.tsv a folder that holds the kept file;
+        //   worktrees.tsv names a folder that holds that copy and clones.tsv a folder that holds the kept file, and a
+        //   launcher that records what it is asked and answers false stands for an editor that does not start;
         //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
         //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
         //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); for the last
@@ -229,9 +232,12 @@ extension PreviewCheck {
             let tablesBefore = [worktreeTable, cloneTable].map { ($0, FileManager.default.contents(atPath: $0)) }
             let running = previews.runningAppIDs
             previews.runningAppIDs = { ["com.jetbrains.PhpStorm"] }
+            // The launcher of the suite, which records and answers true: the last act puts one that answers false in its place
+            let launcher = previews.launchEditor
             defer {
                 settings.set("explain.codePreview", 1)
                 previews.runningAppIDs = running
+                previews.launchEditor = launcher
                 try? FileManager.default.removeItem(atPath: table)
                 try? FileManager.default.removeItem(atPath: copy)
                 // Each table as it was before the case: a file that was not there is removed
@@ -347,6 +353,18 @@ extension PreviewCheck {
             clickInPage(board)
             let inWorktree = since(atWorktree)
             let movedInWorktree = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: "\(worktree)/\(board.path)").resolvingSymlinksInPath().path, line: 292)
+            // Act: the same tables, and a launcher that is asked and does not start the editor. From the page
+            startOver()
+            previews.launchEditor = { editor, file, line in
+                _ = launcher(editor, file, line)
+                return false
+            }
+            let atNoStart = marked()
+            hover(board)
+            clickInPage(board)
+            let notStarted = since(atNoStart)
+            let noStartNotice = hud.notePopup.noticeLine()
+            previews.launchEditor = launcher
 
             // Assert
             expect.equal(buttons, ["PhpStorm で開く"], "the first button of the preview")
@@ -363,6 +381,9 @@ extension PreviewCheck {
             expect.equal([withoutFile.page, withoutFile.note, withoutFile.previews], [[urlOf(board)], [urlOf(board)], []], "what the page's click, a Note's click and the preview's header opened with no file")
             expect.equal(inWorktree.editors, [movedInWorktree], "the editor, the file and the line of a start from the page with a row of worktrees.tsv, while a clone has the file too: the worktree's file, where the linked row 289 is three rows lower")
             expect.equal([inWorktree.page, inWorktree.note, inWorktree.previews], [[], [], []], "links opened in the browser while the worktree had the file (page, Note, preview header)")
+            expect.equal(notStarted.editors, [movedInWorktree], "what the launcher was asked for by a click whose editor then did not start")
+            expect.equal([notStarted.page, notStarted.note, notStarted.previews], [[], [], []], "links opened in the browser by a click whose editor did not start (page, Note, preview header)")
+            expect.equal(noStartNotice, "PhpStorm で開けませんでした", "the notice for the Status bar after a click whose editor did not start")
         }
     }
 
