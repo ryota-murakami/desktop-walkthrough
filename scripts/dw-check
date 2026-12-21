@@ -7087,6 +7087,49 @@ dw record: page 3 went into $end_dir/pending-end-record, the Record of the walkt
 else
   fail "dw end with the page of an ended dw explain: '$end_results'"
 fi
+# Value: protects=issue 214: after dw end, the page of an ended dw explain whose Record cannot take it (its pages/ is a
+#   link) locks no dw go out: dw go keeps a copy of the page where dw never deletes anything (explain/cleared/, which dw
+#   doctor counts), names that copy and where the page belongs, takes the mark away and starts; the next dw go starts
+#   too;
+#   fails_when=every dw go ends with 1 while the Record cannot take the page (the mark stays for good), or dw go starts
+#   and removes the panel, and with it the page's last copy;
+#   seam=start_stand_ins, the panel and mark of pending_page_fixture, dw end while another dw holds the explainer's
+#   lock (its mark stays), then the Record's pages/ moved away and linked back; no_claim=how a Record's pages/ becomes
+#   a link
+go_keeps_unsaved_page() {
+  local holder kept
+  doctor_tools() { :; }
+  go_checks() { :; }
+  export CLAUDE_CODE_SESSION_ID=sess-new
+  # Arrange: dw end while another dw holds the explainer's lock: the mark stays, record_dir goes
+  pending_page_fixture "$1"
+  mkdir -p "$BRIDGE"
+  printf 'sess-end' > "$BRIDGE/owner"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock")
+  DW_LOCK_WAIT=0 cmd_end > /dev/null 2>&1
+  kill "$holder" 2>/dev/null
+  # Arrange: the Record's pages/ moved away and linked back: no save goes into it
+  mv "$1/pages" "$1.pages-elsewhere" && ln -s "$1.pages-elsewhere" "$1/pages"
+  # Act
+  cmd_go fresh-one > /dev/null 2> "$DW_HOME/go1.err"
+  printf 'go 1: %s|%s|%s\n' "$?" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')" "$(cat "$BRIDGE/owner" 2>/dev/null)"
+  kept=$(set -- "$EXPLAIN"/cleared/pages-*/003.md; [ -f "$1" ] && printf '%s' "$1")
+  printf '%s|%s\n' "$(tr '\n' ' ' < "${kept:-/dev/null}")" \
+    "$(grep -c -F "it is kept in $kept: once the Record can take it, copy that file to $1/pages/03-三枚目.md" "$DW_HOME/go1.err")"
+  cmd_go fresh-two > /dev/null 2>&1
+  printf 'go 2: %s|%s' "$?" "$(cat "$BRIDGE/owner" 2>/dev/null)"
+}
+dir=$(two_page_record pending-kept)
+DW_HOME="$scratch/pending-kept" in_dw start_stand_ins go_keeps_unsaved_page "$dir"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "go 1: 0|no mark|sess-new
+# 三枚目  本文 3 |1
+go 2: 0|sess-new" ]; then
+  pass "after dw end, dw go keeps the page of an ended dw explain that its Record cannot take in the panel's kept pages, names it, and starts"
+else
+  fail "dw go with the page of an ended dw explain that its Record cannot take (exit $code): '$out'"
+fi
 # Value: protects=issue 210: after dw end, dw record on a Record whose only page is the page of the mark an ended dw
 #   explain left saves that page and names the Record, as dw record did before issue 169 (exit 0): the folder check
 #   takes its answer before the save; fails_when=dw record looks at the folder after the save and refuses a Record it
