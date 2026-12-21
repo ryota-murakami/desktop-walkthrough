@@ -27,6 +27,8 @@ extension ActingCheck {
             reach(within: 2) { value != nil }
             answer = value ?? "timed out"
             if value != nil, value != "script error" { break }
+            print("  · answerPage: the Mirror's page gave \(answer): asked once more")
+            fflush(stdout)
         }
         return answer
     }

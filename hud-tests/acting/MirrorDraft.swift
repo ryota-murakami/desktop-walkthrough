@@ -221,6 +221,8 @@ extension ActingCheck {
             // covers it; ordered out and in again, it is reported within a second (issue 168: 4 of 30 runs, all of them
             // recovered so)
             if !ready, hud.panel.isVisible, !hud.panel.occlusionState.contains(.visible) {
+                print("  · W185: the bar was not reported visible within 3 s: ordered out and in again")
+                fflush(stdout)
                 hud.panel.orderOut(nil)
                 hud.refresh()
                 ready = reach { barIsReady() }
