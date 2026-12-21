@@ -10,9 +10,12 @@
 #
 # The lock is the kernel's (flock) on one file a user, DW_GUI_LOCK_FILE (/tmp/desktop-walkthrough-gui-<uid>.lock):
 # a desktop session is one user's. A run holds it on fd 19, which the program a check execs into and each process
-# the run starts inherit. It lasts until the last of them ends, however they end: a run that is gone leaves no lock,
-# and a process it left behind on the screen keeps the next run waiting. The file's one line names the run that took
-# it, for the run that waits.
+# the run's shell starts inherit (dw-bench's dw and the HUD that dw starts, the typing bench's load). A process that
+# a check's Swift program starts with Foundation's Process, or an app it opens with NSWorkspace (the acting check's
+# first-launch HUDs, hud-mirror-pointer-check's TextEdit), does not hold it: Process closes fd 19 in the child, and
+# launchd starts the app. The lock lasts until the last holder ends, however they end: a run that is gone leaves no
+# lock, and a process its shell left behind keeps the next run waiting; a window that a killed Swift program left on
+# the screen does not. The file's one line names the run that took it, for the run that waits.
 
 # The lock's file
 gui_lock_file() { printf '%s' "${DW_GUI_LOCK_FILE:-/tmp/desktop-walkthrough-gui-$(id -u).lock}"; }
