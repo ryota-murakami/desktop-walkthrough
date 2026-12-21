@@ -277,7 +277,8 @@ in_dw_body() {
   # It posts key events to the whole Mac: the cases that look at it define their own
   release_modifiers() { :; }
   explain_vendor() { :; }
-  handout_renderer() { :; }
+  # The renderer's stand-in, copied where cmd_handout runs it from (dw copies the program its check passed, issue 212)
+  handout_renderer() { [ -z "${1:-}" ] || cp "$HANDOUT_BIN" "$1"; }
   sleep() { :; }
   # Read by dw's functions sourced above: no library to verify, the renderer's stand-in
   # shellcheck disable=SC2034
@@ -9561,7 +9562,7 @@ run_serial_export() { # TRACE HOLD OUTFILE ARGS...
   (
     # shellcheck source=/dev/null
     source "$scratch/dwlib"
-    gate() { :; }; note_owner() { :; }; ensure_hud() { :; }; explain_vendor() { :; }; handout_renderer() { :; }
+    gate() { :; }; note_owner() { :; }; ensure_hud() { :; }; explain_vendor() { :; }; handout_renderer() { [ -z "${1:-}" ] || cp "$HANDOUT_BIN" "$1"; }
     # shellcheck disable=SC2034
     EXPLAIN_VENDOR=""
     # shellcheck disable=SC2034

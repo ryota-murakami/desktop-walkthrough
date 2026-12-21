@@ -8318,16 +8318,25 @@ handout_current() { program_current "$HANDOUT_BIN" "$SKILL_DIR/handout" "${HANDO
 
 # Build the renderer when it is missing or does not match its source, with the HUD's program's rules (swift_build, issue
 # 192). Serialized via a build lock so concurrent first-run exports do not run parallel swiftc builds or clobber the
-# log. Status 1 when it could not be built (handout-build.log says why), or when another export held the build lock
-# for 120 s. Called by cmd_handout
+# log. With DEST, the program the check passed is copied there while that lock is held: an export runs its own copy,
+# and a renderer another checkout's export builds at the shared path afterwards never runs in its place (issue 212).
+# Status 1 when it could not be built or copied (handout-build.log says why), or when another export held the build
+# lock for 120 s. Called by cmd_handout
 handout_renderer() {
-  handout_current && return 0
+  local dest="${1:-}"
+  [ -n "$dest" ] || ! handout_current || return 0
   (
     mkdir -p "$DW_HOME/locks" "$DW_HOME/bin"
     hold_lock "$DW_HOME/locks/handout-build.lock" 9 120 2>/dev/null || exit 1
-    handout_current && exit 0
-    echo "handout: building the renderer (once, a few seconds)…" >&2
-    swift_build "$HANDOUT_BIN" "$DW_HOME/handout-build.log" "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}" || exit 1
+    if ! handout_current; then
+      echo "handout: building the renderer (once, a few seconds)…" >&2
+      swift_build "$HANDOUT_BIN" "$DW_HOME/handout-build.log" "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}" || exit 1
+    fi
+    [ -n "$dest" ] || exit 0
+    if ! cp -p "$HANDOUT_BIN" "$dest" 2>>"$DW_HOME/handout-build.log"; then
+      echo "the renderer could not be copied to $dest for this export" >> "$DW_HOME/handout-build.log"
+      exit 1
+    fi
   )
 }
 
@@ -8559,12 +8568,13 @@ LIST
     --argjson targetSnapshot "$target_snapshot" \
     '{v: 1, record: {name: $name, dir: $dir}, explainDir: $explain, template: $template, out: $out, log: $log,
       limits: {pageMs: $pageMs, runMs: $runMs}, parentPid: $parentPid, targetSnapshot: $targetSnapshot, pages: $pages}' > "$tmp/input.json"
-  if ! handout_renderer; then
-    handout_fail HANDOUT_RENDERER "the renderer could not be built: see $DW_HOME/handout-build.log (dw doctor checks swiftc)"; exit 1
+  # The renderer this export runs: a copy of the program its check passed (issue 212)
+  if ! handout_renderer "$tmp/HandoutRenderer"; then
+    handout_fail HANDOUT_RENDERER "the renderer could not be built or copied: see $DW_HOME/handout-build.log (dw doctor checks swiftc)"; exit 1
   fi
   echo "handout: checking and rendering $(grep -c . "$tmp/pages.jsonl") page(s)…" >&2
   : > "$run_log"
-  result=$("$HANDOUT_BIN" "$tmp/input.json" "$HANDOUT_DIST" 2>> "$run_log")
+  result=$("$tmp/HandoutRenderer" "$tmp/input.json" "$HANDOUT_DIST" 2>> "$run_log")
   status=$?
   if handout_publish_log "$run_log"; then
     log_published=1
