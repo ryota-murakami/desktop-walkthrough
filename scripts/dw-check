@@ -6655,6 +6655,88 @@ if [ "$code" = 0 ] && [ "$out" = "1|sess-running|pending-go|3|marked
 else
   fail "dw go with the page of an ended dw explain (exit $code): '$out'"
 fi
+# Value: protects=issue 214: dw end saves the page an ended dw explain left out of the running walkthrough's Record:
+#   the Record holds page 3 with its journal line, the mark is gone and dw end ends with 0; while another dw holds the
+#   explainer's lock, or the Record's, the walkthrough ends all the same, dw end names dw record, keeps the mark and
+#   ends with 1, and that dw record then saves the page into the Record, ends with 0 and names no record;
+#   fails_when=dw end leaves the mark without a word (the next dw go drops the page), waits longer than a Stop should,
+#   or dw record refuses the ended walkthrough's own Record after it saved the page into it;
+#   seam=start_stand_ins, the panel and mark of pending_page_fixture, another dw's hold of a lock with a wait of 0 s
+#   for the first try; no_claim=who ended the dw explain, or how long a real dw holds the lock
+end_saves_pending_page() {
+  local holder first
+  pending_page_fixture "$1"
+  mkdir -p "$BRIDGE"
+  printf 'sess-end' > "$BRIDGE/owner"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  # Act: while another dw holds the lock $2 names
+  case "$2" in
+    explainer) holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock") ;;
+    record) holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$1/pages/.dw-lock") ;;
+  esac
+  DW_LOCK_WAIT=0 cmd_end > /dev/null 2> "$DW_HOME/end.err"
+  first="$?|$([ -e "$BRIDGE/owner" ] && echo owner || echo 'no owner')|$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
+  first="$first|$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')|$(cat "$DW_HOME/end.err")"
+  [ -z "$holder" ] || kill "$holder" 2>/dev/null
+  printf '%s\n' "$first"
+  [ -n "$holder" ] || return 0
+  # Act: the dw record dw end named, once the lock is free
+  cmd_record "$(basename "$1")" 2>&1
+  printf '%s|%s|%s|%s' "$?" "$(head -n 1 "$1/pages/03-三枚目.md" 2>/dev/null)" "$(grep -c '解説 3「三枚目」' "$1/journal.md")" \
+    "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
+}
+end_results=""
+for end_lock in none explainer record; do
+  dir=$(two_page_record "pending-end-$end_lock")
+  DW_HOME="$scratch/pending-end-$end_lock" in_dw start_stand_ins end_saves_pending_page "$dir" "$end_lock"
+  end_results="$end_results$end_lock: $code $out
+"
+done
+end_dir="$scratch/config/walkthroughs"
+# Assert
+if [ "$end_results" = "none: 0 0|no owner|no mark|saved|
+explainer: 0 1|no owner|marked|not saved|explainer: page 3 is shown, but the Record pending-end-explainer does not hold it yet (another dw holds the explainer): run dw record 'pending-end-explainer' to save it
+dw record: page 3 went into $end_dir/pending-end-explainer, the Record of the walkthrough that ended (dw go 'pending-end-explainer' takes it up)
+0|# 三枚目|1|no record_dir
+record: 0 1|no owner|marked|not saved|explainer: page 3 is shown, but the record could not keep it (see above): run dw record 'pending-end-record' to save it
+dw record: page 3 went into $end_dir/pending-end-record, the Record of the walkthrough that ended (dw go 'pending-end-record' takes it up)
+0|# 三枚目|1|no record_dir
+" ]; then
+  pass "dw end saves the page of an ended dw explain into the running walkthrough's Record, and when a lock is held ends all the same, names dw record and keeps the mark for it"
+else
+  fail "dw end with the page of an ended dw explain: '$end_results'"
+fi
+# Value: protects=issue 210: after dw end, dw record on a Record whose only page is the page of the mark an ended dw
+#   explain left saves that page and names the Record, as dw record did before issue 169 (exit 0): the folder check
+#   takes its answer before the save; fails_when=dw record looks at the folder after the save and refuses a Record it
+#   has just written the first page into; seam=dw end's save held up by another dw's hold of the explainer's lock, then
+#   dw record; no_claim=none beyond protects
+record_after_end_first_page() {
+  local holder
+  mkdir -p "$EXPLAIN/pages" "$BRIDGE"
+  printf '# 最初の一枚\n' > "$EXPLAIN/pages/001.md"
+  printf '<script id="dw-data" type="application/json">\n{"n":1,"buildId":"build-1"}\n</script>\n' > "$EXPLAIN/pages/001.html"
+  printf '{"current":1,"pages":[{"n":1,"title":"最初の一枚"}]}' > "$EXPLAIN/index.json"
+  printf '%s' "$1" > "$DW_HOME/record_dir"
+  printf 'sess-end' > "$BRIDGE/owner"
+  printf '1\nbuild-1\n%s\n' "$1" > "$EXPLAIN/.recording"
+  holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock")
+  DW_LOCK_WAIT=0 cmd_end > /dev/null 2>&1
+  kill "$holder" 2>/dev/null
+  # Act
+  cmd_record "$(basename "$1")" > /dev/null 2>&1
+  printf '%s|%s|%s' "$?" "$(head -n 1 "$1"/pages/01-*.md 2>/dev/null)" "$(basename "$(cat "$DW_HOME/record_dir" 2>/dev/null)")"
+}
+first_only="$scratch/config/walkthroughs/first-only"
+mkdir -p "$first_only/pages"
+printf '# 記録：first-only\n' > "$first_only/journal.md"
+DW_HOME="$scratch/first-only" in_dw start_stand_ins record_after_end_first_page "$first_only"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|# 最初の一枚|first-only" ]; then
+  pass "after dw end, dw record on a Record whose only page is the page of an ended dw explain saves it and names the Record"
+else
+  fail "dw record after dw end on a Record with the pending page alone (exit $code): '$out'"
+fi
 # Value (pre-landing review of /gstack-ship, the page of an ended dw explain after dw end): protects=issue 169: dw
 #   record after dw end saves the page a dw explain was ended on into the Record it was shown for, though it refuses the
 #   name (no record is being recorded, and the Record holds pages), so the next dw go, which drops the panel and its
@@ -6675,8 +6757,8 @@ record_after_end_saves_pending() {
 dir=$(two_page_record pending-after-end)
 DW_HOME="$scratch/pending-after-end" in_dw record_after_end_saves_pending "$dir"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "1|# 三枚目  本文 3 |no mark|no record_dir" ]; then
-  pass "dw record after dw end saves the page a dw explain was ended on into its Record, and still refuses the name"
+if [ "$code" = 0 ] && [ "$out" = "0|# 三枚目  本文 3 |no mark|no record_dir" ]; then
+  pass "dw record after dw end saves the page a dw explain was ended on into its Record, and names no record"
 else
   fail "dw record after dw end with the mark of an ended dw explain (exit $code): '$out'"
 fi
@@ -6704,7 +6786,7 @@ pending_save_waits_after_end() {
 dir=$(two_page_record pending-lock-after-end)
 DW_HOME="$scratch/pending-lock-after-end" in_dw pending_save_waits_after_end "$dir"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "1|marked|not saved|1|no mark|saved" ]; then
+if [ "$code" = 0 ] && [ "$out" = "1|marked|not saved|0|no mark|saved" ]; then
   pass "after dw end, a save of an ended dw explain's page that another dw's lock holds up keeps its mark, and the next dw record saves the page"
 else
   fail "dw record after dw end while another dw holds the Record's lock (exit $code): '$out'"
