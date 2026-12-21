@@ -152,11 +152,12 @@ func codeLinkTests(_ report: TestReport) {
 
     // Value: protects=a click on a code link opens the first editor the link's Code preview lists, and every other click
     //   opens GitHub as before: the click is for the link the page reported under the pointer, for its own file and lines,
-    //   when that file is on this Mac and a supported editor runs;
-    //   fails_when=a click opens an editor for a link with no local file, with only TextEdit running, for a pull
-    //   request, for another link than the one under the pointer, for other lines of its file, or for the URL WebKit
-    //   resolved from a link with ".." that the hover reader refused (no link under the pointer); or the editor is not the
-    //   first button: the last one used comes first, else VS Code, as the buttons list them;
+    //   when that file is on this Mac, the preview shows the link's code and a supported editor runs;
+    //   fails_when=a click opens an editor for a link with no local file, for a link whose preview shows a notice in place
+    //   of its code (the panel says the click opens GitHub), with only TextEdit running, for a pull request, for another
+    //   link than the one under the pointer, for other lines of its file, or for the URL WebKit resolved from a link with
+    //   ".." that the hover reader refused (no link under the pointer); or the editor is not the first button: the last
+    //   one used comes first, else VS Code, as the buttons list them;
     //   no_claim=that the editor starts, and that a page's click reaches this function (W61 checks both)
     report.test("U484", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
         // Arrange
@@ -165,8 +166,8 @@ func codeLinkTests(_ report: TestReport) {
         let boardFile = "/Users/me/worktrees/shop/src/board/Board.tsx"
         let both = ["com.microsoft.VSCode", "com.jetbrains.PhpStorm", "com.apple.TextEdit"]
         // What one click opens: the editor's name, or "GitHub" when the surface opens the URL
-        func opens(_ url: String, under link: CodeLink?, file: String? = boardFile, running ids: [String] = both,
-                   last: String? = "com.jetbrains.PhpStorm") -> String {
+        func opens(_ url: String, under link: CodeLink?, file: String? = boardFile, showsCode: Bool = true,
+                   running ids: [String] = both, last: String? = "com.jetbrains.PhpStorm") -> String {
             codeLinkClickEditor(url: url, link: link, localFile: file, running: ids, last: last)?.name ?? "GitHub"
         }
         // Act
@@ -177,6 +178,7 @@ func codeLinkTests(_ report: TestReport) {
             ("the link as WebKit hands it over, its path in escapes and a query added", opens("\(base)/src/board/Board.tsx?plain=1#L289-L307", under: board), "PhpStorm"),
             ("a link with a path in escapes", opens("\(base)/pages/%5Bid%5D.tsx#L3", under: parseCodeLink("\(base)/pages/[id].tsx#L3")), "PhpStorm"),
             ("no local file", opens(boardUrl, under: board, file: nil), "GitHub"),
+            ("the preview shows a notice in place of the link's code", opens(boardUrl, under: board, showsCode: false), "GitHub"),
             ("only TextEdit runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit"]), "GitHub"),
             ("nothing runs", opens(boardUrl, under: board, running: []), "GitHub"),
             ("a pull request", opens("https://github.com/acme/shop/pull/12", under: board), "GitHub"),
