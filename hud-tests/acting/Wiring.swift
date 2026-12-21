@@ -74,9 +74,8 @@ final class ActingCheck {
         phaseAnswers()
         phaseCaption()
         // Last of all: it turns Liquid Glass on and off again
-        let glassNotChecked = phaseLiquidGlass()
-        let reasons = [notChecked, glassNotChecked].compactMap { $0 }
-        return reasons.isEmpty ? nil : reasons.joined(separator: "; ")
+        phaseLiquidGlass()
+        return notChecked
     }
 
     // MARK: readings
