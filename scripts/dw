@@ -1680,22 +1680,23 @@ cmd_record() {
     echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
     return 1
   fi
+  # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
+  # renamed, and before the name is looked at: a refused name still saves it (after dw end, the next dw go would drop
+  # it). One that could not be saved was named with its retry, which names the record as it is now
+  if ! record_pending_page; then
+    release_lock 7
+    echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
+    return 1
+  fi
   # A folder that holds another walkthrough's pages is no name for this one: the panel's next page would take the place
   # of its page of that number (issue 169). The record being recorded is named again (that saves the pages it could not
   # save before), also in another spelling of its folder's name: APFS takes Demo, demo, or a Japanese name in another
   # Unicode form, for one folder, so the folders are compared, not the paths. With none being recorded (after dw end),
   # every folder that holds pages is refused: the panel may hold another record's pages by then, or none (dw explain
   # --clear), and its next page would replace the Record's page of that number. Asked under the explainer's lock,
-  # before anything is written: no dw explain or dw record adds a page meanwhile
+  # before anything is written to that folder: no dw explain or dw record adds a page meanwhile
   if ! [ "$(record_dir)" -ef "$dir" ] && record_folder_taken "$name" record; then
     release_lock 7
-    return 1
-  fi
-  # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
-  # renamed. One that could not be saved was named with its retry, which names the record as it is now
-  if ! record_pending_page; then
-    release_lock 7
-    echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
     return 1
   fi
   old=$(record_dir)
