@@ -2633,7 +2633,17 @@ prepared_step_check() {
 # Pass argv directly to one dw command. The parent's baseline predates even a very fast reply.
 run_prepared_step() {
   local result=0 step_source=""
-  prepared_step_status || { prepared_step_error "$?"; return $?; }
+  prepared_step_status || result=$?
+  if [ "$result" != 0 ]; then
+    prepared_step_error "$result"
+    # 次へ answered the card: armed again with --wait, the step would wait for a card that is gone. The agent runs it
+    # itself once it heard the user (issue 182)
+    case "$result" in
+      76) printf 'Fix: 次へ closed its card: answer the message first, then run the step yourself (dw %s …).\n' "$1" >&2 ;;
+      75) printf 'Fix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw %s …).\n' "$1" >&2 ;;
+    esac
+    return "$result"
+  fi
   # The step's words once more, right before it starts: a file gone since the card opened is said, not shown as text.
   # 次へ answered the card, so the agent runs the step itself: a step armed again would wait for a card that is gone
   if ! prepared_step_check "" "" "$@"; then
