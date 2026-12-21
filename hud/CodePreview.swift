@@ -861,12 +861,13 @@ final class CodePreviews {
     var buttons: () -> Int = { NSEvent.pressedMouseButtons }
     /// Opens a link in the browser. A property so that a check opens nothing.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
-    /// The apps that run, each with its bundle id and icon: the editors a preview offers come from them.
+    /// The apps that run, each with its bundle id and its icon, read only for an editor of the list: the editors a
+    /// preview offers come from them.
     ///
     /// Why it is a property: the preview check passes an editor of its own, as no editor runs where it runs
     /// (the Cua VM, CI). Read by {@link CodePreviews.editorChoices} whenever a preview asks for its buttons.
-    var runningApps: () -> [(bundleID: String, icon: NSImage?)] = {
-        NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, app.icon) } }
+    var runningApps: () -> [(bundleID: String, icon: () -> NSImage?)] = {
+        NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, { app.icon }) } }
     }
     /// Starts an editor at a file and line, once a press on its button found the file. `unconfirmed` is true
     /// when the local file did not show the linked code, so the line is the link's own.
@@ -1245,7 +1246,7 @@ final class CodePreviews {
         guard Self.localFile(link, origin: origin) != nil else { return [] }
         let apps = runningApps()
         return CodeEditor.running(apps.map(\.bundleID), last: lastCodeEditor).compactMap { editor in
-            guard let icon = apps.first(where: { $0.bundleID == editor.bundleID })?.icon else { return nil }
+            guard let icon = apps.first(where: { $0.bundleID == editor.bundleID })?.icon() else { return nil }
             return (editor, icon)
         }
     }

@@ -185,8 +185,8 @@ extension PreviewCheck {
     // MARK: editor buttons and replaced Notes (issue 176)
 
     /// An editor that runs, for the cases that need one: the check's machine runs no editor of the list.
-    private var anEditorThatRuns: [(bundleID: String, icon: NSImage?)] {
-        [(bundleID: "com.jetbrains.PhpStorm", icon: NSImage(systemSymbolName: "hammer", accessibilityDescription: nil))]
+    private var anEditorThatRuns: [(bundleID: String, icon: () -> NSImage?)] {
+        [(bundleID: "com.jetbrains.PhpStorm", icon: { NSImage(systemSymbolName: "hammer", accessibilityDescription: nil) })]
     }
 
     /// Keep a Note as `dw note --keep` does: its page one folder down, with its libraries one folder up, then its file.
