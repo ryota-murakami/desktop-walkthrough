@@ -1622,7 +1622,8 @@ EXPLAIN_PENDING="$EXPLAIN/.recording"
 # One attempt: the mark goes when the save ends, saved or not, and a page the record could not take is named with
 # the command that records it, as dw explain names it for a page of its own (status 1). After dw end (no record is
 # being recorded) that command would be refused, so a save that fails keeps the mark and names dw record, which tries
-# again. A save that is itself ended leaves the mark for the next call.
+# again; while that mark stays, the callers that change the panel stop (a new page takes the mark away, and a
+# rebuild replaces the build it names). A save that is itself ended leaves the mark for the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
 # is gone, and cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record
 record_pending_page() {
@@ -3717,8 +3718,14 @@ explain_rebuild() {
   # would be dropped from the panel by an index this rebuild read before it
   hold_lock "$EXPLAIN/.dw-lock" 7 || { [ -z "$snap" ] || rm -rf "$snap"; return 1; }
   # A page that an ended dw explain left unsaved is saved while the panel still shows the build its mark names.
-  # One that could not be saved was named with its retry: the rebuild keeps the page's source, so it goes on
-  record_pending_page || true
+  # One that could not be saved was named with its retry: the rebuild keeps the page's source, so it goes on. After
+  # dw end that retry is dw record, which saves only the build the mark names: while the mark stays, nothing is rebuilt
+  if ! record_pending_page && [ -f "$EXPLAIN_PENDING" ]; then
+    release_lock 7
+    [ -z "$snap" ] || rm -rf "$snap"
+    echo "explainer: no page was rebuilt: record the page above with dw record first, then run dw explain --rebuild again" >&2
+    return 1
+  fi
   current=$(jq -r '.current // 0' "$EXPLAIN/index.json")
   problems="$EXPLAIN/pages/.problems.$$"
   for md in "$EXPLAIN"/pages/[0-9][0-9][0-9].md; do
@@ -4957,8 +4964,13 @@ cmd_explain() {
   # take the same number and overwrite each other's page
   hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
   # A page that an ended dw explain left unsaved is saved before this one takes a number. One that could not be
-  # saved was named with its retry, and this page goes on
-  record_pending_page || true
+  # saved was named with its retry, and this page goes on. After dw end that retry is dw record, which saves only the
+  # build the mark names: while the mark stays, nothing changes
+  if ! record_pending_page && [ -f "$EXPLAIN_PENDING" ]; then
+    release_lock 7
+    rm -f "$staged"
+    die "nothing changed: record the page above with dw record first, then run this command again"
+  fi
   # The record this page goes into, read once under the lock (dw record names, renames and points at
   # a record under it too): the page is saved there whatever the pointer says once it is built (a
   # dw start in another terminal moves it). With --record it is still the record the page belongs
