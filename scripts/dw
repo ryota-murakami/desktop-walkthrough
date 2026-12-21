@@ -7430,14 +7430,33 @@ cmd_start() {
     release_lock 6
     return 3
   fi
+  # The explainer's lock (fd 7, after bridge.lock, as dw end and dw record take them) from here until the panel holds
+  # this walkthrough's pages: a dw explain holds it from before it writes its mark to the Record's save, and the panel
+  # is not taken away under it (issue 172). Not had: nothing has ended yet
+  mkdir -p "$EXPLAIN"
+  if ! hold_lock "$EXPLAIN/.dw-lock" 7; then
+    release_lock 6
+    return 1
+  fi
+  # The page an ended dw explain left out of the running walkthrough's Record goes into that Record before the panel
+  # goes (issue 172), and before the last look at the folder below: the page may go into the very folder this start
+  # names. One the Record cannot take is named with its retry (record_pending_page), and nothing ends
+  if [ -f "$EXPLAIN_PENDING" ] && ! record_pending_page; then
+    release_lock 7
+    release_lock 6
+    echo "dw: the walkthrough was not started: save the page above first, then run dw go again" >&2
+    return 1
+  fi
   # Asked again once the build is done, before anything ends: a page saved there meanwhile (a prepared step of the
-  # running walkthrough) would be replaced by this walkthrough's page of that number
+  # running walkthrough, or the save above) would be replaced by this walkthrough's page of that number
   if [ -n "$named" ] && record_folder_taken "$named" start; then
+    release_lock 7
     release_lock 6
     return 1
   fi
   # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
   if ! rm -f "$DW_HOME/flow.txt"; then
+    release_lock 7
     release_lock 6
     echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw go again" >&2
     return 1
@@ -7472,6 +7491,9 @@ cmd_start() {
   # at launch as already read, so the panel stays open or closed as the user left it
   [ -z "$restore" ] || explain_restore_pictures "$restore"
   [ -z "$restore" ] || explain_restore "$restore"
+  # The panel holds this walkthrough's pages: let the explainer's lock go before anything starts in the background (a
+  # process started with it open would hold it for good)
+  release_lock 7
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration" "$DW_HOME/keycast"
   # A walkthrough closed from the HUD's settings left its session open: end it before the new one
   end_ad_session
