@@ -166,8 +166,14 @@ const S = {
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
   wasActive: false,
-  /** True from the submission of /desktop-walkthrough until the turn it starts begins, or another prompt is submitted. */
-  commandPromptStaged: false,
+  /**
+   * The tokens of the /desktop-walkthrough submissions whose turn has not begun, oldest first (issue 181). A drop or a
+   * throw takes its own token alone; the next main-loop turn that starts with a prompt takes the oldest; a prompt that
+   * starts its own turn from an idle session takes them all (those commands started no turn of their own).
+   */
+  commandMarks: [] as number[],
+  /** The last token {@link S.commandMarks} was given. */
+  commandTokens: 0,
   polling: false,
   controlPolling: false,
   inboxPolling: false,
@@ -188,7 +194,7 @@ const S = {
 /** Reset in-memory session state on session start or reload. */
 function resetSessionState() {
   S.paths = undefined
-  S.commandPromptStaged = false
+  S.commandMarks = []
   S.feed = []
   S.seenMessage = undefined
   S.inboxOffset = -1
@@ -1795,8 +1801,12 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       S.abort = undefined
       S.runningTurn = e.turnId
-      noteTurnStart(e.turnId, S.commandPromptStaged)
-      S.commandPromptStaged = false
+      // The turn of the oldest /desktop-walkthrough waiting for one. A turn that starts with no text (a continuation) is
+      // none of theirs. A prompt typed over the running turn before the command, both waiting, would take the command's
+      // mark here: the hooks cannot tell which waiting prompt a turn began with
+      const isCommandTurn = e.text !== '' && S.commandMarks.length > 0
+      if (isCommandTurn) S.commandMarks.shift()
+      noteTurnStart(e.turnId, isCommandTurn)
       // For dw timing: the turn's lines begin (timing.ts)
       noteTimingTurnStart($)
       if (await isActive($)) {
@@ -1877,24 +1887,35 @@ export const register: Register = on => {
     // For dw timing: the prompt is the first line of the turn it starts. Staged before it is handed on, because
     // the turn can start before that call returns; a prompt that is refused or fails starts none (timing.ts)
     const staged = stageTimingPrompt(Date.now(), e.command)
-    // The turn this prompt starts takes the walkthrough's effort from its first step (mirror.ts). Said before the
-    // prompt is handed on, for the same reason as the line above
-    // Another prompt takes a mark that a command left without starting a turn (typed over a running turn)
+    // The turn a /desktop-walkthrough starts takes the walkthrough's effort from its first step (mirror.ts): marked
+    // before the prompt is handed on, for the same reason as the line above, with a token of its own (issue 181). A
+    // prompt that starts its own turn from an idle session (no turnId) takes the marks of commands that started none
+    // of their own; one typed over a running turn leaves them: a command waits behind that turn
     const isCommand = isSkillCommand(e.command)
-    S.commandPromptStaged = isCommand
+    let markToken: number | undefined
+    if (isCommand) {
+      S.commandTokens += 1
+      markToken = S.commandTokens
+      S.commandMarks.push(markToken)
+    } else if (e.turnId === undefined) {
+      S.commandMarks = []
+    }
+    const dropMark = () => {
+      if (markToken !== undefined) S.commandMarks = S.commandMarks.filter((token) => token !== markToken)
+    }
     if (ownerKey !== undefined && boundary !== undefined) S.pendingPrompts.set(boundary, ownerKey)
     try {
       const result = await next(e)
       const dropped = (result as { drop?: unknown } | undefined)?.drop !== undefined
       if (dropped) dropTimingPrompt(staged)
-      if (dropped && isCommand) S.commandPromptStaged = false
+      if (dropped) dropMark()
       if (!dropped && ownerKey !== undefined && boundary !== undefined) {
         await liftStopIfSuperseded($, p, boundary, ownerKey, false)
       }
       return result
     } catch (err: unknown) {
       dropTimingPrompt(staged)
-      if (isCommand) S.commandPromptStaged = false
+      dropMark()
       throw err
     } finally {
       if (boundary !== undefined) S.pendingPrompts.delete(boundary)

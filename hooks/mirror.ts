@@ -190,6 +190,8 @@ const M = {
   turn: undefined as string | undefined,
   /** The running turn's id when /desktop-walkthrough started it: its steps take the walkthrough's effort before dw go. */
   commandTurn: undefined as string | undefined,
+  /** True once a step of {@link M.commandTurn} found this Session owning a live HUD (issue 181). */
+  commandTurnOwned: false,
   finishedLength: 0,
   arrivingLength: 0,
   /** When the last turn ended: a turn-duration row drawn right after it ended then. */
@@ -719,7 +721,7 @@ export function walkthroughEffort(stepEffort: TurnStepInput['effort'], setting: 
  * walkthrough since then (another Session ran `dw start`) sends its next step at its own effort: the lower effort
  * is for the walkthrough's owner alone, and a step that went out lowered cannot be taken back. The same reading
  * as register.ts's `isOwner`, which this file cannot import (register.ts imports this one).
- * Called by the `turn.step` hook before it lowers a step's effort.
+ * Called by {@link isActiveNow}, which the `turn.step` hook asks before it lowers a step's effort.
  *
  * @returns False when the owner file is absent, unreadable, empty, or names another Session.
  */
@@ -739,7 +741,8 @@ async function ownsWalkthroughNow($: EngineInterface): Promise<boolean> {
  * ended with its owner process: the Session then works on at its own effort, and the owner file alone must lower
  * no step (issue 80). The same reading as register.ts's `isActive`, which this file cannot import, and which the
  * engine does not let a hook take as an argument.
- * Called by {@link effortBeforeTheHudIsSeen} for a step the Bridge's last look did not count as watched.
+ * Called by the `turn.step` hook for each step of the main loop: in the watched path, and through
+ * {@link effortBeforeTheHudIsSeen} for a step the Bridge's last look did not count as watched (issue 181).
  *
  * @returns False when the heartbeat file is missing or older than {@link HUD_STALE_MS}, or the owner is another.
  */
@@ -779,17 +782,26 @@ async function readEffortSetting($: EngineInterface): Promise<string | undefined
  *
  * @param step - The step as the engine set it.
  * @returns
- * - The walkthrough's effort ({@link walkthroughEffort}) for a step of the turn /desktop-walkthrough started, and
- *   for a step of a Session whose HUD is alive at this moment
+ * - The walkthrough's effort ({@link walkthroughEffort}) for a step of a Session whose HUD is alive at this moment,
+ *   and for a step of the turn /desktop-walkthrough started until a step of that turn found such a HUD
  * - The step's own effort otherwise: also for a Session that the owner file still names after its HUD is gone (the
- *   user quit it from its settings, or it ended with its owner), which works on at its own effort
+ *   user quit it from its settings, or it ended with its owner), which works on at its own effort, and for the rest of
+ *   the command's turn once the walkthrough it found changed hands or lost its HUD (issue 181)
  *
  * @example
  * // The turn of /desktop-walkthrough, before dw go: { effort: 'max' } goes out at 'medium'
  * // An ordinary turn of a Session that owns no walkthrough: { effort: 'max' } stays 'max'
  */
 async function effortBeforeTheHudIsSeen($: EngineInterface, step: TurnStepInput): Promise<TurnStepInput['effort']> {
-  if (M.commandTurn !== step.turnId && !(await isActiveNow($))) return step.effort
+  const active = await isActiveNow($)
+  if (M.commandTurn === step.turnId) {
+    // Before dw go the command's turn is lowered as it is; once a step found this Session owning a live HUD, only while
+    // that still holds: another session's dw go, or the HUD quit from its settings, ends it for the rest of the turn
+    if (active) M.commandTurnOwned = true
+    else if (M.commandTurnOwned) return step.effort
+  } else if (!active) {
+    return step.effort
+  }
   return walkthroughEffort(step.effort, await readEffortSetting($))
 }
 
@@ -805,6 +817,7 @@ async function effortBeforeTheHudIsSeen($: EngineInterface, step: TurnStepInput)
 export function noteTurnStart(turnId: string, isCommandTurn = false) {
   M.turn = turnId
   M.commandTurn = isCommandTurn ? turnId : undefined
+  M.commandTurnOwned = false
   M.finishedLength = 0
   M.arrivingLength = 0
   M.pendingThought = undefined
@@ -817,6 +830,7 @@ export function noteTurnStart(turnId: string, isCommandTurn = false) {
 export function noteTurnComplete() {
   M.turn = undefined
   M.commandTurn = undefined
+  M.commandTurnOwned = false
   M.turnEndedAt = Date.now()
   M.pendingThought = undefined
   const { spinner: _spinner, startedAt: _startedAt, responseLength: _length, effort: _effort, ...rest } = M.live
@@ -999,10 +1013,13 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     const request = readPrompts(e.turnId)
     let textIndex: number | undefined
     let text = ''
-    // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough is read
-    // now: a Session that lost it since the last poll (600 ms at most) sends this step at its own effort
+    // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough, and whether
+    // its HUD's heartbeat is fresh, is read now: a Session that lost it since the last poll (600 ms at most), or whose
+    // HUD was quit since, sends this step at its own effort (issue 181)
     const setting = await readEffortSetting($)
-    const effort = (await ownsWalkthroughNow($)) ? walkthroughEffort(e.effort, setting) : e.effort
+    const active = await isActiveNow($)
+    if (active && e.turnId === M.commandTurn) M.commandTurnOwned = true
+    const effort = active ? walkthroughEffort(e.effort, setting) : e.effort
     // The Spinner line's "thinking with … effort" names the level the step went out with
     if (typeof effort === 'string') setLive({ effort })
     const stream = next(effort === e.effort ? e : { ...e, effort })
