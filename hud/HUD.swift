@@ -1236,14 +1236,12 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// {@link HUD.quitByUser}; `dw start` and `dw end` end the session.
     func hideCursorOverlay() {
         let session = ((try? String(contentsOfFile: adSessionPath, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !session.isEmpty else { return }
+        // The program dw started the HUD with, from scripts/tools: without it nothing is looked up, and nothing runs
+        guard let command = CursorOverlayRule.command(environment: ProcessInfo.processInfo.environment, session: session) else { return }
         let task = Process()
-        // Found through PATH, as `dw` finds it: the HUD inherits the environment of the shell that ran `dw`
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        task.arguments = ["agent-desktop", "cursor-overlay", "disable"]
-        var environment = ProcessInfo.processInfo.environment
-        environment["AGENT_DESKTOP_SESSION"] = session
-        task.environment = environment
+        task.executableURL = URL(fileURLWithPath: command.program)
+        task.arguments = command.arguments
+        task.environment = command.environment
         task.standardOutput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
         try? task.run()
