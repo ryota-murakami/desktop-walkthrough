@@ -15343,6 +15343,48 @@ else
   fail "private_names, no name printed: a name outside ASCII, LC_ALL=C '$names_fold_c' / en_US.UTF-8 '$names_fold_utf8'; a file it cannot read, LC_ALL=C '$names_unread_c' / en_US.UTF-8 '$names_unread_utf8'"
 fi
 
+# Value: protects=issue 204: a commit since the base that adds a file whose path alone holds a name outside ASCII, and
+#   the later commit that takes it out, are both named under any locale: git log prints each path as it is; and a list
+#   with a line that is not UTF-8 fails the step under any locale, naming the list and no name;
+#   fails_when=git log quotes a path outside ASCII ("\303\274..."), so neither commit is named and the step passes; or
+#   a line of the list that is not UTF-8 stops sed part way, so the names after it go unread and the step passes;
+#   why_new=the commits of the cases above hold their names in ASCII paths or in lines, and every list is UTF-8 (the
+#   Codex review of the ship's last round found both);
+#   seam=private_names cut out of scripts/check (names_lint) under LC_ALL=C and en_US.UTF-8, over a repository of the
+#   case's own and the fold case's, with a list of its own;
+#   no_claim=a path whose bytes are not UTF-8
+# Arrange: a repository whose second commit adds a file named after the name outside ASCII, in its other letter case,
+# and whose third commit takes it out again
+names_gone="$scratch/names-gone"
+mkdir -p "$names_gone"
+gitx -C "$names_gone" init -q . && printf 'clean\n' > "$names_gone/a.txt" && gitx -C "$names_gone" add -A \
+  && gitx -C "$names_gone" commit -q -m base
+names_gone_base=$(gitx -C "$names_gone" rev-parse HEAD)
+printf 'x\n' > "$names_gone/$names_lower.txt"
+gitx -C "$names_gone" add -A && gitx -C "$names_gone" commit -q -m 'add a file'
+gitx -C "$names_gone" rm -q "$names_lower.txt" && gitx -C "$names_gone" commit -q -m 'take it out'
+names_gone_commits=$(gitx -C "$names_gone" log --format='commit %h' "$names_gone_base..HEAD" | sort)
+# A list whose first line is not UTF-8, then both names (the fold case's repository holds them in its files)
+printf '\377\376\n%s\nacme-secret\n' "$names_upper" > "$scratch/names-bytes.txt"
+# Act: each under the C locale and a UTF-8 one
+names_gone_c=$(LC_ALL=C names_lint "$names_gone" "$scratch/names-fold.txt" "$names_gone_base")
+names_gone_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_gone" "$scratch/names-fold.txt" "$names_gone_base")
+names_bytes_c=$(LC_ALL=C names_lint "$names_fold" "$scratch/names-bytes.txt" "$names_fold_base")
+names_bytes_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_fold" "$scratch/names-bytes.txt" "$names_fold_base")
+# Assert: both commits and the closing line; the list's line and exit 1, under either locale
+names_gone_wants="$names_gone_commits
+This repository is public: take out each name $scratch/names-fold.txt lists (examples use acme/shop)
+exit 1"
+names_bytes_wants="the list of names to keep out, $scratch/names-bytes.txt, holds a line that is not UTF-8: no name was looked for
+exit 1"
+if [ "$(printf '%s\n' "$names_gone_commits" | wc -l | tr -d ' ')" = 2 ] && [ "$names_gone_c" = "$names_gone_wants" ] \
+  && [ "$names_gone_utf8" = "$names_gone_wants" ] && [ "$names_bytes_c" = "$names_bytes_wants" ] \
+  && [ "$names_bytes_utf8" = "$names_bytes_wants" ]; then
+  pass "scripts/check names the commits that add and take out a file whose path alone holds a name outside ASCII, and fails on a list with a line that is not UTF-8, under any locale, printing no name"
+else
+  fail "private_names: a path outside ASCII in two commits since the base ($(printf '%s' "$names_gone_commits" | tr '\n' ' ')), LC_ALL=C '$names_gone_c' / en_US.UTF-8 '$names_gone_utf8'; a list with a line that is not UTF-8, LC_ALL=C '$names_bytes_c' / en_US.UTF-8 '$names_bytes_utf8'"
+fi
+
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
 # Value: protects=issue 80: dw go is the one start command an agent is given: no message of dw names dw start or dw resume
 #   as a command to run;

@@ -242,8 +242,9 @@ macos26_dark_mode_only() {
 #   under any locale); the step names a file and a line, a commit by its hash, and a count of paths with the command
 #   that lists them, never a name;
 #   fails_when=a name passes in a file, in the index alone, in a commit a later one takes out, in a commit message or
-#   in a path; a list that cannot be read, a tree that is no git repository, a tracked file git grep cannot read or a
-#   git command that fails passes; or the step prints a line, a path or an error of git's that holds a name;
+#   in a path (outside ASCII too, in a commit's diff); a list that cannot be read or holds a line that is not UTF-8, a
+#   tree that is no git repository, a tracked file git grep cannot read or a git command that fails passes; or the
+#   step prints a line, a path or an error of git's that holds a name;
 #   no_claim=GitHub's issues and pull requests (the step reads the checkout), commits already on the base (published),
 #   the commits when HEAD shares none with the base (DW_CHECK_BASE, origin/main by default: it says so), binary files
 #   and pictures, a name in a file's line that matches only by full case folding (ß and SS) or holds a dotted capital
@@ -256,8 +257,13 @@ private_names() {
   { [ -f "$list" ] && [ -r "$list" ]; } || { echo "the list of names to keep out, $list, cannot be read"; return 1; }
   git -C "$root" rev-parse --git-dir > /dev/null 2>&1 || { echo "$root is no git repository: nothing was read"; return 1; }
   tmp=$(mktemp -d) || return 1
-  # One name a line, without the spaces around it; a blank line and a line that begins with # hold none
-  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d' "$list" > "$tmp/names"
+  # One name a line, without the spaces around it; a blank line and a line that begins with # hold none. The list is
+  # read as UTF-8 under any locale: sed stops at a line that is not UTF-8, so the names after it would go unread
+  if ! LC_ALL=en_US.UTF-8 sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d' "$list" \
+    > "$tmp/names" 2> /dev/null; then
+    rm -rf "$tmp"; echo "the list of names to keep out, $list, holds a line that is not UTF-8: no name was looked for"
+    return 1
+  fi
   if [ ! -s "$tmp/names" ]; then rm -rf "$tmp"; echo "skipped: $list holds no name"; return 0; fi
   # Each tracked file, in the work tree and in the index (a staged change the work tree took back): 0 a hit, 1 none.
   # Letter case is set aside as a UTF-8 locale sets it aside, whatever the caller's (C sets it aside in ASCII alone).
@@ -290,9 +296,11 @@ private_names() {
   # The paths are counted, with a command that lists them from the same list in the owner's own shell, in any folder:
   # it names the tree by its absolute path (scripts/check gives '.')
   [ "$paths" = 0 ] || printf '%s\n' "tracked paths that hold a name: $paths (not printed, so this output holds no name; to list them: git -C '$(cd "$root" && pwd)' -c core.quotePath=false ls-files | grep -iF -f <(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' '$list'))" >> "$tmp/found"
-  # Every commit since the base: its message and every line of its diff (a merge's against its first parent)
+  # Every commit since the base: its message and every line of its diff (a merge's against its first parent), each
+  # path as it is: quoted, a path outside ASCII would hold its name in octal escapes
   if fork=$(git -C "$root" merge-base HEAD "$base" 2> /dev/null); then
-    if ! git -C "$root" log --no-color --no-ext-diff -p --diff-merges=first-parent --format='%x01%h%n%B' "$fork..HEAD" > "$tmp/log"; then
+    if ! git -C "$root" -c core.quotePath=false log --no-color --no-ext-diff -p --diff-merges=first-parent \
+      --format='%x01%h%n%B' "$fork..HEAD" > "$tmp/log"; then
       rm -rf "$tmp"; echo "git log could not read the commits of $root since $base"; return 1
     fi
     NAMES="$tmp/names" perl -MEncode -ne "$named"'
