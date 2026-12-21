@@ -14120,7 +14120,8 @@ dark_lint() {
   # shellcheck source=/dev/null
   # git's repository variables are the caller's (a git hook exports GIT_DIR and GIT_INDEX_FILE): unset, git reads the
   # tree's own repository (issue 186)
-  (unset $(git rev-parse --local-env-vars); source "$scratch/dark-mode-only.sh" && macos26_dark_mode_only "$1" 2>&1; printf 'exit %s' "$?")
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    source "$scratch/dark-mode-only.sh" && macos26_dark_mode_only "$1" 2>&1; printf 'exit %s' "$?")
 }
 sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mode-only.sh"
 # Value: protects=issue 80: the HUD is built for macOS 26 and drawn for this Mac alone (Dark Mode, Reduce motion and
@@ -14277,7 +14278,8 @@ tools_lint() {
   # shellcheck source=/dev/null
   # git's repository variables are the caller's (a git hook exports GIT_DIR and GIT_INDEX_FILE): unset, git reads the
   # tree's own repository (issue 186)
-  (unset $(git rev-parse --local-env-vars); source "$scratch/fixed-tools.sh" && fixed_tools "$1" 2>&1; printf 'exit %s' "$?")
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    source "$scratch/fixed-tools.sh" && fixed_tools "$1" 2>&1; printf 'exit %s' "$?")
 }
 sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 # Value: protects=issue 80: only this Mac: no product code looks a program up with command -v, and scripts/dw runs each
@@ -19385,6 +19387,8 @@ fi
 #   seam=the stand-in IDE with session s paused, then running after the resume dw pause sends; the wait shortened to 1 s
 #   inside dw (DEBUG_WAIT_DEFAULT);
 #   no_claim=the real 60 s, and a real IDE's WAIT_FOR_PAUSE
+# DEBUG_WAIT_DEFAULT and DEBUG_WAIT_SLICE are read by dw's debug_wait_sliced, sourced in in_dw
+# shellcheck disable=SC2034
 pause_soon() { DEBUG_WAIT_DEFAULT=1; DEBUG_WAIT_SLICE=1; pause_stand_ins "$@"; }
 # Arrange: session s attached and paused; once resumed it runs, and no session pauses again
 debug_attached
