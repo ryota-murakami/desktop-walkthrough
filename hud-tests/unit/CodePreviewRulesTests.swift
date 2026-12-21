@@ -105,7 +105,8 @@ func codeLinkTests(_ report: TestReport) {
     //   fails_when=a link gets a file from no row of its own (no table, or the clone of another repository), from a
     //   `local.tsv` row that names a directory, or from a clone's file that leaves its folder through a symlink; a
     //   `local.tsv` row whose file is gone does not decide alone, and the clone's file opens instead; a worktree row
-    //   is ignored, comes before `local.tsv`, stands for a branch, a tag or another commit, or is not looked up by
+    //   is ignored, comes before `local.tsv` or before the file the link's Note or page gave (U485 holds that file
+    //   against `local.tsv` and the clone, with no worktree), stands for a branch, a tag or another commit, or is not looked up by
     //   the commit in upper case as written; a worktree whose folder is gone, or whose file leaves its folder,
     //   leaves the link no file while the clone has one; a worktree file that leaves for a folder beside it whose name
     //   begins with the worktree's own opens (a check of the folder's name without its slash), or a worktree whose
@@ -149,6 +150,7 @@ func codeLinkTests(_ report: TestReport) {
         let inTree = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
         let inTreeOfUpperCase = atCommitInUpperCase.localFile(clones: clones, local: "", worktrees: worktrees)
         let explicitOverTree = atCommit.localFile(clones: clones, local: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n", worktrees: worktrees)
+        let ownOverTree = atCommit.localFile(clones: clones, local: "", worktrees: worktrees, own: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n")
         let ofAnotherCommit = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(String(repeating: "f", count: 40))\t\(tree.path)\n")
         let atBranch = link.localFile(clones: clones, local: "", worktrees: "acme/shop@v1\t\(tree.path)\n")
         let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\n")
@@ -174,6 +176,7 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(inTree, treeSource.path, "worktree at the link's commit, before the clone")
         expect.equal(inTreeOfUpperCase, treeSource.path, "worktree for a link whose commit is written in upper case")
         expect.equal(explicitOverTree, dependency.path, "dependency before the worktree")
+        expect.equal(ownOverTree, dependency.path, "the file the link's Note or page gave, before the worktree")
         expect.equal(ofAnotherCommit, source.path, "a worktree row for another commit leaves the clone")
         expect.equal(atBranch, source.path, "a worktree row never stands for a branch or a tag")
         expect.equal(ofRemovedTree, source.path, "a worktree whose folder is gone leaves the clone's file")
