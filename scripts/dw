@@ -1344,8 +1344,9 @@ title_slug() {
 # handbook go. A page it had moved aside comes back under its number when the record has no page of that number,
 # titled by its own heading, and goes when the record has one. A page it cannot put back (the rename fails, or its
 # place holds something) stays where it is, and the sweep ends with 1: removed, it could be the page's only copy
-# (issue 206). Called by record_page and record_clear with the record's lock held and none of their own files made
-# yet, whatever bears these names then is left over, and by resume_record_ready
+# (issue 206). Its callers say so: record_page goes on with its save, record_clear removes nothing, and
+# resume_record_ready refuses the Record. Called by record_page and record_clear with the record's lock held and none of
+# their own files made yet, whatever bears these names then is left over, and by resume_record_ready
 record_sweep() {
   local dir="$1" file nn heading dest kept=0
   for file in "$dir"/pages/.sections.rows.* "$dir"/pages/sections.tsv.part.* "$dir"/pages/.[0-9]*.md.part.* \
@@ -1366,6 +1367,19 @@ record_sweep() {
     rm -f "$file"
   done
   return "$kept"
+}
+
+# The name of the first page a dw set aside that is still in DIR's pages/ (pages/.NN.aside.*): after record_sweep, one
+# it could not put back under its number. Status 1 when there is none. Called by record_page, record_clear and
+# resume_record_ready (issue 206)
+record_aside_left() {
+  local left
+  for left in "$1"/pages/.[0-9]*.aside.*.*; do
+    [ -e "$left" ] || continue
+    printf '%s' "${left##*/}"
+    return 0
+  done
+  return 1
 }
 
 # Take TERM, INT and HUP again, as SIGNALS (trap -p's words) says. Called by record_page and cmd_note where their
@@ -1409,7 +1423,9 @@ record_page() {
   sections="$dir/pages/sections.tsv"
   rows="$dir/pages/.sections.rows.$$"
   hold_lock "$dir/pages/.dw-lock" 8 || return 1
-  record_sweep "$dir"
+  # A page set aside that the sweep could not put back stays, and is said: this save goes on (it does not touch that
+  # page), and dw go refuses the Record until the page is renamed
+  record_sweep "$dir" || echo "dw: $dir/pages holds a page a dw set aside ($(record_aside_left "$dir")) that could not be put back under its number: rename it to NN-<title>.md, or dw go cannot take up the Record" >&2
   # A folder or a link at the page's name would take the page inside it, or write elsewhere
   if ! plain_or_absent "$page"; then
     release_lock 8
@@ -1582,10 +1598,16 @@ record_clear() {
   # the clear before anything is removed, at once and without waiting for the lock
   record_clear_odd "$dir" && return 1
   # A page that an ended dw had moved aside is put back first, so it is archived with the rest: left under its
-  # hidden name it would come back as a page of the cleared record at the next save
+  # hidden name it would come back as a page of the cleared record at the next save. One that cannot be put back stops
+  # the clear before anything is removed: the archive would go without it, and a page of its number after the clear
+  # would replace it
   if [ -d "$dir/pages" ]; then
     hold_lock "$dir/pages/.dw-lock" 8 || return 1
-    record_sweep "$dir"
+    if ! record_sweep "$dir"; then
+      release_lock 8
+      echo "dw: explain --clear: $dir/pages holds a page a dw set aside ($(record_aside_left "$dir")) that could not be put back under its number: rename it to NN-<title>.md, then clear again; nothing was removed" >&2
+      return 1
+    fi
     release_lock 8
   fi
   listed=$(record_pages "$dir")
@@ -7591,16 +7613,14 @@ resume_record_ready() {
     echo "dw go: page ${odd%%$'\t'*} in $dir/pages is ${odd#*$'\t'}, and the panel would come back without it. Fix: rename or remove it, then run dw go $word again." >&2
     return 1
   fi
-  for left in "$dir"/pages/.[0-9]*.aside.*.*; do [ -e "$left" ] && break; left=""; done
-  [ -n "$left" ] || return 0
+  record_aside_left "$dir" > /dev/null || return 0
   hold_lock "$dir/pages/.dw-lock" 8 || return 1
   record_sweep "$dir"
   release_lock 8
-  for left in "$dir"/pages/.[0-9]*.aside.*.*; do
-    [ -e "$left" ] || continue
-    echo "dw go: $dir/pages holds a page a dw set aside (${left##*/}) that could not be put back under its number. Fix: rename it to NN-<title>.md, then run dw go $word again." >&2
+  if left=$(record_aside_left "$dir"); then
+    echo "dw go: $dir/pages holds a page a dw set aside ($left) that could not be put back under its number. Fix: rename it to NN-<title>.md, then run dw go $word again." >&2
     return 1
-  done
+  fi
   return 0
 }
 
