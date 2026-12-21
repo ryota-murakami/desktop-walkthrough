@@ -191,7 +191,7 @@ extension PreviewCheck {
         //   file starts an editor;
         //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
         //   seam=CodePreviews.runningAppIDs lists PhpStorm alone, and CodePreviews.launchEditor, Explainer.open and
-        //   NotePopup.open keep what they were given (hold); local.tsv names a copy of the kept Board.tsx with three
+        //   NotePopup.openLink keep what they were given (hold); local.tsv names a copy of the kept Board.tsx with three
         //   rows added at its top;
         //   no_claim=that an editor starts or that PhpStorm is installed, and a click of the real pointer
         report.test("W61", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, and with no file on this Mac opens the link as the page wrote it") { expect in
