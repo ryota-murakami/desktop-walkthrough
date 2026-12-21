@@ -1178,12 +1178,15 @@ function isCodeLinkHref(href) {
  * Tell the HUD which code link the pointer is on, and where that link is.
  *
  * Why it exists: no hover reaches a page in the HUD (its panel never takes the keyboard), so the HUD
- * says where the pointer is and the page answers with what is there. Called once by the page's main
- * script in the HUD; the function it returns is called through `dwPointer` on every pointer move.
+ * says where the pointer is and the page answers with what is there. A press is reported too: the HUD
+ * decides from it what the click that follows opens, also right after a scroll or a page load, when no
+ * move has told it of the link (issue 218). Called once by the page's main script in the HUD; the
+ * function it returns is called through `dwPointer` on every pointer move.
  *
  * @param post - Sends a message to the HUD: `{type: 'codeLink', href, rect: [left, top, width, height]}`
  *   (plus `values` and `source` when the page declared `@` values for that address) when the link
- *   or its box changed, and `{type: 'codeLink', href: null}` when the pointer left the last one.
+ *   or its box changed, the same with `pressed: true` at every press on a code link, and
+ *   `{type: 'codeLink', href: null}` when the pointer left the last one.
  * @param valuesByAddress - Optional `Map<address, { values, source }>` from {@link drawValues}.
  * @returns `at(x, y)`: the pointer is at that point of the viewport; `at()`: it is gone.
  *
@@ -1209,10 +1212,13 @@ function startCodeLinks(post, valuesByAddress) {
     if (!link) return null;
     const href = link.getAttribute('href');
     if (!isCodeLinkHref(href)) return null;
-    // A link broken over two lines has two boxes: the one the pointer is in is where the link is
-    const box = [...link.getClientRects()].find(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
+    return { link, href, box: boxAt(link, x, y) };
+  }
+
+  /** Where a link is: broken over two lines it has two boxes, and the one the pointer is in counts. */
+  function boxAt(link, x, y) {
+    return [...link.getClientRects()].find(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)
       || link.getBoundingClientRect();
-    return { link, href, box };
   }
 
   function keyOf(href, box) {
@@ -1220,13 +1226,15 @@ function startCodeLinks(post, valuesByAddress) {
     return { rect, key: `${href}\n${rect.join(',')}` };
   }
 
-  function reportLink(link, box) {
+  function reportLink(link, box, pressed = false) {
     const href = link ? link.getAttribute('href') : null;
     if (!isCodeLinkHref(href)) { clearTold(); return; }
     const { rect, key: now } = keyOf(href, box);
-    if (now === told) return;
+    // A press is told also for a link the HUD knows: it has to hear the press itself
+    if (now === told && !pressed) return;
     told = now;
     const message = { type: 'codeLink', href, rect };
+    if (pressed) message.pressed = true;
     if (valuesByAddress && typeof valuesByAddress.get === 'function') {
       const noFragment = href.replace(/#.*$/, '');
       const found = valuesByAddress.get(noFragment) || valuesByAddress.get(noFragment.replace(/\?.*$/, ''));
@@ -1257,6 +1265,15 @@ function startCodeLinks(post, valuesByAddress) {
     if (place) at(place.x, place.y);
     else if (focused) reportLink(focused, focused.getBoundingClientRect());
   }
+
+  // The press a click starts with: the link of the element that was pressed, so that a press by VoiceOver,
+  // which has no place on the page, counts too
+  addEventListener('mousedown', event => {
+    const link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+    if (!link || !isCodeLinkHref(link.getAttribute('href'))) return;
+    place = { x: event.clientX, y: event.clientY };
+    reportLink(link, boxAt(link, place.x, place.y), true);
+  }, { capture: true, passive: true });
 
   // Keyboard or VoiceOver focus on a code link reports it without needing a pointer
   addEventListener('focusin', event => {
@@ -1663,13 +1680,15 @@ function startCodeLinks(post, valuesByAddress) {
       }
     }
   }
+  // Before the diagrams: a press on a code link counts from the moment the text is on screen
+  const codeLinks = handout ? null : startCodeLinks(post, valuesByAddress);
   await renderDiagrams();
   tieTexts(content);
-  // The Handout's controller starts them there; in the HUD its PagePointer says where the pointer is
+  // The Handout's controller starts them there; in the HUD its PagePointer says where the pointer is. After the
+  // diagrams: each one that appears moves the links under a pointer at rest
   if (!handout) {
     const hoverLinks = startHoverLinks({ native: !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dw) });
     // The same pointer tells the HUD which code link it is on (the code preview)
-    const codeLinks = startCodeLinks(post, valuesByAddress);
     window.dwPointer = (x, y) => { hoverLinks.at(x, y); codeLinks.at(x, y); };
     window.dwRecheckCodeLink = () => { codeLinks.recheck(); };
   }
