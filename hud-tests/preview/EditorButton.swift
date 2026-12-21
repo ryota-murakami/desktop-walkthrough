@@ -69,7 +69,8 @@ extension PreviewCheck {
         //   seam=a stand-in app with Devin Desktop's bundle id, started by the check (its launcher writes its arguments
         //   down); local.tsv names a copy of the kept Board.tsx with three rows added at its top; the button's own
         //   press (performClick); the Status bar's line read from the HUD;
-        //   no_claim=a real editor opening the file, and a click of the real pointer
+        //   no_claim=a real editor opening the file, a click of the real pointer, and the buttons of other running
+        //   editors (the press goes to the stand-in's, and only the stand-in is ended)
         report.test("W70", "a press on a Code preview's editor button starts that editor's launcher with the file on this Mac and the matched line, and a launcher that fails is named on the Status bar") { expect in
             // Arrange: no app with that bundle id runs yet; then the stand-in does
             let bundleID = "com.exafunction.windsurf"
@@ -86,12 +87,20 @@ extension PreviewCheck {
             configuration.activates = false
             configuration.addsToRecentItems = false
             NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, _ in }
-            let started = reach(within: 10) { NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleID } }
+            // The stand-in is the app of that bundle id whose bundle is the one made here: a real Devin Desktop that
+            // starts meanwhile is neither waited for nor ended
+            let standIn = {
+                NSWorkspace.shared.runningApplications.first {
+                    $0.bundleIdentifier == bundleID
+                        && $0.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path
+                }
+            }
+            let started = reach(within: 10) { standIn() != nil }
             let folder = scratch + "/stand-in-editor"
             let table = "\(explainDir)/code/local.tsv"
             let copy = "\(folder)/Board-moved.tsx"
             defer {
-                for app in NSWorkspace.shared.runningApplications where app.bundleIdentifier == bundleID { app.forceTerminate() }
+                standIn()?.forceTerminate()
                 try? FileManager.default.removeItem(atPath: table)
                 startOver()
             }
@@ -109,16 +118,18 @@ extension PreviewCheck {
             let arguments = "\(folder)/arguments", fails = "\(folder)/fails"
             try? FileManager.default.removeItem(atPath: arguments)
 
-            // Act: the press, with a launcher that succeeds
+            // Act: the press on the stand-in's button, with a launcher that succeeds (another supported editor that
+            // runs has a button of its own, which is left alone)
             let panel = hover(Fixture.board)
             let buttons = panel?.editorRow.arrangedSubviews.compactMap { $0 as? NSButton } ?? []
-            buttons.first?.performClick(nil)
+            let devin = buttons.first { $0.toolTip == "Devin Desktop で開く" }
+            devin?.performClick(nil)
             let launched = reach(within: 5) { FileManager.default.fileExists(atPath: arguments) }
             let got = (try? String(contentsOfFile: arguments, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
             // Act: the press again, with a launcher that ends with 1
             try? FileManager.default.removeItem(atPath: arguments)
             FileManager.default.createFile(atPath: fails, contents: Data())
-            buttons.first?.performClick(nil)
+            devin?.performClick(nil)
             let failed = reach(within: 5) { FileManager.default.fileExists(atPath: arguments) }
             let said = reach(within: 5) {
                 self.hud.refresh()
@@ -126,7 +137,8 @@ extension PreviewCheck {
             }
 
             // Assert
-            expect.equal(buttons.compactMap(\.toolTip), ["Devin Desktop で開く"], "the preview's editor buttons")
+            expect.isTrue(devin != nil, found: "the preview's editor buttons: \(buttons.compactMap(\.toolTip))",
+                          expected: "one of them Devin Desktop で開く")
             expect.equal(launched, true, "the launcher inside the editor's bundle ran at the press")
             expect.equal(got, ["--goto", "\(resolved):292:1"], "its arguments: the absolute file and the linked row 289, three rows lower")
             expect.equal(failed, true, "the launcher ran at the second press")
