@@ -140,6 +140,8 @@ final class PreviewCheck {
         keepsClearOfTheBar()
         // The reading panels around the previews (Panels.swift: W50 to W56)
         readingPanels()
+        // A press on an editor button, with a stand-in editor the check starts (EditorButton.swift: W70)
+        pressesTheEditorButton()
         // Last: it clears the explainer's pages and writes them back
         closesWithTheClearedPages()
         return nil

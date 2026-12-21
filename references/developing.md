@@ -154,6 +154,7 @@ This section and the next two are the index of the cases, and their tables of id
 | R7 | on screen, while the agent prepares, the dark plate starts where the acting plate started, with no stop button and no border window | the same |
 | N0 | not checked: no screen session (as over ssh) | run it in a logged-in macOS session |
 | N1 | not checked: the window server gives the check's process no captures | allow Screen Recording for the terminal (System Settings, Privacy & Security, Screen & System Audio Recording), and run it again. A capture was also refused once for a moment and allowed a minute later: run it again before changing a setting. What a locked screen gives was not tried: a capture that fails while the permission stands is a failed R0, not N1 |
+| N2 | not checked: Reduce transparency is on, so the bar takes no Liquid Glass (W300) | turn Reduce transparency off for the run (System Settings, Accessibility, Display), or leave it: the rest was checked |
 
 A run that fails after S3, or is not checked, keeps its scratch folder and prints `hud-acting-check: kept <path>` on the line before the counts: the captures, `acting.log` (what the HUD wrote to standard error, Auto Layout complaints included) and `build.log`. A build that fails (S2) prints the compiler's errors instead and leaves no folder; a folder refused at S3 (wrong/missing marker, live HUD, or unsafe settings) is left untouched as it was and is not named as kept. The check program also caps its own lifetime at 270 s (30 s for `--first-launch`), and handles `SIGINT`, `SIGTERM`, `SIGHUP` and crashes by printing one `kept <path>` line and exiting non-zero. `--keep` keeps the folder after a pass too. Reduce Transparency does not stop the check: it reads the setting first and expects the form it selects.
 
@@ -454,7 +455,8 @@ The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 1
 | W187 | a question arriving during the 0.5 s delay cancels a pending handoff. A hidden HUD speaks neither the question nor the handoff | the same |
 | W190 | the hand button, parked strip and notification each pin a replacement Prompt card between ticks, enable its answers, update the Status bar and announce only the new question | the same |
 | W191 | a fully covered sentence does not request a redraw from draw. Removing the hole shows the sentence again | the same |
-| W240 | a live child of `dw wait-user --then` keeps Stop on the Status bar after the turn ends, and a dead child does not | the same |
+| W240 | a live child of `dw wait-user --then` keeps Stop on the Status bar after the turn ends; Stop pressed meanwhile shows `停止中…` and `停止を再送` (on the button, to VoiceOver and in the menu) until the child is gone, then `解除`; and once Stop is cleared, the pid of a child that has exited, still in `bridge/acting`, keeps no Stop | the same |
+| W300 | with Liquid Glass on (`bar.liquidGlass`), the bar's box is the glass's content and its controls stay where they were, the glass's tint follows Stop (running, stopped, running), with captures the `解除` button's white title is drawn over it, and turned off the material and the box are back | the same; with Reduce transparency on it is not checked (N2) |
 | W180 | an input waiting on `応答を待っています…` is settled by a card published after it, and a note's notice ends when a card opens; `status.txt` is not rewritten | the same |
 | W181 | the age mark can take the next row. A sentence too long for the last row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
 | W182 | with `bar.flash` on, two sentences a second apart each flash, the same sentence does not, the age mark does not and does not fade, and the setting off adds no flash; a new sentence flashes in the neutral colour and Stop flashes red | the same |
@@ -586,6 +588,7 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | W58 | a Note opens the linked rows beside it, with the same editor buttons as a page. Copy works, a page change leaves it visible and only pinned code stays when the Note closes | the same |
 | W59 | WebKit reports the next Explainer page while the book button waits for one window list (`Explainer.refreshBookButton`). The HUD starts no second query until the first finishes. |
 | W60 | A hidden Explainer confirms the build without a render mark in `timing/pages/`. An open Explainer leaves the mark. |
+| W70 | a press on a Code preview's editor button, with a stand-in editor the check makes and starts (an app with Devin Desktop's bundle id whose launcher writes down its arguments) and `local.tsv` naming a copy of the kept Board.tsx with three rows added at its top: the launcher inside the app's bundle gets `--goto <the absolute file>:292:1` (line 289, three rows lower); a launcher that ends with 1 makes the Status bar say `Devin Desktop で開けませんでした`. Another app with that bundle id fails the case: quit it |
 
 ## Checks for the layouts
 

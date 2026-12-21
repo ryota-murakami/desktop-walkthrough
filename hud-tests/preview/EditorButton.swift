@@ -1,0 +1,136 @@
+// W70 of the preview check: a press on a Code preview's editor button starts that editor's own launcher with the file
+// on this Mac and the matched line, and says on the Status bar when the launcher fails (issue 173). The editor is a
+// stand-in the check makes and starts: an app with Devin Desktop's bundle id, whose launcher writes down what it got.
+import AppKit
+
+extension PreviewCheck {
+    /// The stand-in editor: an app bundle in the scratch folder with the bundle id of Devin Desktop (an editor the VM and
+    /// the hosted runners lack), its main program an accessory app that runs until it is ended, and its launcher
+    /// (`Contents/Resources/app/bin/devin-desktop`, as `CodeEditor.Launcher.goto` names it) a script that writes its
+    /// arguments, one a line, and exits 1 while a file named `fails` lies beside the bundle.
+    ///
+    /// @returns The bundle's URL, or why it could not be made.
+    func makeStandInEditor() -> Result<URL, StandInError> {
+        let app = URL(fileURLWithPath: "\(scratch)/stand-in-editor/Devin Desktop.app")
+        let contents = app.appendingPathComponent("Contents")
+        let bin = contents.appendingPathComponent("Resources/app/bin")
+        let macOS = contents.appendingPathComponent("MacOS")
+        try? FileManager.default.removeItem(at: app)
+        do {
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+            let plist: [String: Any] = ["CFBundleIdentifier": "com.exafunction.windsurf", "CFBundleName": "Devin Desktop",
+                                        "CFBundleExecutable": "stand-in", "CFBundlePackageType": "APPL", "LSUIElement": true]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+            let source = scratch + "/stand-in-editor/main.swift"
+            try "import AppKit\nNSApplication.shared.setActivationPolicy(.accessory)\nNSApplication.shared.run()\n"
+                .write(toFile: source, atomically: true, encoding: .utf8)
+            let launcher = bin.appendingPathComponent("devin-desktop")
+            let folder = scratch + "/stand-in-editor"
+            try "#!/bin/bash\nprintf '%s\\n' \"$@\" > '\(folder)/arguments'\n[ -e '\(folder)/fails' ] && exit 1\nexit 0\n"
+                .write(to: launcher, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcher.path)
+            let build = Process()
+            build.executableURL = URL(fileURLWithPath: "/usr/bin/swiftc")
+            build.arguments = ["-O", source, "-o", macOS.appendingPathComponent("stand-in").path]
+            build.standardOutput = FileHandle.nullDevice
+            build.standardError = FileHandle.nullDevice
+            try build.run()
+            build.waitUntilExit()
+            guard build.terminationStatus == 0 else { return .failure(.notBuilt) }
+        } catch {
+            return .failure(.notWritten(error.localizedDescription))
+        }
+        return .success(app)
+    }
+
+    /// Why the stand-in editor is not there to press for.
+    enum StandInError: Error, CustomStringConvertible {
+        case notWritten(String), notBuilt, alreadyRunning, notStarted
+        var description: String {
+            switch self {
+            case .notWritten(let why): return "its bundle could not be written (\(why))"
+            case .notBuilt: return "its program did not build (/usr/bin/swiftc)"
+            case .alreadyRunning: return "an app with Devin Desktop's bundle id runs already: quit it first"
+            case .notStarted: return "it did not start within 10 s"
+            }
+        }
+    }
+
+    /// W70 presses the editor button of a preview for a file on this Mac whose linked rows moved three rows down.
+    func pressesTheEditorButton() {
+        // Value: protects=issue 173: a press on a Code preview's editor button starts that running editor's own launcher
+        //   (inside its bundle) with the absolute path of the file on this Mac and the line its linked rows moved to; a
+        //   launcher that fails makes the Status bar say that the editor did not open;
+        //   fails_when=the press starts nothing, a launcher outside the editor's bundle (a lookup on PATH), the link's own
+        //   line instead of the moved one, a relative or unresolved path, or says nothing when the launcher fails;
+        //   why_new=U480 to U482 hold the rules alone, and W58 compares two empty lists where no editor runs;
+        //   seam=a stand-in app with Devin Desktop's bundle id, started by the check (its launcher writes its arguments
+        //   down); local.tsv names a copy of the kept Board.tsx with three rows added at its top; the button's own
+        //   press (performClick); the Status bar's line read from the HUD;
+        //   no_claim=a real editor opening the file, and a click of the real pointer
+        report.test("W70", "a press on a Code preview's editor button starts that editor's launcher with the file on this Mac and the matched line, and a launcher that fails is named on the Status bar") { expect in
+            // Arrange: no app with that bundle id runs yet; then the stand-in does
+            let bundleID = "com.exafunction.windsurf"
+            guard !NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == bundleID }) else {
+                expect.isTrue(false, found: StandInError.alreadyRunning.description, expected: "the stand-in alone with that bundle id")
+                return
+            }
+            let made = makeStandInEditor()
+            guard case .success(let bundle) = made else {
+                if case .failure(let why) = made { expect.isTrue(false, found: "the stand-in editor: \(why)", expected: "a stand-in editor") }
+                return
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = false
+            configuration.addsToRecentItems = false
+            NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, _ in }
+            let started = reach(within: 10) { NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleID } }
+            let folder = scratch + "/stand-in-editor"
+            let table = "\(explainDir)/code/local.tsv"
+            let copy = "\(folder)/Board-moved.tsx"
+            defer {
+                for app in NSWorkspace.shared.runningApplications where app.bundleIdentifier == bundleID { app.forceTerminate() }
+                try? FileManager.default.removeItem(atPath: table)
+                startOver()
+            }
+            guard started else {
+                expect.isTrue(false, found: "the stand-in editor: \(StandInError.notStarted)", expected: "a stand-in editor")
+                return
+            }
+            startOver()
+            _ = showPage(1)
+            let kept = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+            try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
+            let resolved = URL(fileURLWithPath: copy).resolvingSymlinksInPath().path
+            let key = "acme/shop@\(Fixture.commit):src/board/Board.tsx"
+            try? "\(key)\t\(copy)\n".write(toFile: table, atomically: true, encoding: .utf8)
+            let arguments = "\(folder)/arguments", fails = "\(folder)/fails"
+            try? FileManager.default.removeItem(atPath: arguments)
+
+            // Act: the press, with a launcher that succeeds
+            let panel = hover(Fixture.board)
+            let buttons = panel?.editorRow.arrangedSubviews.compactMap { $0 as? NSButton } ?? []
+            buttons.first?.performClick(nil)
+            let launched = reach(within: 5) { FileManager.default.fileExists(atPath: arguments) }
+            let got = (try? String(contentsOfFile: arguments, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+            // Act: the press again, with a launcher that ends with 1
+            try? FileManager.default.removeItem(atPath: arguments)
+            FileManager.default.createFile(atPath: fails, contents: Data())
+            buttons.first?.performClick(nil)
+            let failed = reach(within: 5) { FileManager.default.fileExists(atPath: arguments) }
+            let said = reach(within: 5) {
+                self.hud.refresh()
+                return self.hud.label.stringValue.contains("Devin Desktop で開けませんでした")
+            }
+
+            // Assert
+            expect.equal(buttons.compactMap(\.toolTip), ["Devin Desktop で開く"], "the preview's editor buttons")
+            expect.equal(launched, true, "the launcher inside the editor's bundle ran at the press")
+            expect.equal(got, ["--goto", "\(resolved):292:1"], "its arguments: the absolute file and the linked row 289, three rows lower")
+            expect.equal(failed, true, "the launcher ran at the second press")
+            expect.equal(said, true, "the Status bar said Devin Desktop で開けませんでした once the launcher ended with 1")
+        }
+    }
+}
