@@ -15132,14 +15132,16 @@ sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 #   handout/, explainer/ or packages/*/src, as it did in all but the first two; command -v after $#, ${#x} or a URL with
 #   a # in scripts/dw, after a URL or a closed block comment on its line in TS; command -V, type -P, and /usr/bin/env as
 #   the program a Swift file runs (issue 189); a test of a fixed path put back in scripts/dw (-x, -f, -e, -s, -r, -L,
-#   with braces, [[ ]] and test too; after elif, in a brace group, after a case pattern, after time, in backticks, after
-#   an assignment, after && inside [[ ]] and inside \( \) of [ ] too) or in scripts/dw-bench passes; a scripts/dw or a
+#   bash's -a, with braces, [[ ]] and test too; after elif, in a brace group, after a case pattern, after time, in
+#   backticks, after an assignment, after && inside [[ ]], after ! and inside \( \) of [ ] too) or in scripts/dw-bench
+#   passes; a scripts/dw or a
 #   scripts/dw-bench that does not read scripts/tools passes; a tree that is no git repository or holds a file that
 #   cannot be read passes; or the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code,
 #   the inner lines of a /* */ and of a <!-- --> comment) or a test of a fixed path, on a test (*.test.ts, *.test.tsx,
 #   *.spec.ts, *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the
 #   HUD's own program), on an option before a fixed path (pgrep -f, readlink -f; in a $( ) or backticks inside [ ] or
-#   [[ ]] too), on a string test of one (-n), on a loop that tests each path of a list, or on this repository; or
+#   [[ ]] too), on a string test of one (-n, and the -a that joins two tests in [ ]), on a loop that tests each path
+#   of a list, or on this repository; or
 #   scripts/check no longer runs the step. Each line the step must pass names command -v and a word, as code does, so
 #   the step names that line once any one of its skips is gone;
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
@@ -15188,6 +15190,8 @@ done
 printf '%s\n' 'if [ -n "$(pgrep -f "$PHPSTORM_BIN")" ]; then :; fi' '[[ "$(readlink -f "$AGENT_DESKTOP_BIN")" == /opt/* ]]' \
   'while [ -z "`pgrep -f "$PHPSTORM_BIN"`" ]; do sleep 1; done' 'test -n "`readlink -f "$AGENT_DESKTOP_BIN"`" && echo linked' \
   >> "$scratch/tools-clean/scripts/dw"
+# The -a that joins two tests in [ ]: the path after it is a string test, as -n is
+printf '%s\n' '[ -n "$JQ_BIN" -a "$GH_BIN" ] || exit 2' >> "$scratch/tools-clean/scripts/dw"
 printf '%s\n' 'jq_path=$(command -v jq)' 'echo $# ; command -v jq' 'echo ${#x} ; command -v jq' \
   'curl https://a.example/b#c; command -v jq' 'command -V jq' 'gh_path=$(type -P gh)' >> "$scratch/tools-lookup/scripts/dw"
 printf '%s\n' "const u = 'https://a.example/x'; run('command -v jq')" > "$scratch/tools-lookup/hooks/url.ts"
@@ -15211,6 +15215,9 @@ printf '%s\n' 'if false; then :; elif [ -x "$JQ_BIN" ]; then echo jq; fi' '{ [ -
   'found=`[ -x "$GH_BIN" ] && echo yes`' 'LC_ALL=C [ -x "$JQ_BIN" ] && echo jq' \
   '[[ -n "$JQ_BIN" && -x "$JQ_BIN" ]] && echo jq' '[ \( -x "$GH_BIN" \) ] && echo gh' \
   'case "$ide" in (zed)[ -x "$JQ_BIN" ] && echo zed ;; esac' >> "$scratch/tools-tested/scripts/dw"
+# bash's -a file test (a file that exists): in [[ ]], after ! in [ ], and in test
+printf '%s\n' '[[ -a "$JQ_BIN" ]] && echo there' 'if [ ! -a "$GH_BIN" ]; then exit 1; fi' 'test -a "$PHPSTORM_BIN" || exit 1' \
+  >> "$scratch/tools-tested/scripts/dw"
 printf '%s\n' '[ -x "$CLAUDE_BIN" ] || exit 3' >> "$scratch/tools-tested/scripts/dw-bench"
 printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-unreadable/hud/Locked.swift"
 printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-dw-unread/scripts/dw"
@@ -15270,6 +15277,9 @@ scripts/dw:20:LC_ALL=C [ -x "$JQ_BIN" ] && echo jq
 scripts/dw:21:[[ -n "$JQ_BIN" && -x "$JQ_BIN" ]] && echo jq
 scripts/dw:22:[ \( -x "$GH_BIN" \) ] && echo gh
 scripts/dw:23:case "$ide" in (zed)[ -x "$JQ_BIN" ] && echo zed ;; esac
+scripts/dw:24:[[ -a "$JQ_BIN" ]] && echo there
+scripts/dw:25:if [ ! -a "$GH_BIN" ]; then exit 1; fi
+scripts/dw:26:test -a "$PHPSTORM_BIN" || exit 1
 scripts/dw-bench:4:[ -x "$CLAUDE_BIN" ] || exit 3
 '"${tools_rule}"'
 exit 1' ] \
