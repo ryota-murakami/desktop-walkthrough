@@ -731,6 +731,125 @@ else
   fail "the HUD's digest under the default IFS and under IFS=newline (exit $code): '$out', expected 'taken|same'"
 fi
 
+# A checkout of its own under folder DIR for the Handout renderer: a copy of this repository's handout/*.swift, every
+# file dated 2001, so older than any renderer a case builds. Prints DIR
+handout_checkout() {
+  mkdir -p "$1/handout" && cp handout/*.swift "$1/handout/" && touch -t 200101010101 "$1"/handout/*.swift
+  printf '%s' "$1"
+}
+
+# dw's own handout_renderer (in_dw stands in for it) building into the case's state folder, with a swiftc of the case's
+# own that writes which checkout it built from and counts its builds in builds. Then "$@"
+with_renderer_build() {
+  eval "$(sed -n '/^handout_renderer() {$/,/^}$/p' "$scratch/dwlib")"
+  # Read by dw's functions sourced in in_dw: the renderer's path
+  # shellcheck disable=SC2034
+  HANDOUT_BIN="$DW_HOME/bin/HandoutRenderer"
+  swiftc() { printf 'built from %s\n' "$SKILL_DIR" > "${!#}"; chmod +x "${!#}"; printf '%s\n' "${SKILL_DIR##*/}" >> "$DW_HOME/builds"; }
+  "$@"
+}
+
+# Value: protects=issue 192: the Handout renderer built from one checkout's handout/*.swift is built again by another
+#   checkout whose sources differ, though every file of the other is older than the renderer; the same sources build
+#   once, under another locale and in another folder whose files are newer; a renderer without a digest beside it (one
+#   a dw from before issue 192 built, as the one built for macOS 15 before #187) is built again once; other swiftc flags
+#   build it again, once;
+#   fails_when=dw takes the renderer for current by file times (a renderer of other sources, or of other flags, stays
+#   in use), or builds it at every export;
+#   why_new=the cases above build the HUD's program; seam=SKILL_DIR set to scratch checkouts, HANDOUT_SWIFTC_FLAGS set to
+#   another target once, and a swiftc of the case's own; no_claim=what the real Swift compiler builds
+renderer_per_checkout() {
+  # Arrange: checkout A builds the renderer
+  SKILL_DIR="$1"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  # Act: checkout B, whose files are all older than the renderer and one of them different; then again under C and
+  # under a UTF-8 locale
+  SKILL_DIR="$2"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=en_US.UTF-8; handout_renderer ) 2>/dev/null || return 1
+  # The same sources in another folder, every file newer than the renderer
+  SKILL_DIR="$3"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  # A renderer with no digest beside it, as a dw from before issue 192 left it, twice
+  rm -f "$HANDOUT_BIN.sources"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  # The flags of a later dw, twice. Read by dw's functions sourced in in_dw
+  # shellcheck disable=SC2034
+  HANDOUT_SWIFTC_FLAGS=(-O -target arm64-apple-macos27.0 -swift-version 5)
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  printf '%s|%s' "$(tr '\n' ' ' < "$DW_HOME/builds")" "$(cat "$HANDOUT_BIN")"
+}
+renderer_a=$(handout_checkout "$scratch/renderer-a")
+renderer_b=$(handout_checkout "$scratch/renderer-b")
+printf '// checkout B differs\n' >> "$renderer_b/handout/main.swift"
+touch -t 200101010101 "$renderer_b/handout/main.swift"
+renderer_b_copy="$scratch/renderer-b-copy"
+mkdir -p "$renderer_b_copy" && cp -R "$renderer_b/handout" "$renderer_b_copy/" && touch -t 203701010000 "$renderer_b_copy"/handout/*.swift
+DW_HOME="$scratch/renderer-per-checkout" in_dw with_renderer_build renderer_per_checkout "$renderer_a" "$renderer_b" "$renderer_b_copy"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "renderer-a renderer-b renderer-b-copy renderer-b-copy |built from $renderer_b_copy" ]; then
+  pass "dw builds the Handout renderer again for a checkout whose handout/*.swift differ though every file is older, for a renderer with no digest and for other flags, each once, and the same sources once in any locale or folder"
+else
+  fail "the Handout renderer across checkouts (exit $code): '$out', expected 'renderer-a renderer-b renderer-b-copy renderer-b-copy |built from $renderer_b_copy'"
+fi
+
+# Value: protects=issue 192: the renderer's build keeps the HUD's rules: a digest that cannot be taken (a source it
+#   cannot read) or cannot be written (a folder where it goes) ends handout_renderer with 1, writes no digest and leaves
+#   the reason in handout-build.log, where cmd_handout sends the user; a source that changes while swiftc runs leaves
+#   the renderer without a digest, and the next export builds it again;
+#   fails_when=such a build ends with 0 (cmd_handout then runs a renderer of other sources), writes a digest of other
+#   sources, or the log is empty;
+#   why_new=renderer_per_checkout builds sources it can read; seam=scratch checkouts (one with main.swift of mode 000),
+#   a folder where the digest goes, and a swiftc of the case's own (in one row it edits a source while it runs);
+#   no_claim=why a real file cannot be read or written
+# Value (coverage audit of /gstack-ship, a digest that cannot be taken after swiftc): protects=issue 192: a renderer
+#   build whose digest cannot be taken again once swiftc is done (handout/ gone meanwhile) ends handout_renderer with
+#   1, leaves the renderer without a digest and says why in handout-build.log, the one place cmd_handout sends the
+#   user; fails_when=swift_build's status 4 leaves no reason in the log (hud_build says a line of its own for it, so
+#   build_digest_gone_after still passes), or handout_renderer takes that status for a build that went well;
+#   why_new=the rows above fail the digest before swiftc or its write, and build_digest_gone_after reads hud_build's
+#   line, not the log; seam=none (a swiftc of the case's own that moves handout/ away, as build_digest_gone_after does
+#   with hud/); no_claim=why a real folder goes or cannot be read
+renderer_digest_failures() {
+  local built
+  SKILL_DIR="$2"
+  case "$1" in
+    not-written) mkdir -p "$HANDOUT_BIN.sources" ;;
+    changed) swiftc() { printf '// edited during the build\n' >> "$SKILL_DIR/handout/main.swift"; printf 'built' > "${!#}"; chmod +x "${!#}"; echo build >> "$DW_HOME/builds"; } ;;
+    gone-after) swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; echo build >> "$DW_HOME/builds"; mv "$SKILL_DIR/handout" "$SKILL_DIR/handout-gone"; } ;;
+  esac
+  # Act
+  handout_renderer 2>/dev/null
+  built=$?
+  [ "$1" != changed ] || handout_renderer 2>/dev/null
+  printf '%s|%s|%s|%s' "$built" "$(cat "$DW_HOME/builds" 2>/dev/null | grep -c .)" "$([ -f "$HANDOUT_BIN.sources" ] && echo digest || echo 'no digest')" \
+    "$(tr '\n' ' ' < "$DW_HOME/handout-build.log" 2>/dev/null)"
+}
+unreadable_renderer=$(handout_checkout "$scratch/renderer-unreadable")
+chmod 000 "$unreadable_renderer/handout/main.swift"
+DW_HOME="$scratch/renderer-unreadable-home" in_dw with_renderer_build renderer_digest_failures unreadable "$unreadable_renderer"
+renderer_unreadable="$code:$out"
+chmod 644 "$unreadable_renderer/handout/main.swift"
+DW_HOME="$scratch/renderer-not-written" in_dw with_renderer_build renderer_digest_failures not-written "$(handout_checkout "$scratch/renderer-c")"
+renderer_not_written="$code:$out"
+# A checkout whose handout/ goes while swiftc runs
+gone_renderer=$(handout_checkout "$scratch/renderer-gone")
+DW_HOME="$scratch/renderer-gone-home" in_dw with_renderer_build renderer_digest_failures gone-after "$gone_renderer"
+renderer_gone_after="$code:$out"
+DW_HOME="$scratch/renderer-changed" in_dw with_renderer_build renderer_digest_failures changed "$(handout_checkout "$scratch/renderer-d")"
+# Assert
+if [ "$renderer_unreadable" = "0:1|0|no digest|the digest of $unreadable_renderer/handout/*.swift could not be taken (md5) " ] \
+  && [[ "$renderer_not_written" == "0:1|1|no digest|"*"HandoutRenderer.sources: Is a directory "* ]] \
+  && [ "$renderer_gone_after" = "0:1|1|no digest|the digest of $gone_renderer/handout/*.swift could not be taken again after the build (md5) " ] \
+  && [ "$code:$out" = "0:0|2|no digest|" ]; then
+  pass "a renderer build whose digest cannot be taken, before swiftc or after it, or written ends with 1 and says why in handout-build.log, and one whose source changed during the build is built again at the next export"
+else
+  fail "the renderer's build with a digest that cannot be taken or written, or a source changed during it: unreadable '$renderer_unreadable' | not written '$renderer_not_written' | gone after swiftc '$renderer_gone_after' | changed '$code:$out'"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session;
@@ -1119,6 +1238,151 @@ else
   fail "dw go with standard error closed on pages without a journal (exit $code): $out"
 fi
 
+# Value: protects=issue 169: a start under a name never takes a folder that holds pages for a new Record: dw start
+#   --name ends with 1, before it touches the running walkthrough, on a whole Record, on one named with --pages-of
+#   another folder, on a folder whose only page a dw left aside, and on one that gets a page while the HUD is built;
+#   every page of the Record stays as it was; dw go still takes the Record up, and starts a new one under a new name;
+#   fails_when=the journal alone makes the folder a new Record (page 1 of the new walkthrough takes the place of the
+#   Record's page 1), --pages-of skips the refusal, a page set aside is put back and replaced by the next save, or the
+#   folder is looked at before the build alone;
+#   why_new=go_pages_without_journal refuses pages without a journal; seam=cmd_start and cmd_go with start_stand_ins,
+#   the build counted (in one row it saves a page into the folder, as a prepared step of the running walkthrough could),
+#   a running walkthrough whose owner is sess-running; no_claim=the HUD and the session (start_stand_ins stand in)
+# Value (coverage audit of /gstack-ship, bridge.lock held): protects=issue 169: a start under a name over a Record ends
+#   with 1 and the Record's line at once while another dw holds bridge.lock: the folder is looked at before the lock is
+#   asked for, so the agent reads the fix (dw go) and not the lock's "run the command again"; fails_when=that look moves
+#   behind hold_lock: the start waits for the lock (10 s at most) and gives the lock's line, and the retry it asks for
+#   is refused all the same; why_new=the rows above run with bridge.lock free, where a look under the lock gives the
+#   same line and the same one build; seam=none (hold_like_another_dw holds bridge.lock; DW_LOCK_WAIT=0, so a start that
+#   asks for the lock first gives up at once); no_claim=none beyond protects
+# Value (coverage audit of /gstack-ship, dw go over a page set aside): protects=issue 169 (engineering review): dw go
+#   ends with 1 and the line of pages without a journal, before the build and the running walkthrough, on a folder whose
+#   only page a dw left aside (pages/.01.aside.*) and that has no journal.md; fails_when=the look for pages set aside or
+#   half cleared serves start and record alone: dw go writes journal.md and README.md there, and the save of its page 1
+#   puts the page set aside back under 01 and replaces it; why_new=go_pages_without_journal gives dw go listed and odd
+#   pages, and the rows above give the page set aside to dw start alone; seam=none (cmd_go as the rows below run it);
+#   no_claim=none beyond protects
+named_start_over_pages() {
+  local statuses before after holder
+  doctor_tools() { :; }
+  go_checks() { :; }
+  hud_build() {
+    echo build >> "$DW_HOME/reached"
+    [ ! -e "$DW_HOME/page-during-build" ] || printf '# 途中\n' > "$RECORDS/late/pages/01-途中.md"
+  }
+  # Arrange: a running walkthrough, a whole Record, an empty folder, a folder whose only page a dw set aside, and a
+  # Record with no page yet
+  mkdir -p "$BRIDGE" "$DW_HOME/empty" "$RECORDS/aside/pages" "$RECORDS/late/pages"
+  printf 'sess-running' > "$BRIDGE/owner"
+  two_page_record whole > /dev/null
+  printf '# 一枚目\n' > "$RECORDS/aside/pages/.01.aside.4242.0"
+  printf '# 記録：late\n' > "$RECORDS/late/journal.md"
+  before=$(cd "$RECORDS/whole" && md5 -r journal.md pages/*)
+  # Act
+  cmd_start --name whole 2> "$DW_HOME/whole.err"
+  statuses=$?
+  # The same start while another dw holds bridge.lock. The holder's wait for its lock sleeps for real: in_dw's sleep
+  # returns at once, and a start that asked for the lock first could then take it before the holder
+  holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$BRIDGE/bridge.lock")
+  DW_LOCK_WAIT=0 cmd_start --name whole 2> "$DW_HOME/lock-held.err"
+  statuses="$statuses $?"
+  kill "$holder" 2> /dev/null
+  cmd_start --name whole --pages-of "$DW_HOME/empty" 2> "$DW_HOME/pages-of.err"
+  statuses="$statuses $?"
+  cmd_start --name aside 2> "$DW_HOME/aside.err"
+  statuses="$statuses $?"
+  cmd_go aside > "$DW_HOME/go-aside" 2>&1
+  statuses="$statuses $?"
+  touch "$DW_HOME/page-during-build"
+  cmd_start --name late 2> "$DW_HOME/late.err"
+  statuses="$statuses $?"
+  rm -f "$DW_HOME/page-during-build"
+  after=$(cd "$RECORDS/whole" && md5 -r journal.md pages/*)
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$statuses" "$(cat "$DW_HOME/whole.err")" "$(cat "$DW_HOME/lock-held.err")" \
+    "$(cat "$DW_HOME/pages-of.err")" "$(cat "$DW_HOME/aside.err")" "$(cat "$DW_HOME/go-aside")" \
+    "$(cat "$DW_HOME/late.err")" "$(grep -c build "$DW_HOME/reached" 2>/dev/null)" "$(cat "$BRIDGE/owner")" \
+    "$([ "$before" = "$after" ] && echo 'pages as they were' || echo 'pages changed')"
+  # Act: the way back into the Record, and a new Record under a new name
+  cmd_go whole > "$DW_HOME/go-whole" 2>&1
+  statuses=$?
+  cmd_go fresh > "$DW_HOME/go-fresh" 2>&1
+  printf '%s %s|%s|%s' "$statuses" "$?" "$(grep -o "^resumed:  [0-9]* page(s) back in the explainer" "$DW_HOME/go-whole")" "$(grep '^record:' "$DW_HOME/go-fresh")"
+}
+DW_HOME="$scratch/named-start" DW_CONFIG="$scratch/named-start-config" in_dw start_stand_ins named_start_over_pages
+named_records="$scratch/named-start-config/walkthroughs"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 1 1|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw go: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw start: $named_records/late is a Record with pages. Fix: run dw go late to take it up, or use another name.|1|sess-running|pages as they were
+0 0|resumed:  2 page(s) back in the explainer|record:   $named_records/fresh" ]; then
+  pass "a start under a name ends with 1 on a folder that holds pages (a Record, also at once while another dw holds bridge.lock, with --pages-of, a page set aside, a page saved during the build) and leaves it and the running walkthrough alone; dw go refuses the page set aside too, before the build, and still takes the Record up"
+else
+  fail "a start under a name over a folder with pages (exit $code): '$out'"
+fi
+
+# Value: protects=issue 169: dw record never names the running walkthrough's record after a folder that holds another
+#   walkthrough's pages: on pages without a journal, on a whole Record that is not the one being recorded, and on a
+#   folder whose only page a dw left aside, it ends with 1 and writes nothing (no journal.md or README.md there, the
+#   pointers to the running and the last record as they were); the Record being recorded is still named again;
+#   fails_when=dw record writes a journal into the folder and points the walkthrough at it, and the panel's next page
+#   takes the place of the folder's page of that number;
+#   why_new=the dw record cases name new folders or the record being recorded; seam=cmd_record with a panel of one page
+#   and a record being recorded; no_claim=a folder that holds no pages (out of scope)
+# Value (pre-landing review of /gstack-ship, the record named in another spelling, and after dw end): protects=issue
+#   169: dw record names the Record being recorded again when the name spells its folder another way (CURRENT for
+#   current: APFS takes both for one folder, as it does Japanese names in another Unicode form); with none being
+#   recorded (dw end removed record_dir and kept last_record), it refuses that Record like any folder with pages, so a
+#   panel cleared or holding another record's pages never saves its page 1 over the Record's page 1;
+#   fails_when=the record being recorded is told from another walkthrough's folder by its path string, or dw record
+#   takes last_record (or any record) for the walkthrough's own when none is recorded; why_new=the row above names the
+#   record with its exact spelling while it records; seam=none (record_dir removed as dw end removes it);
+#   no_claim=a file system that tells the two spellings apart (not this Mac's)
+# Value (coverage audit of /gstack-ship, a page half cleared): protects=issue 169 (engineering review): dw record also
+#   ends with 1 and writes nothing on a folder whose only page a clear that was ended left half cleared
+#   (pages/.1.clearing.<pid>); fails_when=the look for pages set aside or half cleared loses its .clearing.* pattern
+#   (dropped or mistyped): the running walkthrough is named after that folder; why_new=the rows above hold listed pages
+#   or a page set aside, and no case gives record_folder_taken a page half cleared; seam=none; no_claim=the name
+#   record_clear gives that file (the row writes .1.clearing.4242 itself: a rename there is not caught)
+record_over_other_pages() {
+  local name statuses=""
+  # Arrange: the walkthrough records into current, with one page in its panel
+  mkdir -p "$EXPLAIN/pages" "$RECORDS/current/pages" "$RECORDS/loose/pages" "$RECORDS/aside/pages" "$RECORDS/clearing/pages"
+  printf '{"current":1,"pages":[{"n":1,"title":"一枚目","step":"","file":"pages/001.html"}]}\n' > "$EXPLAIN/index.json"
+  printf '# 一枚目\n' > "$EXPLAIN/pages/001.md"
+  printf '# 記録：current\n' > "$RECORDS/current/journal.md"
+  printf '%s' "$RECORDS/current" > "$DW_HOME/record_dir"
+  printf '%s' "$RECORDS/current" > "$DW_HOME/last_record"
+  # Pages without a journal, a whole Record, a page a dw set aside, and one a clear that was ended left half cleared
+  printf '# 別の一枚目\n' > "$RECORDS/loose/pages/01-別の一枚目.md"
+  two_page_record other > /dev/null
+  printf '# 別の一枚目\n' > "$RECORDS/aside/pages/.01.aside.4242.0"
+  printf '# 別の一枚目\n' > "$RECORDS/clearing/pages/.1.clearing.4242"
+  # Act
+  for name in loose other aside clearing; do
+    cmd_record "$name" > /dev/null 2>> "$DW_HOME/refusals"
+    statuses="$statuses$? "
+  done
+  printf '%s|%s|%s|%s|%s|%s' "$statuses" "$(tr '\n' ';' < "$DW_HOME/refusals")" \
+    "$(ls -A "$RECORDS/loose" | tr "\n" " ")/$(ls -A "$RECORDS/aside" | tr "\n" " ")/$(ls -A "$RECORDS/clearing" | tr "\n" " ")" \
+    "$(cat "$RECORDS/other/journal.md")" "$(cat "$DW_HOME/record_dir")|$(cat "$DW_HOME/last_record")" \
+    "$(ls "$RECORDS/current/pages" | tr '\n' ' ')"
+  # Act: the Record being recorded, named again, saves the panel's page
+  cmd_record current > /dev/null 2>&1
+  printf '|%s|%s' "$?" "$(ls "$RECORDS/current/pages" | tr '\n' ' ')"
+  # Act: the same Record named in another spelling of its folder's name, then again after dw end (record_dir removed)
+  cmd_record CURRENT > /dev/null 2> "$DW_HOME/other-spelling"
+  printf '|%s|%s' "$?" "$(cat "$DW_HOME/other-spelling")"
+  rm -f "$DW_HOME/record_dir"
+  cmd_record current > /dev/null 2>&1
+  printf '|%s|%s' "$?" "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
+}
+DW_HOME="$scratch/record-over" DW_CONFIG="$scratch/record-over-config" in_dw record_over_other_pages
+over_records="$scratch/record-over-config/walkthroughs"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 |dw record: $over_records/loose holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/aside holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/clearing holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;|pages /pages /pages |# 記録：other|$over_records/current|$over_records/current||0|01-一枚目.md sections.tsv |0||1|no record_dir" ]; then
+  pass "dw record ends with 1 and writes nothing on a folder that holds another walkthrough's pages (with or without a journal, a page set aside or one half cleared, or after dw end), and still names the Record being recorded, also in another spelling of its folder's name"
+else
+  fail "dw record over another walkthrough's pages (exit $code): '$out'"
+fi
+
 # Value: protects=issue 80: dw timing counts a command from its dw.in to its own dw.out: the checks dw go leaves
 #   running behind it add no line; fails_when=the checks' subshell writes dw.out at its own end: a second dw.out
 #   then closes whichever command runs when the checks finish;
@@ -1133,7 +1397,7 @@ go_checks_timing() {
   echo gen-1 > "$BRIDGE/watch.gen"
   timing_command_begin
   # Act: the checks run behind the command and end before it does
-  go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   wait $!
   timing_command_end
   cut -f2 "$TIMING/dw.tsv" | tr '\n' ' '
@@ -1191,7 +1455,7 @@ go_checks_past_the_limit() {
   perl -e '$0 = shift; sleep 30' "${stand_in}0" </dev/null >/dev/null 2>&1 &
   other_run=$!
   # Act: the checks behind dw go, under a watchdog: a go_checks that waits for ever fails the case, not the run
-  DW_GO_CHECK_LIMIT=1 go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  DW_GO_CHECK_LIMIT=1 go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   checks=$!
   for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
@@ -1239,7 +1503,7 @@ ide_check_past_the_limit() {
   mkdir -p "$BRIDGE"
   echo gen-1 > "$BRIDGE/watch.gen"
   # Act: the checks behind dw go, under a watchdog of 25 s: a go_checks that waits for ever fails the case, not the run
-  go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   checks=$!
   for ((i = 0; i < 500; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
@@ -1287,7 +1551,7 @@ EOF
   # shellcheck disable=SC2034
   CLAUDE_BIN="$DW_HOME/claude"
   # Act: the checks behind dw go, under a watchdog: a go_checks that waits for ever fails the case, not the run
-  DW_GO_CHECK_LIMIT=1 go_checks gen-1 </dev/null >/dev/null 2>&1 &
+  DW_GO_CHECK_LIMIT=1 go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1 &
   checks=$!
   for ((i = 0; i < 200; i++)); do kill -0 "$checks" 2>/dev/null || break; /bin/sleep 0.05; done
   if kill -0 "$checks" 2>/dev/null; then
@@ -1333,7 +1597,7 @@ go_checks_doctor_status() {
   mkdir -p "$BRIDGE"
   echo gen-1 > "$BRIDGE/watch.gen"
   # Act
-  go_checks gen-1 </dev/null >/dev/null 2>&1
+  go_checks gen-1 "$(session_id)" </dev/null >/dev/null 2>&1
   tr '\n' ';' < "$DW_HOME/go-report"
 }
 DW_HOME="$scratch/go-checks-missing" in_dw go_checks_doctor_status missing
@@ -1404,6 +1668,113 @@ if [ "$code" = 0 ] && [ "$out" = "0|0|0|⚠ from dw go: the doctor, windows and 
   pass "dw go's next command in the walkthrough's session says once, 30 s after dw go, that its checks wrote no report, and nothing before, after a report, of another walkthrough or in another session"
 else
   fail "a dw go whose checks write no report (exit $code): '$out'"
+fi
+
+# Value: protects=issue 194: the warnings of the checks behind dw go reach the session that ran dw go: a command of no
+#   session (a dw doctor run in Terminal) and one of another session leave go-notice in place, the walkthrough
+#   session's next command says them once, and a go-notice of an earlier walkthrough goes without a word;
+#   fails_when=go_notice takes go-notice for any command (the warnings go to a Terminal's standard error and the agent
+#   never sees them), puts it back for its own session too, or puts back or says a warning of an earlier walkthrough
+#   (a command of another session can take the file just before a dw go removes it, and put it back after);
+#   why_new=the cases above call go_notice in the session that ran go_checks; seam=cmd_go with start_stand_ins and dw's
+#   own go_checks, its doctor, window list and IDE check stood in for, the tool paths not checked, then go_notice under
+#   CLAUDE_CODE_SESSION_ID '', sess-other and sess-go; no_claim=what dw doctor checks
+go_notice_per_session() {
+  local i
+  doctor_tools() { :; }
+  cmd_doctor() { echo '✗ clipboard helper unavailable (same postinstall fix)'; return 1; }
+  cmd_windows() { echo w-1; }
+  doctor_debug() { :; }
+  cmd_go "$1" > /dev/null || return 1
+  # The checks run behind dw go: their report comes within 10 s
+  for ((i = 0; i < 200; i++)); do [ -f "$DW_HOME/go-report" ] && break; /bin/sleep 0.05; done
+  [ -f "$DW_HOME/go-report" ] || { echo "the checks behind dw go wrote no report"; return 1; }
+  # Act: a command of no session, one of another session, then the walkthrough's session twice
+  CLAUDE_CODE_SESSION_ID='' go_notice 2> "$DW_HOME/no-session"
+  CLAUDE_CODE_SESSION_ID=sess-other go_notice 2> "$DW_HOME/other-session"
+  [ -f "$DW_HOME/go-notice" ] || { echo "go-notice went in another session: $(cat "$DW_HOME/no-session" "$DW_HOME/other-session")"; return 1; }
+  go_notice 2> "$DW_HOME/own"
+  go_notice 2> "$DW_HOME/again"
+  # A go-notice of an earlier walkthrough, as a command of another session puts it back after the next dw go
+  printf 'gen-earlier sess-go\n✗ a warning of an earlier walkthrough\n' > "$DW_HOME/go-notice"
+  go_notice 2> "$DW_HOME/earlier"
+  printf '%s|%s|%s|%s|%s|%s' "$(wc -c < "$DW_HOME/no-session" | tr -d ' ')" "$(wc -c < "$DW_HOME/other-session" | tr -d ' ')" \
+    "$(cat "$DW_HOME/own")" "$(wc -c < "$DW_HOME/again" | tr -d ' ')" "$(wc -c < "$DW_HOME/earlier" | tr -d ' ')" \
+    "$([ -e "$DW_HOME/go-notice" ] && echo kept || echo gone)"
+}
+CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-notice-session" DW_CONFIG="$scratch/go-notice-session-config" \
+  in_dw start_stand_ins go_notice_per_session notice
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|0|⚠ from dw go: ✗ clipboard helper unavailable (same postinstall fix). Fix: run dw doctor.|0|0|gone" ]; then
+  pass "the warnings of the checks behind dw go wait for the session that ran it: another session and a command of none leave them, the session says them once, and an earlier walkthrough's go without a word"
+else
+  fail "dw go's warnings across sessions (exit $code): '$out'"
+fi
+
+# Value: protects=issue 191: dw go whose agent-desktop session start never answers returns at the session's limit with
+#   the session: line, ends what the start left (TERM, then KILL 2 s later) and lets bridge.lock go;
+#   fails_when=cmd_start waits for the session start with no limit (dw go holds bridge.lock all that time: dw end gives
+#   up after 10 s and dw step at once), or ends the start's shell alone and leaves its program running;
+#   why_new=every cmd_start case has a session start that answers at once; seam=cmd_go with start_stand_ins, the tool
+#   paths not checked and no checks behind it, DW_AD_SESSION_LIMIT=1, and an agent-desktop whose session start never
+#   answers and ignores TERM (a perl process titled dw-check-session-never-answers-<this run's pid> that notes each
+#   TERM), under a watchdog of the case's own (20 s); no_claim=how a real agent-desktop hangs, and a process it started
+#   in a group of its own (the session's own process leads one)
+# Value (engineering review): protects=issue 191: a dw go that is ended while its session start hangs (TERM to its
+#   process group, as the tool that runs it ends it) leaves nothing of the start behind: start_ad_session passes the
+#   TERM on to the start's own group and KILLs what is left 1 s later; fails_when=start_ad_session ends at the TERM and
+#   the start's group, out of reach of that TERM, runs on; why_new=the row above ends the start at its limit;
+#   seam=start_ad_session in a process group of the case's own, sent TERM once the stand-in runs; no_claim=a KILL of dw,
+#   which no trap sees
+session_never_answers() {
+  local i job went stand_in="dw-check-session-never-answers-$$"
+  doctor_tools() { :; }
+  go_checks() { :; }
+  # The session start never answers: each TERM adds a line to term-reached and does not end it
+  agent-desktop() {
+    [ "$1 $2" = "session start" ] || return 0
+    perl -e '$0 = shift; my $mark = shift; $SIG{TERM} = sub { open(my $f, ">>", $mark); print $f "TERM\n"; close $f };
+      sleep 1 while 1' "$stand_in" "$DW_HOME/term-reached"
+  }
+  # Gone within 3 s: the count of the stand-ins left. Their KILL is sent before the wait ends; this polls for it
+  stand_ins_left() {
+    local tries
+    for ((tries = 0; tries < 60; tries++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null || break; /bin/sleep 0.05; done
+    /usr/bin/pgrep -f "^$stand_in( |\$)" | wc -l | tr -d ' '
+  }
+  # Act: dw go, under a watchdog: a dw go that waits for ever fails the case, not the run
+  DW_AD_SESSION_LIMIT=1 cmd_go never-answers > "$DW_HOME/go-out" 2>&1 &
+  job=$!
+  for ((i = 0; i < 400; i++)); do kill -0 "$job" 2>/dev/null || break; /bin/sleep 0.05; done
+  if kill -0 "$job" 2>/dev/null; then
+    end_processes "$job" "$stand_in"
+    echo "dw go still ran after 20 s"
+    return 1
+  fi
+  wait "$job"
+  went=$?
+  printf '%s|%s|%s|%s|%s' "$went" "$(grep '^session:' "$DW_HOME/go-out")" "$(grep -c TERM "$DW_HOME/term-reached" 2>/dev/null)" \
+    "$(stand_ins_left)" "$(perl -MFcntl=:flock -e 'open(my $f, "+<", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1' \
+      "$BRIDGE/bridge.lock" && echo free || echo held)"
+  # Act: start_ad_session in a process group of its own, ended by TERM to that group while the stand-in runs
+  rm -f "$DW_HOME/term-reached"
+  set -m
+  DW_AD_SESSION_LIMIT=10 start_ad_session > /dev/null 2>&1 &
+  job=$!
+  set +m
+  for ((i = 0; i < 100; i++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null && break; /bin/sleep 0.05; done
+  # What this shell says of a job that TERM ended goes nowhere
+  { kill -TERM -- "-$job"; wait "$job"; } 2>/dev/null
+  printf '|%s|%s' "$(grep -c TERM "$DW_HOME/term-reached" 2>/dev/null)" "$(stand_ins_left)"
+  # Nothing of the stand-in outlives the case
+  end_processes "" "$stand_in"
+}
+DW_HOME="$scratch/go-session-never" DW_CONFIG="$scratch/go-session-never-config" in_dw start_stand_ins session_never_answers
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start. Fix: run dw doctor.|1|0|free|1|0" ]; then
+  pass "dw go ends a session start that never answers at its limit, TERM then KILL, says so on its session line and lets bridge.lock go; ended meanwhile, it passes the TERM on"
+else
+  fail "dw go with an agent-desktop session start that never answers (exit $code): '$out'"
 fi
 
 # Value: protects=issue 80: the code read of a page or a Note, which runs in a subshell of its command (and behind
@@ -3710,46 +4081,109 @@ with_running_hud() {
   "$@"
 }
 
-# Value: protects=issue 98's review: a HUD that runs keeps the Mirror's page it was built for: a HUD older than a
-#   file of hud/*.swift gets no newer page from dw say (the page of that change has no Input box, and a HUD from
-#   before it would show no box at all); a HUD as new as its sources still follows the built page; and dw start's
-#   own copy brings the new page with the new HUD;
-#   fails_when=sync_mirror_page copies the page whatever HUD runs (the user has no Input box until the next dw
-#   start), or stops copying for a HUD of the same sources, or dw start stops copying;
-#   seam=a skill folder of the case's own with one page and one Swift source, whose times the case sets; dw's own
-#   ensure_hud, sync_mirror_page and prepare_assets; a HUD that counts as running (hud_alive); sounds that count as
-#   rendered (sounds.json); no_claim=what the HUD does with a new page file (hud/MirrorPage.swift loads it); that
-#   launch_hud calls prepare_assets (the case calls prepare_assets itself: a start of the real HUD by the real dw
+# A skill folder of its own under folder DIR for the Mirror's page: its built page with the text PAGE and one source of
+# the HUD with the text SOURCE, both dated STAMP (touch -t). Prints DIR
+page_checkout() {
+  mkdir -p "$1/packages/mirror/dist" "$1/hud"
+  printf '%s\n' "$2" > "$1/packages/mirror/dist/index.html"
+  printf '%s\n' "$3" > "$1/hud/HUD.swift"
+  touch -t "$4" "$1/packages/mirror/dist/index.html" "$1/hud/HUD.swift"
+  printf '%s' "$1"
+}
+
+# Value: protects=issue 98's review and issue 192: a HUD that runs keeps the Mirror's page it was built for: the HUD
+#   built from checkout A's hud/*.swift (hud.sources, which launch_hud writes, holds its pid and A's digest) gets no
+#   page from dw say in checkout B, whose source differs though every file of B is older than the HUD (the page of
+#   issue 98 has no Input box, and a HUD from before it would show no box at all); dw say in checkout A brings A's
+#   newer page, though every file of A is newer than the HUD; and dw start's own copy brings the page with the new HUD;
+#   fails_when=sync_mirror_page goes by file times again (B's page reaches A's HUD, and A's never does), copies the page
+#   whatever HUD runs (the user has no Input box until the next dw go), stops copying for a HUD of the same sources, or
+#   dw start stops copying;
+#   seam=two skill folders of the case's own, each with one page and one Swift source, whose times the case sets; the
+#   digest of A's (dw's hud_sources_digest) in hud.sources; dw's own ensure_hud, sync_mirror_page and prepare_assets; a
+#   HUD that counts as running (hud_alive); sounds that count as rendered (sounds.json); no_claim=what the HUD does with
+#   a new page file (hud/MirrorPage.swift loads it); that launch_hud writes hud.sources (a case of its own, after the
+#   launch cases) and calls prepare_assets (the case calls prepare_assets itself: a start of the real HUD by the real dw
 #   is the QA's, in the VM)
-# Arrange: a walkthrough whose HUD started in 2020 shows its own page; the skill's source changed in 2021
-page_skill="$scratch/page-skill"
+# Arrange: a walkthrough whose HUD, built from checkout A, started in 2020 and shows its own page; every file of
+# checkout A is dated 2037, every file of checkout B 2001
+page_a=$(page_checkout "$scratch/page-a" 'the page of checkout A' '// checkout A' 203701010000)
+page_b=$(page_checkout "$scratch/page-b" 'the page of checkout B' '// checkout B' 200101010101)
 page_home="$scratch/page-home"
-mkdir -p "$page_skill/packages/mirror/dist" "$page_skill/hud" "$page_home/bridge" "$page_home/mirror" "$page_home/sounds"
-printf 'the new page\n' > "$page_skill/packages/mirror/dist/index.html"
-printf '// a source of the HUD\n' > "$page_skill/hud/HUD.swift"
+mkdir -p "$page_home/bridge" "$page_home/mirror" "$page_home/sounds"
 printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
 printf 'sess-page' > "$page_home/bridge/owner"
 printf '{}\n' > "$page_home/sounds/sounds.json"
 printf '4242' > "$page_home/hud.pid"
 touch -t 202001010000 "$page_home/hud.pid"
-touch -t 202101010000 "$page_skill/hud/HUD.swift"
-# Act: dw say with the HUD that is older than its source
-DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
-older_hud="$code:$(cat "$page_home/mirror/index.html")"
-# Act: dw say with a HUD that started after its source last changed
-touch -t 202201010000 "$page_home/hud.pid"
-DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
-current_hud="$code:$(cat "$page_home/mirror/index.html")"
-# Act: what dw start copies before it starts a HUD, with the older HUD's page in place again
+in_dw with_skill_dir "$page_a" hud_sources_digest
+page_digest_a=$out
+printf '4242 %s\n' "$page_digest_a" > "$page_home/hud.sources"
+# Act: dw say in checkout B
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" with_running_hud cmd_say "次の手順へ進みます"
+other_sources="$code:$(cat "$page_home/mirror/index.html")"
+# Act: dw say in checkout A, with the running HUD's page in place again
 printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
-touch -t 202001010000 "$page_home/hud.pid"
-DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" prepare_assets
+DW_HOME="$page_home" in_dw with_skill_dir "$page_a" with_running_hud cmd_say "次の手順へ進みます"
+same_sources="$code:$(cat "$page_home/mirror/index.html")"
+# Act: what dw start copies before it starts a HUD, with the running HUD's page in place again
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" prepare_assets
 at_start="$code:$(cat "$page_home/mirror/index.html")"
 # Assert
-if [ "$older_hud" = "0:the page of the HUD that runs" ] && [ "$current_hud" = "0:the new page" ] && [ "$at_start" = "0:the new page" ]; then
-  pass "dw say leaves the Mirror's page of a HUD older than hud/*.swift alone, copies it for a HUD as new as its sources, and dw start copies it"
+if [ -n "$page_digest_a" ] && [ "$other_sources" = "0:the page of the HUD that runs" ] \
+  && [ "$same_sources" = "0:the page of checkout A" ] && [ "$at_start" = "0:the page of checkout B" ]; then
+  pass "dw say leaves the Mirror's page of a HUD built from other hud/*.swift alone, though they are older than the HUD, copies it for a HUD of the same sources, though they are newer, and dw start copies it"
 else
-  fail "the Mirror's page for a running HUD: older HUD '$older_hud' | current HUD '$current_hud' | at dw start '$at_start'"
+  fail "the Mirror's page for a running HUD (A's digest '$page_digest_a'): other sources '$other_sources' | same sources '$same_sources' | at dw start '$at_start'"
+fi
+
+# Value: protects=issue 192 (engineering review): a running HUD gets a newer page only when hud.sources names it: a HUD
+#   whose hud.sources names another pid (an older dw started it after the HUD that line was written for) keeps its
+#   page, though the digest there is this checkout's, and so does a HUD with no hud.sources (an older dw started it);
+#   with no HUD running (hud.pid names a process that has ended) the page is copied, though hud.sources holds another
+#   checkout's digest;
+#   fails_when=sync_mirror_page trusts the digest of a HUD that has ended, or of no HUD, and gives a HUD it knows
+#   nothing of a page it may not be made for, or holds the page back when no HUD runs; each row has file times that
+#   say the opposite, so the old rule fails it too;
+#   why_new=the case above has a hud.sources that names the HUD that runs; seam=the skill folders and the state folder
+#   of the case above, hud.pid and hud.sources written by the case, and the pid of a process this check started and
+#   waited for; dw's own ensure_hud, sync_mirror_page and hud_alive (a HUD that counts as running for the first two
+#   rows); no_claim=a pid that another process took since (kill -0 then answers for that one)
+# Arrange: a HUD runs as pid 4242 (since 2020), and hud.sources holds checkout B's digest for pid 4343
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+printf '4242' > "$page_home/hud.pid"
+touch -t 202001010000 "$page_home/hud.pid"
+in_dw with_skill_dir "$page_b" hud_sources_digest
+page_digest_b=$out
+printf '4343 %s\n' "$page_digest_b" > "$page_home/hud.sources"
+# Act: dw say in checkout B
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" with_running_hud cmd_say "次の手順へ進みます"
+another_pid="$code:$(cat "$page_home/mirror/index.html")"
+# Arrange: no hud.sources, and the running HUD's page in place again
+rm -f "$page_home/hud.sources"
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+# Act: dw say in checkout B
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" with_running_hud cmd_say "次の手順へ進みます"
+no_sources="$code:$(cat "$page_home/mirror/index.html")"
+# Arrange: the HUD has ended (killed: its hud.pid stays), hud.sources holds checkout B's digest for it, and its page
+# is in place again
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+sleep 0 &
+page_ended=$!
+wait "$page_ended"
+printf '%s' "$page_ended" > "$page_home/hud.pid"
+touch -t 202001010000 "$page_home/hud.pid"
+printf '%s %s\n' "$page_ended" "$page_digest_b" > "$page_home/hud.sources"
+# Act: checkout A's dw looks at the page
+DW_HOME="$page_home" in_dw with_skill_dir "$page_a" sync_mirror_page
+no_hud="$code:$(cat "$page_home/mirror/index.html")"
+# Assert
+if [ -n "$page_digest_b" ] && [ "$another_pid" = "0:the page of the HUD that runs" ] && [ "$no_sources" = "0:the page of the HUD that runs" ] \
+  && [ "$no_hud" = "0:the page of checkout A" ]; then
+  pass "a running HUD that hud.sources does not name, or with no hud.sources, keeps its Mirror's page, and with no HUD running the page is copied"
+else
+  fail "the Mirror's page for a HUD that hud.sources does not name (B's digest '$page_digest_b'): another pid '$another_pid' | no hud.sources '$no_sources' | no HUD running '$no_hud'"
 fi
 
 dir=$(two_page_record steps)
@@ -6029,6 +6463,102 @@ if [ "$code" = 0 ] && [ "$(stat -f '%i %m' "$dir/pages/01-一枚目.md")" = "$fi
 else
   fail "the save of a pending page (exit $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ') / $(cat "$dir/pages/02-二枚目.md" 2>&1 | tr '\n' ' ')"
 fi
+# Value (pre-landing review of /gstack-ship, the page of an ended dw explain after dw end): protects=issue 169: dw
+#   record after dw end saves the page a dw explain was ended on into the Record it was shown for, though it refuses the
+#   name (no record is being recorded, and the Record holds pages), so the next dw go, which drops the panel and its
+#   mark, does not lose it; fails_when=dw record refuses the name before it saves the page of the mark;
+#   why_new=the case above saves the page of the mark while the walkthrough records; seam=record_dir removed and
+#   last_record kept, as dw end leaves them, with the mark and panel of pending_page_fixture; no_claim=what the reader
+#   does with the refusal
+record_after_end_saves_pending() {
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  rm -f "$DW_HOME/record_dir"
+  printf '%s' "$1" > "$DW_HOME/last_record"
+  # Act
+  cmd_record "$(basename "$1")" > /dev/null 2>&1
+  printf '%s|%s|%s|%s' "$?" "$(cat "$1/pages/03-三枚目.md" 2>/dev/null | tr '\n' ' ')" \
+    "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')" "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
+}
+dir=$(two_page_record pending-after-end)
+DW_HOME="$scratch/pending-after-end" in_dw record_after_end_saves_pending "$dir"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1|# 三枚目  本文 3 |no mark|no record_dir" ]; then
+  pass "dw record after dw end saves the page a dw explain was ended on into its Record, and still refuses the name"
+else
+  fail "dw record after dw end with the mark of an ended dw explain (exit $code): '$out'"
+fi
+# Value (after the review's round limit, /gstack-ship): protects=issue 169: after dw end, a save of the page of an
+#   ended dw explain that fails because another dw holds the Record's lock keeps its mark, so the next dw record saves
+#   the page once the lock is free; fails_when=the failed save removes the mark: its retry line needs a record being
+#   recorded, dw record refuses the name, and the next dw go drops the page; why_new=the case above saves the page at
+#   its first try; seam=none (another dw's hold of the Record's lock, and DW_LOCK_WAIT=0 for the first try);
+#   no_claim=how long a real dw handout holds that lock
+pending_save_waits_after_end() {
+  local holder first
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  rm -f "$DW_HOME/record_dir"
+  holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$1/pages/.dw-lock")
+  # Act: a try while another dw holds the Record's lock, then one once it is free
+  DW_LOCK_WAIT=0 cmd_record "$(basename "$1")" > /dev/null 2>&1
+  first="$?|$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')|$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')"
+  kill "$holder" 2> /dev/null
+  command sleep 0.3
+  cmd_record "$(basename "$1")" > /dev/null 2>&1
+  printf '%s|%s|%s|%s' "$first" "$?" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')" \
+    "$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')"
+}
+dir=$(two_page_record pending-lock-after-end)
+DW_HOME="$scratch/pending-lock-after-end" in_dw pending_save_waits_after_end "$dir"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1|marked|not saved|1|no mark|saved" ]; then
+  pass "after dw end, a save of an ended dw explain's page that another dw's lock holds up keeps its mark, and the next dw record saves the page"
+else
+  fail "dw record after dw end while another dw holds the Record's lock (exit $code): '$out'"
+fi
+# Value (CodeRabbit's review of #213): protects=issue 169: after dw end, while the page of an ended dw explain waits
+#   for dw record (its save failed and kept the mark), dw explain and dw explain --rebuild change nothing, so the
+#   next dw record still saves that page into the Record it was shown for; fails_when=either command goes on: the
+#   rebuild gives the page a build without the mark's id, a new page takes the mark away, and dw record then saves
+#   nothing and refuses the name; why_new=the case above runs dw record alone between its two tries;
+#   seam=the Record's pages folder made read-only (chmod 555) for cmd_explain --rebuild or cmd_explain of a new page,
+#   then writable again for cmd_record; no_claim=what the reader does with the stop
+kept_mark_holds_the_panel() {
+  local first
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  rm -f "$DW_HOME/record_dir"
+  printf '# 次のページ\n\n本文\n' > "$DW_HOME/next.md"
+  chmod 555 "$1/pages"
+  # Act: the command while the Record cannot take the page, then dw record once it can
+  case "$2" in
+    rebuild) ( cmd_explain --rebuild ) > /dev/null 2>&1 ;;
+    page) ( cmd_explain "$DW_HOME/next.md" ) > /dev/null 2>&1 ;;
+  esac
+  first="$?|$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
+  if explain_page_matches_build 3 build-3 && [ ! -e "$EXPLAIN/pages/004.md" ]; then
+    first="$first|panel kept"
+  else
+    first="$first|panel changed"
+  fi
+  chmod 755 "$1/pages"
+  cmd_record "$(basename "$1")" > /dev/null 2>&1
+  printf '%s|%s|%s' "$first" "$?" "$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')"
+}
+kept_seen=""
+for kept_case in rebuild page; do
+  dir=$(two_page_record "kept-mark-$kept_case")
+  DW_HOME="$scratch/kept-mark-$kept_case" in_dw kept_mark_holds_the_panel "$dir" "$kept_case"
+  chmod 755 "$dir/pages"
+  kept_seen="$kept_seen $kept_case=$code:$out"
+done
+# Assert
+if [ "$kept_seen" = " rebuild=0:1|marked|panel kept|1|saved page=0:1|marked|panel kept|1|saved" ]; then
+  pass "after dw end, while the page of an ended dw explain waits for dw record, dw explain and dw explain --rebuild change nothing, and dw record then saves the page"
+else
+  fail "dw explain and dw explain --rebuild while a page waits for dw record:$kept_seen"
+fi
 # Value: protects=the record after a dw explain was ended before its page took its place in the panel, and a page
 #   of the record that was changed after the mark; fails_when=the text of a build the panel never showed is saved
 #   under the title the panel lists, or a later change of the record's page is written over;
@@ -7511,7 +8041,9 @@ printf '%s\n' "$panel" > "$DW_HOME/explain/index.json"
 rm -f "$DW_HOME/explain/pages/003.md" "$DW_HOME/record_dir"
 
 # A page the record holds under another spelling of its number (001-), edited there, is kept: dw
-# record skips it as it skips 01-, and never puts the panel's older copy in its place
+# record skips it as it skips 01-, and never puts the panel's older copy in its place. The record is
+# the one being recorded: dw record refuses the folder of another walkthrough's pages (issue 169)
+printf '%s' "$RECORDS/backfill" > "$DW_HOME/record_dir"
 mv "$RECORDS/backfill/pages/01-一枚目.md" "$RECORDS/backfill/pages/001-一枚目.md"
 printf '# 一枚目（記録で直した）\n' > "$RECORDS/backfill/pages/001-一枚目.md"
 in_dw cmd_record backfill
@@ -13464,6 +13996,141 @@ else
 fi
 sleep 0.5
 rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/layout.json" "$DW_HOME/hud.log" "$DW_HOME/place.json"
+
+# A stand-in for the HUD's binary that comes up at once: it writes hud.pid and its first heartbeat ("<epoch> <pid>" in
+# hud.alive), as the HUD does after its launch; it ends when quit appears, or after 20 s
+cat > "$scratch/quick-hud" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$$" > "$1/hud.pid"
+printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
+for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
+EOF
+chmod +x "$scratch/quick-hud"
+
+# Ask the stand-in HUD of state folder HOME to quit, and wait until its process has ended, 5 s at most
+quit_stand_in_hud() {
+  local pid waited=0
+  pid=$(cat "$1/hud.pid" 2>/dev/null)
+  touch "$1/quit"
+  while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 100 ]; do
+    command sleep 0.05
+    waited=$((waited + 1))
+  done
+}
+
+# launch_hud with the sleep it takes on a real Mac and no assets to prepare, for the scratch checkout DIR and no program
+# yet: a swiftc of the case's own puts quick-hud in place and changes a source of DIR while it runs, so the program it
+# builds has no digest
+launch_built_without_digest() {
+  sleep() { command sleep "$@"; }
+  prepare_assets() { :; }
+  swiftc() { cp "$scratch/quick-hud" "${!#}"; printf '// edited during the build\n' >> "$SKILL_DIR/hud/HUD.swift"; }
+  SKILL_DIR="$1"
+  launch_hud
+}
+
+# Value: protects=issue 192: launch_hud keeps in hud.sources the pid of the HUD it started and the digest of that HUD's
+#   program, which sync_mirror_page compares with its own checkout's; a program without a digest (a source changed
+#   while it was built) leaves no hud.sources, and no line an earlier HUD left either;
+#   fails_when=launch_hud writes no hud.sources (no running HUD gets a newer Mirror's page), names another pid or
+#   another digest, or leaves the line of an earlier HUD beside a HUD whose program has no digest;
+#   why_new=the launch cases above look at the heartbeat, hud.pid and layout.json; seam=quick-hud as HUD_BIN with this
+#   checkout's digest (built_from_these_sources) under with_real_sleep, then built by a swiftc of the case's own from a
+#   scratch checkout (hud_checkout) whose source it changes; no_claim=the real HUD's start (hud-acting-check)
+# Value (pre-landing review of /gstack-ship, a second HUD turned away): protects=issue 192: a launch whose HUD ends
+#   before its first heartbeat, as a second HUD does that the running HUD's claim of the state folder turns away, leaves
+#   hud.sources naming the HUD that runs; fails_when=launch_hud writes hud.sources before the new HUD's first heartbeat:
+#   the line then names the pid of a HUD that never ran, and the HUD that runs gets no newer Mirror's page until the
+#   next start; why_new=the rows of this case launch HUDs that start; seam=none (a program of the case's own that ends
+#   at once without writing hud.pid, with this checkout's digest); no_claim=how the real HUD turns a second one away
+# Value (pre-landing review of /gstack-ship, a program replaced at launch): protects=issue 192: when another checkout's
+#   dw puts its program in place between hud_build and the launch (its digest beside the program by the time the new
+#   HUD beats), launch_hud leaves no hud.sources, so no Mirror's page of this checkout reaches a HUD that may be the
+#   other checkout's; fails_when=launch_hud names the launched pid with the digest it read before the launch whatever
+#   the program beside it is by then; why_new=the rows above keep one program through the launch; seam=none (a program
+#   of the case's own that writes another digest beside itself as it starts, as that other dw's build leaves it);
+#   no_claim=which program the real launch runs
+# Value (pre-landing review of /gstack-ship, a page copied during the launch): protects=issue 192: a Mirror's page that
+#   a command of another checkout copied while the old HUD was gone and the new one had not written hud.pid (no HUD
+#   running, so its sync copies) is put back to this checkout's page once the new HUD beats; fails_when=launch_hud
+#   leaves the Mirror's page as it found it after the launch, and the new HUD shows another checkout's page until the
+#   next start; why_new=the rows above look at hud.sources, not at the page; seam=none (a program of the case's own that
+#   writes another page into mirror/ as it starts); no_claim=how the real HUD reloads its page (MirrorPage.swift)
+launch_sources_home="$scratch/launch-sources"
+mkdir -p "$launch_sources_home/bin"
+cp "$scratch/quick-hud" "$launch_sources_home/bin/StatusHUD"
+built_from_these_sources "$launch_sources_home/bin/StatusHUD"
+printf '1 from an earlier HUD\n' > "$launch_sources_home/hud.sources"
+# Act
+DW_HOME="$launch_sources_home" in_dw with_real_sleep launch_hud
+with_digest="$code|$(cat "$launch_sources_home/hud.sources" 2>/dev/null)"
+expected_with_digest="0|$(cat "$launch_sources_home/hud.pid" 2>/dev/null) $(cat "$launch_sources_home/bin/StatusHUD.sources")"
+quit_stand_in_hud "$launch_sources_home"
+# Arrange: no program yet, a checkout whose source changes during the build, and an earlier HUD's line
+launch_no_digest_home="$scratch/launch-no-digest"
+mkdir -p "$launch_no_digest_home"
+printf '4242 %s\n' "$(cat "$launch_sources_home/bin/StatusHUD.sources")" > "$launch_no_digest_home/hud.sources"
+# Act
+DW_HOME="$launch_no_digest_home" in_dw launch_built_without_digest "$(hud_checkout "$scratch/launch-checkout")"
+without_digest="$code|$([ -e "$launch_no_digest_home/bin/StatusHUD.sources" ] && echo digest || echo 'no digest')"
+without_digest="$without_digest|$(cat "$launch_no_digest_home/hud.sources" 2>/dev/null || echo 'no hud.sources')"
+without_digest="$without_digest|$([ -s "$launch_no_digest_home/hud.pid" ] && echo started || echo 'not started')"
+quit_stand_in_hud "$launch_no_digest_home"
+# Arrange: a HUD runs as pid 4242 (hud.pid and hud.sources name it), and a second launch's program is turned away at
+# once: it ends without writing hud.pid
+launch_turned_home="$scratch/launch-turned-away"
+mkdir -p "$launch_turned_home/bin"
+printf '#!/bin/bash\nexit 1\n' > "$launch_turned_home/bin/StatusHUD"
+chmod +x "$launch_turned_home/bin/StatusHUD"
+built_from_these_sources "$launch_turned_home/bin/StatusHUD"
+printf '4242\n' > "$launch_turned_home/hud.pid"
+printf '4242 %s\n' "$(cat "$launch_turned_home/bin/StatusHUD.sources")" > "$launch_turned_home/hud.sources"
+# Act
+DW_HOME="$launch_turned_home" in_dw with_real_sleep launch_hud
+turned_away="$code|$(cat "$launch_turned_home/hud.sources" 2>/dev/null)"
+expected_turned_away="1|4242 $(cat "$launch_turned_home/bin/StatusHUD.sources")"
+# Arrange: the program carries this checkout's digest as hud_build leaves it, and writes another checkout's digest
+# beside itself as it starts, as that checkout's build leaves it when it replaced the program at the launch
+launch_replaced_home="$scratch/launch-replaced"
+mkdir -p "$launch_replaced_home/bin"
+cat > "$launch_replaced_home/bin/StatusHUD" <<'EOF'
+#!/bin/bash
+printf 'other-checkout\n' > "$1/bin/StatusHUD.sources"
+printf '%s\n' "$$" > "$1/hud.pid"
+printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
+for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
+EOF
+chmod +x "$launch_replaced_home/bin/StatusHUD"
+built_from_these_sources "$launch_replaced_home/bin/StatusHUD"
+# Act
+DW_HOME="$launch_replaced_home" in_dw with_real_sleep launch_hud
+replaced="$code|$(cat "$launch_replaced_home/bin/StatusHUD.sources")|$(cat "$launch_replaced_home/hud.sources" 2>/dev/null || echo 'no hud.sources')"
+quit_stand_in_hud "$launch_replaced_home"
+# Arrange: the program writes another checkout's page into mirror/ as it starts, as that checkout's command copies it
+# while no HUD runs
+launch_page_home="$scratch/launch-page"
+mkdir -p "$launch_page_home/bin" "$launch_page_home/mirror"
+cat > "$launch_page_home/bin/StatusHUD" <<'EOF'
+#!/bin/bash
+printf 'the page of another checkout\n' > "$1/mirror/index.html"
+printf '%s\n' "$$" > "$1/hud.pid"
+printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
+for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
+EOF
+chmod +x "$launch_page_home/bin/StatusHUD"
+built_from_these_sources "$launch_page_home/bin/StatusHUD"
+# Act
+DW_HOME="$launch_page_home" in_dw with_real_sleep launch_hud
+page_after_launch="$code|$(cmp -s packages/mirror/dist/index.html "$launch_page_home/mirror/index.html" && echo "this checkout's page" || echo 'another page')"
+quit_stand_in_hud "$launch_page_home"
+# Assert
+if [ "$with_digest" = "$expected_with_digest" ] && [ "$without_digest" = "0|no digest|no hud.sources|started" ] \
+  && [ "$turned_away" = "$expected_turned_away" ] && [ "$replaced" = "0|other-checkout|no hud.sources" ] \
+  && [ "$page_after_launch" = "0|this checkout's page" ]; then
+  pass "launch_hud keeps the pid of the HUD it started and its program's digest in hud.sources, none for a program without a digest or one replaced at the launch, the line of the HUD that runs when the new one is turned away before its first heartbeat, and puts this checkout's Mirror's page back for the HUD it started"
+else
+  fail "hud.sources after a launch: with a digest '$with_digest', expected '$expected_with_digest' | without a digest '$without_digest', expected '0|no digest|no hud.sources|started' | turned away '$turned_away', expected '$expected_turned_away' | replaced '$replaced', expected '0|other-checkout|no hud.sources' | page '$page_after_launch', expected \"0|this checkout's page\" ($out)"
+fi
 
 # A stand-in for the HUD's binary that ends at once, as one does that cannot start: it writes hud.pid and exits with 1
 cat > "$scratch/dying-hud" <<'EOF'

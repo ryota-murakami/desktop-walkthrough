@@ -194,6 +194,38 @@ end_ad_session() {
   rm -f "$DW_HOME/ad_session"
 }
 
+# Start the walkthrough's agent-desktop session and print its id, or nothing when the start fails or does not answer.
+# Why: cmd_start waits for the start while it holds bridge.lock, and a start that never answered held dw go (and with it
+# dw end and dw step) for good (issue 191). The start has DW_AD_SESSION_LIMIT seconds (10, the HUD's limit for its first
+# heartbeat; whole seconds from 1 to 10, for scripts/dw-check); one still running then is ended with its process group,
+# TERM and 2 s later KILL, as code_limited does. It runs in one subshell in a group of its own (set -m for that launch
+# alone), so the end reaches what it started; a TERM or HUP to this function is passed on to that group, with the KILL
+# 1 s later, and it ends with 130 (cmd_start runs it in the background, where bash ignores INT). Called by cmd_start in
+# the background, while the HUD starts
+start_ad_session() (
+  local limit="${DW_AD_SESSION_LIMIT:-10}" starter="" waiter
+  case "$limit" in [1-9]|10) ;; *) limit=10 ;; esac
+  # Set before the launch: the start's group goes with this function however it is ended
+  trap '[ -z "$starter" ] || { kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"; } 2>/dev/null; exit 130' \
+    INT TERM HUP
+  set -m
+  ( agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq -r '.data.session_id // empty' ) &
+  starter=$!
+  set +m
+  # The limit is waited for as a job and taken with wait, which a signal ends at once (the trap of a signal that comes
+  # while a command runs in front waits for that command). What this shell says of a job a signal ended goes nowhere;
+  # jq's own errors keep their way out
+  {
+    wait_gone "$limit" "$starter" &
+    waiter=$!
+    if ! wait "$waiter"; then
+      kill -TERM -- "-$starter"
+      wait_gone 2 "-$starter" || kill -KILL -- "-$starter"
+    fi
+    wait "$starter"
+  } 2>/dev/null
+)
+
 hud_alive() {
   local pid=""
   [ -f "$DW_HOME/hud.pid" ] || return 1
@@ -746,17 +778,20 @@ note_owner() {
 
 # The Mirror's page follows the skill: when the built page differs from the copy the HUD loads (the
 # skill was updated while the HUD runs), copy it, and the running HUD loads the newer file by itself.
-# Only for a HUD as new as its sources. A page and a HUD are made for each other: the page lost its Input box
-# when the HUD got its own (issue 98), and a HUD from before that, given the new page, would show no box at all.
-# So a HUD older than a file of hud/*.swift (hud.pid is written when the HUD starts) keeps its page; the next
-# dw start builds the HUD anew and copies the page with it (prepare_assets). Called by ensure_hud
+# Only for a HUD built from this checkout's hud/*.swift. A page and a HUD are made for each other: the page lost its
+# Input box when the HUD got its own (issue 98), and a HUD from before that, given the new page, would show no box at
+# all. A file time cannot tell two checkouts' sources apart (issue 192), so the HUD must be the one hud.sources names
+# (launch_hud writes there the pid of the HUD it started and its program's digest): that pid is the one in hud.pid, and
+# the digest is this checkout's. Any other HUD, one an older dw started included, keeps its page; the next dw go builds
+# the HUD anew and copies the page with it (prepare_assets). With no HUD running the page is copied. Called by ensure_hud
 sync_mirror_page() {
-  local built="$SKILL_DIR/packages/mirror/dist/index.html" shown="$DW_HOME/mirror/index.html"
+  local built="$SKILL_DIR/packages/mirror/dist/index.html" shown="$DW_HOME/mirror/index.html" pid="" digest=""
   [ -f "$built" ] && [ -d "$DW_HOME/mirror" ] || return 0
   cmp -s "$built" "$shown" && return 0
   # The sources are looked at only when the page differs: the usual call costs one comparison, as before
-  if [ -f "$DW_HOME/hud.pid" ] && [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$DW_HOME/hud.pid" 2>/dev/null | head -1)" ]; then
-    return 0
+  if hud_alive; then
+    { IFS=' ' read -r pid digest < "$DW_HOME/hud.sources"; } 2>/dev/null
+    [ -n "$digest" ] && [ "$pid" = "$(read_trimmed "$DW_HOME/hud.pid")" ] && [ "$digest" = "$(hud_sources_digest)" ] || return 0
   fi
   cp "$built" "$shown" 2>/dev/null
   return 0
@@ -1572,7 +1607,8 @@ panel_page_title() {
 # The mark of the page that dw explain is putting into the panel and then into the record: its number, the id of
 # its build and the record's folder, one a line. cmd_explain writes it under the explainer's lock before the page
 # is built and removes it once the record took the page, or said that it could not. A dw explain that is ended in
-# between (Stop on a prepared page, Ctrl-C) leaves it, and record_pending_page saves that page
+# between (Stop on a prepared page, Ctrl-C) leaves it, and record_pending_page saves that page (after dw end it keeps
+# the mark of a save that failed, for the next dw record)
 EXPLAIN_PENDING="$EXPLAIN/.recording"
 
 # Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
@@ -1584,8 +1620,10 @@ EXPLAIN_PENDING="$EXPLAIN/.recording"
 # - The record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
 # The title is the one that build's page holds: the index can still list the title of before.
 # One attempt: the mark goes when the save ends, saved or not, and a page the record could not take is named with
-# the command that records it, as dw explain names it for a page of its own (status 1). A save that is itself
-# ended leaves the mark for the next call.
+# the command that records it, as dw explain names it for a page of its own (status 1). After dw end (no record is
+# being recorded) that command would be refused, so a save that fails keeps the mark and names dw record, which tries
+# again; while that mark stays, the callers that change the panel stop (a new page takes the mark away, and a
+# rebuild replaces the build it names). A save that is itself ended leaves the mark for the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
 # is gone, and cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record
 record_pending_page() {
@@ -1618,6 +1656,14 @@ record_pending_page() {
     rm -f "$EXPLAIN_PENDING"
     return 0
   fi
+  # With no record being recorded (after dw end), the retry below is refused (dw explain --record takes the record being
+  # recorded), dw record refuses the name, and the next dw go drops the panel: the mark stays, and the next dw record
+  # saves the page once the record can be written
+  if [ -z "$(record_dir)" ]; then
+    echo "explainer: page $n is shown, but the record could not keep it (see above): run dw record" \
+      "$(shell_word "$(basename "$dir")") again to save it" >&2
+    return 1
+  fi
   retry="dw explain $(shell_word "$src") --page $n --record $(shell_word "$(basename "$dir")")"
   [ -z "$given" ] || retry="$retry --title $(shell_word "$given")"
   echo "explainer: page $n is shown, but the record could not keep it (see above): record it with: $retry" >&2
@@ -1646,10 +1692,22 @@ cmd_record() {
     return 1
   fi
   # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
-  # renamed. One that could not be saved was named with its retry, which names the record as it is now
+  # renamed, and before the name is looked at: a refused name still saves it (after dw end, the next dw go would drop
+  # it). One that could not be saved was named with its retry, which names the record as it is now
   if ! record_pending_page; then
     release_lock 7
     echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
+    return 1
+  fi
+  # A folder that holds another walkthrough's pages is no name for this one: the panel's next page would take the place
+  # of its page of that number (issue 169). The record being recorded is named again (that saves the pages it could not
+  # save before), also in another spelling of its folder's name: APFS takes Demo, demo, or a Japanese name in another
+  # Unicode form, for one folder, so the folders are compared, not the paths. With none being recorded (after dw end),
+  # every folder that holds pages is refused: the panel may hold another record's pages by then, or none (dw explain
+  # --clear), and its next page would replace the Record's page of that number. Asked under the explainer's lock,
+  # before anything is written to that folder: no dw explain or dw record adds a page meanwhile
+  if ! [ "$(record_dir)" -ef "$dir" ] && record_folder_taken "$name" record; then
+    release_lock 7
     return 1
   fi
   old=$(record_dir)
@@ -3660,8 +3718,14 @@ explain_rebuild() {
   # would be dropped from the panel by an index this rebuild read before it
   hold_lock "$EXPLAIN/.dw-lock" 7 || { [ -z "$snap" ] || rm -rf "$snap"; return 1; }
   # A page that an ended dw explain left unsaved is saved while the panel still shows the build its mark names.
-  # One that could not be saved was named with its retry: the rebuild keeps the page's source, so it goes on
-  record_pending_page || true
+  # One that could not be saved was named with its retry: the rebuild keeps the page's source, so it goes on. After
+  # dw end that retry is dw record, which saves only the build the mark names: while the mark stays, nothing is rebuilt
+  if ! record_pending_page && [ -f "$EXPLAIN_PENDING" ]; then
+    release_lock 7
+    [ -z "$snap" ] || rm -rf "$snap"
+    echo "explainer: no page was rebuilt: record the page above with dw record first, then run dw explain --rebuild again" >&2
+    return 1
+  fi
   current=$(jq -r '.current // 0' "$EXPLAIN/index.json")
   problems="$EXPLAIN/pages/.problems.$$"
   for md in "$EXPLAIN"/pages/[0-9][0-9][0-9].md; do
@@ -4900,8 +4964,13 @@ cmd_explain() {
   # take the same number and overwrite each other's page
   hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
   # A page that an ended dw explain left unsaved is saved before this one takes a number. One that could not be
-  # saved was named with its retry, and this page goes on
-  record_pending_page || true
+  # saved was named with its retry, and this page goes on. After dw end that retry is dw record, which saves only the
+  # build the mark names: while the mark stays, nothing changes
+  if ! record_pending_page && [ -f "$EXPLAIN_PENDING" ]; then
+    release_lock 7
+    rm -f "$staged"
+    die "nothing changed: record the page above with dw record first, then run this command again"
+  fi
   # The record this page goes into, read once under the lock (dw record names, renames and points at
   # a record under it too): the page is saved there whatever the pointer says once it is built (a
   # dw start in another terminal moves it). With --record it is still the record the page belongs
@@ -5590,38 +5659,77 @@ code_title_shows() {
   return 1
 }
 
-# The digest of what the HUD's program is built from: the MD5 of HUD_SWIFTC_FLAGS and of what md5 -r prints for this
-# checkout's hud/*.swift inside hud/, so the flags and the files' names and contents count and the checkout's path does
+# The digest of what a program is built from: the MD5 of its swiftc flags (the arguments after DIR) and of what md5 -r
+# prints for DIR's *.swift inside DIR, so the flags and the files' names and contents count and the checkout's path does
 # not. The glob runs under LC_ALL=C: a UTF-8 locale sorts main.swift among the M names and C after every capital, which
 # gave two digests for one tree. The flags are joined by a space whatever IFS the caller has. Prints nothing, and fails,
-# when hud/ or one of its files cannot be read: md5 -r goes on past such a file and prints the others' lines alone.
-# Called by hud_current and hud_build (issue 178)
-hud_sources_digest() (
+# when DIR or one of its files cannot be read: md5 -r goes on past such a file and prints the others' lines alone.
+# Called by hud_sources_digest, program_current and swift_build (issues 178, 192)
+swift_sources_digest() (
   LC_ALL=C
   IFS=' '
-  local sums
-  cd "$SKILL_DIR/hud" 2>/dev/null && sums=$(md5 -r -- *.swift) &&
-    printf '%s\n%s\n' "${HUD_SWIFTC_FLAGS[*]}" "$sums" | md5 -q
+  local dir="$1" sums
+  shift
+  cd "$dir" 2>/dev/null && sums=$(md5 -r -- *.swift) &&
+    printf '%s\n%s\n' "$*" "$sums" | md5 -q
 )
 
-# Whether the HUD's program was built from this checkout's hud/*.swift. Sessions and checkouts on this Mac share one
+# The digest of this checkout's hud/*.swift and the HUD's flags, as hud_build writes it. Called by sync_mirror_page (and
+# scripts/dw-check)
+hud_sources_digest() { swift_sources_digest "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
+
+# Whether PROGRAM was built from DIR's *.swift with the flags after DIR. Sessions and checkouts on this Mac share one
 # program, and a file time cannot tell two checkouts' sources apart (issue 178): the program must run, its digest file
-# must be there and no older than it (a dw from before issue 178 builds over the program and leaves the digest), and the
-# digest must be this checkout's. Called by hud_build, before and after it takes the build's lock, and by dw build
-hud_current() {
-  local kept="" digest
-  [ -x "$HUD_BIN" ] && [ -f "$HUD_SOURCES" ] && [ ! "$HUD_BIN" -nt "$HUD_SOURCES" ] || return 1
-  { IFS= read -r kept < "$HUD_SOURCES"; } 2>/dev/null
-  digest=$(hud_sources_digest)
+# PROGRAM.sources must be there and no older than it (a dw from before issue 178, or issue 192 for the renderer, builds
+# over the program and leaves the digest), and the digest must be the one of DIR and the flags. Called by hud_current
+# and handout_current
+program_current() {
+  local program="$1" kept="" digest
+  shift
+  [ -x "$program" ] && [ -f "$program.sources" ] && [ ! "$program" -nt "$program.sources" ] || return 1
+  { IFS= read -r kept < "$program.sources"; } 2>/dev/null
+  digest=$(swift_sources_digest "$@")
   [ -n "$digest" ] && [ "$digest" = "$kept" ]
 }
 
-# A launch and both SessionStart hooks can race. Recheck after the other compiler finishes,
-# then replace the binary in one rename. The previous HUD survives an interrupted build.
-# The digest is taken before swiftc reads the sources and again after it ends, and written beside the program only
-# when the two agree: a source changed during the build leaves no digest, and the next look builds again. A digest that
-# cannot be taken, before or after, ends the build with 3. The old digest goes before the program is replaced, so no
-# reader finds a digest beside a program it does not describe
+# Whether the HUD's program was built from this checkout's hud/*.swift. Called by hud_build, before and after it takes
+# the build's lock, and by dw build
+hud_current() { program_current "$HUD_BIN" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
+
+# Build PROGRAM from DIR's *.swift with the flags after DIR, beside its digest (PROGRAM.sources), swiftc's output in LOG.
+# The program is built beside and renamed into place, so an interrupted build leaves the one before it. The digest is
+# taken before swiftc reads the sources and again after it ends, and written beside the program only when the two
+# agree: a source changed during the build leaves no digest, and the next look builds again. The old digest goes before
+# the program is replaced, so no reader finds a digest beside a program it does not describe. Status 0: built; 2: the
+# digest could not be taken before the build; 3: swiftc failed, or the program could not be put in place; 4: the digest
+# could not be taken after the build; 5: the digest could not be written. LOG says why for each. Called by hud_build and
+# handout_renderer under their build locks (issues 178, 192)
+swift_build() (
+  local program="$1" log="$2" dir="$3" part="$1.part.$$" digest after
+  shift 3
+  trap 'rm -f "$part"' EXIT
+  digest=$(swift_sources_digest "$dir" "$@")
+  if [ -z "$digest" ]; then
+    echo "the digest of $dir/*.swift could not be taken (md5)" > "$log"
+    return 2
+  fi
+  if ! swiftc "$@" "$dir"/*.swift -o "$part" 2>"$log" || ! { rm -f "$program.sources"; mv -f "$part" "$program"; } 2>>"$log"; then
+    return 3
+  fi
+  after=$(swift_sources_digest "$dir" "$@")
+  if [ -z "$after" ]; then
+    echo "the digest of $dir/*.swift could not be taken again after the build (md5)" >> "$log"
+    return 4
+  fi
+  # A source changed while swiftc ran: the program stays without a digest, and the next look builds again
+  [ "$after" = "$digest" ] || return 0
+  # Without its digest the program would be built again by every look
+  { printf '%s\n' "$digest" > "$program.sources"; } 2>>"$log" || return 5
+)
+
+# A launch and both SessionStart hooks can race. Recheck after the other compiler finishes; swift_build replaces the
+# program in one rename, so the previous HUD survives an interrupted build. A digest that cannot be taken, before or
+# after the compiler, or written ends the build with 3
 hud_build() (
   hud_current && return 0
   # Said before the wait (this build, or one another dw runs): the command prints nothing else until the build ends
@@ -5632,31 +5740,18 @@ hud_build() (
   fi
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
   hud_current && return 0
-  local log="$DW_HOME/hud-build.log" part="$HUD_BIN.part.$$" digest after
-  trap 'rm -f "$part"' EXIT
-  digest=$(hud_sources_digest)
-  if [ -z "$digest" ]; then
-    printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
-    return 3
-  fi
-  if ! swiftc "${HUD_SWIFTC_FLAGS[@]}" "$SKILL_DIR"/hud/*.swift -o "$part" 2>"$log" ||
-     ! { rm -f "$HUD_SOURCES"; mv -f "$part" "$HUD_BIN"; } 2>>"$log"; then
-    { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
-    printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2
-    return 3
-  fi
-  after=$(hud_sources_digest)
-  if [ -z "$after" ]; then
-    printf 'dw: the HUD was built, but the digest of %s/hud/*.swift could not be taken again (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
-    return 3
-  fi
-  # A source changed while swiftc ran: the program stays without a digest, and the next look builds again
-  [ "$after" = "$digest" ] || return 0
-  # Without its digest the program would be built again by every command, about 30 s each
-  if ! { printf '%s\n' "$digest" > "$HUD_SOURCES"; } 2>>"$log"; then
-    printf 'dw: the HUD was built, but %s could not be written: every command would build it again\nFix: make that path a writable file, then run dw build again.\n' "$HUD_SOURCES" >&2
-    return 3
-  fi
+  local log="$DW_HOME/hud-build.log" status=0
+  swift_build "$HUD_BIN" "$log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}" || status=$?
+  case "$status" in
+    0) return 0 ;;
+    2) printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2 ;;
+    3) { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
+       printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2 ;;
+    4) printf 'dw: the HUD was built, but the digest of %s/hud/*.swift could not be taken again (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2 ;;
+    # Without its digest the program would be built again by every command, about 30 s each
+    *) printf 'dw: the HUD was built, but %s could not be written: every command would build it again\nFix: make that path a writable file, then run dw build again.\n' "$HUD_SOURCES" >&2 ;;
+  esac
+  return 3
 )
 
 # Start before the first request. Never leave a child's pipes connected to the hook.
@@ -6961,10 +7056,32 @@ hud_heartbeat_matches() {
   [ "$alive_pid" != "$line" ] && [ "$alive_pid" = "$expected" ]
 }
 
-# Build the HUD when its source is newer, then start it detached (owner pid and chat window come from files)
+# Name the HUD that started (PID) and the digest of its program (DIGEST, read before the launch) in hud.sources, for
+# sync_mirror_page (issue 192). Written once that HUD's first heartbeat is there: a second HUD that the first one's
+# claim of the state folder turns away never writes over the line of the HUD that runs. No line when the program has no
+# digest (a source changed while it was built), or when the digest beside it is another one by now: another checkout's
+# dw put its own program in place between hud_build and the launch, and the HUD that runs may be that one. Called by
+# launch_hud
+hud_sources_for() {
+  local kept=""
+  { IFS= read -r kept < "$HUD_SOURCES"; } 2>/dev/null
+  if [ -n "$2" ] && [ "$kept" = "$2" ]; then
+    { printf '%s %s\n' "$1" "$2" > "$DW_HOME/hud.sources"; } 2>/dev/null
+  else
+    rm -f "$DW_HOME/hud.sources"
+  fi
+}
+
+# Build the HUD when its program was not built from this checkout's hud/*.swift (hud_build), then start it detached
+# (owner pid and chat window come from files). Once its first heartbeat is there, hud.sources holds the new HUD's pid
+# and its program's digest (hud_sources_for, issue 192), and the Mirror's page is put in place again for it: a command
+# of another checkout can copy its own page while the old HUD is gone and the new one has not written hud.pid yet
 launch_hud() {
+  local digest=""
   prepare_assets
   hud_build || return 3
+  # The digest beside the program, which hud_build wrote or found: none when a source changed while it was built
+  { IFS= read -r digest < "$HUD_SOURCES"; } 2>/dev/null
   # Drop any heartbeat or place request left behind by an earlier HUD
   rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
   # Close fd 6 (bridge.lock) in the detached HUD process so the lock ends with cmd_start.
@@ -6979,13 +7096,20 @@ launch_hud() {
   # Looked for every 0.05 s, 10 s at most: the wait ends with the HUD's own sign, not with the next fifth of a second
   while [ "$waited" -lt 200 ]; do
     if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ]; then
-      kill -0 "$launched" 2>/dev/null && { timing_mark dw.hud; return 0; }
+      if kill -0 "$launched" 2>/dev/null; then
+        hud_sources_for "$launched" "$digest"
+        sync_mirror_page
+        timing_mark dw.hud
+        return 0
+      fi
     fi
     kill -0 "$launched" 2>/dev/null || return 1
     sleep 0.05
     waited=$((waited + 1))
   done
   if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ] && kill -0 "$launched" 2>/dev/null; then
+    hud_sources_for "$launched" "$digest"
+    sync_mirror_page
     timing_mark dw.hud
     return 0
   fi
@@ -7032,8 +7156,8 @@ cmd_effort() {
 }
 
 # Wait until no process, or process group (a negative number), of those after SECONDS exists, SECONDS at most. Status 1
-# when one still does. Called by go_checks
-go_checks_wait() {
+# when one still does. Called by go_checks and start_ad_session
+wait_gone() {
   perl -MTime::HiRes=sleep,time -e 'my ($limit, @ids) = @ARGV; my $end = time + $limit;
     while (grep { kill 0, $_ } @ids) { exit 1 if time >= $end; sleep 0.05 } exit 0' "$@"
 }
@@ -7044,9 +7168,11 @@ go_checks_wait() {
 # one still running then is ended with its process group, TERM and 2 s later KILL, and its line in go-report says so.
 # The plugin list that dw doctor runs under code_limited has a group of its own, out of reach here: code_limited passes
 # the TERM on, and KILLs that group 1 s later, before the KILL here ends code_limited. A dw doctor that exits non-zero
-# without a ✗ line is said too (issue 171). Started by cmd_start for dw go
+# without a ✗ line is said too (issue 171). The warnings go into go-notice under a first line that names the generation
+# and SESSION, the session that ran dw go: go_notice says them in that session alone (issue 194). Started by cmd_start
+# for dw go
 go_checks() (
-  local generation="$1" tmp doctor windows ide limit late="" name group groups="" status reason
+  local generation="$1" session="$2" tmp doctor windows ide limit late="" name group groups="" status reason
   tmp=$(mktemp -d "$DW_HOME/.go.XXXXXX") || return 1
   trap 'rm -rf "$tmp"' EXIT
   limit=${DW_GO_CHECK_LIMIT:-15}
@@ -7058,7 +7184,7 @@ go_checks() (
   cmd_windows >"$tmp/windows" 2>/dev/null & windows=$!
   doctor_debug >"$tmp/ide" 2>&1 & ide=$!
   # A check that ended is gone: this shell reaps its children while perl waits
-  go_checks_wait "$limit" "$doctor" "$windows" "$ide"
+  wait_gone "$limit" "$doctor" "$windows" "$ide"
   for name in doctor windows ide; do
     group=${!name}
     if kill -0 "$group" 2>/dev/null; then
@@ -7069,7 +7195,7 @@ go_checks() (
   done
   # The groups are a list of words on purpose
   # shellcheck disable=SC2086
-  [ -z "$groups" ] || go_checks_wait 2 $groups || kill -KILL -- $groups 2>/dev/null
+  [ -z "$groups" ] || wait_gone 2 $groups || kill -KILL -- $groups 2>/dev/null
   wait "$doctor"
   status=$?
   wait "$windows"
@@ -7098,23 +7224,37 @@ go_checks() (
   hold_lock "$BRIDGE/bridge.lock" 6 || return 1
   [ "$(read_trimmed "$BRIDGE/watch.gen")" = "$generation" ] || return 0
   # Publish the report last. A caller seeing it can immediately claim the warning.
-  if grep -E '^✗|^• permission' "$tmp/report" >"$tmp/notice"; then
-    mv -f "$tmp/notice" "$DW_HOME/go-notice" || return 1
+  if grep -E '^✗|^• permission' "$tmp/report" >"$tmp/warnings"; then
+    { printf '%s %s\n' "$generation" "$session" && cat "$tmp/warnings"; } >"$tmp/notice" &&
+      mv -f "$tmp/notice" "$DW_HOME/go-notice" || return 1
   fi
   mv -f "$tmp/report" "$DW_HOME/go-report"
 )
 
-# Claim a warning by rename. A concurrent command cannot show it again. Then look whether the checks behind dw go wrote
-# their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone (go_rules_overdue),
-# except before dw end and dw clear (VERB): they end the walkthrough, so no rule is left to hand over, and the look's
-# wait of up to 2 s would only hold up the end. Called by the dispatcher, with the command's verb, before every command
-# but start, resume, go and build
+# Claim a warning by rename. A concurrent command cannot show it again. Its first line names the walkthrough and the
+# session it is for ("<generation> <session id>", go_checks): one of an earlier walkthrough goes without a word, also one
+# that a command of another session put back after a dw go; one of another session, or of a session when this command
+# has none (a dw doctor run in Terminal), goes back (mv -n leaves a newer one in place and exits 0 either way, so the
+# taken copy is removed after it), as go_report_overdue does with go-checks (issue 194). Then look whether the checks
+# behind dw go wrote their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone
+# (go_rules_overdue), except before dw end and dw clear (VERB): they end the walkthrough, so no rule is left to hand
+# over, and the look's wait of up to 2 s would only hold up the end. Called by the dispatcher, with the command's verb,
+# before every command but start, resume, go and build
 go_notice() {
-  local claimed="$DW_HOME/.go-notice.$$" warning
+  local claimed="$DW_HOME/.go-notice.$$" generation="" sid="" current="" warning
   if [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
-    while IFS= read -r warning; do
-      printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
-    done < "$claimed"
+    { read -r generation sid < "$claimed"; } 2>/dev/null
+    { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+    if [ -n "$generation" ] && [ "$generation" = "$current" ]; then
+      if [ "$sid" = "$(session_id)" ]; then
+        # The warnings, after the first line
+        sed 1d "$claimed" | while IFS= read -r warning; do
+          printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
+        done
+      else
+        mv -n "$claimed" "$DW_HOME/go-notice" 2>/dev/null
+      fi
+    fi
     rm -f "$claimed"
   fi
   [ ! -f "$DW_HOME/go-checks" ] || go_report_overdue
@@ -7193,13 +7333,31 @@ time_restored_page() {
 }
 
 # The only start choice the agent needs. Validate paths and build before touching a live HUD.
-# True, with a line that says so, when the folder NAME under RECORDS holds pages and no journal.md: page 1 of a new
-# walkthrough would take the place of the page it holds, also of one no list holds (a line break in its name).
-# COMMAND is the word after dw in the line. Called by cmd_go before it builds and by cmd_start for a start under a name
+# True, with a line that says so, when the folder NAME under RECORDS holds pages that COMMAND (the word after dw in the
+# line) would take for a new walkthrough's: its page of a number would be replaced by the new page of that number. A
+# page counts also when no list holds it (a line break in its name) and when a dw left it set aside or half cleared
+# (pages/.NN.aside.*, pages/.NN.clearing.*): the next save puts it back under its number, then replaces it. go takes up a
+# whole Record (its pages and journal.md) and refuses pages without a journal; start (under a name) and record refuse
+# any folder that holds pages (issue 169). Called by cmd_go before it builds, by cmd_start for a start under a name
+# (before the build, and again under bridge.lock once it is done) and by cmd_record under the explainer's lock
 record_folder_taken() {
-  [ ! -f "$RECORDS/$1/journal.md" ] || return 1
-  [ -n "$(record_pages "$RECORDS/$1" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$1" >/dev/null || return 1
-  echo "dw $2: $RECORDS/$1 holds pages but no journal.md. Fix: put its journal.md back and run dw go $1, or use another name." >&2
+  local dir="$RECORDS/$1" left=""
+  if [ "$2" = go ] && [ -f "$dir/journal.md" ]; then return 1; fi
+  if [ -z "$(record_pages "$dir" 2>/dev/null)" ] && ! record_odd_entry "$dir" >/dev/null; then
+    for left in "$dir"/pages/.[0-9]*.aside.* "$dir"/pages/.[0-9]*.clearing.*; do
+      [ -e "$left" ] && break
+      left=""
+    done
+    [ -n "$left" ] || return 1
+  fi
+  if [ "$2" = record ]; then
+    # A name for the walkthrough that runs: dw go there would end it
+    echo "dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use)." >&2
+  elif [ -f "$dir/journal.md" ]; then
+    echo "dw $2: $dir is a Record with pages. Fix: run dw go $1 to take it up, or use another name." >&2
+  else
+    echo "dw $2: $dir holds pages but no journal.md. Fix: put its journal.md back and run dw go $1, or use another name." >&2
+  fi
   # The answer is yes also when the line could not be written
   return 0
 }
@@ -7231,8 +7389,11 @@ cmd_start() {
       *) shift ;;
     esac
   done
-  # dw go asked before it built. A start under a name is the other way into that folder
-  if [ -n "$name" ] && [ -z "$restore" ] && [ "${go:-}" != 1 ] && record_folder_taken "$name" start; then return 1; fi
+  # dw go asked before it built. A start under a name is the other way into that folder: only a resume of that very
+  # Record (cmd_resume passes it as --pages-of) takes up a folder that holds pages (issue 169)
+  local named=""
+  if [ -n "$name" ] && [ "$restore" != "$RECORDS/$name" ] && [ "${go:-}" != 1 ]; then named=$name; fi
+  if [ -n "$named" ] && record_folder_taken "$named" start; then return 1; fi
   # Acquire bridge.lock (fd 6, distinct from explain/record locks on fds 7/8/9) BEFORE dismantling
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
@@ -7241,6 +7402,12 @@ cmd_start() {
   if [ "${go:-}" != 1 ] && ! hud_build; then
     release_lock 6
     return 3
+  fi
+  # Asked again once the build is done, before anything ends: a page saved there meanwhile (a prepared step of the
+  # running walkthrough) would be replaced by this walkthrough's page of that number
+  if [ -n "$named" ] && record_folder_taken "$named" start; then
+    release_lock 6
+    return 1
   fi
   # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
   if ! rm -f "$DW_HOME/flow.txt"; then
@@ -7283,9 +7450,10 @@ cmd_start() {
   end_ad_session
   # 6>&-: agent-desktop starts a process for the session that outlives this command. With the bridge lock's
   # descriptor it would hold the lock from then on, and no later dw end could take it
-  # Session startup can run while the HUD opens. Collect its id before releasing bridge.lock.
+  # Session startup can run while the HUD opens. Collect its id before releasing bridge.lock: the start ends by itself
+  # within its limit (start_ad_session)
   local session_job
-  (agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq -r '.data.session_id // empty') >"$DW_HOME/ad_session" 6>&- &
+  start_ad_session </dev/null >"$DW_HOME/ad_session" 6>&- &
   session_job=$!
   # Claude Code exports its process and session IDs to Bash.
   owner="${CLAUDE_PID:-$(owner_pid)}"
@@ -7353,7 +7521,7 @@ cmd_start() {
     echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
     # The next command of this session says so when no report came 30 s after this (go_notice)
     { printf '%s %s %s\n' "$watch_gen" "$(date +%s)" "$sid" > "$DW_HOME/go-checks"; } 2>/dev/null
-    go_checks "$watch_gen" </dev/null >/dev/null 2>&1 6>&- &
+    go_checks "$watch_gen" "$sid" </dev/null >/dev/null 2>&1 6>&- &
     if [ -n "$restore" ]; then
       if [ -n "${RESTORED_BUILD:-}" ]; then
         time_restored_page "$watch_gen" "$RESTORED_BUILD" </dev/null >/dev/null 2>&1 6>&- &
@@ -7677,6 +7845,8 @@ clear_terminals() {
 # builder (packages/handout) → its one-line result → summary line and journal line.
 
 HANDOUT_BIN="$DW_HOME/bin/HandoutRenderer"
+# swiftc's flags for the renderer. They count in its digest (HandoutRenderer.sources, issue 192), as the HUD's do
+HANDOUT_SWIFTC_FLAGS=(-O -target arm64-apple-macos26.0 -swift-version 5)
 HANDOUT_DIST="$SKILL_DIR/packages/handout/dist"
 # The renderer's time limits (eng D3): one page, the whole export
 HANDOUT_PAGE_LIMIT_MS=30000
@@ -7851,26 +8021,23 @@ handout_publish_log() {
   return 1
 }
 
-# Build the renderer when it is missing or its source is newer (like the HUD). Serialized via a
-# build lock so concurrent first-run exports do not run parallel swiftc builds or clobber the log.
+# Whether the renderer was built from this checkout's handout/*.swift and HANDOUT_SWIFTC_FLAGS (program_current), as the
+# HUD's program is: a renderer of another checkout, or one a dw from before issue 192 left without a digest, is not.
+# Called by handout_renderer
+handout_current() { program_current "$HANDOUT_BIN" "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}"; }
+
+# Build the renderer when it is missing or does not match its source, with the HUD's program's rules (swift_build, issue
+# 192). Serialized via a build lock so concurrent first-run exports do not run parallel swiftc builds or clobber the
+# log. Status 1 when it could not be built (handout-build.log says why), or when another export held the build lock
+# for 120 s. Called by cmd_handout
 handout_renderer() {
-  if [ -x "$HANDOUT_BIN" ] && [ -z "$(find "$SKILL_DIR/handout" -name '*.swift' -newer "$HANDOUT_BIN" 2>/dev/null | head -1)" ]; then
-    return 0
-  fi
+  handout_current && return 0
   (
     mkdir -p "$DW_HOME/locks" "$DW_HOME/bin"
     hold_lock "$DW_HOME/locks/handout-build.lock" 9 120 2>/dev/null || exit 1
-    if [ -x "$HANDOUT_BIN" ] && [ -z "$(find "$SKILL_DIR/handout" -name '*.swift' -newer "$HANDOUT_BIN" 2>/dev/null | head -1)" ]; then
-      exit 0
-    fi
+    handout_current && exit 0
     echo "handout: building the renderer (once, a few seconds)…" >&2
-    # Built beside, then renamed: an interrupted build never leaves a half-written renderer newer than its source
-    if swiftc -O -target arm64-apple-macos26.0 -swift-version 5 "$SKILL_DIR"/handout/*.swift -o "$HANDOUT_BIN.$$" 2> "$DW_HOME/handout-build.log"; then
-      mv -f "$HANDOUT_BIN.$$" "$HANDOUT_BIN"
-    else
-      rm -f "$HANDOUT_BIN.$$"
-      exit 1
-    fi
+    swift_build "$HANDOUT_BIN" "$DW_HOME/handout-build.log" "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}" || exit 1
   )
 }
 
