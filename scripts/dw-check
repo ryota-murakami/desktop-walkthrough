@@ -9006,6 +9006,42 @@ else
   fail "marker error label (exit $code): $out"
 fi
 
+# Value: protects=issue 212: an export runs the renderer its check passed: one that another checkout's export builds at
+#   bin/HandoutRenderer right after this export's check does not run in its place;
+#   fails_when=cmd_handout runs bin/HandoutRenderer by its shared path after the check, so another checkout's renderer
+#   writes this export's Handout;
+#   seam=dw's own handout_renderer (in_dw stands in for it) and a program of the case's own at the renderer's path with
+#   this checkout's digest, replaced by another right after handout_renderer returns; no_claim=what a real renderer
+#   writes (scripts/handout-check)
+renderer_replaced_after_check() {
+  eval "$(sed -n '/^handout_renderer() {$/,/^}$/p' "$scratch/dwlib")"
+  eval "checked_renderer() $(declare -f handout_renderer | tail -n +2)"
+  # Read by dw's functions sourced in in_dw: the renderer's path
+  # shellcheck disable=SC2034
+  HANDOUT_BIN="$DW_HOME/bin/HandoutRenderer"
+  mkdir -p "$DW_HOME/bin"
+  printf '#!/bin/bash\necho A >> "%s/ran"\nprintf "%%s" %s\n' "$DW_HOME" \
+    "'{\"v\":1,\"ok\":false,\"diagnostics\":[{\"code\":\"HANDOUT_RENDERER\",\"message\":\"stand-in A\"}]}'" > "$HANDOUT_BIN"
+  chmod +x "$HANDOUT_BIN"
+  swift_sources_digest "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}" > "$HANDOUT_BIN.sources"
+  handout_renderer() {
+    checked_renderer "$@" || return
+    # Another checkout's export puts its own renderer in place right after this one's check
+    printf '#!/bin/bash\necho B >> "%s/ran"\n' "$DW_HOME" > "$HANDOUT_BIN.b" && chmod +x "$HANDOUT_BIN.b" && mv -f "$HANDOUT_BIN.b" "$HANDOUT_BIN"
+  }
+  # Act
+  cmd_handout "$1" > /dev/null 2>&1
+  tr '\n' ' ' < "$DW_HOME/ran"
+}
+two_page_record renderer-replaced > /dev/null
+DW_HOME="$scratch/renderer-replaced" in_dw renderer_replaced_after_check renderer-replaced
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "A " ]; then
+  pass "an export runs the renderer its check passed, though another checkout's renderer takes its path right after"
+else
+  fail "an export whose renderer is replaced after its check (exit $code): '$out'"
+fi
+
 # Where mktemp makes scratch folders (macOS's does not follow TMPDIR): a stopped export must leave no
 # copy of a page there. The page carries a marker of this run, so only this run's copies are looked for
 temp_root=$(dirname "$(mktemp -u)")
