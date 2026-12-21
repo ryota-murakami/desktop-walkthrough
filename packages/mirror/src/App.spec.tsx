@@ -6,13 +6,17 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import { App } from './App'
 import { receiveAnswers, receiveLive, receiveTranscript, resetStore } from './store'
 
-/** Attach real clamping scroll geometry to `.mirror-scroll` under happy-dom (which has no layout engine). */
+/**
+ * Attach real clamping scroll geometry to a scroll box under happy-dom (which has no layout engine): the Transcript's
+ * `.mirror-scroll` unless `selector` names another, such as an Answer's `.answer-content`.
+ */
 function attachScrollGeometry(
   container: HTMLElement,
   initial: { clientHeight: number; scrollHeight: number },
+  selector = '.mirror-scroll',
 ) {
-  const scrollEl = container.querySelector<HTMLElement>('.mirror-scroll')
-  if (!scrollEl) throw new Error('expected .mirror-scroll element')
+  const scrollEl = container.querySelector<HTMLElement>(selector)
+  if (!scrollEl) throw new Error(`expected ${selector} element`)
   let clientHeight = initial.clientHeight
   let scrollHeight = initial.scrollHeight
   let scrollTop = 0
@@ -534,17 +538,25 @@ test('shows no way to new Rows when the only new Row is the echo of a Prompt the
   expect(scroll.element.scrollTop).toBe(100)
 })
 
-// Value: protects=issue 170: End and Shift+End keep their own meaning while the way to new Rows shows;
-//   fails_when=End pressed in the Answers area, or End with a modifier anywhere, is taken to return to new Rows;
-//   no_claim=WebKit's own scroll of the Answer and the selection Shift+End extends (only that the page leaves the key to them)
-test('leaves End in the Answers area and Shift+End to the page while the way to new Rows shows', async () => {
-  // Arrange: an Answer is open, the reader scrolled up and a new Row arrived
+// Value: protects=issue 170: End in the Answers area scrolls the Answer to its end, and End and Shift+End keep their own
+//   meaning while the way to new Rows shows;
+//   fails_when=End where the focus sits in the Answers area (its section, after Shift+Tab or a click) leaves the Answer
+//   where it was or returns to new Rows, or Shift+End is taken by the page;
+//   no_claim=WebKit's layout (a fixed geometry stands in for the Answer's box), the motion of the scroll and the
+//   selection Shift+End extends (only that the page leaves the key to WebKit)
+test('scrolls the Answer to its end with End in the Answers area and leaves Shift+End to the page while the way to new Rows shows', async () => {
+  // Arrange: an Answer that shows 100 of 600 is open, the reader scrolled up and a new Row arrived
   const { container } = render(<App />)
   const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
   act(() => {
     receiveAnswers(answersWithOnePrompt())
     receiveTranscript(transcriptDoc('one', ['a', 'b']))
   })
+  const answerBox = attachScrollGeometry(
+    container,
+    { clientHeight: 100, scrollHeight: 600 },
+    '.answer-content',
+  )
   scroll.element.scrollTop = 100
   fireEvent.scroll(scroll.element)
   act(() => {
@@ -553,14 +565,19 @@ test('leaves End in the Answers area and Shift+End to the page while the way to 
   })
   const answer = screen.getByRole('region', { name: '回答欄' })
 
-  // Act
-  const endInAnswerKeptItsDefault = fireEvent.keyDown(answer, { key: 'End' })
+  // Act: Shift+End in the Answers area and on the page, then End in the Answers area
+  const shiftEndInAnswerKeptItsDefault = fireEvent.keyDown(answer, { key: 'End', shiftKey: true })
   const shiftEndKeptItsDefault = fireEvent.keyDown(document.body, { key: 'End', shiftKey: true })
+  await new Promise((done) => setTimeout(done, 300))
+  const answerTopAfterShiftEnd = answerBox.element.scrollTop
+  fireEvent.keyDown(answer, { key: 'End' })
   await new Promise((done) => setTimeout(done, 300))
 
   // Assert
-  expect(endInAnswerKeptItsDefault).toBe(true)
+  expect(shiftEndInAnswerKeptItsDefault).toBe(true)
   expect(shiftEndKeptItsDefault).toBe(true)
+  expect(answerTopAfterShiftEnd).toBe(0)
+  expect(answerBox.element.scrollTop).toBe(500)
   expect(scroll.element.scrollTop).toBe(100)
   expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
 })

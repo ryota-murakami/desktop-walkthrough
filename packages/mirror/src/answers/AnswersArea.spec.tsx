@@ -414,6 +414,53 @@ test('the collapsed Answers area opens on Enter and leaves hidden replies unread
   expect(window.dwMirrorPosted).toEqual([{ type: 'answer', generation: 's', id: 4, action: 'read' }])
 })
 
+// Value: protects=issue 170: the keys that page through text scroll the Answer the reader is in, by the page WebKit
+//   steps on the Mac (what shows less 40 points, and at least four fifths of it), and mark it read;
+//   fails_when=Page Down, Page Up, End or Home where the focus sits in the Answers area (its section) leaves the Answer
+//   where it was, or pages by another amount;
+//   no_claim=WebKit's layout (a fixed geometry stands in for the Answer's box) and the motion of the scroll
+test('Page Down, Page Up, End and Home in the Answers area scroll the Answer by a page and to its ends', async () => {
+  // Arrange: an Answer whose box shows 300 of 1300
+  receiveAnswers(doc)
+  const { container } = render(<App />)
+  const area = screen.getByRole('region', { name: '回答欄' })
+  const answerBox = container.querySelector<HTMLElement>('.answer-content')!
+  let shownHeight = 300
+  let answerTop = 0
+  Object.defineProperties(answerBox, {
+    clientHeight: { configurable: true, get: () => shownHeight },
+    scrollHeight: { configurable: true, get: () => 1300 },
+    scrollTop: {
+      configurable: true,
+      get: () => answerTop,
+      set: (value: number) => {
+        answerTop = Math.max(0, Math.min(value, 1300 - shownHeight))
+      },
+    },
+  })
+  const pressInAnswersArea = async (key: string) => {
+    fireEvent.keyDown(area, { key })
+    await new Promise((done) => setTimeout(done, 50))
+    return answerBox.scrollTop
+  }
+
+  // Act
+  const tops = [
+    await pressInAnswersArea('PageDown'),
+    await pressInAnswersArea('PageDown'),
+    await pressInAnswersArea('PageUp'),
+    await pressInAnswersArea('End'),
+    await pressInAnswersArea('Home'),
+  ]
+  shownHeight = 150
+  const topAfterPageDownInSmallBox = await pressInAnswersArea('PageDown')
+
+  // Assert: a page of a 300 box is 260 (300 less 40); of a 150 box, 120 (four fifths of it)
+  expect(tops).toEqual([260, 520, 260, 1000, 0])
+  expect(topAfterPageDownInSmallBox).toBe(120)
+  expect(window.dwMirrorPosted).toContainEqual({ type: 'answer', generation: 's', id: 4, action: 'read' })
+})
+
 // Value: protects=the six seconds to undo closing an Answer across a new Prompt (#96);
 //   fails_when=another send cancels undo or resets its timer; no_claim=HUD receipt writes
 test('a new Prompt and an Answer selection keep the original six seconds to undo a close', () => {
