@@ -55,43 +55,73 @@ bash_syntax() {
 
 # The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
 # Value: protects=issue 80: only this Mac: a program runs from its path in scripts/tools, nothing looks one up, and
-#   no test of such a path picks another way (dw go, dw doctor and need stop at a missing path and name it);
-#   fails_when=scripts/dw or scripts/dw-bench does not read scripts/tools; a line that is no comment runs command -v in
-#   scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json too), hud/, explainer/ or packages/*/src
-#   (in a file whose name is not ASCII or holds a quote too); or scripts/dw tests a path of scripts/tools with -x, -f
-#   or -e written out (as the five tests issue 80 removed did) instead of running it;
+#   no test of such a path picks another way (need, dw go and dw doctor stop at a missing path and name it);
+#   fails_when=scripts/dw or scripts/dw-bench does not read scripts/tools; code in scripts/dw, scripts/dw-bench,
+#   hooks/ (the SessionStart hook in hooks.json too), hud/, handout/, explainer/ or packages/*/src looks a program up
+#   with command -v, command -V, type -P or /usr/bin/env: after a # or // that opens no comment ($#, ${#x}, a URL)
+#   and after a block comment on its last line too, in a file whose name is not ASCII, holds a quote or ends in a
+#   space too; scripts/dw or scripts/dw-bench tests a path of scripts/tools with a file test (-x, -f, -e, -s, -r,
+#   -L and the others) inside [ ], [[ ]] or test; a tracked file there cannot be read; or git cannot list them
+#   (issue 189);
 #   no_claim=that the programs still exist (dw doctor checks each one), need (it stops at a missing path and names
-#   it), the tests (*.test.ts, *.spec.ts, *.spec.tsx), the workspace's tasks in package.json (CI's Ubuntu jobs have no
-#   swiftc or claude), other ways to search PATH (which, type -P, /usr/bin/env), and a lookup or test on a line after a
-#   # or // that opens no comment ($#, ${#x}, a URL; issue 189)
+#   it), comments (a # that begins a word in a shell script; //, /* */ and <!-- --> elsewhere), the tests (*.test.ts,
+#   *.test.tsx, *.spec.ts, *.spec.tsx), the workspace's tasks in package.json (CI's Ubuntu jobs have no swiftc or
+#   claude), which (a word of prose too), a test split over lines, a # inside quotes after a space, and a // or /*
+#   inside a string (it hides the rest of its line, or the code up to the next */)
 # ROOT: the tree to read (this repository when left out)
 fixed_tools() {
-  local root="${1:-.}" paths=(scripts/dw scripts/dw-bench hooks hud explainer) file dir names lookups tests
+  local root="${1:-.}" paths=(scripts/dw scripts/dw-bench hooks hud handout explainer) file dir list names lookups tests
+  # A lookup, in code: these words, or env run by its path
+  local lookup='(?:^|[^[:alnum:]_])(?:command\s+-[vV]|type\s+-[pP])(?:\s|$)|/usr/bin/env\b'
+  # A shell script's comment starts at a # that begins a word; elsewhere at // (not after a URL's colon), and a /* */
+  # or <!-- --> comment is followed over its lines, so the code after its end is read
+  local shell_code='(my $code = $_) =~ s/(?:^|(?<=[\s;&|()<>]))#.*//;
+    print "$ENV{FILE}:$.:$_" if $code =~ /$ENV{LOOKUP}/'
+  local other_code='my ($rest, $code) = ($_, "");
+    while (length $rest) {
+      if ($end) { my $at = index($rest, $end); last if $at < 0; $rest = substr($rest, $at + length $end); $end = ""; next }
+      if ($rest =~ m{/\*|<!--|(?<!:)//}) {
+        my $open = $&; $code .= substr($rest, 0, $-[0]); last if $open eq "//";
+        $end = $open eq "/*" ? "*/" : "-->"; $rest = substr($rest, $+[0]);
+      } else { $code .= $rest; last }
+    }
+    print "$ENV{FILE}:$.:$_" if $code =~ /$ENV{LOOKUP}/'
+  # A test: a file test of a name of scripts/tools whose command is [, [[ or test (pgrep -f and readlink -f are not)
+  local test_code='(my $code = $_) =~ s/(?:^|(?<=[\s;&|()<>]))#.*//; my $hit = 0;
+    while ($code =~ /(?:^|[\s!])-[bcdefghkprsuwxGLNOS]\s+"?\$\{?(?:$ENV{NAMES})\b/g) {
+      my $before = substr($code, 0, $-[0] + 1);
+      $hit = 1 if $before =~ /(?:^|[;&|(]|\bthen|\bdo|\belse)\s*(?:(?:if|while|until|!)\s+)*(?:\[\[?|test)\s[^;&|()]*$/;
+    }
+    print "$ENV{FILE}:$.:$_" if $hit'
   for file in scripts/dw scripts/dw-bench; do
     grep -q 'source ".*scripts/tools"' "$root/$file" || { echo "$file must read scripts/tools"; return 1; }
   done
   for dir in "$root"/packages/*/src; do
     [ -d "$dir" ] && paths+=("${dir#"$root"/}")
   done
-  # The files git tracks there, each name as it is (see macos26_dark_mode_only); one call first that stops on a
-  # failure of git
-  git -C "$root" ls-files -z -- "${paths[@]}" > /dev/null || return 1
-  # A comment is no lookup: in a shell script it starts at #; elsewhere at //, or the line opens a comment (/*, *, <!--)
+  # The files git tracks there, each name as it is (-z), from one call whose failure stops the step: $( ) would drop
+  # the NUL bytes, so the list goes through a file
+  list=$(mktemp) || return 1
+  if ! git -C "$root" ls-files -z -- "${paths[@]}" > "$list"; then rm -f "$list"; return 1; fi
+  # Each file is read on standard input (perl's own open trims a name's spaces). A name git lists that is gone from
+  # the tree holds no code; one that is there and cannot be read is named
   lookups=$(cd "$root" && while IFS= read -r -d '' file; do
+    case "$file" in (*.test.ts|*.test.tsx|*.spec.ts|*.spec.tsx|*/package.json) continue ;; esac
+    [ -e "$file" ] || [ -L "$file" ] || continue
     case "$file" in
-      (*.test.ts|*.spec.ts|*.spec.tsx|*/package.json) ;;
-      (scripts/*) perl -ne '(my $code = $_) =~ s/#.*//; print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
-      (*) perl -ne 'next if m{^\s*(/\*|\*|<!--)}; (my $code = $_) =~ s{//.*}{};
-        print "$ARGV:$.:$_" if $code =~ /(^|[^[:alnum:]_])command\s+-v(\s|$)/' "$file" ;;
-    esac
-  done < <(git ls-files -z -- "${paths[@]}"))
-  # A test of a fixed path in scripts/dw: the names of scripts/tools, after -x, -f or -e
+      (scripts/*) FILE="$file" LOOKUP="$lookup" perl -ne "$shell_code" ;;
+      (*) FILE="$file" LOOKUP="$lookup" perl -ne "$other_code" ;;
+    esac 2> /dev/null < "$file" || printf '%s: cannot be read\n' "$file"
+  done < "$list")
+  rm -f "$list"
   names=$(sed -n 's/^\([A-Z_]*_BIN\)=.*/\1/p' "$root/scripts/tools" | paste -sd '|' -)
-  tests=$(NAMES="$names" perl -ne '(my $code = $_) =~ s/#.*//; print "scripts/dw:$.:$_" if $code =~ /-[xfe]\s+"?\$\{?(?:$ENV{NAMES})\b/' "$root/scripts/dw")
+  tests=$(cd "$root" && for file in scripts/dw scripts/dw-bench; do
+    FILE="$file" NAMES="$names" perl -ne "$test_code" 2> /dev/null < "$file" || printf '%s: cannot be read\n' "$file"
+  done)
   [ -n "$lookups$tests" ] || return 0
   [ -z "$lookups" ] || printf '%s\n' "$lookups"
   [ -z "$tests" ] || printf '%s\n' "$tests"
-  echo "Run each program from its path in scripts/tools: never look one up or ask whether it is there (dw go and dw doctor name a missing path)"
+  echo "Run each program from its path in scripts/tools: never look one up, and test none to pick another way (need, dw go and dw doctor name a missing path)"
   return 1
 }
 
@@ -150,36 +180,47 @@ one_start_command() {
 
 # Value: protects=issue 80: the HUD and the Handout renderer are built for macOS 26, and the HUD is drawn for this Mac
 #   alone, in Dark Mode with Reduce motion and Increase contrast off; fails_when=product code checks the macOS version
-#   (#available, #unavailable, or NSGlassEffectView looked up by name) or reads Light Mode, Reduce motion or Increase
-#   contrast: by an AppKit name (a high-contrast appearance too), the AppleInterfaceStyle default, the universalaccess
-#   defaults (reduceMotion, increaseContrast), a CSS media feature, light-dark() or a color-scheme that names light, in
-#   a file whose name is not ASCII or holds a quote too;
-#   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings), the tests, the
-#   files git does not track, and the forms it does not name (isOperatingSystemAtLeast, .vibrantLight)
+#   (#available, #unavailable, isOperatingSystemAtLeast, or NSGlassEffectView looked up by name) or reads Light Mode,
+#   Reduce motion or Increase contrast: by an AppKit name (a high-contrast or vibrant light appearance too), the app's
+#   appearance set back to the system's (NSApp.appearance = nil), the AppleInterfaceStyle default, the universalaccess
+#   defaults (reduceMotion, increaseContrast), a CSS media feature, light-dark(), or a color-scheme that names light
+#   (in CSS or a <meta>); in a comment too (a comment names a setting in words, not by these spellings); in a file
+#   whose name is not ASCII or holds a quote too; a tracked file there cannot be read; or git cannot list them
+#   (issue 186);
+#   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings), the tests
+#   (*.test.ts, *.test.tsx, *.spec.ts, *.spec.tsx), the files git does not track, a window's or a view's appearance
+#   set to nil (it follows the app's), and the forms it does not name
 # ROOT: the tree to read (this repository when left out)
 macos26_dark_mode_only() {
-  local root="${1:-.}" paths=(scripts/dw hooks hud handout explainer) dir file hits
-  local patterns=(-e '#(un)?available\(' -e 'NSClassFromString\("NSGlassEffectView"\)'
-    -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' -e '[Aa]ccessibilityHighContrast'
+  local root="${1:-.}" paths=(scripts/dw hooks hud handout explainer) dir file list hits
+  local patterns=(-e '#(un)?available\(' -e 'isOperatingSystemAtLeast' -e 'NSClassFromString\("NSGlassEffectView"\)'
+    -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' -e '[Aa]ccessibilityHighContrast' -e '[Vv]ibrantLight'
+    -e '(NSApp|NSApplication\.shared)\.appearance[[:space:]]*=[[:space:]]*nil\b'
     -e 'AppleInterfaceStyle' -e 'NSAppearanceNameAqua\b' -e 'prefers-(reduced-motion|contrast|color-scheme)'
-    -e '\b(reduceMotion|increaseContrast)\b' -e 'light-dark\(' -e 'color-scheme[[:space:]]*:[^;]*\blight\b')
+    -e '\b(reduceMotion|increaseContrast)\b' -e 'light-dark\(' -e 'color-scheme[[:space:]]*:[^;]*\blight\b'
+    -e '<meta[^>]*(color-scheme[^>]*\blight\b|\blight\b[^>]*color-scheme)')
   for dir in "$root"/packages/*/src; do
     case "$dir" in */packages/handout/src) continue ;; esac
     [ -d "$dir" ] && paths+=("${dir#"$root"/}")
   done
   # The files git tracks there: a log git ignores (.turbo) is no code. -z hands each name as it is, never quoted, so
-  # grep opens a name with a quote or a byte that is not ASCII too. $( ) drops NUL bytes: the loop reads git itself,
-  # after one call that stops on a failure of git
-  git -C "$root" ls-files -z -- "${paths[@]}" > /dev/null || return 1
-  # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too
+  # grep opens a name with a quote or a byte that is not ASCII too. One call, whose failure stops the step: $( )
+  # would drop the NUL bytes, so the list goes through a file
+  list=$(mktemp) || return 1
+  if ! git -C "$root" ls-files -z -- "${paths[@]}" > "$list"; then rm -f "$list"; return 1; fi
+  # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too. A name git lists that is
+  # gone from the tree holds no code; one that is there and cannot be read (grep exits 2) is named
   hits=$(cd "$root" && while IFS= read -r -d '' file; do
+    case "$file" in (*.test.ts|*.test.tsx|*.spec.ts|*.spec.tsx) continue ;; esac
+    [ -e "$file" ] || [ -L "$file" ] || continue
     case "$file" in
-      (*.test.ts|*.spec.ts|*.spec.tsx) ;;
       # .aqua is Light Mode's appearance in Swift; in TS or CSS a name can end in it (palette.aqua)
-      (*.swift) grep -HnE "${patterns[@]}" -e '\.aqua\b' "$file" ;;
-      (*) grep -HnE "${patterns[@]}" "$file" ;;
+      (*.swift) grep -HnE "${patterns[@]}" -e '\.aqua\b' -- "$file" 2> /dev/null ;;
+      (*) grep -HnE "${patterns[@]}" -- "$file" 2> /dev/null ;;
     esac
-  done < <(git ls-files -z -- "${paths[@]}"))
+    [ "$?" -lt 2 ] || printf '%s: cannot be read\n' "$file"
+  done < "$list")
+  rm -f "$list"
   [ -n "$hits" ] || return 0
   printf '%s\n' "$hits"
   echo "The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Reduce motion and Increase contrast off (references/this-mac.md)"

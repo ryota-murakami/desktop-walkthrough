@@ -14050,25 +14050,29 @@ echo "== scripts/check: only this Mac: macOS 26 and Dark Mode only (issue 80)"
 # macos26_dark_mode_only cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
 dark_lint() {
   # shellcheck source=/dev/null
-  (source "$scratch/dark-mode-only.sh" && macos26_dark_mode_only "$1" 2>&1; printf 'exit %s' "$?")
+  # git's repository variables are the caller's (a git hook exports GIT_DIR and GIT_INDEX_FILE): unset, git reads the
+  # tree's own repository (issue 186)
+  (unset $(git rev-parse --local-env-vars); source "$scratch/dark-mode-only.sh" && macos26_dark_mode_only "$1" 2>&1; printf 'exit %s' "$?")
 }
 sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mode-only.sh"
 # Value: protects=issue 80: the HUD is built for macOS 26 and drawn for this Mac alone (Dark Mode, Reduce motion and
 #   Increase contrast off): no product code checks the macOS version or reads Light Mode, Reduce motion or Increase
 #   contrast again;
-#   fails_when=a tree with #available( or #unavailable(, with NSGlassEffectView looked up by name, or with the AppKit
-#   name, the user default or the CSS of Reduce motion, of Increase contrast or of Light Mode, passes (the appearances
-#   .aqua, NSAppearanceNameAqua and the high-contrast ones included, light-dark() and a color-scheme that names light
-#   too, in hud/, handout/, hooks/ and scripts/dw alike, and in files named in Japanese, one with a quote), or the
-#   step fails on
-#   .darkAqua, on color-scheme: dark, on the settings' names in a comment, on packages/handout, on a test (*.test.ts,
-#   *.spec.ts, *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the step (added
-#   by the coverage audit of /gstack-ship);
+#   fails_when=a tree with #available( or #unavailable( (in a comment too), isOperatingSystemAtLeast, NSGlassEffectView
+#   looked up by name, or with the AppKit name, the user default or the CSS of Reduce motion, of Increase contrast or of
+#   Light Mode, passes (the appearances .aqua, NSAppearanceNameAqua, .vibrantLight and the high-contrast ones included,
+#   NSApp's appearance set back to nil, light-dark() and a color-scheme that names light in CSS or a <meta> too, in
+#   hud/, handout/, hooks/ and scripts/dw alike, and in files named in Japanese, one with a quote); a tree that is no
+#   git repository or holds a file that cannot be read passes; or the step fails on .darkAqua, on color-scheme: dark
+#   beside .highlight or .lightbox (which a copy without either \b around light names), on a window's appearance set
+#   to nil, on the settings' names in a comment, on packages/handout, on a test (*.test.ts, *.test.tsx, *.spec.ts,
+#   *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the step (added by the
+#   coverage audit of /gstack-ship; issue 186);
 #   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own (each a git
 #   repository with its files added, as the step reads what git tracks), and over this repository; the step's run line
 #   read from scripts/check;
 #   no_claim=how the HUD looks in Dark Mode (scripts/hud-unit and the acting check), and the forms the step does not
-#   name (isOperatingSystemAtLeast, .vibrantLight)
+#   name
 # Arrange: a tree as the rule wants it (Dark Aqua by name, the settings named in a comment, the Handout's own media
 # features, three tests that read media features, a log of turbo's that git ignores and a TS name that ends in .aqua),
 # and one tree for each family: the macOS version, Reduce motion, Increase contrast and Light Mode, each by its AppKit
@@ -14079,7 +14083,7 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 # and as a string, and by its universalaccess default; Light Mode also by NSAppearanceNameAqua, by
 # AppleInterfaceStyle in scripts/dw, by light-dark(), by a color-scheme that names light and by a read of
 # prefers-color-scheme in hooks/ that names dark
-for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
+for tree in dark-clean dark-version dark-motion dark-contrast dark-light dark-unreadable dark-nogit; do
   mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud/.turbo" "$scratch/$tree/handout" \
     "$scratch/$tree/explainer" "$scratch/$tree/packages/mirror/src" "$scratch/$tree/packages/handout/src"
   printf '%s\n' '.turbo/' > "$scratch/$tree/.gitignore"
@@ -14099,7 +14103,13 @@ for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
   printf '%s\n' "expect(css).not.toContain('prefers-reduced-motion')" > "$scratch/$tree/packages/mirror/src/answers.test.ts"
   printf '%s\n' "expect(html).not.toContain('prefers-color-scheme')" > "$scratch/$tree/packages/mirror/src/Answers.spec.tsx"
 done
+printf '%s\n' ':root { color-scheme: dark } .highlight, .lightbox { color: #fff }' > "$scratch/dark-clean/packages/mirror/src/scheme.css"
+printf '%s\n' 'window.appearance = nil' > "$scratch/dark-clean/hud/Window.swift"
+printf '%s\n' "expect(html).not.toContain('prefers-color-scheme')" > "$scratch/dark-clean/packages/mirror/src/Row.test.tsx"
 printf '%s\n' 'if #available(macOS 26, *) { useGlass() }' >> "$scratch/dark-version/hud/Appearance.swift"
+printf '%s\n' 'if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)) { glass() }' \
+  >> "$scratch/dark-version/hud/Appearance.swift"
+printf '%s\n' '// #available(macOS 26, *) is never needed here: the HUD is built for macOS 26' > "$scratch/dark-version/hud/Comment.swift"
 printf '%s\n' 'let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type' > "$scratch/dark-version/hud/Bar.swift"
 printf '%s\n' 'if #unavailable(macOS 26) { exit(1) }' >> "$scratch/dark-version/handout/main.swift"
 printf '%s\n' 'if #available(macOS 27, *) { glass() }' > "$scratch/dark-version/hud/表示.swift"
@@ -14122,17 +14132,26 @@ printf '%s\n' '<style>' '  #more { background: linear-gradient(transparent, ligh
   > "$scratch/dark-light/explainer/note.html"
 printf '%s\n' ':root { color-scheme: light dark; }' >> "$scratch/dark-light/packages/mirror/src/answers.css"
 printf '%s\n' "const dark = matchMedia('(prefers-color-scheme: dark)').matches" >> "$scratch/dark-light/hooks/mirror.ts"
-# Each tree a git repository with its files added, the log left out by .gitignore
-for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
+printf '%s\n' 'NSApp.appearance = nil' 'let vibrant = NSAppearance(named: .vibrantLight)' >> "$scratch/dark-light/hud/Bar.swift"
+printf '%s\n' '<meta name="color-scheme" content="light dark">' '<meta content="light dark" name="color-scheme">' \
+  > "$scratch/dark-light/explainer/meta.html"
+printf '%s\n' 'if #available(macOS 27, *) { glass() }' > "$scratch/dark-unreadable/hud/Locked.swift"
+# Each tree a git repository with its files added, the log left out by .gitignore; dark-nogit is none, and a file of
+# dark-unreadable cannot be read once git has it
+for tree in dark-clean dark-version dark-motion dark-contrast dark-light dark-unreadable; do
   gitx -C "$scratch/$tree" init -q . && gitx -C "$scratch/$tree" add -A
 done
+chmod 000 "$scratch/dark-unreadable/hud/Locked.swift"
 # Act
 dark_clean=$(dark_lint "$scratch/dark-clean")
 dark_version=$(dark_lint "$scratch/dark-version")
 dark_motion=$(dark_lint "$scratch/dark-motion")
 dark_contrast=$(dark_lint "$scratch/dark-contrast")
 dark_light=$(dark_lint "$scratch/dark-light")
+dark_unreadable=$(dark_lint "$scratch/dark-unreadable")
+dark_nogit=$(dark_lint "$scratch/dark-nogit")
 dark_here=$(dark_lint .)
+chmod 644 "$scratch/dark-unreadable/hud/Locked.swift"
 # The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
 dark_runs=$(grep -cFx 'run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only' scripts/check)
 # Assert
@@ -14140,7 +14159,9 @@ dark_rule="The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Redu
 if [ "$dark_clean" = "exit 0" ] \
   && [ "$dark_version" = 'handout/main.swift:3:if #unavailable(macOS 26) { exit(1) }
 hud/Appearance.swift:3:if #available(macOS 26, *) { useGlass() }
+hud/Appearance.swift:4:if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)) { glass() }
 hud/Bar.swift:1:let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type
+hud/Comment.swift:1:// #available(macOS 26, *) is never needed here: the HUD is built for macOS 26
 hud/表示"例.swift:1:if #available(macOS 25, *) { glass() }
 hud/表示.swift:1:if #available(macOS 27, *) { glass() }
 '"${dark_rule}"'
@@ -14159,56 +14180,78 @@ hud/Bar.swift:1:let name = NSAppearance.Name("NSAppearanceNameAccessibilityHighC
 hud/Bar.swift:2:let strongToo = CFPreferencesCopyAppValue("increaseContrast" as CFString, "com.apple.universalaccess" as CFString)
 '"${dark_rule}"'
 exit 1' ] \
-  && [ "$dark_light" = 'explainer/note.html:2:  #more { background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%); }
+  && [ "$dark_light" = 'explainer/meta.html:1:<meta name="color-scheme" content="light dark">
+explainer/meta.html:2:<meta content="light dark" name="color-scheme">
+explainer/note.html:2:  #more { background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%); }
 explainer/page.html:4:  @media (prefers-color-scheme: light) { body { color: #000; } }
 hooks/mirror.ts:3:const dark = matchMedia('"'"'(prefers-color-scheme: dark)'"'"').matches
 hud/Appearance.swift:3:let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
 hud/Bar.swift:1:let light = NSAppearance(named: NSAppearance.Name("NSAppearanceNameAqua"))
+hud/Bar.swift:2:NSApp.appearance = nil
+hud/Bar.swift:3:let vibrant = NSAppearance(named: .vibrantLight)
 packages/mirror/src/answers.css:2::root { color-scheme: light dark; }
 scripts/dw:3:style=$(defaults read -g AppleInterfaceStyle 2>/dev/null)
 '"${dark_rule}"'
 exit 1' ] \
+  && [ "$dark_unreadable" = 'hud/Locked.swift: cannot be read
+'"${dark_rule}"'
+exit 1' ] \
+  && [ "${dark_nogit##*$'\n'}" = "exit 1" ] && [[ "$dark_nogit" != *"$dark_rule"* ]] \
   && [ "$dark_here" = "exit 0" ] && [ "$dark_runs" = 1 ]; then
-  pass "scripts/check passes a tree drawn for Dark Mode alone with the Handout's media features, three tests, a log git ignores and .aqua in TS, and names each line that checks the macOS version, looks Liquid Glass up by name or reads Light Mode, Reduce motion or Increase contrast, and scripts/check runs the step"
+  pass "scripts/check passes a tree drawn for Dark Mode alone with the Handout's media features, four tests, a log git ignores, .aqua in TS, a window's own appearance and .highlight beside color-scheme: dark, and names each line that checks the macOS version (in a comment too), looks Liquid Glass up by name or reads Light Mode, Reduce motion or Increase contrast, a file it cannot read and a tree git cannot list, and scripts/check runs the step"
 else
-  fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / this repository '$dark_here' / lines of scripts/check that run it: $dark_runs (1)"
+  fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / unreadable '$dark_unreadable' / no git '$dark_nogit' / this repository '$dark_here' / lines of scripts/check that run it: $dark_runs (1)"
 fi
 
 echo "== scripts/check: only this Mac: every program from its path in scripts/tools (issue 80)"
 # fixed_tools cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
 tools_lint() {
   # shellcheck source=/dev/null
-  (source "$scratch/fixed-tools.sh" && fixed_tools "$1" 2>&1; printf 'exit %s' "$?")
+  # git's repository variables are the caller's (a git hook exports GIT_DIR and GIT_INDEX_FILE): unset, git reads the
+  # tree's own repository (issue 186)
+  (unset $(git rev-parse --local-env-vars); source "$scratch/fixed-tools.sh" && fixed_tools "$1" 2>&1; printf 'exit %s' "$?")
 }
 sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 # Value: protects=issue 80: only this Mac: no product code looks a program up with command -v, and scripts/dw runs each
 #   program of scripts/tools from its path, with no test of that path that picks another way (dw go, dw doctor and need
 #   name a missing one);
-#   fails_when=command -v put back as code in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json
-#   too), hud/ (in a file named in Japanese with a quote too), explainer/ or packages/*/src passes, as it did in all but
-#   the first two; a test of a fixed path (-x, -f, -e, with braces too) put back in scripts/dw passes; a scripts/dw or a
-#   scripts/dw-bench that does not read scripts/tools passes; or the step fails on a comment that names command -v (#,
-#   //, ///, /*, *, <!--, after code) or a test of a fixed path, on a test (*.test.ts, *.spec.ts, *.spec.tsx), on a
-#   workspace task in package.json, on a test of a path scripts/tools does not hold (the HUD's own program), or on this
-#   repository; or scripts/check no longer runs the step. Each line the step must pass names command -v and a word, as
-#   code does, so the step names that line once any one of its skips is gone;
+#   fails_when=a lookup put back as code passes: command -v in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart
+#   hook in hooks.json too), hud/ (in a file named in Japanese with a quote, and in one whose name ends in a space),
+#   handout/, explainer/ or packages/*/src, as it did in all but the first two; command -v after $#, ${#x} or a URL
+#   with a # in scripts/dw, after a URL or a closed block comment on its line in TS; command -V, type -P, and
+#   /usr/bin/env as the program a Swift file runs (issue 189); a test of a fixed path put back in scripts/dw (-x, -f,
+#   -e, -s, -r, -L, with braces, [[ ]] and test too) or in scripts/dw-bench passes; a scripts/dw or a scripts/dw-bench
+#   that does not read scripts/tools passes; a tree that is no git repository or holds a file that cannot be read
+#   passes; or the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code, the inner lines
+#   of a /* */ and of a <!-- --> comment) or a test of a fixed path, on a test (*.test.ts, *.test.tsx, *.spec.ts,
+#   *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the HUD's own
+#   program), on an option before a fixed path (pgrep -f, readlink -f), on a string test of one (-n), on a loop that
+#   tests each path of a list, or on this repository; or scripts/check no longer runs the step. Each line the step must
+#   pass names command -v and a word, as code does, so the step names that line once any one of its skips is gone;
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
 #   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
 #   scripts/check;
-#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), other
-#   ways to search PATH (which, type -P, /usr/bin/env), and a lookup or test on a line after a # or // that opens no
-#   comment ($#, ${#x}, a URL; issue 189)
+#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), which,
+#   a test split over lines, and a // or /* inside a string
 # Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
 # test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
 # program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in
 # scripts/dw, with a scripts/dw that reads no list, and with a scripts/dw-bench that reads none
-for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread tools-unreadable tools-nogit; do
   mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud" "$scratch/$tree/explainer" \
-    "$scratch/$tree/packages/mirror/src"
-  printf '%s\n' 'JQ_BIN=/opt/homebrew/bin/jq' 'GH_BIN=/opt/homebrew/bin/gh' > "$scratch/$tree/scripts/tools"
+    "$scratch/$tree/packages/mirror/src" "$scratch/$tree/handout"
+  printf '%s\n' 'JQ_BIN=/opt/homebrew/bin/jq' 'GH_BIN=/opt/homebrew/bin/gh' 'PHPSTORM_BIN=/usr/local/bin/phpstorm' \
+    'AGENT_DESKTOP_BIN=/opt/tools/agent-desktop' 'CLAUDE_BIN=/opt/tools/claude' > "$scratch/$tree/scripts/tools"
   printf '%s\n' '#!/bin/bash' 'source "$SKILL_DIR/scripts/tools"' '# Every program from its path: no command -v here, no [ -x "$JQ_BIN" ] either' \
     'jq() { "$JQ_BIN" "$@"; }' '[ -x "$HUD_BIN" ] || echo "the HUD'"'"'s own program is built, not fixed"' > "$scratch/$tree/scripts/dw"
-  printf '%s\n' '#!/bin/bash' 'source "$repo/scripts/tools" || exit 1' > "$scratch/$tree/scripts/dw-bench"
+  printf '%s\n' '#!/bin/bash' 'source "$repo/scripts/tools" || exit 1' \
+    'for tool in "$JQ_BIN" "$CLAUDE_BIN"; do [ -x "$tool" ] || exit 3; done' > "$scratch/$tree/scripts/dw-bench"
+  printf '%s\n' 'pgrep -f "$PHPSTORM_BIN" > /dev/null || echo "PhpStorm is not running"' \
+    'real=$(readlink -f "$AGENT_DESKTOP_BIN")' '[ -n "$JQ_BIN" ] || exit 2' >> "$scratch/$tree/scripts/dw"
+  printf '%s\n' '/*' '  command -v is a lookup, never run here' '*/' 'export const block = 1' > "$scratch/$tree/packages/mirror/src/block.ts"
+  printf '%s\n' '<!--' '  command -v jq: none on this page' '-->' '<p>note</p>' > "$scratch/$tree/explainer/note.html"
+  printf '%s\n' "const lookup = 'command -v node'" > "$scratch/$tree/packages/mirror/src/Row.test.tsx"
+  printf '%s\n' '// The Handout renderer runs no program' 'let renderer = 1' > "$scratch/$tree/handout/main.swift"
   printf '%s\n' '// `command -v agent-desktop` asks where a program is: it runs nothing' \
     "if (wrapper === 'command' && firstArg === '-v') return cmd" 'const limit = 5 // not a command -v' > "$scratch/$tree/hooks/commands.ts"
   printf '%s\n' '{ "scripts": { "test": "sh -c '"'"'if command -v claude >/dev/null 2>&1; then claude plugin test ..; fi'"'"'" } }' \
@@ -14225,7 +14268,13 @@ for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-un
   printf '%s\n' "const lookup = 'command -v node'" > "$scratch/$tree/packages/mirror/src/Row.spec.tsx"
   printf '%s\n' "const found = 'command -v node'" > "$scratch/$tree/packages/mirror/src/terminal.test.ts"
 done
-printf '%s\n' 'jq_path=$(command -v jq)' >> "$scratch/tools-lookup/scripts/dw"
+printf '%s\n' 'jq_path=$(command -v jq)' 'echo $# ; command -v jq' 'echo ${#x} ; command -v jq' \
+  'curl https://a.example/b#c; command -v jq' 'command -V jq' 'gh_path=$(type -P gh)' >> "$scratch/tools-lookup/scripts/dw"
+printf '%s\n' "const u = 'https://a.example/x'; run('command -v jq')" > "$scratch/tools-lookup/hooks/url.ts"
+printf '%s\n' "/* the lookup */ run('command -v jq')" > "$scratch/tools-lookup/packages/mirror/src/after.ts"
+printf '%s\n' 'task.executableURL = URL(fileURLWithPath: "/usr/bin/env")' > "$scratch/tools-lookup/hud/Env.swift"
+printf '%s\n' 'let found = shell("command -v jq")' >> "$scratch/tools-lookup/handout/main.swift"
+printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-lookup/hud/Trailing.swift "
 printf '%s\n' 'command -v claude > /dev/null || exit 2' >> "$scratch/tools-lookup/scripts/dw-bench"
 printf '%s\n' "const found = execSync('command -v agent-desktop')" > "$scratch/tools-lookup/hooks/register.ts"
 printf '%s\n' '{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }' \
@@ -14234,46 +14283,72 @@ printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-lookup/hud/
 printf '%s\n' "<script>run('command -v jq') // looks it up</script>" >> "$scratch/tools-lookup/explainer/page.html"
 printf '%s\n' "const which = 'command -v node'" >> "$scratch/tools-lookup/packages/mirror/src/terminal.ts"
 printf '%s\n' '[ -x "$GH_BIN" ] || return 1' 'if [ ! -f "${JQ_BIN}" ]; then exit 1; fi' '[ -e "$JQ_BIN" ] && echo there' \
-  >> "$scratch/tools-tested/scripts/dw"
+  '[ -s "$JQ_BIN" ] || exit 1' '[[ -L $JQ_BIN ]] && echo link' 'if test -r "$GH_BIN"; then :; fi' >> "$scratch/tools-tested/scripts/dw"
+printf '%s\n' '[ -x "$CLAUDE_BIN" ] || exit 3' >> "$scratch/tools-tested/scripts/dw-bench"
+printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-unreadable/hud/Locked.swift"
 printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-dw-unread/scripts/dw"
 printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-bench-unread/scripts/dw-bench"
-for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
+# Each tree a git repository with its files added; tools-nogit is none, and a file of tools-unreadable cannot be read
+# once git has it
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread tools-unreadable; do
   gitx -C "$scratch/$tree" init -q . && gitx -C "$scratch/$tree" add -A
 done
+chmod 000 "$scratch/tools-unreadable/hud/Locked.swift"
 # Act
 tools_clean=$(tools_lint "$scratch/tools-clean")
 tools_lookup=$(tools_lint "$scratch/tools-lookup")
 tools_tested=$(tools_lint "$scratch/tools-tested")
 tools_dw_unread=$(tools_lint "$scratch/tools-dw-unread")
 tools_bench_unread=$(tools_lint "$scratch/tools-bench-unread")
+tools_unreadable=$(tools_lint "$scratch/tools-unreadable")
+tools_nogit=$(tools_lint "$scratch/tools-nogit")
 tools_here=$(tools_lint .)
+chmod 644 "$scratch/tools-unreadable/hud/Locked.swift"
 # The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
 tools_runs=$(grep -cFx 'run "only this Mac: use the fixed paths in scripts/tools" fixed_tools' scripts/check)
 # Assert
-tools_rule="Run each program from its path in scripts/tools: never look one up or ask whether it is there (dw go and dw doctor name a missing path)"
+tools_rule="Run each program from its path in scripts/tools: never look one up, and test none to pick another way (need, dw go and dw doctor name a missing path)"
 if [ "$tools_clean" = "exit 0" ] \
   && [ "$tools_lookup" = 'explainer/page.html:3:<script>run('"'"'command -v jq'"'"') // looks it up</script>
+handout/main.swift:3:let found = shell("command -v jq")
 hooks/hooks.json:1:{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }
 hooks/register.ts:1:const found = execSync('"'"'command -v agent-desktop'"'"')
+hooks/url.ts:1:const u = '"'"'https://a.example/x'"'"'; run('"'"'command -v jq'"'"')
+hud/Env.swift:1:task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+hud/Trailing.swift :1:let found = shell("command -v jq")
 hud/表示"例.swift:1:let found = shell("command -v jq")
+packages/mirror/src/after.ts:1:/* the lookup */ run('"'"'command -v jq'"'"')
 packages/mirror/src/terminal.ts:6:const which = '"'"'command -v node'"'"'
-scripts/dw:6:jq_path=$(command -v jq)
-scripts/dw-bench:3:command -v claude > /dev/null || exit 2
+scripts/dw:9:jq_path=$(command -v jq)
+scripts/dw:10:echo $# ; command -v jq
+scripts/dw:11:echo ${#x} ; command -v jq
+scripts/dw:12:curl https://a.example/b#c; command -v jq
+scripts/dw:13:command -V jq
+scripts/dw:14:gh_path=$(type -P gh)
+scripts/dw-bench:4:command -v claude > /dev/null || exit 2
 '"${tools_rule}"'
 exit 1' ] \
-  && [ "$tools_tested" = 'scripts/dw:6:[ -x "$GH_BIN" ] || return 1
-scripts/dw:7:if [ ! -f "${JQ_BIN}" ]; then exit 1; fi
-scripts/dw:8:[ -e "$JQ_BIN" ] && echo there
+  && [ "$tools_tested" = 'scripts/dw:9:[ -x "$GH_BIN" ] || return 1
+scripts/dw:10:if [ ! -f "${JQ_BIN}" ]; then exit 1; fi
+scripts/dw:11:[ -e "$JQ_BIN" ] && echo there
+scripts/dw:12:[ -s "$JQ_BIN" ] || exit 1
+scripts/dw:13:[[ -L $JQ_BIN ]] && echo link
+scripts/dw:14:if test -r "$GH_BIN"; then :; fi
+scripts/dw-bench:4:[ -x "$CLAUDE_BIN" ] || exit 3
 '"${tools_rule}"'
 exit 1' ] \
   && [ "$tools_dw_unread" = 'scripts/dw must read scripts/tools
 exit 1' ] \
   && [ "$tools_bench_unread" = 'scripts/dw-bench must read scripts/tools
 exit 1' ] \
+  && [ "$tools_unreadable" = 'hud/Locked.swift: cannot be read
+'"${tools_rule}"'
+exit 1' ] \
+  && [ "${tools_nogit##*$'\n'}" = "exit 1" ] && [[ "$tools_nogit" != *"$tools_rule"* ]] \
   && [ "$tools_here" = "exit 0" ] && [ "$tools_runs" = 1 ]; then
-  pass "scripts/check passes a tree whose comments, tests and workspace tasks name command -v, and names each line that looks a program up in scripts/dw, scripts/dw-bench, hooks/, hud/, explainer/ or packages/*/src, each test of a fixed path in scripts/dw and either launcher that reads no scripts/tools, and scripts/check runs the step"
+  pass "scripts/check passes a tree whose comments, tests, workspace tasks, options and loops name command -v or a fixed path, and names each line that looks a program up in scripts/dw, scripts/dw-bench, hooks/, hud/, handout/, explainer/ or packages/*/src (after a # or // that opens no comment, and after a closed block comment, too), each test of a fixed path in scripts/dw and scripts/dw-bench, either launcher that reads no scripts/tools, a file it cannot read and a tree git cannot list, and scripts/check runs the step"
 else
-  fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / scripts/dw without scripts/tools '$tools_dw_unread' / scripts/dw-bench without it '$tools_bench_unread' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
+  fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / scripts/dw without scripts/tools '$tools_dw_unread' / scripts/dw-bench without it '$tools_bench_unread' / unreadable '$tools_unreadable' / no git '$tools_nogit' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
 fi
 
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
