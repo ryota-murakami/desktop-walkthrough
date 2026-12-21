@@ -17177,6 +17177,8 @@ gui_holder() {
     && : > "$2/ready" && eval "$4"' _ "$DW_SKILL_DIR" "$gui_case" "$1" "$2" > /dev/null 2>&1 &
   echo "$!"
 }
+# The code of a holder (or of a process it starts) that waits until the case says end, with the file "end"
+gui_until_end='while [ ! -e "$2/end" ]; do sleep 0.05; done'
 # The script $1 of this checkout with the arguments after it, the case's stand-ins first on PATH and the lock's
 # wait at 0 s; prints standard output and error together, then "exit" and its status
 gui_run() {
@@ -17395,7 +17397,7 @@ rm -f "$gui_case/swiftc-calls"
 gui_after_kill=$(gui_run hud-acting-check --no-screen)
 gui_after_kill_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
 # Arrange: a holder that ends when the case says, and a run that waits up to 30 s for it
-gui_waited_pid=$(gui_holder hud-preview-check 'while [ ! -e "$2/end" ]; do sleep 0.05; done')
+gui_waited_pid=$(gui_holder hud-preview-check "$gui_until_end")
 gui_wait_for "$gui_case/ready"
 rm -f "$gui_case/swiftc-calls" "$gui_case/waiting.out"
 # Act: the run waits; once its line says so, the holder ends
@@ -17428,8 +17430,7 @@ gui_after_exec_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d
 # Arrange: a run killed with SIGKILL while a process it started still runs. That process says it runs (the file
 # "child") before the kill: a kill after "ready" alone could come before the holder started it
 rm -f "$gui_case/swiftc-calls" "$gui_case/child"
-gui_parent_pid=$(gui_holder hud-mirror-pointer-check \
-  '(: > "$2/child"; while [ ! -e "$2/end" ]; do sleep 0.05; done) & exec sleep 60')
+gui_parent_pid=$(gui_holder hud-mirror-pointer-check "(: > \"\$2/child\"; $gui_until_end) & exec sleep 60")
 gui_wait_for "$gui_case/child" && kill -KILL "$gui_parent_pid" 2> /dev/null
 gui_wait_gone "$gui_parent_pid"
 # Act: a run beside the child, and one after the child ended
@@ -17470,7 +17471,7 @@ fi
 #   no_claim=the default 600 s; a bash that holds the lock until the case says end stands in for another check, the
 #   stand-in swiftc for the build
 # Arrange: a holder that ends only when the case says, and a run that waits 1 s for it
-gui_out_pid=$(gui_holder hud-preview-check 'while [ ! -e "$2/end" ]; do sleep 0.05; done')
+gui_out_pid=$(gui_holder hud-preview-check "$gui_until_end")
 gui_wait_for "$gui_case/ready"
 rm -f "$gui_case/swiftc-calls" "$gui_case/ran-out.out"
 # Act: the run, in the background; the case looks for its last line 400 times at most, then ends the holder
@@ -17552,6 +17553,43 @@ exit 1" ] && [[ "$gui_unopened" != *N5* ]] && [ ! -e "$gui_case/swiftc-calls" ] 
 else
   fail "a GUI check with its lock file in a folder that does not exist: '$gui_unopened' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
 fi
+
+# Value: protects=issue 205: the holders of these cases end with the suite, however it ends: a dw-check killed while
+#   a holder, and a process that holder started, wait for the case's end leaves neither running, and the lock free
+#   (SIGKILL runs no EXIT trap, and the trap removes the folder that "end" would come in);
+#   fails_when=a holder's wait for "end" outlives the suite that started it, as long as nothing writes "end";
+#   seam=a bash that stands in for the suite: it starts a holder with this file's gui_holder and gui_until_end, as
+#   the cases above do, whose child waits as well, and is killed with SIGKILL;
+#   no_claim=the holders that run exec sleep 60 (they end within 60 s)
+# Arrange: the suite's stand-in, which starts a holder whose child waits for "end" as well, then waits itself
+rm -f "$gui_case/child" "$gui_case/suite-holder"
+/bin/bash -c "$(declare -f gui_holder)"'
+gui_case=$1 DW_SKILL_DIR=$2
+gui_holder hud-preview-check "$3" > "$gui_case/suite-holder"
+exec sleep 60' _ "$gui_case" "$DW_SKILL_DIR" "(: > \"\$2/child\"; $gui_until_end) & $gui_until_end" > /dev/null 2>&1 &
+gui_suite_pid=$!
+if ! gui_wait_for "$gui_case/child"; then
+  kill -KILL "$gui_suite_pid" 2> /dev/null
+  wait "$gui_suite_pid" 2> /dev/null
+  fail "the holder that the suite's stand-in started never started its child"
+else
+  gui_suite_holder=$(cat "$gui_case/suite-holder")
+  # Act: the suite's stand-in is killed with SIGKILL, and reaped
+  kill -KILL "$gui_suite_pid" 2> /dev/null
+  wait "$gui_suite_pid" 2> /dev/null
+  # Assert: the holder ends by itself, and once its child is gone too the lock is free
+  gui_suite_holder_gone=no
+  if [ -n "$gui_suite_holder" ] && gui_wait_gone "$gui_suite_holder"; then gui_suite_holder_gone=yes; fi
+  gui_suite_lock=$(DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=5 /bin/bash -c \
+    'cd "$1" && source scripts/gui-lock && gui_lock lock-check 2> /dev/null && echo free' _ "$DW_SKILL_DIR")
+  if [ "$gui_suite_holder_gone" = yes ] && [ "$gui_suite_lock" = free ]; then
+    pass "a dw-check killed while a holder of the GUI lock and a process it started wait for the case's end leaves neither running, and the lock free"
+  else
+    fail "after a SIGKILL of the suite that started them: the holder (pid ${gui_suite_holder:-none}) ended: $gui_suite_holder_gone / the lock: ${gui_suite_lock:-still held}"
+  fi
+fi
+# A holder that still waits (the case failed) ends here
+: > "$gui_case/end"
 
 echo "== A unit test that fails"
 # Written by the coverage audit of /gstack-ship.
