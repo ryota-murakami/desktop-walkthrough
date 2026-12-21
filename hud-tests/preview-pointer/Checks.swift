@@ -553,8 +553,9 @@ final class PointerPreviewCheck {
         //   fails_when=the mouse-down clears the link under the pointer before the click is decided
         //   (CodePreviews.mouseDown), so that every real click opens GitHub, or a surface opens the browser as well as
         //   the editor or instead of it, or the editor gets the link's own line and not the moved one;
-        //   why_new=W68 clicks a link with the page's own click() and a Note's, with no mouse-down before it: a change
-        //   that made every real click open GitHub left every case green;
+        //   why_new=W68 clicks a link with the page's own click() and a Note's, after it calls CodePreviews.mouseDown()
+        //   itself: no mouse-down reaches the HUD through the window server and its click watcher there (the watcher is
+        //   off in that check), so nothing else holds the order in which a real click's mouse-down and click arrive;
         //   seam=the real pointer (CGEvent at the HID event tap, over the inert backdrop) rests on the link until the HUD
         //   holds it and shows its preview, then clicks (RealPointer.click); CodePreviews.runningApps lists PhpStorm
         //   alone, and CodePreviews.startEditor, Explainer.open, NotePopup.openLink and CodePreviews.open only record
