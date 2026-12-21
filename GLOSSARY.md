@@ -166,7 +166,7 @@ The connection between a Session and the HUD. `hooks/register.ts` tells the HUD 
 _Avoid_: mod, hooks (those are how it is built)
 
 **Rule file**:
-A file whose text a walkthrough's agent must have: `SKILL.md`, the guides under `references/` that `scripts/rules` lists, the user's private notes and the `agent-desktop` skill.
+A file whose text a walkthrough's agent must have: `SKILL.md`, the guides under `references/` that `scripts/rules` lists, the user's private notes and the `agent-desktop` and `agent-desktop-macos` skills.
 _Avoid_: reference (a guide is one kind of Rule file), doc
 
 **Rules message**:
