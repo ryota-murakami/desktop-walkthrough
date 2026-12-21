@@ -1653,6 +1653,14 @@ record_pending_page() {
     rm -f "$EXPLAIN_PENDING"
     return 0
   fi
+  # With no record being recorded (after dw end), the retry below is refused (dw explain --record takes the record being
+  # recorded), dw record refuses the name, and the next dw go drops the panel: the mark stays, and the next dw record
+  # saves the page once the record can be written
+  if [ -z "$(record_dir)" ]; then
+    echo "explainer: page $n is shown, but the record could not keep it (see above): run dw record" \
+      "$(shell_word "$(basename "$dir")") again to save it" >&2
+    return 1
+  fi
   retry="dw explain $(shell_word "$src") --page $n --record $(shell_word "$(basename "$dir")")"
   [ -z "$given" ] || retry="$retry --title $(shell_word "$given")"
   echo "explainer: page $n is shown, but the record could not keep it (see above): record it with: $retry" >&2
