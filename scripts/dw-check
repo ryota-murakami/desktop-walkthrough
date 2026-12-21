@@ -2265,6 +2265,40 @@ else
   fail "calls of a session that does not own the walkthrough$lost_wrong"
 fi
 
+# Value: protects=issue 185: dw run with source (the CLI's other route, as in `source scripts/dw ad click …`) refuses a
+#   call of a session that does not own the walkthrough before anything runs, as the program does, and takes the
+#   owner's;
+#   fails_when=the refusal runs only when the file is the program: a sourced dw say of another session replaces the
+#   owner's line on the bar (the ship review's structured pass);
+#   why_new=every case of another session runs scripts/dw as a program;
+#   seam=bash -c 'source scripts/dw say …' with a stand-in agent-desktop and a stand-in HUD (a loop that ends at the quit
+#   file), bridge/owner naming sess-b;
+#   no_claim=what a taken sourced call does past the refusal (the program's cases)
+sourced_home="$scratch/sourced-another-session"
+mkdir -p "$sourced_home/bridge" "$sourced_home/bin"
+printf '%s\n' '#!/bin/bash' 'echo "{}"' > "$sourced_home/bin/agent-desktop"
+chmod +x "$sourced_home/bin/agent-desktop"
+printf '%s' sess-b > "$sourced_home/bridge/owner"
+echo gen-b > "$sourced_home/bridge/watch.gen"
+printf '在庫を確保します' > "$sourced_home/status.txt"
+/bin/bash -c 'until [ -e "$0/quit" ]; do /bin/sleep 0.05; done' "$sourced_home" & sourced_hud=$!
+echo "$sourced_hud" > "$sourced_home/hud.pid"
+# Act: another session's dw say, then the owner's, both with source
+sourced_other=$(PATH="$sourced_home/bin:$PATH" DW_HOME="$sourced_home" CLAUDE_CODE_SESSION_ID=sess-a \
+  bash -c 'source scripts/dw say 在庫を戻します' 2>&1)
+sourced_other="$?|$sourced_other|$(cat "$sourced_home/status.txt")"
+sourced_owner=$(PATH="$sourced_home/bin:$PATH" DW_HOME="$sourced_home" CLAUDE_CODE_SESSION_ID=sess-b \
+  bash -c 'source scripts/dw say 在庫を戻します' 2>&1)
+sourced_owner="$?|$(cat "$sourced_home/status.txt")"
+touch "$sourced_home/quit"; wait "$sourced_hud" 2>/dev/null
+# Assert: refused with the owner named and the line kept; the owner's call shown
+if [[ "$sourced_other" == '2|'*'dw say: the walkthrough belongs to session "sess-b", not to this one: this command is not taken.'*'|在庫を確保します' ]] &&
+   [ "$sourced_owner" = '0|在庫を戻します' ]; then
+  pass "dw run with source refuses a session that does not own the walkthrough, as the program does, and takes the owner's call"
+else
+  fail "dw run with source: another session '$sourced_other' | the owner '$sourced_owner'"
+fi
+
 # Value: protects=issue 185: what a session that does not own the walkthrough may still run is the list of commands
 #   that only read, word for word; every other command is refused, so a command added later is refused until it is
 #   listed; a call with no session id is refused only its --then; with the walkthrough started outside Claude Code the
@@ -2383,13 +2417,19 @@ fi
 #   fails_when=dw end goes by the dispatcher's look alone: it takes down the walkthrough the other session just started;
 #   why_new=the dispatcher's refusal looks once, before a dw end that can take 90 s before it holds the lock;
 #   seam=cmd_end of sess-a with dw's own lock, wrapped so that sess-b's dw go names its session the moment this dw holds
-#   bridge.lock; a sleep stands in for the HUD;
-#   no_claim=the Debug sessions dw end ended before that (it ends those of every walkthrough)
+#   bridge.lock; a sleep stands in for the HUD; with Debug sessions on file (debug), a stand-in for debug_end that notes
+#   its call: the dw go lands at the lock dw end takes before it ends them;
+#   no_claim=the Debug sessions dw end ends once it has looked (it ends those of every walkthrough)
 end_after_takeover() {
   mkdir -p "$BRIDGE"
   printf '%s' sess-a > "$BRIDGE/owner"
   echo gen-a > "$BRIDGE/watch.gen"
   echo "$end_hud" > "$DW_HOME/hud.pid"
+  if [ "${1:-}" = debug ]; then
+    mkdir -p "$DEBUG_HOME"
+    echo '{}' > "$DEBUG_HOME/sessions.json"
+    debug_end() { : > "$DW_HOME/debug-ended"; }
+  fi
   eval "locked_$(declare -f hold_lock)"
   hold_lock() {
     locked_hold_lock "$@" || return $?
@@ -2411,16 +2451,29 @@ if [ "$code" = 2 ] && [[ "$out" == *'dw end: the walkthrough belongs to session 
 else
   fail "dw end after another session's dw go (exit $code): $out | owner $(cat "$end_takeover_home/bridge/owner" 2>/dev/null || echo gone) | HUD $end_hud_alive | quit $([ -e "$end_takeover_home/quit" ] && echo written || echo none)"
 fi
+# Act: the same with Debug sessions on file, the dw go landing at the lock dw end takes before it ends them
+/bin/sleep 120 & end_hud=$!
+end_debug_home="$scratch/end-after-takeover-debug"
+DW_HOME="$end_debug_home" in_dw start_stand_ins end_after_takeover debug
+kill "$end_hud" 2>/dev/null; wait "$end_hud" 2>/dev/null
+# Assert: refused before any Debug session ended, sess-b's walkthrough as it was
+if [ "$code" = 2 ] && [[ "$out" == *'dw end: the walkthrough belongs to session "sess-b", not to this one: this command is not taken.'* ]] &&
+   [ ! -e "$end_debug_home/debug-ended" ] && [ "$(cat "$end_debug_home/bridge/owner")" = sess-b ] && [ ! -e "$end_debug_home/quit" ]; then
+  pass "dw end ends no Debug session of a walkthrough that another session's dw go took over while it waited for bridge.lock"
+else
+  fail "dw end with Debug sessions after another session's dw go (exit $code): $out | debug_end $([ -e "$end_debug_home/debug-ended" ] && echo called || echo 'not called') | owner $(cat "$end_debug_home/bridge/owner" 2>/dev/null || echo gone)"
+fi
 
 # Value: protects=issue 185 (the review of fix/prepared-step-rest): the user can always end a walkthrough from the
 #   session they work in. Once the Claude Code that owns it has quit (owner.pid names no running process), or that
 #   Claude Code is this call's own (CLAUDE_PID: /clear gave its session a new id, or it resumed another session),
 #   another session's dw note --clear, dw debug end, dw end and dw clear are taken, while dw say, which changes the HUD,
-#   is still refused. While that Claude Code runs, the four are refused, and the Fix line names its process and says
-#   that the user quits it first;
+#   is still refused, its Fix line sending to dw end or dw go. While that Claude Code runs, the four are refused, and
+#   the Fix line names its process and says that the user quits it first;
 #   fails_when=the four are refused whatever became of the owner's Claude Code (the user who closed, cleared or lost
 #   that session can neither end the walkthrough nor let a paused program go with dw debug end), a refusal of them says
-#   nothing of how to run them here, or an owner that quit lets dw say through;
+#   nothing of how to run them here, an owner that quit lets dw say through, or dw say's refusal then tells the agent
+#   to leave the HUD to a session that is gone (the ship review's native adversarial pass);
 #   why_new=the case of a session that does not own the walkthrough writes no owner.pid, so its owner never quits;
 #   seam=scripts/dw as a program with a stand-in agent-desktop and a stand-in HUD (a loop that ends at the quit file: a
 #   call that gets through finds its HUD running, and builds and starts none); bridge/owner naming sess-gone, and
@@ -2464,7 +2517,8 @@ gone_wrong=""
 for gone_owner_pid in "$gone_quit" "$gone_mine"; do
   gone_walkthrough "$gone_owner_pid"
   gone_said=$(gone_call say 次へ進みます)
-  [[ "$gone_said" == '2|'*'the walkthrough belongs to session "sess-gone", not to this one'* ]] ||
+  { [[ "$gone_said" == '2|'*'the walkthrough belongs to session "sess-gone", not to this one'* ]] &&
+    [[ "$gone_said" == *"Fix: that session's Claude Code has let the walkthrough go (it quit, or it is this one after /clear): end it with dw end, or start it here with dw go."* ]]; } ||
     gone_wrong="$gone_wrong | say (owner $gone_owner_pid): $gone_said"
   gone_said=$(gone_call note --clear)
   { [[ "$gone_said" == '0|'*'note: cleared'* ]] && [ ! -e "$gone_home/explain/note.json" ]; } ||
@@ -2588,7 +2642,8 @@ fi
 #   no case held bridge.lock while a call of the owner wrote its pid;
 #   seam=dw's own note_owner and hold_lock for sess-a, whose Claude Code restarted as 3333 (CLAUDE_PID). sess-b's dw go
 #   is a process that waits for bridge.lock as cmd_start does, started at note_owner's look right before its write and
-#   given 1 s to land; another dw is a perl that holds bridge.lock until the call returned (5 s at most);
+#   given 1 s to land; another dw is a perl that holds bridge.lock until the call returned (5 s at most); with
+#   DW_LOCK_WAIT=8 in the call's environment (held-env), which hold_lock reads before its third argument;
 #   no_claim=how often a dw go lands in that moment
 note_owner_meets_lock() {
   local looks=0 holder tries=0 i
@@ -2627,7 +2682,11 @@ note_owner_meets_lock() {
     for (1 .. 250) { last if -e $ARGV[2]; select(undef, undef, undef, 0.02) }' \
     "$BRIDGE/bridge.lock" "$DW_HOME/held" "$DW_HOME/release" & holder=$!
   until [ -e "$DW_HOME/held" ] || [ "$tries" -ge 250 ]; do /bin/sleep 0.02; tries=$((tries + 1)); done
-  CLAUDE_CODE_SESSION_ID=sess-a CLAUDE_PID=3333 note_owner
+  if [ "$1" = held-env ]; then
+    CLAUDE_CODE_SESSION_ID=sess-a CLAUDE_PID=3333 DW_LOCK_WAIT=8 note_owner
+  else
+    CLAUDE_CODE_SESSION_ID=sess-a CLAUDE_PID=3333 note_owner
+  fi
   cat "$DW_HOME/owner.pid" > "$DW_HOME/while-held"
   : > "$DW_HOME/release"
   wait "$holder"
@@ -2642,11 +2701,15 @@ lock_go="$(cat "$lock_go_home/owner.pid"):$(cat "$lock_go_home/bridge/owner")"
 lock_held_home="$scratch/note-owner-lock-held"
 DW_HOME="$lock_held_home" in_dw note_owner_meets_lock held
 lock_held="$(cat "$lock_held_home/while-held" 2>/dev/null):$(cat "$lock_held_home/owner.pid"):$(cat "$lock_held_home/lock-after" 2>/dev/null)"
-# Assert: sess-b's pid stays after its dw go waited for the write; with the lock held, no write, then the next call's
-if [ "$lock_go" = 2222:sess-b ] && [ "$lock_held" = 1111:3333:free ]; then
+lock_env_home="$scratch/note-owner-lock-held-env"
+DW_HOME="$lock_env_home" in_dw note_owner_meets_lock held-env
+lock_env="$(cat "$lock_env_home/while-held" 2>/dev/null):$(cat "$lock_env_home/owner.pid"):$(cat "$lock_env_home/lock-after" 2>/dev/null)"
+# Assert: sess-b's pid stays after its dw go waited for the write; with the lock held, no write, then the next call's,
+# whatever DW_LOCK_WAIT says
+if [ "$lock_go" = 2222:sess-b ] && [ "$lock_held" = 1111:3333:free ] && [ "$lock_env" = 1111:3333:free ]; then
   pass "note_owner writes the pid under bridge.lock: another session's dw go waits for the write, and while another dw holds the lock the write is left to the next call"
 else
-  fail "note_owner and bridge.lock: sess-b's dw go during the write '$lock_go' (expected 2222:sess-b) | pid while another dw held it, after it let go, lock after '$lock_held' (expected 1111:3333:free)"
+  fail "note_owner and bridge.lock: sess-b's dw go during the write '$lock_go' (expected 2222:sess-b) | pid while another dw held it, after it let go, lock after '$lock_held' (expected 1111:3333:free) | the same with DW_LOCK_WAIT=8 '$lock_env'"
 fi
 
 # Value: protects=issue 185 (the second review of fix/prepared-step-rest): every dw call of the session that owns the
@@ -2691,6 +2754,50 @@ if [ -z "$restart_wrong" ]; then
   pass "every call of the owning session writes the pid of its restarted Claude Code into owner.pid (wait-user, ask, act, gate, step, front, press, say)"
 else
   fail "owner.pid after a call of the owning session's restarted Claude Code ($restart_new)$restart_wrong"
+fi
+
+# Value: protects=issue 185 (the ship review's outside voice): a wait of the owning session writes its Claude Code's pid
+#   once a second (note_owner) when the dispatcher's write was left to a later call because another dw held
+#   bridge.lock: a restarted owner whose first call waits for the reader owns the walkthrough again within a second of
+#   the lock's release;
+#   fails_when=only the dispatcher writes the pid: for the whole wait, which can last minutes, owner.pid names the gone
+#   process, and another session's dw end takes the walkthrough as let go;
+#   why_new=the restart case's calls find bridge.lock free;
+#   seam=scripts/dw wait-user as a program (DW_ASK_WAIT=3), a stand-in agent-desktop and a stand-in HUD (a loop that ends
+#   at the quit file), and a perl that holds bridge.lock from before the call until the card is up, then 0.3 s more;
+#   no_claim=the HUD following the pid (it reads owner.pid itself)
+wait_pid_home="$scratch/owner-restarted-wait"
+mkdir -p "$wait_pid_home/bin" "$wait_pid_home/bridge"
+printf '%s\n' '#!/bin/bash' 'echo "{}"' > "$wait_pid_home/bin/agent-desktop"
+chmod +x "$wait_pid_home/bin/agent-desktop"
+printf '%s' sess-a > "$wait_pid_home/bridge/owner"
+echo gen-a > "$wait_pid_home/bridge/watch.gen"
+# sess-a's Claude Code before its restart (quit and reaped), and after it (running)
+/bin/bash -c 'exit 0' & wait_pid_old=$!
+wait "$wait_pid_old"
+/bin/sleep 120 & wait_pid_new=$!
+/bin/bash -c 'until [ -e "$0/quit" ]; do /bin/sleep 0.05; done' "$wait_pid_home" & wait_pid_hud=$!
+echo "$wait_pid_hud" > "$wait_pid_home/hud.pid"
+printf '%s' "$wait_pid_old" > "$wait_pid_home/owner.pid"
+# Another dw holds bridge.lock from before the call until its card is up, then 0.3 s more (10 s at most)
+perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 1; flock($f, LOCK_EX) or exit 1;
+  open(my $h, ">", $ARGV[1]) or exit 1; close $h;
+  for (1 .. 500) { last if -e $ARGV[2]; select(undef, undef, undef, 0.02) }
+  select(undef, undef, undef, 0.3)' "$wait_pid_home/bridge/bridge.lock" "$wait_pid_home/held" "$wait_pid_home/ask.json" &
+wait_pid_holder=$!
+for ((i=0; i<250; i++)); do [ -e "$wait_pid_home/held" ] && break; /bin/sleep 0.02; done
+# Act: the restarted owner's first call is a wait for the reader
+wait_pid_said=$(PATH="$wait_pid_home/bin:$PATH" DW_HOME="$wait_pid_home" CLAUDE_CODE_SESSION_ID=sess-a \
+  CLAUDE_PID="$wait_pid_new" DW_ASK_WAIT=3 scripts/dw wait-user --read 読んでください 2>&1)
+wait_pid_code=$?
+wait "$wait_pid_holder" 2>/dev/null
+wait_pid_now=$(cat "$wait_pid_home/owner.pid")
+touch "$wait_pid_home/quit"; kill "$wait_pid_new" 2>/dev/null; wait "$wait_pid_hud" "$wait_pid_new" 2>/dev/null
+# Assert: the wait ran its time (no answer: 75) and ended with the restarted Claude Code's pid on file
+if [ "$wait_pid_code" = 75 ] && [ "$wait_pid_now" = "$wait_pid_new" ]; then
+  pass "a wait of the owning session writes the pid of its restarted Claude Code once bridge.lock is free, when the dispatcher's write was left to it"
+else
+  fail "owner.pid after a wait whose dispatcher found bridge.lock held (exit $wait_pid_code): $wait_pid_now, expected $wait_pid_new | $(printf '%s' "$wait_pid_said" | head -1)"
 fi
 
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
@@ -3283,34 +3390,42 @@ fi
 #   main's manual), and the page never shows;
 #   why_new=the rows of wait-user --then end the wait before 次へ, where the card stays open;
 #   seam=cmd_ask with a stand-in for the step's dw, this process as the HUD, and take_ask_answer wrapped so that the
-#   press and a message (or typing) come together, after the wait's look and before the step's;
+#   press and a message (or typing) come together, after the wait's look and before the step's; or (before-look) the
+#   wait's sleep between two polls wrapped so that they come before the wait's next look, which then finds them both
+#   (the ship review's structured pass: the wait's look said only that the step did not run, with no 次へ and no Fix);
 #   no_claim=what the agent does with the line (the questions of fixtures/skill-evals)
 press_then_message() {
-  local event="$1"
+  local event="$1" when="$2"
   # Arrange: run only a stand-in child, and make this process the live HUD.
   SKILL_DIR="$DW_HOME"
   mkdir -p "$SKILL_DIR/scripts"
   printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
   chmod +x "$SKILL_DIR/scripts/dw"
   echo "$$" > "$DW_HOME/hud.pid"
+  # The press, with the message or the typing
+  press_with_event() {
+    : > "$DW_HOME/pressed"
+    answer_card "$DW_HOME" ok
+    if [ "$event" = message ]; then printf '%s\n' '{"text":"質問です"}' >> "$BRIDGE/inbox.jsonl"; else touch "$DW_HOME/typing"; fi
+  }
   eval "pressed_$(declare -f take_ask_answer)"
   take_ask_answer() {
-    if [ -f "$DW_HOME/ask.json" ] && [ ! -e "$DW_HOME/pressed" ]; then
-      : > "$DW_HOME/pressed"
-      answer_card "$DW_HOME" ok
-      if [ "$event" = message ]; then printf '%s\n' '{"text":"質問です"}' >> "$BRIDGE/inbox.jsonl"; else touch "$DW_HOME/typing"; fi
-    fi
+    if [ "$when" = after-look ] && [ -f "$DW_HOME/ask.json" ] && [ ! -e "$DW_HOME/pressed" ]; then press_with_event; fi
     pressed_take_ask_answer "$@"
   }
-  sleep() { :; }
+  sleep() {
+    if [ "$when" = before-look ] && [ "${1:-}" = 0.1 ] && [ -f "$DW_HOME/ask.json" ] && [ ! -e "$DW_HOME/pressed" ]; then
+      press_with_event
+    fi
+  }
   # Act
   DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
 }
 press_rows=0
-for press_case in 'message 76' 'typing 75'; do
+for press_case in 'message 76 after-look' 'typing 75 after-look' 'message 76 before-look' 'typing 75 before-look'; do
   set -- $press_case
-  press_home="$scratch/press-then-$1"
-  DW_HOME="$press_home" in_dw press_then_message "$1"
+  press_home="$scratch/press-then-$1-$3"
+  DW_HOME="$press_home" in_dw press_then_message "$1" "$3"
   case "$1" in
     message) press_fix='Fix: 次へ closed its card: answer the message first, then run the step yourself (dw note …).' ;;
     typing) press_fix='Fix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw note …).' ;;
@@ -3320,10 +3435,11 @@ for press_case in 'message 76' 'typing 75'; do
      [[ "$out" == *"$press_fix"* ]] && [ ! -e "$press_home/received" ]; then
     press_rows=$((press_rows + 1))
   else
-    fail "a step kept from running at 次へ by $1 (exit $code): $out"
+    fail "a step kept from running at 次へ by $1, $3 (exit $code): $out"
   fi
 done
-[ "$press_rows" != 2 ] || pass "a step that a message or typing keeps from running at 次へ says that 次へ closed its card and what to do"
+[ "$press_rows" != 4 ] ||
+  pass "a step that a message or typing keeps from running at 次へ says that 次へ closed its card and what to do, before the wait's look or after it"
 
 # The milliseconds from the file sent to the file ended in folder NEXT, by the times the two were written.
 # Called by prepared_wait, whose shell writes both
@@ -4017,16 +4133,17 @@ for dead_kind in explain note; do
 done
 [ "$dead_wait" != 2 ] || pass "a prepared page and a prepared Note write nothing once the wait that started them is gone"
 
-# Value: protects=issue 197: a prepared --keep Note that gives way at its last look (Stop, a message, a dead wait) closes
-#   no kept Note: with five kept, the oldest goes only once the new one is in place;
-#   fails_when=dw note closes the oldest of five kept Notes before its last look: a Note that gives way there removes an
-#   answer the user kept and shows nothing (the outside review of #197's spec);
+# Value: protects=issue 197: a prepared --keep Note that gives way at its last look (Stop, a message, a dead wait), or
+#   that cannot be put in place, closes no kept Note: with five kept, the oldest goes only once the new one is in place;
+#   fails_when=dw note closes the oldest of five kept Notes before its last look (the outside review of #197's spec), or
+#   before its renames (the ship review's): a Note that gives way, or fails, there removes an answer the user kept and
+#   shows nothing;
 #   why_new=step_gives_way_before_writing and step_of_a_dead_wait show a Note without --keep;
 #   seam=the real cmd_note --keep with the waiter's three values, five kept Notes (ids 1-1 to 1-5, the oldest 1-1), and
-#   Stop written the moment the command takes the Notes' lock;
-#   no_claim=a Note whose page or file cannot be written (that ends it with die, after the same last look)
+#   Stop written the moment the command takes the Notes' lock; or (rename) the rename of the new Note's file failing;
+#   no_claim=a TERM between the look and the renames (the renames ignore it; no case sends one in that moment)
 keep_gives_way() {
-  local n
+  local how="$1" n
   # Arrange: this command is the step of the card card-1; five Notes are kept
   mkdir -p "$BRIDGE" "$EXPLAIN/kept"
   echo "$$" > "$DW_HOME/hud.pid"
@@ -4040,23 +4157,39 @@ keep_gives_way() {
     printf '<p>答え %s</p>\n' "$n" > "$EXPLAIN/kept/1-$n.html"
   done
   printf '# 次の答え\n\n本文\n' > "$DW_HOME/next.md"
-  eval "locked_$(declare -f hold_lock)"
-  hold_lock() {
-    locked_hold_lock "$@" || return $?
-    # The user presses Stop after the command's first look and before it writes
-    [ "$2" != 5 ] || echo on > "$BRIDGE/stop"
-  }
+  if [ "$how" = rename ]; then
+    # The new Note's file cannot be put in place (a folder's permissions, a full disk): its rename fails
+    mv() { case "$*" in *"/kept/"*.json.part*) return 1 ;; esac; command mv "$@"; }
+  else
+    eval "locked_$(declare -f hold_lock)"
+    hold_lock() {
+      locked_hold_lock "$@" || return $?
+      # The user presses Stop after the command's first look and before it writes
+      [ "$2" != 5 ] || echo on > "$BRIDGE/stop"
+    }
+  fi
   # Act
   cmd_note "$DW_HOME/next.md" --keep --title "次"
 }
 keep_home="$scratch/keep-gives-way"
-DW_HOME="$keep_home" in_dw keep_gives_way
+DW_HOME="$keep_home" in_dw keep_gives_way stop
 keep_left=$(cd "$keep_home/explain/kept" 2>/dev/null && ls -- *.json 2>/dev/null | tr '\n' ' ')
 # Assert: Stop's status, the five kept Notes as they were, no new one, and no word of a closed Note
 if [ "$code" = 130 ] && [ "$keep_left" = "1-1.json 1-2.json 1-3.json 1-4.json 1-5.json " ] && [[ "$out" != *"closed the oldest kept Note"* ]]; then
   pass "a prepared --keep Note that gives way at its last look closes none of the five kept Notes"
 else
   fail "a prepared --keep Note that gave way at its last look (exit $code): kept $keep_left | $out"
+fi
+# Act: the new Note's file cannot be put in place, after its last look passed
+keep_rename_home="$scratch/keep-rename-fails"
+DW_HOME="$keep_rename_home" in_dw keep_gives_way rename
+keep_left=$(cd "$keep_rename_home/explain/kept" 2>/dev/null && ls -- *.json 2>/dev/null | tr '\n' ' ')
+# Assert: the failure said, and the five kept Notes as they were: the oldest goes only once the new one is in place
+if [ "$code" != 0 ] && [[ "$out" == *"the Note could not be put in place"* ]] &&
+   [ "$keep_left" = "1-1.json 1-2.json 1-3.json 1-4.json 1-5.json " ] && [[ "$out" != *"closed the oldest kept Note"* ]]; then
+  pass "a --keep Note that cannot be put in place closes none of the five kept Notes"
+else
+  fail "a --keep Note whose file could not be put in place (exit $code): kept $keep_left | $out"
 fi
 
 # Value: protects=issue 172: a step whose wait was ended by KILL while the step runs (an IDE wait, a lock, a read of
@@ -21123,10 +21256,12 @@ fi
 #   place: a relative --at whose file lies in the folders of two watched projects is refused before anything resumes
 #   (exit 2, its full path offered), before a prepared Pause's card too; a full path is compared with the paused
 #   session's own file; a relative --at whose file lies in one project's folder alone is that project's file, also when
-#   another project's session reports that relative place for a file that is not on this Mac;
+#   another project's session reports that relative place for a file that is not on this Mac, and the refusal then
+#   names both places in full;
 #   fails_when=dw pause compares the relative place alone: project B's Pause at its a.ts:3 is shown with the title and
 #   the meaning written for project A's a.ts:3, a full --at never matches, or a prepared Pause with such an --at opens
-#   its card (the outside review of the spec found the file not on this Mac);
+#   its card (the outside review of the spec found the file not on this Mac); or the refusal names the two places as
+#   the same relative one (the ship review's batched specialist);
 #   why_new=the case above attaches both sessions in one project;
 #   seam=the stand-in IDE: s in debug_web, t in a second folder, both holding a.ts, t paused at its a.ts:3, then at an
 #   only-a.ts:3 that only debug_web holds; pause_stand_ins for the Note and the windows;
@@ -21157,10 +21292,11 @@ prepared_rel="$code:$out"
 # t at an only-a.ts:3 that only debug_web holds (its file is not in web-b): a relative --at names debug_web's
 debug_scene_change ide --arg file "file://$debug_web_b/only-a.ts" '.sessions["sess-2"] += {state:"paused",position:{filePath:$file,line:3}}'
 pause_here s --first --at only-a.ts:3 --title Next --meaning "$debug_dir/m.md"
-one_rel="$code"
+one_rel="$code:$(printf '%s' "$out" | grep -m 1 'paused at')"
 # Assert
 if [[ "$both_rel" == 2:*"Fix: give its full path"*":0" ]] && [ "$full_t" = "0:t " ] && [ "$full_s" = 4 ] &&
-   [[ "$prepared_rel" == 2:*"Fix: give its full path"* ]] && [ "$one_rel" = 4 ]; then
+   [[ "$prepared_rel" == 2:*"Fix: give its full path"* ]] &&
+   [ "$one_rel" = "4:dw pause t: paused at $debug_web_b/only-a.ts:3, expected $debug_web/only-a.ts:3; no Note shown." ]; then
   pass "dw pause tells the project of --at when two watched projects pause at one relative place"
 else
   fail "dw pause with two watched projects: relative in both '$both_rel' | t's full path '$full_t' | s's full path '$full_s' | before the card '$prepared_rel' | relative in one '$one_rel'"
@@ -21187,6 +21323,29 @@ if [ "$outside_full" = "0:t $debug_dir/outside.ts:3" ] && [ "$ghost_rel" = "0:t 
   pass "dw pause finds a Pause outside every watched project by its full --at, and compares a relative --at that no watched folder holds as the IDE reports it"
 else
   fail "dw pause outside the watched projects: full --at of a file outside both '$outside_full' | relative --at no folder holds '$ghost_rel' | $out"
+fi
+# Value: protects=issue 172: a relative --at counts only the projects of watched sessions, as dw debug wait reads them:
+#   a record with no debugger session (an attach that did not finish, an end that left something) is no second holder;
+#   fails_when=pause_at_full counts every record of sessions.json: a valid relative --at is refused as a file of two
+#   projects (the ship review's structured pass);
+#   why_new=every record of the cases above has its debugger session;
+#   seam=dw's own pause_at_full on a sessions.json written here: s in one project, u with "sessionId": null in another,
+#   both holding the file;
+#   no_claim=how such a record comes about (packages/debug's own tests)
+at_full_of_records() {
+  mkdir -p "$DEBUG_HOME" "$DW_HOME/a" "$DW_HOME/b"
+  : > "$DW_HOME/a/x.ts"; : > "$DW_HOME/b/x.ts"
+  jq -n --arg a "$DW_HOME/a" --arg b "$DW_HOME/b" \
+    '{s: {sessionId: "sess-1", project: $a}, u: {sessionId: null, project: $b}}' > "$DEBUG_HOME/sessions.json"
+  local at="x.ts:3" at_full=""
+  pause_at_full || return $?
+  printf '%s\n' "$at_full"
+}
+DW_HOME="$scratch/at-full-of-records" in_dw at_full_of_records
+if [ "$code" = 0 ] && [ "$out" = "$scratch/at-full-of-records/a/x.ts:3" ]; then
+  pass "dw pause's --at counts only the projects of sessions with a debugger session, as dw debug wait does"
+else
+  fail "pause_at_full with a record that has no debugger session (exit $code): $out"
 fi
 # The case below starts where the --first case left it: s attached and paused, nothing else
 debug_attached

@@ -782,7 +782,8 @@ note_owner() {
   pid="${CLAUDE_PID:-$(owner_pid)}"
   { IFS= read -r known < "$DW_HOME/owner.pid"; } 2>/dev/null || true
   [ -n "$pid" ] && [ "$pid" != "$known" ] || return 0
-  hold_lock "$BRIDGE/bridge.lock" 6 0 2>/dev/null || return 0
+  # Without waiting, whatever DW_LOCK_WAIT says: it would come before the third argument (hold_lock)
+  DW_LOCK_WAIT=0 hold_lock "$BRIDGE/bridge.lock" 6 0 2>/dev/null || return 0
   if [ -f "$BRIDGE/owner" ] && ! walkthrough_of_another; then printf '%s' "$pid" > "$DW_HOME/owner.pid"; fi
   release_lock 6
 }
@@ -2387,11 +2388,15 @@ walkthrough_of_another() {
 # Says why dw VERB does not take WHAT (--then, or this command) from a session that does not own the walkthrough, naming
 # the owner walkthrough_of_another read (none on file: dw go ran outside Claude Code, from Terminal or scripts/dw-bench).
 # PROCESS, when given, is the owner's Claude Code that still runs (owner_let_go): the Fix line then says that this
-# command runs here once the user has quit it.
+# command runs here once the user has quit it. LET_GO, when given, says that the owner's Claude Code has let the
+# walkthrough go (it quit, or it is this call's own after /clear): the Fix line then sends to dw end or dw go, as
+# nothing is left to leave the HUD to.
 # Called by refuse_another_session in the dispatcher, by cmd_ask under the card's lock, and by cmd_end under bridge.lock
 another_session_refused() {
-  local then_here=""
-  if [ -n "${3:-}" ] && [ -n "$walkthrough_owner" ]; then
+  local then_here="" fix="leave the HUD to that session, and answer in this chat."
+  if [ -n "${4:-}" ]; then
+    fix="that session's Claude Code has let the walkthrough go (it quit, or it is this one after /clear): end it with dw end, or start it here with dw go."
+  elif [ -n "${3:-}" ] && [ -n "$walkthrough_owner" ]; then
     then_here=" To run this command here, the user must first quit that session's Claude Code (process $3)."
   elif [ -n "${3:-}" ]; then
     then_here=" To run this command here, the user must first quit process $3."
@@ -2400,8 +2405,8 @@ another_session_refused() {
     printf 'dw %s: the walkthrough was started outside a Claude Code session: %s is not taken.\n' "$1" "$2" >&2
     printf 'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.%s\n' "$then_here" >&2
   else
-    printf 'dw %s: the walkthrough belongs to session "%s", not to this one: %s is not taken.\nFix: leave the HUD to that session, and answer in this chat.%s\n' \
-      "$1" "$walkthrough_owner" "$2" "$then_here" >&2
+    printf 'dw %s: the walkthrough belongs to session "%s", not to this one: %s is not taken.\nFix: %s%s\n' \
+      "$1" "$walkthrough_owner" "$2" "$fix" "$then_here" >&2
   fi
 }
 
@@ -2439,7 +2444,7 @@ owner_let_go() {
 # card's lock, and cmd_end's under bridge.lock. Reads bridge/owner and owner.pid with the shell alone. Called by the
 # dispatcher
 refuse_another_session() {
-  local walkthrough_owner="" owner_process="" verb="${1:-}" word skip="" ends=""
+  local walkthrough_owner="" owner_process="" verb="${1:-}" word skip="" ends="" let_go=""
   walkthrough_of_another || return 0
   # The words of a card as cmd_ask reads them: --ok, --no and --button take a value, and --then starts the step
   if [ "$verb" = wait-user ]; then
@@ -2463,8 +2468,15 @@ refuse_another_session() {
     debug) [ "${2:-}" != end ] || ends=1 ;;
     note) [ "${2:-}" != --clear ] || [ "$#" -gt 3 ] || ends=1 ;;
   esac
-  if [ -n "$ends" ] && owner_let_go; then return 0; fi
-  another_session_refused "$verb" 'this command' "$owner_process"
+  # A call that ends is taken once the owner's Claude Code has let the walkthrough go; any other call is still refused,
+  # and its Fix line then says so. Only a call that ends names the owner's running Claude Code: quitting it lets that
+  # call through, and no other
+  if owner_let_go; then
+    [ -z "$ends" ] || return 0
+    let_go=1
+  fi
+  [ -n "$ends" ] || owner_process=""
+  another_session_refused "$verb" 'this command' "$owner_process" "$let_go"
   exit 2
 }
 
@@ -2991,6 +3003,9 @@ cmd_ask() {
     if [ -n "$has_step" ]; then
       local why=0
       prepared_step_status waiting || why=$?
+      # 次へ came before this look, with typing or a message: the card is answered, so the answer is taken below and the
+      # step's own look says that it did not run and that 次へ closed its card (issue 182)
+      if { [ "$why" = 75 ] || [ "$why" = 76 ]; } && [ -f "$DW_HOME/ask-answer.$id" ]; then why=0; fi
       if [ "$why" != 0 ]; then
         if [ "$why" = 130 ] && ask_names "$id"; then rm -f "$DW_HOME/ask.json"; fi
         timing_user_back
@@ -3087,6 +3102,10 @@ cmd_ask() {
       timing_user_back
       exit 75
     fi
+    # Once a second, the pid of this session's Claude Code (note_owner): the dispatcher's write is left to a later call
+    # while another dw holds bridge.lock, and a wait can be the last call for minutes, in which another session's dw end
+    # would take the walkthrough as let go (issue 185)
+    [ $((waited % 10)) != 4 ] || note_owner
     sleep 0.1; waited=$((waited + 1))
   done
 }
@@ -5767,12 +5786,6 @@ cmd_note() {
   if [ -n "${DW_WAIT_OWNER:-}" ]; then
     prepared_step_status || { local cancelled=$?; rm -f "$page.part" "$json.part"; release_lock 5; return "$cancelled"; }
   fi
-  # The oldest of five kept Notes goes only now: a Note that gave way at the look above, or whose page or file could not
-  # be written, closes no answer the user kept (issue 197)
-  if [ -n "${oldest:-}" ]; then
-    echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
-    note_remove_kept "$oldest"
-  fi
   # From the run's write until the Note that counts the step is in place, TERM, INT and HUP are ignored, as record_page
   # does for its renames: the watcher of a prepared Note sends its group TERM once the wait is gone, and Stop does, and a
   # Note ended in between would leave a run that counts a step no Note shows (issue 172). Nothing slow belongs in
@@ -5792,6 +5805,12 @@ cmd_note() {
     take_signals_again "$signals"
     release_lock 5
     die "the Note could not be put in place ($page): look at the folder's permissions$([ -z "$step" ] || printf '. The step was not added')"
+  fi
+  # The oldest of five kept Notes goes only once this Note is in place, signals still ignored: a Note that gave way at
+  # the look above, was ended before its renames or could not be put in place closes no answer the user kept (issue 197)
+  if [ -n "${oldest:-}" ]; then
+    echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
+    note_remove_kept "$oldest"
   fi
   take_signals_again "$signals"
   [ -z "$step" ] || steps_settle "$run"
@@ -7133,14 +7152,16 @@ debug_end() {
 # SESSION PLACE FULL EXPECTED [EXPECTED_FULL]: the paused session, its place as reported (relative to its project, or in
 # full for a file outside it) and as a full path; --at as given, and in full when pause_args could tell its project
 # (at_full). A full --at is compared with the full place, so two projects' files at one relative place are told apart
-# (issue 172)
+# (issue 172); the refusal names the two in full when their relative places read the same
 pause_place() {
+  local paused="$2" expected="$4"
   if [ -n "${5:-}" ]; then
     [ "$3" = "$5" ] && return 0
+    [ "$2" != "$4" ] || { paused="$3" expected="$5"; }
   elif [ "$2" = "$4" ]; then
     return 0
   fi
-  printf 'dw pause %s: paused at %s, expected %s; no Note shown.\nFix: write the Note for %s, or dw pause %s --first --at … again.\n' "$1" "$2" "$4" "$2" "$1" >&2
+  printf 'dw pause %s: paused at %s, expected %s; no Note shown.\nFix: write the Note for %s, or dw pause %s --first --at … again.\n' "$1" "$paused" "$expected" "$paused" "$1" >&2
   return 4
 }
 
@@ -7152,7 +7173,10 @@ pause_at_full() {
   local file="${at%:*}" line="${at##*:}" sessions="" holders="" project session first_project=""
   at_full=""
   case "$file" in /*) at_full="$at"; return 0 ;; esac
-  sessions=$(jq -r 'to_entries[] | [.key, (.value.project // "")] | @tsv' "$DEBUG_HOME/sessions.json" 2>/dev/null) || sessions=""
+  # The watched sessions, as dw debug wait reads them: a record with no debugger session (an attach that did not finish,
+  # an end that left something) watches nothing (DebugState.sessions)
+  sessions=$(jq -r 'to_entries[] | select(.value.sessionId != null) | [.key, (.value.project // "")] | @tsv' \
+    "$DEBUG_HOME/sessions.json" 2>/dev/null) || sessions=""
   while IFS=$'\t' read -r session project; do
     [ -n "$project" ] && [ -f "$project/$file" ] || continue
     # One project once, whichever of its sessions names it
@@ -8003,6 +8027,14 @@ cmd_end() {
     # Taken and let go before anything ends, so a lock another dw holds fails dw end here; held across the
     # IDE's calls (minutes at worst), it would keep every other dw command and the HUD's hooks waiting
     hold_lock "$BRIDGE/bridge.lock" 6 || return 1
+    # The owner again under the lock, before any Debug session ends: another session's dw go may have taken the
+    # walkthrough over while this dw end waited for the lock, and its Debug sessions are not this call's to end
+    # (issue 185). The same look as below, where the lock is held for the rest
+    if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && walkthrough_of_another && ! owner_let_go; then
+      release_lock 6
+      another_session_refused end 'this command' "$owner_process"
+      return 2
+    fi
     release_lock 6
     # A new approval is needed after an interruption. Leave the HUD available for it.
     debug_end || {
@@ -8929,6 +8961,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resu
   timing_command_begin
   go_notice "${1:-}"
 fi
+# Sourced with a command (the CLI can also run under source, below): the same refusal and the same pid as for the
+# program, before preflight, and no mark in the timing log, as for a library. scripts/dw-check's library ends at the
+# first line of this case, so sourcing it runs none of this
+case "${1:-}" in
+  start|resume|go|build) ;;
+  *) if [ "${BASH_SOURCE[0]}" != "$0" ]; then refuse_another_session "$@"; note_owner; fi ;;
+esac
 # The CLI can also run under source. Every route except the grant itself goes through preflight.
 case "${1:-}" in
   act) shift; cmd_act "$@"; exit $? ;;
