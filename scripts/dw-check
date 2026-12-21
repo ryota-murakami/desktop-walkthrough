@@ -6911,7 +6911,7 @@ fi
 #   seam=start_stand_ins, the panel and mark of pending_page_fixture, another dw's hold of a lock with a wait of 0 s
 #   for the first try; no_claim=who ended the dw explain, or how long a real dw holds the lock
 end_saves_pending_page() {
-  local holder first
+  local holder="" first
   pending_page_fixture "$1"
   mkdir -p "$BRIDGE"
   printf 'sess-end' > "$BRIDGE/owner"
@@ -7076,8 +7076,8 @@ for kept_case in rebuild page; do
   kept_seen="$kept_seen $kept_case=$code:$out"
 done
 # Assert
-if [ "$kept_seen" = " rebuild=0:1|marked|panel kept|1|saved page=0:1|marked|panel kept|1|saved" ]; then
-  pass "after dw end, while the page of an ended dw explain waits for dw record, dw explain and dw explain --rebuild change nothing, and dw record then saves the page"
+if [ "$kept_seen" = " rebuild=0:1|marked|panel kept|0|saved page=0:1|marked|panel kept|0|saved" ]; then
+  pass "after dw end, while the page of an ended dw explain waits for dw record, dw explain and dw explain --rebuild change nothing, and dw record then saves the page and ends with 0"
 else
   fail "dw explain and dw explain --rebuild while a page waits for dw record:$kept_seen"
 fi
