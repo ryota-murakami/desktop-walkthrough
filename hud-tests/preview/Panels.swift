@@ -62,6 +62,7 @@ extension PreviewCheck {
         takesItsEditorOnceThePairIsStored()
         opensTheFileEachNoteGave()
         opensAgainUnderAReplacedNote()
+        opensAgainUnderAReloadedPage()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -182,7 +183,7 @@ extension PreviewCheck {
         }
     }
 
-    // MARK: editor buttons and replaced Notes (issue 176)
+    // MARK: editor buttons and replaced Notes and pages (issue 176)
 
     /// An editor that runs, for the cases that need one: the check's machine runs no editor of the list.
     private var anEditorThatRuns: [(bundleID: String, icon: () -> NSImage?)] {
@@ -319,12 +320,19 @@ extension PreviewCheck {
             if let secondPreview { press("コードをピン留め", in: secondPreview) }
             let fromFirst = firstPreview.flatMap { fileItsEditorOpens($0, { started }) }
             let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
+            // The first Note's pin closed and its row opened again: its link's preview, opened anew, opens its file too
+            if let firstPreview { press("コードを閉じる", in: firstPreview) }
+            hud.notePopup.open("first")
+            let reopened = reach(within: 5) { self.hud.notePopup.openID == "first" } ? restOnTheOpenNotesLink() : nil
+            let fromReopened = reopened.flatMap { fileItsEditorOpens($0, { started }) }
 
             // Assert
             expect.equal(firstPreview?.link?.lines, 289...307, "the first Note's preview")
             expect.equal(secondPreview?.link?.lines, 10...12, "the second Note's preview")
             expect.equal(fromFirst, one, "the file the first Note's pinned preview opens")
             expect.equal(fromSecond, two, "the file the second Note's pinned preview opens")
+            expect.equal(reopened?.link?.lines, 289...307, "the preview opened again from the first Note's row")
+            expect.equal(fromReopened, one, "the file that preview opens")
         }
     }
 
@@ -369,6 +377,36 @@ extension PreviewCheck {
             expect.equal(before != nil, true, "the preview of Note before")
             expect.equal(replaced, "after", "the Note on the panel after the replacement")
             expect.isTrue(reopened, found: "no preview of the link 0.3 s after the replaced Note reported it",
+                          expected: "the link's preview, with the pointer still on the link")
+        }
+    }
+
+    private func opensAgainUnderAReloadedPage() {
+        // Value: protects=issue 176, point 4 on the other surface: a page loaded under the pointer (written again, or the
+        //   next one) opens the preview of the same link without the pointer leaving it;
+        //   fails_when=the hover keeps what it knew of the page that went, so the new page's report of the same link before
+        //   the next tick counts as the link already shown;
+        //   seam=the Explainer's change (a page loaded) and the page's report of the link called in one turn of the run
+        //   loop, the order a late main thread gives;
+        //   no_claim=how late the main thread runs on the owner's Mac
+        report.test("W64", "a page loaded under the pointer opens its preview without the pointer leaving the link") { expect in
+            // Arrange: the preview of a link on page 1 is open and the pointer rests on the link
+            startOver()
+            _ = showPage(1)
+            defer { startOver() }
+            let before = hover(Fixture.board)
+            let told = previews.link
+
+            // Act: the page is loaded again, and it reports the same link before the HUD's next tick
+            previews.explainerChanged(pageLoaded: true)
+            if let told { previews.linkChanged(href: "https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href)", rect: told.1) }
+            letTicksRun()
+            advance(0.31)
+            let reopened = reach(within: 5) { Fixture.board.isThe(self.previews.unpinned?.link) && self.previews.unpinned?.isDrawn == true }
+
+            // Assert
+            expect.equal(before != nil, true, "the preview before the page was loaded")
+            expect.isTrue(reopened, found: "no preview of the link 0.3 s after the page reported it again",
                           expected: "the link's preview, with the pointer still on the link")
         }
     }
