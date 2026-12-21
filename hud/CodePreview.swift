@@ -1218,7 +1218,7 @@ final class CodePreviews {
     }
 
 
-    /// A page only supplies a GitHub link. Resolve the editor destination from dw's
+    /// A page only supplies a code link. Resolve the editor destination from dw's
     /// private cache whenever the link opens, a button is pressed or the link is clicked.
     private static func localFile(_ link: CodeLink) -> String? {
         func table(_ name: String) -> String {

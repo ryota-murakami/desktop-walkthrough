@@ -252,7 +252,9 @@ struct CodeEditor {
         CodeEditor(name: "PhpStorm", bundleID: "com.jetbrains.PhpStorm", launcher: .jetBrains("phpstorm")),
     ]
 
-    /// CodePreviews takes one snapshot when the reader rests on a link.
+    /// The supported editors among the running apps, the one used last first. CodePreviews reads the list when
+    /// a preview opens, for its buttons, and again at a click on a code link, so that the first button and the
+    /// click name the same editor.
     static func running(_ ids: [String], last: String?) -> [CodeEditor] {
         var editors = supported.filter { ids.contains($0.bundleID) }
         if let index = editors.firstIndex(where: { $0.bundleID == last }) {
@@ -262,7 +264,8 @@ struct CodeEditor {
         return editors
     }
 
-    /// Called only on press. Pass the absolute path as one argument even when it contains spaces.
+    /// Called for a press on an editor button and for a click on a code link. Pass the absolute path as one
+    /// argument even when it contains spaces.
     func arguments(file: String, line: Int) -> [String] {
         switch launcher {
         case .goto: return ["--goto", "\(file):\(line):1"]
