@@ -7029,9 +7029,12 @@ OSA
 }
 
 # What the HUD shows and plays besides its own code: the effects page and the Mirror's page (copied
-# from the skill, so the HUD and its pages are of one version) and the sounds (rendered from sounds/synth.py when they are
-# missing or older than the script). Without python3 the HUD is silent; everything else works
+# from the skill, so the HUD and its pages are of one version) and the sounds, rendered from sounds/synth.py when they
+# are missing or were rendered from another script. sounds/synth.sources keeps the MD5 of the script they came from: a
+# file time cannot tell two checkouts' scripts apart (issue 192). Without python3 the HUD is silent; everything else
+# works
 prepare_assets() {
+  local script="$SKILL_DIR/sounds/synth.py" digest
   mkdir -p "$EXPLAIN" "$DW_HOME/mirror"
   cp "$SKILL_DIR/explainer/effects.html" "$EXPLAIN/effects.html" 2>/dev/null
   # Warm the Note's own web view without overwriting the page of an open Note on relaunch.
@@ -7044,10 +7047,15 @@ prepare_assets() {
   fi
   # The Mirror's page is built from packages/mirror and committed: the HUD loads this copy
   cp "$SKILL_DIR/packages/mirror/dist/index.html" "$DW_HOME/mirror/index.html" 2>/dev/null
-  if [ -f "$DW_HOME/sounds/sounds.json" ] && [ ! "$SKILL_DIR/sounds/synth.py" -nt "$DW_HOME/sounds/sounds.json" ]; then return 0; fi
+  digest=$(md5 -q "$script" 2>/dev/null)
+  if [ -n "$digest" ] && [ -f "$DW_HOME/sounds/sounds.json" ] && [ "$(read_trimmed "$DW_HOME/sounds/synth.sources")" = "$digest" ]; then
+    return 0
+  fi
   need "$PYTHON_BIN"
   rm -rf "$DW_HOME/sounds.part"
-  if python3 -I "$SKILL_DIR/sounds/synth.py" "$DW_HOME/sounds.part" >/dev/null 2>"$DW_HOME/sounds-build.log"; then
+  # The digest goes in with the sounds it describes: a render that fails leaves the sounds before it, and their digest
+  if [ -n "$digest" ] && python3 -I "$script" "$DW_HOME/sounds.part" >/dev/null 2>"$DW_HOME/sounds-build.log" &&
+    { printf '%s\n' "$digest" > "$DW_HOME/sounds.part/synth.sources"; } 2>>"$DW_HOME/sounds-build.log"; then
     rm -rf "$DW_HOME/sounds"; mv "$DW_HOME/sounds.part" "$DW_HOME/sounds"
   else
     rm -rf "$DW_HOME/sounds.part"

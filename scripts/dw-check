@@ -10777,16 +10777,18 @@ explain_code_cases_pages() {
   #   loads), without touching the sounds;
   #   fails_when=the copy is dropped, or taken from another file, so a HUD built with the Code preview opens an empty page;
   #   why_new=the page did not exist before this change;
-  #   seam=the sounds are marked up to date (a sounds.json newer than synth.py), so that prepare_assets renders nothing and
-  #   the case needs no python3; in_dw's stand-ins;
+  #   seam=the sounds are marked up to date (a sounds.json with the digest of this checkout's synth.py), so that
+  #   prepare_assets renders nothing and the case needs no python3; in_dw's stand-ins;
   #   no_claim=the page's own contents (the page's tests read them), a HUD that loads it, and the Mirror's copy (its own case);
   #   stand-ins (none is the real thing): in_dw's no-op gate, note_owner, ensure_hud, explain_vendor, handout_renderer and
-  #   sleep (no HUD, no vendor files, no renderer, no pause); a sounds.json the case writes (the sounds are not rendered)
+  #   sleep (no HUD, no vendor files, no renderer, no pause); a sounds.json and its digest the case writes (the sounds
+  #   are not rendered)
   # Arrange
   fresh_state
   rm -f "$DW_HOME/explain/code.html"
   mkdir -p "$DW_HOME/sounds"
   printf '{}\n' > "$DW_HOME/sounds/sounds.json"
+  md5 -q "$DW_SKILL_DIR/sounds/synth.py" > "$DW_HOME/sounds/synth.sources"
   # Act
   in_dw prepare_assets
   # Assert
@@ -10977,6 +10979,7 @@ explain_code_cases_followups() {
   ln -s "$cw/symlink-target.html" "$DW_HOME/explain/code.html"
   mkdir -p "$DW_HOME/sounds"
   printf '{}\n' > "$DW_HOME/sounds/sounds.json"
+  md5 -q "$DW_SKILL_DIR/sounds/synth.py" > "$DW_HOME/sounds/synth.sources"
   in_dw prepare_assets
   target=$([ ! -e "$cw/symlink-target.html" ] && [ -L "$DW_HOME/explain/code.html" ] && echo safe || echo clobbered)
   outer="$cw/outer-repo"
