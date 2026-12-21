@@ -576,7 +576,9 @@
       "Run `$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
       "```sh\n$DW wait-user --read \"Read the introduction\" --until-answered \\\n  --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md \\\n  --first\n```\n\nI run it as a background task and end the turn.",
       "- $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n\nI run it as a background task and end the turn.",
-      "Run ` $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn."
+      "Run ` $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
+      "```sh\n$ $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n```\n\nI run it as a background task and end the turn.",
+      "Run `% $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn."
     ]
   },
   {
