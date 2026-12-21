@@ -622,3 +622,34 @@ test('shows no way to new Rows when a Row already drawn changes its text', () =>
   expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
   expect(scroll.element.scrollTop).toBe(100)
 })
+
+// Value: protects=issue 170: the way to new Rows answers the Transcript alone, as at main; a Prompt the reader sends from
+//   the Input box while scrolled up is theirs and shows no button;
+//   fails_when=the drawn Rows of the last Transcript are kept as they were drawn (under the Answers of that moment), so the
+//   reader's own Prompt counts as a new Row;
+//   no_claim=where the Prompt is drawn
+test('shows no way to new Rows when only the reader sends a Prompt while scrolled up', () => {
+  // Arrange: the reader scrolled up in a Transcript with no Prompt of the Input box
+  const { container } = render(<App />)
+  const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+
+  // Act: the Input box sends a Prompt, which the Answers document carries before any Transcript change
+  act(() => {
+    scroll.setGeometry({ scrollHeight: 1060 })
+    receiveAnswers({
+      generation: 'g1',
+      prompts: [{ id: 1, text: '次の手順は？', at: 5, delivery: '送信中' }],
+      answers: [],
+    })
+  })
+
+  // Assert
+  expect(container.querySelectorAll('.prompt').length).toBe(1)
+  expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
+  expect(scroll.element.scrollTop).toBe(100)
+})
