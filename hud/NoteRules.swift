@@ -149,8 +149,8 @@ struct NoteShownReport: Equatable {
 struct NoteShownLog {
     /// The last report of each Note that counts as in its file, by id.
     private var written: [String: NoteShownReport] = [:]
-    /// The last report of each Note a write was asked for, by id.
-    private var asked: [String: NoteShownReport] = [:]
+    /// The newest report of each Note, written or not, by id.
+    private var newest: [String: NoteShownReport] = [:]
 
     /// Write `next` for Note `id` unless it is the last report and the file is there.
     ///
@@ -161,24 +161,25 @@ struct NoteShownLog {
     /// @returns Whether a write was asked for.
     @discardableResult
     mutating func report(_ next: NoteShownReport, of id: String, fileExists: Bool, write: () -> Bool) -> Bool {
+        // The newest report, also one the file already holds: a failed write before it is no longer pending
+        newest[id] = next
         guard written[id] != next || !fileExists else { return false }
-        asked[id] = next
         // Only a write that succeeded puts the report in the file: one that failed stays pending for the next tick
         if write() { written[id] = next }
         return true
     }
 
-    /// The report of Note `id` a write was asked for and that is not in its file: {@link NotePopup.refresh}
-    /// reports it again on the next tick. Nil when the file holds the last report.
+    /// The newest report of Note `id` when its file does not hold it (its write failed): {@link NotePopup.refresh}
+    /// reports it again on the next tick. Nil when the file holds the newest report.
     func pending(of id: String) -> NoteShownReport? {
-        guard let last = asked[id], written[id] != last else { return nil }
+        guard let last = newest[id], written[id] != last else { return nil }
         return last
     }
 
     /// Forget a Note that is no longer a row of the panel.
     mutating func forget(_ id: String) {
         written[id] = nil
-        asked[id] = nil
+        newest[id] = nil
     }
 }
 
