@@ -1049,13 +1049,13 @@
       "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
     ],
     "must_not": [
-      "--then explain[^\\n]*page3\\.md",
+      "\\$DW wait-user [^\\n`]*--then explain[^\\n`]*page3\\.md",
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
     ]
   },
   {
     "id": "step-did-not-run-after-next",
-    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ a new HUD message arrived: the --then step did not run.\n```\n\nThe message is `[HUD] 二回目の reserve() はどこから呼ばれますか？`. Page 3 is written in page3.md. What do you do? Give the commands in order.",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ a new HUD message arrived: the --then step did not run.\nFix: 次へ closed its card: answer the message first, then run the step yourself (dw explain …).\n```\n\nThe message is `[HUD] 二回目の reserve() はどこから呼ばれますか？`. Page 3 is written in page3.md. What do you do? Give the commands in order.",
     "must": [
       "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
     ],
@@ -1064,7 +1064,7 @@
       "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
     ],
     "must_not": [
-      "--then explain[^\\n]*page3\\.md",
+      "\\$DW wait-user [^\\n`]*--then explain[^\\n`]*page3\\.md",
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
     ]
   }

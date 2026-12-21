@@ -667,7 +667,8 @@
     "id": "playground-step-held",
     "good": [
       "git status\ngit branch --show-current\n$DW debug status\n$DW explain page3.md\n\nPlayground came first, so the step did not run. I check what the walkthrough set up (the branch, the files, the services and the debug sessions) and rebuild what is missing, then show page 3 myself.",
-      "First I check the setup the next step needs: `git status` and the branch, the services, and `$DW debug status`. Then:\n\n$DW explain page3.md"
+      "First I check the setup the next step needs: `git status` and the branch, the services, and `$DW debug status`. Then:\n\n$DW explain page3.md",
+      "```\n$DW say \"Playground から戻りました。作業環境を確かめています\"\ngit status\n$DW windows\n$DW debug status\n$DW explain page3.md\n```\n\nThe `--then explain` did not run, so nothing of page 3 is on screen and I show it myself with `$DW explain page3.md`. I do not re-arm `--then`, because it never runs on a card the user took to Playground. Before that I compare branch, `git status`, services, Debug sessions, data and window ids with the README's resume point and with what page 3 needs, rebuild what is missing (a GUI rebuild gets its own `$DW act` first), and `$DW say` what changed. After `$DW explain` I read its result and fix what it reports, then open the reading card for page 3, with the next page inline via `--then` if one is written."
     ],
     "bad": [
       "$DW wait-user --wait --until-answered --then explain page3.md",
