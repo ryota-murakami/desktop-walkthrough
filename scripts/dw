@@ -1676,6 +1676,14 @@ cmd_record() {
     echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
     return 1
   fi
+  # A folder that holds another walkthrough's pages is no name for this one: the panel's next page would take the place
+  # of its page of that number (issue 169). The record being recorded is named again (that saves the pages it could not
+  # save before). Asked under the explainer's lock, before anything is written: no dw explain or dw record adds a page
+  # meanwhile
+  if [ "$(record_dir)" != "$dir" ] && record_folder_taken "$name" record; then
+    release_lock 7
+    return 1
+  fi
   # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
   # renamed. One that could not be saved was named with its retry, which names the record as it is now
   if ! record_pending_page; then
@@ -7240,13 +7248,31 @@ time_restored_page() {
 }
 
 # The only start choice the agent needs. Validate paths and build before touching a live HUD.
-# True, with a line that says so, when the folder NAME under RECORDS holds pages and no journal.md: page 1 of a new
-# walkthrough would take the place of the page it holds, also of one no list holds (a line break in its name).
-# COMMAND is the word after dw in the line. Called by cmd_go before it builds and by cmd_start for a start under a name
+# True, with a line that says so, when the folder NAME under RECORDS holds pages that COMMAND (the word after dw in the
+# line) would take for a new walkthrough's: its page of a number would be replaced by the new page of that number. A
+# page counts also when no list holds it (a line break in its name) and when a dw left it set aside or half cleared
+# (pages/.NN.aside.*, pages/.NN.clearing.*): the next save puts it back under its number, then replaces it. go takes up a
+# whole Record (its pages and journal.md) and refuses pages without a journal; start (under a name) and record refuse
+# any folder that holds pages (issue 169). Called by cmd_go before it builds, by cmd_start for a start under a name
+# (before the build, and again under bridge.lock once it is done) and by cmd_record under the explainer's lock
 record_folder_taken() {
-  [ ! -f "$RECORDS/$1/journal.md" ] || return 1
-  [ -n "$(record_pages "$RECORDS/$1" 2>/dev/null)" ] || record_odd_entry "$RECORDS/$1" >/dev/null || return 1
-  echo "dw $2: $RECORDS/$1 holds pages but no journal.md. Fix: put its journal.md back and run dw go $1, or use another name." >&2
+  local dir="$RECORDS/$1" left=""
+  if [ "$2" = go ] && [ -f "$dir/journal.md" ]; then return 1; fi
+  if [ -z "$(record_pages "$dir" 2>/dev/null)" ] && ! record_odd_entry "$dir" >/dev/null; then
+    for left in "$dir"/pages/.[0-9]*.aside.* "$dir"/pages/.[0-9]*.clearing.*; do
+      [ -e "$left" ] && break
+      left=""
+    done
+    [ -n "$left" ] || return 1
+  fi
+  if [ "$2" = record ]; then
+    # A name for the walkthrough that runs: dw go there would end it
+    echo "dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use)." >&2
+  elif [ -f "$dir/journal.md" ]; then
+    echo "dw $2: $dir is a Record with pages. Fix: run dw go $1 to take it up, or use another name." >&2
+  else
+    echo "dw $2: $dir holds pages but no journal.md. Fix: put its journal.md back and run dw go $1, or use another name." >&2
+  fi
   # The answer is yes also when the line could not be written
   return 0
 }
@@ -7278,8 +7304,11 @@ cmd_start() {
       *) shift ;;
     esac
   done
-  # dw go asked before it built. A start under a name is the other way into that folder
-  if [ -n "$name" ] && [ -z "$restore" ] && [ "${go:-}" != 1 ] && record_folder_taken "$name" start; then return 1; fi
+  # dw go asked before it built. A start under a name is the other way into that folder: only a resume of that very
+  # Record (cmd_resume passes it as --pages-of) takes up a folder that holds pages (issue 169)
+  local named=""
+  if [ -n "$name" ] && [ "$restore" != "$RECORDS/$name" ] && [ "${go:-}" != 1 ]; then named=$name; fi
+  if [ -n "$named" ] && record_folder_taken "$named" start; then return 1; fi
   # Acquire bridge.lock (fd 6, distinct from explain/record locks on fds 7/8/9) BEFORE dismantling
   # any running walkthrough so a contended startup leaves the existing HUD and state completely intact.
   mkdir -p "$BRIDGE"
@@ -7288,6 +7317,12 @@ cmd_start() {
   if [ "${go:-}" != 1 ] && ! hud_build; then
     release_lock 6
     return 3
+  fi
+  # Asked again once the build is done, before anything ends: a page saved there meanwhile (a prepared step of the
+  # running walkthrough) would be replaced by this walkthrough's page of that number
+  if [ -n "$named" ] && record_folder_taken "$named" start; then
+    release_lock 6
+    return 1
   fi
   # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
   if ! rm -f "$DW_HOME/flow.txt"; then

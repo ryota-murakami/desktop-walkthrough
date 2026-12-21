@@ -7717,7 +7717,9 @@ printf '%s\n' "$panel" > "$DW_HOME/explain/index.json"
 rm -f "$DW_HOME/explain/pages/003.md" "$DW_HOME/record_dir"
 
 # A page the record holds under another spelling of its number (001-), edited there, is kept: dw
-# record skips it as it skips 01-, and never puts the panel's older copy in its place
+# record skips it as it skips 01-, and never puts the panel's older copy in its place. The record is
+# the one being recorded: dw record refuses the folder of another walkthrough's pages (issue 169)
+printf '%s' "$RECORDS/backfill" > "$DW_HOME/record_dir"
 mv "$RECORDS/backfill/pages/01-一枚目.md" "$RECORDS/backfill/pages/001-一枚目.md"
 printf '# 一枚目（記録で直した）\n' > "$RECORDS/backfill/pages/001-一枚目.md"
 in_dw cmd_record backfill
