@@ -202,6 +202,31 @@ final class PointerPreviewCheck {
         spin(0.1)
     }
 
+    /// Keep the real pointer on a point, nudging it 2 pt to the side and back every 0.1 s as a hand does, until a
+    /// condition holds.
+    ///
+    /// Why it exists: a window of an app that is not the active one hears few of the moves a pointer makes, and an
+    /// Explainer page or a Note learns where the pointer is from those moves. In the macOS 26 VM the check runs in, a
+    /// page heard none of the moves of a pointer that arrived at its link and rested there, and then showed no preview;
+    /// a nudge every 0.1 s is a steady stream of moves to hear, and a nudge inside the link puts no other link under
+    /// the pointer. Called by {@link hoverFirstLink}.
+    ///
+    /// @param point - Where the pointer rests: the center of a link, which is wider than the nudge.
+    /// @param limit - Seconds after which waiting stops.
+    /// @param condition - What the check waits for.
+    /// @returns True when the condition held within the limit.
+    private func restNudging(at point: NSPoint, within limit: TimeInterval, until condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(limit)
+        var aside = false
+        while Date() < deadline {
+            if condition() { return true }
+            aside.toggle()
+            pointer.move(to: NSPoint(x: point.x + (aside ? 2 : 0), y: point.y), steps: 1, stepDelay: 0)
+            if reach(within: 0.1, condition) { return true }
+        }
+        return condition()
+    }
+
     /// Rest the real pointer on the first code link and wait until the preview window is drawn and on screen.
     private func hoverFirstLink() -> CodePreviewPanel? {
         guard let linkPoint = firstCodeLinkCenter() else { return nil }
@@ -209,7 +234,7 @@ final class PointerPreviewCheck {
         pointer.move(to: neutralBackdropPoint(), steps: 3, stepDelay: 0.01)
         spin(0.05)
         pointer.move(to: linkPoint, steps: 8, stepDelay: 0.015)
-        let shown = reach(within: 5) {
+        let shown = restNudging(at: linkPoint, within: 5) {
             guard let panel = self.previews.unpinned,
                   panel.isDrawn,
                   panel.link?.path == PointerFixture.boardPath,
