@@ -107,7 +107,13 @@ func codeLinkTests(_ report: TestReport) {
     //   `local.tsv` row whose file is gone does not decide alone, and the clone's file opens instead; a worktree row
     //   is ignored, comes before `local.tsv`, stands for a branch, a tag or another commit, or is not looked up by
     //   the commit in upper case as written; a worktree whose folder is gone, or whose file leaves its folder,
-    //   leaves the link no file while the clone has one;
+    //   leaves the link no file while the clone has one; a worktree file that leaves for a folder beside it whose name
+    //   begins with the worktree's own opens (a check of the folder's name without its slash), or a worktree whose
+    //   folder is reached through a symlink gives no file while the clone has one;
+    //   why_new=every folder of the rows above is a resolved path, and the file that leaves goes to a folder whose name is
+    //   no prefix of the worktree's: neither a folder reached through a symlink nor a sibling named like the worktree
+    //   plus a suffix was tried;
+    //   seam=none;
     //   no_claim=the cache was populated by dw, and a file that `local.tsv` names is held to no folder
     report.test("U482", "a row of local.tsv decides alone and comes first, then the worktree that has the link's commit, then the clone of the link's repository, which also gives the file when the worktree gives none; a worktree's and a clone's file stay inside their folders") { expect in
         // Arrange
@@ -118,12 +124,18 @@ func codeLinkTests(_ report: TestReport) {
         let tree = base.appendingPathComponent("task-branch")
         let treeSource = tree.appendingPathComponent("a b.swift")
         let removedTree = base.appendingPathComponent("removed-task-branch")
+        let treeLink = base.appendingPathComponent("task-branch-link")
+        let besideTree = base.appendingPathComponent("task-branch-private")
+        let besideSource = besideTree.appendingPathComponent("a b.swift")
         let dependency = base.appendingPathComponent("vendor.swift")
         defer { try? files.removeItem(at: base) }
         try? files.createDirectory(at: clone, withIntermediateDirectories: true)
         try? files.createDirectory(at: tree, withIntermediateDirectories: true)
+        try? files.createDirectory(at: besideTree, withIntermediateDirectories: true)
+        try? files.createSymbolicLink(at: treeLink, withDestinationURL: tree)
         try? "a".write(to: source, atomically: true, encoding: .utf8)
         try? "c".write(to: treeSource, atomically: true, encoding: .utf8)
+        try? "d".write(to: besideSource, atomically: true, encoding: .utf8)
         try? "b".write(to: dependency, atomically: true, encoding: .utf8)
         let link = CodeLink(owner: "acme", repo: "shop", ref: "v1", path: "a b.swift", lines: nil)
         let atCommit = CodeLink(owner: "acme", repo: "shop", ref: commit, path: "a b.swift", lines: nil)
@@ -142,10 +154,16 @@ func codeLinkTests(_ report: TestReport) {
         let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\n")
         let cloneOfAnotherRepository = link.localFile(clones: "acme/other\t\(clone.path)\n", local: "", worktrees: "")
         let ofRowWithNoFile = link.localFile(clones: clones, local: "acme/shop@v1:a b.swift\t\(base.path)/gone.swift\n", worktrees: "")
+        // Act: the worktree's folder is a symlink to the folder, and the file is the same regular file inside it
+        let inTreeBehindSymlink = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(treeLink.path)\n")
         // Act: the worktree's file leaves its folder (a symlink to a file outside it), the clone's is still a regular file
         try? files.removeItem(at: treeSource)
         try? files.createSymbolicLink(at: treeSource, withDestinationURL: dependency)
         let treeFileLeaves = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
+        // Act: the worktree's file leaves for a folder beside it whose name begins with the worktree's own name
+        try? files.removeItem(at: treeSource)
+        try? files.createSymbolicLink(at: treeSource, withDestinationURL: besideSource)
+        let treeFileLeavesForSibling = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
         // Act: the clone's file leaves its folder too
         try? files.removeItem(at: source)
         try? files.createSymbolicLink(at: source, withDestinationURL: dependency)
@@ -161,7 +179,9 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(ofRemovedTree, source.path, "a worktree whose folder is gone leaves the clone's file")
         expect.equal(cloneOfAnotherRepository, nil, "the clone of another repository gives no file")
         expect.equal(ofRowWithNoFile, nil, "a row of local.tsv that names no file decides alone: the clone is not asked")
+        expect.equal(inTreeBehindSymlink, treeSource.path, "a worktree whose folder is reached through a symlink gives its file")
         expect.equal(treeFileLeaves, source.path, "a worktree file that leaves its folder leaves the clone's file")
+        expect.equal(treeFileLeavesForSibling, source.path, "a worktree file that leaves for a folder whose name begins with the worktree's own leaves the clone's file")
         expect.equal(bothFilesLeave, nil, "a worktree file and a clone file that both leave their folders give no file")
         expect.equal(link.localFile(clones: "", local: "", worktrees: ""), nil, "no clone")
         expect.equal(link.localFile(clones: clones, local: "", worktrees: ""), nil, "escaping symlink")
@@ -169,14 +189,19 @@ func codeLinkTests(_ report: TestReport) {
     }
 
     // Value: protects=a click on a code link opens the first editor the link's Code preview lists, and every other click
-    //   opens GitHub as before: the click is for the link the page reported under the pointer, for its own file and lines,
-    //   when that file is on this Mac, the preview shows the link's code and a supported editor runs;
+    //   opens GitHub as before: the click is for the link the page reported under the pointer, for its own file and lines
+    //   (for its whole file when it names no lines: the link the manual asks for at every mention of a file), when that
+    //   file is on this Mac, the preview shows the link's code and a supported editor runs;
     //   fails_when=a click opens an editor for a link with no local file, for a link whose preview shows a notice in place
     //   of its code (the panel says the click opens GitHub), with only TextEdit running, for a pull request, for another
     //   link than the one under the pointer (another repository at its commit, path and lines, another commit, another
     //   file at its lines), for other lines of its file, or for the URL WebKit resolved from a link with ".." that the
     //   hover reader refused (no link under the pointer); or the editor is not the first button: the last one used comes
-    //   first, else VS Code, as the buttons list them;
+    //   first, else VS Code, as the buttons list them; or a link to a whole file opens GitHub, or takes the click on a link
+    //   of the same file that names lines;
+    //   why_new=every other row names a link with lines: no case clicked a link to a whole file, which is the link the
+    //   manual asks the agent to write for each file it names, and neither W61 nor P20 clicks one;
+    //   seam=none;
     //   no_claim=that the editor starts, and that a page's click reaches this function (W61 checks both)
     report.test("U484", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
         // Arrange
@@ -207,6 +232,8 @@ func codeLinkTests(_ report: TestReport) {
             ("the same path and lines in another repository", opens("https://github.com/acme/other/blob/\(commit)/src/board/Board.tsx#L289-L307", under: board), "GitHub"),
             ("other lines of the file under the pointer", opens("\(base)/src/board/Board.tsx#L1-L5", under: board), "GitHub"),
             ("no lines for a link with lines", opens("\(base)/src/board/Board.tsx", under: board), "GitHub"),
+            ("a link to a whole file, which names no lines", opens("\(base)/src/board/Board.tsx", under: parseCodeLink("\(base)/src/board/Board.tsx")), "PhpStorm"),
+            ("lines in the URL of a link that names none", opens("\(base)/src/board/Board.tsx#L289-L307", under: parseCodeLink("\(base)/src/board/Board.tsx")), "GitHub"),
             ("another commit of the file under the pointer", opens("https://github.com/acme/shop/blob/main/src/board/Board.tsx#L289-L307", under: board), "GitHub"),
             ("no link under the pointer", opens(boardUrl, under: nil), "GitHub"),
             ("the URL WebKit resolved from a link with .., which the hover reader refused",
