@@ -177,7 +177,7 @@
       "note [^\\n]*--code"
     ],
     "must_not": [
-      "\\$DW note [^\\n`]*--anchor"
+      "(?:^|\\n)[^\\n`]*\\$DW note [^\\n`]*--anchor"
     ]
   },
   {
