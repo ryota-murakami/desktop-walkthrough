@@ -1662,7 +1662,7 @@ record_pending_page() {
 
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
 cmd_record() {
-  local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0
+  local name="${1:-}" dir old own n title entry src given rows missing="" lost="" unnumbered=0
   if [ -z "$name" ]; then
     dir=$(record_dir)
     if [ -n "$dir" ]; then echo "recording: $dir"; else echo "not recording: dw record <name>"; fi
@@ -1682,9 +1682,13 @@ cmd_record() {
   fi
   # A folder that holds another walkthrough's pages is no name for this one: the panel's next page would take the place
   # of its page of that number (issue 169). The record being recorded is named again (that saves the pages it could not
-  # save before). Asked under the explainer's lock, before anything is written: no dw explain or dw record adds a page
-  # meanwhile
-  if [ "$(record_dir)" != "$dir" ] && record_folder_taken "$name" record; then
+  # save before), after dw end too (the last record then, whose pages the panel still holds), and also in another
+  # spelling of its folder's name: APFS takes Demo, demo, or a Japanese name in another Unicode form, for one folder, so
+  # the folders are compared, not the paths. Asked under the explainer's lock, before anything is written: no dw
+  # explain or dw record adds a page meanwhile
+  own=$(record_dir)
+  [ -n "$own" ] || own=$(cat "$DW_HOME/last_record" 2>/dev/null)
+  if ! [ "$own" -ef "$dir" ] && record_folder_taken "$name" record; then
     release_lock 7
     return 1
   fi
@@ -7030,24 +7034,38 @@ hud_heartbeat_matches() {
   [ "$alive_pid" != "$line" ] && [ "$alive_pid" = "$expected" ]
 }
 
+# Name the HUD that started (PID) and the digest of its program (DIGEST, read before the launch) in hud.sources, for
+# sync_mirror_page (issue 192). Written once that HUD's first heartbeat is there: a second HUD that the first one's
+# claim of the state folder turns away never writes over the line of the HUD that runs. No line when the program has no
+# digest (a source changed while it was built), or when the digest beside it is another one by now: another checkout's
+# dw put its own program in place between hud_build and the launch, and the HUD that runs may be that one. Called by
+# launch_hud
+hud_sources_for() {
+  local kept=""
+  { IFS= read -r kept < "$HUD_SOURCES"; } 2>/dev/null
+  if [ -n "$2" ] && [ "$kept" = "$2" ]; then
+    { printf '%s %s\n' "$1" "$2" > "$DW_HOME/hud.sources"; } 2>/dev/null
+  else
+    rm -f "$DW_HOME/hud.sources"
+  fi
+}
+
 # Build the HUD when its program was not built from this checkout's hud/*.swift (hud_build), then start it detached
-# (owner pid and chat window come from files). hud.sources then holds the new HUD's pid and its program's digest, for
-# sync_mirror_page; a program without a digest (a source changed while it was built) leaves no hud.sources (issue 192)
+# (owner pid and chat window come from files). Once its first heartbeat is there, hud.sources holds the new HUD's pid
+# and its program's digest (hud_sources_for, issue 192)
 launch_hud() {
   local digest=""
   prepare_assets
   hud_build || return 3
   # The digest beside the program, which hud_build wrote or found: none when a source changed while it was built
   { IFS= read -r digest < "$HUD_SOURCES"; } 2>/dev/null
-  # Drop any heartbeat, place request or sources line left behind by an earlier HUD
-  rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json" "$DW_HOME/hud.sources"
+  # Drop any heartbeat or place request left behind by an earlier HUD
+  rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
   # Close fd 6 (bridge.lock) in the detached HUD process so the lock ends with cmd_start.
   DW_CLAUDE_WINDOW="$(cat "$DW_HOME/chat_window" 2>/dev/null)" \
     DW_OWNER_PID="$(cat "$DW_HOME/owner.pid" 2>/dev/null)" \
     nohup "$HUD_BIN" "$DW_HOME" > "$DW_HOME/hud.log" 2>&1 6>&- &
   local launched=$! waited=0
-  # What the HUD that now starts was built from, for sync_mirror_page
-  [ -z "$digest" ] || { printf '%s %s\n' "$launched" "$digest" > "$DW_HOME/hud.sources"; } 2>/dev/null
   # Until THIS HUD's first heartbeat (written after hud.pid and layout.json): a dw stage right after
   # dw start then reads this HUD's file. Up to 10 s (200 × 0.05 s); a HUD that ended at launch is not
   # waited for, another HUD's hud.alive does not end the wait, and a process still alive after 10 s
@@ -7055,13 +7073,14 @@ launch_hud() {
   # Looked for every 0.05 s, 10 s at most: the wait ends with the HUD's own sign, not with the next fifth of a second
   while [ "$waited" -lt 200 ]; do
     if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ]; then
-      kill -0 "$launched" 2>/dev/null && { timing_mark dw.hud; return 0; }
+      kill -0 "$launched" 2>/dev/null && { hud_sources_for "$launched" "$digest"; timing_mark dw.hud; return 0; }
     fi
     kill -0 "$launched" 2>/dev/null || return 1
     sleep 0.05
     waited=$((waited + 1))
   done
   if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ] && kill -0 "$launched" 2>/dev/null; then
+    hud_sources_for "$launched" "$digest"
     timing_mark dw.hud
     return 0
   fi
