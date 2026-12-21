@@ -365,12 +365,13 @@ extension PreviewCheck {
         //   start through the HUD: a click on a link at an earlier commit of the worktree's branch opens the worktree's file
         //   at the line its rows moved to, and a link to a whole file there opens without a word; once the worktree has another
         //   branch checked out, and dw has not run again, the first link opens GitHub (the clone has no such file) and the
-        //   second opens the clone's version and says on the Status bar that it is another one; a preview that is open while
-        //   dw writes the worktree's row takes its editor button then;
+        //   second opens the clone's version and says on the Status bar that it is another one; a link at the commit the
+        //   worktree has checked out, whose code dw has not kept, opens at its own line without a word (issue 215: the line
+        //   is the right one); a preview that is open while dw writes the worktree's row takes its editor button then;
         //   fails_when=dw and the HUD disagree on the form of a row (each of the other checks writes or reads the form by
         //   itself), dw writes no row for a commit the branch has left behind, the HUD opens the file of a worktree that is
-        //   on another branch now, a whole file of another version opens without a word, or an open preview does not look at
-        //   worktrees.tsv again;
+        //   on another branch now, a whole file of another version opens without a word, a line that needs no warning gets
+        //   one until dw has read the code, or an open preview does not look at worktrees.tsv again;
         //   why_new=W68 and U502 write the rows themselves, and scripts/dw-check reads them without the HUD;
         //   seam=scripts/hud-preview-check makes the clone and the worktree with git and runs dw's functions on them; the case
         //   moves the worktree with git; the launcher and the openers only record (hold); PhpStorm alone runs;
@@ -379,13 +380,19 @@ extension PreviewCheck {
             // Arrange: a Note with the two links that dw read
             startOver()
             let stopPhpStorm = letPhpStormRun()
-            let commit = ((try? String(contentsOfFile: "\(scratch)/tree-commit", encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            /// A commit scripts/hud-preview-check wrote down
+            func written(_ name: String) -> String {
+                ((try? String(contentsOfFile: "\(scratch)/\(name)", encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let commit = written("tree-commit")
             let clone = URL(fileURLWithPath: "\(scratch)/repos/tree").resolvingSymlinksInPath().path, worktree = "\(clone)-task"
             let table = "\(explainDir)/code/worktrees.tsv"
             let rows = FileManager.default.contents(atPath: table)
             let new = FixtureLink(href: "src/New.ts#L2-L3", path: "src/New.ts", lines: 2...3)
             let shared = FixtureLink(href: "src/shared.ts", path: "src/shared.ts", lines: nil)
-            func address(_ link: FixtureLink) -> String { "https://github.com/acme/tree/blob/\(commit)/\(link.href)" }
+            // At the commit the worktree has checked out: dw read no link there, so no code of it is kept
+            let unread = FixtureLink(href: "src/New.ts#L4", path: "src/New.ts", lines: 4...4)
+            func address(_ link: FixtureLink) -> String { "https://github.com/acme/tree/blob/\(link.href == unread.href ? written("tree-head") : commit)/\(link.href)" }
             /// Check a branch of the worktree out, as the agent does between two Notes
             func check(out arguments: [String]) -> Bool {
                 let git = Process()
@@ -403,13 +410,15 @@ extension PreviewCheck {
                 forgetNotice()
                 startOver()
             }
-            let noteShown = putNote("tree", "[New.ts](\(address(new))) and [shared.ts](\(address(shared)))")
+            let noteShown = putNote("tree", "[New.ts](\(address(new))), [shared.ts](\(address(shared))) and [row 4](\(address(unread)))")
 
-            // Act: the worktree is on the branch task, a commit past the link's
+            // Act: the worktree is on the branch task, a commit past the first two links' and at the third's
             forgetNotice()
             let newOnTask = click(new, in: noteView)
             let sharedOnTask = click(shared, in: noteView)
             let wordOnTask = hud.notePopup.noticeLine()
+            let unreadOnTask = click(unread, in: noteView)
+            let wordForUnread = hud.notePopup.noticeLine()
             // Act: the worktree takes another branch, and dw does not run
             let left = check(out: ["-b", "other", "main"])
             let newAfterwards = click(new, in: noteView)
@@ -439,6 +448,8 @@ extension PreviewCheck {
             expect.equal(newOnTask, started("\(worktree)/src/New.ts", 4), "what the click on New.ts#L2-L3 did: the worktree's file, two rows lower")
             expect.equal(sharedOnTask, started("\(worktree)/src/shared.ts", 1), "what the click on the whole of shared.ts did")
             expect.equal(wordOnTask, nil, "the Status bar's line after both: the worktree's branch has the link's commit")
+            expect.equal(unreadOnTask, started("\(worktree)/src/New.ts", 4), "what the click on New.ts#L4 did, at the commit the worktree has checked out and with no kept code")
+            expect.equal(wordForUnread, nil, "the Status bar's line after it: line 4 of the link is line 4 of the file")
             expect.equal(newAfterwards, ClickResult(note: [address(new)]), "what the click on New.ts#L2-L3 did once the worktree was on another branch: the clone on main has no such file")
             expect.equal(sharedAfterwards, started("\(clone)/src/shared.ts", 1), "what the click on the whole of shared.ts did then")
             expect.equal(wordAfterwards, "手元のファイルは、リンクのコミットと内容が違います", "the Status bar's line for the clone's version of shared.ts")

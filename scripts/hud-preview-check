@@ -213,8 +213,8 @@ chmod 600 "$scratch/explain/code/index.json" "$scratch/explain/code/files/"*
 
 # What dw itself keeps for the links of a Note into a scratch clone of acme/tree with a linked worktree (W74): its own
 # explain_code writes the rows of worktrees.tsv and clones.tsv and the code, and the HUD reads them in this run. The links
-# are at the first commit of the branch task; the worktree tree-task is a commit past it, and the clone is on main. git runs
-# with no configuration of the user's
+# are at the first commit of the branch task (tree-commit); the worktree tree-task is a commit past it (tree-head), and the
+# clone is on main. git runs with no configuration of the user's
 tree_git() {
   env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=check -c user.email=check@example.invalid \
     -c commit.gpgsign=false -c init.defaultBranch=main "$@"
@@ -229,7 +229,7 @@ make_tree() {
   tree_git -C "$task" add src && tree_git -C "$task" commit -q -m first && tree_git -C "$task" rev-parse HEAD > "$scratch/tree-commit" || return 1
   printf '// top 1\n// top 2\nnew 1\nnew 2\nnew 3\n' > "$task/src/New.ts"
   printf 'shared 1\nshared two\nshared three\n' > "$task/src/shared.ts"
-  tree_git -C "$task" add src && tree_git -C "$task" commit -q -m second || return 1
+  tree_git -C "$task" add src && tree_git -C "$task" commit -q -m second && tree_git -C "$task" rev-parse HEAD > "$scratch/tree-head" || return 1
   printf 'https://github.com/acme/tree/blob/%s/src/New.ts#L2-L3\nhttps://github.com/acme/tree/blob/%s/src/shared.ts\n' \
     "$(cat "$scratch/tree-commit")" "$(cat "$scratch/tree-commit")" > "$scratch/tree-note.md"
   (
