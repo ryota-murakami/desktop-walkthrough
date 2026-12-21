@@ -3805,6 +3805,75 @@ else
   [ ! -s "$scratch/killed-wait-late/bridge/acting" ] || kill -KILL -- "-$(cat "$scratch/killed-wait-late/bridge/acting")" 2>/dev/null
 fi
 
+# Value: protects=issue 172: the 100 ms between the TERM that ends a prepared step and its KILL are read from a clock that
+#   the wall clock's steps do not move: with the wall clock set back an hour right after the TERM, a step that ignores
+#   TERM is still ended with its group 100 ms later, after Stop (finish_prepared_step) and after its wait's KILL (the
+#   watcher);
+#   fails_when=either reads the wall clock (Time::HiRes::time): set back, its 100 ms do not end until the clock catches up,
+#   and the step runs on after Stop, or after the wait that started it is gone, with Stop's wait held as long;
+#   why_new=the cases above keep the wall clock as it is;
+#   seam=a real dw wait-user --then; a module that every perl of the case loads (PERL5OPT) sets main::time, the clock of
+#   -MTime::HiRes=time, an hour back from its second read in a process on; a stand-in step in Perl that ignores TERM
+#   and runs until it is KILLed; the press written as the HUD writes it; 5 s bound each wait for an end;
+#   no_claim=a clock that steps forward (the KILL then comes at once: the same clock reading guards it)
+mkdir -p "$scratch/clock-back"
+cat > "$scratch/clock-back/DwCheckClockBack.pm" <<'PM'
+package DwCheckClockBack;
+# The wall clock as -MTime::HiRes=time reads it, set back an hour from its second read in this process on
+use Time::HiRes ();
+my $reads = 0;
+sub import {
+  no warnings 'redefine';
+  *main::time = sub { my $now = Time::HiRes::time(); return $reads++ ? $now - 3600 : $now };
+}
+1;
+PM
+step_with_the_clock_set_back() {
+  local end="$1" next="$scratch/clock-back-$1" waiter group="" i step=none ended=held gone=no
+  # Arrange: this process is the HUD; the step ignores TERM, notes its process and runs until it is KILLed
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  printf '%s\n' '#!/usr/bin/perl' '$SIG{TERM} = "IGNORE";' 'open(my $f, ">", "$ENV{DW_HOME}/step") or die $!;' \
+    'print $f "$$\n"; close $f;' 'select(undef, undef, undef, 0.05) while 1;' > "$next/scripts/dw"
+  chmod +x "$next/scripts/dw"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  PERL5LIB="$scratch/clock-back" PERL5OPT=-MDwCheckClockBack DW_HOME="$next" DW_SKILL_DIR="$next" \
+    scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
+  waiter=$!
+  for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
+  answer_card "$next" ok
+  for ((i = 0; i < 100; i++)); do [ -s "$next/step" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+  read -r group < "$next/bridge/acting" 2>/dev/null
+  [ ! -s "$next/step" ] || step=written
+  if [ -z "$group" ] || [ "$step" != written ] || ! kill -0 "$waiter" 2>/dev/null; then
+    kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
+    [ -z "$group" ] || kill -KILL -- "-$group" 2>/dev/null
+    echo "setup: group=${group:-none} step=$step"; return 1
+  fi
+  # Act: Stop, or the wait ended by KILL
+  if [ "$end" = stop ]; then echo on > "$next/bridge/stop"; else kill -KILL "$waiter" 2>/dev/null; fi
+  # Assert: within 5 s the wait has ended (after Stop) and the step's group is gone
+  for ((i = 0; i < 250; i++)); do
+    if ! kill -0 "$waiter" 2>/dev/null && ! kill -0 -- "-$group" 2>/dev/null; then gone=yes; break; fi
+    /bin/sleep 0.02
+  done
+  kill -0 "$waiter" 2>/dev/null || ended=ended
+  # What the case could not end is ended here, so that no stand-in outlives the suite
+  kill -KILL -- "-$group" 2>/dev/null; kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
+  echo "$end: wait $ended, group $group gone=$gone"
+  [ "$gone" = yes ]
+}
+clock_rows=0
+for clock_end in stop kill; do
+  if clock_said=$(step_with_the_clock_set_back "$clock_end"); then
+    clock_rows=$((clock_rows + 1))
+  else
+    fail "a step that ignores TERM with the wall clock set back: $clock_said | $(head -3 "$scratch/clock-back-$clock_end/out" 2>/dev/null)"
+  fi
+done
+[ "$clock_rows" != 2 ] || pass "a step that ignores TERM is ended with its group after Stop and after its wait's KILL, with the wall clock set back an hour"
+
 # Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
 #   between the panel and the record (record_pending_page), with the explainer's lock held; a Note writes no page,
 #   so its end looks at nothing; fails_when=run_prepared_step no longer calls it, calls it for every kind, or calls
