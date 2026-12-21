@@ -731,6 +731,111 @@ else
   fail "the HUD's digest under the default IFS and under IFS=newline (exit $code): '$out', expected 'taken|same'"
 fi
 
+# A checkout of its own under folder DIR for the Handout renderer: a copy of this repository's handout/*.swift, every
+# file dated 2001, so older than any renderer a case builds. Prints DIR
+handout_checkout() {
+  mkdir -p "$1/handout" && cp handout/*.swift "$1/handout/" && touch -t 200101010101 "$1"/handout/*.swift
+  printf '%s' "$1"
+}
+
+# dw's own handout_renderer (in_dw stands in for it) building into the case's state folder, with a swiftc of the case's
+# own that writes which checkout it built from and counts its builds in builds. Then "$@"
+with_renderer_build() {
+  eval "$(sed -n '/^handout_renderer() {$/,/^}$/p' "$scratch/dwlib")"
+  # Read by dw's functions sourced in in_dw: the renderer's path
+  # shellcheck disable=SC2034
+  HANDOUT_BIN="$DW_HOME/bin/HandoutRenderer"
+  swiftc() { printf 'built from %s\n' "$SKILL_DIR" > "${!#}"; chmod +x "${!#}"; printf '%s\n' "${SKILL_DIR##*/}" >> "$DW_HOME/builds"; }
+  "$@"
+}
+
+# Value: protects=issue 192: the Handout renderer built from one checkout's handout/*.swift is built again by another
+#   checkout whose sources differ, though every file of the other is older than the renderer; the same sources build
+#   once, under another locale and in another folder whose files are newer; a renderer without a digest beside it (one
+#   a dw from before issue 192 built, as the one built for macOS 15 before #187) is built again once; other swiftc flags
+#   build it again, once;
+#   fails_when=dw takes the renderer for current by file times (a renderer of other sources, or of other flags, stays
+#   in use), or builds it at every export;
+#   why_new=the cases above build the HUD's program; seam=SKILL_DIR set to scratch checkouts, HANDOUT_SWIFTC_FLAGS set to
+#   another target once, and a swiftc of the case's own; no_claim=what the real Swift compiler builds
+renderer_per_checkout() {
+  # Arrange: checkout A builds the renderer
+  SKILL_DIR="$1"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  # Act: checkout B, whose files are all older than the renderer and one of them different; then again under C and
+  # under a UTF-8 locale
+  SKILL_DIR="$2"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=en_US.UTF-8; handout_renderer ) 2>/dev/null || return 1
+  # The same sources in another folder, every file newer than the renderer
+  SKILL_DIR="$3"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  # A renderer with no digest beside it, as a dw from before issue 192 left it, twice
+  rm -f "$HANDOUT_BIN.sources"
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  # The flags of a later dw, twice. Read by dw's functions sourced in in_dw
+  # shellcheck disable=SC2034
+  HANDOUT_SWIFTC_FLAGS=(-O -target arm64-apple-macos27.0 -swift-version 5)
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  ( LC_ALL=C; handout_renderer ) 2>/dev/null || return 1
+  printf '%s|%s' "$(tr '\n' ' ' < "$DW_HOME/builds")" "$(cat "$HANDOUT_BIN")"
+}
+renderer_a=$(handout_checkout "$scratch/renderer-a")
+renderer_b=$(handout_checkout "$scratch/renderer-b")
+printf '// checkout B differs\n' >> "$renderer_b/handout/main.swift"
+touch -t 200101010101 "$renderer_b/handout/main.swift"
+renderer_b_copy="$scratch/renderer-b-copy"
+mkdir -p "$renderer_b_copy" && cp -R "$renderer_b/handout" "$renderer_b_copy/" && touch -t 203701010000 "$renderer_b_copy"/handout/*.swift
+DW_HOME="$scratch/renderer-per-checkout" in_dw with_renderer_build renderer_per_checkout "$renderer_a" "$renderer_b" "$renderer_b_copy"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "renderer-a renderer-b renderer-b-copy renderer-b-copy |built from $renderer_b_copy" ]; then
+  pass "dw builds the Handout renderer again for a checkout whose handout/*.swift differ though every file is older, for a renderer with no digest and for other flags, each once, and the same sources once in any locale or folder"
+else
+  fail "the Handout renderer across checkouts (exit $code): '$out', expected 'renderer-a renderer-b renderer-b-copy renderer-b-copy |built from $renderer_b_copy'"
+fi
+
+# Value: protects=issue 192: the renderer's build keeps the HUD's rules: a digest that cannot be taken (a source it
+#   cannot read) or cannot be written (a folder where it goes) ends handout_renderer with 1, writes no digest and leaves
+#   the reason in handout-build.log, where cmd_handout sends the user; a source that changes while swiftc runs leaves
+#   the renderer without a digest, and the next export builds it again;
+#   fails_when=such a build ends with 0 (cmd_handout then runs a renderer of other sources), writes a digest of other
+#   sources, or the log is empty;
+#   why_new=renderer_per_checkout builds sources it can read; seam=scratch checkouts (one with main.swift of mode 000),
+#   a folder where the digest goes, and a swiftc of the case's own (in one row it edits a source while it runs);
+#   no_claim=why a real file cannot be read or written
+renderer_digest_failures() {
+  local built
+  SKILL_DIR="$2"
+  case "$1" in
+    not-written) mkdir -p "$HANDOUT_BIN.sources" ;;
+    changed) swiftc() { printf '// edited during the build\n' >> "$SKILL_DIR/handout/main.swift"; printf 'built' > "${!#}"; chmod +x "${!#}"; echo build >> "$DW_HOME/builds"; } ;;
+  esac
+  # Act
+  handout_renderer 2>/dev/null
+  built=$?
+  [ "$1" != changed ] || handout_renderer 2>/dev/null
+  printf '%s|%s|%s|%s' "$built" "$(cat "$DW_HOME/builds" 2>/dev/null | grep -c .)" "$([ -f "$HANDOUT_BIN.sources" ] && echo digest || echo 'no digest')" \
+    "$(tr '\n' ' ' < "$DW_HOME/handout-build.log" 2>/dev/null)"
+}
+unreadable_renderer=$(handout_checkout "$scratch/renderer-unreadable")
+chmod 000 "$unreadable_renderer/handout/main.swift"
+DW_HOME="$scratch/renderer-unreadable-home" in_dw with_renderer_build renderer_digest_failures unreadable "$unreadable_renderer"
+renderer_unreadable="$code:$out"
+chmod 644 "$unreadable_renderer/handout/main.swift"
+DW_HOME="$scratch/renderer-not-written" in_dw with_renderer_build renderer_digest_failures not-written "$(handout_checkout "$scratch/renderer-c")"
+renderer_not_written="$code:$out"
+DW_HOME="$scratch/renderer-changed" in_dw with_renderer_build renderer_digest_failures changed "$(handout_checkout "$scratch/renderer-d")"
+# Assert
+if [ "$renderer_unreadable" = "0:1|0|no digest|the digest of $unreadable_renderer/handout/*.swift could not be taken (md5) " ] \
+  && [[ "$renderer_not_written" == "0:1|1|no digest|"*"HandoutRenderer.sources: Is a directory "* ]] \
+  && [ "$code:$out" = "0:0|2|no digest|" ]; then
+  pass "a renderer build whose digest cannot be taken or written ends with 1 and says why in handout-build.log, and one whose source changed during the build is built again at the next export"
+else
+  fail "the renderer's build with a digest that cannot be taken or written, or a source changed during it: unreadable '$renderer_unreadable' | not written '$renderer_not_written' | changed '$code:$out'"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session;
