@@ -3386,6 +3386,18 @@ NOTE
     #   starts with /: note-space)
     note-text-md-line)
       "${wait_for_press[@]}" note '# README.md' --title 次 >"$next/out" 2>&1 & ;;
+    # Value (the review of fix/prepared-step-rest): protects=issue 172: a prepared Note with --keep alone, and a step of a
+    #   run with --step and --first, are armed and run at 次へ with their words, as dw note takes both;
+    #   fails_when=the check of a Note's options together (note_options_refusal) refuses a form dw note takes: --keep
+    #   without --step taken for --keep with --step, or --first with --step for --first without it; the card does not
+    #   open, and the agent is told to correct a step that was right;
+    #   why_new=the rows of the pairs dw note refuses all expect exit 2, so a check that refuses too much passes them;
+    #   seam=none;
+    #   no_claim=the other forms dw note takes with these options (--step with --replace, or with --planned)
+    note-keep)
+      "${wait_for_press[@]}" note "one; two" --keep >"$next/out" 2>&1 & ;;
+    note-step-first)
+      "${wait_for_press[@]}" note "one; two" --step 二 --first >"$next/out" 2>&1 & ;;
     stop-read)
       # Hold the writer open without sending text. The card must open before the first byte.
       mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
@@ -3517,6 +3529,8 @@ NOTE
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note $'## 次\n詳しくは README.md' --title 次)" ] ;;
     note-text-md-line)
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' note '# README.md' --title 次)" ] ;;
+    note-keep) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two\n--keep' ] ;;
+    note-step-first) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two\n--step\n二\n--first' ] ;;
     # The step started (its words are there) and its end by KILL is named: 128 + 9
     step-killed)
       [ "$status" = 137 ] && [ -s "$next/received" ] && grep -q '✅ 次へ' "$next/out" &&
@@ -3549,7 +3563,7 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2' \
   'note-match 2' 'explain-gone 2' 'pause-gone 2' 'note-keep-step 2' 'note-first-alone 2' 'note-first-replace 2' \
   'note-replace-alone 2' 'note-place-alone 2' 'note-planned-alone 2' 'note-replace-form 2' 'note-anchor-form 2' \
-  'note-width-form 2' 'note-planned-replace 2'; do
+  'note-width-form 2' 'note-planned-replace 2' 'note-keep 0' 'note-step-first 0'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
