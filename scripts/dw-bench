@@ -86,9 +86,11 @@ pgrep -x StatusHUD > /dev/null 2>&1 && not_run "a StatusHUD process runs: end it
 for tool in "$JQ_BIN" /usr/bin/perl "$SWIFTC_BIN" "$AGENT_DESKTOP_BIN"; do
   [ -x "$tool" ] || not_run "missing executable: $tool"
 done
+# A session run also needs these two; the loop names a missing one, as need does in scripts/dw
 if [ "$session" = 1 ]; then
-  [ -x "$CLAUDE_BIN" ] || not_run "missing executable: $CLAUDE_BIN"
-  [ -x /usr/bin/uuidgen ] || not_run "missing executable: /usr/bin/uuidgen"
+  for tool in "$CLAUDE_BIN" /usr/bin/uuidgen; do
+    [ -x "$tool" ] || not_run "missing executable: $tool"
+  done
 fi
 launchctl managername 2> /dev/null | grep -q Aqua || not_run "no screen session (as over ssh): the HUD draws nothing here"
 
