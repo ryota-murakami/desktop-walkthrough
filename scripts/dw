@@ -4297,13 +4297,16 @@ code_local_pair() {
   code_locals="$code_locals$key"$'\t'"$target"$'\n'
 }
 
-# Remember a repository's clone or a dependency's working copy under the code lock.
-# Called by code_find_clone and explain_code_run. One key and absolute path per line.
+# Remember a repository's clone or a dependency's working copy under the code lock. ORIGIN (fourth argument) is the
+# page (page-<n>) whose --local pair this is: once a later dw explain built that page again, its pair is not the last
+# one given and nothing is written (page_built_by). Called by code_find_clone and explain_code_run. One key and
+# absolute path per line.
 code_remember() {
-  local key="$1" folder="$2" file="$EXPLAIN/code/${3:-clones.tsv}"
+  local key="$1" folder="$2" file="$EXPLAIN/code/${3:-clones.tsv}" origin="${4:-}"
   case "$folder" in *[[:cntrl:]]*) return 0 ;; esac
   hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
-  if [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; then
+  if { [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; } \
+    || { [[ "$origin" == page-* ]] && ! page_built_by "${origin#page-}" "${DW_EXPLAIN_BUILD:-}"; }; then
     release_lock 9
     return 0
   fi
@@ -4719,7 +4722,7 @@ explain_code_run() {
     while IFS=$'\t' read -r key path; do
       [ -n "$key" ] || continue
       if cut -f1 "$CODE_WORK/links.tsv" | grep -Fxq -- "$key"; then
-        code_remember "$key" "$path" local.tsv
+        code_remember "$key" "$path" local.tsv "$origin"
         printf '%s\t%s\n' "$key" "$path" >> "$CODE_WORK/given.tsv"
       else
         echo "dw: --local ignored: no matching link for $key" >&2
