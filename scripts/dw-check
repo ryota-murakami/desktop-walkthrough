@@ -7566,6 +7566,34 @@ if [ "$cleared_code" = 0 ] && [ "$code" = 0 ] && [ "$(find "$dir/pages" -maxdept
 else
   fail "a clear over a page moved aside (clear $cleared_code, save $code): $out / $(ls -A "$dir/pages" | tr '\n' ' ')"
 fi
+# Value: protects=issue 206: a page a dw set aside that record_sweep cannot put back (the rename fails: the file is
+#   immutable here) is said by every command that sweeps the Record: dw explain's save names it and goes on (the page
+#   it saves does not touch it), and dw explain --clear names it and removes nothing (its archive would go without that
+#   page, and a page of its number after the clear would replace it);
+#   fails_when=record_page or record_clear passes over record_sweep's status 1: the save says nothing, and the clear
+#   archives the Record without the page set aside;
+#   why_new=the case above puts the page back; seam=record_page and record_clear on a Record whose set-aside page is
+#   immutable (chflags uchg); no_claim=how a set-aside page becomes immutable
+dir=$(two_page_record aside-stuck)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+mv "$dir/pages/02-二枚目.md" "$dir/pages/.02.aside.4242.0"
+chflags uchg "$dir/pages/.02.aside.4242.0"
+printf '# 三枚目\n' > "$scratch/aside-stuck-third.md"
+# Act
+in_dw record_page 3 "三枚目" "$scratch/aside-stuck-third.md" "" quiet
+aside_saved="$code|$([ -f "$dir/pages/03-三枚目.md" ] && echo saved || echo 'not saved')|$out"
+in_dw record_clear
+aside_cleared="$code|$(find "$dir/pages" -maxdepth 1 -name '[0-9]*-*.md' | wc -l | tr -d ' ') pages"
+aside_cleared="$aside_cleared|$(find "$dir/pages" -mindepth 1 -maxdepth 1 -type d -name 'cleared-*' | wc -l | tr -d ' ') archives|$out"
+chflags nouchg "$dir/pages/.02.aside.4242.0"
+rm -f "$DW_HOME/record_dir"
+# Assert
+if [ "$aside_saved" = "0|saved|dw: $dir/pages holds a page a dw set aside (.02.aside.4242.0) that could not be put back under its number: rename it to NN-<title>.md, or dw go cannot take up the Record" ] &&
+   [ "$aside_cleared" = "1|2 pages|0 archives|dw: explain --clear: $dir/pages holds a page a dw set aside (.02.aside.4242.0) that could not be put back under its number: rename it to NN-<title>.md, then clear again; nothing was removed" ]; then
+  pass "a page set aside that cannot be put back is named by dw explain's save, which goes on, and by dw explain --clear, which removes nothing"
+else
+  fail "a page set aside that cannot be put back (save: '$aside_saved' / clear: '$aside_cleared')"
+fi
 # Value: protects=the journal line of a page and the word that it is missing: a TERM right after the page took its
 #   place still leaves its line, and a journal that cannot take the line ends the save with 1, so dw explain names
 #   the command that records the page again; fails_when=the line is written after the renames (a Stop there loses
