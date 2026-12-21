@@ -2535,14 +2535,18 @@ finish_prepared_step() {
 # left or an empty one, no source at all, a page's file that is not there, a Note's file that is not there (one line
 # that ends in .md and holds no white space or starts with /: any other source is the Note's text, as dw note reads it;
 # at 次へ also any source that was a file when its card opened, cmd_ask's step_source_file), a --local pair that dw
-# note or dw explain would refuse (code_local_pair), a --planned file that is not there, and a Pause that dw pause
-# refuses (pause_args). The form of other values (--anchor, --width, --page) is left to the command.
+# note or dw explain would refuse (code_local_pair), a --planned file that is not there, a Note's options that dw note
+# refuses together or whose form it refuses (note_options_refusal: --keep with --step, --first with --replace, an
+# --anchor or a --width of another form, …), and a Pause that dw pause refuses (pause_args). The form of a page's --page
+# is left to dw explain.
 # Prints what is wrong and a Fix line, and returns 2. The Fix line says what to do at this look (empty: the caller
 # says it): SOURCE_FIX for a step with no source or a source file that is not there, FIX for a step whose other words
 # cannot run. Sets the caller's step_source to the source the command reads last ("-": standard input). The words come
 # after the two lines as the step's command takes them: KIND, then its arguments
 prepared_step_check() {
-  local fix="$1" source_fix="$2" kind="$3" words why=""
+  local fix="$1" source_fix="$2" kind="$3" words why="" note_refusal=""
+  # A Note's options as the walk reads them, for dw note's own refusals (note_options_refusal)
+  local n_step="" n_keep="" n_first="" n_replace="" n_place="" n_planned="" n_key="" n_expect="" n_anchor="" n_width=""
   shift 2
   words="$*"
   step_source=""
@@ -2574,9 +2578,16 @@ prepared_step_check() {
         elif [ "$1" = --planned ] && [ ! -f "$2" ]; then
           why="no such file: $2"
         else
+          case "$kind:$1" in
+            note:--step) n_step="$2" ;; note:--replace) n_replace="$2" ;; note:--place) n_place="$2" ;;
+            note:--planned) n_planned="$2" ;; note:--step-key) n_key="$2" ;; note:--step-expect) n_expect="$2" ;;
+            note:--anchor) n_anchor="$2" ;; note:--width) n_width="$2" ;;
+          esac
           shift
         fi ;;
-      note:--keep|note:--first|explain:--replace|explain:--back) ;;
+      note:--keep) n_keep=1 ;;
+      note:--first) n_first=1 ;;
+      explain:--replace|explain:--back) ;;
       note:--clear|note:--clear-code|note:--rebuild|note:--hide|note:--show|note:--then|note:--progress|explain:--clear|\
         explain:--clear-code|explain:--rebuild|explain:--hide|explain:--show|explain:--then|explain:--progress)
         printf 'dw wait-user: --then takes pause, note or explain, not "%s".\nFix: run it after the answer yourself.\n' "$words" >&2
@@ -2585,6 +2596,12 @@ prepared_step_check() {
     esac
     [ -n "$why" ] || shift
   done
+  # dw note's refusals of its options together, as cmd_note says them
+  if [ -z "$why" ] && [ "$kind" = note ]; then
+    note_options_refusal "$n_step" "$n_keep" "$n_first" "$n_replace" "$n_place" "$n_planned" "$n_key" "$n_expect" \
+      "$n_anchor" "$n_width" ""
+    why="$note_refusal"
+  fi
   if [ -z "$why" ]; then
     # Every word but the source can run: a refusal from here on is of the source
     fix="$source_fix"
@@ -5408,8 +5425,38 @@ note_page() {
 # The bar holds a line and the explainer page sits behind the app while the app is read; a note puts
 # a few sentences where the reader is already looking. A Note without --keep is replaced by the next one;
 # a Note shown with --keep (an answer to a question) stays until the reader closes it, five at most.
+# What dw note refuses among its options before it reads anything, in note_refusal (empty: nothing): one rule for
+# cmd_note, with the values it read, and for prepared_step_check, with the values its walk read before a prepared
+# Note's card opens (issue 172). The arguments are the values of --step, --keep, --first, --replace, --place, --planned,
+# --step-key, --step-expect, --anchor, --width and --code, each empty when it was not given
+note_options_refusal() {
+  local step="$1" keep="$2" first="$3" replace="$4" place="$5" planned="$6" key="$7" expect="$8" anchor="$9" width="${10}" code="${11}"
+  note_refusal=""
+  # The whole value: grep reads it line by line, and a value of two lines would pass on its first
+  if [ -n "$anchor" ] && ! [[ "$anchor" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]]; then
+    note_refusal="--anchor takes X,Y,W,H: screen points from the top-left corner"
+  elif [ -n "$width" ] && ! [[ "$width" =~ ^[0-9]{1,5}$ ]]; then
+    note_refusal="--width takes a number of points"
+  elif [ -n "$step" ]; then
+    if [ -n "$keep" ]; then
+      note_refusal="--step and --keep do not go together: a step gives way to the next step (the Stepper shows it again), an answer to a question is kept"
+    elif [ -n "$place" ] && [ -n "$code" ]; then
+      note_refusal="--code gives the step its place (the lines dw marks): leave out --place"
+    elif [ -n "$replace" ] && ! [[ "$replace" =~ ^[1-9][0-9]?$ ]]; then
+      note_refusal="--replace takes the number of a step of this run, not \"$replace\""
+    elif [ -n "$replace" ] && [ -n "$first" ]; then
+      note_refusal="--first starts a new run, which has no step to --replace"
+    # A plan goes with a run that has no step yet (steps_candidate), and --replace needs one
+    elif [ -n "$replace" ] && [ -n "$planned" ]; then
+      note_refusal="--planned goes with the first step of a run, which has no step to --replace"
+    fi
+  elif [ -n "$first$replace$place$planned$key$expect" ]; then
+    note_refusal="--first, --replace, --place and --planned go with --step \"<the step's name>\""
+  fi
+}
+
 cmd_note() {
-  local code_locals=""
+  local code_locals="" note_refusal=""
   local src="" src_file="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   local code="" code_in="" code_match="" lines=""
   local step="" step_first="" step_replace="" step_place="" step_planned="" step_ref="" step_expect="" run="" step_n="" steps="null"
@@ -5454,21 +5501,11 @@ cmd_note() {
   # or 次へ started this prepared Note just after its check), it shows no Note instead of its path (issue 172)
   [ "$src" = - ] || [ ! -f "$src" ] || src_file=1
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
-  if [ -n "$anchor" ]; then
-    # The whole value: grep reads it line by line, and a value of two lines would pass on its first
-    [[ "$anchor" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]] || die "--anchor takes X,Y,W,H: screen points from the top-left corner"
-  fi
-  [[ "$width" =~ ^[0-9]{1,5}$ ]] || die "--width takes a number of points"
-  if [ -n "$step" ]; then
-    [ -z "$keep" ] || die "--step and --keep do not go together: a step gives way to the next step (the Stepper shows it again), an answer to a question is kept"
-    [ -z "$step_place" ] || [ -z "$code" ] || die "--code gives the step its place (the lines dw marks): leave out --place"
-    [ -z "$step_replace" ] || [[ "$step_replace" =~ ^[1-9][0-9]?$ ]] || die "--replace takes the number of a step of this run, not \"$step_replace\""
-    [ -z "$step_replace" ] || [ -z "$step_first" ] || die "--first starts a new run, which has no step to --replace"
-    # A step's name is its Note's title unless one is given
-    [ -n "$title" ] || title="$step"
-  elif [ -n "$step_first$step_replace$step_place$step_planned$step_ref$step_expect" ]; then
-    die "--first, --replace, --place and --planned go with --step \"<the step's name>\""
-  fi
+  note_options_refusal "$step" "$keep" "$step_first" "$step_replace" "$step_place" "$step_planned" "$step_ref" \
+    "$step_expect" "$anchor" "$width" "$code"
+  [ -z "$note_refusal" ] || die "$note_refusal"
+  # A step's name is its Note's title unless one is given
+  [ -z "$step" ] || [ -n "$title" ] || title="$step"
   if [ -n "$code" ]; then
     [ -z "$anchor" ] || die "--code gives the Note its anchor (the marked lines' rectangle): leave out --anchor"
     code_prepare "$code" "$code_in" "$code_match"
