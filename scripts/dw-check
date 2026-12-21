@@ -2598,8 +2598,8 @@ fi
 #   walkthrough writes its Claude Code's pid into owner.pid, whatever the command. A Claude Code that restarted under
 #   that session (a new pid) owns the walkthrough again from its first call on: the HUD follows its process, and another
 #   session's dw end is refused while it runs;
-#   fails_when=only some commands write it (dw say, dw explain, dw note and a few more): after a restart, an owner that
-#   waits for the reader with dw wait-user, or goes on with dw ask, dw act, dw gate, dw step, dw front or dw press,
+#   fails_when=only some commands write it (dw say, dw step, dw explain, dw note and a few more): after a restart, an
+#   owner that waits for the reader with dw wait-user, or goes on with dw ask, dw act, dw gate, dw front or dw press,
 #   leaves the gone pid on file, and another session's dw end ends its walkthrough for the whole of that wait;
 #   why_new=no case ran the dispatcher as the owner's restarted Claude Code: the one case of the pid ran cmd_say
 #   in-process, and none looked at the other commands;
@@ -5072,7 +5072,7 @@ fi
 
 # Value: protects=issue 80: a command that has to relaunch the HUD stops when the HUD cannot be built;
 #   fails_when=ensure_hud drops launch_hud's exit 3: dw say then ends with 0 and no HUD, and each later command compiles again;
-#   why_new=owner_and_relaunch counts launches with a stand-in for launch_hud;
+#   why_new=relaunch_stand_ins counts launches with a stand-in for launch_hud;
 #   seam=dw's own ensure_hud, launch_hud and hud_build with a failing compiler; no_claim=real Swift compiler diagnostics
 relaunch_with_failed_build() {
   eval "$(sed -n '/^ensure_hud() {$/,/^}$/p' "$scratch/dwlib")"
