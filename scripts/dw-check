@@ -71,6 +71,9 @@ fi
 # Pages a case made immutable (chflags uchg) are made removable again first
 trap 'chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config" DW_CHECK_SEEN="$scratch/seen-input.json"
+# A GUI check a case starts takes a lock of the run's own and never waits for it (issue 205): a GUI check on this
+# desktop meanwhile neither blocks a case nor is blocked by one
+export DW_GUI_LOCK_FILE="$scratch/gui.lock" DW_GUI_LOCK_WAIT=0
 RECORDS="$DW_CONFIG/walkthroughs"
 mkdir -p "$DW_HOME" "$RECORDS"
 # dw's own functions (everything but its dispatch)
@@ -16079,6 +16082,190 @@ else
     fail "a failed build: hud-unit exit $unit_build_code, $(head -n 1 "$broken/unit.out") / $(tail -n 1 "$broken/unit.out"); hud-acting-check exit $acting_build_code, $(head -n 1 "$broken/acting.out") / $(tail -n 1 "$broken/acting.out"); hud-preview-check exit $preview_build_code, $(head -n 1 "$broken/preview.out") / $(tail -n 1 "$broken/preview.out")"
   fi
 fi
+
+echo "== GUI checks: one at a time on a desktop (issue 205)"
+# The stand-ins of these cases: a swiftc first on PATH that writes a line for each call and leaves a program that
+# says it runs, waits for the file "end" while the file "hold" is there, and removes the check's scratch folder; an
+# agent-desktop for dw-bench's own guard. The lock is a file of the case's own (DW_GUI_LOCK_FILE), so no GUI check
+# of this desktop takes part
+gui_case="$scratch/gui-lock"
+mkdir -p "$gui_case/bin" "$gui_case/state"
+cat > "$gui_case/bin/swiftc" <<STANDIN
+#!/bin/bash
+echo swiftc >> "$gui_case/swiftc-calls"
+out=""
+while [ \$# -gt 0 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
+[ -n "\$out" ] || exit 1
+cat > "\$out" <<'PROGRAM'
+#!/bin/bash
+trap 'rm -rf "\$1"' EXIT
+: > "$gui_case/running"
+[ -e "$gui_case/hold" ] || exit 0
+for _ in \$(seq 1 600); do [ -e "$gui_case/end" ] && exit 0; sleep 0.05; done
+exit 1
+PROGRAM
+chmod +x "\$out"
+STANDIN
+printf '#!/bin/bash\nexit 0\n' > "$gui_case/bin/agent-desktop"
+chmod +x "$gui_case/bin/swiftc" "$gui_case/bin/agent-desktop"
+# Wait up to 20 s for the file $1; status 1 when it never came
+gui_wait_for() {
+  local waited=0
+  until [ -e "$1" ] || [ "$waited" -ge 400 ]; do sleep 0.05; waited=$((waited + 1)); done
+  [ -e "$1" ]
+}
+# Wait up to 20 s for the process $1 to be gone; status 1 when it still runs
+gui_wait_gone() {
+  local waited=0
+  while kill -0 "$1" 2> /dev/null && [ "$waited" -lt 400 ]; do sleep 0.05; waited=$((waited + 1)); done
+  ! kill -0 "$1" 2> /dev/null
+}
+# A run of another GUI check: a bash that takes the lock as the script $1 would and says so with the file "ready",
+# then runs the shell code $2 (its children inherit the lock). Prints its pid
+gui_holder() {
+  rm -f "$gui_case/ready" "$gui_case/end"
+  DW_GUI_LOCK_FILE="$gui_case/gui.lock" /bin/bash -c 'cd "$1" && source scripts/gui-lock && gui_lock "$3" \
+    && : > "$2/ready" && eval "$4"' _ "$DW_SKILL_DIR" "$gui_case" "$1" "$2" > /dev/null 2>&1 &
+  echo "$!"
+}
+# The script $1 of this checkout with the arguments after it, the case's stand-ins first on PATH and the lock's
+# wait at 0 s; prints standard output and error together, then "exit" and its status
+gui_run() {
+  local script="$1"; shift
+  (PATH="$gui_case/bin:$PATH" DW_HOME="$gui_case/state" DW_GUI_LOCK_FILE="$gui_case/gui.lock" \
+    DW_GUI_LOCK_WAIT="${GUI_WAIT:-0}" within_seconds 60 "$DW_SKILL_DIR/scripts/$script" "$@" 2>&1; printf 'exit %s' "$?")
+}
+# Value: protects=issue 205: a GUI check started while another holds this desktop's lock stops at once (the lock's
+#   wait at 0 s) before it builds or starts anything, with the line that names the run that holds it (script, pid,
+#   start, folder): hud-acting-check, hud-preview-check, hud-preview-pointer-check and hud-mirror-pointer-check with
+#   3 and N5, hud-typing-bench with 3 ("not measured"), dw-bench with 2 ("not run") and no results folder;
+#   fails_when=any of the six builds (the stand-in swiftc is called), starts its run, waits for nothing, or stops
+#   without naming the holder;
+#   seam=a bash that takes the lock as a check would; the stand-in swiftc and agent-desktop first on PATH; a state
+#   folder of the case's own;
+#   no_claim=the real HUD (CI's HUD jobs and the Cua VM run the checks)
+# Arrange: the holder
+rm -f "$gui_case/swiftc-calls"
+gui_held_pid=$(gui_holder hud-preview-check 'exec sleep 60')
+if ! gui_wait_for "$gui_case/ready"; then
+  fail "the stand-in holder of the GUI lock never took it"
+else
+  gui_held_line="another GUI check runs on this desktop: hud-preview-check (pid $gui_held_pid, since "
+  # Act
+  gui_held_acting=$(gui_run hud-acting-check --no-screen)
+  if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD > /dev/null 2>&1; then
+    unchecked "the GUI lock stops hud-preview-check, hud-preview-pointer-check, hud-mirror-pointer-check, hud-typing-bench and dw-bench (they run only for the console's user and beside no HUD)"
+    gui_held_others=checked-elsewhere
+  else
+    gui_held_preview=$(gui_run hud-preview-check)
+    gui_held_pointer=$(gui_run hud-preview-pointer-check)
+    gui_held_mirror=$(gui_run hud-mirror-pointer-check)
+    gui_held_typing=$(gui_run hud-typing-bench --keys 3 --idle-only)
+    gui_held_bench=$(gui_run dw-bench --runs 1 --out "$gui_case/bench-out")
+    gui_held_others=wrong
+    # Assert: each says not checked (not measured, not run) and names the holder
+    if [[ "$gui_held_preview" == *"hud-preview-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_typing" == *"hud-typing-bench: not measured: $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_bench" == *"dw-bench: not run: $gui_held_line"*"exit 2" ]] && [ ! -e "$gui_case/bench-out" ]; then
+      gui_held_others=right
+    fi
+  fi
+  kill "$gui_held_pid" 2> /dev/null
+  gui_wait_gone "$gui_held_pid"
+  # Assert: the acting check's last two lines, and no compiler called by any of the six
+  if printf '%s\n' "$gui_held_acting" | sed -n 1p | grep -qx 'hud-acting-check: 0 passed in [0-9]*\.0 s' \
+    && [[ "$(printf '%s\n' "$gui_held_acting" | sed -n 2p)" == "hud-acting-check: not checked: N5, $gui_held_line"*", in $DW_SKILL_DIR)" ]] \
+    && [ "$(printf '%s\n' "$gui_held_acting" | sed -n '3,$p')" = "exit 3" ] \
+    && [ "$gui_held_others" != wrong ] && [ ! -e "$gui_case/swiftc-calls" ]; then
+    pass "a GUI check started while another holds this desktop's lock stops before it builds, naming the run that holds it"
+  else
+    fail "a GUI check beside a held lock: hud-acting-check '$gui_held_acting' / the others ($gui_held_others): hud-preview-check '${gui_held_preview:-}' / hud-preview-pointer-check '${gui_held_pointer:-}' / hud-mirror-pointer-check '${gui_held_mirror:-}' / hud-typing-bench '${gui_held_typing:-}' / dw-bench '${gui_held_bench:-}' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+  fi
+fi
+
+# Value: protects=issue 205: a lock never outlives its run: a holder killed with SIGKILL leaves the next run free to
+#   build; a run that waits (DW_GUI_LOCK_WAIT) says for whom, and builds once the holder ends; the program the acting
+#   check execs into holds the lock while it runs, and frees it when it ends; a process the killed run left behind
+#   keeps the next run waiting, and the line says that the run's own pid is gone;
+#   fails_when=a killed holder blocks, a waiting run never builds or waits without its line, the exec drops the lock,
+#   a child of a killed run does not hold it, or the line names a gone run as if it still ran;
+#   seam=bash holders that take the lock as a check would; hud-acting-check with the stand-in swiftc, whose program
+#   runs until the case says end;
+#   no_claim=the real HUD, and a GUI check of another user's desktop session (each has its own lock)
+# Arrange: a holder killed with SIGKILL
+gui_killed_pid=$(gui_holder hud-acting-check 'exec sleep 60')
+gui_wait_for "$gui_case/ready" && kill -KILL "$gui_killed_pid" 2> /dev/null
+gui_wait_gone "$gui_killed_pid"
+rm -f "$gui_case/swiftc-calls"
+# Act
+gui_after_kill=$(gui_run hud-acting-check --no-screen)
+gui_after_kill_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+# Arrange: a holder that ends when the case says, and a run that waits up to 30 s for it
+gui_waited_pid=$(gui_holder hud-preview-check 'while [ ! -e "$2/end" ]; do sleep 0.05; done')
+gui_wait_for "$gui_case/ready"
+rm -f "$gui_case/swiftc-calls" "$gui_case/waiting.out"
+# Act: the run waits; once its line says so, the holder ends
+(GUI_WAIT=30 gui_run hud-acting-check --no-screen > "$gui_case/waiting.out") &
+gui_waiting_run=$!
+gui_waited=0
+until grep -q 'waiting up to 30 s' "$gui_case/waiting.out" 2> /dev/null || [ "$gui_waited" -ge 400 ]; do
+  sleep 0.05; gui_waited=$((gui_waited + 1))
+done
+gui_calls_while_waiting=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+: > "$gui_case/end"
+wait "$gui_waiting_run"
+gui_waited_out=$(cat "$gui_case/waiting.out")
+gui_waited_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+gui_wait_gone "$gui_waited_pid"
+# Arrange: an acting check whose program (the stand-in's) runs until the case says end
+rm -f "$gui_case/swiftc-calls" "$gui_case/running" "$gui_case/end"
+: > "$gui_case/hold"
+(gui_run hud-acting-check --no-screen > "$gui_case/exec.out") &
+gui_exec_run=$!
+gui_wait_for "$gui_case/running"
+# Act: a second run while the program runs, and a third once it ended
+gui_beside_exec=$(gui_run hud-acting-check --no-screen)
+: > "$gui_case/end"
+wait "$gui_exec_run"
+gui_exec_out=$(cat "$gui_case/exec.out")
+rm -f "$gui_case/hold"
+gui_after_exec=$(gui_run hud-acting-check --no-screen)
+gui_after_exec_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+# Arrange: a run killed with SIGKILL while a process it started still runs
+rm -f "$gui_case/swiftc-calls"
+gui_parent_pid=$(gui_holder hud-mirror-pointer-check \
+  '(while [ ! -e "$2/end" ]; do sleep 0.05; done) & exec sleep 60')
+gui_wait_for "$gui_case/ready" && kill -KILL "$gui_parent_pid" 2> /dev/null
+gui_wait_gone "$gui_parent_pid"
+# Act: a run beside the child, and one after the child ended
+gui_beside_child=$(gui_run hud-acting-check --no-screen)
+: > "$gui_case/end"
+gui_child_gone=$(DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=20 /bin/bash -c \
+  'cd "$1" && source scripts/gui-lock && gui_lock lock-check 2> /dev/null && echo free' _ "$DW_SKILL_DIR")
+gui_after_child=$(gui_run hud-acting-check --no-screen)
+gui_after_child_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+# Assert: a run that took the lock built (one call of the stand-in swiftc), and its program ran and ended (exit 0)
+gui_started="hud-acting-check: shows a second status bar for about four minutes, the screen border for part of that time, and towards the end thirty-four short launches of a HUD of its own; the Mac stays usable"
+if [ "$gui_after_kill_calls" = 1 ] && [ "$gui_after_kill" = "$gui_started
+exit 0" ] \
+  && [ "$gui_calls_while_waiting" = 0 ] && [ "$gui_waited_calls" = 1 ] \
+  && [[ "$(printf '%s\n' "$gui_waited_out" | head -n 1)" == "hud-acting-check: waiting up to 30 s for another GUI check on this desktop to end: hud-preview-check (pid $gui_waited_pid, since "* ]] \
+  && [ "$(printf '%s\n' "$gui_waited_out" | sed -n '2,$p')" = "$gui_started
+exit 0" ] \
+  && [[ "$gui_beside_exec" == *"hud-acting-check: not checked: N5, another GUI check runs on this desktop: hud-acting-check (pid "*"exit 3" ]] \
+  && [ "$gui_exec_out" = "$gui_started
+exit 0" ] && [ "$gui_after_exec" = "$gui_started
+exit 0" ] && [ "$gui_after_exec_calls" = 2 ] \
+  && [[ "$gui_beside_child" == *"not checked: N5, another GUI check runs on this desktop: hud-mirror-pointer-check (pid $gui_parent_pid, since "*", which ended: a process it started still runs"*"exit 3" ]] \
+  && [ "$gui_child_gone" = free ] && [ "$gui_after_child" = "$gui_started
+exit 0" ] && [ "$gui_after_child_calls" = 1 ]; then
+  pass "a killed GUI check leaves no lock, a waiting one says for whom and builds once it is free, the acting check's program holds the lock while it runs, and a process a killed run left keeps the next run waiting, named so"
+else
+  fail "the GUI lock: after a killed holder '$gui_after_kill' ($gui_after_kill_calls compiler calls) / a run that waited '$gui_waited_out' (calls while waiting $gui_calls_while_waiting, after $gui_waited_calls) / beside the acting check's program '$gui_beside_exec', that run '$gui_exec_out', after it '$gui_after_exec' ($gui_after_exec_calls calls in all) / beside a killed run's child '$gui_beside_child', the lock after it ended '$gui_child_gone', the next run '$gui_after_child' ($gui_after_child_calls calls)"
+fi
+: > "$gui_case/end"
 
 echo "== A unit test that fails"
 # Written by the coverage audit of /gstack-ship.
