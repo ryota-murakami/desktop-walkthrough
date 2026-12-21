@@ -60,6 +60,41 @@ extension PreviewCheck {
         }
     }
 
+    /// The stand-in editor's launch, whose app may come after W70 stopped waiting for it.
+    ///
+    /// Why it exists: a stand-in that starts after the wait is not there yet when W70 ends it by its bundle, and it
+    /// runs on, so the next run of W70 finds an app with that bundle id and fails. The launch's own completion handler
+    /// gives the app, at whatever time; W70 ends that app, now or when it comes.
+    final class StandInLaunch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var app: NSRunningApplication?
+        private var answered = false
+        private var over = false
+
+        /// The launch's completion handler (on a queue of AppKit's): keep the app, or end it if W70 is over.
+        func arrived(_ app: NSRunningApplication?) {
+            lock.lock()
+            defer { lock.unlock() }
+            answered = true
+            if over { app?.forceTerminate() } else { self.app = app }
+        }
+
+        /// Whether the launch has answered, with its app or with an error.
+        var hasAnswered: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return answered
+        }
+
+        /// W70 is over: end the launch's app, now or once it comes.
+        func end() {
+            lock.lock()
+            defer { lock.unlock() }
+            over = true
+            app?.forceTerminate()
+        }
+    }
+
     /// W70 presses the editor button of a preview for a file on this Mac whose linked rows moved three rows down.
     func pressesTheEditorButton() {
         // Value: protects=issue 173: a press on a Code preview's editor button starts that running editor's own launcher
@@ -88,7 +123,8 @@ extension PreviewCheck {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = false
             configuration.addsToRecentItems = false
-            NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { _, _ in }
+            let launch = StandInLaunch()
+            NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { app, _ in launch.arrived(app) }
             // The stand-in is the app of that bundle id whose bundle is the one made here: a real Devin Desktop that
             // starts meanwhile is neither waited for nor ended
             let standIn = {
@@ -102,6 +138,10 @@ extension PreviewCheck {
             let table = "\(explainDir)/code/local.tsv"
             let copy = "\(folder)/Board-moved.tsx"
             defer {
+                // A stand-in that did not start in time may still start: its launch's answer is waited for (30 s at
+                // most), so the app it gives is ended too
+                if !started { reach(within: 30) { launch.hasAnswered } }
+                launch.end()
                 standIn()?.forceTerminate()
                 try? FileManager.default.removeItem(atPath: table)
                 startOver()
