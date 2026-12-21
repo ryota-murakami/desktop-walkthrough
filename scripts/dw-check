@@ -7031,11 +7031,13 @@ else
   fail "dw go with the page of an ended dw explain (exit $code): '$out'"
 fi
 # Value: protects=issue 214: dw end saves the page an ended dw explain left out of the running walkthrough's Record:
-#   the Record holds page 3 with its journal line, the mark is gone and dw end ends with 0; while another dw holds the
-#   explainer's lock, or the Record's, the walkthrough ends all the same, dw end names dw record, keeps the mark and
-#   ends with 1, and that dw record then saves the page into the Record, ends with 0 and names no record;
-#   fails_when=dw end leaves the mark without a word (the next dw go drops the page), waits longer than a Stop should,
-#   or dw record refuses the ended walkthrough's own Record after it saved the page into it;
+#   the Record holds page 3 with its journal line, before the line of the end (a repeat that follows the journal meets
+#   the page inside the walkthrough), the mark is gone and dw end ends with 0; while another dw holds the explainer's
+#   lock, or the Record's, the walkthrough ends all the same, dw end names dw record, keeps the mark and ends with 1,
+#   and that dw record then saves the page into the Record, ends with 0 and names no record;
+#   fails_when=dw end leaves the mark without a word (the next dw go drops the page), writes the end's line before the
+#   page's, waits longer than a Stop should, or dw record refuses the ended walkthrough's own Record after it saved the
+#   page into it;
 #   seam=start_stand_ins, the panel and mark of pending_page_fixture, another dw's hold of a lock with a wait of 0 s
 #   for the first try; no_claim=who ended the dw explain, or how long a real dw holds the lock
 end_saves_pending_page() {
@@ -7054,7 +7056,8 @@ end_saves_pending_page() {
   first="$first|$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')|$(cat "$DW_HOME/end.err")"
   [ -z "$holder" ] || kill "$holder" 2>/dev/null
   printf '%s\n' "$first"
-  [ -n "$holder" ] || return 0
+  # The journal's last two lines as dw end left them, without their times
+  [ -n "$holder" ] || { tail -n 2 "$1/journal.md" | sed 's/^- [0-9:]* //'; return 0; }
   # Act: the dw record dw end named, once the lock is free
   cmd_record "$(basename "$1")" 2>&1
   printf '%s|%s|%s|%s' "$?" "$(head -n 1 "$1/pages/03-三枚目.md" 2>/dev/null)" "$(grep -c '解説 3「三枚目」' "$1/journal.md")" \
@@ -7070,6 +7073,8 @@ done
 end_dir="$scratch/config/walkthroughs"
 # Assert
 if [ "$end_results" = "none: 0 0|no owner|no mark|saved|
+📖 解説 3「三枚目」 → pages/03-三枚目.md
+■ ウォークスルーを終了
 explainer: 0 1|no owner|marked|not saved|explainer: page 3 is shown, but the Record pending-end-explainer does not hold it yet (another dw holds the explainer): run dw record 'pending-end-explainer' to save it
 dw record: page 3 went into $end_dir/pending-end-explainer, the Record of the walkthrough that ended (dw go 'pending-end-explainer' takes it up)
 0|# 三枚目|1|no record_dir
