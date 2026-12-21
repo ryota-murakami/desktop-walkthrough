@@ -3,6 +3,7 @@
 // Which link, when, which rows, how large and where are plain functions in CodePreviewRules.swift;
 // the panels here hold none of those rules.
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// The preview's page (from `explainer/code.html`), beside the explainer's `vendor/` libraries.
@@ -857,6 +858,50 @@ final class CodePreviews {
     var buttons: () -> Int = { NSEvent.pressedMouseButtons }
     /// Opens a link in the browser. A property so that a check opens nothing.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// The bundle ids of the running apps: the editors the buttons list and the one a click on a code link opens.
+    ///
+    /// Why it is a property: the preview check replaces it, as it replaces {@link CodePreviews.pointer}, because
+    /// the machine it runs on has no editor running and a click then reaches none. Read by
+    /// {@link CodePreviews.editorChoices} and {@link CodePreviews.openLinkInEditor}.
+    var runningAppIDs: () -> [String] = { NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier) }
+    /// Starts the launcher of a running editor at a file and a line, brings the editor forward, and says
+    /// whether the launcher started. False tells {@link CodePreviews.openEditor} to say on the Status bar that
+    /// the editor did not open; a launcher that starts and then fails says so itself when it ends.
+    ///
+    /// Why it is a property: the preview check replaces it, so that no editor starts, as it replaces
+    /// {@link CodePreviews.open} so that no browser does. Called by {@link CodePreviews.openEditor}, for a press
+    /// on an editor button and for a click on a code link.
+    ///
+    /// @param editor - The editor; its app has to run and keeps its own launcher, inside its bundle.
+    /// @param file - The absolute path of the file.
+    /// @param line - The 1-based line to open it at.
+    lazy var launchEditor: (CodeEditor, String, Int) -> Bool = { [weak self] editor, file, line in
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == editor.bundleID }),
+              !app.isTerminated, let bundle = app.bundleURL else { return false }
+        let task = Process()
+        task.executableURL = bundle.appendingPathComponent(editor.launcher.path)
+        task.arguments = editor.arguments(file: file, line: line)
+        // An editor terminal can set this to route any CLI to its own remote window.
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "VSCODE_IPC_HOOK_CLI")
+        task.environment = environment
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        task.terminationHandler = { process in
+            if process.terminationStatus != 0 {
+                DispatchQueue.main.async { self?.note?.showNotice(CodePreviews.openFailure(editor)) }
+            }
+        }
+        do {
+            try task.run()
+            // Some launchers reuse a hidden window without activating its app.
+            app.activate(options: [])
+            return true
+        } catch {
+            return false
+        }
+    }
     /// The pasteboard the copy buttons write to: the system's clipboard.
     ///
     /// Why it is a property: the preview check passes a pasteboard of its own
@@ -940,12 +985,14 @@ final class CodePreviews {
         }
         explainer.onChange = { [weak self] pageLoaded in self?.explainerChanged(pageLoaded: pageLoaded) }
         explainer.onCleared = { [weak self] in self?.clearPagePreviews() }
+        explainer.openInEditor = { [weak self] url in self?.openLinkInEditor(url) ?? false }
     }
 
     /// Listen to the open Note in the same hover loop as the page.
     func attach(to note: NotePopup) {
         self.note = note
         note.onCodeLink = { [weak self] href, rect in self?.linkChanged(href: href, rect: rect, fromNote: true) }
+        note.openInEditor = { [weak self] url in self?.openLinkInEditor(url) ?? false }
         note.onNoteChange = { [weak self] in
             if self?.linkFromNote == true { self?.link = nil }
             if self?.unpinned?.fromNote == true { self?.closeUnpinned() }
@@ -1172,7 +1219,7 @@ final class CodePreviews {
 
 
     /// A page only supplies a GitHub link. Resolve the editor destination from dw's
-    /// private cache whenever the link opens or a button is pressed.
+    /// private cache whenever the link opens, a button is pressed or the link is clicked.
     private static func localFile(_ link: CodeLink) -> String? {
         func table(_ name: String) -> String {
             guard let data = readPlainFile(atPath: "\(explainDir)/code/\(name).tsv", maxBytes: 4_194_304) else { return "" }
@@ -1181,20 +1228,27 @@ final class CodePreviews {
         return link.localFile(clones: table("clones"), local: table("local"), worktrees: table("worktrees"))
     }
 
-    /// A hover only reads the list and icons. No file goes to an editor until a press.
+    /// The editors a click or a press can open, first the one a click opens. A hover only reads the list
+    /// and icons. No file goes to an editor until a press or a click.
+    ///
+    /// An editor whose app gives no icon keeps its button, with the generic application icon: the list is the
+    /// one {@link codeLinkClickEditor} takes its first editor from, so the first button and the click never differ.
     private func editorChoices(_ link: CodeLink) -> [(CodeEditor, NSImage)] {
         guard Self.localFile(link) != nil else { return [] }
         let apps = NSWorkspace.shared.runningApplications
-        return CodeEditor.running(apps.compactMap(\.bundleIdentifier), last: lastCodeEditor).compactMap { editor in
-            guard let app = apps.first(where: { $0.bundleIdentifier == editor.bundleID }), let icon = app.icon else { return nil }
-            return (editor, icon)
+        return CodeEditor.running(runningAppIDs(), last: lastCodeEditor).map { editor in
+            (editor, apps.first(where: { $0.bundleIdentifier == editor.bundleID })?.icon ?? NSWorkspace.shared.icon(for: .applicationBundle))
         }
     }
 
+    /// What the Status bar says when an editor did not open.
+    private static func openFailure(_ editor: CodeEditor) -> String { "\(editor.name) で開けませんでした" }
+
     /// Recheck the file and linked code off the HUD thread, then hand the absolute path
     /// to the selected running app. A stale button or a failed launcher gets a notice.
+    /// Called for a press on an editor button and for a click on a code link.
     private func openEditor(_ editor: CodeEditor, content: CodePreviewContent) {
-        let failure = "\(editor.name) で開けませんでした"
+        let failure = Self.openFailure(editor)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let file = Self.localFile(content.link), FileManager.default.isReadableFile(atPath: file) else {
                 DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
@@ -1204,35 +1258,34 @@ final class CodePreviews {
             let matched = local.flatMap { codeEditorLine(text: content.text, lines: content.link.lines, local: $0) }
             let line = matched ?? content.link.lines?.lowerBound ?? 1
             DispatchQueue.main.async { [weak self] in
-                guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == editor.bundleID }),
-                      !app.isTerminated, let bundle = app.bundleURL else { self?.note?.showNotice(failure); return }
-                let task = Process()
-                task.executableURL = bundle.appendingPathComponent(editor.launcher.path)
-                task.arguments = editor.arguments(file: file, line: line)
-                // An editor terminal can set this to route any CLI to its own remote window.
-                var environment = ProcessInfo.processInfo.environment
-                environment.removeValue(forKey: "VSCODE_IPC_HOOK_CLI")
-                task.environment = environment
-                task.standardInput = FileHandle.nullDevice
-                task.standardOutput = FileHandle.nullDevice
-                task.standardError = FileHandle.nullDevice
-                task.terminationHandler = { [weak self] process in
-                    if process.terminationStatus != 0 {
-                        DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
-                    }
-                }
-                do {
-                    try task.run()
-                    // Some launchers reuse a hidden window without activating its app.
-                    app.activate(options: [])
-                    if matched == nil && content.link.lines != nil {
-                        self?.note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
-                    }
-                } catch {
-                    self?.note?.showNotice(failure)
+                guard let self else { return }
+                guard launchEditor(editor, file, line) else { note?.showNotice(failure); return }
+                if matched == nil && content.link.lines != nil {
+                    note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
                 }
             }
         }
+    }
+
+    /// A click on a link of the Explainer's page or of a Note: open the file in the editor the click names,
+    /// the way that editor's button does.
+    ///
+    /// Why it exists: a click on a code link opened GitHub, and the editor was two steps away: a hover, a
+    /// wait and a press on a small icon. The surface asks first ({@link Explainer.openInEditor},
+    /// {@link NotePopup.openInEditor}); whether it is a click for an editor is {@link codeLinkClickEditor}'s
+    /// decision, from the link the page reported under the pointer ({@link CodePreviews.link}, which is
+    /// none while "explain.codePreview" is off), that link's local file and the running editors. The file
+    /// and its rows are read anew, as for a press.
+    ///
+    /// @param url - The URL clicked, as WebKit hands it over.
+    /// @returns True when the click went to an editor, or failed to and said so on the Status bar: the
+    ///   surface then opens nothing. False when the surface opens the URL as before.
+    func openLinkInEditor(_ url: URL) -> Bool {
+        guard let (hovered, anchor) = link,
+              let editor = codeLinkClickEditor(url: url.absoluteString, link: hovered, localFile: Self.localFile(hovered),
+                                               running: runningAppIDs(), last: lastCodeEditor) else { return false }
+        openEditor(editor, content: Self.content(for: hovered, anchor: anchor))
+        return true
     }
 
     /// Show a link's code in the preview that follows the pointer, in place of what it showed.

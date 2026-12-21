@@ -2,8 +2,9 @@
 // sets its cursor from an always-active tracking area (W50), one outline width for every surface (W51), a click
 // in the Explainer sends a Prompt card behind it (W52), Command-C in an Explainer page and in a Note (W53), the
 // book button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
-// a number in a table cell kept on one line (W55), and the window server told that the HUD sets the pointer's
-// shape while another app is active (W56). Read from the HUD's own objects and pages.
+// a number in a table cell kept on one line (W55), the window server told that the HUD sets the pointer's
+// shape while another app is active (W56), and a click on a code link that starts an editor, in an Explainer
+// page and in a Note (W61). Read from the HUD's own objects and pages.
 import AppKit
 import WebKit
 
@@ -56,6 +57,7 @@ extension PreviewCheck {
         litsTheBookButtonOnlyInSight()
         keepsANumberInATableOnOneLine()
         showsCodeBesideANote()
+        opensTheEditorAtAClick()
         loadsAPageDuringAWindowQuery()
         timesOnlyAnOpenExplainer()
     }
@@ -175,6 +177,99 @@ extension PreviewCheck {
             clearNote()
             expect.equal(previews.pinned.count, 1, "pin survives")
             _ = showPage(1)
+        }
+    }
+
+    /// W61 clicks the link to Board.tsx in an Explainer page and in a Note, with a file on this Mac and without one.
+    private func opensTheEditorAtAClick() {
+        // Value: protects=a click on a code link whose file is on this Mac starts the first editor of the link's
+        //   preview at the line its rows moved to, from an Explainer page and from a Note, and opens no link; with no
+        //   file on this Mac the same click opens the URL as the page wrote it and starts no editor;
+        //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
+        //   when the click comes, the editor gets the link's own line and not the moved one, the first button of the
+        //   preview is not the editor the click opens (an editor with no icon lost its button), or a link with no
+        //   file starts an editor;
+        //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
+        //   seam=CodePreviews.runningAppIDs lists PhpStorm alone, and CodePreviews.launchEditor, Explainer.open and
+        //   NotePopup.open keep what they were given (hold); local.tsv names a copy of the kept Board.tsx with three
+        //   rows added at its top;
+        //   no_claim=that an editor starts or that PhpStorm is installed, and a click of the real pointer
+        report.test("W61", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, and with no file on this Mac opens the link as the page wrote it") { expect in
+            // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
+            startOver()
+            _ = showPage(1)
+            let url = "https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href)"
+            let table = "\(explainDir)/code/local.tsv"
+            let kept = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+            let copy = "\(scratch)/Board-moved.tsx"
+            try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
+            let copyPath = URL(fileURLWithPath: copy).resolvingSymlinksInPath().path
+            let running = previews.runningAppIDs
+            previews.runningAppIDs = { ["com.jetbrains.PhpStorm"] }
+            defer {
+                previews.runningAppIDs = running
+                try? FileManager.default.removeItem(atPath: table)
+                try? FileManager.default.removeItem(atPath: copy)
+                clearNote()
+                startOver()
+            }
+            let moved = EditorLaunch(editor: "PhpStorm", file: copyPath, line: 292)
+            let launchedBefore = launched.count, explainerBefore = explainerOpened.count, noteBefore = noteOpened.count, previewsBefore = opened.count
+            func clickInPage() {
+                explainer.evaluate("""
+                (() => {
+                  const link = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(Fixture.board.href)'));
+                  if (link) link.click();
+                })()
+                """)
+            }
+            /// Show a Note with the link, rest the pointer on it (the Note reports the link under the pointer), click it
+            func clickInNote(_ id: String) -> Bool {
+                guard showNote(id, markdown: "[Board.tsx](\(url))") else { return false }
+                _ = noteAnswer("""
+                  (() => {
+                    const b = document.querySelector('#content a').getBoundingClientRect();
+                    dwPointer(b.left + 1, b.top + 1);
+                  })()
+                  """)
+                guard reach({ Fixture.board.isThe(self.previews.link?.0) }) else { return false }
+                _ = noteAnswer("document.querySelector('#content a').click()")
+                return true
+            }
+
+            // Act: with a file on this Mac, from the page and then from a Note
+            try? "acme/shop@\(Fixture.commit):src/board/Board.tsx\t\(copy)\n".write(toFile: table, atomically: true, encoding: .utf8)
+            let panel = hover(Fixture.board)
+            let buttons = panel?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            clickInPage()
+            let fromPage = reach(within: 5) { self.launched.count == launchedBefore + 1 }
+            startOver()
+            let noteClicked = clickInNote("click-with-file")
+            let fromNote = reach(within: 5) { self.launched.count == launchedBefore + 2 }
+            spin(0.2)
+            let launches = Array(launched.dropFirst(launchedBefore))
+            let openedWithFile = [explainerOpened.count - explainerBefore, noteOpened.count - noteBefore, opened.count - previewsBefore]
+            // Act: with no file on this Mac, from the page and then from a Note
+            clearNote()
+            try? FileManager.default.removeItem(atPath: table)
+            startOver()
+            hover(Fixture.board)
+            clickInPage()
+            let pageOpened = reach(within: 5) { self.explainerOpened.count == explainerBefore + 1 }
+            startOver()
+            let noteClickedAgain = clickInNote("click-without-file")
+            let noteOpenedLink = reach(within: 5) { self.noteOpened.count == noteBefore + 1 }
+            spin(0.2)
+
+            // Assert
+            expect.equal(buttons, ["PhpStorm で開く"], "the first button of the preview")
+            expect.equal([fromPage, noteClicked, fromNote], [true, true, true], "the editor started from the page and from the Note")
+            expect.equal(launches, [moved, moved], "the editor, the file and the line of each start: the linked row 289, three rows lower")
+            expect.equal(openedWithFile, [0, 0, 0], "links opened in the browser while the file was on this Mac (page, Note, preview header)")
+            expect.equal([pageOpened, noteClickedAgain, noteOpenedLink], [true, true, true], "the link opened from the page and from the Note with no file")
+            expect.equal(Array(explainerOpened.dropFirst(explainerBefore)).map(\.absoluteString), [url], "what the page's click opened with no file")
+            expect.equal(Array(noteOpened.dropFirst(noteBefore)).map(\.absoluteString), [url], "what the Note's click opened with no file")
+            expect.equal(launched.count - launchedBefore, 2, "editors started in all: none for a click with no file")
         }
     }
 

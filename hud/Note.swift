@@ -259,6 +259,12 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private(set) lazy var pointer = PagePointer(webView: webView)
     var onNoteChange: (() -> Void)?
     var onCodeLink: ((String?, NSRect) -> Void)?
+    /// Opens a link of the Note in another app; replaceable in checks so no browser opens, as {@link Explainer.open} is.
+    var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Opens the code link a click came from in an editor, and says whether it did: false, or nil before it
+    /// is set, leaves the click to {@link NotePopup.open}. Set by {@link CodePreviews.attach}; asked first by
+    /// `webView(_:decidePolicyFor:decisionHandler:)`, as {@link Explainer.openInEditor} is.
+    var openInEditor: ((URL) -> Bool)?
     private(set) var headers: [String: NoteRowHeader] = [:]
     /// Height of each Note's page in points, once its page reported it.
     private var heights: [String: CGFloat] = [:]
@@ -668,7 +674,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if url.scheme == "about" || (url.isFileURL && url.path.hasPrefix(explainDir)) { decisionHandler(.allow); return }
         if navigationAction.navigationType == .linkActivated, let scheme = url.scheme, ["http", "https"].contains(scheme) {
-            NSWorkspace.shared.open(url)
+            // A code link whose file is on this Mac opens in the editor; any other link, and a code link without one, opens as before
+            if openInEditor?(url) != true { open(url) }
         }
         decisionHandler(.cancel)
     }
