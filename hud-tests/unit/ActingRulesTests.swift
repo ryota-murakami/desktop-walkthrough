@@ -111,7 +111,8 @@ func trailingSlotTests(_ report: TestReport) {
     }
 }
 
-/// U18 to U21: every cue agrees about who has the Mac.
+/// U18, U20 and U21: every cue agrees about who has the Mac. U461: the age mark and the continuation of the Status
+/// bar's sentence. U490: the command that takes the cursor overlay off when the user quits the HUD.
 func actingRuleTests(_ report: TestReport) {
     // Value: protects=issue 189: the HUD takes the cursor overlay off with the agent-desktop that dw exports from
     //   scripts/tools, for the walkthrough's session, and runs nothing it would have to look up;
