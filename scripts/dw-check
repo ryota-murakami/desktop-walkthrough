@@ -2521,6 +2521,50 @@ else
   fail "owner.pid after sess-a's call: with sess-b's dw go meanwhile '$pid_takeover' (expected 2222:sess-b) | alone '$pid_alone' (expected 3333:sess-a)"
 fi
 
+# Value: protects=issue 185 (the second review of fix/prepared-step-rest): every dw call of the session that owns the
+#   walkthrough writes its Claude Code's pid into owner.pid, whatever the command. A Claude Code that restarted under
+#   that session (a new pid) owns the walkthrough again from its first call on: the HUD follows its process, and another
+#   session's dw end is refused while it runs;
+#   fails_when=only some commands write it (dw say, dw explain, dw note and a few more): after a restart, an owner that
+#   waits for the reader with dw wait-user, or goes on with dw ask, dw act, dw gate, dw step, dw front or dw press,
+#   leaves the gone pid on file, and another session's dw end ends its walkthrough for the whole of that wait;
+#   why_new=the case of dw say's pid (owner_and_relaunch) runs cmd_say in-process, and no case looked at the other
+#   commands;
+#   seam=scripts/dw as a program with a stand-in agent-desktop and a stand-in HUD (a loop that ends at the quit file);
+#   bridge/owner naming sess-a, and owner.pid naming a process that has ended before each call; each call as sess-a with
+#   CLAUDE_PID naming a running sleep;
+#   no_claim=what each command does once it runs (their own cases)
+restart_home="$scratch/owner-restarted"
+mkdir -p "$restart_home/bin" "$restart_home/bridge"
+printf '%s\n' '#!/bin/bash' 'echo "{}"' > "$restart_home/bin/agent-desktop"
+chmod +x "$restart_home/bin/agent-desktop"
+printf '%s' sess-a > "$restart_home/bridge/owner"
+echo gen-a > "$restart_home/bridge/watch.gen"
+# sess-a's Claude Code before its restart, which has quit (a child of this shell, reaped), and after it, which runs
+/bin/bash -c 'exit 0' & restart_old=$!
+wait "$restart_old"
+/bin/sleep 120 & restart_new=$!
+# Its HUD: a loop that ends at the quit file, as the HUD does, so that no call builds or starts the real one
+/bin/bash -c 'until [ -e "$0/quit" ]; do /bin/sleep 0.05; done' "$restart_home" & restart_hud=$!
+echo "$restart_hud" > "$restart_home/hud.pid"
+restart_wrong=""
+# Act and Assert: each call of the restarted Claude Code, with the earlier pid on file before it
+for restart_call in 'wait-user --read 読んでください' 'ask --wait' 'act --end' 'gate' 'step 確保' 'front w-1' \
+  'press cmd+c --in w-1' 'say 在庫を確保します'; do
+  printf '%s' "$restart_old" > "$restart_home/owner.pid"
+  # shellcheck disable=SC2086
+  restart_said=$(PATH="$restart_home/bin:$PATH" DW_HOME="$restart_home" CLAUDE_CODE_SESSION_ID=sess-a \
+    CLAUDE_PID="$restart_new" DW_ASK_WAIT=1 DW_GATE_WAIT=1 scripts/dw $restart_call 2>&1)
+  [ "$(cat "$restart_home/owner.pid")" = "$restart_new" ] ||
+    restart_wrong="$restart_wrong | dw ${restart_call%% *}: $(cat "$restart_home/owner.pid") ($(printf '%s' "$restart_said" | head -1))"
+done
+kill "$restart_hud" "$restart_new" 2>/dev/null; wait "$restart_hud" "$restart_new" 2>/dev/null
+if [ -z "$restart_wrong" ]; then
+  pass "every call of the owning session writes the pid of its restarted Claude Code into owner.pid (wait-user, ask, act, gate, step, front, press, say)"
+else
+  fail "owner.pid after a call of the owning session's restarted Claude Code ($restart_new)$restart_wrong"
+fi
+
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
 #   is: another session's dw go writes its generation a moment before its own name (cmd_start), so a wait that read the
 #   generation in between holds the new one and the old owner's name, for a Note, a page and a Pause alike (issue 197);
