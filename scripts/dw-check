@@ -7090,12 +7090,13 @@ fi
 # Value: protects=issue 214: after dw end, the page of an ended dw explain whose Record cannot take it (its pages/ is a
 #   link) locks no dw go out: dw go keeps a copy of the page where dw never deletes anything (explain/cleared/, which dw
 #   doctor counts), names that copy and where the page belongs, takes the mark away and starts; the next dw go starts
-#   too;
-#   fails_when=every dw go ends with 1 while the Record cannot take the page (the mark stays for good), or dw go starts
-#   and removes the panel, and with it the page's last copy;
+#   too; the dw record that dw end named, run after it, is refused (another walkthrough records by then) and names the
+#   copy and its place too, until the Record holds a page of that number; the refusal of any other Record does not;
+#   fails_when=every dw go ends with 1 while the Record cannot take the page (the mark stays for good), dw go starts
+#   and removes the panel, and with it the page's last copy, or that dw record says only to choose another name;
 #   seam=start_stand_ins, the panel and mark of pending_page_fixture, dw end while another dw holds the explainer's
-#   lock (its mark stays), then the Record's pages/ moved away and linked back; no_claim=how a Record's pages/ becomes
-#   a link
+#   lock (its mark stays), then the Record's pages/ moved away and linked back, and put back before dw record;
+#   no_claim=how a Record's pages/ becomes a link
 go_keeps_unsaved_page() {
   local holder kept
   doctor_tools() { :; }
@@ -7118,15 +7119,31 @@ go_keeps_unsaved_page() {
   printf '%s|%s\n' "$(tr '\n' ' ' < "${kept:-/dev/null}")" \
     "$(grep -c -F "it is kept in $kept: once the Record can take it, copy that file to $1/pages/03-三枚目.md" "$DW_HOME/go1.err")"
   cmd_go fresh-two > /dev/null 2>&1
-  printf 'go 2: %s|%s' "$?" "$(cat "$BRIDGE/owner" 2>/dev/null)"
+  printf 'go 2: %s|%s\n' "$?" "$(cat "$BRIDGE/owner" 2>/dev/null)"
+  # Act: the Record's own pages/ is back; the dw record dw end named, then again once the copy is in its place
+  rm "$1/pages" && mv "$1.pages-elsewhere" "$1/pages"
+  cmd_record "$(basename "$1")" 2>&1 | sed "s#$EXPLAIN/cleared/pages-[-0-9]*/#KEPT/#"
+  cp "$kept" "$1/pages/03-三枚目.md"
+  cmd_record "$(basename "$1")" 2>&1
+  printf '%s\n' "$?"
+  # Act: another Record with pages, while the copy waits for its place again
+  rm "$1/pages/03-三枚目.md"
+  cmd_record "$(basename "$(two_page_record pending-kept-other)")" 2>&1
+  printf '%s' "$?"
 }
 dir=$(two_page_record pending-kept)
 DW_HOME="$scratch/pending-kept" in_dw start_stand_ins go_keeps_unsaved_page "$dir"
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "go 1: 0|no mark|sess-new
 # 三枚目  本文 3 |1
-go 2: 0|sess-new" ]; then
-  pass "after dw end, dw go keeps the page of an ended dw explain that its Record cannot take in the panel's kept pages, names it, and starts"
+go 2: 0|sess-new
+dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
+dw record: page 3 of that walkthrough is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md
+dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
+1
+dw record: $dir-other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
+1" ]; then
+  pass "after dw end, dw go keeps the page of an ended dw explain that its Record cannot take in the panel's kept pages, names it, and starts; a later dw record of that Record names it too"
 else
   fail "dw go with the page of an ended dw explain that its Record cannot take (exit $code): '$out'"
 fi
