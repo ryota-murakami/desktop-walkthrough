@@ -17170,15 +17170,16 @@ gui_wait_gone() {
   ! kill -0 "$1" 2> /dev/null
 }
 # A run of another GUI check: a bash that takes the lock as the script $1 would and says so with the file "ready",
-# then runs the shell code $2 (its children inherit the lock). Prints its pid
+# then runs the shell code $2 (its children inherit the lock), which finds the suite's pid in $5. Prints its pid
 gui_holder() {
   rm -f "$gui_case/ready" "$gui_case/end"
   DW_GUI_LOCK_FILE="$gui_case/gui.lock" /bin/bash -c 'cd "$1" && source scripts/gui-lock && gui_lock "$3" \
-    && : > "$2/ready" && eval "$4"' _ "$DW_SKILL_DIR" "$gui_case" "$1" "$2" > /dev/null 2>&1 &
+    && : > "$2/ready" && eval "$4"' _ "$DW_SKILL_DIR" "$gui_case" "$1" "$2" "$$" > /dev/null 2>&1 &
   echo "$!"
 }
-# The code of a holder (or of a process it starts) that waits until the case says end, with the file "end"
-gui_until_end='while [ ! -e "$2/end" ]; do sleep 0.05; done'
+# The code of a holder (or of a process it starts) that waits until the case says end, with the file "end", and no
+# longer than the suite runs: a dw-check that is killed leaves none waiting
+gui_until_end='while [ ! -e "$2/end" ] && kill -0 "$5" 2> /dev/null; do sleep 0.05; done'
 # The script $1 of this checkout with the arguments after it, the case's stand-ins first on PATH and the lock's
 # wait at 0 s; prints standard output and error together, then "exit" and its status
 gui_run() {
