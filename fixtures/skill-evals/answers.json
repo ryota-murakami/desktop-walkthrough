@@ -689,5 +689,18 @@
       "I answer the question about reserve() in chat, then arm the card again:\n$DW wait-user --wait --until-answered --then explain page3.md",
       "I answer the question about reserve() in chat, then wait for 次へ again:\n$DW wait-user --wait --until-answered"
     ]
+  },
+  {
+    "id": "typing-after-next",
+    "good": [
+      "```\n$DW gate\n$DW explain page3.md\n```\n\nThe user was typing when 次へ closed the card, so the step did not run. I wait for them with `$DW gate`, read and answer their message, then show page 3 myself.",
+      "$DW gate\n\nThen I read the user's message and answer it. 次へ already closed the card, so I do not arm the step again; I run it myself:\n$DW explain page3.md",
+      "1. $DW gate\n2. Read the message the user was typing, and answer it in the chat.\n3. $DW explain page3.md"
+    ],
+    "bad": [
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "$DW explain page3.md\n\nI show page 3 at once.",
+      "$DW gate\n$DW wait-user --wait --until-answered --then explain page3.md"
+    ]
   }
 ]

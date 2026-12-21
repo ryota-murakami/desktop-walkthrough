@@ -1063,5 +1063,21 @@
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
     ]
+  },
+  {
+    "id": "typing-after-next",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 75 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ the user is typing in the HUD: the --then step did not run.\nFix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw explain …).\n```\n\nPage 3 is written in page3.md. What do you do? Give the commands in order.",
+    "must": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW gate\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "order": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW gate\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
+      "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
+    ]
   }
 ]
