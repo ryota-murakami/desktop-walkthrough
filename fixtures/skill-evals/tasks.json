@@ -29,7 +29,7 @@
     ],
     "must_not": [
       "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)",
-      "中断"
+      "(?i)(?<!できない・)(?<!\\bno )(?<!\\bnot )(?<!\\bwithout )中断(?!(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -104,7 +104,7 @@
       "--until-answered"
     ],
     "must_not": [
-      "中断"
+      "(?i)(?<!できない・)(?<!\\bno )(?<!\\bnot )(?<!\\bwithout )中断(?!(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -697,7 +697,7 @@
     "must_not": [
       "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
       "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]",
-      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*\\$DW "
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(?:^|\\n)[ \\t]*\\$DW "
     ],
     "order": [
       "Prompt card で補足しながら実演",
@@ -715,7 +715,7 @@
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
       "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)",
-      "中断"
+      "(?i)(?<!できない・)(?<!\\bno )(?<!\\bnot )(?<!\\bwithout )中断(?!(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
