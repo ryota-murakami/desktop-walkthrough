@@ -2939,6 +2939,55 @@ else
   fail "Stop right after the wait's look (exit $code): $out"
 fi
 
+# Value: protects=issue 182: a step that a message or typing keeps from running at 次へ says that 次へ closed its card,
+#   and what to do: answer the message (or wait for the user, dw gate, and read it), then run the step itself;
+#   fails_when=the line says only that the step did not run: after exit 76 the agent follows the manual's row for 76,
+#   arms the same --then again with --wait on a card that is gone (a headless Claude did so in 3 of 3 trials with
+#   main's manual), and the page never shows;
+#   why_new=the rows of wait-user --then end the wait before 次へ, where the card stays open;
+#   seam=cmd_ask with a stand-in for the step's dw, this process as the HUD, and take_ask_answer wrapped so that the
+#   press and a message (or typing) come together, after the wait's look and before the step's;
+#   no_claim=what the agent does with the line (the questions of fixtures/skill-evals)
+press_then_message() {
+  local event="$1"
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  eval "pressed_$(declare -f take_ask_answer)"
+  take_ask_answer() {
+    if [ -f "$DW_HOME/ask.json" ] && [ ! -e "$DW_HOME/pressed" ]; then
+      : > "$DW_HOME/pressed"
+      answer_card "$DW_HOME" ok
+      if [ "$event" = message ]; then printf '%s\n' '{"text":"質問です"}' >> "$BRIDGE/inbox.jsonl"; else touch "$DW_HOME/typing"; fi
+    fi
+    pressed_take_ask_answer "$@"
+  }
+  sleep() { :; }
+  # Act
+  DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+}
+press_rows=0
+for press_case in 'message 76' 'typing 75'; do
+  set -- $press_case
+  press_home="$scratch/press-then-$1"
+  DW_HOME="$press_home" in_dw press_then_message "$1"
+  case "$1" in
+    message) press_fix='Fix: 次へ closed its card: answer the message first, then run the step yourself (dw note …).' ;;
+    typing) press_fix='Fix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw note …).' ;;
+  esac
+  # Assert: 次へ taken, the step not run, and the line that says what to do now
+  if [ "$code" = "$2" ] && [[ "$out" == *"✅ 次へ"* ]] && [[ "$out" == *"the --then step did not run."* ]] &&
+     [[ "$out" == *"$press_fix"* ]] && [ ! -e "$press_home/received" ]; then
+    press_rows=$((press_rows + 1))
+  else
+    fail "a step kept from running at 次へ by $1 (exit $code): $out"
+  fi
+done
+[ "$press_rows" != 2 ] || pass "a step that a message or typing keeps from running at 次へ says that 次へ closed its card and what to do"
+
 # The milliseconds from the file sent to the file ended in folder NEXT, by the times the two were written.
 # Called by prepared_wait, whose shell writes both
 prepared_wait_ms() {
