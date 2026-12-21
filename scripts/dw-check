@@ -3521,6 +3521,44 @@ for step_case in 'explain stop 130' 'explain message 76' 'note stop 130' 'note m
 done
 [ "$gave_way" != 4 ] || pass "a prepared page and a prepared Note write nothing once Stop or a message came after their first look"
 
+# Value: protects=issue 197: a prepared page or Note whose wait is gone writes nothing at its own looks: a wait ended by
+#   KILL runs no EXIT trap and leaves its line in ask-waiter, and each look also asks whether the waiter of that line is
+#   alive;
+#   fails_when=the looks compare the text of ask-waiter alone: in the 25 ms between the wait's KILL and the watcher's next
+#   poll the step's last look passes, and a page or a Note goes out after the wait that started it is gone;
+#   why_new=step_gives_way_before_writing gives a live waiter (this process) and ends the wait by Stop or a message;
+#   seam=the real cmd_explain and cmd_note with the waiter's three values, the waiter a process that has ended and been
+#   reaped;
+#   no_claim=the watcher's end of the step's group (step_after_killed_wait), and a pid that another process took again
+step_of_a_dead_wait() {
+  local kind="$1" dead
+  # Arrange: this command is the step of the card card-1, whose wait has ended
+  mkdir -p "$BRIDGE" "$EXPLAIN"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo first > "$BRIDGE/watch.gen"
+  /bin/sleep 0 & dead=$!
+  wait "$dead"
+  printf '%s card-1' "$dead" > "$DW_HOME/ask-waiter"
+  # Read by dw's functions sourced above
+  # shellcheck disable=SC2034
+  DW_WAIT_OWNER="$dead card-1" DW_WAIT_GENERATION=first DW_INBOX_BASE=0
+  printf '# 次のページ\n\n本文\n' > "$DW_HOME/next.md"
+  # Act
+  if [ "$kind" = explain ]; then cmd_explain "$DW_HOME/next.md"; else cmd_note "$DW_HOME/next.md" --title "次"; fi
+}
+dead_wait=0
+for dead_kind in explain note; do
+  dead_home="$scratch/dead-wait-$dead_kind"
+  DW_HOME="$dead_home" in_dw step_of_a_dead_wait "$dead_kind"
+  # Assert: the status of the look, and nothing the HUD shows: no page, and neither the Note's file nor its page
+  if [ "$code" = 77 ] && [ -z "$(find "$dead_home/explain" -path '*/pages/*' -o -name 'note.json' -o -name '*.html' 2>/dev/null)" ]; then
+    dead_wait=$((dead_wait + 1))
+  else
+    fail "a prepared $dead_kind whose wait is gone (exit $code): $(printf '%s' "$out" | head -3 | tr '\n' ' ') / $(find "$dead_home/explain" -type f 2>/dev/null | tr '\n' ' ')"
+  fi
+done
+[ "$dead_wait" != 2 ] || pass "a prepared page and a prepared Note write nothing once the wait that started them is gone"
+
 # Value: protects=issue 172: a step whose wait was ended by KILL while the step runs (an IDE wait, a lock, a read of
 #   its input) ends with its process group, as the wait's own end would end it, and writes nothing: a wait ended by
 #   KILL runs no EXIT trap, and nothing else watched the step;
