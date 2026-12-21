@@ -8806,6 +8806,30 @@ else
   fail "dw record under the explainer lock (exit $code: $out): pointer $(cat "$DW_HOME/record_dir" 2>&1), $(ls "$RECORDS" | tr '\n' ' ')"
 fi
 rm -f "$DW_HOME/record_dir"
+# Value: protects=issue 210: a line of dw record that says to run it again names the record as one shell word
+#   (shell_word), as the folder check's Fix lines do: copied as given, it names that record, not its first word;
+#   fails_when=the line prints the name as it is ("run dw record Demo Walkthrough again" names a record "Demo");
+#   why_new=the case above reads the line without the name; seam=cmd_record while another dw holds bridge.lock, then
+#   the explainer's lock, with a wait of 0 s; no_claim=the lines of a name the folder check refuses (its own case)
+mkdir -p "$DW_HOME/bridge" "$DW_HOME/explain"
+retry_lines=""
+for record_lock in bridge.lock explain; do
+  case "$record_lock" in
+    bridge.lock) holder=$(hold_like_another_dw "$DW_HOME/bridge/bridge.lock") ;;
+    explain) holder=$(hold_like_another_dw "$DW_HOME/explain/.dw-lock") ;;
+  esac
+  DW_LOCK_WAIT=0 in_dw cmd_record 'Demo Walkthrough'
+  kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+  retry_lines="$retry_lines$record_lock: $code $(grep -c -F "run dw record 'Demo Walkthrough' again" <<< "$out")
+"
+done
+if [ "$retry_lines" = "bridge.lock: 1 1
+explain: 1 1
+" ] && [ ! -e "$RECORDS/Demo Walkthrough" ]; then
+  pass "dw record's line that says to run it again names the record as one shell word"
+else
+  fail "dw record's retry line with a name that holds a space: '$retry_lines' ($out)"
+fi
 # The panel's pages go into the record dw record named, whatever the pointer says by the time each is
 # saved (a dw start elsewhere moves it): here it moves to another record before the first page
 mkdir -p "$RECORDS/elsewhere/pages"
@@ -8861,6 +8885,7 @@ rm -f "$DW_HOME/record_dir"
 jq -n '{current: 3, pages: [{n: 1, title: "一枚目", step: "", file: "pages/001.html"}, {n: 3, title: "三枚目", step: "", file: "pages/003.html"}]}' > "$DW_HOME/explain/index.json"
 in_dw cmd_record no-source
 if [ "$code" = 1 ] && grep -q 'page(s) 3 of the panel have no source left' <<< "$out" \
+  && grep -q -F "then run dw record 'no-source'" <<< "$out" \
   && [ "$(ls "$RECORDS/no-source/pages" | tr '\n' ' ')" = "01-一枚目.md sections.tsv " ]; then
   pass "dw record says which panel page has no source left and fails; the pages it has are saved"
 else
