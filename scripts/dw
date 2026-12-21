@@ -7475,17 +7475,20 @@ go_notice() {
 # dw go writes go-checks ("<generation> <seconds since 1970> <session id>") right before it starts go_checks, whose
 # report comes within the checks' limit and the wait for bridge.lock. With no report 30 s after dw go, something ended
 # the checks before they wrote it (no scratch folder, the lock not had, the process gone): say so once, in the session
-# that ran dw go (issue 171). The file is read where it is first, with no program but date (issue 193): while its report
-# is due and not 30 s old, or while it is another session's (or a session's, for a command of none: a dw doctor run in
-# Terminal), the look ends there. It is taken by rename only to act on it, so two commands never both act on it, and
-# what was taken is read again and decided on (another dw go may have written a newer one in between): one whose
-# report came, or of another walkthrough, goes without a word; one not yet due, or not this session's, goes back (mv -n
-# leaves a newer one in place and exits 0 either way, so the taken copy is removed after it). Called by go_notice
+# that ran dw go (issue 171). The file is read where it is first, with no program but date (issue 193): once its report
+# is there (go-report stays until the next dw go or dw end, which remove both), while its report is due and not 30 s
+# old, or while it is another session's (or a session's, for a command of none: a dw doctor run in Terminal), the look
+# ends there. It is taken by rename only to act on it, so two commands never both act on it, and what was taken is read
+# again and decided on (another dw go may have written a newer one in between): one whose report came meanwhile, or of
+# another walkthrough, goes without a word; one not yet due, or not this session's, goes back (mv -n leaves a newer one
+# in place and exits 0 either way, so the taken copy is removed after it). Called by go_notice
 go_report_overdue() {
   local claimed="$DW_HOME/.go-checks.$$" generation="" began="" sid="" current="" mine="${CLAUDE_CODE_SESSION_ID:-}" now=""
   { read -r generation began sid < "$DW_HOME/go-checks"; } 2>/dev/null
   { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
-  if [ -n "$generation" ] && [ "$generation" = "$current" ] && [ ! -f "$DW_HOME/go-report" ]; then
+  if [ -n "$generation" ] && [ "$generation" = "$current" ]; then
+    # The report came: nothing to say, and the file costs a later command nothing where it is
+    [ ! -f "$DW_HOME/go-report" ] || return 0
     [ "$sid" = "$mine" ] || return 0
     case "$began" in ''|*[!0-9]*) ;; *) now=$(date +%s); [ $((now - began)) -ge 30 ] || return 0 ;; esac
   fi
