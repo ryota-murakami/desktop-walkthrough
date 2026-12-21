@@ -3104,8 +3104,9 @@ cmd_ask() {
     fi
     # Once a second, the pid of this session's Claude Code (note_owner): the dispatcher's write is left to a later call
     # while another dw holds bridge.lock, and a wait can be the last call for minutes, in which another session's dw end
-    # would take the walkthrough as let go (issue 185)
-    [ $((waited % 10)) != 4 ] || note_owner
+    # would take the walkthrough as let go (issue 185). Only while that Claude Code runs: a wait that outlived it would
+    # write its gone pid over the restarted one's
+    if [ $((waited % 10)) = 4 ] && builtin kill -0 "${CLAUDE_PID:-$$}" 2>/dev/null; then note_owner; fi
     sleep 0.1; waited=$((waited + 1))
   done
 }

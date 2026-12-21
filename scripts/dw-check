@@ -2800,6 +2800,48 @@ else
   fail "owner.pid after a wait whose dispatcher found bridge.lock held (exit $wait_pid_code): $wait_pid_now, expected $wait_pid_new | $(printf '%s' "$wait_pid_said" | head -1)"
 fi
 
+# Value: protects=issue 185: a wait that outlives its own Claude Code (it crashed, or was ended without ending its tasks)
+#   leaves the pid that the restarted one wrote: the write once a second is for a Claude Code that runs;
+#   fails_when=the wait goes on writing the pid it was started with: within a second of the restarted owner's call,
+#   owner.pid names the gone process again, the HUD quits 10 min later, and another session's dw end is taken;
+#   why_new=in the case above the wait's Claude Code runs to its end;
+#   seam=as above, with bridge.lock free; the wait's Claude Code is a sleep that ends once the card is up (its shell
+#   reaps it), and the restarted one's pid is written then, as its first dw call writes it;
+#   no_claim=whether Claude Code ends its background tasks when it quits
+outlived_home="$scratch/owner-outlived-wait"
+mkdir -p "$outlived_home/bin" "$outlived_home/bridge"
+printf '%s\n' '#!/bin/bash' 'echo "{}"' > "$outlived_home/bin/agent-desktop"
+chmod +x "$outlived_home/bin/agent-desktop"
+printf '%s' sess-a > "$outlived_home/bridge/owner"
+echo gen-a > "$outlived_home/bridge/watch.gen"
+/bin/bash -c 'until [ -e "$0/quit" ]; do /bin/sleep 0.05; done' "$outlived_home" & outlived_hud=$!
+echo "$outlived_hud" > "$outlived_home/hud.pid"
+# The wait's own Claude Code, whose shell reaps it once it ends, and the restarted one
+( /bin/sleep 120 & echo $! > "$outlived_home/mine"; wait ) & outlived_shell=$!
+/bin/sleep 120 & outlived_next=$!
+for ((i=0; i<250; i++)); do [ -s "$outlived_home/mine" ] && break; /bin/sleep 0.02; done
+outlived_mine=$(cat "$outlived_home/mine")
+printf '%s' "$outlived_mine" > "$outlived_home/owner.pid"
+# Once the card is up: the wait's Claude Code ends, and the restarted one's first call has written its pid
+( for ((i=0; i<250; i++)); do [ -s "$outlived_home/ask.json" ] && break; /bin/sleep 0.02; done
+  kill "$outlived_mine"
+  for ((i=0; i<250; i++)); do kill -0 "$outlived_mine" 2>/dev/null || break; /bin/sleep 0.02; done
+  printf '%s' "$outlived_next" > "$outlived_home/owner.pid" ) & outlived_restart=$!
+# Act: the wait goes on for the rest of its 3 s
+outlived_said=$(PATH="$outlived_home/bin:$PATH" DW_HOME="$outlived_home" CLAUDE_CODE_SESSION_ID=sess-a \
+  CLAUDE_PID="$outlived_mine" DW_ASK_WAIT=3 scripts/dw wait-user --read 読んでください 2>&1)
+outlived_code=$?
+wait "$outlived_restart" 2>/dev/null
+outlived_now=$(cat "$outlived_home/owner.pid")
+touch "$outlived_home/quit"; kill "$outlived_next" 2>/dev/null
+wait "$outlived_hud" "$outlived_next" "$outlived_shell" 2>/dev/null
+# Assert: the wait ran its time, and the restarted Claude Code's pid is still on file
+if [ "$outlived_code" = 75 ] && [ "$outlived_now" = "$outlived_next" ]; then
+  pass "a wait that outlives its own Claude Code leaves the pid of the restarted one in owner.pid"
+else
+  fail "owner.pid after a wait that outlived its Claude Code $outlived_mine (exit $outlived_code): $outlived_now, expected $outlived_next | $(printf '%s' "$outlived_said" | head -1)"
+fi
+
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
 #   is: another session's dw go writes its generation a moment before its own name (cmd_start), so a wait that read the
 #   generation in between holds the new one and the old owner's name, for a Note, a page and a Pause alike (issue 197);
