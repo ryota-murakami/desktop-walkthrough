@@ -2337,6 +2337,69 @@ else
   fail "a prepared step armed again after a message, the press during the second wait (exit $code): $out | received: $(cat "$rearm_home/received" 2>/dev/null)"
 fi
 
+# Value: protects=issue 182: a step armed again with --wait gives way during its second wait as a step armed with --read
+#   does: a message (76), Stop (130), typing at the press (75) and a newer card (77) each end the wait, say that the step
+#   did not run, and the step does not run;
+#   fails_when=the second wait does not look at what a step gives way to (the --wait arming takes its card and waiter
+#   from another path than --read): the wait goes on past them, ends with a line that does not name the step, or a press
+#   runs the step after them;
+#   why_new=rearm_after_message answers the second wait and nothing else; the rows of prepared_wait arm with --read;
+#   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: an inbox line ends the
+#   first wait; in the second wait's first look comes the message, Stop, typing with the press, or a newer card in
+#   ask.json, each written as the HUD or another dw writes it;
+#   no_claim=the HUD's own writes of these files (the acting check)
+rearmed_wait_gives_way() {
+  local event="$1" polls=0 phase=first first second
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$phase:$polls" in
+      first:1) printf '%s\n' '{"text":"[HUD] フィードバック「読んでいます」"}' >> "$BRIDGE/inbox.jsonl" ;;
+      second:1)
+        case "$event" in
+          message) printf '%s\n' '{"text":"質問です"}' >> "$BRIDGE/inbox.jsonl" ;;
+          stop) echo on > "$BRIDGE/stop" ;;
+          typing) touch "$DW_HOME/typing"; answer_card "$DW_HOME" ok ;;
+          newer) printf '%s\n' '{"id": "card-newer", "text": "次を読んでください", "ok": "次へ", "no": "", "read": true}' > "$DW_HOME/ask.json" ;;
+        esac ;;
+      second:2|second:3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the event.
+    esac
+  }
+  # Act: the message ends the first wait; the second takes the same step for the card that stayed open, and gives way
+  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next ); first=$?
+  phase=second
+  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note next ); second=$?
+  echo "first=$first second=$second"
+}
+rearm_rows=0
+for rearm_case in 'message 76' 'stop 130' 'typing 75' 'newer 77'; do
+  set -- $rearm_case
+  rearm_way_home="$scratch/rearm-gives-way-$1"
+  DW_HOME="$rearm_way_home" in_dw rearmed_wait_gives_way "$1"
+  # The second wait's own line (the first wait's message line is said once before it)
+  case "$1" in
+    message) rearm_said="✍️ a new HUD message arrived: the --then step did not run."$'\n'*"✍️ a new HUD message arrived: the --then step did not run." ;;
+    stop) rearm_said="⏹ stopped by the user: the --then step did not run." ;;
+    typing) rearm_said="✍️ the user is typing in the HUD: the --then step did not run." ;;
+    newer) rearm_said="⏭ superseded (newer card, another walkthrough or dw end): the --then step did not run." ;;
+  esac
+  # Assert: the first wait ended at its message, the second with the event's status and its line, and the step never ran
+  # shellcheck disable=SC2053
+  if [[ "$out" == *"first=76 second=$2"* ]] && [[ "$out" == *$rearm_said* ]] && [ ! -e "$rearm_way_home/received" ]; then
+    rearm_rows=$((rearm_rows + 1))
+  else
+    fail "a step armed again with --wait, then $1 during its second wait (exit $code): $out | received: $(cat "$rearm_way_home/received" 2>/dev/null)"
+  fi
+done
+[ "$rearm_rows" != 4 ] || pass "a step armed again with --wait does not run after a message, Stop, typing at the press or a newer card during its second wait"
+
 # Value: protects=issue 80: after Playground, a step armed again on the open reading card does not run at 次へ: the
 #   answer prints the Playground reminder and a line that says the step did not run, so the agent checks what the
 #   walkthrough set up before it runs the step itself;
@@ -2433,6 +2496,46 @@ else
   fail "a step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
 fi
 
+# Value: protects=issue 182: a step armed with --read does not run when 次へ comes with its card's Playground mark: the
+#   answer prints the reminder and says that the step did not run, as for a step armed again with --wait;
+#   fails_when=the hold at 次へ reads only the used mark that a message leaves (ask-playground-used), or holds a step
+#   armed again with --wait alone: the step runs right after the reminder, before the agent checked the setup;
+#   why_new=the cases above give the reminder only to a step armed again with --wait;
+#   seam=cmd_ask with --read, a stand-in for the step's dw, this process as the HUD: the card's mark, written as the HUD
+#   writes it, and the press in one look, the press's message missing from the inbox (as when its line could not be
+#   written, W92);
+#   no_claim=how often a mark comes without its message (the HUD writes both at a press)
+playground_mark_at_read_answer() {
+  local polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  sleep() {
+    if [ "$1" != 0.1 ] || [ ! -f "$DW_HOME/ask.json" ]; then /bin/sleep "$@"; return; fi
+    polls=$((polls + 1))
+    case "$polls" in
+      1) printf '%s %s' "$(jq -r '.id' "$DW_HOME/ask.json")" "$(date +%s)" > "$DW_HOME/ask-playground"
+         answer_card "$DW_HOME" ok ;;
+      2|3) ;;
+      *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the press.
+    esac
+  }
+  # Act
+  DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+}
+read_mark_home="$scratch/read-playground-mark"
+DW_HOME="$read_mark_home" in_dw playground_mark_at_read_answer
+# Assert: the reminder, the line that says the step did not run, the mark used up, and no step
+if [ "$code" = 0 ] && [[ "$out" == *"↩ Playground since "* ]] &&
+   [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
+   [ ! -e "$read_mark_home/received" ] && [ ! -e "$read_mark_home/ask-playground" ]; then
+  pass "a step armed with --read does not run when 次へ comes with its card's Playground mark"
+else
+  fail "a step armed with --read, 次へ with its card's Playground mark (exit $code): $out | received: $(cat "$read_mark_home/received" 2>/dev/null)"
+fi
 
 # Value: protects=issue 185: a new card that cannot keep its Note's file does not go out, and the card that stays open
 #   keeps what it had: its used Playground mark, so a step armed again on it still waits for the agent at 次へ, and its
@@ -14929,20 +15032,34 @@ else
 fi
 
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
+# The lines of FILE that name dw start or dw resume, as "<number>:<line>", but a comment line and the usage line of the
+# inner command itself. The greps read bytes (LC_ALL=C): under this Mac's UTF-8 locale BSD grep counts kana and kanji as
+# [[:alnum:]], so a message that glues the command to Japanese text (まずdw startを) passed unseen; and only that one
+# usage line is left out, not every line that holds "usage:" (issue 182)
+lines_naming_inner_starts() {
+  LC_ALL=C grep -nE '(^|[^[:alnum:]_-])dw (start|resume)([^[:alnum:]_-]|$)' "$1" | LC_ALL=C grep -vE '^[0-9]+:[[:space:]]*#' |
+    LC_ALL=C grep -vF 'usage: dw resume <record name>'
+}
 # Value: protects=issue 80: dw go is the one start command an agent is given: no message of dw names dw start or dw resume
 #   as a command to run;
 #   fails_when=a line of scripts/dw that is no comment names dw start or dw resume again, as nine messages did (a die, an
-#   echo or a printf);
+#   echo or a printf), also one glued to Japanese text or one that holds "usage:" (issue 182);
 #   why_new=the message cases quote the messages they check; one_start_command reads the rule files, not dw's own lines;
-#   seam=none (grep over scripts/dw: a message is the text of its line);
+#   seam=none (grep over scripts/dw: a message is the text of its line); the same scan over a scratch file of four lines
+#   shows what it finds;
 #   no_claim=the help text, whose header comment lists start and resume as commands, and a command named by a variable
-# Act: every line that names dw start or dw resume, except a comment line and the usage line of the inner command itself
-dw_names_inner_steps=$(grep -nE '(^|[^[:alnum:]_-])dw (start|resume)([^[:alnum:]_-]|$)' scripts/dw | grep -vE '^[0-9]+:[[:space:]]*#' | grep -v 'usage:')
+# Arrange: lines the scan must find (glued to Japanese text; another line with "usage:"), and lines it leaves (a comment,
+# the usage line of dw resume itself)
+printf '%s\n' '  echo "まずdw startを実行してください" >&2' '  die "usage: run dw resume first"' '  # dw start writes the owner' \
+  '  [ -n "$name" ] || die "usage: dw resume <record name> (dw records lists them)"' > "$scratch/inner-starts.txt"
+# Act: every line of scripts/dw that names dw start or dw resume, and the same scan of the scratch lines
+dw_names_inner_steps=$(lines_naming_inner_starts scripts/dw)
+scratch_inner_steps=$(lines_naming_inner_starts "$scratch/inner-starts.txt" | cut -d: -f1 | tr '\n' ' ')
 # Assert
-if [ -z "$dw_names_inner_steps" ]; then
-  pass "no line of scripts/dw outside its comments tells the agent to run dw start or dw resume"
+if [ -z "$dw_names_inner_steps" ] && [ "$scratch_inner_steps" = "1 2 " ]; then
+  pass "no line of scripts/dw outside its comments tells the agent to run dw start or dw resume, also glued to Japanese text"
 else
-  fail "scripts/dw names dw start or dw resume outside a comment: $dw_names_inner_steps"
+  fail "scripts/dw names dw start or dw resume outside a comment: $dw_names_inner_steps | scratch lines found: '$scratch_inner_steps' (expected '1 2 ')"
 fi
 
 echo "== scripts/check: HUD.usableFrame is the one reader of a screen's visible frame"
