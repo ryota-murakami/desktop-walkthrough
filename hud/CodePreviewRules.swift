@@ -272,10 +272,32 @@ struct CodeEditor {
     }
 }
 
+/// The table of `--local` pairs that a Note or an Explainer page gave, under `explain/code/`: `local/<origin>`, for
+/// an origin of the form `dw` writes (`note-<id>`, `page-<n>`, issue 176). Nil for any other text, so a name from a
+/// page or a file can name no other path.
+///
+/// @param origin - Where a preview's link was read: `note-` and the Note's id, or `page-` and the page's number.
+/// @returns The table's name without `.tsv`, or nil.
+///
+/// @example
+/// ```swift
+/// codeLocalTable(origin: "note-1797835068-13063-16893") // "local/note-1797835068-13063-16893"
+/// codeLocalTable(origin: "page-3/../x")                 // nil
+/// ```
+func codeLocalTable(origin: String) -> String? {
+    let parts = origin.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+    guard parts.count == 2, !parts[1].isEmpty else { return nil }
+    let id = parts[1]
+    let isNote = parts[0] == "note" && id.count <= 64 && id.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" }
+    let isPage = parts[0] == "page" && id.count <= 9 && id.allSatisfy { $0.isASCII && $0.isNumber }
+    return isNote || isPage ? "local/\(origin)" : nil
+}
+
 extension CodeLink {
     /// Find the local file for the editor buttons when a preview opens and again on press.
-    /// A page may name a path inside its clone. Only dw can name a dependency elsewhere.
-    func localFile(clones: String, local: String) -> String? {
+    /// A page may name a path inside its clone. Only dw can name a dependency elsewhere: the Note or page the link
+    /// was read from first (`own`, issue 176), then the last pair given for the file (`local`).
+    func localFile(clones: String, local: String, own: String = "") -> String? {
         func lookup(_ rows: String, key: String) -> String? {
             for row in rows.split(separator: "\n") {
                 let fields = row.split(separator: "\t", maxSplits: 1)
@@ -285,7 +307,7 @@ extension CodeLink {
         }
 
         let file: URL
-        if let dependency = lookup(local, key: key) {
+        if let dependency = lookup(own, key: key) ?? lookup(local, key: key) {
             file = URL(fileURLWithPath: dependency).resolvingSymlinksInPath()
         } else {
             guard let folder = lookup(clones, key: "\(owner)/\(repo)") else { return nil }

@@ -10274,6 +10274,37 @@ hud_shows_notes() {
 #   fails_when=the Note has no code link script, a missing preview is silent, a page clear loses the Note's file,
 #   or a --local choice never reaches the private cache
 #   seam=the HUD confirms the Note while real git reads a scratch clone; no_claim=the window on screen
+# dw explain of page N from MD with the pair URL EARLIER, whose code read starts only once a later dw explain of the
+# page with the pair URL LATER ended, and a dw explain --rebuild after it when a sixth argument is "rebuild". Run by
+# the notes group with dw's functions
+read_after_a_later_build() {
+  local page_n="$1" source_md="$2" pair_url="$3" earlier="$4" later="$5" then_rebuild="${6:-}"
+  eval "earlier_$(declare -f explain_code_held)"
+  explain_code_held() {
+    (
+      explain_code_held() { earlier_explain_code_held "$@"; }
+      cmd_explain "$source_md" --page "$page_n" --local "$pair_url" "$later"
+      [ -z "$then_rebuild" ] || cmd_explain --rebuild
+    )
+    earlier_explain_code_held "$@"
+  }
+  cmd_explain "$source_md" --page "$page_n" --local "$pair_url" "$earlier"
+}
+
+# dw explain "$@", with what the --local table of the page it builds holds the moment explain_build has listed the
+# page written to $cw/at-listing: the table's files, or "none". Run by the notes group with dw's functions
+listed_with_table() {
+  eval "listing_$(declare -f explain_build)"
+  explain_build() {
+    local built
+    listing_explain_build "$@"
+    built=$?
+    if [ -f "$EXPLAIN/code/local/page-$1.tsv" ]; then cut -f2 "$EXPLAIN/code/local/page-$1.tsv"; else echo none; fi > "$cw/at-listing"
+    return "$built"
+  }
+  cmd_explain "$@"
+}
+
 explain_code_cases_notes() {
   local note_url="$C/src/a.ts#L1" note_file="$DW_HOME/explain/note.html" saved
   # Arrange
@@ -10318,6 +10349,136 @@ explain_code_cases_notes() {
     pass "dw explain shares one dependency path across ranges and accepts a later correction"
   else
     fail "dw explain --local pairs (exit $code): $out"
+  fi
+  # Value: protects=issue 176: each Note and each page keeps the --local file it gave, so the editor button of a preview
+  #   opens the file its own Note or page gave, also after another one gave another file for the same file of a
+  #   repository; local.tsv keeps the last pair for a Note or page that gave none;
+  #   fails_when=one table keeps one local file per link for every Note and page (the last pair given wins for all);
+  #   seam=dw's own cmd_note and cmd_explain with the HUD's confirmation stood in (hud_shows_notes);
+  #   no_claim=the HUD's lookup (U485) and the press on a preview's editor button (W62 of scripts/hud-preview-check)
+  fresh_state
+  mkdir -p "$app/vendor/one" "$app/vendor/two"
+  printf 'one\ntwo\n' > "$app/vendor/one/a.ts"
+  printf 'one\ntwo\n' > "$app/vendor/two/a.ts"
+  link_page "$cw/note.md" "$note_url"
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --keep --local "$note_url" vendor/one/a.ts
+  local first_note second_note given_page
+  first_note=$(sed -n 's/.*(bottom-left origin) id=//p' <<< "$out")
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --keep --local "$note_url" vendor/two/a.ts
+  second_note=$(sed -n 's/.*(bottom-left origin) id=//p' <<< "$out")
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/one/a.ts
+  given_page=$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)
+  if [ -n "$first_note" ] && [ -n "$second_note" ] && [ "$first_note" != "$second_note" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local/note-$first_note.tsv" 2>/dev/null)" = "$app/vendor/one/a.ts" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local/note-$second_note.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$given_page.tsv" 2>/dev/null)" = "$app/vendor/one/a.ts" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local.tsv")" = "$app/vendor/one/a.ts" ]; then
+    pass "each kept Note and each page keeps the --local file it gave, and local.tsv the last one"
+  else
+    fail "the --local files by Note and page: Notes '$first_note' and '$second_note', page '$given_page', tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' ')"
+  fi
+  # Value: protects=issue 176: a page's table follows the page: a rebuild keeps it, and a page written again with no
+  #   pair, or a new page with the same number after a clear, has none of the old one's;
+  #   fails_when=a page's table outlives the page it was given with, so a page that gave no pair opens the file an
+  #   earlier page of its number gave, ahead of local.tsv;
+  #   seam=dw's own cmd_explain (--rebuild, --replace, --clear) with the kept Notes above keeping explain/code/;
+  #   no_claim=the HUD's lookup (U485)
+  local kept_on_rebuild="" gone_on_replace="" kept_before_clear="" gone_after_clear=""
+  dw_in "$app" cmd_explain --rebuild
+  [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$given_page.tsv" 2>/dev/null)" = "$app/vendor/one/a.ts" ] && kept_on_rebuild=1
+  dw_in "$app" cmd_explain "$cw/note.md" --replace
+  [ ! -e "$DW_HOME/explain/code/local/page-$given_page.tsv" ] && gone_on_replace=1
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/two/a.ts
+  local later_page pages_after_clear=0
+  later_page=$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)
+  # The page with the pair has its table before the clear, so the look after it can fail
+  case "$later_page" in
+    '' | *[!0-9]*) ;;
+    *) [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$later_page.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] && kept_before_clear=1 ;;
+  esac
+  dw_in "$app" cmd_explain --clear
+  # Pages without a pair until one has the number the page with the pair had (five at most)
+  while [ "$pages_after_clear" -lt 5 ] && [ "$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)" -lt "$later_page" ] 2>/dev/null; do
+    dw_in "$app" cmd_explain "$cw/note.md"
+    pages_after_clear=$((pages_after_clear + 1))
+  done
+  [ -d "$DW_HOME/explain/code" ] && [ ! -e "$DW_HOME/explain/code/local/page-$later_page.tsv" ] && gone_after_clear=1
+  if [ -n "$kept_on_rebuild" ] && [ -n "$gone_on_replace" ] && [ -n "$kept_before_clear" ] && [ -n "$gone_after_clear" ]; then
+    pass "a page's --local table stays through a rebuild and goes with a page written again without a pair, also after a clear"
+  else
+    fail "a page's --local table: kept on rebuild '$kept_on_rebuild', gone on replace '$gone_on_replace', there before the clear '$kept_before_clear', gone after a clear '$gone_after_clear' (page $later_page; tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' '))"
+  fi
+  # Value: protects=issue 176: a page's --local table is the one its newest build gave: a dw explain whose code read
+  #   starts after a later one built the page again keeps nothing (in the page's table or in local.tsv), also with a
+  #   rebuild between, and a page written again while Code previews are off keeps no table of the page before it;
+  #   fails_when=the command that reads last writes its pairs whatever build the page holds, or a page written with
+  #   previews off leaves the table of before, which the HUD reads first once previews are on again;
+  #   why_new=the rows above run each dw explain to its end before the next one starts, all with previews on;
+  #   seam=dw's own cmd_explain twice, the earlier one's code read held until the later one ended
+  #   (read_after_a_later_build); dw's own cmd_explain for the rest;
+  #   no_claim=two commands in flight at the same moment (the order they end in stands in for them)
+  local newest_page kept_for_newer_build="" last_for_newer_build="" kept_through_rebuild="" gone_with_previews_off=""
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/two/a.ts
+  newest_page=$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)
+  dw_in "$app" read_after_a_later_build "$newest_page" "$cw/note.md" "$note_url" vendor/one/a.ts vendor/two/a.ts
+  [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$newest_page.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] && kept_for_newer_build=1
+  [ "$(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] && last_for_newer_build=1
+  # The same with dw explain --rebuild between the later command and the earlier one's read
+  dw_in "$app" read_after_a_later_build "$newest_page" "$cw/note.md" "$note_url" vendor/one/a.ts vendor/two/a.ts rebuild
+  [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$newest_page.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] \
+    && [ "$(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] && kept_through_rebuild=1
+  printf '{"explain.codePreview": 0}\n' > "$DW_HOME/settings.json"
+  dw_in "$app" cmd_explain "$cw/note.md" --replace
+  rm -f "$DW_HOME/settings.json"
+  [ -f "$DW_HOME/explain/code/local.tsv" ] && [ ! -e "$DW_HOME/explain/code/local/page-$newest_page.tsv" ] && gone_with_previews_off=1
+  if [ -n "$kept_for_newer_build" ] && [ -n "$last_for_newer_build" ] && [ -n "$kept_through_rebuild" ] \
+    && [ -n "$gone_with_previews_off" ]; then
+    pass "a page keeps the --local table of its newest build: not a later read of an earlier build, also after a rebuild, nor one from before previews went off"
+  else
+    fail "a page's newest --local table: kept for the newer build '$kept_for_newer_build', local.tsv the newer build's '$last_for_newer_build', kept through a rebuild '$kept_through_rebuild', gone with previews off '$gone_with_previews_off' (page $newest_page; tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' '); local.tsv: $(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1))"
+  fi
+  # Value: protects=issue 176 (CodeRabbit on #219): a page written again is listed with its own --local table in place:
+  #   none when it gave no pair, so the HUD takes local.tsv, and its own pair when it gave one, also when dw ends
+  #   before its code read;
+  #   fails_when=dw explain keeps the page's pairs only in its code read after the listing: until then an editor
+  #   press on the new page opens the file the page before it gave, and for good when dw ends in between;
+  #   why_new=the rows above look at the tables once dw explain ended;
+  #   seam=dw's own cmd_explain, the table read as explain_build returns (listed_with_table);
+  #   no_claim=the HUD loading the page and a press on its preview (U485, W62 of scripts/hud-preview-check)
+  local listed_page listed_without_pair listed_with_pair
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/one/a.ts
+  listed_page=$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)
+  rm -f "$cw/at-listing"
+  dw_in "$app" listed_with_table "$cw/note.md" --page "$listed_page"
+  listed_without_pair=$(cat "$cw/at-listing" 2>/dev/null)
+  rm -f "$cw/at-listing"
+  dw_in "$app" listed_with_table "$cw/note.md" --page "$listed_page" --local "$note_url" vendor/two/a.ts
+  listed_with_pair=$(cat "$cw/at-listing" 2>/dev/null)
+  if [ "$listed_without_pair" = none ] && [ "$listed_with_pair" = "$app/vendor/two/a.ts" ]; then
+    pass "a page written again is listed with its own --local table: none when it gave no pair, its own pair when it gave one"
+  else
+    fail "the --local table as page $listed_page is listed: '$listed_without_pair' when it gave no pair (expected none), '$listed_with_pair' when it gave one (expected $app/vendor/two/a.ts)"
+  fi
+  # Value: protects=issue 176: dw writes and removes its --local tables only in its own cache: with a link in the place
+  #   of explain/code/local it touches nothing where the link points;
+  #   fails_when=a page that gave no pair removes the file of its table's name where the link points, or a pair is
+  #   written there;
+  #   why_new=the link rows of the code cache cover index.json and code.html, not the tables of Notes and pages;
+  #   seam=dw's own cmd_explain with a link put in the cache's place;
+  #   no_claim=a link made while dw writes
+  local outside="$cw/outside" next_page="" outside_kept="" nothing_written=""
+  rm -rf "$outside" "$DW_HOME/explain/code/local" && mkdir -p "$outside" "$DW_HOME/explain/code" && ln -s "$outside" "$DW_HOME/explain/code/local"
+  next_page=$(( $(jq -r '.current // 0' "$DW_HOME/explain/index.json" 2>/dev/null || echo 0) + 1 ))
+  printf 'kept\n' > "$outside/page-$next_page.tsv"
+  dw_in "$app" cmd_explain "$cw/note.md"
+  [ "$(cat "$outside/page-$next_page.tsv" 2>/dev/null)" = kept ] && outside_kept=1
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/one/a.ts
+  [ "$(ls "$outside")" = "page-$next_page.tsv" ] && nothing_written=1
+  rm -f "$DW_HOME/explain/code/local"
+  if [ -n "$outside_kept" ] && [ -n "$nothing_written" ]; then
+    pass "dw removes and writes no --local table through a link in the place of explain/code/local"
+  else
+    fail "the --local tables through a link: the file there kept '$outside_kept', nothing written '$nothing_written' (page $next_page; there: $(ls "$outside" 2>&1 | tr '\n' ' '))"
   fi
   # Value: protects=a clear of the code cache (dw end, dw go, --clear-code) wins over a Note's read that had not
   #   begun: the read keeps nothing; fails_when=the read takes the cache's generation when it starts, after the
@@ -13485,7 +13646,9 @@ rm -rf "$limit_home" "$limit_stub" "$limit_pid" "$limit_out"
 #   app's window (dw explain's arguments decide: a file with --back is "back"; --show, --hide, --progress and
 #   --clear show no page), and a Note that is a step, a kept answer or a plain one;
 #   fails_when=dw explain --hide counts as a page shown, a --back page counts as a page in front, or what follows
-#   --title is read as anything but the title (a title "--back" would put a page in front behind);
+#   --title is read as anything but the title (a title "--back" would put a page in front behind), or the two values
+#   of --local are read as anything but its pair (a local file named --back would put a page in front behind,
+#   issue 176);
 #   seam=explain_page_place called as the dispatcher calls it; dw's own cmd_note with the HUD's frame reported by
 #   hud_shows_notes; no_claim=the dispatcher's own three lines (the bench in the VM runs them)
 # Arrange
@@ -13493,7 +13656,8 @@ notes_fresh
 mkdir -p "$DW_HOME/timing"
 places=""
 # Act
-for args in "page.md" "page.md --back" "--title page.md --back other.md" "--title --back page.md" "--hide" "--show" "--progress" "--clear" "--page 3 fixed.md" "-"; do
+for args in "page.md" "page.md --back" "--title page.md --back other.md" "--title --back page.md" "--hide" "--show" "--progress" "--clear" "--page 3 fixed.md" "-" \
+  "page.md --local https://github.com/acme/shop/blob/main/a.ts --back" "--local https://github.com/acme/shop/blob/main/a.ts page.md --back"; do
   # shellcheck disable=SC2086
   places="$places|$(source "$scratch/dwlib"; explain_page_place $args)"
 done
@@ -13501,7 +13665,7 @@ in_dw hud_shows_notes cmd_note "一つ目" --step "one"
 in_dw hud_shows_notes cmd_note "答え" --keep --title "質問"
 in_dw hud_shows_notes cmd_note "ただのメモ"
 # Assert
-if [ "$places" = "|front|back|back|front|||||front|front" ] \
+if [ "$places" = "|front|back|back|front|||||front|front|front|" ] \
   && [ "$(cut -f2,3 "$DW_HOME/timing/dw.tsv" | tr '\t\n' ' ,')" = "dw.note step,dw.note keep,dw.note plain," ]; then
   pass "dw marks a page as in front or behind and a Note as a step, a kept answer or a plain one, and dw explain --hide is no page"
 else
