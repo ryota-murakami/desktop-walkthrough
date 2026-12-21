@@ -4050,6 +4050,54 @@ for limited_end in stop kill; do
 done
 [ "$limited_rows" != 2 ] || pass "a command that code_limited runs inside a prepared step ends with the step, after Stop and after the wait's KILL, also when it ignores TERM"
 
+# Value: protects=issue 193 (the review of fix/prepared-step-rest): inside a prepared step, a command that code_limited
+#   ends at its own time limit goes with what it started, as outside a step: once the step has ended by itself, a child
+#   the command started is no longer running;
+#   fails_when=code_limited ends the command alone there (its limit signals a process group the command does not
+#   lead): the child runs on after the step and its wait have ended, and nothing ends it (the watcher that leads the
+#   step's group is gone);
+#   why_new=step_with_a_limited_command ends the step by Stop or by the wait's KILL, which end the step's group; no case
+#   lets code_limited's own limit end a command inside a step;
+#   seam=a real dw wait-user --then whose stand-in step runs dw's own code_limited (cut out of scripts/dw) with a limit
+#   of 1 s on a bash that starts a long sleep, notes its pid and waits for it; the press written as the HUD writes it;
+#   the step then ends by itself (exit 0); 10 s bound the wait;
+#   no_claim=a helper that a command leaves when it ends within its limit (it outlives the step, as outside one)
+step_with_a_timed_out_command() {
+  local next="$scratch/limited-past-its-limit" waiter status="" i child="" limited="" state=""
+  # Arrange: this process is the HUD; the step runs code_limited with 1 s on a command whose child would outlive it
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  sed -n '/^code_limited() {$/,/^}$/p' scripts/dw > "$next/code_limited.sh"
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/bin/bash' 'source "$DW_HOME/code_limited.sh"' \
+    "code_limited 1 /bin/bash -c '/bin/sleep 30 & echo \$! > \"\$DW_HOME/child\"; wait'" \
+    'echo "$?" > "$DW_HOME/limited"' > "$next/scripts/dw"
+  chmod +x "$next/scripts/dw"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
+  waiter=$!
+  for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
+  # Act: 次へ. The step ends by itself once code_limited's limit has ended its command (1 s)
+  answer_card "$next" ok
+  for ((i = 0; i < 500; i++)); do kill -0 "$waiter" 2>/dev/null || break; /bin/sleep 0.02; done
+  if kill -0 "$waiter" 2>/dev/null; then kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null; else wait "$waiter"; status=$?; fi
+  # Assert: the wait ended with the step's 0, code_limited's limit ended the command (124), and the child that command
+  # started is not running now (gone, or ended and not yet reaped)
+  read -r child < "$next/child" 2>/dev/null
+  read -r limited < "$next/limited" 2>/dev/null
+  [ -z "$child" ] || state=$(ps -o stat= -p "$child" 2>/dev/null | tr -d ' ')
+  # What the case could not end is ended here, so that no stand-in outlives the suite
+  [ -z "$child" ] || kill -KILL "$child" 2>/dev/null
+  echo "wait ${status:-did not end} | code_limited ${limited:-none} | child ${child:-none}: ${state:-gone}"
+  [ "$status" = 0 ] && [ "$limited" = 124 ] && [ -n "$child" ] && { [ -z "$state" ] || [[ "$state" == Z* ]]; }
+}
+if timed_out_said=$(step_with_a_timed_out_command); then
+  pass "a command that code_limited's own limit ends inside a prepared step goes with the child it started, before the step ends"
+else
+  fail "a command code_limited's limit ends in a prepared step: $timed_out_said | $(head -3 "$scratch/limited-past-its-limit/out" 2>/dev/null)"
+fi
+
 # Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
 #   between the panel and the record (record_pending_page), with the explainer's lock held; a Note writes no page,
 #   so its end looks at nothing; fails_when=run_prepared_step no longer calls it, calls it for every kind, or calls
