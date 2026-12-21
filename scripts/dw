@@ -1260,10 +1260,12 @@ title_slug() {
 
 # Clear what a dw that was ended inside record_page left in the record DIR. Its scratch files and its staged
 # handbook go. A page it had moved aside comes back under its number when the record has no page of that number,
-# titled by its own heading, and goes when the record has one. Called by record_page with the record's lock held
-# and none of its own files made yet: whatever bears these names then is left over
+# titled by its own heading, and goes when the record has one. A page it cannot put back (the rename fails, or its
+# place holds something) stays where it is, and the sweep ends with 1: removed, it could be the page's only copy
+# (issue 206). Called by record_page and record_clear with the record's lock held and none of their own files made
+# yet, whatever bears these names then is left over, and by resume_record_ready
 record_sweep() {
-  local dir="$1" file nn heading
+  local dir="$1" file nn heading dest kept=0
   for file in "$dir"/pages/.sections.rows.* "$dir"/pages/sections.tsv.part.* "$dir"/pages/.[0-9]*.md.part.* \
     "$dir"/.handbook.md.* "$dir"/pages/.[0-9]*.aside.*.*; do
     [ -f "$file" ] || continue
@@ -1273,11 +1275,15 @@ record_sweep() {
         case "$nn" in ''|*[!0-9]*) continue ;; esac
         if [ "${#nn}" -le 9 ] && ! record_has_page "$dir" "$nn"; then
           heading=$(filtered_h1 hud "$file")
-          mv "$file" "$dir/pages/$nn-$(title_slug "${heading:-解説 $((10#$nn))}").md" 2>/dev/null && continue
+          dest="$dir/pages/$nn-$(title_slug "${heading:-解説 $((10#$nn))}").md"
+          if [ ! -e "$dest" ] && [ ! -L "$dest" ] && mv "$file" "$dest" 2>/dev/null; then continue; fi
+          kept=1
+          continue
         fi ;;
     esac
     rm -f "$file"
   done
+  return "$kept"
 }
 
 # Take TERM, INT and HUP again, as SIGNALS (trap -p's words) says. Called by record_page and cmd_note where their
@@ -7411,6 +7417,37 @@ time_restored_page() {
   done
 }
 
+# Whether the Record DIR can be taken up as it is, with a line that says why not (status 1). A pages/ that is a link is
+# refused (record_pages_writable), and so is a pages/ that cannot be listed or an entry no list holds (record_odd_entry):
+# the panel would come back without that page, and a new page could take its number (issue 207). A page a dw left set
+# aside (pages/.NN.aside.*) is put back under its number by record_sweep, under the Record's lock, as record_clear does
+# before it archives; one still set aside after that ends the resume (issue 206). Called by cmd_start for a resume of a
+# Record under RECORDS, under bridge.lock and the explainer's lock, before anything ends
+resume_record_ready() {
+  local dir="$1" odd left word
+  word=$(shell_word "$(basename "$dir")")
+  record_pages_writable "$dir" || return 1
+  if [ -d "$dir/pages" ] && { [ ! -r "$dir/pages" ] || [ ! -x "$dir/pages" ]; }; then
+    echo "dw go: $dir/pages cannot be listed. Fix: check its permissions, then run dw go $word again." >&2
+    return 1
+  fi
+  if odd=$(record_odd_entry "$dir"); then
+    echo "dw go: page ${odd%%$'\t'*} in $dir/pages is ${odd#*$'\t'}, and the panel would come back without it. Fix: rename or remove it, then run dw go $word again." >&2
+    return 1
+  fi
+  for left in "$dir"/pages/.[0-9]*.aside.*.*; do [ -e "$left" ] && break; left=""; done
+  [ -n "$left" ] || return 0
+  hold_lock "$dir/pages/.dw-lock" 8 || return 1
+  record_sweep "$dir"
+  release_lock 8
+  for left in "$dir"/pages/.[0-9]*.aside.*.*; do
+    [ -e "$left" ] || continue
+    echo "dw go: $dir/pages holds a page a dw set aside (${left##*/}) that could not be put back under its number. Fix: rename it to NN-<title>.md, then run dw go $word again." >&2
+    return 1
+  done
+  return 0
+}
+
 # The only start choice the agent needs. Validate paths and build before touching a live HUD.
 # True, with a line that says so, when the folder NAME under RECORDS holds pages that COMMAND (the word after dw in the
 # line) would take for a new walkthrough's: its page of a number would be replaced by the new page of that number. A
@@ -7521,6 +7558,12 @@ cmd_start() {
   # Asked again once the build is done, before anything ends: a page saved there meanwhile (a prepared step of the
   # running walkthrough, or the save above) would be replaced by this walkthrough's page of that number
   if [ -n "$named" ] && record_folder_taken "$named" start "$verb"; then
+    release_lock 7
+    release_lock 6
+    return 1
+  fi
+  # A resume of a Record: what its panel would come back without, and the pages a dw left set aside (issues 206, 207)
+  if [ -n "$restore" ] && [ "$restore" = "$RECORDS/$name" ] && ! resume_record_ready "$restore"; then
     release_lock 7
     release_lock 6
     return 1
