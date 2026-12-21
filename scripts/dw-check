@@ -15261,6 +15261,41 @@ exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
   else
     fail "skill-eval.mjs run on a manual whose rules are handed over: $handed_run | given '$handed_given' | the result file says '$handed_mode' | with a claude that reads nothing: '$handed_deaf', its answer on file begins '$handed_deaf_answer'"
   fi
+  # Value: protects=issue 179: a checkout from before issue 165 is refused before any question is asked: its list gave
+  #   a rule file to one host (a third word on its line of scripts/rules, read by the rulesFor its hooks/rules.ts
+  #   exported), and this evaluator knows no host, so it would hand that file to every question; the refusal names
+  #   that checkout's own scripts/skill-eval.mjs, which grades it as it was;
+  #   fails_when=the evaluator asks the questions of such a checkout (the stand-in claude is called), on either sign,
+  #   or stops without naming the evaluator to run;
+  #   seam=two scratch checkouts: one whose hooks/rules.ts exports rulesFor beside today's functions, one whose
+  #   scripts/rules gives a file to one host; the stand-in claude above writes each call down;
+  #   no_claim=what that older evaluator answers, and checkouts from before issue 101 (no scripts/rules)
+  # Arrange
+  for old in old-export old-host; do
+    mkdir -p "$handed/$old/scripts" "$handed/$old/hooks" "$handed/$old/references"
+    cp hooks/rules.ts "$handed/$old/hooks/rules.ts"
+    printf '# The older manual\n' > "$handed/$old/SKILL.md"
+    printf 'RULE-OF-ONE-HOST\n' > "$handed/$old/references/antigravity.md"
+    printf '%s\n' 'skill SKILL.md' > "$handed/$old/scripts/rules"
+  done
+  printf '\nexport function rulesFor(files: unknown[], harness: string): unknown[] { return harness ? files : [] }\n' >> "$handed/old-export/hooks/rules.ts"
+  printf '%s\n' 'antigravity references/antigravity.md antigravity' >> "$handed/old-host/scripts/rules"
+  rm -f "$handed"/calls/call.*
+  # Act
+  handed_old=""
+  for old in old-export old-host; do
+    HOME="$handed/home" PATH="$handed/bin:$PATH" node "$scratch/eval-root/scripts/skill-eval.mjs" run before "$handed/$old" \
+      --out "$handed/out-$old" --trials 1 --jobs 1 > "$handed/$old.out" 2>&1
+    old_status=$?
+    handed_old="$handed_old$old: $(grep -c -F "node $handed/$old/scripts/skill-eval.mjs run" "$handed/$old.out")/$old_status "
+  done
+  handed_old_calls=$(find "$handed/calls" -name 'call.*' | wc -l | tr -d ' ')
+  # Assert: each run names its own evaluator once, exits 1 and asks nothing
+  if [ "$handed_old" = "old-export: 1/1 old-host: 1/1 " ] && [ "$handed_old_calls" = 0 ]; then
+    pass "skill-eval.mjs run refuses a checkout from before issue 165 before it asks anything, and names that checkout's own evaluator"
+  else
+    fail "skill-eval.mjs run on checkouts from before issue 165 (named its evaluator/exit): $handed_old | claude calls: $handed_old_calls"
+  fi
 else
   unchecked "skill-eval.mjs run gives its model the Claude Code rules message (this Node does not load hooks/rules.ts: it takes one that runs TypeScript)"
 fi
