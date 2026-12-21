@@ -76,7 +76,7 @@ An edit that cuts or moves text is checked with the questions in `fixtures/skill
 3. Try a changed HUD on a **scratch instance**, never on the one the user is watching:
    - build: `swiftc -O -swift-version 5 hud/*.swift -o <tmp>/StatusHUD`
    - give it a state folder of its own and start it: `<tmp>/StatusHUD <tmp state folder>`
-   - drive it: `DW_HOME=<tmp state folder> scripts/dw …` (create `<tmp state folder>/bridge/owner` so that `dw` treats a walkthrough as active)
+   - drive it: `DW_HOME=<tmp state folder> scripts/dw …`, with this session's id in `<tmp state folder>/bridge/owner` (`printf '%s' "$CLAUDE_CODE_SESSION_ID" > <tmp state folder>/bridge/owner`): with the file there `dw` treats a walkthrough as active, and it takes a call that changes the HUD only from the session the file names, or from no session (issue 185)
    - stand in for the session by writing the files it would write (`bridge/state.json` with `tools: true`, `bridge/tool-class`, `bridge/tool-running`, `status.txt`, …)
    - quit it: `touch <tmp state folder>/quit`
 4. Compare what is on screen with what was meant: `screencapture -x -R x,y,w,h file.png` for a still, and for anything that moves or changes over time `screencapture -V <seconds> out.mov`, then frames with `ffmpeg -i out.mov -vf fps=5 frame_%03d.png`.
