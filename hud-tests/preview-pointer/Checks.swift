@@ -1,19 +1,34 @@
-// Real-pointer assertions (P1 to P4) for the Code preview (issue #17), and P15 for the cursor of the HUD's edges
-// while another app is active (issue 84).
+// Real-pointer assertions (P1 to P4) for the Code preview (issue #17), P15 for the cursor of the HUD's edges
+// while another app is active (issue 84), and P20 for a click on a code link, which opens its file in the editor
+// (issue 202).
 //
-// Unlike hud-tests/preview/, none of the HUD's seams are replaced: CodePreviews reads the real
-// pointer (NSEvent.mouseLocation), real system clock and real mouse buttons, copyHotKey is the real
-// Command-C Carbon hot key, and the copy button writes NSPasteboard.general. Every pointer move,
-// drag, release, click and Command-C goes through CGEvent (.cghidEventTap) and the macOS window
-// server while an inert backdrop catches any event outside the scratch HUD.
+// Unlike hud-tests/preview/, none of the HUD's seams that read the pointer, the clock, the buttons or the
+// keyboard are replaced: CodePreviews reads the real pointer (NSEvent.mouseLocation), real system clock and real
+// mouse buttons, copyHotKey is the real Command-C Carbon hot key, and the copy button writes NSPasteboard.general.
+// Every pointer move, drag, release, click and Command-C goes through CGEvent (.cghidEventTap) and the macOS window
+// server while an inert backdrop catches any event outside the scratch HUD. Only what would start an editor or open
+// a browser is held back: it records what it was asked for (holdBackLinksAndEditors).
 import AppKit
 import WebKit
 
+/// One start of an editor that the check held back: which editor, the file it was given and the line.
+///
+/// Not private, so that a failed line prints it by name (a private type prints as "(unknown context)").
+struct EditorLaunch: Equatable {
+    let editor: String
+    let file: String
+    let line: Int
+}
+
 /// Fixture link constants shared with fixtures/code-preview/page-1.md.
 private enum PointerFixture {
+    /// The commit of the fixture links, as scripts/hud-preview-pointer-check writes it into the index.
+    static let commit = "0123456789abcdef0123456789abcdef01234567"
     static let boardHref = "src/board/Board.tsx#L289-L307"
     static let boardPath = "src/board/Board.tsx"
     static let boardLines = 289...307
+    /// The link as the page writes it, and as P20 gives it to a Note.
+    static let boardUrl = "https://github.com/acme/shop/blob/\(commit)/\(boardHref)"
 
     /// Exact rows 289 to 307 of Board.tsx as scripts/hud-preview-pointer-check writes them.
     static let boardRows289To307 = [
@@ -41,10 +56,11 @@ private enum PointerFixture {
     static let row296 = "export const row296 = (card: Card): string => card.title.slice(0, 296)"
 }
 
-/// Runs the real-pointer scenarios P1 to P4 and P15 against the live scratch HUD over the inert backdrop.
+/// Runs the real-pointer scenarios P1 to P4, P15 and P20 against the live scratch HUD over the inert backdrop.
 ///
 /// Why it exists: verifies window-server event delivery, move-then-release pinning (issue #12),
-/// left-edge drag autoscroll, Command-C hot key handling and real copy-button clicks (issue #13).
+/// left-edge drag autoscroll, Command-C hot key handling and real copy-button clicks (issue #13), and
+/// that a real click on a code link reaches the editor (issue 202).
 /// Created once by main.swift after S4 succeeds.
 final class PointerPreviewCheck {
     let hud: HUD
@@ -53,6 +69,12 @@ final class PointerPreviewCheck {
     let clipboard: ClipboardGuard
     let scratch: String
     let wantsCaptures: Bool
+
+    /// What the HUD asked its editor launcher and its openers for, since {@link holdBackLinksAndEditors}.
+    private var launched: [EditorLaunch] = []
+    private var pageOpened: [String] = []
+    private var noteOpened: [String] = []
+    private var headerOpened: [String] = []
 
     var previews: CodePreviews { hud.codePreviews }
     var explainer: Explainer { hud.explainer }
@@ -67,22 +89,41 @@ final class PointerPreviewCheck {
         self.wantsCaptures = wantsCaptures
     }
 
-    /// Run P1 through P4 in order, then P15.
+    /// Run P1 through P4 in order, then P15 and P20.
     func run() {
+        holdBackLinksAndEditors()
         guard let opened = opensPreviewWithRealPointer() else {
             // Without an open preview on screen, P2 to P4 cannot run meaningful drags or clicks
             report.notChecked("P2", "a selection dragged out of the preview and let go while moving pins it and Command-C copies the selection")
             report.notChecked("P3", "a selection dragged right then back onto the row numbers scrolls to the left edge and Command-C starts at the row's first character")
             report.notChecked("P4", "a real click on the copy button puts the linked rows on the clipboard")
-            // P15 needs no preview: the Explainer's edge is enough
+            // P15 and P20 need no open preview: P15 needs the Explainer's edge, P20 brings the pointer to the link itself
             showsTheResizeCursorInTheBackground()
+            clicksACodeLinkAndStartsTheEditor()
             return
         }
         dragsOutWhileMovingAndCopies(initialPanel: opened)
         dragsRightThenToRowNumbersAndCopies()
         clicksCopyButtonWithRealPointer()
         showsTheResizeCursorInTheBackground()
+        clicksACodeLinkAndStartsTheEditor()
         resetState()
+    }
+
+    /// Put recorders where the HUD would start an editor or open a browser.
+    ///
+    /// Why it exists: a real click on a code link is the first thing in this suite that can do either. The
+    /// openers are replaced for the whole run, as `PreviewCheck.hold` does in hud-tests/preview: each closure only
+    /// keeps what it was given, so no editor starts and no browser opens, from the page, a Note or a preview's
+    /// header. Called first by {@link run}.
+    private func holdBackLinksAndEditors() {
+        previews.open = { [unowned self] in self.headerOpened.append($0.absoluteString) }
+        explainer.open = { [unowned self] in self.pageOpened.append($0.absoluteString) }
+        hud.notePopup.openLink = { [unowned self] in self.noteOpened.append($0.absoluteString) }
+        previews.launchEditor = { [unowned self] editor, file, line in
+            self.launched.append(EditorLaunch(editor: editor.name, file: file, line: line))
+            return true
+        }
     }
 
     // MARK: inspection helpers (read-only on the HUD)
@@ -130,6 +171,49 @@ final class PointerPreviewCheck {
                        y: onScreen.maxY - CGFloat(middle[1].doubleValue) * web.pageZoom)
     }
 
+    /// Screen point at the center of the first link of the open Note.
+    ///
+    /// @returns AppKit screen point, or nil if the Note's page has drawn no link yet.
+    private func noteLinkCenter() -> NSPoint? {
+        guard let web = views(WKWebView.self, in: hud.notePopup.panel.contentView).first(where: { !$0.isHidden }),
+              let window = web.window else { return nil }
+        var answer: Any?
+        var answered = false
+        hud.notePopup.evaluate("""
+        (() => {
+          const link = document.querySelector('#content a[href]');
+          const box = link && link.getClientRects()[0];
+          return box ? [box.left + box.width / 2, box.top + box.height / 2] : null;
+        })()
+        """) { value in answer = value; answered = true }
+        reach { answered }
+        guard let middle = answer as? [NSNumber], middle.count == 2 else { return nil }
+        let onScreen = window.convertToScreen(web.convert(web.bounds, to: nil))
+        return NSPoint(x: onScreen.minX + CGFloat(middle[0].doubleValue) * web.pageZoom,
+                       y: onScreen.maxY - CGFloat(middle[1].doubleValue) * web.pageZoom)
+    }
+
+    /// Show a Note as `dw note` does: its page from `explain/note-template.html` with the Markdown in its data, then its file.
+    ///
+    /// @param id - The Note's id.
+    /// @param markdown - Its text.
+    /// @returns Whether the Note panel showed that Note within 10 s.
+    private func showNote(_ id: String, markdown: String) -> Bool {
+        let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let template = (try? String(contentsOfFile: "\(explainDir)/note-template.html", encoding: .utf8)) ?? ""
+        try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
+            .write(toFile: notePagePath, atomically: true, encoding: .utf8)
+        try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
+            .write(toFile: notePath, atomically: true, encoding: .utf8)
+        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+    }
+
+    /// Take the Note away, as `dw note --clear` removes its file.
+    private func clearNote() {
+        try? FileManager.default.removeItem(atPath: notePath)
+        reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+    }
+
     /// Screen point on a given row of a preview panel's code page.
     ///
     /// @param line - 1-based line number in the file.
@@ -152,14 +236,15 @@ final class PointerPreviewCheck {
         Double(text(panel, "String(document.scrollingElement.scrollLeft)")) ?? 0
     }
 
-    /// A safe point on the inert backdrop clear of the explainer, status bar and any open preview.
+    /// A safe point on the inert backdrop clear of the explainer, status bar, an open Note and any open preview.
     private func neutralBackdropPoint() -> NSPoint {
         let candidates = [
             NSPoint(x: visible.minX + 24, y: visible.minY + 24),
             NSPoint(x: visible.minX + 24, y: visible.maxY - 24),
             NSPoint(x: visible.midX, y: visible.minY + 24),
         ]
-        let surfaces = [hud.panel.frame, explainer.panel.frame] + previews.panels.filter { $0.content != nil }.map(\.panel.frame)
+        let surfaces = [hud.panel.frame, explainer.panel.frame] + (hud.notePopup.panel.isVisible ? [hud.notePopup.panel.frame] : [])
+            + previews.panels.filter { $0.content != nil }.map(\.panel.frame)
         return candidates.first { point in !surfaces.contains { $0.insetBy(dx: -8, dy: -8).contains(point) } }
             ?? NSPoint(x: visible.minX + 12, y: visible.minY + 12)
     }
@@ -209,7 +294,7 @@ final class PointerPreviewCheck {
     /// Explainer page or a Note learns where the pointer is from those moves. In the macOS 26 VM the check runs in, a
     /// page heard none of the moves of a pointer that arrived at its link and rested there, and then showed no preview;
     /// a nudge every 0.1 s is a steady stream of moves to hear, and a nudge inside the link puts no other link under
-    /// the pointer. Called by {@link hoverFirstLink}.
+    /// the pointer. Called by {@link hoverFirstLink} and {@link hoverNoteLink}.
     ///
     /// @param point - Where the pointer rests: the center of a link, which is wider than the nudge.
     /// @param limit - Seconds after which waiting stops.
@@ -239,6 +324,21 @@ final class PointerPreviewCheck {
                   panel.isDrawn,
                   panel.link?.path == PointerFixture.boardPath,
                   panel.link?.lines == PointerFixture.boardLines else { return false }
+            return WindowServer.isWindowOnScreen(panel.panel.windowNumber)
+        }
+        return shown ? previews.unpinned : nil
+    }
+
+    /// Rest the real pointer on the open Note's link and wait until the preview of Board.tsx#L289-L307 is drawn beside the Note.
+    private func hoverNoteLink() -> CodePreviewPanel? {
+        guard let linkPoint = noteLinkCenter() else { return nil }
+        // Start off the link so the Note's page always receives a fresh entry/move
+        pointer.move(to: neutralBackdropPoint(), steps: 3, stepDelay: 0.01)
+        spin(0.05)
+        pointer.move(to: linkPoint, steps: 8, stepDelay: 0.015)
+        let shown = restNudging(at: linkPoint, within: 5) {
+            guard let panel = self.previews.unpinned, panel.fromNote, panel.isDrawn,
+                  panel.link?.path == PointerFixture.boardPath, panel.link?.lines == PointerFixture.boardLines else { return false }
             return WindowServer.isWindowOnScreen(panel.panel.windowNumber)
         }
         return shown ? previews.unpinned : nil
@@ -440,6 +540,88 @@ final class PointerPreviewCheck {
             expect.isTrue(changed, found: "clipboard stayed on sentinel after clicking copy button at \(buttonCenter)", expected: "linked rows written to clipboard")
             expect.equal(copied, PointerFixture.boardRows289To307, "clipboard text after clicking the copy button")
             expect.equal(feedbackSymbol, "checkmark", "copy button symbol right after a real click")
+        }
+    }
+
+    /// P20 (issue 202): a click of the real pointer on a code link starts the editor, from an Explainer page and from a Note.
+    private func clicksACodeLinkAndStartsTheEditor() {
+        // Value: protects=a click of the real pointer on a code link whose file is on this Mac, in an Explainer page and
+        //   in a Note, starts the running editor at the line its rows moved to, and opens no link: a real click begins
+        //   with a mouse-down, which the HUD hears before the click is decided and which closes the preview that follows
+        //   the pointer, and the link the page reported under the pointer is still the link the click is for when it
+        //   comes;
+        //   fails_when=the mouse-down clears the link under the pointer before the click is decided
+        //   (CodePreviews.mouseDown), so that every real click opens GitHub, or a surface opens the browser as well as
+        //   the editor or instead of it, or the editor gets the link's own line and not the moved one;
+        //   why_new=W61 clicks a link with the page's own click() and a Note's, with no mouse-down before it: a change
+        //   that made every real click open GitHub left every case green;
+        //   seam=the real pointer (CGEvent at the HID event tap, over the inert backdrop) rests on the link until the HUD
+        //   holds it and shows its preview, then clicks (RealPointer.click); CodePreviews.runningAppIDs lists PhpStorm
+        //   alone, and CodePreviews.launchEditor, Explainer.open, NotePopup.openLink and CodePreviews.open only record
+        //   what they were given (holdBackLinksAndEditors); local.tsv names a copy of the kept Board.tsx with three rows
+        //   added at its top;
+        //   no_claim=that an editor starts or that PhpStorm is installed (the launcher only records), and the clicks that
+        //   open GitHub: with the Code preview off, with no file on this Mac and with a notice in place of the code (W61)
+        report.test("P20", "a click of the real pointer on a code link starts the editor at the matched line from an Explainer page and from a Note, and opens no link") { expect in
+            // Arrange: PhpStorm runs, and local.tsv names the kept Board.tsx with three rows added at its top
+            resetState()
+            let table = "\(explainDir)/code/local.tsv"
+            let kept = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+            let copy = "\(scratch)/Board-moved.tsx"
+            try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
+            try? "acme/shop@\(PointerFixture.commit):\(PointerFixture.boardPath)\t\(copy)\n".write(toFile: table, atomically: true, encoding: .utf8)
+            let moved = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: copy).resolvingSymlinksInPath().path, line: 292)
+            let running = previews.runningAppIDs
+            previews.runningAppIDs = { ["com.jetbrains.PhpStorm"] }
+            defer {
+                previews.runningAppIDs = running
+                try? FileManager.default.removeItem(atPath: table)
+                try? FileManager.default.removeItem(atPath: copy)
+                clearNote()
+                resetState()
+            }
+            func isBoard(_ link: CodeLink?) -> Bool { link?.path == PointerFixture.boardPath && link?.lines == PointerFixture.boardLines }
+            /// How many editors started and links opened so far (the launcher's, the page's, a Note's and a preview's header)
+            func marked() -> [Int] { [launched.count, pageOpened.count, noteOpened.count, headerOpened.count] }
+            /// What the HUD did after `mark`: the editors it started and the links the page, a Note and a preview's header opened
+            func since(_ mark: [Int]) -> (editors: [EditorLaunch], page: [String], note: [String], header: [String]) {
+                (Array(launched.dropFirst(mark[0])), Array(pageOpened.dropFirst(mark[1])), Array(noteOpened.dropFirst(mark[2])), Array(headerOpened.dropFirst(mark[3])))
+            }
+
+            // Act: the real pointer rests on the link of page 1 until its preview shows, then clicks it
+            let atPage = marked()
+            let pagePreview = hoverFirstLink()
+            let pageHeld = isBoard(previews.link?.0)
+            if let point = firstCodeLinkCenter() { pointer.click(at: point) }
+            reach(within: 5) { marked() != atPage }
+            // A moment more, for a second thing the click did
+            spin(0.5)
+            let page = since(atPage)
+            let pagePreviewClosed = previews.unpinned == nil
+
+            // Act: the same with the link of a Note
+            resetState()
+            let atNote = marked()
+            let noteShown = showNote("p20-click", markdown: "[\(PointerFixture.boardPath)](\(PointerFixture.boardUrl))")
+            let notePreview = noteShown ? hoverNoteLink() : nil
+            let noteHeld = isBoard(previews.link?.0)
+            if let point = noteLinkCenter() { pointer.click(at: point) }
+            reach(within: 5) { marked() != atNote }
+            spin(0.5)
+            let note = since(atNote)
+            let notePreviewClosed = previews.unpinned == nil
+
+            // Assert
+            expect.isTrue(pagePreview != nil && pageHeld, found: "page 1: the preview of Board.tsx#L289-L307 \(pagePreview == nil ? "did not show" : "showed") and the HUD held \(pageHeld ? "that link" : "no such link") under the pointer",
+                          expected: "the link held under the real pointer and its preview on screen before the click")
+            expect.equal(page.editors, [moved], "editors started by a real click on the link of page 1: the linked row 289, three rows lower")
+            expect.equal([page.page, page.note, page.header], [[], [], []], "links opened by the page's click, a Note and a preview's header")
+            expect.equal(pagePreviewClosed, true, "the preview of page 1's link closed by the click's mouse-down")
+            expect.isTrue(noteShown && notePreview != nil && noteHeld, found: "the Note \(noteShown ? "showed" : "did not show"), its preview \(notePreview == nil ? "did not show" : "showed") and the HUD held \(noteHeld ? "that link" : "no such link") under the pointer",
+                          expected: "the Note's link held under the real pointer and its preview on screen before the click")
+            expect.equal(note.editors, [moved], "editors started by a real click on the link of a Note")
+            expect.equal([note.page, note.note, note.header], [[], [], []], "links opened by the page, the Note's click and a preview's header")
+            expect.equal(notePreviewClosed, true, "the preview of the Note's link closed by the click's mouse-down")
         }
     }
 
