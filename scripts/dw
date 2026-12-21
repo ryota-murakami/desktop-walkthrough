@@ -77,7 +77,8 @@
 #                                  the rectangle moved, or the file changed
 #   gate                           only the stop / typing check
 #   pause SESSION --at FILE:LINE --title TEXT --meaning FILE [--first] [--no-page]
-#                                  resume unless --first, wait for a watched Pause there, show it without taking focus
+#                                  resume unless --first, wait for a watched Pause there, show it without taking focus;
+#                                  FILE relative to its project, in full when two watched projects hold it
 #   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
 #                                  run one prepared command on 次へ while this card still owns the wait
 #   wait-user --wait --until-answered --then pause|note|explain ARGS
@@ -2553,7 +2554,7 @@ prepared_step_check() {
   shift
   # dw pause's own check, in a shell of its own: the values it reads stay there
   if [ "$kind" = pause ]; then
-    ( name="" at="" title="" meaning="" first="" no_page=""; pause_args "$@" ) || return 2
+    ( name="" at="" at_full="" title="" meaning="" first="" no_page=""; pause_args "$@" ) || return 2
     return 0
   fi
   while [ "$#" -gt 0 ] && [ -z "$why" ]; do
@@ -6697,7 +6698,8 @@ debug_show() {
     rm -rf "$scratch"; return 1
   fi
   n=$(jq -r '.n' <<< "$shown"); file=$(jq -r '.shownFile' <<< "$shown"); line=$(jq -r '.line' <<< "$shown")
-  if [ -n "${pause_expected:-}" ] && ! pause_place "$name" "$file:$line" "$pause_expected"; then
+  if [ -n "${pause_expected:-}" ] &&
+     ! pause_place "$name" "$file:$line" "$(jq -r '.file' <<< "$shown"):$line" "$pause_expected" "${pause_expected_full:-}"; then
     rm -rf "$scratch"; return 4
   fi
   # Reading the IDE took a while: a stop pressed, or a message sent, meanwhile ends the command before a
@@ -6981,10 +6983,44 @@ debug_end() {
 
 # A prepared explanation is for one line only. Check the wait result, then check again
 # when debug_show has read the current frame: the user may have resumed in the meantime.
+# SESSION PLACE FULL EXPECTED [EXPECTED_FULL]: the paused session, its place as reported (relative to its project, or in
+# full for a file outside it) and as a full path; --at as given, and in full when pause_args could tell its project
+# (at_full). A full --at is compared with the full place, so two projects' files at one relative place are told apart
+# (issue 172)
 pause_place() {
-  [ "$2" = "$3" ] && return 0
-  printf 'dw pause %s: paused at %s, expected %s; no Note shown.\nFix: write the Note for %s, or dw pause %s --first --at … again.\n' "$1" "$2" "$3" "$2" "$1" >&2
+  if [ -n "${5:-}" ]; then
+    [ "$3" = "$5" ] && return 0
+  elif [ "$2" = "$4" ]; then
+    return 0
+  fi
+  printf 'dw pause %s: paused at %s, expected %s; no Note shown.\nFix: write the Note for %s, or dw pause %s --first --at … again.\n' "$1" "$2" "$4" "$2" "$1" >&2
   return 4
+}
+
+# --at in full (in the caller's at_full), for pause_place: a full path as it is; a relative one as the file of the one
+# watched project whose folder holds it (debug/sessions.json), refused when the folders of two or more projects hold it
+# (--at cannot tell which: status 2, the projects named, a full path offered), and left empty when none does (a file the
+# IDE reports that is not on this Mac: compared as reported). Called by pause_args (issue 172)
+pause_at_full() {
+  local file="${at%:*}" line="${at##*:}" sessions="" holders="" project session first_project=""
+  at_full=""
+  case "$file" in /*) at_full="$at"; return 0 ;; esac
+  sessions=$(jq -r 'to_entries[] | [.key, (.value.project // "")] | @tsv' "$DEBUG_HOME/sessions.json" 2>/dev/null) || sessions=""
+  while IFS=$'\t' read -r session project; do
+    [ -n "$project" ] && [ -f "$project/$file" ] || continue
+    # One project once, whichever of its sessions names it
+    case $'\n'"$holders" in *$'\n'"$project"$'\t'*) continue ;; esac
+    holders="$holders$project"$'\t'"$session"$'\n'
+    [ -n "$first_project" ] || first_project="$project"
+  done <<< "$sessions"
+  case "$(printf '%s' "$holders" | grep -c .)" in
+    0) return 0 ;;
+    1) at_full="$first_project/$file:$line"; return 0 ;;
+  esac
+  printf 'dw pause: %s is a file of more than one watched project (%s): --at cannot tell which.\n' "$file" \
+    "$(printf '%s' "$holders" | awk -F'\t' 'NF { printf "%s%s: %s", sep, $2, $1; sep = ", " }')" >&2
+  printf 'Fix: give its full path: --at %s/%s:%s, or the other project'"'"'s.\n' "$first_project" "$file" "$line" >&2
+  return 2
 }
 
 # Read the arguments of dw pause into the caller's name, at, title, meaning, first and no_page, and check them before
@@ -7021,13 +7057,14 @@ pause_args() {
     echo "dw pause: invalid place ($at) or empty meaning file ($meaning). Fix: check --at <file>:<line> and --meaning <file>." >&2
     return 2
   fi
+  pause_at_full
 }
 
 # A frontend step may stop in another watched session. Use the paused session, and
 # check the receipt for this Note alone. The folded rows and horizontal scrolling do not count.
 cmd_pause() {
-  local name="" at="" title="" meaning="" first="" no_page="" result paused place status=0
-  local pause_note_id="" pause_expected=""
+  local name="" at="" at_full="" title="" meaning="" first="" no_page="" result paused place project full status=0
+  local pause_note_id="" pause_expected="" pause_expected_full=""
   pause_args "$@" || return $?
   gate
   [ -n "$first" ] || debug_resume "$name" || return $?
@@ -7039,10 +7076,13 @@ cmd_pause() {
   if [ "$status" != 0 ]; then [ -z "$result" ] || echo "$result" >&2; return "$status"; fi
   paused=$(jq -er '.name' <<<"$result") || return 1
   place=$(jq -er '.place' <<<"$result") || return 1
-  pause_place "$paused" "$place" "$at" || return 4
+  project=$(jq -er '.project' <<<"$result") || return 1
+  # The place in full: a place outside its project is reported in full already
+  case "$place" in /*) full="$place" ;; *) full="$project/$place" ;; esac
+  pause_place "$paused" "$place" "$full" "$at" "$at_full" || return 4
   # A reading card ends any demonstration. Show the Pause without bringing the IDE forward.
   yield_to_user
-  pause_expected="$at"
+  pause_expected="$at" pause_expected_full="$at_full"
   debug_show "$paused" --title "$title" --meaning "$meaning" ${no_page:+"$no_page"} || return $?
   if [ -z "$pause_note_id" ] || ! jq -e --arg id "$pause_note_id" '.id == $id and (.whole | type == "boolean")' "$EXPLAIN/note-shown.json" >/dev/null 2>&1; then
     echo "dw pause $paused: no matching Note receipt. Fix: check the HUD and run dw debug show $paused." >&2
