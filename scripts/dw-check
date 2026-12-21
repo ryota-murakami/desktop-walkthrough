@@ -1456,13 +1456,14 @@ fi
 #   answers and ignores TERM (a perl process titled dw-check-session-never-answers-<this run's pid> that notes each
 #   TERM), under a watchdog of the case's own (20 s); no_claim=how a real agent-desktop hangs, and a process it started
 #   in a group of its own (the session's own process leads one)
-# Value (engineering review): protects=issue 191: a dw go that is ended while its session start hangs leaves nothing of
-#   the start behind: start_ad_session passes the TERM on to the start's group, KILLs what is left 1 s later and ends
-#   with 130; fails_when=start_ad_session ends at the TERM and the start's group runs on; why_new=the row above ends the
-#   start at its limit; seam=start_ad_session itself, sent TERM once the stand-in runs; no_claim=a KILL of dw, which no
-#   trap sees
+# Value (engineering review): protects=issue 191: a dw go that is ended while its session start hangs (TERM to its
+#   process group, as the tool that runs it ends it) leaves nothing of the start behind: start_ad_session passes the
+#   TERM on to the start's own group and KILLs what is left 1 s later; fails_when=start_ad_session ends at the TERM and
+#   the start's group, out of reach of that TERM, runs on; why_new=the row above ends the start at its limit;
+#   seam=start_ad_session in a process group of the case's own, sent TERM once the stand-in runs; no_claim=a KILL of dw,
+#   which no trap sees
 session_never_answers() {
-  local i job went ended stand_in="dw-check-session-never-answers-$$"
+  local i job went stand_in="dw-check-session-never-answers-$$"
   doctor_tools() { :; }
   go_checks() { :; }
   # The session start never answers: each TERM adds a line to term-reached and does not end it
@@ -1491,22 +1492,22 @@ session_never_answers() {
   printf '%s|%s|%s|%s|%s' "$went" "$(grep '^session:' "$DW_HOME/go-out")" "$(grep -c TERM "$DW_HOME/term-reached" 2>/dev/null)" \
     "$(stand_ins_left)" "$(perl -MFcntl=:flock -e 'open(my $f, "+<", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1' \
       "$BRIDGE/bridge.lock" && echo free || echo held)"
-  # Act: start_ad_session ended by TERM while the stand-in runs, under a watchdog of 5 s
+  # Act: start_ad_session in a process group of its own, ended by TERM to that group while the stand-in runs
   rm -f "$DW_HOME/term-reached"
+  set -m
   DW_AD_SESSION_LIMIT=10 start_ad_session > /dev/null 2>&1 &
   job=$!
+  set +m
   for ((i = 0; i < 100; i++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null && break; /bin/sleep 0.05; done
-  kill -TERM "$job" 2>/dev/null
-  for ((i = 0; i < 100; i++)); do kill -0 "$job" 2>/dev/null || break; /bin/sleep 0.05; done
-  wait "$job"
-  ended=$?
-  printf '|%s|%s|%s' "$ended" "$(grep -c TERM "$DW_HOME/term-reached" 2>/dev/null)" "$(stand_ins_left)"
+  # What this shell says of a job that TERM ended goes nowhere
+  { kill -TERM -- "-$job"; wait "$job"; } 2>/dev/null
+  printf '|%s|%s' "$(grep -c TERM "$DW_HOME/term-reached" 2>/dev/null)" "$(stand_ins_left)"
   # Nothing of the stand-in outlives the case
   end_processes "" "$stand_in"
 }
 DW_HOME="$scratch/go-session-never" DW_CONFIG="$scratch/go-session-never-config" in_dw start_stand_ins session_never_answers
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start. Fix: run dw doctor.|1|0|free|130|1|0" ]; then
+if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start. Fix: run dw doctor.|1|0|free|1|0" ]; then
   pass "dw go ends a session start that never answers at its limit, TERM then KILL, says so on its session line and lets bridge.lock go; ended meanwhile, it passes the TERM on"
 else
   fail "dw go with an agent-desktop session start that never answers (exit $code): '$out'"

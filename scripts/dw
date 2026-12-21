@@ -194,6 +194,37 @@ end_ad_session() {
   rm -f "$DW_HOME/ad_session"
 }
 
+# Start the walkthrough's agent-desktop session and print its id, or nothing when the start fails or does not answer.
+# Why: cmd_start waits for the start while it holds bridge.lock, and a start that never answered held dw go (and with it
+# dw end and dw step) for good (issue 191). The start has DW_AD_SESSION_LIMIT seconds (10, the HUD's limit for its first
+# heartbeat; whole seconds from 1 to 10, for scripts/dw-check); one still running then is ended with its process group,
+# TERM and 2 s later KILL, as code_limited does. It runs in one subshell in a group of its own (set -m for that launch
+# alone), so the end reaches what it started; a TERM, INT or HUP to this function is passed on to that group, with the
+# KILL 1 s later, and it ends with 130. Called by cmd_start in the background, while the HUD starts
+start_ad_session() (
+  local limit="${DW_AD_SESSION_LIMIT:-10}" starter="" waiter
+  case "$limit" in [1-9]|10) ;; *) limit=10 ;; esac
+  # Set before the launch: the start's group goes with this function however it is ended
+  trap '[ -z "$starter" ] || { kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"; } 2>/dev/null; exit 130' \
+    INT TERM HUP
+  set -m
+  ( agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq -r '.data.session_id // empty' ) &
+  starter=$!
+  set +m
+  # The limit is waited for as a job and taken with wait, which a signal ends at once (the trap of a signal that comes
+  # while a command runs in front waits for that command). What this shell says of a job a signal ended goes nowhere;
+  # jq's own errors keep their way out
+  {
+    wait_gone "$limit" "$starter" &
+    waiter=$!
+    if ! wait "$waiter"; then
+      kill -TERM -- "-$starter"
+      wait_gone 2 "-$starter" || kill -KILL -- "-$starter"
+    fi
+    wait "$starter"
+  } 2>/dev/null
+)
+
 hud_alive() {
   local pid=""
   [ -f "$DW_HOME/hud.pid" ] || return 1
@@ -7032,8 +7063,8 @@ cmd_effort() {
 }
 
 # Wait until no process, or process group (a negative number), of those after SECONDS exists, SECONDS at most. Status 1
-# when one still does. Called by go_checks
-go_checks_wait() {
+# when one still does. Called by go_checks and start_ad_session
+wait_gone() {
   perl -MTime::HiRes=sleep,time -e 'my ($limit, @ids) = @ARGV; my $end = time + $limit;
     while (grep { kill 0, $_ } @ids) { exit 1 if time >= $end; sleep 0.05 } exit 0' "$@"
 }
@@ -7060,7 +7091,7 @@ go_checks() (
   cmd_windows >"$tmp/windows" 2>/dev/null & windows=$!
   doctor_debug >"$tmp/ide" 2>&1 & ide=$!
   # A check that ended is gone: this shell reaps its children while perl waits
-  go_checks_wait "$limit" "$doctor" "$windows" "$ide"
+  wait_gone "$limit" "$doctor" "$windows" "$ide"
   for name in doctor windows ide; do
     group=${!name}
     if kill -0 "$group" 2>/dev/null; then
@@ -7071,7 +7102,7 @@ go_checks() (
   done
   # The groups are a list of words on purpose
   # shellcheck disable=SC2086
-  [ -z "$groups" ] || go_checks_wait 2 $groups || kill -KILL -- $groups 2>/dev/null
+  [ -z "$groups" ] || wait_gone 2 $groups || kill -KILL -- $groups 2>/dev/null
   wait "$doctor"
   status=$?
   wait "$windows"
@@ -7299,9 +7330,10 @@ cmd_start() {
   end_ad_session
   # 6>&-: agent-desktop starts a process for the session that outlives this command. With the bridge lock's
   # descriptor it would hold the lock from then on, and no later dw end could take it
-  # Session startup can run while the HUD opens. Collect its id before releasing bridge.lock.
+  # Session startup can run while the HUD opens. Collect its id before releasing bridge.lock: the start ends by itself
+  # within its limit (start_ad_session)
   local session_job
-  (agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq -r '.data.session_id // empty') >"$DW_HOME/ad_session" 6>&- &
+  start_ad_session </dev/null >"$DW_HOME/ad_session" 6>&- &
   session_job=$!
   # Claude Code exports its process and session IDs to Bash.
   owner="${CLAUDE_PID:-$(owner_pid)}"
