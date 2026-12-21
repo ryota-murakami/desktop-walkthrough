@@ -2981,7 +2981,9 @@ STEP
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
       local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in|\
-      note-match|pause-option-name|note-progress|note-relative-missing)
+      note-match|pause-option-name|note-progress|note-relative-missing|note-keep-step|note-first-alone|note-first-replace|\
+      note-replace-alone|note-place-alone|note-planned-alone|note-replace-form|note-anchor-form|note-width-form|\
+      note-planned-replace)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -3034,6 +3036,26 @@ STEP
         #   seam=none;
         #   no_claim=none beyond protects
         note-match) command=(note "one; two" --match "$next/meaning.md") ;;
+        # Value: protects=issue 172: a prepared Note whose options dw note refuses together, or whose value has a form
+        #   dw note refuses, is refused before its card, with dw note's own words: --keep with --step; --first,
+        #   --replace, --place or --planned without --step; --first with --replace; --planned with --replace (a run
+        #   with a plan has no step yet, and --replace needs one); a --replace that is no step's number; an --anchor or
+        #   a --width of another form;
+        #   fails_when=the walk takes each of them one by one: the card opens, and dw note refuses the step only at 次へ,
+        #   after the user read;
+        #   why_new=the rows above give one wrong word each, never a pair;
+        #   seam=none;
+        #   no_claim=a --replace whose step the run does not have, which only the run at 次へ can tell
+        note-keep-step) command=(note "one; two" --keep --step 二) ;;
+        note-first-alone) command=(note "one; two" --first) ;;
+        note-first-replace) command=(note "one; two" --step 二 --first --replace 2) ;;
+        note-replace-alone) command=(note "one; two" --replace 2) ;;
+        note-place-alone) command=(note "one; two" --place a.ts:3) ;;
+        note-planned-alone) command=(note "one; two" --planned "$next/meaning.md") ;;
+        note-replace-form) command=(note "one; two" --step 二 --replace x) ;;
+        note-anchor-form) command=(note "one; two" --anchor 1,2) ;;
+        note-width-form) command=(note "one; two" --width wide) ;;
+        note-planned-replace) command=(note "one; two" --step 二 --planned "$next/meaning.md" --replace 1) ;;
         # Value: protects=issue 172: a Pause whose session's name is missing, an option in its place, is refused before
         #   its card: dw pause checks the name's form as dw debug takes it;
         #   fails_when=pause_args takes --first for the session's name: the card opens, and the IDE refuses the name
@@ -3072,7 +3094,9 @@ STEP
           grep -qxF "Fix: correct the step, or give its text inline: --then explain - <<'MD'." "$next/out" ;;
         note-missing|note-space-missing|note-none|note-step-missing|note-relative-missing)
           grep -qxF "Fix: correct the step, or give its text inline: --then note - <<'MD'." "$next/out" ;;
-        title-value|title-empty|explain-title-empty|local-missing|planned-missing|note-in|note-match)
+        title-value|title-empty|explain-title-empty|local-missing|planned-missing|note-in|note-match|note-keep-step|\
+          note-first-alone|note-first-replace|note-replace-alone|note-place-alone|note-planned-alone|note-replace-form|\
+          note-anchor-form|note-width-form|note-planned-replace)
           grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
         *) grep -q 'Fix:' "$next/out" ;;
       esac
@@ -3357,7 +3381,9 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
   'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2' \
   'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2' \
-  'note-match 2' 'explain-gone 2' 'pause-gone 2'; do
+  'note-match 2' 'explain-gone 2' 'pause-gone 2' 'note-keep-step 2' 'note-first-alone 2' 'note-first-replace 2' \
+  'note-replace-alone 2' 'note-place-alone 2' 'note-planned-alone 2' 'note-replace-form 2' 'note-anchor-form 2' \
+  'note-width-form 2' 'note-planned-replace 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
