@@ -769,10 +769,10 @@ publish_line_end_offset() {
 # session (a model or effort change, an update) with a new pid, so a call of the owning session writes its own pid when
 # the one on file differs. It writes under bridge.lock, where dw go names a new owner and writes its pid and dw end
 # removes both, and only while bridge/owner still names this call's session: a dw go of another session that lands
-# after the first look keeps its own pid on file (the second review of fix/prepared-step-rest). While another dw holds
-# the lock, the write is left to the next call. Reads with the shell alone, so a call whose pid is on file starts no
-# program. Called by the dispatcher for every command but go, start, resume and build (dw go writes the pid itself),
-# before the command can relaunch the HUD with that pid
+# after the first look keeps its own pid on file (issue 185). While another dw holds the lock, the write is left to the
+# next call. Reads with the shell alone, so a call whose pid is on file starts no program. Called by the dispatcher for
+# every command but go, start, resume and build (dw go writes the pid itself), before the command can relaunch the HUD
+# with that pid
 note_owner() {
   local walkthrough_owner="" known="" pid
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$BRIDGE/owner" ] && ! walkthrough_of_another || return 0
@@ -8865,7 +8865,7 @@ fi
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
   # A call of a session that does not own the walkthrough ends before anything: no mark in its log, no notice taken
   refuse_another_session "$@"
-  # Any call of the owning session keeps its Claude Code's pid on file (the second review of fix/prepared-step-rest)
+  # Any call of the owning session keeps its Claude Code's pid on file (issue 185)
   note_owner
   # The command's time begins first: go_notice can wait up to 2 s for the Bridge, and dw timing counts that as dw's
   timing_command_begin
