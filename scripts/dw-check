@@ -14972,13 +14972,14 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 #   fails_when=a tree with #available( or #unavailable( (in a comment too), isOperatingSystemAtLeast, NSGlassEffectView
 #   looked up by name, or with the AppKit name, the user default or the CSS of Reduce motion, of Increase contrast or of
 #   Light Mode, passes (the appearances .aqua, NSAppearanceNameAqua, .vibrantLight and the high-contrast ones included,
-#   NSApp's appearance set back to nil, light-dark() and a color-scheme that names light in CSS or a <meta> too, in
-#   hud/, handout/, hooks/ and scripts/dw alike, and in files named in Japanese, one with a quote); a tree that is no
-#   git repository or holds a file that cannot be read passes; or the step fails on .darkAqua, on color-scheme: dark
-#   beside .highlight or .lightbox (which a copy without either \b around light names), on a window's appearance set
-#   to nil, on the settings' names in a comment, on packages/handout, on a test (*.test.ts, *.test.tsx, *.spec.ts,
-#   *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the step (added by the
-#   coverage audit of /gstack-ship; issue 186);
+#   NSApp's appearance set back to nil, light-dark() and a color-scheme that names light in CSS or a <meta> too, the
+#   <meta> in capitals or over two lines too, in hud/, handout/, hooks/ and scripts/dw alike, and in files named in
+#   Japanese, one with a quote); a tree that is no git repository or holds a file that cannot be read passes; or the
+#   step fails on .darkAqua, on color-scheme: dark beside .highlight or .lightbox (which a copy without either \b around
+#   light names), on a <meta> over two lines that names dark and is followed by a class named light, on a window's
+#   appearance set to nil, on the settings' names in a comment, on packages/handout, on a test (*.test.ts,
+#   *.test.tsx, *.spec.ts, *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the
+#   step (added by the coverage audit of /gstack-ship; issue 186);
 #   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own (each a git
 #   repository with its files added, as the step reads what git tracks), and over this repository; the step's run line
 #   read from scripts/check;
@@ -14992,8 +14993,8 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 # Reduce motion also in hooks/ and
 # scripts/dw, and by its universalaccess default; Increase contrast also by a high-contrast appearance, as a Swift name
 # and as a string, and by its universalaccess default; Light Mode also by NSAppearanceNameAqua, by
-# AppleInterfaceStyle in scripts/dw, by light-dark(), by a color-scheme that names light and by a read of
-# prefers-color-scheme in hooks/ that names dark
+# AppleInterfaceStyle in scripts/dw, by light-dark(), by a color-scheme that names light (in a <meta> in capitals
+# and in one over two lines too) and by a read of prefers-color-scheme in hooks/ that names dark
 for tree in dark-clean dark-version dark-motion dark-contrast dark-light dark-unreadable dark-nogit; do
   mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud/.turbo" "$scratch/$tree/handout" \
     "$scratch/$tree/explainer" "$scratch/$tree/packages/mirror/src" "$scratch/$tree/packages/handout/src"
@@ -15016,6 +15017,8 @@ for tree in dark-clean dark-version dark-motion dark-contrast dark-light dark-un
 done
 printf '%s\n' ':root { color-scheme: dark } .highlight, .lightbox { color: #fff }' > "$scratch/dark-clean/packages/mirror/src/scheme.css"
 printf '%s\n' 'window.appearance = nil' > "$scratch/dark-clean/hud/Window.swift"
+# A <meta> over two lines that names dark, and a class named light after its end
+printf '%s\n' '<meta name="color-scheme"' '      content="dark"> <p class="light">page</p>' > "$scratch/dark-clean/explainer/scheme.html"
 printf '%s\n' "expect(html).not.toContain('prefers-color-scheme')" > "$scratch/dark-clean/packages/mirror/src/Row.test.tsx"
 printf '%s\n' 'if #available(macOS 26, *) { useGlass() }' >> "$scratch/dark-version/hud/Appearance.swift"
 printf '%s\n' 'if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)) { glass() }' \
@@ -15045,6 +15048,7 @@ printf '%s\n' ':root { color-scheme: light dark; }' >> "$scratch/dark-light/pack
 printf '%s\n' "const dark = matchMedia('(prefers-color-scheme: dark)').matches" >> "$scratch/dark-light/hooks/mirror.ts"
 printf '%s\n' 'NSApp.appearance = nil' 'let vibrant = NSAppearance(named: .vibrantLight)' >> "$scratch/dark-light/hud/Bar.swift"
 printf '%s\n' '<meta name="color-scheme" content="light dark">' '<meta content="light dark" name="color-scheme">' \
+  '<META NAME="COLOR-SCHEME" CONTENT="LIGHT DARK">' '<meta name="color-scheme"' '      content="light dark">' \
   > "$scratch/dark-light/explainer/meta.html"
 printf '%s\n' 'if #available(macOS 27, *) { glass() }' > "$scratch/dark-unreadable/hud/Locked.swift"
 # Each tree a git repository with its files added, the log left out by .gitignore; dark-nogit is none, and a file of
@@ -15093,6 +15097,8 @@ hud/Bar.swift:2:let strongToo = CFPreferencesCopyAppValue("increaseContrast" as 
 exit 1' ] \
   && [ "$dark_light" = 'explainer/meta.html:1:<meta name="color-scheme" content="light dark">
 explainer/meta.html:2:<meta content="light dark" name="color-scheme">
+explainer/meta.html:3:<META NAME="COLOR-SCHEME" CONTENT="LIGHT DARK">
+explainer/meta.html:4:<meta name="color-scheme"
 explainer/note.html:2:  #more { background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%); }
 explainer/page.html:4:  @media (prefers-color-scheme: light) { body { color: #000; } }
 hooks/mirror.ts:3:const dark = matchMedia('"'"'(prefers-color-scheme: dark)'"'"').matches
