@@ -11234,22 +11234,24 @@ fi
 
 # Value: protects=issue 172: a prepared `dw note --step` whose watcher sends it TERM (its wait was ended by KILL, or
 #   Stop came) between the write of the run and the Note's goes on until both are in place: the run counts the step and
-#   the Note in place is that step's. The KILL that follows 100 ms later, as the watcher sends it, still ends it, and
-#   once both are in place a TERM ends it at once again;
+#   the Note in place is that step's. A KILL once the Note is in place still ends it, and once both are in place a
+#   TERM ends it at once again;
 #   fails_when=cmd_note takes TERM there: the run counts a step that no Note shows, and the next step keeps it (the
 #   copies that steps_undo needs go at the next steps_commit); or TERM stays ignored after that, so that a Note waiting
 #   for its frame outlives a TERM;
 #   why_new=the case above takes a step back when a rename fails; no case sent dw note a signal;
 #   seam=cmd_note --step in a bash of its own with dw's functions and no HUD to confirm the Note: steps_commit, once it
 #   has written the run, sends that bash TERM (in-window), or record_dir, which cmd_note calls once the Note is in
-#   place, does (after-window); the case sends KILL 100 ms after the TERM;
-#   no_claim=a KILL inside that window, which only a window longer than 100 ms would let in
+#   place, does (after-window). In the window the case sends KILL once the Note is in place, as the watcher does 100 ms
+#   after its TERM (dw note then waits for a HUD that never confirms the Note); after it, the case waits for the TERM to
+#   end dw note. No fixed delay: a slow Mac takes longer, and the rows hold;
+#   no_claim=a KILL inside that window, which only a window longer than the watcher's 100 ms would let in
 note_step_termed() {
   local at="$1" home="$scratch/note-step-term-$1" pid i status
   # Arrange: a fresh state folder in a section with no run yet
   mkdir -p "$home/explain"
   printf '%s' 'TERM の節' > "$home/step"
-  # Act: the Note of step one, with TERM in the window, then KILL 100 ms after it
+  # Act: the Note of step one, with TERM in the window or after it
   # shellcheck disable=SC2016
   DW_HOME="$home" /bin/bash -c '
     source "$1"
@@ -11268,7 +11270,17 @@ note_step_termed() {
   pid=$!
   for ((i = 0; i < 250; i++)); do [ -e "$home/termed" ] && break; /bin/sleep 0.02; done
   [ -e "$home/termed" ] || { kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; echo "no TERM was sent: $(head -2 "$home/out")"; return 1; }
-  /bin/sleep 0.1
+  case "$at" in
+    # The TERM is ignored here: KILL once the Note is in place, or once dw note is gone (it took the TERM)
+    in-window)
+      for ((i = 0; i < 250; i++)); do
+        { [ -e "$home/explain/note.json" ] || ! kill -0 "$pid" 2>/dev/null; } && break
+        /bin/sleep 0.02
+      done ;;
+    # The TERM ends dw note by itself: wait for that, and KILL only one that outlives it
+    after-window)
+      for ((i = 0; i < 250; i++)); do kill -0 "$pid" 2>/dev/null || break; /bin/sleep 0.02; done ;;
+  esac
   kill -KILL "$pid" 2>/dev/null
   wait "$pid"; status=$?
   # Assert: ended by the signal the row expects; the run counts step one, and the Note in place is step one's
