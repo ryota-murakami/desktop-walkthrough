@@ -62,13 +62,15 @@ bash_syntax() {
 #   with command -v, command -V, type -P or /usr/bin/env: after a # or // that opens no comment ($#, ${#x}, a URL)
 #   and after a block comment on its last line too, in a file whose name is not ASCII, holds a quote or ends in a
 #   space too; scripts/dw or scripts/dw-bench tests a path of scripts/tools with a file test (-x, -f, -e, -s, -r,
-#   -L and the others) inside [ ], [[ ]] or test; a tracked file there cannot be read; or git cannot list them
-#   (issue 189);
+#   -L and the others) inside [ ], [[ ]] or test, wherever that command starts (after elif, time, {, a case pattern,
+#   a backtick or an assignment too) and up to the test's end (], ;, &, | for [ ], ]] for [[ ]], and ;, &, |, ( or )
+#   for test); a tracked file there cannot be read; or git cannot list them (issue 189);
 #   no_claim=that the programs still exist (dw doctor checks each one), need (it stops at a missing path and names
 #   it), comments (a # that begins a word in a shell script; //, /* */ and <!-- --> elsewhere), the tests (*.test.ts,
 #   *.test.tsx, *.spec.ts, *.spec.tsx), the workspace's tasks in package.json (CI's Ubuntu jobs have no swiftc or
-#   claude), which (a word of prose too), a test split over lines, a # inside quotes after a space, and a // or /*
-#   inside a string (it hides the rest of its line, or the code up to the next */)
+#   claude), which (a word of prose too), a test split over lines, a file test after a string inside its test that
+#   holds the test's end, a # inside quotes after a space, and a // or /* inside a string (it hides the rest of its
+#   line, or the code up to the next */)
 # ROOT: the tree to read (this repository when left out)
 fixed_tools() {
   local root="${1:-.}" paths=(scripts/dw scripts/dw-bench hooks hud handout explainer) file dir list names lookups tests
@@ -87,11 +89,13 @@ fixed_tools() {
       } else { $code .= $rest; last }
     }
     print "$ENV{FILE}:$.:$_" if $code =~ /$ENV{LOOKUP}/'
-  # A test: a file test of a name of scripts/tools whose command is [, [[ or test (pgrep -f and readlink -f are not)
+  # A test: a file test of a name of scripts/tools inside a [, [[ or test that begins a word, wherever a command
+  # starts (after elif, time, {, a case pattern, a backtick or an assignment too), up to that test's end: ], ;, &, |
+  # for [ ], ]] for [[ ]], and ;, &, |, ( or ) for test (pgrep -f and readlink -f are no tests)
   local test_code='(my $code = $_) =~ s/(?:^|(?<=[\s;&|()<>]))#.*//; my $hit = 0;
     while ($code =~ /(?:^|[\s!])-[bcdefghkprsuwxGLNOS]\s+"?\$\{?(?:$ENV{NAMES})\b/g) {
       my $before = substr($code, 0, $-[0] + 1);
-      $hit = 1 if $before =~ /(?:^|[;&|(]|\bthen|\bdo|\belse)\s*(?:(?:if|while|until|!)\s+)*(?:\[\[?|test)\s[^;&|()]*$/;
+      $hit = 1 if $before =~ /(?:^|[\s;&|()`])(?:\[\[\s(?:(?!\]\]).)*|\[\s[^];&|]*|test\s[^;&|()]*)$/;
     }
     print "$ENV{FILE}:$.:$_" if $hit'
   for file in scripts/dw scripts/dw-bench; do
