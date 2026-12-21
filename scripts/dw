@@ -4319,26 +4319,41 @@ code_remember() {
 # Keep the --local pairs ORIGIN gave in explain/code/local/<origin>.tsv, in place of the ones it gave before, under the
 # code lock and only while the cache is the one the read began on (CODE_GEN). ORIGIN is note-<id> for a Note and
 # page-<n> for an Explainer page; PAIRS is a file of "<key>\t<file>" lines, and an empty one removes the table: a page
-# that gave no pair keeps none of what had its number before. The HUD looks a link's local file up in its Note's or
-# page's table first, then in local.tsv (issue 176). Called by explain_code_run
+# that gave no pair keeps none of what had its number before. A page that a later dw explain built again keeps that
+# command's pairs (page_built_by), and nothing is written or removed through a link. The HUD looks a link's local file
+# up in its Note's or page's table first, then in local.tsv (issue 176). Called by explain_code_run
 code_remember_origin() {
   local origin="$1" pairs="$2" file
   [[ "$origin" =~ ^(note-[0-9A-Za-z-]{1,64}|page-[0-9]{1,9})$ ]] || return 0
   file="$EXPLAIN/code/local/$origin.tsv"
   hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
-  if [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; then
+  # Nothing when the cache was cleared since the read began, a link stands in its place, or a later dw explain built the
+  # page again
+  if { [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; } || [ -L "$EXPLAIN/code" ] || [ -L "$EXPLAIN/code/local" ] \
+    || { [[ "$origin" == page-* ]] && ! page_built_by "${origin#page-}" "${DW_EXPLAIN_BUILD:-}"; }; then
     release_lock 9
     return 0
   fi
   if [ ! -s "$pairs" ]; then
     plain_or_absent "$file" && rm -f "$file"
-  elif [ ! -L "$EXPLAIN/code" ] && [ ! -L "$EXPLAIN/code/local" ] && mkdir -p "$EXPLAIN/code/local" 2>/dev/null \
-    && plain_or_absent "$file" && private_file "$file.part.$$"; then
+  elif mkdir -p "$EXPLAIN/code/local" 2>/dev/null && plain_or_absent "$file" && private_file "$file.part.$$"; then
     cat "$pairs" > "$file.part.$$" && mv -f "$file.part.$$" "$file" 2>/dev/null
   fi
   rm -f "$file.part.$$"
   release_lock 9
   return 0
+}
+
+# Whether page N on the panel is still the build BUILD that a dw explain made (dw explain's own DW_EXPLAIN_BUILD), or a
+# rebuild of it, which carries no build id: a later dw explain that built page N again gave the --local pairs that count
+# for it, and a command that reads its code after it keeps none (issue 176). True when BUILD is empty or the page is
+# gone. Called by code_remember_origin
+page_built_by() {
+  local n="$1" build="$2" shown
+  [ -n "$build" ] || return 0
+  shown=$(awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$(printf 'pages/%03d.html' "$n")" 2>/dev/null \
+    | jq -r '.buildId // ""' 2>/dev/null)
+  [ -z "$shown" ] || [ "$shown" = "$build" ]
 }
 
 # The folder of the clone of OWNER/REPO, or nothing: the remembered one, then the others (code_candidates)
@@ -4668,7 +4683,12 @@ explain_code() {
 # goes when it gave none; without one (a rebuild, a restore) the tables stay as they are
 explain_code_run() {
   local n="$1" md="$2" origin="${3:-}" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need deadline
-  explain_code_enabled || return 0
+  # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
+  # for this page's links once they are on again
+  if ! explain_code_enabled; then
+    [ -z "$origin" ] || code_remember_origin "$origin" /dev/null
+    return 0
+  fi
   umask 077
   if [ "$n" = note ]; then
     # Notes render their own Markdown without page audience markers.
