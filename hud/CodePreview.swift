@@ -953,8 +953,8 @@ final class CodePreviews {
     /// The explainer's page and whether its panel was wanted, at the last change it reported.
     private var lastPage = 0
     private var wasWanted = false
-    /// When `explain/code/local.tsv`, `clones.tsv` and the folder `local/` last changed, at the last refresh: the
-    /// tables the editor buttons come from.
+    /// When `explain/code/local.tsv`, `worktrees.tsv`, `clones.tsv` and the folder `local/` last changed, at the last
+    /// refresh: the tables the editor buttons come from.
     private var editorTables: [Date?] = []
 
     /// The selections of the previews, for Command-C.
@@ -1102,8 +1102,8 @@ final class CodePreviews {
     /// every refresh tick.
     func refresh() {
         isConcealed = hudHidden || exists(mirrorSuspendPath)
-        // dw keeps a --local pair after its Note or page is on screen: a preview that opened before asks again (issue 176)
-        let tables = [mtime("\(explainDir)/code/local.tsv"), mtime("\(explainDir)/code/clones.tsv"), mtime("\(explainDir)/code/local")]
+        // dw writes its tables while the Note or page is on screen: a preview that opened before asks again (issues 176 and 216)
+        let tables = ["local.tsv", "worktrees.tsv", "clones.tsv", "local"].map { mtime("\(explainDir)/code/\($0)") }
         let tablesChanged = tables != editorTables
         editorTables = tables
         for panel in panels {

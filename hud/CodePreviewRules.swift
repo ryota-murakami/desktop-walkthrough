@@ -323,41 +323,108 @@ func codeLocalTable(origin: String) -> String? {
     return isNote || isPage ? "local/\(origin)" : nil
 }
 
+/// What a folder of git has checked out now, read from git's own files.
+///
+/// Why it exists: a row of `worktrees.tsv` says what its folder had checked out when `dw` listed it, and the folder can
+/// take another branch at any time after that. The HUD runs no git, and each hover asks (issue 216): `.git` and `HEAD`
+/// are two small files. Made by {@link CodeLink.localSource} for a row, and by {@link CodeLinkFile.hasCheckedOut}.
+struct GitCheckout {
+    /// The branch, as `refs/heads/<name>`, or the commit when no branch is checked out: the third field of a row.
+    let head: String
+    /// The folder of the repository that is this checkout's own: a clone's `.git`, or `.git/worktrees/<name>` of the clone.
+    private let gitFolder: URL
+
+    /// @param folder - The checkout's folder.
+    /// @returns nil when the folder has none of git's files, or they cannot be read.
+    init?(folder: String) {
+        let root = URL(fileURLWithPath: folder, isDirectory: true)
+        let dot = root.appendingPathComponent(".git")
+        // A linked worktree's `.git` is a file that names its folder, by an absolute path or one from the worktree
+        if let named = Self.text(dot) {
+            guard named.hasPrefix("gitdir: ") else { return nil }
+            gitFolder = URL(fileURLWithPath: String(named.dropFirst(8)), isDirectory: true, relativeTo: root)
+        } else {
+            gitFolder = dot
+        }
+        guard let head = Self.text(gitFolder.appendingPathComponent("HEAD")) else { return nil }
+        self.head = head.hasPrefix("ref: ") ? String(head.dropFirst(5)) : head
+    }
+
+    /// The commit that is checked out: the branch's, from a file of its own or from `packed-refs`, or `head` itself.
+    var commit: String? {
+        guard head.hasPrefix("refs/") else { return head }
+        // Every checkout of a repository shares its branches: a linked worktree names the folder they are in
+        let shared = Self.text(gitFolder.appendingPathComponent("commondir"))
+            .map { URL(fileURLWithPath: $0, isDirectory: true, relativeTo: gitFolder) } ?? gitFolder
+        if let commit = Self.text(shared.appendingPathComponent(head)) { return commit }
+        let packed = readPlainFile(atPath: shared.appendingPathComponent("packed-refs").path, maxBytes: 16_777_216)
+        // "<commit> <branch>", one per line
+        return packed.map { String(decoding: $0, as: UTF8.self) }?.split(separator: "\n").first { $0.hasSuffix(" \(head)") }
+            .map { String($0.prefix(while: { $0 != " " })) }
+    }
+
+    /// A small file of git's without its line break; nil for a folder and for a file that is not there.
+    private static func text(_ file: URL) -> String? {
+        readPlainFile(atPath: file.path, maxBytes: 65_536).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .newlines) }
+    }
+}
+
+/// A code link's file on this Mac, and the folder that gave it.
+///
+/// Why it exists: whether the editor's line can be trusted without the kept code, and whether a whole file is another
+/// version than the link's, follow from the folder. Made by {@link CodeLink.localSource}; read by {@link CodePreviews}.
+struct CodeLinkFile: Equatable {
+    /// The file's absolute path, symlinks resolved.
+    let path: String
+    /// The checkout it lies in; nil for a `--local` file, which is held to no folder.
+    let folder: String?
+    /// True when a row of `worktrees.tsv` gave the folder: its branch has the link's commit. False for the clone, which
+    /// may be on any branch.
+    let isOnTheLinksBranch: Bool
+
+    /// Whether the folder has this commit checked out now: the lines of a link at it are then the file's own lines.
+    func hasCheckedOut(_ commit: String) -> Bool { folder.flatMap(GitCheckout.init(folder:))?.commit == commit.lowercased() }
+}
+
 extension CodeLink {
-    /// The key of this link's commit in `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, the commit
-    /// in lower case as git prints it. Nil unless the ref is a full commit: a tag or a branch moves, so no
-    /// worktree stands for it.
-    private var worktreeKey: String? {
-        guard ref.utf8.count == 40, ref.utf8.allSatisfy({ hexValue($0) != nil }) else { return nil }
-        return "\(owner)/\(repo)@\(ref.lowercased())"
+    /// This link's commit, in lower case as git prints it. Nil unless the ref is a full commit: a tag or a branch
+    /// moves, so no checkout stands for it.
+    private var commit: String? {
+        ref.utf8.count == 40 && ref.utf8.allSatisfy({ hexValue($0) != nil }) ? ref.lowercased() : nil
+    }
+
+    /// The path of this link's file on this Mac, or nil when it has none ({@link CodeLink.localSource}).
+    func localFile(clones: String, local: String, worktrees: String = "", own: String = "") -> String? {
+        localSource(clones: clones, local: local, worktrees: worktrees, own: own)?.path
     }
 
     /// Find the local file for the editor buttons when a preview opens, again on press, and on a click.
     ///
-    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere: the Note or
+    /// A page may name a path inside a checkout. Only dw can name a dependency elsewhere: the Note or
     /// page the link was read from first (`own`, issue 176), then the last pair given for the file (`local`). Such
     /// a row (an explicit working copy for the file) decides alone. Without one, the first folder that
-    /// gives the file decides, in this order: the folder of a linked worktree that has the link's commit
-    /// checked out (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository
-    /// (`clones.tsv`), which may be on another commit. A folder gives the file only when it is a regular
-    /// file inside the folder, symlinks resolved, that can be read, so a worktree that is gone, that lacks the
-    /// file or whose file cannot be read leaves the link the clone's file. A row's file is not asked whether it
-    /// can be read: the row decides alone, and the editor's launcher is not started for a file that cannot.
+    /// gives the file decides, in this order: the checkouts that have or hold the link's commit, as `dw` ordered them
+    /// (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository (`clones.tsv`), which may be
+    /// on another branch. A row of a checkout counts while its folder still has what the row names checked out, or the
+    /// link's own commit: a worktree that took another branch is passed over (issue 216). A folder gives the file only
+    /// when it is a regular file inside the folder, symlinks resolved, that can be read, so a worktree that is gone, that
+    /// lacks the file or whose file cannot be read leaves the link the next folder's. A `--local` file is not asked whether
+    /// it can be read: its row decides alone, and the editor's launcher is not started for a file that cannot.
     ///
     /// @param clones - The text of `explain/code/clones.tsv`: `<owner>/<repo>`, a tab and the clone's folder.
     /// @param local - The text of `explain/code/local.tsv`: the link's key, a tab and the file.
-    /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab and the worktree's folder.
-    ///   Empty when no worktree was listed.
+    /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab, a checkout's folder, a
+    ///   tab and what it has checked out ({@link GitCheckout.head}). Empty when no checkout was listed.
     /// @param own - The text of the table of the Note or page the link was read from ({@link codeLocalTable}): the
     ///   link's key, a tab and the file. Empty when that Note or page gave no pair.
-    /// @returns The file's absolute path; nil when no table has a row, or no folder gives the file.
-    func localFile(clones: String, local: String, worktrees: String = "", own: String = "") -> String? {
-        func lookup(_ rows: String, key: String) -> String? {
-            for row in rows.split(separator: "\n") {
-                let fields = row.split(separator: "\t", maxSplits: 1)
-                if fields.count == 2, fields[0] == key, fields[1].hasPrefix("/") { return String(fields[1]) }
+    /// @returns The file and its folder; nil when no table has a row, or no folder gives the file.
+    func localSource(clones: String, local: String, worktrees: String = "", own: String = "") -> CodeLinkFile? {
+        /// The fields after the key of every row with this key whose first one is an absolute path
+        func rows(_ table: String, key: String) -> [[String]] {
+            table.split(separator: "\n").compactMap { row in
+                let fields = row.split(separator: "\t").map(String.init)
+                return fields.count > 1 && fields[0] == key && fields[1].hasPrefix("/") ? Array(fields.dropFirst()) : nil
             }
-            return nil
         }
         /// The path of `target` once symlinks are resolved, when it is a regular file (and, with a `folder`, lies inside it)
         func regularFile(_ target: URL, inside folder: URL? = nil) -> String? {
@@ -366,14 +433,23 @@ extension CodeLink {
             return (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? file.path : nil
         }
 
-        if let dependency = lookup(own, key: key) ?? lookup(local, key: key) { return regularFile(URL(fileURLWithPath: dependency)) }
-        // The worktree that has the link's commit checked out holds the file the page means; the clone may be on another commit, so it is asked only when the worktree gives none
-        let folders = [worktreeKey.flatMap { lookup(worktrees, key: $0) }, lookup(clones, key: "\(owner)/\(repo)")].compactMap { $0 }
-        for folder in folders {
+        /// The link's file in a checkout, when it can be read
+        func file(in folder: String) -> String? {
             let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
-            if let file = regularFile(root.appendingPathComponent(path), inside: root), FileManager.default.isReadableFile(atPath: file) { return file }
+            return regularFile(root.appendingPathComponent(path), inside: root).flatMap { FileManager.default.isReadableFile(atPath: $0) ? $0 : nil }
         }
-        return nil
+
+        if let dependency = (rows(own, key: key) + rows(local, key: key)).first?[0] {
+            return regularFile(URL(fileURLWithPath: dependency)).map { CodeLinkFile(path: $0, folder: nil, isOnTheLinksBranch: false) }
+        }
+        // A checkout on the link's branch holds the file the page means
+        for row in commit.map({ rows(worktrees, key: "\(owner)/\(repo)@\($0)") }) ?? [] where row.count > 1 {
+            guard let checkout = GitCheckout(folder: row[0]), checkout.head == row[1] || checkout.commit == commit else { continue }
+            if let file = file(in: row[0]) { return CodeLinkFile(path: file, folder: row[0], isOnTheLinksBranch: true) }
+        }
+        // The clone may be on another branch: asked last
+        guard let clone = rows(clones, key: "\(owner)/\(repo)").first?[0], let file = file(in: clone) else { return nil }
+        return CodeLinkFile(path: file, folder: clone, isOnTheLinksBranch: false)
     }
 }
 
