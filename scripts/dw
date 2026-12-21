@@ -4170,14 +4170,18 @@ code_gen() {
 # that outlives the leader). Exit 124 when it was ended so, else the command's own status.
 # Ended itself (INT, TERM or HUP), it passes TERM on and stays until the command's group is gone, KILLs what is left
 # of it after 1 s, and exits 130: whoever ended it cannot reach that group (go_checks KILLs a late check's group, this
-# process among it, 2 s after its TERM)
+# process among it, 2 s after its TERM).
+# Inside a prepared step (DW_WAIT_OWNER set, as the step's own looks read it) the command stays in the step's process
+# group instead: the step's end KILLs that group 100 ms after its TERM, code_limited among it, before the clean-up
+# above, and a group of its own would leave the command running (issue 193). There its time limit ends the command
+# alone, and the step's end what the command started
 code_limited() {
   perl -e '
     use strict; use warnings; use Time::HiRes ();
     my ($limit, @command) = @ARGV;
     my $pid = fork();
     defined $pid or exit 125;
-    if (!$pid) { setpgrp(0, 0); exec { $command[0] } @command; exit 127 }
+    if (!$pid) { setpgrp(0, 0) unless $ENV{DW_WAIT_OWNER}; exec { $command[0] } @command; exit 127 }
     my $timed_out = 0;
     my $term_sent_at = 0;
     # Wait until no process is left in the group of the command, and KILL the group at UNTIL (Time::HiRes::time). kill 0
