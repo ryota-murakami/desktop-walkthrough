@@ -521,9 +521,14 @@ final class ActingCheck {
         w7.equal(bordersOnScreen, 0, "border windows on screen while typing")
         w7.equal(hud.stopButton.isHidden, true, "stop button hidden while typing")
         w7.equal(exists(demonstrationPath), false, "approval after typing")
-        // Act: the draft is gone
+        // Act: the draft is gone, and a new approval. The box looks at an edit a moment later (on the main queue), and
+        // only that look drops typing; a refresh that ran first read the approval while typing stood and ended it (issue
+        // 168: W7, W11 and W207 in 3 of 30 runs on hosted Macs, run 50774242153). The look at the typing flag is taken
+        // before the approval, and a refresh right after it stands for a tick that comes before the box's own look
         boxText("")
+        hud.updateTypingFlag()
         Session.act()
+        hud.refresh()
         let back = reach { !exists(typingPath) && self.hud.lastMode == "running" && !self.hud.actingLabel.isHidden && self.hud.borderTarget == 1 }
         // Read the box before another fade tick can hide why an unfocused Draft held typing (issue 98).
         let release = "typing file: \(exists(typingPath)), mode \(hud.lastMode), plate hidden: \(hud.actingLabel.isHidden), border wanted: \(hud.borderTarget)"

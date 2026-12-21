@@ -541,7 +541,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private lazy var nextButton = IconButton(symbol: "chevron.right", label: "次の解説", pointSize: 12, target: self, action: #selector(nextTapped))
     private lazy var zoomOut = IconButton(symbol: "minus", label: "文字を小さく", pointSize: 12, target: self, action: #selector(zoomOutTapped))
     private lazy var zoomIn = IconButton(symbol: "plus", label: "文字を大きく", pointSize: 12, target: self, action: #selector(zoomInTapped))
-    private lazy var closeButton = IconButton(symbol: "xmark", label: "解説を閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
+    private lazy var closeButton = IconButton(symbol: "xmark", label: NavigationRule.closeExplainer, pointSize: 12, target: self, action: #selector(closeTapped))
     private let handles: [EdgeResizeHandle] = [
         EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),

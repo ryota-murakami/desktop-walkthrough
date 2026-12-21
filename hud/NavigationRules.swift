@@ -52,6 +52,8 @@ enum NavigationRule {
     static let codeFailure = "コードを読み込めませんでした。上のパスを押すと GitHub で開きます"
     static let moreNote = "↓ 続きがあります"
     static let openNote = "メモを開く"
+    /// The Explainer panel's close button: the next move on its last and only page, which have no next page.
+    static let closeExplainer = "解説を閉じる"
     static let stopPending = "停止中…"
     static let resendStop = "停止を再送"
     static let stopping = "停止を送信中です。もう一度押すと再送します"
@@ -98,6 +100,7 @@ enum NavigationRule {
         let mirror = NavigationAnswer.control("bubble.left.and.text.bubble.right", "ミラーを表示／隠す")
         let stop = NavigationAnswer.control("停止", "エージェントを停止")
         let nextPage = NavigationAnswer.control("chevron.right", "次の解説")
+        let closePanel = NavigationAnswer.control("xmark", closeExplainer)
         let github = NavigationAnswer.control("<path>", "<path>、GitHub で開く")
         let message = NavigationAnswer.words("Enter")
         switch surface {
@@ -151,8 +154,12 @@ enum NavigationRule {
                 .init("last", .words("<page>/<total> <title>"), .control("chevron.left", "前の解説")),
                 .init("single", .words("1/1 <title>"), .words("次へ")),
                 .init("allRead", .words("<read>/<total>"), .words("次へ")),
+                // A page shown as its source says why; where no next page follows (the last and the only page), the
+                // move the panel offers is its close button (issue 177)
                 .init("renderError", .words("この図は描けませんでした。下は元の文です"), nextPage),
+                .init("renderErrorLast", .words("この図は描けませんでした。下は元の文です"), closePanel),
                 .init("librariesMissing", .words("表示の部品が足りないため、文のまま表示しています"), nextPage),
+                .init("librariesMissingLast", .words("表示の部品が足りないため、文のまま表示しています"), closePanel),
                 .init("closed", hidden, .control("book", "解説パネルを表示／隠す")),
                 .init("coveredByApp", hidden, .control("book", "解説パネルを表示／隠す")),
                 .init("cleared", hidden, hidden),
