@@ -98,12 +98,16 @@ func codeLinkTests(_ report: TestReport) {
 
     // Value: protects=only the local file the agent named, the file of the worktree that has the link's commit checked
     //   out, or a file inside the clone opens, in that order, so a link at a pull request's commit opens the pull
-    //   request's version of the file and not the main checkout's;
-    //   fails_when=a missing, non-regular or symlinked outside file gets a button; a worktree row is ignored, comes
-    //   before `local.tsv`, stands for a branch, a tag or another commit, is looked up by the commit in upper case
-    //   as written; or a worktree whose file leaves its folder falls back to the clone;
+    //   request's version of the file and not the main checkout's; a worktree that gives no file (its folder is
+    //   gone, or its file leaves the folder) leaves the link the clone's file, and no file opens from outside its
+    //   folder through a symlink;
+    //   fails_when=a link with no row, a file `local.tsv` names that is no regular file, or a file that leaves its
+    //   folder through a symlink gets a button when no other folder gives its file; a worktree row is ignored, comes
+    //   before `local.tsv`, stands for a branch, a tag or another commit, or is not looked up by the commit in upper
+    //   case as written; a worktree whose folder is gone, or whose file leaves its folder, leaves the link no file
+    //   while the clone has one;
     //   no_claim=the cache was populated by dw
-    report.test("U482", "explicit dependencies take precedence, then the worktree that has the link's commit, then the clone, and each stays inside its folder") { expect in
+    report.test("U482", "explicit dependencies take precedence, then the worktree that has the link's commit, then the clone, which also gives the file when the worktree gives none; each file stays inside its folder") { expect in
         // Arrange
         let files = FileManager.default
         let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
@@ -111,6 +115,7 @@ func codeLinkTests(_ report: TestReport) {
         let source = clone.appendingPathComponent("a b.swift")
         let tree = base.appendingPathComponent("task-branch")
         let treeSource = tree.appendingPathComponent("a b.swift")
+        let removedTree = base.appendingPathComponent("removed-task-branch")
         let dependency = base.appendingPathComponent("vendor.swift")
         defer { try? files.removeItem(at: base) }
         try? files.createDirectory(at: clone, withIntermediateDirectories: true)
@@ -124,7 +129,7 @@ func codeLinkTests(_ report: TestReport) {
         let clones = "acme/shop\t\(clone.path)\n"
         let local = "acme/shop@v1:a b.swift\t\(dependency.path)\n"
         let worktrees = "acme/shop@\(commit)\t\(tree.path)\n"
-        // Act
+        // Act: every file is a regular file inside its folder; the last row names a worktree that was removed
         let ordinary = link.localFile(clones: clones, local: "", worktrees: "")
         let explicit = link.localFile(clones: clones, local: local, worktrees: "")
         let inTree = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
@@ -132,10 +137,15 @@ func codeLinkTests(_ report: TestReport) {
         let explicitOverTree = atCommit.localFile(clones: clones, local: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n", worktrees: worktrees)
         let ofAnotherCommit = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(String(repeating: "f", count: 40))\t\(tree.path)\n")
         let atBranch = link.localFile(clones: clones, local: "", worktrees: "acme/shop@v1\t\(tree.path)\n")
-        try? files.removeItem(at: source)
-        try? files.createSymbolicLink(at: source, withDestinationURL: dependency)
+        let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\n")
+        // Act: the worktree's file leaves its folder (a symlink to a file outside it), the clone's is still a regular file
         try? files.removeItem(at: treeSource)
         try? files.createSymbolicLink(at: treeSource, withDestinationURL: dependency)
+        let treeFileLeaves = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
+        // Act: the clone's file leaves its folder too
+        try? files.removeItem(at: source)
+        try? files.createSymbolicLink(at: source, withDestinationURL: dependency)
+        let bothFilesLeave = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
         // Assert
         expect.equal(ordinary, source.path, "clone")
         expect.equal(explicit, dependency.path, "dependency")
@@ -144,9 +154,11 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(explicitOverTree, dependency.path, "dependency before the worktree")
         expect.equal(ofAnotherCommit, source.path, "a worktree row for another commit leaves the clone")
         expect.equal(atBranch, source.path, "a worktree row never stands for a branch or a tag")
+        expect.equal(ofRemovedTree, source.path, "a worktree whose folder is gone leaves the clone's file")
+        expect.equal(treeFileLeaves, source.path, "a worktree file that leaves its folder leaves the clone's file")
+        expect.equal(bothFilesLeave, nil, "a worktree file and a clone file that both leave their folders give no file")
         expect.equal(link.localFile(clones: "", local: "", worktrees: ""), nil, "no clone")
         expect.equal(link.localFile(clones: clones, local: "", worktrees: ""), nil, "escaping symlink")
-        expect.equal(atCommit.localFile(clones: clones, local: "", worktrees: worktrees), nil, "a worktree file that leaves its folder is refused, and the clone is not asked")
         expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n", worktrees: ""), nil, "directory")
     }
 
