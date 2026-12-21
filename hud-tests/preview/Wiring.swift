@@ -1282,9 +1282,9 @@ final class PreviewCheck {
             startOver()
             let wired = explainer.onCodeLink
             var handed: [String] = []
-            explainer.onCodeLink = { href, box, values, source in
+            explainer.onCodeLink = { href, box, values, source, pressed in
                 handed.append("\(href ?? "no link") \(box)")
-                wired?(href, box, values, source)
+                wired?(href, box, values, source, pressed)
             }
             // Act: the page posts Board.tsx#L289-L307 with a top and a height at the end of the number range
             explainer.evaluate("""
@@ -1426,7 +1426,7 @@ final class PreviewCheck {
             let link = CodeLink(owner: "acme", repo: "shop", ref: Fixture.commit, path: "src/board/Card.tsx", lines: 1...2)
             let frame = NSRect(x: visible.minX + 40, y: visible.minY + 40, width: 420, height: 120)
             let content = CodePreviewContent(link: link, anchor: frame, text: "const a = 1\nconst b = 2\n", open: 1...2, marked: 1...2,
-                                             notice: nil, note: nil, isValuesNote: false, values: [:], valueSource: nil, mayArrive: false)
+                                             notice: nil, note: nil, isValuesNote: false, values: [:], valueSource: nil)
             // Act: load fails with code.html missing
             probe.present(content, at: frame, forward: false)
             let closedOnFailure = reach(within: 5) { closes == 1 && !probe.panel.isVisible && probe.content == nil }

@@ -1,6 +1,6 @@
 // Unit tests of hud/CodePreviewRules.swift: which link is a code link and what it opens (U26 to U29),
 // which editor opens it and from which file (U480 to U482), which editor a click on it opens (U488),
-// what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45), which rows it opens on
+// what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45, U500), which rows it opens on
 // (U46 to U49), its size (U50 to U54), its place beside the explainer (U55 to U64), the rarer cases of a
 // pointer at rest (U65 to U68), which box of a link is taken from a page's message (U69 and U70), a
 // selection drag held in a preview (U78 to U81), whether its release pins the preview (U82 and U83), when
@@ -203,14 +203,13 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n", worktrees: ""), nil, "directory")
     }
 
-    // Value: protects=a click on a code link opens the first editor the link's Code preview lists, and every other click
-    //   opens GitHub as before: the click is for the link the page reported under the pointer, for its own file and lines
-    //   (for its whole file when it names no lines: the link the manual asks for at every mention of a file), when that
-    //   file is on this Mac, the preview shows the link's code and a supported editor runs; a link that carries the
-    //   values of a page's values block (its `@` header names the link's file) is the same link for the click;
-    //   fails_when=a click opens an editor for a link with no local file, for a link whose preview shows a notice in place
-    //   of its code (the panel says the click opens GitHub), with only TextEdit running, for a pull request, for another
-    //   link than the one under the pointer (another repository at its commit, path and lines, another commit, another
+    // Value: protects=a click on a code link opens the first of the editors that run, and every other click opens GitHub:
+    //   the click is for the link the page reported, for its own file and lines (for its whole file when it names no
+    //   lines: the link the manual asks for at every mention of a file), when that file is on this Mac and a supported
+    //   editor runs; a link that carries the values of a page's values block (its `@` header names the link's file) is the
+    //   same link for the click; the link's own URL, which the second row of a notice asks with, gets the same answer;
+    //   fails_when=a click opens an editor for a link with no local file, with only TextEdit running, for a pull request,
+    //   for another link than the one reported (another repository at its commit, path and lines, another commit, another
     //   file at its lines), for other lines of its file, or for the URL WebKit resolved from a link with ".." that the
     //   hover reader refused (no link under the pointer); or the editor is not the first button: the last one used comes
     //   first, else VS Code, as the buttons list them; or a link to a whole file opens GitHub, or takes the click on a link
@@ -221,7 +220,8 @@ func codeLinkTests(_ report: TestReport) {
     //   values, and neither has W68's or P20's: a click that compared the whole link (CodeLink's == counts its values,
     //   U155) passed every case;
     //   seam=none;
-    //   no_claim=that the editor starts, and that a page's click reaches this function (W68 checks both)
+    //   no_claim=that the editor starts, that a page's click reaches this function, and that the click does not wait for
+    //   the kept code (W68 and W71 check them)
     report.test("U488", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
         // Arrange
         let boardUrl = "\(base)/src/board/Board.tsx#L289-L307"
@@ -229,9 +229,9 @@ func codeLinkTests(_ report: TestReport) {
         let boardFile = "/Users/me/worktrees/shop/src/board/Board.tsx"
         let both = ["com.microsoft.VSCode", "com.jetbrains.PhpStorm", "com.apple.TextEdit"]
         // What one click opens: the editor's name, or "GitHub" when the surface opens the URL
-        func opens(_ url: String, under link: CodeLink?, file: String? = boardFile, showsCode: Bool = true,
+        func opens(_ url: String, under link: CodeLink?, file: String? = boardFile,
                    running ids: [String] = both, last: String? = "com.jetbrains.PhpStorm") -> String {
-            codeLinkClickEditor(url: url, link: link, localFile: file, showsCode: showsCode, running: ids, last: last)?.name ?? "GitHub"
+            codeLinkClickEditor(url: url, link: link, localFile: file, running: ids, last: last)?.name ?? "GitHub"
         }
         // Act
         let rows: [(what: String, found: String, expected: String)] = [
@@ -244,7 +244,7 @@ func codeLinkTests(_ report: TestReport) {
             // values block gives it, and the URL clicked carries none
             ("a link that carries the values of a page's values block", opens(boardUrl, under: board?.withValues([290: "count = 1"], source: .run)), "PhpStorm"),
             ("no local file", opens(boardUrl, under: board, file: nil), "GitHub"),
-            ("the preview shows a notice in place of the link's code", opens(boardUrl, under: board, showsCode: false), "PhpStorm"),
+            ("the link's own URL, as a notice asks", opens(board?.url ?? "", under: board), "PhpStorm"),
             ("only TextEdit runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit"]), "GitHub"),
             ("nothing runs", opens(boardUrl, under: board, running: []), "GitHub"),
             ("a pull request", opens("https://github.com/acme/shop/pull/12", under: board), "GitHub"),
@@ -445,18 +445,18 @@ func codeEntryTests(_ report: TestReport) {
         expect.equal(names, [true, true, false, false, false, false, false, false, false, false], "names taken as a kept file's")
     }
 
-    // Value: protects=each reason a file shows no code has its own first row, in the reader's language, and
-    //   every notice ends with the row that says the link still works; only "not read yet" and "could not be
-    //   read" wait for the code to arrive;
-    //   fails_when=a status falls through to the wrong row (an empty file reported as unreadable), or a preview
-    //   keeps re-reading the index for a file that will never have code;
-    //   no_claim=how the rows are drawn (packages/codepreview tests the page)
-    report.test("U32", "a link whose code cannot be shown says why in two rows, and only a link that may still get its code waits for it") { expect in
+    // Value: protects=each reason a file shows no code has its own first row, in the reader's language, and the second row
+    //   says what a click does: it names the editor the click opens, in the words of that editor's button, or GitHub;
+    //   fails_when=a status falls through to the wrong row (an empty file reported as unreadable), or the second row says
+    //   GitHub for a click that opens an editor (issue 215);
+    //   no_claim=how the rows are drawn (packages/codepreview tests the page), and which editor a click opens (U488)
+    report.test("U32", "a link whose code cannot be shown says why, and then what a click opens") { expect in
         // Arrange
         let statuses: [String?] = ["missing", "not-a-file", "unread", "too-large", "empty", "binary", "not-utf8", nil, "a-status-of-a-later-dw"]
         // Act
         let rows = statuses.map { CodePreviewNotice.first(status: $0) }
-        let waits = statuses.map { CodePreviewNotice.mayArrive(status: $0) }
+        let hints = [nil] + CodeEditor.supported.map(Optional.some)
+        let seconds = hints.map { CodePreviewNotice.second(editor: $0) }
         // Assert
         expect.equal(rows, [
             "このコミットに、このファイルはありません",
@@ -469,9 +469,16 @@ func codeEntryTests(_ report: TestReport) {
             "このリンクのコードは、まだ取り込まれていません",
             "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）",
         ], "first rows")
-        expect.equal(CodePreviewNotice.second, "リンクをクリックすると GitHub で開きます", "second row")
+        expect.equal(seconds, [
+            "リンクをクリックすると GitHub で開きます",
+            "リンクをクリックすると VS Code で開きます",
+            "リンクをクリックすると Zed で開きます",
+            "リンクをクリックすると Cursor で開きます",
+            "リンクをクリックすると Devin Desktop で開きます",
+            "リンクをクリックすると WebStorm で開きます",
+            "リンクをクリックすると PhpStorm で開きます",
+        ], "second rows: no editor, then each supported one")
         expect.equal(CodePreviewNotice.pastEnd(fileLines: 581), "この行はファイルにありません（全 581 行）", "row over code whose linked lines are past the end")
-        expect.equal(waits, [false, false, true, false, false, false, false, true, false], "notices that wait for the code")
     }
 
     // Value: protects=the rows a preview opens on are counted as its page cuts them: at each line feed, a last
@@ -489,7 +496,7 @@ func codeEntryTests(_ report: TestReport) {
     }
 }
 
-/// U34 to U45: when the unpinned preview shows and when it closes.
+/// U34 to U45 and U500: when the unpinned preview shows and when it closes.
 func codePreviewHoverTests(_ report: TestReport) {
     let onBoardLink = CGPoint(x: 1190, y: 609)
     let onParserLink = CGPoint(x: 1180, y: 409)
@@ -693,6 +700,39 @@ func codePreviewHoverTests(_ report: TestReport) {
         expect.equal(afterClosing, [.none, .none, .none], "after the reader closed it, the pointer still on the link")
         expect.equal(back, .none, "back on the link")
         expect.equal(backAndWaited, .show(boardLink, anchor: CGRect(x: 1100, y: 600, width: 180, height: 18)), "0.30 s after coming back")
+    }
+
+    // Value: protects=issue 218: after a press on a link its preview stays away while the pointer stays on the link, whether
+    //   the pointer had rested on it before or the link came under it with the press; it shows again after the pointer left
+    //   the link and came back, and a press on one link leaves the wait of another alone;
+    //   fails_when=the press counts as the pointer's arrival on the link and its preview opens 0.3 s later, over the editor
+    //   the click opened; or a pressed link never shows its preview again;
+    //   why_new=U43 closes a preview that was on screen; a press can come before any preview, on a link no tick has seen;
+    //   seam=none;
+    //   no_claim=that the page reports a press (packages/codepreview) and that the HUD hands it here (W72)
+    report.test("U500", "after a press on a link its preview stays away until the pointer has left the link and come back") { expect in
+        // Arrange
+        var arrived = CodePreviewHover(), underAPointerAtRest = CodePreviewHover(), another = CodePreviewHover()
+        func on(_ hover: inout CodePreviewHover, _ now: Double) -> CodePreviewStep {
+            hover.step(now: now, point: onBoardLink, link: (boardLink, boardAnchor), unpinned: nil, pinned: [])
+        }
+        func off(_ hover: inout CodePreviewHover, _ now: Double) -> CodePreviewStep {
+            hover.step(now: now, point: CGPoint(x: 200, y: 200), link: nil, unpinned: nil, pinned: [])
+        }
+        // Act: the pointer came to the link 0.1 s before the press; then it leaves and comes back
+        let afterArrival = [on(&arrived, 100.0), { arrived.press(boardLink); return on(&arrived, 100.1) }(), on(&arrived, 100.4), on(&arrived, 109.0)]
+        let afterReturn = [off(&arrived, 109.1), on(&arrived, 109.2), on(&arrived, 109.5)]
+        // Act: no tick has seen the link before the press (a scroll brought it under the pointer)
+        let atRest = [off(&underAPointerAtRest, 100.0), { underAPointerAtRest.press(boardLink); return on(&underAPointerAtRest, 100.1) }(), on(&underAPointerAtRest, 100.5)]
+        // Act: a press on another link, then a rest on this one
+        another.press(parserLink)
+        let otherLink = [on(&another, 100.0), on(&another, 100.3)]
+        // Assert
+        let shown = CodePreviewStep.show(boardLink, anchor: CGRect(x: 1100, y: 600, width: 180, height: 18))
+        expect.equal(afterArrival, [.none, .none, .none, .none], "each tick after a press on a link the pointer had come to")
+        expect.equal(afterReturn, [.none, .none, shown], "the ticks after the pointer left the link and came back for 0.3 s")
+        expect.equal(atRest, [.none, .none, .none], "each tick after a press on a link no tick had seen")
+        expect.equal(otherLink, [.none, shown], "a rest of 0.3 s on a link after a press on another one")
     }
 
     // Value: protects=B6: with one preview open, 0.3 s on a second code link asks for that link in the same

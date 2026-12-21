@@ -423,7 +423,7 @@ extension ActingCheck {
             let frame = NSRect(x: 400, y: 330, width: 600, height: 230)
             let link = CodeLink(owner: "acme", repo: "shop", ref: "abc1234567890", path: "src/Order.swift", lines: 1...2)
             let code = CodePreviewContent(link: link, anchor: frame, text: "let total = 100\nprint(total)\n", open: 1...2,
-                marked: 1...2, notice: nil, note: nil, isValuesNote: false, values: [:], valueSource: nil, mayArrive: false)
+                marked: 1...2, notice: nil, note: nil, isValuesNote: false, values: [:], valueSource: nil)
             var closed = 0
             preview.onClose = { panel in closed += 1; panel.dismiss() }
             publish(codePagePath, "<!doctype html><body></body>")
@@ -449,8 +449,8 @@ extension ActingCheck {
             spin(4.1)
             expect.equal(closed, 0, "old failure cannot close a replacement")
             let notice = CodePreviewContent(link: link, anchor: frame, text: "", open: 1...2, marked: nil,
-                notice: [CodePreviewNotice.first(status: "missing"), CodePreviewNotice.second], note: nil,
-                isValuesNote: false, values: [:], valueSource: nil, mayArrive: false)
+                notice: [CodePreviewNotice.first(status: "missing"), CodePreviewNotice.second(editor: nil)], note: nil,
+                isValuesNote: false, values: [:], valueSource: nil)
             preview.present(notice, at: frame, forward: true)
             expect.equal(reach { preview.isDrawn }, true, "notice painted")
             expect.equal(page(window, "document.body.innerText").contains("このコミットに、このファイルはありません"), true, "missing file")

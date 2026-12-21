@@ -254,8 +254,8 @@ struct CodeEditor {
 
     /// The supported editors among the running apps, the one used last first. CodePreviews reads the list when
     /// a preview opens, for its buttons, and again at a click on a code link: the first button and the click name
-    /// the same editor unless another editor came to the front, or started or quit, while the preview stayed open
-    /// (pinned, or under a pointer at rest).
+    /// the same editor unless another editor came to the front, or started or quit, while a preview of code stayed
+    /// open (pinned, or under a pointer at rest). A preview that shows a notice reads the list at every refresh.
     static func running(_ ids: [String], last: String?) -> [CodeEditor] {
         var editors = supported.filter { ids.contains($0.bundleID) }
         if let index = editors.firstIndex(where: { $0.bundleID == last }) {
@@ -276,33 +276,28 @@ struct CodeEditor {
     }
 }
 
-/// The editor a click on a code link opens, or nil when the click opens the link in the browser as before.
+/// The editor a click on a code link opens, or nil when the click opens the link in the browser.
 ///
-/// Why it exists: a click on a code link of a page or a Note opened GitHub, and only a press on an editor
-/// button of the link's Code preview opened the editor. The click now takes the reader to the same editor
-/// and file, when the preview shows the link's code: a preview that shows a notice in its place says that a
-/// click opens GitHub ({@link CodePreviewNotice.second}). Called by {@link CodePreviews.openLinkInEditor},
-/// which does every read (the link under the pointer, its local file, what its preview shows, the running
-/// apps) and the opening, for the surface that asks it first ({@link Explainer.openInEditor},
-/// {@link NotePopup.openInEditor}).
+/// Why it exists: a click on a code link takes the reader to the link's file in the editor whenever that file is
+/// on this Mac and an editor runs, at any moment: also before `dw` kept the link's code, and for a file whose code
+/// the Code preview does not show (issue 215). The click and the preview's notice, whose second row says what a
+/// click does ({@link CodePreviewNotice.second}), both ask this function ({@link CodePreviews.clickEditor}), which
+/// does every read: the link, its local file and the running apps.
 ///
-/// The click counts only for the link the page reported under the pointer, and only when the URL clicked
-/// names the same file and lines. WebKit hands over a URL with `..` already resolved, which
+/// The click counts only for the link the page reported under the pointer or at the press, and only when the URL
+/// clicked names the same file and lines. WebKit hands over a URL with `..` already resolved, which
 /// {@link parseCodeLink} refuses as the page wrote it: without the match, a click on
 /// `blob/main/a/../b.ts` would arrive as `blob/main/b.ts`.
 ///
-/// @param url - The URL clicked, as WebKit gives it.
-/// @param link - The code link the page reported under the pointer; nil when it reported none.
+/// @param url - The URL clicked, as WebKit gives it; for a notice, the link's own ({@link CodeLink.url}).
+/// @param link - The code link the page reported; nil when it reported none.
 /// @param localFile - That link's file on this Mac ({@link CodeLink.localFile}); nil when it has none.
-/// @param showsCode - True when the link's Code preview shows its code; false when it shows a notice in
-///   its place ({@link CodePreviewContent.notice}).
 /// @param ids - The bundle ids of the running apps.
 /// @param last - The bundle id of the editor the reader used last ({@link lastCodeEditor}).
-/// @returns The first editor of the list the Code preview's buttons show ({@link CodeEditor.running}); nil
-///   when the click opens the browser: no such link, no local file, a preview that shows a notice, no
-///   supported editor running, or a URL that is not that link.
-func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, showsCode: Bool, running ids: [String], last: String?) -> CodeEditor? {
-    guard let link, localFile != nil, showsCode, let clicked = parseCodeLink(url),
+/// @returns The first of the editors that run ({@link CodeEditor.running}); nil when the click opens the browser:
+///   no such link, no local file, no supported editor running, or a URL that is not that link.
+func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, running ids: [String], last: String?) -> CodeEditor? {
+    guard let link, localFile != nil, let clicked = parseCodeLink(url),
           clicked.key == link.key, clicked.lines == link.lines else { return nil }
     return CodeEditor.running(ids, last: last).first
 }
@@ -567,8 +562,10 @@ func codeLineCount(_ text: String) -> Int {
 /// The two rows a preview shows in place of code it cannot show, and the row over code whose linked
 /// lines are not in the file.
 enum CodePreviewNotice {
-    /// The second row of every notice: the link itself still works.
-    static let second = "リンクをクリックすると GitHub で開きます"
+    /// The second row of every notice: what a click on the link does now.
+    ///
+    /// @param editor - The editor the click opens ({@link codeLinkClickEditor}); nil when it opens GitHub.
+    static func second(editor: CodeEditor?) -> String { "リンクをクリックすると \(editor?.name ?? "GitHub") で開きます" }
 
     /// The first row.
     ///
@@ -585,12 +582,6 @@ enum CodePreviewNotice {
         default: return "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"
         }
     }
-
-    /// True when the code may still arrive: `dw` was still reading when the reader came to the link,
-    /// or a later `dw explain` reads the file after all.
-    ///
-    /// @param status - The entry's status; nil when there is no entry.
-    static func mayArrive(status: String?) -> Bool { status == nil || status == "unread" }
 
     /// The row over the code when the linked lines are past the end of the file.
     ///
@@ -647,8 +638,8 @@ enum CodePreviewStep: Equatable {
 /// Why it exists: the preview follows where the pointer rests, and that must be answerable without
 /// a screen or a clock ("the pointer left 0.37 s ago: is it still there?"). A link's preview shows
 /// once per stay on the link, so a preview the reader closed does not come back under a pointer
-/// that never left. Owned by {@link CodePreviews}, which calls {@link CodePreviewHover.step} on the
-/// HUD's fast timer; hud-tests/unit holds each row of the table in the spec.
+/// that never left, and none comes after the reader pressed the link. Owned by {@link CodePreviews}, which calls
+/// {@link CodePreviewHover.step} on the HUD's fast timer; hud-tests/unit holds each row of the table in the spec.
 struct CodePreviewHover {
     /// The code link the pointer is on, and since when (nil: it is on none).
     private var candidate: CodeLink?
@@ -659,6 +650,14 @@ struct CodePreviewHover {
     private var lastPoint: CGPoint?
     /// Since when the pointer has been still outside the link and the preview (nil: it is on one of them).
     private var stillSince: TimeInterval?
+
+    /// The reader pressed this link: they are on their way to its file, so its preview stays away until the pointer
+    /// has left the link and comes back, whether or not the pointer rested on the link before (issue 218). Called by
+    /// {@link CodePreviews.linkChanged} for a press the page reports.
+    mutating func press(_ link: CodeLink) {
+        candidate = link
+        hasShown = true
+    }
 
     /// One tick.
     ///
