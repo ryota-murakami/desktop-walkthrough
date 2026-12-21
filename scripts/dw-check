@@ -2248,7 +2248,7 @@ fi
 another_session_table() {
   local verdicts="" words
   mkdir -p "$BRIDGE"
-  printf '%s' "$table_owner" > "$BRIDGE/owner"
+  printf '%s' "$1" > "$BRIDGE/owner"
   while IFS= read -r words; do
     [ -n "$words" ] || continue
     # shellcheck disable=SC2086
@@ -2303,13 +2303,13 @@ WORDS
 }
 table_taken() { printf '%s' "$1" | tr '|' '\n' | sed -n 's/^taken://p' | tr '\n' ',' ; }
 # Act: from sess-a with sess-b's walkthrough; from no session; from sess-a with a walkthrough of no session
-table_owner=sess-b CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-other" in_dw another_session_table
+CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-other" in_dw another_session_table sess-b
 table_other=$(table_taken "$out")
-table_owner=sess-b DW_HOME="$scratch/table-none" in_dw another_session_table
+DW_HOME="$scratch/table-none" in_dw another_session_table sess-b
 table_none_refused=$(printf '%s' "$out" | tr '|' '\n' | sed -n 's/^refused://p' | tr '\n' ',')
-table_owner="" CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-outside" in_dw another_session_table
+CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-outside" in_dw another_session_table ""
 table_outside=$(table_taken "$out")
-outside_said=$(table_owner="" CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-outside" bash -c '
+outside_said=$(CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-outside" bash -c '
   source "$1"; mkdir -p "$BRIDGE"; printf "" > "$BRIDGE/owner"; refuse_another_session say 次' _ "$scratch/dwlib" 2>&1)
 # Assert
 table_reads='explain --progress,debug status,effort,record,records,timing,handout,rules,doctor,windows,shot w-1,'
@@ -2604,16 +2604,17 @@ for rearm_case in 'message 76' 'stop 130' 'typing 75' 'newer 77'; do
   set -- $rearm_case
   rearm_way_home="$scratch/rearm-gives-way-$1"
   DW_HOME="$rearm_way_home" in_dw rearmed_wait_gives_way "$1"
-  # The second wait's own line (the first wait's message line is said once before it)
+  # The second wait's own line, said once more than before it (the first wait's message line is said once)
+  rearm_said_before=0
   case "$1" in
-    message) rearm_said="✍️ a new HUD message arrived: the --then step did not run."$'\n'*"✍️ a new HUD message arrived: the --then step did not run." ;;
+    message) rearm_said="✍️ a new HUD message arrived: the --then step did not run."; rearm_said_before=1 ;;
     stop) rearm_said="⏹ stopped by the user: the --then step did not run." ;;
     typing) rearm_said="✍️ the user is typing in the HUD: the --then step did not run." ;;
     newer) rearm_said="⏭ superseded (newer card, another walkthrough or dw end): the --then step did not run." ;;
   esac
   # Assert: the first wait ended at its message, the second with the event's status and its line, and the step never ran
-  # shellcheck disable=SC2053
-  if [[ "$out" == *"first=76 second=$2"* ]] && [[ "$out" == *$rearm_said* ]] && [ ! -e "$rearm_way_home/received" ]; then
+  if [[ "$out" == *"first=76 second=$2"* ]] && [ "$(grep -cF -- "$rearm_said" <<< "$out")" = $((rearm_said_before + 1)) ] &&
+     [ ! -e "$rearm_way_home/received" ]; then
     rearm_rows=$((rearm_rows + 1))
   else
     fail "a step armed again with --wait, then $1 during its second wait (exit $code): $out | received: $(cat "$rearm_way_home/received" 2>/dev/null)"
@@ -3053,7 +3054,7 @@ STEP
         note-place-alone) command=(note "one; two" --place a.ts:3) ;;
         note-planned-alone) command=(note "one; two" --planned "$next/meaning.md") ;;
         note-replace-form) command=(note "one; two" --step 二 --replace x) ;;
-        note-anchor-form) command=(note "one; two" --anchor 1,2) ;;
+        note-anchor-form) command=(note "one; two" --anchor "1,2") ;;
         note-width-form) command=(note "one; two" --width wide) ;;
         note-planned-replace) command=(note "one; two" --step 二 --planned "$next/meaning.md" --replace 1) ;;
         # Value: protects=issue 172: a Pause whose session's name is missing, an option in its place, is refused before
@@ -3953,7 +3954,7 @@ done
 #   then Stop, or the wait ended by KILL; 3 s bound the wait for the command's end;
 #   no_claim=git and gh themselves, which end at TERM
 step_with_a_limited_command() {
-  local end="$1" next="$scratch/limited-in-step-$1" waiter group="" i command="" gone=no
+  local end="$1" next="$scratch/limited-in-step-$1" waiter group="" i limited_pid="" gone=no
   # Arrange: this process is the HUD; the step runs code_limited, whose command ignores TERM until it is KILLed
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
@@ -3971,23 +3972,23 @@ step_with_a_limited_command() {
   answer_card "$next" ok
   for ((i = 0; i < 150; i++)); do [ -s "$next/command" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
   read -r group < "$next/bridge/acting" 2>/dev/null
-  read -r command < "$next/command" 2>/dev/null
-  if [ -z "$group" ] || [ -z "$command" ] || ! kill -0 "$waiter" 2>/dev/null; then
+  read -r limited_pid < "$next/command" 2>/dev/null
+  if [ -z "$group" ] || [ -z "$limited_pid" ] || ! kill -0 "$waiter" 2>/dev/null; then
     kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
     [ -z "$group" ] || kill -KILL -- "-$group" 2>/dev/null
-    echo "setup: group=${group:-none} command=${command:-none}"; return 1
+    echo "setup: group=${group:-none} command=${limited_pid:-none}"; return 1
   fi
   # Act: Stop, or the wait ended by KILL
   if [ "$end" = stop ]; then echo on > "$next/bridge/stop"; else kill -KILL "$waiter" 2>/dev/null; fi
   # Assert: the command is gone within 3 s
   for ((i = 0; i < 150; i++)); do
-    if ! kill -0 "$command" 2>/dev/null; then gone=yes; break; fi
+    if ! kill -0 "$limited_pid" 2>/dev/null; then gone=yes; break; fi
     /bin/sleep 0.02
   done
   # What the case could not end is ended here, so that no stand-in outlives the suite
-  kill -KILL "$command" -- "-$command" 2>/dev/null; kill -KILL -- "-$group" 2>/dev/null
+  kill -KILL "$limited_pid" -- "-$limited_pid" 2>/dev/null; kill -KILL -- "-$group" 2>/dev/null
   kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
-  echo "$end: command $command gone=$gone"
+  echo "$end: command $limited_pid gone=$gone"
   [ "$gone" = yes ]
 }
 limited_rows=0
