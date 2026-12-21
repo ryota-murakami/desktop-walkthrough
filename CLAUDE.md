@@ -61,7 +61,7 @@ After a hook edit, run `/reload-plugins` in an idle session. A fresh session pic
 | `packages/debug`, `fixtures/debug/` | `dw debug`'s IDE side as one committed Node ESM bundle (`dist/debug.mjs`): the `DebuggerBackend` seam with its `jetbrains` backend (PhpStorm's Debugger MCP Toolset over MCP), state files, values, Pause page and Note Markdown; and the stand-in IDE and Chrome its tests and `scripts/dw-check` run against |
 | `hud/` | macOS AppKit `StatusHUD` sources (`HUD`, `Bar`, `Border*`, `Acting*`, `LayoutRules`, `HIGRules`, `Mirror*`, `MirrorFocusRules`, `Answers`, `InputBox`, `InputBoxRules`, `InputAttachments`, `Explainer`, `CodePreview*`, `Caption`, `Navigation*`, `AskPrompt`, `AskNotification`, `MenuBarItem`, `Note`, `NoteRules`, `ModifierRelease`, `EditorState`, `KeyCast`, `Reading`, `Sound`, `Effects`, `Settings*`, `Controls`, `Appearance`, `PopupFrame`, `Pending`) |
 | `handout/main.swift`, `explainer/*.html`, `sounds/synth.py` | Offscreen WebKit `HandoutRenderer`, Explainer/Code preview/Note/Effects HTML templates, procedural WAV sound generator |
-| `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check`, `scripts/skill-eval.mjs`, `scripts/dw-bench` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`), verification runners, and the questions that check the manual (`fixtures/skill-evals/tasks.json`) |
+| `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check`, `scripts/skill-eval.mjs`, `scripts/dw-bench`, `scripts/gui-lock` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`), verification runners, the lock that lets one GUI check at a time use a desktop, and the questions that check the manual (`fixtures/skill-evals/tasks.json`) |
 | `hud-tests/`, `fixtures/` | Swift unit (`unit/`), acting (`acting/`), preview (`preview/`), real-pointer (`preview-pointer/`, `mirror-pointer/`), golden (`fixtures/hud-golden/`), and link (`fixtures/code-links/links.tsv`) test suites, and the program of `scripts/hud-typing-bench` (`typing-bench/`) |
 
 ## Commands
@@ -84,7 +84,7 @@ scripts/rules-live-check --runs 3                  # Real headless Claudes: one 
 scripts/delivery-live-check                        # A real, idle headless Claude gets three messages (a leading path, ordinary text and a question with an image path) and answers each; --before-first-tick: a message written before the Bridge's first look (asks a model: by hand)
 ```
 
-Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-acting-check --phase navigation`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop.
+Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `scripts/hud-acting-check --phase navigation`, `scripts/hud-preview-check`, `scripts/check --screen`) in a macOS VM or CI — never disturb the user's live desktop. Each GUI check waits for another one on the same desktop (`scripts/gui-lock`, up to `DW_GUI_LOCK_WAIT` seconds).
 
 ## Non-Negotiable Invariants
 

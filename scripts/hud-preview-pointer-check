@@ -28,7 +28,8 @@
 #       3 not checked, and nothing failed: N0, no screen session (as over ssh); N2, WebKit lays out
 #         no page for this process (it does only for the user logged in at the screen); N3, the
 #         libraries that render an explainer page are not there and could not be fetched; N4,
-#         Accessibility is not allowed for this terminal (needed to post CGEvent input)
+#         Accessibility is not allowed for this terminal (needed to post CGEvent input); N5, another
+#         GUI check held this desktop for DW_GUI_LOCK_WAIT seconds (600; scripts/gui-lock)
 set -u
 
 # The header comment above is the usage text. It is read before the folder changes below: the script
@@ -93,6 +94,13 @@ fi
 if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ]; then
   not_checked "N2, WebKit lays out no page for this process (it does only for the user logged in at the screen): run it in a logged-in macOS session. Nothing was checked"
 fi
+
+# N5: one GUI check at a time on this desktop (issue 205): wait for another to end before building anything. The
+# check's time counts from the lock
+# shellcheck source=/dev/null
+source scripts/gui-lock || exit 1
+gui_lock hud-preview-pointer-check || not_checked "N5, another GUI check runs on this desktop: $(gui_lock_holder)"
+HUD_CHECK_STARTED=$(date +%s)
 
 # S1: the compiler
 command -v swiftc >/dev/null 2>&1 \

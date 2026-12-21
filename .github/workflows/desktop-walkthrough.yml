@@ -57,7 +57,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -S warning scripts/dw-check
-          shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench
+          shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench scripts/gui-lock
 
   hud:
     name: HUD (Swift) and bash 3.2
@@ -106,7 +106,7 @@ jobs:
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
-        run: for script in dw dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        run: for script in dw dw-check check typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check gui-lock; do /bin/bash -n "scripts/$script" || exit 1; done
 
       # dw's plumbing, function by function (BSD stat and date: macOS). --strict exits 3 if any case
       # could not be set up, so a missing prerequisite fails CI instead of passing quietly

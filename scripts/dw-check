@@ -16043,7 +16043,7 @@ else
   # Arrange: copies of the three scripts beside a hud folder whose rules are not Swift
   broken="$scratch/broken-build"
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
-  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
+  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/gui-lock "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
   for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
@@ -17687,7 +17687,7 @@ if ! command -v swiftc >/dev/null 2>&1; then
 else
   ptr_broken="$ptr_dir/broken"
   mkdir -p "$ptr_broken/scripts" "$ptr_broken/hud" "$ptr_broken/hud-tests/support" "$ptr_broken/hud-tests/preview-pointer"
-  cp scripts/hud-preview-pointer-check "$ptr_broken/scripts/"
+  cp scripts/hud-preview-pointer-check scripts/gui-lock "$ptr_broken/scripts/"
   printf 'this is not Swift\n' > "$ptr_broken/hud/ActingRules.swift"
   : > "$ptr_broken/hud-tests/support/Report.swift"
   : > "$ptr_broken/hud-tests/preview-pointer/main.swift"
