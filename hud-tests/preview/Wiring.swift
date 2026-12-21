@@ -152,6 +152,8 @@ final class PreviewCheck {
         keepsClearOfTheBar()
         // The reading panels around the previews (Panels.swift: W50 to W56)
         readingPanels()
+        // A click on a code link: what it opens and when (Clicking.swift: W71 to W73)
+        clicksOnCodeLinks()
         // Last: it clears the explainer's pages and writes them back
         closesWithTheClearedPages()
         return nil

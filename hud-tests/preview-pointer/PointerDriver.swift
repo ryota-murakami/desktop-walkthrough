@@ -344,6 +344,21 @@ final class RealPointer {
         currentPosition = point
     }
 
+    /// Click where the pointer is, without one move: no page hears where the pointer is before the press.
+    ///
+    /// Why it exists: {@link RealPointer.click} moves to its target first, and a page learns the link under the pointer
+    /// from those moves. A link that a scroll or a page load brings under a pointer at rest is clicked with none
+    /// (issue 218). Called by the cases of a click with the pointer at rest.
+    func clickInPlace() {
+        let cg = toCG(currentPosition)
+        let number = nextEventNumber()
+        performOnDriver {
+            self.postMouse(.leftMouseDown, at: cg, clickState: 1, number: number)
+            usleep(60_000)
+            self.postMouse(.leftMouseUp, at: cg, clickState: 1, number: number)
+        }
+    }
+
     /// Press Command-C through the HID event tap (triggers the HUD's Carbon copyHotKey when enabled).
     func pressCommandC() {
         performOnDriver {

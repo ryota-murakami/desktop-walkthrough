@@ -244,7 +244,7 @@ func codeLinkTests(_ report: TestReport) {
             // values block gives it, and the URL clicked carries none
             ("a link that carries the values of a page's values block", opens(boardUrl, under: board?.withValues([290: "count = 1"], source: .run)), "PhpStorm"),
             ("no local file", opens(boardUrl, under: board, file: nil), "GitHub"),
-            ("the preview shows a notice in place of the link's code", opens(boardUrl, under: board, showsCode: false), "GitHub"),
+            ("the preview shows a notice in place of the link's code", opens(boardUrl, under: board, showsCode: false), "PhpStorm"),
             ("only TextEdit runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit"]), "GitHub"),
             ("nothing runs", opens(boardUrl, under: board, running: []), "GitHub"),
             ("a pull request", opens("https://github.com/acme/shop/pull/12", under: board), "GitHub"),

@@ -1,6 +1,6 @@
 // Real-pointer assertions (P1 to P4) for the Code preview (issue #17), P15 for the cursor of the HUD's edges
-// while another app is active (issue 84), and P20 for a click on a code link, which opens its file in the editor
-// (issue 202).
+// while another app is active (issue 84), P20 for a click on a code link, which opens its file in the editor
+// (issue 202), and P21 and P22 for such a click on a link that came under a pointer at rest (issue 218).
 //
 // Unlike hud-tests/preview/, none of the HUD's seams that read the pointer, the clock, the buttons or the
 // keyboard are replaced: CodePreviews reads the real pointer (NSEvent.mouseLocation), real system clock and real
@@ -56,7 +56,7 @@ private enum PointerFixture {
     static let row296 = "export const row296 = (card: Card): string => card.title.slice(0, 296)"
 }
 
-/// Runs the real-pointer scenarios P1 to P4, P15 and P20 against the live scratch HUD over the inert backdrop.
+/// Runs the real-pointer scenarios P1 to P4, P15 and P20 to P22 against the live scratch HUD over the inert backdrop.
 ///
 /// Why it exists: verifies window-server event delivery, move-then-release pinning (issue #12),
 /// left-edge drag autoscroll, Command-C hot key handling and real copy-button clicks (issue #13), and
@@ -89,7 +89,7 @@ final class PointerPreviewCheck {
         self.wantsCaptures = wantsCaptures
     }
 
-    /// Run P1 through P4 in order, then P15 and P20.
+    /// Run P1 through P4 in order, then P15 and P20 to P22.
     func run() {
         holdBackLinksAndEditors()
         guard let opened = opensPreviewWithRealPointer() else {
@@ -97,9 +97,12 @@ final class PointerPreviewCheck {
             report.notChecked("P2", "a selection dragged out of the preview and let go while moving pins it and Command-C copies the selection")
             report.notChecked("P3", "a selection dragged right then back onto the row numbers scrolls to the left edge and Command-C starts at the row's first character")
             report.notChecked("P4", "a real click on the copy button puts the linked rows on the clipboard")
-            // P15 and P20 need no open preview: P15 needs the Explainer's edge, P20 brings the pointer to the link itself
+            // P15 and P20 to P22 need no open preview: P15 needs the Explainer's edge, P20 brings the pointer to the link
+            // itself, and P21 and P22 bring a link under the pointer
             showsTheResizeCursorInTheBackground()
             clicksACodeLinkAndStartsTheEditor()
+            clicksALinkThatScrolledUnderThePointer()
+            clicksALinkThatLoadedUnderThePointer()
             return
         }
         dragsOutWhileMovingAndCopies(initialPanel: opened)
@@ -107,6 +110,8 @@ final class PointerPreviewCheck {
         clicksCopyButtonWithRealPointer()
         showsTheResizeCursorInTheBackground()
         clicksACodeLinkAndStartsTheEditor()
+        clicksALinkThatScrolledUnderThePointer()
+        clicksALinkThatLoadedUnderThePointer()
         resetState()
     }
 
@@ -623,6 +628,168 @@ final class PointerPreviewCheck {
             expect.equal(note.editors, [moved], "editors started by a real click on the link of a Note")
             expect.equal([note.page, note.note, note.header], [[], [], []], "links opened by the page, the Note's click and a preview's header")
             expect.equal(notePreviewClosed, true, "the preview of the Note's link closed by the click's mouse-down")
+        }
+    }
+
+    // MARK: a click with the pointer at rest (issue 218)
+
+    /// What one click did: the editors it started, the links it opened (the page's, a Note's and a preview's header), and
+    /// the previews on screen once the page had time to read the link under the pointer again and to open one.
+    private struct RestingClick: Equatable {
+        var editors: [EditorLaunch]
+        var opened: [String]
+        var previewsAfterwards: Int
+    }
+
+    /// Click where the pointer rests, without a move, and wait for what the click does.
+    private func clickAtRest() -> RestingClick {
+        let editors = launched.count, links = [pageOpened.count, noteOpened.count, headerOpened.count]
+        pointer.clickInPlace()
+        reach(within: 5) { self.launched.count > editors || [self.pageOpened.count, self.noteOpened.count, self.headerOpened.count] != links }
+        // A page reads the link under the pointer again 0.35 s after a scroll, and a preview opens 0.3 s after that
+        spin(1.2)
+        let opened = pageOpened.dropFirst(links[0]) + noteOpened.dropFirst(links[1]) + headerOpened.dropFirst(links[2])
+        return RestingClick(editors: Array(launched.dropFirst(editors)), opened: Array(opened),
+                            previewsAfterwards: previews.panels.filter { $0.content != nil }.count)
+    }
+
+    /// Run a script in the Explainer's page and wait for its answer (nil when it gave none within 3 s).
+    private func pageAnswer(_ script: String) -> Any? {
+        guard let web = views(WKWebView.self, in: explainer.panel.contentView).first else { return nil }
+        var answer: Any?
+        var answered = false
+        web.evaluateJavaScript(script) { value, _ in answer = value; answered = true }
+        reach { answered }
+        return answer
+    }
+
+    /// Show page `n` of the fixture as `dw explain` does: the index names it as the current page.
+    private func showPage(_ n: Int) -> Bool {
+        guard let data = FileManager.default.contents(atPath: explainIndexPath),
+              var index = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        index["current"] = n
+        guard let next = try? JSONSerialization.data(withJSONObject: index) else { return false }
+        try? next.write(to: URL(fileURLWithPath: explainIndexPath), options: .atomic)
+        return reach(within: 5) { self.explainer.shown == n }
+    }
+
+    /// Let PhpStorm run alone and name the kept Board.tsx with three rows added at its top in local.tsv, while a case runs.
+    ///
+    /// @returns The file as the HUD resolves it, and the end of it: puts back what was there.
+    private func giveBoardToPhpStorm(as name: String) -> (file: String, end: () -> Void) {
+        let table = "\(explainDir)/code/local.tsv", copy = "\(scratch)/\(name)"
+        let kept = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+        try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
+        try? "acme/shop@\(PointerFixture.commit):\(PointerFixture.boardPath)\t\(copy)\n".write(toFile: table, atomically: true, encoding: .utf8)
+        let running = previews.runningApps
+        previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil })] }
+        return (URL(fileURLWithPath: copy).resolvingSymlinksInPath().path, { [unowned self] in
+            self.previews.runningApps = running
+            for path in [table, copy] { try? FileManager.default.removeItem(atPath: path) }
+            self.clearNote()
+            self.resetState()
+        })
+    }
+
+    /// P21 (issue 218): a real click right after a scroll brought a code link under the pointer at rest.
+    private func clicksALinkThatScrolledUnderThePointer() {
+        // Value: protects=a click of the real pointer on a code link that a scroll brought under it, made at once and without
+        //   a move, starts the editor at the line the link's rows moved to, opens no link, and leaves no preview on screen;
+        //   fails_when=the HUD decides the click from the last link a pointer move or the 350 ms after a scroll reported, and
+        //   opens GitHub; or the press, or the page's next look at the link, opens a preview over the editor;
+        //   why_new=P20 clicks once the HUD holds the link; W72 hands the press to the web view in process;
+        //   seam=the page is scrolled by its own scrollIntoView; the pointer is the real one, moved onto plain text before
+        //   the scroll and never after it (RealPointer.clickInPlace); CodePreviews.runningApps lists PhpStorm alone, and
+        //   the launcher and the openers only record (holdBackLinksAndEditors);
+        //   no_claim=a scroll by the wheel, and that an editor starts
+        report.test("P21", "a click of the real pointer on a code link that a scroll just brought under it starts the editor, opens no link and leaves no preview on screen") { expect in
+            // Arrange: where the middle link of page 2 lies once it is scrolled to; the page back at its top, the pointer there
+            resetState()
+            let board = giveBoardToPhpStorm(as: "Board-scrolled-to.tsx")
+            defer {
+                _ = showPage(1)
+                board.end()
+            }
+            let shown = showPage(2)
+            let find = "[...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('src/board/Board.tsx#L300-L330'))"
+            let drawn = reach(within: 10) { self.pageAnswer("Boolean(\(find))") as? Bool == true }
+            // The HUD must hold no link right before the click: a machine that held the check up until the page had read
+            // the link again gets another try
+            var held = true
+            var click: RestingClick?
+            for _ in 0..<5 where held {
+                guard let middle = pageAnswer("(() => { const a = \(find); a.scrollIntoView({ block: 'center', behavior: 'instant' }); const b = a.getClientRects()[0]; return [b.left + b.width / 2, b.top + b.height / 2]; })()") as? [NSNumber],
+                      middle.count == 2, let web = views(WKWebView.self, in: explainer.panel.contentView).first, let window = web.window else { continue }
+                let onScreen = window.convertToScreen(web.convert(web.bounds, to: nil))
+                _ = pageAnswer("window.scrollTo({ top: 0, behavior: 'instant' })")
+                pointer.move(to: neutralBackdropPoint(), steps: 3, stepDelay: 0.01)
+                pointer.move(to: NSPoint(x: onScreen.minX + CGFloat(middle[0].doubleValue) * web.pageZoom, y: onScreen.maxY - CGFloat(middle[1].doubleValue) * web.pageZoom),
+                             steps: 8, stepDelay: 0.015)
+                spin(0.6)
+                // Act: the scroll, and the click at once
+                _ = pageAnswer("\(find).scrollIntoView({ block: 'center', behavior: 'instant' })")
+                held = previews.link != nil
+                if !held { click = clickAtRest() }
+            }
+            // Assert
+            expect.equal([shown, drawn], [true, true], "page 2 showed and drew its links")
+            expect.equal(held, false, "the HUD held a link right before the click")
+            expect.equal(click, RestingClick(editors: [EditorLaunch(editor: "PhpStorm", file: board.file, line: 303)], opened: [], previewsAfterwards: 0),
+                         "what the click did: the linked row 300 is three rows lower")
+        }
+    }
+
+    /// P22 (issue 218): a real click on a code link of a page, and of a Note, that came under the pointer at rest.
+    private func clicksALinkThatLoadedUnderThePointer() {
+        // Value: protects=a click of the real pointer on a code link of a page that just loaded, and of a Note that just came,
+        //   under a pointer that did not move, starts the editor at the line the link's rows moved to, opens no link, and
+        //   leaves no preview on screen;
+        //   fails_when=the click needs a pointer move after the page or the Note came, and opens GitHub without one; or the
+        //   press opens the link's preview;
+        //   why_new=P20 moves the pointer onto the link after its page or its Note is on screen;
+        //   seam=as P21; the Note is shown once before, to learn where its link lies;
+        //   no_claim=a press before the page has drawn its link, and a Note whose link nobody reported: the panel comes on
+        //   screen under the pointer, AppKit reports its arrival, and the HUD holds the link before the click (W72 clicks a
+        //   Note that reported none)
+        report.test("P22", "a click of the real pointer on a code link of a page that just loaded, or of a Note that just came, under the resting pointer starts the editor, opens no link and leaves no preview on screen") { expect in
+            // Arrange: the pointer where page 1 draws its first code link, with page 2 on screen
+            resetState()
+            let board = giveBoardToPhpStorm(as: "Board-loaded-under.tsx")
+            defer {
+                _ = showPage(1)
+                board.end()
+            }
+            let started = RestingClick(editors: [EditorLaunch(editor: "PhpStorm", file: board.file, line: 292)], opened: [], previewsAfterwards: 0)
+            var onPage: NSPoint?
+            reach(within: 5) { onPage = self.firstCodeLinkCenter(); return onPage != nil }
+            let away = showPage(2)
+            if let onPage { pointer.move(to: onPage, steps: 8, stepDelay: 0.015) }
+            spin(0.6)
+            // Act: page 1 loads, and the click comes as soon as the page draws its link there
+            let back = showPage(1)
+            reach(within: 5) { self.firstCodeLinkCenter() != nil }
+            let heldOnPage = previews.link != nil
+            let page = clickAtRest()
+
+            // Arrange: where a Note draws its link; then no Note, and the pointer there
+            resetState()
+            let markdown = "[\(PointerFixture.boardPath)](\(PointerFixture.boardUrl))"
+            let first = showNote("p22-first", markdown: markdown)
+            var inNote: NSPoint?
+            reach(within: 5) { inNote = self.noteLinkCenter(); return inNote != nil }
+            clearNote()
+            if let inNote { pointer.move(to: inNote, steps: 8, stepDelay: 0.015) }
+            spin(0.6)
+            // Act: the Note comes, and the click as soon as it draws its link
+            let second = showNote("p22-second", markdown: markdown)
+            reach(within: 5) { self.noteLinkCenter() != nil }
+            let note = clickAtRest()
+
+            // Assert
+            expect.equal([away, back, first, second, onPage != nil, inNote != nil], [true, true, true, true, true, true], "both pages and both Notes showed and drew their link")
+            expect.equal(heldOnPage, false, "the HUD held a link right before the click on the page")
+            expect.equal(page, started, "what the click on the page that just loaded did")
+            expect.equal(note, started, "what the click in the Note that just came did")
         }
     }
 

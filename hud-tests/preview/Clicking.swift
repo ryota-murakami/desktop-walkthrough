@@ -1,0 +1,358 @@
+// The W assertions of a click on a code link (issues 215 to 218): which file and line it opens, in which editor, and when it
+// opens GitHub, read from what the HUD asked its editor launcher and its openers for (hold, Wiring.swift).
+// A click here is a press and a release handed to the web view in process, as AppKit hands it the pointer's: the page hears
+// a mouse-down and WebKit asks the HUD about the click. W68 (Panels.swift) clicks with the page's own click(), which no
+// mouse-down precedes. The real pointer's clicks are cases of scripts/hud-preview-pointer-check.
+import AppKit
+import WebKit
+
+/// What the HUD did for one click: the editors it started, and the links that the page, a Note and a preview's header opened.
+struct ClickResult: Equatable {
+    var editors: [EditorLaunch] = []
+    var page: [String] = []
+    var note: [String] = []
+    var header: [String] = []
+}
+
+extension PreviewCheck {
+    /// The cases of a click on a code link. Called by {@link PreviewCheck.run} after the reading panels.
+    func clicksOnCodeLinks() {
+        saysWhatAClickOpens()
+        clicksALinkNoMoveReported()
+        opensTheFileOfTheSurfaceClicked()
+    }
+
+    // MARK: a click handed to a page
+
+    /// The web view of the Explainer's page.
+    private var pageView: WKWebView? { views(WKWebView.self, in: explainer.panel.contentView).first }
+    /// The web view of the open Note.
+    private var noteView: WKWebView? { views(WKWebView.self, in: hud.notePopup.panel.contentView).first { !$0.isHidden } }
+    /// The URL of a fixture link, as the page writes it.
+    private func url(_ link: FixtureLink) -> String { "https://github.com/acme/shop/blob/\(Fixture.commit)/\(link.href)" }
+
+    /// What a script gives in a page (nil when it gave nothing within 3 s).
+    private func answer(_ script: String, in web: WKWebView) -> Any? {
+        var value: Any?
+        var answered = false
+        web.evaluateJavaScript(script) { result, _ in
+            value = result
+            answered = true
+        }
+        reach { answered }
+        return value
+    }
+
+    /// The middle of a link's first box, in CSS px of the page's view; nil while the page draws no such link in view.
+    private func middle(of ending: String, in web: WKWebView) -> CGPoint? {
+        let numbers = answer("""
+        (() => {
+          const link = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(ending)'));
+          const box = link && link.getClientRects()[0];
+          return box && box.top >= 0 && box.bottom <= innerHeight ? [box.left + box.width / 2, box.top + box.height / 2] : null;
+        })()
+        """, in: web) as? [NSNumber]
+        guard let numbers, numbers.count == 2 else { return nil }
+        return CGPoint(x: numbers[0].doubleValue, y: numbers[1].doubleValue)
+    }
+
+    /// Click a place of a page: the press and the release, in the order and with the buttons the pointer gives.
+    ///
+    /// The HUD's click watcher is off in this check, so the case calls what it calls at a mouse-down
+    /// (`CodePreviews.mouseDown`), before the page hears the press.
+    ///
+    /// @param place - In CSS px of the page's view.
+    /// @returns What the HUD did within 5 s, and in the moment after it did the first thing.
+    private func click(at place: CGPoint, in web: WKWebView) -> ClickResult {
+        let before = [launched.count, explainerOpened.count, noteOpened.count, opened.count]
+        let box = web.convert(web.bounds, to: nil)
+        let location = NSPoint(x: box.minX + place.x * web.pageZoom, y: box.maxY - place.y * web.pageZoom)
+        func hand(_ type: NSEvent.EventType) {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: web.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1,
+                                                 pressure: type == .leftMouseUp ? 0 : 1) else { return }
+            if type == .leftMouseDown { web.mouseDown(with: event) } else { web.mouseUp(with: event) }
+        }
+        previews.mouseDown()
+        holdButton(true)
+        hand(.leftMouseDown)
+        holdButton(false)
+        hand(.leftMouseUp)
+        reach(within: 5) { [self.launched.count, self.explainerOpened.count, self.noteOpened.count, self.opened.count] != before }
+        spin(0.2)
+        return ClickResult(editors: Array(launched.dropFirst(before[0])), page: explainerOpened.dropFirst(before[1]).map(\.absoluteString),
+                           note: noteOpened.dropFirst(before[2]).map(\.absoluteString), header: opened.dropFirst(before[3]).map(\.absoluteString))
+    }
+
+    /// Click a link of a page, once the page draws it in view (nil when it does not within 5 s).
+    private func click(_ link: FixtureLink, in web: WKWebView?) -> ClickResult? {
+        guard let web else { return nil }
+        var place: CGPoint?
+        reach(within: 5) {
+            place = self.middle(of: link.href, in: web)
+            return place != nil
+        }
+        return place.map { click(at: $0, in: web) }
+    }
+
+    /// Bring a link of the Explainer's page into view, and wait until a scroll that took is over for the page.
+    private func bringIntoView(_ link: FixtureLink) {
+        explainer.evaluate("""
+        (() => {
+          const link = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(link.href)'));
+          if (link) link.scrollIntoView({ block: 'center', behavior: 'instant' });
+        })()
+        """)
+        spin(0.5)
+    }
+
+    /// Show a Note as `dw note` does: its page from `explain/note-template.html` with the Markdown in its data, then its file.
+    ///
+    /// @returns Whether the Note panel showed that Note within 10 s.
+    private func putNote(_ id: String, _ markdown: String) -> Bool {
+        let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let template = (try? String(contentsOfFile: "\(explainDir)/note-template.html", encoding: .utf8)) ?? ""
+        try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
+            .write(toFile: notePagePath, atomically: true, encoding: .utf8)
+        try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": 1, \"anchor\": [120, 160, 300, 40]}"
+            .write(toFile: notePath, atomically: true, encoding: .utf8)
+        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+    }
+
+    /// Take the Note away, as `dw note --clear` removes its file.
+    private func takeNoteAway() {
+        try? FileManager.default.removeItem(atPath: notePath)
+        reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+    }
+
+    /// Let PhpStorm run alone, with no icon, while a case runs. The check's machine runs no editor of the list.
+    ///
+    /// @returns The end of it: puts back what the HUD had.
+    private func letPhpStormRun() -> () -> Void {
+        let running = previews.runningApps
+        previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil })] }
+        return { [unowned self] in self.previews.runningApps = running }
+    }
+
+    /// Write a file and the row of `local.tsv` that names it for some links, and give the file's path as the HUD resolves it.
+    private func give(_ text: String, as name: String, for links: [FixtureLink], in table: String = "local.tsv") -> String {
+        let file = "\(scratch)/\(name)"
+        try? text.write(toFile: file, atomically: true, encoding: .utf8)
+        let path = "\(explainDir)/code/\(table)"
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try? links.map { "acme/shop@\(Fixture.commit):\($0.path)\t\(file)\n" }.joined().write(toFile: path, atomically: true, encoding: .utf8)
+        return URL(fileURLWithPath: file).resolvingSymlinksInPath().path
+    }
+
+    /// The kept Board.tsx with rows added at its top.
+    private func boardMoved(by rows: Int) -> String {
+        let kept = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+        return String(repeating: "// added\n", count: rows) + kept
+    }
+
+    /// Forget the line the Status bar shows for a click: a narration that is written again ends it.
+    private func forgetNotice() {
+        try? "The preview check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
+        reach { self.hud.notePopup.noticeLine() == nil }
+    }
+
+    // MARK: the cases
+
+    private func saysWhatAClickOpens() {
+        // Value: protects=issue 215: a click on a code link whose code the preview does not show (not read yet, or over 1 MB)
+        //   starts the editor when the file is on this Mac and an editor runs, from a page and from a Note; the second row
+        //   of the preview's notice names that editor, or GitHub when the click opens GitHub (no file here, or no editor
+        //   runs); a notice that is open changes that row when the file or the editor comes or goes; with no code to compare
+        //   the Status bar says that the place could not be confirmed;
+        //   fails_when=a click waits for the kept code and opens GitHub, the notice keeps one fixed sentence, says the
+        //   opposite of what the click does, or is read once when the preview opens;
+        //   why_new=W68 clicks one link with a notice and W6 reads the notice's first row; no case saw the second row change;
+        //   seam=CodePreviews.runningApps lists PhpStorm alone, or nothing; the launcher and the openers only record (hold);
+        //   local.tsv names a file of five rows for both links;
+        //   no_claim=that dw writes the rows while a notice is open (scripts/dw-check holds what it writes), and a click of
+        //   the real pointer
+        report.test("W71", "a click on a link whose preview shows a notice starts the editor the notice names, and opens GitHub when the notice says GitHub; an open notice follows the file and the editor") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            let table = "\(explainDir)/code/local.tsv"
+            let later = Fixture.later, tooLarge = Fixture.status("too-large")
+            let stopPhpStorm = letPhpStormRun()
+            let file = give("one\ntwo\nthree\nfour\nfive\n", as: "status-on-this-mac.ts", for: [later, tooLarge])
+            let rows = FileManager.default.contents(atPath: table)
+            defer {
+                stopPhpStorm()
+                try? FileManager.default.removeItem(atPath: table)
+                try? FileManager.default.removeItem(atPath: file)
+                takeNoteAway()
+                forgetNotice()
+                startOver()
+            }
+            let editor = "リンクをクリックすると PhpStorm で開きます", github = "リンクをクリックすると GitHub で開きます"
+            let started = EditorLaunch(editor: "PhpStorm", file: file, line: 1)
+            func hint(_ panel: CodePreviewPanel?) -> String? { panel?.content?.notice?.last }
+
+            // Act: the file is here and PhpStorm runs; from the page, for a link not read yet and for one over 1 MB, then from a Note
+            let laterHint = hint(hover(later))
+            let laterClick = click(later, in: pageView)
+            let warning = hud.notePopup.noticeLine()
+            startOver()
+            let largeHint = hint(hover(tooLarge))
+            let largeClick = click(tooLarge, in: pageView)
+            startOver()
+            let noteShown = putNote("notice-in-a-note", "[later.ts](\(url(later)))")
+            let noteClick = click(later, in: noteView)
+            takeNoteAway()
+            // Act: the notice is open, and the file goes, comes back, and then the editor quits
+            startOver()
+            let open = hover(later)
+            let atFirst = hint(open)
+            try? FileManager.default.removeItem(atPath: table)
+            let withoutFile = reach(within: 3) { hint(open) == github }
+            let buttonsWithoutFile = open?.editorRow.arrangedSubviews.count
+            try? rows?.write(to: URL(fileURLWithPath: table), options: .atomic)
+            let withFileAgain = reach(within: 3) { hint(open) == editor }
+            let buttonsWithFile = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            previews.runningApps = { [] }
+            let withoutEditor = reach(within: 3) { hint(open) == github }
+            let stillOpen = open != nil && previews.unpinned === open
+            // Act: a click while the notice says GitHub: no editor runs
+            let clickWithoutEditor = click(later, in: pageView)
+
+            // Assert
+            expect.equal([laterHint, largeHint, atFirst], [editor, editor, editor], "the second row of the notice with the file on this Mac and PhpStorm running: a link not read yet, one over 1 MB, the first again")
+            expect.equal(laterClick, ClickResult(editors: [started]), "what a click in the page did for the link not read yet: PhpStorm at the link's own first line, no link opened")
+            expect.equal(warning, "手元のコードと一致する位置を確認できません。リンクの 1 行目を開きます", "the Status bar's line for a file with no kept code to compare it with")
+            expect.equal(largeClick, ClickResult(editors: [started]), "what a click in the page did for the link over 1 MB")
+            expect.equal(noteShown, true, "the Note showed")
+            expect.equal(noteClick, ClickResult(editors: [started]), "what a click in a Note did for the link not read yet")
+            expect.isTrue(withoutFile, found: "the open notice says \(hint(open) ?? "nothing")", expected: "GitHub once the file's row is gone")
+            expect.equal(buttonsWithoutFile, 0, "editor buttons of that preview without the file")
+            expect.isTrue(withFileAgain, found: "the open notice did not change back", expected: "PhpStorm once the row is there again")
+            expect.equal(buttonsWithFile, ["PhpStorm で開く"], "editor buttons of that preview with the file again")
+            expect.isTrue(withoutEditor, found: "the open notice still names the editor", expected: "GitHub once PhpStorm quit")
+            expect.equal(stillOpen, true, "the same preview followed the pointer all the while")
+            expect.equal(clickWithoutEditor, ClickResult(page: [url(later)]), "what a click did while the notice said GitHub")
+        }
+    }
+
+    private func clicksALinkNoMoveReported() {
+        // Value: protects=issue 218: a click on a link that came under a pointer at rest starts the editor although no move
+        //   told the HUD of that link: right after a scroll (before the page reads the link again), after a page loaded and
+        //   after a Note came; and no preview opens over the editor afterwards, also not once the page reads the link again;
+        //   fails_when=the click is decided from the last pointer report alone and opens GitHub, or a press counts as the
+        //   pointer's arrival on the link and its preview opens 0.3 s later;
+        //   why_new=every case before moved the pointer onto the link and waited for the HUD to hold it;
+        //   seam=the press and the release are handed to the web view in process; CodePreviews.runningApps lists PhpStorm
+        //   alone; local.tsv names the kept Board.tsx with three rows added at its top; the check's clock steps the 0.3 s;
+        //   no_claim=the real pointer and the window server (scripts/hud-preview-pointer-check clicks the same three)
+        report.test("W72", "a click on a link that a scroll, a page load or a new Note brought under a resting pointer starts the editor, and no preview opens after it") { expect in
+            // Arrange
+            startOver()
+            let table = "\(explainDir)/code/local.tsv"
+            let stopPhpStorm = letPhpStormRun()
+            let file = give(boardMoved(by: 3), as: "Board-under-a-press.tsx", for: [Fixture.board])
+            defer {
+                stopPhpStorm()
+                try? FileManager.default.removeItem(atPath: table)
+                try? FileManager.default.removeItem(atPath: file)
+                takeNoteAway()
+                _ = showPage(1)
+                startOver()
+            }
+            /// The previews on screen once the page had time to read the link under the pointer again, and 0.31 s of the check's clock later
+            func previewsAfterwards() -> Int {
+                spin(0.5)
+                advance(0.31)
+                return onScreen.count
+            }
+            func started(_ line: Int) -> ClickResult { ClickResult(editors: [EditorLaunch(editor: "PhpStorm", file: file, line: line)]) }
+
+            // Act: the pointer rests on plain text of page 2, the page scrolls until a link is under it, and the click comes
+            // at once. A machine that held the check up until the page had read the link again gets another try
+            _ = showPage(2)
+            var heldAtTheClick = true
+            var afterScroll: ClickResult?
+            for _ in 0..<5 where heldAtTheClick {
+                bringIntoView(Fixture.middle)
+                guard let web = pageView, let place = middle(of: Fixture.middle.href, in: web) else { continue }
+                explainer.evaluate("window.scrollTo({ top: 0, behavior: 'instant' }); dwPointer(\(place.x), \(place.y))")
+                spin(0.5)
+                explainer.evaluate("[...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(Fixture.middle.href)')).scrollIntoView({ block: 'center', behavior: 'instant' })")
+                _ = answer("1", in: web)
+                heldAtTheClick = previews.link != nil
+                if !heldAtTheClick { afterScroll = click(at: place, in: web) }
+            }
+            let previewsAfterScroll = previewsAfterwards()
+            // Act: page 1 loads under the pointer, which does not move
+            startOver()
+            _ = showPage(1)
+            _ = reach(within: 5) { self.pageView.map { self.middle(of: Fixture.board.href, in: $0) != nil } ?? false }
+            let heldAfterLoad = previews.link != nil
+            let afterLoad = click(Fixture.board, in: pageView)
+            let previewsAfterLoad = previewsAfterwards()
+            // Act: a Note comes under the pointer, which does not move
+            startOver()
+            let noteShown = putNote("press-in-a-new-note", "[Board.tsx](\(url(Fixture.board)))")
+            let heldAfterNote = previews.link != nil
+            let afterNote = click(Fixture.board, in: noteView)
+            let previewsAfterNote = previewsAfterwards()
+
+            // Assert
+            expect.equal([heldAtTheClick, heldAfterLoad, heldAfterNote], [false, false, false], "a link held by the HUD right before the click (after the scroll, the page load, the Note)")
+            expect.equal(afterScroll, started(303), "what the click right after the scroll did: the linked row 300 is three rows lower")
+            expect.equal(afterLoad, started(292), "what the click on the page that just loaded did")
+            expect.equal(noteShown, true, "the Note showed")
+            expect.equal(afterNote, started(292), "what the click in the Note that just came did")
+            expect.equal([previewsAfterScroll, previewsAfterLoad, previewsAfterNote], [0, 0, 0], "previews on screen after each click, with the pointer still on the link")
+        }
+    }
+
+    private func opensTheFileOfTheSurfaceClicked() {
+        // Value: protects=issue 218: with the same link on the Explainer's page and in a Note, each with a --local file of its
+        //   own, a click opens the file of the surface that was clicked, whichever of the two reported the link last;
+        //   fails_when=the click looks the file up for the surface of the last report (the Note's file opens for a click in
+        //   the page), or such a click is refused and opens GitHub though the file is on this Mac;
+        //   why_new=W68 brings the pointer to the link of the surface it then clicks;
+        //   seam=local/page-1.tsv and local/note-<id>.tsv written as dw writes them; each click is the page's own click(),
+        //   which no mouse-down precedes, so the last report stays the other surface's;
+        //   no_claim=how often a click comes before the clicked page's own report
+        report.test("W73", "with the same link in the page and in a Note, a click opens the file of the one that was clicked, whichever reported the link last") { expect in
+            // Arrange: the page's own file has four rows added, the Note's five
+            startOver()
+            _ = showPage(1)
+            let stopPhpStorm = letPhpStormRun()
+            let ofPage = give(boardMoved(by: 4), as: "Board-of-the-page.tsx", for: [Fixture.board], in: "local/page-1.tsv")
+            let ofNote = give(boardMoved(by: 5), as: "Board-of-the-note.tsx", for: [Fixture.board], in: "local/note-same-link.tsv")
+            defer {
+                stopPhpStorm()
+                for path in ["\(explainDir)/code/local", ofPage, ofNote] { try? FileManager.default.removeItem(atPath: path) }
+                takeNoteAway()
+                startOver()
+            }
+            /// Click the link with the page's own click(), as a script does: no mouse-down comes before it
+            func scriptClick(in web: WKWebView?) -> [EditorLaunch] {
+                let before = [launched.count, explainerOpened.count + noteOpened.count]
+                web?.evaluateJavaScript("[...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(Fixture.board.href)')).click()")
+                reach(within: 5) { [self.launched.count, self.explainerOpened.count + self.noteOpened.count] != before }
+                spin(0.2)
+                return Array(launched.dropFirst(before[0]))
+            }
+            let noteShown = putNote("same-link", "[Board.tsx](\(url(Fixture.board)))")
+
+            // Act: the Note reports the link, and the click comes in the page
+            _ = noteView.flatMap { answer("(() => { const b = document.querySelector('#content a').getBoundingClientRect(); dwPointer(b.left + 1, b.top + 1); })()", in: $0) }
+            let noteReported = reach { Fixture.board.isThe(self.previews.link?.0) }
+            let inThePage = scriptClick(in: pageView)
+            // Act: the page reports the link, and the click comes in the Note
+            _ = noteView.flatMap { answer("dwPointer()", in: $0) }
+            let pageReported = rest(on: Fixture.board)
+            let inTheNote = scriptClick(in: noteView)
+
+            // Assert
+            expect.equal([noteShown, noteReported, pageReported], [true, true, true], "the Note showed, its page made a report, and then the Explainer's page did")
+            expect.equal(inThePage, [EditorLaunch(editor: "PhpStorm", file: ofPage, line: 293)], "the start for a click in the page while the last report is the Note's: the page's file, four rows lower")
+            expect.equal(inTheNote, [EditorLaunch(editor: "PhpStorm", file: ofNote, line: 294)], "the start for a click in the Note while the last report is the page's: the Note's file, five rows lower")
+        }
+    }
+}
