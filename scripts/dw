@@ -2363,7 +2363,8 @@ ask_holds_another() {
 # over. No owner on file (no walkthrough, or after dw end) is no other session. Read with the shell alone, as the wait
 # of a prepared step asks it at every look (issue 185). Sets the caller's walkthrough_owner to the name it read (empty
 # for none): a refusal names that owner, as a second read can find the file a dw end removed or a dw go is writing.
-# Called by cmd_ask before it arms a --then step, and by prepared_step_status
+# Called by refuse_another_session (the dispatcher), by cmd_ask before it arms a --then step, by prepared_step_status,
+# and by cmd_end once it holds bridge.lock
 walkthrough_of_another() {
   walkthrough_owner=""
   [ -f "$BRIDGE/owner" ] || return 1
@@ -2372,17 +2373,51 @@ walkthrough_of_another() {
   [ "$walkthrough_owner" != "${CLAUDE_CODE_SESSION_ID:-}" ]
 }
 
-# Says why a --then is not taken from a session that does not own the walkthrough, naming the owner
-# walkthrough_of_another read (none on file: dw go ran outside Claude Code, from Terminal or scripts/dw-bench).
-# Called by cmd_ask before it builds a card, and again under the card's lock
-then_of_another_refused() {
+# Says why dw VERB does not take WHAT (--then, or this command) from a session that does not own the walkthrough, naming
+# the owner walkthrough_of_another read (none on file: dw go ran outside Claude Code, from Terminal or scripts/dw-bench).
+# Called by refuse_another_session in the dispatcher, by cmd_ask under the card's lock, and by cmd_end under bridge.lock
+another_session_refused() {
   if [ -z "$walkthrough_owner" ]; then
-    printf '%s\n' 'dw wait-user: the walkthrough was started outside a Claude Code session: --then is not taken.' \
-      'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.' >&2
+    printf 'dw %s: the walkthrough was started outside a Claude Code session: %s is not taken.\n' "$1" "$2" >&2
+    echo 'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.' >&2
   else
-    printf 'dw wait-user: the walkthrough belongs to session "%s", not to this one: --then is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
-      "$walkthrough_owner" >&2
+    printf 'dw %s: the walkthrough belongs to session "%s", not to this one: %s is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
+      "$1" "$walkthrough_owner" "$2" >&2
   fi
+}
+
+# A Claude Code session that does not own the walkthrough changes nothing of it (issue 185). Before anything else runs
+# (the timing mark, go_notice, dw act, and check_demonstration, which ends the demonstration for ask, wait-user, gate
+# and pause), a call from such a session ends with status 2 and the owner named, unless it only reads (doctor, rules,
+# records, timing, handout, windows, shot; record and effort with no word; explain --progress; debug status) or starts
+# a walkthrough (go, start, resume and build never come here). Deny by default: a command added later is refused until
+# it is listed as one that only reads. A call with no session id (Terminal, scripts/dw-bench) is no session that lost
+# the walkthrough: only its --then is refused, by cmd_ask's rule (byte for byte: a prepared step runs for its owner
+# alone), here so that its refusal too comes before check_demonstration. Nothing is refused while no owner is on file
+# (no walkthrough, or after dw end). A dw go of another session after this look is cmd_ask's look under the card's
+# lock, and cmd_end's under bridge.lock. Reads bridge/owner with the shell alone. Called by the dispatcher
+refuse_another_session() {
+  local walkthrough_owner="" verb="${1:-}" word skip=""
+  walkthrough_of_another || return 0
+  # The words of a card as cmd_ask reads them: --ok, --no and --button take a value, and --then starts the step
+  if [ "$verb" = wait-user ]; then
+    for word in "${@:2}"; do
+      if [ -n "$skip" ]; then skip=""; continue; fi
+      case "$word" in
+        --ok|--no|--button) skip=1 ;;
+        --then) another_session_refused wait-user --then; exit 2 ;;
+      esac
+    done
+  fi
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || return 0
+  case "$verb" in
+    doctor|rules|records|timing|handout|windows|shot) return 0 ;;
+    record|effort) [ "$#" -gt 1 ] || return 0 ;;
+    explain) [ "$#" != 2 ] || [ "$2" != --progress ] || return 0 ;;
+    debug) [ "$#" != 2 ] || [ "$2" != status ] || return 0 ;;
+  esac
+  another_session_refused "$verb" 'this command'
+  exit 2
 }
 
 # Keeps a prepared Note's source that is a file with its card, in ask-step-file ("<card id> <source>", the source's
@@ -2707,7 +2742,7 @@ cmd_ask() {
   # dw go took over would else arm its step on that walkthrough's card (or open one there), and 次へ would run the step
   # there. Refused before any card or waiter is written (issue 185)
   if [ -n "$has_step" ] && walkthrough_of_another; then
-    then_of_another_refused
+    another_session_refused wait-user --then
     return 2
   fi
   # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
@@ -2794,7 +2829,7 @@ cmd_ask() {
     if [ -n "$has_step" ] && walkthrough_of_another; then
       rm -f "$DW_HOME/ask.json.$$"
       release_lock 4
-      then_of_another_refused
+      another_session_refused wait-user --then
       return 2
     fi
     # Publish the request under the same lock as the card so cancellation withdraws both.
@@ -2842,7 +2877,7 @@ cmd_ask() {
     # that finished since the first look, and a step armed again never takes its waiter or its kept line (issue 185)
     if [ -n "$has_step" ] && walkthrough_of_another; then
       release_lock 4
-      then_of_another_refused
+      another_session_refused wait-user --then
       return 2
     fi
     if [ "$(jq -r '.id // empty' "$DW_HOME/ask.json" 2>/dev/null)" = "$id" ]; then
@@ -7712,7 +7747,7 @@ cmd_resume() {
 }
 
 cmd_end() {
-  local i cleanup_failed=0 debug_ended="" old_hud interrupted
+  local i cleanup_failed=0 debug_ended="" old_hud interrupted walkthrough_owner=""
   mkdir -p "$BRIDGE"
   # A program left paused would hang its page or its request after the walkthrough: the Debug sessions
   # and the Debug browser end first. What could not be ended is said, the walkthrough ends all the same,
@@ -7746,6 +7781,14 @@ cmd_end() {
     # Another dw took the lock while the sessions ended: dw debug end did run, the rest did not
     [ -z "$debug_ended" ] || echo "dw: dw debug end ran (see above), but the walkthrough was not ended: run dw end again" >&2
     return 1
+  fi
+  # The owner again, now that this dw holds bridge.lock: another session's dw go may have taken the walkthrough over
+  # while this dw end ended the Debug sessions (up to 90 s) or waited for the lock, which that dw go holds while it
+  # starts. Its walkthrough is not this call's to end (issue 185). A call with no session id ends whatever runs, as before
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && walkthrough_of_another; then
+    release_lock 6
+    another_session_refused end 'this command'
+    return 2
   fi
   # The opt-out belongs to the owner who was asked about closing the Debug browser.
   if [ "${1:-}" = --keep-debug ] && [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" != "$(session_id)" ]; then
@@ -8630,6 +8673,8 @@ fi
 # (a failing test as the file's last command would fail the source under set -e)
 # Start and resume open their own log. Never start a new interval in the previous one.
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
+  # A call of a session that does not own the walkthrough ends before anything: no mark in its log, no notice taken
+  refuse_another_session "$@"
   # The command's time begins first: go_notice can wait up to 2 s for the Bridge, and dw timing counts that as dw's
   timing_command_begin
   go_notice "${1:-}"

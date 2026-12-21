@@ -62,6 +62,9 @@ finish_dw_check() {
 # == setup
 cd "$(dirname "$0")/.." || exit 1
 export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
+# Run from a Claude Code session, every case would else carry that session's id, which CI never has: dw refuses a call
+# that changes the walkthrough from a session that does not own it (issue 185). A case that needs a session names it
+unset CLAUDE_CODE_SESSION_ID
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
@@ -2214,11 +2217,143 @@ for lost_call in 'wait-user --read 読んでください --until-answered --then
       fi ;;
   esac
 done
+# A --then from no session on that walkthrough (dw in Terminal) is refused too, by cmd_ask's rule, before the dispatcher
+# ends the demonstration (the outside review of the spec)
+lost_walkthrough
+lost_out=$(PATH="$lost_home/bin:$PATH" DW_HOME="$lost_home" DW_ASK_WAIT=1 scripts/dw wait-user --read 読んでください \
+  --until-answered --then note 次 2>&1)
+lost_code=$?
+if [ "$lost_code" != 2 ] || [[ "$lost_out" != *'the walkthrough belongs to session "sess-b", not to this one: --then is not taken.'* ]] ||
+   [ "$(lost_state)" != "$lost_before" ]; then
+  lost_wrong="$lost_wrong | dw wait-user --then from no session ($lost_code): $lost_out -> $(lost_state)"
+fi
 kill "$lost_hud" 2>/dev/null; wait "$lost_hud" 2>/dev/null
 if [ -z "$lost_wrong" ]; then
   pass "a session that does not own the walkthrough changes nothing of it: its demonstration, its dw act card, the bar's line and the walkthrough stay; reads are taken"
 else
   fail "calls of a session that does not own the walkthrough$lost_wrong"
+fi
+
+# Value: protects=issue 185: what a session that does not own the walkthrough may still run is the list of commands
+#   that only read, word for word; every other command is refused, so a command added later is refused until it is
+#   listed; a call with no session id is refused only its --then; with the walkthrough started outside Claude Code the
+#   refusal says so;
+#   fails_when=a command that changes the HUD or the walkthrough is taken from another session (dw note --clear, dw
+#   explain --hide, dw effort low, dw record <name>, dw debug wait), or a read is refused (dw explain --progress, dw
+#   debug status, dw effort, dw record); or a call with no session id is refused anything but a --then;
+#   why_new=the case above runs a few calls through the real dispatcher; this one asks the dispatcher's function about
+#   each command and its words;
+#   seam=refuse_another_session itself, with bridge/owner naming sess-b (or empty) and the call's session set or unset;
+#   no_claim=what each command does when it is taken (its own cases)
+another_session_table() {
+  local verdicts="" words
+  mkdir -p "$BRIDGE"
+  printf '%s' "$table_owner" > "$BRIDGE/owner"
+  while IFS= read -r words; do
+    [ -n "$words" ] || continue
+    # shellcheck disable=SC2086
+    if ( refuse_another_session $words ) > /dev/null 2>&1; then verdicts="${verdicts}taken"; else verdicts="${verdicts}refused"; fi
+    verdicts="$verdicts:$words|"
+  done <<'WORDS'
+say 在庫を戻します
+step 確保
+explain page.md
+explain --progress
+explain --hide
+note 次です
+note --clear
+ask 続けますか
+ask --wait
+wait-user 確認してください
+wait-user --read 読んでください --until-answered --then note 次
+wait-user --read 読んでください --button --then
+gate
+act 実演します
+act --end
+front w-1
+press cmd+c --in w-1
+keycast cmd+c
+click-xy 1,2 --in w-1
+layout w-1 w-2
+stage w-1
+code a.ts:1 --in w-1
+pause s --at a.ts:1 --title t --meaning m.md
+debug status
+debug wait
+debug show s
+term open
+term text
+clear
+end
+effort
+effort low
+record
+record 新しい名前
+records
+timing
+handout
+rules
+doctor
+windows
+shot w-1
+ad list-windows
+focus-chat
+WORDS
+  printf '%s' "$verdicts"
+}
+table_taken() { printf '%s' "$1" | tr '|' '\n' | sed -n 's/^taken://p' | tr '\n' ',' ; }
+# Act: from sess-a with sess-b's walkthrough; from no session; from sess-a with a walkthrough of no session
+table_owner=sess-b CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-other" in_dw another_session_table
+table_other=$(table_taken "$out")
+table_owner=sess-b DW_HOME="$scratch/table-none" in_dw another_session_table
+table_none_refused=$(printf '%s' "$out" | tr '|' '\n' | sed -n 's/^refused://p' | tr '\n' ',')
+table_owner="" CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-outside" in_dw another_session_table
+table_outside=$(table_taken "$out")
+outside_said=$(table_owner="" CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-outside" bash -c '
+  source "$1"; mkdir -p "$BRIDGE"; printf "" > "$BRIDGE/owner"; refuse_another_session say 次' _ "$scratch/dwlib" 2>&1)
+# Assert
+table_reads='explain --progress,debug status,effort,record,records,timing,handout,rules,doctor,windows,shot w-1,'
+if [ "$table_other" = "$table_reads" ] && [ "$table_outside" = "$table_reads" ] &&
+   [ "$table_none_refused" = 'wait-user --read 読んでください --until-answered --then note 次,' ] &&
+   [ "$outside_said" = $'dw say: the walkthrough was started outside a Claude Code session: this command is not taken.\nFix: leave the HUD to whoever started the walkthrough, and answer in this chat.' ]; then
+  pass "a session that does not own the walkthrough may run only the commands that read; a call with no session id is refused its --then alone"
+else
+  fail "what a session that does not own the walkthrough may run: taken from sess-a '$table_other' | from sess-a, walkthrough of no session '$table_outside' | refused from no session '$table_none_refused' | said '$outside_said'"
+fi
+
+# Value: protects=issue 185: dw end looks at the owner again once it holds bridge.lock: a walkthrough that another
+#   session's dw go took over while this dw end ended the Debug sessions or waited for the lock stays up (exit 2, the
+#   owner named), its HUD and its files as they were;
+#   fails_when=dw end goes by the dispatcher's look alone: it takes down the walkthrough the other session just started;
+#   why_new=the dispatcher's refusal looks once, before a dw end that can take 90 s before it holds the lock;
+#   seam=cmd_end of sess-a with dw's own lock, wrapped so that sess-b's dw go names its session the moment this dw holds
+#   bridge.lock; a sleep stands in for the HUD;
+#   no_claim=the Debug sessions dw end ended before that (it ends those of every walkthrough)
+end_after_takeover() {
+  mkdir -p "$BRIDGE"
+  printf '%s' sess-a > "$BRIDGE/owner"
+  echo gen-a > "$BRIDGE/watch.gen"
+  echo "$end_hud" > "$DW_HOME/hud.pid"
+  eval "locked_$(declare -f hold_lock)"
+  hold_lock() {
+    locked_hold_lock "$@" || return $?
+    # sess-b's dw go finished while this dw end waited: its session and generation are on file
+    if [ "$2" = 6 ]; then printf '%s' sess-b > "$BRIDGE/owner"; echo gen-b > "$BRIDGE/watch.gen"; fi
+  }
+  CLAUDE_CODE_SESSION_ID=sess-a cmd_end
+}
+/bin/sleep 120 & end_hud=$!
+end_takeover_home="$scratch/end-after-takeover"
+DW_HOME="$end_takeover_home" in_dw start_stand_ins end_after_takeover
+end_hud_alive=$(kill -0 "$end_hud" 2>/dev/null && echo alive || echo gone)
+kill "$end_hud" 2>/dev/null; wait "$end_hud" 2>/dev/null
+# Assert: refused with sess-b named, and its owner, generation, HUD and quit file as they were
+if [ "$code" = 2 ] && [[ "$out" == *'dw end: the walkthrough belongs to session "sess-b", not to this one: this command is not taken.'* ]] &&
+   [ "$(cat "$end_takeover_home/bridge/owner")" = sess-b ] && [ "$(cat "$end_takeover_home/bridge/watch.gen")" = gen-b ] &&
+   [ "$end_hud_alive" = alive ] && [ ! -e "$end_takeover_home/quit" ]; then
+  pass "dw end leaves a walkthrough that another session's dw go took over while it waited for bridge.lock"
+else
+  fail "dw end after another session's dw go (exit $code): $out | owner $(cat "$end_takeover_home/bridge/owner" 2>/dev/null || echo gone) | HUD $end_hud_alive | quit $([ -e "$end_takeover_home/quit" ] && echo written || echo none)"
 fi
 
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
