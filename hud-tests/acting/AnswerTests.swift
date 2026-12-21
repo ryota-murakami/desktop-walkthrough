@@ -898,7 +898,8 @@ extension ActingCheck {
         }
 
         // Value: protects=the Stop button when a Bridge stalls under the lock;
-        //   fails_when=the HUD waits for the stalled process; no_claim=a particular lock owner
+        //   fails_when=the HUD waits for the stalled process, or holds its main thread for a second or more before it
+        //   gives up the lock; no_claim=a particular lock owner, or a wait shorter than 1 s
         report.test("W243", "Stop reaches the switch and the control stream while a Bridge holds stop.lock") { expect in
             // Arrange. Release the lock independently so even the broken version finishes.
             let fd = open(stopLockPath, O_CREAT | O_RDWR, 0o600)
@@ -909,8 +910,9 @@ extension ActingCheck {
             }
             Session.stop(false)
             // The holder lets go once Stop is back, or after 5 s when Stop waits for the lock, and says so before the
-            // lock is free. Stop passes when it came back while the lock was still held: an order of events, not a time
-            // (issue 168: on a hosted Mac Stop once took 0.36 s against a limit of 0.25 s, the lock still held)
+            // lock is free. Stop passes when it came back while the lock was still held, and within 1 s: setStop runs
+            // on the main thread and tries the lock for 25 ms, and a hosted Mac once took 0.36 s with the lock still held
+            // (issue 168), so 1 s leaves room for a late runner and still fails a freeze of a second
             let returned = DispatchSemaphore(value: 0)
             let lettingGo = DispatchSemaphore(value: 0)
             let unlock = DispatchSemaphore(value: 0)
@@ -930,6 +932,8 @@ extension ActingCheck {
             // Assert
             expect.isTrue(heldOnReturn, found: "the holder had let go of stop.lock when Stop came back, \(elapsed) s after the press",
                           expected: "Stop back while another process still holds stop.lock")
+            expect.isTrue(elapsed < 1, found: "Stop came back \(elapsed) s after the press",
+                          expected: "Stop back within 1 s while another process holds stop.lock")
             expect.equal(isStopOn(), true, "switch on")
             expect.equal(control?.contains("waiting"), true, "Stop sent to the waiting turn")
             expect.equal((try? String(contentsOfFile: stopAtPath, encoding: .utf8)), String(Int(at.timeIntervalSince1970 * 1000)), "press time")
