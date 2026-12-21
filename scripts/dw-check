@@ -805,12 +805,21 @@ fi
 #   why_new=renderer_per_checkout builds sources it can read; seam=scratch checkouts (one with main.swift of mode 000),
 #   a folder where the digest goes, and a swiftc of the case's own (in one row it edits a source while it runs);
 #   no_claim=why a real file cannot be read or written
+# Value (coverage audit of /gstack-ship, a digest that cannot be taken after swiftc): protects=issue 192: a renderer
+#   build whose digest cannot be taken again once swiftc is done (handout/ gone meanwhile) ends handout_renderer with
+#   1, leaves the renderer without a digest and says why in handout-build.log, the one place cmd_handout sends the
+#   user; fails_when=swift_build's status 4 leaves no reason in the log (hud_build says a line of its own for it, so
+#   build_digest_gone_after still passes), or handout_renderer takes that status for a build that went well;
+#   why_new=the rows above fail the digest before swiftc or its write, and build_digest_gone_after reads hud_build's
+#   line, not the log; seam=none (a swiftc of the case's own that moves handout/ away, as build_digest_gone_after does
+#   with hud/); no_claim=why a real folder goes or cannot be read
 renderer_digest_failures() {
   local built
   SKILL_DIR="$2"
   case "$1" in
     not-written) mkdir -p "$HANDOUT_BIN.sources" ;;
     changed) swiftc() { printf '// edited during the build\n' >> "$SKILL_DIR/handout/main.swift"; printf 'built' > "${!#}"; chmod +x "${!#}"; echo build >> "$DW_HOME/builds"; } ;;
+    gone-after) swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; echo build >> "$DW_HOME/builds"; mv "$SKILL_DIR/handout" "$SKILL_DIR/handout-gone"; } ;;
   esac
   # Act
   handout_renderer 2>/dev/null
@@ -826,14 +835,19 @@ renderer_unreadable="$code:$out"
 chmod 644 "$unreadable_renderer/handout/main.swift"
 DW_HOME="$scratch/renderer-not-written" in_dw with_renderer_build renderer_digest_failures not-written "$(handout_checkout "$scratch/renderer-c")"
 renderer_not_written="$code:$out"
+# A checkout whose handout/ goes while swiftc runs
+gone_renderer=$(handout_checkout "$scratch/renderer-gone")
+DW_HOME="$scratch/renderer-gone-home" in_dw with_renderer_build renderer_digest_failures gone-after "$gone_renderer"
+renderer_gone_after="$code:$out"
 DW_HOME="$scratch/renderer-changed" in_dw with_renderer_build renderer_digest_failures changed "$(handout_checkout "$scratch/renderer-d")"
 # Assert
 if [ "$renderer_unreadable" = "0:1|0|no digest|the digest of $unreadable_renderer/handout/*.swift could not be taken (md5) " ] \
   && [[ "$renderer_not_written" == "0:1|1|no digest|"*"HandoutRenderer.sources: Is a directory "* ]] \
+  && [ "$renderer_gone_after" = "0:1|1|no digest|the digest of $gone_renderer/handout/*.swift could not be taken again after the build (md5) " ] \
   && [ "$code:$out" = "0:0|2|no digest|" ]; then
-  pass "a renderer build whose digest cannot be taken or written ends with 1 and says why in handout-build.log, and one whose source changed during the build is built again at the next export"
+  pass "a renderer build whose digest cannot be taken, before swiftc or after it, or written ends with 1 and says why in handout-build.log, and one whose source changed during the build is built again at the next export"
 else
-  fail "the renderer's build with a digest that cannot be taken or written, or a source changed during it: unreadable '$renderer_unreadable' | not written '$renderer_not_written' | changed '$code:$out'"
+  fail "the renderer's build with a digest that cannot be taken or written, or a source changed during it: unreadable '$renderer_unreadable' | not written '$renderer_not_written' | gone after swiftc '$renderer_gone_after' | changed '$code:$out'"
 fi
 
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
@@ -1234,8 +1248,22 @@ fi
 #   why_new=go_pages_without_journal refuses pages without a journal; seam=cmd_start and cmd_go with start_stand_ins,
 #   the build counted (in one row it saves a page into the folder, as a prepared step of the running walkthrough could),
 #   a running walkthrough whose owner is sess-running; no_claim=the HUD and the session (start_stand_ins stand in)
+# Value (coverage audit of /gstack-ship, bridge.lock held): protects=issue 169: a start under a name over a Record ends
+#   with 1 and the Record's line at once while another dw holds bridge.lock: the folder is looked at before the lock is
+#   asked for, so the agent reads the fix (dw go) and not the lock's "run the command again"; fails_when=that look moves
+#   behind hold_lock: the start waits for the lock (10 s at most) and gives the lock's line, and the retry it asks for
+#   is refused all the same; why_new=the rows above run with bridge.lock free, where a look under the lock gives the
+#   same line and the same one build; seam=none (hold_like_another_dw holds bridge.lock; DW_LOCK_WAIT=0, so a start that
+#   asks for the lock first gives up at once); no_claim=none beyond protects
+# Value (coverage audit of /gstack-ship, dw go over a page set aside): protects=issue 169 (engineering review): dw go
+#   ends with 1 and the line of pages without a journal, before the build and the running walkthrough, on a folder whose
+#   only page a dw left aside (pages/.01.aside.*) and that has no journal.md; fails_when=the look for pages set aside or
+#   half cleared serves start and record alone: dw go writes journal.md and README.md there, and the save of its page 1
+#   puts the page set aside back under 01 and replaces it; why_new=go_pages_without_journal gives dw go listed and odd
+#   pages, and the rows above give the page set aside to dw start alone; seam=none (cmd_go as the rows below run it);
+#   no_claim=none beyond protects
 named_start_over_pages() {
-  local statuses before after
+  local statuses before after holder
   doctor_tools() { :; }
   go_checks() { :; }
   hud_build() {
@@ -1253,18 +1281,27 @@ named_start_over_pages() {
   # Act
   cmd_start --name whole 2> "$DW_HOME/whole.err"
   statuses=$?
+  # The same start while another dw holds bridge.lock. The holder's wait for its lock sleeps for real: in_dw's sleep
+  # returns at once, and a start that asked for the lock first could then take it before the holder
+  holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$BRIDGE/bridge.lock")
+  DW_LOCK_WAIT=0 cmd_start --name whole 2> "$DW_HOME/lock-held.err"
+  statuses="$statuses $?"
+  kill "$holder" 2> /dev/null
   cmd_start --name whole --pages-of "$DW_HOME/empty" 2> "$DW_HOME/pages-of.err"
   statuses="$statuses $?"
   cmd_start --name aside 2> "$DW_HOME/aside.err"
+  statuses="$statuses $?"
+  cmd_go aside > "$DW_HOME/go-aside" 2>&1
   statuses="$statuses $?"
   touch "$DW_HOME/page-during-build"
   cmd_start --name late 2> "$DW_HOME/late.err"
   statuses="$statuses $?"
   rm -f "$DW_HOME/page-during-build"
   after=$(cd "$RECORDS/whole" && md5 -r journal.md pages/*)
-  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$statuses" "$(cat "$DW_HOME/whole.err")" "$(cat "$DW_HOME/pages-of.err")" \
-    "$(cat "$DW_HOME/aside.err")" "$(cat "$DW_HOME/late.err")" "$(grep -c build "$DW_HOME/reached" 2>/dev/null)" \
-    "$(cat "$BRIDGE/owner")" "$([ "$before" = "$after" ] && echo 'pages as they were' || echo 'pages changed')"
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$statuses" "$(cat "$DW_HOME/whole.err")" "$(cat "$DW_HOME/lock-held.err")" \
+    "$(cat "$DW_HOME/pages-of.err")" "$(cat "$DW_HOME/aside.err")" "$(cat "$DW_HOME/go-aside")" \
+    "$(cat "$DW_HOME/late.err")" "$(grep -c build "$DW_HOME/reached" 2>/dev/null)" "$(cat "$BRIDGE/owner")" \
+    "$([ "$before" = "$after" ] && echo 'pages as they were' || echo 'pages changed')"
   # Act: the way back into the Record, and a new Record under a new name
   cmd_go whole > "$DW_HOME/go-whole" 2>&1
   statuses=$?
@@ -1274,9 +1311,9 @@ named_start_over_pages() {
 DW_HOME="$scratch/named-start" DW_CONFIG="$scratch/named-start-config" in_dw start_stand_ins named_start_over_pages
 named_records="$scratch/named-start-config/walkthroughs"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "1 1 1 1|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw start: $named_records/late is a Record with pages. Fix: run dw go late to take it up, or use another name.|1|sess-running|pages as they were
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 1 1|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw go: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw start: $named_records/late is a Record with pages. Fix: run dw go late to take it up, or use another name.|1|sess-running|pages as they were
 0 0|resumed:  2 page(s) back in the explainer|record:   $named_records/fresh" ]; then
-  pass "a start under a name ends with 1 on a folder that holds pages (a Record, with --pages-of, a page set aside, a page saved during the build) and leaves it and the running walkthrough alone; dw go still takes the Record up"
+  pass "a start under a name ends with 1 on a folder that holds pages (a Record, also at once while another dw holds bridge.lock, with --pages-of, a page set aside, a page saved during the build) and leaves it and the running walkthrough alone; dw go refuses the page set aside too, before the build, and still takes the Record up"
 else
   fail "a start under a name over a folder with pages (exit $code): '$out'"
 fi
@@ -1289,27 +1326,35 @@ fi
 #   takes the place of the folder's page of that number;
 #   why_new=the dw record cases name new folders or the record being recorded; seam=cmd_record with a panel of one page
 #   and a record being recorded; no_claim=a folder that holds no pages (out of scope)
+# Value (coverage audit of /gstack-ship, a page half cleared): protects=issue 169 (engineering review): dw record also
+#   ends with 1 and writes nothing on a folder whose only page a clear that was ended left half cleared
+#   (pages/.1.clearing.<pid>); fails_when=the look for pages set aside or half cleared loses its .clearing.* pattern
+#   (dropped or mistyped): the running walkthrough is named after that folder; why_new=the rows above hold listed pages
+#   or a page set aside, and no case gives record_folder_taken a page half cleared; seam=none; no_claim=the name
+#   record_clear gives that file (the row writes .1.clearing.4242 itself: a rename there is not caught)
 record_over_other_pages() {
   local name statuses=""
   # Arrange: the walkthrough records into current, with one page in its panel
-  mkdir -p "$EXPLAIN/pages" "$RECORDS/current/pages" "$RECORDS/loose/pages" "$RECORDS/aside/pages"
+  mkdir -p "$EXPLAIN/pages" "$RECORDS/current/pages" "$RECORDS/loose/pages" "$RECORDS/aside/pages" "$RECORDS/clearing/pages"
   printf '{"current":1,"pages":[{"n":1,"title":"一枚目","step":"","file":"pages/001.html"}]}\n' > "$EXPLAIN/index.json"
   printf '# 一枚目\n' > "$EXPLAIN/pages/001.md"
   printf '# 記録：current\n' > "$RECORDS/current/journal.md"
   printf '%s' "$RECORDS/current" > "$DW_HOME/record_dir"
   printf '%s' "$RECORDS/current" > "$DW_HOME/last_record"
-  # Pages without a journal, a whole Record, and a page a dw set aside
+  # Pages without a journal, a whole Record, a page a dw set aside, and one a clear that was ended left half cleared
   printf '# 別の一枚目\n' > "$RECORDS/loose/pages/01-別の一枚目.md"
   two_page_record other > /dev/null
   printf '# 別の一枚目\n' > "$RECORDS/aside/pages/.01.aside.4242.0"
+  printf '# 別の一枚目\n' > "$RECORDS/clearing/pages/.1.clearing.4242"
   # Act
-  for name in loose other aside; do
+  for name in loose other aside clearing; do
     cmd_record "$name" > /dev/null 2>> "$DW_HOME/refusals"
     statuses="$statuses$? "
   done
   printf '%s|%s|%s|%s|%s|%s' "$statuses" "$(tr '\n' ';' < "$DW_HOME/refusals")" \
-    "$(ls -A "$RECORDS/loose" | tr "\n" " ")/$(ls -A "$RECORDS/aside" | tr "\n" " ")" "$(cat "$RECORDS/other/journal.md")" \
-    "$(cat "$DW_HOME/record_dir")|$(cat "$DW_HOME/last_record")" "$(ls "$RECORDS/current/pages" | tr '\n' ' ')"
+    "$(ls -A "$RECORDS/loose" | tr "\n" " ")/$(ls -A "$RECORDS/aside" | tr "\n" " ")/$(ls -A "$RECORDS/clearing" | tr "\n" " ")" \
+    "$(cat "$RECORDS/other/journal.md")" "$(cat "$DW_HOME/record_dir")|$(cat "$DW_HOME/last_record")" \
+    "$(ls "$RECORDS/current/pages" | tr '\n' ' ')"
   # Act: the Record being recorded, named again, saves the panel's page
   cmd_record current > /dev/null 2>&1
   printf '|%s|%s' "$?" "$(ls "$RECORDS/current/pages" | tr '\n' ' ')"
@@ -1317,8 +1362,8 @@ record_over_other_pages() {
 DW_HOME="$scratch/record-over" DW_CONFIG="$scratch/record-over-config" in_dw record_over_other_pages
 over_records="$scratch/record-over-config/walkthroughs"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "1 1 1 |dw record: $over_records/loose holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/aside holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;|pages /pages |# 記録：other|$over_records/current|$over_records/current||0|01-一枚目.md sections.tsv " ]; then
-  pass "dw record ends with 1 and writes nothing on a folder that holds another walkthrough's pages (with or without a journal, or a page set aside), and still names the Record being recorded"
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 |dw record: $over_records/loose holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/aside holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/clearing holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;|pages /pages /pages |# 記録：other|$over_records/current|$over_records/current||0|01-一枚目.md sections.tsv " ]; then
+  pass "dw record ends with 1 and writes nothing on a folder that holds another walkthrough's pages (with or without a journal, a page set aside or one half cleared), and still names the Record being recorded"
 else
   fail "dw record over another walkthrough's pages (exit $code): '$out'"
 fi
