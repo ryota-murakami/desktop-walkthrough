@@ -195,41 +195,50 @@ one_start_command() {
 #   Reduce motion or Increase contrast: by an AppKit name (a high-contrast or vibrant light appearance too), the app's
 #   appearance set back to the system's (NSApp.appearance = nil), the AppleInterfaceStyle default, the universalaccess
 #   defaults (reduceMotion, increaseContrast), a CSS media feature, light-dark(), or a color-scheme that names light
-#   (in CSS or a <meta>); in a comment too (a comment names a setting in words, not by these spellings); in a file
-#   whose name is not ASCII or holds a quote too; a tracked file there cannot be read; or git cannot list them
-#   (issue 186);
+#   (in CSS or a <meta>, the <meta> in any letter case and over several lines too); in a comment too (a comment names
+#   a setting in words, not by these spellings); in a file whose name is not ASCII or holds a quote too; a tracked
+#   file there cannot be read; or git cannot list them (issue 186);
 #   no_claim=packages/handout (a Handout is read on other machines, so it keeps its readers' settings), the tests
 #   (*.test.ts, *.test.tsx, *.spec.ts, *.spec.tsx), the files git does not track, a window's or a view's appearance
 #   set to nil (it follows the app's), and the forms it does not name
 # ROOT: the tree to read (this repository when left out)
 macos26_dark_mode_only() {
   local root="${1:-.}" paths=(scripts/dw hooks hud handout explainer) dir file list hits
-  local patterns=(-e '#(un)?available\(' -e 'isOperatingSystemAtLeast' -e 'NSClassFromString\("NSGlassEffectView"\)'
-    -e 'accessibilityDisplayShould(ReduceMotion|IncreaseContrast)' -e '[Aa]ccessibilityHighContrast' -e '[Vv]ibrantLight'
-    -e '(NSApp|NSApplication\.shared)\.appearance[[:space:]]*=[[:space:]]*nil\b'
-    -e 'AppleInterfaceStyle' -e 'NSAppearanceNameAqua\b' -e 'prefers-(reduced-motion|contrast|color-scheme)'
-    -e '\b(reduceMotion|increaseContrast)\b' -e 'light-dark\(' -e 'color-scheme[[:space:]]*:[^;]*\blight\b'
-    -e '<meta[^>]*(color-scheme[^>]*\blight\b|\blight\b[^>]*color-scheme)')
+  # Each line of a file that checks the macOS version or reads one of the settings, named by its file and number as
+  # grep names it: .aqua (Light Mode's appearance in Swift) in Swift alone, as in TS or CSS a name can end in it
+  # (palette.aqua). A <meta> whose color-scheme names light is read whole, in any letter case and over several lines
+  # too, and named by the line it starts on
+  local scan='local $/; my $text = <STDIN>; my @lines = split /\n/, $text; my %hit;
+    for my $n (1 .. @lines) {
+      $_ = $lines[$n - 1];
+      $hit{$n} = 1 if /#(un)?available\(|isOperatingSystemAtLeast|NSClassFromString\("NSGlassEffectView"\)/
+        || /accessibilityDisplayShould(ReduceMotion|IncreaseContrast)|[Aa]ccessibilityHighContrast|[Vv]ibrantLight/
+        || /(NSApp|NSApplication\.shared)\.appearance[[:space:]]*=[[:space:]]*nil\b/
+        || /AppleInterfaceStyle|NSAppearanceNameAqua\b|prefers-(reduced-motion|contrast|color-scheme)/
+        || /\b(reduceMotion|increaseContrast)\b|light-dark\(|color-scheme[[:space:]]*:[^;]*\blight\b/
+        || ($ENV{FILE} =~ /\.swift\z/ && /\.aqua\b/);
+    }
+    while ($text =~ /<meta\b[^>]*>/gi) {
+      my ($tag, $at) = ($&, $-[0]);
+      $hit{1 + (substr($text, 0, $at) =~ tr/\n//)} = 1 if $tag =~ /color-scheme/i && $tag =~ /\blight\b/i;
+    }
+    print "$ENV{FILE}:$_:$lines[$_ - 1]\n" for sort { $a <=> $b } keys %hit'
   for dir in "$root"/packages/*/src; do
     case "$dir" in */packages/handout/src) continue ;; esac
     [ -d "$dir" ] && paths+=("${dir#"$root"/}")
   done
   # The files git tracks there: a log git ignores (.turbo) is no code. -z hands each name as it is, never quoted, so
-  # grep opens a name with a quote or a byte that is not ASCII too. One call, whose failure stops the step: $( )
+  # a name with a quote or a byte that is not ASCII is opened too. One call, whose failure stops the step: $( )
   # would drop the NUL bytes, so the list goes through a file
   list=$(mktemp) || return 1
   if ! git -C "$root" ls-files -z -- "${paths[@]}" > "$list"; then rm -f "$list"; return 1; fi
-  # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too. A name git lists that is
-  # gone from the tree holds no code; one that is there and cannot be read (grep exits 2) is named
+  # bash 3.2 takes a pattern's ")" inside $( ) for its end: each pattern opens with "(" too. Each file is read on
+  # standard input (perl's own open trims a name's spaces). A name git lists that is gone from the tree holds no code;
+  # one that is there and cannot be read is named
   hits=$(cd "$root" && while IFS= read -r -d '' file; do
     case "$file" in (*.test.ts|*.test.tsx|*.spec.ts|*.spec.tsx) continue ;; esac
     [ -e "$file" ] || [ -L "$file" ] || continue
-    case "$file" in
-      # .aqua is Light Mode's appearance in Swift; in TS or CSS a name can end in it (palette.aqua)
-      (*.swift) grep -HnE "${patterns[@]}" -e '\.aqua\b' -- "$file" 2> /dev/null ;;
-      (*) grep -HnE "${patterns[@]}" -- "$file" 2> /dev/null ;;
-    esac
-    [ "$?" -lt 2 ] || printf '%s: cannot be read\n' "$file"
+    FILE="$file" perl -e "$scan" 2> /dev/null < "$file" || printf '%s: cannot be read\n' "$file"
   done < "$list")
   rm -f "$list"
   [ -n "$hits" ] || return 0
