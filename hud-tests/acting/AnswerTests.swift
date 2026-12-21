@@ -13,14 +13,22 @@ extension ActingCheck {
     }
 
     /// Inspect the rendered document in the HUD's own web view, after WebKit has painted twice.
+    ///
+    /// A call made just after the Mirror came back into view can go unanswered while the page is visible and ready:
+    /// it is asked once more (issue 168: 2 of 30 runs on hosted Macs, each answered at once the second time).
     func answerPage(_ expression: String) -> String {
-        var value: String?
-        hud.mirrorPage.webView.callAsyncJavaScript(
-            "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
-            arguments: [:], in: nil, in: .page
-        ) { result in value = (try? result.get()) as? String ?? "script error" }
-        reach(within: 2) { value != nil }
-        return value ?? "timed out"
+        var answer = "timed out"
+        for _ in 0..<2 {
+            var value: String?
+            hud.mirrorPage.webView.callAsyncJavaScript(
+                "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
+                arguments: [:], in: nil, in: .page
+            ) { result in value = (try? result.get()) as? String ?? "script error" }
+            reach(within: 2) { value != nil }
+            answer = value ?? "timed out"
+            if value != nil, value != "script error" { break }
+        }
+        return answer
     }
 
     /// Drive the actual Question button and local echo. This runs last, with its own owner generation.
