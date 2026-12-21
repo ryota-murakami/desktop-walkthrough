@@ -2451,15 +2451,15 @@ keep_step_file() {
 # A press removes ask.json. The waiter line survives that press, but not a replacement card.
 # The walkthrough's owner is read at every look too: another session's dw go writes its generation a moment before its
 # own name (cmd_start), so a wait can hold the new generation beside the old owner's name (issue 185)
-# And the waiter of that line must be alive (kill -0, a builtin: the look starts no process): a wait ended by KILL runs
-# no EXIT trap and leaves its line, and until the watcher's next poll the step's own looks would pass (issue 197). On
-# this Mac kill -0 finds no process ended and not yet reaped
+# And the waiter of that line must be alive (builtin kill -0: the look starts no process, and no function named kill
+# answers for it): a wait ended by KILL runs no EXIT trap and leaves its line, and until the watcher's next poll the
+# step's own looks would pass (issue 197). On this Mac kill -0 finds no process ended and not yet reaped
 prepared_step_status() {
   local owner="" generation=""
   { IFS= read -r owner < "$DW_HOME/ask-waiter"; } 2>/dev/null || true
   { IFS= read -r generation < "$BRIDGE/watch.gen"; } 2>/dev/null || true
   if [ "$generation" != "$DW_WAIT_GENERATION" ] || [ "$owner" != "$DW_WAIT_OWNER" ] || walkthrough_of_another ||
-     ! kill -0 "${owner%% *}" 2>/dev/null || ask_holds_another "${owner#* }"; then return 77; fi
+     ! builtin kill -0 "${owner%% *}" 2>/dev/null || ask_holds_another "${owner#* }"; then return 77; fi
   stop_on && return 130
   # A Draft alone leaves the card waiting. Check typing at the press, before starting the child and while it runs.
   if hud_alive && [ -f "$DW_HOME/typing" ] && { [ "${1:-}" != waiting ] || [ -f "$DW_HOME/ask-answer.${owner#* }" ]; }; then
