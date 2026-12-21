@@ -1,5 +1,5 @@
 import type { AnswersDocument, PageMessage, Row } from '@dw/protocol'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { post } from '../host'
 import { formatClockTime } from '../rows/duration'
@@ -9,6 +9,10 @@ import './answers.css'
 
 type View = AnswersDocument['answers'][number]
 type Action = Extract<PageMessage, { type: 'answer' }>['action']
+
+// A page as WebKit steps one on the Mac: what shows less 40 points, and at least four fifths of it
+const PAGE_OVERLAP_PX = 40
+const PAGE_FRACTION = 0.8
 
 /**
  * Merge local sends with each terminal redraw. Keep terminal order stable when
@@ -116,6 +120,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
   const undoButton = useRef<HTMLButtonElement>(null)
   const summary = useRef<HTMLButtonElement>(null)
   const area = useRef<HTMLElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const newest = answers.at(-1)
   const current = answers.find((x) => x.id === chosen) ?? newest
   const index = current ? answers.indexOf(current) : -1
@@ -179,7 +184,10 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
           }
         } else if (event.key === 'ArrowLeft') show(answers[index - 1])
         else if (event.key === 'ArrowRight') show(answers[index + 1])
-        else if (!['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) read()
+        else if (!['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+          if (content.current) scrollByKey(event, content.current)
+          read()
+        }
       }}
     >
       <button
@@ -242,7 +250,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
               </button>
             )}
           </div>
-          <div key={current.id} className="answer-content" onClick={read} onWheel={read}>
+          <div key={current.id} ref={content} className="answer-content" onClick={read} onWheel={read}>
             <Columns className="transcript">
               {current.items.map((item, i) =>
                 item.kind === 'prompt' ? (
@@ -293,4 +301,35 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
       )}
     </section>
   )
+}
+
+/**
+ * Scroll an Answer by Home, End, Page Up or Page Down, the way WebKit scrolls a box that has the focus on the Mac.
+ *
+ * Why it exists: the focus in the Answers area sits on its section, put there by Shift+Tab from the Input box or a
+ * click in an Answer. The section does not scroll, and WebKit's scroll by a key walks up from the focus, so it never
+ * reaches the Answer's box inside (issue 170). Called by the section's key handler in {@link AnswersArea}.
+ *
+ * @param event - The key pressed in the Answers area. With Shift, Option, Control or Command it stays the page's
+ *   (Shift+End extends a selection), as does any other key.
+ * @param box - The box of the Answer shown (`.answer-content`), the one that scrolls.
+ *
+ * @example
+ * ```ts
+ * scrollByKey(event, box) // Page Down in a box that shows 300 of 1300 at 0: scrolls smoothly to 260
+ * ```
+ */
+function scrollByKey(event: KeyboardEvent, box: HTMLElement) {
+  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+  const page = Math.max(box.clientHeight * PAGE_FRACTION, box.clientHeight - PAGE_OVERLAP_PX)
+  const top = new Map([
+    ['Home', 0],
+    ['End', box.scrollHeight],
+    ['PageUp', box.scrollTop - page],
+    ['PageDown', box.scrollTop + page],
+  ]).get(event.key)
+  if (top === undefined) return
+  // From a button inside the box WebKit would scroll it as well, a second page
+  event.preventDefault()
+  box.scrollTo({ top, behavior: 'smooth' })
 }
