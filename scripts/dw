@@ -2491,7 +2491,9 @@ keep_step_file() {
 # own name (cmd_start), so a wait can hold the new generation beside the old owner's name (issue 185)
 # And the waiter of that line must be alive (builtin kill -0: the look starts no process, and no function named kill
 # answers for it): a wait ended by KILL runs no EXIT trap and leaves its line, and until the watcher's next poll the
-# step's own looks would pass (issue 197). On this Mac kill -0 finds no process ended and not yet reaped
+# step's own looks would pass (issue 197). On this Mac kill -0 still finds a waiter that ended and that its shell has
+# not reaped yet (measured): the look takes such a wait for alive until that reap. The watcher does not wait for it:
+# its parent is launchd as soon as the waiter ends, reaped or not (measured), and it ends the step at its next poll
 prepared_step_status() {
   local owner="" generation=""
   { IFS= read -r owner < "$DW_HOME/ask-waiter"; } 2>/dev/null || true
