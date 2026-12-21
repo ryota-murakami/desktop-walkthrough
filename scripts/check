@@ -235,14 +235,15 @@ macos26_dark_mode_only() {
 # Value: protects=issue 204: this repository is public: no tracked file (in the work tree or the index), no commit
 #   since the base (its message or any line of its diff) and no tracked path holds a name of the owner's other
 #   projects, listed one a line in a file outside the repository, DW_PRIVATE_NAMES
-#   (~/.config/desktop-walkthrough/private-names.txt), each matched as written, letter case aside; the step names a
-#   file and a line, a commit by its hash and a count of paths, never a name;
+#   (~/.config/desktop-walkthrough/private-names.txt), each matched as written, letter case aside (outside ASCII too,
+#   under any locale); the step names a file and a line, a commit by its hash and a count of paths, never a name;
 #   fails_when=a name passes in a file, in the index alone, in a commit a later one takes out, in a commit message or
-#   in a path; a list that cannot be read, a tree that is no git repository or a git command that fails passes; or the
-#   step prints a line or a path that holds a name;
+#   in a path; a list that cannot be read, a tree that is no git repository, a tracked file git grep cannot read or a
+#   git command that fails passes; or the step prints a line, a path or an error of git's that holds a name;
 #   no_claim=GitHub's issues and pull requests (the step reads the checkout), commits already on the base (published),
 #   the commits when HEAD shares none with the base (DW_CHECK_BASE, origin/main by default: it says so), binary files
-#   and pictures, and the lines the other steps of scripts/check print
+#   and pictures, a name in a file's line that matches only by full case folding (ß and SS) or holds a dotted capital
+#   I (İ, which perl folds to i and a dot), and the lines the other steps of scripts/check print
 # ROOT: the tree to read (this repository when left out)
 private_names() {
   local root="${1:-.}" list="${DW_PRIVATE_NAMES:-$HOME/.config/desktop-walkthrough/private-names.txt}"
@@ -254,29 +255,43 @@ private_names() {
   # One name a line, without the spaces around it; a blank line and a line that begins with # hold none
   sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d' "$list" > "$tmp/names"
   if [ ! -s "$tmp/names" ]; then rm -rf "$tmp"; echo "skipped: $list holds no name"; return 0; fi
-  # Each tracked file, in the work tree and in the index (a staged change the work tree took back): 0 a hit, 1 none
-  git -C "$root" grep --no-color -z -n -I -i -F -f "$tmp/names" > "$tmp/files"; worktree=$?
-  git -C "$root" grep --cached --no-color -z -n -I -i -F -f "$tmp/names" >> "$tmp/files"; index=$?
+  # Each tracked file, in the work tree and in the index (a staged change the work tree took back): 0 a hit, 1 none.
+  # Letter case is set aside as a UTF-8 locale sets it aside, whatever the caller's (C sets it aside in ASCII alone).
+  # git grep names a file it cannot read on standard error, path and all, and reads on: that is kept, never printed
+  LC_ALL=en_US.UTF-8 git -C "$root" grep --no-color -z -n -I -i -F -f "$tmp/names" > "$tmp/files" 2> "$tmp/errors"
+  worktree=$?
+  LC_ALL=en_US.UTF-8 git -C "$root" grep --cached --no-color -z -n -I -i -F -f "$tmp/names" >> "$tmp/files" \
+    2>> "$tmp/errors"
+  index=$?
   if [ "$worktree" -gt 1 ] || [ "$index" -gt 1 ]; then rm -rf "$tmp"; echo "git grep could not read the files of $root"; return 1; fi
+  if [ -s "$tmp/errors" ]; then
+    rm -rf "$tmp"
+    echo "git grep could not read every tracked file of $root (its errors are not printed: a path may hold a name)"
+    return 1
+  fi
+  # Whether a text holds a name, letter case set aside as Unicode sets it aside (fc of the text read as UTF-8; perl's
+  # lc alone folds ASCII): one rule for the paths printed and counted and for the commits read
+  local named='sub folded { CORE::fc(Encode::decode("UTF-8", $_[0])) }
+    sub named { my $text = folded($_[0]); scalar grep { index($text, $_) >= 0 } @n }
+    BEGIN { open(my $l, "<", $ENV{NAMES}) or exit 2; @n = map { chomp; folded($_) } <$l> }'
   # A file and a line, never the line; a path that holds a name is counted below, not printed
-  NAMES="$tmp/names" perl -ne '
-    BEGIN { open(my $l, "<", $ENV{NAMES}) or exit 2; @n = map { chomp; lc } <$l> }
+  NAMES="$tmp/names" perl -MEncode -ne "$named"'
     my ($path, $line) = split /\0/;
-    print "$path:$line\n" unless grep { index(lc $path, $_) >= 0 } @n' "$tmp/files" | sort -u > "$tmp/found"
+    print "$path:$line\n" unless named($path)' "$tmp/files" | sort -u > "$tmp/found"
   if ! git -C "$root" -c core.quotePath=false ls-files > "$tmp/paths"; then
     rm -rf "$tmp"; echo "git ls-files could not list the files of $root"; return 1
   fi
-  paths=$(grep -c -i -F -f "$tmp/names" "$tmp/paths")
+  paths=$(NAMES="$tmp/names" perl -MEncode -ne "$named"' chomp; $count++ if named($_); END { print $count + 0 }' \
+    "$tmp/paths")
   [ "$paths" = 0 ] || echo "tracked paths that hold a name: $paths (not printed, so this output holds no name)" >> "$tmp/found"
   # Every commit since the base: its message and every line of its diff (a merge's against its first parent)
   if fork=$(git -C "$root" merge-base HEAD "$base" 2> /dev/null); then
     if ! git -C "$root" log --no-color --no-ext-diff -p --diff-merges=first-parent --format='%x01%h%n%B' "$fork..HEAD" > "$tmp/log"; then
       rm -rf "$tmp"; echo "git log could not read the commits of $root since $base"; return 1
     fi
-    NAMES="$tmp/names" perl -ne '
-      BEGIN { open(my $l, "<", $ENV{NAMES}) or exit 2; @n = map { chomp; lc } <$l> }
+    NAMES="$tmp/names" perl -MEncode -ne "$named"'
       if (/^\x01(\S+)/) { $c = $1; next }
-      my $low = lc; for my $n (@n) { if (index($low, $n) >= 0) { $hit{$c} = 1; last } }
+      $hit{$c} = 1 if named($_);
       END { print "commit $_\n" for sort keys %hit }' "$tmp/log" >> "$tmp/found"
   else
     echo "the commits were not read: no commit in common with $base (DW_CHECK_BASE), or no $base"
