@@ -314,17 +314,18 @@ extension CodeLink {
 
     /// Find the local file for the editor buttons when a preview opens, again on press, and on a click.
     ///
-    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere. The
-    /// first table with a row for the link decides, in this order: `local.tsv` (an explicit working copy for
-    /// the file), `worktrees.tsv` (the folder of a linked worktree that has the link's commit checked out:
-    /// only for a link at a full commit), then `clones.tsv` (the clone of the repository, which may be on
-    /// another commit). A folder holds the file only inside itself, symlinks resolved.
+    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere. A row of
+    /// `local.tsv` (an explicit working copy for the file) decides alone. Without one, the first folder that
+    /// gives the file decides, in this order: the folder of a linked worktree that has the link's commit
+    /// checked out (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository
+    /// (`clones.tsv`), which may be on another commit. A folder gives the file only when it is a regular
+    /// file inside the folder, symlinks resolved, so a worktree that is gone, or that lacks the file, leaves
+    /// the link the clone's file.
     ///
     /// @param clones - The text of `explain/code/clones.tsv`: `<owner>/<repo>`, a tab and the clone's folder.
     /// @param local - The text of `explain/code/local.tsv`: the link's key, a tab and the file.
     /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab and the worktree's folder.
-    /// @returns The file's absolute path; nil when no table has a row, or the file is not a regular file
-    ///   inside its folder.
+    /// @returns The file's absolute path; nil when no table has a row, or no folder gives the file.
     func localFile(clones: String, local: String, worktrees: String) -> String? {
         func lookup(_ rows: String, key: String) -> String? {
             for row in rows.split(separator: "\n") {
@@ -333,19 +334,21 @@ extension CodeLink {
             }
             return nil
         }
-
-        let file: URL
-        if let dependency = lookup(local, key: key) {
-            file = URL(fileURLWithPath: dependency).resolvingSymlinksInPath()
-        } else {
-            // The worktree that has the link's commit checked out holds the file the page means; the clone may be on another commit
-            guard let folder = worktreeKey.flatMap({ lookup(worktrees, key: $0) }) ?? lookup(clones, key: "\(owner)/\(repo)") else { return nil }
-            let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
-            file = root.appendingPathComponent(path).resolvingSymlinksInPath()
-            guard file.path.hasPrefix(root.path + "/") else { return nil }
+        /// The path of `target` once symlinks are resolved, when it is a regular file (and, with a `folder`, lies inside it)
+        func regularFile(_ target: URL, inside folder: URL? = nil) -> String? {
+            let file = target.resolvingSymlinksInPath()
+            if let folder, !file.path.hasPrefix(folder.path + "/") { return nil }
+            return (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? file.path : nil
         }
-        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
-        return file.path
+
+        if let dependency = lookup(local, key: key) { return regularFile(URL(fileURLWithPath: dependency)) }
+        // The worktree that has the link's commit checked out holds the file the page means; the clone may be on another commit, so it is asked only when the worktree gives none
+        let folders = [worktreeKey.flatMap { lookup(worktrees, key: $0) }, lookup(clones, key: "\(owner)/\(repo)")].compactMap { $0 }
+        for folder in folders {
+            let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
+            if let file = regularFile(root.appendingPathComponent(path), inside: root) { return file }
+        }
+        return nil
     }
 }
 
