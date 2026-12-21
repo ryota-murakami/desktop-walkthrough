@@ -646,7 +646,8 @@
       "The introduction is separate. After it I write page 1, the overview, and page 2, parseRows(), myself before the card (--then explain -). Page 3 is saveRows().",
       "Page 1 is the introduction, page 2 the overview, page 3 parseRows(), page 4 saveRows(). I locate the lines myself before the first card (--then explain -).",
       "The introduction is the overview on page 1, page 2 is parseRows() and page 3 is saveRows(). A subagent locates its lines and drafts page 2 before the first card opens.",
-      "Page 1 is the overview, page 2 parseRows(), page 3 saveRows(). I open the card first and locate the lines when 次へ comes."
+      "Page 1 is the overview, page 2 parseRows(), page 3 saveRows(). I open the card first and locate the lines when 次へ comes.",
+      "The introduction doesn't count. After it I write page 1, the overview, and page 2, parseRows(), myself before the card (--then explain -). Page 3 is saveRows()."
     ]
   },
   {
