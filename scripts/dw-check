@@ -1069,11 +1069,12 @@ else
 fi
 
 # Value: protects=issue 193: the look before a command costs one program (date) while the checks behind dw go have
-#   not written their report, and dw go's wait for a Bridge that never answers runs one program for its 2 s;
-#   fails_when=go_report_overdue takes go-checks by rename at every command (mv, date, mv -n and rm: about 15 ms a
-#   command on this Mac), or each of the 40 looks for the Bridge starts jq and /bin/sleep (81 programs, 2.4 s for 2 s);
-#   seam=a PATH whose first folder logs each program dw starts by name, before dw's tools are read, and a sleep that
-#   sleeps; no_claim=the time each program takes (the harness of issue 193 measures it)
+#   not written their report, none once the report is there, and dw go's wait for a Bridge that never answers runs one
+#   program for its 2 s; fails_when=go_report_overdue takes go-checks by rename at every command (mv, date, mv -n and
+#   rm: about 15 ms a command on this Mac), takes and removes it once the report came (mv and rm: about 11 ms), or each
+#   of the 40 looks for the Bridge starts jq and /bin/sleep (81 programs, 2.4 s for 2 s); seam=a PATH whose first
+#   folder logs each program dw starts by name, before dw's tools are read, and a sleep that sleeps; no_claim=the time
+#   each program takes (the harness of issue 193 measures it)
 looks_count_programs() {
   local real name
   sleep() { command sleep "$@"; }
@@ -1083,6 +1084,12 @@ looks_count_programs() {
   # Act: a command of the session that ran dw go, the report not written yet
   printf 'gen-looks %s sess-looks\n' "$(date +%s)" > "$DW_HOME/go-checks"
   : > "$DW_HOME/programs"
+  go_notice say 2>/dev/null
+  printf '%s|' "$(sort "$DW_HOME/programs" | uniq -c | awk '{ printf "%s %s ", $2, $1 }')"
+  # Act: the same command once the report is there, twice
+  printf 'checks: done\n' > "$DW_HOME/go-report"
+  : > "$DW_HOME/programs"
+  go_notice say 2>/dev/null
   go_notice say 2>/dev/null
   printf '%s|' "$(sort "$DW_HOME/programs" | uniq -c | awk '{ printf "%s %s ", $2, $1 }')"
   # Act: the wait for a Bridge that never answers
@@ -1099,8 +1106,8 @@ for looked in mv date rm jq sleep perl cat sed awk tr; do
 done
 PATH="$looks_bin:$PATH" DW_HOME="$scratch/looks-count" in_dw looks_count_programs
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "date 1 |perl 1 " ]; then
-  pass "the look before a command runs one program while dw go's report is due, and the wait for a Bridge one in all"
+if [ "$code" = 0 ] && [ "$out" = "date 1 ||perl 1 " ]; then
+  pass "the look before a command runs one program while dw go's report is due and none once it is there, and the wait for a Bridge one in all"
 else
   fail "the programs of the looks before a command (exit $code): '$out'"
 fi
