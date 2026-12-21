@@ -14421,6 +14421,113 @@ else
   fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / scripts/dw without scripts/tools '$tools_dw_unread' / scripts/dw-bench without it '$tools_bench_unread' / unreadable '$tools_unreadable' / no git '$tools_nogit' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
 fi
 
+echo "== scripts/check: this public repository holds no name of the owner's other projects (issue 204)"
+# private_names cut out of scripts/check and run over the tree $1 with the list $2 and the base $3 (origin/main when
+# left out). Prints what it printed, then "exit" and its status
+names_lint() {
+  # shellcheck source=/dev/null
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    source "$scratch/private-names.sh" && DW_PRIVATE_NAMES="$2" DW_CHECK_BASE="${3:-origin/main}" private_names "$1" 2>&1
+    printf 'exit %s' "$?")
+}
+sed -n '/^private_names() {$/,/^}$/p' scripts/check > "$scratch/private-names.sh"
+# Value: protects=issue 204: this repository is public, and no name the owner lists outside it (one a line, matched as
+#   written, letter case aside) reaches a tracked file, the index, a commit since the base (its message or any line of
+#   its diff) or a tracked path; the step names a file and a line, a commit by its hash and a count of paths, never
+#   the name;
+#   fails_when=a name passes in a file (in another letter case), in the index alone, in a commit a later one takes
+#   out, in a commit message or in a path; a dot of a name works as a pattern; the step prints a line, or a path that
+#   holds a name; a list it cannot read, a tree that is no git repository, or a git grep or git log that fails passes;
+#   without a list it fails or says nothing; without a base it reads no file; it fails on this repository; or
+#   scripts/check no longer runs the step;
+#   seam=private_names cut out of scripts/check by sed and run over a repository of the case's own with lists of its
+#   own (DW_PRIVATE_NAMES) and its base commit (DW_CHECK_BASE); a stand-in git first on PATH that fails one subcommand;
+#   the step's run line read from scripts/check;
+#   no_claim=the owner's own list (it stays outside the repository; no file of the repository holds a name of it), and
+#   GitHub's issues and pull requests
+# Arrange: a repository whose base commit is clean; then a file with the name in another letter case and one with
+# "abc" (the list's a.c is no pattern), a commit that adds a file with the name and one that takes it out, an empty
+# commit whose message names it, a folder whose name holds it in another letter case (its file holds it too), a
+# staged file the work tree changed back, and a change not staged yet (each of the last two in another letter case)
+names_repo="$scratch/names-repo"
+mkdir -p "$names_repo"
+gitx -C "$names_repo" init -q . && printf 'clean\n' > "$names_repo/a.txt" && gitx -C "$names_repo" add -A \
+  && gitx -C "$names_repo" commit -q -m base
+names_base=$(gitx -C "$names_repo" rev-parse HEAD)
+printf 'x\nThe Acme-Secret line\n' > "$names_repo/hit.txt"
+printf 'abc\n' > "$names_repo/dots.txt"
+gitx -C "$names_repo" add -A && gitx -C "$names_repo" commit -q -m 'add two files'
+printf 'acme-secret\n' > "$names_repo/added.txt"
+gitx -C "$names_repo" add added.txt && gitx -C "$names_repo" commit -q -m 'add a file'
+gitx -C "$names_repo" rm -q added.txt && gitx -C "$names_repo" commit -q -m 'take the file out'
+gitx -C "$names_repo" commit -q --allow-empty -m 'a message that names acme-secret'
+mkdir -p "$names_repo/dir-Acme-Secret"
+printf 'acme-secret\n' > "$names_repo/dir-Acme-Secret/f.txt"
+gitx -C "$names_repo" add -A && gitx -C "$names_repo" commit -q -m 'a folder'
+printf 'staged Acme-SECRET\n' > "$names_repo/staged.txt"
+gitx -C "$names_repo" add staged.txt
+printf 'clean now\n' > "$names_repo/staged.txt"
+printf 'ACME-SECRET, not staged\n' > "$names_repo/a.txt"
+printf '%s\n' '  acme-secret  ' 'a.c' '# a comment: no name' '' > "$scratch/names.txt"
+cp "$scratch/names.txt" "$scratch/names-locked.txt" && chmod 000 "$scratch/names-locked.txt"
+mkdir -p "$scratch/names-plain"
+# A word no file of this repository holds: written here in two parts
+printf '%s-%s\n' 'zq-no-such' 'name-0x' > "$scratch/names-absent.txt"
+# A git that fails the subcommand NAMES_FAIL names, as a broken repository would
+mkdir -p "$scratch/names-git"
+cat > "$scratch/names-git/git" <<STANDIN
+#!/bin/bash
+for word in "\$@"; do [ "\$word" = "\${NAMES_FAIL:-}" ] && { echo "fatal: stand-in failure" >&2; exit 128; }; done
+exec "$real_git" "\$@"
+STANDIN
+chmod +x "$scratch/names-git/git"
+# Every commit since the base holds the name: each one by its hash
+names_commits=$(gitx -C "$names_repo" log --format='commit %h' "$names_base..HEAD" | sort)
+# Act
+names_found=$(names_lint "$names_repo" "$scratch/names.txt" "$names_base")
+names_skipped=$(names_lint "$names_repo" "$scratch/no-list.txt" "$names_base")
+names_locked=$(names_lint "$names_repo" "$scratch/names-locked.txt" "$names_base")
+names_no_base=$(names_lint "$names_repo" "$scratch/names.txt" no-such-base)
+names_plain=$(names_lint "$scratch/names-plain" "$scratch/names.txt" "$names_base")
+names_grep_fails=$(PATH="$scratch/names-git:$PATH" NAMES_FAIL=grep names_lint "$names_repo" "$scratch/names.txt" "$names_base")
+names_log_fails=$(PATH="$scratch/names-git:$PATH" NAMES_FAIL=log names_lint "$names_repo" "$scratch/names.txt" "$names_base")
+names_here=$(names_lint . "$scratch/names-absent.txt")
+chmod 644 "$scratch/names-locked.txt"
+# The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
+names_runs=$(grep -cFx "run \"this public repository: no name of the owner's other projects\" private_names" scripts/check)
+# Assert
+names_rule="This repository is public: take out each name $scratch/names.txt lists (examples use acme/shop)"
+if [ "$(printf '%s\n' "$names_commits" | grep -c .)" = 5 ] \
+  && [ "$names_found" = "a.txt:1
+hit.txt:2
+staged.txt:1
+tracked paths that hold a name: 1 (not printed, so this output holds no name)
+$names_commits
+$names_rule
+exit 1" ] \
+  && [ "$names_skipped" = "skipped: no list of names to keep out at $scratch/no-list.txt (one a line)
+exit 0" ] \
+  && [ "$names_locked" = "the list of names to keep out, $scratch/names-locked.txt, cannot be read
+exit 1" ] \
+  && [ "$names_no_base" = "the commits were not read: no commit in common with no-such-base (DW_CHECK_BASE), or no no-such-base
+a.txt:1
+hit.txt:2
+staged.txt:1
+tracked paths that hold a name: 1 (not printed, so this output holds no name)
+$names_rule
+exit 1" ] \
+  && [ "$names_plain" = "$scratch/names-plain is no git repository: nothing was read
+exit 1" ] \
+  && [ "$(printf '%s\n' "$names_grep_fails" | tail -n 2)" = "git grep could not read the files of $names_repo
+exit 1" ] \
+  && [ "$(printf '%s\n' "$names_log_fails" | tail -n 2)" = "git log could not read the commits of $names_repo since $names_base
+exit 1" ] \
+  && [ "${names_here##*$'\n'}" = "exit 0" ] && [ "$names_runs" = 1 ]; then
+  pass "scripts/check names each file, staged file and commit since the base that holds a listed name (in any letter case, as written), counts the paths that hold one, prints no name, says it skipped without a list and read no commit without a base, and fails on a list it cannot read, a tree that is no git repository and a git command that fails"
+else
+  fail "private_names: with the list '$names_found' / no list '$names_skipped' / unreadable list '$names_locked' / no base '$names_no_base' / no repository '$names_plain' / git grep fails '$names_grep_fails' / git log fails '$names_log_fails' / this repository '$names_here' / commits since the base: $(printf '%s' "$names_commits" | tr '\n' ' ') / lines of scripts/check that run it: $names_runs (1)"
+fi
+
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
 # Value: protects=issue 80: dw go is the one start command an agent is given: no message of dw names dw start or dw resume
 #   as a command to run;
