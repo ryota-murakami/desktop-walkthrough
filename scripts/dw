@@ -7102,10 +7102,12 @@ launch_hud() {
   { IFS= read -r digest < "$HUD_SOURCES"; } 2>/dev/null
   # Drop any heartbeat or place request left behind by an earlier HUD
   rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
-  # Close fd 6 (bridge.lock) in the detached HUD process so the lock ends with cmd_start.
+  # Close fd 6 (bridge.lock) in the detached HUD process so the lock ends with cmd_start. The HUD leads a process group
+  # of its own (perl's setpgrp, then the program in its place): a prepared step that relaunches it (ensure_hud) runs in
+  # a group that Stop ends with a KILL, and the HUD must outlive it
   DW_CLAUDE_WINDOW="$(cat "$DW_HOME/chat_window" 2>/dev/null)" \
     DW_OWNER_PID="$(cat "$DW_HOME/owner.pid" 2>/dev/null)" \
-    nohup "$HUD_BIN" "$DW_HOME" > "$DW_HOME/hud.log" 2>&1 6>&- &
+    nohup perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' "$HUD_BIN" "$DW_HOME" > "$DW_HOME/hud.log" 2>&1 6>&- &
   local launched=$! waited=0
   # Until THIS HUD's first heartbeat (written after hud.pid and layout.json): a dw stage right after
   # dw start then reads this HUD's file. Up to 10 s (200 × 0.05 s); a HUD that ended at launch is not
