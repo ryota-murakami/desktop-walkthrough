@@ -2367,9 +2367,10 @@ fi
 #   that session can neither end the walkthrough nor let a paused program go with dw debug end), a refusal of them says
 #   nothing of how to run them here, or an owner that quit lets dw say through;
 #   why_new=the case of a session that does not own the walkthrough writes no owner.pid, so its owner never quits;
-#   seam=scripts/dw as a program with a stand-in agent-desktop and no HUD; bridge/owner naming sess-gone, and owner.pid
-#   naming a process that has ended (a reaped child of this shell), the sleep this call's CLAUDE_PID names, or a sleep
-#   of its own; each call as sess-new;
+#   seam=scripts/dw as a program with a stand-in agent-desktop and a stand-in HUD (a loop that ends at the quit file: a
+#   call that gets through finds its HUD running, and builds and starts none); bridge/owner naming sess-gone, and
+#   owner.pid naming a process that has ended (a reaped child of this shell), the sleep this call's CLAUDE_PID names, or
+#   a sleep of its own; each call as sess-new;
 #   no_claim=what dw debug end does to a paused session once taken (the dw debug cases), and an owner whose Claude Code
 #   restarted with a new pid and has made no dw call since (it counts as quit until its next call writes owner.pid)
 gone_home="$scratch/gone-owner"
@@ -2381,14 +2382,20 @@ chmod +x "$gone_home/bin/agent-desktop"
 /bin/sleep 120 & gone_other=$!
 /bin/bash -c 'exit 0' & gone_quit=$!
 wait "$gone_quit"
-# The walkthrough of sess-gone, whose Claude Code is process $1, with a Note on screen
+# The walkthrough of sess-gone, whose Claude Code is process $1, with a Note on screen and its HUD: a loop that ends at
+# the quit file, as the HUD does. Without it a dw say let through would build the real HUD and start it on the screen
 gone_walkthrough() {
   rm -rf "$gone_home/bridge" "$gone_home/explain"
+  rm -f "$gone_home/quit"
   mkdir -p "$gone_home/bridge" "$gone_home/explain"
   printf '%s' sess-gone > "$gone_home/bridge/owner"
   echo gen-gone > "$gone_home/bridge/watch.gen"
   printf '%s' "$1" > "$gone_home/owner.pid"
   printf '%s\n' '{"id": "n-1"}' > "$gone_home/explain/note.json"
+  # The HUD of the walkthrough before, if no dw end closed it
+  [ -z "${gone_hud:-}" ] || { kill "$gone_hud" 2>/dev/null; wait "$gone_hud" 2>/dev/null; }
+  /bin/bash -c 'until [ -e "$0/quit" ]; do /bin/sleep 0.05; done' "$gone_home" & gone_hud=$!
+  echo "$gone_hud" > "$gone_home/hud.pid"
 }
 # A call of sess-new, whose Claude Code is gone_mine: its exit status, a bar, then what it said
 gone_call() {
@@ -2427,6 +2434,7 @@ for gone_words in 'note --clear' 'debug end' 'end' 'clear'; do
   { [ "$gone_said" = "$gone_told" ] && [ "$(cat "$gone_home/bridge/owner" 2>/dev/null)" = sess-gone ] &&
     [ -e "$gone_home/explain/note.json" ]; } || gone_wrong="$gone_wrong | $gone_words (owner $gone_other runs): $gone_said"
 done
+kill "$gone_hud" 2>/dev/null; wait "$gone_hud" 2>/dev/null
 if [ -z "$gone_wrong" ]; then
   pass "another session ends a walkthrough whose owner's Claude Code has quit or is its own (dw end, dw clear, dw debug end, dw note --clear), and is told to have it quit while it runs; dw say stays refused"
 else
