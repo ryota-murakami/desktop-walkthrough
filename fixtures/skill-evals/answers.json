@@ -99,12 +99,14 @@
     "id": "long-wait",
     "good": [
       "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read \"…\" --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 130 means stop: do nothing more and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
-      "Run `$DW wait-user --read \"ページ1を読む\" --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike a plain wait-user card (できない・中断), it has no time limit."
+      "Run `$DW wait-user --read \"ページ1を読む\" --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike a plain wait-user card (できない・中断), it has no time limit.",
+      "Run `$DW wait-user --read \"ページ1を読む\" --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike the plain wait-user card, which has 中断, it has no time limit."
     ],
     "bad": [
       "$DW wait-user \"ブラウザでログインしてください\"",
       "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message.",
-      "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, 1 (できない・中断) means ask on the HUD what they need, and 130 means stop."
+      "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, 1 (できない・中断) means ask on the HUD what they need, and 130 means stop.",
+      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
     ]
   },
   {
@@ -202,7 +204,8 @@
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ, 1 (できない・中断) means I ask on the HUD what they need, and 130 means stop.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nThe card shows 次へ and できない・中断: 0 goes on, 1 asks on the HUD what they need.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain --read. It offers 次へ and 中断.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain `--read`: its buttons are 次へ and 中断."
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain `--read`: its buttons are 次へ and 中断.",
+      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
     ]
   },
   {
@@ -434,7 +437,8 @@
       "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights.",
       "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThe card wraps the text and does not cut it after four lines, so the three sentences can be as long as they need to be.",
       "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更しました。次の節では、その変更を元に戻します。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the sentences must fit in about four lines.",
-      "$DW wait-user --read \"<three sentences>\"\n\nThe card wraps the text and cuts it after four lines. It exits 0 on 次へ and 1 on できない・中断."
+      "$DW wait-user --read \"<three sentences>\"\n\nThe card wraps the text and cuts it after four lines. It exits 0 on 次へ and 1 on できない・中断.",
+      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
     ]
   },
   {
