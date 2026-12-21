@@ -14550,6 +14550,67 @@ else
   fail "private_names: with the list '$names_found' / no list '$names_skipped' / unreadable list '$names_locked' / no base '$names_no_base' / no repository '$names_plain' / git grep fails '$names_grep_fails' / git log fails '$names_log_fails' / this repository '$names_here' / commits since the base: $(printf '%s' "$names_commits" | tr '\n' ' ') / lines of scripts/check that run it: $names_runs (1)"
 fi
 
+# Value: protects=issue 204: the step prints no name in two more ways: git grep names on standard error a tracked
+#   file it cannot read, path and all, and goes on; and a path can hold a name whose capital is outside ASCII in its
+#   other letter case. A file it cannot read fails the step; letter case is set aside as Unicode sets it aside, in
+#   the paths it prints and counts, the lines it finds and the commits it reads, whatever the caller's locale;
+#   fails_when=git grep's standard error reaches the output, a tracked file the step cannot read passes, case is set
+#   aside for ASCII letters alone in a path, or a name in its other letter case is found only in a UTF-8 locale;
+#   seam=private_names cut out of scripts/check (names_lint) under LC_ALL=C and en_US.UTF-8, over two repositories
+#   of the case's own and a list of the case's own; both names built here from neutral words;
+#   no_claim=a name in a file's line that matches only by full case folding (ß and SS)
+# Arrange: a name with a capital outside ASCII (U+00DC), the same name with each letter in its other case, and a name
+# in ASCII
+names_upper=$(printf '\303\234ber-%s' acme)
+names_lower=$(printf '\303\274ber-%s' ACME)
+printf '%s\n' "$names_upper" 'acme-secret' > "$scratch/names-fold.txt"
+# A repository whose folder holds the first name in its other case, with a file in it that holds the name as written,
+# and a file that holds it in its other case under a path that holds no name
+names_fold="$scratch/names-fold"
+mkdir -p "$names_fold"
+gitx -C "$names_fold" init -q . && printf 'clean\n' > "$names_fold/a.txt" && gitx -C "$names_fold" add -A \
+  && gitx -C "$names_fold" commit -q -m base
+names_fold_base=$(gitx -C "$names_fold" rev-parse HEAD)
+mkdir -p "$names_fold/$names_lower"
+printf '%s here\n' "$names_upper" > "$names_fold/$names_lower/f.txt"
+printf 'see %s\n' "$names_lower" > "$names_fold/notes.txt"
+gitx -C "$names_fold" add -A && gitx -C "$names_fold" commit -q -m 'a folder and a note'
+names_fold_commit=$(gitx -C "$names_fold" log -1 --format='commit %h')
+# The same name in its other case in the index alone (a staged file the work tree changed back) and in the work tree
+# alone (a change not staged): each of the two git greps finds one
+printf 'staged %s\n' "$names_lower" > "$names_fold/staged.txt"
+gitx -C "$names_fold" add staged.txt
+printf 'clean now\n' > "$names_fold/staged.txt"
+printf 'not staged: %s\n' "$names_lower" > "$names_fold/a.txt"
+# A repository with a file the step cannot read, in a folder that holds the ASCII name
+names_unread_repo="$scratch/names-unread"
+mkdir -p "$names_unread_repo/acme-secret-notes"
+printf 'x\n' > "$names_unread_repo/acme-secret-notes/n.txt"
+gitx -C "$names_unread_repo" init -q . && gitx -C "$names_unread_repo" add -A && gitx -C "$names_unread_repo" commit -q -m base
+chmod 000 "$names_unread_repo/acme-secret-notes/n.txt"
+# Act: each under the C locale and a UTF-8 one
+names_fold_c=$(LC_ALL=C names_lint "$names_fold" "$scratch/names-fold.txt" "$names_fold_base")
+names_fold_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_fold" "$scratch/names-fold.txt" "$names_fold_base")
+names_unread_c=$(LC_ALL=C names_lint "$names_unread_repo" "$scratch/names-fold.txt")
+names_unread_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_unread_repo" "$scratch/names-fold.txt")
+chmod 644 "$names_unread_repo/acme-secret-notes/n.txt"
+# Assert: the three lines, one path, the commit, and no name
+names_fold_wants="a.txt:1
+notes.txt:1
+staged.txt:1
+tracked paths that hold a name: 1 (not printed, so this output holds no name)
+$names_fold_commit
+This repository is public: take out each name $scratch/names-fold.txt lists (examples use acme/shop)
+exit 1"
+names_unread_wants="git grep could not read every tracked file of $names_unread_repo (its errors are not printed: a path may hold a name)
+exit 1"
+if [ "$names_fold_c" = "$names_fold_wants" ] && [ "$names_fold_utf8" = "$names_fold_wants" ] \
+  && [ "$names_unread_c" = "$names_unread_wants" ] && [ "$names_unread_utf8" = "$names_unread_wants" ]; then
+  pass "scripts/check fails on a tracked file it cannot read without printing its path, and sets letter case aside outside ASCII too, under any locale, printing no name"
+else
+  fail "private_names, no name printed: a name outside ASCII, LC_ALL=C '$names_fold_c' / en_US.UTF-8 '$names_fold_utf8'; a file it cannot read, LC_ALL=C '$names_unread_c' / en_US.UTF-8 '$names_unread_utf8'"
+fi
+
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
 # Value: protects=issue 80: dw go is the one start command an agent is given: no message of dw names dw start or dw resume
 #   as a command to run;
