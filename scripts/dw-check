@@ -9651,7 +9651,8 @@ explain_code_cases_report() {
   #   can now answer becomes ok and is not read a fourth time; git never fetches, pulls or clones, and neither git nor gh
   #   runs while dw holds the code lock;
   #   fails_when=every run reads every file, a tag or an unread entry is kept as final, git is asked for anything but
-  #   rev-parse, config, ls-tree, cat-file and the one list of the clone's worktrees, or a call is made with the lock held;
+  #   rev-parse, config, ls-tree, cat-file and one `git -C <clone> worktree list --porcelain -z` (any other git worktree
+  #   call fails the case, git worktree prune and a second listing included), or a call is made with the lock held;
   #   why_new=nothing cached a read before explain_code;
   #   seam=PATH: the git wrapper, which logs each call with the lock's state at that moment, on scratch repositories, and the
   #   gh stand-in script, which logs each call the same way; the first runs go through dw explain and the repeated ones call
@@ -9669,6 +9670,8 @@ explain_code_cases_report() {
   first_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
   first_gh=$(lines_of "$cw/gh-calls")
   git_commands=$(cut -f4 "$cw/git-calls" | sort -u | tr '\n' ' ')
+  # Every call that names a worktree, whole: the lock's state, -C, the folder and the arguments, one call a line
+  worktree_calls=$(grep -e "${tab}worktree${tab}" -e "${tab}worktree\$" "$cw/git-calls")
   locks=$( { cut -f1 "$cw/git-calls"; cut -f2 "$cw/gh-calls"; } | sort -u | tr '\n' ' ')
   : > "$cw/git-calls"
   : > "$cw/gh-calls"
@@ -9677,10 +9680,11 @@ explain_code_cases_report() {
   second_gh=$(lines_of "$cw/gh-calls")
   # Assert
   if [ "$first_blobs" = 2 ] && [ "$first_gh" = 1 ] && [ "$second_blobs" = 0 ] && [ "$second_gh" = 0 ] \
-    && [ "$git_commands" = "cat-file config ls-tree rev-parse worktree " ] && [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$locks" = "free " ]; then
+    && [ "$git_commands" = "cat-file config ls-tree rev-parse worktree " ] && [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$locks" = "free " ] \
+    && [ "$worktree_calls" = "$(printf 'free\t-C\t%s\tworktree\tlist\t--porcelain\t-z' "$(cd "$shop" && pwd -P)")" ]; then
     pass "a second dw explain of a page whose files are ok at 40-hex commits runs git cat-file blob and gh zero times"
   else
-    fail "second run: first blobs/gh $first_blobs/$first_gh, second $second_blobs/$second_gh, git commands [$git_commands], locks [$locks], git calls left: $(lines_of "$cw/git-calls")"
+    fail "second run: first blobs/gh $first_blobs/$first_gh, second $second_blobs/$second_gh, git commands [$git_commands], worktree calls [$(printf '%s' "$worktree_calls" | tr '\t\n' ' ;')], locks [$locks], git calls left: $(lines_of "$cw/git-calls")"
   fi
   # Arrange (read again): an unread file (a repository nobody has), a file at a tag, a file already ok
   link_page "$cw/page2.md" "https://github.com/acme/ghost/blob/$lib_commit/README.md" "https://github.com/acme/shop/blob/v1.0/src/b.ts" "$C/src/a.ts#L1"
