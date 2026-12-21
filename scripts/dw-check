@@ -9183,28 +9183,33 @@ explain_code_cases_clone() {
 # The linked worktrees of the clone: explain/code/worktrees.tsv holds a row for each commit one of them has checked out
 explain_code_cases_worktrees() {
   local ws="$cw/forms/worktrees" tree="$cw/elsewhere/wt-task" same="$cw/elsewhere/wt-same" gone="$cw/elsewhere/wt-gone"
-  local second third listing worktree_calls wanted
+  local tabbed="$cw/elsewhere/wt${tab}tab" broken="$cw/elsewhere/wt"$'\n'"break"
+  local second third fourth fifth listing worktree_calls wanted
   # Value: protects=a link at a commit that a linked worktree of the clone has checked out gets a row in worktrees.tsv, so that the
   #   HUD opens the file of the worktree and not the clone's (a pull request's branch is checked out in a worktree while the
-  #   clone is on dev); no row stands for the clone itself, a worktree at the commit the clone has, or one git calls prunable;
+  #   clone is on dev); no row stands for the clone itself, a worktree at the commit the clone has, one git calls prunable, or
+  #   one whose folder name holds a tab or a line break (a tab-separated table cannot hold either);
   #   the rows of the repository are rewritten from the listing (a commit no worktree has any more loses its row) and the
   #   rows of another repository stay; local.tsv keeps only what --local wrote; git lists the worktrees once for the run and
   #   not at all for a link whose file is kept already; the file is 0600 and goes with explain/code/;
   #   fails_when=a worktree at a second commit gets no row, the clone, a worktree at the clone's commit or a worktree
-  #   whose folder is gone gets one, a worktree is written into local.tsv, an old row of the repository stays or another
-  #   repository's row goes, git is asked for the listing for each link, or a second run asks git anything;
+  #   whose folder is gone gets one, a worktree whose folder name holds a tab or a line break gets one or adds a line to the
+  #   table, a worktree is written into local.tsv, an old row of the repository stays or another repository's row goes, git
+  #   is asked for the listing for each link, or a second run asks git anything;
   #   why_new=nothing listed the clone's worktrees: the HUD opened a link's file from the clone beside the repository;
   #   seam=PATH: the real git behind the wrapper that logs each call and its lock state, on scratch repositories made here
-  #   (a copy of the clone with three linked worktrees: one a commit ahead, one at the clone's commit, one removed from
-  #   disk), and gitx for the commits; explain is run as a page with a --local pair; the gh stand-in is never called;
+  #   (a copy of the clone with five linked worktrees: one a commit ahead, one at the clone's commit, one removed from
+  #   disk, one whose folder name holds a tab and one a line break, each of those two at a commit of its own), and gitx
+  #   for the commits; explain is run as a page with a --local pair; the gh stand-in is never called;
   #   no_claim=a worktree on a drive that is not mounted, a bare repository, a locked worktree, a repository of another
   #   git than this machine's, and what the HUD does with the rows (U482 and W61);
   #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
   #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh, never called here); in_dw's no-op
   #   gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
   # Arrange: a copy of the clone beside a copy of the repository; the worktree task is a commit ahead and has a file only it
-  # has, the worktree same is at the clone's commit, the worktree gone is a commit ahead too and its folder is removed
-  rm -rf "$ws" "$tree" "$same" "$gone"
+  # has, the worktree same is at the clone's commit, the worktree gone is a commit ahead too and its folder is removed; the
+  # folder names of the worktrees tabbed and broken hold a tab and a line break, and each is a commit ahead of its own
+  rm -rf "$ws" "$tree" "$same" "$gone" "$tabbed" "$broken"
   mkdir -p "$ws" "$cw/elsewhere"
   cp -R "$cw/work/app" "$ws/app"
   cp -R "$cw/work/shop" "$ws/shop"
@@ -9220,8 +9225,19 @@ explain_code_cases_worktrees() {
   gitx -C "$gone" commit -q -m third
   third=$(gitx -C "$gone" rev-parse HEAD)
   rm -rf "$gone"
-  if [ "${#second}" != 40 ] || [ "${#third}" != 40 ] || [ "$second" = "$third" ]; then
-    fail "the worktrees of the worktrees.tsv case could not be made (second: $second, third: $third)"
+  gitx -C "$ws/shop" worktree add -q "$tabbed" -b tabbed
+  printf 'fourth\n' > "$tabbed/src/fourth.ts"
+  gitx -C "$tabbed" add src/fourth.ts
+  gitx -C "$tabbed" commit -q -m fourth
+  fourth=$(gitx -C "$tabbed" rev-parse HEAD)
+  gitx -C "$ws/shop" worktree add -q "$broken" -b broken
+  printf 'fifth\n' > "$broken/src/fifth.ts"
+  gitx -C "$broken" add src/fifth.ts
+  gitx -C "$broken" commit -q -m fifth
+  fifth=$(gitx -C "$broken" rev-parse HEAD)
+  if [ "${#second}" != 40 ] || [ "${#third}" != 40 ] || [ "${#fourth}" != 40 ] || [ "${#fifth}" != 40 ] \
+    || [ "$(printf '%s\n' "$second" "$third" "$fourth" "$fifth" | sort -u | wc -l | tr -d ' ')" != 4 ]; then
+    fail "the worktrees of the worktrees.tsv case could not be made (second: $second, third: $third, fourth: $fourth, fifth: $fifth)"
     return 0
   fi
   # A page with a file only the worktree's commit has, a file both commits have and a file at the clone's commit, with a
@@ -9243,6 +9259,14 @@ explain_code_cases_worktrees() {
     pass "dw explain rewrites the repository's rows of worktrees.tsv from the clone's linked worktrees: one row for a worktree a commit ahead, none for the clone, one at the clone's commit or a removed one, listed once"
   else
     fail "worktrees.tsv (exit $code: $out): [$listing] wanted [$wanted]; worktree calls $worktree_calls; locks $(cut -f1 "$cw/git-calls" | sort -u | tr '\n' ' '); local.tsv: $(cat "$DW_HOME/explain/code/local.tsv" 2>&1)"
+  fi
+  # Assert (a folder name with a tab or a line break cannot be a row of a tab-separated table: those two worktrees get none,
+  # and the table keeps its two lines)
+  if [ "$(grep -cF -e "$fourth" -e "$fifth" "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null)" = 0 ] \
+    && [ "$(lines_of "$DW_HOME/explain/code/worktrees.tsv")" = 2 ]; then
+    pass "dw explain writes no row for a worktree whose folder name holds a tab or a line break, and adds no line to worktrees.tsv"
+  else
+    fail "worktrees whose folder names hold a tab or a line break: $(grep -cF -e "$fourth" -e "$fifth" "$DW_HOME/explain/code/worktrees.tsv" 2>&1) lines name their commits, and the table has $(lines_of "$DW_HOME/explain/code/worktrees.tsv") lines, wanted 0 and 2: $(tr '\n\t' '|^' < "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
   fi
   # Act (the same page again): every file is kept, so git is not asked anything and the rows stay as they were
   : > "$cw/git-calls"
