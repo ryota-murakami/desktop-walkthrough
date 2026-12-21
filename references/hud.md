@@ -124,7 +124,9 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | single | 1/1 &lt;title> | 次へ |
 | allRead | &lt;read>/&lt;total> | 次へ |
 | renderError | この図は描けませんでした。下は元の文です | chevron.right (次の解説) |
+| renderErrorLast | この図は描けませんでした。下は元の文です | xmark (解説を閉じる) |
 | librariesMissing | 表示の部品が足りないため、文のまま表示しています | chevron.right (次の解説) |
+| librariesMissingLast | 表示の部品が足りないため、文のまま表示しています | xmark (解説を閉じる) |
 | closed | None — No content is on screen | book (解説パネルを表示／隠す) |
 | coveredByApp | None — No content is on screen | book (解説パネルを表示／隠す) |
 | cleared | None — No content is on screen | None — No content is on screen |

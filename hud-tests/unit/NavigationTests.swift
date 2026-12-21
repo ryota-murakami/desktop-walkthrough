@@ -26,7 +26,13 @@ func navigationTests(_ report: TestReport) {
     }
     // Value: protects=Explainer panel Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U449", "every Explainer panel state gives its place and next move") { expect in
-        verify(.explainer, "none loading page last single allRead renderError librariesMissing closed coveredByApp cleared celebrate", &expect)
+        verify(.explainer, "none loading page last single allRead renderError renderErrorLast librariesMissing librariesMissingLast closed coveredByApp cleared celebrate", &expect)
+        // The last page and the only page have no next page: their fallback states name the panel's close button,
+        // which is enabled on every page (issue 177)
+        let rows = NavigationRule.states(.explainer)
+        for id in ["renderErrorLast", "librariesMissingLast"] {
+            expect.equal(rows.first { $0.id == id }?.next.text, "xmark (解説を閉じる)", "the next move of \(id)")
+        }
     }
     // Value: protects=Note Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U450", "every Note state gives its place and next move") { expect in

@@ -110,7 +110,16 @@ func runFirstLaunch(folder: String) -> Never {
                 settings.perform(action)
             }
             spin(0.6)
+            // A move the action started ends before the next action and the report: 解除 sets its notice and writes its
+            // files back as its move ends (issue 200)
+            guard reach(within: 5, { !hud.isMovingSurfaces }) else {
+                FileHandle.standardError.write(Data("first launch: the surfaces still moved 5 s after \(action)\n".utf8))
+                exit(1)
+            }
         }
+        // The bar draws the line of the last action before the report reads it: on a hosted Mac the fixed wait once
+        // ended before the refresh that draws it (issue 200)
+        hud.refresh()
         let screen = hud.panel.screen ?? NSScreen.main
         func numbers(_ rect: NSRect?) -> [Double] { rect.map { [$0.minX, $0.minY, $0.width, $0.height].map { Double($0) } } ?? [] }
         let report: [String: Any] = [
