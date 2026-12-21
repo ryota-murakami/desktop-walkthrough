@@ -143,8 +143,9 @@ struct NoteShownReport: Equatable {
 ///
 /// Why it exists: a report is written only when it differs from the one the file holds, as a write into the
 /// kept Notes' folder makes the HUD read that folder again. `dw note` prints the frame and `dw pause` reads the
-/// fit, so the file must hold the newest report. Owned by {@link NotePopup}, which hands each report to
-/// {@link NoteShownLog.report} with the write itself.
+/// fit, so the file must hold the newest report: a report counts as in the file only once its write succeeded
+/// (issue 177). Owned by {@link NotePopup}, which hands each report to {@link NoteShownLog.report} with the
+/// write itself, and asks {@link NoteShownLog.pending} on every refresh tick.
 struct NoteShownLog {
     /// The last report of each Note that counts as in its file, by id.
     private var written: [String: NoteShownReport] = [:]
@@ -162,8 +163,8 @@ struct NoteShownLog {
     mutating func report(_ next: NoteShownReport, of id: String, fileExists: Bool, write: () -> Bool) -> Bool {
         guard written[id] != next || !fileExists else { return false }
         asked[id] = next
-        written[id] = next
-        _ = write()
+        // Only a write that succeeded puts the report in the file: one that failed stays pending for the next tick
+        if write() { written[id] = next }
         return true
     }
 
