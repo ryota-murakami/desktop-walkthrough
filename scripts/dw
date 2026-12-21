@@ -779,16 +779,28 @@ state_has_session() {
   jq -e --arg sid "$1" '.sessionId == $sid' "$BRIDGE/state.json" >/dev/null 2>&1
 }
 
-# Whether the Bridge of session $1 answers within 2 s: bridge/state.json naming the session, looked for 40 times 0.05 s
-# apart. The Bridge writes the file on its 600 ms tick once the HUD's heartbeat is there, so 2 s is that tick three
-# times over. Called by cmd_start for dw go when nothing names the session yet, and by go_rules_overdue (issue 174)
+# Whether the Bridge of session $1 answers within 2 s: bridge/state.json naming the session, looked at 40 times 0.05 s
+# apart by one perl process (a jq and a /bin/sleep for each look made the 2 s 2.4 to 2.6, issue 193). Prints "rules"
+# when that Bridge says it hands the rules over (rules: true). The Bridge writes the file on its 600 ms tick once the
+# HUD's heartbeat is there, so 2 s is that tick three times over. Called by cmd_start for dw go when nothing names the
+# session yet, and by go_rules_overdue (issue 174)
 wait_for_bridge() {
-  local i
-  for ((i = 0; i < 40; i++)); do
-    state_has_session "$1" && return 0
-    sleep 0.05
-  done
-  state_has_session "$1"
+  perl -MJSON::PP -MTime::HiRes=sleep,time -e '
+    my ($file, $sid) = @ARGV;
+    my $end = time + 2;
+    while (1) {
+      if (open(my $f, "<", $file)) {
+        local $/;
+        my $state = eval { JSON::PP->new->decode(<$f> // "") };
+        close $f;
+        if (ref $state eq "HASH" && defined $state->{sessionId} && !ref $state->{sessionId} && $state->{sessionId} eq $sid) {
+          print "rules\n" if JSON::PP::is_bool($state->{rules}) && $state->{rules};
+          exit 0;
+        }
+      }
+      exit 1 if time >= $end;
+      sleep 0.05;
+    }' "$BRIDGE/state.json" "$1"
 }
 
 # Session exported by Claude Code. An empty value means no session can claim this walkthrough.
@@ -7413,30 +7425,39 @@ go_checks() (
 )
 
 # Claim a warning by rename. A concurrent command cannot show it again. Its first line names the walkthrough and the
-# session it is for ("<generation> <session id>", go_checks): one of an earlier walkthrough goes without a word, also one
-# that a command of another session put back after a dw go; one of another session, or of a session when this command
-# has none (a dw doctor run in Terminal), goes back (mv -n leaves a newer one in place and exits 0 either way, so the
-# taken copy is removed after it), as go_report_overdue does with go-checks (issue 194). Then look whether the checks
-# behind dw go wrote their report (go_report_overdue), and whether a Bridge answered after a line of mod.log alone
-# (go_rules_overdue), except before dw end and dw clear (VERB): they end the walkthrough, so no rule is left to hand
-# over, and the look's wait of up to 2 s would only hold up the end. Called by the dispatcher, with the command's verb,
-# before every command but start, resume, go and build
+# session it is for ("<generation> <session id>", go_checks), and is read where the file is before anything is taken
+# (issue 210): a command of another session, or of a session when the notice is of none (a dw doctor run in Terminal),
+# leaves the file alone, so the session it is for finds it in that moment too. That session's command takes it by
+# rename and reads it again: a notice of an earlier walkthrough goes without a word, one of another session goes back
+# (mv -n leaves a newer one in place and exits 0 either way, so the taken copy is removed after it), as
+# go_report_overdue does with go-checks (issue 194). Then look whether the checks behind dw go wrote their report
+# (go_report_overdue), and whether a Bridge answered after a line of mod.log alone (go_rules_overdue), except before dw
+# end and dw clear (VERB): they end the walkthrough, so no rule is left to hand over, and the look's wait of up to 2 s
+# would only hold up the end. The usual look starts no program (issue 193). Called by the dispatcher, with the
+# command's verb, before every command but start, resume, go and build
 go_notice() {
-  local claimed="$DW_HOME/.go-notice.$$" generation="" sid="" current="" warning
-  if [ -f "$DW_HOME/go-notice" ] && mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
-    { read -r generation sid < "$claimed"; } 2>/dev/null
+  local claimed="$DW_HOME/.go-notice.$$" generation="" sid="" current="" warning mine="${CLAUDE_CODE_SESSION_ID:-}"
+  if [ -f "$DW_HOME/go-notice" ]; then
+    { read -r generation sid < "$DW_HOME/go-notice"; } 2>/dev/null
     { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
-    if [ -n "$generation" ] && [ "$generation" = "$current" ]; then
-      if [ "$sid" = "$(session_id)" ]; then
-        # The warnings, after the first line
-        sed 1d "$claimed" | while IFS= read -r warning; do
-          printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
-        done
-      else
-        mv -n "$claimed" "$DW_HOME/go-notice" 2>/dev/null
+    # This session's, or of an earlier walkthrough (it goes): taken by rename and decided again on what was taken
+    if { [ "$sid" = "$mine" ] || [ -z "$generation" ] || [ "$generation" != "$current" ]; } &&
+      mv "$DW_HOME/go-notice" "$claimed" 2>/dev/null; then
+      generation="" sid="" current=""
+      { read -r generation sid < "$claimed"; } 2>/dev/null
+      { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+      if [ -n "$generation" ] && [ "$generation" = "$current" ]; then
+        if [ "$sid" = "$mine" ]; then
+          # The warnings, after the first line
+          sed 1d "$claimed" | while IFS= read -r warning; do
+            printf '⚠ from dw go: %s. Fix: run dw doctor.\n' "$warning" >&2
+          done
+        else
+          mv -n "$claimed" "$DW_HOME/go-notice" 2>/dev/null
+        fi
       fi
+      rm -f "$claimed"
     fi
-    rm -f "$claimed"
   fi
   [ ! -f "$DW_HOME/go-checks" ] || go_report_overdue
   case "${1:-}" in
@@ -7449,20 +7470,30 @@ go_notice() {
 # dw go writes go-checks ("<generation> <seconds since 1970> <session id>") right before it starts go_checks, whose
 # report comes within the checks' limit and the wait for bridge.lock. With no report 30 s after dw go, something ended
 # the checks before they wrote it (no scratch folder, the lock not had, the process gone): say so once, in the session
-# that ran dw go (issue 171). The file is taken by rename first, so two commands never both act on it. One of another
-# walkthrough goes without a word; one not yet due, or taken by a command of another session or of none (a dw doctor
-# run in Terminal), goes back (mv -n leaves a newer one in place and exits 0 either way, so the taken copy is removed
-# after it). Called by go_notice
+# that ran dw go (issue 171). The file is read where it is first, with no program but date (issue 193): while its report
+# is due and not 30 s old, or while it is another session's (or a session's, for a command of none: a dw doctor run in
+# Terminal), the look ends there. It is taken by rename only to act on it, so two commands never both act on it, and
+# what was taken is read again and decided on (another dw go may have written a newer one in between): one whose
+# report came, or of another walkthrough, goes without a word; one not yet due, or not this session's, goes back (mv -n
+# leaves a newer one in place and exits 0 either way, so the taken copy is removed after it). Called by go_notice
 go_report_overdue() {
-  local claimed="$DW_HOME/.go-checks.$$" generation="" began="" sid="" current=""
+  local claimed="$DW_HOME/.go-checks.$$" generation="" began="" sid="" current="" mine="${CLAUDE_CODE_SESSION_ID:-}" now=""
+  { read -r generation began sid < "$DW_HOME/go-checks"; } 2>/dev/null
+  { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
+  if [ -n "$generation" ] && [ "$generation" = "$current" ] && [ ! -f "$DW_HOME/go-report" ]; then
+    [ "$sid" = "$mine" ] || return 0
+    case "$began" in ''|*[!0-9]*) ;; *) now=$(date +%s); [ $((now - began)) -ge 30 ] || return 0 ;; esac
+  fi
   mv "$DW_HOME/go-checks" "$claimed" 2>/dev/null || return 0
+  generation="" began="" sid="" current=""
   { read -r generation began sid < "$claimed"; } 2>/dev/null
   { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
   if [ -n "$generation" ] && [ "$generation" = "$current" ] && [ ! -f "$DW_HOME/go-report" ]; then
     case "$began" in
       ''|*[!0-9]*) ;;
       *)
-        if [ $(($(date +%s) - began)) -lt 30 ] || [ "$sid" != "$(session_id)" ]; then
+        [ -n "$now" ] || now=$(date +%s)
+        if [ $((now - began)) -lt 30 ] || [ "$sid" != "$mine" ]; then
           mv -n "$claimed" "$DW_HOME/go-checks" 2>/dev/null
         else
           printf '⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.\n' >&2
@@ -7479,19 +7510,19 @@ go_report_overdue() {
 # rename first; one of another walkthrough goes without a word, also when a dw go or dw end comes during the wait, and
 # one of another session goes back (mv -n; the taken copy is removed after it). Called by go_notice
 go_rules_overdue() {
-  local claimed="$DW_HOME/.go-rules.$$" generation="" sid="" current="" bridge="" line
+  local claimed="$DW_HOME/.go-rules.$$" generation="" sid="" current="" bridge="" line answer=""
   mv "$DW_HOME/go-rules" "$claimed" 2>/dev/null || return 0
   { read -r generation sid < "$claimed"; } 2>/dev/null
   { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
   if [ -z "$generation" ] || [ "$generation" != "$current" ] || [ -z "$sid" ]; then rm -f "$claimed"; return 0; fi
   if [ "$sid" != "$(session_id)" ]; then mv -n "$claimed" "$DW_HOME/go-rules" 2>/dev/null; rm -f "$claimed"; return 0; fi
   rm -f "$claimed"
-  wait_for_bridge "$sid" && bridge=connected
+  answer=$(wait_for_bridge "$sid") && bridge=connected
   # A dw go or dw end during the wait: this walkthrough is no longer the one to speak of
   current=""
   { IFS= read -r current < "$BRIDGE/watch.gen"; } 2>/dev/null
   [ "$generation" = "$current" ] || return 0
-  if [ "$bridge" = connected ] && jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then return 0; fi
+  if [ "$bridge" = connected ] && [ "$answer" = rules ]; then return 0; fi
   line=$(rules_line "$bridge" "$sid")
   printf '⚠ from dw go: %s\n' "${line#rules:    }" >&2
 }
@@ -7785,11 +7816,9 @@ cmd_start() {
     else
       # mod.log keeps the last 50 loads of all sessions, so a long session's Bridge may have no line there: it writes
       # state.json at its next tick (issue 174)
-      if [ -z "$bridge" ] && [ -n "$sid" ] && wait_for_bridge "$sid"; then bridge=connected; fi
+      if [ -z "$bridge" ] && [ -n "$sid" ] && wait_for_bridge "$sid" > /dev/null; then bridge=connected; fi
       rules_line "$bridge" "$sid"
     fi
-    ime_line
-    echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
     # The next command of this session says so when no report came 30 s after this (go_notice)
     { printf '%s %s %s\n' "$watch_gen" "$(date +%s)" "$sid" > "$DW_HOME/go-checks"; } 2>/dev/null
     go_checks "$watch_gen" "$sid" </dev/null >/dev/null 2>&1 6>&- &
@@ -7802,6 +7831,9 @@ cmd_start() {
       explain_restore_code </dev/null >/dev/null 2>&1 6>&- &
     fi
     release_lock 6
+    # The input method is read once bridge.lock is free and the checks have started (issue 181): no dw waits for it
+    ime_line
+    echo "checks:   doctor, windows and IDE in $DW_HOME/go-report when ready"
     return 0
   fi
   # Release bridge.lock (fd 6) only after HUD launch and record initialization complete so a concurrent
