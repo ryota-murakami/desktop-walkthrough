@@ -173,9 +173,10 @@ func codeLinkTests(_ report: TestReport) {
     //   when that file is on this Mac, the preview shows the link's code and a supported editor runs;
     //   fails_when=a click opens an editor for a link with no local file, for a link whose preview shows a notice in place
     //   of its code (the panel says the click opens GitHub), with only TextEdit running, for a pull request, for another
-    //   link than the one under the pointer, for other lines of its file, or for the URL WebKit resolved from a link with
-    //   ".." that the hover reader refused (no link under the pointer); or the editor is not the first button: the last
-    //   one used comes first, else VS Code, as the buttons list them;
+    //   link than the one under the pointer (another repository at its commit, path and lines, another commit, another
+    //   file at its lines), for other lines of its file, or for the URL WebKit resolved from a link with ".." that the
+    //   hover reader refused (no link under the pointer); or the editor is not the first button: the last one used comes
+    //   first, else VS Code, as the buttons list them;
     //   no_claim=that the editor starts, and that a page's click reaches this function (W61 checks both)
     report.test("U484", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
         // Arrange
@@ -202,6 +203,8 @@ func codeLinkTests(_ report: TestReport) {
             ("a pull request", opens("https://github.com/acme/shop/pull/12", under: board), "GitHub"),
             ("another host", opens("https://example.com/acme/shop/blob/main/Board.tsx#L289-L307", under: board), "GitHub"),
             ("another file than the one under the pointer", opens("\(base)/src/board/Card.tsx#L12", under: board), "GitHub"),
+            ("another file at the lines of the one under the pointer", opens("\(base)/src/board/Card.tsx#L289-L307", under: board), "GitHub"),
+            ("the same path and lines in another repository", opens("https://github.com/acme/other/blob/\(commit)/src/board/Board.tsx#L289-L307", under: board), "GitHub"),
             ("other lines of the file under the pointer", opens("\(base)/src/board/Board.tsx#L1-L5", under: board), "GitHub"),
             ("no lines for a link with lines", opens("\(base)/src/board/Board.tsx", under: board), "GitHub"),
             ("another commit of the file under the pointer", opens("https://github.com/acme/shop/blob/main/src/board/Board.tsx#L289-L307", under: board), "GitHub"),
