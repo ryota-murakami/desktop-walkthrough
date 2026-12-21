@@ -7503,7 +7503,17 @@ cmd_start() {
   rm -f "$BRIDGE/state.json" "$BRIDGE/ack" "$BRIDGE/tool-running" \
     "$BRIDGE/inbox-failed.json" "$BRIDGE"/inbox.cursor.*.json "$BRIDGE"/control.cursor.*.json "$BRIDGE"/lift.cursor.*.json
   printf '%s\n' "$watch_gen" > "$BRIDGE/watch.gen"
-  printf '%s' "$sid" > "$BRIDGE/owner"
+  # Written under another name and renamed into place: a reader (another session's --then, the Bridge) never finds the
+  # owner empty (issue 185). An owner that cannot be put in place ends the start: the earlier owner beside the new
+  # watch.gen would let that session's Bridge take this walkthrough
+  if ! { printf '%s' "$sid" > "$BRIDGE/owner.part.$$" && mv -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner"; } 2>/dev/null; then
+    rm -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner" "$BRIDGE/watch.gen"
+    wait "$session_job"
+    end_ad_session
+    release_lock 6
+    echo "dw: the walkthrough's owner could not be written into $BRIDGE/owner: nothing was started. Fix: make that folder writable, then run dw go again." >&2
+    return 1
+  fi
   timing_begin "$began_ms" "$sid" "$watch_gen"
   write_status starting "準備中…"
   rm -f "$DW_HOME/hud-closed-by-user"
