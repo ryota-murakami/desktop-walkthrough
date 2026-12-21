@@ -1952,6 +1952,18 @@ fi
 
 echo "== wait-user --then"
 
+# The words of the step a case arms, by its kind (then_kind: note, explain or pause; a Note when unset), each a step the
+# check before the card takes: a Note's text, a page's file and a Pause's place and meaning, the files made in folder DIR.
+# Sets then_words. Called by the cases that run for every kind (issue 197)
+then_step_words() {
+  case "${then_kind:-note}" in
+    explain) printf '# 次のページ\n\n本文\n' > "$1/page.md"; then_words=(explain "$1/page.md") ;;
+    pause) printf '%s\n' 'この行で注文を保存します。' > "$1/meaning.md"
+           then_words=(pause cart --at src/store.ts:42 --title 保存 --meaning "$1/meaning.md") ;;
+    *) then_words=(note "one; two") ;;
+  esac
+}
+
 # Value: protects=issue 80: a Draft must leave the reading card waiting for a press or a sent Prompt;
 #   fails_when=typing alone ends the wait or a sent Prompt starts the prepared step;
 #   seam=one poll with typing set, then the HUD either clears it before 次へ or sends the Prompt;
@@ -2144,7 +2156,8 @@ done
 
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
 #   is: another session's dw go writes its generation a moment before its own name (cmd_start), so a wait that read the
-#   generation in between holds the new one and the old owner's name; fails_when=the looks compare the generation alone:
+#   generation in between holds the new one and the old owner's name, for a Note, a page and a Pause alike (issue 197);
+#   fails_when=the looks compare the generation alone:
 #   次へ runs the step of a session that no longer owns the walkthrough; why_new=the refusal above reads the owner once,
 #   before the wait; seam=cmd_ask armed as the owner, then bridge/owner naming another session with the generation as it
 #   was, and a press in the same poll; no_claim=how often a dw go falls into that moment
@@ -2168,17 +2181,23 @@ owner_changes_during_wait() {
       *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the change and the press
     esac
   }
-  # Act
-  CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+  # Act: the step of the kind the loop below names (issue 197)
+  then_step_words "$DW_HOME"
+  CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then "${then_words[@]}"
 }
-owner_home="$scratch/then-owner-changes"
-DW_HOME="$owner_home" in_dw owner_changes_during_wait
-# Assert
-if [ "$code" = 77 ] && [[ "$out" == *"the --then step did not run"* ]] && [ ! -e "$owner_home/received" ]; then
-  pass "a prepared step does not run once another session owns the walkthrough, also with the generation the wait read"
-else
-  fail "a prepared step after another session took the walkthrough's owner (exit $code): $out | received: $(cat "$owner_home/received" 2>/dev/null)"
-fi
+owner_rows=0
+for then_kind in note explain pause; do
+  owner_home="$scratch/then-owner-changes-$then_kind"
+  DW_HOME="$owner_home" in_dw owner_changes_during_wait
+  # Assert
+  if [ "$code" = 77 ] && [[ "$out" == *"the --then step did not run"* ]] && [ ! -e "$owner_home/received" ]; then
+    owner_rows=$((owner_rows + 1))
+  else
+    fail "a prepared $then_kind after another session took the walkthrough's owner (exit $code): $out | received: $(cat "$owner_home/received" 2>/dev/null)"
+  fi
+done
+then_kind=""
+[ "$owner_rows" != 3 ] || pass "a prepared step (a Note, a page or a Pause) does not run once another session owns the walkthrough, also with the generation the wait read"
 
 # Value: protects=issue 185: a --then card goes out only while its session still owns the walkthrough, looked at again
 #   under the lock every card goes out under: the walkthrough of another session's dw go that finished after the first
@@ -2402,7 +2421,7 @@ done
 
 # Value: protects=issue 80: after Playground, a step armed again on the open reading card does not run at 次へ: the
 #   answer prints the Playground reminder and a line that says the step did not run, so the agent checks what the
-#   walkthrough set up before it runs the step itself;
+#   walkthrough set up before it runs the step itself; for a Note, a page and a Pause alike (issue 197);
 #   fails_when=the step runs right after the reminder (a --then pause resumes the Debug session before the check the
 #   manual asks for), or no line says that it did not run;
 #   why_new=--wait takes --then since this issue, so a step can be armed again after a Playground press (found by the
@@ -2429,26 +2448,34 @@ playground_then_rearm() {
       *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the message or the press.
     esac
   }
-  # Act: Playground ends the first wait; the second arms the same step for the card that stayed open
-  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next ); first=$?
+  # Act: Playground ends the first wait; the second arms the same step for the card that stayed open (the step of the
+  # kind the loop below names, issue 197)
+  then_step_words "$DW_HOME"
+  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then "${then_words[@]}" ); first=$?
   phase=second
-  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note next ); second=$?
+  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then "${then_words[@]}" ); second=$?
   echo "first=$first second=$second"
 }
-pg_home="$scratch/rearm-playground"
-DW_HOME="$pg_home" in_dw playground_then_rearm
-# Assert
-if [[ "$out" == *"first=76 second=0"* ]] && [[ "$out" == *"↩ Playground since "* ]] &&
-   [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
-   [ ! -e "$pg_home/received" ] && [ ! -e "$pg_home/ask-playground" ]; then
-  pass "a step armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run"
-else
-  fail "a step armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
-fi
+pg_rows=0
+for then_kind in note explain pause; do
+  pg_home="$scratch/rearm-playground-$then_kind"
+  DW_HOME="$pg_home" in_dw playground_then_rearm
+  # Assert
+  if [[ "$out" == *"first=76 second=0"* ]] && [[ "$out" == *"↩ Playground since "* ]] &&
+     [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
+     [ ! -e "$pg_home/received" ] && [ ! -e "$pg_home/ask-playground" ]; then
+    pg_rows=$((pg_rows + 1))
+  else
+    fail "a $then_kind step armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
+  fi
+done
+then_kind=""
+[ "$pg_rows" != 3 ] || pass "a step (a Note, a page or a Pause) armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run"
 
 # Value: protects=issue 185: after Playground, when the reader came back by writing a message instead of pressing 次へ
 #   (the HUD put the reminder into that message and moved the card's mark to ask-playground-used), a step armed again
-#   on the card does not run at 次へ either: dw says it did not run, as after 次へ with the reminder;
+#   on the card does not run at 次へ either: dw says it did not run, as after 次へ with the reminder; for a Note, a page and
+#   a Pause alike (issue 197);
 #   fails_when=dw looks for ask-playground alone: the mark is gone by then, and 次へ runs the step whether or not the
 #   agent checked what the walkthrough set up;
 #   why_new=the case above follows Playground with 次へ, whose answer carries the reminder; here a message carried it;
@@ -2475,26 +2502,32 @@ playground_message_then_rearm() {
       *) echo on > "$BRIDGE/stop" ;; # Bound a wait that misses the message or the press.
     esac
   }
-  # Act: Playground ends the first wait
-  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next ); first=$?
+  # Act: Playground ends the first wait (the step of the kind the loop below names, issue 197)
+  then_step_words "$DW_HOME"
+  ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then "${then_words[@]}" ); first=$?
   # The reader comes back by writing in the Mirror: the Prompt carries the reminder, and its mark is used up
   printf '%s\n' '{"text":"戻りました\n↩ 12:00 から Playground に行っていました。","typed":"戻りました"}' >> "$BRIDGE/inbox.jsonl"
   mv "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used"
   # Act: the agent answered, and arms the same step for the card that stayed open
   phase=second
-  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note next ); second=$?
+  ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then "${then_words[@]}" ); second=$?
   echo "first=$first second=$second"
 }
-pg_used_home="$scratch/rearm-playground-message"
-DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
-# Assert
-if [[ "$out" == *"first=76 second=0"* ]] &&
-   [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
-   [ ! -e "$pg_used_home/received" ]; then
-  pass "a step armed again after a message that carried the Playground reminder does not run at 次へ"
-else
-  fail "a step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
-fi
+pg_used_rows=0
+for then_kind in note explain pause; do
+  pg_used_home="$scratch/rearm-playground-message-$then_kind"
+  DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
+  # Assert
+  if [[ "$out" == *"first=76 second=0"* ]] &&
+     [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
+     [ ! -e "$pg_used_home/received" ]; then
+    pg_used_rows=$((pg_used_rows + 1))
+  else
+    fail "a $then_kind step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
+  fi
+done
+then_kind=""
+[ "$pg_used_rows" != 3 ] || pass "a step (a Note, a page or a Pause) armed again after a message that carried the Playground reminder does not run at 次へ"
 
 # Value: protects=issue 182: a step armed with --read does not run when 次へ comes with its card's Playground mark: the
 #   answer prints the reminder and says that the step did not run, as for a step armed again with --wait;
@@ -2682,7 +2715,7 @@ prepared_wait_ms() {
 #   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
 prepared_wait() {
-  local action="$1" next="$scratch/step-$1" pid i id status backend group="" elapsed=0
+  local action="$1" next="$scratch/step-$1${then_kind:+-$then_kind}" pid i id status backend group="" elapsed=0
   # A link a --local pair takes: a GitHub blob URL at a full commit
   local prepared_blob="https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts"
   mkdir -p "$next"/{bridge,scripts}
@@ -2934,7 +2967,20 @@ NOTE
       # Hold the writer open without sending text. The card must open before the first byte.
       mkfifo "$next/pipe" && exec 9<>"$next/pipe" || return 1
       "${wait_for_press[@]}" note - <"$next/pipe" 9>&- >"$next/out" 2>&1 & ;;
-    *) "${wait_for_press[@]}" note "one; two" >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 197: a page and a Pause whose file is gone at 次へ (the page's file, the Pause's meaning) do
+    #   not run, and the agent is told to run the step itself, as for a Note's file (note-gone);
+    #   fails_when=the check at 次へ looks at a Note's source alone: the page's step ends with dw explain's "no such
+    #   file" after 次へ, and dw pause resumes the session before it refuses the meaning file;
+    #   why_new=note-gone and the rows after it remove a Note's file;
+    #   seam=none;
+    #   no_claim=a file removed after the check at 次へ
+    explain-gone)
+      printf '# 次\n\n本文\n' > "$next/page-gone.md"
+      "${wait_for_press[@]}" explain "$next/page-gone.md" >"$next/out" 2>&1 & ;;
+    pause-gone)
+      printf '%s\n' 'この行で注文を保存します。' > "$next/meaning-gone.md"
+      "${wait_for_press[@]}" pause cart --at src/store.ts:42 --title 保存 --meaning "$next/meaning-gone.md" >"$next/out" 2>&1 & ;;
+    *) then_step_words "$next"; "${wait_for_press[@]}" "${then_words[@]}" >"$next/out" 2>&1 & ;;
   esac
   pid=$!
   for ((i=0; i<80; i++)); do [ -s "$next/ask.json" ] && break; /bin/sleep 0.02; done
@@ -2952,6 +2998,8 @@ NOTE
     note-space-gone) rm -f "$next/My Notes/next.md" ;;
     note-txt-gone) rm -f "$next/next.txt" ;;
     note-nl-gone) rm -f "$next/a"$'\n'"b.txt" ;;
+    explain-gone) rm -f "$next/page-gone.md" ;;
+    pause-gone) rm -f "$next/meaning-gone.md" ;;
     # Value (coverage audit of /gstack-ship): protects=issue 172: a step that a signal ends (KILL, as the system ends
     #   a process) is said: the wait ends with 137 and "the --then step ended with 137";
     #   fails_when=the watcher, which starts the step as its child, ends with the step's exit code alone: a step a
@@ -3033,6 +3081,12 @@ NOTE
     note-nl-gone)
       [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -q 'no such file' "$next/out" &&
         grep -q 'the --then step did not run' "$next/out" ;;
+    explain-gone)
+      [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "no such file: $next/page-gone.md" "$next/out" &&
+        grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" ;;
+    pause-gone)
+      [ "$status" = 2 ] && [ ! -e "$next/received" ] && grep -qF "empty meaning file ($next/meaning-gone.md)" "$next/out" &&
+        grep -q 'the --then step did not run' "$next/out" && grep -q '^Fix: .*run it yourself' "$next/out" ;;
     note-colon-text) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\nOptions:--show' ] ;;
     explain-flags)
       [ "$status" = 0 ] && [ "$(cat "$next/received")" = "$(printf '%s\n' explain "$next/page.md" --replace --back)" ] ;;
@@ -3070,13 +3124,33 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
   'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2' \
   'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2' \
-  'note-match 2'; do
+  'note-match 2' 'explain-gone 2' 'pause-gone 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
     fail "wait-user --then: $example: $(head -3 "$scratch/step-${example% *}/out")"
   fi
 done
+# Value: protects=issue 197: a prepared page and a prepared Pause give way as a prepared Note does: a newer card or
+#   another waiter (77), Stop (130), typing (75) and a message (76) end the wait before 次へ, and Stop, a message, typing
+#   and another waiter end it while the step runs; the step does not run, or its group ends, and the stand-in writes
+#   nothing;
+#   fails_when=the looks of the wait, or those while the step runs, are made for a Note's step alone (a kind's own
+#   branch): a page or a Pause runs after what it should give way to;
+#   why_new=the rows above arm a Note for every one of these;
+#   seam=prepared_wait's rows with the words of a page (a file) and of a Pause (a session, a place, a meaning file);
+#   no_claim=what the real dw explain and dw pause do when ended (the stand-in step stands in for both)
+for then_kind in explain pause; do
+  for example in 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' 'replaced-during 77' \
+    'typing-during 75'; do
+    if prepared_wait "${example% *}" "${example#* }"; then
+      pass "wait-user --then $then_kind: ${example% *} (exit ${example#* })"
+    else
+      fail "wait-user --then $then_kind: $example: $(head -3 "$scratch/step-${example% *}-$then_kind/out")"
+    fi
+  done
+done
+then_kind=""
 
 # Value: protects=issue 172: a Note's file is kept with its card: armed again with --wait after its first wait ended
 #   (a message, or its time), the step does not run at 次へ when the file is gone by then, whatever its name;
@@ -3249,21 +3323,24 @@ done
 #   its input) ends with its process group, as the wait's own end would end it, and writes nothing: a wait ended by
 #   KILL runs no EXIT trap, and nothing else watched the step;
 #   fails_when=the step's group outlives its wait: the step goes on and writes after the wait that started it is gone;
+#   for a Note, a page and a Pause alike (issue 197);
 #   why_new=every case above ends the wait by Stop, a message, typing or a new card, and the wait itself then ends the
 #   step;
 #   seam=a real dw wait-user --then with a stand-in for the step's dw that notes its process, sleeps a second and then
 #   writes; the press written as the HUD writes it; the wait ended by KILL once the step runs;
 #   no_claim=a request an IDE got before the end (the end takes nothing back)
 step_after_killed_wait() {
-  local next="$scratch/killed-wait" waiter group="" i gone=no step group_state wait_state
-  # Arrange: this process is the HUD; the step notes its process, waits a second, then writes
+  local next="$scratch/killed-wait${then_kind:+-$then_kind}" waiter group="" i gone=no step group_state wait_state
+  # Arrange: this process is the HUD; the step (of the kind the loop below names, issue 197) notes its process, waits a
+  # second, then writes
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
   echo first > "$next/bridge/watch.gen"
   printf '%s\n' '#!/bin/bash' 'echo "$$" > "$DW_HOME/step"' '/bin/sleep 1' 'touch "$DW_HOME/published"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
   ln -s "$PWD/scripts/tools" "$next/scripts/tools"
-  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
+  then_step_words "$next"
+  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then "${then_words[@]}" >"$next/out" 2>&1 &
   waiter=$!
   for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
   answer_card "$next" ok
@@ -3295,13 +3372,19 @@ step_after_killed_wait() {
   echo "group=${group:-none} gone=$gone published=$([ -e "$next/published" ] && echo yes || echo no)"
   [ -n "$group" ] && [ "$gone" = yes ] && [ ! -e "$next/published" ]
 }
-if killed_said=$(step_after_killed_wait); then
-  pass "a step whose wait was ended by KILL while it runs ends with its process group, and writes nothing"
-else
-  fail "a step after its wait was ended by KILL: $killed_said | $(head -3 "$scratch/killed-wait/out" 2>/dev/null)"
-  # A group the check could not end is ended here, so that no stand-in outlives the suite
-  [ ! -s "$scratch/killed-wait/bridge/acting" ] || kill -KILL -- "-$(cat "$scratch/killed-wait/bridge/acting")" 2>/dev/null
-fi
+killed_rows=0
+for then_kind in note explain pause; do
+  if killed_said=$(step_after_killed_wait); then
+    killed_rows=$((killed_rows + 1))
+  else
+    fail "a $then_kind step after its wait was ended by KILL: $killed_said | $(head -3 "$scratch/killed-wait-$then_kind/out" 2>/dev/null)"
+    # A group the check could not end is ended here, so that no stand-in outlives the suite
+    [ ! -s "$scratch/killed-wait-$then_kind/bridge/acting" ] ||
+      kill -KILL -- "-$(cat "$scratch/killed-wait-$then_kind/bridge/acting")" 2>/dev/null
+  fi
+done
+then_kind=""
+[ "$killed_rows" != 3 ] || pass "a step (a Note, a page or a Pause) whose wait was ended by KILL while it runs ends with its process group, and writes nothing"
 
 # Value: protects=issue 172: a wait ended by KILL in the moment it starts its step, before the step's watcher has
 #   read which process it watches, ends the step too: the watcher then finds launchd as its parent, and starts no
