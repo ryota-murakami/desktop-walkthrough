@@ -3327,8 +3327,8 @@ STEP
         #   empty (dw note and dw explain refuse both), a --local pair whose file is not there and a --planned file that
         #   is not there;
         #   fails_when=the card opens with such a step and the step fails, or shows nothing new, only at 次へ;
-        #   no_claim=a page or a Note on standard input, which has no file to look at, and the form of the other values
-        #   (--anchor, --width, --page), which the command itself checks at 次へ
+        #   no_claim=a page or a Note on standard input, which has no file to look at; the form of --anchor and --width
+        #   (the rows of dw note's pairs, below) and of --page, which dw explain itself checks at 次へ
         explain-missing) command=(explain "$next/missing.md") ;;
         note-missing) command=(note "$next/missing.md" --title 次) ;;
         note-space-missing) command=(note "$next/My Notes/next.md" --title 次) ;;
