@@ -2907,6 +2907,37 @@ else
   fail "the wait's look with a pipe at ask.json (exit $code): $out"
 fi
 
+# Value: protects=issue 197: a wait with a prepared step that Stop ends says that the step did not run, also when Stop
+#   comes in the moment after the wait's look and before its own check of Stop;
+#   fails_when=that check prints the line of a wait with no step: the agent is not told the step did not run (the row
+#   stop of wait-user --then failed so on this Mac, under load, once in four runs);
+#   why_new=the row stop writes Stop at a time of its own, and passes when it lands before the look;
+#   seam=cmd_ask with a stand-in for the step's dw, this process as the HUD, and take_ask_answer wrapped so that Stop is
+#   written right after the wait's look, as a press of Stop lands there;
+#   no_claim=how often a press lands there
+stop_after_the_look() {
+  local polls=0
+  # Arrange: run only a stand-in child, and make this process the live HUD.
+  SKILL_DIR="$DW_HOME"
+  mkdir -p "$SKILL_DIR/scripts"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  chmod +x "$SKILL_DIR/scripts/dw"
+  echo "$$" > "$DW_HOME/hud.pid"
+  eval "looked_$(declare -f take_ask_answer)"
+  take_ask_answer() { echo on > "$BRIDGE/stop"; looked_take_ask_answer "$@"; }
+  sleep() { polls=$((polls + 1)); [ "$polls" -lt 20 ] || exit 9; } # Bound a wait that never sees Stop
+  # Act
+  DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
+}
+stop_look_home="$scratch/stop-after-the-look"
+DW_HOME="$stop_look_home" in_dw stop_after_the_look
+# Assert
+if [ "$code" = 130 ] && [[ "$out" == *"⏹ stopped by the user: the --then step did not run."* ]] && [ ! -e "$stop_look_home/received" ]; then
+  pass "a wait with a prepared step that Stop ends right after its look says that the step did not run"
+else
+  fail "Stop right after the wait's look (exit $code): $out"
+fi
+
 # The milliseconds from the file sent to the file ended in folder NEXT, by the times the two were written.
 # Called by prepared_wait, whose shell writes both
 prepared_wait_ms() {
