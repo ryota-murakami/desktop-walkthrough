@@ -2075,7 +2075,13 @@ session_start_past_limit() {
     printf '%s|%s|%s|' "$?" "$(grep '^session:' "$DW_HOME/go-out" | sed "s/run-[0-9]*-[0-9]*-0/<id>/")" \
       "$(sed "s/run-[0-9]*-[0-9]*-0/<id>/" "$DW_HOME/ad.log" | tr '\n' ' ')"
     printf '%s\n' "$(grep -o '"ended_at":[a-z0-9]*' "$list" | tr '\n' ' ')"
-    [ -z "$AD_PRINTS" ] || { cmd_end > /dev/null 2>&1; printf 'end: %s\n' "$(sed "s/run-[0-9]*-[0-9]*-0/<id>/" "$DW_HOME/ad.log" | tr '\n' ' ')"; }
+    if [ -n "$AD_PRINTS" ]; then
+      # dw end with dw's own end_ad_session (start_stand_ins stands in for it)
+      : > "$DW_HOME/ad.log"
+      eval "$(sed -n '/^end_ad_session() {$/,/^}$/p' "$scratch/dwlib")"
+      cmd_end > /dev/null 2>&1
+      printf 'end: %s\n' "$(sed "s/run-[0-9]*-[0-9]*-0/<id>/" "$DW_HOME/ad.log" | tr '\n' ' ')"
+    fi
   done
   end_processes "" "$stand_in"
 }

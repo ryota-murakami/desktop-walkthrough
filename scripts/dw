@@ -194,22 +194,73 @@ end_ad_session() {
   rm -f "$DW_HOME/ad_session"
 }
 
+# The limit of the agent-desktop session start, in whole seconds: DW_AD_SESSION_LIMIT from 1 to 10 (for scripts/dw-check),
+# else 10, the HUD's limit for its first heartbeat. Called by start_ad_session and by cmd_start's session: line
+ad_session_limit() {
+  case "${DW_AD_SESSION_LIMIT:-10}" in [1-9]|10) printf '%s' "$DW_AD_SESSION_LIMIT" ;; *) printf '10' ;; esac
+}
+
+# Run agent-desktop with ARGS for SECONDS at most, in a process group of its own that is ended (TERM, KILL 1 s later)
+# when it is not done by then. Called by end_sessions_of_start
+ad_bounded() {
+  local limit="$1" job
+  shift
+  set -m
+  agent-desktop "$@" &
+  job=$!
+  set +m
+  {
+    wait_gone "$limit" "$job" || { kill -TERM -- "-$job"; wait_gone 1 "-$job" || kill -KILL -- "-$job"; }
+    wait "$job"
+  } 2>/dev/null
+}
+
+# End the sessions a session start made before its limit ended it: the open sessions named desktop-walkthrough in
+# agent-desktop session list whose id carries one of PIDS, the processes of that start, but KEPT, the id the start
+# printed (dw end ends that one). agent-desktop names a session run-<ms>-<pid>-<n>, the pid being the process that ran
+# session start (agent-desktop 1.4.1, checked in the Cua VM on 2026-12-22): a session of another start, of another
+# state folder, is never this start's. The list and each end have 5 s. Status 0 when one was ended, 1 when there was
+# none, 2 when the list could not be read. Called by start_ad_session on its limit path (issue 208)
+end_sessions_of_start() {
+  local pids=" $1 " kept="${2:-}" list ids id
+  list=$(ad_bounded 5 session list 2>/dev/null) || return 2
+  ids=$(printf '%s' "$list" | jq -r --arg pids "$pids" --arg kept "$kept" '.data.sessions[]?
+    | select(.name == "desktop-walkthrough" and .ended_at == null and (.session_id | type) == "string")
+    | .session_id | select(. != $kept and test("^run-[0-9]+-[0-9]+-[0-9]+$"))
+    | select(. as $id | $pids | contains(" " + ($id | split("-")[2]) + " "))') ||
+    return 2
+  [ -n "$ids" ] || return 1
+  while IFS= read -r id; do
+    AGENT_DESKTOP_SESSION="$id" ad_bounded 5 cursor-overlay disable > /dev/null 2>&1
+    AGENT_DESKTOP_SESSION="$id" ad_bounded 5 session end > /dev/null 2>&1
+  done <<< "$ids"
+  return 0
+}
+
 # Start the walkthrough's agent-desktop session and print its id, or nothing when the start fails or does not answer.
 # Why: cmd_start waits for the start while it holds bridge.lock, and a start that never answered held dw go (and with it
-# dw end and dw step) for good (issue 191). The start has DW_AD_SESSION_LIMIT seconds (10, the HUD's limit for its first
-# heartbeat; whole seconds from 1 to 10, for scripts/dw-check); one still running then is ended with its process group,
-# TERM and 2 s later KILL, as code_limited does. It runs in one subshell in a group of its own (set -m for that launch
-# alone), so the end reaches what it started; a TERM or HUP to this function is passed on to that group, with the KILL
-# 1 s later, and it ends with 130 (cmd_start runs it in the background, where bash ignores INT). Called by cmd_start in
-# the background, while the HUD starts
-start_ad_session() (
-  local limit="${DW_AD_SESSION_LIMIT:-10}" starter="" waiter
-  case "$limit" in [1-9]|10) ;; *) limit=10 ;; esac
+# dw end and dw step) for good (issue 191). The start has ad_session_limit seconds; one still running then is ended with
+# its process group, TERM and 2 s later KILL, as code_limited does, and the sessions it made are ended
+# (end_sessions_of_start): their cursor overlay would stay on screen with no id in ad_session for dw end (issue 208). The
+# status then says what was left: 124 none found, 125 the start's sessions were ended, 126 the list could not be read.
+# The id goes out as jq reads it (--unbuffered), so a start that printed it and then hung keeps it for dw end. The start
+# runs in a group of its own (set -m for that launch alone), so its end reaches what it started. The body runs in the
+# background job's own shell (cmd_start runs this function with &, where bash ignores INT), which holds the trap: a TERM
+# or HUP to the job is passed on to the start's group, with the KILL 1 s later, also one that comes before $! is read
+# (jobs -p finds the group then), and the function ends with 130 (issue 210). Called by cmd_start in the background,
+# while the HUD starts
+start_ad_session() {
+  local limit starter="" waiter pids="" status=0 left=0 printed="$DW_HOME/.ad-start.$$" kept=""
+  limit=$(ad_session_limit)
   # Set before the launch: the start's group goes with this function however it is ended
-  trap '[ -z "$starter" ] || { kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"; } 2>/dev/null; exit 130' \
+  trap '[ -n "$starter" ] || starter=$(jobs -p 2>/dev/null | head -n 1)
+    [ -z "$starter" ] || { kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"; } 2>/dev/null
+    rm -f "$printed"; exit 130' \
     INT TERM HUP
   set -m
-  ( agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq -r '.data.session_id // empty' ) &
+  # The id goes out at once, and a copy of it is kept here: the limit path ends every session of the start but that one
+  ( agent-desktop session start --cursor --name desktop-walkthrough 2>/dev/null | jq --unbuffered -r '.data.session_id // empty' |
+      tee "$printed" ) &
   starter=$!
   set +m
   # The limit is waited for as a job and taken with wait, which a signal ends at once (the trap of a signal that comes
@@ -219,12 +270,21 @@ start_ad_session() (
     wait_gone "$limit" "$starter" &
     waiter=$!
     if ! wait "$waiter"; then
+      # The start's processes, read before they are ended: a session they made carries one of their pids in its id
+      pids=$(pgrep -g "$starter" 2>/dev/null | tr '\n' ' ')
       kill -TERM -- "-$starter"
       wait_gone 2 "-$starter" || kill -KILL -- "-$starter"
+      left=1
     fi
     wait "$starter"
+    status=$?
   } 2>/dev/null
-)
+  { IFS= read -r kept < "$printed"; } 2>/dev/null
+  rm -f "$printed"
+  [ "$left" = 1 ] || return "$status"
+  end_sessions_of_start "$pids" "$kept"
+  case $? in 0) return 125 ;; 2) return 126 ;; *) return 124 ;; esac
+}
 
 hud_alive() {
   local pid=""
@@ -7507,7 +7567,7 @@ cmd_go() {
 
 cmd_start() {
   need "$AGENT_DESKTOP_BIN"; need "$JQ_BIN"
-  local owner tty chat ad_session_id sid i bridge="" name="" record restore="" launch_status=0 timed_out_hud=""
+  local owner tty chat ad_session_id ad_status=0 sid i bridge="" name="" record restore="" launch_status=0 timed_out_hud=""
   local watch_gen began_ms old_hud
   began_ms=${go_began_ms:-$(now_ms)}
   while [ $# -gt 0 ]; do
@@ -7656,7 +7716,8 @@ cmd_start() {
   printf '%s' "${owner:-}" > "$DW_HOME/owner.pid"
   printf '%s' "${chat:-}" > "$DW_HOME/chat_window"
   launch_hud || launch_status=$?
-  wait "$session_job" || true
+  wait "$session_job"
+  ad_status=$?
   # The sources can change during preparation. hud_build already named the build log.
   # dw go starts a walkthrough or nothing: a HUD that did not come up leaves no owner, session or Record either.
   if [ "$launch_status" = 3 ] || { [ "${go:-}" = 1 ] && [ "$launch_status" != 0 ]; }; then
@@ -7678,7 +7739,8 @@ cmd_start() {
     echo "record:   $record"
     if [ -z "$restore" ]; then echo "new:      no pages restored"; fi
     echo "owner:    ${owner:-unknown} ${chat:+chat window w-$chat (never send input there)}"
-    [ -n "$ad_session_id" ] || echo "session:  agent-desktop did not start. Fix: run dw doctor."
+    if [ "$ad_status" -ge 124 ] && [ "$ad_status" -le 126 ]; then ad_session_line "$ad_status" "$ad_session_id"
+    elif [ -z "$ad_session_id" ]; then echo "session:  agent-desktop did not start. Fix: run dw doctor."; fi
     if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
     if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
       echo "rules:    bridge loaded, wait for the rules before acting"
@@ -7727,7 +7789,8 @@ cmd_start() {
   else
     echo "hud:      NOT running: see $DW_HOME/hud.log"
   fi
-  echo "session:  ${ad_session_id:-none (agent-desktop session start failed)}"
+  if [ "$ad_status" -ge 124 ] && [ "$ad_status" -le 126 ]; then ad_session_line "$ad_status" "$ad_session_id"
+  else echo "session:  ${ad_session_id:-none (agent-desktop session start failed)}"; fi
   # Sessions an earlier walkthrough left attached would answer this one's dw debug wait
   if [ -s "$DEBUG_HOME/sessions.json" ] && [ "$(jq -r 'keys | length' "$DEBUG_HOME/sessions.json" 2>/dev/null)" != 0 ]; then
     echo "debug:    $(jq -r 'keys | join(", ")' "$DEBUG_HOME/sessions.json" 2>/dev/null) still attached from an earlier walkthrough: dw debug end ends them"
@@ -7743,6 +7806,22 @@ cmd_start() {
   fi
   ime_line
   echo "focused:  $(focused_brief)"
+}
+
+# The session: line of a start whose agent-desktop session start its limit ended (start_ad_session's STATUS 124 to
+# 126), with the id it printed before that, if any (issue 208). Called by cmd_start for dw go and dw start
+ad_session_line() {
+  local limit
+  limit=$(ad_session_limit)
+  if [ -n "$2" ]; then
+    echo "session:  $2, but agent-desktop's session start did not finish within $limit s: dw end ends it. Fix: run dw doctor."
+    return 0
+  fi
+  case "$1" in
+    125) echo "session:  agent-desktop did not start within $limit s (the session it made was ended). Fix: run dw doctor." ;;
+    126) echo "session:  agent-desktop did not start within $limit s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor." ;;
+    *) echo "session:  agent-desktop did not start within $limit s. Fix: run dw doctor." ;;
+  esac
 }
 
 # Say that an input method is active: keys sent one by one would go through it. Called by cmd_start, for dw go too
