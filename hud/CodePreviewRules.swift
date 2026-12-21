@@ -276,9 +276,11 @@ struct CodeEditor {
 ///
 /// Why it exists: a click on a code link of a page or a Note opened GitHub, and only a press on an editor
 /// button of the link's Code preview opened the editor. The click now takes the reader to the same editor
-/// and file. Called by {@link CodePreviews.openLinkInEditor}, which does every read (the link under the
-/// pointer, its local file, the running apps) and the opening, for the surface that asks it first
-/// ({@link Explainer.openInEditor}, {@link NotePopup.openInEditor}).
+/// and file, when the preview shows the link's code: a preview that shows a notice in its place says that a
+/// click opens GitHub ({@link CodePreviewNotice.second}). Called by {@link CodePreviews.openLinkInEditor},
+/// which does every read (the link under the pointer, its local file, what its preview shows, the running
+/// apps) and the opening, for the surface that asks it first ({@link Explainer.openInEditor},
+/// {@link NotePopup.openInEditor}).
 ///
 /// The click counts only for the link the page reported under the pointer, and only when the URL clicked
 /// names the same file and lines. WebKit hands over a URL with `..` already resolved, which
@@ -288,13 +290,15 @@ struct CodeEditor {
 /// @param url - The URL clicked, as WebKit gives it.
 /// @param link - The code link the page reported under the pointer; nil when it reported none.
 /// @param localFile - That link's file on this Mac ({@link CodeLink.localFile}); nil when it has none.
+/// @param showsCode - True when the link's Code preview shows its code; false when it shows a notice in
+///   its place ({@link CodePreviewContent.notice}).
 /// @param ids - The bundle ids of the running apps.
 /// @param last - The bundle id of the editor the reader used last ({@link lastCodeEditor}).
 /// @returns The first editor of the list the Code preview's buttons show ({@link CodeEditor.running}); nil
-///   when the click opens the browser: no such link, no local file, no supported editor running, or a URL
-///   that is not that link.
-func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, running ids: [String], last: String?) -> CodeEditor? {
-    guard let link, localFile != nil, let clicked = parseCodeLink(url),
+///   when the click opens the browser: no such link, no local file, a preview that shows a notice, no
+///   supported editor running, or a URL that is not that link.
+func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, showsCode: Bool, running ids: [String], last: String?) -> CodeEditor? {
+    guard let link, localFile != nil, showsCode, let clicked = parseCodeLink(url),
           clicked.key == link.key, clicked.lines == link.lines else { return nil }
     return CodeEditor.running(ids, last: last).first
 }

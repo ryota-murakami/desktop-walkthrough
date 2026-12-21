@@ -1274,17 +1274,20 @@ final class CodePreviews {
     /// wait and a press on a small icon. The surface asks first ({@link Explainer.openInEditor},
     /// {@link NotePopup.openInEditor}); whether it is a click for an editor is {@link codeLinkClickEditor}'s
     /// decision, from the link the page reported under the pointer ({@link CodePreviews.link}, which is
-    /// none while "explain.codePreview" is off), that link's local file and the running editors. The file
-    /// and its rows are read anew, as for a press.
+    /// none while "explain.codePreview" is off), that link's local file, what its preview shows and the
+    /// running editors. The content of the preview is built first: with a notice in place of the code, the
+    /// click opens GitHub, as the preview says. The file and its rows are read anew, as for a press.
     ///
     /// @param url - The URL clicked, as WebKit hands it over.
     /// @returns True when the click went to an editor, or failed to and said so on the Status bar: the
     ///   surface then opens nothing. False when the surface opens the URL as before.
     func openLinkInEditor(_ url: URL) -> Bool {
-        guard let (hovered, anchor) = link,
-              let editor = codeLinkClickEditor(url: url.absoluteString, link: hovered, localFile: Self.localFile(hovered),
-                                               running: runningAppIDs(), last: lastCodeEditor) else { return false }
-        openEditor(editor, content: Self.content(for: hovered, anchor: anchor))
+        guard let (hovered, anchor) = link else { return false }
+        let content = Self.content(for: hovered, anchor: anchor)
+        guard let editor = codeLinkClickEditor(url: url.absoluteString, link: hovered, localFile: Self.localFile(hovered),
+                                               showsCode: content.notice == nil, running: runningAppIDs(),
+                                               last: lastCodeEditor) else { return false }
+        openEditor(editor, content: content)
         return true
     }
 

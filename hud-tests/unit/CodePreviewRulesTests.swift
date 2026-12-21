@@ -168,7 +168,7 @@ func codeLinkTests(_ report: TestReport) {
         // What one click opens: the editor's name, or "GitHub" when the surface opens the URL
         func opens(_ url: String, under link: CodeLink?, file: String? = boardFile, showsCode: Bool = true,
                    running ids: [String] = both, last: String? = "com.jetbrains.PhpStorm") -> String {
-            codeLinkClickEditor(url: url, link: link, localFile: file, running: ids, last: last)?.name ?? "GitHub"
+            codeLinkClickEditor(url: url, link: link, localFile: file, showsCode: showsCode, running: ids, last: last)?.name ?? "GitHub"
         }
         // Act
         let rows: [(what: String, found: String, expected: String)] = [
