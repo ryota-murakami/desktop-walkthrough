@@ -207,6 +207,49 @@ func notePanelTests(_ report: TestReport) {
     }
 }
 
+/// U484: the report of a Note in its shown file after a write that failed (issue 177).
+func noteShownTests(_ report: TestReport) {
+    // Value: protects=issue 177: dw pause reads a Note's fit from its shown file, so the file holds the newest report;
+    //   fails_when=a report counts as written before its write succeeded, so after one failed write the file keeps the
+    //   old fit and the next tick writes nothing;
+    //   seam=NoteShownLog with a writer that fails once, standing in for the file; the tick asks pending(of:) as
+    //   NotePopup.refresh does;
+    //   no_claim=the panel's measure of the fit (W241) and the file system's reasons for a failed write
+    report.test("U484", "a Note whose second report cannot be written reports again at the next tick") { expect in
+        // Arrange: the file and a writer that fails once when asked to
+        var file: NoteShownReport?
+        var writesToRefuse = 0
+        func writer(_ report: NoteShownReport) -> () -> Bool {
+            {
+                if writesToRefuse > 0 {
+                    writesToRefuse -= 1
+                    return false
+                }
+                file = report
+                return true
+            }
+        }
+        let frame = CGRect(x: 120, y: 160, width: 460, height: 300)
+        let fits = NoteShownReport(frame: frame, whole: true)
+        let cut = NoteShownReport(frame: frame, whole: false)
+        var log = NoteShownLog()
+        log.report(fits, of: "n1", fileExists: file != nil, write: writer(fits))
+
+        // Act: a late layout makes the Note too tall and the write of that report fails; then the next tick
+        writesToRefuse = 1
+        log.report(cut, of: "n1", fileExists: file != nil, write: writer(cut))
+        let fileAfterTheFailure = file
+        if let again = log.pending(of: "n1") {
+            log.report(NoteShownReport(frame: again.frame, whole: false), of: "n1", fileExists: file != nil, write: writer(cut))
+        }
+
+        // Assert
+        expect.equal(fileAfterTheFailure, fits, "the file right after the write that failed")
+        expect.equal(file, cut, "the file after the next tick")
+        expect.equal(log.pending(of: "n1") == nil, true, "nothing left to report once the file holds the newest report")
+    }
+}
+
 /// U316, U317: the rectangle of a selection read from its colour, where the IDE answers nothing.
 func selectionBandTests(_ report: TestReport) {
     /// A capture of `width` × `height` px in the editor's background, with rows `rows` painted in the
