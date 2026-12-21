@@ -2501,11 +2501,12 @@ finish_prepared_step() {
   local acting=""
   if kill -0 "$prepared_pid" 2>/dev/null; then
     kill -TERM -- "-$prepared_pid" 2>/dev/null || kill -TERM "$prepared_pid" 2>/dev/null
-    # One clock for the 100 ms, not a count of waits: a timer can fire late (25 ms took 77 ms on a GitHub-hosted Mac)
-    perl -MTime::HiRes=time -e '
-      my $limit = time + 0.1;
+    # One clock for the 100 ms, not a count of waits: a timer can fire late (25 ms took 77 ms on a GitHub-hosted Mac).
+    # The monotonic clock: the wall clock set back would hold the KILL until it caught up, set forward send it at once
+    perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e '
+      my $limit = clock_gettime(CLOCK_MONOTONIC) + 0.1;
       while (kill(0, -$ARGV[0]) || kill(0, $ARGV[0])) {
-        last if time >= $limit;
+        last if clock_gettime(CLOCK_MONOTONIC) >= $limit;
         select(undef, undef, undef, 0.005);
       }' "$prepared_pid"
     # Only this command has its own process group. It can still contain a helper
@@ -2629,7 +2630,7 @@ run_prepared_step() {
   # read of its input, after the wait that started it (issue 172). The watcher leaves the TERM of finish_prepared_step
   # to the step, and ends with its status
   DW_INBOX_BASE="$DW_INBOX_BASE" DW_WAIT_OWNER="$DW_WAIT_OWNER" DW_WAIT_GENERATION="$DW_WAIT_GENERATION" \
-    perl -MPOSIX -MTime::HiRes=time -e '
+    perl -MPOSIX -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e '
       POSIX::setpgid(0, 0) == 0 or die $!;
       my $waiter = getppid();
       # The dw that waits for the card went before Perl could look (it takes milliseconds to start): launchd (pid 1)
@@ -2645,10 +2646,11 @@ run_prepared_step() {
         # The dw that waits for the card is gone: the step goes with it
         if (getppid() != $waiter) {
           kill("TERM", -$$);
-          # One clock for the 100 ms, not a count of waits: a timer can fire late (see finish_prepared_step)
-          my $limit = time + 0.1;
+          # One clock for the 100 ms, not a count of waits: a timer can fire late; the monotonic one (see
+          # finish_prepared_step)
+          my $limit = clock_gettime(CLOCK_MONOTONIC) + 0.1;
           until (waitpid($step, POSIX::WNOHANG()) == $step) {
-            last if time >= $limit;
+            last if clock_gettime(CLOCK_MONOTONIC) >= $limit;
             select(undef, undef, undef, 0.005);
           }
           kill("KILL", -$$);
