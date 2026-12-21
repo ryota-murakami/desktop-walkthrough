@@ -211,10 +211,19 @@ extension ActingCheck {
             hud.refresh()
             // AppKit can still report the bar as occluded after hide and show. An occluded bar must rise.
             // Require a visible bar before the marker goes in front. Never wait between the refresh and its order check.
-            let ready = reach {
+            func barIsReady() -> Bool {
                 self.hud.panel.isVisible && self.hud.panel.occlusionState.contains(.visible)
                     && self.hud.draftHold == .typing && !self.hud.settingsCard.isOpen
                     && !(self.hud.askPanel.isVisible && self.hud.panel.frame.intersects(self.hud.askPanel.frame))
+            }
+            var ready = reach { barIsReady() }
+            // On hosted Macs the window server at times never reports a bar visible from the HUD's start, though nothing
+            // covers it; ordered out and in again, it is reported within a second (issue 168: 4 of 30 runs, all of them
+            // recovered so)
+            if !ready, hud.panel.isVisible, !hud.panel.occlusionState.contains(.visible) {
+                hud.panel.orderOut(nil)
+                hud.refresh()
+                ready = reach { barIsReady() }
             }
             expect.isTrue(ready, found: "\(draftSeen()), visible \(hud.panel.isVisible), occlusion \(hud.panel.occlusionState.rawValue)",
                           expected: "an uncovered Status bar and a focused Input box before ordering the marker")
