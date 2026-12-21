@@ -13,14 +13,29 @@ extension ActingCheck {
     }
 
     /// Inspect the rendered document in the HUD's own web view, after WebKit has painted twice.
-    func answerPage(_ expression: String) -> String {
-        var value: String?
-        hud.mirrorPage.webView.callAsyncJavaScript(
-            "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
-            arguments: [:], in: nil, in: .page
-        ) { result in value = (try? result.get()) as? String ?? "script error" }
-        reach(within: 2) { value != nil }
-        return value ?? "timed out"
+    ///
+    /// A call made just after the Mirror came back into view can go unanswered while the page is visible and ready:
+    /// it is asked once more (issue 168: 2 of 30 runs on hosted Macs, each answered at once the second time).
+    ///
+    /// @param askAgain - Whether a call that gets no answer within 2 s, or an error, is asked once more. Pass false for an
+    ///   expression that acts on the page, such as a click: a first call that was only late has acted already.
+    func answerPage(_ expression: String, askAgain: Bool = true) -> String {
+        let asks = askAgain ? 2 : 1
+        var answer = "timed out"
+        for ask in 1...asks {
+            var value: String?
+            hud.mirrorPage.webView.callAsyncJavaScript(
+                "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
+                arguments: [:], in: nil, in: .page
+            ) { result in value = (try? result.get()) as? String ?? "script error" }
+            reach(within: 2) { value != nil }
+            answer = value ?? "timed out"
+            // Stop at an answer, or when no ask is left
+            if (value != nil && value != "script error") || ask == asks { break }
+            print("  · answerPage: the Mirror's page gave \(answer): asked once more")
+            fflush(stdout)
+        }
+        return answer
     }
 
     /// Drive the actual Question button and local echo. This runs last, with its own owner generation.
@@ -746,7 +761,8 @@ extension ActingCheck {
             hud.refresh()
             let failed = answerPage("document.querySelector('.answer-status')?.innerText")
             // Act
-            let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()")
+            let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()",
+                                     askAgain: false)
             let closed = reach { self.answerPage("document.querySelector('.answer-status') === null") == "true" }
             let row = answerPage("document.querySelector('.prompt')?.parentElement?.parentElement?.innerText")
             // Assert
@@ -888,7 +904,8 @@ extension ActingCheck {
         }
 
         // Value: protects=the Stop button when a Bridge stalls under the lock;
-        //   fails_when=the HUD waits for the stalled process; no_claim=a particular lock owner
+        //   fails_when=the HUD waits for the stalled process, or holds its main thread for a second or more before it
+        //   gives up the lock; no_claim=a particular lock owner, or a wait shorter than 1 s
         report.test("W243", "Stop reaches the switch and the control stream while a Bridge holds stop.lock") { expect in
             // Arrange. Release the lock independently so even the broken version finishes.
             let fd = open(stopLockPath, O_CREAT | O_RDWR, 0o600)
@@ -898,8 +915,16 @@ extension ActingCheck {
                 return
             }
             Session.stop(false)
+            // The holder lets go once Stop is back, or after 5 s when Stop waits for the lock, and says so before the
+            // lock is free. Stop passes when it came back while the lock was still held, and within 1 s: setStop runs
+            // on the main thread and tries the lock for 25 ms, and a hosted Mac once took 0.36 s with the lock still held
+            // (issue 168), so 1 s leaves room for a late runner and still fails a freeze of a second
+            let returned = DispatchSemaphore(value: 0)
+            let lettingGo = DispatchSemaphore(value: 0)
             let unlock = DispatchSemaphore(value: 0)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.7) {
+            DispatchQueue.global().async {
+                _ = returned.wait(timeout: .now() + 5)
+                lettingGo.signal()
                 close(fd)
                 unlock.signal()
             }
@@ -907,13 +932,18 @@ extension ActingCheck {
             // Act
             setStop(true, at: at, turnId: "waiting")
             let elapsed = Date().timeIntervalSince(at)
+            let heldOnReturn = lettingGo.wait(timeout: .now()) == .timedOut
+            returned.signal()
             let control = (try? String(contentsOfFile: controlPath, encoding: .utf8))?.split(separator: "\n").last
             // Assert
-            expect.equal(elapsed < 0.25, true, "returned before lock release (\(elapsed) s)")
+            expect.isTrue(heldOnReturn, found: "the holder had let go of stop.lock when Stop came back, \(elapsed) s after the press",
+                          expected: "Stop back while another process still holds stop.lock")
+            expect.isTrue(elapsed < 1, found: "Stop came back \(elapsed) s after the press",
+                          expected: "Stop back within 1 s while another process holds stop.lock")
             expect.equal(isStopOn(), true, "switch on")
             expect.equal(control?.contains("waiting"), true, "Stop sent to the waiting turn")
             expect.equal((try? String(contentsOfFile: stopAtPath, encoding: .utf8)), String(Int(at.timeIntervalSince1970 * 1000)), "press time")
-            _ = unlock.wait(timeout: .now() + 2)
+            _ = unlock.wait(timeout: .now() + 6)
             Session.stop(false)
         }
     }

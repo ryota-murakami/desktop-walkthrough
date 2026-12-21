@@ -1,5 +1,5 @@
 import type { AnswersDocument, PageMessage, Row } from '@dw/protocol'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { post } from '../host'
 import { formatClockTime } from '../rows/duration'
@@ -9,6 +9,21 @@ import './answers.css'
 
 type View = AnswersDocument['answers'][number]
 type Action = Extract<PageMessage, { type: 'answer' }>['action']
+
+// A page as WebKit steps one on the Mac: what shows less 40 points, and at least four fifths of it
+const PAGE_OVERLAP_PX = 40
+const PAGE_FRACTION = 0.8
+
+/** Where one key moves an Answer's box: to its start or end, or a page up or down. */
+type KeyMove = 'start' | 'end' | 'pageUp' | 'pageDown'
+
+/** The keys that scroll a box with no modifier held, in one move each. */
+const MOVES_WITHOUT_MODIFIER = new Map<string, KeyMove>([
+  ['Home', 'start'],
+  ['End', 'end'],
+  ['PageUp', 'pageUp'],
+  ['PageDown', 'pageDown'],
+])
 
 /**
  * Merge local sends with each terminal redraw. Keep terminal order stable when
@@ -116,6 +131,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
   const undoButton = useRef<HTMLButtonElement>(null)
   const summary = useRef<HTMLButtonElement>(null)
   const area = useRef<HTMLElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const newest = answers.at(-1)
   const current = answers.find((x) => x.id === chosen) ?? newest
   const index = current ? answers.indexOf(current) : -1
@@ -179,7 +195,10 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
           }
         } else if (event.key === 'ArrowLeft') show(answers[index - 1])
         else if (event.key === 'ArrowRight') show(answers[index + 1])
-        else if (!['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) read()
+        else if (!['Tab', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+          if (content.current) scrollByKey(event, content.current)
+          read()
+        }
       }}
     >
       <button
@@ -242,7 +261,7 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
               </button>
             )}
           </div>
-          <div key={current.id} className="answer-content" onClick={read} onWheel={read}>
+          <div key={current.id} ref={content} className="answer-content" onClick={read} onWheel={read}>
             <Columns className="transcript">
               {current.items.map((item, i) =>
                 item.kind === 'prompt' ? (
@@ -293,4 +312,77 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
       )}
     </section>
   )
+}
+
+/**
+ * Scroll an Answer by a key the way WebKit scrolls a box that has the focus on the Mac.
+ *
+ * Why it exists: the focus in the Answers area sits on its section, put there by Shift+Tab from the Input box or a
+ * click in an Answer. The section does not scroll, and WebKit's scroll by a key walks up from the focus, so it never
+ * reaches the Answer's box inside (issue 170). Called by the section's key handler in {@link AnswersArea}.
+ *
+ * @param event - The key pressed in the Answers area. {@link moveForKey} says which keys scroll; any other stays the
+ *   page's, as does Space on a control inside the area, which presses the control.
+ * @param box - The box of the Answer shown (`.answer-content`), the one that scrolls.
+ *
+ * @example
+ * ```ts
+ * scrollByKey(event, box) // Page Down in a box that shows 300 of 1300 at 0: scrolls smoothly to 260
+ * ```
+ */
+function scrollByKey(event: KeyboardEvent, box: HTMLElement) {
+  const move = moveForKey(event)
+  // Space on a control inside the area presses the control
+  if (!move || (event.key === ' ' && event.target !== event.currentTarget)) return
+  const page = Math.max(box.clientHeight * PAGE_FRACTION, box.clientHeight - PAGE_OVERLAP_PX)
+  const tops: Record<KeyMove, number> = {
+    start: 0,
+    end: box.scrollHeight,
+    pageUp: box.scrollTop - page,
+    pageDown: box.scrollTop + page,
+  }
+  // From a button inside the box WebKit would scroll it as well, a second page
+  event.preventDefault()
+  box.scrollTo({ top: tops[move], behavior: 'smooth' })
+}
+
+/**
+ * The move a key makes in a box with the focus on the Mac, for each key WebKit scrolls by in one move.
+ *
+ * Why it exists: {@link scrollByKey} copies WebKit's own table (`scrollGranularityForKeyboardEvent`) into the Answers
+ * area, where WebKit cannot scroll from the focus (issue 170).
+ *
+ * @param event - A key pressed in the Answers area.
+ * @returns
+ * - `pageDown` or `pageUp` for Page Down or Page Up, Space or Shift+Space, and Option+Down or Option+Up
+ * - `end` or `start` for End or Home, and Command+Down or Command+Up
+ * - undefined for any other key. Shift+End and Shift with an arrow extend a selection; Control belongs to the system
+ *   (Mission Control, VoiceOver); Up or Down alone WebKit scrolls by on and on from its key down to its key up, which
+ *   one move per key down cannot copy
+ *
+ * @example
+ * ```ts
+ * moveForKey(event) // Shift+Space => 'pageUp'; Command+Down => 'end'; Down alone => undefined
+ * ```
+ */
+function moveForKey(event: KeyboardEvent): KeyMove | undefined {
+  const { key, shiftKey, altKey, ctrlKey, metaKey } = event
+  if (ctrlKey) return undefined
+  // Option+Space types a no-break space, and Command+Space is Spotlight's
+  if (key === ' ') {
+    if (altKey || metaKey) return undefined
+    return shiftKey ? 'pageUp' : 'pageDown'
+  }
+  if (key === 'ArrowDown' || key === 'ArrowUp') {
+    const isDown = key === 'ArrowDown'
+    // WebKit takes no arrow with Shift, nor with Option and Command together
+    if (shiftKey || (altKey && metaKey)) return undefined
+    if (metaKey) return isDown ? 'end' : 'start'
+    if (altKey) return isDown ? 'pageDown' : 'pageUp'
+    // Up or Down alone: WebKit scrolls by it on and on until the key comes up
+    return undefined
+  }
+  // Shift+End extends a selection
+  if (shiftKey || altKey || metaKey) return undefined
+  return MOVES_WITHOUT_MODIFIER.get(key)
 }
