@@ -771,8 +771,8 @@ publish_line_end_offset() {
 # removes both, and only while bridge/owner still names this call's session: a dw go of another session that lands
 # after the first look keeps its own pid on file (the second review of fix/prepared-step-rest). While another dw holds
 # the lock, the write is left to the next call. Reads with the shell alone, so a call whose pid is on file starts no
-# program. Called by cmd_say, cmd_keycast, cmd_ad, cmd_explain, cmd_note, cmd_code and dw debug's attach, cookie, show
-# and resume
+# program. Called by the dispatcher for every command but go, start, resume and build (dw go writes the pid itself),
+# before the command can relaunch the HUD with that pid
 note_owner() {
   local walkthrough_owner="" known="" pid
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$BRIDGE/owner" ] && ! walkthrough_of_another || return 0
@@ -1858,7 +1858,7 @@ cmd_say() {
     [ -z "$anchor" ] || die "dw say --near: shorten the Caption to at most 70 characters"
     echo "dw say: this line has ${#sentence} characters and the bar shows about 70. The user can open the whole line." >&2
   fi
-  note_owner; ensure_hud || return 3; mark_narration
+  ensure_hud || return 3; mark_narration
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # Braces matter: bash 3.2 would read the multibyte "】" as part of the variable name
   text="${step:+【${step}】 }$*"
@@ -2403,12 +2403,12 @@ another_session_refused() {
 }
 
 # True when the Claude Code that owns the walkthrough has let it go: the process owner.pid names (written by dw go, and
-# by note_owner at each call of the owning session) no longer runs, or it is this call's own Claude Code (CLAUDE_PID),
-# whose session was cleared (/clear gives it a new id) or left for another one there. A Claude Code that restarted
-# under the owning session (a model or effort change) has a new pid: it counts as quit until that session's next dw
-# call writes the pid. With no pid on file (dw go ran outside Claude Code) nothing has let it go. Read with the shell
-# alone; builtin kill, as dw-check's stand-ins define a kill of their own. Sets the caller's owner_process to the pid
-# of an owner's Claude Code that still runs, for the refusal to name (empty otherwise).
+# by note_owner at every later call of the owning session) no longer runs, or it is this call's own Claude Code
+# (CLAUDE_PID), whose session was cleared (/clear gives it a new id) or left for another one there. A Claude Code that
+# restarted under the owning session (a model or effort change) has a new pid: it counts as quit until that session's
+# next dw call, of any command, writes the pid. With no pid on file (dw go ran outside Claude Code) nothing has let it
+# go. Read with the shell alone; builtin kill, as dw-check's stand-ins define a kill of their own. Sets the caller's
+# owner_process to the pid of an owner's Claude Code that still runs, for the refusal to name (empty otherwise).
 # Called by refuse_another_session for a call that ends the walkthrough, and by cmd_end once it holds bridge.lock
 owner_let_go() {
   local pid=""
@@ -3227,7 +3227,7 @@ keycast() {
 
 cmd_keycast() {
   local combo="${1:?usage: dw keycast \"<combo>\" (cmd+v, shift+down, escape)}"
-  gate; note_owner; ensure_hud || exit 3; mark_action
+  gate; ensure_hud || exit 3; mark_action
   keycast "$combo"
 }
 
@@ -3268,7 +3268,7 @@ cmd_press() {
 # status
 cmd_ad() {
   local status=0 word
-  gate; note_owner; ensure_hud || exit 3; mark_action
+  gate; ensure_hud || exit 3; mark_action
   yield_to_user
   if [ "${1:-}" = press ] && [ -n "${2:-}" ] && [[ "$2" != -* ]]; then keycast "$2"; fi
   ad "$@" || status=$?
@@ -5113,7 +5113,7 @@ cmd_explain() {
   given="$title"
   # A page takes no keyboard: it is shown also while the user types (stop_gate)
   stop_gate
-  note_owner; ensure_hud || exit 3
+  ensure_hud || exit 3
   explain_vendor
   mkdir -p "$EXPLAIN/pages"
   # From the page's number to its place in the record, one writer at a time: two calls at once would
@@ -5605,7 +5605,7 @@ cmd_note() {
   # A Note takes no keyboard and is shown also while the user types; with --code the lines are marked in the IDE
   # with keys, which waits for the user as every action on another app does
   if [ -n "$code" ]; then gate; else stop_gate; fi
-  note_owner; ensure_hud || exit 3; mark_narration
+  ensure_hud || exit 3; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"
   # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so neither
@@ -6272,7 +6272,7 @@ cmd_code() {
   done
   code_prepare "$target" "$wid" "$match"
   # One gate for the whole command; each key gives way to the user again
-  gate; note_owner; ensure_hud || exit 3; mark_action
+  gate; ensure_hud || exit 3; mark_action
   # Opening a line can also switch files during another dw code or dw note --code.
   # Keep the lock in this shell so a launcher or an agent-desktop cursor cannot inherit it.
   mkdir -p "$EXPLAIN"
@@ -6379,7 +6379,7 @@ debug_browser_is_live() {
 # use it and dw debug end never quits it
 debug_attach() {
   local line name profile ide found="" pid dir port url i wid edges
-  gate; note_owner
+  gate
   yield_to_user
   # Its one line names the session, wherever the name stood among the arguments
   line=$(debug_run attach "$@") || return $?
@@ -6498,7 +6498,7 @@ debug_cookie() {
       IFS= read -r value || true
       [ -n "$value" ] || die "dw debug cookie: no value on standard input for the cookie $pair (pipe it in, or give $pair=<value>)" ;;
   esac
-  gate; note_owner
+  gate
   # One read, one target: Node names the browser once (pid, port, profile). The cookie may be a credential:
   # it goes to that port alone, and only while that pid listens there as a Chrome on that profile (a pid is
   # used again, and so is a port)
@@ -6771,7 +6771,7 @@ debug_show() {
   done
   [ -n "$name" ] && [ -n "$title" ] && [ -n "$meaning" ] || die 'usage: dw debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]'
   [ -f "$meaning" ] || die "no such file: $meaning"
-  gate; note_owner; ensure_hud || exit 3
+  gate; ensure_hud || exit 3
   scratch=$(mktemp -d) || die "no scratch folder could be made (mktemp failed: is the disk full?): nothing changed"
   # The folder holds the paused file's text (pause.json): it goes with the command however that ends, by a signal
   # too. Not a local variable: the EXIT trap runs after the function's own are gone
@@ -7003,7 +7003,7 @@ debug_resume() {
   # Checked before the session runs on: a bad number found afterwards would lose the Pause for nothing
   case "$wait_seconds" in *[!0-9]*) die "dw debug resume: --wait takes whole seconds, not \"$wait_seconds\"" ;; esac
   [ "${#wait_seconds}" -le 5 ] || die "dw debug resume: --wait is $DEBUG_WAIT_MAX s at most"
-  gate; note_owner
+  gate
   debug_run resume "$name" || return 1
   # Only the Note without --keep: an answer the reader keeps (dw note --keep) is not about this Pause
   [ -n "$keep" ] || debug_note_of_another_session "$name" || note_clear_unkept
@@ -8862,6 +8862,8 @@ fi
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" != start ] && [ "${1:-}" != resume ] && [ "${1:-}" != go ] && [ "${1:-}" != build ]; then
   # A call of a session that does not own the walkthrough ends before anything: no mark in its log, no notice taken
   refuse_another_session "$@"
+  # Any call of the owning session keeps its Claude Code's pid on file (the second review of fix/prepared-step-rest)
+  note_owner
   # The command's time begins first: go_notice can wait up to 2 s for the Bridge, and dw timing counts that as dw's
   timing_command_begin
   go_notice "${1:-}"

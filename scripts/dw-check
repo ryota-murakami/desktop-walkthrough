@@ -2528,8 +2528,8 @@ fi
 #   fails_when=only some commands write it (dw say, dw explain, dw note and a few more): after a restart, an owner that
 #   waits for the reader with dw wait-user, or goes on with dw ask, dw act, dw gate, dw step, dw front or dw press,
 #   leaves the gone pid on file, and another session's dw end ends its walkthrough for the whole of that wait;
-#   why_new=the case of dw say's pid (owner_and_relaunch) runs cmd_say in-process, and no case looked at the other
-#   commands;
+#   why_new=no case ran the dispatcher as the owner's restarted Claude Code: the one case of the pid ran cmd_say
+#   in-process, and none looked at the other commands;
 #   seam=scripts/dw as a program with a stand-in agent-desktop and a stand-in HUD (a loop that ends at the quit file);
 #   bridge/owner naming sess-a, and owner.pid naming a process that has ended before each call; each call as sess-a with
 #   CLAUDE_PID naming a running sleep;
@@ -4958,43 +4958,41 @@ else
   fail "showing commands while the user types: say '$typing_say' | step '$typing_step' | note '$typing_note' | explain '$typing_page' | under stop: say '$stopped_say' | step '$stopped_step' | note '$stopped_note' | explain '$stopped_page'"
 fi
 
-# dw's own note_owner and ensure_hud in place of in_dw's no-ops, a HUD that is gone, an agent-desktop that answers
-# every call with success, and a launch_hud that writes a line into $scratch/launches for each launch. Then "$@"
-owner_and_relaunch() {
-  eval "$(sed -n '/^note_owner() {$/,/^}$/p; /^ensure_hud() {$/,/^}$/p' "$scratch/dwlib")"
+# dw's own ensure_hud in place of in_dw's no-op, a HUD that is gone, an agent-desktop that answers every call with
+# success, and a launch_hud that writes a line into $scratch/launches for each launch. Then "$@"
+relaunch_stand_ins() {
+  eval "$(sed -n '/^ensure_hud() {$/,/^}$/p' "$scratch/dwlib")"
   hud_alive() { return 1; }
   ad() { echo '{"ok":true}'; }
   launch_hud() { echo launched >> "$scratch/launches"; }
   "$@"
 }
 
-# Value: protects=the HUD follows the agent process of its session: the agent CLI restarted under the same session
-#   (a model or effort change) runs with a new pid, and dw say writes that pid into owner.pid, so the HUD does not quit
-#   with the old process while the narration goes on; dw say and dw ad start a HUD that is gone again, and a HUD the
-#   user quit from its settings stays closed, with a line that says so;
-#   fails_when=note_owner stops writing owner.pid, or ensure_hud stops starting the HUD, or starts one the user closed;
-#   seam=note_owner and ensure_hud are dw's own (owner_and_relaunch); the HUD is gone (hud_alive) and launch_hud only
-#   counts; no_claim=the HUD's 10 minutes of waiting for a missing owner (hud/HUD.swift)
-# Arrange: a walkthrough of session sess-owner, whose HUD was started from the process 1111 and is gone
-owner_home="$scratch/owner-follows"
-mkdir -p "$owner_home/bridge"
-printf 'sess-owner' > "$owner_home/bridge/owner"
-printf '1111' > "$owner_home/owner.pid"
+# Value: protects=dw say and dw ad start a HUD that is gone again, and a HUD the user quit from its settings stays
+#   closed, with a line that says so;
+#   fails_when=ensure_hud stops starting the HUD, or starts one the user closed;
+#   seam=ensure_hud is dw's own (relaunch_stand_ins); the HUD is gone (hud_alive) and launch_hud only counts;
+#   no_claim=the pid the HUD follows (the dispatcher writes it before the command: the case of the owner's restarted
+#   Claude Code), and the HUD's 10 minutes of waiting for a missing owner (hud/HUD.swift)
+# Arrange: a walkthrough of session sess-owner, whose HUD is gone
+relaunch_home="$scratch/hud-relaunch"
+mkdir -p "$relaunch_home/bridge"
+printf 'sess-owner' > "$relaunch_home/bridge/owner"
 : > "$scratch/launches"
-# Act: dw say from the restarted agent (pid 4242), then dw ad, then dw say once the user quit the HUD
-CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_say "次の手順へ進みます"
-said="$code:$(cat "$owner_home/owner.pid"):$(grep -c '' "$scratch/launches"):$out"
-CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_ad list-windows
+# Act: dw say, then dw ad, then dw say once the user quit the HUD
+CLAUDE_CODE_SESSION_ID=sess-owner DW_HOME="$relaunch_home" in_dw relaunch_stand_ins cmd_say "次の手順へ進みます"
+said="$code:$(grep -c '' "$scratch/launches"):$out"
+CLAUDE_CODE_SESSION_ID=sess-owner DW_HOME="$relaunch_home" in_dw relaunch_stand_ins cmd_ad list-windows
 acted="$code:$(grep -c '' "$scratch/launches"):$out"
-: > "$owner_home/hud-closed-by-user"
-CLAUDE_CODE_SESSION_ID=sess-owner CLAUDE_PID=4242 DW_HOME="$owner_home" in_dw owner_and_relaunch cmd_say "次の手順へ進みます"
+: > "$relaunch_home/hud-closed-by-user"
+CLAUDE_CODE_SESSION_ID=sess-owner DW_HOME="$relaunch_home" in_dw relaunch_stand_ins cmd_say "次の手順へ進みます"
 closed="$code:$(grep -c '' "$scratch/launches"):$out"
 # Assert
-if [ "$said" = "0:4242:1:dw: the HUD was not running: relaunched it" ] \
+if [ "$said" = "0:1:dw: the HUD was not running: relaunched it" ] \
   && [ "$acted" = '0:2:dw: the HUD was not running: relaunched it
 {"ok":true}' ] \
   && [ "$closed" = "0:2:dw: note: the user quit the HUD from its settings; it stays closed until 'dw go'" ]; then
-  pass "dw say writes the agent's current pid into owner.pid, and dw say and dw ad start a HUD that is gone, but not one the user quit"
+  pass "dw say and dw ad start a HUD that is gone, but not one the user quit"
 else
   fail "dw say and dw ad with a HUD that is gone: say '$said' | ad '$acted' | after the user quit it '$closed'"
 fi
