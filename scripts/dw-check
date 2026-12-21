@@ -2480,6 +2480,47 @@ else
   fail "dw end for an owner that quit, after another session's dw go (exit $code): $out | owner $(cat "$gone_takeover_home/bridge/owner" 2>/dev/null || echo gone)"
 fi
 
+# Value: protects=issue 185 (the second review of fix/prepared-step-rest): a call of the session that owned the
+#   walkthrough never leaves its Claude Code's pid in owner.pid under the walkthrough of another session's dw go that
+#   lands between the call's look at the owner and its write: owner.pid keeps the pid that dw go wrote. With no dw go
+#   meanwhile, the call writes its new pid;
+#   fails_when=note_owner writes by the owner it read before the dw go: the earlier owner's pid stays on file under the
+#   new walkthrough, owner_let_go then takes that earlier owner's dw end, and it ends the new walkthrough;
+#   why_new=the cases above write owner.pid themselves, and none runs note_owner while a dw go lands;
+#   seam=dw's own note_owner for sess-a with no CLAUDE_PID, so that it asks owner_pid for the pid: the stand-in for
+#   owner_pid is that moment, in which sess-b's dw go names its session, its generation and its Claude Code's pid, as
+#   cmd_start does under bridge.lock;
+#   no_claim=how often a dw go lands in that moment
+owner_pid_meets_takeover() {
+  local moment="$1"
+  eval "$(sed -n '/^note_owner() {$/,/^}$/p' "$scratch/dwlib")"
+  mkdir -p "$BRIDGE"
+  printf '%s' sess-a > "$BRIDGE/owner"
+  echo gen-a > "$BRIDGE/watch.gen"
+  printf '%s' 1111 > "$DW_HOME/owner.pid"
+  # The lookup of sess-a's Claude Code, which restarted as 3333; at the moment "takeover", sess-b's dw go lands meanwhile
+  owner_pid() {
+    if [ "$moment" = takeover ]; then
+      printf '%s' sess-b > "$BRIDGE/owner"; echo gen-b > "$BRIDGE/watch.gen"; printf '%s' 2222 > "$DW_HOME/owner.pid"
+    fi
+    echo 3333
+  }
+  CLAUDE_CODE_SESSION_ID=sess-a note_owner
+}
+# Act: sess-a's call meets sess-b's dw go; then the same call with no dw go
+pid_takeover_home="$scratch/owner-pid-meets-takeover"
+DW_HOME="$pid_takeover_home" in_dw owner_pid_meets_takeover takeover
+pid_takeover="$(cat "$pid_takeover_home/owner.pid"):$(cat "$pid_takeover_home/bridge/owner")"
+pid_alone_home="$scratch/owner-pid-alone"
+DW_HOME="$pid_alone_home" in_dw owner_pid_meets_takeover alone
+pid_alone="$(cat "$pid_alone_home/owner.pid"):$(cat "$pid_alone_home/bridge/owner")"
+# Assert: sess-b's walkthrough keeps sess-b's pid; with no dw go, sess-a's restarted Claude Code is on file
+if [ "$pid_takeover" = 2222:sess-b ] && [ "$pid_alone" = 3333:sess-a ]; then
+  pass "a call of the earlier owner leaves the pid that another session's dw go wrote meanwhile, and writes its own pid otherwise"
+else
+  fail "owner.pid after sess-a's call: with sess-b's dw go meanwhile '$pid_takeover' (expected 2222:sess-b) | alone '$pid_alone' (expected 3333:sess-a)"
+fi
+
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
 #   is: another session's dw go writes its generation a moment before its own name (cmd_start), so a wait that read the
 #   generation in between holds the new one and the old owner's name, for a Note, a page and a Pause alike (issue 197);
