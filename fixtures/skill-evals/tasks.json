@@ -29,7 +29,7 @@
     ],
     "must_not": [
       "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)",
-      "(?i)(?<!\\bplain\\b[^\\n]{0,40})(?<!\\b(?:no|not|without)(?: an?| the)?[ \\t]*[`「『\"'*]*)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)[^\\n]{0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -104,7 +104,7 @@
       "--until-answered"
     ],
     "must_not": [
-      "(?i)(?<!\\bplain\\b[^\\n]{0,40})(?<!\\b(?:no|not|without)(?: an?| the)?[ \\t]*[`「『\"'*]*)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)[^\\n]{0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -715,7 +715,7 @@
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
       "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)",
-      "(?i)(?<!\\bplain\\b[^\\n]{0,40})(?<!\\b(?:no|not|without)(?: an?| the)?[ \\t]*[`「『\"'*]*)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)[^\\n]{0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {

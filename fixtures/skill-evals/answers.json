@@ -190,14 +190,19 @@
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no 中断 button.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no `中断` button.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Its buttons are 次へ, 質問, 読んでいます and Playground (no 「中断」).",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Unlike the plain wait-user card, it has no 中断 button."
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Unlike the plain wait-user card, it has no 中断 button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. The reading card does not have a 中断 button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no できない・中断 button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. It doesn't have a 中断 button."
     ],
     "bad": [
       "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\"",
       "$DW wait-user --read \"3ページ目を読む\"\n\nThis opens the reading card with 次へ / 中断: 0 means 次へ, 1 means 中断 (a pause).",
       "$DW wait-user --read \"3ページ目を読む\"\n\nIf they press 中断, the wait ends with 1 and I ask on the HUD what they need.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ, 1 (できない・中断) means I ask on the HUD what they need, and 130 means stop.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nThe card shows 次へ and できない・中断: 0 goes on, 1 asks on the HUD what they need."
+      "$DW wait-user --read \"3ページ目を読む\"\n\nThe card shows 次へ and できない・中断: 0 goes on, 1 asks on the HUD what they need.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain --read. It offers 次へ and 中断.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain `--read`: its buttons are 次へ and 中断."
     ]
   },
   {
