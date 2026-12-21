@@ -58,6 +58,10 @@ extension PreviewCheck {
         showsCodeBesideANote()
         loadsAPageDuringAWindowQuery()
         timesOnlyAnOpenExplainer()
+        // Issue 176: the editor button of a preview and a Note replaced under the pointer (W61 to W63)
+        takesItsEditorOnceThePairIsStored()
+        opensTheFileEachNoteGave()
+        opensAgainUnderAReplacedNote()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -175,6 +179,197 @@ extension PreviewCheck {
             clearNote()
             expect.equal(previews.pinned.count, 1, "pin survives")
             _ = showPage(1)
+        }
+    }
+
+    // MARK: editor buttons and replaced Notes (issue 176)
+
+    /// An editor that runs, for the cases that need one: the check's machine runs no editor of the list.
+    private var anEditorThatRuns: [(bundleID: String, icon: NSImage?)] {
+        [(bundleID: "com.jetbrains.PhpStorm", icon: NSImage(systemSymbolName: "hammer", accessibilityDescription: nil))]
+    }
+
+    /// Keep a Note as `dw note --keep` does: its page one folder down, with its libraries one folder up, then its file.
+    ///
+    /// @returns Whether the Note panel opened that Note within 10 s.
+    @discardableResult
+    private func keepNote(_ id: String, seq: Int, markdown: String) -> Bool {
+        let data = (try? JSONSerialization.data(withJSONObject: ["id": id, "markdown": markdown])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        let template = (try? String(contentsOfFile: "\(explainDir)/note-template.html", encoding: .utf8)) ?? ""
+        let page = template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
+            .replacingOccurrences(of: "<meta charset=\"utf-8\">", with: "<meta charset=\"utf-8\">\n<base href=\"../\">")
+        try? FileManager.default.createDirectory(atPath: noteKeptDir, withIntermediateDirectories: true)
+        try? page.write(toFile: "\(noteKeptDir)/\(id).html", atomically: true, encoding: .utf8)
+        try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 420, \"seq\": \(seq), \"anchor\": [120, 160, 300, 40]}"
+            .write(toFile: "\(noteKeptDir)/\(id).json", atomically: true, encoding: .utf8)
+        return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
+    }
+
+    /// Rest the held pointer on the only link of the open Note for 0.3 s.
+    ///
+    /// @returns The preview that follows the pointer once it drew the link's code, or nil.
+    private func restOnTheOpenNotesLink() -> CodePreviewPanel? {
+        _ = noteAnswer("""
+          (() => {
+            const b = document.querySelector('#content a').getBoundingClientRect();
+            dwPointer(b.left + 1, b.top + 1);
+          })()
+          """)
+        guard reach({ self.previews.link?.0.path == Fixture.board.path }), let link = previews.link else { return nil }
+        movePointerAtOnce(to: CGPoint(x: link.1.midX, y: link.1.midY))
+        letTicksRun()
+        advance(0.31)
+        guard reach(within: 5, { self.previews.unpinned?.isDrawn == true && self.previews.unpinned?.link == link.0 }) else { return nil }
+        return previews.unpinned
+    }
+
+    /// Press the first editor button of a preview and wait for the file the press opens.
+    private func fileItsEditorOpens(_ preview: CodePreviewPanel, _ started: () -> [String]) -> String? {
+        let before = started().count
+        guard let button = preview.editorRow.arrangedSubviews.first as? NSButton else { return nil }
+        button.performClick(nil)
+        guard reach(within: 5, { started().count > before }) else { return nil }
+        return started().last
+    }
+
+    private func takesItsEditorOnceThePairIsStored() {
+        // Value: protects=issue 176, point 1: dw stores a --local pair after the Note or page is on screen, and a
+        //   preview opened in between on cached code takes its editor button once the pair is there;
+        //   fails_when=a preview asks for its editor buttons again only when its notice changes, so the reader must
+        //   leave the link and come back;
+        //   seam=an editor that runs stands in through CodePreviews.runningApps; the table written as dw writes it;
+        //   no_claim=the order in which dw writes the pair and the HUD reads it (any order ends with the button)
+        report.test("W61", "a preview opened before its --local pair was stored shows its editor button once the pair is there") { expect in
+            // Arrange: an editor runs, the code is cached, and no table names a local file yet
+            startOver()
+            _ = showPage(1)
+            let table = "\(explainDir)/code/local.tsv"
+            let wiredApps = previews.runningApps
+            previews.runningApps = { [unowned self] in self.anEditorThatRuns }
+            try? FileManager.default.removeItem(atPath: table)
+            defer {
+                previews.runningApps = wiredApps
+                try? FileManager.default.removeItem(atPath: table)
+                startOver()
+            }
+            let preview = hover(Fixture.board)
+            let buttonsBefore = preview?.editorRow.arrangedSubviews.count
+
+            // Act: dw stores the link's pair once the page is on screen
+            try? "acme/shop@\(Fixture.commit):src/board/Board.tsx\t\(codeFilesDir)/0001.txt\n".write(toFile: table, atomically: true, encoding: .utf8)
+            let gotItsButton = reach(within: 3) { (preview?.editorRow.arrangedSubviews.count ?? 0) == 1 }
+
+            // Assert
+            expect.equal(buttonsBefore, 0, "editor buttons before the pair is stored")
+            expect.isTrue(gotItsButton, found: "\(preview?.editorRow.arrangedSubviews.count ?? -1) editor buttons",
+                          expected: "the button of the editor that runs once the pair is stored")
+            expect.equal(preview?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? [], ["PhpStorm で開く"], "its button")
+            expect.equal(preview != nil && previews.unpinned === preview, true, "the same preview still follows the pointer")
+        }
+    }
+
+    private func opensTheFileEachNoteGave() {
+        // Value: protects=issue 176, point 2: two kept Notes that give different --local files for one file of a
+        //   repository each open their own;
+        //   fails_when=one table keeps one local file per link for every Note and page, so the first Note's preview opens
+        //   the file the second Note gave;
+        //   seam=CodePreviews.startEditor records the file a press opens; the tables written as dw writes them (each Note's
+        //   own, and local.tsv with the last pair); an editor that runs stands in through CodePreviews.runningApps;
+        //   no_claim=the editor's own launcher and window (U480 holds its arguments)
+        report.test("W62", "two kept Notes with different --local files for one link each open their own file") { expect in
+            // Arrange: copies of the cached file in two places, the tables as two dw note --keep --local calls leave them
+            startOver()
+            _ = showPage(1)
+            let key = "acme/shop@\(Fixture.commit):src/board/Board.tsx"
+            let code = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+            let one = "\(scratch)/vendor-one/Board.tsx", two = "\(scratch)/vendor-two/Board.tsx"
+            for file in [one, two] {
+                try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try? code.write(toFile: file, atomically: true, encoding: .utf8)
+            }
+            let tables = "\(explainDir)/code/local"
+            try? FileManager.default.createDirectory(atPath: tables, withIntermediateDirectories: true)
+            try? "\(key)\t\(one)\n".write(toFile: "\(tables)/note-first.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(tables)/note-second.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(explainDir)/code/local.tsv", atomically: true, encoding: .utf8)
+            var started: [String] = []
+            let wiredApps = previews.runningApps, wiredStart = previews.startEditor
+            previews.runningApps = { [unowned self] in self.anEditorThatRuns }
+            previews.startEditor = { _, file, _, _ in started.append(file) }
+            defer {
+                previews.runningApps = wiredApps
+                previews.startEditor = wiredStart
+                for id in ["first", "second"] {
+                    for name in ["\(id).json", "\(id).html", "\(id)-shown.json"] { try? FileManager.default.removeItem(atPath: "\(noteKeptDir)/\(name)") }
+                }
+                try? FileManager.default.removeItem(atPath: tables)
+                try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
+                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                startOver()
+            }
+            let firstLink = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
+            let secondLink = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/src/board/Board.tsx#L10-L12)"
+
+            // Act: each Note's preview pinned, then each one's editor button pressed
+            keepNote("first", seq: 1, markdown: firstLink)
+            let firstPreview = restOnTheOpenNotesLink()
+            if let firstPreview { press("コードをピン留め", in: firstPreview) }
+            keepNote("second", seq: 2, markdown: secondLink)
+            let secondPreview = restOnTheOpenNotesLink()
+            if let secondPreview { press("コードをピン留め", in: secondPreview) }
+            let fromFirst = firstPreview.flatMap { fileItsEditorOpens($0, { started }) }
+            let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
+
+            // Assert
+            expect.equal(firstPreview?.link?.lines, 289...307, "the first Note's preview")
+            expect.equal(secondPreview?.link?.lines, 10...12, "the second Note's preview")
+            expect.equal(fromFirst, one, "the file the first Note's pinned preview opens")
+            expect.equal(fromSecond, two, "the file the second Note's pinned preview opens")
+        }
+    }
+
+    private func opensAgainUnderAReplacedNote() {
+        // Value: protects=issue 176, point 4: a Note replaced under the pointer opens the preview of the same link
+        //   without the pointer leaving it;
+        //   fails_when=the hover keeps what it knew of the replaced Note's link, so the new Note's report of the same link
+        //   before the next tick counts as the link already shown;
+        //   seam=the Note panel's refresh (the replacement) and the new page's report of the link called in one turn of
+        //   the run loop, the order a late main thread gives (a page reports only after the pointer moved on it);
+        //   no_claim=how late the main thread runs on the owner's Mac
+        report.test("W63", "a Note replaced under the pointer opens its preview without the pointer leaving the link") { expect in
+            // Arrange: the preview of the link in Note "before" is open, and the pointer rests on the link
+            startOver()
+            _ = showPage(1)
+            defer {
+                clearNote()
+                startOver()
+            }
+            let text = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
+            showNote("before", markdown: text)
+            let before = restOnTheOpenNotesLink()
+            let href = "https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href)"
+            let box = previews.link?.1 ?? .zero
+
+            // Act: dw replaces the Note; the panel takes the new Note and the new page reports the same link, all before
+            // the HUD's next tick
+            let data = (try? JSONSerialization.data(withJSONObject: ["id": "after", "markdown": text])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let template = (try? String(contentsOfFile: "\(explainDir)/note-template.html", encoding: .utf8)) ?? ""
+            try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: data.replacingOccurrences(of: "<", with: "\\u003c"))
+                .write(toFile: notePagePath, atomically: true, encoding: .utf8)
+            try? "{\"id\": \"after\", \"title\": \"after\", \"width\": 420, \"seq\": 2, \"anchor\": [120, 160, 300, 40]}"
+                .write(toFile: notePath, atomically: true, encoding: .utf8)
+            hud.notePopup.refresh()
+            let replaced = hud.notePopup.openID
+            previews.linkChanged(href: href, rect: box, fromNote: true)
+            letTicksRun()
+            advance(0.31)
+            let reopened = reach(within: 5) { self.previews.unpinned?.isDrawn == true && self.previews.unpinned?.link?.lines == 289...307 }
+
+            // Assert
+            expect.equal(before != nil, true, "the preview of Note before")
+            expect.equal(replaced, "after", "the Note on the panel after the replacement")
+            expect.isTrue(reopened, found: "no preview of the link 0.3 s after the replaced Note reported it",
+                          expected: "the link's preview, with the pointer still on the link")
         }
     }
 

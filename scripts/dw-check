@@ -8950,6 +8950,33 @@ explain_code_cases_notes() {
   else
     fail "dw explain --local pairs (exit $code): $out"
   fi
+  # Value: protects=issue 176: each Note and each page keeps the --local file it gave, so the editor button of a preview
+  #   opens the file its own Note or page gave, also after another one gave another file for the same file of a
+  #   repository; local.tsv keeps the last pair for a Note or page that gave none;
+  #   fails_when=one table keeps one local file per link for every Note and page (the last pair given wins for all);
+  #   seam=dw's own cmd_note and cmd_explain with the HUD's confirmation stood in (hud_shows_notes);
+  #   no_claim=the HUD's lookup (U485) and the press on a preview's editor button (W62 of scripts/hud-preview-check)
+  fresh_state
+  mkdir -p "$app/vendor/one" "$app/vendor/two"
+  printf 'one\ntwo\n' > "$app/vendor/one/a.ts"
+  printf 'one\ntwo\n' > "$app/vendor/two/a.ts"
+  link_page "$cw/note.md" "$note_url"
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --keep --local "$note_url" vendor/one/a.ts
+  local first_note second_note given_page
+  first_note=$(sed -n 's/.*(bottom-left origin) id=//p' <<< "$out")
+  dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --keep --local "$note_url" vendor/two/a.ts
+  second_note=$(sed -n 's/.*(bottom-left origin) id=//p' <<< "$out")
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/one/a.ts
+  given_page=$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)
+  if [ -n "$first_note" ] && [ -n "$second_note" ] && [ "$first_note" != "$second_note" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local/note-$first_note.tsv" 2>/dev/null)" = "$app/vendor/one/a.ts" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local/note-$second_note.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$given_page.tsv" 2>/dev/null)" = "$app/vendor/one/a.ts" ] &&
+    [ "$(cut -f2 "$DW_HOME/explain/code/local.tsv")" = "$app/vendor/one/a.ts" ]; then
+    pass "each kept Note and each page keeps the --local file it gave, and local.tsv the last one"
+  else
+    fail "the --local files by Note and page: Notes '$first_note' and '$second_note', page '$given_page', tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' ')"
+  fi
   # Value: protects=a clear of the code cache (dw end, dw go, --clear-code) wins over a Note's read that had not
   #   begun: the read keeps nothing; fails_when=the read takes the cache's generation when it starts, after the
   #   clear: the cleared Note's code and --local path enter the emptied cache; why_new=the clears above come after
@@ -12055,7 +12082,9 @@ rm -rf "$limit_home" "$limit_stub" "$limit_pid" "$limit_out"
 #   app's window (dw explain's arguments decide: a file with --back is "back"; --show, --hide, --progress and
 #   --clear show no page), and a Note that is a step, a kept answer or a plain one;
 #   fails_when=dw explain --hide counts as a page shown, a --back page counts as a page in front, or what follows
-#   --title is read as anything but the title (a title "--back" would put a page in front behind);
+#   --title is read as anything but the title (a title "--back" would put a page in front behind), or the two values
+#   of --local are read as anything but its pair (a local file named --back would put a page in front behind,
+#   issue 176);
 #   seam=explain_page_place called as the dispatcher calls it; dw's own cmd_note with the HUD's frame reported by
 #   hud_shows_notes; no_claim=the dispatcher's own three lines (the bench in the VM runs them)
 # Arrange
@@ -12063,7 +12092,8 @@ notes_fresh
 mkdir -p "$DW_HOME/timing"
 places=""
 # Act
-for args in "page.md" "page.md --back" "--title page.md --back other.md" "--title --back page.md" "--hide" "--show" "--progress" "--clear" "--page 3 fixed.md" "-"; do
+for args in "page.md" "page.md --back" "--title page.md --back other.md" "--title --back page.md" "--hide" "--show" "--progress" "--clear" "--page 3 fixed.md" "-" \
+  "page.md --local https://github.com/acme/shop/blob/main/a.ts --back" "--local https://github.com/acme/shop/blob/main/a.ts page.md --back"; do
   # shellcheck disable=SC2086
   places="$places|$(source "$scratch/dwlib"; explain_page_place $args)"
 done
@@ -12071,7 +12101,7 @@ in_dw hud_shows_notes cmd_note "一つ目" --step "one"
 in_dw hud_shows_notes cmd_note "答え" --keep --title "質問"
 in_dw hud_shows_notes cmd_note "ただのメモ"
 # Assert
-if [ "$places" = "|front|back|back|front|||||front|front" ] \
+if [ "$places" = "|front|back|back|front|||||front|front|front|" ] \
   && [ "$(cut -f2,3 "$DW_HOME/timing/dw.tsv" | tr '\t\n' ' ,')" = "dw.note step,dw.note keep,dw.note plain," ]; then
   pass "dw marks a page as in front or behind and a Note as a step, a kept answer or a plain one, and dw explain --hide is no page"
 else
