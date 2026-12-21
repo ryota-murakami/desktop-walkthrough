@@ -857,6 +857,21 @@ final class CodePreviews {
     var buttons: () -> Int = { NSEvent.pressedMouseButtons }
     /// Opens a link in the browser. A property so that a check opens nothing.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// The apps that run, each with its bundle id and icon: the editors a preview offers come from them.
+    ///
+    /// Why it is a property: the preview check passes an editor of its own, as no editor runs where it runs
+    /// (the Cua VM, CI). Read by {@link CodePreviews.editorChoices} whenever a preview asks for its buttons.
+    var runningApps: () -> [(bundleID: String, icon: NSImage?)] = {
+        NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, app.icon) } }
+    }
+    /// Starts an editor at a file and line, once a press on its button found the file. `unconfirmed` is true
+    /// when the local file did not show the linked code, so the line is the link's own.
+    ///
+    /// Why it is a property: the preview check records the file a press opens instead of starting an editor.
+    /// Called by {@link CodePreviews.openEditor} on the main thread.
+    lazy var startEditor: (CodeEditor, String, Int, Bool) -> Void = { [weak self] editor, file, line, unconfirmed in
+        self?.launch(editor, file: file, line: line, unconfirmed: unconfirmed)
+    }
     /// The pasteboard the copy buttons write to: the system's clipboard.
     ///
     /// Why it is a property: the preview check passes a pasteboard of its own
@@ -1184,54 +1199,59 @@ final class CodePreviews {
     /// A hover only reads the list and icons. No file goes to an editor until a press.
     private func editorChoices(_ link: CodeLink) -> [(CodeEditor, NSImage)] {
         guard Self.localFile(link) != nil else { return [] }
-        let apps = NSWorkspace.shared.runningApplications
-        return CodeEditor.running(apps.compactMap(\.bundleIdentifier), last: lastCodeEditor).compactMap { editor in
-            guard let app = apps.first(where: { $0.bundleIdentifier == editor.bundleID }), let icon = app.icon else { return nil }
+        let apps = runningApps()
+        return CodeEditor.running(apps.map(\.bundleID), last: lastCodeEditor).compactMap { editor in
+            guard let icon = apps.first(where: { $0.bundleID == editor.bundleID })?.icon else { return nil }
             return (editor, icon)
         }
     }
 
     /// Recheck the file and linked code off the HUD thread, then hand the absolute path
-    /// to the selected running app. A stale button or a failed launcher gets a notice.
+    /// to the selected running app ({@link CodePreviews.startEditor}). A stale button gets a notice.
     private func openEditor(_ editor: CodeEditor, content: CodePreviewContent) {
-        let failure = "\(editor.name) で開けませんでした"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let file = Self.localFile(content.link), FileManager.default.isReadableFile(atPath: file) else {
-                DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
+                DispatchQueue.main.async { [weak self] in self?.note?.showNotice("\(editor.name) で開けませんでした") }
                 return
             }
             let local = readPlainFile(atPath: file, maxBytes: codeFileLimit).flatMap { String(data: $0, encoding: .utf8) }
             let matched = local.flatMap { codeEditorLine(text: content.text, lines: content.link.lines, local: $0) }
             let line = matched ?? content.link.lines?.lowerBound ?? 1
             DispatchQueue.main.async { [weak self] in
-                guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == editor.bundleID }),
-                      !app.isTerminated, let bundle = app.bundleURL else { self?.note?.showNotice(failure); return }
-                let task = Process()
-                task.executableURL = bundle.appendingPathComponent(editor.launcher.path)
-                task.arguments = editor.arguments(file: file, line: line)
-                // An editor terminal can set this to route any CLI to its own remote window.
-                var environment = ProcessInfo.processInfo.environment
-                environment.removeValue(forKey: "VSCODE_IPC_HOOK_CLI")
-                task.environment = environment
-                task.standardInput = FileHandle.nullDevice
-                task.standardOutput = FileHandle.nullDevice
-                task.standardError = FileHandle.nullDevice
-                task.terminationHandler = { [weak self] process in
-                    if process.terminationStatus != 0 {
-                        DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
-                    }
-                }
-                do {
-                    try task.run()
-                    // Some launchers reuse a hidden window without activating its app.
-                    app.activate(options: [])
-                    if matched == nil && content.link.lines != nil {
-                        self?.note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
-                    }
-                } catch {
-                    self?.note?.showNotice(failure)
-                }
+                self?.startEditor(editor, file, line, matched == nil && content.link.lines != nil)
             }
+        }
+    }
+
+    /// Start the editor's own launcher at the file and line. A failed launcher gets a notice.
+    private func launch(_ editor: CodeEditor, file: String, line: Int, unconfirmed: Bool) {
+        let failure = "\(editor.name) で開けませんでした"
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == editor.bundleID }),
+              !app.isTerminated, let bundle = app.bundleURL else { note?.showNotice(failure); return }
+        let task = Process()
+        task.executableURL = bundle.appendingPathComponent(editor.launcher.path)
+        task.arguments = editor.arguments(file: file, line: line)
+        // An editor terminal can set this to route any CLI to its own remote window.
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "VSCODE_IPC_HOOK_CLI")
+        task.environment = environment
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        task.terminationHandler = { [weak self] process in
+            if process.terminationStatus != 0 {
+                DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
+            }
+        }
+        do {
+            try task.run()
+            // Some launchers reuse a hidden window without activating its app.
+            app.activate(options: [])
+            if unconfirmed {
+                note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
+            }
+        } catch {
+            note?.showNotice(failure)
         }
     }
 
