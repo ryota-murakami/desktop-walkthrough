@@ -256,7 +256,9 @@ extension ActingCheck {
 
         // Value: protects=issue 108, a refresh made the Input box wait for the window server on a busy Mac
         //   fails_when=the CLI keeps default QoS for the UI or raises the visible bar on every typing refresh
-        //   seam=the main thread's requested class and the window server's order of two panels at the same level
+        //   seam=the main thread's requested class and the window server's order of two panels at the same level; when the
+        //   window server never reports the bar visible and part of it lies outside every window over it that can hide it
+        //   (hosted Macs, issue 168), the case stands in for HUD.barReportedVisible, read from the window list
         //   no_claim=key latency under load (scripts/hud-typing-bench measures it)
         report.test("W185", "typing gets user-interactive QoS and a visible Status bar keeps its place until the keyboard leaves the Input box") { expect in
             // Arrange a second panel beside the bar, where it cannot cover a control.
