@@ -1309,9 +1309,11 @@ final class CodePreviews {
     /// decision, from the link the page reported under the pointer ({@link CodePreviews.link}, which is
     /// none while "explain.codePreview" is off), that link's local file, what its preview shows and the
     /// running editors. The local file is the one its Note or page gave, when it gave one
-    /// ({@link CodePreviews.linkOrigin}), as for that link's preview. The content of the preview is built first: with
-    /// a notice in place of the code, the click opens GitHub, as the preview says. The file and its rows are read
-    /// anew, as for a press.
+    /// ({@link CodePreviews.linkOrigin}), as for that link's preview. What a preview of the link would show now is
+    /// built first: with a notice in place of the code, the click opens GitHub, as that notice says. It is not
+    /// read from a preview on screen: the mouse-down of the click has closed the one that follows the pointer
+    /// ({@link CodePreviews.mouseDown}), and a pinned one shows the code of a file `dw` has just read only at the
+    /// next refresh, up to 0.25 s later. The file and its rows are read anew, as for a press.
     ///
     /// @param url - The URL clicked, as WebKit hands it over.
     /// @returns True when the click went to an editor, or failed to and said so on the Status bar: the
