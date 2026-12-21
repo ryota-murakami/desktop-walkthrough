@@ -4154,6 +4154,46 @@ page_checkout() {
   printf '%s' "$1"
 }
 
+# Value: protects=the sounds the HUD plays come from this checkout's sounds/synth.py: prepare_assets renders them again
+#   when they were rendered from another script, though they are newer than this one (another checkout rendered them),
+#   renders nothing when they came from this script, though the script is newer than they are, and renders them when
+#   they are missing;
+#   fails_when=prepare_assets goes by file times (synth.py -nt sounds.json), so another checkout's sounds stay and a
+#   touched script renders them again;
+#   seam=a scratch checkout of the case's own with one synth.py, and a python3 of the case's own that writes sounds.json
+#   and counts its renders; no_claim=what the real synth.py renders
+sounds_by_digest() {
+  local checkout="$1"
+  need() { :; }
+  python3() { mkdir -p "$3" && printf '{}\n' > "$3/sounds.json" && echo render >> "$DW_HOME/renders"; }
+  SKILL_DIR="$checkout"
+  mkdir -p "$DW_HOME/sounds"
+  # Arrange: sounds another script rendered, dated after this checkout's script
+  printf '{}\n' > "$DW_HOME/sounds/sounds.json"
+  printf '%s\n' "$(printf 'another synth.py\n' | md5 -q)" > "$DW_HOME/sounds/synth.sources"
+  touch -t 203701010000 "$DW_HOME/sounds/sounds.json"
+  # Act: another checkout's sounds, then this checkout's with the script touched, then none
+  prepare_assets 2>/dev/null
+  printf '%s ' "$(grep -c . "$DW_HOME/renders" 2>/dev/null || echo 0)"
+  touch "$checkout/sounds/synth.py"
+  prepare_assets 2>/dev/null
+  printf '%s ' "$(grep -c . "$DW_HOME/renders" 2>/dev/null || echo 0)"
+  rm -f "$DW_HOME/sounds/sounds.json"
+  prepare_assets 2>/dev/null
+  printf '%s' "$(grep -c . "$DW_HOME/renders" 2>/dev/null || echo 0)"
+}
+sounds_checkout="$scratch/sounds-checkout"
+mkdir -p "$sounds_checkout/sounds"
+printf '# the sounds of this checkout\n' > "$sounds_checkout/sounds/synth.py"
+touch -t 200101010101 "$sounds_checkout/sounds/synth.py"
+DW_HOME="$scratch/sounds-home" in_dw sounds_by_digest "$sounds_checkout"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1 1 2" ]; then
+  pass "prepare_assets renders the sounds again when another script rendered them, not when this one did though it is newer, and when they are missing"
+else
+  fail "the sounds' rendering by digest (exit $code): '$out', expected '1 1 2'"
+fi
+
 # Value: protects=issue 98's review and issue 192: a HUD that runs keeps the Mirror's page it was built for: the HUD
 #   built from checkout A's hud/*.swift (hud.sources, which launch_hud writes, holds its pid and A's digest) gets no
 #   page from dw say in checkout B, whose source differs though every file of B is older than the HUD (the page of
