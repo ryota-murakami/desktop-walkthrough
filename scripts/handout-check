@@ -189,9 +189,16 @@ if [ -d "$HOME/.local/state/desktop-walkthrough/explain/vendor" ]; then
 fi
 BIN="$DW_HOME/bin/HandoutRenderer"
 DIST="$SKILL_DIR/packages/handout/dist"
-swiftc -O -swift-version 5 handout/*.swift -o "$BIN" 2> "$scratch/build.log" || { cat "$scratch/build.log"; exit 1; }
 # dw's own functions (everything but its dispatch), for the cases that call the renderer directly
 sed '/^case "\${1:-}" in$/,$d' scripts/dw > "$scratch/dwlib"
+# The renderer as dw builds it, with its flags and its digest (issue 192): every case below runs that one program,
+# and the exports take it as built from this checkout and build nothing more
+# shellcheck source=/dev/null
+if ! ( source "$scratch/dwlib" && handout_renderer && handout_current ) 2> "$scratch/build.log"; then
+  cat "$scratch/build.log" "$DW_HOME/handout-build.log" 2>/dev/null
+  echo "handout-check: dw did not build the renderer, or does not take the one it built as current (handout_current)" >&2
+  exit 1
+fi
 
 # Fake credentials are assembled at run time so secret scanners do not flag this public file
 SIGNATURE=$(printf '0f3a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
