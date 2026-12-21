@@ -8977,6 +8977,32 @@ explain_code_cases_notes() {
   else
     fail "the --local files by Note and page: Notes '$first_note' and '$second_note', page '$given_page', tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' ')"
   fi
+  # Value: protects=issue 176: a page's table follows the page: a rebuild keeps it, and a page written again with no
+  #   pair, or a new page with the same number after a clear, has none of the old one's;
+  #   fails_when=a page's table outlives the page it was given with, so a page that gave no pair opens the file an
+  #   earlier page of its number gave, ahead of local.tsv;
+  #   seam=dw's own cmd_explain (--rebuild, --replace, --clear) with the kept Notes above keeping explain/code/;
+  #   no_claim=the HUD's lookup (U485)
+  local kept_on_rebuild="" gone_on_replace="" gone_after_clear=""
+  dw_in "$app" cmd_explain --rebuild
+  [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$given_page.tsv" 2>/dev/null)" = "$app/vendor/one/a.ts" ] && kept_on_rebuild=1
+  dw_in "$app" cmd_explain "$cw/note.md" --replace
+  [ ! -e "$DW_HOME/explain/code/local/page-$given_page.tsv" ] && gone_on_replace=1
+  dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/two/a.ts
+  local later_page pages_after_clear=0
+  later_page=$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)
+  dw_in "$app" cmd_explain --clear
+  # Pages without a pair until one has the number the page with the pair had (five at most)
+  while [ "$pages_after_clear" -lt 5 ] && [ "$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)" -lt "$later_page" ] 2>/dev/null; do
+    dw_in "$app" cmd_explain "$cw/note.md"
+    pages_after_clear=$((pages_after_clear + 1))
+  done
+  [ -d "$DW_HOME/explain/code" ] && [ ! -e "$DW_HOME/explain/code/local/page-$later_page.tsv" ] && gone_after_clear=1
+  if [ -n "$kept_on_rebuild" ] && [ -n "$gone_on_replace" ] && [ -n "$gone_after_clear" ]; then
+    pass "a page's --local table stays through a rebuild and goes with a page written again without a pair, also after a clear"
+  else
+    fail "a page's --local table: kept on rebuild '$kept_on_rebuild', gone on replace '$gone_on_replace', gone after a clear '$gone_after_clear' (page $later_page; tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' '))"
+  fi
   # Value: protects=a clear of the code cache (dw end, dw go, --clear-code) wins over a Note's read that had not
   #   begun: the read keeps nothing; fails_when=the read takes the cache's generation when it starts, after the
   #   clear: the cleared Note's code and --local path enter the emptied cache; why_new=the clears above come after
