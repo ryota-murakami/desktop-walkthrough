@@ -947,6 +947,9 @@ final class CodePreviews {
     /// The explainer's page and whether its panel was wanted, at the last change it reported.
     private var lastPage = 0
     private var wasWanted = false
+    /// When `explain/code/local.tsv`, `clones.tsv` and the folder `local/` last changed, at the last refresh: the
+    /// tables the editor buttons come from.
+    private var editorTables: [Date?] = []
 
     /// The selections of the previews, for Command-C.
     var selections: [PageSelection] { panels.map(\.selection) }
@@ -1070,13 +1073,18 @@ final class CodePreviews {
         }
     }
 
-    /// Conceal the previews with the other surfaces, and give a notice its code once `dw` has read it.
-    /// Called on every refresh tick.
+    /// Conceal the previews with the other surfaces, give a notice its code once `dw` has read it, and give each
+    /// preview the editor buttons the tables name once they change. Called on every refresh tick.
     func refresh() {
         isConcealed = hudHidden || exists(mirrorSuspendPath)
+        // dw keeps a --local pair after its Note or page is on screen: a preview that opened before asks again (issue 176)
+        let tables = [mtime("\(explainDir)/code/local.tsv"), mtime("\(explainDir)/code/clones.tsv"), mtime("\(explainDir)/code/local")]
+        let tablesChanged = tables != editorTables
+        editorTables = tables
         for panel in panels {
             guard let content = panel.content else { continue }
             panel.refresh()
+            if tablesChanged { askForEditors(panel, content: content) }
             // `dw` may still have been reading when the reader came to the link: the index is read again
             guard content.mayArrive else { continue }
             let next = Self.content(for: content.link, anchor: content.anchor)
@@ -1085,6 +1093,14 @@ final class CodePreviews {
                 panel.present(next, at: frame(for: next, in: panel), forward: false)
             }
         }
+    }
+
+    /// Give a preview the editor buttons the tables name now; one whose row appears or goes takes its new height.
+    private func askForEditors(_ panel: CodePreviewPanel, content: CodePreviewContent) {
+        let choices = editorChoices(content.link, origin: panel.origin)
+        guard choices.map(\.0.bundleID) != panel.editors.map(\.bundleID) else { return }
+        panel.showEditors(choices)
+        panel.place(frame(for: content, in: panel))
     }
 
     /// The explainer loaded a page, or its panel was shown or put away.
