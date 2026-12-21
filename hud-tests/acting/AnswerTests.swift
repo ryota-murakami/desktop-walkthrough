@@ -16,9 +16,13 @@ extension ActingCheck {
     ///
     /// A call made just after the Mirror came back into view can go unanswered while the page is visible and ready:
     /// it is asked once more (issue 168: 2 of 30 runs on hosted Macs, each answered at once the second time).
-    func answerPage(_ expression: String) -> String {
+    ///
+    /// @param askAgain - Whether a call that gets no answer within 2 s, or an error, is asked once more. Pass false for an
+    ///   expression that acts on the page, such as a click: a first call that was only late has acted already.
+    func answerPage(_ expression: String, askAgain: Bool = true) -> String {
+        let asks = askAgain ? 2 : 1
         var answer = "timed out"
-        for _ in 0..<2 {
+        for ask in 1...asks {
             var value: String?
             hud.mirrorPage.webView.callAsyncJavaScript(
                 "await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); return String(\(expression))",
@@ -26,7 +30,8 @@ extension ActingCheck {
             ) { result in value = (try? result.get()) as? String ?? "script error" }
             reach(within: 2) { value != nil }
             answer = value ?? "timed out"
-            if value != nil, value != "script error" { break }
+            // Stop at an answer, or when no ask is left
+            if (value != nil && value != "script error") || ask == asks { break }
             print("  · answerPage: the Mirror's page gave \(answer): asked once more")
             fflush(stdout)
         }
@@ -756,7 +761,8 @@ extension ActingCheck {
             hud.refresh()
             let failed = answerPage("document.querySelector('.answer-status')?.innerText")
             // Act
-            let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()")
+            let clicked = answerPage("(() => {const b = document.querySelector('button[aria-label=この回答を閉じる]'); b?.click(); return !!b})()",
+                                     askAgain: false)
             let closed = reach { self.answerPage("document.querySelector('.answer-status') === null") == "true" }
             let row = answerPage("document.querySelector('.prompt')?.parentElement?.parentElement?.innerText")
             // Assert
