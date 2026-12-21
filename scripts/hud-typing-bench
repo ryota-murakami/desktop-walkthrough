@@ -108,10 +108,6 @@ if [ -f "$live_state/hud.pid" ] && kill -0 "$(tr -d '[:space:]' < "$live_state/h
   echo "hud-typing-bench: a walkthrough HUD is running on $live_state: the bench posts real keys and does not run beside it" >&2
   exit 1
 fi
-if pgrep -x StatusHUD >/dev/null 2>&1; then
-  echo "hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it" >&2
-  exit 1
-fi
 if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ]; then
   echo "hud-typing-bench: not measured: WebKit lays out no page for this process (it does only for the user logged in at the screen)" >&2
   exit 3
@@ -121,6 +117,12 @@ fi
 source scripts/gui-lock || exit 1
 gui_lock hud-typing-bench \
   || { echo "hud-typing-bench: not measured: another GUI check runs on this desktop: $(gui_lock_holder)" >&2; exit 3; }
+# No other StatusHUD may run either. Only now: the HUD of a GUI check that holds the lock (dw-bench's) is one, and
+# the lock waited for it
+if pgrep -x StatusHUD >/dev/null 2>&1; then
+  echo "hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it" >&2
+  exit 1
+fi
 command -v swiftc >/dev/null 2>&1 || { echo "hud-typing-bench: swiftc not found: xcode-select --install" >&2; exit 1; }
 
 work=$(mktemp -d) || exit 1

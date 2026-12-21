@@ -84,7 +84,6 @@ real_state="${DW_HOME:-${HOME:-}/.local/state/desktop-walkthrough}"
 if [ -f "$real_state/hud.pid" ] && kill -0 "$(cat "$real_state/hud.pid" 2>/dev/null)" 2>/dev/null; then
   not_run "a walkthrough's HUD runs (pid $(cat "$real_state/hud.pid")): end it first (scripts/dw end)"
 fi
-pgrep -x StatusHUD > /dev/null 2>&1 && not_run "a StatusHUD process runs: end it first"
 for tool in "$JQ_BIN" /usr/bin/perl "$SWIFTC_BIN" "$AGENT_DESKTOP_BIN"; do
   [ -x "$tool" ] || not_run "missing executable: $tool"
 done
@@ -99,6 +98,9 @@ launchctl managername 2> /dev/null | grep -q Aqua || not_run "no screen session 
 # shellcheck source=/dev/null
 source "$repo/scripts/gui-lock" || exit 1
 gui_lock dw-bench || not_run "another GUI check runs on this desktop: $(gui_lock_holder)"
+# No other StatusHUD may run either. Only now: the HUD of a GUI check that holds the lock (another bench's) is one, and
+# the lock waited for it
+pgrep -x StatusHUD > /dev/null 2>&1 && not_run "a StatusHUD process runs: end it first"
 
 scratch=$(mktemp -d) || not_run "no scratch folder could be made"
 # From here on the scratch folder goes when the bench ends, however it ends (the HUD's teardown joins it below)

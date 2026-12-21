@@ -5,7 +5,8 @@
 # HUD made W52 of the other fail (issue 201). The scripts that put a HUD on the screen (scripts/hud-acting-check,
 # scripts/hud-preview-check, scripts/hud-preview-pointer-check, scripts/hud-mirror-pointer-check,
 # scripts/hud-typing-bench and scripts/dw-bench) source this file and call gui_lock once their arguments and their
-# quick guards are read, before they build or start anything.
+# quick guards are read, before they build or start anything. A guard that looks for any StatusHUD process comes
+# after gui_lock: the HUD of a run that holds the lock (dw-bench's) is one.
 #
 # The lock is the kernel's (flock) on one file a user, DW_GUI_LOCK_FILE (/tmp/desktop-walkthrough-gui-<uid>.lock):
 # a desktop session is one user's. A run holds it on fd 19, which the program a check execs into and each process
