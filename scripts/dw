@@ -7256,7 +7256,8 @@ hud_sources_for() {
 launch_hud() {
   local digest="" launched waited=0
   prepare_assets
-  mkdir -p "$DW_HOME/bin"
+  # The dispatcher made it for every command: a process only for a caller that did not run through it
+  [ -d "$DW_HOME/bin" ] || mkdir -p "$DW_HOME/bin"
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
   if hud_alive; then
     release_lock 5
@@ -7271,8 +7272,8 @@ launch_hud() {
   # The digest beside the program, which hud_build or the build above wrote: none when a source changed while it was
   # built, and then no hud.sources (no newer page reaches a HUD whose sources no digest names)
   { IFS= read -r digest < "$HUD_SOURCES"; } 2>/dev/null
-  # The Mirror's page is built from packages/mirror and committed: the HUD loads this copy
-  mkdir -p "$DW_HOME/mirror"
+  # The Mirror's page is built from packages/mirror and committed: the HUD loads this copy (prepare_assets made its folder)
+  [ -d "$DW_HOME/mirror" ] || mkdir -p "$DW_HOME/mirror"
   cp "$SKILL_DIR/packages/mirror/dist/index.html" "$DW_HOME/mirror/index.html" 2>/dev/null
   # Drop any heartbeat or place request left behind by an earlier HUD
   rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
