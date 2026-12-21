@@ -8040,7 +8040,7 @@ cmd_resume() {
 }
 
 cmd_end() {
-  local i cleanup_failed=0 debug_ended="" old_hud interrupted
+  local i cleanup_failed=0 debug_ended="" old_hud interrupted ended_record
   mkdir -p "$BRIDGE"
   # A program left paused would hang its page or its request after the walkthrough: the Debug sessions
   # and the Debug browser end first. What could not be ended is said, the walkthrough ends all the same,
@@ -8100,7 +8100,8 @@ cmd_end() {
   if [ -n "$DW_DEMONSTRATION" ]; then
     ( yield_to_user ) || { interrupted=$?; release_lock 6; return "$interrupted"; }
   fi
-  journal "■ ウォークスルーを終了"
+  # The Record of the walkthrough that ends, read while record_dir still names it: its end's line comes last (below)
+  ended_record=$(record_dir)
   end_demonstration
   # Into the record, while its name is still known
   timing_archive
@@ -8108,6 +8109,8 @@ cmd_end() {
   # The page of an ended dw explain goes into its Record now; one that cannot is named with dw record, its mark stays,
   # and the walkthrough ends all the same (status 1)
   pending_page_at_end || cleanup_failed=1
+  # After the page's line: a repeat that follows the journal meets that page inside the walkthrough
+  [ -z "$ended_record" ] || journal_to "$ended_record" "■ ウォークスルーを終了"
   if hud_alive; then
     # Read before the HUD is asked: it removes hud.pid a moment before its process ends
     old_hud=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
