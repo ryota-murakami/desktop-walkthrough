@@ -1119,6 +1119,105 @@ else
   fail "dw go with standard error closed on pages without a journal (exit $code): $out"
 fi
 
+# Value: protects=issue 169: a start under a name never takes a folder that holds pages for a new Record: dw start
+#   --name ends with 1, before it touches the running walkthrough, on a whole Record, on one named with --pages-of
+#   another folder, on a folder whose only page a dw left aside, and on one that gets a page while the HUD is built;
+#   every page of the Record stays as it was; dw go still takes the Record up, and starts a new one under a new name;
+#   fails_when=the journal alone makes the folder a new Record (page 1 of the new walkthrough takes the place of the
+#   Record's page 1), --pages-of skips the refusal, a page set aside is put back and replaced by the next save, or the
+#   folder is looked at before the build alone;
+#   why_new=go_pages_without_journal refuses pages without a journal; seam=cmd_start and cmd_go with start_stand_ins,
+#   the build counted (in one row it saves a page into the folder, as a prepared step of the running walkthrough could),
+#   a running walkthrough whose owner is sess-running; no_claim=the HUD and the session (start_stand_ins stand in)
+named_start_over_pages() {
+  local statuses before after
+  doctor_tools() { :; }
+  go_checks() { :; }
+  hud_build() {
+    echo build >> "$DW_HOME/reached"
+    [ ! -e "$DW_HOME/page-during-build" ] || printf '# 途中\n' > "$RECORDS/late/pages/01-途中.md"
+  }
+  # Arrange: a running walkthrough, a whole Record, an empty folder, a folder whose only page a dw set aside, and a
+  # Record with no page yet
+  mkdir -p "$BRIDGE" "$DW_HOME/empty" "$RECORDS/aside/pages" "$RECORDS/late/pages"
+  printf 'sess-running' > "$BRIDGE/owner"
+  two_page_record whole > /dev/null
+  printf '# 一枚目\n' > "$RECORDS/aside/pages/.01.aside.4242.0"
+  printf '# 記録：late\n' > "$RECORDS/late/journal.md"
+  before=$(cd "$RECORDS/whole" && md5 -r journal.md pages/*)
+  # Act
+  cmd_start --name whole 2> "$DW_HOME/whole.err"
+  statuses=$?
+  cmd_start --name whole --pages-of "$DW_HOME/empty" 2> "$DW_HOME/pages-of.err"
+  statuses="$statuses $?"
+  cmd_start --name aside 2> "$DW_HOME/aside.err"
+  statuses="$statuses $?"
+  touch "$DW_HOME/page-during-build"
+  cmd_start --name late 2> "$DW_HOME/late.err"
+  statuses="$statuses $?"
+  rm -f "$DW_HOME/page-during-build"
+  after=$(cd "$RECORDS/whole" && md5 -r journal.md pages/*)
+  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$statuses" "$(cat "$DW_HOME/whole.err")" "$(cat "$DW_HOME/pages-of.err")" \
+    "$(cat "$DW_HOME/aside.err")" "$(cat "$DW_HOME/late.err")" "$(grep -c build "$DW_HOME/reached" 2>/dev/null)" \
+    "$(cat "$BRIDGE/owner")" "$([ "$before" = "$after" ] && echo 'pages as they were' || echo 'pages changed')"
+  # Act: the way back into the Record, and a new Record under a new name
+  cmd_go whole > "$DW_HOME/go-whole" 2>&1
+  statuses=$?
+  cmd_go fresh > "$DW_HOME/go-fresh" 2>&1
+  printf '%s %s|%s|%s' "$statuses" "$?" "$(grep -o "^resumed:  [0-9]* page(s) back in the explainer" "$DW_HOME/go-whole")" "$(grep '^record:' "$DW_HOME/go-fresh")"
+}
+DW_HOME="$scratch/named-start" DW_CONFIG="$scratch/named-start-config" in_dw start_stand_ins named_start_over_pages
+named_records="$scratch/named-start-config/walkthroughs"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 1|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw start: $named_records/late is a Record with pages. Fix: run dw go late to take it up, or use another name.|1|sess-running|pages as they were
+0 0|resumed:  2 page(s) back in the explainer|record:   $named_records/fresh" ]; then
+  pass "a start under a name ends with 1 on a folder that holds pages (a Record, with --pages-of, a page set aside, a page saved during the build) and leaves it and the running walkthrough alone; dw go still takes the Record up"
+else
+  fail "a start under a name over a folder with pages (exit $code): '$out'"
+fi
+
+# Value: protects=issue 169: dw record never names the running walkthrough's record after a folder that holds another
+#   walkthrough's pages: on pages without a journal, on a whole Record that is not the one being recorded, and on a
+#   folder whose only page a dw left aside, it ends with 1 and writes nothing (no journal.md or README.md there, the
+#   pointers to the running and the last record as they were); the Record being recorded is still named again;
+#   fails_when=dw record writes a journal into the folder and points the walkthrough at it, and the panel's next page
+#   takes the place of the folder's page of that number;
+#   why_new=the dw record cases name new folders or the record being recorded; seam=cmd_record with a panel of one page
+#   and a record being recorded; no_claim=a folder that holds no pages (out of scope)
+record_over_other_pages() {
+  local name statuses=""
+  # Arrange: the walkthrough records into current, with one page in its panel
+  mkdir -p "$EXPLAIN/pages" "$RECORDS/current/pages" "$RECORDS/loose/pages" "$RECORDS/aside/pages"
+  printf '{"current":1,"pages":[{"n":1,"title":"一枚目","step":"","file":"pages/001.html"}]}\n' > "$EXPLAIN/index.json"
+  printf '# 一枚目\n' > "$EXPLAIN/pages/001.md"
+  printf '# 記録：current\n' > "$RECORDS/current/journal.md"
+  printf '%s' "$RECORDS/current" > "$DW_HOME/record_dir"
+  printf '%s' "$RECORDS/current" > "$DW_HOME/last_record"
+  # Pages without a journal, a whole Record, and a page a dw set aside
+  printf '# 別の一枚目\n' > "$RECORDS/loose/pages/01-別の一枚目.md"
+  two_page_record other > /dev/null
+  printf '# 別の一枚目\n' > "$RECORDS/aside/pages/.01.aside.4242.0"
+  # Act
+  for name in loose other aside; do
+    cmd_record "$name" > /dev/null 2>> "$DW_HOME/refusals"
+    statuses="$statuses$? "
+  done
+  printf '%s|%s|%s|%s|%s|%s' "$statuses" "$(tr '\n' ';' < "$DW_HOME/refusals")" \
+    "$(ls -A "$RECORDS/loose" | tr "\n" " ")/$(ls -A "$RECORDS/aside" | tr "\n" " ")" "$(cat "$RECORDS/other/journal.md")" \
+    "$(cat "$DW_HOME/record_dir")|$(cat "$DW_HOME/last_record")" "$(ls "$RECORDS/current/pages" | tr '\n' ' ')"
+  # Act: the Record being recorded, named again, saves the panel's page
+  cmd_record current > /dev/null 2>&1
+  printf '|%s|%s' "$?" "$(ls "$RECORDS/current/pages" | tr '\n' ' ')"
+}
+DW_HOME="$scratch/record-over" DW_CONFIG="$scratch/record-over-config" in_dw record_over_other_pages
+over_records="$scratch/record-over-config/walkthroughs"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 |dw record: $over_records/loose holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/aside holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;|pages /pages |# 記録：other|$over_records/current|$over_records/current||0|01-一枚目.md sections.tsv " ]; then
+  pass "dw record ends with 1 and writes nothing on a folder that holds another walkthrough's pages (with or without a journal, or a page set aside), and still names the Record being recorded"
+else
+  fail "dw record over another walkthrough's pages (exit $code): '$out'"
+fi
+
 # Value: protects=issue 80: dw timing counts a command from its dw.in to its own dw.out: the checks dw go leaves
 #   running behind it add no line; fails_when=the checks' subshell writes dw.out at its own end: a second dw.out
 #   then closes whichever command runs when the checks finish;
