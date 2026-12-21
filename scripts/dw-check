@@ -2521,6 +2521,79 @@ else
   fail "owner.pid after sess-a's call: with sess-b's dw go meanwhile '$pid_takeover' (expected 2222:sess-b) | alone '$pid_alone' (expected 3333:sess-a)"
 fi
 
+# Value: protects=issue 185 (the third review of fix/prepared-step-rest): note_owner writes the pid under bridge.lock,
+#   which dw go holds while it names its session. Another session's dw go that comes while the call writes waits for
+#   it, and the pid that dw go writes stays on file. While another dw holds the lock, the call writes nothing and goes
+#   on at once; the next call writes the pid. No call keeps the lock;
+#   fails_when=note_owner writes without the lock: a dw go that lands between its look and its write leaves the earlier
+#   owner's pid under the new walkthrough, and owner_let_go then takes that owner's dw end; or it waits for the lock,
+#   and holds up each call of the owner while another dw holds it; or it keeps the lock: for as long as the command
+#   runs (dw wait-user waits for the reader), dw go, dw end and dw step give up on it;
+#   why_new=the case above lands the dw go before note_owner's look, which the look catches with or without the lock;
+#   no case held bridge.lock while a call of the owner wrote its pid;
+#   seam=dw's own note_owner and hold_lock for sess-a, whose Claude Code restarted as 3333 (CLAUDE_PID). sess-b's dw go
+#   is a process that waits for bridge.lock as cmd_start does, started at note_owner's look right before its write and
+#   given 1 s to land; another dw is a perl that holds bridge.lock until the call returned (5 s at most);
+#   no_claim=how often a dw go lands in that moment
+note_owner_meets_lock() {
+  local looks=0 holder tries=0 i
+  unset DW_LOCK_WAIT
+  eval "$(sed -n '/^note_owner() {$/,/^}$/p' "$scratch/dwlib")"
+  mkdir -p "$BRIDGE"
+  printf '%s' sess-a > "$BRIDGE/owner"
+  echo gen-a > "$BRIDGE/watch.gen"
+  printf '%s' 1111 > "$DW_HOME/owner.pid"
+  if [ "$1" = go ]; then
+    eval "real_$(declare -f walkthrough_of_another)"
+    walkthrough_of_another() {
+      local status=0
+      real_walkthrough_of_another || status=$?
+      looks=$((looks + 1))
+      # note_owner's look right before its write: sess-b's dw go starts, waits for bridge.lock as cmd_start does, then
+      # names its session, its generation and its pid
+      if [ "$looks" = 2 ]; then
+        ( hold_lock "$BRIDGE/bridge.lock" 6 || exit 1
+          printf '%s' sess-b > "$BRIDGE/owner"; echo gen-b > "$BRIDGE/watch.gen"; printf '%s' 2222 > "$DW_HOME/owner.pid"
+          release_lock 6 ) 6>&- &
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+          [ "$(cat "$DW_HOME/owner.pid")" = 2222 ] && break
+          /bin/sleep 0.05
+        done
+      fi
+      return "$status"
+    }
+    CLAUDE_CODE_SESSION_ID=sess-a CLAUDE_PID=3333 note_owner
+    wait
+    return
+  fi
+  # Another dw holds bridge.lock until the call returned (5 s at most)
+  perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 1; flock($f, LOCK_EX) or exit 1;
+    open(my $h, ">", $ARGV[1]) or exit 1; close $h;
+    for (1 .. 250) { last if -e $ARGV[2]; select(undef, undef, undef, 0.02) }' \
+    "$BRIDGE/bridge.lock" "$DW_HOME/held" "$DW_HOME/release" & holder=$!
+  until [ -e "$DW_HOME/held" ] || [ "$tries" -ge 250 ]; do /bin/sleep 0.02; tries=$((tries + 1)); done
+  CLAUDE_CODE_SESSION_ID=sess-a CLAUDE_PID=3333 note_owner
+  cat "$DW_HOME/owner.pid" > "$DW_HOME/while-held"
+  : > "$DW_HOME/release"
+  wait "$holder"
+  CLAUDE_CODE_SESSION_ID=sess-a CLAUDE_PID=3333 note_owner
+  # The lock is free once the call returned
+  if ( DW_LOCK_WAIT=0 hold_lock "$BRIDGE/bridge.lock" 5 ) 2>/dev/null; then echo free > "$DW_HOME/lock-after"; fi
+}
+# Act: sess-b's dw go comes while sess-a's call writes; then another dw holds the lock during sess-a's call
+lock_go_home="$scratch/note-owner-lock-go"
+DW_HOME="$lock_go_home" in_dw note_owner_meets_lock go
+lock_go="$(cat "$lock_go_home/owner.pid"):$(cat "$lock_go_home/bridge/owner")"
+lock_held_home="$scratch/note-owner-lock-held"
+DW_HOME="$lock_held_home" in_dw note_owner_meets_lock held
+lock_held="$(cat "$lock_held_home/while-held" 2>/dev/null):$(cat "$lock_held_home/owner.pid"):$(cat "$lock_held_home/lock-after" 2>/dev/null)"
+# Assert: sess-b's pid stays after its dw go waited for the write; with the lock held, no write, then the next call's
+if [ "$lock_go" = 2222:sess-b ] && [ "$lock_held" = 1111:3333:free ]; then
+  pass "note_owner writes the pid under bridge.lock: another session's dw go waits for the write, and while another dw holds the lock the write is left to the next call"
+else
+  fail "note_owner and bridge.lock: sess-b's dw go during the write '$lock_go' (expected 2222:sess-b) | pid while another dw held it, after it let go, lock after '$lock_held' (expected 1111:3333:free)"
+fi
+
 # Value: protects=issue 185 (the second review of fix/prepared-step-rest): every dw call of the session that owns the
 #   walkthrough writes its Claude Code's pid into owner.pid, whatever the command. A Claude Code that restarted under
 #   that session (a new pid) owns the walkthrough again from its first call on: the HUD follows its process, and another
