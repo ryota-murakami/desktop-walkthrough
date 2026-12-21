@@ -7594,6 +7594,53 @@ if [ "$aside_saved" = "0|saved|dw: $dir/pages holds a page a dw set aside (.02.a
 else
   fail "a page set aside that cannot be put back (save: '$aside_saved' / clear: '$aside_cleared')"
 fi
+# Value: protects=issue 206: the sweep removes a page a dw set aside only when a page of its number is in place as dw
+#   writes one (a plain file it can read, under a name every list reads): a link whose file is gone, a folder, a link
+#   to a file elsewhere or a page it cannot read under that number is no such page, so the page set aside goes back
+#   under its number beside it, or, when a folder holds the name it would go back to, stays aside and is named; dw
+#   explain's save goes on, and dw go's look takes up the Record with the page back;
+#   fails_when=record_sweep takes any entry under the number for its page (record_has_page counts each of them) and
+#   removes the page set aside, its only copy, without a word;
+#   why_new=the cases above give the sweep a Record whose page 2 is in place or missing, never one with an entry under
+#   its number that is no such page; seam=record_page on a Record with a link whose file is gone under page 2's number
+#   and on one with a folder under the name page 2 goes back to, and resume_record_ready (dw go's look before it takes
+#   up a Record) on one with a link to a file elsewhere and an unreadable page under that number, which no list
+#   refuses; no_claim=how those entries got there (dw go and dw explain --clear refuse a Record with a link whose file
+#   is gone or a folder before they sweep it: record_odd_entry)
+dir=$(two_page_record aside-beside-link)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+mv "$dir/pages/02-二枚目.md" "$dir/pages/.02.aside.4242.0"
+ln -s "$scratch/gone-second-page.md" "$dir/pages/02-前の二枚目.md"
+printf '# 三枚目\n' > "$scratch/beside-third.md"
+# Act: page 3 is saved into the Record whose page 2 has a link whose file is gone
+in_dw record_page 3 "三枚目" "$scratch/beside-third.md" "" quiet
+beside_link="$code|$(cat "$dir/pages/02-二枚目.md" 2>/dev/null | tr '\n' ' ')|$(find "$dir/pages" -maxdepth 1 -name '.*.aside.*' | wc -l | tr -d ' ') aside|$out"
+dir=$(two_page_record aside-under-folder)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+mv "$dir/pages/02-二枚目.md" "$dir/pages/.02.aside.4242.0"
+mkdir "$dir/pages/02-二枚目.md"
+# Act: page 3 is saved into the Record with a folder where page 2 would go back
+in_dw record_page 3 "三枚目" "$scratch/beside-third.md" "" quiet
+under_folder="$code|$(cat "$dir/pages/.02.aside.4242.0" 2>/dev/null | tr '\n' ' ')|$([ -f "$dir/pages/03-三枚目.md" ] && echo saved || echo 'not saved')|$out"
+rm -f "$DW_HOME/record_dir"
+dir=$(two_page_record aside-beside-other)
+mv "$dir/pages/02-二枚目.md" "$dir/pages/.02.aside.4242.0"
+printf '# 別の二枚目\n' > "$scratch/elsewhere-second-page.md"
+ln -s "$scratch/elsewhere-second-page.md" "$dir/pages/02-別の二枚目.md"
+printf '# 読めない二枚目\n' > "$dir/pages/02-読めない二枚目.md"
+chmod 000 "$dir/pages/02-読めない二枚目.md"
+# Act: dw go looks at the Record before it takes it up
+in_dw resume_record_ready "$dir"
+chmod 644 "$dir/pages/02-読めない二枚目.md"
+beside_other="$code|$(cat "$dir/pages/02-二枚目.md" 2>/dev/null | tr '\n' ' ')|$(find "$dir/pages" -maxdepth 1 -name '.*.aside.*' | wc -l | tr -d ' ') aside|$out"
+# Assert
+if [ "$beside_link" = "0|# 二枚目  本文 2 |0 aside|" ] &&
+   [ "$under_folder" = "0|# 二枚目  本文 2 |saved|dw: $RECORDS/aside-under-folder/pages holds a page a dw set aside (.02.aside.4242.0) that could not be put back under its number: rename it to NN-<title>.md, or dw go cannot take up the Record" ] &&
+   [ "$beside_other" = "0|# 二枚目  本文 2 |0 aside|" ]; then
+  pass "a page set aside goes back beside a link or an unreadable page under its number, or stays aside and is named under a folder: no save or dw go removes it"
+else
+  fail "a page set aside under a number with no page in place (link: '$beside_link' / folder: '$under_folder' / dw go: '$beside_other')"
+fi
 # Value: protects=the journal line of a page and the word that it is missing: a TERM right after the page took its
 #   place still leaves its line, and a journal that cannot take the line ends the save with 1, so dw explain names
 #   the command that records the page again; fails_when=the line is written after the renames (a Stop there loses
