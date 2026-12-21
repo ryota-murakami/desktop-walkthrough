@@ -16,6 +16,11 @@ tone_instructions: >-
 reviews:
   profile: chill
 
+  # One review per pull request, on its first push (CLAUDE.md, step 5 of "Taking an issue through ship"). This file
+  # replaces the settings of CodeRabbit's web page, where this key defaults to true.
+  auto_review:
+    auto_incremental_review: false
+
   merge_risk_instructions: >-
     High risk: scripts/dw (every command of the walkthrough runs through it, on macOS's bash 3.2),
     hooks/ (it runs inside the user's Claude Code session), hooks/secrets.ts (what it lets through

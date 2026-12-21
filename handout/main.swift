@@ -4,7 +4,8 @@
 // Why it exists: WebKit lays out only web views in a window that is on screen (it has no headless
 // mode), and mermaid needs layout to draw and the builder to measure. This host keeps an ordered-in
 // window that nobody sees (alpha 0, click-through, like the HUD's hidden surfaces) and three web
-// views in it. Called by `dw handout`, which builds it from this file when the file is newer.
+// views in it. Called by `dw handout`, which builds it again when handout/*.swift or swiftc's flags differ from the
+// ones it was built from (the digest beside it, issue 192).
 //
 // Usage: HandoutRenderer <input.json> <dist folder>
 //   input.json   written by dw (packages/handout/src/contract.ts, handoutInputSchema)
