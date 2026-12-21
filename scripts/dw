@@ -1837,7 +1837,7 @@ record_name_refused() {
 
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
 cmd_record() {
-  local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0 refusal pending_n="" pending_dir=""
+  local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0 refusal pending_n="" pending_dir="" word
   if [ -z "$name" ]; then
     dir=$(record_dir)
     if [ -n "$dir" ]; then echo "recording: $dir"; else echo "not recording: dw record <name>"; fi
@@ -1848,6 +1848,8 @@ cmd_record() {
     return 2
   fi
   dir="$RECORDS/$name"
+  # The name in a line that says to run dw record again, as one shell word (issue 210)
+  word=$(shell_word "$name")
   # Under bridge.lock, then the explainer's lock, from before the record is renamed or pointed at to the last page
   # saved (the order dw go and dw end take them in). bridge.lock: a start holds it from its last look at the folder it
   # records into to its switch of record, and a rename into that name in between would have it record into another
@@ -1857,12 +1859,12 @@ cmd_record() {
   # While another dw holds either nothing changes
   mkdir -p "$BRIDGE" "$EXPLAIN"
   if ! hold_lock "$BRIDGE/bridge.lock" 6; then
-    echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
+    echo "dw record: the record was not named or started (see above): run dw record $word again" >&2
     return 1
   fi
   if ! hold_lock "$EXPLAIN/.dw-lock" 7; then
     release_lock 6
-    echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
+    echo "dw record: the record was not named or started (see above): run dw record $word again" >&2
     return 1
   fi
   # A folder that holds another walkthrough's pages is no name for this one: the panel's next page would take the place
@@ -1883,7 +1885,7 @@ cmd_record() {
   if ! record_pending_page; then
     release_lock 7
     release_lock 6
-    echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
+    echo "dw record: the record was not named or started: record the page above first, then run dw record $word again" >&2
     return 1
   fi
   if [ -n "$refusal" ]; then
@@ -1914,7 +1916,7 @@ cmd_record() {
       release_lock 7
       release_lock 6
       echo "recording: $dir"
-      echo "dw record: the panel's index ($EXPLAIN/index.json) could not be read, so its pages were not saved in the record: show a page again (dw explain <file> --page N) or clear the panel, then run dw record $name" >&2
+      echo "dw record: the panel's index ($EXPLAIN/index.json) could not be read, so its pages were not saved in the record: show a page again (dw explain <file> --page N) or clear the panel, then run dw record $word" >&2
       return 1
     fi
     while IFS= read -r entry; do
@@ -1939,10 +1941,10 @@ cmd_record() {
   release_lock 6
   echo "recording: $dir"
   if [ -n "$missing" ]; then
-    echo "dw record: page(s)$missing of the panel could not be saved in the record yet (see above): run dw record $name again to save them" >&2
+    echo "dw record: page(s)$missing of the panel could not be saved in the record yet (see above): run dw record $word again to save them" >&2
   fi
   if [ -n "$lost" ]; then
-    echo "dw record: page(s)$lost of the panel have no source left in $EXPLAIN/pages, so the record does not hold them: show each again (dw explain <file> --page N), then run dw record $name" >&2
+    echo "dw record: page(s)$lost of the panel have no source left in $EXPLAIN/pages, so the record does not hold them: show each again (dw explain <file> --page N), then run dw record $word" >&2
   fi
   if [ "$unnumbered" -gt 0 ]; then
     echo "dw record: $unnumbered of the entries in the panel's index ($EXPLAIN/index.json) carry no page number (a whole number from 1): they were not saved" >&2
