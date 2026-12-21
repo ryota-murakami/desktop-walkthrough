@@ -1085,7 +1085,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if url.scheme == "about" || (url.isFileURL && url.path.hasPrefix(explainDir)) { decisionHandler(.allow); return }
         if navigationAction.navigationType == .linkActivated, isAllowedExplainerExternalScheme(url.scheme) {
-            // A code link whose file is on this Mac opens in the editor; any other link, and a code link without one, opens as before
+            // A click the Code preview takes to an editor opens the file there; any other click opens the link as before
             if openInEditor?(url) != true { open(url) }
         }
         decisionHandler(.cancel)
