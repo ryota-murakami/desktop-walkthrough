@@ -5679,14 +5679,14 @@ swift_sources_digest() (
 hud_sources_digest() { swift_sources_digest "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
 
 # Whether PROGRAM was built from DIR's *.swift with the flags after DIR. Sessions and checkouts on this Mac share one
-# program, and a file time cannot tell two checkouts' sources apart (issue 178): the program must run, its digest file
-# PROGRAM.sources must be there and no older than it (a dw from before issue 178, or issue 192 for the renderer, builds
-# over the program and leaves the digest), and the digest must be the one of DIR and the flags. Called by hud_current
-# and handout_current
+# program, and a file time cannot tell two checkouts' sources apart (issue 178): the program must be a file that runs
+# (a folder passes -x too, issue 210), its digest file PROGRAM.sources must be there and no older than it (a dw from
+# before issue 178, or issue 192 for the renderer, builds over the program and leaves the digest), and the digest must
+# be the one of DIR and the flags. Called by hud_current and handout_current
 program_current() {
   local program="$1" kept="" digest
   shift
-  [ -x "$program" ] && [ -f "$program.sources" ] && [ ! "$program" -nt "$program.sources" ] || return 1
+  [ -f "$program" ] && [ -x "$program" ] && [ -f "$program.sources" ] && [ ! "$program" -nt "$program.sources" ] || return 1
   { IFS= read -r kept < "$program.sources"; } 2>/dev/null
   digest=$(swift_sources_digest "$@")
   [ -n "$digest" ] && [ "$digest" = "$kept" ]
@@ -5702,12 +5702,18 @@ hud_current() { program_current "$HUD_BIN" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[
 # agree: a source changed during the build leaves no digest, and the next look builds again. The old digest goes before
 # the program is replaced, so no reader finds a digest beside a program it does not describe. Status 0: built; 2: the
 # digest could not be taken before the build; 3: swiftc failed, or the program could not be put in place; 4: the digest
-# could not be taken after the build; 5: the digest could not be written. LOG says why for each. Called by hud_build and
-# handout_renderer under their build locks (issues 178, 192)
+# could not be taken after the build; 5: the digest could not be written; 6: PROGRAM's path holds something other than
+# a plain file (a folder there would take the program inside it, issue 210), and its digest goes. LOG says why for each.
+# Called by hud_build and handout_renderer under their build locks (issues 178, 192)
 swift_build() (
   local program="$1" log="$2" dir="$3" part="$1.part.$$" digest after
   shift 3
   trap 'rm -f "$part"' EXIT
+  if ! plain_or_absent "$program"; then
+    rm -f "$program.sources" 2>/dev/null
+    echo "$program is not a plain file: remove it, then build again" > "$log"
+    return 6
+  fi
   digest=$(swift_sources_digest "$dir" "$@")
   if [ -z "$digest" ]; then
     echo "the digest of $dir/*.swift could not be taken (md5)" > "$log"
@@ -5748,6 +5754,7 @@ hud_build() (
     3) { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
        printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2 ;;
     4) printf 'dw: the HUD was built, but the digest of %s/hud/*.swift could not be taken again (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2 ;;
+    6) printf 'dw: %s is not a plain file\nFix: remove it, then run dw build again.\n' "$HUD_BIN" >&2 ;;
     # Without its digest the program would be built again by every command, about 30 s each
     *) printf 'dw: the HUD was built, but %s could not be written: every command would build it again\nFix: make that path a writable file, then run dw build again.\n' "$HUD_SOURCES" >&2 ;;
   esac
