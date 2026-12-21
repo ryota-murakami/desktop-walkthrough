@@ -44,6 +44,22 @@ extension ActingCheck {
         hud.inputBox.textView.insertText(text, replacementRange: NSRange(location: 0, length: (hud.inputBox.text as NSString).length))
     }
 
+    /// Whether no window on screen lies over `window` (any process's, the check's own included), as the window server
+    /// lists them: what W185 asks when the server never reports the bar visible (issue 168).
+    func nothingOver(_ window: NSWindow) -> Bool {
+        let above = (CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(window.windowNumber)) as? [[String: Any]]) ?? []
+        // The window list counts down from the top-left corner of the first display
+        guard let primary = NSScreen.screens.first else { return false }
+        let frame = window.frame
+        let mine = CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+        return !above.contains { info in
+            guard let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  let box = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return false }
+            return box.intersects(mine)
+        }
+    }
+
     /// W100, W101, W103 to W105, W115, W116, W184, W185 and W288.
     func phaseMirrorDraft() {
         let window = KeyWindowStandIn()
@@ -212,19 +228,22 @@ extension ActingCheck {
             // AppKit can still report the bar as occluded after hide and show. An occluded bar must rise.
             // Require a visible bar before the marker goes in front. Never wait between the refresh and its order check.
             func barIsReady() -> Bool {
-                self.hud.panel.isVisible && self.hud.panel.occlusionState.contains(.visible)
+                self.hud.panel.isVisible && self.hud.barReportedVisible()
                     && self.hud.draftHold == .typing && !self.hud.settingsCard.isOpen
                     && !(self.hud.askPanel.isVisible && self.hud.panel.frame.intersects(self.hud.askPanel.frame))
             }
             var ready = reach { barIsReady() }
-            // On hosted Macs the window server at times never reports a bar visible from the HUD's start, though nothing
-            // covers it; ordered out and in again, it is reported within a second (issue 168: 4 of 30 runs, all of them
-            // recovered so)
-            if !ready, hud.panel.isVisible, !hud.panel.occlusionState.contains(.visible) {
-                print("  · W185: the bar was not reported visible within 3 s: ordered out and in again")
+            // On hosted Macs the window server at times never reports a window of a HUD that just started as visible,
+            // though nothing covers it, and nothing the case does in that run gets the report (issue 168, runs 50741682762
+            // and 50753248199: ordering the bar out and in, a new window, a move of the bar and 30 s of waiting changed
+            // nothing). The case then asks the window list: with no window over the bar, it stands in for the report
+            // until it ends
+            let reported = hud.barReportedVisible
+            defer { hud.barReportedVisible = reported }
+            if !ready, hud.panel.isVisible, !hud.panel.occlusionState.contains(.visible), nothingOver(hud.panel) {
+                print("  · W185: the window server never reported the bar visible, and its window list has nothing over it: the case stands in for the report")
                 fflush(stdout)
-                hud.panel.orderOut(nil)
-                hud.refresh()
+                hud.barReportedVisible = { true }
                 ready = reach { barIsReady() }
             }
             expect.isTrue(ready, found: "\(draftSeen()), visible \(hud.panel.isVisible), occlusion \(hud.panel.occlusionState.rawValue)",
