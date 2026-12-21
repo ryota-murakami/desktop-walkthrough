@@ -2154,6 +2154,73 @@ for other_case in wait read outside ended both-outside; do
 done
 [ "$other_rows" != 5 ] || pass "wait-user refuses --then from a session that does not own the walkthrough, names the owner its decision read (also when a dw end follows that read) or says that it was started outside a Claude Code session, and leaves its card and waiter as they were; with no session on either side it arms the step"
 
+# Value: protects=issue 185: a Claude Code session that does not own the walkthrough changes nothing of it: a call that
+#   would change the HUD or end the walkthrough is refused (exit 2, the owner named, a Fix line) before dw act or
+#   check_demonstration ends the owner's demonstration or withdraws its pending dw act card, and before it replaces the
+#   Status bar's line or takes the walkthrough down; a call that only reads is taken;
+#   fails_when=the refusal comes after check_demonstration, as on main (dw wait-user --then, dw gate, dw ask --wait and
+#   dw pause end the owner's demonstration first), dw act --end ends it, dw say replaces the bar's line, or dw end takes
+#   the other session's walkthrough down; or a read (dw timing, dw explain --progress, dw record) is refused;
+#   why_new=the refusal of --then in cmd_ask runs after the dispatcher's check_demonstration, and no case gave the
+#   walkthrough that another session calls into a demonstration;
+#   seam=scripts/dw as a program with a stand-in agent-desktop, a sleep that stands in for the HUD, bridge/owner naming
+#   sess-b, a demonstration on (bridge/demonstration, the Caption) and a pending dw act card (ask.json and its
+#   demonstration-pending file), each call as sess-a;
+#   no_claim=a dw go of another session that lands after the dispatcher's look (cmd_end looks again under bridge.lock,
+#   cmd_ask under the card's lock)
+lost_home="$scratch/lost-session"
+mkdir -p "$lost_home/bridge" "$lost_home/bin"
+printf '%s\n' '#!/bin/bash' 'echo "agent-desktop $*" >> "$DW_HOME/ad.log"; echo "{}"' > "$lost_home/bin/agent-desktop"
+chmod +x "$lost_home/bin/agent-desktop"
+printf '%s\n' 'この行で注文を保存します。' > "$lost_home/meaning.md"
+/bin/sleep 120 & lost_hud=$!
+# The walkthrough of sess-b, as its dw go and an approved dw act left it, with a dw act card waiting for its answer
+lost_walkthrough() {
+  printf '%s' sess-b > "$lost_home/bridge/owner"
+  echo gen-b > "$lost_home/bridge/watch.gen"
+  echo "$lost_hud" > "$lost_home/hud.pid"
+  printf 'ctx/act-1' > "$lost_home/bridge/demonstration"
+  printf '{}' > "$lost_home/bridge/caption.json"
+  printf 'ctx/act-2' > "$lost_home/bridge/demonstration-pending.act-2"
+  printf '%s\n' '{"id": "act-2", "text": "実演中は Mac を操作します。", "ok": "実演を始める", "no": "今はしない"}' > "$lost_home/ask.json"
+  printf '在庫を確保します' > "$lost_home/status.txt"
+}
+# What a call may have changed of that walkthrough: the files above, as they are now
+lost_state() {
+  local f
+  for f in bridge/owner bridge/demonstration bridge/caption.json bridge/demonstration-pending.act-2 ask.json status.txt; do
+    if [ -e "$lost_home/$f" ]; then printf '%s=%s ' "$f" "$(tr -d '\n' < "$lost_home/$f" | cut -c1-20)"; else printf '%s=gone ' "$f"; fi
+  done
+}
+lost_wrong=""
+lost_walkthrough
+lost_before=$(lost_state)
+# Act and Assert: each call that would change the walkthrough is refused and changes nothing; each read is taken
+for lost_call in 'wait-user --read 読んでください --until-answered --then note 次' 'gate' 'ask --wait' \
+  "pause cart --at src/store.ts:42 --title 保存 --meaning $lost_home/meaning.md" 'act --end' 'say 在庫を戻します' 'end' \
+  'timing' 'explain --progress' 'record'; do
+  # shellcheck disable=SC2086
+  lost_out=$(PATH="$lost_home/bin:$PATH" DW_HOME="$lost_home" CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_WAIT=1 DW_GATE_WAIT=1 \
+    scripts/dw $lost_call 2>&1)
+  lost_code=$?
+  case "$lost_call" in
+    timing|'explain --progress'|record)
+      case "$lost_out" in *'not to this one'*) lost_wrong="$lost_wrong | a read refused: dw $lost_call ($lost_code): $lost_out" ;; esac ;;
+    *)
+      if [ "$lost_code" != 2 ] || [[ "$lost_out" != *'the walkthrough belongs to session "sess-b", not to this one'* ]] ||
+         [[ "$lost_out" != *'Fix: leave the HUD to that session, and answer in this chat.'* ]] || [ "$(lost_state)" != "$lost_before" ]; then
+        lost_wrong="$lost_wrong | dw $lost_call ($lost_code): $(printf '%s' "$lost_out" | head -2 | tr '\n' ' ') -> $(lost_state)"
+        lost_walkthrough
+      fi ;;
+  esac
+done
+kill "$lost_hud" 2>/dev/null; wait "$lost_hud" 2>/dev/null
+if [ -z "$lost_wrong" ]; then
+  pass "a session that does not own the walkthrough changes nothing of it: its demonstration, its dw act card, the bar's line and the walkthrough stay; reads are taken"
+else
+  fail "calls of a session that does not own the walkthrough$lost_wrong"
+fi
+
 # Value: protects=issue 185: the walkthrough's owner is read at every look of a prepared step's wait, as its generation
 #   is: another session's dw go writes its generation a moment before its own name (cmd_start), so a wait that read the
 #   generation in between holds the new one and the old owner's name, for a Note, a page and a Pause alike (issue 197);
