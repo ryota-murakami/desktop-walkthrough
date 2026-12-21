@@ -41,13 +41,6 @@ afterEach(() => {
 
 type Ended = { code: number | null; stdout: string; stderr: string }
 
-/**
- * The limit of a test that starts two children at once. Alone such a test takes about 140 ms; on a Mac at a load
- * average near 10 one took 5,060 ms and failed at vitest's default of 5 s (issue 196). Each child is a Node process
- * of its own, so its start alone waits for the CPU.
- */
-const TWO_CHILDREN_MS = 30_000
-
 /** Runs the child on the test's state folder; `onLine` sees each line it prints, as it prints it. */
 function runChild(args: string[], onLine?: (line: string, pid: number) => void): Promise<Ended> {
   return new Promise((resolve) => {
@@ -282,6 +275,8 @@ test('the sessions file goes with its last record', () => {
 //   give every Pause its own number: the counter is read, raised and written under one lock;
 //   fails_when=both read the same count and write the same next one: two Pause pages carry one number;
 //   no_claim=how long a command waits for the lock (STATE_LOCK_WAIT_MS)
+// 30 s, not vitest's 5 s: two Node children start at once. Alone this takes about 140 ms; at a load average near 10
+// it took 5,060 ms (issue 196). The two tests below start two children too, and take the same limit
 test('two commands that count Pauses at once give every number once', async () => {
   // Arrange
   const counts = ['count', '50']
@@ -296,7 +291,7 @@ test('two commands that count Pauses at once give every number once', async () =
   expect(ended.map((one) => one.code)).toEqual([0, 0])
   expect(given).toEqual(Array.from({ length: 100 }, (_unused, index) => index + 1))
   expect(JSON.parse(fs.readFileSync(path.join(dir, 'counter.json'), 'utf8'))).toEqual({ pauses: 100 })
-}, TWO_CHILDREN_MS)
+}, 30_000)
 
 // Value: protects=#59 row 8: one Pause gets one number, also when two commands (a `wait` and a `show`) see it for the
 //   first time at the same moment, and it keeps its number and its start while the session stays at that place; a
@@ -334,7 +329,7 @@ test('a Pause two commands see at once gets one number, and the next place the n
   expect(new Set(given)).toEqual(new Set([1]))
   expect(next).toEqual({ n: 2, since: 1_797_340_100, file: '/web/a.ts', line: 8 })
   expect(state.storedSession('fe').pause).toEqual(next)
-}, TWO_CHILDREN_MS)
+}, 30_000)
 
 // Value: protects=two dw debug commands that each write a session's record at the same moment both keep their
 //   record: sessions.json is read, changed and written under one lock;
@@ -354,7 +349,7 @@ test('two commands that add a session each at once both find both sessions after
   expect(names).toHaveLength(50)
   expect(names.filter((name) => name.startsWith('fe-'))).toHaveLength(25)
   expect(names.filter((name) => name.startsWith('be-'))).toHaveLength(25)
-}, TWO_CHILDREN_MS)
+}, 30_000)
 
 // Value: protects=a lock left by a command that was killed while it held it is taken over, by one command at a
 //   time: the commands after it go on, and two that found the same dead owner do not both take the lock;
