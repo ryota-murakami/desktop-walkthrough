@@ -14124,6 +14124,42 @@ quit_stand_in_hud() {
   done
 }
 
+# Value: protects=a HUD that a prepared step relaunched (ensure_hud inside the step's process group, after the HUD
+#   ended right after 次へ) is outside that group: Stop during the step ends the step's group, and the new HUD stays;
+#   fails_when=launch_hud starts the HUD in its caller's process group (nohup … & keeps it), so the KILL that ends the
+#   step's group ends the HUD it just relaunched;
+#   seam=dw's own ensure_hud and launch_hud in a script that a perl puts in a process group of its own (as a prepared
+#   step runs), quick-hud as the program with this checkout's digest; the HUD's process group read with ps;
+#   no_claim=the real HUD's start, and the step's own end (the prepared step's cases)
+group_home="$scratch/relaunch-group"
+mkdir -p "$group_home/bin" "$group_home/bridge"
+cp "$scratch/quick-hud" "$group_home/bin/StatusHUD"
+DW_HOME="$group_home" built_from_these_sources "$group_home/bin/StatusHUD"
+printf 'sess-group' > "$group_home/bridge/owner"
+cat > "$scratch/relaunch-in-group" <<EOF
+source "$scratch/dwlib"
+prepare_assets() { :; }
+swiftc() { echo "dw-check: the relaunch started a build of the HUD" >&2; return 1; }
+ensure_hud
+printf '%s\n' "\$\$" > "$group_home/step.pid"
+EOF
+# Act: the relaunch in a group of its own
+DW_HOME="$group_home" perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' /bin/bash "$scratch/relaunch-in-group" > "$group_home/relaunch.out" 2>&1
+relaunch_status=$?
+relaunch_group=$(cat "$group_home/step.pid" 2>/dev/null)
+relaunched_hud=$(cat "$group_home/hud.pid" 2>/dev/null)
+relaunched_group=$([ -n "$relaunched_hud" ] && ps -o pgid= -p "$relaunched_hud" 2>/dev/null | tr -d ' ')
+# The step's end, as finish_prepared_step ends it
+[ -z "$relaunch_group" ] || kill -KILL -- "-$relaunch_group" 2>/dev/null
+quit_stand_in_hud "$group_home"
+# Assert
+if [ "$relaunch_status" = 0 ] && [ -n "$relaunch_group" ] && [ -n "$relaunched_hud" ] \
+  && [ "$relaunched_group" = "$relaunched_hud" ] && [ "$relaunched_group" != "$relaunch_group" ]; then
+  pass "a HUD that ensure_hud relaunches inside a prepared step's process group starts in a process group of its own"
+else
+  fail "the HUD relaunched in a process group (exit $relaunch_status, step group '$relaunch_group', HUD '$relaunched_hud' in group '$relaunched_group'): $(tr '\n' ' ' < "$group_home/relaunch.out")"
+fi
+
 # launch_hud with the sleep it takes on a real Mac and no assets to prepare, for the scratch checkout DIR and no program
 # yet: a swiftc of the case's own puts quick-hud in place and changes a source of DIR while it runs, so the program it
 # builds has no digest
