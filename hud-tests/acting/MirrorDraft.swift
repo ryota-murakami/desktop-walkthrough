@@ -44,11 +44,21 @@ extension ActingCheck {
         hud.inputBox.textView.insertText(text, replacementRange: NSRange(location: 0, length: (hud.inputBox.text as NSString).length))
     }
 
-    /// The windows the window server lists in front of `window` and over part of it (any process's, the check's own
-    /// included): what W185 reads when the server never reports the bar visible (issue 168). Each is `owner@layer x,y
-    /// w×h`; a window of this process adds its class and whether it is opaque and takes clicks, so that a failure names
-    /// the surface. Nil when the server lists no such window on screen at all.
-    func windowsOver(_ window: NSWindow) -> [String]? {
+    /// A window the window server lists in front of the bar and over part of it, as W185 reads the list when the server
+    /// never reports the bar visible (issue 168).
+    struct WindowOverBar {
+        /// `owner@layer x,y w×h`; a window of this process adds its class and whether it is opaque and click-through.
+        let line: String
+        /// Its bounds, counted down from the top-left corner of the first display.
+        let box: CGRect
+        /// Whether it can take the bar's report away: a window of this process that is clear and click-through (the
+        /// border, the effects layer) cannot; any other window counts as one that can.
+        let hides: Bool
+    }
+
+    /// The windows in front of `window` and over part of it (any process's, the check's own included), and the bounds
+    /// of `window` in the same coordinates. Nil when the window server lists no such window on screen at all.
+    func windowsOver(_ window: NSWindow) -> (bounds: CGRect, over: [WindowOverBar])? {
         // On screen, front to back
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
         guard let index = list.firstIndex(where: { ($0[kCGWindowNumber as String] as? Int) == window.windowNumber }),
@@ -56,19 +66,35 @@ extension ActingCheck {
         // The window list counts down from the top-left corner of the first display
         let frame = window.frame
         let mine = CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
-        return list[..<index].compactMap { info in
+        let over = list[..<index].compactMap { info -> WindowOverBar? in
             guard let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let box = CGRect(dictionaryRepresentation: bounds as CFDictionary), box.intersects(mine),
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return nil }
             let owner = info[kCGWindowOwnerName as String] as? String ?? "?"
             let layer = info[kCGWindowLayer as String] as? Int ?? 0
             var line = "\(owner)@\(layer) \(Int(box.minX)),\(Int(box.minY)) \(Int(box.width))x\(Int(box.height))"
-            // One of this process's windows: which kind
-            if let number = info[kCGWindowNumber as String] as? Int, let own = NSApp.window(withWindowNumber: number) {
-                line += " \(type(of: own))\(own.isOpaque ? " opaque" : "")\(own.ignoresMouseEvents ? " click-through" : "")"
+            // One of this process's windows: which kind, and whether it can hide anything
+            guard let number = info[kCGWindowNumber as String] as? Int, let own = NSApp.window(withWindowNumber: number) else {
+                return WindowOverBar(line: line, box: box, hides: true)
             }
-            return line
+            line += " \(type(of: own))\(own.isOpaque ? " opaque" : "")\(own.ignoresMouseEvents ? " click-through" : "")"
+            return WindowOverBar(line: line, box: box, hides: own.isOpaque || !own.ignoresMouseEvents)
         }
+        return (mine, over)
+    }
+
+    /// Whether some part of `bounds` lies outside every window over it that can hide it, read every 10 pt: the window
+    /// server then reports the window visible. In the Cua VM (macOS 26.5) a bar under a clear click-through window over
+    /// the whole screen, or under an opaque one over half of it, stayed reported visible; under an opaque one over all
+    /// of it, it did not.
+    func partShows(_ bounds: CGRect, under over: [WindowOverBar]) -> Bool {
+        let hiding = over.filter(\.hides).map(\.box)
+        for x in stride(from: bounds.minX + 1, to: bounds.maxX, by: 10) {
+            for y in stride(from: bounds.minY + 1, to: bounds.maxY, by: 10) where !hiding.contains(where: { $0.contains(CGPoint(x: x, y: y)) }) {
+                return true
+            }
+        }
+        return false
     }
 
     /// W100, W101, W103 to W105, W115, W116, W184, W185 and W288.
@@ -247,19 +273,20 @@ extension ActingCheck {
             // On hosted Macs the window server at times never reports a window of a HUD that just started as visible,
             // though nothing covers it, and nothing the case does in that run gets the report (issue 168, runs 50741682762
             // and 50753248199: ordering the bar out and in, a new window, a move of the bar and 30 s of waiting changed
-            // nothing). The case then asks the window list: with no window over the bar, it stands in for the report
-            // until it ends
+            // nothing). The case then asks the window list: when some part of the bar lies outside every window over it
+            // that can hide it, it stands in for the report until it ends
             let reported = hud.barReportedVisible
             defer { hud.barReportedVisible = reported }
-            let over = hud.panel.occlusionState.contains(.visible) ? [] : windowsOver(hud.panel)
-            if !ready, hud.panel.isVisible, !hud.panel.occlusionState.contains(.visible), over == [] {
-                print("  · W185: the window server never reported the bar visible, and its window list has nothing over it: the case stands in for the report")
+            let listed = ready ? nil : windowsOver(hud.panel)
+            let over = listed.map { $0.over.isEmpty ? "nothing" : $0.over.map(\.line).joined(separator: "; ") } ?? "(the window server lists no bar)"
+            if !ready, hud.panel.isVisible, !hud.panel.occlusionState.contains(.visible), let listed, partShows(listed.bounds, under: listed.over) {
+                print("  · W185: the window server never reported the bar visible, and part of it lies outside every window over it "
+                      + "that can hide it (over it: \(over)): the case stands in for the report")
                 fflush(stdout)
                 hud.barReportedVisible = { true }
                 ready = reach { barIsReady() }
             }
-            expect.isTrue(ready, found: "\(draftSeen()), visible \(hud.panel.isVisible), occlusion \(hud.panel.occlusionState.rawValue), "
-                            + "over the bar \(over.map { $0.isEmpty ? "nothing" : $0.joined(separator: "; ") } ?? "(the window server lists no bar)")",
+            expect.isTrue(ready, found: "\(draftSeen()), visible \(hud.panel.isVisible), occlusion \(hud.panel.occlusionState.rawValue), over the bar \(over)",
                           expected: "an uncovered Status bar and a focused Input box before ordering the marker")
             let marker = NSPanel(contentRect: NSRect(x: hud.panel.frame.minX, y: hud.panel.frame.minY - 2, width: 1, height: 1),
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
