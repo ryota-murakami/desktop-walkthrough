@@ -345,8 +345,9 @@ extension CodeLink {
     /// gives the file decides, in this order: the folder of a linked worktree that has the link's commit
     /// checked out (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository
     /// (`clones.tsv`), which may be on another commit. A folder gives the file only when it is a regular
-    /// file inside the folder, symlinks resolved, so a worktree that is gone, or that lacks the file, leaves
-    /// the link the clone's file.
+    /// file inside the folder, symlinks resolved, that can be read, so a worktree that is gone, that lacks the
+    /// file or whose file cannot be read leaves the link the clone's file. A row's file is not asked whether it
+    /// can be read: the row decides alone, and the editor's launcher is not started for a file that cannot.
     ///
     /// @param clones - The text of `explain/code/clones.tsv`: `<owner>/<repo>`, a tab and the clone's folder.
     /// @param local - The text of `explain/code/local.tsv`: the link's key, a tab and the file.
@@ -375,7 +376,7 @@ extension CodeLink {
         let folders = [worktreeKey.flatMap { lookup(worktrees, key: $0) }, lookup(clones, key: "\(owner)/\(repo)")].compactMap { $0 }
         for folder in folders {
             let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
-            if let file = regularFile(root.appendingPathComponent(path), inside: root) { return file }
+            if let file = regularFile(root.appendingPathComponent(path), inside: root), FileManager.default.isReadableFile(atPath: file) { return file }
         }
         return nil
     }
