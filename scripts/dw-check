@@ -15444,6 +15444,25 @@ else
   fail "private_names with a list that holds no name: '$names_none'"
 fi
 
+# Value: protects=issue 204: a list of names that is a link to a file that is gone cannot be read: the step fails,
+#   naming the list, and does not say it skipped;
+#   fails_when=the step takes the link for no list: it says "skipped: no list" and passes, and the names the owner
+#   keeps there go unread;
+#   seam=names_lint over the case's repository with a list that is a symbolic link to no file;
+#   no_claim=a link to a folder (a list that is no plain file cannot be read either)
+# Arrange: a list that is a link to a file that is gone
+rm -f "$scratch/names-dangling.txt"
+ln -s "$scratch/names-gone.txt" "$scratch/names-dangling.txt"
+# Act
+names_dangling=$(names_lint "$names_repo" "$scratch/names-dangling.txt" "$names_base")
+# Assert
+if [ "$names_dangling" = "the list of names to keep out, $scratch/names-dangling.txt, cannot be read
+exit 1" ]; then
+  pass "scripts/check fails on a list of names that is a link to a file that is gone, naming the list, and does not skip it"
+else
+  fail "private_names with a list that links to no file: '$names_dangling'"
+fi
+
 # Value: protects=issue 204: the command the step gives for the tracked paths that hold a name lists them from any
 #   folder: it names the tree by its absolute path, also when the tree is given as '.', as scripts/check gives it;
 #   fails_when=the command names the tree as given: run from another folder, it lists that folder's files, or none;
