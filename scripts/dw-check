@@ -16155,7 +16155,7 @@ else
   gui_held_acting=$(gui_run hud-acting-check --no-screen)
   if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD > /dev/null 2>&1; then
     unchecked "the GUI lock stops hud-preview-check, hud-preview-pointer-check, hud-mirror-pointer-check, hud-typing-bench and dw-bench (they run only for the console's user and beside no HUD)"
-    gui_held_others=checked-elsewhere
+    gui_held_others=elsewhere
   else
     gui_held_preview=$(gui_run hud-preview-check)
     gui_held_pointer=$(gui_run hud-preview-pointer-check)
