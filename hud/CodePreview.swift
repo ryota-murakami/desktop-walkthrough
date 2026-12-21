@@ -1231,8 +1231,11 @@ final class CodePreviews {
     /// The editors a click or a press can open, first the one a click opens. A hover only reads the list
     /// and icons. No file goes to an editor until a press or a click.
     ///
-    /// An editor whose app gives no icon keeps its button, with the generic application icon: the list is the
-    /// one {@link codeLinkClickEditor} takes its first editor from, so the first button and the click never differ.
+    /// An editor whose app gives no icon keeps its button, with the generic application icon: the list is made as
+    /// the one {@link codeLinkClickEditor} takes its first editor from is. The buttons are read when the preview
+    /// opens and a click reads the running editors anew, so the first button and the click name the same editor
+    /// unless another editor came to the front, or started or quit, while the preview stayed open (pinned, or under
+    /// a pointer at rest).
     private func editorChoices(_ link: CodeLink) -> [(CodeEditor, NSImage)] {
         guard Self.localFile(link) != nil else { return [] }
         let apps = NSWorkspace.shared.runningApplications

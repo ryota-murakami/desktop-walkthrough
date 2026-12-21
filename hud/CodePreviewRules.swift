@@ -253,8 +253,9 @@ struct CodeEditor {
     ]
 
     /// The supported editors among the running apps, the one used last first. CodePreviews reads the list when
-    /// a preview opens, for its buttons, and again at a click on a code link, so that the first button and the
-    /// click name the same editor.
+    /// a preview opens, for its buttons, and again at a click on a code link: the first button and the click name
+    /// the same editor unless another editor came to the front, or started or quit, while the preview stayed open
+    /// (pinned, or under a pointer at rest).
     static func running(_ ids: [String], last: String?) -> [CodeEditor] {
         var editors = supported.filter { ids.contains($0.bundleID) }
         if let index = editors.firstIndex(where: { $0.bundleID == last }) {
