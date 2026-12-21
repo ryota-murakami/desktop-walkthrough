@@ -206,16 +206,20 @@ func codeLinkTests(_ report: TestReport) {
     // Value: protects=a click on a code link opens the first editor the link's Code preview lists, and every other click
     //   opens GitHub as before: the click is for the link the page reported under the pointer, for its own file and lines
     //   (for its whole file when it names no lines: the link the manual asks for at every mention of a file), when that
-    //   file is on this Mac, the preview shows the link's code and a supported editor runs;
+    //   file is on this Mac, the preview shows the link's code and a supported editor runs; a link that carries the
+    //   values of a page's values block (its `@` header names the link's file) is the same link for the click;
     //   fails_when=a click opens an editor for a link with no local file, for a link whose preview shows a notice in place
     //   of its code (the panel says the click opens GitHub), with only TextEdit running, for a pull request, for another
     //   link than the one under the pointer (another repository at its commit, path and lines, another commit, another
     //   file at its lines), for other lines of its file, or for the URL WebKit resolved from a link with ".." that the
     //   hover reader refused (no link under the pointer); or the editor is not the first button: the last one used comes
     //   first, else VS Code, as the buttons list them; or a link to a whole file opens GitHub, or takes the click on a link
-    //   of the same file that names lines;
+    //   of the same file that names lines; or a click on a link with values opens GitHub (the whole link, its values
+    //   too, is compared with the URL clicked, which carries none);
     //   why_new=every other row names a link with lines: no case clicked a link to a whole file, which is the link the
-    //   manual asks the agent to write for each file it names, and neither W68 nor P20 clicks one;
+    //   manual asks the agent to write for each file it names, and neither W68 nor P20 clicks one; no row's link carried
+    //   values, and neither has W68's or P20's: a click that compared the whole link (CodeLink's == counts its values,
+    //   U155) passed every case;
     //   seam=none;
     //   no_claim=that the editor starts, and that a page's click reaches this function (W68 checks both)
     report.test("U488", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
@@ -236,6 +240,9 @@ func codeLinkTests(_ report: TestReport) {
             ("the only supported editor that runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit", "dev.zed.Zed"], last: "com.jetbrains.PhpStorm"), "Zed"),
             ("the link as WebKit hands it over, its path in escapes and a query added", opens("\(base)/src/board/Board.tsx?plain=1#L289-L307", under: board), "PhpStorm"),
             ("a link with a path in escapes", opens("\(base)/pages/%5Bid%5D.tsx#L3", under: parseCodeLink("\(base)/pages/[id].tsx#L3")), "PhpStorm"),
+            // Written by the coverage audit of /gstack-ship: the link under the pointer carries the values a page's
+            // values block gives it, and the URL clicked carries none
+            ("a link that carries the values of a page's values block", opens(boardUrl, under: board?.withValues([290: "count = 1"], source: .run)), "PhpStorm"),
             ("no local file", opens(boardUrl, under: board, file: nil), "GitHub"),
             ("the preview shows a notice in place of the link's code", opens(boardUrl, under: board, showsCode: false), "GitHub"),
             ("only TextEdit runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit"]), "GitHub"),
