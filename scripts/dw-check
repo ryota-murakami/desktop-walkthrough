@@ -15062,10 +15062,12 @@ rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive
 #   no_claim=what stalled AppKit at launch
 go_with_stalled_hud() {
   local result child
-  # Arrange: the stand-in never writes its own hud.pid until after dw go returns.
+  # Arrange: the stand-in never writes its own hud.pid until after dw go returns. No build: dw go's own and launch_hud's
+  # look at the program under build.lock (issue 209) both take the stand-in as this checkout's
   need() { :; }
   doctor_tools() { :; }
   hud_build() { :; }
+  hud_current() { :; }
   agent-desktop() { :; }
   owner_pid() { :; }
   window_for_tty() { :; }
