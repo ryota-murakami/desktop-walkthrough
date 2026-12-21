@@ -272,10 +272,56 @@ struct CodeEditor {
     }
 }
 
+/// The editor a click on a code link opens, or nil when the click opens the link in the browser as before.
+///
+/// Why it exists: a click on a code link of a page or a Note opened GitHub, and only a press on an editor
+/// button of the link's Code preview opened the editor. The click now takes the reader to the same editor
+/// and file. Called by {@link CodePreviews.openLinkInEditor}, which does every read (the link under the
+/// pointer, its local file, the running apps) and the opening, for the surface that asks it first
+/// ({@link Explainer.openInEditor}, {@link NotePopup.openInEditor}).
+///
+/// The click counts only for the link the page reported under the pointer, and only when the URL clicked
+/// names the same file and lines. WebKit hands over a URL with `..` already resolved, which
+/// {@link parseCodeLink} refuses as the page wrote it: without the match, a click on
+/// `blob/main/a/../b.ts` would arrive as `blob/main/b.ts`.
+///
+/// @param url - The URL clicked, as WebKit gives it.
+/// @param link - The code link the page reported under the pointer; nil when it reported none.
+/// @param localFile - That link's file on this Mac ({@link CodeLink.localFile}); nil when it has none.
+/// @param ids - The bundle ids of the running apps.
+/// @param last - The bundle id of the editor the reader used last ({@link lastCodeEditor}).
+/// @returns The first editor of the list the Code preview's buttons show ({@link CodeEditor.running}); nil
+///   when the click opens the browser: no such link, no local file, no supported editor running, or a URL
+///   that is not that link.
+func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, running ids: [String], last: String?) -> CodeEditor? {
+    guard let link, localFile != nil, let clicked = parseCodeLink(url),
+          clicked.key == link.key, clicked.lines == link.lines else { return nil }
+    return CodeEditor.running(ids, last: last).first
+}
+
 extension CodeLink {
-    /// Find the local file for the editor buttons when a preview opens and again on press.
-    /// A page may name a path inside its clone. Only dw can name a dependency elsewhere.
-    func localFile(clones: String, local: String) -> String? {
+    /// The key of this link's commit in `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, the commit
+    /// in lower case as git prints it. Nil unless the ref is a full commit: a tag or a branch moves, so no
+    /// worktree stands for it.
+    private var worktreeKey: String? {
+        guard ref.utf8.count == 40, ref.utf8.allSatisfy({ hexValue($0) != nil }) else { return nil }
+        return "\(owner)/\(repo)@\(ref.lowercased())"
+    }
+
+    /// Find the local file for the editor buttons when a preview opens, again on press, and on a click.
+    ///
+    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere. The
+    /// first table with a row for the link decides, in this order: `local.tsv` (an explicit working copy for
+    /// the file), `worktrees.tsv` (the folder of a linked worktree that has the link's commit checked out:
+    /// only for a link at a full commit), then `clones.tsv` (the clone of the repository, which may be on
+    /// another commit). A folder holds the file only inside itself, symlinks resolved.
+    ///
+    /// @param clones - The text of `explain/code/clones.tsv`: `<owner>/<repo>`, a tab and the clone's folder.
+    /// @param local - The text of `explain/code/local.tsv`: the link's key, a tab and the file.
+    /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab and the worktree's folder.
+    /// @returns The file's absolute path; nil when no table has a row, or the file is not a regular file
+    ///   inside its folder.
+    func localFile(clones: String, local: String, worktrees: String) -> String? {
         func lookup(_ rows: String, key: String) -> String? {
             for row in rows.split(separator: "\n") {
                 let fields = row.split(separator: "\t", maxSplits: 1)
@@ -288,7 +334,8 @@ extension CodeLink {
         if let dependency = lookup(local, key: key) {
             file = URL(fileURLWithPath: dependency).resolvingSymlinksInPath()
         } else {
-            guard let folder = lookup(clones, key: "\(owner)/\(repo)") else { return nil }
+            // The worktree that has the link's commit checked out holds the file the page means; the clone may be on another commit
+            guard let folder = worktreeKey.flatMap({ lookup(worktrees, key: $0) }) ?? lookup(clones, key: "\(owner)/\(repo)") else { return nil }
             let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
             file = root.appendingPathComponent(path).resolvingSymlinksInPath()
             guard file.path.hasPrefix(root.path + "/") else { return nil }

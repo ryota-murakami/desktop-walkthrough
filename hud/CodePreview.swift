@@ -1178,7 +1178,7 @@ final class CodePreviews {
             guard let data = readPlainFile(atPath: "\(explainDir)/code/\(name).tsv", maxBytes: 4_194_304) else { return "" }
             return String(decoding: data, as: UTF8.self)
         }
-        return link.localFile(clones: table("clones"), local: table("local"))
+        return link.localFile(clones: table("clones"), local: table("local"), worktrees: table("worktrees"))
     }
 
     /// A hover only reads the list and icons. No file goes to an editor until a press.
