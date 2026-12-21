@@ -206,17 +206,25 @@ extension PreviewCheck {
         return reach(within: 10) { self.hud.notePopup.panel.isVisible && self.hud.notePopup.openID == id }
     }
 
-    /// Rest the held pointer on the only link of the open Note for 0.3 s.
+    /// Rest the held pointer on the only link of the open Note for 0.3 s, once the Note's page reports that link: a
+    /// Note opened again loads its page anew.
     ///
+    /// @param lines - The lines the open Note's link names.
     /// @returns The preview that follows the pointer once it drew the link's code, or nil.
-    private func restOnTheOpenNotesLink() -> CodePreviewPanel? {
-        _ = noteAnswer("""
-          (() => {
-            const b = document.querySelector('#content a').getBoundingClientRect();
-            dwPointer(b.left + 1, b.top + 1);
-          })()
-          """)
-        guard reach({ self.previews.link?.0.path == Fixture.board.path }), let link = previews.link else { return nil }
+    private func restOnTheOpenNotesLink(_ lines: ClosedRange<Int>) -> CodePreviewPanel? {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            _ = noteAnswer("""
+              (() => {
+                const a = document.querySelector('#content a');
+                if (!a || !window.dwPointer) return;
+                const b = a.getBoundingClientRect();
+                dwPointer(b.left + 1, b.top + 1);
+              })()
+              """)
+            if reach(within: 0.5, { self.previews.link?.0.path == Fixture.board.path && self.previews.link?.0.lines == lines }) { break }
+        } while Date() < deadline
+        guard let link = previews.link, link.0.path == Fixture.board.path, link.0.lines == lines else { return nil }
         movePointerAtOnce(to: CGPoint(x: link.1.midX, y: link.1.midY))
         letTicksRun()
         advance(0.31)
@@ -313,25 +321,29 @@ extension PreviewCheck {
 
             // Act: each Note's preview pinned, then each one's editor button pressed
             keepNote("first", seq: 1, markdown: firstLink)
-            let firstPreview = restOnTheOpenNotesLink()
+            let firstPreview = restOnTheOpenNotesLink(289...307)
+            // A panel shows nothing once it is closed below: what each preview showed is read now
+            let firstLines = firstPreview?.link?.lines
             if let firstPreview { press("コードをピン留め", in: firstPreview) }
             keepNote("second", seq: 2, markdown: secondLink)
-            let secondPreview = restOnTheOpenNotesLink()
+            let secondPreview = restOnTheOpenNotesLink(10...12)
+            let secondLines = secondPreview?.link?.lines
             if let secondPreview { press("コードをピン留め", in: secondPreview) }
             let fromFirst = firstPreview.flatMap { fileItsEditorOpens($0, { started }) }
             let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
             // The first Note's pin closed and its row opened again: its link's preview, opened anew, opens its file too
             if let firstPreview { press("コードを閉じる", in: firstPreview) }
             hud.notePopup.open("first")
-            let reopened = reach(within: 5) { self.hud.notePopup.openID == "first" } ? restOnTheOpenNotesLink() : nil
+            let reopened = reach(within: 5) { self.hud.notePopup.openID == "first" } ? restOnTheOpenNotesLink(289...307) : nil
+            let reopenedLines = reopened?.link?.lines
             let fromReopened = reopened.flatMap { fileItsEditorOpens($0, { started }) }
 
             // Assert
-            expect.equal(firstPreview?.link?.lines, 289...307, "the first Note's preview")
-            expect.equal(secondPreview?.link?.lines, 10...12, "the second Note's preview")
+            expect.equal(firstLines, 289...307, "the first Note's preview")
+            expect.equal(secondLines, 10...12, "the second Note's preview")
             expect.equal(fromFirst, one, "the file the first Note's pinned preview opens")
             expect.equal(fromSecond, two, "the file the second Note's pinned preview opens")
-            expect.equal(reopened?.link?.lines, 289...307, "the preview opened again from the first Note's row")
+            expect.equal(reopenedLines, 289...307, "the preview opened again from the first Note's row")
             expect.equal(fromReopened, one, "the file that preview opens")
         }
     }
@@ -354,7 +366,7 @@ extension PreviewCheck {
             }
             let text = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
             showNote("before", markdown: text)
-            let before = restOnTheOpenNotesLink()
+            let before = restOnTheOpenNotesLink(289...307)
             let href = "https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href)"
             let box = previews.link?.1 ?? .zero
 
