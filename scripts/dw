@@ -764,17 +764,24 @@ publish_line_end_offset() {
   [ ! -e "$2" ] && [ ! -L "$2" ]
 }
 
-# The agent CLI/app can restart under the same session (model or effort change, update) with a new pid.
-# Record the current one so the HUD follows it instead of quitting with the old process.
+# Keep the pid of the owning session's Claude Code in owner.pid: the HUD follows that process (it quits 10 min after the
+# process is gone), and another session's dw end goes by it (owner_let_go). Claude Code can restart under the same
+# session (a model or effort change, an update) with a new pid, so a call of the owning session writes its own pid when
+# the one on file differs. It writes under bridge.lock, where dw go names a new owner and writes its pid and dw end
+# removes both, and only while bridge/owner still names this call's session: a dw go of another session that lands
+# after the first look keeps its own pid on file (the second review of fix/prepared-step-rest). While another dw holds
+# the lock, the write is left to the next call. Reads with the shell alone, so a call whose pid is on file starts no
+# program. Called by cmd_say, cmd_keycast, cmd_ad, cmd_explain, cmd_note, cmd_code and dw debug's attach, cookie, show
+# and resume
 note_owner() {
-  local sid pid
-  sid=$(session_id)
-  [ -n "$sid" ] || return 0
-  [ -f "$BRIDGE/owner" ] || return 0
-  [ "$(read_trimmed "$BRIDGE/owner")" = "$sid" ] || return 0
+  local walkthrough_owner="" known="" pid
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -f "$BRIDGE/owner" ] && ! walkthrough_of_another || return 0
   pid="${CLAUDE_PID:-$(owner_pid)}"
-  [ -n "$pid" ] || return 0
-  printf '%s' "$pid" > "$DW_HOME/owner.pid"
+  { IFS= read -r known < "$DW_HOME/owner.pid"; } 2>/dev/null || true
+  [ -n "$pid" ] && [ "$pid" != "$known" ] || return 0
+  hold_lock "$BRIDGE/bridge.lock" 6 0 2>/dev/null || return 0
+  if [ -f "$BRIDGE/owner" ] && ! walkthrough_of_another; then printf '%s' "$pid" > "$DW_HOME/owner.pid"; fi
+  release_lock 6
 }
 
 # The Mirror's page follows the skill: when the built page differs from the copy the HUD loads (the
