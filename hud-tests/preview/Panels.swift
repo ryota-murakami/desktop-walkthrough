@@ -189,23 +189,30 @@ extension PreviewCheck {
         //   and opens no link; the same click opens the URL as the page wrote it and starts no editor with the Code
         //   preview setting off (no link is under the pointer then, though the file is on this Mac and PhpStorm runs),
         //   with a preview that shows a notice in place of the code (its panel says the click opens GitHub), and with no
-        //   file on this Mac;
+        //   file on this Mac; with no row of local.tsv the file is the one of the worktree that worktrees.tsv names for
+        //   the link's commit, though a clone of the repository has the file too;
         //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
         //   when the click comes (the mouse-down a real click starts with, CodePreviews.mouseDown, included), the editor
         //   gets the link's own line and not the moved one, the first button of the preview is not the editor the click
         //   opens (an editor with no icon lost its button), a link with no file starts an editor, a link whose preview
-        //   shows a notice starts one, or a click starts one while the setting is off;
+        //   shows a notice starts one, a click starts one while the setting is off, or the HUD leaves worktrees.tsv unread
+        //   (another file name, or the table left out of its lookup) and the clone's file opens;
         //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
+        //   U482 hands CodeLink.localFile its rows as text and dw-check reads the rows dw writes, so no case read
+        //   worktrees.tsv through the HUD's own lookup;
         //   seam=CodePreviews.runningAppIDs lists PhpStorm alone, and CodePreviews.launchEditor, Explainer.open and
         //   NotePopup.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
         //   the HUD's click watcher calls at the first thing of a real click (the watcher is off here, as in W48); the
         //   setting is switched off through the store, as W10 does, and the pointer is brought to the link with it off;
         //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
-        //   src/status/missing.ts, whose entry in the index says that the commit has no such file;
+        //   src/status/missing.ts, whose entry in the index says that the commit has no such file; for the last act
+        //   worktrees.tsv names a folder that holds that copy and clones.tsv a folder that holds the kept file;
         //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
         //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
-        //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close)
-        report.test("W61", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, and with no file on this Mac, no code in its preview or the Code preview off opens the link as the page wrote it") { expect in
+        //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); for the last
+        //   act, that dw writes such rows of worktrees.tsv (the worktrees case of scripts/dw-check holds them: the act
+        //   writes both tables itself), and the worktree's file at a click in a Note (it clicks from the page)
+        report.test("W61", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, in the worktree that has the link's commit before the clone, and with no file on this Mac, no code in its preview or the Code preview off opens the link as the page wrote it") { expect in
             // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
             startOver()
             _ = showPage(1)
@@ -216,6 +223,10 @@ extension PreviewCheck {
             let copy = "\(scratch)/Board-moved.tsx"
             try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
             let copyPath = URL(fileURLWithPath: copy).resolvingSymlinksInPath().path
+            // For the last act: a worktree at the link's commit and a clone of the repository, each with its own Board.tsx
+            let worktreeTable = "\(explainDir)/code/worktrees.tsv", cloneTable = "\(explainDir)/code/clones.tsv"
+            let worktree = "\(scratch)/shop-worktree", clone = "\(scratch)/shop-clone"
+            let tablesBefore = [worktreeTable, cloneTable].map { ($0, FileManager.default.contents(atPath: $0)) }
             let running = previews.runningAppIDs
             previews.runningAppIDs = { ["com.jetbrains.PhpStorm"] }
             defer {
@@ -223,6 +234,12 @@ extension PreviewCheck {
                 previews.runningAppIDs = running
                 try? FileManager.default.removeItem(atPath: table)
                 try? FileManager.default.removeItem(atPath: copy)
+                // Each table as it was before the case: a file that was not there is removed
+                for (path, before) in tablesBefore {
+                    if let before { try? before.write(to: URL(fileURLWithPath: path), options: .atomic) } else { try? FileManager.default.removeItem(atPath: path) }
+                }
+                try? FileManager.default.removeItem(atPath: worktree)
+                try? FileManager.default.removeItem(atPath: clone)
                 clearNote()
                 startOver()
             }
@@ -315,6 +332,21 @@ extension PreviewCheck {
             startOver()
             let noteWithoutFile = clickInNote("click-without-file", board)
             let withoutFile = since(atNoFile)
+            // Act: still no row of local.tsv; worktrees.tsv names a folder for the link's commit and clones.tsv a folder for
+            // the repository. The worktree's Board.tsx has the three rows added, the clone's is the kept file. From the page
+            clearNote()
+            startOver()
+            for (folder, text) in [(worktree, "// one\n// two\n// three\n" + kept), (clone, kept)] {
+                try? FileManager.default.createDirectory(atPath: "\(folder)/src/board", withIntermediateDirectories: true)
+                try? text.write(toFile: "\(folder)/\(board.path)", atomically: true, encoding: .utf8)
+            }
+            try? "acme/shop@\(Fixture.commit)\t\(worktree)\n".write(toFile: worktreeTable, atomically: true, encoding: .utf8)
+            try? "acme/shop\t\(clone)\n".write(toFile: cloneTable, atomically: true, encoding: .utf8)
+            let atWorktree = marked()
+            hover(board)
+            clickInPage(board)
+            let inWorktree = since(atWorktree)
+            let movedInWorktree = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: "\(worktree)/\(board.path)").resolvingSymlinksInPath().path, line: 292)
 
             // Assert
             expect.equal(buttons, ["PhpStorm で開く"], "the first button of the preview")
@@ -329,6 +361,8 @@ extension PreviewCheck {
             expect.equal([withNotice.page, withNotice.note, withNotice.previews], [[urlOf(missing)], [urlOf(missing)], []], "what the page's click, a Note's click and the preview's header opened for that link")
             expect.equal(withoutFile.editors, [], "editors started by a click with no file on this Mac")
             expect.equal([withoutFile.page, withoutFile.note, withoutFile.previews], [[urlOf(board)], [urlOf(board)], []], "what the page's click, a Note's click and the preview's header opened with no file")
+            expect.equal(inWorktree.editors, [movedInWorktree], "the editor, the file and the line of a start from the page with a row of worktrees.tsv, while a clone has the file too: the worktree's file, where the linked row 289 is three rows lower")
+            expect.equal([inWorktree.page, inWorktree.note, inWorktree.previews], [[], [], []], "links opened in the browser while the worktree had the file (page, Note, preview header)")
         }
     }
 
