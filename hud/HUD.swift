@@ -562,6 +562,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// activating the scratch HUD, which would take the keyboard from the user's app. Read by
     /// {@link HUD.updateTypingFlag} and {@link HUD.toggleHidden}.
     lazy var mirrorIsKey: () -> Bool = { [unowned self] in self.mirror.isKeyWindow }
+    /// Whether the window server reports the Status bar visible: a refresh leaves a visible bar where it is while the
+    /// user types (issue 108), and raises one it reports covered.
+    ///
+    /// Why it is a property: on hosted Macs the window server at times never reports a window of a HUD that just
+    /// started as visible, though nothing covers it (issue 168); the acting check's W185 then reads the window list and
+    /// stands in for the report.
+    lazy var barReportedVisible: () -> Bool = { [unowned self] in self.panel.occlusionState.contains(.visible) }
     /// Mirror visibility consults this on each refresh. The acting check can keep the chat in front without activating it.
     lazy var isClaudeInFront: () -> Bool = { [unowned self] in self.chatWindowIsFrontmost() }
     /// When the draft in the Mirror's input lost the keyboard, on {@link HUD.actingClock} (issue 77).
@@ -1442,7 +1449,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // Keep a visible bar in place during typing and delivery unless a card can cover it.
         let sendingPrompt = pendingInput?.isPrompt == true && pendingInput?.done == nil
         let cardCoversBar = askPanel.isVisible && panel.frame.intersects(askPanel.frame)
-        if (!sendingPrompt && draftHold != .typing) || !panel.isVisible || !panel.occlusionState.contains(.visible)
+        if (!sendingPrompt && draftHold != .typing) || !panel.isVisible || !barReportedVisible()
             || cardCoversBar || settingsCard.isOpen {
             panel.orderFrontRegardless()
         }

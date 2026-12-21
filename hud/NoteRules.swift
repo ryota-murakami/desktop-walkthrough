@@ -132,6 +132,59 @@ enum NoteRule {
     }
 }
 
+/// What the HUD told `dw note` of a Note in its shown file (`note-shown.json`, `<id>-shown.json`): the panel's
+/// frame and whether the Note's text fits in its page.
+struct NoteShownReport: Equatable {
+    let frame: CGRect
+    let whole: Bool
+}
+
+/// The reports of the Notes on screen that went into their shown files.
+///
+/// Why it exists: a report is written only when it differs from the one the file holds, as a write into the
+/// kept Notes' folder makes the HUD read that folder again. `dw note` prints the frame and `dw pause` reads the
+/// fit, so the file must hold the newest report: a report counts as in the file only once its write succeeded
+/// (issue 177). Owned by {@link NotePopup}, which hands each report to {@link NoteShownLog.report} with the
+/// write itself, and asks {@link NoteShownLog.pending} on every refresh tick.
+struct NoteShownLog {
+    /// The last report of each Note that counts as in its file, by id.
+    private var written: [String: NoteShownReport] = [:]
+    /// The newest report of each Note, written or not, by id.
+    private var newest: [String: NoteShownReport] = [:]
+
+    /// Write `next` for Note `id` unless it is the last report and the file is there.
+    ///
+    /// @param next - The report as the panel stands now.
+    /// @param id - The Note's id.
+    /// @param fileExists - Whether the Note's shown file is there.
+    /// @param write - Writes the file; true when the write succeeded.
+    /// @returns Whether a write was asked for.
+    @discardableResult
+    mutating func report(_ next: NoteShownReport, of id: String, fileExists: Bool, write: () -> Bool) -> Bool {
+        // The newest report, also one the file already holds: a failed write before it is no longer pending
+        newest[id] = next
+        // A file that went holds no report: the next one is written, and stays pending until a write succeeds
+        if !fileExists { written[id] = nil }
+        guard written[id] != next else { return false }
+        // Only a write that succeeded puts the report in the file: one that failed stays pending for the next tick
+        if write() { written[id] = next }
+        return true
+    }
+
+    /// The newest report of Note `id` when its file does not hold it (its write failed): {@link NotePopup.refresh}
+    /// reports it again on the next tick. Nil when the file holds the newest report.
+    func pending(of id: String) -> NoteShownReport? {
+        guard let last = newest[id], written[id] != last else { return nil }
+        return last
+    }
+
+    /// Forget a Note that is no longer a row of the panel.
+    mutating func forget(_ id: String) {
+        written[id] = nil
+        newest[id] = nil
+    }
+}
+
 /// The rectangle of a selection a JetBrains editor paints, read from a capture of its window, where
 /// the IDE answers nothing to accessibility (issue 76).
 ///

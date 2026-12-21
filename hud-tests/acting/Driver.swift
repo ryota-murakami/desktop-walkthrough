@@ -5,8 +5,9 @@ import AppKit
 
 /// Let the HUD's own timers, layout and drawing run for a while.
 ///
-/// Why it exists: the check and the HUD share one thread. The check never calls the HUD's refresh
-/// itself; it waits here while the HUD's timers do their work, as they do in a walkthrough.
+/// Why it exists: the check and the HUD share one thread. The check waits here while the HUD's
+/// timers do their work, as they do in a walkthrough; a case that needs a refresh at a set point
+/// calls the HUD's refresh itself.
 ///
 /// @param seconds - How long to run the run loop, on the real clock.
 func spin(_ seconds: TimeInterval) {

@@ -14,7 +14,7 @@
 # references/developing.md, "Checks for the code preview", says what P1 to P4, P15, P20 and S0 to S5 / N0 to N4 cover.
 # P20 is the case that clicks a code link with the real pointer, in an Explainer page and in a Note, and wants the
 # editor started: a real click begins with the mouse-down that the HUD hears first. scripts/hud-preview-check clicks
-# with the page's own click() after calling CodePreviews.mouseDown() itself (W61, W48), so the window server's
+# with the page's own click() after calling CodePreviews.mouseDown() itself (W68, W48), so the window server's
 # mouse-down is no part of it. In this check the editor launcher and the browser openers only record what they are
 # asked: no editor starts and no browser opens.
 #

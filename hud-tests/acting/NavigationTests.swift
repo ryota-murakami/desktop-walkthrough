@@ -197,6 +197,21 @@ extension ActingCheck {
             expect.equal(next?.isEnabled, false, "no fourth page")
             hud.explainer.setProgress(read: 2, total: 2, animated: false)
             expect.equal(labels(panel).contains("✓ 2/2"), true, "all read")
+            // The only page, which lacks its libraries: the next move the table names is a control the panel
+            // offers there (issue 177)
+            publish(explainIndexPath, #"{"current":1,"pages":[{"n":1,"title":"注文履歴","file":"pages/1.html"}]}"#)
+            hud.refresh()
+            hud.explainer.show(1)
+            expect.equal(reach { self.labels(panel).contains("1/1") }, true, "the only page")
+            expect.equal(reach { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true,
+                         "the only page says why it shows the Markdown")
+            expect.equal(next?.isEnabled, false, "no next page on the only page")
+            var named: String?
+            if let row = NavigationRule.states(.explainer).first(where: { $0.id == "librariesMissingLast" }),
+               case let .control(_, name) = row.next { named = name }
+            let control = views(panel.contentView).compactMap { $0 as? NSButton }.first { named != nil && $0.accessibilityLabel() == named }
+            expect.equal(named, "解説を閉じる", "the move the table names for the only page")
+            expect.equal(control?.isEnabled, true, "that control, on the panel and enabled")
             settings.set("explain.visible", 0)
             hud.refresh()
             expect.equal(panel.isVisible, false, "closed")

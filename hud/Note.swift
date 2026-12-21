@@ -268,10 +268,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private(set) var headers: [String: NoteRowHeader] = [:]
     /// Height of each Note's page in points, once its page reported it.
     private var heights: [String: CGFloat] = [:]
-    /// The frame last written to each Note's shown file: the same frame is not written again (a write
-    /// into the kept Notes' folder makes the HUD read it again).
-    private var lastShown: [String: NSRect] = [:]
-    private var lastWhole: [String: Bool] = [:]
+    /// The report last written to each Note's shown file ({@link NoteShownLog}).
+    private var shownLog = NoteShownLog()
     /// True from a Note's arrival until it is placed beside its anchor.
     private var placesBesideAnchor = false
     /// The Note that arrived and is not on screen yet: its first moment on screen goes into the timing log.
@@ -372,6 +370,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
         showOrHide()
         pointer.checkPresence()
+        // A report whose write failed goes again: dw pause reads the fit from the file
+        if let open = openID, let report = shownLog.pending(of: open) { reportShown(report.frame) }
     }
 
     /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
@@ -452,8 +452,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             headers[id]?.removeFromSuperview()
             headers[id] = nil
             heights[id] = nil
-            lastShown[id] = nil
-            lastWhole[id] = nil
+            shownLog.forget(id)
         }
         for (index, row) in rows.enumerated() {
             let header = headers[row.id] ?? makeHeader(row.id)
@@ -807,12 +806,10 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
               let page = rowFrames(in: f.size).page else { return }
         // The page reports its text height in points after zoom. Only vertical clipping matters.
         let whole = content <= page.height + 1
-        guard lastShown[open] != f || lastWhole[open] != whole || !exists(held.shownPath) else { return }
-        lastShown[open] = f
-        lastWhole[open] = whole
-        let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height], "whole": whole]
-        if let data = try? JSONSerialization.data(withJSONObject: report) {
-            try? data.write(to: URL(fileURLWithPath: held.shownPath), options: .atomic)
+        shownLog.report(NoteShownReport(frame: f, whole: whole), of: open, fileExists: exists(held.shownPath)) {
+            let report: [String: Any] = ["id": open, "frame": [f.minX, f.minY, f.width, f.height], "whole": whole]
+            guard let data = try? JSONSerialization.data(withJSONObject: report) else { return false }
+            return (try? data.write(to: URL(fileURLWithPath: held.shownPath), options: .atomic)) != nil
         }
     }
 }

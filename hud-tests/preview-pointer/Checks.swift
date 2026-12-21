@@ -120,7 +120,7 @@ final class PointerPreviewCheck {
         previews.open = { [unowned self] in self.headerOpened.append($0.absoluteString) }
         explainer.open = { [unowned self] in self.pageOpened.append($0.absoluteString) }
         hud.notePopup.openLink = { [unowned self] in self.noteOpened.append($0.absoluteString) }
-        previews.launchEditor = { [unowned self] editor, file, line in
+        previews.startEditor = { [unowned self] editor, file, line in
             self.launched.append(EditorLaunch(editor: editor.name, file: file, line: line))
             return true
         }
@@ -553,15 +553,15 @@ final class PointerPreviewCheck {
         //   fails_when=the mouse-down clears the link under the pointer before the click is decided
         //   (CodePreviews.mouseDown), so that every real click opens GitHub, or a surface opens the browser as well as
         //   the editor or instead of it, or the editor gets the link's own line and not the moved one;
-        //   why_new=W61 clicks a link with the page's own click() and a Note's, with no mouse-down before it: a change
+        //   why_new=W68 clicks a link with the page's own click() and a Note's, with no mouse-down before it: a change
         //   that made every real click open GitHub left every case green;
         //   seam=the real pointer (CGEvent at the HID event tap, over the inert backdrop) rests on the link until the HUD
-        //   holds it and shows its preview, then clicks (RealPointer.click); CodePreviews.runningAppIDs lists PhpStorm
-        //   alone, and CodePreviews.launchEditor, Explainer.open, NotePopup.openLink and CodePreviews.open only record
+        //   holds it and shows its preview, then clicks (RealPointer.click); CodePreviews.runningApps lists PhpStorm
+        //   alone, and CodePreviews.startEditor, Explainer.open, NotePopup.openLink and CodePreviews.open only record
         //   what they were given (holdBackLinksAndEditors); local.tsv names a copy of the kept Board.tsx with three rows
         //   added at its top;
         //   no_claim=that an editor starts or that PhpStorm is installed (the launcher only records), and the clicks that
-        //   open GitHub: with the Code preview off, with no file on this Mac and with a notice in place of the code (W61)
+        //   open GitHub: with the Code preview off, with no file on this Mac and with a notice in place of the code (W68)
         report.test("P20", "a click of the real pointer on a code link starts the editor at the matched line from an Explainer page and from a Note, and opens no link") { expect in
             // Arrange: PhpStorm runs, and local.tsv names the kept Board.tsx with three rows added at its top
             resetState()
@@ -571,10 +571,10 @@ final class PointerPreviewCheck {
             try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
             try? "acme/shop@\(PointerFixture.commit):\(PointerFixture.boardPath)\t\(copy)\n".write(toFile: table, atomically: true, encoding: .utf8)
             let moved = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: copy).resolvingSymlinksInPath().path, line: 292)
-            let running = previews.runningAppIDs
-            previews.runningAppIDs = { ["com.jetbrains.PhpStorm"] }
+            let running = previews.runningApps
+            previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil })] }
             defer {
-                previews.runningAppIDs = running
+                previews.runningApps = running
                 try? FileManager.default.removeItem(atPath: table)
                 try? FileManager.default.removeItem(atPath: copy)
                 clearNote()

@@ -307,6 +307,27 @@ func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, shows
     return CodeEditor.running(ids, last: last).first
 }
 
+/// The table of `--local` pairs that a Note or an Explainer page gave, under `explain/code/`: `local/<origin>`, for
+/// an origin of the form `dw` writes (`note-<id>`, `page-<n>`, issue 176). Nil for any other text, so a name from a
+/// page or a file can name no other path.
+///
+/// @param origin - Where a preview's link was read: `note-` and the Note's id, or `page-` and the page's number.
+/// @returns The table's name without `.tsv`, or nil.
+///
+/// @example
+/// ```swift
+/// codeLocalTable(origin: "note-1797835068-13063-16893") // "local/note-1797835068-13063-16893"
+/// codeLocalTable(origin: "page-3/../x")                 // nil
+/// ```
+func codeLocalTable(origin: String) -> String? {
+    let parts = origin.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+    guard parts.count == 2, !parts[1].isEmpty else { return nil }
+    let id = parts[1]
+    let isNote = parts[0] == "note" && id.count <= 64 && id.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" }
+    let isPage = parts[0] == "page" && id.count <= 9 && id.allSatisfy { $0.isASCII && $0.isNumber }
+    return isNote || isPage ? "local/\(origin)" : nil
+}
+
 extension CodeLink {
     /// The key of this link's commit in `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, the commit
     /// in lower case as git prints it. Nil unless the ref is a full commit: a tag or a branch moves, so no
@@ -318,8 +339,9 @@ extension CodeLink {
 
     /// Find the local file for the editor buttons when a preview opens, again on press, and on a click.
     ///
-    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere. A row of
-    /// `local.tsv` (an explicit working copy for the file) decides alone. Without one, the first folder that
+    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere: the Note or
+    /// page the link was read from first (`own`, issue 176), then the last pair given for the file (`local`). Such
+    /// a row (an explicit working copy for the file) decides alone. Without one, the first folder that
     /// gives the file decides, in this order: the folder of a linked worktree that has the link's commit
     /// checked out (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository
     /// (`clones.tsv`), which may be on another commit. A folder gives the file only when it is a regular
@@ -329,8 +351,11 @@ extension CodeLink {
     /// @param clones - The text of `explain/code/clones.tsv`: `<owner>/<repo>`, a tab and the clone's folder.
     /// @param local - The text of `explain/code/local.tsv`: the link's key, a tab and the file.
     /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab and the worktree's folder.
+    ///   Empty when no worktree was listed.
+    /// @param own - The text of the table of the Note or page the link was read from ({@link codeLocalTable}): the
+    ///   link's key, a tab and the file. Empty when that Note or page gave no pair.
     /// @returns The file's absolute path; nil when no table has a row, or no folder gives the file.
-    func localFile(clones: String, local: String, worktrees: String) -> String? {
+    func localFile(clones: String, local: String, worktrees: String = "", own: String = "") -> String? {
         func lookup(_ rows: String, key: String) -> String? {
             for row in rows.split(separator: "\n") {
                 let fields = row.split(separator: "\t", maxSplits: 1)
@@ -345,7 +370,7 @@ extension CodeLink {
             return (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? file.path : nil
         }
 
-        if let dependency = lookup(local, key: key) { return regularFile(URL(fileURLWithPath: dependency)) }
+        if let dependency = lookup(own, key: key) ?? lookup(local, key: key) { return regularFile(URL(fileURLWithPath: dependency)) }
         // The worktree that has the link's commit checked out holds the file the page means; the clone may be on another commit, so it is asked only when the worktree gives none
         let folders = [worktreeKey.flatMap { lookup(worktrees, key: $0) }, lookup(clones, key: "\(owner)/\(repo)")].compactMap { $0 }
         for folder in folders {

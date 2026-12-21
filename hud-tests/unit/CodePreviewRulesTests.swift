@@ -1,5 +1,5 @@
 // Unit tests of hud/CodePreviewRules.swift: which link is a code link and what it opens (U26 to U29),
-// which editor opens it and from which file (U480 to U482), which editor a click on it opens (U484),
+// which editor opens it and from which file (U480 to U482), which editor a click on it opens (U488),
 // what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45), which rows it opens on
 // (U46 to U49), its size (U50 to U54), its place beside the explainer (U55 to U64), the rarer cases of a
 // pointer at rest (U65 to U68), which box of a link is taken from a page's message (U69 and U70), a
@@ -200,10 +200,10 @@ func codeLinkTests(_ report: TestReport) {
     //   first, else VS Code, as the buttons list them; or a link to a whole file opens GitHub, or takes the click on a link
     //   of the same file that names lines;
     //   why_new=every other row names a link with lines: no case clicked a link to a whole file, which is the link the
-    //   manual asks the agent to write for each file it names, and neither W61 nor P20 clicks one;
+    //   manual asks the agent to write for each file it names, and neither W68 nor P20 clicks one;
     //   seam=none;
-    //   no_claim=that the editor starts, and that a page's click reaches this function (W61 checks both)
-    report.test("U484", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
+    //   no_claim=that the editor starts, and that a page's click reaches this function (W68 checks both)
+    report.test("U488", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
         // Arrange
         let boardUrl = "\(base)/src/board/Board.tsx#L289-L307"
         let board = parseCodeLink(boardUrl)
@@ -241,6 +241,52 @@ func codeLinkTests(_ report: TestReport) {
         ]
         // Assert
         for row in rows { expect.equal(row.found, row.expected, row.what) }
+    }
+
+    // Value: protects=issue 176: a link opens its Note's or page's own --local file, else the last pair, else the clone,
+    //   also past a table without it; only dw's origins name tables;
+    //   fails_when=the last pair of any Note wins over the Note's own, a table without the link hides the last pair and the
+    //   clone, or a text with a path names a table;
+    //   why_new=W62's Notes give a pair for their only link, so no case had a table without the link (a Note linking its
+    //   app's code and a --local dependency);
+    //   seam=none;
+    //   no_claim=what dw writes (scripts/dw-check) and a press on a preview (W62); files of a temporary folder stand in
+    //   for the cache
+    report.test("U485", "a Note's or page's own --local file comes before the last one given and before the clone") { expect in
+        // Arrange
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let clone = base.appendingPathComponent("shop")
+        let source = clone.appendingPathComponent("a.swift")
+        let givenByTheNote = base.appendingPathComponent("one/a.swift")
+        let givenLast = base.appendingPathComponent("two/a.swift")
+        defer { try? files.removeItem(at: base) }
+        for file in [source, givenByTheNote, givenLast] {
+            try? files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? "a".write(to: file, atomically: true, encoding: .utf8)
+        }
+        let link = CodeLink(owner: "acme", repo: "shop", ref: "v1", path: "a.swift", lines: nil)
+        let clones = "acme/shop\t\(clone.path)\n"
+        let last = "acme/shop@v1:a.swift\t\(givenLast.path)\n"
+        let own = "acme/shop@v1:a.swift\t\(givenByTheNote.path)\n"
+        // The Note's table names only its other link, a dependency it gave a --local file for
+        let ownForItsOtherLink = "acme/shop@v1:vendor/b.swift\t\(givenByTheNote.path)\n"
+        // Act
+        let fromItsOwn = link.localFile(clones: clones, local: last, own: own)
+        let fromTheLast = link.localFile(clones: clones, local: last, own: "")
+        let fromTheClone = link.localFile(clones: clones, local: "", own: "")
+        let fromTheLastPastItsTable = link.localFile(clones: clones, local: last, own: ownForItsOtherLink)
+        let fromTheClonePastItsTable = link.localFile(clones: clones, local: "", own: ownForItsOtherLink)
+        // Assert
+        expect.equal(fromItsOwn, givenByTheNote.path, "a Note that gave its own file")
+        expect.equal(fromTheLast, givenLast.path, "a Note that gave none")
+        expect.equal(fromTheClone, source.path, "no --local file at all")
+        expect.equal(fromTheLastPastItsTable, givenLast.path, "a Note that gave a file for its other link only")
+        expect.equal(fromTheClonePastItsTable, source.path, "a Note that gave a file for its other link only, and no last pair")
+        expect.equal(codeLocalTable(origin: "note-1797835068-13063-16893"), "local/note-1797835068-13063-16893", "a Note's table")
+        expect.equal(codeLocalTable(origin: "page-3"), "local/page-3", "a page's table")
+        expect.equal(["page-3/../x", "note-a b", "note-", "page-x", "page-1234567890", "local", "../note-1", "note-ａ"].compactMap(codeLocalTable), [],
+                     "texts dw does not write")
     }
 
     // Value: protects=the HUD reads every link of the shared list as the list says: 27 code links with their
