@@ -6517,6 +6517,48 @@ if [ "$code" = 0 ] && [ "$out" = "1|marked|not saved|1|no mark|saved" ]; then
 else
   fail "dw record after dw end while another dw holds the Record's lock (exit $code): '$out'"
 fi
+# Value (CodeRabbit's review of #213): protects=issue 169: after dw end, while the page of an ended dw explain waits
+#   for dw record (its save failed and kept the mark), dw explain and dw explain --rebuild change nothing, so the
+#   next dw record still saves that page into the Record it was shown for; fails_when=either command goes on: the
+#   rebuild gives the page a build without the mark's id, a new page takes the mark away, and dw record then saves
+#   nothing and refuses the name; why_new=the case above runs dw record alone between its two tries;
+#   seam=the Record's pages folder made read-only (chmod 555) for cmd_explain --rebuild or cmd_explain of a new page,
+#   then writable again for cmd_record; no_claim=what the reader does with the stop
+kept_mark_holds_the_panel() {
+  local first
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  rm -f "$DW_HOME/record_dir"
+  printf '# 次のページ\n\n本文\n' > "$DW_HOME/next.md"
+  chmod 555 "$1/pages"
+  # Act: the command while the Record cannot take the page, then dw record once it can
+  case "$2" in
+    rebuild) ( cmd_explain --rebuild ) > /dev/null 2>&1 ;;
+    page) ( cmd_explain "$DW_HOME/next.md" ) > /dev/null 2>&1 ;;
+  esac
+  first="$?|$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
+  if explain_page_matches_build 3 build-3 && [ ! -e "$EXPLAIN/pages/004.md" ]; then
+    first="$first|panel kept"
+  else
+    first="$first|panel changed"
+  fi
+  chmod 755 "$1/pages"
+  cmd_record "$(basename "$1")" > /dev/null 2>&1
+  printf '%s|%s|%s' "$first" "$?" "$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')"
+}
+kept_seen=""
+for kept_case in rebuild page; do
+  dir=$(two_page_record "kept-mark-$kept_case")
+  DW_HOME="$scratch/kept-mark-$kept_case" in_dw kept_mark_holds_the_panel "$dir" "$kept_case"
+  chmod 755 "$dir/pages"
+  kept_seen="$kept_seen $kept_case=$code:$out"
+done
+# Assert
+if [ "$kept_seen" = " rebuild=0:1|marked|panel kept|1|saved page=0:1|marked|panel kept|1|saved" ]; then
+  pass "after dw end, while the page of an ended dw explain waits for dw record, dw explain and dw explain --rebuild change nothing, and dw record then saves the page"
+else
+  fail "dw explain and dw explain --rebuild while a page waits for dw record:$kept_seen"
+fi
 # Value: protects=the record after a dw explain was ended before its page took its place in the panel, and a page
 #   of the record that was changed after the mark; fails_when=the text of a build the panel never showed is saved
 #   under the title the panel lists, or a later change of the record's page is written over;
