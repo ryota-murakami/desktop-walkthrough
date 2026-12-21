@@ -1223,6 +1223,43 @@ else
   fail "dw go with a refused name: $go_refusals of 5 refused, two words exit $code: $out"
 fi
 
+# Value: protects=issue 210: the Fix lines of the folder check give the record's name as one shell word (dw go
+#   'Demo Walkthrough'); dw record keeps the spelling the record being recorded has when the name spells its folder
+#   another way (recording into demo, dw record Demo), so the retry dw explain … --record demo dw prints stays good;
+#   after dw end, dw record on the walkthrough's own Record names dw go as the way back into it;
+#   fails_when=the Fix line prints the name unquoted (dw go Demo Walkthrough runs dw go on two words), record_dir takes
+#   the other spelling, or the line after dw end says the Record holds another walkthrough's pages;
+#   seam=none (record_dir removed as dw end removes it, last_record kept); no_claim=a file system that tells the two
+#   spellings apart (not this Mac's)
+record_name_lines() {
+  local spaced="Demo Walkthrough"
+  # Arrange: a whole Record named with a space, and a walkthrough that records into demo
+  two_page_record "$spaced" > /dev/null
+  mkdir -p "$RECORDS/demo/pages"
+  printf '# 記録：demo\n' > "$RECORDS/demo/journal.md"
+  printf '# 一枚目\n' > "$RECORDS/demo/pages/01-一枚目.md"
+  printf '%s' "$RECORDS/demo" > "$DW_HOME/record_dir"
+  printf '%s' "$RECORDS/demo" > "$DW_HOME/last_record"
+  # Act
+  record_folder_taken "$spaced" start 2>&1
+  cmd_record Demo > /dev/null 2>&1
+  printf '%s|%s\n' "$?" "$(cat "$DW_HOME/record_dir")"
+  rm -f "$DW_HOME/record_dir"
+  cmd_record demo 2>&1 > /dev/null
+  printf '%s\n' "$?"
+}
+DW_HOME="$scratch/record-names" DW_CONFIG="$scratch/record-names-config" in_dw record_name_lines
+name_records="$scratch/record-names-config/walkthroughs"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "dw start: $name_records/Demo Walkthrough is a Record with pages. Fix: run dw go 'Demo Walkthrough' to take it up, or use another name.
+0|$name_records/demo
+dw record: $name_records/demo is the Record of the walkthrough that ended. Fix: run dw go 'demo' to take it up, or choose another name (dw records lists the names in use).
+1" ]; then
+  pass "the folder check quotes the name in its Fix lines, dw record keeps the spelling of the record it names again, and after dw end it names dw go for the walkthrough's own Record"
+else
+  fail "the folder check's lines and dw record's spelling (exit $code): '$out'"
+fi
+
 # Value: protects=a Record's pages: dw go and a start under a name start nothing in a folder that holds pages and
 #   no journal;
 #   fails_when=the missing journal alone makes the folder a new Record, and the first page written there takes the
