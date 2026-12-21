@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type RefCallback } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefCallback } from 'react'
 
 /** How close to the bottom, in pixels, still counts as being at the bottom. */
 const BOTTOM_TOLERANCE_PX = 4
@@ -173,11 +173,19 @@ export type StickToBottomHandle = {
  * bottom, switching Sessions, or calling {@link scrollToBottom} pins it again. Used by {@link App} on
  * the transcript's scroll container.
  *
+ * @param onResize - Called after the pin followed a change of the container's or its content's size, the
+ *   window's or the page's visibility: such a change can leave the reader at the bottom with no scroll event
+ *   (a container that grows while scrolled to the top keeps its scroll position).
  * @returns A ref callback for the scroll container and stable `follow`/`pin` callbacks for layout effects.
  */
-export function useStickToBottom(): StickToBottomHandle {
+export function useStickToBottom(onResize?: () => void): StickToBottomHandle {
   const cleanupRef = useRef<(() => void) | undefined>(undefined)
   const pinRef = useRef<{ follow: () => void; pin: () => void } | null>(null)
+  const onResizeRef = useRef(onResize)
+
+  useLayoutEffect(() => {
+    onResizeRef.current = onResize
+  })
 
   useEffect(() => () => cleanupRef.current?.(), [])
 
@@ -215,19 +223,25 @@ export function useStickToBottom(): StickToBottomHandle {
     pinRef.current = handle
     activePins.add(pinNow)
 
+    // A change of size can leave the reader at the bottom without a scroll event: the caller hears it after the pin
+    const resized = () => {
+      controller.onResize()
+      onResizeRef.current?.()
+    }
+
     container.addEventListener('scroll', controller.onScroll, { passive: true })
     // Window resize runs before the frame's scroll step without re-pinning an unpinned reader on reflow
-    window.addEventListener('resize', controller.onResize, { passive: true })
+    window.addEventListener('resize', resized, { passive: true })
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        controller.onResize()
+        resized()
         scheduleFollow()
       }
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
 
-    const observer = new ResizeObserver(controller.onResize)
+    const observer = new ResizeObserver(resized)
     // The content element can be replaced (the empty notice gives way to the transcript, or a new Session): watch the new one
     const watch = () => {
       observer.disconnect()
@@ -242,7 +256,7 @@ export function useStickToBottom(): StickToBottomHandle {
     cleanupRef.current = () => {
       if (rafId !== undefined) cancelAnimationFrame(rafId)
       container.removeEventListener('scroll', controller.onScroll)
-      window.removeEventListener('resize', controller.onResize)
+      window.removeEventListener('resize', resized)
       document.removeEventListener('visibilitychange', onVisibilityChange)
       observer.disconnect()
       replacement.disconnect()

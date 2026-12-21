@@ -1,5 +1,5 @@
 import type { TranscriptDocument } from '@dw/protocol'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { AnswersArea, withPrompts } from './answers/AnswersArea'
 import { LiveArea } from './live/LiveArea'
@@ -51,8 +51,17 @@ export function App() {
   const transcript = useTranscript()
   const live = useLive()
   const answers = useAnswers()
-  const { ref: scrollRef, follow, pin } = useStickToBottom()
+  // What is drawn: the Transcript's Rows with the Input box's Prompts, less the plugin's echo of each
+  const rows = useMemo(() => withPrompts(transcript?.rows ?? [], answers), [transcript, answers])
   const element = useRef<HTMLDivElement | null>(null)
+  const [newRows, setNewRows] = useState(false)
+  const animation = useRef<number | null>(null)
+  // The way to new Rows goes once the reader is at the bottom, by a scroll or a change of size; a return that runs
+  // takes it away itself at its end
+  const clearAtBottom = useCallback(() => {
+    if (animation.current === null && element.current && isAtBottom(element.current)) setNewRows(false)
+  }, [])
+  const { ref: scrollRef, follow, pin } = useStickToBottom(clearAtBottom)
   const attach = useCallback(
     (node: HTMLDivElement | null) => {
       element.current = node
@@ -60,8 +69,6 @@ export function App() {
     },
     [scrollRef],
   )
-  const [newRows, setNewRows] = useState(false)
-  const animation = useRef<number | null>(null)
   const cancelReturn = useCallback(() => {
     if (animation.current !== null) cancelAnimationFrame(animation.current)
     // A Session change can interrupt the return. The next manual scroll must still clear the button.
@@ -81,7 +88,9 @@ export function App() {
       pin()
       return
     }
-    // Streaming edits can grow a Row without adding one. Compare IDs even when old Rows dropped.
+    // Streaming edits can grow a Row without adding one, and withPrompts() takes out the plugin's echo of a Prompt
+    // that is drawn already: compare the ids of the Rows drawn before and now, under the same Answers, even when
+    // old Rows dropped
     if (
       previous &&
       transcript &&
@@ -89,10 +98,10 @@ export function App() {
       element.current &&
       !isAtBottom(element.current)
     ) {
-      const ids = new Set(previous.rows.map((row) => row.id))
-      if (transcript.rows.some((row) => !ids.has(row.id))) setNewRows(true)
+      const drawn = new Set(withPrompts(previous.rows, answers).map((row) => row.id))
+      if (rows.some((row) => !drawn.has(row.id))) setNewRows(true)
     }
-  }, [transcript, pin, cancelReturn])
+  }, [transcript, answers, rows, pin, cancelReturn])
 
   // Rejoin the Transcript after the reader requests it, in 200 ms
   const reveal = useCallback(() => {
@@ -118,6 +127,9 @@ export function App() {
   useEffect(() => {
     const end = (event: KeyboardEvent) => {
       if (!newRows || event.key !== 'End' || event.defaultPrevented) return
+      // With a modifier End is the page's (Shift+End extends a selection), and in the Answers area it scrolls the Answer
+      if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.target instanceof Element && event.target.closest('.answers')) return
       event.preventDefault()
       reveal()
     }
@@ -131,16 +143,10 @@ export function App() {
   return (
     <div className="mirror">
       <div className="mirror-transcript">
-        <div
-          ref={attach}
-          className="mirror-scroll"
-          onScroll={(event) => {
-            if (newRows && animation.current === null && isAtBottom(event.currentTarget)) setNewRows(false)
-          }}
-        >
+        <div ref={attach} className="mirror-scroll" onScroll={clearAtBottom}>
           {/* The first child is what grows; the scroll hook watches it */}
           {transcript || answers?.prompts.length ? (
-            <Transcript key={transcript?.sessionId} rows={withPrompts(transcript?.rows ?? [], answers)} />
+            <Transcript key={transcript?.sessionId} rows={rows} />
           ) : (
             <p className="mirror-empty dim dim-inactive">Waiting for the session…</p>
           )}
