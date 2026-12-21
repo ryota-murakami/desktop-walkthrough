@@ -1607,7 +1607,8 @@ panel_page_title() {
 # The mark of the page that dw explain is putting into the panel and then into the record: its number, the id of
 # its build and the record's folder, one a line. cmd_explain writes it under the explainer's lock before the page
 # is built and removes it once the record took the page, or said that it could not. A dw explain that is ended in
-# between (Stop on a prepared page, Ctrl-C) leaves it, and record_pending_page saves that page
+# between (Stop on a prepared page, Ctrl-C) leaves it, and record_pending_page saves that page (after dw end it keeps
+# the mark of a save that failed, for the next dw record)
 EXPLAIN_PENDING="$EXPLAIN/.recording"
 
 # Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
@@ -1619,8 +1620,9 @@ EXPLAIN_PENDING="$EXPLAIN/.recording"
 # - The record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
 # The title is the one that build's page holds: the index can still list the title of before.
 # One attempt: the mark goes when the save ends, saved or not, and a page the record could not take is named with
-# the command that records it, as dw explain names it for a page of its own (status 1). A save that is itself
-# ended leaves the mark for the next call.
+# the command that records it, as dw explain names it for a page of its own (status 1). After dw end (no record is
+# being recorded) that command would be refused, so a save that fails keeps the mark and names dw record, which tries
+# again. A save that is itself ended leaves the mark for the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
 # is gone, and cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record
 record_pending_page() {
