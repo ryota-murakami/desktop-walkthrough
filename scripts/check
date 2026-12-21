@@ -239,7 +239,8 @@ macos26_dark_mode_only() {
 #   since the base (its message or any line of its diff) and no tracked path holds a name of the owner's other
 #   projects, listed one a line in a file outside the repository, DW_PRIVATE_NAMES
 #   (~/.config/desktop-walkthrough/private-names.txt), each matched as written, letter case aside (outside ASCII too,
-#   under any locale); the step names a file and a line, a commit by its hash and a count of paths, never a name;
+#   under any locale); the step names a file and a line, a commit by its hash, and a count of paths with the command
+#   that lists them, never a name;
 #   fails_when=a name passes in a file, in the index alone, in a commit a later one takes out, in a commit message or
 #   in a path; a list that cannot be read, a tree that is no git repository, a tracked file git grep cannot read or a
 #   git command that fails passes; or the step prints a line, a path or an error of git's that holds a name;
@@ -286,7 +287,8 @@ private_names() {
   fi
   paths=$(NAMES="$tmp/names" perl -MEncode -ne "$named"' chomp; $count++ if named($_); END { print $count + 0 }' \
     "$tmp/paths")
-  [ "$paths" = 0 ] || echo "tracked paths that hold a name: $paths (not printed, so this output holds no name)" >> "$tmp/found"
+  # The paths are counted, with a command that lists them from the same list in the owner's own shell
+  [ "$paths" = 0 ] || printf '%s\n' "tracked paths that hold a name: $paths (not printed, so this output holds no name; to list them: git -C '$root' -c core.quotePath=false ls-files | grep -iF -f <(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' '$list'))" >> "$tmp/found"
   # Every commit since the base: its message and every line of its diff (a merge's against its first parent)
   if fork=$(git -C "$root" merge-base HEAD "$base" 2> /dev/null); then
     if ! git -C "$root" log --no-color --no-ext-diff -p --diff-merges=first-parent --format='%x01%h%n%B' "$fork..HEAD" > "$tmp/log"; then

@@ -15125,10 +15125,23 @@ names_lint() {
     printf 'exit %s' "$?")
 }
 sed -n '/^private_names() {$/,/^}$/p' scripts/check > "$scratch/private-names.sh"
+# The line the step prints for the tracked paths of the tree $1 that hold a name of the list $2: their count ($3) and
+# the command that lists them
+names_paths_line() {
+  printf "tracked paths that hold a name: %s (not printed, so this output holds no name; to list them: git -C '%s' -c core.quotePath=false ls-files | grep -iF -f <(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' '%s'))" "$3" "$1" "$2"
+}
+# The command of that line in the output $1, run as the owner would run it: in bash under a UTF-8 locale, with git's
+# repository variables of the caller unset, as names_lint unsets them
+names_listed() {
+  local command
+  command=$(printf '%s\n' "$1" | sed -n 's/^tracked paths that hold a name: .*; to list them: \(.*\))$/\1/p')
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    LC_ALL=en_US.UTF-8 /bin/bash -c "$command")
+}
 # Value: protects=issue 204: this repository is public, and no name the owner lists outside it (one a line, matched as
 #   written, letter case aside) reaches a tracked file, the index, a commit since the base (its message or any line of
-#   its diff) or a tracked path; the step names a file and a line, a commit by its hash and a count of paths, never
-#   the name;
+#   its diff) or a tracked path; the step names a file and a line, a commit by its hash, and a count of paths with a
+#   command that lists them (and lists them, run), never the name;
 #   fails_when=a name passes in a file (in another letter case), in the index alone, in a commit a later one takes
 #   out, in a commit message or in a path; a dot of a name works as a pattern; the step prints a line, or a path that
 #   holds a name; a list it cannot read, a tree that is no git repository, or a git grep or git log that fails passes;
@@ -15195,7 +15208,7 @@ if [ "$(printf '%s\n' "$names_commits" | grep -c .)" = 5 ] \
   && [ "$names_found" = "a.txt:1
 hit.txt:2
 staged.txt:1
-tracked paths that hold a name: 1 (not printed, so this output holds no name)
+$(names_paths_line "$names_repo" "$scratch/names.txt" 1)
 $names_commits
 $names_rule
 exit 1" ] \
@@ -15207,9 +15220,10 @@ exit 1" ] \
 a.txt:1
 hit.txt:2
 staged.txt:1
-tracked paths that hold a name: 1 (not printed, so this output holds no name)
+$(names_paths_line "$names_repo" "$scratch/names.txt" 1)
 $names_rule
 exit 1" ] \
+  && [ "$(names_listed "$names_found")" = "dir-Acme-Secret/f.txt" ] \
   && [ "$names_plain" = "$scratch/names-plain is no git repository: nothing was read
 exit 1" ] \
   && [ "$(printf '%s\n' "$names_grep_fails" | tail -n 2)" = "git grep could not read the files of $names_repo
@@ -15270,13 +15284,14 @@ chmod 644 "$names_unread_repo/acme-secret-notes/n.txt"
 names_fold_wants="a.txt:1
 notes.txt:1
 staged.txt:1
-tracked paths that hold a name: 1 (not printed, so this output holds no name)
+$(names_paths_line "$names_fold" "$scratch/names-fold.txt" 1)
 $names_fold_commit
 This repository is public: take out each name $scratch/names-fold.txt lists (examples use acme/shop)
 exit 1"
 names_unread_wants="git grep could not read every tracked file of $names_unread_repo (its errors are not printed: a path may hold a name)
 exit 1"
 if [ "$names_fold_c" = "$names_fold_wants" ] && [ "$names_fold_utf8" = "$names_fold_wants" ] \
+  && [ "$(names_listed "$names_fold_utf8")" = "$names_lower/f.txt" ] \
   && [ "$names_unread_c" = "$names_unread_wants" ] && [ "$names_unread_utf8" = "$names_unread_wants" ]; then
   pass "scripts/check fails on a tracked file it cannot read without printing its path, and sets letter case aside outside ASCII too, under any locale, printing no name"
 else
