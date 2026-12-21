@@ -4808,9 +4808,9 @@ test('a dropped /desktop-walkthrough takes no mark of another one that waits for
   const h = await setupBridgeHarness($, on)
   h.files.delete(`${h.bridge}/owner`)
   await h.setRunningTurn($, 'turn-0')
-  let releaseFirst = () => {}
+  const held: { release?: () => void } = {}
   const firstHeld = new Promise<void>((resolve) => {
-    releaseFirst = resolve
+    held.release = resolve
   })
   h.submitBehavior.set(async (text) => {
     if (!text.includes('一つ目')) return false
@@ -4819,7 +4819,7 @@ test('a dropped /desktop-walkthrough takes no mark of another one that waits for
   })
   const first = $.prompt.submit(commandPrompt('一つ目', 'turn-0'))
   await $.prompt.submit(commandPrompt('二つ目', 'turn-0'))
-  releaseFirst()
+  held.release?.()
   await first
   // A third, submitted and dropped after the second, as the outside review put it
   h.submitBehavior.set(async (text) => text.includes('三つ目'))
