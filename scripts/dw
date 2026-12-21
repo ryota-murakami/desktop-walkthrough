@@ -3738,9 +3738,7 @@ explain_rebuild() {
     step=$(jq -r --argjson n "$n" '.pages[] | select(.n == $n) | .step // ""' "$EXPLAIN/index.json")
     [ -n "$title" ] || continue
     : > "$problems"
-    # The page keeps its build id: a dw explain that reads its code later finds its own build still there, and an
-    # earlier one finds the later one's (page_built_by)
-    explain_build "$n" "$title" "$step" "$md" "$current" hud "$problems" "$(page_build_id "$n")"
+    explain_build "$n" "$title" "$step" "$md" "$current" hud "$problems"
     built=$?
     case "$built" in
       0)
@@ -4299,16 +4297,13 @@ code_local_pair() {
   code_locals="$code_locals$key"$'\t'"$target"$'\n'
 }
 
-# Remember a repository's clone or a dependency's working copy under the code lock. ORIGIN (fourth argument) is the
-# page (page-<n>) whose --local pair this is: once a later dw explain built that page again, its pair is not the last
-# one given and nothing is written (page_built_by). Called by code_find_clone and explain_code_run. One key and
-# absolute path per line.
+# Remember a repository's clone or a dependency's working copy under the code lock.
+# Called by code_find_clone and explain_code_run. One key and absolute path per line.
 code_remember() {
-  local key="$1" folder="$2" file="$EXPLAIN/code/${3:-clones.tsv}" origin="${4:-}"
+  local key="$1" folder="$2" file="$EXPLAIN/code/${3:-clones.tsv}"
   case "$folder" in *[[:cntrl:]]*) return 0 ;; esac
   hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
-  if { [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; } \
-    || { [[ "$origin" == page-* ]] && ! page_built_by "${origin#page-}" "${DW_EXPLAIN_BUILD:-}"; }; then
+  if [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; then
     release_lock 9
     return 0
   fi
@@ -4324,18 +4319,15 @@ code_remember() {
 # Keep the --local pairs ORIGIN gave in explain/code/local/<origin>.tsv, in place of the ones it gave before, under the
 # code lock and only while the cache is the one the read began on (CODE_GEN). ORIGIN is note-<id> for a Note and
 # page-<n> for an Explainer page; PAIRS is a file of "<key>\t<file>" lines, and an empty one removes the table: a page
-# that gave no pair keeps none of what had its number before. A page that a later dw explain built again keeps that
-# command's pairs (page_built_by), and nothing is written or removed through a link. The HUD looks a link's local file
-# up in its Note's or page's table first, then in local.tsv (issue 176). Called by explain_code_run
+# that gave no pair keeps none of what had its number before. Nothing is written or removed through a link. The HUD looks
+# a link's local file up in its Note's or page's table first, then in local.tsv (issue 176). Called by explain_code_run
 code_remember_origin() {
   local origin="$1" pairs="$2" file
   [[ "$origin" =~ ^(note-[0-9A-Za-z-]{1,64}|page-[0-9]{1,9})$ ]] || return 0
   file="$EXPLAIN/code/local/$origin.tsv"
   hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
-  # Nothing when the cache was cleared since the read began, a link stands in its place, or a later dw explain built the
-  # page again
-  if { [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; } || [ -L "$EXPLAIN/code" ] || [ -L "$EXPLAIN/code/local" ] \
-    || { [[ "$origin" == page-* ]] && ! page_built_by "${origin#page-}" "${DW_EXPLAIN_BUILD:-}"; }; then
+  # Nothing when the cache was cleared since the read began, or a link stands in its place
+  if { [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; } || [ -L "$EXPLAIN/code" ] || [ -L "$EXPLAIN/code/local" ]; then
     release_lock 9
     return 0
   fi
@@ -4347,24 +4339,6 @@ code_remember_origin() {
   rm -f "$file.part.$$"
   release_lock 9
   return 0
-}
-
-# Whether page N on the panel is still the build BUILD that a dw explain made (dw explain's own DW_EXPLAIN_BUILD), also
-# once rebuilt, as a rebuild keeps the build id: a later dw explain that built page N again gave the --local pairs that
-# count for it, and a command that reads its code after it keeps none (issue 176). True when BUILD is empty, or the page
-# carries no build id (gone, or built before build ids). Called by code_remember_origin and code_remember
-page_built_by() {
-  local n="$1" build="$2" shown
-  [ -n "$build" ] || return 0
-  shown=$(page_build_id "$n")
-  [ -z "$shown" ] || [ "$shown" = "$build" ]
-}
-
-# The build id page N carries: the one the dw explain that built it made, kept by a rebuild; nothing for a page that is
-# gone or was built before build ids. Called by page_built_by and explain_rebuild
-page_build_id() {
-  awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$(printf 'pages/%03d.html' "$1")" 2>/dev/null \
-    | jq -r '.buildId // ""' 2>/dev/null
 }
 
 # The folder of the clone of OWNER/REPO, or nothing: the remembered one, then the others (code_candidates)
@@ -4679,7 +4653,7 @@ code_keep() {
 # no lock missed and no failure of the cache stops the command that calls it; it runs in a subshell, so
 # that nothing that goes wrong in it can end dw either, and says by its exit status (7) that gh did not
 # answer, which the caller remembers for the rest of its run (code_read_gh). Called by cmd_explain
-# (through explain_code_held), explain_rebuild and explain_restore
+# (for a page's pairs, and through explain_code_held), explain_rebuild and explain_restore
 explain_code() {
   local status
   ( explain_code_run "$@" )
@@ -4691,9 +4665,10 @@ explain_code() {
 # What explain_code does, in its subshell (see there): respects explain.codePreview, private files (umask 077),
 # a scratch folder, one bulk index read, per-run budget (DW_CODE_BUDGET), and the reading itself. ORIGIN (third
 # argument) is the Note (note-<id>) or page (page-<n>) whose --local pairs these are, and its table takes them, or
-# goes when it gave none; without one (a rebuild, a restore) the tables stay as they are
+# goes when it gave none; without one (a rebuild, a restore, a page's read) the tables stay as they are. With a fourth
+# argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page
 explain_code_run() {
-  local n="$1" md="$2" origin="${3:-}" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need deadline
+  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need deadline
   # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
   # for this page's links once they are on again
   if ! explain_code_enabled; then
@@ -4730,7 +4705,7 @@ explain_code_run() {
     while IFS=$'\t' read -r key path; do
       [ -n "$key" ] || continue
       if cut -f1 "$CODE_WORK/links.tsv" | grep -Fxq -- "$key"; then
-        code_remember "$key" "$path" local.tsv "$origin"
+        code_remember "$key" "$path" local.tsv
         printf '%s\t%s\n' "$key" "$path" >> "$CODE_WORK/given.tsv"
       else
         echo "dw: --local ignored: no matching link for $key" >&2
@@ -4744,6 +4719,8 @@ explain_code_run() {
       "$CODE_WORK/given.tsv" > "$CODE_WORK/origin.tsv"
     code_remember_origin "$origin" "$CODE_WORK/origin.tsv"
   fi
+  # The pairs alone: the page's code is read once the page is shown (cmd_explain)
+  [ "$mode" != pairs ] || return 0
   # No link matched. Leave the cache alone and skip all code reads.
   [ -n "$links" ] || return 0
   # Dump index.json once safely via read_plain instead of forking jq per file
@@ -4826,17 +4803,16 @@ explain_code_report() {
     | perl -pe 's/[\x00-\x08\x0B-\x1F\x7F]|\xC2[\x80-\x9F]//g'
 }
 
-# explain_code for page N (its Markdown MD), its report held back in a file (EXPLAIN_CODE_REPORT) until
-# explain_code_print: the command that shows the page reads the code while the page is on screen, and says what it
-# found last, after whatever else it has to say. The page is the origin of its --local pairs (page-N). Called by
-# cmd_explain
+# explain_code for page N, its report held back in a file (EXPLAIN_CODE_REPORT) until explain_code_print: the
+# command that shows the page reads the code while the page is on screen, and says what it found last,
+# after whatever else it has to say. Called by cmd_explain
 explain_code_held() {
   if ! EXPLAIN_CODE_REPORT=$(mktemp); then
     EXPLAIN_CODE_REPORT=""
     echo "dw: note: the code of page $1's links was not read (no scratch file could be made)" >&2
     return 0
   fi
-  explain_code "$1" "$2" "page-$1" > "$EXPLAIN_CODE_REPORT"
+  explain_code "$@" > "$EXPLAIN_CODE_REPORT"
   return 0
 }
 
@@ -5101,6 +5077,12 @@ cmd_explain() {
   # --back with a page: the request is in place before the page is listed, so the panel takes the new
   # page and steps behind the app in the same moment
   [ "$request" = back ] && printf 'back' > "$EXPLAIN/visibility-request"
+  # The page's --local pairs are kept under the page lock before the page is listed: the HUD takes a link's local file
+  # from the table of the page on screen first, so the table of the page that had this number never answers for this
+  # one, also when dw ends before its code read, and the newest build of a page has the pairs kept last (issue 176).
+  # The code read once the page is shown keeps none
+  explain_code "$n" "$md" "page-$n" pairs
+  code_locals=""
   # From here to the record's answer the page has its mark: ended in between, this command leaves the panel ahead
   # of the record, and the mark says which page to save (record_pending_page)
   [ -z "$running" ] || printf '%s\n%s\n%s\n' "$n" "$build_id" "$running" > "$EXPLAIN_PENDING"
