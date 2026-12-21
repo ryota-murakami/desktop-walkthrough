@@ -7977,8 +7977,11 @@ cmd_end() {
     another_session_refused end 'this command' "$owner_process"
     return 2
   fi
-  # The opt-out belongs to the owner who was asked about closing the Debug browser.
-  if [ "${1:-}" = --keep-debug ] && [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" != "$(session_id)" ]; then
+  # The opt-out belongs to the owner who was asked about closing the Debug browser, while that owner's Claude Code runs:
+  # once it has let the walkthrough go (owner_let_go), the session the user works in takes dw end --keep-debug, as it
+  # takes dw end. The look above has refused any other call of another session; a call with no session id (Terminal)
+  # is refused here
+  if [ "${1:-}" = --keep-debug ] && walkthrough_of_another && ! owner_let_go; then
     release_lock 6
     die "Run dw end --keep-debug in the owning session."
   fi
