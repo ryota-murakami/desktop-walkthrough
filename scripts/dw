@@ -199,8 +199,9 @@ end_ad_session() {
 # dw end and dw step) for good (issue 191). The start has DW_AD_SESSION_LIMIT seconds (10, the HUD's limit for its first
 # heartbeat; whole seconds from 1 to 10, for scripts/dw-check); one still running then is ended with its process group,
 # TERM and 2 s later KILL, as code_limited does. It runs in one subshell in a group of its own (set -m for that launch
-# alone), so the end reaches what it started; a TERM, INT or HUP to this function is passed on to that group, with the
-# KILL 1 s later, and it ends with 130. Called by cmd_start in the background, while the HUD starts
+# alone), so the end reaches what it started; a TERM or HUP to this function is passed on to that group, with the KILL
+# 1 s later, and it ends with 130 (cmd_start runs it in the background, where bash ignores INT). Called by cmd_start in
+# the background, while the HUD starts
 start_ad_session() (
   local limit="${DW_AD_SESSION_LIMIT:-10}" starter="" waiter
   case "$limit" in [1-9]|10) ;; *) limit=10 ;; esac
@@ -7979,7 +7980,8 @@ handout_current() { program_current "$HANDOUT_BIN" "$SKILL_DIR/handout" "${HANDO
 
 # Build the renderer when it is missing or does not match its source, with the HUD's program's rules (swift_build, issue
 # 192). Serialized via a build lock so concurrent first-run exports do not run parallel swiftc builds or clobber the
-# log. Status 1 when it could not be built: handout-build.log says why. Called by cmd_handout
+# log. Status 1 when it could not be built (handout-build.log says why), or when another export held the build lock
+# for 120 s. Called by cmd_handout
 handout_renderer() {
   handout_current && return 0
   (
