@@ -5572,13 +5572,12 @@ cmd_note() {
   if [ -n "$keep" ]; then
     mkdir -p "$NOTE_KEPT"
     page="$NOTE_KEPT/$id.html"; json="$NOTE_KEPT/$id.json"; shown="$NOTE_KEPT/$id-shown.json"
-    # Five kept Notes at most: the oldest goes for a sixth, and the command says which
+    # Five kept Notes at most: the oldest goes for a sixth (below, once this Note passed its last look), and the command
+    # says which
     if [ "$(note_kept_files | wc -l | tr -d ' ')" -ge "$NOTE_KEPT_LIMIT" ]; then
       oldest=$(note_kept_files | head -1)
       closed=$(jq -r '.title // ""' "$oldest"); [ -n "$closed" ] || closed="メモ"
       oldest=$(basename "$oldest" .json)
-      echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
-      note_remove_kept "$oldest"
     fi
   else
     page="$EXPLAIN/note.html"; json="$EXPLAIN/note.json"; shown="$EXPLAIN/note-shown.json"
@@ -5619,6 +5618,12 @@ cmd_note() {
   # file changes, so that file goes last
   if [ -n "${DW_WAIT_OWNER:-}" ]; then
     prepared_step_status || { local cancelled=$?; rm -f "$page.part" "$json.part"; release_lock 5; return "$cancelled"; }
+  fi
+  # The oldest of five kept Notes goes only now: a Note that gave way at the look above, or whose page or file could not
+  # be written, closes no answer the user kept (issue 197)
+  if [ -n "${oldest:-}" ]; then
+    echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
+    note_remove_kept "$oldest"
   fi
   # From the run's write until the Note that counts the step is in place, TERM, INT and HUP are ignored, as record_page
   # does for its renames: the watcher of a prepared Note sends its group TERM once the wait is gone, and Stop does, and a
