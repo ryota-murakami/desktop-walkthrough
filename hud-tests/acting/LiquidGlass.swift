@@ -18,7 +18,8 @@ extension ActingCheck {
         //   transparency on, the setting mounts no glass and the bar keeps its material (LiquidGlassRule.usesGlass);
         //   fails_when=the box is left outside the glass (hidden under it) or the material stays under the glass, the
         //   controls move when the glass comes, the tint keeps the running colour when stopped, the button is not drawn
-        //   over the glass, the glass stays after the setting is off, or a glass is mounted under Reduce transparency;
+        //   over the glass (or, with captures allowed, no capture of it comes back), the glass stays after the setting
+        //   is off, or a glass is mounted under Reduce transparency;
         //   why_new=no case turned bar.liquidGlass on; a hand comparison in the VM found 0 pixels differing (issue 186);
         //   seam=the setting written as the settings card writes it; the views of the HUD; the session's own Reduce
         //   transparency (off in the Cua VM, on on GitHub's hosted Macs); the capture of the bar's window by its number
@@ -78,8 +79,11 @@ extension ActingCheck {
             expect.near(Double(movedLabel.midY), Double(labelFrame.midY), within: 0.5, "the line's height in the window")
             expect.equal([runningTint, stoppedTint, runningAgain], [true, true, true],
                          "the glass's tint: running, stopped while Stop is on, running again after")
-            if let drawn {
-                expect.isTrue(drawn >= 200, found: "the brightest channel across the 解除 button's middle row: \(drawn)",
+            // With captures allowed, a capture that did not come back is a failure, never a button that passed unseen
+            if capturesAllowed {
+                expect.isTrue((drawn ?? 0) >= 200,
+                              found: drawn.map { "the brightest channel across the 解除 button's middle row: \($0)" }
+                                  ?? "no capture of the bar's window with the 解除 button's middle row in it",
                               expected: "200 or more: the button's white title drawn over the glass")
             }
             expect.equal(unmounted, true, "the glass went when the setting went off")
@@ -95,7 +99,7 @@ extension ActingCheck {
     }
 
     /// The brightest channel across the middle row of the stop button in a capture of the bar's window, or nil when no
-    /// picture came back. The button's title is white: drawn over the glass, it is there.
+    /// picture came back or that row is not in it. The button's title is white: drawn over the glass, it is there.
     func buttonDrawnOverGlass() -> Int? {
         spin(0.3)
         guard let picture = capture(hud.panel, as: "liquid-glass") else { return nil }
