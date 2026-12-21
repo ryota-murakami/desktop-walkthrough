@@ -14693,6 +14693,77 @@ else
   fail "hud.sources after a launch: with a digest '$with_digest', expected '$expected_with_digest' | without a digest '$without_digest', expected '0|no digest|no hud.sources|started' | turned away '$turned_away', expected '$expected_turned_away' | replaced '$replaced', expected '0|other-checkout|no hud.sources' | page '$page_after_launch', expected \"0|this checkout's page\" ($out)"
 fi
 
+# Value: protects=issue 209: the Mirror's page a HUD starts with is the one made for its program: a command of checkout
+#   B that looked while no HUD ran and copies its page after checkout A's HUD started leaves A's page in place; a
+#   program of checkout B put in place between A's hud_build and its launch is built again from A's sources before it
+#   starts, with A's page, and hud.sources names it; a second launch while the first HUD runs starts nothing and
+#   changes neither its page nor its heartbeat;
+#   fails_when=sync_mirror_page copies without the lock a launch holds (B's page reaches A's HUD), launch_hud starts
+#   whatever program is in place after hud_build (B's program with A's page), or a launch starts a HUD while one runs;
+#   seam=two scratch checkouts (page_checkout) with their pages and one Swift source each; stand-in programs that note
+#   which checkout they are and the page they start with; a cp of the case's own that waits in B's copy; a swiftc of
+#   the case's own that builds A's stand-in; no_claim=the real HUD's start, and how it loads a new page
+mirror_lock_program() {
+  # A stand-in HUD of checkout $1, in the state folder its first argument names: it notes the page it starts with
+  printf '#!/bin/bash\nprintf "%%s %%s\\n" %s "$(cat "$1/mirror/index.html" 2>/dev/null)" >> "$1/started"\nprintf "%%s\\n" "$$" > "$1/hud.pid"\nprintf "%%s %%s\\n" "$(date +%%s)" "$$" > "$1/hud.alive"\nfor _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done\n' "$1"
+}
+mirror_page_race() {
+  local launch_job checkout_b="$2"
+  sleep() { command sleep "$@"; }
+  prepare_assets() { :; }
+  swiftc() { mirror_lock_program A > "${!#}"; chmod +x "${!#}"; }
+  eval "lock_as_dw() $(declare -f hold_lock | tail -n +2)"
+  hold_lock() { [ "$1" != "$DW_HOME/build.lock" ] || [ "$3" = 0 ] || touch "$DW_HOME/launch-waits"; lock_as_dw "$@"; }
+  mkdir -p "$DW_HOME/bin" "$DW_HOME/mirror"
+  mirror_lock_program A > "$DW_HOME/bin/StatusHUD"
+  chmod +x "$DW_HOME/bin/StatusHUD"
+  SKILL_DIR="$1" hud_sources_digest > "$DW_HOME/bin/StatusHUD.sources"
+  # Act: B's dw looks while no HUD runs and waits in its copy; A launches meanwhile; B's copy goes on once A's launch
+  # is done, or waits for the lock B's look holds
+  (
+    SKILL_DIR="$checkout_b"
+    cp() { touch "$DW_HOME/b-copies"; for _ in $(seq 1 200); do [ -e "$DW_HOME/b-may-copy" ] && break; command sleep 0.05; done; command cp "$@"; }
+    sync_mirror_page
+  ) &
+  for _ in $(seq 1 200); do [ -e "$DW_HOME/b-copies" ] && break; command sleep 0.05; done
+  ( SKILL_DIR="$1"; launch_hud > /dev/null 2>&1 ) &
+  launch_job=$!
+  for _ in $(seq 1 200); do [ -e "$DW_HOME/launch-waits" ] || ! kill -0 "$launch_job" 2>/dev/null && break; command sleep 0.05; done
+  touch "$DW_HOME/b-may-copy"
+  wait
+  printf '%s|%s|%s\n' "$(cat "$DW_HOME/mirror/index.html")" "$(tr '\n' ' ' < "$DW_HOME/started")" \
+    "$( [ "$(cut -d' ' -f1 "$DW_HOME/hud.sources" 2>/dev/null)" = "$(cat "$DW_HOME/hud.pid")" ] && echo 'names the HUD' || echo 'names another')"
+  quit_stand_in_hud "$DW_HOME"
+  # Arrange: B's program and digest put in place right after A's hud_build
+  rm -f "$DW_HOME/started" "$DW_HOME/hud.sources" "$DW_HOME/quit" "$DW_HOME/mirror/index.html"
+  eval "checked_build() $(declare -f hud_build | tail -n +2)"
+  hud_build() {
+    checked_build || return
+    mirror_lock_program B > "$DW_HOME/bin/StatusHUD"
+    SKILL_DIR="$checkout_b" hud_sources_digest > "$DW_HOME/bin/StatusHUD.sources"
+  }
+  # Act
+  ( SKILL_DIR="$1"; launch_hud > /dev/null 2>&1; echo "launch $?" > "$DW_HOME/launched" )
+  printf '%s|%s|%s\n' "$(cat "$DW_HOME/launched")" "$(tr '\n' ' ' < "$DW_HOME/started")" \
+    "$( [ "$(cut -d' ' -f2 "$DW_HOME/hud.sources" 2>/dev/null)" = "$(SKILL_DIR="$1" hud_sources_digest)" ] && echo "A's digest" || echo 'another digest')"
+  # Act: a second launch while that HUD runs
+  hud_build() { checked_build; }
+  ( SKILL_DIR="$1"; launch_hud > /dev/null 2>&1; echo "launch $?" > "$DW_HOME/launched" )
+  printf '%s|%s' "$(cat "$DW_HOME/launched")" "$(grep -c . "$DW_HOME/started")"
+  quit_stand_in_hud "$DW_HOME"
+}
+mirror_a=$(page_checkout "$scratch/mirror-lock-a" 'the page of A' '// checkout A' 203701010000)
+mirror_b=$(page_checkout "$scratch/mirror-lock-b" 'the page of B' '// checkout B' 203701010000)
+DW_HOME="$scratch/mirror-lock" in_dw mirror_page_race "$mirror_a" "$mirror_b"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "the page of A|A the page of A |names the HUD
+launch 0|A the page of A |A's digest
+launch 0|1" ]; then
+  pass "a HUD starts with the Mirror's page of its own checkout: another checkout's late copy waits for the launch, another checkout's program put in place after the build is built again, and a second launch starts nothing"
+else
+  fail "the Mirror's page across checkouts at a launch (exit $code): '$out'"
+fi
+
 # A stand-in for the HUD's binary that ends at once, as one does that cannot start: it writes hud.pid and exits with 1
 cat > "$scratch/dying-hud" <<'EOF'
 #!/bin/bash
