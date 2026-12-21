@@ -490,6 +490,7 @@ A line of `scripts/hud-preview-check` reads as a line of the acting check does, 
 | --- | --- | --- |
 | U26 to U33 | a link's parts and the link a preview opens; the file `dw` kept for it, or the two rows that say why there is none | a row of `links.tsv` and the HUD's reader disagree: decide which is right, and hold `dw`'s and the page's reader to the same answer |
 | U480 to U482 | editor order, launcher arguments, matching local rows, dependency and clone files | check the running app IDs, file path, and whether the linked rows moved or repeat |
+| U485 | the `--local` file of the Note or page a link was read from (`explain/code/local/<origin>.tsv`) before the last one given (`local.tsv`) and before the clone, and only an origin of the form `dw` writes names a table (`CodeLink.localFile`, `codeLocalTable`, issue 176) | a rule changed: change the function and its test together, on purpose |
 | U34 to U45, U65 to U68 | when a preview shows, stays, takes another link and goes (`CodePreviewHover.step`) | a time or a case of the rule changed: change the function and its test together, on purpose |
 | U46 to U64 | the rows a preview opens on and marks, its size, and its place beside the explainer, level with the link and clear of pinned previews | the same |
 | U69, U70 | which box of a link is taken from a page's message: four numbers within a million CSS pixels of the view's corner, no negative size (`codeLinkPageBox`) | the same |

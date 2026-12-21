@@ -223,9 +223,13 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
 
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     var fromNote = false
+    /// Where the link this preview shows was read: the Note (`note-<id>`) or the Explainer's page (`page-<n>`). A
+    /// pinned preview keeps it, so its editor button opens the `--local` file that Note or page gave (issue 176).
+    var origin: String?
     let editorRow = NSStackView()
     private lazy var pageBottom = webView.bottomAnchor.constraint(equalTo: root.bottomAnchor)
-    private var editors: [CodeEditor] = []
+    /// The editors the row offers now, in its order.
+    private(set) var editors: [CodeEditor] = []
     var editorHeight: CGFloat { editors.isEmpty ? 0 : CodePreviewLayout.header }
     var onEditorPress: ((CodeEditor, CodePreviewContent) -> Void)?
     private let root = NSView()
@@ -1077,7 +1081,7 @@ final class CodePreviews {
             guard content.mayArrive else { continue }
             let next = Self.content(for: content.link, anchor: content.anchor)
             if next.notice != content.notice {
-                panel.showEditors(editorChoices(content.link))
+                panel.showEditors(editorChoices(content.link, origin: panel.origin))
                 panel.present(next, at: frame(for: next, in: panel), forward: false)
             }
         }
@@ -1187,18 +1191,29 @@ final class CodePreviews {
 
 
     /// A page only supplies a GitHub link. Resolve the editor destination from dw's
-    /// private cache whenever the link opens or a button is pressed.
-    private static func localFile(_ link: CodeLink) -> String? {
+    /// private cache whenever the link opens or a button is pressed: the table of the Note or page the link was read
+    /// from first ({@link codeLocalTable}), then the last pair given, then the clones.
+    private static func localFile(_ link: CodeLink, origin: String?) -> String? {
         func table(_ name: String) -> String {
             guard let data = readPlainFile(atPath: "\(explainDir)/code/\(name).tsv", maxBytes: 4_194_304) else { return "" }
             return String(decoding: data, as: UTF8.self)
         }
-        return link.localFile(clones: table("clones"), local: table("local"))
+        let own = origin.flatMap(codeLocalTable).map(table) ?? ""
+        return link.localFile(clones: table("clones"), local: table("local"), own: own)
+    }
+
+    /// Where the link under the pointer was read: the open Note or the Explainer's page on screen.
+    private var linkOrigin: String? {
+        if linkFromNote {
+            guard let id = note?.currentID, !id.isEmpty else { return nil }
+            return "note-\(id)"
+        }
+        return explainer.map { "page-\($0.shown)" }
     }
 
     /// A hover only reads the list and icons. No file goes to an editor until a press.
-    private func editorChoices(_ link: CodeLink) -> [(CodeEditor, NSImage)] {
-        guard Self.localFile(link) != nil else { return [] }
+    private func editorChoices(_ link: CodeLink, origin: String?) -> [(CodeEditor, NSImage)] {
+        guard Self.localFile(link, origin: origin) != nil else { return [] }
         let apps = runningApps()
         return CodeEditor.running(apps.map(\.bundleID), last: lastCodeEditor).compactMap { editor in
             guard let icon = apps.first(where: { $0.bundleID == editor.bundleID })?.icon else { return nil }
@@ -1208,9 +1223,9 @@ final class CodePreviews {
 
     /// Recheck the file and linked code off the HUD thread, then hand the absolute path
     /// to the selected running app ({@link CodePreviews.startEditor}). A stale button gets a notice.
-    private func openEditor(_ editor: CodeEditor, content: CodePreviewContent) {
+    private func openEditor(_ editor: CodeEditor, content: CodePreviewContent, origin: String?) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let file = Self.localFile(content.link), FileManager.default.isReadableFile(atPath: file) else {
+            guard let file = Self.localFile(content.link, origin: origin), FileManager.default.isReadableFile(atPath: file) else {
                 DispatchQueue.main.async { [weak self] in self?.note?.showNotice("\(editor.name) で開けませんでした") }
                 return
             }
@@ -1263,7 +1278,8 @@ final class CodePreviews {
         let panel = unpinned ?? sparePanel()
         unpinned = panel
         panel.fromNote = linkFromNote
-        panel.showEditors(editorChoices(link))
+        panel.origin = linkOrigin
+        panel.showEditors(editorChoices(link, origin: panel.origin))
         panel.present(content, at: frame(for: content, in: panel), forward: true)
         hearClicks()
     }
@@ -1305,7 +1321,7 @@ final class CodePreviews {
         if let spare = panels.first(where: { $0.content == nil }) { return spare }
         let panel = CodePreviewPanel()
         panel.onPin = { [weak self] in self?.pinPressed($0) }
-        panel.onEditorPress = { [weak self] in self?.openEditor($0, content: $1) }
+        panel.onEditorPress = { [weak self, weak panel] in self?.openEditor($0, content: $1, origin: panel?.origin) }
         panel.onClose = { [weak self] in self?.close($0) }
         panel.onDragged = { [weak self] in self?.pin($0) }
         panel.onOpen = { [weak self] link in

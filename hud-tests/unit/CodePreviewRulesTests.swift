@@ -125,6 +125,42 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n"), nil, "directory")
     }
 
+    // Value: protects=issue 176: the editor button opens the --local file of the Note or page the link was read from,
+    //   then the last one given for the file, then the clone's; an origin dw does not write names no table;
+    //   fails_when=the last pair of any Note or page wins over the Note's own, or a text with a path in it names a table;
+    //   seam=none, the rule with files of a temporary folder;
+    //   no_claim=what dw writes (scripts/dw-check) and the press on a preview (W62 of scripts/hud-preview-check)
+    report.test("U485", "a Note's or page's own --local file comes before the last one given and before the clone") { expect in
+        // Arrange
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let clone = base.appendingPathComponent("shop")
+        let source = clone.appendingPathComponent("a.swift")
+        let givenByTheNote = base.appendingPathComponent("one/a.swift")
+        let givenLast = base.appendingPathComponent("two/a.swift")
+        defer { try? files.removeItem(at: base) }
+        for file in [source, givenByTheNote, givenLast] {
+            try? files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? "a".write(to: file, atomically: true, encoding: .utf8)
+        }
+        let link = CodeLink(owner: "acme", repo: "shop", ref: "v1", path: "a.swift", lines: nil)
+        let clones = "acme/shop\t\(clone.path)\n"
+        let last = "acme/shop@v1:a.swift\t\(givenLast.path)\n"
+        let own = "acme/shop@v1:a.swift\t\(givenByTheNote.path)\n"
+        // Act
+        let fromItsOwn = link.localFile(clones: clones, local: last, own: own)
+        let fromTheLast = link.localFile(clones: clones, local: last, own: "")
+        let fromTheClone = link.localFile(clones: clones, local: "", own: "")
+        // Assert
+        expect.equal(fromItsOwn, givenByTheNote.path, "a Note that gave its own file")
+        expect.equal(fromTheLast, givenLast.path, "a Note that gave none")
+        expect.equal(fromTheClone, source.path, "no --local file at all")
+        expect.equal(codeLocalTable(origin: "note-1797835068-13063-16893"), "local/note-1797835068-13063-16893", "a Note's table")
+        expect.equal(codeLocalTable(origin: "page-3"), "local/page-3", "a page's table")
+        expect.equal(["page-3/../x", "note-a b", "note-", "page-x", "page-1234567890", "local", "../note-1", "note-ａ"].compactMap(codeLocalTable), [],
+                     "texts dw does not write")
+    }
+
     // Value: protects=the HUD reads every link of the shared list as the list says: 27 code links with their
     //   repository, ref, decoded path and lines (no lines for a line number of ten digits or more, a column
     //   without digits, or text after the lines), and 22 links that are none (a pull request, another host, a
