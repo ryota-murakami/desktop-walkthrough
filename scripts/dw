@@ -1340,11 +1340,24 @@ title_slug() {
     print $slug;'
 }
 
+# Whether page N of the record in DIR is in place as dw writes a page: a plain file that is no link and can be read,
+# under a name every list reads (record_pages). A link (its file gone or elsewhere), a folder, a page that cannot be
+# read or a file no list holds is not, though record_has_page counts each. Called by record_sweep, which removes a
+# page set aside only when the page of its number is in place (issue 206)
+record_holds_page() {
+  local want="$((10#$2))" n page
+  while IFS=$'\t' read -r n page; do
+    [ "$n" = "$want" ] && [ ! -L "$page" ] && [ -r "$page" ] && return 0
+  done <<< "$(record_pages "$1" 2>/dev/null)"
+  return 1
+}
+
 # Clear what a dw that was ended inside record_page left in the record DIR. Its scratch files and its staged
-# handbook go. A page it had moved aside comes back under its number when the record has no page of that number,
-# titled by its own heading, and goes when the record has one. A page it cannot put back (the rename fails, or its
-# place holds something) stays where it is, and the sweep ends with 1: removed, it could be the page's only copy
-# (issue 206). Its callers say so: record_page goes on with its save, record_clear removes nothing, and
+# handbook go. A page it had moved aside goes only when the page of its number is in place (record_holds_page), and
+# else comes back under its number, titled by its own heading: an entry under the number that is no such page (a
+# link, a folder, a page that cannot be read) is no reason to remove it. A page it cannot put back (the rename
+# fails, or its place holds something) stays where it is, and the sweep ends with 1: removed, it could be the
+# page's only copy (issue 206). Its callers say so: record_page goes on with its save, record_clear removes nothing, and
 # resume_record_ready refuses the Record. Called by record_page and record_clear with the record's lock held and none of
 # their own files made yet, whatever bears these names then is left over, and by resume_record_ready
 record_sweep() {
@@ -1356,7 +1369,7 @@ record_sweep() {
       */.[0-9]*.aside.*.*)
         nn="${file##*/.}"; nn="${nn%%.*}"
         case "$nn" in ''|*[!0-9]*) continue ;; esac
-        if [ "${#nn}" -le 9 ] && ! record_has_page "$dir" "$nn"; then
+        if [ "${#nn}" -le 9 ] && ! record_holds_page "$dir" "$nn"; then
           heading=$(filtered_h1 hud "$file")
           dest="$dir/pages/$nn-$(title_slug "${heading:-解説 $((10#$nn))}").md"
           if [ ! -e "$dest" ] && [ ! -L "$dest" ] && mv "$file" "$dest" 2>/dev/null; then continue; fi
