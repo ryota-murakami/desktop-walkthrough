@@ -197,7 +197,8 @@ end_ad_session() {
 # The limit of the agent-desktop session start, in whole seconds: DW_AD_SESSION_LIMIT from 1 to 10 (for scripts/dw-check),
 # else 10, the HUD's limit for its first heartbeat. Called by start_ad_session and by cmd_start's session: line
 ad_session_limit() {
-  case "${DW_AD_SESSION_LIMIT:-10}" in [1-9]|10) printf '%s' "$DW_AD_SESSION_LIMIT" ;; *) printf '10' ;; esac
+  local limit="${DW_AD_SESSION_LIMIT:-10}"
+  case "$limit" in [1-9]|10) printf '%s' "$limit" ;; *) printf '10' ;; esac
 }
 
 # Run agent-desktop with ARGS for SECONDS at most, in a process group of its own that is ended (TERM, KILL 1 s later)

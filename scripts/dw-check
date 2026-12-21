@@ -2192,6 +2192,24 @@ end: overlay off <id> end <id> " ]; then
 else
   fail "a session start past its limit (exit $code): '$out'"
 fi
+# Value: protects=issue 208: with DW_AD_SESSION_LIMIT not set (every real dw go), the session start has its 10 s: a
+#   start that answers after 0.3 s gives its id and status 0; fails_when=the limit is read from an unset variable (set -u
+#   stops ad_session_limit, the limit is empty, and every start is ended at once as if past it);
+#   seam=start_ad_session with an agent-desktop of the case's own that answers after 0.3 s; no_claim=none beyond protects
+session_start_default_limit() {
+  unset DW_AD_SESSION_LIMIT
+  agent-desktop() { [ "$1 $2" = "session start" ] && { command sleep 0.3; printf '{"data":{"session_id":"run-1-2-0"}}\n'; }; }
+  start_ad_session
+  printf '|%s' "$?"
+}
+DW_HOME="$scratch/session-default-limit" in_dw session_start_default_limit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "run-1-2-0
+|0" ]; then
+  pass "with no DW_AD_SESSION_LIMIT the session start has its 10 s and gives the id of a start that answers"
+else
+  fail "the session start with no DW_AD_SESSION_LIMIT (exit $code): '$out'"
+fi
 # Value: protects=issue 210: a TERM to start_ad_session's own job (the pid cmd_start's background job has) ends the
 #   start's process group at once; fails_when=the function's body is a subshell inside the job: the TERM ends the outer
 #   shell, and the inner one keeps the start until its limit; seam=start_ad_session as cmd_start runs it (a background
