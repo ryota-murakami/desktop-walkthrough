@@ -7654,7 +7654,7 @@ cmd_start() {
     esac
   done
   if [ -n "$name" ] && record_name_refused "$name"; then
-    echo "dw start: --name takes one plain folder name under $RECORDS (no slash, no leading dot, no control character): $(printf '%s' "$name" | tr '[:cntrl:]' '?')" >&2
+    echo "dw: a record name is one plain folder name under $RECORDS (no slash, no leading dot, no control character): $(printf '%s' "$name" | tr '[:cntrl:]' '?')" >&2
     return 2
   fi
   # A start under a name is the other way into that folder: only a resume of that very Record (cmd_resume passes it as
