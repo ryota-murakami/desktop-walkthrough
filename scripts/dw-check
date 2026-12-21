@@ -1260,6 +1260,101 @@ else
   fail "the folder check's lines and dw record's spelling (exit $code): '$out'"
 fi
 
+# Value: protects=issue 207: a dw record of the running walkthrough that renames its Record into the name a start is
+#   switching to waits for that start (bridge.lock), so the start never records into the renamed folder, the earlier
+#   Record keeps its name and pages, and nothing is replaced; dw go goes through the last look under bridge.lock after
+#   its build, so a journal.md removed during the build, or pages put into a new name's folder then, end it with 1
+#   before anything ends;
+#   fails_when=dw record renames under the explainer's lock alone (the start then records into the earlier Record and
+#   its page 1 replaces that Record's page 1), or dw go's new start skips the look after the build;
+#   seam=start_stand_ins; a launch_hud of the case's own that starts dw record between the start's last look and its
+#   switch and waits until that dw record is done or waits for bridge.lock; a hud_build of the case's own that changes
+#   the folder; no_claim=how long a real start holds bridge.lock
+record_during_named_start() {
+  local i
+  doctor_tools() { :; }
+  go_checks() { :; }
+  eval "lock_as_dw() $(declare -f hold_lock | tail -n +2)"
+  export CLAUDE_CODE_SESSION_ID=sess-new
+  # Arrange: the running walkthrough records into running (two pages)
+  mkdir -p "$BRIDGE"
+  printf 'sess-running' > "$BRIDGE/owner"
+  printf '%s' "$(two_page_record running)" > "$DW_HOME/record_dir"
+  launch_hud() {
+    (
+      hold_lock() { [ "$2" != 6 ] || touch "$DW_HOME/record-waits"; lock_as_dw "$@"; }
+      cmd_record renamed > "$DW_HOME/record.out" 2>&1
+      echo "$?" > "$DW_HOME/record-done"
+    ) &
+    for ((i = 0; i < 200; i++)); do
+      [ -e "$DW_HOME/record-done" ] || [ -e "$DW_HOME/record-waits" ] && break
+      command sleep 0.05
+    done
+    return 0
+  }
+  # Act: a start under the name renamed, with dw record renamed between its last look and its switch
+  cmd_start --name renamed > /dev/null 2>&1
+  printf '%s ' "$?"
+  for ((i = 0; i < 200; i++)); do [ -e "$DW_HOME/record-done" ] && break; command sleep 0.05; done
+  printf '%s|%s|%s|%s\n' "$(cat "$DW_HOME/record-done" 2>/dev/null)" "$(basename "$(cat "$DW_HOME/record_dir")")" \
+    "$(ls "$RECORDS/running/pages" 2>/dev/null | tr '\n' ' ')" "$(ls "$RECORDS/renamed/pages" 2>/dev/null | tr '\n' ' ')"
+  # Act: dw go whose folder changes during the build
+  launch_hud() { :; }
+  hud_build() { rm -f "$RECORDS/running/journal.md"; }
+  cmd_go running > /dev/null 2> "$DW_HOME/go-journal.err"
+  printf '%s|%s|%s\n' "$?" "$(basename "$(cat "$DW_HOME/record_dir")")" "$(cat "$DW_HOME/go-journal.err")"
+  hud_build() { mkdir -p "$RECORDS/late/pages"; printf '# 途中\n' > "$RECORDS/late/pages/01-途中.md"; }
+  cmd_go late > /dev/null 2> "$DW_HOME/go-late.err"
+  printf '%s|%s|%s' "$?" "$(basename "$(cat "$DW_HOME/record_dir")")" "$(cat "$DW_HOME/go-late.err")"
+}
+DW_HOME="$scratch/record-during-start" DW_CONFIG="$scratch/record-during-start-config" in_dw start_stand_ins record_during_named_start
+during_records="$scratch/record-during-start-config/walkthroughs"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0 0|renamed|01-一枚目.md 02-二枚目.md sections.tsv |
+1|renamed|dw go: $during_records/running holds pages but no journal.md. Fix: put its journal.md back and run dw go 'running', or use another name.
+1|renamed|dw go: $during_records/late holds pages but no journal.md. Fix: put its journal.md back and run dw go 'late', or use another name." ]; then
+  pass "a dw record that renames the running Record into the name a start switches to waits for that start, and dw go looks at the folder again after its build"
+else
+  fail "dw record during a named start, and dw go after a build that changed the folder (exit $code): '$out'"
+fi
+
+# Value: protects=issue 207: dw start --name and dw record refuse a name that is no plain folder name (a slash, a
+#   leading dot, a control character) before anything is written, and refuse a folder whose only page ends in .MD
+#   (one file with .md on APFS) or whose pages/ cannot be listed;
+#   fails_when=dw start --name ../x or .x, or dw record with a line break, writes a folder or names a record, or the
+#   folder check misses a page whose name ends in .MD or a pages/ it cannot list, so the new page 1 replaces the page
+#   there; seam=start_stand_ins; no_claim=a file system that tells .md from .MD (not this Mac's)
+record_names_and_hidden_pages() {
+  local name
+  # Arrange: a folder whose only page ends in .MD, and one whose pages/ cannot be listed
+  mkdir -p "$RECORDS/md-only/pages" "$RECORDS/closed/pages"
+  printf '# 一枚目\n' > "$RECORDS/md-only/pages/01-一枚目.MD"
+  printf '# 一枚目\n' > "$RECORDS/closed/pages/01-一枚目.md"
+  chmod 000 "$RECORDS/closed/pages"
+  # Act
+  for name in ../x .x; do
+    cmd_start --name "$name" > /dev/null 2>&1
+    printf '%s ' "$?"
+  done
+  cmd_record $'a\nb' > /dev/null 2>&1
+  printf '%s|%s|' "$?" "$(ls -A "$RECORDS" | tr '\n' ' ')"
+  for name in md-only closed; do
+    cmd_start --name "$name" > /dev/null 2>&1
+    printf '%s ' "$?"
+    cmd_record "$name" > /dev/null 2>&1
+    printf '%s ' "$?"
+  done
+  chmod 755 "$RECORDS/closed/pages"
+  printf '|%s' "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
+}
+DW_HOME="$scratch/record-names-refused" DW_CONFIG="$scratch/record-names-refused-config" in_dw start_stand_ins record_names_and_hidden_pages
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "2 2 2|closed md-only |1 1 1 1 |no record_dir" ]; then
+  pass "dw start --name and dw record refuse a name that is no plain folder name before anything is written, and a folder whose page ends in .MD or whose pages/ cannot be listed"
+else
+  fail "record names and hidden pages (exit $code): '$out'"
+fi
+
 # Value: protects=a Record's pages: dw go and a start under a name start nothing in a folder that holds pages and
 #   no journal;
 #   fails_when=the missing journal alone makes the folder a new Record, and the first page written there takes the
