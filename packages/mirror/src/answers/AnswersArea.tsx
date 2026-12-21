@@ -14,6 +14,17 @@ type Action = Extract<PageMessage, { type: 'answer' }>['action']
 const PAGE_OVERLAP_PX = 40
 const PAGE_FRACTION = 0.8
 
+/** Where one key moves an Answer's box: to its start or end, or a page up or down. */
+type KeyMove = 'start' | 'end' | 'pageUp' | 'pageDown'
+
+/** The keys that scroll a box with no modifier held, in one move each. */
+const MOVES_WITHOUT_MODIFIER = new Map<string, KeyMove>([
+  ['Home', 'start'],
+  ['End', 'end'],
+  ['PageUp', 'pageUp'],
+  ['PageDown', 'pageDown'],
+])
+
 /**
  * Merge local sends with each terminal redraw. Keep terminal order stable when
  * two tool rows trade places. A plugin echo from an idle submit is redundant.
@@ -304,14 +315,14 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
 }
 
 /**
- * Scroll an Answer by Home, End, Page Up or Page Down, the way WebKit scrolls a box that has the focus on the Mac.
+ * Scroll an Answer by a key the way WebKit scrolls a box that has the focus on the Mac.
  *
  * Why it exists: the focus in the Answers area sits on its section, put there by Shift+Tab from the Input box or a
  * click in an Answer. The section does not scroll, and WebKit's scroll by a key walks up from the focus, so it never
  * reaches the Answer's box inside (issue 170). Called by the section's key handler in {@link AnswersArea}.
  *
- * @param event - The key pressed in the Answers area. With Shift, Option, Control or Command it stays the page's
- *   (Shift+End extends a selection), as does any other key.
+ * @param event - The key pressed in the Answers area. {@link moveForKey} says which keys scroll; any other stays the
+ *   page's, as does Space on a control inside the area, which presses the control.
  * @param box - The box of the Answer shown (`.answer-content`), the one that scrolls.
  *
  * @example
@@ -320,16 +331,58 @@ export function AnswersArea({ document: doc }: { document: AnswersDocument }) {
  * ```
  */
 function scrollByKey(event: KeyboardEvent, box: HTMLElement) {
-  if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return
+  const move = moveForKey(event)
+  // Space on a control inside the area presses the control
+  if (!move || (event.key === ' ' && event.target !== event.currentTarget)) return
   const page = Math.max(box.clientHeight * PAGE_FRACTION, box.clientHeight - PAGE_OVERLAP_PX)
-  const top = new Map([
-    ['Home', 0],
-    ['End', box.scrollHeight],
-    ['PageUp', box.scrollTop - page],
-    ['PageDown', box.scrollTop + page],
-  ]).get(event.key)
-  if (top === undefined) return
+  const tops: Record<KeyMove, number> = {
+    start: 0,
+    end: box.scrollHeight,
+    pageUp: box.scrollTop - page,
+    pageDown: box.scrollTop + page,
+  }
   // From a button inside the box WebKit would scroll it as well, a second page
   event.preventDefault()
-  box.scrollTo({ top, behavior: 'smooth' })
+  box.scrollTo({ top: tops[move], behavior: 'smooth' })
+}
+
+/**
+ * The move a key makes in a box with the focus on the Mac, for each key WebKit scrolls by in one move.
+ *
+ * Why it exists: {@link scrollByKey} copies WebKit's own table (`scrollGranularityForKeyboardEvent`) into the Answers
+ * area, where WebKit cannot scroll from the focus (issue 170).
+ *
+ * @param event - A key pressed in the Answers area.
+ * @returns
+ * - `pageDown` or `pageUp` for Page Down or Page Up, Space or Shift+Space, and Option+Down or Option+Up
+ * - `end` or `start` for End or Home, and Command+Down or Command+Up
+ * - undefined for any other key. Shift+End and Shift with an arrow extend a selection; Control belongs to the system
+ *   (Mission Control, VoiceOver); Up or Down alone WebKit scrolls by on and on from its key down to its key up, which
+ *   one move per key down cannot copy
+ *
+ * @example
+ * ```ts
+ * moveForKey(event) // Shift+Space => 'pageUp'; Command+Down => 'end'; Down alone => undefined
+ * ```
+ */
+function moveForKey(event: KeyboardEvent): KeyMove | undefined {
+  const { key, shiftKey, altKey, ctrlKey, metaKey } = event
+  if (ctrlKey) return undefined
+  // Option+Space types a no-break space, and Command+Space is Spotlight's
+  if (key === ' ') {
+    if (altKey || metaKey) return undefined
+    return shiftKey ? 'pageUp' : 'pageDown'
+  }
+  if (key === 'ArrowDown' || key === 'ArrowUp') {
+    const isDown = key === 'ArrowDown'
+    // WebKit takes no arrow with Shift, nor with Option and Command together
+    if (shiftKey || (altKey && metaKey)) return undefined
+    if (metaKey) return isDown ? 'end' : 'start'
+    if (altKey) return isDown ? 'pageDown' : 'pageUp'
+    // Up or Down alone: WebKit scrolls by it on and on until the key comes up
+    return undefined
+  }
+  // Shift+End extends a selection
+  if (shiftKey || altKey || metaKey) return undefined
+  return MOVES_WITHOUT_MODIFIER.get(key)
 }
