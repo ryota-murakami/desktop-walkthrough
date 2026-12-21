@@ -645,17 +645,17 @@ extension PreviewCheck {
         //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
         //   src/status/missing.ts, whose entry in the index says that the commit has no such file; for the act of the
         //   own tables local/page-1.tsv and the Note's local/note-<id>.tsv, written as dw writes them, name copies with
-        //   four and five rows added; for the last two acts worktrees.tsv names a folder that holds the copy with three
-        //   rows and clones.tsv a folder that holds the kept file, and a launcher that records what it is asked and
+        //   four and five rows added; for the worktree's act and the one after it worktrees.tsv names a folder that holds the
+        //   copy with three rows, on the branch its row names, and clones.tsv a folder that holds the kept file, and a
+        //   launcher that records what it is asked and
         //   answers false stands for an editor that does not start; for the acts of the rows that do not match local.tsv
         //   names a copy of the kept file with its row 290 changed;
         //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
         //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
         //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); that dw
         //   writes the tables of a Note or a page (scripts/dw-check holds them) and what an editor button of a pinned
-        //   preview opens (W62, W65); for the last two acts, that dw writes such rows of worktrees.tsv (the worktrees
-        //   case of scripts/dw-check holds them: the act writes both tables itself), and the worktree's file at a click
-        //   in a Note (it clicks from the page)
+        //   preview opens (W62, W65); for the worktree's act, that dw writes such rows of worktrees.tsv (it writes both
+        //   tables itself: W74 clicks through dw's own)
         report.test("W68", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, in the file the page or the Note gave before the last one given, in the worktree that has the link's commit before the clone, also when its preview shows no code, and with no file on this Mac or the Code preview off opens the link as the page wrote it") { expect in
             // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
             startOver()
@@ -817,7 +817,10 @@ extension PreviewCheck {
                 try? FileManager.default.createDirectory(atPath: "\(folder)/src/board", withIntermediateDirectories: true)
                 try? text.write(toFile: "\(folder)/\(board.path)", atomically: true, encoding: .utf8)
             }
-            try? "acme/shop@\(Fixture.commit)\t\(worktree)\n".write(toFile: worktreeTable, atomically: true, encoding: .utf8)
+            // The worktree has the branch task checked out, as its row says
+            try? FileManager.default.createDirectory(atPath: "\(worktree)/.git", withIntermediateDirectories: true)
+            try? "ref: refs/heads/task\n".write(toFile: "\(worktree)/.git/HEAD", atomically: true, encoding: .utf8)
+            try? "acme/shop@\(Fixture.commit)\t\(worktree)\trefs/heads/task\n".write(toFile: worktreeTable, atomically: true, encoding: .utf8)
             try? "acme/shop\t\(clone)\n".write(toFile: cloneTable, atomically: true, encoding: .utf8)
             let atWorktree = marked()
             hover(board)

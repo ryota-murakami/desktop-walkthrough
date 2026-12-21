@@ -1,5 +1,5 @@
 // Unit tests of hud/CodePreviewRules.swift: which link is a code link and what it opens (U26 to U29),
-// which editor opens it and from which file (U480 to U482), which editor a click on it opens (U488),
+// which editor opens it and from which file (U480 to U482, U502), which editor a click on it opens (U488),
 // what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45, U500), which rows it opens on
 // (U46 to U49), its size (U50 to U54), its place beside the explainer (U55 to U64), the rarer cases of a
 // pointer at rest (U65 to U68), which box of a link is taken from a page's message (U69 and U70), a
@@ -47,6 +47,40 @@ private func linkRows() -> [LinkRow] {
         var lines: ClosedRange<Int>?
         if let first = Int(cells[6]), let last = Int(cells[7]) { lines = first...last }
         return LinkRow(url: cells[0], expected: CodeLink(owner: cells[2], repo: cells[3], ref: cells[4], path: cells[5], lines: lines))
+    }
+}
+
+/// Write git's own files of a checkout, as git leaves them.
+///
+/// Why it exists: the HUD reads what a folder has checked out from `.git` and `HEAD` and runs no git; the unit tests need
+/// folders in each state without a repository. Called by U482 and U502.
+///
+/// @param folder - The checkout.
+/// @param clone - The clone it is a linked worktree of; nil for the clone itself.
+/// @param head - What its `HEAD` file holds: `ref: refs/heads/<branch>`, or a commit.
+/// @param branches - The commit each branch is at, as a file of its own under `refs/heads/`.
+/// @param packed - The same in `packed-refs`; every branch file of before is then gone.
+/// @param relative - True to name the worktree's folder of the repository by a relative path, as git does with
+///   `worktree.useRelativePaths`.
+private func makeCheckout(_ folder: URL, of clone: URL? = nil, head: String, branches: [String: String] = [:],
+                          packed: [String: String] = [:], relative: Bool = false) {
+    let files = FileManager.default
+    let common = (clone ?? folder).appendingPathComponent(".git")
+    let own = clone == nil ? common : common.appendingPathComponent("worktrees/\(folder.lastPathComponent)")
+    let heads = common.appendingPathComponent("refs/heads")
+    for made in [own, heads] { try? files.createDirectory(at: made, withIntermediateDirectories: true) }
+    func write(_ text: String, _ file: URL) { try? (text + "\n").write(to: file, atomically: true, encoding: .utf8) }
+    write(head, own.appendingPathComponent("HEAD"))
+    if clone != nil {
+        write("../..", own.appendingPathComponent("commondir"))
+        let named = relative ? "../\(common.deletingLastPathComponent().lastPathComponent)/.git/worktrees/\(folder.lastPathComponent)" : own.path
+        write("gitdir: \(named)", folder.appendingPathComponent(".git"))
+    }
+    for (branch, commit) in branches { write(commit, heads.appendingPathComponent(branch)) }
+    if !packed.isEmpty {
+        for branch in packed.keys { try? files.removeItem(at: heads.appendingPathComponent(branch)) }
+        write((["# pack-refs with: peeled fully-peeled sorted "] + packed.sorted { $0.key < $1.key }.map { "\($0.value) refs/heads/\($0.key)" }).joined(separator: "\n"),
+              common.appendingPathComponent("packed-refs"))
     }
 }
 
@@ -115,8 +149,9 @@ func codeLinkTests(_ report: TestReport) {
     //   why_new=every folder of the rows above is a resolved path, and the file that leaves goes to a folder whose name is
     //   no prefix of the worktree's: neither a folder reached through a symlink nor a sibling named like the worktree
     //   plus a suffix was tried;
-    //   seam=none;
-    //   no_claim=the cache was populated by dw, and a file that `local.tsv` names is held to no folder
+    //   seam=none; git's own files of a checkout are written by hand (makeCheckout);
+    //   no_claim=the cache was populated by dw, a file that `local.tsv` names is held to no folder, and a worktree that has
+    //   left what its row names (U502)
     report.test("U482", "a row of local.tsv decides alone and comes first, then the worktree that has the link's commit, then the clone of the link's repository, which also gives the file when the worktree gives none; a worktree's and a clone's file stay inside their folders") { expect in
         // Arrange
         let files = FileManager.default
@@ -144,7 +179,9 @@ func codeLinkTests(_ report: TestReport) {
         let atCommitInUpperCase = CodeLink(owner: "acme", repo: "shop", ref: commit.uppercased(), path: "a b.swift", lines: nil)
         let clones = "acme/shop\t\(clone.path)\n"
         let local = "acme/shop@v1:a b.swift\t\(dependency.path)\n"
-        let worktrees = "acme/shop@\(commit)\t\(tree.path)\n"
+        // The worktree has the branch task checked out, as the row says
+        makeCheckout(tree, of: clone, head: "ref: refs/heads/task")
+        let worktrees = "acme/shop@\(commit)\t\(tree.path)\trefs/heads/task\n"
         // Act: every file is a regular file inside its folder; the last row names a worktree that was removed
         let ordinary = link.localFile(clones: clones, local: "", worktrees: "")
         let explicit = link.localFile(clones: clones, local: local, worktrees: "")
@@ -152,13 +189,13 @@ func codeLinkTests(_ report: TestReport) {
         let inTreeOfUpperCase = atCommitInUpperCase.localFile(clones: clones, local: "", worktrees: worktrees)
         let explicitOverTree = atCommit.localFile(clones: clones, local: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n", worktrees: worktrees)
         let ownOverTree = atCommit.localFile(clones: clones, local: "", worktrees: worktrees, own: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n")
-        let ofAnotherCommit = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(String(repeating: "f", count: 40))\t\(tree.path)\n")
-        let atBranch = link.localFile(clones: clones, local: "", worktrees: "acme/shop@v1\t\(tree.path)\n")
-        let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\n")
+        let ofAnotherCommit = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(String(repeating: "f", count: 40))\t\(tree.path)\trefs/heads/task\n")
+        let atBranch = link.localFile(clones: clones, local: "", worktrees: "acme/shop@v1\t\(tree.path)\trefs/heads/task\n")
+        let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\trefs/heads/task\n")
         let cloneOfAnotherRepository = link.localFile(clones: "acme/other\t\(clone.path)\n", local: "", worktrees: "")
         let ofRowWithNoFile = link.localFile(clones: clones, local: "acme/shop@v1:a b.swift\t\(base.path)/gone.swift\n", worktrees: "")
         // Act: the worktree's folder is a symlink to the folder, and the file is the same regular file inside it
-        let inTreeBehindSymlink = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(treeLink.path)\n")
+        let inTreeBehindSymlink = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(treeLink.path)\trefs/heads/task\n")
         // Act: the worktree's file cannot be read (no permission) and the clone's can; then neither can; a row of
         // local.tsv names the file that cannot be read
         try? files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: treeSource.path)
@@ -201,6 +238,88 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(link.localFile(clones: "", local: "", worktrees: ""), nil, "no clone")
         expect.equal(link.localFile(clones: clones, local: "", worktrees: ""), nil, "escaping symlink")
         expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n", worktrees: ""), nil, "directory")
+    }
+
+    // Value: protects=issue 216: a row of worktrees.tsv gives its folder's file while the folder still has what the row names
+    //   checked out: the same branch, also with newer commits, or the same commit with no branch; or while it has the link's
+    //   very commit, also under another branch name; a folder that moved to another branch or commit is passed over; of several
+    //   rows the first that counts and has the file decides, so a worktree at the clone's own commit gives the file the clone
+    //   lacks; with no row left the clone's file is taken; the HUD reads all of it from git's own files, a branch from a file of
+    //   its own or from packed-refs, a worktree's folder of the repository by an absolute or a relative path;
+    //   fails_when=the HUD opens the file of a worktree that is on another branch now, drops the row of a branch that has a new
+    //   commit, looks at the first row only, or cannot read a branch once git has packed it;
+    //   why_new=U482 has one row, and no folder there moves; before, a row was a folder's name alone;
+    //   seam=none; git's own files are written by hand, as `git worktree add`, `git commit`, `git switch` and `git pack-refs`
+    //   leave them (W74 of the preview check reads folders that git made);
+    //   no_claim=which rows dw writes, and in which order (scripts/dw-check)
+    report.test("U502", "a worktree gives a link's file while it has the branch or the commit its row names, and the next row or the clone does once it has moved on") { expect in
+        // Arrange: a clone on main, a worktree on the branch task and one with no branch; every folder has its own a.swift
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let clone = base.appendingPathComponent("shop"), task = base.appendingPathComponent("task"), review = base.appendingPathComponent("review")
+        defer { try? files.removeItem(at: base) }
+        for folder in [clone, task, review] {
+            try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? folder.lastPathComponent.write(to: folder.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
+        }
+        let newer = String(repeating: "b", count: 40)
+        let link = CodeLink(owner: "acme", repo: "shop", ref: commit, path: "a.swift", lines: nil)
+        let clones = "acme/shop\t\(clone.path)\n"
+        func row(_ folder: URL, _ head: String) -> String { "acme/shop@\(commit)\t\(folder.path)\t\(head)\n" }
+        /// The folder whose a.swift the link opens, or "none"
+        func opens(_ rows: String) -> String {
+            link.localFile(clones: clones, local: "", worktrees: rows).map { URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent } ?? "none"
+        }
+        makeCheckout(clone, head: "ref: refs/heads/main", branches: ["main": newer])
+        let onTask = row(task, "refs/heads/task")
+
+        // Act: the worktree on its branch, a commit further than the link; then on another branch; then on a new branch that
+        // is at the link's commit, in a file of its own, and after git packed it
+        makeCheckout(task, of: clone, head: "ref: refs/heads/task", branches: ["task": newer])
+        let ahead = opens(onTask)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/other", branches: ["other": newer])
+        let moved = opens(onTask)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/renamed", branches: ["renamed": commit])
+        let renamed = opens(onTask)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/packed", packed: ["packed": commit, "packed-too": newer])
+        let packed = opens(onTask)
+        // Act: a worktree with no branch, at the link's commit and then at another; its folder of the repository by a relative path
+        makeCheckout(review, of: clone, head: commit, relative: true)
+        let detached = opens(row(review, commit))
+        makeCheckout(review, of: clone, head: newer, relative: true)
+        let detachedElsewhere = opens(row(review, commit))
+        // Act: two rows. The first has moved; then it is back and has the file; then it has lost it
+        makeCheckout(review, of: clone, head: commit)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/other", branches: ["other": newer])
+        let secondRow = opens(onTask + row(review, commit))
+        makeCheckout(task, of: clone, head: "ref: refs/heads/task", branches: ["task": newer])
+        let firstRow = opens(onTask + row(review, commit))
+        try? files.removeItem(at: task.appendingPathComponent("a.swift"))
+        let firstRowWithoutFile = opens(onTask + row(review, commit))
+        // Act: the clone has the link's commit and its row comes first, but its file is gone; the worktree at that commit has it
+        makeCheckout(clone, head: "ref: refs/heads/main", branches: ["main": commit])
+        let cloneFirst = opens(row(clone, "refs/heads/main") + row(review, commit))
+        try? files.removeItem(at: clone.appendingPathComponent("a.swift"))
+        let cloneWithoutFile = opens(row(clone, "refs/heads/main") + row(review, commit))
+        // Act: git's file is gone from the only folder with a row, and the clone has no file either
+        try? files.removeItem(at: review.appendingPathComponent(".git"))
+        let noGitFile = opens(row(review, commit))
+        // Assert
+        let rows: [(what: String, found: String, expected: String)] = [
+            ("the branch the row names, with a newer commit", ahead, "task"),
+            ("another branch, which does not have the commit checked out", moved, "shop"),
+            ("another branch name at the link's very commit", renamed, "task"),
+            ("the same, once git packed the branch", packed, "task"),
+            ("no branch, at the commit the row names", detached, "review"),
+            ("no branch, at another commit", detachedElsewhere, "shop"),
+            ("two rows, the first moved to another branch", secondRow, "review"),
+            ("two rows that both count", firstRow, "task"),
+            ("two rows, the first without the file", firstRowWithoutFile, "review"),
+            ("the clone's row before a worktree's", cloneFirst, "shop"),
+            ("the clone's row before a worktree's, the clone without the file", cloneWithoutFile, "review"),
+            ("a folder without git's file, and a clone without the file", noGitFile, "none"),
+        ]
+        for row in rows { expect.equal(row.found, row.expected, "whose a.swift opens: " + row.what) }
     }
 
     // Value: protects=a click on a code link opens the first of the editors that run, and every other click opens GitHub:

@@ -211,6 +211,43 @@ cat > "$scratch/explain/code/index.json" <<JSON
 JSON
 chmod 600 "$scratch/explain/code/index.json" "$scratch/explain/code/files/"*
 
+# What dw itself keeps for the links of a Note into a scratch clone of acme/tree with a linked worktree (W74): its own
+# explain_code writes the rows of worktrees.tsv and clones.tsv and the code, and the HUD reads them in this run. The links
+# are at the first commit of the branch task; the worktree tree-task is a commit past it, and the clone is on main. git runs
+# with no configuration of the user's
+tree_git() {
+  env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=check -c user.email=check@example.invalid \
+    -c commit.gpgsign=false -c init.defaultBranch=main "$@"
+}
+make_tree() {
+  local clone="$scratch/repos/tree" task="$scratch/repos/tree-task"
+  mkdir -p "$clone/src" && tree_git init -q "$clone" && tree_git -C "$clone" remote add origin https://github.com/acme/tree.git || return 1
+  printf 'shared 1\nshared 2\nshared 3\n' > "$clone/src/shared.ts"
+  tree_git -C "$clone" add src && tree_git -C "$clone" commit -q -m main && tree_git -C "$clone" worktree add -q "$task" -b task || return 1
+  printf 'new 1\nnew 2\nnew 3\n' > "$task/src/New.ts"
+  printf 'shared 1\nshared two\nshared 3\n' > "$task/src/shared.ts"
+  tree_git -C "$task" add src && tree_git -C "$task" commit -q -m first && tree_git -C "$task" rev-parse HEAD > "$scratch/tree-commit" || return 1
+  printf '// top 1\n// top 2\nnew 1\nnew 2\nnew 3\n' > "$task/src/New.ts"
+  printf 'shared 1\nshared two\nshared three\n' > "$task/src/shared.ts"
+  tree_git -C "$task" add src && tree_git -C "$task" commit -q -m second || return 1
+  printf 'https://github.com/acme/tree/blob/%s/src/New.ts#L2-L3\nhttps://github.com/acme/tree/blob/%s/src/shared.ts\n' \
+    "$(cat "$scratch/tree-commit")" "$(cat "$scratch/tree-commit")" > "$scratch/tree-note.md"
+  (
+    # shellcheck disable=SC2034
+    SKILL_DIR="$SKILL_DIR" DW_HOME="$scratch" DW_CONFIG="$scratch/config"
+    # shellcheck source=/dev/null
+    source "$scratch/dwlib"
+    cd "$clone" && explain_code note "$scratch/tree-note.md" note-tree
+  )
+  [ "$(jq '[.files | to_entries[] | select((.key | startswith("acme/tree@")) and .value.status == "ok")] | length' "$scratch/explain/code/index.json" 2> /dev/null)" = 2 ]
+}
+if ! made=$(make_tree 2>&1); then
+  echo "  ✗ S5 fixture: dw's explain_code did not keep the two files of acme/tree, expected both from the clone in $scratch/repos (git installed?): $made"
+  echo "hud-preview-check: kept $scratch"
+  echo "hud-preview-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"
+  exit 1
+fi
+
 # A marker for this run alone: the program refuses any folder that does not hold it, and uses it up
 HUD_PREVIEW_CHECK_RUN="$HUD_CHECK_STARTED-$$-$RANDOM"
 export HUD_PREVIEW_CHECK_RUN

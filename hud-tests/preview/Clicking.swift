@@ -20,6 +20,7 @@ extension PreviewCheck {
         saysWhatAClickOpens()
         clicksALinkNoMoveReported()
         opensTheFileOfTheSurfaceClicked()
+        opensTheWorktreesFileThroughDwsRows()
     }
 
     // MARK: a click handed to a page
@@ -209,12 +210,15 @@ extension PreviewCheck {
             let atFirst = hint(open)
             try? FileManager.default.removeItem(atPath: table)
             let withoutFile = reach(within: 3) { hint(open) == github }
+            let hintWithoutFile = hint(open)
             let buttonsWithoutFile = open?.editorRow.arrangedSubviews.count
             try? rows?.write(to: URL(fileURLWithPath: table), options: .atomic)
             let withFileAgain = reach(within: 3) { hint(open) == editor }
+            let hintWithFileAgain = hint(open)
             let buttonsWithFile = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
             previews.runningApps = { [] }
             let withoutEditor = reach(within: 3) { hint(open) == github }
+            let hintWithoutEditor = hint(open)
             let stillOpen = open != nil && previews.unpinned === open
             // Act: a click while the notice says GitHub: no editor runs
             let clickWithoutEditor = click(later, in: pageView)
@@ -226,11 +230,11 @@ extension PreviewCheck {
             expect.equal(largeClick, ClickResult(editors: [started]), "what a click in the page did for the link over 1 MB")
             expect.equal(noteShown, true, "the Note showed")
             expect.equal(noteClick, ClickResult(editors: [started]), "what a click in a Note did for the link not read yet")
-            expect.isTrue(withoutFile, found: "the open notice says \(hint(open) ?? "nothing")", expected: "GitHub once the file's row is gone")
+            expect.isTrue(withoutFile, found: "the open notice says \(hintWithoutFile ?? "nothing")", expected: "GitHub once the file's row is gone")
             expect.equal(buttonsWithoutFile, 0, "editor buttons of that preview without the file")
-            expect.isTrue(withFileAgain, found: "the open notice did not change back", expected: "PhpStorm once the row is there again")
+            expect.isTrue(withFileAgain, found: "the open notice says \(hintWithFileAgain ?? "nothing")", expected: "PhpStorm once the row is there again")
             expect.equal(buttonsWithFile, ["PhpStorm で開く"], "editor buttons of that preview with the file again")
-            expect.isTrue(withoutEditor, found: "the open notice still names the editor", expected: "GitHub once PhpStorm quit")
+            expect.isTrue(withoutEditor, found: "the open notice says \(hintWithoutEditor ?? "nothing")", expected: "GitHub once PhpStorm quit")
             expect.equal(stillOpen, true, "the same preview followed the pointer all the while")
             expect.equal(clickWithoutEditor, ClickResult(page: [url(later)]), "what a click did while the notice said GitHub")
         }
@@ -353,6 +357,93 @@ extension PreviewCheck {
             expect.equal([noteShown, noteReported, pageReported], [true, true, true], "the Note showed, its page made a report, and then the Explainer's page did")
             expect.equal(inThePage, [EditorLaunch(editor: "PhpStorm", file: ofPage, line: 293)], "the start for a click in the page while the last report is the Note's: the page's file, four rows lower")
             expect.equal(inTheNote, [EditorLaunch(editor: "PhpStorm", file: ofNote, line: 294)], "the start for a click in the Note while the last report is the page's: the Note's file, five rows lower")
+        }
+    }
+
+    private func opensTheWorktreesFileThroughDwsRows() {
+        // Value: protects=issues 216 and 217: the rows dw's own explain_code wrote for a real linked worktree reach an editor
+        //   start through the HUD: a click on a link at an earlier commit of the worktree's branch opens the worktree's file
+        //   at the line its rows moved to, and a link to a whole file there opens without a word; once the worktree has another
+        //   branch checked out, and dw has not run again, the first link opens GitHub (the clone has no such file) and the
+        //   second opens the clone's version and says on the Status bar that it is another one; a preview that is open while
+        //   dw writes the worktree's row takes its editor button then;
+        //   fails_when=dw and the HUD disagree on the form of a row (each of the other checks writes or reads the form by
+        //   itself), dw writes no row for a commit the branch has left behind, the HUD opens the file of a worktree that is
+        //   on another branch now, a whole file of another version opens without a word, or an open preview does not look at
+        //   worktrees.tsv again;
+        //   why_new=W68 and U502 write the rows themselves, and scripts/dw-check reads them without the HUD;
+        //   seam=scripts/hud-preview-check makes the clone and the worktree with git and runs dw's functions on them; the case
+        //   moves the worktree with git; the launcher and the openers only record (hold); PhpStorm alone runs;
+        //   no_claim=that dw note calls explain_code (scripts/dw-check), and a repository of the owner's
+        report.test("W74", "through the rows dw itself wrote, a click on a link at an earlier commit of a worktree's branch opens the worktree's file; once the worktree is on another branch the link opens GitHub, and a whole file of the clone's says that it is another version") { expect in
+            // Arrange: a Note with the two links that dw read
+            startOver()
+            let stopPhpStorm = letPhpStormRun()
+            let commit = ((try? String(contentsOfFile: "\(scratch)/tree-commit", encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let clone = URL(fileURLWithPath: "\(scratch)/repos/tree").resolvingSymlinksInPath().path, worktree = "\(clone)-task"
+            let table = "\(explainDir)/code/worktrees.tsv"
+            let rows = FileManager.default.contents(atPath: table)
+            let new = FixtureLink(href: "src/New.ts#L2-L3", path: "src/New.ts", lines: 2...3)
+            let shared = FixtureLink(href: "src/shared.ts", path: "src/shared.ts", lines: nil)
+            func address(_ link: FixtureLink) -> String { "https://github.com/acme/tree/blob/\(commit)/\(link.href)" }
+            /// Check a branch of the worktree out, as the agent does between two Notes
+            func check(out arguments: [String]) -> Bool {
+                let git = Process()
+                git.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                git.arguments = ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "git", "-C", worktree, "checkout", "-q"] + arguments
+                git.standardError = FileHandle.nullDevice
+                guard (try? git.run()) != nil else { return false }
+                git.waitUntilExit()
+                return git.terminationStatus == 0
+            }
+            defer {
+                stopPhpStorm()
+                try? rows?.write(to: URL(fileURLWithPath: table), options: .atomic)
+                takeNoteAway()
+                forgetNotice()
+                startOver()
+            }
+            let noteShown = putNote("tree", "[New.ts](\(address(new))) and [shared.ts](\(address(shared)))")
+
+            // Act: the worktree is on the branch task, a commit past the link's
+            forgetNotice()
+            let newOnTask = click(new, in: noteView)
+            let sharedOnTask = click(shared, in: noteView)
+            let wordOnTask = hud.notePopup.noticeLine()
+            // Act: the worktree takes another branch, and dw does not run
+            let left = check(out: ["-b", "other", "main"])
+            let newAfterwards = click(new, in: noteView)
+            let sharedAfterwards = click(shared, in: noteView)
+            let wordAfterwards = hud.notePopup.noticeLine()
+            // Act: the worktree is back, and the preview of the first link opens before dw has written its row
+            let back = check(out: ["task"])
+            startOver()
+            try? FileManager.default.removeItem(atPath: table)
+            if let web = noteView, let place = middle(of: new.href, in: web) {
+                _ = answer("dwPointer(\(place.x), \(place.y))", in: web)
+                reach { new.isThe(self.previews.link?.0) }
+                if let link = previews.link { movePointerAtOnce(to: CGPoint(x: link.1.midX, y: link.1.midY)) }
+                letTicksRun()
+                advance(0.31)
+            }
+            reach(within: 5) { self.previews.unpinned?.isDrawn == true }
+            let preview = previews.unpinned
+            let buttonsBeforeTheRow = preview?.editorRow.arrangedSubviews.count
+            try? rows?.write(to: URL(fileURLWithPath: table), options: .atomic)
+            reach(within: 3) { (preview?.editorRow.arrangedSubviews.count ?? 0) > 0 }
+            let buttonsWithTheRow = preview?.editorRow.arrangedSubviews.compactMap(\.toolTip)
+
+            // Assert
+            func started(_ file: String, _ line: Int) -> ClickResult { ClickResult(editors: [EditorLaunch(editor: "PhpStorm", file: file, line: line)]) }
+            expect.equal([noteShown, left, back], [true, true, true], "the Note showed, and git checked the other branch and then task out")
+            expect.equal(newOnTask, started("\(worktree)/src/New.ts", 4), "what the click on New.ts#L2-L3 did: the worktree's file, two rows lower")
+            expect.equal(sharedOnTask, started("\(worktree)/src/shared.ts", 1), "what the click on the whole of shared.ts did")
+            expect.equal(wordOnTask, nil, "the Status bar's line after both: the worktree's branch has the link's commit")
+            expect.equal(newAfterwards, ClickResult(note: [address(new)]), "what the click on New.ts#L2-L3 did once the worktree was on another branch: the clone on main has no such file")
+            expect.equal(sharedAfterwards, started("\(clone)/src/shared.ts", 1), "what the click on the whole of shared.ts did then")
+            expect.equal(wordAfterwards, "手元のファイルは、リンクのコミットと内容が違います", "the Status bar's line for the clone's version of shared.ts")
+            expect.equal(buttonsBeforeTheRow, 0, "editor buttons of the open preview before dw wrote the worktree's row")
+            expect.equal(buttonsWithTheRow, ["PhpStorm で開く"], "editor buttons of the same preview with the row")
         }
     }
 }
