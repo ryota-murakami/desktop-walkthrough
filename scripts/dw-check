@@ -14290,22 +14290,25 @@ sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 #   name a missing one);
 #   fails_when=a lookup put back as code passes: command -v in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart
 #   hook in hooks.json too), hud/ (in a file named in Japanese with a quote, and in one whose name ends in a space),
-#   handout/, explainer/ or packages/*/src, as it did in all but the first two; command -v after $#, ${#x} or a URL
-#   with a # in scripts/dw, after a URL or a closed block comment on its line in TS; command -V, type -P, and
-#   /usr/bin/env as the program a Swift file runs (issue 189); a test of a fixed path put back in scripts/dw (-x, -f,
-#   -e, -s, -r, -L, with braces, [[ ]] and test too) or in scripts/dw-bench passes; a scripts/dw or a scripts/dw-bench
-#   that does not read scripts/tools passes; a tree that is no git repository or holds a file that cannot be read
-#   passes; or the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code, the inner lines
-#   of a /* */ and of a <!-- --> comment) or a test of a fixed path, on a test (*.test.ts, *.test.tsx, *.spec.ts,
-#   *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the HUD's own
-#   program), on an option before a fixed path (pgrep -f, readlink -f), on a string test of one (-n), on a loop that
-#   tests each path of a list, or on this repository; or scripts/check no longer runs the step. Each line the step must
-#   pass names command -v and a word, as code does, so the step names that line once any one of its skips is gone;
+#   handout/, explainer/ or packages/*/src, as it did in all but the first two; command -v after $#, ${#x} or a URL with
+#   a # in scripts/dw, after a URL or a closed block comment on its line in TS; command -V, type -P, and /usr/bin/env as
+#   the program a Swift file runs (issue 189); a test of a fixed path put back in scripts/dw (-x, -f, -e, -s, -r, -L,
+#   with braces, [[ ]] and test too; after elif, in a brace group, after a case pattern, after time, in backticks, after
+#   an assignment, after && inside [[ ]] and inside \( \) of [ ] too) or in scripts/dw-bench passes; a scripts/dw or a
+#   scripts/dw-bench that does not read scripts/tools passes; a tree that is no git repository or holds a file that
+#   cannot be read passes; or the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code,
+#   the inner lines of a /* */ and of a <!-- --> comment) or a test of a fixed path, on a test (*.test.ts, *.test.tsx,
+#   *.spec.ts, *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the
+#   HUD's own program), on an option before a fixed path (pgrep -f, readlink -f), on a string test of one (-n), on a
+#   loop that tests each path of a list, or on this repository; or scripts/check no longer runs the step. Each line the
+#   step must pass names command -v and a word, as code does, so the step names that line once any one of its skips is
+#   gone;
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
 #   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
 #   scripts/check;
 #   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), which,
-#   a test split over lines, and a // or /* inside a string
+#   a test split over lines, a file test after a string inside its test that holds the test's end (], ;, &, | for [ ],
+#   ]] for [[ ]], and ;, &, |, ( or ) for test), and a // or /* inside a string
 # Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
 # test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
 # program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in
@@ -14357,6 +14360,13 @@ printf '%s\n' "<script>run('command -v jq') // looks it up</script>" >> "$scratc
 printf '%s\n' "const which = 'command -v node'" >> "$scratch/tools-lookup/packages/mirror/src/terminal.ts"
 printf '%s\n' '[ -x "$GH_BIN" ] || return 1' 'if [ ! -f "${JQ_BIN}" ]; then exit 1; fi' '[ -e "$JQ_BIN" ] && echo there' \
   '[ -s "$JQ_BIN" ] || exit 1' '[[ -L $JQ_BIN ]] && echo link' 'if test -r "$GH_BIN"; then :; fi' >> "$scratch/tools-tested/scripts/dw"
+# The same test where else a command starts (after elif, in a brace group, after a case pattern, after time, in
+# backticks, after an assignment), after && inside [[ ]], inside \( \) of [ ], and right after a case pattern's )
+printf '%s\n' 'if false; then :; elif [ -x "$JQ_BIN" ]; then echo jq; fi' '{ [ -x "$GH_BIN" ] || exit 1; }' \
+  'case "$ide" in (phpstorm) [ -x "$PHPSTORM_BIN" ] && echo ide ;; esac' 'time [ -x "$JQ_BIN" ]' \
+  'found=`[ -x "$GH_BIN" ] && echo yes`' 'LC_ALL=C [ -x "$JQ_BIN" ] && echo jq' \
+  '[[ -n "$JQ_BIN" && -x "$JQ_BIN" ]] && echo jq' '[ \( -x "$GH_BIN" \) ] && echo gh' \
+  'case "$ide" in (zed)[ -x "$JQ_BIN" ] && echo zed ;; esac' >> "$scratch/tools-tested/scripts/dw"
 printf '%s\n' '[ -x "$CLAUDE_BIN" ] || exit 3' >> "$scratch/tools-tested/scripts/dw-bench"
 printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-unreadable/hud/Locked.swift"
 printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-dw-unread/scripts/dw"
@@ -14407,6 +14417,15 @@ scripts/dw:11:[ -e "$JQ_BIN" ] && echo there
 scripts/dw:12:[ -s "$JQ_BIN" ] || exit 1
 scripts/dw:13:[[ -L $JQ_BIN ]] && echo link
 scripts/dw:14:if test -r "$GH_BIN"; then :; fi
+scripts/dw:15:if false; then :; elif [ -x "$JQ_BIN" ]; then echo jq; fi
+scripts/dw:16:{ [ -x "$GH_BIN" ] || exit 1; }
+scripts/dw:17:case "$ide" in (phpstorm) [ -x "$PHPSTORM_BIN" ] && echo ide ;; esac
+scripts/dw:18:time [ -x "$JQ_BIN" ]
+scripts/dw:19:found=`[ -x "$GH_BIN" ] && echo yes`
+scripts/dw:20:LC_ALL=C [ -x "$JQ_BIN" ] && echo jq
+scripts/dw:21:[[ -n "$JQ_BIN" && -x "$JQ_BIN" ]] && echo jq
+scripts/dw:22:[ \( -x "$GH_BIN" \) ] && echo gh
+scripts/dw:23:case "$ide" in (zed)[ -x "$JQ_BIN" ] && echo zed ;; esac
 scripts/dw-bench:4:[ -x "$CLAUDE_BIN" ] || exit 3
 '"${tools_rule}"'
 exit 1' ] \
