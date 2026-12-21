@@ -7,7 +7,8 @@ extension PreviewCheck {
     /// The stand-in editor: an app bundle in the scratch folder with the bundle id of Devin Desktop (an editor the VM and
     /// the hosted runners lack), its main program an accessory app that runs until it is ended, and its launcher
     /// (`Contents/Resources/app/bin/devin-desktop`, as `CodeEditor.Launcher.goto` names it) a script that writes its
-    /// arguments, one a line, and exits 1 while a file named `fails` lies beside the bundle.
+    /// arguments, one a line, into a file it renames to `arguments` once they are all there (the check reads the file
+    /// as soon as it is there), and exits 1 while a file named `fails` lies beside the bundle.
     ///
     /// @returns The bundle's URL, or why it could not be made.
     func makeStandInEditor() -> Result<URL, StandInError> {
@@ -28,7 +29,8 @@ extension PreviewCheck {
                 .write(toFile: source, atomically: true, encoding: .utf8)
             let launcher = bin.appendingPathComponent("devin-desktop")
             let folder = scratch + "/stand-in-editor"
-            try "#!/bin/bash\nprintf '%s\\n' \"$@\" > '\(folder)/arguments'\n[ -e '\(folder)/fails' ] && exit 1\nexit 0\n"
+            try ("#!/bin/bash\nprintf '%s\\n' \"$@\" > '\(folder)/arguments.part'\n"
+                + "/bin/mv -f '\(folder)/arguments.part' '\(folder)/arguments'\n[ -e '\(folder)/fails' ] && exit 1\nexit 0\n")
                 .write(to: launcher, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcher.path)
             let build = Process()
