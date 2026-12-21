@@ -3616,6 +3616,48 @@ for dead_kind in explain note; do
 done
 [ "$dead_wait" != 2 ] || pass "a prepared page and a prepared Note write nothing once the wait that started them is gone"
 
+# Value: protects=issue 197: a prepared --keep Note that gives way at its last look (Stop, a message, a dead wait) closes
+#   no kept Note: with five kept, the oldest goes only once the new one is in place;
+#   fails_when=dw note closes the oldest of five kept Notes before its last look: a Note that gives way there removes an
+#   answer the user kept and shows nothing (the outside review of #197's spec);
+#   why_new=step_gives_way_before_writing and step_of_a_dead_wait show a Note without --keep;
+#   seam=the real cmd_note --keep with the waiter's three values, five kept Notes (ids 1-1 to 1-5, the oldest 1-1), and
+#   Stop written the moment the command takes the Notes' lock;
+#   no_claim=a Note whose page or file cannot be written (that ends it with die, after the same last look)
+keep_gives_way() {
+  local n
+  # Arrange: this command is the step of the card card-1; five Notes are kept
+  mkdir -p "$BRIDGE" "$EXPLAIN/kept"
+  echo "$$" > "$DW_HOME/hud.pid"
+  echo first > "$BRIDGE/watch.gen"
+  printf '%s card-1' "$$" > "$DW_HOME/ask-waiter"
+  # Read by dw's functions sourced above
+  # shellcheck disable=SC2034
+  DW_WAIT_OWNER="$$ card-1" DW_WAIT_GENERATION=first DW_INBOX_BASE=0
+  for n in 1 2 3 4 5; do
+    printf '{"id":"1-%s","title":"答え %s","seq":%s}\n' "$n" "$n" "$n" > "$EXPLAIN/kept/1-$n.json"
+    printf '<p>答え %s</p>\n' "$n" > "$EXPLAIN/kept/1-$n.html"
+  done
+  printf '# 次の答え\n\n本文\n' > "$DW_HOME/next.md"
+  eval "locked_$(declare -f hold_lock)"
+  hold_lock() {
+    locked_hold_lock "$@" || return $?
+    # The user presses Stop after the command's first look and before it writes
+    [ "$2" != 5 ] || echo on > "$BRIDGE/stop"
+  }
+  # Act
+  cmd_note "$DW_HOME/next.md" --keep --title "次"
+}
+keep_home="$scratch/keep-gives-way"
+DW_HOME="$keep_home" in_dw keep_gives_way
+keep_left=$(cd "$keep_home/explain/kept" 2>/dev/null && ls -- *.json 2>/dev/null | tr '\n' ' ')
+# Assert: Stop's status, the five kept Notes as they were, no new one, and no word of a closed Note
+if [ "$code" = 130 ] && [ "$keep_left" = "1-1.json 1-2.json 1-3.json 1-4.json 1-5.json " ] && [[ "$out" != *"closed the oldest kept Note"* ]]; then
+  pass "a prepared --keep Note that gives way at its last look closes none of the five kept Notes"
+else
+  fail "a prepared --keep Note that gave way at its last look (exit $code): kept $keep_left | $out"
+fi
+
 # Value: protects=issue 172: a step whose wait was ended by KILL while the step runs (an IDE wait, a lock, a read of
 #   its input) ends with its process group, as the wait's own end would end it, and writes nothing: a wait ended by
 #   KILL runs no EXIT trap, and nothing else watched the step;
