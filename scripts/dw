@@ -1714,11 +1714,16 @@ EXPLAIN_PENDING="$EXPLAIN/.recording"
 # the command that records it, as dw explain names it for a page of its own (status 1). After dw end (no record is
 # being recorded) that command would be refused, so a save that fails keeps the mark and names dw record, which tries
 # again; while that mark stays, the callers that change the panel stop (a new page takes the mark away, and a
-# rebuild replaces the build it names). A save that is itself ended leaves the mark for the next call.
+# rebuild replaces the build it names). With "keep" (dw go, which removes the panel next, the page's last copy with it),
+# a page the record cannot take is copied into a folder of its own in explain/cleared/, where dw never deletes anything
+# and dw doctor counts it, the line names that copy and the page's place in the record, the mark goes and the status
+# is 0: a Record that cannot take a page keeps no dw go from starting. One that cannot be copied there either keeps
+# its mark (status 1). A save that is itself ended leaves the mark for the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
-# is gone, and cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record
+# is gone, cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record,
+# cmd_start (with "keep") before it removes the panel, and pending_page_at_end at dw end
 record_pending_page() {
-  local n="" build="" dir="" data src kept title given quiet="" retry
+  local n="" build="" dir="" data src kept title given quiet="" retry copy
   [ -f "$EXPLAIN_PENDING" ] || return 0
   { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } < "$EXPLAIN_PENDING" 2>/dev/null || n=""
   # A mark that is not whole (its writer was ended inside it) names no page
@@ -1747,9 +1752,25 @@ record_pending_page() {
     rm -f "$EXPLAIN_PENDING"
     return 0
   fi
+  # dw go: the copy goes into a folder made for it alone (a folder there already is another's, and is left as it is)
+  if [ "${1:-}" = keep ]; then
+    copy="$EXPLAIN/cleared/pages-$(date +%Y%m%d-%H%M%S)-$$"
+    if mkdir -p "$EXPLAIN/cleared" 2>/dev/null && mkdir "$copy" 2>/dev/null; then
+      if cp -p "$src" "$copy/" 2>/dev/null && cmp -s "$src" "$copy/${src##*/}"; then
+        echo "explainer: page $n is shown, but the record could not keep it (see above): it is kept in $copy/${src##*/}:" \
+          "once the Record can take it, copy that file to $dir/pages/$(printf '%02d' "$n")-$(title_slug "$title").md" >&2
+        rm -f "$EXPLAIN_PENDING"
+        return 0
+      fi
+      rm -rf "$copy"
+    fi
+    echo "explainer: page $n is shown, but the record could not keep it (see above), and no copy of it could be kept in" \
+      "$EXPLAIN/cleared (check that folder's permissions)" >&2
+    return 1
+  fi
   # With no record being recorded (after dw end), the retry below is refused (dw explain --record takes the record being
-  # recorded), dw record refuses the name, and the next dw go drops the panel: the mark stays, and the next dw record
-  # saves the page once the record can be written
+  # recorded) and dw record refuses the name: the mark stays, and the next dw record saves the page once the record can
+  # be written (the next dw go keeps a copy of it)
   if [ -z "$(record_dir)" ]; then
     echo "explainer: page $n is shown, but the record could not keep it (see above): run dw record" \
       "$(shell_word "$(basename "$dir")") to save it" >&2
@@ -7683,11 +7704,12 @@ cmd_start() {
   fi
   # The page an ended dw explain left out of the running walkthrough's Record goes into that Record before the panel
   # goes (issue 172), and before the last look at the folder below: the page may go into the very folder this start
-  # names. One the Record cannot take is named with its retry (record_pending_page), and nothing ends
-  if [ -f "$EXPLAIN_PENDING" ] && ! record_pending_page; then
+  # names. One the Record cannot take is copied where dw never deletes anything, and named (record_pending_page keep):
+  # no Record keeps dw go from starting. Only a page that cannot be copied either ends the start, before anything ends
+  if [ -f "$EXPLAIN_PENDING" ] && ! record_pending_page keep; then
     release_lock 7
     release_lock 6
-    echo "dw: the walkthrough was not started: save the page above first, then run dw go again" >&2
+    echo "dw: the walkthrough was not started: the page above was neither saved nor kept; run dw go again once one of them can be written" >&2
     return 1
   fi
   # Asked again once the build is done, before anything ends: a page saved there meanwhile (a prepared step of the
@@ -8655,15 +8677,16 @@ LIST
 )
 
 # What dw explain --clear has kept aside and nothing removes, as dw doctor prints it: the panel's
-# pages ($EXPLAIN/cleared) and the records' archives (pages/cleared-*). dw never deletes them itself
-# (a page the record could not keep is recovered from there), so they are said here instead of
-# piling up unseen: each copy can hold drafts. Prints nothing when there is none
+# pages ($EXPLAIN/cleared, where dw go also keeps a page its Record could not take) and the records'
+# archives (pages/cleared-*). dw never deletes them itself (a page the record could not keep is
+# recovered from there), so they are said here instead of piling up unseen: each copy can hold
+# drafts. Prints nothing when there is none
 doctor_cleared() {
   local panel archives size
   panel=$(find "$EXPLAIN/cleared" -mindepth 1 -maxdepth 1 -type d -name 'pages-*' 2>/dev/null | grep -c .)
   if [ "$panel" -gt 0 ]; then
     size=$(du -sk "$EXPLAIN/cleared" 2>/dev/null | cut -f1)
-    echo "• $panel folder(s) of cleared panel pages (${size:-?} KB) in $EXPLAIN/cleared: kept by dw explain --clear for recovery; delete them once no page is needed"
+    echo "• $panel folder(s) of cleared panel pages (${size:-?} KB) in $EXPLAIN/cleared: kept for recovery by dw explain --clear (and by dw go for a page its Record could not take); delete them once no page is needed"
   fi
   archives=$(find "$RECORDS" -mindepth 3 -maxdepth 3 -type d -path '*/pages/cleared-*' 2>/dev/null | grep -c .)
   if [ "$archives" -gt 0 ]; then
