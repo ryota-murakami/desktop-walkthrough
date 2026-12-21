@@ -610,6 +610,120 @@ describe('a page that moves under a pointer that stands still', () => {
     expect(posted).toEqual([])
   })
 })
+
+describe('a press names its link', () => {
+  /** The mouse-down a real click starts with, on an element of the page. */
+  const press = (element: Element | null | undefined, x: number, y: number) =>
+    element?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: x, clientY: y }))
+
+  // Value: protects=issue 218: a link that a scroll brought under a resting pointer is told to the HUD at the
+  // mouse-down, before the 350 ms after the scroll are over, so the click that follows is decided from it;
+  // fails_when=the page reports links only on a pointer move and 350 ms after a scroll, or reports the press as an
+  // ordinary report (the HUD would then open a preview over the editor), or reports the same link once more when
+  // the 350 ms are over; why_new=the specs above wait for the 350 ms, no spec pressed a button; seam=none;
+  // no_claim=that the message reaches the HUD before the click is decided (the pointer check clicks a real page)
+  test('a link that a scroll brought under a resting pointer is reported at the mouse-down, before the 350 ms are over', () => {
+    // Arrange: the pointer rests on plain text, and the page scrolls until the second link is under it
+    vi.useFakeTimers()
+    const { anchors } = drawPage(TWO_CODE_LINKS_AND_A_PULL)
+    const codeLinks = startCodeLinks(post)
+    codeLinks.at(20, 20)
+    document.elementFromPoint = () => anchors[1] ?? null
+    dispatchEvent(new Event('scroll'))
+    vi.advanceTimersByTime(100)
+    const beforeThePress = [...posted]
+
+    // Act
+    press(anchors[1], 310, 350)
+    const atThePress = [...posted]
+    vi.advanceTimersByTime(1000)
+
+    // Assert
+    const reported = {
+      type: 'codeLink',
+      href: 'https://github.com/acme/shop/blob/main/src/b.ts#L2-L4',
+      rect: [300, 340, 60, 20],
+      pressed: true,
+    }
+    expect(beforeThePress).toEqual([])
+    expect(atThePress).toEqual([reported])
+  })
+
+  // Value: protects=a press on a link the HUD was told of already is told again: the HUD has to hear the press itself
+  // to keep the preview away while the reader goes to the editor; fails_when=the page drops the report because the link
+  // and its box have not changed; why_new=an unchanged link posts nothing on a move (above), and a press is no move;
+  // seam=none; no_claim=what the HUD does with it (scripts/hud-unit)
+  test('a press on the link under the pointer is reported although the HUD was told of that link', () => {
+    // Arrange
+    const { anchors } = drawPage(TWO_CODE_LINKS_AND_A_PULL)
+    const codeLinks = startCodeLinks(post)
+    codeLinks.at(130, 350)
+    posted = []
+
+    // Act
+    press(anchors[0], 130, 350)
+
+    // Assert
+    expect(posted).toEqual([
+      {
+        type: 'codeLink',
+        href: 'https://github.com/acme/shop/blob/main/src/a.ts#L1',
+        rect: [120, 340, 80, 20],
+        pressed: true,
+      },
+    ])
+  })
+
+  // Value: protects=a press inside a link (the manual writes each name as code in a link) is the link's, with the box of
+  // the row that was pressed when the link is broken over two; fails_when=the pressed element alone is asked for an
+  // href, or the box is the one around both rows (the preview then sits level with neither);
+  // why_new=the same is held above for a pointer move only; seam=none; no_claim=none beyond protects
+  test('a press on the code inside a link that is broken over two lines is the link, with the box of that line', () => {
+    // Arrange
+    const { anchors } = drawPage([
+      {
+        href: 'https://github.com/acme/shop/blob/main/src/long.ts#L3',
+        boxes: [
+          { left: 400, top: 100, width: 100, height: 20 },
+          { left: 40, top: 120, width: 60, height: 20 },
+        ],
+      },
+    ])
+    const inner = document.createElement('code')
+    anchors[0]?.append(inner)
+    startCodeLinks(post)
+
+    // Act
+    press(inner, 50, 130)
+
+    // Assert
+    expect(posted).toEqual([
+      {
+        type: 'codeLink',
+        href: 'https://github.com/acme/shop/blob/main/src/long.ts#L3',
+        rect: [40, 120, 60, 20],
+        pressed: true,
+      },
+    ])
+  })
+
+  // Value: protects=a press on anything that is no code link tells the HUD nothing; fails_when=a pull request or plain
+  // text is reported as the pressed link, or a press there makes the HUD forget the link it holds;
+  // why_new=no spec pressed a button; seam=none; no_claim=what the browser opens for the pull request
+  test('a press on a pull request or on plain text posts nothing', () => {
+    // Arrange
+    const { anchors, text } = drawPage(TWO_CODE_LINKS_AND_A_PULL)
+    startCodeLinks(post)
+
+    // Act
+    press(anchors[2], 510, 350)
+    press(text, 10, 10)
+
+    // Assert
+    expect(posted).toEqual([])
+  })
+})
+
 describe('code links carry debugger values attached to their address', () => {
   // Value: protects=issue 16, criteria 6 and 15: resting on a link whose address (without fragment) matches an @ values block posts values and source; a link to another file posts neither key;
   //   fails_when=values or source are omitted on a matching link, leaked onto another file's link, or fail to match when #L… is present;
