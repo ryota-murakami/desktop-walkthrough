@@ -1280,7 +1280,7 @@ go_kept=0
 for go_case in 'kept go' 'odd go' 'kept start'; do
   DW_HOME="$scratch/go-kept" DW_CONFIG="$scratch/go-kept-config" in_dw go_pages_without_journal "${go_case% *}" "${go_case#* }"
   # Assert
-  if [ "$code" = 1 ] && [[ "$out" == *"holds pages but no journal.md. Fix: put its journal.md back and run dw go ${go_case% *},"* ]] &&
+  if [ "$code" = 1 ] && [[ "$out" == *"holds pages but no journal.md. Fix: put its journal.md back and run dw go '${go_case% *}',"* ]] &&
      [ ! -e "$scratch/go-kept/reached" ] &&
      [ ! -e "$scratch/go-kept/bridge/owner" ] && [ ! -e "$scratch/go-kept-config/walkthroughs/${go_case% *}/journal.md" ] &&
      [ "$(cat "$scratch/go-kept-config/walkthroughs/${go_case% *}/pages"/01-*.md)" = '# 一枚目' ]; then
@@ -1374,7 +1374,7 @@ named_start_over_pages() {
 DW_HOME="$scratch/named-start" DW_CONFIG="$scratch/named-start-config" in_dw start_stand_ins named_start_over_pages
 named_records="$scratch/named-start-config/walkthroughs"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 1 1|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go whole to take it up, or use another name.|dw start: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw go: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go aside, or use another name.|dw start: $named_records/late is a Record with pages. Fix: run dw go late to take it up, or use another name.|1|sess-running|pages as they were
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 1 1|dw start: $named_records/whole is a Record with pages. Fix: run dw go 'whole' to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go 'whole' to take it up, or use another name.|dw start: $named_records/whole is a Record with pages. Fix: run dw go 'whole' to take it up, or use another name.|dw start: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go 'aside', or use another name.|dw go: $named_records/aside holds pages but no journal.md. Fix: put its journal.md back and run dw go 'aside', or use another name.|dw start: $named_records/late is a Record with pages. Fix: run dw go 'late' to take it up, or use another name.|1|sess-running|pages as they were
 0 0|resumed:  2 page(s) back in the explainer|record:   $named_records/fresh" ]; then
   pass "a start under a name ends with 1 on a folder that holds pages (a Record, also at once while another dw holds bridge.lock, with --pages-of, a page set aside, a page saved during the build) and leaves it and the running walkthrough alone; dw go refuses the page set aside too, before the build, and still takes the Record up"
 else
