@@ -176,7 +176,7 @@ final class PreviewCheck {
     ///
     /// @param scroll - Script run first, with `link` the element: where the page scrolls to. Without
     ///   one the page scrolls only when the link is out of view.
-    private func pointerScript(on link: FixtureLink, scroll: String?) -> String {
+    func pointerScript(on link: FixtureLink, scroll: String?) -> String {
         let move = scroll ?? "if (!box || box.top < 0 || box.bottom > innerHeight) link.scrollIntoView({ block: 'center', behavior: 'instant' })"
         return """
         (() => {

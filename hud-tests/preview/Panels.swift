@@ -180,24 +180,30 @@ extension PreviewCheck {
         }
     }
 
-    /// W61 clicks code links in an Explainer page and in a Note: the Board.tsx link with a file on this Mac and without
-    /// one, and the link of a file on this Mac whose preview shows a notice in place of the code.
+    /// W61 clicks code links in an Explainer page and in a Note: the Board.tsx link with a file on this Mac, with the
+    /// Code preview switched off and with no file, and the link of a file on this Mac whose preview shows a notice in
+    /// place of the code.
     private func opensTheEditorAtAClick() {
         // Value: protects=a click on a code link whose file is on this Mac and whose preview shows the code starts the
         //   first editor of the link's preview at the line its rows moved to, from an Explainer page and from a Note,
-        //   and opens no link; the same click opens the URL as the page wrote it and starts no editor with no file on
-        //   this Mac, and with a preview that shows a notice in place of the code (its panel says the click opens GitHub);
+        //   and opens no link; the same click opens the URL as the page wrote it and starts no editor with the Code
+        //   preview setting off (no link is under the pointer then, though the file is on this Mac and PhpStorm runs),
+        //   with a preview that shows a notice in place of the code (its panel says the click opens GitHub), and with no
+        //   file on this Mac;
         //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
         //   when the click comes, the editor gets the link's own line and not the moved one, the first button of the
         //   preview is not the editor the click opens (an editor with no icon lost its button), a link with no file
-        //   starts an editor, or a link whose preview shows a notice starts one;
+        //   starts an editor, a link whose preview shows a notice starts one, or a click starts one while the setting
+        //   is off;
         //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
         //   seam=CodePreviews.runningAppIDs lists PhpStorm alone, and CodePreviews.launchEditor, Explainer.open and
-        //   NotePopup.openLink keep what they were given (hold); local.tsv names a copy of the kept Board.tsx with three
+        //   NotePopup.openLink keep what they were given (hold); the setting is switched off through the store, as W10
+        //   does, and the pointer is brought to the link with it off; local.tsv names a copy of the kept Board.tsx with three
         //   rows added at its top for Board.tsx and for src/status/missing.ts, whose entry in the index says that the
         //   commit has no such file;
-        //   no_claim=that an editor starts or that PhpStorm is installed, and a click of the real pointer
-        report.test("W61", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, and with no file on this Mac or no code in its preview opens the link as the page wrote it") { expect in
+        //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer, and the link a
+        //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close)
+        report.test("W61", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, and with no file on this Mac, no code in its preview or the Code preview off opens the link as the page wrote it") { expect in
             // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
             startOver()
             _ = showPage(1)
@@ -211,6 +217,7 @@ extension PreviewCheck {
             let running = previews.runningAppIDs
             previews.runningAppIDs = { ["com.jetbrains.PhpStorm"] }
             defer {
+                settings.set("explain.codePreview", 1)
                 previews.runningAppIDs = running
                 try? FileManager.default.removeItem(atPath: table)
                 try? FileManager.default.removeItem(atPath: copy)
@@ -239,8 +246,8 @@ extension PreviewCheck {
                 spin(0.2)
             }
             /// Show a Note with the link, rest the pointer on it (the Note reports the link under the pointer), click it,
-            /// and wait as clickInPage does
-            func clickInNote(_ id: String, _ link: FixtureLink) -> Bool {
+            /// and wait as clickInPage does. With the Code preview off the HUD keeps no link: `reported` is false then
+            func clickInNote(_ id: String, _ link: FixtureLink, reported: Bool = true) -> Bool {
                 guard showNote(id, markdown: "[\(link.path)](\(urlOf(link)))") else { return false }
                 _ = noteAnswer("""
                   (() => {
@@ -248,7 +255,11 @@ extension PreviewCheck {
                     dwPointer(b.left + 1, b.top + 1);
                   })()
                   """)
-                guard reach({ link.isThe(self.previews.link?.0) }) else { return false }
+                if reported {
+                    guard reach({ link.isThe(self.previews.link?.0) }) else { return false }
+                } else {
+                    spin(0.3)
+                }
                 let before = marked()
                 _ = noteAnswer("document.querySelector('#content a').click()")
                 reach(within: 5) { marked() != before }
@@ -266,6 +277,18 @@ extension PreviewCheck {
             startOver()
             let noteWithFile = clickInNote("click-with-file", board)
             let withFile = since(atFile)
+            // Act: the same file and editor with the Code preview off, the pointer brought to the link, from the page and then from a Note
+            clearNote()
+            startOver()
+            settings.set("explain.codePreview", 0)
+            let atOff = marked()
+            explainer.evaluate(pointerScript(on: board, scroll: nil))
+            spin(0.3)
+            clickInPage(board)
+            startOver()
+            let noteWhileOff = clickInNote("click-while-off", board, reported: false)
+            let whileOff = since(atOff)
+            settings.set("explain.codePreview", 1)
             // Act: the file is on this Mac, but the preview shows a notice in place of the code, from the page and then from a Note
             clearNote()
             startOver()
@@ -290,9 +313,11 @@ extension PreviewCheck {
 
             // Assert
             expect.equal(buttons, ["PhpStorm で開く"], "the first button of the preview")
-            expect.equal([noteWithFile, noteWithNotice, noteWithoutFile], [true, true, true], "each Note showed and the HUD reported its link under the pointer")
+            expect.equal([noteWithFile, noteWhileOff, noteWithNotice, noteWithoutFile], [true, true, true, true], "each Note showed and, with the Code preview on, the HUD reported its link under the pointer")
             expect.equal(withFile.editors, [moved, moved], "the editor, the file and the line of each start from the page and from a Note: the linked row 289, three rows lower")
             expect.equal([withFile.page, withFile.note, withFile.previews], [[], [], []], "links opened in the browser while the file was on this Mac (page, Note, preview header)")
+            expect.equal(whileOff.editors, [], "editors started by a click with the Code preview off, though the file is on this Mac and PhpStorm runs")
+            expect.equal([whileOff.page, whileOff.note, whileOff.previews], [[urlOf(board)], [urlOf(board)], []], "what the page's click, a Note's click and the preview's header opened with the Code preview off")
             expect.equal(noticeRows.last, "リンクをクリックすると GitHub で開きます", "the preview of the link whose code is not kept says that a click opens GitHub")
             expect.equal(noticeButtons, ["PhpStorm で開く"], "the preview of that link lists the editor: the file is on this Mac")
             expect.equal(withNotice.editors, [], "editors started by a click on the link whose preview shows a notice")
