@@ -6698,7 +6698,8 @@ if [ "$end_results" = "none: 0 0|no owner|no mark|saved|
 explainer: 0 1|no owner|marked|not saved|explainer: page 3 is shown, but the Record pending-end-explainer does not hold it yet (another dw holds the explainer): run dw record 'pending-end-explainer' to save it
 dw record: page 3 went into $end_dir/pending-end-explainer, the Record of the walkthrough that ended (dw go 'pending-end-explainer' takes it up)
 0|# 三枚目|1|no record_dir
-record: 0 1|no owner|marked|not saved|explainer: page 3 is shown, but the record could not keep it (see above): run dw record 'pending-end-record' to save it
+record: 0 1|no owner|marked|not saved|dw: $end_dir/pending-end-record/pages is being changed by another dw: nothing changed; run the command again
+explainer: page 3 is shown, but the record could not keep it (see above): run dw record 'pending-end-record' to save it
 dw record: page 3 went into $end_dir/pending-end-record, the Record of the walkthrough that ended (dw go 'pending-end-record' takes it up)
 0|# 三枚目|1|no record_dir
 " ]; then

@@ -1661,7 +1661,7 @@ record_pending_page() {
   # saves the page once the record can be written
   if [ -z "$(record_dir)" ]; then
     echo "explainer: page $n is shown, but the record could not keep it (see above): run dw record" \
-      "$(shell_word "$(basename "$dir")") again to save it" >&2
+      "$(shell_word "$(basename "$dir")") to save it" >&2
     return 1
   fi
   retry="dw explain $(shell_word "$src") --page $n --record $(shell_word "$(basename "$dir")")"
@@ -1671,9 +1671,29 @@ record_pending_page() {
   return 1
 }
 
+# Save the page of the mark an ended dw explain left (record_pending_page) at dw end, which then removes record_dir: the
+# next dw go would drop the panel and the page with it (issue 214). Called by cmd_end once it has removed record_dir,
+# so a save that fails keeps the mark and names dw record. The explainer's lock, and the Record's inside record_page,
+# are waited for 2 s, as a prepared step's end waits for them: an end does not hang on another dw. Status 1, with the
+# line that names dw record, when the page is not in the Record
+pending_page_at_end() {
+  local n="" build="" dir="" saved
+  [ -f "$EXPLAIN_PENDING" ] || return 0
+  if DW_LOCK_WAIT="${DW_LOCK_WAIT:-2}" hold_lock "$EXPLAIN/.dw-lock" 7 2>/dev/null; then
+    DW_LOCK_WAIT="${DW_LOCK_WAIT:-2}" record_pending_page
+    saved=$?
+    release_lock 7
+    return "$saved"
+  fi
+  { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } 2>/dev/null < "$EXPLAIN_PENDING"
+  echo "explainer: page $n is shown, but the Record $(basename "$dir") does not hold it yet (another dw holds the explainer):" \
+    "run dw record $(shell_word "$(basename "$dir")") to save it" >&2
+  return 1
+}
+
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
 cmd_record() {
-  local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0
+  local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0 refusal pending_n="" pending_dir=""
   if [ -z "$name" ]; then
     dir=$(record_dir)
     if [ -n "$dir" ]; then echo "recording: $dir"; else echo "not recording: dw record <name>"; fi
@@ -1691,23 +1711,35 @@ cmd_record() {
     echo "dw record: the record was not named or started (see above): run dw record $name again" >&2
     return 1
   fi
-  # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
-  # renamed, and before the name is looked at: a refused name still saves it (after dw end, the next dw go would drop
-  # it). One that could not be saved was named with its retry, which names the record as it is now
-  if ! record_pending_page; then
-    release_lock 7
-    echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
-    return 1
-  fi
   # A folder that holds another walkthrough's pages is no name for this one: the panel's next page would take the place
   # of its page of that number (issue 169). The record being recorded is named again (that saves the pages it could not
   # save before), also in another spelling of its folder's name: APFS takes Demo, demo, or a Japanese name in another
   # Unicode form, for one folder, so the folders are compared, not the paths. With none being recorded (after dw end),
   # every folder that holds pages is refused: the panel may hold another record's pages by then, or none (dw explain
   # --clear), and its next page would replace the Record's page of that number. Asked under the explainer's lock,
-  # before anything is written to that folder: no dw explain or dw record adds a page meanwhile
-  if ! [ "$(record_dir)" -ef "$dir" ] && record_folder_taken "$name" record; then
+  # before the save of the page below writes into that folder (issue 210), and acted on after it: no dw explain or dw
+  # record adds a page meanwhile
+  refusal=""
+  if ! [ "$(record_dir)" -ef "$dir" ]; then refusal=$(record_folder_taken "$name" record 2>&1) || refusal=""; fi
+  # The mark's page and folder, read before the save takes the mark away
+  [ ! -f "$EXPLAIN_PENDING" ] || { IFS= read -r pending_n && IFS= read -r _ && IFS= read -r pending_dir; } 2>/dev/null < "$EXPLAIN_PENDING"
+  # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
+  # renamed, and before the answer above is acted on: a refused name still saves it (after dw end, the next dw go would
+  # drop it). One that could not be saved was named with its retry, which names the record as it is now
+  if ! record_pending_page; then
     release_lock 7
+    echo "dw record: the record was not named or started: record the page above first, then run dw record $name again" >&2
+    return 1
+  fi
+  if [ -n "$refusal" ]; then
+    release_lock 7
+    # After dw end, the page of an ended dw explain went into the very Record named here: that was what dw end asked
+    # dw record for (issue 214), and naming the ended walkthrough's own Record stays refused
+    if [ -z "$(record_dir)" ] && [ -n "$pending_dir" ] && [ ! -f "$EXPLAIN_PENDING" ] && [ "$pending_dir" -ef "$dir" ]; then
+      echo "dw record: page $pending_n went into $dir, the Record of the walkthrough that ended (dw go $(shell_word "$name") takes it up)"
+      return 0
+    fi
+    printf '%s\n' "$refusal" >&2
     return 1
   fi
   old=$(record_dir)
@@ -7836,6 +7868,9 @@ cmd_end() {
   # Into the record, while its name is still known
   timing_archive
   rm -f "$DW_HOME/record_dir"
+  # The page of an ended dw explain goes into its Record now; one that cannot is named with dw record, its mark stays,
+  # and the walkthrough ends all the same (status 1)
+  pending_page_at_end || cleanup_failed=1
   if hud_alive; then
     # Read before the HUD is asked: it removes hud.pid a moment before its process ends
     old_hud=$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)
