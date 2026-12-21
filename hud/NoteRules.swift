@@ -163,7 +163,9 @@ struct NoteShownLog {
     mutating func report(_ next: NoteShownReport, of id: String, fileExists: Bool, write: () -> Bool) -> Bool {
         // The newest report, also one the file already holds: a failed write before it is no longer pending
         newest[id] = next
-        guard written[id] != next || !fileExists else { return false }
+        // A file that went holds no report: the next one is written, and stays pending until a write succeeds
+        if !fileExists { written[id] = nil }
+        guard written[id] != next else { return false }
         // Only a write that succeeded puts the report in the file: one that failed stays pending for the next tick
         if write() { written[id] = next }
         return true

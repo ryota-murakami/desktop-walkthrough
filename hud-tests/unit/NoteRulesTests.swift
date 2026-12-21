@@ -207,7 +207,7 @@ func notePanelTests(_ report: TestReport) {
     }
 }
 
-/// U484, U486: the report of a Note in its shown file after a write that failed (issue 177).
+/// U484, U486, U487: the report of a Note in its shown file after a write that failed (issue 177).
 func noteShownTests(_ report: TestReport) {
     // Value: protects=issue 177: dw pause reads a Note's fit from its shown file, so the file holds the newest report;
     //   fails_when=a report counts as written before its write succeeded, so after one failed write the file keeps the
@@ -287,6 +287,45 @@ func noteShownTests(_ report: TestReport) {
         expect.equal(pendingAtTheTick == nil, true, "a report left for the next tick")
         expect.equal(file, first, "the file")
         expect.equal(writes, 2, "writes asked for")
+    }
+
+    // Value: protects=issue 177: a Note's shown file holds its newest report also after the file went: the report written
+    //   last no longer counts once the file is gone, so a rewrite that fails is written again at the next tick;
+    //   fails_when=the rule still counts the report as in the file it was written to, so after the file went and the
+    //   rewrite failed nothing is pending and dw pause finds no fit;
+    //   why_new=U484 and U486 keep the file in place: none has a file that went;
+    //   seam=NoteShownLog with a writer that fails once; the tick asks pending(of:) as NotePopup.refresh does;
+    //   no_claim=what removes a shown file while its Note stays (dw removes one with its Note)
+    report.test("U487", "a Note whose shown file went and whose rewrite fails reports again at the next tick") { expect in
+        // Arrange: the report is in its file, and then the file goes
+        var file: NoteShownReport?
+        var writesToRefuse = 0
+        func writer(_ report: NoteShownReport) -> () -> Bool {
+            {
+                if writesToRefuse > 0 {
+                    writesToRefuse -= 1
+                    return false
+                }
+                file = report
+                return true
+            }
+        }
+        let fits = NoteShownReport(frame: CGRect(x: 120, y: 160, width: 460, height: 300), whole: true)
+        var log = NoteShownLog()
+        log.report(fits, of: "n1", fileExists: false, write: writer(fits))
+        file = nil
+
+        // Act: the same report, its file gone and its rewrite failing; then the next tick
+        writesToRefuse = 1
+        let rewrite = log.report(fits, of: "n1", fileExists: file != nil, write: writer(fits))
+        let pendingAtTheTick = log.pending(of: "n1")
+        if let again = pendingAtTheTick { log.report(again, of: "n1", fileExists: file != nil, write: writer(again)) }
+
+        // Assert
+        expect.equal(rewrite, true, "a write asked for the file that went")
+        expect.equal(pendingAtTheTick, fits, "the report left for the next tick")
+        expect.equal(file, fits, "the file after the next tick")
+        expect.equal(log.pending(of: "n1") == nil, true, "nothing left once the file holds the report")
     }
 }
 
