@@ -3466,13 +3466,21 @@ if [ "$code" = 0 ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え�
 else
   fail "dw say --near with a stale receipt ($code): $out"
 fi
-# A bad target or missing sentence must not replace the Status bar or the Caption.
+# Value: protects=issue 130: a bad target or a missing sentence replaces neither the Status bar's line nor the Caption
+#   on screen;
+#   fails_when=a refused call writes or removes caption.json (the Caption the HUD shows changes or goes) or the line;
+#   why_new=the rows compared only the line, and the Caption only after a blank sentence (issue 173);
+#   seam=caption.json as the accepted call above wrote it, compared byte for byte right after each refusal;
+#   no_claim=the panel on screen (the acting check)
+cp "$caption_home/bridge/caption.json" "$scratch/caption-accepted.json"
+caption_kept() { cmp -s "$scratch/caption-accepted.json" "$caption_home/bridge/caption.json" && echo kept || echo changed; }
 for bad in 1,2,3 1,2,-1,4 1,2,3,0 1,2,bad,4; do
   DW_HOME="$caption_home" response=shown in_dw caption_hud --near "$bad" "次の操作です"
-  if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ]; then
-    pass "dw say --near refuses $bad before changing the line"
+  if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ] \
+    && [ "$(caption_kept)" = kept ]; then
+    pass "dw say --near refuses $bad before changing the line or the Caption"
   else
-    fail "dw say --near $bad ($code): $out"
+    fail "dw say --near $bad ($code): $out | the Caption $(caption_kept)"
   fi
 done
 # Value: protects=issue 130, a Caption needs a visible sentence even when it contains full-width spaces
@@ -3481,19 +3489,26 @@ done
 LC_ALL=en_US.UTF-8 DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4 $' \t　 '
 if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] \
   && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ] \
-  && [ "$(jq -r .text "$caption_home/bridge/caption.json")" = "金額で並べ替えます" ]; then
+  && [ "$(caption_kept)" = kept ]; then
   pass "dw say --near refuses a blank sentence without replacing the Caption or the Status bar"
 else
-  fail "dw say --near with only whitespace ($code): $out"
+  fail "dw say --near with only whitespace ($code): $out | the Caption $(caption_kept)"
 fi
 DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4
-empty_near=$code
-DW_HOME="$caption_home" in_dw cmd_say "取り込みます"
-if [ "$empty_near:$code" = 1:0 ] && [ ! -e "$caption_home/bridge/caption.json" ] \
-  && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 取り込みます' ]; then
-  pass "a Caption needs a sentence and ordinary dw say clears the previous Caption"
+if [ "$code" = 1 ] && [ "$(caption_kept)" = kept ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ]; then
+  pass "dw say --near with no sentence is refused and leaves the Caption and the line"
 else
-  fail "empty Caption ($empty_near) followed by dw say ($code): $out"
+  fail "dw say --near with no sentence ($code): $out | the Caption $(caption_kept)"
+fi
+# Value: protects=issue 130: an ordinary dw say takes the Caption of the step before away and writes its line;
+#   fails_when=caption.json stays after a dw say without --near (the old sentence stays beside its target);
+#   why_new=the row checked the clean-up together with the refusal above (issue 173);
+#   seam=the Caption the accepted call wrote, still in place; no_claim=the HUD hiding the panel
+DW_HOME="$caption_home" in_dw cmd_say "取り込みます"
+if [ "$code" = 0 ] && [ ! -e "$caption_home/bridge/caption.json" ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 取り込みます' ]; then
+  pass "ordinary dw say clears the previous Caption"
+else
+  fail "dw say after a Caption ($code): $out | caption.json $([ -e "$caption_home/bridge/caption.json" ] && echo stays || echo gone)"
 fi
 # Value: protects=issue 130, a Caption must fit beside its target, but the Whole line can open
 #   fails_when=the length check counts UTF-8 bytes, includes the step or replaces an existing Caption on failure
@@ -6964,6 +6979,35 @@ else
   fail "clear without pages (exit $code): $(ls "$dir/pages")"
 fi
 
+# Value: protects=a clear never takes pages from under another dw that changes the Record: dw explain --clear waits for
+#   the Record's lock and, when it does not get it, fails before it removes anything: the panel's pages and index and
+#   the Record's pages stay, and no archive is made;
+#   fails_when=the clear empties the panel, or archives or removes the Record's pages, without the Record's lock;
+#   why_new=the clears around this one run with the lock free (issue 173);
+#   seam=a background perl that holds the lock as another dw would (hold_like_another_dw); DW_LOCK_WAIT=1;
+#   no_claim=two real dw processes, and a clear that waits longer than a second
+dir=$(two_page_record locked-clear)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+printf '# 一枚目\n\n表示中\n' > "$scratch/locked-clear.md"
+in_dw cmd_explain "$scratch/locked-clear.md"
+panel_before=$(ls "$DW_HOME/explain/pages" | tr '\n' ' ')
+index_before=$(jq -c '.pages' "$DW_HOME/explain/index.json" 2>/dev/null)
+holder=$(hold_like_another_dw "$dir/pages/.dw-lock")
+record_before=$(ls -A "$dir/pages" | tr '\n' ' ')
+# Act
+DW_LOCK_WAIT=1 in_dw cmd_explain --clear
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+# Assert
+if [ "$code" != 0 ] && [ -n "$index_before" ] && [ "$(ls "$DW_HOME/explain/pages" | tr '\n' ' ')" = "$panel_before" ] \
+  && [ "$(jq -c '.pages' "$DW_HOME/explain/index.json" 2>/dev/null)" = "$index_before" ] \
+  && [ "$(ls -A "$dir/pages" | tr '\n' ' ')" = "$record_before" ] && [ -z "$(find "$dir/pages" -name 'cleared-*')" ]; then
+  pass "dw explain --clear while another dw holds the Record's lock fails and leaves every page, the panel's and the Record's, as it was"
+else
+  fail "a clear with the Record's lock held (exit $code: $out): panel '$panel_before' -> '$(ls "$DW_HOME/explain/pages" 2>&1 | tr '\n' ' ')' | Record '$record_before' -> '$(ls -A "$dir/pages" | tr '\n' ' ')'"
+fi
+rm -f "$DW_HOME/record_dir"
+rm -rf "$DW_HOME/explain"
+
 dir="$RECORDS/twice"
 mkdir -p "$dir/pages"
 printf '# 記録：twice\n' > "$dir/journal.md"
@@ -8922,18 +8966,33 @@ explain_code_cases_notes() {
   else
     fail "dw note code links (exit $code): $out"
   fi
-  # Act: a kept answer can open the dependency's working copy in the editor.
+  # Value: protects=issue 79: a kept Note keeps its code and its --local file after the pages are cleared, by itself:
+  #   its JSON and its page stay, the cache keeps its link's code, local.tsv keeps the pair it gave (the link's key and
+  #   the file, on one row), and the private path is in no page;
+  #   fails_when=the clear takes the kept Note's code or pair, a pair is kept under another key, or the path is written
+  #   into the Note's page;
+  #   why_new=the Note without --keep linked the same file and could hold the code for it, local.tsv was searched for
+  #   the path under any key, and the look for the path passed when no kept page was there (issue 173);
+  #   seam=the Note without --keep closed by its id before the clear;
+  #   no_claim=the HUD's lookup of the file (the preview check)
+  # Act: a kept answer can open the dependency's working copy in the editor. The other Note goes first
   dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --keep --local "$note_url" vendor/example/rule\ file.ts
   saved="$out"
+  other_note=$(jq -r .id "$DW_HOME/explain/note.json" 2>/dev/null)
+  dw_in "$app" cmd_note --clear "$other_note"
+  closed="$code"
   dw_in "$app" cmd_explain --clear
+  kept_note=$(find "$DW_HOME/explain/kept" -name '*.json' ! -name '*-shown.json' 2>/dev/null)
+  local_file="$app/vendor/example/rule file.ts"
   # Assert
-  if [[ "$saved" == *"note: shown"* ]] && [ "$code" = 0 ] &&
-    [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = ok ] &&
-    grep -Fq "vendor/example/rule file.ts" "$DW_HOME/explain/code/local.tsv" &&
-    ! grep -Fq "vendor/example/rule file.ts" "$DW_HOME"/explain/kept/*.html; then
+  if [[ "$saved" == *"note: shown"* ]] && [ -n "$other_note" ] && [ "$closed" = 0 ] && [ "$code" = 0 ] &&
+    [ ! -e "$DW_HOME/explain/note.json" ] && [ "$(printf '%s\n' "$kept_note" | grep -c .)" = 1 ] &&
+    [ -s "${kept_note%.json}.html" ] && [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = ok ] &&
+    [ "$(cat "$DW_HOME/explain/code/local.tsv")" = "acme/shop@$commit:src/a.ts${tab}$local_file" ] &&
+    ! grep -Fq "vendor/example/rule file.ts" "${kept_note%.json}.html"; then
     pass "the kept Note retains its preview and private dependency path after the pages are cleared"
   else
-    fail "dw note --keep --local then dw explain --clear: $saved, $out"
+    fail "dw note --keep --local, the other Note closed ($closed), then dw explain --clear: $saved, $out | kept '$kept_note' | local.tsv '$(cat "$DW_HOME/explain/code/local.tsv" 2>&1)'"
   fi
   # Explicit cache clearing applies to Notes too.
   dw_in "$app" cmd_explain --clear-code
@@ -8944,8 +9003,7 @@ explain_code_cases_notes() {
   fi
   # A page accepts the same working copy for any range in the file. Last pair wins.
   dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" "$cw/note.md" --local "$C/src/a.ts#L2" "$app/vendor/example/rule file.ts"
-  if [ "$code" = 3 ] && [ "$(lines_of "$DW_HOME/explain/code/local.tsv")" = 1 ] &&
-    grep -Fq "$app/vendor/example/rule file.ts" "$DW_HOME/explain/code/local.tsv"; then
+  if [ "$code" = 3 ] && [ "$(cat "$DW_HOME/explain/code/local.tsv")" = "acme/shop@$commit:src/a.ts${tab}$local_file" ]; then
     pass "dw explain shares one dependency path across ranges and accepts a later correction"
   else
     fail "dw explain --local pairs (exit $code): $out"
@@ -8995,12 +9053,18 @@ explain_code_cases_notes() {
     fail "dw note with previews off (exit $code): $out"
   fi
   rm -f "$DW_HOME/settings.json"
-  # Bad input must not hide a previous Note or register a directory as an editor target.
+  # Value: protects=issue 79: a directory given to --local is refused before anything changes: the Note on screen
+  #   stays as it was, and no file is stored for the editor;
+  #   fails_when=the refusal comes after the Note was replaced, or after the pair was written into local.tsv;
+  #   why_new=the row read the exit and the message alone (issue 173);
+  #   seam=the Note of the case above, its JSON and page compared byte for byte; no_claim=the HUD's panel
+  cp "$DW_HOME/explain/note.json" "$scratch/note-before.json" && cp "$DW_HOME/explain/note.html" "$scratch/note-before.html"
   dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --local "$note_url" vendor
-  if [ "$code" != 0 ] && [[ "$out" == *--local* ]]; then
-    pass "a local editor target must name a regular file"
+  if [ "$code" != 0 ] && [[ "$out" == *--local* ]] && cmp -s "$scratch/note-before.json" "$DW_HOME/explain/note.json" &&
+    cmp -s "$scratch/note-before.html" "$DW_HOME/explain/note.html" && [ ! -e "$DW_HOME/explain/code/local.tsv" ]; then
+    pass "a local editor target must name a regular file, and the Note on screen stays as it was"
   else
-    fail "dw note accepted a directory as a dependency (exit $code): $out"
+    fail "dw note with a directory for --local (exit $code): $out | note.json $(cmp -s "$scratch/note-before.json" "$DW_HOME/explain/note.json" && echo kept || echo changed) | local.tsv $([ -e "$DW_HOME/explain/code/local.tsv" ] && echo written || echo none)"
   fi
   dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url"
   if [ "$code" != 0 ] && [[ "$out" == *--local* ]]; then
@@ -12034,12 +12098,16 @@ if [ "$limit_code" = 1 ] && [ "$limit_alive" = no ] && [ "$huds_before" = "$huds
 else
   fail "the session that never answers: exit $limit_code, stand-in ${limit_alive}, HUDs before '${huds_before}' after '${huds_after}': $(printf '%s\n' "$limit_run" | tail -n 8 | tr '\n' ' ')"
 fi
-# Value: protects=issue 80: a failed run still records how far it got;
-#   fails_when=cleanup discards the first turn's timing log; no_claim=a successful run's samples
-if grep -q 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null; then
-  pass "dw-bench keeps the partial timing log when a session times out"
+# Value: protects=issue 80: a failed run still records how far it got: dw's events and the turn's two events (the
+#   Prompt and the turn's start), in the archived log;
+#   fails_when=cleanup discards the first turn's timing log, or archives dw's file without the turn's;
+#   why_new=the row read dw.start alone (issue 173); no_claim=a successful run's samples
+limit_turn=$(cat "$limit_out/run-1-timing/turn-d1ad5422-1797340000000-1.tsv" 2>/dev/null)
+if grep -q 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null \
+  && [ "$limit_turn" = "$(printf '1797340000000\tprompt\tskill\n1797340000100\tturn.start\t')" ]; then
+  pass "dw-bench keeps the partial timing log when a session times out, the turn's two events too"
 else
-  fail "no timing log to diagnose the first card's timeout"
+  fail "no timing log to diagnose the first card's timeout: dw.tsv $(grep -c 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null) | the turn's file '$limit_turn'"
 fi
 # Value: protects=issue 80: a failed run shows the stages it reached but contributes no complete samples;
 #   fails_when=an empty table claims zero dw time or a partial run goes into the percentiles; no_claim=VM latency
@@ -16087,14 +16155,20 @@ printf '#!/bin/bash\ncase "$*" in *"--phase navigation"*) exit 1 ;; esac\nexit 0
 printf '#!/bin/bash\nexit 0\n' > "$check3/scripts/hud-preview-check"
 "$check3/scripts/check" --screen > "$check3/navigation.out" 2>&1
 check3_navigation_failed=$?
+# The Navigation phase alone could not look (issue 173): not checked, named, and no failure
+printf '#!/bin/bash\ncase "$*" in *"--phase navigation"*) exit 3 ;; esac\nexit 0\n' > "$check3/scripts/hud-acting-check"
+"$check3/scripts/check" --screen > "$check3/navigation3.out" 2>&1
+check3_navigation_only=$?
 if [ "$check3_one" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check' "$check3/one.out" \
   && [ "$check3_navigation" = 1 ] && ! grep -Fq 'failed' "$check3/one.out" \
   && [ "$check3_both" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check (its last line says why) and scripts/hud-preview-check' "$check3/both.out" \
   && [ "$check3_fail" = 1 ] && grep -Fq '✗ failed:' "$check3/fail.out" \
-  && [ "$check3_navigation_failed" = 1 ] && grep -Fq -- '- HUD Navigation' "$check3/navigation.out"; then
-  pass "scripts/check --screen exits 3 with '- not checked:' when a screen check returns 3, and exits 1 on failure"
+  && [ "$check3_navigation_failed" = 1 ] && grep -Fq -- '- HUD Navigation' "$check3/navigation.out" \
+  && [ "$check3_navigation_only" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check' "$check3/navigation3.out" \
+  && ! grep -Fq 'failed' "$check3/navigation3.out"; then
+  pass "scripts/check --screen exits 3 with '- not checked:' when a screen check returns 3 (the Navigation phase alone too), and exits 1 on failure"
 else
-  fail "scripts/check --screen exit 3: one=$check3_one both=$check3_both fail=$check3_fail navigation=$check3_navigation_failed ($(tail -n 1 "$check3/one.out"))"
+  fail "scripts/check --screen exit 3: one=$check3_one both=$check3_both fail=$check3_fail navigation=$check3_navigation_failed navigation alone 3=$check3_navigation_only ($(tail -n 1 "$check3/one.out"))"
 fi
 
 echo "== Claude Code session ownership"
@@ -16455,6 +16529,36 @@ if jq -e --arg id "$(cat "$ask_home/bridge/status-card")" '.id == $id and .label
   pass "dw ask publishes the chosen label for its own card without changing narration"
 else
   fail "dw ask missing answer receipt or overwrote narration"
+fi
+# Value: protects=the bar shows the receipt of an answer only for the card it shows: dw writes answered.json while
+#   status-card names the answered card, with paused true when the user declined a demonstration (dw act);
+#   fails_when=an answer to a card that no longer owns the bar writes a receipt (the bar shows another card's answer),
+#   or a declined demonstration's receipt says paused false;
+#   why_new=the row above answers its own card with 続ける only (issue 173);
+#   seam=dw's own take_ask_answer, with the answer file, status-card and the demonstration's pending file written as
+#   dw ask and dw act leave them; no_claim=the HUD reading the receipt (the acting check)
+answered_home="$scratch/answered-receipt"
+mkdir -p "$answered_home/bridge"
+# Arrange: a demonstration card of its own, declined
+printf 'act-1\n' > "$answered_home/bridge/status-card"
+: > "$answered_home/bridge/demonstration-pending.act-1"
+printf 'act-1 no\n' > "$answered_home/ask-answer.act-1"
+# Act: dw's own DW_ACT_CONTEXT is set as cmd_act sets it, once dw's functions are loaded
+declined_act() { DW_ACT_CONTEXT="test/act-1"; take_ask_answer "$@"; }
+DW_HOME="$answered_home" in_dw declined_act act-1 ask 実演を始める 今はしない false
+declined="$code:$(jq -c . "$answered_home/bridge/answered.json" 2>/dev/null)"
+# Arrange: an answer to a card while another card owns the bar
+rm -f "$answered_home/bridge/answered.json"
+printf 'later-card\n' > "$answered_home/bridge/status-card"
+printf 'ask-2 ok\n' > "$answered_home/ask-answer.ask-2"
+# Act
+DW_HOME="$answered_home" in_dw take_ask_answer ask-2 ask 続ける キャンセル false
+other="$code:$([ -e "$answered_home/bridge/answered.json" ] && echo written || echo none)"
+# Assert
+if [ "$declined" = '1:{"id":"act-1","label":"今はしない","paused":true}' ] && [ "$other" = "0:none" ]; then
+  pass "dw writes an answer's receipt only while the bar shows its card, paused for a declined demonstration"
+else
+  fail "answered.json: declined dw act '$declined' | a card that no longer owns the bar '$other'"
 fi
 
 # Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 after 2 s (±0.2 s) with ask.json kept;
@@ -19272,6 +19376,32 @@ if [ "$code" = 0 ] && grep -q '^t ' "$debug_home/debug/note-pause" &&
   pass "dw pause resumes s once and shows the Pause reached by another watched session"
 else
   fail "dw pause on another watched session ($code): $out"
+fi
+# Value: protects=issue 80: dw pause ends with 3 and the line that says what to do when no Pause comes within its wait,
+#   and with 2 for an --at without a line number, before it resumes anything;
+#   fails_when=a wait that ran out ends with another status or without its Fix line, or a place without its line is
+#   taken (the session is resumed for a Pause that no place can match);
+#   why_new=the cases above always had a Pause, and a place with its line (issue 173);
+#   seam=the stand-in IDE with session s paused, then running after the resume dw pause sends; the wait shortened to 1 s
+#   inside dw (DEBUG_WAIT_DEFAULT);
+#   no_claim=the real 60 s, and a real IDE's WAIT_FOR_PAUSE
+pause_soon() { DEBUG_WAIT_DEFAULT=1; DEBUG_WAIT_SLICE=1; pause_stand_ins "$@"; }
+# Arrange: session s attached and paused; once resumed it runs, and no session pauses again
+debug_attached
+debug_pauses
+# Act
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins pause_soon s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
+no_pause="$code:$out"
+resumes_before=$(debug_calls xdebug_control_session | grep -c RESUME)
+pause_here s --at a.ts --title Next --meaning "$debug_dir/m.md"
+no_line="$code:$out"
+resumes_after=$(debug_calls xdebug_control_session | grep -c RESUME)
+# Assert
+if [[ "$no_pause" == 3:*"dw pause s: no Pause of s within 60 s (the IDE reports it running)."*"Fix: check the request was sent, then dw pause s --first."* ]] \
+  && [[ "$no_line" == 2:*"dw pause: invalid place (a.ts)"* ]] && [ "$resumes_before" = 1 ] && [ "$resumes_after" = 1 ]; then
+  pass "dw pause ends with 3 and its Fix line when no Pause comes after its resume, and with 2 for a place without its line, before it resumes anything"
+else
+  fail "dw pause without a Pause or a line: no Pause '$no_pause' | no line '$no_line' | RESUME sent $resumes_before then $resumes_after (1, 1)"
 fi
 
 

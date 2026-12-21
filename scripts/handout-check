@@ -997,6 +997,22 @@ if [ "$code" = 0 ] && [ "$(cat "$scratch/log-target.txt")" = 'keep me' ] && [ -f
 else
   fail "linked handout.log: $out / $(cat "$scratch/log-target.txt")"
 fi
+# Value: protects=issue 166: the Handout's log says where an export stood when it stopped: for each page, in order,
+#   the page's report ("page N reported"), then "page N measurement started" and "page N measurement completed";
+#   fails_when=a line is missing, or comes out of its order (a measurement logged before its page's report, or a page's
+#   lines mixed with the next one's);
+#   why_new=no case read these lines (issue 173);
+#   seam=the renderer's own log, handout.log, after one export of the three fixture pages;
+#   no_claim=the times on the lines, and an export that stops part way (the cases of HANDOUT_RENDERER)
+new_record measured-log
+export_record measured-log
+measured=$(awk '/ page [0-9]+ reported: / { line = $0; sub(/.* page /, "", line); sub(/: .*/, "", line); print line }
+  / page [0-9]+ measurement (started|completed)$/ { line = $0; sub(/.* page /, "", line); print line }' "$DW_HOME/handout.log" 2>/dev/null | paste -sd , -)
+if [ "$code" = 0 ] && [ "$measured" = "1 reported,1 measurement started,1 measurement completed,2 reported,2 measurement started,2 measurement completed,3 reported,3 measurement started,3 measurement completed" ]; then
+  pass "the Handout's log shows each page's report, then the start and the end of its measurement, page by page"
+else
+  fail "the measurement lines of handout.log (exit $code): $measured"
+fi
 # A page that is a link would publish the file it points to, from outside the Record
 new_record linked-page
 printf '# 外の文書\n' > "$scratch/outside.md"
