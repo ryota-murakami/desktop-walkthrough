@@ -17,13 +17,14 @@ One line each, in this order; a line that does not apply is left out.
 | --- | --- | --- |
 | `hud:` | the HUD runs, with its pid | nothing |
 | `record:` | the record this walkthrough records into | nothing (`$DW record <name>` renames it) |
-| `new:` or `resumed:` | a new record, or how many pages came back and the next page's number | a resume: see below |
-| `resume:` | the record's latest `## Resume` section, on one line | take it up as below |
+| `new:` | a new record: no pages came back | nothing |
 | `owner:` | the session's pid and its chat window | never send input to that window |
 | `session:` | the agent-desktop session did not start, or its start did not finish within 10 s (with its id when it gave one) | run `$DW doctor` |
 | `rules:` | how the rules reach you: in your conversation already, with the plugin's next message, or not at all (then the `$DW rules <name>` calls to run) | start nothing that acts until you have them |
 | `ime:` | an input method is active | enter text by ref (type, set-value) or the clipboard, never key by key |
 | `checks:` | the doctor, window and IDE checks run on and write `go-report` | nothing: a problem comes back as `⚠ from dw go:` on a later command, with its fix |
+| `resumed:` | a resume: how many pages came back, and the next page's number | take it up as below |
+| `resume:` | a resume: the record's latest `## Resume` section, on one line (a record without one gets a line that names its `README.md`) | take it up as below |
 
 ## What a record holds
 
