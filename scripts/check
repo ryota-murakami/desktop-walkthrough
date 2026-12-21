@@ -10,8 +10,9 @@
 #                                   on a scratch state folder, made to act and to show code previews (a second
 #                                   status bar, the screen border, an explainer panel and code previews show for
 #                                   about three minutes). Exit 3 when everything else passed and one of the two could
-#                                   not look ("not checked": no screen session, no captures allowed, or no page
-#                                   libraries): that is not a pass
+#                                   not look ("not checked": no screen session, no captures allowed, not the user at
+#                                   the screen, no page libraries, or another GUI check on this desktop for 600 s):
+#                                   that is not a pass
 #        scripts/check --strict     pass --strict to scripts/dw-check: exit 3 when everything else passed and
 #                                   any dw-check case could not be set up ("not checked")
 #        scripts/check -h | --help  this text
