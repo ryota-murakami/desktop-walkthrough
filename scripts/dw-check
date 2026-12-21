@@ -4021,46 +4021,109 @@ with_running_hud() {
   "$@"
 }
 
-# Value: protects=issue 98's review: a HUD that runs keeps the Mirror's page it was built for: a HUD older than a
-#   file of hud/*.swift gets no newer page from dw say (the page of that change has no Input box, and a HUD from
-#   before it would show no box at all); a HUD as new as its sources still follows the built page; and dw start's
-#   own copy brings the new page with the new HUD;
-#   fails_when=sync_mirror_page copies the page whatever HUD runs (the user has no Input box until the next dw
-#   start), or stops copying for a HUD of the same sources, or dw start stops copying;
-#   seam=a skill folder of the case's own with one page and one Swift source, whose times the case sets; dw's own
-#   ensure_hud, sync_mirror_page and prepare_assets; a HUD that counts as running (hud_alive); sounds that count as
-#   rendered (sounds.json); no_claim=what the HUD does with a new page file (hud/MirrorPage.swift loads it); that
-#   launch_hud calls prepare_assets (the case calls prepare_assets itself: a start of the real HUD by the real dw
+# A skill folder of its own under folder DIR for the Mirror's page: its built page with the text PAGE and one source of
+# the HUD with the text SOURCE, both dated STAMP (touch -t). Prints DIR
+page_checkout() {
+  mkdir -p "$1/packages/mirror/dist" "$1/hud"
+  printf '%s\n' "$2" > "$1/packages/mirror/dist/index.html"
+  printf '%s\n' "$3" > "$1/hud/HUD.swift"
+  touch -t "$4" "$1/packages/mirror/dist/index.html" "$1/hud/HUD.swift"
+  printf '%s' "$1"
+}
+
+# Value: protects=issue 98's review and issue 192: a HUD that runs keeps the Mirror's page it was built for: the HUD
+#   built from checkout A's hud/*.swift (hud.sources, which launch_hud writes, holds its pid and A's digest) gets no
+#   page from dw say in checkout B, whose source differs though every file of B is older than the HUD (the page of
+#   issue 98 has no Input box, and a HUD from before it would show no box at all); dw say in checkout A brings A's
+#   newer page, though every file of A is newer than the HUD; and dw start's own copy brings the page with the new HUD;
+#   fails_when=sync_mirror_page goes by file times again (B's page reaches A's HUD, and A's never does), copies the page
+#   whatever HUD runs (the user has no Input box until the next dw go), stops copying for a HUD of the same sources, or
+#   dw start stops copying;
+#   seam=two skill folders of the case's own, each with one page and one Swift source, whose times the case sets; the
+#   digest of A's (dw's hud_sources_digest) in hud.sources; dw's own ensure_hud, sync_mirror_page and prepare_assets; a
+#   HUD that counts as running (hud_alive); sounds that count as rendered (sounds.json); no_claim=what the HUD does with
+#   a new page file (hud/MirrorPage.swift loads it); that launch_hud writes hud.sources (a case of its own, after the
+#   launch cases) and calls prepare_assets (the case calls prepare_assets itself: a start of the real HUD by the real dw
 #   is the QA's, in the VM)
-# Arrange: a walkthrough whose HUD started in 2020 shows its own page; the skill's source changed in 2021
-page_skill="$scratch/page-skill"
+# Arrange: a walkthrough whose HUD, built from checkout A, started in 2020 and shows its own page; every file of
+# checkout A is dated 2037, every file of checkout B 2001
+page_a=$(page_checkout "$scratch/page-a" 'the page of checkout A' '// checkout A' 203701010000)
+page_b=$(page_checkout "$scratch/page-b" 'the page of checkout B' '// checkout B' 200101010101)
 page_home="$scratch/page-home"
-mkdir -p "$page_skill/packages/mirror/dist" "$page_skill/hud" "$page_home/bridge" "$page_home/mirror" "$page_home/sounds"
-printf 'the new page\n' > "$page_skill/packages/mirror/dist/index.html"
-printf '// a source of the HUD\n' > "$page_skill/hud/HUD.swift"
+mkdir -p "$page_home/bridge" "$page_home/mirror" "$page_home/sounds"
 printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
 printf 'sess-page' > "$page_home/bridge/owner"
 printf '{}\n' > "$page_home/sounds/sounds.json"
 printf '4242' > "$page_home/hud.pid"
 touch -t 202001010000 "$page_home/hud.pid"
-touch -t 202101010000 "$page_skill/hud/HUD.swift"
-# Act: dw say with the HUD that is older than its source
-DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
-older_hud="$code:$(cat "$page_home/mirror/index.html")"
-# Act: dw say with a HUD that started after its source last changed
-touch -t 202201010000 "$page_home/hud.pid"
-DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" with_running_hud cmd_say "次の手順へ進みます"
-current_hud="$code:$(cat "$page_home/mirror/index.html")"
-# Act: what dw start copies before it starts a HUD, with the older HUD's page in place again
+in_dw with_skill_dir "$page_a" hud_sources_digest
+page_digest_a=$out
+printf '4242 %s\n' "$page_digest_a" > "$page_home/hud.sources"
+# Act: dw say in checkout B
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" with_running_hud cmd_say "次の手順へ進みます"
+other_sources="$code:$(cat "$page_home/mirror/index.html")"
+# Act: dw say in checkout A, with the running HUD's page in place again
 printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
-touch -t 202001010000 "$page_home/hud.pid"
-DW_HOME="$page_home" in_dw with_skill_dir "$page_skill" prepare_assets
+DW_HOME="$page_home" in_dw with_skill_dir "$page_a" with_running_hud cmd_say "次の手順へ進みます"
+same_sources="$code:$(cat "$page_home/mirror/index.html")"
+# Act: what dw start copies before it starts a HUD, with the running HUD's page in place again
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" prepare_assets
 at_start="$code:$(cat "$page_home/mirror/index.html")"
 # Assert
-if [ "$older_hud" = "0:the page of the HUD that runs" ] && [ "$current_hud" = "0:the new page" ] && [ "$at_start" = "0:the new page" ]; then
-  pass "dw say leaves the Mirror's page of a HUD older than hud/*.swift alone, copies it for a HUD as new as its sources, and dw start copies it"
+if [ -n "$page_digest_a" ] && [ "$other_sources" = "0:the page of the HUD that runs" ] \
+  && [ "$same_sources" = "0:the page of checkout A" ] && [ "$at_start" = "0:the page of checkout B" ]; then
+  pass "dw say leaves the Mirror's page of a HUD built from other hud/*.swift alone, though they are older than the HUD, copies it for a HUD of the same sources, though they are newer, and dw start copies it"
 else
-  fail "the Mirror's page for a running HUD: older HUD '$older_hud' | current HUD '$current_hud' | at dw start '$at_start'"
+  fail "the Mirror's page for a running HUD (A's digest '$page_digest_a'): other sources '$other_sources' | same sources '$same_sources' | at dw start '$at_start'"
+fi
+
+# Value: protects=issue 192 (engineering review): a running HUD gets a newer page only when hud.sources names it: a HUD
+#   whose hud.sources names another pid (an older dw started it after the HUD that line was written for) keeps its
+#   page, though the digest there is this checkout's, and so does a HUD with no hud.sources (an older dw started it);
+#   with no HUD running (hud.pid names a process that has ended) the page is copied, though hud.sources holds another
+#   checkout's digest;
+#   fails_when=sync_mirror_page trusts the digest of a HUD that has ended, or of no HUD, and gives a HUD it knows
+#   nothing of a page it may not be made for, or holds the page back when no HUD runs; each row has file times that
+#   say the opposite, so the old rule fails it too;
+#   why_new=the case above has a hud.sources that names the HUD that runs; seam=the skill folders and the state folder
+#   of the case above, hud.pid and hud.sources written by the case, and the pid of a process this check started and
+#   waited for; dw's own ensure_hud, sync_mirror_page and hud_alive (a HUD that counts as running for the first two
+#   rows); no_claim=a pid that another process took since (kill -0 then answers for that one)
+# Arrange: a HUD runs as pid 4242 (since 2020), and hud.sources holds checkout B's digest for pid 4343
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+printf '4242' > "$page_home/hud.pid"
+touch -t 202001010000 "$page_home/hud.pid"
+in_dw with_skill_dir "$page_b" hud_sources_digest
+page_digest_b=$out
+printf '4343 %s\n' "$page_digest_b" > "$page_home/hud.sources"
+# Act: dw say in checkout B
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" with_running_hud cmd_say "次の手順へ進みます"
+another_pid="$code:$(cat "$page_home/mirror/index.html")"
+# Arrange: no hud.sources, and the running HUD's page in place again
+rm -f "$page_home/hud.sources"
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+# Act: dw say in checkout B
+DW_HOME="$page_home" in_dw with_skill_dir "$page_b" with_running_hud cmd_say "次の手順へ進みます"
+no_sources="$code:$(cat "$page_home/mirror/index.html")"
+# Arrange: the HUD has ended (killed: its hud.pid stays), hud.sources holds checkout B's digest for it, and its page
+# is in place again
+printf 'the page of the HUD that runs\n' > "$page_home/mirror/index.html"
+sleep 0 &
+page_ended=$!
+wait "$page_ended"
+printf '%s' "$page_ended" > "$page_home/hud.pid"
+touch -t 202001010000 "$page_home/hud.pid"
+printf '%s %s\n' "$page_ended" "$page_digest_b" > "$page_home/hud.sources"
+# Act: checkout A's dw looks at the page
+DW_HOME="$page_home" in_dw with_skill_dir "$page_a" sync_mirror_page
+no_hud="$code:$(cat "$page_home/mirror/index.html")"
+# Assert
+if [ -n "$page_digest_b" ] && [ "$another_pid" = "0:the page of the HUD that runs" ] && [ "$no_sources" = "0:the page of the HUD that runs" ] \
+  && [ "$no_hud" = "0:the page of checkout A" ]; then
+  pass "a running HUD that hud.sources does not name, or with no hud.sources, keeps its Mirror's page, and with no HUD running the page is copied"
+else
+  fail "the Mirror's page for a HUD that hud.sources does not name (B's digest '$page_digest_b'): another pid '$another_pid' | no hud.sources '$no_sources' | no HUD running '$no_hud'"
 fi
 
 dir=$(two_page_record steps)
@@ -13777,6 +13840,73 @@ else
 fi
 sleep 0.5
 rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/layout.json" "$DW_HOME/hud.log" "$DW_HOME/place.json"
+
+# A stand-in for the HUD's binary that comes up at once: it writes hud.pid and its first heartbeat ("<epoch> <pid>" in
+# hud.alive), as the HUD does after its launch; it ends when quit appears, or after 20 s
+cat > "$scratch/quick-hud" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$$" > "$1/hud.pid"
+printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
+for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
+EOF
+chmod +x "$scratch/quick-hud"
+
+# Ask the stand-in HUD of state folder HOME to quit, and wait until its process has ended, 5 s at most
+quit_stand_in_hud() {
+  local pid waited=0
+  pid=$(cat "$1/hud.pid" 2>/dev/null)
+  touch "$1/quit"
+  while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 100 ]; do
+    command sleep 0.05
+    waited=$((waited + 1))
+  done
+}
+
+# launch_hud with the sleep it takes on a real Mac and no assets to prepare, for the scratch checkout DIR and no program
+# yet: a swiftc of the case's own puts quick-hud in place and changes a source of DIR while it runs, so the program it
+# builds has no digest
+launch_built_without_digest() {
+  sleep() { command sleep "$@"; }
+  prepare_assets() { :; }
+  swiftc() { cp "$scratch/quick-hud" "${!#}"; printf '// edited during the build\n' >> "$SKILL_DIR/hud/HUD.swift"; }
+  SKILL_DIR="$1"
+  launch_hud
+}
+
+# Value: protects=issue 192: launch_hud keeps in hud.sources the pid of the HUD it started and the digest of that HUD's
+#   program, which sync_mirror_page compares with its own checkout's; a program without a digest (a source changed
+#   while it was built) leaves no hud.sources, and no line an earlier HUD left either;
+#   fails_when=launch_hud writes no hud.sources (no running HUD gets a newer Mirror's page), names another pid or
+#   another digest, or leaves the line of an earlier HUD beside a HUD whose program has no digest;
+#   why_new=the launch cases above look at the heartbeat, hud.pid and layout.json; seam=quick-hud as HUD_BIN with this
+#   checkout's digest (built_from_these_sources) under with_real_sleep, then built by a swiftc of the case's own from a
+#   scratch checkout (hud_checkout) whose source it changes; no_claim=the real HUD's start (hud-acting-check)
+launch_sources_home="$scratch/launch-sources"
+mkdir -p "$launch_sources_home/bin"
+cp "$scratch/quick-hud" "$launch_sources_home/bin/StatusHUD"
+built_from_these_sources "$launch_sources_home/bin/StatusHUD"
+printf '1 from an earlier HUD\n' > "$launch_sources_home/hud.sources"
+# Act
+DW_HOME="$launch_sources_home" in_dw with_real_sleep launch_hud
+with_digest="$code|$(cat "$launch_sources_home/hud.sources" 2>/dev/null)"
+expected_with_digest="0|$(cat "$launch_sources_home/hud.pid" 2>/dev/null) $(cat "$launch_sources_home/bin/StatusHUD.sources")"
+quit_stand_in_hud "$launch_sources_home"
+# Arrange: no program yet, a checkout whose source changes during the build, and an earlier HUD's line
+launch_no_digest_home="$scratch/launch-no-digest"
+mkdir -p "$launch_no_digest_home"
+printf '4242 %s\n' "$(cat "$launch_sources_home/bin/StatusHUD.sources")" > "$launch_no_digest_home/hud.sources"
+# Act
+DW_HOME="$launch_no_digest_home" in_dw launch_built_without_digest "$(hud_checkout "$scratch/launch-checkout")"
+without_digest="$code|$([ -e "$launch_no_digest_home/bin/StatusHUD.sources" ] && echo digest || echo 'no digest')"
+without_digest="$without_digest|$(cat "$launch_no_digest_home/hud.sources" 2>/dev/null || echo 'no hud.sources')"
+without_digest="$without_digest|$([ -s "$launch_no_digest_home/hud.pid" ] && echo started || echo 'not started')"
+quit_stand_in_hud "$launch_no_digest_home"
+# Assert
+if [ "$with_digest" = "$expected_with_digest" ] && [ "$without_digest" = "0|no digest|no hud.sources|started" ]; then
+  pass "launch_hud keeps the pid of the HUD it started and its program's digest in hud.sources, and none for a program without a digest"
+else
+  fail "hud.sources after a launch: with a digest '$with_digest', expected '$expected_with_digest' | without a digest '$without_digest', expected '0|no digest|no hud.sources|started' ($out)"
+fi
 
 # A stand-in for the HUD's binary that ends at once, as one does that cannot start: it writes hud.pid and exits with 1
 cat > "$scratch/dying-hud" <<'EOF'
