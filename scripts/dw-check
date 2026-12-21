@@ -14764,6 +14764,36 @@ else
   fail "the Mirror's page across checkouts at a launch (exit $code): '$out'"
 fi
 
+# Value: protects=issue 210: a pipe at hud.sources holds no dw: sync_mirror_page reads that file only as a regular file
+#   that is no link, and launch_hud's hud_sources_for writes it under another name and renames it into place;
+#   fails_when=either opens the pipe (a read waits for a writer and a write for a reader, so every command, or the
+#   launch under bridge.lock, hangs until the pipe's other end opens);
+#   seam=a pipe at hud.sources, a HUD that counts as running (with_running_hud) and a page that differs, and a watchdog
+#   of the case's own that opens the pipe's other ends after 8 s; no_claim=who put a pipe there
+pipe_at_hud_sources() {
+  local started
+  mkdir -p "$DW_HOME/mirror"
+  printf 'the page of the HUD that runs\n' > "$DW_HOME/mirror/index.html"
+  rm -f "$DW_HOME/hud.sources"
+  mkfifo "$DW_HOME/hud.sources"
+  perl -MFcntl -e 'sleep 8; for (1 .. 100) { for my $mode (O_WRONLY, O_RDONLY) { sysopen(my $h, $ARGV[0], $mode | O_NONBLOCK) and close $h } select(undef, undef, undef, 0.05) }' \
+    "$DW_HOME/hud.sources" > /dev/null 2>&1 &
+  # Act
+  started=$(date +%s)
+  sync_mirror_page
+  hud_sources_for 4242 "a digest"
+  printf '%s|%s' "$(( $(date +%s) - started ))" "$( [ -p "$DW_HOME/hud.sources" ] && echo pipe || cat "$DW_HOME/hud.sources")"
+  kill "$!" 2>/dev/null
+}
+DW_HOME="$scratch/pipe-hud-sources" in_dw with_running_hud pipe_at_hud_sources
+pipe_waited=${out%%|*}
+# Assert
+if [ "$code" = 0 ] && [ "$pipe_waited" -lt 8 ] 2>/dev/null && [ "${out#*|}" = "4242 a digest" ]; then
+  pass "a pipe at hud.sources holds neither the look at the Mirror's page nor the launch's line, which takes its place"
+else
+  fail "a pipe at hud.sources (exit $code): '$out'"
+fi
+
 # A stand-in for the HUD's binary that ends at once, as one does that cannot start: it writes hud.pid and exits with 1
 cat > "$scratch/dying-hud" <<'EOF'
 #!/bin/bash
