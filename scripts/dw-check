@@ -2021,10 +2021,99 @@ session_never_answers() {
 }
 DW_HOME="$scratch/go-session-never" DW_CONFIG="$scratch/go-session-never-config" in_dw start_stand_ins session_never_answers
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start. Fix: run dw doctor.|1|0|free|1|0" ]; then
+if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start within 1 s. Fix: run dw doctor.|1|0|free|1|0" ]; then
   pass "dw go ends a session start that never answers at its limit, TERM then KILL, says so on its session line and lets bridge.lock go; ended meanwhile, it passes the TERM on"
 else
   fail "dw go with an agent-desktop session start that never answers (exit $code): '$out'"
+fi
+
+# Value: protects=issue 208: a session start that outlives its limit after it made a session leaves no session open:
+#   start_ad_session ends the open desktop-walkthrough sessions whose id carries a pid of the start it ended (cursor
+#   overlay off, then session end), leaves another start's session open, and dw go's session: line says the start did
+#   not finish in time; a start that printed its id before it hung keeps that id (dw end ends that session) and the
+#   line names it with the limit;
+#   fails_when=the limit path ends the start's processes and leaves the session they made running (its cursor overlay
+#   stays after dw end), ends a session of another start, or dw go says nothing of the limit;
+#   seam=cmd_go with start_stand_ins, DW_AD_SESSION_LIMIT=1, and an agent-desktop of the case's own whose session start
+#   adds an open session (its id carrying the pid of a perl process in the start's group) to a list file, then hangs
+#   (printing the id first in the second row), whose session list prints that file and whose session end and
+#   cursor-overlay disable note what they ended; no_claim=a real agent-desktop's hang (its start took 443 to 499 ms in
+#   the Cua VM, idle and under load)
+session_start_past_limit() {
+  local job i stand_in="dw-check-session-past-limit-$$" list="$DW_HOME/sessions.json"
+  doctor_tools() { :; }
+  go_checks() { :; }
+  export CLAUDE_CODE_SESSION_ID=sess-new AD_LIST="$list" AD_LOG="$DW_HOME/ad.log" AD_STAND_IN="$stand_in"
+  agent-desktop() {
+    case "$1 $2" in
+      "session start")
+        perl -e '$0 = shift; my ($list, $print) = @ARGV; my $id = sprintf("run-%d-%d-0", time * 1000, $$);
+          open(my $f, "<", $list); local $/; my $text = <$f> // "[]"; close $f; $text =~ s/\]\s*$//;
+          $text .= ($text =~ /\{/ ? "," : "") . "{\"name\":\"desktop-walkthrough\",\"session_id\":\"$id\",\"created_at\":" . int(time * 1000) . ",\"ended_at\":null}]";
+          open($f, ">", $list); print $f $text; close $f;
+          if ($print) { $| = 1; print "{\"data\":{\"session_id\":\"$id\"}}\n" }
+          sleep 1 while 1' "$AD_STAND_IN" "$AD_LIST" "${AD_PRINTS:-}" ;;
+      "session list") printf '{"data":{"sessions":%s}}\n' "$(cat "$AD_LIST" 2>/dev/null || echo '[]')" ;;
+      "session end")
+        echo "end $AGENT_DESKTOP_SESSION" >> "$AD_LOG"
+        perl -i -pe 's/("session_id":"\Q$ENV{AGENT_DESKTOP_SESSION}\E","created_at":\d+,"ended_at":)null/${1}1/' "$AD_LIST" ;;
+      "cursor-overlay disable") echo "overlay off $AGENT_DESKTOP_SESSION" >> "$AD_LOG" ;;
+    esac
+  }
+  # Arrange: a session of another start, open and newer than any start of this case
+  printf '[{"name":"desktop-walkthrough","session_id":"run-%s-999999-0","created_at":%s,"ended_at":null}]' \
+    "$(( $(date +%s) * 1000 + 60000 ))" "$(( $(date +%s) * 1000 + 60000 ))" > "$list"
+  # Act: a start that makes a session and hangs, then one that prints its id first and hangs
+  for AD_PRINTS in "" 1; do
+    export AD_PRINTS
+    : > "$DW_HOME/ad.log"
+    DW_AD_SESSION_LIMIT=1 cmd_go "past-limit$AD_PRINTS" > "$DW_HOME/go-out" 2>&1 &
+    job=$!
+    for ((i = 0; i < 400; i++)); do kill -0 "$job" 2>/dev/null || break; /bin/sleep 0.05; done
+    if kill -0 "$job" 2>/dev/null; then end_processes "$job" "$stand_in"; echo "dw go still ran after 20 s"; return 1; fi
+    wait "$job"
+    printf '%s|%s|%s|' "$?" "$(grep '^session:' "$DW_HOME/go-out" | sed "s/run-[0-9]*-[0-9]*-0/<id>/")" \
+      "$(sed "s/run-[0-9]*-[0-9]*-0/<id>/" "$DW_HOME/ad.log" | tr '\n' ' ')"
+    printf '%s\n' "$(grep -o '"ended_at":[a-z0-9]*' "$list" | tr '\n' ' ')"
+    [ -z "$AD_PRINTS" ] || { cmd_end > /dev/null 2>&1; printf 'end: %s\n' "$(sed "s/run-[0-9]*-[0-9]*-0/<id>/" "$DW_HOME/ad.log" | tr '\n' ' ')"; }
+  done
+  end_processes "" "$stand_in"
+}
+DW_HOME="$scratch/session-past-limit" DW_CONFIG="$scratch/session-past-limit-config" in_dw start_stand_ins session_start_past_limit
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start within 1 s (the session it made was ended). Fix: run dw doctor.|overlay off <id> end <id> |\"ended_at\":null \"ended_at\":1 
+0|session:  <id>, but agent-desktop's session start did not finish within 1 s: dw end ends it. Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":null 
+end: overlay off <id> end <id> " ]; then
+  pass "a session start past its limit ends the session it made (another start's stays open), and dw go says the start did not finish in time, naming the id a start printed first"
+else
+  fail "a session start past its limit (exit $code): '$out'"
+fi
+# Value: protects=issue 210: a TERM to start_ad_session's own job (the pid cmd_start's background job has) ends the
+#   start's process group at once; fails_when=the function's body is a subshell inside the job: the TERM ends the outer
+#   shell, and the inner one keeps the start until its limit; seam=start_ad_session as cmd_start runs it (a background
+#   job in the case's own group), an agent-desktop of the case's own whose session start never answers; no_claim=a TERM
+#   to the whole group (the case above)
+session_start_term_to_job() {
+  local job i stand_in="dw-check-session-term-job-$$"
+  agent-desktop() {
+    [ "$1 $2" = "session start" ] || return 0
+    perl -e '$0 = shift; sleep 1 while 1' "$stand_in"
+  }
+  DW_AD_SESSION_LIMIT=10 start_ad_session > /dev/null 2>&1 &
+  job=$!
+  for ((i = 0; i < 100; i++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null && break; /bin/sleep 0.05; done
+  # Act
+  kill -TERM "$job" 2>/dev/null
+  for ((i = 0; i < 60; i++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null || break; /bin/sleep 0.05; done
+  printf '%s' "$(/usr/bin/pgrep -f "^$stand_in( |\$)" | wc -l | tr -d ' ')"
+  end_processes "$job" "$stand_in"
+}
+DW_HOME="$scratch/session-term-job" in_dw session_start_term_to_job
+# Assert
+if [ "$code" = 0 ] && [ "$out" = 0 ]; then
+  pass "a TERM to start_ad_session's job ends the start's group at once"
+else
+  fail "a TERM to start_ad_session's job (exit $code): '$out' stand-ins left after 3 s"
 fi
 
 # Value: protects=issue 80: the code read of a page or a Note, which runs in a subshell of its command (and behind
