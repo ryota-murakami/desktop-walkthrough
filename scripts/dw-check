@@ -13081,6 +13081,61 @@ else
 fi
 rm -rf "$marker_home" "$marker_stub" "$marker_touched"
 
+# Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground takes the one path left with no page
+#   prepared, 次へ after a Playground press: --playground without --session ends with 2 and makes no output folder; the
+#   bench's press writes, with --press file, the HUD's feedback line into the inbox and the HUD's mark for the card,
+#   and with --press click asks the press helper for Playground and waits for the HUD's mark; the card counts as waited
+#   for again only once a new live waiter names it;
+#   fails_when=the option is missing or taken without a session, the press skips the line or the mark (the prepared
+#   step then runs, and the row gets no sample), or 次へ is pressed before the agent armed the card again;
+#   seam=the bench's own press_playground and card_waits_again cut out of scripts/dw-bench, with a stand-in for the
+#   press helper; no_claim=a real session's run (the Cua VM, with a model)
+playground_out="$scratch/bench-playground-out"
+playground_refused=$(HOME="$marker_home" "$DW_SKILL_DIR/scripts/dw-bench" --playground --runs 1 --out "$playground_out" 2>&1)
+playground_refused_code=$?
+bench_playground="$scratch/bench-playground"
+mkdir -p "$bench_playground"
+sed -n '/^PLAYGROUND_LINE=/p; /^now_ms() /p; /^playground_waiter=""$/,/^}$/p; /^card_waits_again() {$/,/^}$/p' scripts/dw-bench \
+  > "$bench_playground/press"
+bench_presses=$(
+  DW_HOME="$bench_playground/home"
+  scratch="$bench_playground"
+  mkdir -p "$DW_HOME"
+  # shellcheck source=/dev/null
+  source "$bench_playground/press"
+  printf '{"id":"card-7","text":"読んでください","read":true}\n' > "$DW_HOME/ask.json"
+  printf '4242 card-7' > "$DW_HOME/ask-waiter"
+  # Act: with --press file
+  press=file press_playground || echo "file press failed"
+  jq -r 'select(.card == true) | .text | split("\n")[0]' "$DW_HOME/bridge/inbox.jsonl"
+  echo "mark: $(cut -d' ' -f1 "$DW_HOME/ask-playground") waiter: $playground_waiter"
+  # Act: with --press click, the click making the HUD's mark
+  rm -f "$DW_HOME/ask-playground"
+  bench_huds() { echo 123; }
+  bounded() { echo "asked for: $4" >> "$DW_HOME/clicks"; printf 'card-7 %s' "$(date +%s)" > "$DW_HOME/ask-playground"; }
+  press=click press_playground || echo "click press failed"
+  cat "$DW_HOME/clicks"
+  # Act: the card waited for again
+  last_card=card-7
+  card_waits_again && echo "the same waiter counts" || echo "the same waiter does not count"
+  printf '%s card-7' "$$" > "$DW_HOME/ask-waiter"
+  card_waits_again && echo "a new waiter counts" || echo "a new waiter does not count"
+  printf '%s card-8' "$$" > "$DW_HOME/ask-waiter"
+  card_waits_again && echo "another card counts" || echo "another card does not count"
+)
+# Assert
+if [ "$playground_refused_code" = 2 ] && [[ "$playground_refused" == *"--playground needs --session"* ]] && [ ! -e "$playground_out" ] \
+  && [ "$bench_presses" = "[HUD] フィードバック「Playground」（確認「❓ 読んでください」は開いたままです）
+mark: card-7 waiter: 4242
+asked for: Playground
+the same waiter does not count
+a new waiter counts
+another card does not count" ]; then
+  pass "dw-bench --playground needs a session, presses Playground as the HUD does, and waits until the card is armed again"
+else
+  fail "dw-bench --playground: refused '$playground_refused' (exit $playground_refused_code) | presses: '$bench_presses'"
+fi
+
 # Value: protects=issue 80: two sessions that choose the same name both start a new record;
 #   fails_when=dw go finds an earlier run's journal and restores its pages as the first page;
 #   seam=the bench loop calls dw's cmd_go through a stand-in session; no_claim=rendering or model latency
