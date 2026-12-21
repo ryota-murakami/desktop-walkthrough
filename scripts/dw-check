@@ -9723,8 +9723,9 @@ explain_code_cases_worktrees() {
   #   one whose folder name holds a tab or a line break (a tab-separated table cannot hold either);
   #   the rows of the repository are rewritten from the listing (a commit no worktree has any more loses its row) and the
   #   rows of another repository stay; local.tsv keeps only what --local wrote; git lists the worktrees once for the run and
-  #   not at all for a link whose file is kept already; the file is 0600 and goes with explain/code/;
-  #   fails_when=a worktree at a second commit gets no row, the clone, a worktree at the clone's commit or a worktree
+  #   not at all for a link whose file is kept already; the file is 0600 and goes with explain/code/; the first listing of
+  #   a walkthrough, with no table before it, makes the table;
+  #   fails_when=a worktree at a second commit gets no row, the row is written only into a table that is there already, the clone, a worktree at the clone's commit or a worktree
   #   whose folder is gone gets one, a worktree whose folder name holds a tab or a line break gets one or adds a line to the
   #   table, a worktree is written into local.tsv, an old row of the repository stays or another repository's row goes, git
   #   is asked for the listing for each link, or a second run asks git anything;
@@ -9815,6 +9816,16 @@ explain_code_cases_worktrees() {
     pass "dw explain --clear-code removes worktrees.tsv with the rest of explain/code/"
   else
     fail "--clear-code left $(ls "$DW_HOME/explain/code" 2>&1 | tr '\n' ' ')"
+  fi
+  # Act (no table yet, as in every walkthrough after dw start cleared explain/code/): the first listing has to make it
+  fresh_state
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  # Assert
+  if [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$(printf 'acme/shop@%s\t%s' "$second" "$(cd "$tree" && pwd -P)")" ] \
+    && [ "$(mode_of "$DW_HOME/explain/code/worktrees.tsv")" = 600 ]; then
+    pass "the first listing of a walkthrough makes worktrees.tsv with the worktree's row, for its owner alone"
+  else
+    fail "first listing, with no table before it (exit $code): worktrees.tsv [$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)], mode $(mode_of "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
   fi
   # Act (the worktree that had a commit is gone): a table that names it and another repository's worktree, and a run
   fresh_state
