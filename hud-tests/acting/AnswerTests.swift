@@ -908,8 +908,15 @@ extension ActingCheck {
                 return
             }
             Session.stop(false)
+            // The holder lets go once Stop is back, or after 5 s when Stop waits for the lock, and says so before the
+            // lock is free. Stop passes when it came back while the lock was still held: an order of events, not a time
+            // (issue 168: on a hosted Mac Stop once took 0.36 s against a limit of 0.25 s, the lock still held)
+            let returned = DispatchSemaphore(value: 0)
+            let lettingGo = DispatchSemaphore(value: 0)
             let unlock = DispatchSemaphore(value: 0)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.7) {
+            DispatchQueue.global().async {
+                _ = returned.wait(timeout: .now() + 5)
+                lettingGo.signal()
                 close(fd)
                 unlock.signal()
             }
@@ -917,13 +924,16 @@ extension ActingCheck {
             // Act
             setStop(true, at: at, turnId: "waiting")
             let elapsed = Date().timeIntervalSince(at)
+            let heldOnReturn = lettingGo.wait(timeout: .now()) == .timedOut
+            returned.signal()
             let control = (try? String(contentsOfFile: controlPath, encoding: .utf8))?.split(separator: "\n").last
             // Assert
-            expect.equal(elapsed < 0.25, true, "returned before lock release (\(elapsed) s)")
+            expect.isTrue(heldOnReturn, found: "the holder had let go of stop.lock when Stop came back, \(elapsed) s after the press",
+                          expected: "Stop back while another process still holds stop.lock")
             expect.equal(isStopOn(), true, "switch on")
             expect.equal(control?.contains("waiting"), true, "Stop sent to the waiting turn")
             expect.equal((try? String(contentsOfFile: stopAtPath, encoding: .utf8)), String(Int(at.timeIntervalSince1970 * 1000)), "press time")
-            _ = unlock.wait(timeout: .now() + 2)
+            _ = unlock.wait(timeout: .now() + 6)
             Session.stop(false)
         }
     }
