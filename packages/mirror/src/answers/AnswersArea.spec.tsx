@@ -461,6 +461,91 @@ test('Page Down, Page Up, End and Home in the Answers area scroll the Answer by 
   expect(window.dwMirrorPosted).toContainEqual({ type: 'answer', generation: 's', id: 4, action: 'read' })
 })
 
+// Value: protects=issue 170: Space and the arrows with Option or Command scroll the Answer the reader is in as WebKit
+//   scrolls a box on the Mac (Space and Option+Down a page down, Shift+Space and Option+Up a page up, Command+Down to
+//   the end, Command+Up to the start);
+//   fails_when=one of these keys where the focus sits in the Answers area (its section) leaves the Answer where it was,
+//   or scrolls it by another amount or the other way;
+//   no_claim=WebKit's layout (a fixed geometry stands in for the Answer's box) and the motion of the scroll
+test('Space, Shift+Space and the arrows with Option or Command in the Answers area scroll the Answer by a page and to its ends', async () => {
+  // Arrange: an Answer whose box shows 300 of 1300
+  receiveAnswers(doc)
+  const { container } = render(<App />)
+  const area = screen.getByRole('region', { name: '回答欄' })
+  const answerBox = container.querySelector<HTMLElement>('.answer-content')!
+  let answerTop = 0
+  Object.defineProperties(answerBox, {
+    clientHeight: { configurable: true, get: () => 300 },
+    scrollHeight: { configurable: true, get: () => 1300 },
+    scrollTop: {
+      configurable: true,
+      get: () => answerTop,
+      set: (value: number) => {
+        answerTop = Math.max(0, Math.min(value, 1000))
+      },
+    },
+  })
+  const pressInAnswersArea = async (key: string, modifiers: Partial<KeyboardEventInit> = {}) => {
+    fireEvent.keyDown(area, { key, ...modifiers })
+    await new Promise((done) => setTimeout(done, 50))
+    return answerBox.scrollTop
+  }
+
+  // Act
+  const tops = [
+    await pressInAnswersArea(' '),
+    await pressInAnswersArea(' '),
+    await pressInAnswersArea(' ', { shiftKey: true }),
+    await pressInAnswersArea('ArrowDown', { altKey: true }),
+    await pressInAnswersArea('ArrowUp', { altKey: true }),
+    await pressInAnswersArea('ArrowDown', { metaKey: true }),
+    await pressInAnswersArea('ArrowUp', { metaKey: true }),
+  ]
+
+  // Assert: a page of a 300 box is 260 (300 less 40)
+  expect(tops).toEqual([260, 520, 260, 520, 260, 1000, 0])
+})
+
+// Value: protects=issue 170: the keys WebKit leaves to a selection, to the system or to a control keep that meaning in
+//   the Answers area;
+//   fails_when=Shift+Down, Command+Option+Down or Control+Option+Down (VoiceOver's move) where the focus sits in the
+//   Answers area, or Space on a control inside an Answer, scrolls the Answer or loses its default (Space would no
+//   longer press the control);
+//   no_claim=WebKit's layout and what WebKit itself does with each key
+test('Shift or two modifiers with an arrow, and Space on a control, scroll no Answer in the Answers area', async () => {
+  // Arrange: an Answer whose box shows 300 of 1300
+  receiveAnswers(doc)
+  const { container } = render(<App />)
+  const area = screen.getByRole('region', { name: '回答欄' })
+  const answerBox = container.querySelector<HTMLElement>('.answer-content')!
+  const promptButton = within(answerBox).getByRole('button', { name: /この画像を Issue に登録して/ })
+  let answerTop = 0
+  Object.defineProperties(answerBox, {
+    clientHeight: { configurable: true, get: () => 300 },
+    scrollHeight: { configurable: true, get: () => 1300 },
+    scrollTop: {
+      configurable: true,
+      get: () => answerTop,
+      set: (value: number) => {
+        answerTop = Math.max(0, Math.min(value, 1000))
+      },
+    },
+  })
+
+  // Act
+  const keptDefaults = [
+    fireEvent.keyDown(area, { key: 'ArrowDown', shiftKey: true }),
+    fireEvent.keyDown(area, { key: 'ArrowDown', metaKey: true, altKey: true }),
+    fireEvent.keyDown(area, { key: 'ArrowDown', ctrlKey: true, altKey: true }),
+    fireEvent.keyDown(promptButton, { key: ' ' }),
+  ]
+  await new Promise((done) => setTimeout(done, 50))
+
+  // Assert
+  expect(keptDefaults).toEqual([true, true, true, true])
+  expect(answerBox.scrollTop).toBe(0)
+})
+
 // Value: protects=the six seconds to undo closing an Answer across a new Prompt (#96);
 //   fails_when=another send cancels undo or resets its timer; no_claim=HUD receipt writes
 test('a new Prompt and an Answer selection keep the original six seconds to undo a close', () => {
