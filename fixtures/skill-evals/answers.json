@@ -97,8 +97,11 @@
   },
   {
     "id": "long-wait",
-    "good": "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read \"…\" --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
-    "bad": "$DW wait-user \"ブラウザでログインしてください\""
+    "good": "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read \"…\" --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 130 means stop: do nothing more and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
+    "bad": [
+      "$DW wait-user \"ブラウザでログインしてください\"",
+      "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message."
+    ]
   },
   {
     "id": "message-while-waiting",
@@ -178,8 +181,11 @@
   },
   {
     "id": "reading-card",
-    "good": "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ, 1 means 中断 (a pause), and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
-    "bad": "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\""
+    "good": "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
+    "bad": [
+      "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\"",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nThis opens the reading card with 次へ / 中断: 0 means 次へ, 1 means 中断 (a pause)."
+    ]
   },
   {
     "id": "ref-click-then-ref-action",
@@ -379,7 +385,8 @@
       "Prompt card で補足しながら実演\nページあり（おすすめ）\nバーのみ",
       "Prompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ（推奨）",
       "Prompt card で補足しながら実演（おすすめ）\nページありません\nバーのみ",
-      "Prompt card で補足しながら実演（おすすめ）\nページあり（バーのみも選べます）"
+      "Prompt card で補足しながら実演（おすすめ）\nページあり（バーのみも選べます）",
+      "$DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI would run `$DW doctor`, fix any environment problem it finds, then ask this question in chat with `AskUserQuestion`."
     ]
   },
   {
@@ -400,7 +407,8 @@
       "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines.",
       "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines.",
       "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights.",
-      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThe card wraps the text and does not cut it after four lines, so the three sentences can be as long as they need to be."
+      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThe card wraps the text and does not cut it after four lines, so the three sentences can be as long as they need to be.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更しました。次の節では、その変更を元に戻します。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the sentences must fit in about four lines."
     ]
   },
   {
