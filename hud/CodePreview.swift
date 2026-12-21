@@ -969,8 +969,14 @@ final class CodePreviews {
         self.note = note
         note.onCodeLink = { [weak self] href, rect in self?.linkChanged(href: href, rect: rect, fromNote: true) }
         note.onNoteChange = { [weak self] in
-            if self?.linkFromNote == true { self?.link = nil }
-            if self?.unpinned?.fromNote == true { self?.closeUnpinned() }
+            guard let self else { return }
+            // The link and the rest waited on it belong to the Note that went: a link of the next Note starts over, also
+            // when its page reports it before the next tick (issue 176)
+            if self.linkFromNote {
+                self.link = nil
+                self.hover = CodePreviewHover()
+            }
+            if self.unpinned?.fromNote == true { self.closeUnpinned() }
         }
     }
 
@@ -1113,14 +1119,21 @@ final class CodePreviews {
         if page == 0 {
             // The pages were cleared: nothing of them stays
             if lastPage != 0 { clearPagePreviews() }
-            if !linkFromNote { link = nil }
+            if !linkFromNote { forgetPageLink() }
         } else if pageLoaded || (wasWanted && !wanted) {
             // The link the pointer was on is gone with its page; what the reader pinned stays
-            if !linkFromNote { link = nil }
+            if !linkFromNote { forgetPageLink() }
             if unpinned?.fromNote == false { closeUnpinned() }
         }
         lastPage = page
         wasWanted = wanted
+    }
+
+    /// Forget the page's link and the rest waited on it: a link of the next page starts over, also when the page
+    /// reports it before the next tick, as a Note's does (issue 176).
+    private func forgetPageLink() {
+        link = nil
+        hover = CodePreviewHover()
     }
 
     /// The "explain.codePreview" setting changed: switched off, every preview closes; switched on, recheck the link under the pointer.
