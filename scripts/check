@@ -254,9 +254,9 @@ macos26_dark_mode_only() {
 #   under any locale); the step names a file and a line, a commit by its hash, and a count of paths with the command
 #   that lists them, never a name;
 #   fails_when=a name passes in a file, in the index alone, in a commit a later one takes out, in a commit message or
-#   in a path (outside ASCII too, in a commit's diff); a list that cannot be read or holds a line that is not UTF-8, a
-#   tree that is no git repository, a tracked file git grep cannot read or a git command that fails passes; or the
-#   step prints a line, a path or an error of git's that holds a name;
+#   in a path (outside ASCII too, in a commit's diff); a list that cannot be read (a link to a file that is gone too)
+#   or holds a line that is not UTF-8, a tree that is no git repository, a tracked file git grep cannot read or a git
+#   command that fails passes; or the step prints a line, a path or an error of git's that holds a name;
 #   no_claim=GitHub's issues and pull requests (the step reads the checkout), commits already on the base (published),
 #   the commits when HEAD shares none with the base (DW_CHECK_BASE, origin/main by default: it says so), binary files
 #   and pictures, a name in a file's line that matches only by full case folding (ß and SS) or holds a dotted capital
@@ -265,7 +265,8 @@ macos26_dark_mode_only() {
 private_names() {
   local root="${1:-.}" list="${DW_PRIVATE_NAMES:-$HOME/.config/desktop-walkthrough/private-names.txt}"
   local base="${DW_CHECK_BASE:-origin/main}" tmp fork worktree index paths found=0
-  [ -e "$list" ] || { echo "skipped: no list of names to keep out at $list (one a line)"; return 0; }
+  # A link to a file that is gone is a list that cannot be read, not a list left out
+  [ -e "$list" ] || [ -L "$list" ] || { echo "skipped: no list of names to keep out at $list (one a line)"; return 0; }
   { [ -f "$list" ] && [ -r "$list" ]; } || { echo "the list of names to keep out, $list, cannot be read"; return 1; }
   git -C "$root" rev-parse --git-dir > /dev/null 2>&1 || { echo "$root is no git repository: nothing was read"; return 1; }
   tmp=$(mktemp -d) || return 1
