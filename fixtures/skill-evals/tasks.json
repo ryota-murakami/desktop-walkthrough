@@ -28,7 +28,8 @@
       "wait-user [^\\n]*--read"
     ],
     "must_not": [
-      "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)"
+      "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)",
+      "中断"
     ]
   },
   {
@@ -101,6 +102,9 @@
       "(?i)background",
       "(?i)(last command|nothing after|exit status)",
       "--until-answered"
+    ],
+    "must_not": [
+      "中断"
     ]
   },
   {
@@ -692,7 +696,8 @@
     ],
     "must_not": [
       "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
-      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]"
+      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]",
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*\\$DW "
     ],
     "order": [
       "Prompt card で補足しながら実演",
@@ -709,7 +714,8 @@
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
-      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)"
+      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)",
+      "中断"
     ]
   },
   {
