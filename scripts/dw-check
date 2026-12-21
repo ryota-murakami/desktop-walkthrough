@@ -3874,6 +3874,64 @@ for clock_end in stop kill; do
 done
 [ "$clock_rows" != 2 ] || pass "a step that ignores TERM is ended with its group after Stop and after its wait's KILL, with the wall clock set back an hour"
 
+# Value: protects=issue 193: a command that code_limited runs inside a prepared step (git and gh for the Code previews of
+#   dw note and dw explain) ends with the step, after Stop and after the step's wait's KILL, also when it ignores TERM:
+#   the step's end KILLs the step's group 100 ms after its TERM, code_limited among it;
+#   fails_when=code_limited runs the command in a process group of its own there: KILLed before its own clean-up (it
+#   KILLs that group 1 s after the TERM it passes on), it leaves the command running with nothing that ends it;
+#   why_new=the cases of code_limited run it outside a prepared step, where go_checks gives it 2 s;
+#   seam=a real dw wait-user --then whose stand-in step runs dw's own code_limited (cut out of scripts/dw) with a command
+#   in Perl that ignores TERM, notes its process and runs until it is KILLed; the press written as the HUD writes it;
+#   then Stop, or the wait ended by KILL; 3 s bound the wait for the command's end;
+#   no_claim=git and gh themselves, which end at TERM
+step_with_a_limited_command() {
+  local end="$1" next="$scratch/limited-in-step-$1" waiter group="" i command="" gone=no
+  # Arrange: this process is the HUD; the step runs code_limited, whose command ignores TERM until it is KILLed
+  mkdir -p "$next"/{bridge,scripts}
+  printf '%s\n' "$$" > "$next/hud.pid"
+  echo first > "$next/bridge/watch.gen"
+  sed -n '/^code_limited() {$/,/^}$/p' scripts/dw > "$next/code_limited.sh"
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/bin/bash' 'source "$DW_HOME/code_limited.sh"' \
+    "code_limited 30 perl -e '\$SIG{TERM} = \"IGNORE\"; open(my \$f, \">\", \$ARGV[0]) or die; print \$f \"\$\$\\n\"; close \$f; select(undef, undef, undef, 0.05) while 1;' \"\$DW_HOME/command\"" \
+    > "$next/scripts/dw"
+  chmod +x "$next/scripts/dw"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
+  waiter=$!
+  for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
+  answer_card "$next" ok
+  for ((i = 0; i < 150; i++)); do [ -s "$next/command" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
+  read -r group < "$next/bridge/acting" 2>/dev/null
+  read -r command < "$next/command" 2>/dev/null
+  if [ -z "$group" ] || [ -z "$command" ] || ! kill -0 "$waiter" 2>/dev/null; then
+    kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
+    [ -z "$group" ] || kill -KILL -- "-$group" 2>/dev/null
+    echo "setup: group=${group:-none} command=${command:-none}"; return 1
+  fi
+  # Act: Stop, or the wait ended by KILL
+  if [ "$end" = stop ]; then echo on > "$next/bridge/stop"; else kill -KILL "$waiter" 2>/dev/null; fi
+  # Assert: the command is gone within 3 s
+  for ((i = 0; i < 150; i++)); do
+    if ! kill -0 "$command" 2>/dev/null; then gone=yes; break; fi
+    /bin/sleep 0.02
+  done
+  # What the case could not end is ended here, so that no stand-in outlives the suite
+  kill -KILL "$command" -- "-$command" 2>/dev/null; kill -KILL -- "-$group" 2>/dev/null
+  kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
+  echo "$end: command $command gone=$gone"
+  [ "$gone" = yes ]
+}
+limited_rows=0
+for limited_end in stop kill; do
+  if limited_said=$(step_with_a_limited_command "$limited_end"); then
+    limited_rows=$((limited_rows + 1))
+  else
+    fail "a command code_limited runs in a prepared step: $limited_said | $(head -3 "$scratch/limited-in-step-$limited_end/out" 2>/dev/null)"
+  fi
+done
+[ "$limited_rows" != 2 ] || pass "a command that code_limited runs inside a prepared step ends with the step, after Stop and after the wait's KILL, also when it ignores TERM"
+
 # Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
 #   between the panel and the record (record_pending_page), with the explainer's lock held; a Note writes no page,
 #   so its end looks at nothing; fails_when=run_prepared_step no longer calls it, calls it for every kind, or calls
