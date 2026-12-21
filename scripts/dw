@@ -2376,15 +2376,42 @@ walkthrough_of_another() {
 
 # Says why dw VERB does not take WHAT (--then, or this command) from a session that does not own the walkthrough, naming
 # the owner walkthrough_of_another read (none on file: dw go ran outside Claude Code, from Terminal or scripts/dw-bench).
+# PROCESS, when given, is the owner's Claude Code that still runs (owner_let_go): the Fix line then says that this
+# command runs here once the user has quit it.
 # Called by refuse_another_session in the dispatcher, by cmd_ask under the card's lock, and by cmd_end under bridge.lock
 another_session_refused() {
+  local then_here=""
+  if [ -n "${3:-}" ] && [ -n "$walkthrough_owner" ]; then
+    then_here=" To run this command here, the user must first quit that session's Claude Code (process $3)."
+  elif [ -n "${3:-}" ]; then
+    then_here=" To run this command here, the user must first quit process $3."
+  fi
   if [ -z "$walkthrough_owner" ]; then
     printf 'dw %s: the walkthrough was started outside a Claude Code session: %s is not taken.\n' "$1" "$2" >&2
-    echo 'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.' >&2
+    printf 'Fix: leave the HUD to whoever started the walkthrough, and answer in this chat.%s\n' "$then_here" >&2
   else
-    printf 'dw %s: the walkthrough belongs to session "%s", not to this one: %s is not taken.\nFix: leave the HUD to that session, and answer in this chat.\n' \
-      "$1" "$walkthrough_owner" "$2" >&2
+    printf 'dw %s: the walkthrough belongs to session "%s", not to this one: %s is not taken.\nFix: leave the HUD to that session, and answer in this chat.%s\n' \
+      "$1" "$walkthrough_owner" "$2" "$then_here" >&2
   fi
+}
+
+# True when the Claude Code that owns the walkthrough has let it go: the process owner.pid names (written by dw go, and
+# by note_owner at each call of the owning session) no longer runs, or it is this call's own Claude Code (CLAUDE_PID),
+# whose session was cleared (/clear gives it a new id) or left for another one there. A Claude Code that restarted
+# under the owning session (a model or effort change) has a new pid: it counts as quit until that session's next dw
+# call writes the pid. With no pid on file (dw go ran outside Claude Code) nothing has let it go. Read with the shell
+# alone; builtin kill, as dw-check's stand-ins define a kill of their own. Sets the caller's owner_process to the pid
+# of an owner's Claude Code that still runs, for the refusal to name (empty otherwise).
+# Called by refuse_another_session for a call that ends the walkthrough, and by cmd_end once it holds bridge.lock
+owner_let_go() {
+  local pid=""
+  owner_process=""
+  { IFS= read -r pid < "$DW_HOME/owner.pid"; } 2>/dev/null || true
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$pid" != "${CLAUDE_PID:-}" ] || return 0
+  builtin kill -0 "$pid" 2>/dev/null || return 0
+  owner_process="$pid"
+  return 1
 }
 
 # A Claude Code session that does not own the walkthrough changes nothing of it (issue 185). Before anything else runs
@@ -2392,13 +2419,17 @@ another_session_refused() {
 # and pause), a call from such a session ends with status 2 and the owner named, unless it only reads (doctor, rules,
 # records, timing, handout, windows, shot; record and effort with no word; explain --progress; debug status) or starts
 # a walkthrough (go, start, resume and build never come here). Deny by default: a command added later is refused until
-# it is listed as one that only reads. A call with no session id (Terminal, scripts/dw-bench) is no session that lost
-# the walkthrough: only its --then is refused, by cmd_ask's rule (byte for byte: a prepared step runs for its owner
-# alone), here so that its refusal too comes before check_demonstration. Nothing is refused while no owner is on file
-# (no walkthrough, or after dw end). A dw go of another session after this look is cmd_ask's look under the card's
-# lock, and cmd_end's under bridge.lock. Reads bridge/owner with the shell alone. Called by the dispatcher
+# it is listed as one that only reads. A call that ends the walkthrough, its Debug sessions or its Notes (end, clear,
+# debug end, note --clear [<id>]) is taken once the owner's Claude Code has let the walkthrough go (owner_let_go): the
+# user can always end a walkthrough from the session they work in, after the owning one was closed, crashed or cleared;
+# while that Claude Code runs, the refusal names it. A call with no session id (Terminal, scripts/dw-bench) is no
+# session that lost the walkthrough: only its --then is refused, by cmd_ask's rule (byte for byte: a prepared step runs
+# for its owner alone), here so that its refusal too comes before check_demonstration. Nothing is refused while no owner
+# is on file (no walkthrough, or after dw end). A dw go of another session after this look is cmd_ask's look under the
+# card's lock, and cmd_end's under bridge.lock. Reads bridge/owner and owner.pid with the shell alone. Called by the
+# dispatcher
 refuse_another_session() {
-  local walkthrough_owner="" verb="${1:-}" word skip=""
+  local walkthrough_owner="" owner_process="" verb="${1:-}" word skip="" ends=""
   walkthrough_of_another || return 0
   # The words of a card as cmd_ask reads them: --ok, --no and --button take a value, and --then starts the step
   if [ "$verb" = wait-user ]; then
@@ -2417,7 +2448,13 @@ refuse_another_session() {
     explain) [ "$#" != 2 ] || [ "$2" != --progress ] || return 0 ;;
     debug) [ "$#" != 2 ] || [ "$2" != status ] || return 0 ;;
   esac
-  another_session_refused "$verb" 'this command'
+  case "$verb" in
+    end|clear) ends=1 ;;
+    debug) [ "${2:-}" != end ] || ends=1 ;;
+    note) [ "${2:-}" != --clear ] || [ "$#" -gt 3 ] || ends=1 ;;
+  esac
+  if [ -n "$ends" ] && owner_let_go; then return 0; fi
+  another_session_refused "$verb" 'this command' "$owner_process"
   exit 2
 }
 
@@ -7886,7 +7923,7 @@ cmd_resume() {
 }
 
 cmd_end() {
-  local i cleanup_failed=0 debug_ended="" old_hud interrupted walkthrough_owner=""
+  local i cleanup_failed=0 debug_ended="" old_hud interrupted walkthrough_owner="" owner_process=""
   mkdir -p "$BRIDGE"
   # A program left paused would hang its page or its request after the walkthrough: the Debug sessions
   # and the Debug browser end first. What could not be ended is said, the walkthrough ends all the same,
@@ -7923,10 +7960,12 @@ cmd_end() {
   fi
   # The owner again, now that this dw holds bridge.lock: another session's dw go may have taken the walkthrough over
   # while this dw end ended the Debug sessions (up to 90 s) or waited for the lock, which that dw go holds while it
-  # starts. Its walkthrough is not this call's to end (issue 185). A call with no session id ends whatever runs, as before
-  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && walkthrough_of_another; then
+  # starts. Its walkthrough is not this call's to end (issue 185), unless its owner's Claude Code has let it go, as at
+  # the dispatcher's look (owner_let_go: dw go writes owner.pid under this lock too). A call with no session id ends
+  # whatever runs, as before
+  if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && walkthrough_of_another && ! owner_let_go; then
     release_lock 6
-    another_session_refused end 'this command'
+    another_session_refused end 'this command' "$owner_process"
     return 2
   fi
   # The opt-out belongs to the owner who was asked about closing the Debug browser.

@@ -63,8 +63,9 @@ finish_dw_check() {
 cd "$(dirname "$0")/.." || exit 1
 export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
 # Run from a Claude Code session, every case would else carry that session's id, which CI never has: dw refuses a call
-# that changes the walkthrough from a session that does not own it (issue 185). A case that needs a session names it
-unset CLAUDE_CODE_SESSION_ID
+# that changes the walkthrough from a session that does not own it (issue 185). A case that needs a session names it.
+# The same for the pid of that session's Claude Code, with which dw tells an owner that has let the walkthrough go
+unset CLAUDE_CODE_SESSION_ID CLAUDE_PID
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
