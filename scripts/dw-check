@@ -15236,6 +15236,26 @@ else
   fail "private_names: with the list '$names_found' / no list '$names_skipped' / unreadable list '$names_locked' / no base '$names_no_base' / no repository '$names_plain' / git grep fails '$names_grep_fails' / git log fails '$names_log_fails' / this repository '$names_here' / commits since the base: $(printf '%s' "$names_commits" | tr '\n' ' ') / lines of scripts/check that run it: $names_runs (1)"
 fi
 
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 204: a list of names that holds only comments and blank lines (as one the owner has just
+#   begun) is skipped: the step says the list holds no name and passes;
+#   fails_when=the guard for a list with no name goes: git grep is handed no pattern and stops (exit 128), and the
+#   step fails with "git grep could not read the files";
+#   why_new=every list of the case above holds a name;
+#   seam=none;
+#   no_claim=none beyond protects (the case's repository above, whose files hold names, stands in for this one)
+# Arrange: a list of a comment, a blank line, a line of spaces and a comment after spaces
+printf '%s\n' '# Names of the other projects, one a line' '' '   ' '  # a comment after spaces' > "$scratch/names-none.txt"
+# Act
+names_none=$(names_lint "$names_repo" "$scratch/names-none.txt" "$names_base")
+# Assert
+if [ "$names_none" = "skipped: $scratch/names-none.txt holds no name
+exit 0" ]; then
+  pass "scripts/check skips a list of names that holds only comments and blank lines, saying it holds no name, and passes"
+else
+  fail "private_names with a list that holds no name: '$names_none'"
+fi
+
 # Value: protects=issue 204: the step prints no name in two more ways: git grep names on standard error a tracked
 #   file it cannot read, path and all, and goes on; and a path can hold a name whose capital is outside ASCII in its
 #   other letter case. A file it cannot read fails the step; letter case is set aside as Unicode sets it aside, in
@@ -16357,6 +16377,37 @@ exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
   else
     fail "skill-eval.mjs run on checkouts from before issue 165 (named its evaluator/exit): $handed_old | claude calls: $handed_old_calls"
   fi
+  # Written by the coverage audit of /gstack-ship.
+  # Value: protects=issue 179: skill-eval.mjs run accepts a checkout of today: a comment of many words in its
+  #   scripts/rules (this repository's list opens with four), a whole line or after a name and its path, gives no
+  #   line a third word, and the run asks its questions with the rules message;
+  #   fails_when=the comment is no longer taken off before the words are counted: run after . refuses this checkout
+  #   as one from before issue 165 and asks nothing;
+  #   why_new=the lists of the run cases above hold no comment, so either way of counting passes them;
+  #   seam=none;
+  #   no_claim=what a model answers (the stand-in claude above answers), and a checkout from before issue 101
+  # Arrange: a checkout whose list opens with this repository's comment lines and one more, then a name with a
+  # comment after its path
+  mkdir -p "$handed/today/scripts" "$handed/today/hooks" "$handed/today/references"
+  cp hooks/rules.ts "$handed/today/hooks/rules.ts"
+  printf '# The manual\n' > "$handed/today/SKILL.md"
+  printf 'RULE-FOR-CLAUDE\n' > "$handed/today/references/claude.md"
+  { grep '^#' scripts/rules
+    printf '%s\n' '# Each line gives a name and its path, and no line gives a file to one host.' 'skill SKILL.md' \
+      'for-claude references/claude.md  # handed over after dw start, as a rule file'
+  } > "$handed/today/scripts/rules"
+  rm -f "$handed"/calls/call.*
+  # Act
+  handed_today=$(HOME="$handed/home" PATH="$handed/bin:$PATH" node "$scratch/eval-root/scripts/skill-eval.mjs" run today \
+    "$handed/today" --out "$handed/out-today" --trials 1 --jobs 1 --task a-claude 2>&1; echo "exit $?")
+  handed_today_calls=$(find "$handed/calls" -name 'call.*' | wc -l | tr -d ' ')
+  # Assert: the one question asked once, given the manual and the rule file, with no tool
+  if [ "$handed_today" = "1/1	a-claude
+exit 0" ] && [ "$handed_today_calls" = 1 ] && [ "$(handed_call QUESTION-ONE)" = "claude manual rule-files no-tools" ]; then
+    pass "skill-eval.mjs run accepts a checkout whose scripts/rules holds comments of many words, as this repository's does, and asks its questions"
+  else
+    fail "skill-eval.mjs run on a checkout whose scripts/rules opens with comments: $handed_today | claude calls: $handed_today_calls | given '$(handed_call QUESTION-ONE)'"
+  fi
 else
   unchecked "skill-eval.mjs run gives its model the Claude Code rules message (this Node does not load hooks/rules.ts: it takes one that runs TypeScript)"
 fi
@@ -16952,6 +17003,62 @@ else
   fi
 fi
 
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 205: a run that cannot run stops at once beside a held lock, as before the lock existed: each
+#   of the six with an option it does not take (exit 2), and beside a live walkthrough's hud.pid the two pointer
+#   checks (S0 and 1), hud-typing-bench (1) and dw-bench ("not run" and 2), each with no waiting line and no N5;
+#   fails_when=gui_lock moves above a quick guard: such a run waits up to DW_GUI_LOCK_WAIT seconds, or says N5,
+#   before its own refusal;
+#   why_new=the cases of a mistyped option and of a live HUD run with the lock free, so they pass whichever comes
+#   first;
+#   seam=none;
+#   no_claim=N2 (not the console's user) and dw-bench's marker for --session and --pause; a bash that holds the lock
+#   stands in for another check, and a hud.pid that names this shell for a walkthrough's HUD
+# The first line of the run of the script $1 with the arguments after it, then its last ("exit" and the status), on
+# one line, with the lock's wait at 30 s
+gui_quick() {
+  local out
+  out=$(GUI_WAIT=30 gui_run "$@")
+  printf '%s | %s\n' "$(printf '%s\n' "$out" | head -n 1)" "${out##*$'\n'}"
+}
+# Arrange: the holder
+rm -f "$gui_case/swiftc-calls" "$gui_case/quick.out"
+gui_quick_pid=$(gui_holder hud-preview-check 'exec sleep 60')
+if ! gui_wait_for "$gui_case/ready"; then
+  fail "the stand-in holder of the GUI lock never took it"
+else
+  # Act: each of the six with an option it does not take; then the four that look for a walkthrough's HUD, beside a
+  # hud.pid that names a live process (this shell) in the runs' state folder
+  for gui_quick_script in hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check \
+    hud-typing-bench dw-bench; do
+    gui_quick "$gui_quick_script" --no-such-option >> "$gui_case/quick.out"
+  done
+  printf '%s\n' "$$" > "$gui_case/state/hud.pid"
+  for gui_quick_script in hud-preview-pointer-check hud-mirror-pointer-check hud-typing-bench dw-bench; do
+    gui_quick "$gui_quick_script" >> "$gui_case/quick.out"
+  done
+  rm -f "$gui_case/state/hud.pid"
+  kill "$gui_quick_pid" 2> /dev/null
+  gui_wait_gone "$gui_quick_pid"
+  # Assert: each run's first line is its own refusal (a waiting line or N5 would come first) and its status that
+  # refusal's; nothing was built
+  if [ "$(cat "$gui_case/quick.out")" = "hud-acting-check: unknown argument: --no-such-option (it takes --phase navigation, --no-screen, --keep and -h) | exit 2
+hud-preview-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
+hud-preview-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
+hud-mirror-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
+hud-typing-bench: unknown argument: --no-such-option | exit 2
+usage: scripts/dw-bench [--session|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file] | exit 2
+  ✗ S0 live-hud: a walkthrough HUD is running on $gui_case/state (process $$), expected no live HUD before driving the real pointer | exit 1
+  ✗ S0 live-hud: a walkthrough HUD is running on $gui_case/state (process $$), expected no live HUD before posting real clicks and keys | exit 1
+hud-typing-bench: a walkthrough HUD is running on $gui_case/state: the bench posts real keys and does not run beside it | exit 1
+dw-bench: not run: a walkthrough's HUD runs (pid $$): end it first (scripts/dw end) | exit 2" ] \
+    && [ ! -e "$gui_case/swiftc-calls" ]; then
+    pass "a GUI check that cannot run (an option it does not take, a walkthrough's HUD) stops at once beside a held lock, with no wait and no N5, as before the lock existed"
+  else
+    fail "a GUI check that cannot run, beside a held lock and a wait of 30 s (first line | last line): '$(cat "$gui_case/quick.out")' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+  fi
+fi
+
 # Value: protects=issue 205: dw-bench's HUD ($DW_HOME/bin/StatusHUD, a process named StatusHUD) holds the bench's lock
 #   with it, and a GUI check started then stops for the lock as beside any holder (the lock's wait at 0 s):
 #   hud-preview-pointer-check and hud-mirror-pointer-check with 3 and N5, hud-typing-bench with 3 ("not measured") and
@@ -17104,6 +17211,45 @@ else
 fi
 : > "$gui_case/end"
 
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 205: a GUI check that waits for a held lock gives up once DW_GUI_LOCK_WAIT seconds have
+#   passed, while the holder still runs: the waiting line, then N5 naming the holder and exit 3, and nothing built;
+#   fails_when=the wait's alarm is lost or ignored: the check waits as long as the holder runs, however long, or
+#   builds once its wait ran out;
+#   why_new=every wait of the cases above ends because its holder ends; QA saw a wait run out in the VM, by hand only;
+#   seam=none;
+#   no_claim=the default 600 s; a bash that holds the lock until the case says end stands in for another check, the
+#   stand-in swiftc for the build
+# Arrange: a holder that ends only when the case says, and a run that waits 1 s for it
+gui_out_pid=$(gui_holder hud-preview-check 'while [ ! -e "$2/end" ]; do sleep 0.05; done')
+gui_wait_for "$gui_case/ready"
+rm -f "$gui_case/swiftc-calls" "$gui_case/ran-out.out"
+# Act: the run, in the background; the case looks for its last line 400 times at most, then ends the holder
+(GUI_WAIT=1 gui_run hud-acting-check --no-screen > "$gui_case/ran-out.out") &
+gui_out_run=$!
+gui_out_looks=0
+until grep -q '^exit ' "$gui_case/ran-out.out" 2> /dev/null || [ "$gui_out_looks" -ge 400 ]; do
+  sleep 0.05; gui_out_looks=$((gui_out_looks + 1))
+done
+gui_out_ended=no
+if grep -q '^exit ' "$gui_case/ran-out.out" 2> /dev/null; then gui_out_ended=yes; fi
+: > "$gui_case/end"
+wait "$gui_out_run"
+gui_wait_gone "$gui_out_pid"
+gui_ran_out=$(cat "$gui_case/ran-out.out")
+# Assert: the run ended while the holder ran, on the waiting line, the counts line, N5 naming the holder and exit 3,
+# and never called the compiler, before the holder ended or after
+gui_out_holder="hud-preview-check (pid $gui_out_pid, since "
+if [ "$gui_out_ended" = yes ] && [ "$(printf '%s\n' "$gui_ran_out" | wc -l | tr -d ' ')" = 4 ] \
+  && [[ "$(printf '%s\n' "$gui_ran_out" | sed -n 1p)" == "hud-acting-check: waiting up to 1 s for another GUI check on this desktop to end: $gui_out_holder"*", in $DW_SKILL_DIR)" ]] \
+  && printf '%s\n' "$gui_ran_out" | sed -n 2p | grep -qx 'hud-acting-check: 0 passed in [0-9]*\.0 s' \
+  && [[ "$(printf '%s\n' "$gui_ran_out" | sed -n 3p)" == "hud-acting-check: not checked: N5, another GUI check runs on this desktop: $gui_out_holder"*", in $DW_SKILL_DIR)" ]] \
+  && [ "$(printf '%s\n' "$gui_ran_out" | sed -n 4p)" = "exit 3" ] && [ ! -e "$gui_case/swiftc-calls" ]; then
+  pass "a GUI check whose wait for the lock runs out stops while the holder still runs, with N5 naming the holder and exit 3, and builds nothing"
+else
+  fail "a GUI check whose wait of 1 s runs out (ended while the holder ran: $gui_out_ended): '$gui_ran_out' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+fi
+
 # Value: protects=issue 205: a GUI check that finds the lock taken a moment ago, before the run that took it wrote its
 #   line, names that run once the line comes, not the run before it, whose line the file still holds (as two checks
 #   started at once do: the loser read the line before 47 times of 50 in QA's race);
@@ -17133,6 +17279,29 @@ if [[ "$gui_beside_late" == *"hud-acting-check: not checked: N5, another GUI che
   pass "a GUI check that finds the lock taken a moment ago names the run that took it, not the run before"
 else
   fail "a GUI check beside a lock taken a moment ago (the holder pid $gui_late_pid, the run before pid $gui_ended_pid): '$gui_beside_late' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+fi
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 205: a GUI check whose lock file cannot be opened stops before it builds, with exit 1 and a
+#   line that names the file;
+#   fails_when=the failed open is let through: the check reads the file for 2 s, says N5 "a run that wrote no line"
+#   and exits 3, or goes on to build;
+#   why_new=no case points DW_GUI_LOCK_FILE at a place that cannot hold it;
+#   seam=none;
+#   no_claim=a folder whose permissions refuse the file (a folder that does not exist stands in); the stand-in
+#   swiftc for the build
+# Arrange: a lock file in a folder that does not exist
+rm -f "$gui_case/swiftc-calls"
+rm -rf "$gui_case/no-such-folder"
+# Act
+gui_unopened=$(PATH="$gui_case/bin:$PATH" DW_HOME="$gui_case/state" DW_GUI_LOCK_FILE="$gui_case/no-such-folder/gui.lock" \
+  DW_GUI_LOCK_WAIT=0 within_seconds 60 "$DW_SKILL_DIR/scripts/hud-acting-check" --no-screen 2>&1; printf 'exit %s' "$?")
+# Assert: the line that names the file, then exit 1; no N5, no compiler called and no folder made
+if [ "$(printf '%s\n' "$gui_unopened" | tail -n 2)" = "hud-acting-check: the lock of this desktop's GUI checks, $gui_case/no-such-folder/gui.lock, cannot be opened: check that folder's permissions
+exit 1" ] && [[ "$gui_unopened" != *N5* ]] && [ ! -e "$gui_case/swiftc-calls" ] && [ ! -e "$gui_case/no-such-folder" ]; then
+  pass "a GUI check whose lock file cannot be opened stops before it builds, with exit 1 and a line that names the file"
+else
+  fail "a GUI check with its lock file in a folder that does not exist: '$gui_unopened' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
 fi
 
 echo "== A unit test that fails"
