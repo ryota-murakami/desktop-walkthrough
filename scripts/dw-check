@@ -2433,6 +2433,7 @@ else
   fail "a step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
 fi
 
+
 # Value: protects=issue 185: a new card that cannot keep its Note's file does not go out, and the card that stays open
 #   keeps what it had: its used Playground mark, so a step armed again on it still waits for the agent at 次へ, and its
 #   kept file;
@@ -2611,7 +2612,7 @@ STEP
     inbox-append) echo earlier > "$next/bridge/inbox.jsonl" ;;
     clear|front|code|explain-missing|note-missing|pause-place|pause-meaning|explain-none|note-none|progress|title-value|\
       local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in|\
-      pause-option-name|note-progress|note-relative-missing)
+      note-match|pause-option-name|note-progress|note-relative-missing)
       local command=(front Safari)
       case "$action" in
         clear) command=(explain --clear) ;;
@@ -2654,8 +2655,16 @@ STEP
         #   ends with dw note's "--in and --match go with --code" after the user read;
         #   why_new=code covers --in beside --code, which cmd_ask refuses for its --code;
         #   seam=none;
-        #   no_claim=--match, which takes the same branch
+        #   no_claim=none beyond protects
         note-in) command=(note "one; two" --in w-9) ;;
+        # Value: protects=issue 197: a Note with --match is refused before its card, as one with --in is: --match goes
+        #   with --code, which no prepared Note takes;
+        #   fails_when=the walk refuses --in alone and takes --match for an option with a value: the card opens, and the
+        #   step ends with dw note's "--in and --match go with --code" after the user read;
+        #   why_new=note-in gives --in, and --match took the same branch with no row of its own;
+        #   seam=none;
+        #   no_claim=none beyond protects
+        note-match) command=(note "one; two" --match "$next/meaning.md") ;;
         # Value: protects=issue 172: a Pause whose session's name is missing, an option in its place, is refused before
         #   its card: dw pause checks the name's form as dw debug takes it;
         #   fails_when=pause_args takes --first for the session's name: the card opens, and the IDE refuses the name
@@ -2694,7 +2703,7 @@ STEP
           grep -qxF "Fix: correct the step, or give its text inline: --then explain - <<'MD'." "$next/out" ;;
         note-missing|note-space-missing|note-none|note-step-missing|note-relative-missing)
           grep -qxF "Fix: correct the step, or give its text inline: --then note - <<'MD'." "$next/out" ;;
-        title-value|title-empty|explain-title-empty|local-missing|planned-missing|note-in)
+        title-value|title-empty|explain-title-empty|local-missing|planned-missing|note-in|note-match)
           grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
         *) grep -q 'Fix:' "$next/out" ;;
       esac
@@ -2957,7 +2966,8 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'title-value 2' 'local-missing 2' 'planned-missing 2' 'title-option 0' 'explain-title 0' 'pause-title 0' 'local-valid 0' \
   'note-gone 2' 'note-space 0' 'note-space-missing 2' 'note-space-gone 2' 'title-empty 2' 'explain-title-empty 2' \
   'note-step-missing 2' 'explain-flags 0' 'note-text-md 0' 'step-killed 137' 'note-in 2' 'note-txt 0' 'note-txt-gone 2' \
-  'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2'; do
+  'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2' \
+  'note-match 2'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
@@ -2970,7 +2980,8 @@ done
 #   fails_when=the arming again takes the gone file's path for the Note's text, as each wait knows only what it read
 #   itself: the step runs with the path, and dw note shows it;
 #   why_new=note-txt-gone removes the file within one wait;
-#   seam=the first wait ends with no answer (DW_ASK_WAIT=1), which leaves the card open as a message does;
+#   seam=the first wait ends with no answer (DW_ASK_WAIT=1), which leaves the card open as a message does; the second
+#   wait has a time limit too (10 s), so a press it misses ends the case;
 #   no_claim=a file removed after the check at 次へ, while dw note waits for its lock
 step_file_kept_with_its_card() {
   local next="$scratch/step-file-rearm" id status pid i
@@ -2987,7 +2998,9 @@ step_file_kept_with_its_card() {
   id=$(jq -r '.id // empty' "$next/ask.json" 2>/dev/null)
   [ -n "$id" ] || { echo "no card: $(head -2 "$next/out1")"; return 1; }
   rm -f "$next/next.txt"
-  DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --wait --until-answered --then note "$next/next.txt" \
+  # A time limit, not --until-answered: a wait that misses the press ends with 75 within it, and the case fails instead
+  # of holding the suite (issue 197)
+  DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=10 scripts/dw wait-user --wait --then note "$next/next.txt" \
     >"$next/out" 2>&1 &
   pid=$!
   for ((i = 0; i < 100; i++)); do grep -q " $id\$" "$next/ask-waiter" 2>/dev/null && break; /bin/sleep 0.02; done
@@ -3139,7 +3152,7 @@ done
 #   writes; the press written as the HUD writes it; the wait ended by KILL once the step runs;
 #   no_claim=a request an IDE got before the end (the end takes nothing back)
 step_after_killed_wait() {
-  local next="$scratch/killed-wait" waiter group="" i gone=no
+  local next="$scratch/killed-wait" waiter group="" i gone=no step group_state wait_state
   # Arrange: this process is the HUD; the step notes its process, waits a second, then writes
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
@@ -3153,22 +3166,29 @@ step_after_killed_wait() {
   answer_card "$next" ok
   for ((i = 0; i < 100; i++)); do [ -s "$next/step" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
   read -r group < "$next/bridge/acting" 2>/dev/null
-  # The step runs, in its group, before the wait is ended: a KILL before the step started would test nothing, as the
-  # watcher then starts no step, and its group would be gone with nothing ended
-  if [ -z "$group" ] || [ ! -s "$next/step" ] || ! kill -0 -- "-$group" 2>/dev/null; then
+  # What the guard below decides on, each read once: its message then says what the guard saw, never a step mark
+  # written after the KILL (issue 197)
+  step=none group_state=gone wait_state=gone
+  [ ! -s "$next/step" ] || step=written
+  [ -z "$group" ] || ! kill -0 -- "-$group" 2>/dev/null || group_state=alive
+  ! kill -0 "$waiter" 2>/dev/null || wait_state=alive
+  # The step runs, in its group, and its wait is alive, before the wait is ended: a KILL before the step started would
+  # test nothing, as the watcher then starts no step, and a wait that ended by itself ended its step in its own EXIT
+  # trap, or left it to the watcher without the KILL this case is about
+  if [ "$step" != written ] || [ "$group_state" != alive ] || [ "$wait_state" != alive ]; then
     kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
-    echo "setup: the step did not run before the KILL: group=${group:-none} step=$([ -s "$next/step" ] && echo written || echo none)"
+    echo "setup: no running step under a live wait before the KILL: group=${group:-none} ($group_state) step=$step wait=$wait_state"
     return 1
   fi
   # Act: the wait is ended by KILL while its step runs
   kill -KILL "$waiter" 2>/dev/null
   wait "$waiter" 2>/dev/null
-  # Assert: the step's group is gone within 500 ms, and the step never wrote
+  # Assert: the step's group is gone within 500 ms, and the step never wrote. Once the group is gone no process of the
+  # step is left to write
   for ((i = 0; i < 25; i++)); do
     if [ -n "$group" ] && ! kill -0 -- "-$group" 2>/dev/null; then gone=yes; break; fi
     /bin/sleep 0.02
   done
-  /bin/sleep 1.2
   echo "group=${group:-none} gone=$gone published=$([ -e "$next/published" ] && echo yes || echo no)"
   [ -n "$group" ] && [ "$gone" = yes ] && [ ! -e "$next/published" ]
 }
@@ -3257,7 +3277,7 @@ fi
 #   no_claim=how late a timer fires on a loaded Mac, and the 100 ms themselves: a clock of up to about 320 ms ends the
 #   group within 5 cycles too
 step_ignoring_term_after_killed_wait() {
-  local next="$scratch/killed-wait-late" waiter group="" i ended cycles="" gone=no
+  local next="$scratch/killed-wait-late" waiter group="" i ended cycles="" gone=no step
   # Arrange: this process is the HUD; the step ignores TERM and, from the TERM on, keeps its watcher's timers late
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
@@ -3294,11 +3314,15 @@ STEP
   answer_card "$next" ok
   for ((i = 0; i < 100; i++)); do [ -s "$next/step" ] && [ -s "$next/bridge/acting" ] && break; /bin/sleep 0.02; done
   read -r group < "$next/bridge/acting" 2>/dev/null
+  # The step file, read once: the message below says what the guard saw, never a file the step wrote after the KILL
+  # (issue 197)
+  step=none
+  [ ! -s "$next/step" ] || step=written
   # The step runs, its TERM ignored, before the wait is ended: a step that wrote no step file would end at the TERM,
   # and the case would pass with no cycle counted
-  if [ -z "$group" ] || [ ! -s "$next/step" ]; then
+  if [ -z "$group" ] || [ "$step" != written ]; then
     kill -KILL "$waiter" 2>/dev/null; wait "$waiter" 2>/dev/null
-    echo "group=${group:-none} step=$([ -s "$next/step" ] && echo written || echo none)"; return 1
+    echo "group=${group:-none} step=$step"; return 1
   fi
   # Act: the wait is ended by KILL while its step runs, and its group is waited for
   # gstack-timing-ok: 10 s only bound the wait for a group that does not end; the count of cycles is what is asserted
