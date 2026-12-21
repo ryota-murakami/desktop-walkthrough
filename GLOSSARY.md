@@ -58,8 +58,12 @@ _Avoid_: breadcrumb, progress bar, timeline
 The steps of one section, explained in the order the code runs (a Call Stack, a debugger chapter). `dw note --step` adds a step; `dw step` starts a new run.
 _Avoid_: sequence, flow, chain
 
+**Code link**:
+A link to a file of a GitHub repository at a commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>#L<from>-L<to>`, on an Explainer page or in a Note. Every class, method, function and file such a text names is one: a class, method or function links to its declaration (its `class` or `function` line), a file to the file. Hover shows its Code preview. A click opens the file in the first running editor, from the worktree that has the commit checked out when `dw` found one, else from the clone.
+_Avoid_: GitHub link, source link
+
 **Code preview**:
-The code a link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor.
+The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor, and a click on the Code link opens it in the first of them.
 _Avoid_: popup, tooltip, peek, hover card
 
 **Values**:
