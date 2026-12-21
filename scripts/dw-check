@@ -5784,6 +5784,31 @@ if [ "$code" = 0 ] && [ ! -f "$keep_home/bridge/owner" ] && [ -f "$keep_home/end
   grep -q '"profile":"page"' "$keep_home/debug/browser.json" && [[ "$out" == *"paused program"*"dw debug status"* ]]; then
   pass "dw end --keep-debug releases the walkthrough and preserves both Debug records after a refusal"
 else fail "dw end --keep-debug: $code $out"; fi
+# Value: protects=issue 185 (the second review of fix/prepared-step-rest): once the Claude Code that owns the
+#   walkthrough has quit, dw end --keep-debug from the session the user works in ends the walkthrough and keeps the
+#   Debug sessions and the Debug browser, as dw end ends it from there;
+#   fails_when=the opt-out's own check compares the sessions alone: the call passes dw end's look at the owner, then
+#   stops with "Run dw end --keep-debug in the owning session.", a session that is gone, and the walkthrough stays;
+#   why_new=the rows above end the walkthrough from its owner, or are refused while no owner has quit (no owner.pid);
+#   seam=the real preflight and shutdown with stand-ins for the HUD, the IDE and agent-desktop (keep_debug_on_end);
+#   owner.pid naming a process that has ended (a reaped child of this shell); the call as another session;
+#   no_claim=what the Debug browser and a paused program do meanwhile (the dw debug cases)
+keep_gone_home="$scratch/keep-debug-gone-owner"
+mkdir -p "$keep_gone_home/debug" "$keep_gone_home/bridge"
+echo owner > "$keep_gone_home/bridge/owner"
+echo '{"fe":{"ideBrowserProfile":"page"}}' > "$keep_gone_home/debug/sessions.json"
+echo '{"profile":"page"}' > "$keep_gone_home/debug/browser.json"
+/bin/bash -c 'exit 0' & keep_gone_owner=$!
+wait "$keep_gone_owner"
+printf '%s' "$keep_gone_owner" > "$keep_gone_home/owner.pid"
+# Act
+DW_HOME="$keep_gone_home" CLAUDE_CODE_SESSION_ID=other in_dw start_stand_ins keep_debug_on_end
+# Assert: the walkthrough ended, and both Debug records are as they were
+if [ "$code" = 0 ] && [ ! -f "$keep_gone_home/bridge/owner" ] && [ -f "$keep_gone_home/ended-session" ] &&
+  [ ! -e "$keep_gone_home/closed-debug" ] && grep -q '"ideBrowserProfile":"page"' "$keep_gone_home/debug/sessions.json" &&
+  grep -q '"profile":"page"' "$keep_gone_home/debug/browser.json"; then
+  pass "dw end --keep-debug from another session ends a walkthrough whose owner's Claude Code quit, and keeps both Debug records"
+else fail "dw end --keep-debug from another session after the owner's Claude Code quit: $code $out"; fi
 
 # Value: protects=issue 93, ending a named Debug session can close only its own browser;
 #   fails_when=an unrelated Chrome blocks IDE cleanup, or a named or unnamed close skips approval;
