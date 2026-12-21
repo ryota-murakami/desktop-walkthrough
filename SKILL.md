@@ -105,7 +105,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | 0 | the first answer (続ける, 次へ, 完了しました) | go on; after a step of the user's own, check the result on screen |
 | 1 | the second answer (キャンセル, できない・中断) | Ask on the HUD what they need |
 | 75 | still unanswered, or typing interrupted a step or demonstration | for a question use `$DW ask --wait` or `$DW wait-user --wait`. Read any new message. A new demonstration needs its own `$DW act` |
-| 76 | the HUD queued a message | Check `bridge/errors.txt` if it did not arrive. Answer first. Keep the reading card open. Defer any demonstration, even code selection. Resume with `$DW wait-user --wait` or `$DW ask --wait`, and give a card that carried a step its `--then …` again. An interrupted demonstration request closes and needs fresh `$DW act` approval |
+| 76 | the HUD queued a message | Check `bridge/errors.txt` if it did not arrive. Answer first. Keep the reading card open. Defer any demonstration, even code selection. Resume with `$DW wait-user --wait` or `$DW ask --wait`, and give a card that carried a step its `--then …` again. If 次へ answered the card first (`✅ 次へ`, then `Fix: 次へ closed its card`), no card is left: answer, then run the step yourself. An interrupted demonstration request closes and needs fresh `$DW act` approval |
 | 77 | the card of an `--until-answered` wait is gone (another `dw go`, `dw end`, or a newer card took its place) | do not wait for it again; go on from what the HUD shows now |
 | 130 | the user pressed stop | do nothing more; wait for their message |
 | 3 | the HUD is closed | ask in the chat |
