@@ -568,9 +568,11 @@ test('scrolls the Answer to its end with End in the Answers area and leaves Shif
   // Act: Shift+End in the Answers area and on the page, then End in the Answers area
   const shiftEndInAnswerKeptItsDefault = fireEvent.keyDown(answer, { key: 'End', shiftKey: true })
   const shiftEndKeptItsDefault = fireEvent.keyDown(document.body, { key: 'End', shiftKey: true })
+  // gstack-timing-ok: an order, not a speed: a wrong scroll's first step (a 0 ms timer or a frame) is due first
   await new Promise((done) => setTimeout(done, 300))
   const answerTopAfterShiftEnd = answerBox.element.scrollTop
   fireEvent.keyDown(answer, { key: 'End' })
+  // gstack-timing-ok: an order, not a speed: a wrong scroll's first step (a 0 ms timer or a frame) is due first
   await new Promise((done) => setTimeout(done, 300))
 
   // Assert
@@ -578,6 +580,41 @@ test('scrolls the Answer to its end with End in the Answers area and leaves Shif
   expect(shiftEndKeptItsDefault).toBe(true)
   expect(answerTopAfterShiftEnd).toBe(0)
   expect(answerBox.element.scrollTop).toBe(500)
+  expect(scroll.element.scrollTop).toBe(100)
+  expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
+})
+
+// Value: protects=issue 170: End in an Answers area folded to its summary (Shift+Tab in a short Mirror) is the area's;
+//   the Transcript and the way to new Rows stay;
+//   fails_when=End inside .answers returns to new Rows whenever the area scrolls no Answer with it;
+//   why_new=the End case above passes with the .answers check taken out (scrollByKey's preventDefault covers it), and
+//   no GUI case presses End in the Answers area;
+//   seam=none;
+//   no_claim=the Mirror height at which WebKit folds the area (offsetHeight stands in) and what WebKit does with End there
+test('leaves End to an Answers area folded to its summary while the way to new Rows shows', async () => {
+  // Arrange: the reader scrolled up, a new Row arrived, and only the summary of the Answers area fits
+  const { container } = render(<App />)
+  const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+  act(() => {
+    receiveAnswers(answersWithOnePrompt())
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  act(() => {
+    scroll.setGeometry({ scrollHeight: 1200 })
+    receiveTranscript(transcriptDoc('one', ['a', 'b', 'c']))
+  })
+  Object.defineProperty(container.querySelector('.answer-summary'), 'offsetHeight', { value: 24 })
+  const answers = screen.getByRole('region', { name: '回答欄' })
+
+  // Act: End where the focus sits in the folded area; a return to new Rows would take 200 ms
+  const endKeptItsDefault = fireEvent.keyDown(answers, { key: 'End' })
+  // gstack-timing-ok: an order, not a speed: a wrong scroll's first step (a 0 ms timer or a frame) is due first
+  await new Promise((done) => setTimeout(done, 300))
+
+  // Assert
+  expect(endKeptItsDefault).toBe(true)
   expect(scroll.element.scrollTop).toBe(100)
   expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
 })
@@ -607,6 +644,67 @@ test('takes the way to new Rows away when the Mirror grows until every Row shows
   // Assert
   expect(scroll.element.scrollTop).toBe(0)
   expect(screen.queryByRole('button', { name: '新しい行へ移動' })).toBeNull()
+})
+
+// Value: protects=issue 170: the way to new Rows stays while the reader scrolls down part of the way, the new Row still
+//   below;
+//   fails_when=clearAtBottom clears the button on any scroll, not only at the bottom;
+//   why_new=no case scrolls short of the bottom with the button shown: pnpm test passes without isAtBottom in
+//   clearAtBottom; W229 scrolls up only before the Row;
+//   seam=none;
+//   no_claim=WebKit's scroll events (a scroll event on a fixed geometry stands in)
+test('keeps the way to new Rows while the reader scrolls down short of the new Row', () => {
+  // Arrange: the reader scrolled up and a new Row arrived below
+  const { container } = render(<App />)
+  const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  act(() => {
+    scroll.setGeometry({ scrollHeight: 1200 })
+    receiveTranscript(transcriptDoc('one', ['a', 'b', 'c']))
+  })
+
+  // Act: the reader scrolls down to 600 of the 1000 the Transcript can scroll
+  scroll.element.scrollTop = 600
+  fireEvent.scroll(scroll.element)
+
+  // Assert
+  expect(scroll.element.scrollTop).toBe(600)
+  expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
+})
+
+// Value: protects=issue 170: the way to new Rows stays when the Mirror grows by less than what lies below the reader;
+//   fails_when=a change of size clears the button though Rows are still below (in WebKit each new Row resizes the
+//   Transcript, so the button would go as it shows);
+//   why_new=the resize case above ends at the bottom; pnpm test passes with isAtBottom taken out of clearAtBottom, which
+//   only W229 of the acting check (VM or CI) would see;
+//   seam=none;
+//   no_claim=WebKit's ResizeObserver (a window resize event stands in for the change of size)
+test('keeps the way to new Rows when the Mirror grows but Rows are still below the reader', () => {
+  // Arrange: the reader scrolled up and a new Row arrived below
+  const { container } = render(<App />)
+  const scroll = attachScrollGeometry(container, { clientHeight: 200, scrollHeight: 1000 })
+  act(() => {
+    receiveTranscript(transcriptDoc('one', ['a', 'b']))
+  })
+  scroll.element.scrollTop = 100
+  fireEvent.scroll(scroll.element)
+  act(() => {
+    scroll.setGeometry({ scrollHeight: 1200 })
+    receiveTranscript(transcriptDoc('one', ['a', 'b', 'c']))
+  })
+
+  // Act: the Mirror grows from 200 to 500 of the 1200 the Transcript needs; the scroll position stays, so no scroll event
+  // comes
+  scroll.setGeometry({ clientHeight: 500 })
+  fireEvent(window, new Event('resize'))
+
+  // Assert
+  expect(scroll.element.scrollTop).toBe(100)
+  expect(screen.getByRole('button', { name: '新しい行へ移動' }).textContent).toBe('↓ 新しい行')
 })
 
 // Value: protects=issue 170: a Row already drawn that grows (streaming) is no new Row;

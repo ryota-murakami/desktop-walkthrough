@@ -440,6 +440,7 @@ test('Page Down, Page Up, End and Home in the Answers area scroll the Answer by 
   })
   const pressInAnswersArea = async (key: string) => {
     fireEvent.keyDown(area, { key })
+    // gstack-timing-ok: an order, not a speed: happy-dom runs a smooth scrollTo in a 0 ms timer, due before this one
     await new Promise((done) => setTimeout(done, 50))
     return answerBox.scrollTop
   }
@@ -487,6 +488,7 @@ test('Space, Shift+Space and the arrows with Option or Command in the Answers ar
   })
   const pressInAnswersArea = async (key: string, modifiers: Partial<KeyboardEventInit> = {}) => {
     fireEvent.keyDown(area, { key, ...modifiers })
+    // gstack-timing-ok: an order, not a speed: happy-dom runs a smooth scrollTo in a 0 ms timer, due before this one
     await new Promise((done) => setTimeout(done, 50))
     return answerBox.scrollTop
   }
@@ -539,6 +541,7 @@ test('Shift or two modifiers with an arrow, and Space on a control, scroll no An
     fireEvent.keyDown(area, { key: 'ArrowDown', ctrlKey: true, altKey: true }),
     fireEvent.keyDown(promptButton, { key: ' ' }),
   ]
+  // gstack-timing-ok: an order, not a speed: happy-dom runs a smooth scrollTo in a 0 ms timer, due before this one
   await new Promise((done) => setTimeout(done, 50))
 
   // Assert
