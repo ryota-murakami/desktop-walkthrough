@@ -9552,28 +9552,34 @@ explain_code_cases_notes() {
     fail "a page's --local table: kept on rebuild '$kept_on_rebuild', gone on replace '$gone_on_replace', there before the clear '$kept_before_clear', gone after a clear '$gone_after_clear' (page $later_page; tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' '))"
   fi
   # Value: protects=issue 176: a page's --local table is the one its newest build gave: a dw explain that reads its
-  #   code after a later one built the page again keeps nothing (in the page's table or in local.tsv), and a page
-  #   written again while Code previews are off keeps no table of the page before it;
+  #   code after a later one built the page again keeps nothing (in the page's table or in local.tsv), also after a
+  #   rebuild of it, and a page written again while Code previews are off keeps no table of the page before it;
   #   fails_when=the command that reads last writes its pairs whatever build the page holds, or a page written with
   #   previews off leaves the table of before, which the HUD reads first once previews are on again;
   #   why_new=the rows above run each dw explain to its end before the next one starts, all with previews on;
   #   seam=explain_code_held run as an earlier dw explain runs it once a later one built its page again
   #   (stale_explain_code); dw's own cmd_explain for the rest;
   #   no_claim=two commands in flight at the same moment (the order they end in stands in for them)
-  local newest_page kept_for_newer_build="" last_for_newer_build="" gone_with_previews_off=""
+  local newest_page kept_for_newer_build="" last_for_newer_build="" kept_through_rebuild="" gone_with_previews_off=""
   dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" vendor/two/a.ts
   newest_page=$(jq -r '.current' "$DW_HOME/explain/index.json" 2>/dev/null)
   dw_in "$app" stale_explain_code "$newest_page" "$cw/note.md" "$note_url" "$app/vendor/one/a.ts"
   [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$newest_page.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] && kept_for_newer_build=1
   [ "$(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] && last_for_newer_build=1
+  # The same once dw explain --rebuild came between: a rebuilt page keeps its build id
+  dw_in "$app" cmd_explain --rebuild
+  dw_in "$app" stale_explain_code "$newest_page" "$cw/note.md" "$note_url" "$app/vendor/one/a.ts"
+  [ "$(cut -f2 "$DW_HOME/explain/code/local/page-$newest_page.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] \
+    && [ "$(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>/dev/null)" = "$app/vendor/two/a.ts" ] && kept_through_rebuild=1
   printf '{"explain.codePreview": 0}\n' > "$DW_HOME/settings.json"
   dw_in "$app" cmd_explain "$cw/note.md" --replace
   rm -f "$DW_HOME/settings.json"
   [ -f "$DW_HOME/explain/code/local.tsv" ] && [ ! -e "$DW_HOME/explain/code/local/page-$newest_page.tsv" ] && gone_with_previews_off=1
-  if [ -n "$kept_for_newer_build" ] && [ -n "$last_for_newer_build" ] && [ -n "$gone_with_previews_off" ]; then
-    pass "a page keeps the --local table of its newest build: not a later read of an earlier build, nor one from before previews went off"
+  if [ -n "$kept_for_newer_build" ] && [ -n "$last_for_newer_build" ] && [ -n "$kept_through_rebuild" ] \
+    && [ -n "$gone_with_previews_off" ]; then
+    pass "a page keeps the --local table of its newest build: not a later read of an earlier build, also after a rebuild, nor one from before previews went off"
   else
-    fail "a page's newest --local table: kept for the newer build '$kept_for_newer_build', local.tsv the newer build's '$last_for_newer_build', gone with previews off '$gone_with_previews_off' (page $newest_page; tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' '); local.tsv: $(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1))"
+    fail "a page's newest --local table: kept for the newer build '$kept_for_newer_build', local.tsv the newer build's '$last_for_newer_build', kept through a rebuild '$kept_through_rebuild', gone with previews off '$gone_with_previews_off' (page $newest_page; tables: $(ls "$DW_HOME/explain/code/local" 2>&1 | tr '\n' ' '); local.tsv: $(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1))"
   fi
   # Value: protects=issue 176: dw writes and removes its --local tables only in its own cache: with a link in the place
   #   of explain/code/local it touches nothing where the link points;

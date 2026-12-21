@@ -3738,7 +3738,9 @@ explain_rebuild() {
     step=$(jq -r --argjson n "$n" '.pages[] | select(.n == $n) | .step // ""' "$EXPLAIN/index.json")
     [ -n "$title" ] || continue
     : > "$problems"
-    explain_build "$n" "$title" "$step" "$md" "$current" hud "$problems"
+    # The page keeps its build id: a dw explain that reads its code later finds its own build still there, and an
+    # earlier one finds the later one's (page_built_by)
+    explain_build "$n" "$title" "$step" "$md" "$current" hud "$problems" "$(page_build_id "$n")"
     built=$?
     case "$built" in
       0)
@@ -4347,16 +4349,22 @@ code_remember_origin() {
   return 0
 }
 
-# Whether page N on the panel is still the build BUILD that a dw explain made (dw explain's own DW_EXPLAIN_BUILD), or a
-# rebuild of it, which carries no build id: a later dw explain that built page N again gave the --local pairs that count
-# for it, and a command that reads its code after it keeps none (issue 176). True when BUILD is empty or the page is
-# gone. Called by code_remember_origin
+# Whether page N on the panel is still the build BUILD that a dw explain made (dw explain's own DW_EXPLAIN_BUILD), also
+# once rebuilt, as a rebuild keeps the build id: a later dw explain that built page N again gave the --local pairs that
+# count for it, and a command that reads its code after it keeps none (issue 176). True when BUILD is empty, or the page
+# carries no build id (gone, or built before build ids). Called by code_remember_origin and code_remember
 page_built_by() {
   local n="$1" build="$2" shown
   [ -n "$build" ] || return 0
-  shown=$(awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$(printf 'pages/%03d.html' "$n")" 2>/dev/null \
-    | jq -r '.buildId // ""' 2>/dev/null)
+  shown=$(page_build_id "$n")
   [ -z "$shown" ] || [ "$shown" = "$build" ]
+}
+
+# The build id page N carries: the one the dw explain that built it made, kept by a rebuild; nothing for a page that is
+# gone or was built before build ids. Called by page_built_by and explain_rebuild
+page_build_id() {
+  awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$(printf 'pages/%03d.html' "$1")" 2>/dev/null \
+    | jq -r '.buildId // ""' 2>/dev/null
 }
 
 # The folder of the clone of OWNER/REPO, or nothing: the remembered one, then the others (code_candidates)
