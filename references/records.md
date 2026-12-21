@@ -5,7 +5,7 @@ Every walkthrough is recorded in a folder of its own under `~/.config/desktop-wa
 | Command | What it does |
 | --- | --- |
 | `$DW go "<name>"` | starts a walkthrough or resumes the named record. Run it alone first |
-| `$DW record <name>` | names or renames the record later and takes the pages already shown; a page it cannot save now (another dw is writing the record) is named and `dw record` fails: run it again, the pages saved are skipped. While another dw is changing the panel it names and renames nothing, and says to run it again. It also fails, and says which, for a page the panel has no source for any more and for an index entry without a page number. A name whose folder holds the pages of another walkthrough is refused: choose another name. After `dw end` nothing is being recorded, and every folder that holds pages is refused, the ended walkthrough's own too; a page an ended `dw explain` left unsaved is still saved into its record first (a save that fails is said, and the next `dw record` tries again) |
+| `$DW record <name>` | names or renames the record later and takes the pages already shown; a page it cannot save now (another dw is writing the record) is named and `dw record` fails: run it again, the pages saved are skipped. While another dw is changing the panel it names and renames nothing, and says to run it again. It also fails, and says which, for a page the panel has no source for any more and for an index entry without a page number. A name whose folder holds the pages of another walkthrough is refused: choose another name. After `dw end` nothing is being recorded, and every folder that holds pages is refused, the ended walkthrough's own too; a page an ended `dw explain` left unsaved is still saved into its record first (a save that fails is said, and the next `dw record` tries again). Once a `dw go` has kept a copy of that page (the `explainer:` line below), `dw record` no longer saves it: it refuses the ended record and names the copy and the place it belongs to |
 | `$DW records` | lists the records |
 | `$DW handout [<name>]` | writes the record's pages as one HTML file to share, `handout.html` (SKILL.md, Handout). Without a name: the running walkthrough's record, else the last one started, resumed or named (`dw end` keeps that), else the one whose journal changed last |
 
@@ -15,6 +15,7 @@ One line each, in this order; a line that does not apply is left out.
 
 | Line | What it says | What you do |
 | --- | --- | --- |
+| `explainer:` | the last page of the walkthrough before (its `dw explain` was ended) could not go into that walkthrough's record, for the reason in the line above it: a copy is kept in `explain/cleared/pages-<time>-<pid>/` of dw's state folder, and the new walkthrough starts all the same | once that record can take the page, copy the file to the place the line names |
 | `hud:` | the HUD runs, with its pid | nothing |
 | `record:` | the record this walkthrough records into | nothing (`$DW record <name>` renames it) |
 | `new:` | a new record: no pages came back | nothing |
