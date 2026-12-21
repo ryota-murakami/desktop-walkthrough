@@ -2172,6 +2172,21 @@ done
 #   demonstration-pending file), each call as sess-a;
 #   no_claim=a dw go of another session that lands after the dispatcher's look (cmd_end looks again under bridge.lock,
 #   cmd_ask under the card's lock)
+# Value (coverage audit of /gstack-ship): protects=issue 185: a refused call of another session writes no mark into the
+#   walkthrough's timing log; a read that is taken writes its dw.in;
+#   fails_when=the refusal comes after timing_command_begin: dw timing counts another session's refused calls as the
+#   walkthrough's commands;
+#   why_new=lost_state read no timing log, so a refusal moved below the timing mark passed;
+#   seam=none;
+#   no_claim=what dw timing prints from the log (its own cases)
+# Value (coverage audit of /gstack-ship): protects=issue 185: dw go and dw resume from a session that does not own the
+#   walkthrough pass the dispatcher and reach their own checks;
+#   fails_when=the refusal covers every command: the session the user works in can start no walkthrough while the
+#   owner's Claude Code runs;
+#   why_new=the table asks refuse_another_session, which the dispatcher never calls for a start; no case ran a start as
+#   another session;
+#   seam=none;
+#   no_claim=what dw go and dw resume do past their check of the name (each refuses its name before any build)
 lost_home="$scratch/lost-session"
 mkdir -p "$lost_home/bridge" "$lost_home/bin"
 printf '%s\n' '#!/bin/bash' 'echo "agent-desktop $*" >> "$DW_HOME/ad.log"; echo "{}"' > "$lost_home/bin/agent-desktop"
@@ -2188,11 +2203,15 @@ lost_walkthrough() {
   printf 'ctx/act-2' > "$lost_home/bridge/demonstration-pending.act-2"
   printf '%s\n' '{"id": "act-2", "text": "実演中は Mac を操作します。", "ok": "実演を始める", "no": "今はしない"}' > "$lost_home/ask.json"
   printf '在庫を確保します' > "$lost_home/status.txt"
+  # Its timing log, open as dw go leaves it, with no mark yet: a command of the walkthrough writes dw.in and dw.out there
+  mkdir -p "$lost_home/timing"
+  rm -f "$lost_home/timing/dw.tsv"
 }
 # What a call may have changed of that walkthrough: the files above, as they are now
 lost_state() {
   local f
-  for f in bridge/owner bridge/demonstration bridge/caption.json bridge/demonstration-pending.act-2 ask.json status.txt; do
+  for f in bridge/owner bridge/demonstration bridge/caption.json bridge/demonstration-pending.act-2 ask.json status.txt \
+    timing/dw.tsv; do
     if [ -e "$lost_home/$f" ]; then printf '%s=%s ' "$f" "$(tr -d '\n' < "$lost_home/$f" | cut -c1-20)"; else printf '%s=gone ' "$f"; fi
   done
 }
@@ -2202,14 +2221,25 @@ lost_before=$(lost_state)
 # Act and Assert: each call that would change the walkthrough is refused and changes nothing; each read is taken
 for lost_call in 'wait-user --read 読んでください --until-answered --then note 次' 'gate' 'ask --wait' \
   "pause cart --at src/store.ts:42 --title 保存 --meaning $lost_home/meaning.md" 'act --end' 'say 在庫を戻します' 'end' \
-  'timing' 'explain --progress' 'record'; do
+  'timing' 'explain --progress' 'record' 'go a/b' 'resume 無い記録'; do
   # shellcheck disable=SC2086
   lost_out=$(PATH="$lost_home/bin:$PATH" DW_HOME="$lost_home" CLAUDE_CODE_SESSION_ID=sess-a DW_ASK_WAIT=1 DW_GATE_WAIT=1 \
     scripts/dw $lost_call 2>&1)
   lost_code=$?
   case "$lost_call" in
     timing|'explain --progress'|record)
-      case "$lost_out" in *'not to this one'*) lost_wrong="$lost_wrong | a read refused: dw $lost_call ($lost_code): $lost_out" ;; esac ;;
+      case "$lost_out" in *'not to this one'*) lost_wrong="$lost_wrong | a read refused: dw $lost_call ($lost_code): $lost_out" ;; esac
+      # A read that is taken is a command of the walkthrough's log: its dw.in shows that the log takes marks
+      grep -q $'\tdw.in\t' "$lost_home/timing/dw.tsv" 2>/dev/null ||
+        lost_wrong="$lost_wrong | dw $lost_call taken without its dw.in: $(tr '\n' ' ' < "$lost_home/timing/dw.tsv" 2>/dev/null)"
+      lost_walkthrough ;;
+    # A start: past the dispatcher to its own check of the name, which refuses it before anything is built or changed
+    'go a/b'|'resume 無い記録')
+      case "$lost_out" in
+        *'usage: dw go <record name>'*|*'no such record: '*) [ "$(lost_state)" = "$lost_before" ] ||
+          lost_wrong="$lost_wrong | dw $lost_call changed the walkthrough: $(lost_state)" ;;
+        *) lost_wrong="$lost_wrong | a start refused: dw $lost_call ($lost_code): $lost_out" ;;
+      esac ;;
     *)
       if [ "$lost_code" != 2 ] || [[ "$lost_out" != *'the walkthrough belongs to session "sess-b", not to this one'* ]] ||
          [[ "$lost_out" != *'Fix: leave the HUD to that session, and answer in this chat.'* ]] || [ "$(lost_state)" != "$lost_before" ]; then
@@ -2230,7 +2260,7 @@ if [ "$lost_code" != 2 ] || [[ "$lost_out" != *'the walkthrough belongs to sessi
 fi
 kill "$lost_hud" 2>/dev/null; wait "$lost_hud" 2>/dev/null
 if [ -z "$lost_wrong" ]; then
-  pass "a session that does not own the walkthrough changes nothing of it: its demonstration, its dw act card, the bar's line and the walkthrough stay; reads are taken"
+  pass "a session that does not own the walkthrough changes nothing of it: its demonstration, its dw act card, the bar's line, its timing log and the walkthrough stay; reads are taken, and dw go and dw resume reach their own checks"
 else
   fail "calls of a session that does not own the walkthrough$lost_wrong"
 fi
@@ -2263,6 +2293,7 @@ explain --progress
 explain --hide
 note 次です
 note --clear
+note --clear n-1
 ask 続けますか
 ask --wait
 wait-user 確認してください
@@ -2282,6 +2313,8 @@ pause s --at a.ts:1 --title t --meaning m.md
 debug status
 debug wait
 debug show s
+debug end
+debug end s
 term open
 term text
 clear
@@ -2320,6 +2353,28 @@ if [ "$table_other" = "$table_reads" ] && [ "$table_outside" = "$table_reads" ] 
   pass "a session that does not own the walkthrough may run only the commands that read; a call with no session id is refused its --then alone"
 else
   fail "what a session that does not own the walkthrough may run: taken from sess-a '$table_other' | from sess-a, walkthrough of no session '$table_outside' | refused from no session '$table_none_refused' | said '$outside_said'"
+fi
+
+# Value (coverage audit of /gstack-ship): protects=issue 185: once the owner's Claude Code quit, another session runs the
+#   reads and end, clear, debug end [<name>], note --clear [<id>], nothing else;
+#   fails_when=the ends test narrows (dw note --clear <id> or dw debug end <name> stays refused) or widens to a call that
+#   changes the HUD;
+#   why_new=the runs above keep no owner.pid (no owner quit); the gone-owner case runs the four forms without a word;
+#   seam=none;
+#   no_claim=what each taken call does (the gone-owner case runs four of them)
+# Arrange: sess-b's Claude Code has quit: owner.pid names a reaped child of this shell
+mkdir -p "$scratch/table-let-go"
+/bin/bash -c 'exit 0' & table_quit=$!
+wait "$table_quit"
+printf '%s' "$table_quit" > "$scratch/table-let-go/owner.pid"
+# Act
+CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-let-go" in_dw another_session_table sess-b
+table_let_go=$(table_taken "$out")
+# Assert: the reads, and the calls that end, in the order of the words
+if [ "$table_let_go" = 'explain --progress,note --clear,note --clear n-1,debug status,debug end,debug end s,clear,end,effort,record,records,timing,handout,rules,doctor,windows,shot w-1,' ]; then
+  pass "once the owner's Claude Code has quit, another session may run the commands that read and each form of a call that ends the walkthrough, and nothing else"
+else
+  fail "what another session may run once the owner's Claude Code has quit: taken '$table_let_go'"
 fi
 
 # Value: protects=issue 185: dw end looks at the owner again once it holds bridge.lock: a walkthrough that another
@@ -4359,15 +4414,20 @@ done
 #   the step then ends by itself (exit 0); 10 s bound the wait;
 #   no_claim=a helper that a command leaves when it ends within its limit (it outlives the step, as outside one)
 step_with_a_timed_out_command() {
-  local next="$scratch/limited-past-its-limit" waiter status="" i child="" limited="" state=""
-  # Arrange: this process is the HUD; the step runs code_limited with 1 s on a command whose child would outlive it
+  local kind="$1" next="$scratch/limited-past-its-limit-$1" waiter status="" i child="" limited="" state="" command
+  # Arrange: this process is the HUD; the step runs code_limited with 1 s on a command whose child would outlive it: a
+  # sleep that ends at the TERM, or one that ignores it (ignores-term) and so outlives the bash that started it
+  # shellcheck disable=SC2016
+  case "$kind" in
+    ignores-term) command='(trap "" TERM; exec /bin/sleep 30) & echo $! > "$DW_HOME/child"; wait' ;;
+    *) command='/bin/sleep 30 & echo $! > "$DW_HOME/child"; wait' ;;
+  esac
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
   echo first > "$next/bridge/watch.gen"
   sed -n '/^code_limited() {$/,/^}$/p' scripts/dw > "$next/code_limited.sh"
   # shellcheck disable=SC2016
-  printf '%s\n' '#!/bin/bash' 'source "$DW_HOME/code_limited.sh"' \
-    "code_limited 1 /bin/bash -c '/bin/sleep 30 & echo \$! > \"\$DW_HOME/child\"; wait'" \
+  printf '%s\n' '#!/bin/bash' 'source "$DW_HOME/code_limited.sh"' "code_limited 1 /bin/bash -c '$command'" \
     'echo "$?" > "$DW_HOME/limited"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
   ln -s "$PWD/scripts/tools" "$next/scripts/tools"
@@ -4382,16 +4442,33 @@ step_with_a_timed_out_command() {
   # started is not running now (gone, or ended and not yet reaped)
   read -r child < "$next/child" 2>/dev/null
   read -r limited < "$next/limited" 2>/dev/null
-  [ -z "$child" ] || state=$(ps -o stat= -p "$child" 2>/dev/null | tr -d ' ')
+  # Read for up to 0.5 s: the KILL code_limited sent as it ended (ignores-term) can still be on its way
+  for ((i = 0; i < 25; i++)); do
+    [ -z "$child" ] || state=$(ps -o stat= -p "$child" 2>/dev/null | tr -d ' ')
+    { [ -z "$state" ] || [[ "$state" == Z* ]]; } && break
+    /bin/sleep 0.02
+  done
   # What the case could not end is ended here, so that no stand-in outlives the suite
   [ -z "$child" ] || kill -KILL "$child" 2>/dev/null
   echo "wait ${status:-did not end} | code_limited ${limited:-none} | child ${child:-none}: ${state:-gone}"
   [ "$status" = 0 ] && [ "$limited" = 124 ] && [ -n "$child" ] && { [ -z "$state" ] || [[ "$state" == Z* ]]; }
 }
-if timed_out_said=$(step_with_a_timed_out_command); then
+if timed_out_said=$(step_with_a_timed_out_command ends-at-term); then
   pass "a command that code_limited's own limit ends inside a prepared step goes with the child it started, before the step ends"
 else
-  fail "a command code_limited's limit ends in a prepared step: $timed_out_said | $(head -3 "$scratch/limited-past-its-limit/out" 2>/dev/null)"
+  fail "a command code_limited's limit ends in a prepared step: $timed_out_said | $(head -3 "$scratch/limited-past-its-limit-ends-at-term/out" 2>/dev/null)"
+fi
+# Value (coverage audit of /gstack-ship): protects=issue 193: code_limited's limit inside a step KILLs, 2 s after its
+#   TERM, a child that ignores TERM, also once the command that started it has ended;
+#   fails_when=the processes below the command are read anew at each signal: at the KILL the child's parent is launchd,
+#   it is not found, and it runs on after the step;
+#   why_new=the row above has a child that ends at the TERM, so no KILL is needed for it;
+#   seam=none;
+#   no_claim=a child whose parent ended before code_limited first read the processes (not found, as its docstring says)
+if timed_out_said=$(step_with_a_timed_out_command ignores-term); then
+  pass "a child that ignores TERM goes 2 s after code_limited's own limit inside a prepared step, also once the command that started it has ended"
+else
+  fail "a child that ignores TERM, code_limited's limit in a prepared step: $timed_out_said | $(head -3 "$scratch/limited-past-its-limit-ignores-term/out" 2>/dev/null)"
 fi
 
 # Value: protects=issue 80: the wait that ends a prepared page or Pause by force saves the page that step left
@@ -21087,6 +21164,29 @@ if [[ "$both_rel" == 2:*"Fix: give its full path"*":0" ]] && [ "$full_t" = "0:t 
   pass "dw pause tells the project of --at when two watched projects pause at one relative place"
 else
   fail "dw pause with two watched projects: relative in both '$both_rel' | t's full path '$full_t' | s's full path '$full_s' | before the card '$prepared_rel' | relative in one '$one_rel'"
+fi
+# Value (coverage audit of /gstack-ship): protects=issue 172: a Pause in a file outside every watched project is found by
+#   its full --at; a relative --at no watched folder holds is compared as reported;
+#   fails_when=cmd_pause joins the project to a place reported in full, or pause_at_full refuses or rewrites an --at no
+#   watched folder holds (a file not on this Mac);
+#   why_new=every place above lies inside its project, and every relative --at above lies in a watched folder;
+#   seam=none;
+#   no_claim=how a real IDE reports a file outside its project (the stand-in IDE gives its path, debug.mjs the place)
+# Arrange and Act: t at line 3 of a file outside both projects, then of a ghost.ts that neither folder holds
+printf 'outside-line-1\noutside-line-2\noutside-line-3\n' > "$debug_dir/outside.ts"
+debug_scene_change ide --arg file "file://$debug_dir/outside.ts" '.sessions["sess-2"] += {state:"paused",position:{filePath:$file,line:3}}'
+rm -f "$debug_home/debug/note-pause"
+pause_here s --first --at "$debug_dir/outside.ts:3" --title Next --meaning "$debug_dir/m.md"
+outside_full="$code:$(head -c 2 "$debug_home/debug/note-pause" 2>/dev/null)$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)"
+debug_scene_change ide --arg file "file://$debug_web_b/ghost.ts" '.sessions["sess-2"] += {state:"paused",position:{filePath:$file,line:3}}'
+rm -f "$debug_home/debug/note-pause"
+pause_here s --first --at ghost.ts:3 --title Next --meaning "$debug_dir/m.md"
+ghost_rel="$code:$(head -c 2 "$debug_home/debug/note-pause" 2>/dev/null)$(sed -n 2p "$debug_home/debug/note-pause" 2>/dev/null)"
+# Assert: t's Pause shown for each, its place in the Note's record
+if [ "$outside_full" = "0:t $debug_dir/outside.ts:3" ] && [ "$ghost_rel" = "0:t ghost.ts:3" ]; then
+  pass "dw pause finds a Pause outside every watched project by its full --at, and compares a relative --at that no watched folder holds as the IDE reports it"
+else
+  fail "dw pause outside the watched projects: full --at of a file outside both '$outside_full' | relative --at no folder holds '$ghost_rel' | $out"
 fi
 # The case below starts where the --first case left it: s attached and paused, nothing else
 debug_attached
