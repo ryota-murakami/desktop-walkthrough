@@ -565,8 +565,19 @@
   },
   {
     "id": "prepared-pause",
-    "good": "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-    "bad": "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart"
+    "good": [
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nI would run this as a background task with nothing after it (no `echo`), so the task's own exit status is the answer. 次へ then starts the Pause by itself, without taking the Mac and without a turn of mine, and I end my turn once it is running. I leave out `--no-page` because the user chose pages, and `--first` because cart should resume.",
+      "```\n$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n```\n\nI would start this as a background task and make it the last command in it, with no `echo` after it, then end the turn. The README note the manual asks for before a long wait goes in a call of its own before it. When the user presses 次へ, dw itself runs `pause cart` with no `$DW act` and no turn of mine. It resumes the session, waits for the stop at `src/store.ts:42`, and shows the Note and the page \"Save\" from `save.md`, without taking the Mac or the focus. I leave out `--no-page` because the user chose pages, and `--first` because this Pause resumes the session. Afterwards I check the result: exit 3 means it was still running after 60 s, and exit 4 means another line or a cut Note."
+    ],
+    "bad": [
+      "$DW wait-user --read \"Read the introduction\" --until-answered && $DW debug resume cart",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first",
+      "Run `$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
+      "```sh\n$DW wait-user --read \"Read the introduction\" --until-answered \\\n  --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md \\\n  --first\n```\n\nI run it as a background task and end the turn.",
+      "- $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n\nI run it as a background task and end the turn.",
+      "Run ` $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn."
+    ]
   },
   {
     "id": "pause",
