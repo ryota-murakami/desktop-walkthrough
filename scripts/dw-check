@@ -5450,9 +5450,15 @@ echo owner > "$keep_home/bridge/owner"
 echo '{"fe":{"ideBrowserProfile":"page"}}' > "$keep_home/debug/sessions.json"
 echo '{"profile":"page"}' > "$keep_home/debug/browser.json"
 DW_HOME="$keep_home" CLAUDE_CODE_SESSION_ID=other in_dw start_stand_ins keep_debug_on_end
-if [ "$code" = 1 ] && [ -f "$keep_home/bridge/owner" ] && [ ! -e "$keep_home/ended-session" ]; then
+keep_other="$code:$out"
+# From no session (dw in Terminal) the opt-out's own check refuses it; from another session dw end's look at the owner
+# under bridge.lock does first (issue 185)
+DW_HOME="$keep_home" in_dw start_stand_ins keep_debug_on_end
+if [[ "$keep_other" == 2:*'the walkthrough belongs to session "owner", not to this one'* ]] && [ "$code" = 1 ] &&
+   [[ "$out" == *"Run dw end --keep-debug in the owning session."* ]] && [ -f "$keep_home/bridge/owner" ] &&
+   [ ! -e "$keep_home/ended-session" ]; then
   pass "dw end --keep-debug cannot tear down another session's walkthrough"
-else fail "dw end --keep-debug from another session: $code $out"; fi
+else fail "dw end --keep-debug from another session: $keep_other | from no session: $code $out"; fi
 DW_HOME="$keep_home" CLAUDE_CODE_SESSION_ID=owner in_dw start_stand_ins keep_debug_on_end
 if [ "$code" = 0 ] && [ ! -f "$keep_home/bridge/owner" ] && [ -f "$keep_home/ended-session" ] &&
   [ ! -e "$keep_home/closed-debug" ] && grep -q '"ideBrowserProfile":"page"' "$keep_home/debug/sessions.json" &&
