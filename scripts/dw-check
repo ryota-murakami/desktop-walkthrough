@@ -1328,12 +1328,13 @@ fi
 #   and a record being recorded; no_claim=a folder that holds no pages (out of scope)
 # Value (pre-landing review of /gstack-ship, the record named in another spelling, and after dw end): protects=issue
 #   169: dw record names the Record being recorded again when the name spells its folder another way (CURRENT for
-#   current: APFS takes both for one folder, as it does Japanese names in another Unicode form), and names the last
-#   record again after dw end, which keeps the panel and last_record and removes record_dir (the retry records.md
-#   gives); fails_when=the record being recorded is told from another walkthrough's folder by its path string, or by
-#   record_dir alone, and dw record refuses the walkthrough's own folder as another walkthrough's pages; why_new=the row
-#   above names the record with its exact spelling while it records; seam=none (record_dir removed as dw end removes
-#   it); no_claim=a file system that tells the two spellings apart (not this Mac's)
+#   current: APFS takes both for one folder, as it does Japanese names in another Unicode form); with none being
+#   recorded (dw end removed record_dir and kept last_record), it refuses that Record like any folder with pages, so a
+#   panel cleared or holding another record's pages never saves its page 1 over the Record's page 1;
+#   fails_when=the record being recorded is told from another walkthrough's folder by its path string, or dw record
+#   takes last_record (or any record) for the walkthrough's own when none is recorded; why_new=the row above names the
+#   record with its exact spelling while it records; seam=none (record_dir removed as dw end removes it);
+#   no_claim=a file system that tells the two spellings apart (not this Mac's)
 # Value (coverage audit of /gstack-ship, a page half cleared): protects=issue 169 (engineering review): dw record also
 #   ends with 1 and writes nothing on a folder whose only page a clear that was ended left half cleared
 #   (pages/.1.clearing.<pid>); fails_when=the look for pages set aside or half cleared loses its .clearing.* pattern
@@ -1370,14 +1371,14 @@ record_over_other_pages() {
   cmd_record CURRENT > /dev/null 2> "$DW_HOME/other-spelling"
   printf '|%s|%s' "$?" "$(cat "$DW_HOME/other-spelling")"
   rm -f "$DW_HOME/record_dir"
-  cmd_record current > /dev/null 2> "$DW_HOME/after-end"
-  printf '|%s|%s' "$?" "$(cat "$DW_HOME/after-end")"
+  cmd_record current > /dev/null 2>&1
+  printf '|%s|%s' "$?" "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
 }
 DW_HOME="$scratch/record-over" DW_CONFIG="$scratch/record-over-config" in_dw record_over_other_pages
 over_records="$scratch/record-over-config/walkthroughs"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 |dw record: $over_records/loose holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/aside holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/clearing holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;|pages /pages /pages |# 記録：other|$over_records/current|$over_records/current||0|01-一枚目.md sections.tsv |0||0|" ]; then
-  pass "dw record ends with 1 and writes nothing on a folder that holds another walkthrough's pages (with or without a journal, a page set aside or one half cleared), and still names the Record being recorded, also in another spelling of its folder's name and after dw end"
+if [ "$code" = 0 ] && [ "$out" = "1 1 1 1 |dw record: $over_records/loose holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/aside holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;dw record: $over_records/clearing holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).;|pages /pages /pages |# 記録：other|$over_records/current|$over_records/current||0|01-一枚目.md sections.tsv |0||1|no record_dir" ]; then
+  pass "dw record ends with 1 and writes nothing on a folder that holds another walkthrough's pages (with or without a journal, a page set aside or one half cleared, or after dw end), and still names the Record being recorded, also in another spelling of its folder's name"
 else
   fail "dw record over another walkthrough's pages (exit $code): '$out'"
 fi
@@ -13953,6 +13954,12 @@ launch_built_without_digest() {
 #   the program beside it is by then; why_new=the rows above keep one program through the launch; seam=none (a program
 #   of the case's own that writes another digest beside itself as it starts, as that other dw's build leaves it);
 #   no_claim=which program the real launch runs
+# Value (pre-landing review of /gstack-ship, a page copied during the launch): protects=issue 192: a Mirror's page that
+#   a command of another checkout copied while the old HUD was gone and the new one had not written hud.pid (no HUD
+#   running, so its sync copies) is put back to this checkout's page once the new HUD beats; fails_when=launch_hud
+#   leaves the Mirror's page as it found it after the launch, and the new HUD shows another checkout's page until the
+#   next start; why_new=the rows above look at hud.sources, not at the page; seam=none (a program of the case's own that
+#   writes another page into mirror/ as it starts); no_claim=how the real HUD reloads its page (MirrorPage.swift)
 launch_sources_home="$scratch/launch-sources"
 mkdir -p "$launch_sources_home/bin"
 cp "$scratch/quick-hud" "$launch_sources_home/bin/StatusHUD"
@@ -14003,12 +14010,30 @@ built_from_these_sources "$launch_replaced_home/bin/StatusHUD"
 DW_HOME="$launch_replaced_home" in_dw with_real_sleep launch_hud
 replaced="$code|$(cat "$launch_replaced_home/bin/StatusHUD.sources")|$(cat "$launch_replaced_home/hud.sources" 2>/dev/null || echo 'no hud.sources')"
 quit_stand_in_hud "$launch_replaced_home"
+# Arrange: the program writes another checkout's page into mirror/ as it starts, as that checkout's command copies it
+# while no HUD runs
+launch_page_home="$scratch/launch-page"
+mkdir -p "$launch_page_home/bin" "$launch_page_home/mirror"
+cat > "$launch_page_home/bin/StatusHUD" <<'EOF'
+#!/bin/bash
+printf 'the page of another checkout\n' > "$1/mirror/index.html"
+printf '%s\n' "$$" > "$1/hud.pid"
+printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
+for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
+EOF
+chmod +x "$launch_page_home/bin/StatusHUD"
+built_from_these_sources "$launch_page_home/bin/StatusHUD"
+# Act
+DW_HOME="$launch_page_home" in_dw with_real_sleep launch_hud
+page_after_launch="$code|$(cmp -s packages/mirror/dist/index.html "$launch_page_home/mirror/index.html" && echo "this checkout's page" || echo 'another page')"
+quit_stand_in_hud "$launch_page_home"
 # Assert
 if [ "$with_digest" = "$expected_with_digest" ] && [ "$without_digest" = "0|no digest|no hud.sources|started" ] \
-  && [ "$turned_away" = "$expected_turned_away" ] && [ "$replaced" = "0|other-checkout|no hud.sources" ]; then
-  pass "launch_hud keeps the pid of the HUD it started and its program's digest in hud.sources, none for a program without a digest or one replaced at the launch, and the line of the HUD that runs when the new one is turned away before its first heartbeat"
+  && [ "$turned_away" = "$expected_turned_away" ] && [ "$replaced" = "0|other-checkout|no hud.sources" ] \
+  && [ "$page_after_launch" = "0|this checkout's page" ]; then
+  pass "launch_hud keeps the pid of the HUD it started and its program's digest in hud.sources, none for a program without a digest or one replaced at the launch, the line of the HUD that runs when the new one is turned away before its first heartbeat, and puts this checkout's Mirror's page back for the HUD it started"
 else
-  fail "hud.sources after a launch: with a digest '$with_digest', expected '$expected_with_digest' | without a digest '$without_digest', expected '0|no digest|no hud.sources|started' | turned away '$turned_away', expected '$expected_turned_away' | replaced '$replaced', expected '0|other-checkout|no hud.sources' ($out)"
+  fail "hud.sources after a launch: with a digest '$with_digest', expected '$expected_with_digest' | without a digest '$without_digest', expected '0|no digest|no hud.sources|started' | turned away '$turned_away', expected '$expected_turned_away' | replaced '$replaced', expected '0|other-checkout|no hud.sources' | page '$page_after_launch', expected \"0|this checkout's page\" ($out)"
 fi
 
 # A stand-in for the HUD's binary that ends at once, as one does that cannot start: it writes hud.pid and exits with 1

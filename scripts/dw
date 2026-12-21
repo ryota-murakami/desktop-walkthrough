@@ -1662,7 +1662,7 @@ record_pending_page() {
 
 # Name the record of the running walkthrough, or start recording it; pages already shown are kept too
 cmd_record() {
-  local name="${1:-}" dir old own n title entry src given rows missing="" lost="" unnumbered=0
+  local name="${1:-}" dir old n title entry src given rows missing="" lost="" unnumbered=0
   if [ -z "$name" ]; then
     dir=$(record_dir)
     if [ -n "$dir" ]; then echo "recording: $dir"; else echo "not recording: dw record <name>"; fi
@@ -1682,13 +1682,12 @@ cmd_record() {
   fi
   # A folder that holds another walkthrough's pages is no name for this one: the panel's next page would take the place
   # of its page of that number (issue 169). The record being recorded is named again (that saves the pages it could not
-  # save before), after dw end too (the last record then, whose pages the panel still holds), and also in another
-  # spelling of its folder's name: APFS takes Demo, demo, or a Japanese name in another Unicode form, for one folder, so
-  # the folders are compared, not the paths. Asked under the explainer's lock, before anything is written: no dw
-  # explain or dw record adds a page meanwhile
-  own=$(record_dir)
-  [ -n "$own" ] || own=$(cat "$DW_HOME/last_record" 2>/dev/null)
-  if ! [ "$own" -ef "$dir" ] && record_folder_taken "$name" record; then
+  # save before), also in another spelling of its folder's name: APFS takes Demo, demo, or a Japanese name in another
+  # Unicode form, for one folder, so the folders are compared, not the paths. With none being recorded (after dw end),
+  # every folder that holds pages is refused: the panel may hold another record's pages by then, or none (dw explain
+  # --clear), and its next page would replace the Record's page of that number. Asked under the explainer's lock,
+  # before anything is written: no dw explain or dw record adds a page meanwhile
+  if ! [ "$(record_dir)" -ef "$dir" ] && record_folder_taken "$name" record; then
     release_lock 7
     return 1
   fi
@@ -7052,7 +7051,8 @@ hud_sources_for() {
 
 # Build the HUD when its program was not built from this checkout's hud/*.swift (hud_build), then start it detached
 # (owner pid and chat window come from files). Once its first heartbeat is there, hud.sources holds the new HUD's pid
-# and its program's digest (hud_sources_for, issue 192)
+# and its program's digest (hud_sources_for, issue 192), and the Mirror's page is put in place again for it: a command
+# of another checkout can copy its own page while the old HUD is gone and the new one has not written hud.pid yet
 launch_hud() {
   local digest=""
   prepare_assets
@@ -7073,7 +7073,12 @@ launch_hud() {
   # Looked for every 0.05 s, 10 s at most: the wait ends with the HUD's own sign, not with the next fifth of a second
   while [ "$waited" -lt 200 ]; do
     if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ]; then
-      kill -0 "$launched" 2>/dev/null && { hud_sources_for "$launched" "$digest"; timing_mark dw.hud; return 0; }
+      if kill -0 "$launched" 2>/dev/null; then
+        hud_sources_for "$launched" "$digest"
+        sync_mirror_page
+        timing_mark dw.hud
+        return 0
+      fi
     fi
     kill -0 "$launched" 2>/dev/null || return 1
     sleep 0.05
@@ -7081,6 +7086,7 @@ launch_hud() {
   done
   if hud_heartbeat_matches "$launched" && [ "$(read_trimmed "$DW_HOME/hud.pid" 2>/dev/null)" = "$launched" ] && kill -0 "$launched" 2>/dev/null; then
     hud_sources_for "$launched" "$digest"
+    sync_mirror_page
     timing_mark dw.hud
     return 0
   fi
