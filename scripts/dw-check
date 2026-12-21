@@ -1354,7 +1354,7 @@ record_name_lines() {
   cmd_record Demo > /dev/null 2>&1
   printf '%s|%s\n' "$?" "$(cat "$DW_HOME/record_dir")"
   rm -f "$DW_HOME/record_dir"
-  cmd_record demo 2>&1 > /dev/null
+  { cmd_record demo > /dev/null; } 2>&1
   printf '%s\n' "$?"
 }
 DW_HOME="$scratch/record-names" DW_CONFIG="$scratch/record-names-config" in_dw record_name_lines
@@ -1488,7 +1488,8 @@ resume_set_aside_page() {
   printf '%s|%s|' "$?" "$(jq -c '[.pages[].n]' "$EXPLAIN/index.json" 2>/dev/null)"
   printf '# 三枚目\n\n本文 3\n' > "$DW_HOME/third.md"
   cmd_explain "$DW_HOME/third.md" > /dev/null 2>&1
-  printf '%s|%s\n' "$(ls "$RECORDS/aside-resume/pages" | grep -c '^03-')" "$(cat "$RECORDS/aside-resume/pages"/02-*.md 2>/dev/null | tr '\n' ' ')"
+  printf '%s|%s\n' "$(set -- "$RECORDS/aside-resume/pages"/03-*; [ -e "$1" ] && echo $# || echo 0)" \
+    "$(cat "$RECORDS/aside-resume/pages"/02-*.md 2>/dev/null | tr '\n' ' ')"
   # Arrange: a running walkthrough, and Records the resume must refuse
   printf 'sess-running' > "$BRIDGE/owner"
   printf '%s' "$RECORDS/aside-resume" > "$DW_HOME/record_dir"
@@ -6994,7 +6995,7 @@ go_saves_pending_page() {
   holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock")
   DW_LOCK_WAIT=0 cmd_go fresh > /dev/null 2>&1
   printf '%s|%s|%s|%s|%s\n' "$?" "$(cat "$BRIDGE/owner")" "$(basename "$(cat "$DW_HOME/record_dir")")" \
-    "$(ls "$EXPLAIN/pages" | grep -c 'md$')" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
+    "$(set -- "$EXPLAIN/pages"/*md; [ -e "$1" ] && echo $# || echo 0)" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
   kill "$holder" 2>/dev/null
   # Act: once the lock is free
   cmd_go fresh > /dev/null 2>&1
@@ -9688,7 +9689,10 @@ run_serial_export() { # TRACE HOLD OUTFILE ARGS...
   (
     # shellcheck source=/dev/null
     source "$scratch/dwlib"
-    gate() { :; }; note_owner() { :; }; ensure_hud() { :; }; explain_vendor() { :; }; handout_renderer() { [ -z "${1:-}" ] || cp "$HANDOUT_BIN" "$1"; }
+    gate() { :; }; note_owner() { :; }; ensure_hud() { :; }; explain_vendor() { :; }
+    # dw's export calls it with the path of its copy
+    # shellcheck disable=SC2120
+    handout_renderer() { [ -z "${1:-}" ] || cp "$HANDOUT_BIN" "$1"; }
     # shellcheck disable=SC2034
     EXPLAIN_VENDOR=""
     # shellcheck disable=SC2034
@@ -13113,8 +13117,10 @@ bench_presses=$(
   printf '{"id":"card-7","text":"読んでください","read":true}\n' > "$DW_HOME/ask.json"
   printf '4242 card-7' > "$DW_HOME/ask-waiter"
   # Act: with --press file
-  press=file press_playground || echo "file press failed"
+  press='file' press_playground || echo "file press failed"
   jq -r 'select(.card == true) | .text | split("\n")[0]' "$DW_HOME/bridge/inbox.jsonl"
+  # The press read the waiter into playground_waiter (the sourced functions set it)
+  # shellcheck disable=SC2154
   echo "mark: $(cut -d' ' -f1 "$DW_HOME/ask-playground") waiter: $playground_waiter"
   # Act: with --press click, the click making the HUD's mark
   rm -f "$DW_HOME/ask-playground"
@@ -13122,7 +13128,8 @@ bench_presses=$(
   bounded() { echo "asked for: $4" >> "$DW_HOME/clicks"; printf 'card-7 %s' "$(date +%s)" > "$DW_HOME/ask-playground"; }
   press=click press_playground || echo "click press failed"
   cat "$DW_HOME/clicks"
-  # Act: the card waited for again
+  # Act: the card waited for again (card_waits_again reads last_card)
+  # shellcheck disable=SC2034
   last_card=card-7
   card_waits_again && echo "the same waiter counts" || echo "the same waiter does not count"
   printf '%s card-7' "$$" > "$DW_HOME/ask-waiter"
