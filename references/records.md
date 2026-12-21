@@ -9,6 +9,22 @@ Every walkthrough is recorded in a folder of its own under `~/.config/desktop-wa
 | `$DW records` | lists the records |
 | `$DW handout [<name>]` | writes the record's pages as one HTML file to share, `handout.html` (SKILL.md, Handout). Without a name: the running walkthrough's record, else the last one started, resumed or named (`dw end` keeps that), else the one whose journal changed last |
 
+## What `$DW go` prints
+
+One line each, in this order; a line that does not apply is left out.
+
+| Line | What it says | What you do |
+| --- | --- | --- |
+| `hud:` | the HUD runs, with its pid | nothing |
+| `record:` | the record this walkthrough records into | nothing (`$DW record <name>` renames it) |
+| `new:` or `resumed:` | a new record, or how many pages came back and the next page's number | a resume: see below |
+| `resume:` | the record's latest `## Resume` section, on one line | take it up as below |
+| `owner:` | the session's pid and its chat window | never send input to that window |
+| `session:` | the agent-desktop session did not start, or its start did not finish within 10 s (with its id when it gave one) | run `$DW doctor` |
+| `rules:` | how the rules reach you: in your conversation already, with the plugin's next message, or not at all (then the `$DW rules <name>` calls to run) | start nothing that acts until you have them |
+| `ime:` | an input method is active | enter text by ref (type, set-value) or the clipboard, never key by key |
+| `checks:` | the doctor, window and IDE checks run on and write `go-report` | nothing: a problem comes back as `⚠ from dw go:` on a later command, with its fix |
+
 ## What a record holds
 
 | In the record | Written by | For |
