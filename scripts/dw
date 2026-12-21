@@ -777,17 +777,20 @@ note_owner() {
 
 # The Mirror's page follows the skill: when the built page differs from the copy the HUD loads (the
 # skill was updated while the HUD runs), copy it, and the running HUD loads the newer file by itself.
-# Only for a HUD as new as its sources. A page and a HUD are made for each other: the page lost its Input box
-# when the HUD got its own (issue 98), and a HUD from before that, given the new page, would show no box at all.
-# So a HUD older than a file of hud/*.swift (hud.pid is written when the HUD starts) keeps its page; the next
-# dw start builds the HUD anew and copies the page with it (prepare_assets). Called by ensure_hud
+# Only for a HUD built from this checkout's hud/*.swift. A page and a HUD are made for each other: the page lost its
+# Input box when the HUD got its own (issue 98), and a HUD from before that, given the new page, would show no box at
+# all. A file time cannot tell two checkouts' sources apart (issue 192), so the HUD must be the one hud.sources names
+# (launch_hud writes there the pid of the HUD it started and its program's digest): that pid is the one in hud.pid, and
+# the digest is this checkout's. Any other HUD, one an older dw started included, keeps its page; the next dw go builds
+# the HUD anew and copies the page with it (prepare_assets). With no HUD running the page is copied. Called by ensure_hud
 sync_mirror_page() {
-  local built="$SKILL_DIR/packages/mirror/dist/index.html" shown="$DW_HOME/mirror/index.html"
+  local built="$SKILL_DIR/packages/mirror/dist/index.html" shown="$DW_HOME/mirror/index.html" pid="" digest=""
   [ -f "$built" ] && [ -d "$DW_HOME/mirror" ] || return 0
   cmp -s "$built" "$shown" && return 0
   # The sources are looked at only when the page differs: the usual call costs one comparison, as before
-  if [ -f "$DW_HOME/hud.pid" ] && [ -n "$(find "$SKILL_DIR/hud" -name '*.swift' -newer "$DW_HOME/hud.pid" 2>/dev/null | head -1)" ]; then
-    return 0
+  if hud_alive; then
+    { IFS=' ' read -r pid digest < "$DW_HOME/hud.sources"; } 2>/dev/null
+    [ -n "$digest" ] && [ "$pid" = "$(read_trimmed "$DW_HOME/hud.pid")" ] && [ "$digest" = "$(hud_sources_digest)" ] || return 0
   fi
   cp "$built" "$shown" 2>/dev/null
   return 0
@@ -5644,7 +5647,8 @@ swift_sources_digest() (
     printf '%s\n%s\n' "$*" "$sums" | md5 -q
 )
 
-# The digest of this checkout's hud/*.swift and the HUD's flags, as hud_build writes it. Called by scripts/dw-check
+# The digest of this checkout's hud/*.swift and the HUD's flags, as hud_build writes it. Called by sync_mirror_page (and
+# scripts/dw-check)
 hud_sources_digest() { swift_sources_digest "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
 
 # Whether PROGRAM was built from DIR's *.swift with the flags after DIR. Sessions and checkouts on this Mac share one
@@ -7025,17 +7029,24 @@ hud_heartbeat_matches() {
   [ "$alive_pid" != "$line" ] && [ "$alive_pid" = "$expected" ]
 }
 
-# Build the HUD when its source is newer, then start it detached (owner pid and chat window come from files)
+# Build the HUD when its program was not built from this checkout's hud/*.swift (hud_build), then start it detached
+# (owner pid and chat window come from files). hud.sources then holds the new HUD's pid and its program's digest, for
+# sync_mirror_page; a program without a digest (a source changed while it was built) leaves no hud.sources (issue 192)
 launch_hud() {
+  local digest=""
   prepare_assets
   hud_build || return 3
-  # Drop any heartbeat or place request left behind by an earlier HUD
-  rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
+  # The digest beside the program, which hud_build wrote or found: none when a source changed while it was built
+  { IFS= read -r digest < "$HUD_SOURCES"; } 2>/dev/null
+  # Drop any heartbeat, place request or sources line left behind by an earlier HUD
+  rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json" "$DW_HOME/hud.sources"
   # Close fd 6 (bridge.lock) in the detached HUD process so the lock ends with cmd_start.
   DW_CLAUDE_WINDOW="$(cat "$DW_HOME/chat_window" 2>/dev/null)" \
     DW_OWNER_PID="$(cat "$DW_HOME/owner.pid" 2>/dev/null)" \
     nohup "$HUD_BIN" "$DW_HOME" > "$DW_HOME/hud.log" 2>&1 6>&- &
   local launched=$! waited=0
+  # What the HUD that now starts was built from, for sync_mirror_page
+  [ -z "$digest" ] || { printf '%s %s\n' "$launched" "$digest" > "$DW_HOME/hud.sources"; } 2>/dev/null
   # Until THIS HUD's first heartbeat (written after hud.pid and layout.json): a dw stage right after
   # dw start then reads this HUD's file. Up to 10 s (200 × 0.05 s); a HUD that ended at launch is not
   # waited for, another HUD's hud.alive does not end the wait, and a process still alive after 10 s
