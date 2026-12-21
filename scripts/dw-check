@@ -20511,19 +20511,6 @@ if [[ "$missing" == 2:*"--title and --meaning"* ]] && [[ "$wrong" == 4:*"a.ts:3,
 else
   fail "dw pause: missing $missing | wrong $wrong | right $first_pause | clipped $clipped"
 fi
-# Arrange: session s can resume while a second watched session t waits at the desired line.
-debug_scene_change ide '.runConfigurations += ["Y"]'
-debug_dw attach t --ide phpstorm --project "$debug_web" --config Y
-debug_scene_change ide '.sessions["sess-2"] += {state:"paused",position:.sessions["sess-1"].position}'
-# Act
-pause_here s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
-# Assert
-if [ "$code" = 0 ] && grep -q '^t ' "$debug_home/debug/note-pause" &&
-   [ "$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME") | [.sessionId,.action]')" = '["sess-1","RESUME"]' ]; then
-  pass "dw pause resumes s once and shows the Pause reached by another watched session"
-else
-  fail "dw pause on another watched session ($code): $out"
-fi
 # Value: protects=issue 172: --at says which project's file it names when two watched projects pause at one relative
 #   place: a relative --at whose file lies in the folders of two watched projects is refused before anything resumes
 #   (exit 2, its full path offered), before a prepared Pause's card too; a full path is compared with the paused
@@ -20569,6 +20556,22 @@ if [[ "$both_rel" == 2:*"Fix: give its full path"*":0" ]] && [ "$full_t" = "0:t 
   pass "dw pause tells the project of --at when two watched projects pause at one relative place"
 else
   fail "dw pause with two watched projects: relative in both '$both_rel' | t's full path '$full_t' | s's full path '$full_s' | before the card '$prepared_rel' | relative in one '$one_rel'"
+fi
+# The case below starts where the --first case left it: s attached and paused, nothing else
+debug_attached
+debug_pauses
+# Arrange: session s can resume while a second watched session t waits at the desired line.
+debug_scene_change ide '.runConfigurations += ["Y"]'
+debug_dw attach t --ide phpstorm --project "$debug_web" --config Y
+debug_scene_change ide '.sessions["sess-2"] += {state:"paused",position:.sessions["sess-1"].position}'
+# Act
+pause_here s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
+# Assert
+if [ "$code" = 0 ] && grep -q '^t ' "$debug_home/debug/note-pause" &&
+   [ "$(debug_calls xdebug_control_session | jq -c 'select(.action == "RESUME") | [.sessionId,.action]')" = '["sess-1","RESUME"]' ]; then
+  pass "dw pause resumes s once and shows the Pause reached by another watched session"
+else
+  fail "dw pause on another watched session ($code): $out"
 fi
 
 
