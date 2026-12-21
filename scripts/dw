@@ -7245,23 +7245,25 @@ hud_sources_for() {
   rm -f "$part" "$DW_HOME/hud.sources"
 }
 
-# Build the HUD when its program was not built from this checkout's hud/*.swift (hud_build), then start it detached
-# (owner pid and chat window come from files), with the Mirror's page of this checkout. From the look at the program to
-# the new HUD's first heartbeat it holds build.lock, under which swift_build replaces a program (issue 209): no other
-# checkout's dw puts its own program in place in between, and a program another checkout's dw put there after
-# hud_build is built again from this checkout's sources first. So the page a HUD starts with is the one made for its
-# program, and hud.sources names that HUD and its program's digest (hud_sources_for, issue 192). A HUD alive by the time
-# the lock is had (another command launched it meanwhile) ends the launch with 0, its page and heartbeat untouched.
-# Called by cmd_start and ensure_hud, neither of which holds fd 5 then
+# Build the HUD when its program was not built from this checkout's hud/*.swift, then start it detached (owner pid and
+# chat window come from files), with the Mirror's page of this checkout. It holds build.lock, under which swift_build
+# replaces a program (issue 209), from its look at the program to the new HUD's first heartbeat: no other checkout's dw
+# puts its own program in place in between, and one put there before is built again from this checkout's sources
+# first. So the page a HUD starts with is the one made for its program, and hud.sources names that HUD and its
+# program's digest (hud_sources_for, issue 192). A HUD alive by the time the lock is had (another command launched it
+# meanwhile) ends the launch with 0, its page and heartbeat untouched. Called by cmd_start and ensure_hud, neither of
+# which holds fd 5 then
 launch_hud() {
   local digest="" launched waited=0
   prepare_assets
-  hud_build || return 3
+  mkdir -p "$DW_HOME/bin"
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
   if hud_alive; then
     release_lock 5
     return 0
   fi
+  # The one look at the program, under the lock: built here when it is not this checkout's (missing, of other sources,
+  # or another checkout's dw put its own in place)
   if ! hud_current; then
     hud_build_said
     hud_build_held || { release_lock 5; return 3; }
@@ -7275,12 +7277,14 @@ launch_hud() {
   # Drop any heartbeat or place request left behind by an earlier HUD
   rm -f "$DW_HOME/hud.alive" "$DW_HOME/place.json"
   # Close fds 5 (build.lock) and 6 (bridge.lock) in the detached HUD process, so both locks end with this command. The
-  # HUD leads a process group of its own (perl's setpgrp, then the program in its place): a prepared step that relaunches
-  # it (ensure_hud) runs in a group that Stop ends with a KILL, and the HUD must outlive it
+  # HUD leads a process group of its own (job control for this launch alone): a prepared step that relaunches it
+  # (ensure_hud) runs in a group that Stop ends with a KILL, and the HUD must outlive it
+  set -m
   DW_CLAUDE_WINDOW="$(cat "$DW_HOME/chat_window" 2>/dev/null)" \
     DW_OWNER_PID="$(cat "$DW_HOME/owner.pid" 2>/dev/null)" \
-    nohup perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or exit 127' "$HUD_BIN" "$DW_HOME" > "$DW_HOME/hud.log" 2>&1 5>&- 6>&- &
+    nohup "$HUD_BIN" "$DW_HOME" > "$DW_HOME/hud.log" 2>&1 5>&- 6>&- &
   launched=$!
+  set +m
   # Until THIS HUD's first heartbeat (written after hud.pid and layout.json): a dw stage right after
   # dw start then reads this HUD's file. Up to 10 s (200 × 0.05 s); a HUD that ended at launch is not
   # waited for, another HUD's hud.alive does not end the wait, and a process still alive after 10 s
