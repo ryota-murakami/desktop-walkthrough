@@ -17219,11 +17219,12 @@ gui_exec_out=$(cat "$gui_case/exec.out")
 rm -f "$gui_case/hold"
 gui_after_exec=$(gui_run hud-acting-check --no-screen)
 gui_after_exec_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
-# Arrange: a run killed with SIGKILL while a process it started still runs
-rm -f "$gui_case/swiftc-calls"
+# Arrange: a run killed with SIGKILL while a process it started still runs. That process says it runs (the file
+# "child") before the kill: a kill after "ready" alone could come before the holder started it
+rm -f "$gui_case/swiftc-calls" "$gui_case/child"
 gui_parent_pid=$(gui_holder hud-mirror-pointer-check \
-  '(while [ ! -e "$2/end" ]; do sleep 0.05; done) & exec sleep 60')
-gui_wait_for "$gui_case/ready" && kill -KILL "$gui_parent_pid" 2> /dev/null
+  '(: > "$2/child"; while [ ! -e "$2/end" ]; do sleep 0.05; done) & exec sleep 60')
+gui_wait_for "$gui_case/child" && kill -KILL "$gui_parent_pid" 2> /dev/null
 gui_wait_gone "$gui_parent_pid"
 # Act: a run beside the child, and one after the child ended
 gui_beside_child=$(gui_run hud-acting-check --no-screen)
