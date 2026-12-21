@@ -1036,8 +1036,11 @@ final class CodePreviews {
         // A selection drag in any preview (unpinned or pinned), as its page reported it, while the primary
         // button has stayed down: a drag out of a pinned preview holds hover off, and a lost end cannot hold it
         let held = panels.contains(where: \.isDragHeld) && buttons() & 1 == 1
-        switch hover.step(now: clock(), point: pt, link: link, unpinned: following, pinned: pinned.compactMap(\.link),
-                          held: held, isCovered: isCovered) {
+        // A pinned preview shows its link for the Note or page it was opened from only: the same link in another one opens
+        // a preview of its own, whose editor button opens the file that Note or page gave (issue 176)
+        let origin = linkOrigin
+        switch hover.step(now: clock(), point: pt, link: link, unpinned: following,
+                          pinned: pinned.filter { $0.origin == origin }.compactMap(\.link), held: held, isCovered: isCovered) {
         case .none: break
         case let .show(link, anchor): show(link, anchor: anchor)
         case .closeUnpinned:
@@ -1120,7 +1123,8 @@ final class CodePreviews {
         if page == 0 {
             // The pages were cleared: nothing of them stays
             if lastPage != 0 { clearPagePreviews() }
-            if !linkFromNote { forgetPageLink() }
+            // The panel says so on every tick: the rest a preview waits on does not start over here, or it never ends
+            if !linkFromNote { link = nil }
         } else if pageLoaded || (wasWanted && !wanted) {
             // The link the pointer was on is gone with its page; what the reader pinned stays
             if !linkFromNote { forgetPageLink() }

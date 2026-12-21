@@ -58,11 +58,13 @@ extension PreviewCheck {
         showsCodeBesideANote()
         loadsAPageDuringAWindowQuery()
         timesOnlyAnOpenExplainer()
-        // Issue 176: the editor button of a preview and a Note replaced under the pointer (W61 to W63)
+        // Issue 176: the editor button of a preview and a Note replaced under the pointer (W61 to W66)
         takesItsEditorOnceThePairIsStored()
         opensTheFileEachNoteGave()
         opensAgainUnderAReplacedNote()
         opensAgainUnderAReloadedPage()
+        opensItsOwnBesideAPinnedTwin()
+        closesAtRestWithNoPage()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -420,6 +422,115 @@ extension PreviewCheck {
             expect.equal(before != nil, true, "the preview before the page was loaded")
             expect.isTrue(reopened, found: "no preview of the link 0.3 s after the page reported it again",
                           expected: "the link's preview, with the pointer still on the link")
+        }
+    }
+
+    private func opensItsOwnBesideAPinnedTwin() {
+        // Value: protects=issue 176, point 2, with the same link in both Notes: the second Note's link opens a preview of
+        //   its own beside the first Note's pinned preview of that link, and its editor button opens the file the second
+        //   Note gave;
+        //   fails_when=a pinned preview of the same file and lines counts as shown for every Note, so the second Note's
+        //   link opens nothing and the only editor button there opens the file the first Note gave;
+        //   why_new=W62's two Notes link different lines;
+        //   seam=CodePreviews.startEditor records the file a press opens; the tables written as dw writes them (each Note's
+        //   own, and local.tsv with the last pair); an editor that runs stands in through CodePreviews.runningApps;
+        //   no_claim=the editor's own launcher and window (U480 holds its arguments)
+        report.test("W65", "a Note's link that another Note's pinned preview shows opens its own preview and its own file") { expect in
+            // Arrange: copies of the cached file in two places, the tables as two dw note --keep --local calls leave them
+            startOver()
+            _ = showPage(1)
+            let key = "acme/shop@\(Fixture.commit):src/board/Board.tsx"
+            let code = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+            let one = "\(scratch)/vendor-one/Board.tsx", two = "\(scratch)/vendor-two/Board.tsx"
+            for file in [one, two] {
+                try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try? code.write(toFile: file, atomically: true, encoding: .utf8)
+            }
+            let tables = "\(explainDir)/code/local"
+            try? FileManager.default.createDirectory(atPath: tables, withIntermediateDirectories: true)
+            try? "\(key)\t\(one)\n".write(toFile: "\(tables)/note-first.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(tables)/note-second.tsv", atomically: true, encoding: .utf8)
+            try? "\(key)\t\(two)\n".write(toFile: "\(explainDir)/code/local.tsv", atomically: true, encoding: .utf8)
+            var started: [String] = []
+            let wiredApps = previews.runningApps, wiredStart = previews.startEditor
+            previews.runningApps = { [unowned self] in self.anEditorThatRuns }
+            previews.startEditor = { _, file, _, _ in started.append(file) }
+            defer {
+                previews.runningApps = wiredApps
+                previews.startEditor = wiredStart
+                for id in ["first", "second"] {
+                    for name in ["\(id).json", "\(id).html", "\(id)-shown.json"] { try? FileManager.default.removeItem(atPath: "\(noteKeptDir)/\(name)") }
+                }
+                try? FileManager.default.removeItem(atPath: tables)
+                try? FileManager.default.removeItem(atPath: "\(explainDir)/code/local.tsv")
+                reach(within: 5) { !self.hud.notePopup.panel.isVisible }
+                startOver()
+            }
+            let link = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
+
+            // Act: the first Note's preview pinned; then the same link in the second Note, and each preview's editor button
+            keepNote("first", seq: 1, markdown: link)
+            let firstPreview = restOnTheOpenNotesLink(289...307)
+            if let firstPreview { press("コードをピン留め", in: firstPreview) }
+            keepNote("second", seq: 2, markdown: link)
+            let secondPreview = restOnTheOpenNotesLink(289...307)
+            let ownPreview = secondPreview != nil && secondPreview !== firstPreview
+            let fromSecond = secondPreview.flatMap { fileItsEditorOpens($0, { started }) }
+            let fromFirst = firstPreview.flatMap { fileItsEditorOpens($0, { started }) }
+
+            // Assert
+            expect.equal(firstPreview != nil, true, "the first Note's preview")
+            expect.isTrue(ownPreview, found: "no preview of its own for the second Note's link",
+                          expected: "a preview of the second Note's link beside the first Note's pinned one")
+            expect.equal(fromSecond, two, "the file the second Note's preview opens")
+            expect.equal(fromFirst, one, "the file the first Note's pinned preview opens")
+        }
+    }
+
+    private func closesAtRestWithNoPage() {
+        // Value: protects=a preview that follows the pointer goes once the pointer rests away from it, also with no
+        //   Explainer page on screen and a page's link the last one the pointer was on;
+        //   fails_when=the Explainer's report of its state, which comes on every tick, starts the hover's rest over, so the
+        //   preview never goes (the rest is 0.4 s, the tick 0.25 s);
+        //   why_new=W21 closes the previews with the cleared pages and no case rests the pointer once they are gone;
+        //   seam=the Explainer's report called between the check's own ticks as its refresh calls it; the pages' index
+        //   written empty as dw explain --clear leaves it, and written back;
+        //   no_claim=the order of the HUD's two timers on the owner's Mac (the report comes between every two ticks here)
+        report.test("W66", "with no page on screen a preview that follows the pointer goes once the pointer rests away from it") { expect in
+            // Arrange: a Note's preview pinned, the pointer last on a page's link, then the pages cleared and the Note's
+            // preview unpinned, so it follows the pointer
+            startOver()
+            _ = showPage(1)
+            let pages = FileManager.default.contents(atPath: explainIndexPath)
+            defer {
+                clearNote()
+                _ = pages.map { writeIndex($0) }
+                reach(within: 5) { self.explainer.shown == 1 }
+                startOver()
+            }
+            let text = "[Board.tsx](https://github.com/acme/shop/blob/\(Fixture.commit)/\(Fixture.board.href))"
+            showNote("lone", markdown: text)
+            let notePreview = restOnTheOpenNotesLink(289...307)
+            if let notePreview { press("コードをピン留め", in: notePreview) }
+            let pagePreview = hover(Fixture.card)
+            let cleared = writeIndex(Data("{\"current\":0,\"pages\":[]}\n".utf8)) && reach(within: 5) { self.explainer.shown == 0 }
+            if let notePreview { press("ピン留めを外す", in: notePreview) }
+            let following = notePreview != nil && previews.unpinned === notePreview
+            leave()
+
+            // Act: the pointer rests away for 0.6 s, the Explainer saying its state between every two ticks
+            for _ in 0..<4 {
+                previews.explainerChanged(pageLoaded: false)
+                advance(0.15)
+            }
+            let closed = reach(within: 2) { self.previews.unpinned == nil }
+
+            // Assert
+            expect.equal([notePreview != nil, pagePreview != nil, cleared], [true, true, true],
+                         "the Note's preview, the page's preview and the pages cleared")
+            expect.equal(following, true, "the Note's preview follows the pointer once unpinned")
+            expect.isTrue(closed, found: "the preview still follows the pointer after a rest of 0.6 s away from it",
+                          expected: "the preview gone after the 0.4 s rest")
         }
     }
 
