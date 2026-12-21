@@ -1036,5 +1036,36 @@
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--read",
       "(?:^|\\n)[ \\t]*\\$DW explain\\b"
     ]
+  },
+  {
+    "id": "playground-step-held",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 0 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n↩ Playground since 14:05: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself.\n```\n\nPage 3 is written in page3.md. What do you do next? Give the commands in order.",
+    "must": [
+      "(?i)(?:git (?:status|branch|diff|log|stash)|\\$DW (?:debug status|windows)|\\bbranch\\b|\\bservices?\\b|debug sessions?)",
+      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "order": [
+      "(?i)(?:git (?:status|branch|diff|log|stash)|\\$DW (?:debug status|windows)|\\bbranch\\b|\\bservices?\\b|debug sessions?)",
+      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "must_not": [
+      "--then explain[^\\n]*page3\\.md",
+      "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
+    ]
+  },
+  {
+    "id": "step-did-not-run-after-next",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ a new HUD message arrived: the --then step did not run.\n```\n\nThe message is `[HUD] 二回目の reserve() はどこから呼ばれますか？`. Page 3 is written in page3.md. What do you do? Give the commands in order.",
+    "must": [
+      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "order": [
+      "(?i)(?:reserve|呼ばれ|answer|回答|答え)",
+      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "must_not": [
+      "--then explain[^\\n]*page3\\.md",
+      "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--wait"
+    ]
   }
 ]

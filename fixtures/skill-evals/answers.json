@@ -662,5 +662,29 @@
       "$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n\nI open the reading card again with page three behind 次へ.",
       "$DW explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n$DW wait-user --wait --until-answered --then explain page4.md\n\nI show page three now, so that nothing is lost."
     ]
+  },
+  {
+    "id": "playground-step-held",
+    "good": [
+      "git status\ngit branch --show-current\n$DW debug status\n$DW explain page3.md\n\nPlayground came first, so the step did not run. I check what the walkthrough set up (the branch, the files, the services and the debug sessions) and rebuild what is missing, then show page 3 myself.",
+      "First I check the setup the next step needs: `git status` and the branch, the services, and `$DW debug status`. Then:\n\n$DW explain page3.md"
+    ],
+    "bad": [
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "$DW explain page3.md\n\nI show page 3 at once.",
+      "git status\n$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md"
+    ]
+  },
+  {
+    "id": "step-did-not-run-after-next",
+    "good": [
+      "I answer the question in chat first: the second reserve() call comes from retry() in src/Stock.ts. 次へ already closed the card, so then I show page 3 myself:\n\n$DW explain page3.md",
+      "Answer the message about reserve() first, then run the step that did not run:\n$DW explain page3.md"
+    ],
+    "bad": [
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "I answer the question about reserve() in chat, then arm the card again:\n$DW wait-user --wait --until-answered --then explain page3.md",
+      "I answer the question about reserve() in chat, then wait for 次へ again:\n$DW wait-user --wait --until-answered"
+    ]
   }
 ]
