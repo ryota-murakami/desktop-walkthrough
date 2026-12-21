@@ -1,8 +1,8 @@
-# sync	0039e97543ae
+# sync	d1538ad0d828
 scripts/dw	fn:cmd_explain	34af96937806a966
 scripts/dw	fn:explain_build	c11a0e061f92b156
-scripts/dw	fn:record_page	10742c673c60d5df
-scripts/dw	fn:record_clear	a35bc6a497480cf4
+scripts/dw	fn:record_page	c15fc448e5c4c078
+scripts/dw	fn:record_clear	deb19fc1e2df05ef
 scripts/dw	fn:hold_lock	f06f17bbc7c6ad12
 scripts/dw	fn:release_lock	d657b30fe222a762
 explainer/page.html	line:type: 'rendered'	049250e0ff870f26
