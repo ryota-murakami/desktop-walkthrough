@@ -287,8 +287,9 @@ private_names() {
   fi
   paths=$(NAMES="$tmp/names" perl -MEncode -ne "$named"' chomp; $count++ if named($_); END { print $count + 0 }' \
     "$tmp/paths")
-  # The paths are counted, with a command that lists them from the same list in the owner's own shell
-  [ "$paths" = 0 ] || printf '%s\n' "tracked paths that hold a name: $paths (not printed, so this output holds no name; to list them: git -C '$root' -c core.quotePath=false ls-files | grep -iF -f <(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' '$list'))" >> "$tmp/found"
+  # The paths are counted, with a command that lists them from the same list in the owner's own shell, in any folder:
+  # it names the tree by its absolute path (scripts/check gives '.')
+  [ "$paths" = 0 ] || printf '%s\n' "tracked paths that hold a name: $paths (not printed, so this output holds no name; to list them: git -C '$(cd "$root" && pwd)' -c core.quotePath=false ls-files | grep -iF -f <(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' '$list'))" >> "$tmp/found"
   # Every commit since the base: its message and every line of its diff (a merge's against its first parent)
   if fork=$(git -C "$root" merge-base HEAD "$base" 2> /dev/null); then
     if ! git -C "$root" log --no-color --no-ext-diff -p --diff-merges=first-parent --format='%x01%h%n%B' "$fork..HEAD" > "$tmp/log"; then

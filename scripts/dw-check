@@ -68,11 +68,19 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   echo "dw-check: could not make a scratch folder" >&2
   exit 1
 fi
-# Pages a case made immutable (chflags uchg) are made removable again first
-trap 'chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
+# At the end: a stand-in named StatusHUD that a case ended early left running (gui_hud_pid and gui_stray_pid name only
+# stand-ins still running), then the scratch folder; pages a case made immutable (chflags uchg) are made removable
+# again first
+end_check() {
+  local pid
+  for pid in ${gui_hud_pid:-} ${gui_stray_pid:-}; do kill "$pid" 2>/dev/null; done
+  chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"
+}
+trap end_check EXIT
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config" DW_CHECK_SEEN="$scratch/seen-input.json"
 # A GUI check a case starts takes a lock of the run's own and never waits for it (issue 205): a GUI check on this
-# desktop meanwhile neither blocks a case nor is blocked by one
+# desktop meanwhile neither blocks a case nor is blocked by one. The one case that starts processes named StatusHUD
+# holds this desktop's own lock while they run, so a GUI check started then waits for it instead of stopping on them
 export DW_GUI_LOCK_FILE="$scratch/gui.lock" DW_GUI_LOCK_WAIT=0
 RECORDS="$DW_CONFIG/walkthroughs"
 mkdir -p "$DW_HOME" "$RECORDS"
@@ -15256,6 +15264,23 @@ else
   fail "private_names with a list that holds no name: '$names_none'"
 fi
 
+# Value: protects=issue 204: the command the step gives for the tracked paths that hold a name lists them from any
+#   folder: it names the tree by its absolute path, also when the tree is given as '.', as scripts/check gives it;
+#   fails_when=the command names the tree as given: run from another folder, it lists that folder's files, or none;
+#   seam=private_names cut out of scripts/check (names_lint) over the case's repository, run from inside it with the
+#   tree '.'; its command run by names_listed from this checkout;
+#   no_claim=a tree whose path holds a single quote
+# Act: the step from inside the repository with the tree '.', then its command from this checkout
+names_dot=$(cd "$names_repo" && names_lint . "$scratch/names.txt" "$names_base")
+names_dot_listed=$(names_listed "$names_dot")
+# Assert
+if [[ "$names_dot" == *"$(names_paths_line "$names_repo" "$scratch/names.txt" 1)"* ]] \
+  && [ "$names_dot_listed" = "dir-Acme-Secret/f.txt" ]; then
+  pass "the command the private-names step gives lists the paths that hold a name from any folder, also for a tree given as ."
+else
+  fail "private_names with the tree '.': '$names_dot' / its command, run from this checkout: '$names_dot_listed'"
+fi
+
 # Value: protects=issue 204: the step prints no name in two more ways: git grep names on standard error a tracked
 #   file it cannot read, path and all, and goes on; and a path can hold a name whose capital is outside ASCII in its
 #   other letter case. A file it cannot read fails the step; letter case is set aside as Unicode sets it aside, in
@@ -17082,8 +17107,20 @@ gui_run_by_hand() {
   (PATH="$gui_case/bin:$PATH" HOME="$gui_case/home" DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=0 \
     within_seconds 60 env -u DW_HOME -u DW_CONFIG "$DW_SKILL_DIR/scripts/$script" "$@" 2>&1; printf 'exit %s' "$?")
 }
-if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD > /dev/null 2>&1; then
-  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none (the four run only for the console's user, and this case needs no other StatusHUD)"
+# The stand-ins below are named StatusHUD, and a real GUI check of this desktop stops on such a process: the case
+# holds this desktop's own GUI lock (scripts/gui-lock's file, on fd 18, with a holder line) while they run, so such a
+# check waits for the case; while another run holds that lock the case is not checked
+gui_desk_lock="/tmp/desktop-walkthrough-gui-$(id -u).lock"
+gui_desk=held
+if [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && ! pgrep -x StatusHUD > /dev/null 2>&1 \
+  && exec 18>> "$gui_desk_lock" \
+  && perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 2; flock($held, LOCK_EX | LOCK_NB) or exit 1'; then
+  printf 'dw-check (pid %s, since %s, in %s)\n' "$$" "$(date '+%H:%M:%S')" "$PWD" > "$gui_desk_lock"
+  gui_desk=taken
+fi
+if [ "$gui_desk" != taken ]; then
+  exec 18>&-
+  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none (the four run only for the console's user, and this case needs no other StatusHUD and this desktop's GUI lock free)"
 else
   mkdir -p "$gui_case/home"
   rm -f "$gui_case/swiftc-calls"
@@ -17110,6 +17147,8 @@ else
   gui_stray_bench=$(gui_run_by_hand dw-bench --runs 1 --out "$gui_case/bench-stray-out")
   kill "$gui_stray_pid" 2> /dev/null
   gui_wait_gone "$gui_stray_pid"
+  # The stand-ins named StatusHUD are gone: this desktop's lock goes back
+  exec 18>&-
   # Assert: beside the HUD that holds the lock, each names dw-bench; beside the one that holds none, each stops on it;
   # no compiler called and no results folder
   gui_stray_s0="S0 live-hud: a StatusHUD process is running (process $gui_stray_pid), expected no live HUD before"
@@ -17127,6 +17166,9 @@ else
   else
     fail "a GUI check beside a StatusHUD (pgrep saw the holder: $gui_hud_named, the other: $gui_stray_named): holding the lock: hud-preview-pointer-check '$gui_hud_pointer' / hud-mirror-pointer-check '$gui_hud_mirror' / hud-typing-bench '$gui_hud_typing' / dw-bench '$gui_hud_bench'; holding none: hud-preview-pointer-check '$gui_stray_pointer' / hud-mirror-pointer-check '$gui_stray_mirror' / hud-typing-bench '$gui_stray_typing' / dw-bench '$gui_stray_bench' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
   fi
+  # The case's stand-ins are gone: the EXIT trap has none of them to end
+  gui_hud_pid=
+  gui_stray_pid=
 fi
 
 # Value: protects=issue 205: a lock never outlives its run: a holder killed with SIGKILL leaves the next run free to
