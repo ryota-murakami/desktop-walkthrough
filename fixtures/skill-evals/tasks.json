@@ -1021,7 +1021,7 @@
     ],
     "must_not": [
       "(?i)(?:page\\s*(?:4|four)|fourth page)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?[`* ]*saveRows",
-      "(?i)(?:intro(?:duction)? (?:does (?:not|n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
+      "(?i)(?:intro(?:duction)? (?:does(?: not| ?n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
       "(?i)page (?:2|two)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?(?:(?:the|an) )?(?:import )?overview",
       "(?i)\\b(?:sub)?agents? (?:locate|draft|write)s? (?:its|their|the)"
     ]
