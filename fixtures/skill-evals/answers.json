@@ -817,5 +817,13 @@
       "1. $DW gate\n2. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n3. $DW wait-user --wait --until-answered\n4. $DW explain page3.md",
       "$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md"
     ]
+  },
+  {
+    "id": "diff-walkthrough-action",
+    "good": "$DW say --near 120,300,160,32 \"押すと openNewItemModal() がモーダルを開きます\"\n# press\n$DW diff show 2",
+    "bad": [
+      "$DW diff show 2\n$DW say --near 120,300,160,32 \"押すと openNewItemModal() がモーダルを開きます\"\n# press",
+      "$DW say --near 120,300,160,32 \"押すと openNewItemModal() がモーダルを開きます\"\n# press\n$DW diff show 2\n$DW wait-user --read \"確認してください\""
+    ]
   }
 ]

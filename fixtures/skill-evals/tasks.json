@@ -1129,5 +1129,17 @@
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
     ]
+  },
+  {
+    "id": "diff-walkthrough-action",
+    "prompt": "A Diff Walkthrough of https://github.com/acme/shop/pull/42 runs. `$DW diff open` has kept five actions, the user has approved the demonstration, and the app's window w-3 stands beside the Explainer. Action 2 is a press on 「＋ 商品を追加」, whose button is in view at 120,300,160,32; it calls openNewItemModal(). Write only the commands for action 2, in order, each on its own line, with a comment line `# press` where you press the button in the app.",
+    "must": [
+      "say --near 120,300,160,32 [\\s\\S]*# press[\\s\\S]*diff show 2"
+    ],
+    "must_not": [
+      "diff open",
+      "wait-user",
+      "explain "
+    ]
   }
 ]
