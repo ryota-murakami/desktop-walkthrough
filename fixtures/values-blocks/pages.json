@@ -1,0 +1,501 @@
+[
+  {
+    "name": "values right under their code block, its last row too",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "```values",
+      "source: run",
+      "1: total = 4200",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": []
+  },
+  {
+    "name": "a row past the end of the code block",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "4: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: row 4 is past the block's 3 rows"
+    ]
+  },
+  {
+    "name": "a paragraph between the code block and its values",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "The coupon is taken off last.",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "values after a code link, without the @ line",
+    "page": [
+      "[`checkout()`](https://github.com/acme/shop/blob/main/src/cart/checkout.ts#L14) adds it up.",
+      "",
+      "```values",
+      "source: run",
+      "14: total = 4200",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "values after a code link, with the @ line",
+    "page": [
+      "[`checkout()`](https://github.com/acme/shop/blob/main/src/cart/checkout.ts#L14) adds it up.",
+      "",
+      "```values",
+      "@ https://github.com/acme/shop/blob/main/src/cart/checkout.ts",
+      "source: run",
+      "14: total = 4200",
+      "```"
+    ],
+    "problems": []
+  },
+  {
+    "name": "values at the start of the page",
+    "page": [
+      "```values",
+      "source: run",
+      "1: total = 4200",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "a second values block, and one for a code link, under one code block",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "```values",
+      "source: run",
+      "1: total = 4200",
+      "```",
+      "",
+      "```values",
+      "@ https://github.com/acme/shop/blob/main/src/cart/checkout.ts",
+      "source: run",
+      "90: total = 4200",
+      "```",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "5: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: row 5 is past the block's 3 rows"
+    ]
+  },
+  {
+    "name": "one empty row at the end of a code block is no row",
+    "page": [
+      "```ts",
+      "const total = 1",
+      "const paid = 2",
+      "",
+      "```",
+      "```values",
+      "source: run",
+      "2: paid = 2",
+      "3: paid = 2",
+      "```"
+    ],
+    "problems": [
+      "values: row 3 is past the block's 2 rows"
+    ]
+  },
+  {
+    "name": "an empty code block has no row",
+    "page": [
+      "```ts",
+      "```",
+      "```values",
+      "source: run",
+      "1: total = 4200",
+      "```"
+    ],
+    "problems": [
+      "values: row 1 is past the block's 0 rows"
+    ]
+  },
+  {
+    "name": "a longer fence holds shorter ones as its rows",
+    "page": [
+      "````md",
+      "```ts",
+      "const total = 1",
+      "```",
+      "````",
+      "```values",
+      "source: example",
+      "3: x",
+      "4: y",
+      "```"
+    ],
+    "problems": [
+      "values: row 4 is past the block's 3 rows"
+    ]
+  },
+  {
+    "name": "a tilde fence holds a backtick fence, and its closing fence may be longer",
+    "page": [
+      "~~~md",
+      "```values",
+      "4: not a block of values",
+      "```",
+      "~~~~~",
+      "~~~values",
+      "source: example",
+      "3: x",
+      "4: y",
+      "~~~"
+    ],
+    "problems": [
+      "values: row 4 is past the block's 3 rows"
+    ]
+  },
+  {
+    "name": "a page that shows how a values block is written",
+    "page": [
+      "````md",
+      "```values",
+      "9: total",
+      "```",
+      "````",
+      "",
+      "That is the form."
+    ],
+    "problems": []
+  },
+  {
+    "name": "a code block and its values inside one list item",
+    "page": [
+      "1. Add it up:",
+      "",
+      "   ```ts",
+      "   const total = price * count",
+      "   const paid = total - coupon",
+      "   return paid",
+      "   ```",
+      "",
+      "   ```values",
+      "   source: run",
+      "   3: paid = 3780",
+      "   4: paid = 3780",
+      "   ```",
+      "2. Pay."
+    ],
+    "problems": [
+      "values: row 4 is past the block's 3 rows"
+    ]
+  },
+  {
+    "name": "a code block inside a list item, its values after the list",
+    "page": [
+      "- Add it up:",
+      "",
+      "  ```ts",
+      "  const total = price * count",
+      "  const paid = total - coupon",
+      "  return paid",
+      "  ```",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "values under the words of a list item",
+    "page": [
+      "- The total is 4200.",
+      "",
+      "  ```values",
+      "  source: run",
+      "  1: total = 4200",
+      "  ```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "values under a diagram",
+    "page": [
+      "```mermaid",
+      "flowchart LR",
+      "  a --> b",
+      "```",
+      "```values",
+      "source: run",
+      "1: total = 4200",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "values under a recorded log",
+    "page": [
+      "```record",
+      "[1] POST /orders",
+      "```",
+      "```values",
+      "source: run",
+      "1: total = 4200",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "rows of another form, row 0 and no source line",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "```values",
+      "1: total = 4200",
+      "0: total",
+      "2 paid",
+      "2：paid",
+      "2:paid",
+      "```"
+    ],
+    "problems": [
+      "values: row 0 is not a row (rows count from 1)",
+      "values: line 3 is not \"<row>: <text>\"",
+      "values: line 4 is not \"<row>: <text>\"",
+      "values: line 5 is not \"<row>: <text>\"",
+      "values: no source line (source: run | test | example)"
+    ]
+  },
+  {
+    "name": "an @ line that names no file on GitHub",
+    "page": [
+      "The total.",
+      "",
+      "```values",
+      "@ src/cart/checkout.ts",
+      "source: run",
+      "14: total = 4200",
+      "```"
+    ],
+    "problems": [
+      "values: \"@ src/cart/checkout.ts\" is not a GitHub blob URL"
+    ]
+  },
+  {
+    "name": "a block for the Handout between the code block and its values",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "<!-- handout-only -->",
+      "See the screenshot.",
+      "<!-- /handout-only -->",
+      "",
+      "```values",
+      "source: run",
+      "4: paid = 3780",
+      "```"
+    ],
+    "shown": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "",
+      "```values",
+      "source: run",
+      "4: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: row 4 is past the block's 3 rows"
+    ]
+  },
+  {
+    "name": "the code block and its values in a part for the HUD",
+    "page": [
+      "<!-- hud-only -->",
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```",
+      "<!-- /hud-only -->"
+    ],
+    "shown": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": []
+  },
+  {
+    "name": "a page with Windows line ends",
+    "page": [
+      "```ts\r",
+      "const total = price * count\r",
+      "const paid = total - coupon\r",
+      "return paid\r",
+      "```\r",
+      "```values\r",
+      "source: run\r",
+      "3: paid = 3780\r",
+      "4: paid = 3780\r",
+      "```\r"
+    ],
+    "shown": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "4: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: row 4 is past the block's 3 rows"
+    ]
+  },
+  {
+    "name": "words in a list item between its code block and its values, which the page passes over",
+    "page": [
+      "- Add it up:",
+      "  ```ts",
+      "  const total = price * count",
+      "  const paid = total - coupon",
+      "  return paid",
+      "  ```",
+      "  The coupon is taken off last.",
+      "  ```values",
+      "  source: run",
+      "  3: paid = 3780",
+      "  ```"
+    ],
+    "problems": [],
+    "dw": "lets it pass"
+  },
+  {
+    "name": "a comment between the code block and its values, which the page passes over",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "<!-- the coupon comes last -->",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": [],
+    "dw": "lets it pass"
+  },
+  {
+    "name": "a code block written with four spaces",
+    "page": [
+      "The sum:",
+      "",
+      "    const total = price * count",
+      "",
+      "```values",
+      "source: run",
+      "1: total = 4200",
+      "```"
+    ],
+    "problems": [],
+    "dw": "lets it pass"
+  },
+  {
+    "name": "values alone in a part that opens with a click",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "<details>",
+      "<summary>Values</summary>",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```",
+      "",
+      "</details>"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ],
+    "dw": "lets it pass"
+  }
+]

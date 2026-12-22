@@ -4321,8 +4321,8 @@ STEP
       local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in|\
       note-match|pause-option-name|note-progress|note-relative-missing|note-keep-step|note-first-alone|note-first-replace|\
       note-replace-alone|note-place-alone|note-planned-alone|note-replace-form|note-anchor-form|note-width-form|\
-      note-planned-replace)
-      local command=(front Safari)
+      note-planned-replace|explain-values|explain-values-file)
+      local command=(front Safari) input=/dev/null
       case "$action" in
         clear) command=(explain --clear) ;;
         code) command=(note read.md --code a.ts:3 --in w-9) ;;
@@ -4418,8 +4418,20 @@ STEP
         #   seam=none;
         #   no_claim=a name with white space from the working folder, which is the Note's text (note-text-md-line)
         note-relative-missing) command=(note dw-check-missing-note.md --title 次) ;;
+        # Value: protects=issue 80: a prepared page whose values blocks the page would report as wrong is refused before
+        #   its card, on standard input (as the agent gives it) and as a file, with the page's own words and what to do;
+        #   fails_when=the page is read only at 次へ: it comes up wrong before the user, and the agent needs another
+        #   half a minute to mend it (four of twelve prepared pages in the bench's sessions);
+        #   why_new=the rows above refuse a step by its words, never by what its page holds;
+        #   seam=none;
+        #   no_claim=which pages are wrong (the table of fixtures/values-blocks/pages.json, below)
+        explain-values|explain-values-file)
+          printf '%s\n' '# 合計' '' '```ts' 'const total = 1' 'const paid = 2' '```' '```values' 'source: run' '3: paid = 2' '```' '' \
+            '支払いの合計です。' '' '```values' 'source: run' '1: total = 1' '```' > "$next/wrong.md"
+          command=(explain - --title 合計); input="$next/wrong.md"
+          if [ "$action" = explain-values-file ]; then command=(explain "$next/wrong.md"); input=/dev/null; fi ;;
       esac
-      DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
+      DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1 <"$input"
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
       # Value: protects=issue 172: the Fix line before the card offers the step's text inline only for a refusal of its
       #   source (none, or its file is not there); a refusal of another of its words (an option's value, a --local
@@ -4436,6 +4448,9 @@ STEP
           note-first-alone|note-first-replace|note-replace-alone|note-place-alone|note-planned-alone|note-replace-form|\
           note-anchor-form|note-width-form|note-planned-replace)
           grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
+        explain-values|explain-values-file)
+          [ "$(grep '^  - ' "$next/out")" = "  - values: row 3 is past the block's 2 rows"$'\n''  - values: no code block before it' ] &&
+            grep -q '^Fix: correct the page' "$next/out" ;;
         *) grep -q 'Fix:' "$next/out" ;;
       esac
       return ;;
@@ -4445,7 +4460,7 @@ STEP
   local -x DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2
   local wait_for_press=(scripts/dw wait-user --read read --then)
   case "$action" in
-    note-heredoc|explain-pipe|title-dash|pause-input|stop-read|explain-title) touch "$next/read-input" ;;
+    note-heredoc|explain-pipe|explain-heredoc|title-dash|pause-input|stop-read|explain-title) touch "$next/read-input" ;;
   esac
   case "$action" in
     note-heredoc)
@@ -4456,6 +4471,24 @@ NOTE
       ;;
     explain-pipe)
       printf '# A page\n\n次へ' | "${wait_for_press[@]}" explain --title "a page" - >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 80: the page that dw read on standard input before the card opened reaches its step whole;
+    #   fails_when=the look at the page's values blocks takes the text off standard input: 次へ shows an empty page;
+    #   why_new=explain-pipe's text comes through a pipe, which that look leaves alone;
+    #   seam=none;
+    #   no_claim=what the page shows (a stand-in runs the step)
+    explain-heredoc)
+      "${wait_for_press[@]}" explain - >"$next/out" 2>&1 <<'PAGE' &
+# 合計
+
+```ts
+const total = 1
+```
+```values
+source: run
+1: total = 1
+```
+PAGE
+      ;;
     title-dash)
       "${wait_for_press[@]}" note "a Note" --title - <<<"unrelated" >"$next/out" 2>&1 & ;;
     pause-input)
@@ -4666,6 +4699,9 @@ NOTE
     failed) [ "$status" = 1 ] && grep -q '✅ 次へ' "$next/out" && grep -q 'the --then step ended with 1' "$next/out" ;;
     note-heredoc) [ "$status" = 0 ] && printf '%s\n' 'one; two' '  $three' | cmp -s - "$next/input" ;;
     explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" ;;
+    explain-heredoc)
+      [ "$status" = 0 ] && printf '%s\n' '# 合計' '' '```ts' 'const total = 1' '```' '```values' 'source: run' '1: total = 1' '```' |
+        cmp -s - "$next/input" ;;
     title-dash|pause-input) [ "$status" = 0 ] && [ -f "$next/input" ] && [ ! -s "$next/input" ] ;;
     title-option) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two\n--title\n--show' ] ;;
     explain-title) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'explain\n--title\n--hide\n-' ] && [ "$(cat "$next/input")" = '# A page' ] ;;
@@ -4740,7 +4776,8 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2' \
   'note-match 2' 'explain-gone 2' 'pause-gone 2' 'note-keep-step 2' 'note-first-alone 2' 'note-first-replace 2' \
   'note-replace-alone 2' 'note-place-alone 2' 'note-planned-alone 2' 'note-replace-form 2' 'note-anchor-form 2' \
-  'note-width-form 2' 'note-planned-replace 2' 'note-keep 0' 'note-step-first 0'; do
+  'note-width-form 2' 'note-planned-replace 2' 'note-keep 0' 'note-step-first 0' 'explain-values 2' 'explain-values-file 2' \
+  'explain-heredoc 0'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
@@ -4770,6 +4807,45 @@ for then_kind in explain pause; do
   done
 done
 then_kind=""
+
+# Value: protects=issue 80: dw judges the values blocks of a prepared page as the page itself does (prepared_page_check):
+#   the rows of one table (fixtures/values-blocks/pages.json, which packages/codepreview asks explainer/page.html too) are
+#   refused with the page's own words in the page's order, and a page that shows without a problem is never refused;
+#   fails_when=dw counts rows, ends a fence or finds the code block before a values block in another way than the page:
+#   a right page opens no card, or a wrong one comes up before the user;
+#   why_new=explain-values asks two faults of one page;
+#   seam=none: prepared_page_check on a file, and what explain_filter hands to the page;
+#   no_claim=a page of a form the table does not hold; where a row says that dw lets a page pass, the page may still
+#   report a problem at 次へ
+values_pages() {
+  local line status rows=0
+  while IFS= read -r line; do
+    rows=$((rows + 1))
+    # Arrange
+    jq -rj '.page | join("\n") + "\n"' <<< "$line" > "$DW_HOME/page.md"
+    jq -rj '(.shown // .page) | join("\n") + "\n"' <<< "$line" > "$DW_HOME/shown.md"
+    jq -r 'select(.dw == null) | .problems[] | "  - " + .' <<< "$line" > "$DW_HOME/expected"
+    # Act
+    prepared_page_check "$DW_HOME/page.md" > "$DW_HOME/said" 2>&1; status=$?
+    # Assert
+    if ! explain_filter hud "$DW_HOME/page.md" /dev/null | cmp -s - "$DW_HOME/shown.md"; then
+      echo "the page gets another text: $(jq -r .name <<< "$line")"
+    fi
+    if [ "$status" != "$([ -s "$DW_HOME/expected" ] && echo 2 || echo 0)" ] ||
+       ! grep '^  - ' "$DW_HOME/said" | cmp -s - "$DW_HOME/expected"; then
+      echo "$(jq -r .name <<< "$line") (exit $status): $(cat "$DW_HOME/said")"
+    fi
+  done < <(jq -c '.[]' fixtures/values-blocks/pages.json)
+  echo "$rows pages"
+}
+values_home="$scratch/values-pages"
+mkdir -p "$values_home"
+DW_HOME="$values_home" in_dw values_pages
+if [ "$out" = '26 pages' ]; then
+  pass "a prepared page is refused before its card for the faults of its values blocks that the page would report, in the page's words, and never without one"
+else
+  fail "the values blocks of a prepared page: $out"
+fi
 
 # Value: protects=issue 80: a page that 次へ runs after Playground gives way as it does without Playground, at the press and
 #   while it runs, and one that ends with a status of its own keeps it: the line "the --then step ran" is said of none of
