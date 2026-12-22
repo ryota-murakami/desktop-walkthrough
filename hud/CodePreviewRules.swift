@@ -382,7 +382,8 @@ struct CodeLinkFile: Equatable {
     /// may be on any branch.
     let isOnTheLinksBranch: Bool
 
-    /// Whether the folder has this commit checked out now: the lines of a link at it are then the file's own lines.
+    /// Whether the folder has this commit checked out now: the lines of a link at it are then the file's own lines, unless
+    /// the file has edits that are not committed ({@link codeEditorPlace}).
     func hasCheckedOut(_ commit: String) -> Bool { folder.flatMap(GitCheckout.init(folder:))?.commit == commit.lowercased() }
 }
 
@@ -465,9 +466,12 @@ struct CodeEditorPlace: Equatable {
 ///
 /// Why it exists: the file on this Mac can be another version than the link's. The linked rows are looked for in it, and the
 /// Status bar warns when they are not found. Without the code `dw` keeps there is nothing to look for: the link's own line is
-/// right in a folder that has the link's commit checked out, and a guess in any other (issue 215). A link to a whole file
-/// names no rows, so another version would open without a word: it is compared whole, unless its folder is on the
-/// link's branch, where a later version is what the reader works on (issue 216). Called by {@link CodePreviews.openEditor}.
+/// taken without a word in a folder that has the link's commit checked out, and is a guess in any other (issue 215). Edits of
+/// the file that are not committed can move the rows there too, and nothing says so: the HUD runs no git, and git's own files
+/// name the commit and not what was edited since. It lasts until `dw` has kept the code, and for good for a file it does not
+/// keep (over 1 MB). A link to a whole file names no rows, so another version would open without a word: it is compared whole,
+/// unless its folder is on the link's branch, where a later version is what the reader works on (issue 216). Called by
+/// {@link CodePreviews.openEditor}.
 ///
 /// @param kept - The file's text at the link's commit, as `dw` kept it; nil when it kept none.
 /// @param lines - The link's own lines; nil when it names none.

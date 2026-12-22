@@ -388,7 +388,7 @@ extension PreviewCheck {
         //   branch checked out, and dw has not run again, the first link opens GitHub (the clone has no such file) and the
         //   second opens the clone's version and says on the Status bar that it is another one; a link at the commit the
         //   worktree has checked out, whose code dw has not kept, opens at its own line without a word (issue 215: the line
-        //   is the right one); a preview that is open while dw writes the worktree's row takes its editor button then;
+        //   is the right one, as the file has no edits); a preview that is open while dw writes the worktree's row takes its editor button then;
         //   fails_when=dw and the HUD disagree on the form of a row (each of the other checks writes or reads the form by
         //   itself), dw writes no row for a commit the branch has left behind, the HUD opens the file of a worktree that is
         //   on another branch now, a whole file of another version opens without a word, a line that needs no warning gets

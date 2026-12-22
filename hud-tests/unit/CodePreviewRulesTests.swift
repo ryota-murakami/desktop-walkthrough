@@ -138,7 +138,8 @@ func codeLinkTests(_ report: TestReport) {
     //   fails_when=every click before dw has read the code warns, a line that is a guess gets no warning, or a whole file of
     //   another branch opens without a word;
     //   why_new=U481 holds where the rows are; nothing held when the reader is told;
-    //   seam=none; no_claim=what a folder has checked out (U502), and the bar that shows the words (W68, W71 and W74)
+    //   seam=none; no_claim=what a folder has checked out (U502), the bar that shows the words (W68, W71 and W74), and a warning
+    //   for edits that are not committed in a folder at the link's commit while no code is kept: there is none
     report.test("U503", "the Status bar says when the line an editor opens at, or a whole file's version, may not be the link's") { expect in
         // Arrange
         let kept = "a\nb\nc\nd\n", moved = "new\na\nb\nc\nd\n", changed = "a\nb\nchanged\nd\n"
