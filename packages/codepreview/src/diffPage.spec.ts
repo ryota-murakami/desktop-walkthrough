@@ -159,7 +159,9 @@ describe('Diff page', () => {
     const cut = diff(show({ files: [file({ above: 120, below: 1180 })] }))
     // Assert
     expect(tooLarge).toContain('大きすぎるため、GitHub がこのファイルの diff を返しません')
-    expect(picture).toContain('変わった行はありません（画像などのバイナリ、空のファイル、または権限だけの変更です）')
+    expect(picture).toContain(
+      '変わった行はありません（画像などのバイナリ、空のファイル、または権限だけの変更です）',
+    )
     expect(renamedText).toContain('OldModal.tsx → NewItemModal.tsx')
     expect(renamedText).toContain('名前だけの変更です：src/OldModal.tsx → src/NewItemModal.tsx')
     expect(cut).toContain('… 上の 120 行は GitHub で')
