@@ -685,7 +685,7 @@ fi
 #   seam=the git that plugin-update finds merges a file, and raises the version, right before it asks GitHub;
 #   no_claim=how soon GitHub names a merge
 git_doing_first "$scratch/late-merge" "-C\ $home/*\ ls-remote\ *" 'merge_file late.ts late; ( cd "$work" && scripts/plugin-version --push )'
-out=$(in_home PATH="$scratch/late-merge:$scratch/bin:$PATH" scripts/plugin-update 2>&1)
+out=$(in_home PATH="$scratch/late-merge:$scratch/bin:$PATH" DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1)
 code=$?
 new_version=$(main_version)
 new="$cache/$new_version"
@@ -723,7 +723,8 @@ fi
 #   5 s; no_claim=how long a real step takes
 stall_in "$scratch/stalled-update"
 endless=""
-for step in "plugin list" "marketplace update" "ls-remote" "plugin update"; do
+# Claude Code's refresh runs a git ls-remote of its own: plugin-update's is the one with the clone's folder before it
+for step in "plugin list" "marketplace update" "desktop-walkthrough ls-remote" "plugin update"; do
   began=$SECONDS
   out=$(in_home PATH="$scratch/stalled-update:$scratch/bin:$PATH" STALLED="$step" DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
   code=$?
@@ -743,12 +744,12 @@ fi
 #   fails_when=either ends with 0 or does not say what to do; seam=the bare repository moved away;
 #   no_claim=GitHub's own errors
 mv "$github" "$github.away"
-out=$(in_home scripts/plugin-update 2>&1)
+out=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
 unreachable=$?
 mv "$github.away" "$github"
 in_home claude plugin marketplace add "$checkout" > /dev/null 2>&1
 back=$(rows | jq -r .readFromFolder)
-from_folder=$(in_home scripts/plugin-update 2>&1)
+from_folder=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
 folder=$?
 if [ "$unreachable$folder" = 11 ] && [ "$back" = "$checkout" ] && grep -q "could not be refreshed" <<< "$out" &&
   grep -q "Fix: .*marketplace remove desktop-walkthrough" <<< "$from_folder"; then
