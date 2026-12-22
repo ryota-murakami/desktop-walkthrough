@@ -7483,7 +7483,6 @@ hud_sources_for() {
 # holds fd 5 then
 launch_hud() {
   local digest="" launched waited=0 other
-  prepare_assets
   # The dispatcher made it for every command: a process only for a caller that did not run through it
   [ -d "$DW_HOME/bin" ] || mkdir -p "$DW_HOME/bin"
   hold_lock "$DW_HOME/build.lock" 5 120 || return 3
@@ -7498,6 +7497,9 @@ launch_hud() {
     wait_hud_gone 30 "$other" || kill "${other:-$(cat "$DW_HOME/hud.pid" 2>/dev/null)}" 2>/dev/null
     rm -f "$DW_HOME/quit"
   fi
+  # Under the lock too: two checkouts' launches never render the sounds into one folder, or put a digest beside sounds
+  # that the other one rendered
+  prepare_assets
   # The one look at the program, under the lock: built here when it is not this checkout's (missing, of other sources,
   # or another checkout's dw put its own in place)
   if ! hud_current; then

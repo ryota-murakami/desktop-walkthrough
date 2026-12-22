@@ -15646,9 +15646,12 @@ fi
 #   B that looked while no HUD ran and copies its page after checkout A's HUD started leaves A's page in place; a
 #   program of checkout B put in place between A's hud_build and its launch is built again from A's sources before it
 #   starts, with A's page, and hud.sources names it; a second launch while the first HUD runs starts nothing and
-#   changes neither its page nor its heartbeat;
+#   changes neither its page nor its heartbeat; each launch puts its other pages and its sounds in place under that lock,
+#   and the second launch puts none;
 #   fails_when=sync_mirror_page copies without the lock a launch holds (B's page reaches A's HUD), launch_hud starts
-#   whatever program is in place after hud_build (B's program with A's page), or a launch starts a HUD while one runs;
+#   whatever program is in place after hud_build (B's program with A's page), a launch starts a HUD while one runs, or
+#   prepare_assets runs outside the lock (two checkouts render their sounds into one folder, and a digest lands beside
+#   the other one's sounds for good);
 #   seam=two scratch checkouts (page_checkout) with their pages and one Swift source each; stand-in programs that note
 #   which checkout they are and the page they start with; a cp of the case's own that waits in B's copy; B's program
 #   put in place right before A's launch takes build.lock; a swiftc of the case's own that builds A's stand-in;
@@ -15660,7 +15663,11 @@ mirror_lock_program() {
 mirror_page_race() {
   local launch_job checkout_b="$2"
   sleep() { command sleep "$@"; }
-  prepare_assets() { :; }
+  # Whether a launch holds build.lock while it prepares its assets, one line a call
+  prepare_assets() {
+    perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 1; print flock($f, LOCK_EX | LOCK_NB) ? "free\n" : "held\n"' \
+      "$DW_HOME/build.lock" >> "$DW_HOME/assets"
+  }
   swiftc() { mirror_lock_program A > "${!#}"; chmod +x "${!#}"; }
   eval "lock_as_dw() $(declare -f hold_lock | tail -n +2)"
   hold_lock() { [ "$1" != "$DW_HOME/build.lock" ] || [ "$3" = 0 ] || touch "$DW_HOME/launch-waits"; lock_as_dw "$@"; }
@@ -15701,7 +15708,7 @@ mirror_page_race() {
     "$( [ "$(cut -d' ' -f2 "$DW_HOME/hud.sources" 2>/dev/null)" = "$(SKILL_DIR="$1" hud_sources_digest)" ] && echo "A's digest" || echo 'another digest')"
   # Act: a second launch while that HUD runs
   ( SKILL_DIR="$1"; launch_hud > /dev/null 2>&1; echo "launch $?" > "$DW_HOME/launched" )
-  printf '%s|%s' "$(cat "$DW_HOME/launched")" "$(grep -c . "$DW_HOME/started")"
+  printf '%s|%s|%s' "$(cat "$DW_HOME/launched")" "$(grep -c . "$DW_HOME/started")" "$(tr '\n' ' ' < "$DW_HOME/assets")"
   quit_stand_in_hud "$DW_HOME"
 }
 mirror_a=$(page_checkout "$scratch/mirror-lock-a" 'the page of A' '// checkout A' 203701010000)
@@ -15710,8 +15717,8 @@ DW_HOME="$scratch/mirror-lock" in_dw mirror_page_race "$mirror_a" "$mirror_b"
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "the page of A|A the page of A |names the HUD
 launch 0|A the page of A |A's digest
-launch 0|1" ]; then
-  pass "a HUD starts with the Mirror's page of its own checkout: another checkout's late copy waits for the launch, another checkout's program put in place after the build is built again, and a second launch starts nothing"
+launch 0|1|held held " ]; then
+  pass "a HUD starts with the Mirror's page of its own checkout: another checkout's late copy waits for the launch, another checkout's program put in place after the build is built again, its other pages and sounds are put in place under the same lock, and a second launch starts nothing"
 else
   fail "the Mirror's page across checkouts at a launch (exit $code): '$out'"
 fi
