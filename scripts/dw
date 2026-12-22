@@ -6090,7 +6090,7 @@ cmd_explain() {
   trap 'rm -f "$DW_EXPLAIN_STAGED" "$DW_EXPLAIN_PROBLEMS" "$EXPLAIN_CODE_REPORT" ${DW_EXPLAIN_RENDERED:+"$DW_EXPLAIN_RENDERED"}' EXIT
   label="$src"; [ "$src" = /dev/stdin ] && label="(standard input)"
   # A source that cannot be read (its permissions) is no empty page: nothing changes
-  if ! cat "$src" > "$staged"; then
+  if ! cat < "$src" > "$staged"; then
     rm -f "$staged" "$problems"
     die "$label could not be read: nothing changed"
   fi

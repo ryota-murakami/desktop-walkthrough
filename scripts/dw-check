@@ -10877,6 +10877,23 @@ else
   fail "unreadable --page source (exit $code: $out): $(cat "$DW_HOME/explain/pages/001.md" 2>/dev/null)"
 fi
 
+# Value: protects=issue 80: dw explain shows a page's file called -n, and the page it takes the place of is not emptied;
+#   fails_when=dw hands the name to cat as a word: cat takes -n for an option and reads standard input, and an empty page
+#   replaces the one the user had, in the panel and in the record;
+#   why_new=every other case gives a path that begins with "/"; page_of_any_name holds the look before a prepared page's card;
+#   seam=none: cmd_explain in the page's folder, with nothing on standard input;
+#   no_claim=other commands of dw that take a file
+explain_dash_n() { cd "$scratch" && cmd_explain -n --page 1 < /dev/null; }
+printf '# 一枚目\n\n名前が -n のファイル\n' > "$scratch/-n"
+in_dw explain_dash_n
+# Assert (no HUD draws the page here, so dw ends with 3)
+if cmp -s "$DW_HOME/explain/pages/001.md" "$scratch/-n" && cmp -s "$dir"/pages/01-*.md "$scratch/-n"; then
+  pass "dw explain shows a page whose file is called -n, and leaves no empty page in the place of the one it replaces"
+else
+  fail "dw explain with a file called -n (exit $code: $out): $(cat "$DW_HOME/explain/pages/001.md" 2>/dev/null)"
+fi
+rm -f "$scratch/-n"
+
 # Every name a clear in that second could take is a file already: no archive folder can be made
 for tries in '' $(seq 1 99); do : > "$dir/pages/cleared-20261128-010000${tries:+-$tries}"; done
 in_dw fixed_clock cmd_explain --clear
