@@ -279,9 +279,10 @@ extension PreviewCheck {
     private func clicksALinkNoMoveReported() {
         // Value: protects=issue 218: a click on a link that came under a pointer at rest starts the editor although no move
         //   told the HUD of that link: right after a scroll (before the page reads the link again), after a page loaded and
-        //   after a Note came; and no preview opens over the editor afterwards, also not once the page reads the link again;
-        //   fails_when=the click is decided from the last pointer report alone and opens GitHub, or a press counts as the
-        //   pointer's arrival on the link and its preview opens 0.3 s later;
+        //   after a Note came; and no preview opens over the editor afterwards, also not once the page reads the link again, nor
+        //   when the page scrolls on a little under the pointer;
+        //   fails_when=the click is decided from the last pointer report alone and opens GitHub, a press counts as the
+        //   pointer's arrival on the link and its preview opens 0.3 s later, or the press is forgotten once the link moved;
         //   why_new=every case before moved the pointer onto the link and waited for the HUD to hold it;
         //   seam=the press and the release are handed to the web view in process; CodePreviews.runningApps lists PhpStorm
         //   alone; local.tsv names the kept Board.tsx with three rows added at its top; the check's clock steps the 0.3 s;
@@ -324,6 +325,10 @@ extension PreviewCheck {
                 if !heldAtTheClick { afterScroll = click(at: place, in: web) }
             }
             let previewsAfterScroll = previewsAfterwards()
+            // Act: the scroll goes on for 4 px after the click, and the pointer is still on the link
+            explainer.evaluate("window.scrollBy({ top: 4, behavior: 'instant' })")
+            let previewsAfterALateScroll = previewsAfterwards()
+            let stillOnTheLink = Fixture.middle.isThe(previews.link?.0)
             // Act: page 1 loads under the pointer, which does not move
             startOver()
             _ = showPage(1)
@@ -344,7 +349,8 @@ extension PreviewCheck {
             expect.equal(afterLoad, started(292), "what the click on the page that just loaded did")
             expect.equal(noteShown, true, "the Note showed")
             expect.equal(afterNote, started(292), "what the click in the Note that just came did")
-            expect.equal([previewsAfterScroll, previewsAfterLoad, previewsAfterNote], [0, 0, 0], "previews on screen after each click, with the pointer still on the link")
+            expect.equal(stillOnTheLink, true, "the pointer was still on the link once the page had scrolled on after the click")
+            expect.equal([previewsAfterScroll, previewsAfterALateScroll, previewsAfterLoad, previewsAfterNote], [0, 0, 0, 0], "previews on screen after the click that followed the scroll, once that scroll went on, and after the two other clicks, with the pointer still on the link")
         }
     }
 

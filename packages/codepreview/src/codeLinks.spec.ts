@@ -684,6 +684,45 @@ describe('a press names its link', () => {
     ])
   })
 
+  // Value: protects=issue 218: while the page scrolls a little after a press (the button still held, or the scroll goes on after
+  // the click), the pressed link stays a pressed one as long as the pointer is on it, so its preview does not open over the
+  // editor or under the held button; once the pointer left the link, it is an ordinary link again;
+  // fails_when=the report after the scroll names the link without the press (the HUD forgot the press with the link the scroll
+  // took back, and opens the preview 0.3 s later), or a pressed link never shows its preview again;
+  // why_new=the spec above ends at the click, before the page has read the link again; seam=none;
+  // no_claim=that the HUD opens no preview then (W72 of scripts/hud-preview-check)
+  test('a pressed link that a scroll moves under the pointer is still reported as pressed after the scroll, until the pointer leaves it', () => {
+    // Arrange: the press on the second link, which the scroll then moves 5 px up
+    vi.useFakeTimers()
+    const { anchors } = drawPage(TWO_CODE_LINKS_AND_A_PULL)
+    const codeLinks = startCodeLinks(post)
+    const link = anchors[1]
+    press(link, 310, 350)
+    document.elementFromPoint = () => link ?? null
+    if (link) link.getClientRects = () => [new DOMRect(300, 335, 60, 20)] as unknown as DOMRectList
+    posted = []
+
+    // Act
+    dispatchEvent(new Event('scroll'))
+    vi.advanceTimersByTime(350)
+    const afterTheScroll = [...posted]
+    posted = []
+    codeLinks.at()
+    codeLinks.at(310, 350)
+
+    // Assert
+    const reported = {
+      type: 'codeLink',
+      href: 'https://github.com/acme/shop/blob/main/src/b.ts#L2-L4',
+      rect: [300, 335, 60, 20],
+    }
+    expect(afterTheScroll).toEqual([
+      { type: 'codeLink', href: null },
+      { ...reported, pressed: true },
+    ])
+    expect(posted).toEqual([{ type: 'codeLink', href: null }, reported])
+  })
+
   // Value: protects=a press on a link the HUD was told of already is told again: the HUD has to hear the press itself
   // to keep the preview away while the reader goes to the editor; fails_when=the page drops the report because the link
   // and its box have not changed; why_new=an unchanged link posts nothing on a move (above), and a press is no move;
@@ -745,16 +784,19 @@ describe('a press names its link', () => {
   // Value: protects=a press on anything that is no code link tells the HUD nothing; fails_when=a pull request or plain
   // text is reported as the pressed link, or a press there makes the HUD forget the link it holds;
   // why_new=no spec pressed a button; seam=none; no_claim=what the browser opens for the pull request
-  test('a press on a pull request or on plain text posts nothing', () => {
-    // Arrange
+  test('a press on a pull request or on plain text posts nothing, and the HUD keeps the link it was told of', () => {
+    // Arrange: the HUD holds the first link
     const { anchors, text } = drawPage(TWO_CODE_LINKS_AND_A_PULL)
-    startCodeLinks(post)
+    startCodeLinks(post).at(130, 350)
+    const held = [...posted]
+    posted = []
 
     // Act
     press(anchors[2], 510, 350)
     press(text, 10, 10)
 
     // Assert
+    expect(held).toHaveLength(1)
     expect(posted).toEqual([])
   })
 })
