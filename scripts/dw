@@ -4106,7 +4106,10 @@ code_budget() {
   code_positive_seconds "${DW_CODE_BUDGET:-20}" 20
 }
 
-# The seconds the search for the names a text leaves plain may take: DW_CODE_NAMES_WAIT, default 1. Called by code_names
+# The seconds the search for the names a text leaves plain may take: DW_CODE_NAMES_WAIT, default 1. The agent waits for it at
+# every Note and page, and issue 80 allows dw and the HUD 1 s in a bench sample: no search may take more than that by itself. The
+# usual one is far below it: 0.27 s in the median and 0.48 s at the 95th percentile, for the 112 texts of this Mac's records that
+# hold a name (at a load of 10). Called by code_names
 code_names_wait() {
   code_positive_seconds "${DW_CODE_NAMES_WAIT:-1}" 1
 }
