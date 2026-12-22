@@ -33,10 +33,13 @@ manifest=.claude-plugin/plugin.json
 # The version the manifest has at COMMIT
 version_at() { git show "$1:$manifest" | jq -r '.version // empty'; }
 
-# The highest version the branch had before COMMIT: every value the line ever got on the way to its first parent
+# The highest version the branch had before COMMIT: of every manifest it ever had on the way to its first parent. One that
+# cannot be read (a merge broke it, a later one repaired it) had no version
 highest_before() {
-  git log --first-parent --format= -p "$1^" -- "$manifest" |
-    sed -nE 's/^\+[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*$/\1/p' | sort -V | tail -n 1
+  local commit
+  git log --first-parent --format=%H "$1^" -- "$manifest" |
+    while read -r commit; do version_at "$commit" 2>/dev/null; done |
+    grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1
 }
 
 # A commit on COMMIT that sets the version to VERSION and changes nothing else. Prints its id
