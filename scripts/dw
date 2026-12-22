@@ -3674,6 +3674,7 @@ explain_vendor() (
     target="$EXPLAIN/vendor/$name"
     [ ! -L "$target" ] && [ -f "$target" ] && [ "$(sha256_of "$target")" = "$sum" ] && continue
     curl -sfL --max-time 60 "$url" -o "$target.part.$$" 2>/dev/null
+    if build_gives_way; then rm -f "$target.part.$$"; return 0; fi
     if [ "$(sha256_of "$target.part.$$")" = "$sum" ]; then
       mv "$target.part.$$" "$target"
     else
@@ -5838,14 +5839,20 @@ program_current() {
 # the build's lock, and by dw build
 hud_current() { program_current "$HUD_BIN" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
 
+# Whether this is the build that a session start leaves behind (BUILD_AHEAD, cmd_build) and a HUD runs by now: the program
+# and the libraries belong to the walkthrough on screen. Asked again right before each is replaced: the build takes about
+# 30 s, and a walkthrough can begin meanwhile (issue 223). Called by swift_build and explain_vendor
+build_gives_way() { [ "${BUILD_AHEAD:-}" = 1 ] && hud_alive; }
+
 # Build PROGRAM from DIR's *.swift with the flags after DIR, beside its digest (PROGRAM.sources), swiftc's output in LOG.
 # The program is built beside and renamed into place, so an interrupted build leaves the one before it. The digest is
 # taken before swiftc reads the sources and again after it ends, and written beside the program only when the two
 # agree: a source changed during the build leaves no digest, and the next look builds again. The old digest goes before
 # the program is replaced, so no reader finds a digest beside a program it does not describe. Status 0: built; 2: the
 # digest could not be taken before the build; 3: swiftc failed, or the program could not be put in place; 4: the digest
-# could not be taken after the build; 5: the digest could not be written. LOG says why for each. Called by hud_build and
-# handout_renderer under their build locks (issues 178, 192)
+# could not be taken after the build; 5: the digest could not be written; 7: a HUD runs and the build gave way to it
+# (build_gives_way). LOG says why for each. Called by hud_build and handout_renderer under their build locks (issues 178,
+# 192)
 swift_build() (
   local program="$1" log="$2" dir="$3" part="$1.part.$$" digest after
   shift 3
@@ -5855,9 +5862,12 @@ swift_build() (
     echo "the digest of $dir/*.swift could not be taken (md5)" > "$log"
     return 2
   fi
-  if ! swiftc "$@" "$dir"/*.swift -o "$part" 2>"$log" || ! { rm -f "$program.sources"; mv -f "$part" "$program"; } 2>>"$log"; then
-    return 3
+  swiftc "$@" "$dir"/*.swift -o "$part" 2>"$log" || return 3
+  if build_gives_way; then
+    echo "a HUD runs: $program stays as it is" >> "$log"
+    return 7
   fi
+  { rm -f "$program.sources"; mv -f "$part" "$program"; } 2>>"$log" || return 3
   after=$(swift_sources_digest "$dir" "$@")
   if [ -z "$after" ]; then
     echo "the digest of $dir/*.swift could not be taken again after the build (md5)" >> "$log"
@@ -5886,6 +5896,7 @@ hud_build() (
   swift_build "$HUD_BIN" "$log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}" || status=$?
   case "$status" in
     0) return 0 ;;
+    7) echo "dw: a HUD runs: its program stays as it is" >&2; return 0 ;;
     2) printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2 ;;
     3) { grep -m 1 'error:' "$log" || head -1 "$log"; } >&2
        printf 'dw: full log: %s\nFix: correct the source and run dw build again.\n' "$log" >&2 ;;
@@ -5899,14 +5910,17 @@ hud_build() (
 # Start before the first request. Never leave a child's pipes connected to the hook. While a HUD runs, nothing is
 # prepared: the program and the libraries are the ones of the walkthrough on screen, which can be an older version's
 # (issue 223). Replaced under it, its next dw code would build its own program again, about 30 s, once for each session
-# that starts. The next start without a HUD prepares them, and so does dw go
+# that starts. The next start without a HUD prepares them, and so does dw go. With --ahead, the build that --background
+# leaves behind, a HUD that comes on screen meanwhile keeps them too (build_gives_way)
 cmd_build() {
+  local BUILD_AHEAD=""
   if [ "$#" = 1 ] && [ "$1" = --background ]; then
     if hud_alive; then return 0; fi
     if hud_current && vendor_present; then return 0; fi
-    nohup "$SKILL_DIR/scripts/dw" build </dev/null >"$DW_HOME/build.log" 2>&1 &
+    nohup "$SKILL_DIR/scripts/dw" build --ahead </dev/null >"$DW_HOME/build.log" 2>&1 &
     return 0
   fi
+  if [ "$#" = 1 ] && [ "$1" = --ahead ]; then BUILD_AHEAD=1; shift; fi
   if [ "$#" != 0 ]; then echo "usage: dw build [--background]" >&2; return 2; fi
   hud_build || return 3
   explain_vendor
