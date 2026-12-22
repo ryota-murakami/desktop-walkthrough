@@ -5046,9 +5046,9 @@ code_names_at() {
     my ($links, $found, $files, $repo, $commit, $where, $again, $rest) = @ARGV;
     my %linked = map { my @link = split /\t/; "$link[1]/$link[2]" eq $repo ? ($link[4] => 1) : () } rows($links, "\n");
     # Compiled here, once for each name: with the name in a match in the loop, perl compiles it again at every line whose name is
-    # not the one before
+    # not the one before. A byte of a letter that is not ASCII goes on with the name (rowsが空のとき)
     my %is;
-    for my $name (keys %wanted) { for my $kind (keys %form) { my $form = form($kind, "$name\\b"); $is{$name}{$kind} = qr/$form/ } }
+    for my $name (keys %wanted) { for my $kind (keys %form) { my $form = form($kind, "$name\\b(?![\\x80-\\xff])"); $is{$name}{$kind} = qr/$form/ } }
     my (%types, %owners, %functions, %members);
     for my $row (rows($found, "\n")) {
       my ($path, $line, $text) = split /\0/, $row, 3;
