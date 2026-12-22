@@ -3868,22 +3868,24 @@ for rearm_case in 'message 76' 'stop 130' 'typing 75' 'newer 77'; do
 done
 [ "$rearm_rows" != 4 ] || pass "a step armed again with --wait does not run after a message, Stop, typing at the press or a newer card during its second wait"
 
-# Value: protects=issue 80: after Playground, a step armed again on the open reading card does not run at 次へ: the
-#   answer prints the Playground reminder and a line that says the step did not run, so the agent checks what the
-#   walkthrough set up before it runs the step itself; for a Note, a page and a Pause alike (issue 197);
-#   fails_when=the step runs right after the reminder (a --then pause resumes the Debug session before the check the
-#   manual asks for), or no line says that it did not run;
+# Value: protects=issue 80: after Playground, a Note or a Pause armed again on the open reading card does not run at
+#   次へ: the answer prints the Playground reminder and a line that says the step did not run, so the agent checks what
+#   the walkthrough set up before it runs the step itself. A page, which acts on nothing, runs at once: the reminder
+#   comes before it, and the line that says what to check before anything else after it;
+#   fails_when=a Note or a Pause runs right after the reminder (a --then pause resumes the Debug session before the
+#   check the manual asks for) or no line says that it did not run; or a page waits for the model, which took 11 to 56 s
+#   in four runs, or shows with no word of the check;
 #   why_new=--wait takes --then since this issue, so a step can be armed again after a Playground press (found by the
 #   second review of its pull request);
 #   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: the Playground
 #   mark and its inbox line, written as the HUD writes them, end the first wait; a press answers the second;
-#   no_claim=the HUD's writing of the mark (W96 in hud-acting-check)
+#   no_claim=the HUD's writing of the mark (W96 in hud-acting-check), and what the page shows (a stand-in runs it)
 playground_then_rearm() {
   local polls=0 phase=first first second
   # Arrange: run only a stand-in child, and make this process the live HUD.
   SKILL_DIR="$DW_HOME"
   mkdir -p "$SKILL_DIR/scripts"
-  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"; echo "the step ran"' > "$SKILL_DIR/scripts/dw"
   chmod +x "$SKILL_DIR/scripts/dw"
   echo "$$" > "$DW_HOME/hud.pid"
   sleep() {
@@ -3906,7 +3908,7 @@ playground_then_rearm() {
   echo "first=$first second=$second"
 }
 pg_rows=0
-for then_kind in note explain pause; do
+for then_kind in note pause; do
   pg_home="$scratch/rearm-playground-$then_kind"
   DW_HOME="$pg_home" in_dw playground_then_rearm
   # Assert
@@ -3918,15 +3920,26 @@ for then_kind in note explain pause; do
     fail "a $then_kind step armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
   fi
 done
+[ "$pg_rows" != 2 ] || pass "a Note or a Pause armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run"
+then_kind=explain
+pg_home="$scratch/rearm-playground-$then_kind"
+DW_HOME="$pg_home" in_dw playground_then_rearm
+# Assert: the reminder, the page, then the line on the check, in this order
+if [[ "$out" == *"first=76 second=0"* ]] &&
+   [[ "$out" == *"↩ Playground since "*"the step ran"*"↩ Playground came first: the page is shown. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct this page with --page <n> if it is wrong now."* ]] &&
+   [ "$(cat "$pg_home/received" 2>/dev/null)" = "step explain $pg_home/page.md" ] && [ ! -e "$pg_home/ask-playground" ]; then
+  pass "a page armed again after Playground runs at 次へ, after the reminder, and dw then says what to check before anything else"
+else
+  fail "a page armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
+fi
 then_kind=""
-[ "$pg_rows" != 3 ] || pass "a step (a Note, a page or a Pause) armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run"
 
 # Value: protects=issue 185: after Playground, when the reader came back by writing a message instead of pressing 次へ
-#   (the HUD put the reminder into that message and moved the card's mark to ask-playground-used), a step armed again
-#   on the card does not run at 次へ either: dw says it did not run, as after 次へ with the reminder; for a Note, a page and
-#   a Pause alike (issue 197);
-#   fails_when=dw looks for ask-playground alone: the mark is gone by then, and 次へ runs the step whether or not the
-#   agent checked what the walkthrough set up;
+#   (the HUD put the reminder into that message and moved the card's mark to ask-playground-used), a Note or a Pause
+#   armed again on the card does not run at 次へ either: dw says it did not run, as after 次へ with the reminder. A page
+#   runs, and dw says what to check, as after 次へ with the reminder (issue 80);
+#   fails_when=dw looks for ask-playground alone: the mark is gone by then, and 次へ runs a Note or a Pause whether or not
+#   the agent checked what the walkthrough set up, and a page with no word of the check;
 #   why_new=the case above follows Playground with 次へ, whose answer carries the reminder; here a message carried it;
 #   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: the Playground mark
 #   and its inbox line end the first wait; then the Prompt with the reminder and the mark moved, as HUD.submitPrompt
@@ -3937,7 +3950,7 @@ playground_message_then_rearm() {
   # Arrange: run only a stand-in child, and make this process the live HUD.
   SKILL_DIR="$DW_HOME"
   mkdir -p "$SKILL_DIR/scripts"
-  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"; echo "the step ran"' > "$SKILL_DIR/scripts/dw"
   chmod +x "$SKILL_DIR/scripts/dw"
   echo "$$" > "$DW_HOME/hud.pid"
   sleep() {
@@ -3963,7 +3976,7 @@ playground_message_then_rearm() {
   echo "first=$first second=$second"
 }
 pg_used_rows=0
-for then_kind in note explain pause; do
+for then_kind in note pause; do
   pg_used_home="$scratch/rearm-playground-message-$then_kind"
   DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
   # Assert
@@ -3975,8 +3988,19 @@ for then_kind in note explain pause; do
     fail "a $then_kind step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
   fi
 done
+[ "$pg_used_rows" != 2 ] || pass "a Note or a Pause armed again after a message that carried the Playground reminder does not run at 次へ"
+then_kind=explain
+pg_used_home="$scratch/rearm-playground-message-$then_kind"
+DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
+# Assert: the page, then the line on the check. The message carried the reminder: this answer has none
+if [[ "$out" == *"first=76 second=0"* ]] && [[ "$out" != *"↩ Playground since "* ]] &&
+   [[ "$out" == *"the step ran"*"↩ Playground came first: the page is shown. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct this page with --page <n> if it is wrong now."* ]] &&
+   [ "$(cat "$pg_used_home/received" 2>/dev/null)" = "step explain $pg_used_home/page.md" ]; then
+  pass "a page armed again after a message that carried the Playground reminder runs at 次へ, and dw then says what to check before anything else"
+else
+  fail "a page armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
+fi
 then_kind=""
-[ "$pg_used_rows" != 3 ] || pass "a step (a Note, a page or a Pause) armed again after a message that carried the Playground reminder does not run at 次へ"
 
 # Value: protects=issue 182: a step armed with --read does not run when 次へ comes with its card's Playground mark: the
 #   answer prints the reminder and says that the step did not run, as for a step armed again with --wait;
@@ -4258,7 +4282,7 @@ prepared_wait_ms() {
 #   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
 prepared_wait() {
-  local action="$1" next="$scratch/step-$1${then_kind:+-$then_kind}" pid i id status backend group="" elapsed=0
+  local action="$1" next="$scratch/step-$1${then_kind:+-$then_kind}${after_playground:+-after-playground}" pid i id status backend group="" elapsed=0
   # A link a --local pair takes: a GitHub blob URL at a full commit
   local prepared_blob="https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts"
   mkdir -p "$next"/{bridge,scripts}
@@ -4565,6 +4589,8 @@ NOTE
   pid=$!
   for ((i=0; i<80; i++)); do [ -s "$next/ask.json" ] && break; /bin/sleep 0.02; done
   id=$(jq -r .id "$next/ask.json" 2>/dev/null)
+  # The card's Playground mark, as the HUD writes it at the press
+  if [ -n "${after_playground:-}" ]; then printf '%s %s' "$id" "$(date +%s)" > "$next/ask-playground"; fi
   # Act
   case "$action" in
     replaced) echo 'other card' > "$next/ask-waiter" ;;
@@ -4572,7 +4598,7 @@ NOTE
     typing) touch "$next/typing" ;;
     stop) echo on > "$next/bridge/stop" ;;
     question) echo new > "$next/bridge/inbox.jsonl" ;;
-    during|inbox|inbox-append|replaced-during|typing-during) touch "$next/hold" ;;
+    during|inbox|inbox-append|replaced-during|typing-during|owner-during) touch "$next/hold" ;;
     failed) touch "$next/fail" ;;
     note-gone) rm -f "$next/next.md" ;;
     note-space-gone) rm -f "$next/My Notes/next.md" ;;
@@ -4608,6 +4634,8 @@ NOTE
       echo replacement > "$next/bridge/acting"
       echo 'other card' > "$next/ask-waiter"
     elif [ "$action" = typing-during ]; then touch "$next/typing"
+    # Another session's dw go took the walkthrough over (this wait began with no owner on file)
+    elif [ "$action" = owner-during ]; then printf '%s' sess-b > "$next/bridge/owner"
     else echo on > "$next/bridge/stop"
     fi
     if [ "$action" = stop-read ]; then
@@ -4684,7 +4712,7 @@ NOTE
       elapsed=$(prepared_wait_ms "$next")
       # gstack-timing-ok: 500 ms from Stop to the end of the wait is issue 80's own limit
       [ "$status" = 130 ] && [ -e "$next/input" ] && [ ! -e "$next/published" ] && [ "$elapsed" -le 500 ] ;;
-    during|inbox|inbox-append|replaced-during|typing-during)
+    during|inbox|inbox-append|replaced-during|typing-during|owner-during)
       elapsed=$(prepared_wait_ms "$next")
       # The backend's sleep inherited its ignored TERM. Neither may survive cancellation: the backend is gone, and so
       # is its group, which holds the sleep
@@ -4717,9 +4745,9 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   fi
 done
 # Value: protects=issue 197: a prepared page and a prepared Pause give way as a prepared Note does: a newer card or
-#   another waiter (77), Stop (130), typing (75) and a message (76) end the wait before 次へ, and Stop, a message, typing
-#   and another waiter end it while the step runs; the step does not run, or its group ends, and the stand-in writes
-#   nothing;
+#   another waiter (77), Stop (130), typing (75) and a message (76) end the wait before 次へ, and Stop, a message, typing,
+#   another waiter and another session's walkthrough end it while the step runs; the step does not run, or its group
+#   ends, and the stand-in writes nothing;
 #   fails_when=the looks of the wait, or those while the step runs, are made for a Note's step alone (a kind's own
 #   branch): a page or a Pause runs after what it should give way to;
 #   why_new=the rows above arm a Note for every one of these;
@@ -4727,9 +4755,10 @@ done
 #   no_claim=what the real dw explain and dw pause do when ended (the stand-in step stands in for both), and how soon
 #   they end: one code ends every kind, the rows of a Note hold issue 80's 500 ms for it, and these rows would fail on a
 #   slow Mac for the time alone (issue 222)
+gives_way=('new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' 'replaced-during 77'
+  'typing-during 75' 'owner-during 77')
 for then_kind in explain pause; do
-  for example in 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' 'replaced-during 77' \
-    'typing-during 75'; do
+  for example in "${gives_way[@]}"; do
     if prepared_wait "${example% *}" "${example#* }"; then
       pass "wait-user --then $then_kind: ${example% *} (exit ${example#* })"
     else
@@ -4738,6 +4767,26 @@ for then_kind in explain pause; do
   done
 done
 then_kind=""
+
+# Value: protects=issue 80: a page that 次へ runs after Playground gives way as it does without Playground, at the press and
+#   while it runs, and one that ends with a status of its own keeps it: the line "the page is shown" is said of none of
+#   them, and the reminder of the Playground press comes with every answer;
+#   fails_when=the page after Playground runs on a way of its own, past the looks at Stop, typing, a message, a newer card
+#   and the walkthrough's owner; the line is printed whatever the page ended with; or the reminder goes with the page;
+#   why_new=the rows above have no Playground press, and in the cases after a Playground press the page runs to its end;
+#   seam=prepared_wait's rows of a page, with the Playground mark of the card on file before the press;
+#   no_claim=what the real dw explain does when ended (a stand-in stands in for it)
+then_kind=explain after_playground=1
+for example in "${gives_way[@]}" 'failed 1'; do
+  row_out="$scratch/step-${example% *}-explain-after-playground/out"
+  if prepared_wait "${example% *}" "${example#* }" && ! grep -q 'Playground came first' "$row_out" &&
+     { ! grep -q '✅ 次へ' "$row_out" || grep -q '↩ Playground since ' "$row_out"; }; then
+    pass "wait-user --then explain after Playground: ${example% *} (exit ${example#* })"
+  else
+    fail "wait-user --then explain after Playground: $example: $(head -4 "$row_out")"
+  fi
+done
+then_kind="" after_playground=""
 
 # Value: protects=issue 172: a Note's file is kept with its card: armed again with --wait after its first wait ended
 #   (a message, or its time), the step does not run at 次へ when the file is gone by then, whatever its name;
