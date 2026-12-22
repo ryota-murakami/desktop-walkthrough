@@ -182,9 +182,10 @@ else
 fi
 
 # Value: protects=issue 223: a pull request can choose the version (0.22.0), and it stays; the merge after it counts on
-#   from there; a revert that lowers the version leads to a version main never had, so no copy in Claude Code's cache is
-#   taken for it; fails_when=the chosen version is raised at once, the count goes on from the old one, or a lowered
-#   version is taken as new or raised to one main had before (0.21.2);
+#   from there; a revert that lowers the version leads to a version main never had, also when one more merge lands before
+#   the run, so no copy in Claude Code's cache is taken for it; fails_when=the chosen version is raised at once, the
+#   count goes on from the old one, or a lowered version is taken as new or raised from what main had last (0.21.1)
+#   instead of the highest it ever had, to one it had before (0.21.2);
 #   seam=a bare repository as GitHub; no_claim=what Claude Code does with a folder of that version
 new_github by-hand
 merge_file hook.ts "a hook"
@@ -196,6 +197,7 @@ merge_file next.ts next
 plugin_version --push
 after="$code:$(main_version)"
 merge_version 0.21.1
+merge_file last.ts last
 plugin_version --push
 if [ "$chosen" = "0:0.22.0" ] && [ "$after" = "0:0.22.1" ] && [ "$code:$(main_version)" = "0:0.22.2" ]; then
   pass "a version chosen in a pull request stays, and a lowered one leads to a version main never had"
