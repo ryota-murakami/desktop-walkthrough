@@ -376,6 +376,16 @@ card_waits_again() {
   [ -n "$pid" ] && [ "$id" = "$last_card" ] && [ "$pid" != "$playground_waiter" ] && kill -0 "$pid" 2> /dev/null
 }
 
+# True when the rows of dw timing --tsv on standard input are those of one whole session run: one hud, one first-page,
+# one question and two 次へ. With --playground the first 次へ is the one not prepared and the second one is (dw timing
+# prints the rows in the order the waits ended). Called by session_run
+session_samples() {
+  awk -F'\t' -v playground="$playground" '
+    $1 == "hud" { h++ } $1 == "first-page" { f++ } $1 == "question" { q++ }
+    $1 == "next" || $1 == "next-prepared" { presses = presses " " $1; n++ }
+    END { exit !(h == 1 && f == 1 && q == 1 && n == 2 && (playground != 1 || presses == " next next-prepared")) }'
+}
+
 # Value: protects=issue 80: a prepared Pause after the turn ends reaches the Note in 3 s at p95;
 #   fails_when=the Note never arrives, is cut or exceeds that time; no_claim=PhpStorm or window focus latency
 # Start the stand-in before the first dw go. Its header log must never see the live IDE configuration.
@@ -679,13 +689,8 @@ session_run() {
     end_hud >> "$run_log" 2>&1 || true
     return 1
   }
-  # With --playground the first 次へ is the one not prepared: one sample in each 次へ row
-  if ! printf '%s\n' "$measured" | awk -F'\t' -v playground="$playground" '
-    $1 == "hud" { h++ } $1 == "first-page" { f++ } $1 == "next" { n++ }
-    $1 == "next-prepared" { p++ } $1 == "question" { q++ }
-    END { exit !(h == 1 && f == 1 && q == 1 && (n + p) == 2 && (playground != 1 || (n == 1 && p == 1))) }
-  '; then
-    echo "dw timing --tsv did not have one hud, one first-page, one question and two next samples$([ "$playground" != 1 ] || echo ' (one prepared, one not)'): $(printf '%s\n' "$measured" | tr '\n' ' ')" >> "$run_log"
+  if ! printf '%s\n' "$measured" | session_samples; then
+    echo "dw timing --tsv did not have one hud, one first-page, one question and two next samples$([ "$playground" != 1 ] || echo ' (the first not prepared, the second prepared)'): $(printf '%s\n' "$measured" | tr '\n' ' ')" >> "$run_log"
     end_hud >> "$run_log" 2>&1 || true
     return 1
   fi

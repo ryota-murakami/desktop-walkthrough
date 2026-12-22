@@ -13860,6 +13860,35 @@ else
   fail "dw-bench --playground: refused '$playground_refused' (exit $playground_refused_code) | presses: '$bench_presses'"
 fi
 
+# Value (pre-landing review of /gstack-ship, the order of the samples): protects=issue 80 (acceptance 7): a session run of
+#   dw-bench counts only with one hud, one first-page, one question and two 次へ, and with --playground only when the first
+#   次へ is the one not prepared; fails_when=the bench takes one sample of each 次へ row in any order: a step that ran
+#   though Playground was pressed, with a slow second page, would pass for the row's measure; why_new=the case above holds
+#   the press, not what the run measured; seam=session_samples cut out of scripts/dw-bench; no_claim=a real session's run
+sed -n '/^session_samples() {$/,/^}$/p' scripts/dw-bench > "$scratch/bench-samples"
+bench_samples=$(
+  # shellcheck source=/dev/null
+  source "$scratch/bench-samples"
+  for playground in 1 0; do
+    for rows in "next next-prepared" "next-prepared next" "next-prepared next-prepared" "next-prepared"; do
+      # shellcheck disable=SC2086
+      printf '%s\t1\n' hud first-page $rows question | session_samples && echo "$playground $rows: counts" || echo "$playground $rows: does not count"
+    done
+  done
+)
+if [ "$bench_samples" = "1 next next-prepared: counts
+1 next-prepared next: does not count
+1 next-prepared next-prepared: does not count
+1 next-prepared: does not count
+0 next next-prepared: counts
+0 next-prepared next: counts
+0 next-prepared next-prepared: counts
+0 next-prepared: does not count" ]; then
+  pass "a session run of dw-bench counts with two 次へ, and with --playground only when the first one is not prepared and the second one is"
+else
+  fail "the samples of a dw-bench session run: '$bench_samples'"
+fi
+
 # Value: protects=issue 80: two sessions that choose the same name both start a new record;
 #   fails_when=dw go finds an earlier run's journal and restores its pages as the first page;
 #   seam=the bench loop calls dw's cmd_go through a stand-in session; no_claim=rendering or model latency
