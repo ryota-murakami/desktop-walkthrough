@@ -1,0 +1,201 @@
+#!/bin/bash
+# plugin-check — the way of a merge to the plugin that Claude Code runs, step by step (issue 223): the version goes up
+# on main, and the new version arrives in Claude Code's own folder and is what a session loads.
+#
+# Why it exists: Claude Code runs a copy of this repository and replaces it only when the version changes. A merge
+# whose version stays, an update that brings nothing and a session that loads another folder all look like a change
+# that was merged and does nothing.
+#
+# Everything happens in a scratch folder: a bare repository stands in for GitHub, HOME and CLAUDE_CONFIG_DIR are
+# scratch folders. Nothing of the user's Claude Code, of the state folder or on the screen is read or changed.
+# scripts/check runs it on this Mac, and CI runs it too.
+#
+# Usage: scripts/plugin-check
+#        scripts/plugin-check -h | --help   this text
+#
+# Exit: 0 every case passed; 1 at least one failed, or setup failed; 2 an unknown argument
+set -u
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+for argument in "$@"; do
+  case "$argument" in
+    -h|--help) usage; exit 0 ;;
+    *) echo "plugin-check: unknown argument: $argument (it takes -h)" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+failures=0
+pass() { printf '  ✓ %s\n' "$1"; }
+fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
+
+cd "$(dirname "$0")/.." || exit 1
+repo="$PWD"
+manifest=.claude-plugin/plugin.json
+if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
+  echo "plugin-check: could not make a scratch folder" >&2
+  exit 1
+fi
+trap 'rm -rf "$scratch"' EXIT
+
+# No Git setting of the user reaches a case (a signing key, a hook folder, a name)
+export GIT_CONFIG_GLOBAL="$scratch/gitconfig" GIT_CONFIG_NOSYSTEM=1
+printf '[user]\n\tname = plugin-check\n\temail = plugin-check@example.invalid\n[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
+
+# == the version on main
+
+# A GitHub of the case NAME: a bare repository whose main holds the manifest at 0.21.1, one file the plugin runs and the
+# script under test, and two clones of it: work, where the script runs, and other, where merges are made.
+# Sets github, work and other
+new_github() {
+  github="$scratch/$1/github.git"
+  work="$scratch/$1/work"
+  other="$scratch/$1/other"
+  mkdir -p "$other/.claude-plugin" "$other/scripts"
+  git -C "$other" init -q
+  printf '{\n  "name": "desktop-walkthrough",\n  "version": "0.21.1",\n  "description": "a manifest with \\"version\\": \\"9.9.9\\" in its text"\n}\n' > "$other/$manifest"
+  echo one > "$other/SKILL.md"
+  cp "$repo/scripts/plugin-version" "$other/scripts/plugin-version" 2>/dev/null
+  git -C "$other" add -A
+  git -C "$other" commit -qm "The plugin at 0.21.1"
+  git clone -q --bare "$other" "$github"
+  git -C "$other" remote add origin "$github"
+  git -C "$other" fetch -q
+  git clone -q "$github" "$work"
+}
+
+# Merge a branch that adds file NAME with TEXT into GitHub's main, as a pull request does. main is where GitHub has it
+merge_file() {
+  git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main origin/main &&
+    git -C "$other" checkout -q -b "add-$1" && printf '%s\n' "$2" > "$other/$1" && git -C "$other" add "$1" &&
+    git -C "$other" commit -qm "Add $1" && git -C "$other" checkout -q main &&
+    git -C "$other" merge -q --no-ff -m "Merge pull request: $1" "add-$1" && git -C "$other" push -q origin main
+}
+
+# Merge a pull request that sets the version to VERSION
+merge_version() {
+  git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main origin/main &&
+    git -C "$other" checkout -q -b "version-$1" &&
+    jq --arg v "$1" '.version = $v' "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
+    git -C "$other" commit -qam "Version $1" && git -C "$other" checkout -q main &&
+    git -C "$other" merge -q --no-ff -m "Merge pull request: version $1" "version-$1" && git -C "$other" push -q origin main
+}
+
+# What GitHub's main holds: its version, or the text of file NAME
+main_version() { git -C "$github" show "main:$manifest" | jq -r .version; }
+main_file() { git -C "$github" show "main:$1" 2>/dev/null; }
+
+# Run the script under test in the clone work, as the workflow does; its output in $out, its exit status in $code
+plugin_version() {
+  out=$(cd "$work" && scripts/plugin-version "$@" 2>&1)
+  code=$?
+}
+
+# Value: protects=issue 223: a merge into main gets a version of its own, so Claude Code replaces its copy (27 pull
+#   requests were merged at 0.21.1); without --push the script says that a version is due and changes nothing;
+#   fails_when=main keeps the version after a merge, the commit changes another line or file, does not stand on the
+#   merge, or the clone it ran in is left on another commit, on another branch or with changes; the script says a
+#   version is due when it is not, or raises it a second time;
+#   seam=a bare repository as GitHub; no_claim=that GitHub runs the workflow, and that its token may push (a run on
+#   GitHub showed both, issue 223)
+new_github one-merge
+merge_file hook.ts "a hook"
+merge=$(git -C "$github" rev-parse main)
+before=$(git -C "$work" rev-parse HEAD)
+plugin_version
+due="$code:$(main_version)"
+plugin_version --push
+raised="$code:$(main_version)"
+changed=$(git -C "$github" diff --unified=0 "$merge" main | grep -E '^[-+]' | tr '\n' '|')
+parent=$(git -C "$github" rev-parse main^)
+left="$(git -C "$work" status --porcelain)$(git -C "$work" symbolic-ref --short HEAD)$(git -C "$work" rev-parse HEAD)"
+if [ "$due" = "1:0.21.1" ] && [ "$raised" = "0:0.21.2" ] && [ "$parent" = "$merge" ] && [ "$left" = "main$before" ] &&
+  [ "$changed" = "--- a/$manifest|+++ b/$manifest|-  \"version\": \"0.21.1\",|+  \"version\": \"0.21.2\",|" ]; then
+  pass "a merge into main gets the next version in a commit of its own, and the clone it is raised from stays as it is"
+else
+  fail "a merge at 0.21.1: due $due, raised $raised, parent $parent of $merge, clone '$left', changed '$changed': $out"
+fi
+tip=$(git -C "$github" rev-parse main)
+plugin_version --push
+again="$code:$(main_version)"
+plugin_version
+if [ "$again" = "0:0.21.2" ] && [ "$code" = 0 ] && [ "$(git -C "$github" rev-parse main)" = "$tip" ]; then
+  pass "a second run for the same merge raises nothing"
+else
+  fail "a second run (exit $code): $again, main $(git -C "$github" rev-parse main) of $tip: $out"
+fi
+
+# Value: protects=issue 223: two merges that land before the version is raised arrive together, under one version;
+#   fails_when=the second merge stays at a version main had before, or a file of either is missing from the version;
+#   seam=a bare repository as GitHub; no_claim=how GitHub queues the two runs of the workflow
+new_github two-merges
+merge_file first.ts first
+merge_file second.ts second
+plugin_version --push
+if [ "$code:$(main_version):$(main_file first.ts):$(main_file second.ts)" = "0:0.21.2:first:second" ]; then
+  pass "two merges before one run arrive together under one version"
+else
+  fail "two merges before one run (exit $code): $(main_version), '$(main_file first.ts)' '$(main_file second.ts)': $out"
+fi
+
+# Value: protects=issue 223: a merge that lands while the version is pushed keeps its commit and gets a version too;
+#   fails_when=the lost push ends the run, the merge is pushed over, or main rests on the merge without a version;
+#   why_new=the cases above have no other writer; seam=a pre-push hook of the clone, which Git runs between the look at
+#   main and the push, merges a file once; no_claim=GitHub's own answer to a lost push
+new_github race
+merge_file early.ts early
+merge_file_now="$scratch/race/merge-late"
+{
+  printf '#!/bin/bash\n[ ! -e "%s.done" ] || exit 0\ntouch "%s.done"\n' "$merge_file_now" "$merge_file_now"
+  # Git names its own folder to a hook: the merge is made in another clone
+  printf 'unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\nother="%s"\n' "$other"
+  declare -f merge_file
+  printf 'merge_file late.ts late >&2\n'
+} > "$work/.git/hooks/pre-push"
+chmod +x "$work/.git/hooks/pre-push"
+plugin_version --push
+if [ -e "$merge_file_now.done" ] && [ "$code:$(main_version):$(main_file early.ts):$(main_file late.ts)" = "0:0.21.2:early:late" ]; then
+  pass "a merge that lands during the push stays on main and is under the raised version"
+else
+  fail "a merge during the push (exit $code): $(main_version), '$(main_file early.ts)' '$(main_file late.ts)': $out"
+fi
+
+# Value: protects=issue 223: a push that GitHub refuses for good ends the run with GitHub's reason, so the failed run of
+#   the workflow says why; fails_when=the script ends with 0, tries on without an end, or hides the reason;
+#   seam=a bare repository that refuses every push; no_claim=the words GitHub refuses with
+new_github refused
+merge_file hook.ts "a hook"
+printf '#!/bin/bash\necho "no push is allowed here" >&2\nexit 1\n' > "$github/hooks/pre-receive"
+chmod +x "$github/hooks/pre-receive"
+plugin_version --push
+if [ "$code" = 1 ] && [ "$(main_version)" = 0.21.1 ] && grep -q "no push is allowed here" <<< "$out"; then
+  pass "a push that is refused ends the run with the reason"
+else
+  fail "a refused push (exit $code), main at $(main_version): $out"
+fi
+
+# Value: protects=issue 223: a pull request can choose the version (0.22.0), and it stays; the merge after it counts on
+#   from there; a revert that lowers the version leads to a version main never had, so no copy in Claude Code's cache is
+#   taken for it; fails_when=the chosen version is raised at once, the count goes on from the old one, or a lowered
+#   version is taken as new or raised to one main had before (0.21.2);
+#   seam=a bare repository as GitHub; no_claim=what Claude Code does with a folder of that version
+new_github by-hand
+merge_file hook.ts "a hook"
+plugin_version --push
+merge_version 0.22.0
+plugin_version --push
+chosen="$code:$(main_version)"
+merge_file next.ts next
+plugin_version --push
+after="$code:$(main_version)"
+merge_version 0.21.1
+plugin_version --push
+if [ "$chosen" = "0:0.22.0" ] && [ "$after" = "0:0.22.1" ] && [ "$code:$(main_version)" = "0:0.22.2" ]; then
+  pass "a version chosen in a pull request stays, and a lowered one leads to a version main never had"
+else
+  fail "a version by hand: $chosen, after it $after, after a lowered one $code:$(main_version): $out"
+fi
+
+if [ "$failures" != 0 ]; then
+  echo "plugin-check: $failures case(s) failed"
+  exit 1
+fi
+echo "plugin-check: every case passed"
