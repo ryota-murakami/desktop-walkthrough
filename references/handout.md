@@ -50,7 +50,7 @@ A failure exits `1` with one of these codes, writes nothing and never replaces a
 | Code | Cause | Fix |
 | --- | --- | --- |
 | `HANDOUT_EMPTY` | record has no pages | show pages with `$DW explain` while recording, or pass another record name from `$DW records` |
-| `HANDOUT_RECORD` | concurrent change, unreadable/duplicate page, symlink/pipe/folder, or hidden `.NN.aside.*` | re-run once no page is being written; check permissions; keep one plain file per page number under `pages/`; remove symlinks, pipes, folders, line-break filenames and leftover hidden `.NN.aside.*` / `.N.clearing.*` files |
+| `HANDOUT_RECORD` | concurrent change, unreadable/duplicate page, symlink/pipe/folder, or hidden `.NN.aside.*` | re-run once no page is being written; check permissions; keep one plain file per page number under `pages/`; remove symlinks, pipes, folders, line-break filenames and leftover hidden `.N.clearing.*` files; rename a hidden `.NN.aside.*` file to `NN-<title>.md` when `pages/` has no page of that number (it can be the only copy), else remove it |
 | `HANDOUT_MARKER` | mismatched, malformed, or list-nested audience marker (`page N:LINE`) | fix the markers in `pages/NN-*.md`: each on its own line at column 0; if that record is running, refresh its HUD copy with `$DW explain <file> --page N --record <record-name>` |
 | `HANDOUT_VENDOR` | Explainer library missing, changed, or failed to load | run `$DW doctor` and check the network, so `dw` can fetch the pinned vendor libraries |
 | `HANDOUT_SECRET` | secret shape in source, title, section, image/metadata, or rendered HTML | move the value into a `hud-only` block (the HUD still shows it) or remove it from the page; for a picture, re-save it without metadata; then re-export |
