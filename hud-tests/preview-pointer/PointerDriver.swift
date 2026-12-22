@@ -334,13 +334,7 @@ final class RealPointer {
     func click(at point: NSPoint) {
         move(to: point, steps: 4, stepDelay: 0.01)
         spin(0.04)
-        let cg = toCG(point)
-        let number = nextEventNumber()
-        performOnDriver {
-            self.postMouse(.leftMouseDown, at: cg, clickState: 1, number: number)
-            usleep(60_000)
-            self.postMouse(.leftMouseUp, at: cg, clickState: 1, number: number)
-        }
+        pressAndRelease(at: toCG(point))
         currentPosition = point
     }
 
@@ -349,13 +343,19 @@ final class RealPointer {
     /// Why it exists: {@link RealPointer.click} moves to its target first, and a page learns the link under the pointer
     /// from those moves. A link that a scroll or a page load brings under a pointer at rest is clicked with none
     /// (issue 218). Called by the cases of a click with the pointer at rest.
-    func clickInPlace() {
-        let cg = toCG(currentPosition)
+    func clickInPlace() { pressAndRelease(at: toCG(currentPosition)) }
+
+    /// Post a press and, 60 ms later, its release. The button counts as held in between, so that {@link RealPointer.cleanup}
+    /// lets it go when the run is interrupted there; a run whose process ends there leaves that to the backdrop
+    /// ({@link letTheButtonGo}).
+    private func pressAndRelease(at cg: CGPoint) {
         let number = nextEventNumber()
         performOnDriver {
+            self.lock.withLock { self.isButtonDown = true }
             self.postMouse(.leftMouseDown, at: cg, clickState: 1, number: number)
             usleep(60_000)
             self.postMouse(.leftMouseUp, at: cg, clickState: 1, number: number)
+            self.lock.withLock { self.isButtonDown = false }
         }
     }
 

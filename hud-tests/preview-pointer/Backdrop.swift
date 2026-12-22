@@ -4,8 +4,22 @@
 // one borderless, non-activating panel per connected display at window level normal + 1 (above all
 // normal user app windows, below the scratch HUD's floating Explainer and Code previews). Every
 // mouse, scroll, keyboard and gesture event that lands on it is swallowed, and the process exits on
-// its own after the timeout, when the parent process exits, or on SIGTERM/SIGINT.
+// its own after the timeout, when the parent process exits, or on SIGTERM/SIGINT. It outlives the check, so it also lets
+// the mouse button go when the check ended with it down.
 import AppKit
+
+/// Let the primary button go when the check ended inside a click or a drag of its own.
+///
+/// Why it exists: the check's time limit and a crash end its process at once, with no cleanup (a signal handler may not post
+/// events), and a press whose release never comes leaves the button down for every app until somebody clicks
+/// (issue 217, seen in the VM). Called by {@link runBackdropMode} once the check's process is gone; nothing else presses then.
+func letTheButtonGo() {
+    guard CGEventSource.buttonState(.combinedSessionState, button: .left), let place = CGEvent(source: nil)?.location else { return }
+    CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .leftMouseUp, mouseCursorPosition: place, mouseButton: .left)?
+        .post(tap: .cghidEventTap)
+    // Posted events leave the process a moment later
+    usleep(50_000)
+}
 
 /// Borderless non-activating panel that swallows every user input event.
 ///
@@ -79,7 +93,9 @@ func runBackdropMode(timeoutSeconds: Int, parentPID: pid_t) -> Never {
     // Quit within 0.5 s if the parent check process exits or is killed
     if parentPID > 1 {
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
-            if kill(parentPID, 0) != 0 { NSApp.terminate(nil) }
+            guard kill(parentPID, 0) != 0 else { return }
+            letTheButtonGo()
+            NSApp.terminate(nil)
         }
     }
 
