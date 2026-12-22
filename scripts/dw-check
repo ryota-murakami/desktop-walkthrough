@@ -434,6 +434,58 @@ else
   fail "concurrent dw build or compiler error (exit $code): $out"
 fi
 
+# Value: protects=issue 223: the build that a session start leaves behind replaces nothing once a HUD runs: the program
+#   and the libraries under it can be an older version's, and its next dw code would build its own program again, about
+#   30 s. Without a HUD the build replaces both, and a build that a command of the walkthrough itself needs replaces the
+#   program under its own HUD as before;
+#   fails_when=the HUD is looked for only before the build (the build takes about 30 s, and a walkthrough can begin
+#   meanwhile) or before a library's download, or no build works while a HUD runs;
+#   why_new=scripts/plugin-check starts its session with the HUD there already;
+#   seam=dw's own cmd_build and explain_vendor; nohup runs the build in this shell, so that the case can wait for it; a
+#   swiftc and a curl of the case's own, during one of which the HUD's stand-in (a sleep) writes hud.pid;
+#   no_claim=a HUD that starts between the last look and the rename
+# The build that "$@" (a dw function) makes over another version's program and library, with the HUD's stand-in coming up
+# during the program WHILE (swiftc, curl or none). Prints what is in place after it: the program, its digest, the library
+build_behind_a_start() {
+  local while_running="$1"
+  shift
+  eval "$(sed -n '/^explain_vendor() ($/,/^)$/p' "$scratch/dwlib")"
+  # Read by dw's explain_vendor: the digest of "newer"
+  # shellcheck disable=SC2034
+  EXPLAIN_VENDOR="a.js|one|$(printf newer | shasum -a 256 | cut -d' ' -f1)"
+  nohup() { shift 2; cmd_build "$@"; }
+  hud_comes_during() { [ "$while_running" != "$1" ] || echo "$hud_stand_in" > "$DW_HOME/hud.pid"; }
+  swiftc() { printf newer > "${!#}"; chmod +x "${!#}"; hud_comes_during swiftc; }
+  curl() { printf newer > "${!#}"; hud_comes_during curl; }
+  # Arrange
+  mkdir -p "$DW_HOME/bin" "$EXPLAIN/vendor"
+  printf older | tee "$HUD_BIN" "$HUD_SOURCES" "$EXPLAIN/vendor/a.js" > /dev/null
+  chmod +x "$HUD_BIN"
+  # Act
+  "$@" 2> /dev/null
+  wait
+  printf '%s %s %s' "$(cat "$HUD_BIN")" "$(grep -qx older "$HUD_SOURCES" && echo older || echo newer)" "$(cat "$EXPLAIN/vendor/a.js")"
+}
+/bin/sleep 60 &
+hud_stand_in=$!
+DW_HOME="$scratch/ahead-1" in_dw build_behind_a_start swiftc cmd_build --background
+hud_during_build="$out"
+DW_HOME="$scratch/ahead-2" in_dw build_behind_a_start curl cmd_build --background
+hud_during_download="$out"
+DW_HOME="$scratch/ahead-3" in_dw build_behind_a_start none cmd_build --background
+no_hud="$out"
+DW_HOME="$scratch/ahead-4" in_dw build_behind_a_start swiftc cmd_build
+own_build="$out"
+kill "$hud_stand_in" 2>/dev/null
+wait "$hud_stand_in" 2>/dev/null
+# Assert: the program, its digest, the library
+if [ "$hud_during_build" = "older older older" ] && [ "$hud_during_download" = "newer newer older" ] &&
+  [ "$no_hud" = "newer newer newer" ] && [ "$own_build" = "newer newer newer" ]; then
+  pass "the build behind a session start replaces neither the program nor a library once a HUD runs, and a walkthrough's own build does"
+else
+  fail "a build behind a session start: a HUD that came during the build '$hud_during_build', during a download '$hud_during_download', no HUD '$no_hud', the walkthrough's own build '$own_build'"
+fi
+
 # Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
 #   one line on standard error says the program is missing, or does not match its source, before the build's wait of
 #   about 30 s, also when the wait is for another dw's build;
