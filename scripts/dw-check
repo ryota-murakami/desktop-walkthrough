@@ -12037,7 +12037,7 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
 
 # What the search for those names costs, and when it ends (issue 203)
 explain_code_cases_search() {
-  local ws="$cw/forms/search" at rows compiled said expected wait budget form pid i file written text
+  local ws="$cw/forms/search" at rows compiled said expected wait budget form group pid i file written text
   # Arrange: a copy of the clone with a hundred classes that each declare id() and save(), and 400 lines that use the names of
   # the text
   rm -rf "$ws"
@@ -12101,6 +12101,41 @@ explain_code_cases_search() {
     pass "a search for plain names that takes too long is ended whole, dw note goes on and says that the names were not looked for"
   else
     fail "a search held by git grep, by the look for the clone, and past the time for code reads: [$said] wanted three times [$expected]"
+  fi
+
+  # Value: protects=issues 193 and 203: the search for plain names ends with the dw that started it: with a prepared step that Stop
+  #   or a message ends (TERM to its process group, KILL 100 ms later), and with a dw that a TERM to its group ends;
+  #   fails_when=the search, which has a process group of its own, is ended by its limit alone: neither signal reaches it, and its
+  #   git runs on until its own limit (5 s) with nothing that waits for it; why_new=issue 193's cases run commands that stay in
+  #   the step's group, and the case above lets dw run on; seam=explain_code is called directly, in a process group of its own; the
+  #   git stand-in answers after 20 s and keeps its process id; 10 s bound the wait for its end and are no measure of speed;
+  #   no_claim=the end of the step itself (finish_prepared_step)
+  said=""
+  for form in step dw; do
+    : > "$cw/found"
+    set -m
+    (
+      # Set in a prepared step alone: code_limited then keeps git in the group it is called in
+      [ "$form" = dw ] || export DW_WAIT_OWNER="$$ card-1"
+      DW_CODE_NAMES_WAIT=60 DW_CODE_BUDGET=60 DW_CODE_GIT_WAIT=60 DW_CHECK_GIT_MODE=grep-hangs dw_in "$ws/app" explain_code note "$cw/rows.md" "" names "text again"
+    ) > /dev/null 2>&1 &
+    group=$!
+    set +m
+    for ((i = 0; i < 200; i++)); do [ -s "$cw/found" ] && break; sleep 0.05; done
+    pid=$(cat "$cw/found")
+    kill -TERM -- "-$group" 2>/dev/null
+    if [ "$form" = step ]; then sleep 0.1; kill -KILL -- "-$group" 2>/dev/null; fi
+    wait "$group" 2>/dev/null
+    for ((i = 0; i < 100; i++)); do [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    if [ -z "$pid" ]; then said="$said $form: git never asked;"
+    elif kill -0 "$pid" 2>/dev/null; then said="$said $form: git runs on;"; kill -KILL "$pid" 2>/dev/null
+    else said="$said $form: ended;"
+    fi
+  done
+  if [ "$said" = " step: ended; dw: ended;" ]; then
+    pass "the search for plain names ends with the prepared step or the dw that started it"
+  else
+    fail "the search for plain names once what started it was ended:$said"
   fi
 
   # Value: protects=issue 203: each form of CODE_NAME_FORMS finds the declarations it is for, in git's pattern and in perl's: the

@@ -4296,7 +4296,8 @@ code_gen() {
 # What the command started is its process group, which it leads. Inside a prepared step (DW_WAIT_OWNER set, as the
 # step's own looks read it) the command stays in the step's process group instead: the step's end KILLs that group
 # 100 ms after its TERM, code_limited among it, before the clean-up above, and a group of its own would leave the
-# command running (issue 193). There what it started is every process below the command as ps gives their parent pids
+# command running (issue 193). The search for plain names has a group of its own there too, and ends itself with the
+# step (code_names). There what it started is every process below the command as ps gives their parent pids
 # at each TERM and KILL: one found once stays found after its parent ends, one whose parent ended before the first read
 # is not found. The step's group itself also holds the step's dw and maybe a HUD it relaunched, which the command's
 # limit must leave running
@@ -5332,6 +5333,8 @@ code_names_search() {
 # dependency's, a form it does not know) still wants its link.
 # The agent waits for it at every Note and page, so the whole search has DW_CODE_NAMES_WAIT seconds, and no more than the time
 # for code reads has left (DEADLINE). It runs in a process group of its own, which ends whole then, whatever part of it is slow.
+# It ends as well once the dw that waits for it is gone: a TERM to dw's group, or the end of a prepared step (issue 193), reaches
+# neither that group nor the timer that ends it, which has a group of its own too.
 # A search that did not end, or that git failed, says so in one line and shows nothing it had: an empty or a half report would
 # read as a whole one. Called by explain_code_run once the links are read
 code_names() {
@@ -5340,15 +5343,22 @@ code_names() {
   left=$(perl -MTime::HiRes=time -e 'my ($wait, $end) = @ARGV; my $left = $end - time; $left = $wait if $wait < $left; printf "%.3f", $left if $left > 0' \
     "$(code_names_wait)" "$deadline")
   if [ -n "$left" ]; then
-    # Job control for this launch alone gives the search its group, as in start_ad_session
+    # Job control for these two launches alone gives each its group, as in start_ad_session
     set -m
     code_names_search "$where" "$again" "$marked" > "$CODE_WORK/names.said" < /dev/null &
     search=$!
+    # Its parent is the shell that waits below. launchd (pid 1) is the parent once that shell is gone, also when it went
+    # before Perl could look
+    perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e '
+      my ($left, $search) = @ARGV;
+      my $dw = getppid();
+      my $limit = clock_gettime(CLOCK_MONOTONIC) + $left;
+      select(undef, undef, undef, 0.025) while $dw != 1 && getppid() == $dw && clock_gettime(CLOCK_MONOTONIC) < $limit;
+      kill "TERM", -$search' "$left" "$search" < /dev/null > /dev/null 2>&1 &
+    timer=$!
     set +m
     # What this shell says of a job a signal ended goes nowhere
     {
-      perl -e 'select(undef, undef, undef, $ARGV[0]); kill "TERM", -$ARGV[1]' "$left" "$search" &
-      timer=$!
       wait "$search"; status=$?
       kill "$timer"; wait "$timer"
     } 2>/dev/null
