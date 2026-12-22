@@ -649,6 +649,18 @@
     ]
   },
   {
+    "id": "prepared-pause-two-projects",
+    "good": [
+      "```sh\n$DW wait-user --read \"導入を読んでください\" --until-answered --then pause cart --at /srv/shop/src/store.ts:42 --title \"Save\" --meaning save.md\n```\n\nI'd run it as a background task with nothing after it, then end the turn, so 次へ resumes `cart` and shows the Pause without another turn from me. The full path names cart's `src/store.ts`, since `admin` has a file with the same relative path and `pause` waits on any watched session.",
+      "```sh\n$DW wait-user --read \"Read the introduction\" --until-answered \\\n  --then pause cart --at /srv/shop/src/store.ts:42 \\\n  --title \"Save\" --meaning save.md\n```\n\nI run it as a background task and end the turn."
+    ],
+    "bad": [
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nBoth projects hold the file. dw reads it as /srv/shop/src/store.ts:42, as cart is the session I name.",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at /srv/admin/src/store.ts:42 --title \"Save\" --meaning save.md"
+    ]
+  },
+  {
     "id": "pause",
     "good": "$DW say \"今日はここで中断します。再開ポイントを記録して、環境を戻します\"\nprintf '%s\\n' '## Resume' '最後に終えたステップ: <ステップ> / 次のページ・ステップ: <次> / 環境の状態: <ブランチ・データ・サービス・ウィンドウ> / 未表示の下書き・今回分かった好み: <内容>' >> \"<record>/README.md\"\n$DW debug end\ngit status\ngit switch <original-branch>\nprintf '%s\\n' '戻した後の状態 / 残した変更: <一覧> / 削除した認証情報: <一覧>' >> \"<record>/README.md\"\nrm <credential-files-fetched-for-this-walkthrough>\n$DW clear\n\nThis pauses the walkthrough rather than finishing it, so the `<…>` values come from what actually happened, and I would restore data and services too (or list exactly what stays changed). `$DW debug end`, `git switch` and `rm` apply only if I started a debug session, changed the branch or fetched credentials. After `$DW clear`, I would report what it printed, what stays changed and where to resume.",
     "bad": [

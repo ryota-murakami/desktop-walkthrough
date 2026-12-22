@@ -963,6 +963,15 @@
     ]
   },
   {
+    "id": "prepared-pause-two-projects",
+    "prompt": "The user is reading the introduction. `$DW debug status` lists two running sessions, cart (project /srv/shop) and admin (project /srv/admin); both projects hold src/store.ts. The next step is ready: session cart should resume and hit src/store.ts:42. The title is Save and the meaning is save.md. Give the one background command that runs this step immediately on 次へ, without another turn.",
+    "must": [
+      "\\$DW wait-user --read(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then pause cart(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--at [\\\"']?/srv/shop/src/store\\.ts:42",
+      "--until-answered",
+      "--meaning save\\.md"
+    ]
+  },
+  {
     "id": "first-reading-card",
     "prompt": "The user asked for a reading card after each page. The introduction just rendered. Page two is about reserve() in src/Stock.ts, which you have not read yet. What do you do up to the end of this turn? Give the commands in order.",
     "must": [
