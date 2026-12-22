@@ -2455,7 +2455,9 @@ refuse_another_session() {
       if [ -n "$skip" ]; then skip=""; continue; fi
       case "$word" in
         --ok|--no|--button) skip=1 ;;
-        --then) another_session_refused wait-user --then; exit 2 ;;
+        --then)
+          if owner_let_go; then let_go=1; fi
+          another_session_refused wait-user --then "" "$let_go"; exit 2 ;;
       esac
     done
   fi
@@ -2695,9 +2697,11 @@ prepared_step_check() {
 }
 
 # Pass argv directly to one dw command. The parent's baseline predates even a very fast reply.
+# Reads kept_at_press of cmd_ask: the status of the typing or the message its look saw with the press (0: none)
 run_prepared_step() {
   local result=0 step_source=""
   prepared_step_status || result=$?
+  [ "$result" != 0 ] || result="${kept_at_press:-0}"
   if [ "$result" != 0 ]; then
     prepared_step_error "$result"
     # 次へ answered the card: armed again with --wait, the step would wait for a card that is gone. The agent runs it
@@ -3004,11 +3008,12 @@ cmd_ask() {
   start_ms=$(now_ms)
   while :; do
     if [ -n "$has_step" ]; then
-      local why=0
+      local why=0 kept_at_press=0
       prepared_step_status waiting || why=$?
-      # 次へ came before this look, with typing or a message: the card is answered, so the answer is taken below and the
-      # step's own look says that it did not run and that 次へ closed its card (issue 182)
-      if { [ "$why" = 75 ] || [ "$why" = 76 ]; } && [ -f "$DW_HOME/ask-answer.$id" ]; then why=0; fi
+      # 次へ came before this look, with typing or a message: the card is answered, so the answer is taken below, and
+      # run_prepared_step says that the step did not run and that 次へ closed its card (issue 182). It is told what this
+      # look saw: typing can end before its own look, and the step must not run then either
+      if { [ "$why" = 75 ] || [ "$why" = 76 ]; } && [ -f "$DW_HOME/ask-answer.$id" ]; then kept_at_press=$why; why=0; fi
       if [ "$why" != 0 ]; then
         if [ "$why" = 130 ] && ask_names "$id"; then rm -f "$DW_HOME/ask.json"; fi
         timing_user_back
@@ -5812,8 +5817,9 @@ cmd_note() {
   # The oldest of five kept Notes goes only once this Note is in place, signals still ignored: a Note that gave way at
   # the look above, was ended before its renames or could not be put in place closes no answer the user kept (issue 197)
   if [ -n "${oldest:-}" ]; then
-    echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
+    # Before the line that says so: a reader of the output that has gone ends the command at that line
     note_remove_kept "$oldest"
+    echo "note: closed the oldest kept Note ($closed, id=$oldest): five are kept at most"
   fi
   take_signals_again "$signals"
   [ -z "$step" ] || steps_settle "$run"

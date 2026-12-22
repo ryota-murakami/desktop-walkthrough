@@ -2272,7 +2272,8 @@ fi
 #   owner's line on the bar (the ship review's structured pass);
 #   why_new=every case of another session runs scripts/dw as a program;
 #   seam=bash -c 'source scripts/dw say …' with a stand-in agent-desktop and a stand-in HUD (a loop that ends at the quit
-#   file), bridge/owner naming sess-b;
+#   file), bridge/owner naming sess-b; DW_SKILL_DIR names this folder (without it dw looks beside $0, the shell's, and
+#   ends before any command);
 #   no_claim=what a taken sourced call does past the refusal (the program's cases)
 sourced_home="$scratch/sourced-another-session"
 mkdir -p "$sourced_home/bridge" "$sourced_home/bin"
@@ -2468,12 +2469,12 @@ fi
 #   session they work in. Once the Claude Code that owns it has quit (owner.pid names no running process), or that
 #   Claude Code is this call's own (CLAUDE_PID: /clear gave its session a new id, or it resumed another session),
 #   another session's dw note --clear, dw debug end, dw end and dw clear are taken, while dw say, which changes the HUD,
-#   is still refused, its Fix line sending to dw end or dw go. While that Claude Code runs, the four are refused, and
-#   the Fix line names its process and says that the user quits it first;
+#   and a card's --then are still refused, their Fix line sending to dw end or dw go. While that Claude Code runs, the
+#   four are refused, and the Fix line names its process and says that the user quits it first;
 #   fails_when=the four are refused whatever became of the owner's Claude Code (the user who closed, cleared or lost
 #   that session can neither end the walkthrough nor let a paused program go with dw debug end), a refusal of them says
-#   nothing of how to run them here, an owner that quit lets dw say through, or dw say's refusal then tells the agent
-#   to leave the HUD to a session that is gone (the ship review's native adversarial pass);
+#   nothing of how to run them here, an owner that quit lets dw say through, or the refusal of dw say or of a --then
+#   tells the agent to leave the HUD to a session that is gone (the ship review);
 #   why_new=the case of a session that does not own the walkthrough writes no owner.pid, so its owner never quits;
 #   seam=scripts/dw as a program with a stand-in agent-desktop and a stand-in HUD (a loop that ends at the quit file: a
 #   call that gets through finds its HUD running, and builds and starts none); bridge/owner naming sess-gone, and
@@ -2520,6 +2521,10 @@ for gone_owner_pid in "$gone_quit" "$gone_mine"; do
   { [[ "$gone_said" == '2|'*'the walkthrough belongs to session "sess-gone", not to this one'* ]] &&
     [[ "$gone_said" == *"Fix: that session's Claude Code has let the walkthrough go (it quit, or it is this one after /clear): end it with dw end, or start it here with dw go."* ]]; } ||
     gone_wrong="$gone_wrong | say (owner $gone_owner_pid): $gone_said"
+  gone_said=$(gone_call wait-user --read 読んでください --then note 次)
+  { [[ "$gone_said" == '2|dw wait-user: the walkthrough belongs to session "sess-gone", not to this one: --then is not taken.'* ]] &&
+    [[ "$gone_said" == *"Fix: that session's Claude Code has let the walkthrough go "* ]] && [ ! -e "$gone_home/ask.json" ]; } ||
+    gone_wrong="$gone_wrong | wait-user --then (owner $gone_owner_pid): $gone_said"
   gone_said=$(gone_call note --clear)
   { [[ "$gone_said" == '0|'*'note: cleared'* ]] && [ ! -e "$gone_home/explain/note.json" ]; } ||
     gone_wrong="$gone_wrong | note --clear (owner $gone_owner_pid): $gone_said"
@@ -2545,7 +2550,7 @@ for gone_words in 'note --clear' 'debug end' 'end' 'clear'; do
 done
 kill "$gone_hud" 2>/dev/null; wait "$gone_hud" 2>/dev/null
 if [ -z "$gone_wrong" ]; then
-  pass "another session ends a walkthrough whose owner's Claude Code has quit or is its own (dw end, dw clear, dw debug end, dw note --clear), and is told to have it quit while it runs; dw say stays refused"
+  pass "another session ends a walkthrough whose owner's Claude Code has quit or is its own (dw end, dw clear, dw debug end, dw note --clear), and is told to have it quit while it runs; dw say and a --then stay refused"
 else
   fail "the calls that end a walkthrough from another session$gone_wrong"
 fi
@@ -2643,9 +2648,9 @@ fi
 #   why_new=the case above lands the dw go before note_owner's look, which the look catches with or without the lock;
 #   no case held bridge.lock while a call of the owner wrote its pid;
 #   seam=dw's own note_owner and hold_lock for sess-a, whose restarted Claude Code is a running sleep (CLAUDE_PID).
-#   sess-b's dw go is a process that waits for bridge.lock as cmd_start does, started at note_owner's look right before its write and
-#   given 1 s to land; another dw is a perl that holds bridge.lock until the call returned (5 s at most); with
-#   DW_LOCK_WAIT=8 in the call's environment (held-env), which hold_lock reads before its third argument;
+#   sess-b's dw go is a process that waits for bridge.lock as cmd_start does, started at note_owner's look right before
+#   its write and given 1 s to land; another dw is a perl that holds bridge.lock until the call returned (5 s at most);
+#   with DW_LOCK_WAIT=8 in the call's environment (held-env), which hold_lock reads before its third argument;
 #   no_claim=how often a dw go lands in that moment
 note_owner_meets_lock() {
   local looks=0 holder tries=0 i restarted="$2"
@@ -3445,6 +3450,8 @@ fi
 #   press and a message (or typing) come together, after the wait's look and before the step's; or (before-look) the
 #   wait's sleep between two polls wrapped so that they come before the wait's next look, which then finds them both
 #   (the ship review's structured pass: the wait's look said only that the step did not run, with no 次へ and no Fix);
+#   or (ended) typing that the wait's look saw with the press and that ends before the step's own look (the ship
+#   review's second pass: that look passed, and the step ran);
 #   no_claim=what the agent does with the line (the questions of fixtures/skill-evals)
 press_then_message() {
   local event="$1" when="$2"
@@ -3463,10 +3470,12 @@ press_then_message() {
   eval "pressed_$(declare -f take_ask_answer)"
   take_ask_answer() {
     if [ "$when" = after-look ] && [ -f "$DW_HOME/ask.json" ] && [ ! -e "$DW_HOME/pressed" ]; then press_with_event; fi
+    # The user stops typing while the answer is taken
+    if [ "$when" = ended ] && [ -e "$DW_HOME/pressed" ]; then rm -f "$DW_HOME/typing"; fi
     pressed_take_ask_answer "$@"
   }
   sleep() {
-    if [ "$when" = before-look ] && [ "${1:-}" = 0.1 ] && [ -f "$DW_HOME/ask.json" ] && [ ! -e "$DW_HOME/pressed" ]; then
+    if [ "$when" != after-look ] && [ "${1:-}" = 0.1 ] && [ -f "$DW_HOME/ask.json" ] && [ ! -e "$DW_HOME/pressed" ]; then
       press_with_event
     fi
   }
@@ -3474,7 +3483,8 @@ press_then_message() {
   DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note next
 }
 press_rows=0
-for press_case in 'message 76 after-look' 'typing 75 after-look' 'message 76 before-look' 'typing 75 before-look'; do
+for press_case in 'message 76 after-look' 'typing 75 after-look' 'message 76 before-look' 'typing 75 before-look' \
+  'typing 75 ended'; do
   set -- $press_case
   press_home="$scratch/press-then-$1-$3"
   DW_HOME="$press_home" in_dw press_then_message "$1" "$3"
@@ -3490,8 +3500,8 @@ for press_case in 'message 76 after-look' 'typing 75 after-look' 'message 76 bef
     fail "a step kept from running at 次へ by $1, $3 (exit $code): $out"
   fi
 done
-[ "$press_rows" != 4 ] ||
-  pass "a step that a message or typing keeps from running at 次へ says that 次へ closed its card and what to do, before the wait's look or after it"
+[ "$press_rows" != 5 ] ||
+  pass "a step that a message or typing keeps from running at 次へ says that 次へ closed its card and what to do, before the wait's look or after it, also when the typing has ended by the step's own look"
 
 # The milliseconds from the file sent to the file ended in folder NEXT, by the times the two were written.
 # Called by prepared_wait, whose shell writes both
@@ -4193,6 +4203,8 @@ done
 #   why_new=step_gives_way_before_writing and step_of_a_dead_wait show a Note without --keep;
 #   seam=the real cmd_note --keep with the waiter's three values, five kept Notes (ids 1-1 to 1-5, the oldest 1-1), and
 #   Stop written the moment the command takes the Notes' lock; or (rename) the rename of the new Note's file failing;
+#   or (pipe) an output nobody reads any more, which ends the command at its first line (the ship review's second
+#   pass: that line came before the oldest Note went, and six stayed kept from then on);
 #   no_claim=a TERM between the look and the renames (the renames ignore it; no case sends one in that moment)
 keep_gives_way() {
   local how="$1" n
@@ -4212,7 +4224,7 @@ keep_gives_way() {
   if [ "$how" = rename ]; then
     # The new Note's file cannot be put in place (a folder's permissions, a full disk): its rename fails
     mv() { case "$*" in *"/kept/"*.json.part*) return 1 ;; esac; command mv "$@"; }
-  else
+  elif [ "$how" = stop ]; then
     eval "locked_$(declare -f hold_lock)"
     hold_lock() {
       locked_hold_lock "$@" || return $?
@@ -4242,6 +4254,17 @@ if [ "$code" != 0 ] && [[ "$out" == *"the Note could not be put in place"* ]] &&
   pass "a --keep Note that cannot be put in place closes none of the five kept Notes"
 else
   fail "a --keep Note whose file could not be put in place (exit $code): kept $keep_left | $out"
+fi
+# Act: a sixth kept Note whose output has no reader (dw note … | true)
+keep_pipe_home="$scratch/keep-closed-pipe"
+( DW_HOME="$keep_pipe_home"; in_dw_body keep_gives_way pipe ) 2>/dev/null | true
+keep_left=$(cd "$keep_pipe_home/explain/kept" 2>/dev/null && ls -- 1-*.json 2>/dev/null | tr '\n' ' ')
+keep_count=$(cd "$keep_pipe_home/explain/kept" 2>/dev/null && ls -- *.json 2>/dev/null | wc -l | tr -d ' ')
+# Assert: the new one is kept and the oldest is gone: five, not six
+if [ "$keep_left" = "1-2.json 1-3.json 1-4.json 1-5.json " ] && [ "$keep_count" = 5 ]; then
+  pass "a sixth kept Note closes the oldest also when nobody reads what dw note prints"
+else
+  fail "a sixth kept Note whose output has no reader: $keep_count kept, of the five before it $keep_left"
 fi
 
 # Value: protects=issue 172: a step whose wait was ended by KILL while the step runs (an IDE wait, a lock, a read of
