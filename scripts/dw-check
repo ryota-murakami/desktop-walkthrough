@@ -11950,6 +11950,8 @@ TS
   printf 'enum OrderRule {\n    struct OrderFailure {\n        let id: Int\n    }\n    static func failures() -> Int { 0 }\n}\n' > "$ws/shop/src/ui/OrderRule.swift"
   printf '<?php\nclass OrderDraft\n{\n}\n\nclass OrderPrint\n{\n    public function publish(): void\n    {\n    }\n}\n' > "$ws/shop/src/Export/OrderDraft.php"
   printf 'type OrderQueue struct {\n}\n\ntype OrderStack struct {\n}\n\nfunc (q *OrderQueue) Push(id string) {\n}\n' > "$ws/shop/src/queue.go"
+  printf 'private struct Row {\n    func label() -> String { "" }\n}\n\nstruct OrderCard {\n}\n' > "$ws/shop/src/ui/OrderCard.swift"
+  printf 'package shop\n\nfunc (q *OrderQueue) Pop() string {\n}\n' > "$ws/shop/src/pop.go"
   printf 'export {}\n' > "$ws/shop/src/ui/index.ts"
   printf 'export {}\n' > "$ws/shop/src/Xlsx/index.ts"
   # Built copies of the form and of a file, and a class only a text shows
@@ -11982,9 +11984,9 @@ TS
 The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title()\`; \`XlsxWriter::authorize()\` is asked too.
 \`OrderPage\` shows each \`OrderLine\` and calls \`delete()\`.
 Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
-\`OrderRule.failures()\` counts each \`OrderFailure\`, \`OrderPrint()\` prints, \`OrderQueue.Push()\` adds, \`OrderStack\` stays empty.
+\`OrderRule.failures()\` counts each \`OrderFailure\`, \`OrderPrint()\` prints, \`OrderQueue.Push()\` adds, \`OrderStack\` stays empty, \`OrderQueue.Pop()\` takes.
 
-None: \`OrderDraft::publish()\`, \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderStatus::write()\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
+None: \`OrderDraft::publish()\`, \`OrderStack.Push()\`, \`Cart.useOrder()\`, \`OrderCard.label()\`, \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderStatus::write()\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
 \`--force\`, \`true\`, \`256M\`, \`\$total\`, \`git push\`, \`SUM()\`, \`config.json\`,
 \`while()\`, \`if()\`, \`for()\`, \`switch()\`, \`catch()\`, \`return()\`, \`function()\`, \`async()\`, \`synchronized()\`, \`try()\`, \`foreach()\`,
 <a href="$base/src/ui/OrderForm.tsx#L3">\`useOrder()\`</a> <!-- \`useOrder()\` -->
@@ -12009,7 +12011,7 @@ NAMES_TEXT
   printf '[lib](https://github.com/acme/lib/blob/v2.0/src/a.ts) calls [a](%s/src/a.ts), which `rows()` reads.\n' "$base" > "$cw/apart.md"
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/apart.md"
   apart="$code $(names_said)"
-  expected="0 note: 22 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+  expected="0 note: 23 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)
 [\`XlsxWriter::write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4)
@@ -12031,7 +12033,8 @@ NAMES_TEXT
 [\`OrderFailure\`]($base/src/ui/OrderRule.swift#L2)
 [\`OrderPrint()\`]($base/src/Export/OrderDraft.php#L6)
 [\`OrderQueue.Push()\`]($base/src/queue.go#L7)
-[\`OrderStack\`]($base/src/queue.go#L4)"
+[\`OrderStack\`]($base/src/queue.go#L4)
+[\`OrderQueue.Pop()\`]($base/src/pop.go#L3)"
   if [ "$first" = "$expected" ] && [ "$linked" = "0 $none" ] \
     && [ "$again" = "0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 \`authorize()\`: declared in 2 places
@@ -12180,9 +12183,10 @@ explain_code_cases_search() {
   cp -R "$cw/work/shop" "$ws/shop"
   awk 'BEGIN { print "<?php"; for (i = 1; i <= 100; i++) printf "class Row%d\n{\n    public function id()\n    {\n    }\n    public function save()\n    {\n    }\n}\n", i }' > "$ws/shop/src/rows.php"
   awk 'BEGIN { print "<?php"; for (i = 1; i <= 400; i++) print "        $order->save($order->id(), $request->user()->name(), $orders->get()); // create" }' > "$ws/shop/src/uses.php"
-  # A call with a long body, and a built file of one line
+  # A call with a long body, a built file of one line, and a long line of types and equals signs
   perl -e 'print "id(\n", "  a(b) + c,\n" x 60000, ")\n"' > "$ws/shop/src/body.js"
   perl -e 'print "save(", "a" x 1000000, "(b)" x 100000, ");\n"' > "$ws/shop/src/built.js"
+  perl -e 'print "const create: ", "A<B>=" x 30000, "1\n"' > "$ws/shop/src/generated.ts"
   # Lists whose lines are one word that can stand before a declaration
   perl -e 'print "\@name\n" x 3000' > "$ws/shop/src/owners.list"
   perl -e 'print "open\n" x 6000' > "$ws/shop/src/states.csv"
@@ -12194,8 +12198,8 @@ explain_code_cases_search() {
   #   declare a name, and dw compiles no pattern again at each of them;
   #   fails_when=every line with one of the words comes back, or each row compiles its patterns anew: a Note with these six names
   #   held dw note for 14 s in a repository of 6,000 files (112,870 lines, about 0.1 ms each);
-  #   Or git ends the whole search with an error at a long body, at a long line that starts with a name or at a long list of
-  #   lines such as "@name" (JIT stack limit reached);
+  #   Or git ends the whole search with an error at a long body, at a long line that starts with a name or declares one, or at a
+  #   long list of lines such as "@name" (JIT stack limit reached, match limit exceeded);
   #   why_new=the texts above name what a few lines hold, where neither shows; seam=the git stand-in keeps what git grep gave, and
   #   perl says on its error output each pattern it compiles (PERL5OPT), so that the work is counted and no clock is read;
   #   no_claim=the time on any machine
@@ -12311,6 +12315,8 @@ constant.ts|debounce()|export const debounce = (run: () => void, wait = 1) => ru
 typed.ts|compare()|const compare: (a: string, b: string) => number = (a, b) => 0
 wrapped.ts|onSave()|  const onSave = useCallback(() => 1, [])
 broken.ts|onClose()|export const onClose = React.useCallback<() => void>(
+guarded.ts|handler()|export const handler = withAuth(async (request) => {
+store.ts|useCart()|export const useCart = create<Cart>()((set) => ({
 single.ts|double()|let double = value => value + value
 property.ts|onPress()|class OrderButton {\n  private onPress = async (event: Event): Promise<void> => {
 access.java|readLines()|  public static List<String> readLines(Path path) {
@@ -12327,8 +12333,8 @@ typed.php|OrderCrate::SIZE|class OrderCrate {\n    const int SIZE = 5;
 property.php|OrderCase::$label|class OrderCase {\n    private readonly ?string $label;
 static.php|OrderTray::$open|class OrderTray {\n    public static $open = 1;
 FORMS
-  # Values of the same names, which declare no function
-  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(() => handlers, [handlers])\nconst onPress = presses.map(press => press.id)\n' > "$ws/shop/forms/values.tsx"
+  # Values of the same names, which declare no function: a call gives what it gives, also one that takes a function
+  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(() => handlers, [handlers])\nconst onPress = presses.map(press => press.id)\nconst onClose = store.cache()\nconst onSave = memo()\nconst handler = useSelector(state => state.handler)\nconst useCart = setTimeout(() => save(), 9)\n' > "$ws/shop/forms/values.tsx"
   gitx -C "$ws/shop" add forms && gitx -C "$ws/shop" commit -q -m forms
   at=$(gitx -C "$ws/shop" rev-parse HEAD)
   printf '\n\n[a](https://github.com/acme/shop/blob/%s/src/a.ts)\n' "$at" >> "$cw/forms.md"
@@ -12336,8 +12342,8 @@ FORMS
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/forms.md"
   said="$code $(names_said)"
   expected="0 note: $i names of acme/shop are plain inline code, not code links. Show the text again with each as a link:${expected//COMMIT/$at}"
-  if [ "$i" = 32 ] && [ "$said" = "$expected" ]; then
-    pass "dw note finds a declaration in each of 32 forms, in ten languages"
+  if [ "$i" = 34 ] && [ "$said" = "$expected" ]; then
+    pass "dw note finds a declaration in each of 34 forms, in ten languages"
   else
     fail "the forms of a declaration ($i rows), wanted (<) and said (>): $(diff <(printf '%s\n' "$expected") <(printf '%s\n' "$said") | grep '^[<>]' | tr '\n' ' ')"
   fi

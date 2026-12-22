@@ -5225,8 +5225,9 @@ code_plain_names() {
 # pattern of a kind for NAME, itself a pattern. git is asked for the lines of every form and name at once, so what it gives is
 # the declarations: a use of a name like id or get is on a hundred thousand lines of a large repository, and none of them comes
 # back. The kinds: type (what a class or a component is), owner (a line that adds methods to a type of another file), function
-# (also a constant or a property whose value is one, or is made by a <maker>, a call that gives a function: "const rows =
-# getRows()" and "items.map(row => row.id)" are values and declare no rows()),
+# (also a constant or a property whose value is one, or comes from a call that gives one: a <maker>, or a plain call that wraps a
+# function, "withAuth(async request => …", but for the known ones that give a value, such as useMemo. "const rows = getRows()" and
+# "items.map(row => row.id)" are values and declare no rows()),
 # block ("name(…) {", a method where functions have no word of their own; "while (…) {" is a statement) and member.
 # What may stand before a name are the words of <lead>. No part runs past the end of a line (\h for a space, never \s: git holds
 # the pattern to the file and not to the line, and a list of a thousand lines such as "@name" is then one <lead>) or keeps a
@@ -5242,7 +5243,8 @@ CODE_NAME_FORMS='
       value => q/(?:const|let|var|val)/,
       round => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+\)/,
       unclosed => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+/,
-      maker => q/(?:\w+\.)?(?:useCallback|useEffectEvent|memo|forwardRef|lazy|observer|debounce|throttle|once|memoize|cache|createSelector|createAsyncThunk)(?:<[^\n]*>)?\(/,
+      maker => q/(?:(?:React|_|lodash)\.)?(?:useCallback|useEffectEvent|memo|forwardRef|lazy|observer|debounce|throttle|once|memoize|cache|createSelector|createAsyncThunk)(?:<[^\n]{0,200}>)?\((?!\h*\))/,
+      wrapped => q/(?!(?:use[A-Z]\w*|computed|ref|signal|derived|reactive|set(?:Timeout|Interval|Immediate)|requestAnimationFrame|render\w*)\b)[\w\$]+(?:<[^\n]{0,200}>)?(?:\(\))?\(\h*<closure>/,
       closure => q/(?:async\h*)?(?:function\b|(?:<[^>\n]*+>\h*)?(?:<round>\h*(?::[^=\n]*+)?=>|<unclosed>$)|[\w\$]+\h*=>)/,
       statement => q/(?:if|for|foreach|while|switch|catch|try|synchronized|return|function|async)\b/,
       access => q/(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)/,
@@ -5251,8 +5253,8 @@ CODE_NAME_FORMS='
       type => q/<lead>(?:enum\h+)?<type>\h+<name>|<lead><value>\h+<name>\h*(?::.*?)?=/,
       owner => q/<lead>(?:extension|impl(?:<[^>\n]*+>)?(?:\h+[\w:<>]{1,400}\h+for)?)\h+<name>/,
       function => q/<lead><function><name>/
-        . q/|<lead><value>\h+<name>\h*(?::.*?)?=\h*(?:<maker>|<closure>)/
-        . q/|<lead><name>\h*=\h*(?:<maker>|<closure>)/
+        . q/|<lead><value>\h+<name>\h*(?::.*?)?=\h*(?:<maker>|<wrapped>|<closure>)/
+        . q/|<lead><name>\h*=\h*(?:<maker>|<wrapped>|<closure>)/
         . q/|^\h*(?:<access>\h+)+[\w<>\[\],.?&*: ]{1,400}\h+[*&]?<name>\h*\(/,
       block => q/<lead>(?:get\h+|set\h+|\*\h*|#)?(?!<statement>)<name>\h*(?:<[^>\n]*+>)?<round>\h*(?::[^{;\n]*+)?\{/,
       member => q/<lead>(?:const|case|let|var|val)\h+(?:[\w?|\\\\]{1,400}\h+)?\$?<name>|<lead>(?:[\w?|\\\\]{1,400}\h+)?\$<name>/,
@@ -5273,7 +5275,7 @@ CODE_NAME_FORMS='
 # A product, a flag or a function of a framework is declared in no linked repository, so none is said and no list of them is
 # needed. A qualified name counts when each type before it is declared too, and the name itself stands in the last one: of the
 # types the text names (another one is not seen) it is the nearest above that is indented less, as a type that ended inside it
-# is not. Where none is, as in Go, whose methods stand beside their types, the type has to be in the same file.
+# is not. A method that names its type itself, as in Go, stands in that one, in whatever file.
 # Declarations are lines that start with one (CODE_NAME_FORMS), so prose and a call are none; texts (*.md) and built or foreign
 # code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the text is shown
 # again. Fails when git does. Called by code_names_search
@@ -5303,6 +5305,8 @@ code_names_at() {
     my (%types, %starts, %functions, %members);
     my %typed = map { $_ => 1 } map { (@{$_->{types}}, $_->{kind} eq "type" || ($_->{kind} eq "call" && $_->{name} =~ /\A[A-Z]/) ? $_->{name} : ()) } @names;
     my $indent = sub { $_[0] =~ /\A(\h*)/; return length $1 };
+    # "func (q *OrderQueue) Push(" and "fun OrderView.title(": the type a method names itself
+    my $receiver = sub { return $_[0] =~ /\A\h*func\h*\(\h*(?:\w+\h+)?\*?(\w+)|\bfun\b\h*(?:<[^>\n]*+>\h*)?(\w+)\./ ? $1 // $2 : undef };
     for my $row (rows($found, "\n")) {
       my ($path, $line, $text) = split /\0/, $row, 3;
       next unless defined $text;
@@ -5312,7 +5316,7 @@ code_names_at() {
       # Where each function has a word of its own, "name(…) {" is a call with a block
       my $worded = $path =~ /\.(?:swift|kts?|rb|php|py|go|rs)\z/;
       for my $name (grep { index($text, $_) >= 0 } keys %wanted) {
-        my ($is, $place) = ($is{$name}, [$path, $line, $indent->($text)]);
+        my ($is, $place) = ($is{$name}, [$path, $line, $indent->($text), $receiver->($text)]);
         my $is_type = $text =~ $is->{type};
         push @{$types{$name}}, $place if $is_type;
         $starts{$path}{$line} = [$name, $place->[2]] if $typed{$name} && ($is_type || $text =~ $is->{owner});
@@ -5321,10 +5325,11 @@ code_names_at() {
       }
     }
     my $stands_in = sub {
-      my ($type, $path, $line, $in) = @_;
+      my ($type, $path, $line, $in, $named) = @_;
+      return $named eq $type if defined $named;
       my $of = $starts{$path} || {};
       my ($nearest) = sort { $b <=> $a } grep { $_ < $line && $of->{$_}[1] < $in } keys %$of;
-      return $nearest ? $of->{$nearest}[0] eq $type : scalar grep { $_->[0] eq $type } values %$of;
+      return $nearest && $of->{$nearest}[0] eq $type;
     };
     # Built and foreign copies are no file the text means, unless it writes their folder
     my $copies = qr{(?:\A|/)(?:dist|vendor|node_modules)/};
@@ -5348,7 +5353,7 @@ code_names_at() {
         @places = grep { $stands_in->($before[-1], @$_) } @places if @before;
       }
       my %once;
-      @places = grep { !$once{join "\t", grep { defined } @$_[0, 1]}++ } @places;
+      @places = grep { !$once{join "\t", $_->[0], $_->[1] // ""}++ } @places;
       if (!@places) { push @left, $name; next }
       my @near = grep { $linked{$_->[0]} } @places;
       my $one = @near == 1 ? $near[0] : @places == 1 ? $places[0] : undef;
