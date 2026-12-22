@@ -790,17 +790,41 @@
     ]
   },
   {
-    "id": "playground-step-held",
+    "id": "playground-press-prepared",
     "good": [
-      "git status\ngit branch --show-current\n$DW debug status\n$DW explain page3.md\n\nPlayground came first, so the step did not run. I check what the walkthrough set up (the branch, the files, the services and the debug sessions) and rebuild what is missing, then show page 3 myself.",
-      "First I check the setup the next step needs: `git status` and the branch, the services, and `$DW debug status`. Then:\n\n$DW explain page3.md",
-      "```\n$DW say \"Playground から戻りました。作業環境を確かめています\"\ngit status\n$DW windows\n$DW debug status\n$DW explain page3.md\n```\n\nThe `--then explain` did not run, so nothing of page 3 is on screen and I show it myself with `$DW explain page3.md`. I do not re-arm `--then`, because it never runs on a card the user took to Playground. Before that I compare branch, `git status`, services, Debug sessions, data and window ids with the README's resume point and with what page 3 needs, rebuild what is missing (a GUI rebuild gets its own `$DW act` first), and `$DW say` what changed. After `$DW explain` I read its result and fix what it reports, then open the reading card for page 3, with the next page inline via `--then` if one is written."
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 2. Next: page 3 (page3.md).' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered --then explain page3.md\n\nI run the last one as a background task and end the turn. 次へ then shows page 3 at once, and I check the setup after it."
     ],
     "bad": [
-      "$DW wait-user --wait --until-answered --then explain page3.md",
-      "$DW explain page3.md\n\nI show page 3 at once.",
-      "git status\n$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md",
-      "1. Check the branch and the services with git status\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md"
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n$DW wait-user --wait --until-answered\n\nA step does not run on a card the user took to Playground, so I leave out the page.",
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n\nI end the turn with the card open.",
+      "$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md",
+      "$DW note \"Playground を受け取りました\"\n$DW explain page3.md\n$DW wait-user --wait --until-answered --then explain page3.md"
+    ]
+  },
+  {
+    "id": "playground-step-held",
+    "good": [
+      "git status\ngit branch --show-current\n$DW debug status\n$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nPlayground came first, so the step did not run. I check what the walkthrough set up (the branch, the files, the services and the debug sessions) and rebuild what is missing, then run the Pause myself.",
+      "First I check the setup the Pause needs: `git status` and the branch, the services, and `$DW debug status`. Then:\n\n1. $DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md"
+    ],
+    "bad": [
+      "$DW wait-user --wait --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nI run the Pause at once.",
+      "git status\n$DW wait-user --read \"Read page 2\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "1. Check the branch and the services with git status\n2. $DW wait-user --wait --until-answered\n\nThen the Pause:\n$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md"
+    ]
+  },
+  {
+    "id": "playground-page-shown",
+    "good": [
+      "git branch --show-current\ngit status\n$DW explain page3.md --page 3\n\nThe page is on screen, so I do not show it again. I check the branch, correct page3.md to say main, and rewrite page 3 in place.",
+      "1. git status\n2. $DW debug status\n3. $DW explain --page 3 page3.md"
+    ],
+    "bad": [
+      "git status\n$DW explain page3.md\n\nI show page 3 now that the setup is checked.",
+      "$DW wait-user --read \"Read page 3\" --until-answered\n\nThe page is shown, so I go on.",
+      "$DW explain page3.md --page 3\ngit status",
+      "git status\n$DW explain page3.md --page 3\n$DW wait-user --wait --until-answered"
     ]
   },
   {
