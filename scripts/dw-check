@@ -8964,18 +8964,18 @@ go 1: 0|no mark|sess-new
 # 三枚目  本文 3 |1
 go 2: 0|sess-new
 dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
-dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md
+dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md
 dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 1
 dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
-dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md and remove $dir/pages/03-前の題.md
+dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md and remove $dir/pages/03-前の題.md
 1
 1
 copy that file to $dir/pages/07-demo.md
 dw record: $dir-other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 1
 dw record: $dir is the Record of another walkthrough. Fix: choose another name (dw records lists the names in use).
-dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md
+dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md
 1|fresh-two" ]; then
   pass "after dw end, dw go keeps the page of an ended dw explain that its Record cannot take in the panel's kept pages, names it, and starts (and ends nothing while no copy can be kept); a later dw record of that Record names it too"
 else
@@ -9028,7 +9028,7 @@ explainer: page 3 is shown, but the record could not keep it (see above): it is 
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "$gone_lines
 dw record: $dir is the Record of another walkthrough. Fix: choose another name (dw records lists the names in use).
-dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md
+dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md
 1|pending-gone-running
 in capitals: 1|pending-gone-running
 $gone_lines
@@ -9134,6 +9134,25 @@ if [ "$code" = 0 ] && [ "$out" = "0|# 最初の一枚|first-only" ]; then
   pass "after dw end, dw record on a Record whose only page is the page of an ended dw explain saves it and names the Record"
 else
   fail "dw record after dw end on a Record with the pending page alone (exit $code): '$out'"
+fi
+# Value (documentation check of /gstack-ship, a copy is no save): protects=issue 214: a dw record after dw end that could
+#   only keep a copy of the page ends with 1 and does not say that the page went into the Record;
+#   fails_when=the mark that is gone counts as a save: the agent reads that the Record is whole;
+#   why_new=the row above saves the page; seam=a page of that number under .MD in the Record; no_claim=who made it
+record_after_end_keeps_a_copy() {
+  pending_page_fixture "$1"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  rm -f "$DW_HOME/record_dir"
+  printf '# 三枚目\n\n直した本文\n' > "$1/pages/03-三枚目.MD"
+  cmd_record "$(basename "$1")" > "$DW_HOME/said" 2>&1
+  printf '%s|%s|%s|%s' "$?" "$(grep -c 'went into' "$DW_HOME/said")" "$(grep -c 'it is kept in' "$DW_HOME/said")" "$(ls "$EXPLAIN"/cleared/pages-*/003.md | wc -l | tr -d ' ')"
+}
+dir=$(two_page_record end-kept-copy)
+DW_HOME="$scratch/end-kept-copy" in_dw record_after_end_keeps_a_copy "$dir"
+if [ "$code" = 0 ] && [ "$out" = "1|0|1|1" ]; then
+  pass "a dw record after dw end that could only keep a copy of the page ends with 1 and does not call it saved"
+else
+  fail "a dw record after dw end that keeps a copy (exit $code): '$out'"
 fi
 # Value (pre-landing review of /gstack-ship, the page of an ended dw explain after dw end): protects=issue 169: dw
 #   record after dw end saves the page a dw explain was ended on into the Record it was shown for, though it refuses the

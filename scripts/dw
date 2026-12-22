@@ -1853,6 +1853,8 @@ kept_page_fix() {
 # cmd_start (with "keep") before it removes the panel, and pending_page_at_end at dw end
 record_pending_page() {
   local n="" build="" dir="" data src shown kept title given quiet="" retry copy place keep="${1:-}" unsaved="" odd
+  # For cmd_record: whether the page went into its Record (a copy kept aside takes the mark away too)
+  PENDING_SAVED=""
   [ -f "$EXPLAIN_PENDING" ] || return 0
   { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } < "$EXPLAIN_PENDING" 2>/dev/null || n=""
   # A mark that is not whole (its writer was ended inside it) names no page
@@ -1894,6 +1896,7 @@ record_pending_page() {
     echo "$unsaved" >&2
     keep=keep
   elif record_page "$n" "$title" "$src" "$given" "$quiet" "$dir"; then
+    PENDING_SAVED=1
     rm -f "$EXPLAIN_PENDING"
     return 0
   fi
@@ -2034,7 +2037,7 @@ cmd_record() {
     release_lock 6
     # After dw end, the page of an ended dw explain went into the very Record named here: that was what dw end asked
     # dw record for (issue 214), and naming the ended walkthrough's own Record stays refused
-    if [ -z "$(record_dir)" ] && [ -n "$pending_dir" ] && [ ! -f "$EXPLAIN_PENDING" ] && [ "$pending_dir" -ef "$dir" ]; then
+    if [ -z "$(record_dir)" ] && [ -n "$PENDING_SAVED" ] && [ "$pending_dir" -ef "$dir" ]; then
       echo "dw record: page $pending_n went into $dir, the Record of the walkthrough that ended (dw go $(shell_word "$name") takes it up)"
       return 0
     fi
@@ -8253,7 +8256,7 @@ record_kept_pages() {
       shopt -u nocasematch
     fi
     ! record_has_page "$1" "$n" "$kept" || continue
-    echo "dw record: page $((10#$n)) of that walkthrough, as it was shown last, is not in it: dw go kept it in $kept. Fix: once the Record can take it, $(kept_page_fix "$place")" >&2
+    echo "dw record: page $((10#$n)) of that walkthrough, as it was shown last, is not in it: dw kept it in $kept. Fix: once the Record can take it, $(kept_page_fix "$place")" >&2
   done
 }
 
