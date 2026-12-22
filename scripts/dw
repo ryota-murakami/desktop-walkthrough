@@ -221,7 +221,8 @@ ad_bounded() {
 # printed (dw end ends that one). agent-desktop names a session run-<ms>-<pid>-<n>, the pid being the process that ran
 # session start (agent-desktop 1.4.1, checked in the Cua VM on 2026-12-22): a session of another start, of another
 # state folder, is never this start's. The list and each end have 5 s. Status 0 when one was ended, 1 when there was
-# none, 2 when the list could not be read. Called by start_ad_session on its limit path (issue 208)
+# none, 2 when one may still be open: the list could not be read, or an open session has an id of another form, which
+# names no process (it stays: nothing tells whose it is). Called by start_ad_session on its limit path (issue 208)
 end_sessions_of_start() {
   local pids=" $1 " kept="${2:-}" list ids id
   list=$(ad_bounded 5 session list 2>/dev/null) || return 2
@@ -230,7 +231,12 @@ end_sessions_of_start() {
     | .session_id | select(. != $kept and test("^run-[0-9]+-[0-9]+-[0-9]+$"))
     | select(. as $id | $pids | contains(" " + ($id | split("-")[2]) + " "))') ||
     return 2
-  [ -n "$ids" ] || return 1
+  if [ -z "$ids" ]; then
+    # (one the start printed too: cmd_start's line names that id first)
+    printf '%s' "$list" | jq -e 'any(.data.sessions[]?; .name == "desktop-walkthrough" and .ended_at == null
+      and (.session_id | tostring | test("^run-[0-9]+-[0-9]+-[0-9]+$") | not))' > /dev/null 2>&1 && return 2
+    return 1
+  fi
   while IFS= read -r id; do
     AGENT_DESKTOP_SESSION="$id" ad_bounded 5 cursor-overlay disable > /dev/null 2>&1
     AGENT_DESKTOP_SESSION="$id" ad_bounded 5 session end > /dev/null 2>&1
@@ -243,7 +249,7 @@ end_sessions_of_start() {
 # dw end and dw step) for good (issue 191). The start has ad_session_limit seconds; one still running then is ended with
 # its process group, TERM and 2 s later KILL, as code_limited does, and the sessions it made are ended
 # (end_sessions_of_start): their cursor overlay would stay on screen with no id in ad_session for dw end (issue 208). The
-# status then says what was left: 124 none found, 125 the start's sessions were ended, 126 the list could not be read.
+# status then says what was left: 124 none found, 125 the start's sessions were ended, 126 one may still be open.
 # The id goes out as jq reads it (--unbuffered), so a start that printed it and then hung keeps it for dw end. The start
 # runs in a group of its own (set -m for that launch alone), so its end reaches what it started. The body runs in the
 # background job's own shell (cmd_start runs this function with &, where bash ignores INT), which holds the trap: a TERM
