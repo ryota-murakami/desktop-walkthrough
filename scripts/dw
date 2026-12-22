@@ -795,14 +795,15 @@ state_has_session() {
 # Whether the Bridge of session $1 answers within 2 s: bridge/state.json naming the session, looked at 40 times 0.05 s
 # apart by one perl process (a jq and a /bin/sleep for each look made the 2 s 2.4 to 2.6, issue 193). Prints "rules"
 # when that Bridge says it hands the rules over (rules: true). The Bridge writes the file on its 600 ms tick once the
-# HUD's heartbeat is there, so 2 s is that tick three times over. Called by cmd_start for dw go when nothing names the
-# session yet, and by go_rules_overdue (issue 174)
+# HUD's heartbeat is there, so 2 s is that tick three times over. Only a regular file is opened: a pipe there would hold
+# the command past the 2 s (issue 210). Called by cmd_start for dw go when nothing names the session yet, and by
+# go_rules_overdue (issue 174)
 wait_for_bridge() {
   perl -MJSON::PP -MTime::HiRes=sleep,time -e '
     my ($file, $sid) = @ARGV;
     my $end = time + 2;
     while (1) {
-      if (open(my $f, "<", $file)) {
+      if (-f $file && open(my $f, "<", $file)) {
         local $/;
         my $state = eval { JSON::PP->new->decode(<$f> // "") };
         close $f;
@@ -7873,6 +7874,8 @@ record_folder_taken() {
 record_kept_pages() {
   local mark kept place n
   for mark in "$EXPLAIN"/cleared/pages-*/[0-9]*.md.place; do
+    # No file by that pattern, or a pipe, which would hold dw record with its locks (issue 210)
+    [ -f "$mark" ] || continue
     { IFS= read -r place < "$mark"; } 2>/dev/null || continue
     kept="${mark%.place}"
     n=$(basename "$kept" .md)

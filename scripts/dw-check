@@ -7340,6 +7340,34 @@ $gone_lines" ]; then
 else
   fail "the page of an ended dw explain whose Record is gone (exit $code): '$out'"
 fi
+# Value (pre-landing review of /gstack-ship, pipes at two more files): protects=issue 210: a pipe at bridge/state.json
+#   or at the place file beside a kept page holds no dw: the wait for the Bridge ends at its 2 s with 1, and the kept
+#   pages of a Record are named without that one;
+#   fails_when=wait_for_bridge or record_kept_pages opens whatever is at that path: the open waits for a writer, and with
+#   it nearly every command of the session, or dw record with bridge.lock and the explainer's lock held;
+#   seam=none (a pipe at each path; feed_stuck_readers ends such a read after 10 s); no_claim=who put a pipe there
+pipes_dw_would_read() {
+  local watchdog started place="$EXPLAIN/cleared/pages-20260101-000000-1/003.md.place"
+  mkdir -p "$BRIDGE" "${place%/*}" "$1/pages"
+  mkfifo "$BRIDGE/state.json" "$place"
+  watchdog="$(feed_stuck_readers "$BRIDGE/state.json") $(feed_stuck_readers "$place")"
+  # Act
+  started=$(date +%s)
+  wait_for_bridge sess-pipe
+  printf 'the Bridge: %s\n' "$?"
+  record_kept_pages "$1"
+  # Assert: neither read needed the watchdog
+  if [ "$(( $(date +%s) - started ))" -lt 10 ]; then echo 'both ended by themselves'; else echo 'held by a pipe'; fi
+  # shellcheck disable=SC2086
+  kill $watchdog 2>/dev/null
+}
+DW_HOME="$scratch/pipes-read" in_dw pipes_dw_would_read "$scratch/pipes-read-record"
+if [ "$code" = 0 ] && [ "$out" = "the Bridge: 1
+both ended by themselves" ]; then
+  pass "a pipe at the Bridge's state file or at a kept page's place file holds no dw"
+else
+  fail "a pipe at a file dw reads (exit $code): '$out'"
+fi
 # Value: protects=issue 210: after dw end, dw record on a Record whose only page is the page of the mark an ended dw
 #   explain left saves that page and names the Record, as dw record did before issue 169 (exit 0): the folder check
 #   takes its answer before the save; fails_when=dw record looks at the folder after the save and refuses a Record it
