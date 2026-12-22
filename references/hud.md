@@ -147,6 +147,7 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | cut | &lt;title> | ↓ 続きがあります |
 | codeLink | &lt;link> | Code preview |
 | editorLocationUnconfirmed | 手元のコードと一致する位置を確認できません。リンクの &lt;line> 行目を開きます | Code preview |
+| editorFileOfAnotherVersion | 手元のファイルは、リンクのコミットと内容が違います | Code preview |
 | codeLinkUnverified | &lt;lines> 未確認 | 理解した |
 
 ### Prompt card

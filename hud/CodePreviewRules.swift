@@ -453,8 +453,42 @@ extension CodeLink {
     }
 }
 
-/// Where a press should open the file. A nil result tells the Status bar to warn before
-/// opening at the linked line. A unique new location must match every linked row in full.
+/// Where an editor opens a link's file, and what the Status bar says when the reader has to know more.
+struct CodeEditorPlace: Equatable {
+    /// 1-based.
+    let line: Int
+    /// nil when the place is the link's.
+    let notice: String?
+}
+
+/// Decide where a press on an editor button or a click opens a link's file.
+///
+/// Why it exists: the file on this Mac can be another version than the link's. The linked rows are looked for in it, and the
+/// Status bar warns when they are not found. Without the code `dw` keeps there is nothing to look for: the link's own line is
+/// right in a folder that has the link's commit checked out, and a guess in any other (issue 215). A link to a whole file
+/// names no rows, so another version would open without a word: it is compared whole, unless its folder is on the
+/// link's branch, where a later version is what the reader works on (issue 216). Called by {@link CodePreviews.openEditor}.
+///
+/// @param kept - The file's text at the link's commit, as `dw` kept it; nil when it kept none.
+/// @param lines - The link's own lines; nil when it names none.
+/// @param local - The text of the file on this Mac; nil when it is too large to compare or no text.
+/// @param isAtTheLinksCommit - True when the folder has the link's commit checked out now ({@link CodeLinkFile.hasCheckedOut}).
+/// @param mayBeAnotherBranch - True for a file from the clone, which may be on any branch; false for one from a checkout on
+///   the link's branch and for a `--local` file.
+/// @returns The line the rows moved to, else the link's own first line, else 1.
+func codeEditorPlace(kept: String?, lines: ClosedRange<Int>?, local: String?, isAtTheLinksCommit: Bool, mayBeAnotherBranch: Bool) -> CodeEditorPlace {
+    guard let lines else {
+        func withoutCarriageReturns(_ text: String) -> String { text.replacingOccurrences(of: "\r\n", with: "\n") }
+        guard mayBeAnotherBranch, let kept, let local, withoutCarriageReturns(kept) != withoutCarriageReturns(local) else { return CodeEditorPlace(line: 1, notice: nil) }
+        return CodeEditorPlace(line: 1, notice: NavigationRule.anotherVersion)
+    }
+    if let kept, let local, let line = codeEditorLine(text: kept, lines: lines, local: local) { return CodeEditorPlace(line: line, notice: nil) }
+    if kept == nil, isAtTheLinksCommit { return CodeEditorPlace(line: lines.lowerBound, notice: nil) }
+    return CodeEditorPlace(line: lines.lowerBound, notice: NavigationRule.lineUnconfirmed("\(lines.lowerBound)"))
+}
+
+/// The line linked rows have in the file on this Mac: the link's own while they still match there, else the one place where
+/// all of them stand in full. Nil when there is none, or more than one. Called by {@link codeEditorPlace}.
 func codeEditorLine(text: String, lines: ClosedRange<Int>?, local: String) -> Int? {
     guard let lines else { return 1 }
     guard lines.upperBound <= codeLineCount(text),

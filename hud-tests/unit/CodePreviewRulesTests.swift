@@ -1,5 +1,5 @@
 // Unit tests of hud/CodePreviewRules.swift: which link is a code link and what it opens (U26 to U29),
-// which editor opens it and from which file (U480 to U482, U502), which editor a click on it opens (U488),
+// which editor opens it, at which line and from which file (U480 to U482, U502, U503), which editor a click on it opens (U488),
 // what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45, U500), which rows it opens on
 // (U46 to U49), its size (U50 to U54), its place beside the explainer (U55 to U64), the rarer cases of a
 // pointer at rest (U65 to U68), which box of a link is taken from a page's message (U69 and U70), a
@@ -128,6 +128,40 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(codeEditorLine(text: "a\nb\nb", lines: 2...3, local: "x\nx\nb\nb\nb"), nil, "overlapping matches")
         expect.equal(codeEditorLine(text: text, lines: 4...5, local: text), nil, "truncated range")
         expect.equal(codeEditorLine(text: text, lines: nil, local: ""), 1, "whole file")
+    }
+
+    // Value: protects=issues 215 and 216: the editor opens at the line the linked rows moved to, else at the link's own first
+    //   line, and the Status bar says so when that line may be wrong: the rows are not in the file, or no code is kept and the
+    //   folder has another commit checked out. With no code kept in a folder at the link's commit it says nothing. A link to a
+    //   whole file opens at line 1, and the Status bar says when a clone that may be on another branch has another version of it;
+    //   not for a checkout on the link's branch, where the reader works on, and not for line ends alone;
+    //   fails_when=every click before dw has read the code warns, a line that is a guess gets no warning, or a whole file of
+    //   another branch opens without a word;
+    //   why_new=U481 holds where the rows are; nothing held when the reader is told;
+    //   seam=none; no_claim=what a folder has checked out (U502), and the bar that shows the words (W68, W71 and W74)
+    report.test("U503", "the Status bar says when the line an editor opens at, or a whole file's version, may not be the link's") { expect in
+        // Arrange
+        let kept = "a\nb\nc\nd\n", moved = "new\na\nb\nc\nd\n", changed = "a\nb\nchanged\nd\n"
+        func place(_ kept: String?, _ lines: ClosedRange<Int>?, _ local: String?, atCommit: Bool = false, maybeAnotherBranch: Bool = false) -> CodeEditorPlace {
+            codeEditorPlace(kept: kept, lines: lines, local: local, isAtTheLinksCommit: atCommit, mayBeAnotherBranch: maybeAnotherBranch)
+        }
+        let guess = "手元のコードと一致する位置を確認できません。リンクの 2 行目を開きます", another = "手元のファイルは、リンクのコミットと内容が違います"
+        // Act
+        let rows: [(what: String, found: CodeEditorPlace, line: Int, notice: String?)] = [
+            ("rows that moved a line down", place(kept, 2...3, moved), 3, nil),
+            ("rows that are not in the file", place(kept, 2...3, changed), 2, guess),
+            ("rows that are not in the file, also at the link's commit (an edit that is not committed)", place(kept, 2...3, changed, atCommit: true), 2, guess),
+            ("no kept code, the link's commit checked out", place(nil, 2...3, moved, atCommit: true), 2, nil),
+            ("no kept code, another commit checked out", place(nil, 2...3, moved), 2, guess),
+            ("a file too large to compare", place(kept, 2...3, nil), 2, guess),
+            ("a whole file of a clone, the same version", place(kept, nil, kept, maybeAnotherBranch: true), 1, nil),
+            ("a whole file of a clone, another version", place(kept, nil, moved, maybeAnotherBranch: true), 1, another),
+            ("a whole file of a clone, the same version with other line ends", place(kept, nil, "a\r\nb\r\nc\r\nd\r\n", maybeAnotherBranch: true), 1, nil),
+            ("a whole file of a checkout on the link's branch, a later version", place(kept, nil, moved), 1, nil),
+            ("a whole file of a clone, with no kept code to compare", place(nil, nil, moved, maybeAnotherBranch: true), 1, nil),
+        ]
+        // Assert
+        for row in rows { expect.equal(row.found, CodeEditorPlace(line: row.line, notice: row.notice), row.what) }
     }
 
     // Value: protects=only the local file the agent named (a row of `local.tsv` decides alone), the file of the

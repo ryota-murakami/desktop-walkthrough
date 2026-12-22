@@ -25,8 +25,11 @@ struct CodePreviewContent {
     let link: CodeLink
     /// Where the link was on screen when the preview was asked for: the preview sits level with it.
     let anchor: CGRect
-    /// The file's text; empty for a notice.
+    /// The file's text as the page draws it; empty for a notice.
     let text: String
+    /// The text `dw` kept for the file, also when it is too long to draw; nil when it kept none. The linked rows are looked
+    /// for in the file on this Mac with it ({@link codeEditorPlace}).
+    var kept: String?
     /// The rows in view when the preview opens.
     let open: ClosedRange<Int>
     /// The rows marked as linked; nil when none is.
@@ -1214,8 +1217,8 @@ final class CodePreviews {
     /// @param editor - The editor a click on the link opens now, asked for a notice alone; none without it.
     /// @returns The file opened at its linked lines, or the notice for its status.
     static func content(for link: CodeLink, anchor: CGRect, editor: () -> CodeEditor? = { nil }) -> CodePreviewContent {
-        func notice(_ first: String) -> CodePreviewContent {
-            CodePreviewContent(link: link, anchor: anchor, text: "", open: 1...2, marked: nil,
+        func notice(_ first: String, kept: String? = nil) -> CodePreviewContent {
+            CodePreviewContent(link: link, anchor: anchor, text: "", kept: kept, open: 1...2, marked: nil,
                                notice: [first, CodePreviewNotice.second(editor: editor())], note: nil,
                                isValuesNote: false, values: [:], valueSource: nil)
         }
@@ -1229,11 +1232,11 @@ final class CodePreviews {
             guard let data = readPlainFile(atPath: "\(codeFilesDir)/\(file)", maxBytes: codeFileLimit), !data.isEmpty,
                   let raw = String(data: data, encoding: .utf8) else { return notice(CodePreviewNotice.first(status: "unread")) }
             let fileLines = codeLineCount(raw)
-            if fileLines > CodePreviewLayout.maxRows { return notice(CodePreviewNotice.tooManyRows(fileLines: fileLines)) }
+            if fileLines > CodePreviewLayout.maxRows { return notice(CodePreviewNotice.tooManyRows(fileLines: fileLines), kept: raw) }
             let noteInfo = codePreviewNote(lines: link.lines, fileLines: fileLines, values: link.values, source: link.valueSource)
             let activeValues = (noteInfo?.isValues == true) ? link.values.filter { $0.key >= 1 && $0.key <= fileLines } : [:]
             let activeSource = activeValues.isEmpty ? nil : (link.valueSource ?? .example)
-            return CodePreviewContent(link: link, anchor: anchor, text: raw,
+            return CodePreviewContent(link: link, anchor: anchor, text: raw, kept: raw,
                                       open: codePreviewRows(lines: link.lines, fileLines: fileLines),
                                       marked: codePreviewMarked(lines: link.lines, fileLines: fileLines), notice: nil,
                                       note: noteInfo?.text, isValuesNote: noteInfo?.isValues ?? false,
@@ -1245,13 +1248,13 @@ final class CodePreviews {
     /// private cache whenever the link opens, a button is pressed or the link is clicked: the table of the Note or
     /// page the link was read from first ({@link codeLocalTable}), then the last pair given, then the worktrees and
     /// the clones.
-    private static func localFile(_ link: CodeLink, origin: String?) -> String? {
+    private static func localFile(_ link: CodeLink, origin: String?) -> CodeLinkFile? {
         func table(_ name: String) -> String {
             guard let data = readPlainFile(atPath: "\(explainDir)/code/\(name).tsv", maxBytes: 4_194_304) else { return "" }
             return String(decoding: data, as: UTF8.self)
         }
         let own = origin.flatMap(codeLocalTable).map(table) ?? ""
-        return link.localFile(clones: table("clones"), local: table("local"), worktrees: table("worktrees"), own: own)
+        return link.localSource(clones: table("clones"), local: table("local"), worktrees: table("worktrees"), own: own)
     }
 
     /// Where the link under the pointer was read.
@@ -1271,7 +1274,7 @@ final class CodePreviews {
     /// @param link - The link the page reported.
     /// @param origin - Where the link was read ({@link CodePreviews.origin}): its Note's or page's file comes first.
     private func clickEditor(url: String, link: CodeLink, origin: String?) -> CodeEditor? {
-        codeLinkClickEditor(url: url, link: link, localFile: Self.localFile(link, origin: origin),
+        codeLinkClickEditor(url: url, link: link, localFile: Self.localFile(link, origin: origin)?.path,
                             running: runningApps().map(\.bundleID), last: lastCodeEditor)
     }
 
@@ -1294,25 +1297,24 @@ final class CodePreviews {
     /// What the Status bar says when an editor did not open.
     private static func openFailure(_ editor: CodeEditor) -> String { "\(editor.name) で開けませんでした" }
 
-    /// Recheck the file and linked code off the HUD thread, then hand the absolute path
-    /// to the selected running app ({@link CodePreviews.startEditor}). A stale button or a failed launcher gets a notice.
-    /// Called for a press on an editor button and for a click on a code link.
+    /// Recheck the file and linked code off the HUD thread, then hand the absolute path and the place
+    /// ({@link codeEditorPlace}) to the selected running app ({@link CodePreviews.startEditor}). A stale button or a failed
+    /// launcher gets a notice. Called for a press on an editor button and for a click on a code link.
     private func openEditor(_ editor: CodeEditor, content: CodePreviewContent, origin: String?) {
         let failure = Self.openFailure(editor)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let file = Self.localFile(content.link, origin: origin), FileManager.default.isReadableFile(atPath: file) else {
+            guard let file = Self.localFile(content.link, origin: origin), FileManager.default.isReadableFile(atPath: file.path) else {
                 DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
                 return
             }
-            let local = readPlainFile(atPath: file, maxBytes: codeFileLimit).flatMap { String(data: $0, encoding: .utf8) }
-            let matched = local.flatMap { codeEditorLine(text: content.text, lines: content.link.lines, local: $0) }
-            let line = matched ?? content.link.lines?.lowerBound ?? 1
+            let local = readPlainFile(atPath: file.path, maxBytes: codeFileLimit).flatMap { String(data: $0, encoding: .utf8) }
+            let place = codeEditorPlace(kept: content.kept, lines: content.link.lines, local: local,
+                                        isAtTheLinksCommit: file.hasCheckedOut(content.link.ref),
+                                        mayBeAnotherBranch: file.folder != nil && !file.isOnTheLinksBranch)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                guard startEditor(editor, file, line) else { note?.showNotice(failure); return }
-                if matched == nil && content.link.lines != nil {
-                    note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
-                }
+                guard startEditor(editor, file.path, place.line) else { note?.showNotice(failure); return }
+                if let notice = place.notice { note?.showNotice(notice) }
             }
         }
     }
