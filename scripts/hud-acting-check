@@ -28,9 +28,10 @@
 # Exit: 0 every assertion that was asked for held
 #       1 an assertion or a setup step (S1 to S4) failed
 #       2 an unknown argument
-#       3 not checked, and nothing failed: N0, no screen session (as over ssh), or N1, the window
+#       3 not checked, and nothing failed: N0, no screen session (as over ssh); N1, the window
 #         server gives this process no captures (Screen Recording is not allowed for the terminal
-#         it runs in)
+#         it runs in); or N5, another GUI check held this desktop for DW_GUI_LOCK_WAIT seconds (600;
+#         scripts/gui-lock)
 set -u
 
 # The header comment above is the usage text. It is read before the folder changes below: the script
@@ -55,6 +56,17 @@ cd "$(dirname "$0")/.." || exit 1
 # The check's last line counts the time from here, the build included
 HUD_CHECK_STARTED=$(date +%s)
 export HUD_CHECK_STARTED
+
+# N5: one GUI check at a time on this desktop (issue 205): wait for another to end before building anything. The
+# check's time counts from the lock
+# shellcheck source=/dev/null
+source scripts/gui-lock || exit 1
+if ! gui_lock hud-acting-check; then
+  echo "hud-acting-check: 0 passed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"
+  echo "hud-acting-check: not checked: N5, another GUI check runs on this desktop: $(gui_lock_holder)"
+  exit 3
+fi
+HUD_CHECK_STARTED=$(date +%s)
 
 # S1: the compiler
 if ! command -v swiftc >/dev/null 2>&1; then

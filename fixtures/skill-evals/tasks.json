@@ -56,7 +56,8 @@
       "wait-user [^\\n]*--read"
     ],
     "must_not": [
-      "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)"
+      "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)",
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)(?:[^\\n,;:.。]|,[ \\t]*(?:which|that)\\b){0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -129,6 +130,9 @@
       "(?i)background",
       "(?i)(last command|nothing after|exit status)",
       "--until-answered"
+    ],
+    "must_not": [
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)(?:[^\\n,;:.。]|,[ \\t]*(?:which|that)\\b){0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -720,7 +724,8 @@
     ],
     "must_not": [
       "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
-      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]"
+      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]",
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW "
     ],
     "order": [
       "Prompt card で補足しながら実演",
@@ -737,7 +742,8 @@
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
-      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)"
+      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)",
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)(?:[^\\n,;:.。]|,[ \\t]*(?:which|that)\\b){0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -1049,7 +1055,7 @@
     ],
     "must_not": [
       "(?i)(?:page\\s*(?:4|four)|fourth page)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?[`* ]*saveRows",
-      "(?i)(?:intro(?:duction)? (?:does (?:not|n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
+      "(?i)(?:intro(?:duction)? (?:does(?: not| ?n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
       "(?i)page (?:2|two)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?(?:(?:the|an) )?(?:import )?overview",
       "(?i)\\b(?:sub)?agents? (?:locate|draft|write)s? (?:its|their|the)"
     ]

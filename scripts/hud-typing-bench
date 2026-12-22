@@ -47,7 +47,8 @@
 #       1 a setup step failed (a live HUD, the build, the HUD or its box not coming up, a row with rewrites whose page
 #         took none), or with --check an idle row is over a limit
 #       2 an unknown argument, or an option without its value
-#       3 not measured: no screen session, or Accessibility is not allowed for this terminal
+#       3 not measured: no screen session, Accessibility is not allowed for this terminal, or another GUI check held
+#         this desktop for DW_GUI_LOCK_WAIT seconds (600; scripts/gui-lock)
 
 # The header comment above is the usage text. It is read before the folder changes below
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -107,13 +108,20 @@ if [ -f "$live_state/hud.pid" ] && kill -0 "$(tr -d '[:space:]' < "$live_state/h
   echo "hud-typing-bench: a walkthrough HUD is running on $live_state: the bench posts real keys and does not run beside it" >&2
   exit 1
 fi
-if pgrep -x StatusHUD >/dev/null 2>&1; then
-  echo "hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it" >&2
-  exit 1
-fi
 if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ]; then
   echo "hud-typing-bench: not measured: WebKit lays out no page for this process (it does only for the user logged in at the screen)" >&2
   exit 3
+fi
+# One GUI check at a time on this desktop (issue 205): wait for another to end before building anything
+# shellcheck source=/dev/null
+source scripts/gui-lock || exit 1
+gui_lock hud-typing-bench \
+  || { echo "hud-typing-bench: not measured: another GUI check runs on this desktop: $(gui_lock_holder)" >&2; exit 3; }
+# No other StatusHUD may run either. Only now: the HUD of a GUI check that holds the lock (dw-bench's) is one, and
+# the lock waited for it
+if pgrep -x StatusHUD >/dev/null 2>&1; then
+  echo "hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it" >&2
+  exit 1
 fi
 command -v swiftc >/dev/null 2>&1 || { echo "hud-typing-bench: swiftc not found: xcode-select --install" >&2; exit 1; }
 

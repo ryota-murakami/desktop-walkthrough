@@ -111,8 +111,32 @@ func trailingSlotTests(_ report: TestReport) {
     }
 }
 
-/// U18 to U21: every cue agrees about who has the Mac.
+/// U18, U20 and U21: every cue agrees about who has the Mac. U461: the age mark and the continuation of the Status
+/// bar's sentence. U490: the command that takes the cursor overlay off when the user quits the HUD.
 func actingRuleTests(_ report: TestReport) {
+    // Value: protects=issue 189: the HUD takes the cursor overlay off with the agent-desktop that dw exports from
+    //   scripts/tools, for the walkthrough's session, and runs nothing it would have to look up;
+    //   fails_when=the command looks agent-desktop up on PATH (/usr/bin/env), drops the session or the rest of the
+    //   environment, or runs without the variable, with a name that is no path, or without a session;
+    //   seam=the environment and the session passed in; no_claim=that the program runs, and that dw exports the
+    //   variable (scripts/dw-check: "dw starts the HUD with AGENT_DESKTOP_BIN")
+    report.test("U490", "the cursor overlay goes with the agent-desktop dw names, for the walkthrough's session, and nothing runs without either") { expect in
+        // Arrange
+        let environment = ["AGENT_DESKTOP_BIN": "/opt/tools/agent-desktop", "PATH": "/usr/bin:/bin"]
+        // Act
+        let command = CursorOverlayRule.command(environment: environment, session: "dw-41")
+        let withoutProgram = CursorOverlayRule.command(environment: ["PATH": "/usr/bin:/bin"], session: "dw-41")
+        let nameAlone = CursorOverlayRule.command(environment: ["AGENT_DESKTOP_BIN": "agent-desktop"], session: "dw-41")
+        let withoutSession = CursorOverlayRule.command(environment: environment, session: "")
+        // Assert
+        expect.equal(command?.program, "/opt/tools/agent-desktop", "the program dw named")
+        expect.equal(command?.arguments, ["cursor-overlay", "disable"], "its arguments")
+        expect.equal(command?.environment["AGENT_DESKTOP_SESSION"], "dw-41", "the session")
+        expect.equal(command?.environment["PATH"], "/usr/bin:/bin", "the rest of the environment")
+        expect.equal([withoutProgram == nil, nameAlone == nil, withoutSession == nil], [true, true, true],
+                     "nothing runs without the variable, with a name that is no path, or without a session")
+    }
+
     // Value: protects=the age mark and continuation thresholds without depending on a font
     //   fails_when=an exact fit drops the mark or adds a continuation for the age alone
     //   seam=the measured widths passed by the Status bar; no_claim=Core Text glyph widths

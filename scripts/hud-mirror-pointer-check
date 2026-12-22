@@ -9,7 +9,8 @@
 # It moves the pointer, types into the scratch HUD and TextEdit, and holds Shift and Command for moments: it is not run
 # by scripts/check --screen. Run it only in CI (the job mirror-pointer, on macOS 26 and 27), in a macOS VM, or with
 # hands off a Mac nobody uses.
-# references/developing.md, "Checks for the acting UI", says what P5 to P14, P16 to P19, S0 to S4, N0, N2 and N4 cover.
+# references/developing.md, "Checks for the acting UI", says what P5 to P14, P16 to P19, S0 to S4, N0 and N5 cover,
+# and "Checks for the code preview" what N2 and N4 do.
 #
 # Usage: scripts/hud-mirror-pointer-check [--captures] [--keep]
 #          --captures    also save pictures of the bar and the Mirror at three moments into the scratch folder
@@ -23,7 +24,8 @@
 #       2 an unknown argument
 #       3 not checked, and nothing failed: N0, no screen session (as over ssh); N2, WebKit lays out no page for this
 #         process (it does only for the user logged in at the screen); N4, Accessibility is not allowed for this
-#         terminal (needed to post events)
+#         terminal (needed to post events); N5, another GUI check held this desktop for DW_GUI_LOCK_WAIT seconds (600;
+#         scripts/gui-lock)
 set -u
 
 # The header comment above is the usage text. It is read before the folder changes below: the script may have been
@@ -72,16 +74,26 @@ live_state="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
 if live_pid=$(live_hud_pid "$live_state"); then
   setup_failed "S0 live-hud: a walkthrough HUD is running on $live_state (process $live_pid), expected no live HUD before posting real clicks and keys"
 fi
+
+# N2: the Mirror's page is laid out only for the user logged in at the screen
+if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ]; then
+  not_checked "N2, WebKit lays out no page for this process (it does only for the user logged in at the screen): run it in a logged-in macOS session. Nothing was checked"
+fi
+
+# N5: one GUI check at a time on this desktop (issue 205): wait for another to end before building anything. The
+# check's time counts from the lock
+# shellcheck source=/dev/null
+source scripts/gui-lock || exit 1
+gui_lock hud-mirror-pointer-check || not_checked "N5, another GUI check runs on this desktop: $(gui_lock_holder)"
+HUD_CHECK_STARTED=$(date +%s)
+
+# S0: with DW_HOME not scoped, also refuse while any StatusHUD process runs. Only now: the HUD of a GUI check that
+# holds the lock (dw-bench's) is one, and the lock waited for it
 if [ -z "${DW_HOME:-}" ] && command -v pgrep >/dev/null 2>&1; then
   status_hud_pid=$(pgrep -x StatusHUD 2>/dev/null | head -n 1 || true)
   if [ -n "$status_hud_pid" ]; then
     setup_failed "S0 live-hud: a StatusHUD process is running (process $status_hud_pid), expected no live HUD before posting real clicks and keys"
   fi
-fi
-
-# N2: the Mirror's page is laid out only for the user logged in at the screen
-if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ]; then
-  not_checked "N2, WebKit lays out no page for this process (it does only for the user logged in at the screen): run it in a logged-in macOS session. Nothing was checked"
 fi
 
 # S1: the compiler

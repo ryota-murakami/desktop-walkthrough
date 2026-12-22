@@ -36,6 +36,9 @@ final class PreviewCheck {
     private(set) var noteOpened: [URL] = []
     /// Every editor the previews started, which the check does in its place (CodePreviews.startEditor).
     private(set) var launched: [EditorLaunch] = []
+    /// The HUD's own launcher of an editor, as it was before `hold` put a recorder in its place. W70 puts it back for
+    /// the presses that open its stand-in editor.
+    private(set) var hudStartsEditor: ((CodeEditor, String, Int) -> Bool)?
 
     var previews: CodePreviews { hud.codePreviews }
     var explainer: Explainer { hud.explainer }
@@ -67,7 +70,9 @@ final class PreviewCheck {
         hud.notePopup.openLink = { [unowned self] in self.noteOpened.append($0) }
         // No editor starts, whatever runs on this Mac: the launcher only keeps what it was asked for. A case
         // that needs an editor to be running replaces CodePreviews.runningApps for itself (W61 to W68), and one that
-        // reads the file a press opens puts a launcher of its own here and puts this one back
+        // reads the file a press opens puts a launcher of its own here and puts this one back. W70 alone starts an
+        // editor, a stand-in it makes and ends: it takes the HUD's own launcher, kept here
+        hudStartsEditor = previews.startEditor
         previews.startEditor = { [unowned self] editor, file, line in
             self.launched.append(EditorLaunch(editor: editor.name, file: file, line: line))
             return true
@@ -154,6 +159,8 @@ final class PreviewCheck {
         readingPanels()
         // A click on a code link: what it opens and when (Clicking.swift: W71 to W75)
         clicksOnCodeLinks()
+        // A press on an editor button, with a stand-in editor the check starts (EditorButton.swift: W70)
+        pressesTheEditorButton()
         // Last: it clears the explainer's pages and writes them back
         closesWithTheClearedPages()
         return nil

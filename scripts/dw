@@ -148,6 +148,8 @@ set -u
 SKILL_DIR="${SKILL_DIR:-${DW_SKILL_DIR:-$(cd "$(dirname "$0")/.." && pwd)}}"
 # shellcheck source=/dev/null
 source "$SKILL_DIR/scripts/tools" || exit 1
+# The HUD dw starts runs agent-desktop from this path too, when the user quits it (HUD.hideCursorOverlay)
+export AGENT_DESKTOP_BIN
 # Keep shell calls on the same path as the checks, also when a GUI app launches dw.
 jq() { "$JQ_BIN" "$@"; }
 agent-desktop() { "$AGENT_DESKTOP_BIN" "$@"; }
