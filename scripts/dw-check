@@ -7813,64 +7813,72 @@ fi
 mkdir -p "$scratch/doctor-bin"
 doctor_path="$scratch/doctor-bin:$PATH"
 own_version=$(jq -r .version .claude-plugin/plugin.json)
-
-# Value: protects=#120. A versioned marketplace install can drift from the checkout
-#   fails_when=doctor looks in a skills folder, includes a disabled entry or splits installPath
-#   seam=the observed claude plugin list --json fields; no_claim=marketplace availability
-# Arrange
-export marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
-mkdir -p "$marketplace/.claude-plugin"
-printf '{"version":"0.0.1"}\n' > "$marketplace/.claude-plugin/plugin.json"
-cat > "$scratch/doctor-bin/claude" <<'EOF'
+cat > "$scratch/doctor-bin/claude" <<'STAND_IN'
 #!/bin/bash
 [ "$*" = "plugin list --json" ] || exit 1
-jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
-  '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
+jq -n --arg path "$doctor_folder" --argjson enabled "${doctor_enabled:?}" \
+  '[{id:"desktop-walkthrough@inline", enabled:true, installPath:"/a/session/of/its/own"},
     {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
-      + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
+      + (if env.doctor_reads then {readFromFolder:env.doctor_reads} else {} end)]'
 # A stalled CLI may already have printed a complete list.
 if [ -n "${DW_CHECK_CLAUDE_CALLS:-}" ]; then
   echo started >> "$DW_CHECK_CLAUDE_CALLS"
   sleep 10
   echo finished >> "$DW_CHECK_CLAUDE_CALLS"
 fi
-EOF
+STAND_IN
 chmod +x "$scratch/doctor-bin/claude"
+# A folder of the plugin at version VERSION, as Claude Code keeps it; its path holds a space
+version_folder() {
+  mkdir -p "$scratch/Claude Code/$1/.claude-plugin"
+  printf '{"version":"%s"}\n' "$1" > "$scratch/Claude Code/$1/.claude-plugin/plugin.json"
+  printf '%s' "$scratch/Claude Code/$1"
+}
+# What the doctor says of the installs when Claude Code lists FOLDER, enabled or not (true, false)
+doctor_of() {
+  doctor_folder="$1" doctor_enabled="$2" PATH="$doctor_path" HOME="$scratch/empty-home" in_dw doctor_installs
+}
 
+# Value: protects=issues 120, 223: dw doctor says which version and folder this dw is, and which one a new session loads
+#   when that is another: after an update an open session goes on with the older folder, and the line shows whether the
+#   update arrived. The folders are compared, not the versions: a branch tried in one session can have the installed
+#   version's number;
+#   fails_when=the line is missing or names another folder, an update or a branch looks like the installed copy, the
+#   session's own entry or a disabled one is taken for the installed one, a folder Claude Code reads in place is
+#   passed over for its cached copy, or a path with a space is cut;
+#   seam=the fields of claude plugin list --json as Claude Code 2.1.354 prints them; no_claim=what a session loads
+#   (scripts/plugin-check asks a real one)
+# Arrange
+newer=$(version_folder 99.0.0)
+same=$(version_folder "$own_version")
 # Act
-PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-installed="$out"
-# With a local marketplace, the session runs the checkout even when the cached copy is older.
-marketplace_source="$scratch/Claude Code/checkout"
-mkdir -p "$marketplace_source/.claude-plugin"
-cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
-export marketplace_source
-PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-live_version="$out"
-# A newer checkout must direct the update to the older local copy.
-printf '{"version":"99.0.0"}\n' > "$marketplace_source/.claude-plugin/plugin.json"
-PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-newer_elsewhere="$out"
-unset marketplace_source
-PATH="$doctor_path" marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
-
+doctor_of "$PWD" true
+this_one="$out"
+doctor_of "$newer" true
+another="$out"
+doctor_of "$same" true
+same_version="$out"
+doctor_reads="$PWD" doctor_of "$newer" true
+read_in_place="$out"
+doctor_of "$newer" false
 # Assert
-if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] \
-  && [[ "$newer_elsewhere" = "• Claude Code runs desktop-walkthrough 99.0.0 and this copy is $own_version: both keep their state in one folder, so update the older copy ($PWD)" ]] \
-  && [ -z "$live_version" ] && [ -z "$out" ]; then
-  pass "dw doctor names the enabled Claude Code marketplace install, ignoring inline and disabled entries"
+here="desktop-walkthrough $own_version ($PWD)"
+if [ "$this_one" = "✓ $here" ] && [ "$another" = "• $here: a new session loads 99.0.0 ($newer)" ] &&
+  [ "$same_version" = "• $here: a new session loads $own_version ($same)" ] && [ "$read_in_place" = "✓ $here" ] &&
+  [ "$out" = "• $here: Claude Code has no enabled desktop-walkthrough@desktop-walkthrough (README.md, Install)" ]; then
+  pass "dw doctor names its own version and folder, and the folder a new session loads when that is another"
 else
-  fail "dw doctor missed the enabled Claude Code install or flagged an inactive one: $installed / $live_version / $out"
+  fail "dw doctor on the installs: '$this_one' / '$another' / '$same_version' / '$read_in_place' / '$out'"
 fi
 
 # Value: protects=#120. A stalled plugin list cannot delay the remaining checks indefinitely
 #   fails_when=doctor waits for the CLI, retries it or trusts its output after a timeout
 #   seam=the stand-in writes a list then sleeps for ten seconds; no_claim=real CLI latency
 # Arrange and Act
-DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-unset marketplace
+DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" doctor_of "$newer" true
 # Assert
-if [ "$code" = 0 ] && [ -z "$out" ] && [ "$(cat "$scratch/claude-calls")" = started ]; then
+if [ "$code" = 0 ] && [ "$out" = "• $here: claude plugin list did not answer, so what a new session loads is not known" ] &&
+  [ "$(cat "$scratch/claude-calls")" = started ]; then
   pass "dw doctor ends a stalled Claude Code lookup once and ignores the partial result"
 else
   fail "dw doctor on a stalled Claude Code lookup (exit $code): $out"
@@ -22960,7 +22968,7 @@ in_dw doctor_debug_without_build
 without_build="$code:$(printf '%s\n' "$out" | tail -n 2)"
 in_dw doctor_debug_without_node
 # Assert
-if [ "$without_build" = "1:✗ debug build missing: run pnpm build in the skill folder
+if [ "$without_build" = "1:✗ debug build missing: run pnpm build in the checkout
 • PhpStorm debugger: not checked (it takes node and the debug build)" ] && [ "$code:$out" = "0:• node 22 or newer missing: dw debug is unavailable
 ✓ debug build (packages/debug/dist)
 • PhpStorm debugger: not checked (it takes node and the debug build)" ]; then
