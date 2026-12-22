@@ -9191,10 +9191,12 @@ cat > "$cw/bin/git" <<'EOF'
   printf '\n'
 } >> "${DW_CHECK_GIT_CALLS:-/dev/null}"
 # $DW_CHECK_GIT_MODE says what else happens at a call of git worktree: worktree-fails (it ends with 128), worktree-hangs (it
-# answers after 20 s), worktree-clears (the code cache is cleared, as dw explain --clear-code in another terminal does)
+# answers after 20 s), worktree-clears (the code cache is cleared, as dw explain --clear-code in another terminal does);
+# and at one of git grep: grep-ends-early (its first line, then 128)
 case "${DW_CHECK_GIT_MODE:-} $*" in
   worktree-fails*" worktree list "*) echo "stand-in git: worktree fails" >&2; exit 128 ;;
   worktree-hangs*" worktree list "*) sleep 20 ;;
+  grep-ends-early*" grep "*) GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$DW_CHECK_REAL_GIT" "$@" | head -1; exit 128 ;;
   worktree-clears*" worktree list "*) rm -rf "$DW_HOME/explain/code"; printf 'cleared-while-listing\n' > "$DW_HOME/explain/.dw-code-gen" ;;
 esac
 exec env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_NAMESPACE \
@@ -9778,6 +9780,7 @@ explain_code_cases() {
   explain_code_cases_clone
   explain_code_cases_worktrees
   explain_code_cases_checkouts
+  explain_code_cases_names
   explain_code_cases_gh
   explain_code_cases_report
   explain_code_cases_cache
@@ -10245,6 +10248,223 @@ explain_code_cases_checkouts() {
     pass "no row is written through a link, nor into a cache cleared while git listed"
   else
     fail "guards of worktrees.tsv: the linked file and the link [$t], what came into the linked folder [$s], the cache cleared during the listing [$w]"
+  fi
+}
+
+# The names a Note or a page leaves as plain inline code though the repository declares them (issue 203)
+explain_code_cases_names() {
+  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown expected none="none" elsewhere silent
+  # What the last command said of names, each line without the bullet: "none" when it said nothing of them
+  names_said() { awk '/names? of [^ ]+ (is|are) plain inline code/ { on = 1; print; next } on && /^  - / { print; next } { on = 0 }' <<< "$out" | sed 's/^  - //' | grep . || echo none; }
+  # Arrange: copies of the clone and of the repository beside it, with one more commit: the declarations the texts below name
+  rm -rf "$ws"
+  mkdir -p "$ws"
+  cp -R "$cw/work/app" "$ws/app"
+  cp -R "$cw/work/shop" "$ws/shop"
+  mkdir -p "$ws/shop/src/Export" "$ws/shop/src/Xlsx" "$ws/shop/src/ui" "$ws/shop/dist"
+  cat > "$ws/shop/src/Export/OrderExport.php" <<'PHP'
+<?php
+namespace App\Export;
+
+final class OrderExport
+{
+    public function rows(): array
+    {
+        // class XlsxWriter writes them
+        return [];
+    }
+
+    public function authorize(): bool
+    {
+        return true;
+    }
+}
+PHP
+  cat > "$ws/shop/src/Xlsx/XlsxWriter.php" <<'PHP'
+<?php
+namespace App\Xlsx;
+
+class XlsxWriter
+{
+    public function write(array $rows): void
+    {
+    }
+
+    public function authorize(): bool
+    {
+        return true;
+    }
+}
+
+enum OrderStatus: string
+{
+    case Paid = 'paid';
+}
+PHP
+  cat > "$ws/shop/src/ui/OrderForm.tsx" <<'TSX'
+export const OrderForm = () => null
+
+export function useOrder() {
+  return null
+}
+
+export class Cart {
+  total(items: Item[]): number {
+    return items.length
+  }
+}
+TSX
+  printf "describe('the cart', () => {\n})\n" > "$ws/shop/src/ui/Cart.spec.ts"
+  printf 'struct OrderView: View {\n    var body: some View {\n        OrderRow(order) {\n        }\n    }\n}\n' > "$ws/shop/src/ui/OrderView.swift"
+  printf 'extension OrderView {\n    func title() -> String { "" }\n}\n' > "$ws/shop/src/ui/OrderTitle.swift"
+  printf 'export {}\n' > "$ws/shop/src/ui/index.ts"
+  printf 'export {}\n' > "$ws/shop/src/Xlsx/index.ts"
+  # A built copy of the form, and a class only a text shows
+  printf 'export const OrderForm = () => null\n' > "$ws/shop/dist/form.js"
+  printf 'It was:\n\n```php\nclass LegacyExport\n```\n' > "$ws/shop/docs/history.md"
+  gitx -C "$ws/shop" add src docs dist && gitx -C "$ws/shop" commit -q -m names
+  at=$(gitx -C "$ws/shop" rev-parse HEAD)
+  base="https://github.com/acme/shop/blob/$at"
+
+  # Value: protects=issue 203: dw note says which names of the text stand as plain inline code though the repository of its
+  #   code links declares them, each once and as the link to write: a method by its name, with its class or through a variable, a
+  #   component, a value of a type, a method an extension adds in another file, a file, a file with its lines, also a name that
+  #   is a link elsewhere in the text; a name several places declare gets the one in its class, or in a file the text links, else
+  #   their number; of several linked commits the first that declares a name gives it. Not named: a framework's class, its
+  #   method though a class here has one of that name, a function that is only called here, a product, a class only a text or a
+  #   comment holds, a flag, a value, a variable, a command, and what stands in a link, a comment or a fenced block; the exit
+  #   status stays;
+  #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), the report names what
+  #   has no declaration to link (it is ignored after a few times), or gives a wrong line; or dw note fails because of it;
+  #   why_new=dw reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on
+  #   a scratch clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a
+  #   dependency), and that the agent acts on the report (the skill-eval question names-report-relinks)
+  cat > "$cw/names.md" <<MD
+[\`OrderExport\`]($base/src/Export/OrderExport.php#L4) builds its rows in \`rows()\` and hands them to \`XlsxWriter::write()\`.
+\`OrderExport\` calls \`authorize()\` first and \`\$writer->write()\` last; \`OrderExport\` ends at \`OrderStatus::Paid\`.
+The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title()\`; \`XlsxWriter::authorize()\` is asked too.
+Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
+
+None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
+\`--force\`, \`true\`, \`256M\`, \`\$total\`, \`git push\`, \`SUM()\`, \`config.json\`,
+<a href="$base/src/ui/OrderForm.tsx#L3">\`useOrder()\`</a> <!-- \`useOrder()\` -->
+
+- \`\`\`tsx
+  useOrder() // \`useOrder()\`
+  \`\`\`
+MD
+  fresh_state
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md" --title Names
+  first="$code $(names_said)"
+  # Every name a link; then one text with links at three commits: the first has none of the names, the other two have both
+  printf '[`OrderExport`](%s/src/Export/OrderExport.php#L4) builds [the `rows()`](%s/src/Export/OrderExport.php#L6) for [`XlsxWriter.php`](%s/src/Xlsx/XlsxWriter.php).\n' "$base" "$base" "$base" > "$cw/linked.md"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/linked.md"
+  linked="$code $(names_said)"
+  printf '[before](https://github.com/acme/shop/blob/%s/src/a.ts), [history](%s/docs/history.md), [later](https://github.com/acme/shop/blob/%s/docs/history.md): `authorize()` is asked, `rows()` read.\n' \
+    "$commit" "$base" "$(gitx -C "$ws/shop" commit-tree "$at^{tree}" -p "$at" -m later)" > "$cw/again.md"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
+  again="$code $(names_said)"
+  expected="0 note: 14 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+[\`rows()\`]($base/src/Export/OrderExport.php#L6)
+[\`XlsxWriter::write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
+[\`OrderExport\`]($base/src/Export/OrderExport.php#L4)
+[\`authorize()\`]($base/src/Export/OrderExport.php#L12)
+[\`\$writer->write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
+[\`OrderStatus::Paid\`]($base/src/Xlsx/XlsxWriter.php#L18)
+[\`OrderForm()\`]($base/src/ui/OrderForm.tsx#L1)
+[\`total()\`]($base/src/ui/OrderForm.tsx#L8)
+[\`OrderView()\`]($base/src/ui/OrderView.swift#L1)
+[\`OrderView.title()\`]($base/src/ui/OrderTitle.swift#L2)
+[\`XlsxWriter::authorize()\`]($base/src/Xlsx/XlsxWriter.php#L10)
+[\`XlsxWriter.php\`]($base/src/Xlsx/XlsxWriter.php)
+[\`src/ui/OrderForm.tsx:3-5\`]($base/src/ui/OrderForm.tsx#L3-L5)
+\`index.ts\`: 2 files have this name"
+  if [ "$first" = "$expected" ] && [ "$linked" = "0 $none" ] \
+    && [ "$again" = "0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+\`authorize()\`: declared in 2 places
+[\`rows()\`]($base/src/Export/OrderExport.php#L6)" ]; then
+    pass "dw note names what the linked repository declares and the text leaves as plain inline code, each as the link to write, and nothing else"
+  else
+    fail "names of a Note with code links: [$first] wanted [$expected]; every name linked: [$linked]; links at three commits: [$again]"
+  fi
+
+  # Value: protects=issue 203: a text with no code link is held to the repository of the lines it marks (dw note --code), else
+  #   to the one dw runs in, at the commit checked out there: the Note of issue 202, whose six names were all plain, gets its
+  #   report; a Note about a spreadsheet gets none, though it writes SUM() as code; dw says nothing it cannot know: no name for a
+  #   repository that is not GitHub's, once the time for code reads is over, or from a search that ended before its end (its
+  #   first line would pass for the only declaration);
+  #   fails_when=a text without one code link is never looked at, which is the case the report is for, a formula is named, or a
+  #   half answer of git gives a wrong link;
+  #   why_new=the case above has a link in each text; seam=dw code's two steps are stood in (the file and the rectangle: no IDE);
+  #   the git wrapper ends a search after its first line; CODE_DEADLINE is a second long past;
+  #   no_claim=marking the lines (the dw code cases)
+  code_is_marked() {
+    code_prepare() { CODE_FILE="$ws/shop/src/Xlsx/XlsxWriter.php"; CODE_FROM=6; CODE_TO=8; }
+    code_mark() { CODE_RECT="10,20,300,40"; CODE_CHECKED=1; }
+    gate() { :; }
+    cmd_note "$cw/marked.md" --code "$ws/shop/src/Xlsx/XlsxWriter.php:6-8" --in w-1
+  }
+  printf 'The class `XlsxWriter` takes the rows in `write()`.\n' > "$cw/marked.md"
+  fresh_state
+  dw_in "$ws/app" hud_shows_notes code_is_marked
+  marked="$code $(names_said)"
+  dw_in "$ws/shop/src" hud_shows_notes cmd_note "$cw/marked.md"
+  elsewhere="$code $(names_said)"
+  printf 'The cell `B7` adds the column up with `SUM()`, as `ROUND()` does in `C7`.\n' > "$cw/spreadsheet.md"
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/spreadsheet.md"
+  spreadsheet="$code $(names_said)"
+  DW_CHECK_GIT_MODE=grep-ends-early dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
+  silent="$code $(names_said)"
+  CODE_DEADLINE=1 dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
+  silent="$silent/$code $(names_said)"
+  gitx -C "$ws/shop" remote set-url origin https://gitlab.com/acme/shop.git
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md"
+  silent="$silent/$code $(names_said)"
+  gitx -C "$ws/shop" remote set-url origin git@work:acme/shop.git
+  expected="0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+[\`XlsxWriter\`]($base/src/Xlsx/XlsxWriter.php#L4)
+[\`write()\`]($base/src/Xlsx/XlsxWriter.php#L6)"
+  if [ "$marked" = "$expected" ] && [ "$elsewhere" = "$expected" ] && [ "$spreadsheet" = "0 $none" ] && [ "$silent" = "0 $none/0 $none/0 $none" ]; then
+    pass "a Note with no code link is held to the repository of its --code file, else of the folder dw runs in; no name comes from a spreadsheet, a half search or another host"
+  else
+    fail "names of a Note without a link: with --code [$marked], from the clone's own folder [$elsewhere], wanted [$expected]; a spreadsheet's [$spreadsheet]; a search that ended early, no time left, a repository of another host: [$silent]"
+  fi
+
+  # Value: protects=issue 203: dw explain ends its report with the names of the page it was just given, and says none for pages it
+  #   builds again (dw explain --rebuild) nor for a Note dw debug show writes itself: the agent wrote neither now; with Code
+  #   previews off nothing is searched; fails_when=a rebuild repeats every page's names, or a page's own names go unsaid;
+  #   why_new=the cases above show Notes; seam=as above, with panel_renders for the page's confirmation; for dw debug show the
+  #   IDE's side is stood in (debug_run writes a Note that holds the Pause's place and a method, as inline code) and no page is
+  #   asked for; no_claim=the text of a Pause (packages/debug)
+  debug_show_stood_in() {
+    gate() { :; }
+    debug_run() {
+      if [ "$1" = show ]; then printf '{"n":1,"shownFile":"%s","line":6,"since":1}\n' "$ws/shop/src/Xlsx/XlsxWriter.php"; return 0; fi
+      printf '**止まった位置** `src/Xlsx/XlsxWriter.php:6`（`write()`）\n' > "$3/note.md"
+      printf '{"noteIsLong":false}\n'
+    }
+    mkdir -p "$DEBUG_HOME"
+    cmd_debug show s --title T --meaning "$cw/marked.md" --no-shot --no-page --no-step
+  }
+  printf '# Names\n\n[history](%s/docs/history.md) and `OrderForm`.\n' "$base" > "$cw/names-page.md"
+  fresh_state
+  DW_CHECK_RENDERED='{"type":"rendered","page":1,"diagrams":0,"errors":[]}' dw_in "$ws/app" panel_renders cmd_explain "$cw/names-page.md"
+  page="$code $(names_said)"
+  dw_in "$ws/app" cmd_explain --rebuild
+  rebuilt="$code $(names_said)"
+  dw_in "$ws/shop" hud_shows_notes debug_show_stood_in
+  shown="$code $(grep -c 'debug show: pause 1 ' <<< "$out") $(names_said)"
+  printf '{"explain.codePreview": 0}\n' > "$DW_HOME/settings.json"
+  : > "$cw/git-calls"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md"
+  shown="$shown/ $code $(names_said) $(lines_of "$cw/git-calls")"
+  rm -f "$DW_HOME/settings.json"
+  expected="0 explainer: page 1: 1 name of acme/shop is plain inline code, not a code link. Show the text again with it as a link:
+[\`OrderForm\`]($base/src/ui/OrderForm.tsx#L1)"
+  if [ "$page" = "$expected" ] && [ "$rebuilt" = "0 $none" ] && [ "$shown" = "0 1 $none/ 0 $none 0" ]; then
+    pass "dw explain names what its page leaves plain; a rebuild, a Note of dw debug show and Code previews switched off name nothing"
+  else
+    fail "names of a page: [$page] wanted [$expected]; rebuilt [$rebuilt]; dw debug show, then previews off [$shown]"
   fi
 }
 
