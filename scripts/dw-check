@@ -10330,6 +10330,35 @@ explain_code_cases_checkouts() {
   else
     fail "guards of worktrees.tsv: the linked file and the link [$t], what came into the linked folder [$s], the cache cleared during the listing [$w]"
   fi
+
+  # Value: protects=issue 216: a commit whose worktree cannot be opened (its folder was removed by hand, or its name holds a tab)
+  #   is asked for like one that is checked out nowhere: it gets the worktrees whose branch holds it;
+  #   fails_when=the record git still keeps of such a worktree counts as a checkout, the commit gets no row, and the link opens
+  #   the clone's other version or GitHub until git worktree prune; why_new=in the case above such a commit is on no other branch;
+  #   seam=as above; no_claim=a folder on a drive that is not mounted
+  local lost="$cw/elsewhere/co-lost" tabbed="$cw/elsewhere/co${tab}tab" kept="$cw/elsewhere/co-kept"
+  rm -rf "$lost" "$tabbed" "$kept"
+  gitx -C "$ws/shop" worktree add -q "$lost" -b lost "$base"
+  first=$(commit_in "$lost" lost)
+  gitx -C "$ws/shop" worktree add -q "$tabbed" -b tabbed lost
+  second=$(commit_in "$tabbed" tabbed)
+  gitx -C "$ws/shop" worktree add -q "$kept" -b kept tabbed
+  third=$(commit_in "$kept" kept)
+  rm -rf "$lost"
+  fresh_state
+  link_at "$first"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  t=$(rows_for "$first")
+  fresh_state
+  link_at "$second"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  s=$(rows_for "$second")
+  # Assert
+  if [ "${#third}" = 40 ] && [ "$t" = "co-kept refs/heads/kept; " ] && [ "$s" = "co-kept refs/heads/kept; " ]; then
+    pass "a commit whose own worktree is gone, or has a tab in its folder name, gets the worktree whose branch holds it"
+  else
+    fail "rows of a commit whose worktree cannot be opened: the folder is gone [$t], its name holds a tab [$s]"
+  fi
 }
 
 # What the last command said of names, each line without the bullet: "none" when it said nothing of them
