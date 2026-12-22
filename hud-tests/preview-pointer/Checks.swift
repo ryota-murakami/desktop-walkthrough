@@ -642,7 +642,12 @@ final class PointerPreviewCheck {
     }
 
     /// Click where the pointer rests, without a move, and wait for what the click does.
-    private func clickAtRest() -> RestingClick {
+    ///
+    /// @param panel - The panel that has the link. The click waits until a press at the pointer reaches it: the window server
+    ///   gives a press to the window it shows there, and a panel that has just been ordered in is not shown yet, though its
+    ///   page has laid out the link.
+    private func clickAtRest(in panel: NSPanel) -> RestingClick {
+        reach(within: 5) { NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == panel.windowNumber }
         let editors = launched.count, links = [pageOpened.count, noteOpened.count, headerOpened.count]
         pointer.clickInPlace()
         reach(within: 5) { self.launched.count > editors || [self.pageOpened.count, self.noteOpened.count, self.headerOpened.count] != links }
@@ -729,7 +734,7 @@ final class PointerPreviewCheck {
                 // Act: the scroll, and the click at once
                 _ = pageAnswer("\(find).scrollIntoView({ block: 'center', behavior: 'instant' })")
                 held = previews.link != nil
-                if !held { click = clickAtRest() }
+                if !held { click = clickAtRest(in: explainer.panel) }
             }
             // Assert
             expect.equal([shown, drawn], [true, true], "page 2 showed and drew its links")
@@ -769,7 +774,7 @@ final class PointerPreviewCheck {
             let back = showPage(1)
             reach(within: 5) { self.firstCodeLinkCenter() != nil }
             let heldOnPage = previews.link != nil
-            let page = clickAtRest()
+            let page = clickAtRest(in: explainer.panel)
 
             // Arrange: where a Note draws its link; then no Note, and the pointer there
             resetState()
@@ -783,7 +788,7 @@ final class PointerPreviewCheck {
             // Act: the Note comes, and the click as soon as it draws its link
             let second = showNote("p22-second", markdown: markdown)
             reach(within: 5) { self.noteLinkCenter() != nil }
-            let note = clickAtRest()
+            let note = clickAtRest(in: hud.notePopup.panel)
 
             // Assert
             expect.equal([away, back, first, second, onPage != nil, inNote != nil], [true, true, true, true, true, true], "both pages and both Notes showed and drew their link")
