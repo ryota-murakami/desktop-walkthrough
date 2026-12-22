@@ -436,7 +436,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U373 | a sentence from `status.txt` carries `（N 分前）` from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none (`StatusLineRule`) | the same |
 | U462 | an unread or preparing Answer cannot hide a delivery failure | `HIGRulesTests.swift` |
 | U463 | a failed Layout restore takes priority over Answer progress, an ordinary notice waits | the same |
-| U371 | with the bar in the notch's row, a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
+| U371 | for a line that crosses the notch, a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
 | U505 | with the bar under the menu bar, clear of the notch, that window makes no hole while `bar.plainOutsideNotch` is on and its hole while it is off; a line that crosses the notch keeps the hole and a display without a notch has none, on or off (`NotchBandRule.hole`, issue 227) | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |
