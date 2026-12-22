@@ -3042,10 +3042,10 @@ prepared_step_check() {
   return 2
 }
 
-# Read the ```values blocks of a prepared page before its card opens, and refuse the page for what explainer/page.html
-# would report of them: four of the twelve pages prepared in the bench's sessions had such a problem, and the user, who
-# had pressed 次へ, waited half a minute more for the right page (issue 80). Called by cmd_ask for an explain step; not
-# again at 次へ, where a page with a problem is better than none.
+# Read the audience markers and the ```values blocks of a prepared page before its card opens, and refuse a page that dw
+# explain would refuse or explainer/page.html would report: four of the twelve pages prepared in the bench's sessions had
+# a wrong block, and the user, who had pressed 次へ, waited half a minute more for the right page (issue 80). Called by
+# cmd_ask for an explain step; not again at 次へ, where a page with a problem is better than none.
 # The rules are the page's own (parseValues and drawValues in page.html, on the HTML that marked makes): the table
 # fixtures/values-blocks/pages.json holds both to them. Only fences of backticks at column 0 are read, each with the last
 # line before it: such a fence ends every list, quote and paragraph above it. The reading ends (`last`) at the first line
@@ -3053,14 +3053,20 @@ prepared_step_check() {
 # is not read here the page still reports at 次へ.
 # SOURCE is the page's file, or - for standard input. That is read only when it is a file (a heredoc is one in zsh and
 # in macOS's bash) and set back for the step: a pipe cannot be set back, and its writer may never end.
-# Prints the problems in the page's words with a Fix line, and returns 2
+# Prints the problems, those of the blocks in the page's words, with a Fix line, and returns 2
 prepared_page_check() {
-  local source="$1" text problems
+  local source="$1" page text problems
   if [ "$source" = - ]; then
-    text=$(perl -e '-f STDIN or exit 1; my $at = sysseek(STDIN, 0, 1) or exit 1; local $/; print scalar <STDIN>;
-      sysseek(STDIN, $at, 0)' | explain_filter hud /dev/stdin /dev/null) || return 0
+    page=$(perl -e '-f STDIN or exit 1; my $at = sysseek(STDIN, 0, 1) or exit 1; local $/; print scalar <STDIN>;
+      sysseek(STDIN, $at, 0)') || return 0
   else
-    text=$(explain_filter hud "$source" /dev/null 2>/dev/null) || return 0
+    page=$(cat "$source" 2>/dev/null) || return 0
+  fi
+  # An audience marker that dw explain refuses: at 次へ no page would come
+  if ! text=$(explain_filter hud /dev/stdin /dev/null <<< "$page"); then
+    explain_filter hud /dev/stdin /dev/stderr <<< "$page" 2>&1 > /dev/null | explain_problems "the page of --then explain" /dev/stdin >&2
+    echo 'Fix: correct the audience markers, then run the command again.' >&2
+    return 2
   fi
   # Most pages have none: no Perl is started for them
   [[ "$text" == *values* ]] || return 0
@@ -3072,6 +3078,8 @@ prepared_page_check() {
     exit 0 unless utf8::decode($page) && $page !~ /[\0\r\x{85}\x{2028}\x{2029}\x{feff}]/;
     # What stands before the next block: "code" (a code block of $rows rows), "none", or "" (not judged)
     my ($before, $rows, $mark, $lang, @body, @problems) = ("none", 0);
+    # The values the page still takes (VALUE_PAGE_LIMIT), and whether it said that there are more
+    my ($room, $full) = (500, 0);
     for my $line (split(/\n/, $page), undef) {
       if (!defined $mark) {
         last unless defined $line;
@@ -3092,23 +3100,28 @@ prepared_page_check() {
         $rows = $code eq "" ? 0 : 1 + ($code =~ s/\n\z//r =~ tr/\n//);
         $before = $lang =~ /^(?:mermaid|record|diff-page)$/ ? "" : "code"; next;
       }
-      my ($seen, $target, $source, @entries) = (0);
+      my ($seen, $target, $wrong, $source, @entries) = (0);
       for my $i (0 .. $#body) {
         (my $entry = $body[$i]) =~ s/^\s+|\s+$//g;
         next if $entry eq "";
         if (!$seen++ && $entry =~ /^\@\s+(.+)$/) {
           ($target = $1) =~ s/[?#].*$//;
-          push @problems, "values: \"\@ $target\" is not a GitHub blob URL"
+          $wrong = push @problems, "values: \"\@ $target\" is not a GitHub blob URL"
             unless $target =~ m{^https://github\.com/[^/\s#?]+/[^/\s#?]+/blob/[^/\s#?]+/[^\s#?]+$}i;
         } elsif ($entry =~ /^source:\s*(?:run|test|example)$/) { $source = 1
-        } elsif ($entry !~ /^([0-9]+):[ \t]+./) { push @problems, "values: line " . ($i + 1) . " is not \"<row>: <text>\""
+        # The largest row number JavaScript counts exactly
+        } elsif ($entry !~ /^([0-9]+):[ \t]+./ || $1 > 9007199254740991) { push @problems, "values: line " . ($i + 1) . " is not \"<row>: <text>\""
         } elsif ($1 == 0) { push @problems, "values: row 0 is not a row (rows count from 1)"
         } else { push @entries, $1 + 0 }
       }
       push @problems, "values: no source line (source: run | test | example)" if @entries && !$source;
-      next if defined $target;
-      push @problems, "values: no code block before it" if $before eq "none";
-      push @problems, map { "values: row $_ is past the block\x27s $rows rows" } grep { $_ > $rows } @entries if $before eq "code";
+      push @problems, "values: no code block before it" if !defined $target && $before eq "none";
+      # The page counts no values of a block it drops; whether it drops one that is not judged is not known here
+      next if $wrong || !defined $target && $before ne "code";
+      push @problems, "values: more than 500 entries" if @entries > $room && !$full++;
+      splice @entries, $room if @entries > $room;
+      $room -= @entries;
+      push @problems, map { "values: row $_ is past the block\x27s $rows rows" } grep { $_ > $rows } @entries if !defined $target;
     }
     print "  - $_\n" for @problems;' <<< "$text")
   [ -n "$problems" ] || return 0
