@@ -11946,6 +11946,10 @@ TS
   printf 'class Drain\n{\n    foreach (var item in queue) {\n    }\n}\n' > "$ws/shop/src/Drain.cs"
   printf 'struct OrderView: View {\n    var body: some View {\n        OrderRow(order) {\n        }\n    }\n}\n' > "$ws/shop/src/ui/OrderView.swift"
   printf 'extension OrderView {\n    func title() -> String { "" }\n}\n' > "$ws/shop/src/ui/OrderTitle.swift"
+  # A type inside another one; two classes in one file; a language whose methods stand beside their types
+  printf 'enum OrderRule {\n    struct OrderFailure {\n        let id: Int\n    }\n    static func failures() -> Int { 0 }\n}\n' > "$ws/shop/src/ui/OrderRule.swift"
+  printf '<?php\nclass OrderDraft\n{\n}\n\nclass OrderPrint\n{\n    public function publish(): void\n    {\n    }\n}\n' > "$ws/shop/src/Export/OrderDraft.php"
+  printf 'type OrderQueue struct {\n}\n\ntype OrderStack struct {\n}\n\nfunc (q *OrderQueue) Push(id string) {\n}\n' > "$ws/shop/src/queue.go"
   printf 'export {}\n' > "$ws/shop/src/ui/index.ts"
   printf 'export {}\n' > "$ws/shop/src/Xlsx/index.ts"
   # Built copies of the form and of a file, and a class only a text shows
@@ -11959,26 +11963,28 @@ TS
   # Value: protects=issue 203: dw note says which names of the text stand as plain inline code though the repository of its
   #   code links declares them, each once and as the link to write: a method by its name, with its class or through a variable, a
   #   component (a const or a function; with a type of its name, the type), a value of a type, a method an extension adds in
-  #   another file, a file, a file with its lines, also a name that is a link elsewhere in the text; a name several places
-  #   declare gets the one in its class, or in a file the text links, else their number; of several linked commits the first that
-  #   declares a name gives it, past a linked repository with no clone here. Not named: a framework's class, its method though a
-  #   class here has one of that name, a method of a type that another type in its file declares, a function that is only called here, a longer name that starts with it, a product, a class
-  #   only a text or a comment holds, a word of the language ("while (…) {" declares nothing), a flag, a value, a variable, a
-  #   command, and what stands in a link, a comment or a fenced block; the exit status stays;
+  #   another file, one after a type that ended inside its own, one that stands beside its type (Go), a file, a file with its
+  #   lines, also a name that is a link elsewhere in the text; a name several places declare gets the one in its class, or in a
+  #   file the text links, else their number; of several linked commits the first that declares a name gives it, past a linked
+  #   repository with no clone here. Not named: a framework's class, its method though a class here has one of that name, a
+  #   method of a type that another type in its file declares, a function that is only called here, a longer name that starts
+  #   with it, a product, a class only a text or a comment holds, a word of the language ("while (…) {" declares nothing), a
+  #   flag, a value, a variable, a command, and what stands in a link, a comment or a fenced block; the exit status stays;
   #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), also once the search
   #   met a linked repository it cannot search, the report names what has no declaration to link (it is ignored after a few
-  #   times), gives a wrong line, or takes a file for two because of its built copy; or dw note fails because of it;
-  #   why_new=dw reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on
-  #   a scratch clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a
-  #   dependency), and that the agent acts on the report (the skill-eval question names-report-relinks)
+  #   times), gives a wrong line, or takes a file for two because of its built copy; or dw note fails because of it; why_new=dw
+  #   reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on a scratch
+  #   clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a dependency),
+  #   and that the agent acts on the report (the skill-eval question names-report-relinks)
   cat > "$cw/names.md" <<NAMES_TEXT
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4) builds its rows in \`rows()\` and hands them to \`XlsxWriter::write()\`.
 \`OrderExport\` calls \`authorize()\` first and \`\$writer->write()\` last; \`OrderExport\` ends at \`OrderStatus::Paid\`.
 The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title()\`; \`XlsxWriter::authorize()\` is asked too.
 \`OrderPage\` shows each \`OrderLine\` and calls \`delete()\`.
 Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
+\`OrderRule.failures()\` counts each \`OrderFailure\`, \`OrderPrint()\` prints, \`OrderQueue.Push()\` adds, \`OrderStack\` stays empty.
 
-None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderStatus::write()\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
+None: \`OrderDraft::publish()\`, \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderStatus::write()\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
 \`--force\`, \`true\`, \`256M\`, \`\$total\`, \`git push\`, \`SUM()\`, \`config.json\`,
 \`while()\`, \`if()\`, \`for()\`, \`switch()\`, \`catch()\`, \`return()\`, \`function()\`, \`async()\`, \`synchronized()\`, \`try()\`, \`foreach()\`,
 <a href="$base/src/ui/OrderForm.tsx#L3">\`useOrder()\`</a> <!-- \`useOrder()\` -->
@@ -12003,7 +12009,7 @@ NAMES_TEXT
   printf '[lib](https://github.com/acme/lib/blob/v2.0/src/a.ts) calls [a](%s/src/a.ts), which `rows()` reads.\n' "$base" > "$cw/apart.md"
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/apart.md"
   apart="$code $(names_said)"
-  expected="0 note: 17 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+  expected="0 note: 22 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)
 [\`XlsxWriter::write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4)
@@ -12020,7 +12026,12 @@ NAMES_TEXT
 [\`delete()\`]($base/src/drain.ts#L2)
 [\`XlsxWriter.php\`]($base/src/Xlsx/XlsxWriter.php)
 [\`src/ui/OrderForm.tsx:3-5\`]($base/src/ui/OrderForm.tsx#L3-L5)
-\`index.ts\`: 2 files have this name"
+\`index.ts\`: 2 files have this name
+[\`OrderRule.failures()\`]($base/src/ui/OrderRule.swift#L5)
+[\`OrderFailure\`]($base/src/ui/OrderRule.swift#L2)
+[\`OrderPrint()\`]($base/src/Export/OrderDraft.php#L6)
+[\`OrderQueue.Push()\`]($base/src/queue.go#L7)
+[\`OrderStack\`]($base/src/queue.go#L4)"
   if [ "$first" = "$expected" ] && [ "$linked" = "0 $none" ] \
     && [ "$again" = "0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 \`authorize()\`: declared in 2 places
@@ -12269,8 +12280,10 @@ explain_code_cases_search() {
   #   words before a declaration, a type parameter, a receiver, a method by its access word, a getter, a private and a generator
   #   method, a function that is a constant or a property, a method of an extension or an impl block, a constant and a property;
   #   fails_when=a change of one form, or of a part they share, loses the declarations of a language: the report then reads as "no
-  #   other name is left"; or a constant that holds a value ("const rows = getRows()") counts as a function, and gives a wrong link; why_new=the fixture of the names case has few of these forms; seam=the git wrapper runs the real git
-  #   on a scratch clone; each row of the table is a file, with the name declared on its last line; no_claim=a form not in the table
+  #   other name is left"; or a constant that holds a value ("const rows = getRows()", "items.map(row => row.id)") counts as a
+  #   function, and gives a wrong link; why_new=the fixture of the names case has few of these forms; seam=the git wrapper runs
+  #   the real git on a scratch clone; each row of the table is a file, with the name declared on its last line; no_claim=a
+  #   form not in the table
   mkdir -p "$ws/shop/forms"
   : > "$cw/forms.md"
   expected=""
@@ -12297,6 +12310,7 @@ reference.php|cells()|    protected static function &cells(array $rows)
 constant.ts|debounce()|export const debounce = (run: () => void, wait = 1) => run
 typed.ts|compare()|const compare: (a: string, b: string) => number = (a, b) => 0
 wrapped.ts|onSave()|  const onSave = useCallback(() => 1, [])
+broken.ts|onClose()|export const onClose = React.useCallback<() => void>(
 single.ts|double()|let double = value => value + value
 property.ts|onPress()|class OrderButton {\n  private onPress = async (event: Event): Promise<void> => {
 access.java|readLines()|  public static List<String> readLines(Path path) {
@@ -12314,7 +12328,7 @@ property.php|OrderCase::$label|class OrderCase {\n    private readonly ?string $
 static.php|OrderTray::$open|class OrderTray {\n    public static $open = 1;
 FORMS
   # Values of the same names, which declare no function
-  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(handlers)\n' > "$ws/shop/forms/values.tsx"
+  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(() => handlers, [handlers])\nconst onPress = presses.map(press => press.id)\n' > "$ws/shop/forms/values.tsx"
   gitx -C "$ws/shop" add forms && gitx -C "$ws/shop" commit -q -m forms
   at=$(gitx -C "$ws/shop" rev-parse HEAD)
   printf '\n\n[a](https://github.com/acme/shop/blob/%s/src/a.ts)\n' "$at" >> "$cw/forms.md"
@@ -12322,8 +12336,8 @@ FORMS
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/forms.md"
   said="$code $(names_said)"
   expected="0 note: $i names of acme/shop are plain inline code, not code links. Show the text again with each as a link:${expected//COMMIT/$at}"
-  if [ "$i" = 31 ] && [ "$said" = "$expected" ]; then
-    pass "dw note finds a declaration in each of 31 forms, in ten languages"
+  if [ "$i" = 32 ] && [ "$said" = "$expected" ]; then
+    pass "dw note finds a declaration in each of 32 forms, in ten languages"
   else
     fail "the forms of a declaration ($i rows), wanted (<) and said (>): $(diff <(printf '%s\n' "$expected") <(printf '%s\n' "$said") | grep '^[<>]' | tr '\n' ' ')"
   fi
