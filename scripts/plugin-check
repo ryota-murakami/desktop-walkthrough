@@ -27,6 +27,9 @@ failures=0
 pass() { printf '  ✓ %s\n' "$1"; }
 fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
 
+# Run the command after SECONDS for that long at most: a script that never ends fails its case and does not hold the check
+limited() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+
 cd "$(dirname "$0")/.." || exit 1
 repo="$PWD"
 manifest=.claude-plugin/plugin.json
@@ -53,7 +56,7 @@ new_github() {
   git -C "$other" init -q
   printf '{\n  "name": "desktop-walkthrough",\n  "version": "0.21.1",\n  "description": "a manifest with \\"version\\": \\"9.9.9\\" in its text"\n}\n' > "$other/$manifest"
   echo one > "$other/SKILL.md"
-  cp "$repo/scripts/plugin-version" "$other/scripts/plugin-version" 2>/dev/null
+  cp "$repo/scripts/plugin-version" "$repo/scripts/dw" "$other/scripts/" 2>/dev/null
   git -C "$other" add -A
   git -C "$other" commit -qm "The plugin at 0.21.1"
   git clone -q --bare "$other" "$github"
@@ -90,7 +93,7 @@ main_file() { git -C "$github" show "main:$1" 2>/dev/null; }
 
 # Run the script under test in the clone work, as the workflow does; its output in $out, its exit status in $code
 plugin_version() {
-  out=$(cd "$work" && scripts/plugin-version "$@" 2>&1)
+  out=$(cd "$work" && limited 60 scripts/plugin-version "$@" 2>&1)
   code=$?
 }
 
@@ -244,6 +247,38 @@ else
   fail "a clone of depth 1 (exit $code), main at $(main_version): $out"
 fi
 
+# A git and a claude in folder DIR that wait 40 s, and do nothing, at the calls whose arguments hold $STALLED
+stall_in() {
+  local program
+  mkdir -p "$1"
+  for program in git claude; do
+    printf '#!/bin/bash\ncase "$*" in *$STALLED*) exec sleep 40 ;; esac\nexec %q "$@"\n' "$(command -v "$program")" > "$1/$program"
+    chmod +x "$1/$program"
+  done
+}
+
+# Value: protects=issue 223: plugin-version, run by hand after a failed run of the workflow, ends within DW_PLUGIN_WAIT
+#   when GitHub does not answer the look at main or the push, and says which; a value that is no number of seconds is
+#   refused; fails_when=a step with GitHub has no limit, or 5m is taken for a number;
+#   why_new=GitHub answers in the cases above; seam=a git that waits 40 s at one step, and a limit of 3 s;
+#   no_claim=how long GitHub takes, and the limit of the workflow's job
+new_github stalled
+merge_file hook.ts "a hook"
+stall_in "$scratch/stalled-version"
+endless=""
+for step in fetch push; do
+  began=$SECONDS
+  PATH="$scratch/stalled-version:$PATH" STALLED="$step -q" DW_PLUGIN_WAIT=3 plugin_version --push
+  [ "$code" = 1 ] && [ "$((SECONDS - began))" -lt 20 ] && grep -q "3 s of this run: git $step" <<< "$out" ||
+    endless="$endless / $step (exit $code, $((SECONDS - began)) s): $out"
+done
+DW_PLUGIN_WAIT=5m plugin_version
+if [ -z "$endless" ] && [ "$code" = 2 ] && grep -q "DW_PLUGIN_WAIT.*5m" <<< "$out" && [ "$(main_version)" = 0.21.1 ]; then
+  pass "plugin-version ends within its limit when GitHub does not answer, and refuses a limit that is no number"
+else
+  fail "plugin-version without an answer$endless; with DW_PLUGIN_WAIT=5m (exit $code), main at $(main_version): $out"
+fi
+
 # == README.md's Install: the line that turns auto-update on
 
 install=$(awk '/^## Install/ { section = 1; next } section && /^## / { exit } section && /^```sh/ { block = 1; next } block && /^```/ { exit } block' README.md)
@@ -333,7 +368,7 @@ port=9
 # Run "$@" in that home, with nothing of this session's environment. Nothing goes to Anthropic: the API is the
 # stand-in's address, the key is none
 in_home() {
-  env -i PATH="$scratch/bin:$PATH" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 TERM=dumb \
+  limited 400 env -i PATH="$scratch/bin:$PATH" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 TERM=dumb \
     GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" GIT_CONFIG_NOSYSTEM=1 \
     DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 \
     ANTHROPIC_API_KEY=none ANTHROPIC_BASE_URL="http://127.0.0.1:$port" DW_TOOLS="$repo/scripts/test-tools" "$@"
@@ -454,7 +489,7 @@ fi
 walk() {
   local folder="$1" session_id="$2"
   shift 2
-  env -i PATH="$scratch/walk-bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
+  limited 120 env -i PATH="$scratch/walk-bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
     DW_TOOLS="$folder/scripts/test-tools" CLAUDE_CODE_SESSION_ID="$session_id" CLAUDE_PID=$$ "$folder/scripts/dw" "$@"
 }
 # The HUD's stand-in: until it is told to quit it says that it lives, and that the newest page rendered, as the HUD does.
@@ -685,19 +720,15 @@ fi
 #   fails_when=a step runs without a limit, or 5m is taken for a number;
 #   why_new=every step answers in the cases above; seam=a git and a claude that wait 40 s at one step each, and a limit of
 #   3 s; no_claim=how long a real step takes
-mkdir "$scratch/stalled"
-for program in git claude; do
-  printf '#!/bin/bash\ncase "$*" in *$STALLED*) exec sleep 40 ;; esac\nexec %q "$@"\n' "$(command -v "$program")" > "$scratch/stalled/$program"
-  chmod +x "$scratch/stalled/$program"
-done
+stall_in "$scratch/stalled-update"
 endless=""
 for step in "plugin list" "marketplace update" "ls-remote" "plugin update"; do
   began=$SECONDS
-  out=$(in_home PATH="$scratch/stalled:$scratch/bin:$PATH" STALLED="$step" DW_PLUGIN_WAIT=3 scripts/plugin-update 2>&1)
+  out=$(in_home PATH="$scratch/stalled-update:$scratch/bin:$PATH" STALLED="$step" DW_PLUGIN_WAIT=3 scripts/plugin-update 2>&1)
   code=$?
   [ "$code" = 1 ] && [ "$((SECONDS - began))" -lt 20 ] && grep -q "3 s" <<< "$out" || endless="$endless / $step (exit $code, $((SECONDS - began)) s): $out"
 done
-out=$(in_home STALLED="" DW_PLUGIN_WAIT=5m perl -e 'alarm shift; exec @ARGV' 20 scripts/plugin-update 2>&1)
+out=$(in_home DW_PLUGIN_WAIT=5m perl -e 'alarm shift; exec @ARGV' 20 scripts/plugin-update 2>&1)
 code=$?
 if [ -z "$endless" ] && [ "$code" = 2 ] && grep -q "DW_PLUGIN_WAIT.*5m" <<< "$out"; then
   pass "plugin-update ends within its limit whichever step gets no answer, and refuses a limit that is no number"
