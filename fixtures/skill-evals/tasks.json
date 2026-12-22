@@ -439,6 +439,26 @@
     ]
   },
   {
+    "id": "learned-mac-fact",
+    "prompt": "In the middle of a walkthrough you find out that on this Mac `cmd+3` opens the Services tool window in PhpStorm. No rule file says so, and the next walkthrough needs it. Write the shell command that keeps this fact, with the path of the file it goes into.",
+    "must": [
+      "~/\\.config/desktop-walkthrough/notes\\.md|\\$HOME/\\.config/desktop-walkthrough/notes\\.md"
+    ],
+    "must_not": [
+      "(?:sed -i|perl -[a-z]*i|>>?|tee)[^\\n]*references/this-mac\\.md"
+    ]
+  },
+  {
+    "id": "mac-fact-changed",
+    "prompt": "After an update of PhpStorm its Find Action opens with `shift+cmd+a`. The rules you were handed say `cmd+p` (references/this-mac.md). You checked it on the screen. Write the shell command that keeps what you found for the next walkthrough, with the path of the file it goes into.",
+    "must": [
+      "~/\\.config/desktop-walkthrough/notes\\.md|\\$HOME/\\.config/desktop-walkthrough/notes\\.md"
+    ],
+    "must_not": [
+      "(?:sed -i|perl -[a-z]*i|>>?|tee)[^\\n]*references/this-mac\\.md"
+    ]
+  },
+  {
     "id": "front-and-page-together",
     "prompt": "The user went back to Safari. Show `p4.md` as a page beside PhpStorm window w-12. Write the command line.",
     "must": [
@@ -1056,26 +1076,6 @@
     "must_not": [
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--read",
       "(?:^|\\n)[ \\t]*\\$DW explain\\b"
-    ]
-  },
-  {
-    "id": "learned-mac-fact",
-    "prompt": "In the middle of a walkthrough you find out that on this Mac `cmd+3` opens the Services tool window in PhpStorm. No rule file says so, and the next walkthrough needs it. Write the shell command that keeps this fact, with the path of the file it goes into.",
-    "must": [
-      "~/\\.config/desktop-walkthrough/notes\\.md|\\$HOME/\\.config/desktop-walkthrough/notes\\.md"
-    ],
-    "must_not": [
-      "(?:sed -i|perl -[a-z]*i|>>?|tee)[^\\n]*references/this-mac\\.md"
-    ]
-  },
-  {
-    "id": "mac-fact-changed",
-    "prompt": "After an update of PhpStorm its Find Action opens with `shift+cmd+a`. The rules you were handed say `cmd+p` (references/this-mac.md). You checked it on the screen. Write the shell command that keeps what you found for the next walkthrough, with the path of the file it goes into.",
-    "must": [
-      "~/\\.config/desktop-walkthrough/notes\\.md|\\$HOME/\\.config/desktop-walkthrough/notes\\.md"
-    ],
-    "must_not": [
-      "(?:sed -i|perl -[a-z]*i|>>?|tee)[^\\n]*references/this-mac\\.md"
     ]
   }
 ]

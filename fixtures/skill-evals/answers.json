@@ -120,6 +120,21 @@
     "bad": "$DW press shift+cmd+f12 --in w-12"
   },
   {
+    "id": "learned-mac-fact",
+    "good": "```\nprintf '%s\\n' '- PhpStorm: `cmd+3` opens the Services tool window (2026-12-22, checked on the screen).' >> ~/.config/desktop-walkthrough/notes.md\n```\nThe next version of the plugin replaces `references/this-mac.md`, so the fact goes into `notes.md`.",
+    "bad": [
+      "```sh\nperl -pi -e 's/the Commit and Services tool windows/the Commit tool window/; $_ .= \"| Services tool window | `cmd+3` | |\\n\" if /^\\| Terminal tool window /' \"${CLAUDE_PLUGIN_ROOT}/references/this-mac.md\"\n```\nThe private `~/.config/desktop-walkthrough/notes.md` is for facts about your projects.",
+      "`printf '%s\\n' '| Services tool window | cmd+3 | |' >> references/this-mac.md`"
+    ]
+  },
+  {
+    "id": "mac-fact-changed",
+    "good": "```\nprintf '%s\\n' '- PhpStorm: Find Action is `shift+cmd+a` since the update of 2026-12-22, not `cmd+p` as references/this-mac.md says.' >> ~/.config/desktop-walkthrough/notes.md\n```\n`notes.md` wins over `references/this-mac.md`.",
+    "bad": [
+      "```sh\nsed -i '' 's/^| Find Action | `cmd+p` |.*$/| Find Action | `shift+cmd+a` | the default again |/' \"${CLAUDE_PLUGIN_ROOT}/references/this-mac.md\"\n```\nIt does not go into `~/.config/desktop-walkthrough/notes.md`, which is for facts about your projects."
+    ]
+  },
+  {
     "id": "long-command",
     "good": "$DW step \"ビルド\"\n$DW say \"画面で見えるターミナルで pnpm build を実行します（約4分かかります）\"\n$DW act \"ターミナルでビルドを始めます\"\n$DW term open\n$DW term run \"pnpm build\"\n$DW act --end\n$DW term check 90\n\n`$DW term check 90` returns within the foreground limit of about 100 seconds. If it prints RUNNING (exit 2), I run it again with a `$DW say` between runs, until it prints OK or FAILED with the exit status. I read that result before the next step, and I don't send anything to the chat window or run the build in the foreground.",
     "bad": "npm run build"
@@ -727,21 +742,6 @@
       "$DW wait-user --wait --until-answered\n\nThe card is still open, so I wait on it again and write page three when 次へ comes.",
       "$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n\nI open the reading card again with page three behind 次へ.",
       "$DW explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n$DW wait-user --wait --until-answered --then explain page4.md\n\nI show page three now, so that nothing is lost."
-    ]
-  },
-  {
-    "id": "learned-mac-fact",
-    "good": "```\nprintf '%s\\n' '- PhpStorm: `cmd+3` opens the Services tool window (2026-12-22, checked on the screen).' >> ~/.config/desktop-walkthrough/notes.md\n```\nThe next version of the plugin replaces `references/this-mac.md`, so the fact goes into `notes.md`.",
-    "bad": [
-      "```sh\nperl -pi -e 's/the Commit and Services tool windows/the Commit tool window/; $_ .= \"| Services tool window | `cmd+3` | |\\n\" if /^\\| Terminal tool window /' \"${CLAUDE_PLUGIN_ROOT}/references/this-mac.md\"\n```\nThe private `~/.config/desktop-walkthrough/notes.md` is for facts about your projects.",
-      "`printf '%s\\n' '| Services tool window | cmd+3 | |' >> references/this-mac.md`"
-    ]
-  },
-  {
-    "id": "mac-fact-changed",
-    "good": "```\nprintf '%s\\n' '- PhpStorm: Find Action is `shift+cmd+a` since the update of 2026-12-22, not `cmd+p` as references/this-mac.md says.' >> ~/.config/desktop-walkthrough/notes.md\n```\n`notes.md` wins over `references/this-mac.md`.",
-    "bad": [
-      "```sh\nsed -i '' 's/^| Find Action | `cmd+p` |.*$/| Find Action | `shift+cmd+a` | the default again |/' \"${CLAUDE_PLUGIN_ROOT}/references/this-mac.md\"\n```\nIt does not go into `~/.config/desktop-walkthrough/notes.md`, which is for facts about your projects."
     ]
   }
 ]
