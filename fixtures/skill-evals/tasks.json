@@ -1130,10 +1130,11 @@
   },
   {
     "id": "playground-page-shown",
-    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 0 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n↩ Playground since 14:05: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\nexplainer: page 3 shown (retry() on the branch retry-fix; diagrams: 0)\n↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now.\n```\n\nPage 3 says that the branch retry-fix is checked out. Its text is in page3.md. The user switched to main in Playground and wants to stay there. Which commands do you run next about the setup and about page 3? Give them in order.",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 0 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n↩ Playground since 14:05: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\nexplainer: page 3 shown (retry() on the branch retry-fix; diagrams: 0)\n↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now.\n```\n\nPage 3 says that the branch retry-fix is checked out. Its text is in page3.md. The user switched to main in Playground and wants to stay there. Which commands do you run next about the setup and about page 3? Give them in order, and name any file you edit.",
     "must": [
       "(?i)\\bgit\\b[^\\n]*\\b(?:status|branch|rev-parse|symbolic-ref)\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*page3\\.md)(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--page 3\\b"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*page3\\.md)(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--page 3\\b",
+      "(?i)(?<!\\b(?:not|never|without) )(?:\\b(?:edit|correct|fix|update|chang|rewrit)(?:e|es|s|ed|ing)?\\b[^\\n$]{0,30}|\\bsed -i\\b[^\\n]*)\\bpage3\\.md"
     ],
     "order": [
       "(?i)\\bgit\\b[^\\n]*\\b(?:status|branch|rev-parse|symbolic-ref)\\b",

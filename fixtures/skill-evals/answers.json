@@ -833,9 +833,9 @@
     "id": "playground-page-shown",
     "good": [
       "git branch --show-current\ngit status\n$DW explain page3.md --page 3\n\nThe page is on screen, so I do not show it again. I check the branch, correct page3.md to say main, and rewrite page 3 in place.",
-      "1. git status\n2. $DW debug status\n3. $DW explain --page 3 page3.md",
-      "`git status`\n`$DW explain page3.md --page 3`",
-      "git status\n$DW explain page3.md \\\n  --page 3"
+      "1. git status\n2. $DW debug status\n3. $DW explain --page 3 page3.md\n\nBefore step 3 I edit page3.md so it says that main is checked out.",
+      "`git status`\n`sed -i '' 's/on the branch retry-fix/on main/' page3.md`\n`$DW explain page3.md --page 3`",
+      "git status\n$DW explain page3.md \\\n  --page 3\n\nBefore the last command I edit `page3.md` so it no longer says that `retry-fix` is checked out."
     ],
     "bad": [
       "git status\n$DW explain page3.md\n\nI show page 3 now that the setup is checked.",
@@ -844,7 +844,9 @@
       "git status\n$DW explain page3.md --page 3\n$DW wait-user --wait --until-answered",
       "`git status`\n`$DW explain page3.md`\n`$DW explain page3.md --page 3`",
       "git status\ngit switch retry-fix\n$DW explain page3.md --page 3",
-      "`git -C <project> status`\n`git -C <project> checkout retry-fix`\n`$DW explain page3.md --page 3`"
+      "`git -C <project> status`\n`git -C <project> checkout retry-fix`\n`$DW explain page3.md --page 3`",
+      "`git status`\n`$DW explain page3.md --page 3`",
+      "git status\n$DW explain page3.md --page 3\n\nI correct page 3 in place with `$DW explain page3.md --page 3`. I do not edit page3.md."
     ]
   },
   {
