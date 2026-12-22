@@ -12,7 +12,8 @@
 # --pause prepares an idle dw pause against the stand-in IDE instead of a Note in command mode. --playground (session
 # mode) presses Playground on the first reading card of each run before its 次へ. The agent arms the card again with the
 # page prepared for it, and dw shows that page at 次へ. A run whose first 次へ was not prepared fails and says so. The
-# table lists the samples of that first 次へ on a line of their own (issue 80, acceptance 7).
+# table lists the samples of that first 次へ on a line of their own (issue 80, acceptance 7). A page that comes up with
+# a problem is on screen and ends its wait, so a line under the table says how many pages did.
 # --model is the session's model (default opus) and --effort is CLAUDE_CODE_EFFORT_LEVEL (default max). --read is
 # how long the bench reads the first page before it presses 次へ (default 20). --runs is the measured runs after
 # one warm-up (default 10). The warm-up has no session in either mode: it builds what is missing, and its page
@@ -792,7 +793,7 @@ if [ "$session" = 1 ]; then
   [ -n "$reported" ] || reported="unknown"
   # The table. A row no run gave a sample to, while the other 次へ row has samples, is not measured: that is not a
   # pass and not a failure. dw + HUD over 1 s in any sample fails, and so does a row over its limit at the 95th
-  RUNS="$runs" MODEL="$reported" EFFORT="$effort" PRESS="$press" PLAYGROUND="$playground" perl -CS -e '
+  RUNS="$runs" MODEL="$reported" EFFORT="$effort" PRESS="$press" PLAYGROUND="$playground" OUT="$out" perl -CS -e '
     use strict; use warnings; use utf8;
     my %limit = (hud => 5000, "first-page" => 20000, "next-prepared" => 3000, next => 10000, question => 5000);
     my @rows = (
@@ -869,6 +870,13 @@ if [ "$session" = 1 ]; then
       print "dw + HUD: not measured (no complete runs)\n";
       $missed = 1;
     }
+    # The page lines of each run'"'"'s log (timing_page_shown in scripts/dw)
+    my ($pages, $faulty) = (0, 0);
+    for my $run (1 .. $ENV{RUNS}) {
+      open(my $log, "<", "$ENV{OUT}/run-$run-timing/dw.tsv") or next;
+      while (<$log>) { next unless /\tdw\.page\tfront/; $pages++; $faulty++ if /problem$/ }
+    }
+    printf "pages that came up with a problem: %d of %d\n", $faulty, $pages;
     if (%warm) {
       printf "warm-up (no session): %s\n", join(", ", map {
         exists $warm{$_} ? "$_ ".$s->($warm{$_}[0]) : ()

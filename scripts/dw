@@ -377,7 +377,7 @@ timing_tag() {
 timing_mark() {
   [ -d "$TIMING" ] || return 0
   case "$1" in dw.start|dw.hud|dw.page|dw.note|dw.in|dw.out|hud.page) ;; *) return 0 ;; esac
-  case "${2:-}" in ''|front|keep|step|plain) ;; *) return 0 ;; esac
+  case "${2:-}" in ''|front|'front problem'|keep|step|plain) ;; *) return 0 ;; esac
   case "${3:-0}" in *[!0-9]*) return 0 ;; esac
   perl -MFcntl -MTime::HiRes=time -e '
     my ($path, $event, $detail, $at) = @ARGV;
@@ -412,16 +412,17 @@ file_written_ms() {
 }
 
 # Write that the page a dw explain put in front of the user came on screen: called by the dispatcher once
-# cmd_explain returned 0. PLACE: explain_page_place of its arguments. REPORT: the path of the HUD's report of that
-# command's own build (cmd_explain leaves it in DW_EXPLAIN_RENDERED): its name is the build's id. The HUD left a
-# mark under that id in timing/pages/ at the build's first render (timingPageRendered in hud/HUD.swift), and the
-# mark's time is the time of dw.page. It also left pages/<build>.in at the moment it handed that build to the
-# page's web view (timingPageHanded): that time is hud.page, written first. Both marks are taken away here. No
-# render mark, no line: a page rewritten while the reader is on another one (--page N) renders nothing; and a
-# page put behind the app's window is not on screen. A render mark with no hand-over (an older HUD) is dw.page
-# alone, and the page's drawing is not split out of dw
+# cmd_explain returned. PLACE: explain_page_place of its arguments. STATUS: what it returned (0 when left out). A page
+# with a problem is on screen too, and the user reads it: its detail is "front problem", also for a page its record
+# could not keep (both end with 1). REPORT: the path of the HUD's report of that command's own build (cmd_explain
+# leaves it in DW_EXPLAIN_RENDERED): its name is the build's id. The HUD left a mark under that id in timing/pages/ at
+# the build's first render (timingPageRendered in hud/HUD.swift), and the mark's time is the time of dw.page. It also
+# left pages/<build>.in at the moment it handed that build to the page's web view (timingPageHanded): that time is
+# hud.page, written first. Both marks are taken away here. No render mark, no line: a page rewritten while the reader
+# is on another one (--page N) renders nothing; and a page put behind the app's window is not on screen. A render mark
+# with no hand-over (an older HUD) is dw.page alone, and the page's drawing is not split out of dw
 timing_page_shown() {
-  local place="$1" build at handed
+  local place="$1" status="${3:-0}" build at handed
   build=$(basename "${2:-}" .json)
   [[ "$build" =~ ^[0-9A-Fa-f-]{1,64}$ ]] || return 0
   at=$(file_written_ms "$TIMING/pages/$build")
@@ -429,7 +430,7 @@ timing_page_shown() {
   rm -f "$TIMING/pages/$build" "$TIMING/pages/$build.in"
   [ "$place" = front ] && [ -n "$at" ] || return 0
   [ -n "$handed" ] && timing_mark hud.page "" "$handed"
-  timing_mark dw.page front "$at"
+  timing_mark dw.page "$([ "$status" = 0 ] && echo front || echo 'front problem')" "$at"
 }
 
 # Start the log of the walkthrough GEN that began at BEGAN (ms) and is owned by the session SID. Called by
@@ -500,7 +501,7 @@ timing_lines() {
       $name =~ /\A([0-9]+-[0-9]+)(?:-([0-9]+))?\z/ ? ($1, defined $2 ? $2 : 0) : ($name, 0) };
     push @files, sort { my @a = $order->($a); my @b = $order->($b); $a[0] cmp $b[0] || $a[1] <=> $b[1] }
       glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
-    my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "ok read", "ok card", "no read", "no card");
+    my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "front problem", "ok read", "ok card", "no read", "no card");
     my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent
       prompt turn.start turn.end tool.start tool.end reply.first);
     my @lines;
@@ -626,7 +627,7 @@ timing_measure() {
           $emit->("hud", $t, $start, $start_busy, $start_dw, $start_webkit, $start_tools, $start_model); $hud_done = 1
         }
       }
-      elsif ($event eq "dw.page") { $webkit-- if $webkit > 0; $on_screen->($t) if $detail eq "front" }
+      elsif ($event eq "dw.page") { $webkit-- if $webkit > 0; $on_screen->($t) if $detail =~ /^front/ }
       elsif ($event eq "note.shown") {
         if ($detail eq "keep") {
           if (defined $asked) {
@@ -10580,7 +10581,7 @@ case "${1:-}" in
   # The page's time is written here, not in cmd_explain (whose text the explain protocol's check holds to its model)
   explain)  shift; explain_place=$(explain_page_place "$@")
             cmd_explain "$@"; explain_status=$?
-            [ "$explain_status" != 0 ] || timing_page_shown "$explain_place" "${DW_EXPLAIN_RENDERED:-}"
+            timing_page_shown "$explain_place" "${DW_EXPLAIN_RENDERED:-}" "$explain_status"
             exit "$explain_status" ;;
   timing)   shift; cmd_timing "$@" ;;
   gate)     gate ;;
