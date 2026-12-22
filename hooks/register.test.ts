@@ -4955,12 +4955,20 @@ function writeRuleFiles(h: TestHarness) {
   h.writeFile('/virtual/.config/desktop-walkthrough/notes.md', '# Notes\n')
 }
 
-/** `bridge/rules.json` as the Bridge left it, without the time it was written and the id of the appended row. */
+/**
+ * `bridge/rules.json` as the Bridge left it, without the time it was written, the id of the appended row and the folder
+ * the Bridge was loaded from ({@link rulesFolderOf}).
+ */
 function rulesRecordOf(h: TestHarness) {
   const text = h.readFile(`${h.bridge}/rules.json`)
   if (text === undefined) return undefined
-  const { at: _at, row: _row, ...record } = JSON.parse(text) as Record<string, unknown>
+  const { at: _at, row: _row, root: _root, ...record } = JSON.parse(text) as Record<string, unknown>
   return record
+}
+
+/** The plugin's folder that `bridge/rules.json` names, or undefined when it names none. */
+function rulesFolderOf(h: TestHarness): string | undefined {
+  return (JSON.parse(h.readFile(`${h.bridge}/rules.json`) ?? '{}') as { root?: string }).root
 }
 
 /** The reason a tool call was refused with, or undefined for a call that ran. */
@@ -5007,6 +5015,62 @@ test('right after dw start the session is handed every rule file as one message'
     ],
     missing: [],
   })
+})
+
+// Value: protects=issue 223: the Rules message names the dw of the folder this Bridge was loaded from. The folder changes
+//   with every version, and after a compaction this message is what the agent knows of it;
+//   fails_when=the message leaves ${CLAUDE_PLUGIN_ROOT} for the agent to guess, at one mention or another, or names no
+//   folder; seam=the test's plugin files, one of which names the folder twice;
+//   no_claim=which folder Claude Code loads (scripts/plugin-check reads it from a real session)
+test("the rules name dw by the plugin's own folder, not by a variable the agent would have to fill in", async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  h.writePluginFile('SKILL.md', '`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`, guides are in `${CLAUDE_PLUGIN_ROOT}/references/`.\n')
+
+  // Act
+  await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
+
+  // Assert
+  const folder = rulesFolderOf(h)
+  expect(folder).toMatch(/^\/.+[^/]$/)
+  expect(h.appended[0]).toContain(`\`DW\` is \`${folder}/scripts/dw\`, guides are in \`${folder}/references/\`.`)
+  expect(h.appended[0]).not.toContain('CLAUDE_PLUGIN_ROOT')
+})
+
+// Value: protects=issue 223: a session whose Bridge comes from another version's folder than the rules it was handed
+//   (after /reload-plugins, or resumed after an update) is handed the rules of the new version before it acts, so its
+//   manual, its dw and its Bridge are one version. A reload of the same version hands nothing over again;
+//   fails_when=the older rules, with the older dw, stay in force under the newer Bridge, or every reload appends the
+//   rules again (over 100,000 characters);
+//   why_new=the record's session and row are the same in both, and no other case has a second folder;
+//   seam=the folder in bridge/rules.json, and session.start, which resets the Bridge as a reload does;
+//   no_claim=that a resumed conversation keeps its session id (its documentation says so)
+test('a Bridge of another version hands its own rules over, a reloaded one of the same version does not', async ($, on) => {
+  // Arrange: a walkthrough whose rules this Bridge handed over, carried by a request
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+  await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
+  await sendStep($, { turnId: 'turn-1' })
+
+  // Act: the same version is loaded again, and the agent acts; then the record is an older version's, as after an
+  // update, and the agent acts after the load of this one
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  const sameVersion = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  const handOversOfOneVersion = h.appended.length
+  const own = rulesFolderOf(h)
+  const older = '/virtual/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1'
+  h.writeFile(`${h.bridge}/rules.json`, (h.readFile(`${h.bridge}/rules.json`) ?? '').replace(own ?? 'no folder', older))
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  const nextVersion = await $.tool.call({ tool: 'Bash', command: '$DW front w-43' } as never)
+
+  // Assert
+  expect(refusalOf(sameVersion)).toBeUndefined()
+  expect(handOversOfOneVersion).toBe(1)
+  expect(refusalOf(nextVersion)).toBe(RULES_HANDED_LINE)
+  expect(h.appended.length).toBe(2)
+  expect(rulesFolderOf(h)).toBe(own)
+  expect(h.ran).toEqual(['$DW start --name demo', '$DW front w-42'])
 })
 
 // Value: protects=the first request after dw start carries both the Rules message and the queued Prompt.
