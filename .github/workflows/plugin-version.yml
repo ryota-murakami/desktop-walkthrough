@@ -9,7 +9,8 @@ on:
 permissions:
   contents: read
 
-# One run at a time, none cancelled: a run looks at main as it is then, so the last one covers every merge before it
+# One run at a time, and the one under way is never cancelled. GitHub cancels a run that waits when a later merge queues
+# another: each looks at main as it is then, so the last one covers every merge before it
 concurrency:
   group: plugin-version
   cancel-in-progress: false
