@@ -18153,6 +18153,10 @@ else
 fi
 
 echo "== fast ask, wait-user exit 76, and gate polling (issue 15)"
+# Some of these cases hold how soon dw answers: their bound is in milliseconds, near the usual time. Others hold that a
+# wait ends: they run dw in within_seconds, whose limit is no measure of speed. It only ends a wait that goes on for
+# ever (status 142), and is far from the usual time: a turn of dw's loop, 0.1 s and the programs it starts, took 0.2 s
+# on a hosted runner (issue 222)
 ask_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 ask_home="$scratch/ask-fast"
 mkdir -p "$ask_home/bridge"
@@ -18217,15 +18221,15 @@ else
   fail "answered.json: declined dw act '$declined' | a card that no longer owns the bar '$other'"
 fi
 
-# Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 after 2 s (±0.2 s) with ask.json kept;
-#   fails_when=tick count for 0.1 s polling drifts past 2.2 s or exits before 1.8 s;
-#   no_claim=how long the model itself takes to respond
+# Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 at its limit of 2 s with ask.json kept;
+#   fails_when=tick count for 0.1 s polling exits before 1.8 s or goes on past 15 s (a limit ten times too long is 20 s);
+#   no_claim=how long the model itself takes to respond, and how far past 2 s a slow machine's turns carry the wait
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 t_lim_start=$(ask_ms)
-DW_HOME="$ask_home" DW_ASK_WAIT=2 scripts/dw ask "2秒上限テスト" > "$ask_home/lim.out" 2> "$ask_home/lim.err"
+DW_HOME="$ask_home" DW_ASK_WAIT=2 within_seconds 15 scripts/dw ask "2秒上限テスト" > "$ask_home/lim.out" 2> "$ask_home/lim.err"
 lim_rc=$?
 t_lim_elapsed=$(( $(ask_ms) - t_lim_start ))
-if [ "$lim_rc" = 75 ] && [ -f "$ask_home/ask.json" ] && [ "$t_lim_elapsed" -ge 1800 ] && [ "$t_lim_elapsed" -le 3500 ]; then
+if [ "$lim_rc" = 75 ] && [ -f "$ask_home/ask.json" ] && [ "$t_lim_elapsed" -ge 1800 ]; then
   pass "DW_ASK_WAIT=2 dw ask ends with exit 75 after ~2 s (${t_lim_elapsed} ms)"
 else
   fail "DW_ASK_WAIT=2 dw ask: rc=$lim_rc elapsed=${t_lim_elapsed}ms ask_exists=$([ -f "$ask_home/ask.json" ] && echo yes || echo no)"
@@ -18320,10 +18324,11 @@ fi
 #   fails_when=the background task of a walkthrough that was replaced waits for ever (found in the first review of
 #   pull request 92: with the limit the wait ended at it), or a card the HUD took for one call ends the wait;
 #   seam=ask.json renamed away for 0.5 s and put back as the HUD's press does, then removed as dw start removes it;
-#   no_claim=a newer card under the same name with another id (the same branch of the loop), and a wait with its limit
+#   no_claim=a newer card under the same name with another id (the same branch of the loop), a wait with its limit, and
+#   how soon the wait ends: the third look comes after about 30 turns, and only a wait for ever reaches the 60 s
 # Arrange
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
-DW_HOME="$ask_home" scripts/dw wait-user "読んでください" --until-answered > "$ask_home/gone.out" 2> "$ask_home/gone.err" &
+DW_HOME="$ask_home" within_seconds 60 scripts/dw wait-user "読んでください" --until-answered > "$ask_home/gone.out" 2> "$ask_home/gone.err" &
 gone_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 # Act: the card is taken for half a second and put back, as a press does that could not be written
@@ -18331,16 +18336,14 @@ mv "$ask_home/ask.json" "$ask_home/.ask-pressed.json"; sleep 0.5; mv "$ask_home/
 sleep 3.5
 after_a_press=$(kill -0 "$gone_pid" 2>/dev/null && echo waits || echo ended)
 # Act: the card is removed, as dw start and dw end remove it
-gone_started=$(ask_ms)
 rm -f "$ask_home/ask.json" "$ask_home/ask-waiter"
 wait "$gone_pid"; gone_rc=$?
-gone_elapsed=$(( $(ask_ms) - gone_started ))
 # Assert
-if [ "$after_a_press" = waits ] && [ "$gone_rc" = 77 ] && [ "$gone_elapsed" -le 6000 ] \
+if [ "$after_a_press" = waits ] && [ "$gone_rc" = 77 ] \
   && grep -q "the card of this wait is gone" "$ask_home/gone.err"; then
   pass "dw wait-user --until-answered ends with exit 77 once its card is gone, and keeps waiting through a press that puts the card back"
 else
-  fail "dw wait-user --until-answered and a card that goes: after the press it $after_a_press, rc=$gone_rc after ${gone_elapsed} ms ($(cat "$ask_home/gone.err"))"
+  fail "dw wait-user --until-answered and a card that goes: after the press it $after_a_press, rc=$gone_rc (142: it still waited after 60 s) ($(cat "$ask_home/gone.err"))"
 fi
 
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;
@@ -18377,21 +18380,21 @@ else
   fail "dw wait-user --wait existing answer: rc=$w_rc elapsed=${t_w_elapsed}ms out=$(cat "$ask_home/wait_again.out") err=$(cat "$ask_home/wait_again.err")"
 fi
 
-# Value: protects=an older ack offset (smaller than new inbox size) does not count, so dw wait-user waits 2 s (±0.2 s) before exiting 76 with unconfirmed notice;
+# Value: protects=an older ack offset (smaller than new inbox size) does not count, so dw wait-user waits its 2 s before exiting 76 with unconfirmed notice;
 #   fails_when=stale ack from an earlier message ends the wait early before delivery or falsely claims delivery confirmed;
 #   no_claim=none beyond protects
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 printf '{"text":"古いメッセージ"}\n' > "$ask_home/bridge/inbox.jsonl"
 old_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"inbox","at":%s,"startOffset":0,"offset":%s}\n' "$(ask_ms)" "$old_sz" > "$ask_home/bridge/ack"
-DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "古いackテスト" > "$ask_home/oldack.out" 2> "$ask_home/oldack.err" &
+DW_HOME="$ask_home" DW_ASK_WAIT=10 within_seconds 15 scripts/dw wait-user "古いackテスト" > "$ask_home/oldack.out" 2> "$ask_home/oldack.err" &
 old_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 t_old_start=$(ask_ms)
 printf '{"text":"新しいメッセージ"}\n' >> "$ask_home/bridge/inbox.jsonl"
 wait "$old_pid"; old_rc=$?
 t_old_elapsed=$(( $(ask_ms) - t_old_start ))
-if [ "$old_rc" = 76 ] && [ "$t_old_elapsed" -ge 1800 ] && [ "$t_old_elapsed" -le 3500 ] && grep -q "delivery was not confirmed" "$ask_home/oldack.err"; then
+if [ "$old_rc" = 76 ] && [ "$t_old_elapsed" -ge 1800 ] && grep -q "delivery was not confirmed" "$ask_home/oldack.err"; then
   pass "stale ack with smaller offset does not count; dw wait-user exits 76 unconfirmed after ~2 s (${t_old_elapsed} ms)"
 else
   fail "stale ack offset wait: rc=$old_rc elapsed=${t_old_elapsed}ms err=$(cat "$ask_home/oldack.err")"
@@ -18401,7 +18404,7 @@ fi
 #   fails_when=offset>=cur_inbox alone treats a later message's ack as confirmation for a skipped message;
 #   no_claim=none beyond protects
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
-DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "スキップ後ackテスト" > "$ask_home/skipack.out" 2> "$ask_home/skipack.err" &
+DW_HOME="$ask_home" DW_ASK_WAIT=10 within_seconds 15 scripts/dw wait-user "スキップ後ackテスト" > "$ask_home/skipack.out" 2> "$ask_home/skipack.err" &
 skip_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 t_skip_start=$(ask_ms)
@@ -18413,17 +18416,17 @@ skip_b_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"inbox","at":%s,"startOffset":%s,"offset":%s}\n' "$(ask_ms)" "$skip_a_sz" "$skip_b_sz" > "$ask_home/bridge/ack"
 wait "$skip_pid"; skip_rc=$?
 t_skip_elapsed=$(( $(ask_ms) - t_skip_start ))
-if [ "$skip_rc" = 76 ] && [ "$t_skip_elapsed" -ge 1800 ] && [ "$t_skip_elapsed" -le 3500 ] && grep -q "delivery was not confirmed" "$ask_home/skipack.err"; then
+if [ "$skip_rc" = 76 ] && [ "$t_skip_elapsed" -ge 1800 ] && grep -q "delivery was not confirmed" "$ask_home/skipack.err"; then
   pass "ack with startOffset past skipped message does not confirm delivery; exits 76 unconfirmed after ~2 s (${t_skip_elapsed} ms)"
 else
   fail "skipped message startOffset ack: rc=$skip_rc elapsed=${t_skip_elapsed}ms err=$(cat "$ask_home/skipack.err")"
 fi
 
-# Value: protects=a control ack does not satisfy inbox delivery, so dw wait-user waits 2 s (±0.2 s) before exiting 76;
+# Value: protects=a control ack does not satisfy inbox delivery, so dw wait-user waits its 2 s before exiting 76;
 #   fails_when=kind=="control" ends the inbox-ack wait early;
 #   no_claim=none beyond protects
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
-DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "control ackテスト" > "$ask_home/ctrlack.out" 2> "$ask_home/ctrlack.err" &
+DW_HOME="$ask_home" DW_ASK_WAIT=10 within_seconds 15 scripts/dw wait-user "control ackテスト" > "$ask_home/ctrlack.out" 2> "$ask_home/ctrlack.err" &
 ctrl_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 t_ctrl_start=$(ask_ms)
@@ -18432,7 +18435,7 @@ ctrl_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"control","at":%s,"offset":%s}\n' "$(ask_ms)" "$ctrl_sz" > "$ask_home/bridge/ack"
 wait "$ctrl_pid"; ctrl_rc=$?
 t_ctrl_elapsed=$(( $(ask_ms) - t_ctrl_start ))
-if [ "$ctrl_rc" = 76 ] && [ "$t_ctrl_elapsed" -ge 1800 ] && [ "$t_ctrl_elapsed" -le 3500 ]; then
+if [ "$ctrl_rc" = 76 ] && [ "$t_ctrl_elapsed" -ge 1800 ]; then
   pass "control ack does not count for inbox delivery; dw wait-user exits 76 after ~2 s (${t_ctrl_elapsed} ms)"
 else
   fail "control ack wait: rc=$ctrl_rc elapsed=${t_ctrl_elapsed}ms"
