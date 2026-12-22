@@ -1349,10 +1349,17 @@ record_name_lines() {
   printf '# 一枚目\n' > "$RECORDS/demo/pages/01-一枚目.md"
   printf '%s' "$RECORDS/demo" > "$DW_HOME/record_dir"
   printf '%s' "$RECORDS/demo" > "$DW_HOME/last_record"
+  printf '# 一枚目\n\n記録し直す本文\n' > "$DW_HOME/again.md"
+  ( cmd_explain "$DW_HOME/again.md" ) > /dev/null 2>&1
   # Act
   record_folder_taken "$spaced" start 2>&1
   cmd_record Demo > /dev/null 2>&1
   printf '%s|%s\n' "$?" "$(cat "$DW_HOME/record_dir")"
+  # The retry dw prints for a page the Record could not keep, with the spelling of record_dir (its exit status, 3, says
+  # that no HUD confirmed the page: none runs here)
+  rm -f "$RECORDS/demo/pages/01-一枚目.md"
+  ( cmd_explain "$DW_HOME/explain/pages/001.md" --page 1 --record demo ) > /dev/null 2> "$DW_HOME/retry.err"
+  printf '%s|%s\n' "$(tail -n 1 "$RECORDS/demo/pages/01-一枚目.md" 2>/dev/null)" "$(cat "$DW_HOME/retry.err")"
   rm -f "$DW_HOME/record_dir"
   { cmd_record demo > /dev/null; } 2>&1
   printf '%s\n' "$?"
@@ -1362,9 +1369,10 @@ name_records="$scratch/record-names-config/walkthroughs"
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "dw start: $name_records/Demo Walkthrough is a Record with pages. Fix: run dw go 'Demo Walkthrough' to take it up, or use another name.
 0|$name_records/demo
+記録し直す本文|
 dw record: $name_records/demo is the Record of the walkthrough that ended. Fix: run dw go 'demo' to take it up, or choose another name (dw records lists the names in use).
 1" ]; then
-  pass "the folder check quotes the name in its Fix lines, dw record keeps the spelling of the record it names again, and after dw end it names dw go for the walkthrough's own Record"
+  pass "the folder check quotes the name in its Fix lines, dw record keeps the spelling of the record it names again, so the retry dw explain --record prints is taken, and after dw end it names dw go for the walkthrough's own Record"
 else
   fail "the folder check's lines and dw record's spelling (exit $code): '$out'"
 fi
@@ -1568,23 +1576,6 @@ else
   fail "dw go with standard error closed on pages without a journal (exit $code): $out"
 fi
 
-# Value: protects=issue 169: a start under a name never takes a folder that holds pages for a new Record: dw start
-#   --name ends with 1, before it touches the running walkthrough, on a whole Record, on one named with --pages-of
-#   another folder, on a folder whose only page a dw left aside, and on one that gets a page while the HUD is built;
-#   every page of the Record stays as it was; dw go still takes the Record up, and starts a new one under a new name;
-#   fails_when=the journal alone makes the folder a new Record (page 1 of the new walkthrough takes the place of the
-#   Record's page 1), --pages-of skips the refusal, a page set aside is put back and replaced by the next save, or the
-#   folder is looked at before the build alone;
-#   why_new=go_pages_without_journal refuses pages without a journal; seam=cmd_start and cmd_go with start_stand_ins,
-#   the build counted (in one row it saves a page into the folder, as a prepared step of the running walkthrough could),
-#   a running walkthrough whose owner is sess-running; no_claim=the HUD and the session (start_stand_ins stand in)
-# Value (coverage audit of /gstack-ship, bridge.lock held): protects=issue 169: a start under a name over a Record ends
-#   with 1 and the Record's line at once while another dw holds bridge.lock: the folder is looked at before the lock is
-#   asked for, so the agent reads the fix (dw go) and not the lock's "run the command again"; fails_when=that look moves
-#   behind hold_lock: the start waits for the lock (10 s at most) and gives the lock's line, and the retry it asks for
-#   is refused all the same; why_new=the rows above run with bridge.lock free, where a look under the lock gives the
-#   same line and the same one build; seam=none (hold_like_another_dw holds bridge.lock; DW_LOCK_WAIT=0, so a start that
-#   asks for the lock first gives up at once); no_claim=none beyond protects
 # Value: protects=issue 185: a reader of bridge/owner never finds it empty while dw go writes it: the new owner is
 #   written under another name and renamed into place; an owner that cannot be put in place ends the start with 1,
 #   with no owner and no watch.gen left, so the earlier session's Bridge cannot take the new walkthrough;
@@ -1620,6 +1611,23 @@ else
   fail "the owner's write (exit $code): '$out'"
 fi
 
+# Value: protects=issue 169: a start under a name never takes a folder that holds pages for a new Record: dw start
+#   --name ends with 1, before it touches the running walkthrough, on a whole Record, on one named with --pages-of
+#   another folder, on a folder whose only page a dw left aside, and on one that gets a page while the HUD is built;
+#   every page of the Record stays as it was; dw go still takes the Record up, and starts a new one under a new name;
+#   fails_when=the journal alone makes the folder a new Record (page 1 of the new walkthrough takes the place of the
+#   Record's page 1), --pages-of skips the refusal, a page set aside is put back and replaced by the next save, or the
+#   folder is looked at before the build alone;
+#   why_new=go_pages_without_journal refuses pages without a journal; seam=cmd_start and cmd_go with start_stand_ins,
+#   the build counted (in one row it saves a page into the folder, as a prepared step of the running walkthrough could),
+#   a running walkthrough whose owner is sess-running; no_claim=the HUD and the session (start_stand_ins stand in)
+# Value (coverage audit of /gstack-ship, bridge.lock held): protects=issue 169: a start under a name over a Record ends
+#   with 1 and the Record's line at once while another dw holds bridge.lock: the folder is looked at before the lock is
+#   asked for, so the agent reads the fix (dw go) and not the lock's "run the command again"; fails_when=that look moves
+#   behind hold_lock: the start waits for the lock (10 s at most) and gives the lock's line, and the retry it asks for
+#   is refused all the same; why_new=the rows above run with bridge.lock free, where a look under the lock gives the
+#   same line and the same one build; seam=none (hold_like_another_dw holds bridge.lock; DW_LOCK_WAIT=0, so a start that
+#   asks for the lock first gives up at once); no_claim=none beyond protects
 # Value (coverage audit of /gstack-ship, dw go over a page set aside): protects=issue 169 (engineering review): dw go
 #   ends with 1 and the line of pages without a journal, before the build and the running walkthrough, on a folder whose
 #   only page a dw left aside (pages/.01.aside.*) and that has no journal.md; fails_when=the look for pages set aside or
@@ -1990,6 +1998,12 @@ fi
 #   session, which uses it up so the agent never sees it;
 #   why_new=no case starves the report; seam=cmd_go with start_stand_ins and a go_checks that writes nothing, the tool
 #   paths not checked, date stood in for by a clock the case moves; no_claim=why a real go_checks ended early
+# Value (issue 193's engineering review): protects=a dw go that writes its own go-checks between a command's look and
+#   its rename keeps that file: the command decides again on what it took, says nothing, and puts it back;
+#   fails_when=go_report_overdue acts on what it read before the rename: the earlier walkthrough's warning is said in the
+#   new one, whose own file is gone, so a report that never comes there is said by nobody; why_new=the rows above change
+#   the file between two commands, never inside one; seam=an mv of the case's own that writes the next dw go's file right
+#   before the rename; no_claim=how often two dw meet in that moment
 # Value (PR 195's review, another session): protects=issue 171: a command of another session that has an id (sess-other)
 #   says nothing and leaves the file too; fails_when=go_report_overdue tells only a command with no session id apart
 #   from the walkthrough's session, so a command of another session uses the warning up; why_new=the row of no session
@@ -2021,16 +2035,29 @@ go_report_never_comes() {
   rm -f "$DW_HOME/go-report"
   printf 'gen-earlier %s %s\n' "$began" "$owner_sid" > "$DW_HOME/go-checks"
   go_notice 2> "$DW_HOME/earlier"
-  printf '%s|%s|%s|%s|%s|%s|%s|%s' "$(wc -c < "$DW_HOME/at-29" | tr -d ' ')" "$(wc -c < "$DW_HOME/no-session" | tr -d ' ')" \
+  printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$(wc -c < "$DW_HOME/at-29" | tr -d ' ')" "$(wc -c < "$DW_HOME/no-session" | tr -d ' ')" \
     "$(wc -c < "$DW_HOME/other-session" | tr -d ' ')" "$(cat "$DW_HOME/at-30")" "$(wc -c < "$DW_HOME/again" | tr -d ' ')" \
     "$(wc -c < "$DW_HOME/reported" | tr -d ' ')" "$(wc -c < "$DW_HOME/earlier" | tr -d ' ')" \
     "$([ -e "$DW_HOME/go-checks" ] && echo kept || echo gone)"
+  # Act: this walkthrough's file is due, and another dw go writes its own between the look and the rename
+  printf '%s %s %s\n' "$generation" "$began" "$owner_sid" > "$DW_HOME/go-checks"
+  mv() {
+    if [ "$1" = "$DW_HOME/go-checks" ]; then
+      echo gen-next > "$BRIDGE/watch.gen"
+      printf 'gen-next %s sess-next\n' "$((began + later))" > "$DW_HOME/go-checks"
+    fi
+    command mv "$@"
+  }
+  go_notice 2> "$DW_HOME/replaced"
+  unset -f mv
+  printf '%s|%s' "$(wc -c < "$DW_HOME/replaced" | tr -d ' ')" "$(cut -d' ' -f1,3 "$DW_HOME/go-checks" 2>/dev/null)"
 }
 CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-report-never" DW_CONFIG="$scratch/go-report-never-config" \
   in_dw start_stand_ins go_report_never_comes never
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "0|0|0|⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.|0|0|0|gone" ]; then
-  pass "dw go's next command in the walkthrough's session says once, 30 s after dw go, that its checks wrote no report, and nothing before, after a report, of another walkthrough or in another session"
+if [ "$code" = 0 ] && [ "$out" = "0|0|0|⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.|0|0|0|gone
+0|gen-next sess-next" ]; then
+  pass "dw go's next command in the walkthrough's session says once, 30 s after dw go, that its checks wrote no report, and nothing before, after a report, of another walkthrough or in another session, nor of a dw go that came between its look and its rename"
 else
   fail "a dw go whose checks write no report (exit $code): '$out'"
 fi
