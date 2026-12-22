@@ -2290,6 +2290,33 @@ end: overlay off <id> end <id>
 else
   fail "a session start past its limit (exit $code): '$out'"
 fi
+# Value: protects=issue 208: dw start says on its own session: line that agent-desktop's session start did not finish within
+#   the limit, and that it failed when it ended at once with no id; fails_when=dw start's report calls a start that its
+#   limit ended a failed one, or prints an empty line for a failed one: dw start has a report of its own beside dw go's;
+#   why_new=the rows above run dw go, and the other dw start cases have a session start that gives its id;
+#   seam=cmd_start with start_stand_ins, DW_AD_SESSION_LIMIT=1, and an agent-desktop whose session start sleeps 5 s, then one
+#   that fails, with no session in its list; no_claim=the rows of a session that stayed open (ad_session_line, above)
+session_line_of_dw_start() {
+  local answer
+  agent-desktop() {
+    case "$1 $2" in
+      "session start") [ "$answer" = fails ] || /bin/sleep 5; return 1 ;;
+      "session list") printf '{"data":{"sessions":[]}}\n' ;;
+    esac
+  }
+  for answer in hangs fails; do
+    DW_AD_SESSION_LIMIT=1 cmd_start --name "start-$answer" > "$DW_HOME/start-out" 2>&1
+    printf '%s|%s\n' "$?" "$(grep '^session:' "$DW_HOME/start-out")"
+  done
+}
+DW_HOME="$scratch/start-session-line" DW_CONFIG="$scratch/start-session-line-config" in_dw start_stand_ins session_line_of_dw_start
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start within 1 s. Fix: run dw doctor.
+0|session:  none (agent-desktop session start failed)" ]; then
+  pass "dw start's own session line says that agent-desktop did not start within the limit, or that its start failed"
+else
+  fail "dw start's session line (exit $code): '$out'"
+fi
 # Value: protects=issue 208: with DW_AD_SESSION_LIMIT not set (every real dw go), the session start has its 10 s: a
 #   start that answers after 0.3 s gives its id and status 0; fails_when=the limit is read from an unset variable (set -u
 #   stops ad_session_limit, the limit is empty, and every start is ended at once as if past it);
