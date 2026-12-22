@@ -156,8 +156,8 @@ func askAnswerPath(for cardID: String) -> String { "\(stateDir)/ask-answer.\(car
 /// `dw start` and at `dw end`.
 let askPlaygroundPath = "\(stateDir)/ask-playground"
 /// The Playground mark a Prompt used up (issue 185): the first Prompt after the press, which carries the reminder,
-/// moves `ask-playground` here by rename (`HUD.submitPrompt`). `dw` reads it at 次へ and holds a step armed again on
-/// that card, as the agent checks the setup first; it removes the file where it removes `ask-playground`.
+/// moves `ask-playground` here by rename (`HUD.submitPrompt`). `dw` reads it at 次へ and holds a Note or a Pause
+/// armed again on that card, as the agent checks the setup first; it removes the file where it removes `ask-playground`.
 let askPlaygroundUsedPath = "\(stateDir)/ask-playground-used"
 /// Where the user dragged the prompt ("x,y" in screen points); absent = it follows the status bar.
 let askPositionPath = "\(stateDir)/ask-position"

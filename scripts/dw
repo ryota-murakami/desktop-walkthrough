@@ -83,7 +83,8 @@
 #                                  resume unless --first, wait for a watched Pause there, show it without taking focus;
 #                                  FILE relative to its project, in full when two watched projects hold it
 #   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
-#                                  run one prepared command on 次へ while this card still owns the wait
+#                                  run one prepared command on 次へ while this card still owns the wait. After Playground
+#                                  explain alone runs: check the setup, then run note or pause yourself
 #   wait-user --wait --until-answered --then pause|note|explain ARGS
 #                                  the same on the reading card that is still open, after a message ended its wait (76)
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
@@ -2550,7 +2551,7 @@ check_demonstration() {
 # Both the HUD and dw take the answer by renaming the same file to different destinations,
 # so exactly one of the two has it, and an answer is never delivered twice
 take_ask_answer() {
-  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" taken="$DW_HOME/.ask-answer.$1.$$"
+  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" after_playground="" taken="$DW_HOME/.ask-answer.$1.$$"
   # An explicit end wakes the waiter even if the user never pressed either button.
   if [ -n "$DW_ACT_CONTEXT" ] && [ ! -f "$BRIDGE/demonstration-pending.$id" ]; then
     timing_user_back
@@ -2581,14 +2582,17 @@ take_ask_answer() {
     timing_user_back
     if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; fi
     if [ -n "${has_step:-}" ]; then
-      # After Playground the agent checks the setup first: a --then pause would resume the Debug session before it.
       # Also when a message carried the reminder before this wait, and the step was armed again (issue 185)
-      if [ -n "${PLAYGROUND_SINCE:-}" ] || playground_used "$id"; then
+      if [ -n "${PLAYGROUND_SINCE:-}" ] || playground_used "$id"; then after_playground=1; fi
+      # After Playground the agent checks the setup first: a --then pause would resume the Debug session before it, and a
+      # Note's rectangle may be gone. A page acts on nothing and stands beside nothing: it runs at once (issue 80)
+      if [ -n "$after_playground" ] && [ "${next_step[0]}" != explain ]; then
         echo "↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself." >&2
         exit 0
       fi
-      run_prepared_step "${next_step[@]}"
-      exit $?
+      run_prepared_step "${next_step[@]}" || exit $?
+      [ -z "$after_playground" ] || echo "↩ Playground came first: the page is shown. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct this page with --page <n> if it is wrong now."
+      exit 0
     fi
     exit 0
   fi
@@ -2611,7 +2615,7 @@ take_ask_answer() {
 # After the answer to card ID, the line that reminds the agent of a Playground press on that card, used up once
 # printed. The HUD writes ask-playground ("<card id> <epoch>") at the first press of a reading card's Playground
 # button: the user went to try things in their own editor, and what the walkthrough set up may be gone.
-# PLAYGROUND_SINCE keeps the press's time once the line is printed: a step prepared for this card must not run then
+# PLAYGROUND_SINCE keeps the press's time once the line is printed: take_ask_answer then holds a prepared Note or Pause
 playground_reminder() {
   local mark_id="" since=""
   PLAYGROUND_SINCE=""
@@ -2624,8 +2628,8 @@ playground_reminder() {
 }
 
 # True when ask-playground-used names card ID: the first Prompt after a Playground press on that card carried the
-# reminder, and the HUD moved the mark there (HUD.submitPrompt). A step armed again on the card then waits for the
-# agent, who checks the setup first, as after 次へ with the reminder (issue 185). Called by take_ask_answer
+# reminder, and the HUD moved the mark there (HUD.submitPrompt). A Note or a Pause armed again on the card then waits for
+# the agent, who checks the setup first, as after 次へ with the reminder (issue 185). Called by take_ask_answer
 playground_used() {
   local mark_id=""
   { read -r mark_id _ < "$DW_HOME/ask-playground-used"; } 2>/dev/null

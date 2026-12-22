@@ -670,9 +670,9 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 185: the first Prompt after a Playground press leaves the mark it used up in
-        //   ask-playground-used, so that dw holds a step armed again on that card at 次へ, and the next Prompt carries
-        //   no reminder; fails_when=submitPrompt removes the mark (dw then runs the step whether or not the agent checked
-        //   what the walkthrough set up), or leaves it in ask-playground (the next Prompt would carry the reminder again);
+        //   ask-playground-used, so that dw holds a Note or a Pause armed again on that card at 次へ, and the next Prompt
+        //   carries no reminder; fails_when=submitPrompt removes the mark (dw then runs either whether or not the agent
+        //   checked what the walkthrough set up), or leaves it in ask-playground (the next Prompt would carry the reminder again);
         //   seam=the card's own Playground button and HUD.submitPrompt, the path of the Mirror's Input box;
         //   ask-playground, ask-playground-used and inbox.jsonl read back;
         //   no_claim=dw's hold at 次へ (scripts/dw-check), and a Prompt the Bridge gives up (W177)
