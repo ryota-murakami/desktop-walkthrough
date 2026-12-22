@@ -4,7 +4,8 @@
 Why it exists: the HUD answers reading with sound (a block marked as read, a note understood, a
 page cleared). The sounds are synthesized here from a few lines each, so the skill carries their
 source and no audio files; `dw` runs this before it starts the HUD, when the files are missing or
-older than this script. The HUD plays them from <state>/sounds (see hud/Sound.swift).
+were rendered from another version of this script (dw keeps this script's MD5 with them, in
+<state>/sounds/synth.sources). The HUD plays them from <state>/sounds (see hud/Sound.swift).
 
 Usage: python3 -I synth.py <output folder>
 

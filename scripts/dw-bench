@@ -6,9 +6,13 @@
 # result with dw timing, and both print where a wait went (model, other tools, WebKit, dw + HUD).
 #
 #   scripts/dw-bench [--pause] [--runs N] [--out DIR] [--press click|file]
-#   scripts/dw-bench --session [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]
+#   scripts/dw-bench --session [--playground] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR]
+#                    [--press click|file]
 #
-# --pause prepares an idle dw pause against the stand-in IDE instead of a Note in command mode.
+# --pause prepares an idle dw pause against the stand-in IDE instead of a Note in command mode. --playground (session
+# mode) presses Playground on the first reading card of each run before its 次へ: the step prepared for that card does
+# not run, and the agent shows the next page itself, so each run gives one sample to "次へ → the next page, not
+# prepared" and one to the prepared row (issue 80, acceptance 7).
 # --model is the session's model (default opus) and --effort is CLAUDE_CODE_EFFORT_LEVEL (default max). --read is
 # how long the bench reads the first page before it presses 次へ (default 20). --runs is the measured runs after
 # one warm-up (default 10). The warm-up has no session in either mode: it builds what is missing, and its page
@@ -35,6 +39,7 @@ out=""
 press=click
 session=0
 pause=0
+playground=0
 ide_pid=""
 model=opus
 effort=max
@@ -46,10 +51,11 @@ while [ $# -gt 0 ]; do
     --press)   press="${2:?--press needs click or file}"; shift 2 ;;
     --pause)   pause=1; shift ;;
     --session) session=1; shift ;;
+    --playground) playground=1; shift ;;
     --model)   model="${2:?--model needs a name}"; shift 2 ;;
     --effort)  effort="${2:?--effort needs a level}"; shift 2 ;;
     --read)    read_s="${2:?--read needs a number of seconds}"; shift 2 ;;
-    *) echo "usage: scripts/dw-bench [--session|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]" >&2; exit 2 ;;
+    *) echo "usage: scripts/dw-bench [--session [--playground]|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]" >&2; exit 2 ;;
   esac
 done
 [[ "$runs" =~ ^[1-9][0-9]?$ ]] || { echo "dw-bench: --runs takes a number from 1 to 99" >&2; exit 2; }
@@ -67,6 +73,9 @@ not_run() { echo "dw-bench: not run: $1" >&2; exit 2; }
 
 # Only a marked VM may open a session or drive an idle Pause.
 if [ "$session" = 1 ] && [ "$pause" = 1 ]; then not_run "cannot combine --session and --pause"; fi
+if [ "$playground" = 1 ] && [ "$session" != 1 ]; then
+  not_run "--playground needs --session: only a session's agent shows the page after a Playground press"
+fi
 if [ "$pause" = 1 ] && [ ! -f "${HOME:-}/.config/desktop-walkthrough/screen-checks-here" ]; then
   not_run "an idle Pause needs ${HOME:-}/.config/desktop-walkthrough/screen-checks-here"
 fi
@@ -330,6 +339,61 @@ press_next() {
     printf '%s\tcard.press\tok read\n' "$(now_ms)" >> "$DW_HOME/timing/hud.tsv"
     printf '%s ok\n' "$id" > "$DW_HOME/.bench-answer" && mv -f "$DW_HOME/.bench-answer" "$DW_HOME/ask-answer.$id"
   fi
+}
+
+# What the HUD sends the session at a press of a reading card's Playground button (hud/HIGRules.swift,
+# AskNotificationRule.feedbackMessage and playgroundPressLine), for --press file
+PLAYGROUND_LINE='利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。'
+
+# Press Playground on the open reading card (--playground). click: a real click on the button, found as press_next finds
+# 次へ, then the HUD's mark for the card (ask-playground) within 2 s; file: what the HUD writes at that press, the
+# feedback line in the inbox and the mark, each as the HUD writes it. The waiter of the card when it was pressed goes
+# into playground_waiter: the press is a message, which ends that wait (76), and the agent arms the card again
+playground_waiter=""
+press_playground() {
+  local id hud until_ms mark="" question i
+  id=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2> /dev/null)
+  [ -n "$id" ] || return 1
+  # dw writes the line without a newline: read's status says nothing of what it read
+  playground_waiter=""
+  { read -r playground_waiter _ < "$DW_HOME/ask-waiter"; } 2> /dev/null
+  if [ "$press" = click ]; then
+    hud=$(bench_huds | head -n 1); [ -n "$hud" ] || return 1
+    until_ms=$(($(now_ms) + 4000))
+    until bounded 2 "$scratch/press" "$hud" "Playground"; do
+      [ "$(now_ms)" -lt "$until_ms" ] || return 1
+      sleep 0.2
+    done
+    for ((i = 0; i < 40; i++)); do
+      { read -r mark _ < "$DW_HOME/ask-playground"; } 2> /dev/null
+      [ "$mark" = "$id" ] && return 0
+      sleep 0.05
+    done
+    return 1
+  fi
+  question=$(jq -r '(.icon // "❓") + " " + (.text // "")' "$DW_HOME/ask.json" 2> /dev/null)
+  mkdir -p "$DW_HOME/bridge"
+  jq -cn --argjson at "$(now_ms)" --arg text "[HUD] フィードバック「Playground」（確認「${question}」は開いたままです）
+$PLAYGROUND_LINE" '{at: $at, text: $text, card: true}' >> "$DW_HOME/bridge/inbox.jsonl" || return 1
+  printf '%s %s' "$id" "$(date +%s)" > "$DW_HOME/.bench-playground" && mv -f "$DW_HOME/.bench-playground" "$DW_HOME/ask-playground"
+}
+
+# True once the card pressed with Playground is waited for again: the agent answered the press's message and armed the
+# card anew, so ask-waiter names that card with a live process other than the one that waited at the press
+card_waits_again() {
+  local pid="" id=""
+  { read -r pid id < "$DW_HOME/ask-waiter"; } 2> /dev/null
+  [ -n "$pid" ] && [ "$id" = "$last_card" ] && [ "$pid" != "$playground_waiter" ] && kill -0 "$pid" 2> /dev/null
+}
+
+# True when the rows of dw timing --tsv on standard input are those of one whole session run: one hud, one first-page,
+# one question and two 次へ. With --playground the first 次へ is the one not prepared and the second one is (dw timing
+# prints the rows in the order the waits ended). Called by session_run
+session_samples() {
+  awk -F'\t' -v playground="$playground" '
+    $1 == "hud" { h++ } $1 == "first-page" { f++ } $1 == "question" { q++ }
+    $1 == "next" || $1 == "next-prepared" { presses = presses " " $1; n++ }
+    END { exit !(h == 1 && f == 1 && q == 1 && n == 2 && (playground != 1 || presses == " next next-prepared")) }'
 }
 
 # Value: protects=issue 80: a prepared Pause after the turn ends reaches the Note in 3 s at p95;
@@ -607,6 +671,11 @@ session_run() {
   # The card that is open after the reading is the one this press belongs to
   sleep "$read_s"
   last_card=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2> /dev/null)
+  if [ "$playground" = 1 ]; then
+    press_playground >> "$run_log" 2>&1 || { echo "the Playground press could not be made" >> "$run_log"; stop_session; return 1; }
+    wait_for "$later_s" "the card was not waited for again within ${later_s}s after Playground" card_waits_again ||
+      { stop_session; return 1; }
+  fi
   press_and_confirm || { stop_session; return 1; }
   wait_for "$later_s" "the second card did not open within ${later_s}s" reading_card_is_new || { stop_session; return 1; }
   last_card=$(jq -r '.id // empty' "$DW_HOME/ask.json" 2> /dev/null)
@@ -630,12 +699,8 @@ session_run() {
     end_hud >> "$run_log" 2>&1 || true
     return 1
   }
-  if ! printf '%s\n' "$measured" | awk -F'\t' '
-    $1 == "hud" { h++ } $1 == "first-page" { f++ } $1 == "next" { n++ }
-    $1 == "next-prepared" { p++ } $1 == "question" { q++ }
-    END { exit !(h == 1 && f == 1 && q == 1 && (n + p) == 2) }
-  '; then
-    echo "dw timing --tsv did not have one hud, one first-page, one question and two next samples: $(printf '%s\n' "$measured" | tr '\n' ' ')" >> "$run_log"
+  if ! printf '%s\n' "$measured" | session_samples; then
+    echo "dw timing --tsv did not have one hud, one first-page, one question and two next samples$([ "$playground" != 1 ] || echo ' (the first not prepared, the second prepared)'): $(printf '%s\n' "$measured" | tr '\n' ' ')" >> "$run_log"
     end_hud >> "$run_log" 2>&1 || true
     return 1
   fi
@@ -671,7 +736,7 @@ if [ "$pause" = 1 ]; then
   echo "dw-bench: idle dw pause against the stand-in IDE"
 fi
 if [ "$session" = 1 ]; then
-  echo "dw-bench: $runs session run(s) after a warm-up, model $model, effort $effort, 次へ pressed by ${press}; logs and samples in $out"
+  echo "dw-bench: $runs session run(s) after a warm-up, model $model, effort $effort, 次へ pressed by ${press}$([ "$playground" != 1 ] || echo ', Playground pressed before the first 次へ of each run'); logs and samples in $out"
 else
   echo "dw-bench: $runs runs after a warm-up, 次へ pressed by ${press}; logs and samples in $out"
 fi
