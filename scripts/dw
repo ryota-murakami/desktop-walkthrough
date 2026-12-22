@@ -5044,7 +5044,9 @@ explain_code_run() {
     while IFS=$'\t' read -r key path; do
       [ -n "$key" ] || continue
       if cut -f1 "$CODE_WORK/links.tsv" | grep -Fxq -- "$key"; then
-        code_remember "$key" "$path" local.tsv
+        # A Note that is not on screen yet keeps them in its own table alone: texts that gave no pair take their file from
+        # local.tsv, and this Note may never show. Its read once it is shown keeps them there too; a page's gives none
+        case "$mode:$origin" in pairs:note-*) ;; *) code_remember "$key" "$path" local.tsv ;; esac
         printf '%s\t%s\n' "$key" "$path" >> "$CODE_WORK/given.tsv"
       else
         echo "dw: --local ignored: no matching link for $key" >&2
