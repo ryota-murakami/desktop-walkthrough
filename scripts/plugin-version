@@ -9,9 +9,11 @@
 # It works on origin's branch and makes its commit without a working tree: the checkout it runs in keeps its commit,
 # its branch and its changes.
 #
-# Usage: scripts/plugin-version [--push] [BRANCH]
+# Usage: scripts/plugin-version [--push] [--before COMMIT] [BRANCH]
 #   (no option)   say whether the tip of BRANCH (default: main) has a version of its own
 #   --push        when it has none, put a commit on it that raises the highest version so far by one, and push it
+#   --before COMMIT  where BRANCH was before the push that started this run, as GitHub gives it to the workflow: the merge
+#                 of a git pull has that commit as its second parent, and takes its version over
 #   -h | --help   this text
 #   DW_PLUGIN_WAIT=<seconds>  how long the run takes at most (default 300)
 # Exit: 0 the tip has a version of its own (with --push: now); 1 it has none, or could not get one; 2 usage
@@ -20,13 +22,19 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 die() { printf 'plugin-version: %s\n' "$1" >&2; exit 1; }
 push=0
 branch=main
-for argument in "$@"; do
-  case "$argument" in
+before=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --push) push=1 ;;
+    --before)
+      if [[ ! "${2:-}" =~ ^[0-9a-f]{40}$ ]]; then echo "plugin-version: --before takes a commit's whole id: '${2:-}'" >&2; exit 2; fi
+      before="$2"
+      shift ;;
     -h|--help) usage; exit 0 ;;
-    -*) echo "plugin-version: unknown argument: $argument" >&2; usage >&2; exit 2 ;;
-    *) branch="$argument" ;;
+    -*) echo "plugin-version: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+    *) branch="$1" ;;
   esac
+  shift
 done
 limit=${DW_PLUGIN_WAIT:-300}
 if [[ ! "$limit" =~ ^[1-9][0-9]{0,4}$ ]]; then
@@ -51,18 +59,13 @@ ask_github() {
 # The version the manifest has at COMMIT
 version_at() { git show "$1:$manifest" | jq -r '.version // empty'; }
 
-# The highest version the branch had before COMMIT: of the manifest at every commit on the way to its first parent, and at
-# every one behind it that GitHub or this script made on the branch (a pull request's merge, a raise): the merge of a git
-# pull has the branch as its second parent. A manifest that cannot be read (a merge broke it, a later one repaired it) had
-# no version
+# The highest version the branch had before COMMIT: of every manifest it ever had on the way to its first parent, and on the
+# way to where the branch was before the push that --before names. One that cannot be read (a merge broke it, a later one
+# repaired it) had no version
 highest_before() {
-  local blob
-  {
-    git log --first-parent --format=%H "$1^"
-    git log --format=%H --committer='<noreply@github\.com>' "$1^@"
-    git log --format=%H --grep='^Raise the version to ' "$1^@"
-  } | sed "s|\$|:$manifest|" | git cat-file --batch-check='%(objecttype) %(objectname)' | sed -n 's/^blob //p' | sort -u |
-    while read -r blob; do git cat-file blob "$blob" | jq -r '.version // empty' 2>/dev/null; done |
+  local commit from
+  for from in "$1^" $before; do git log --first-parent --format=%H "$from" -- "$manifest"; done |
+    while read -r commit; do version_at "$commit" 2>/dev/null; done |
     grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1
 }
 

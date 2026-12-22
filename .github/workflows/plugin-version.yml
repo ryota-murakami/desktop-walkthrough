@@ -35,4 +35,6 @@ jobs:
           fetch-depth: 0
 
       - name: Raise the version when main's is not new
-        run: scripts/plugin-version --push "$GITHUB_REF_NAME"
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: scripts/plugin-version --push --before "$BEFORE" "$GITHUB_REF_NAME"

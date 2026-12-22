@@ -277,29 +277,40 @@ else
 fi
 
 # Value: protects=issue 223: a merge that git pull makes in a clone that was behind, pushed to main, gets a version too: main
-#   as GitHub had it is that merge's second parent, with a version that was raised, or that a pull request chose;
+#   as it was is that merge's second parent, with a version that was raised, or that somebody chose; and a chosen version
+#   stays, whoever committed it under whatever title;
 #   fails_when=only the way to the first parent is looked at, so the version main had passes for a new one and the clone's
-#   own commit never arrives; why_new=each merge above has main as its first parent, as a pull request's has;
-#   seam=a bare repository as GitHub, and GitHub's name on the merge it makes; no_claim=a rebase, which has no merge
+#   own commit never arrives; the versions of a pull request's branch count as main's; or the workflow no longer tells the
+#   script where main was;
+#   why_new=each merge above has main as its first parent, as a pull request's has; seam=a bare repository as GitHub, and
+#   the workflow's own line, run with what GitHub gives it; no_claim=a rebase, which has no merge, and a run by hand, which
+#   does not know where main was
+on_push=$(sed -n 's/^ *run: \(scripts\/plugin-version .*\)$/\1/p' .github/workflows/plugin-version.yml)
 pulled=""
-for before in raised:0.21.3 chosen:0.22.1; do
-  new_github "pulled-${before%:*}"
+for case in raised:0.21.3 chosen:0.22.1; do
+  new_github "pulled-${case%:*}"
   behind=$(git -C "$github" rev-parse main)
-  if [ "${before%:*}" = raised ]; then
+  if [ "${case%:*}" = raised ]; then
     merge_file hook.ts "a hook"
     plugin_version --push
   else
-    GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com merge_version 0.22.0
+    git -C "$other" checkout -q -b choose && jq '.version = "0.22.0"' "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
+      GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com git -C "$other" commit -qam "Raise the version to 0.22.0" &&
+      git -C "$other" checkout -q main && git -C "$other" merge -q --no-ff -m "Merge pull request: choose" choose && git -C "$other" push -q origin main
+    out=$(cd "$work" && BEFORE="$behind" GITHUB_REF_NAME=main limited 60 bash -c "$on_push" 2>&1)
+    [ "$(main_version)" = 0.22.0 ] || pulled="$pulled / 0.22.0 did not stay, main at $(main_version): $out"
   fi
+  was=$(git -C "$github" rev-parse main)
   git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main "$behind" && echo mine > "$other/mine.ts" &&
     git -C "$other" add mine.ts && git -C "$other" commit -qm "Add mine.ts" &&
     git -C "$other" pull -q --no-rebase --no-edit origin main && git -C "$other" push -q origin main
-  plugin_version --push
-  [ "$code" = 0 ] && [ "$(main_version)" = "${before#*:}" ] && [ "$(main_file mine.ts)" = mine ] ||
-    pulled="$pulled / main $before (exit $code), main at $(main_version): $out"
+  out=$(cd "$work" && BEFORE="$was" GITHUB_REF_NAME=main limited 60 bash -c "$on_push" 2>&1)
+  code=$?
+  [ "$code" = 0 ] && [ "$(main_version)" = "${case#*:}" ] && [ "$(main_file mine.ts)" = mine ] ||
+    pulled="$pulled / after main was ${case%:*} (exit $code), main at $(main_version): $out"
 done
 if [ -z "$pulled" ]; then
-  pass "a merge made in a clone that was behind main gets a version too"
+  pass "a merge made in a clone that was behind main gets a version too, and a chosen version stays whoever committed it"
 else
   fail "a git pull's merge on main$pulled"
 fi

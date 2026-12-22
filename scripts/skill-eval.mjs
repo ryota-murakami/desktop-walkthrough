@@ -174,7 +174,7 @@ async function handedTexts(skillDir) {
     return { file, text: existsSync(at) ? nameFolder(readFileSync(at, 'utf8'), skillDir) : undefined }
   })
   const message = rules.rulesMessage(texts, skillDir).text
-  const manual = `The skill's manual (SKILL.md), which you have before \`dw start\` has run:\n\n${nameFolder(readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8'), skillDir)}`
+  const manual = `The skill's manual (SKILL.md), which you have before \`dw start\` has run:\n\n${readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8').replaceAll('${CLAUDE_PLUGIN_ROOT}', skillDir)}`
   return (task) => (task.before_start ? manual : message)
 }
 
