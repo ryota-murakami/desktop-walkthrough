@@ -19,7 +19,7 @@ Every merge into `main` is a new version. `scripts/plugin-update` brings it at o
 
 ## Usage
 
-SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
+SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries, unless a HUD runs. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
 
 - **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
