@@ -642,17 +642,14 @@ final class PointerPreviewCheck {
     }
 
     /// Click where the pointer rests, without a move, and wait for what the click does. No click is made while another window
-    /// than the panel's would get it: the result then says so, and the case fails with that.
+    /// than the panel's would get it ({@link RealPointer.clickInPlace}): the result then says so, and the case fails with that.
     ///
-    /// @param panel - The panel that has the link. The click waits until a press at the pointer reaches it: the window server
-    ///   gives a press to the window it shows there, and a panel that has just been ordered in is not shown yet, though its
-    ///   page has laid out the link.
+    /// @param panel - The panel that has the link.
     private func clickAtRest(in panel: NSPanel) -> RestingClick {
-        guard reach(within: 5, { NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == panel.windowNumber }) else {
+        let editors = launched.count, links = [pageOpened.count, noteOpened.count, headerOpened.count]
+        guard pointer.clickInPlace(on: panel.windowNumber) else {
             return RestingClick(editors: [], opened: ["no click: the panel was not the window under the pointer"], previewsAfterwards: 0)
         }
-        let editors = launched.count, links = [pageOpened.count, noteOpened.count, headerOpened.count]
-        pointer.clickInPlace()
         reach(within: 5) { self.launched.count > editors || [self.pageOpened.count, self.noteOpened.count, self.headerOpened.count] != links }
         // A page reads the link under the pointer again 0.35 s after a scroll, and a preview opens 0.3 s after that
         spin(1.2)
