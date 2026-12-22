@@ -4652,6 +4652,28 @@ test('a session that lost the walkthrough since the last poll sends its next ste
   expect(sent?.effort).toBe('xhigh')
 })
 
+// Value (review of the pull request): protects=issue 80: a Session that loses the walkthrough while its step reads the
+//   effort setting sends that step at its own effort;
+//   fails_when=who owns the walkthrough is read before the setting: another Session's dw go lands between the two, and the
+//   step goes out lowered; why_new=the case above changes the owner before the step begins;
+//   seam=the harness's own fs.read, which changes bridge/owner as agent-effort is read; no_claim=an owner that changes
+//   after the last read
+test('a session that loses the walkthrough while its step reads the effort setting sends that step at its own effort', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  await h.setRunningTurn($, 'turn-1')
+  h.readBlocker.set(async (path) => {
+    if (path.endsWith('/agent-effort')) h.writeFile(`${h.bridge}/owner`, 'another-session\n')
+  })
+
+  // Act
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'xhigh' })
+
+  // Assert
+  expect(sent?.effort).toBe('xhigh')
+})
+
 // Value: protects=issue 80: the step right after dw go made this Session the owner reaches the model at the
 //   walkthrough's effort: it writes the first page (98 s of thinking at max on this Mac, measured 2026-12-18);
 //   fails_when=the hook lowers a step only once the Bridge's 600 ms look has seen the walkthrough, which dw go does

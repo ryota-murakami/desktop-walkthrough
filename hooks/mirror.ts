@@ -721,7 +721,7 @@ export function walkthroughEffort(stepEffort: TurnStepInput['effort'], setting: 
  * walkthrough since then (another Session ran `dw start`) sends its next step at its own effort: the lower effort
  * is for the walkthrough's owner alone, and a step that went out lowered cannot be taken back. The same reading
  * as register.ts's `isOwner`, which this file cannot import (register.ts imports this one).
- * Called by {@link isActiveNow}, which the `turn.step` hook asks before it lowers a step's effort.
+ * Called by {@link isActiveNow}, which {@link mainLoopEffort} asks before it lowers a step's effort.
  *
  * @returns False when the owner file is absent, unreadable, empty, or names another Session.
  */
@@ -741,8 +741,8 @@ async function ownsWalkthroughNow($: EngineInterface): Promise<boolean> {
  * ended with its owner process: the Session then works on at its own effort, and the owner file alone must lower
  * no step (issue 80). The same reading as register.ts's `isActive`, which this file cannot import, and which the
  * engine does not let a hook take as an argument.
- * Called by the `turn.step` hook for each step of the main loop: in the watched path, and through
- * {@link mainLoopEffort} for a step the Bridge's last look did not count as watched (issue 181).
+ * Called by {@link mainLoopEffort} for each step of the main loop, whether the Bridge's last look counted it as watched
+ * or not (issue 181).
  *
  * @returns False when the heartbeat file is missing or older than {@link HUD_STALE_MS}, or the owner is another.
  */
@@ -759,8 +759,8 @@ async function isActiveNow($: EngineInterface): Promise<boolean> {
 /**
  * The text of the effort setting `dw effort` writes, the state folder's `agent-effort`.
  *
- * Read anew at every watched step, so a `dw effort` reaches the next step. Called by the `turn.step` hook of
- * {@link registerMirror}, which hands the text to {@link walkthroughEffort}.
+ * Read anew at every step of the main loop, so a `dw effort` reaches the next step. Called by {@link mainLoopEffort},
+ * which hands the text to {@link walkthroughEffort}.
  *
  * @returns The file's text, or undefined when it is missing or cannot be read: the default applies then.
  */
@@ -793,6 +793,8 @@ async function readEffortSetting($: EngineInterface): Promise<string | undefined
  * // An ordinary turn of a Session that owns no walkthrough: { effort: 'max' } stays 'max'
  */
 async function mainLoopEffort($: EngineInterface, step: TurnStepInput): Promise<TurnStepInput['effort']> {
+  // The setting first, who owns the walkthrough last: another Session's dw go can land while the setting is read
+  const setting = await readEffortSetting($)
   const active = await isActiveNow($)
   if (M.commandTurn === step.turnId) {
     // Before dw go the command's turn is lowered as it is; once a step found this Session owning a live HUD, only while
@@ -802,7 +804,7 @@ async function mainLoopEffort($: EngineInterface, step: TurnStepInput): Promise<
   } else if (!active) {
     return step.effort
   }
-  return walkthroughEffort(step.effort, await readEffortSetting($))
+  return walkthroughEffort(step.effort, setting)
 }
 
 /**

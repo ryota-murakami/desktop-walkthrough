@@ -1102,11 +1102,12 @@ journal_writable() {
 # file, a file with a line break in its name, or a page whose name ends in .MD or another spelling of
 # .md (APFS takes it for the .md file of that name, and every list reads .md alone, issue 207). Its
 # name is never printed: it comes from the page's title, which no secret scan has read at this
-# point. Succeeds when there is such an entry; fails when every entry is listed. Called by dw
-# handout, record_clear and record_folder_taken, which would otherwise export, archive or take over
-# the record a page short without a word.
+# point. Succeeds when there is such an entry; fails when every entry is listed. With N, only an
+# entry of that page number counts. Called by dw handout, record_clear, record_folder_taken and
+# resume_record_ready, which would otherwise export, archive or take over the record a page short
+# without a word, and with N by record_page, whose save could go through such a file.
 record_odd_entry() {
-  local dir="$1" entry base number what
+  local dir="$1" only="${2:-}" entry base number what
   for entry in "$dir"/pages/[0-9]*-*.[mM][dD]; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     base="${entry##*/}"
@@ -1114,6 +1115,7 @@ record_odd_entry() {
     # The numbers record_pages reads as pages: 1 and up, nine digits at most
     case "$number" in ''|*[!0-9]*) continue ;; esac
     [ "${#number}" -le 9 ] && [ "$((10#$number))" -ge 1 ] || continue
+    [ -z "$only" ] || [ "$((10#$number))" = "$only" ] || continue
     case "$base" in
       *$'\n'*) what="a file with a line break in its name" ;;
       *.md)
@@ -1254,19 +1256,16 @@ install_entry() {
 
 # Whether the record holds a page numbered N under any spelling of the number (1-, 01-, 001-), read
 # from the folder's entries themselves: a file record_pages leaves out (a line break in its name, a
-# link) still counts, because record_page would replace it. With FILE, a page older than FILE does not
-# count. RECORD_PAGE is the page found. Called by dw record before it saves a page of the panel, so a
-# page the record holds is never replaced by the panel's copy, by record_kept_pages with the page dw go
-# kept, and by kept_page_fix.
+# link) still counts, because record_page would replace it. Called by dw record before it saves a
+# page of the panel, so a page the record holds is never replaced by the panel's copy.
 record_has_page() {
-  local dir="$1" n="$2" file="${3:-}" page base number
+  local dir="$1" n="$2" page base number
   for page in "$dir"/pages/[0-9]*-*.md; do
     [ -e "$page" ] || [ -L "$page" ] || continue
     base="${page##*/}"
     number="${base%%-*}"
     case "$number" in ''|*[!0-9]*) continue ;; esac
-    [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$((10#$n))" ] || continue
-    [ -n "$file" ] && [ "$file" -nt "$page" ] || { RECORD_PAGE="$page"; return 0; }
+    [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$((10#$n))" ] && return 0
   done
   return 1
 }
@@ -1448,7 +1447,7 @@ take_signals_again() {
 # it read under the explainer's lock, whatever the pointer to the running walkthrough's record says
 # by then; without it (or empty), that record is the one
 record_page() {
-  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals="" earlier_files journal_failed=0
+  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals="" earlier_files journal_failed=0 odd
   dir="${6:-}"
   [ -n "$dir" ] || dir=$(record_dir)
   [ -n "$dir" ] || return 0
@@ -1482,6 +1481,13 @@ record_page() {
   if ! plain_or_absent "$page"; then
     release_lock 8
     echo "dw: page $n: $page is not a plain file: move it away, then save the page again; the record was left as it was" >&2
+    return 1
+  fi
+  # A file of this number that no list reads: this Mac's disk can take its name (one that ends in .MD) for the page's
+  # own, and an edit in it would go with this save
+  if odd=$(record_odd_entry "$dir" "$n"); then
+    release_lock 8
+    echo "dw: page $n: $dir/pages holds that number as ${odd#*$'\t'}: rename or remove it, then save the page again; the record was left as it was" >&2
     return 1
   fi
   # The other pages' rows, read before anything changes: a sections.tsv that cannot be read would
@@ -1820,15 +1826,13 @@ cleared_pages_folder() {
   printf '%s' "$folder"
 }
 
-# How a kept page goes back to PLACE, for a Fix line. The Record's page of the same number under another title goes then:
-# two files of one number stop dw handout (HANDOUT_RECORD). Never PLACE itself in other capitals: this Mac's disk takes the
-# two for one file. Called by record_pending_page and record_kept_pages
-kept_page_fix() {
-  local n="${1##*/}"
-  printf 'copy that file to %s' "$1"
-  if record_has_page "${1%/pages/*}" "${n%%-*}" && [ "$RECORD_PAGE" != "$1" ] && ! [ "$RECORD_PAGE" -ef "$1" ]; then
-    printf ' and remove %s' "$RECORD_PAGE"
-  fi
+# How the page kept in the file KEPT comes back into the Record in DIR: shown again, with TITLE when --title gave one. A
+# page in explain/cleared/ is safe, dw deletes nothing there; the way back is what can lose one. So it is never a copy
+# by hand under the old number, which the Record's next walkthrough gives to another page: dw explain gives the page a
+# free one, and no page of the Record goes (issue 172). Called by record_pending_page and record_kept_pages
+kept_page_back() {
+  printf 'dw explain %s%s shows it again as a new page and records it, while %s is being recorded (dw go %s takes it up)' \
+    "$(shell_word "$1")" "${3:+ --title $(shell_word "$3")}" "$2" "$(shell_word "$(basename "$2")")"
 }
 
 # Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
@@ -1836,7 +1840,8 @@ kept_page_fix() {
 # - The record lacks the page, or holds an earlier text of it: the page is saved with its journal line.
 # - The record holds the same text, written after the mark (that dw explain was ended once the record had the
 #   page, while the handbook was rebuilt): saved again without a second journal line, for its row and the handbook.
-#   The same text from before the mark is an earlier showing: the page was shown again, and gets its line.
+#   The same text from before the mark is an earlier showing: the page was shown again, and gets its line. So does a
+#   page the journal does not name (that save could not write the line).
 # - The record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
 # The title is the one that build's page holds: the index can still list the title of before.
 # One attempt: the mark goes when the save ends, saved or not, and a page the record could not take is named with
@@ -1845,16 +1850,16 @@ kept_page_fix() {
 # again; while that mark stays, the callers that change the panel stop (a new page takes the mark away, and a
 # rebuild replaces the build it names). With "keep" (dw go, which removes the panel next, the page's last copy with it),
 # a page the record cannot take is copied into a folder of its own in explain/cleared/, where dw never deletes anything
-# and dw doctor counts it, the line names that copy and the page's place in the record (NNN.md.place beside the copy
-# keeps the place for record_kept_pages), the mark goes and the status is 0: a Record that cannot take a page keeps no
-# dw go from starting. One that cannot be copied there either keeps its mark (status 1). Every caller keeps a page so when
-# its Record's folder is gone, when that Record holds a page no list holds (record_odd_entry), and when the panel's own
-# files cannot be read. A save that is itself ended leaves the mark for the next call.
+# and dw doctor counts it, the line names that copy and how it comes back (NNN.md.record beside the copy names the
+# Record, for record_kept_pages), the mark goes and the status is 0: a Record that cannot take a page keeps no dw go from
+# starting. One that cannot be copied there either keeps its mark (status 1). Every caller keeps a page so when its
+# Record's folder is gone, and when the panel's own files cannot be read. A save that is itself ended leaves the mark for
+# the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
 # is gone, cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record,
 # cmd_start (with "keep") before it removes the panel, and pending_page_at_end at dw end
 record_pending_page() {
-  local n="" build="" dir="" data src shown kept title given quiet="" retry copy place keep="${1:-}" unsaved="" odd
+  local n="" build="" dir="" data src shown kept title given quiet="" retry copy keep="${1:-}" unsaved=""
   # For cmd_record: whether the page went into its Record (a copy kept aside takes the mark away too)
   PENDING_SAVED=""
   [ -f "$EXPLAIN_PENDING" ] || return 0
@@ -1878,7 +1883,8 @@ record_pending_page() {
   kept=$(record_pages "$dir" 2>/dev/null | awk -F'\t' -v n="$n" '$1 == n { print $2; exit }')
   if [ -n "$kept" ]; then
     if cmp -s "$src" "$kept"; then
-      [ "$kept" -ot "$EXPLAIN_PENDING" ] || quiet=quiet
+      [ "$kept" -ot "$EXPLAIN_PENDING" ] ||
+        ! { read_plain "$dir/journal.md" 2>/dev/null | grep -qF "→ pages/${kept##*/}"; } || quiet=quiet
     elif [ "$kept" -nt "$EXPLAIN_PENDING" ]; then
       rm -f "$EXPLAIN_PENDING"
       return 0
@@ -1889,10 +1895,6 @@ record_pending_page() {
   if [ ! -d "$dir" ]; then
     # Moved or deleted since: record_page would make the folder anew, so the page is kept aside, whoever asks
     unsaved="dw: page $n belongs to the Record $dir, which is gone"
-  elif odd=$(record_odd_entry "$dir"); then
-    # A page there that no list holds, such as one whose name ends in .MD: the disk takes the save's name for it, and an
-    # edit in it would go
-    unsaved="dw: page ${odd%%$'\t'*} in $dir/pages is ${odd#*$'\t'}: rename or remove it"
   fi
   if [ -n "$unsaved" ]; then
     echo "$unsaved" >&2
@@ -1907,11 +1909,11 @@ record_pending_page() {
     copy=$(cleared_pages_folder)
     if mkdir -p "$EXPLAIN/cleared" 2>/dev/null && mkdir "$copy" 2>/dev/null; then
       if cp -p "$src" "$copy/" 2>/dev/null && cmp -s "$src" "$copy/${src##*/}"; then
-        place="$dir/pages/$(printf '%02d' "$n")-$(title_slug "$title").md"
-        # The place stands beside the copy too, for a later dw record of that Record (record_kept_pages)
-        { printf '%s\n' "$place" > "$copy/${src##*/}.place"; } 2>/dev/null
-        echo "explainer: page $n is shown, but the record could not keep it (see above): it is kept in $copy/${src##*/}:" \
-          "once the Record can take it, $(kept_page_fix "$place")" >&2
+        # The Record is named beside the copy too, for a later dw record of it (record_kept_pages). Without that file
+        # only that reminder is lost: the line below says where the copy is
+        { printf '%s\n' "$dir" > "$copy/${src##*/}.record"; } 2>/dev/null
+        echo "explainer: page $n is shown, but the record could not keep it (see above): it is kept in $copy/${src##*/}." \
+          "$(kept_page_back "$copy/${src##*/}" "$dir" "$given")" >&2
         rm -f "$EXPLAIN_PENDING"
         return 0
       fi
@@ -1940,7 +1942,7 @@ record_pending_page() {
 # next dw go would drop the panel and the page with it (issue 214). Called by cmd_end once it has removed record_dir,
 # so a save that fails keeps the mark and names dw record. The explainer's lock, and the Record's inside record_page,
 # are waited for 2 s, as a prepared step's end waits for them: an end does not hang on another dw. Status 1, with the
-# line that names dw record, when the page is not in the Record
+# line that names dw record, when the page is neither in the Record nor kept in explain/cleared/ (named then, too)
 pending_page_at_end() {
   local n="" build="" dir="" saved
   [ -f "$EXPLAIN_PENDING" ] || return 0
@@ -1979,7 +1981,7 @@ cmd_record() {
     return 2
   fi
   dir="$RECORDS/$name"
-  local panel_began kept_lines=""
+  local panel_began
   panel_began=$(panel_at_begin)
   # The name in a line that says to run dw record again, as one shell word (issue 210)
   word=$(shell_word "$name")
@@ -2016,13 +2018,7 @@ cmd_record() {
     echo "dw record: the record was not named or started: $refusal" >&2
     return 1
   fi
-  if ! [ "$(record_dir)" -ef "$dir" ]; then
-    refusal=$(record_folder_taken "$name" record 2>&1) || refusal=""
-  else
-    # A page dw go kept for this very Record before it took it up: not saved here, so the status is 1 (below)
-    kept_lines=$(record_kept_pages "$dir" 2>&1)
-    [ -z "$kept_lines" ] || printf '%s\n' "$kept_lines" >&2
-  fi
+  if ! [ "$(record_dir)" -ef "$dir" ]; then refusal=$(record_folder_taken "$name" record 2>&1) || refusal=""; fi
   # The mark's page and folder, read before the save takes the mark away
   [ ! -f "$EXPLAIN_PENDING" ] || { IFS= read -r pending_n && IFS= read -r _ && IFS= read -r pending_dir; } 2>/dev/null < "$EXPLAIN_PENDING"
   # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
@@ -2044,6 +2040,7 @@ cmd_record() {
       return 0
     fi
     printf '%s\n' "$refusal" >&2
+    record_kept_pages "$dir"
     return 1
   fi
   old=$(record_dir)
@@ -2095,7 +2092,8 @@ cmd_record() {
   if [ "$unnumbered" -gt 0 ]; then
     echo "dw record: $unnumbered of the entries in the panel's index ($EXPLAIN/index.json) carry no page number (a whole number from 1): they were not saved" >&2
   fi
-  [ -z "$missing" ] && [ -z "$lost" ] && [ "$unnumbered" = 0 ] && [ -z "$kept_lines" ]
+  record_kept_pages "$dir"
+  [ -z "$missing" ] && [ -z "$lost" ] && [ "$unnumbered" = 0 ]
 }
 
 cmd_records() {
@@ -7850,7 +7848,8 @@ prepare_assets() {
     rm -rf "$DW_HOME/sounds"; mv "$DW_HOME/sounds.part" "$DW_HOME/sounds"
   else
     rm -rf "$DW_HOME/sounds.part"
-    echo "dw: note: the sounds could not be rendered (see $DW_HOME/sounds-build.log): the HUD stays silent" >&2
+    echo "dw: note: the sounds could not be rendered (see $DW_HOME/sounds-build.log): the HUD" \
+      "$([ -f "$DW_HOME/sounds/sounds.json" ] && echo 'plays the ones it had' || echo 'stays silent')" >&2
   fi
 }
 
@@ -8239,13 +8238,12 @@ resume_record_ready() {
 # puts it back. go takes up a whole Record (its pages and journal.md) and refuses pages without a journal; start (under
 # a name, dw go's new start included) and record refuse any folder that holds pages (issue 169), and a pages/ they
 # cannot list (issue 207). After dw end (no record is being recorded), the walkthrough's own Record (last_record) is
-# named as such to record, with dw go as the way back into it. To record, a page dw go kept a copy of for that Record
-# is named too (record_kept_pages), and such a Record is taken also when it holds no page. The name in a Fix line is one
-# shell word (shell_word, issue 210). VERB, the word after dw in the line, is COMMAND unless given. Called by cmd_go
+# named as such to record, with dw go as the way back into it. The name in a Fix line is one shell word (shell_word,
+# issue 210). VERB, the word after dw in the line, is COMMAND unless given. Called by cmd_go
 # before it builds, by cmd_start for a start under a name (before the build, and again under bridge.lock once it is done;
 # for dw go only then, with go as VERB) and by cmd_record under bridge.lock and the explainer's lock
 record_folder_taken() {
-  local dir="$RECORDS/$1" left="" word verb="${3:-$2}" holds="holds the pages of another walkthrough"
+  local dir="$RECORDS/$1" left="" word verb="${3:-$2}"
   if [ "$2" = go ] && [ -f "$dir/journal.md" ]; then return 1; fi
   # A pages/ that cannot be listed hides whatever pages it holds: no look below could see them (issue 207)
   if [ -d "$dir/pages" ] && { [ ! -r "$dir/pages" ] || [ ! -x "$dir/pages" ]; }; then
@@ -8257,50 +8255,37 @@ record_folder_taken() {
       [ -e "$left" ] && break
       left=""
     done
-    # No page in it: taken all the same by a page dw go kept for it, whose number the running walkthrough's would take
-    if [ -z "$left" ]; then
-      [ "$2" = record ] && [ -n "$(record_kept_pages "$dir" 2>&1)" ] || return 1
-      holds="is the Record of another walkthrough"
-    fi
+    [ -n "$left" ] || return 1
   fi
   word=$(shell_word "$1")
   if [ "$2" = record ] && [ -z "$(record_dir)" ] && [ "$dir" -ef "$(read_trimmed "$DW_HOME/last_record")" ]; then
     echo "dw record: $dir is the Record of the walkthrough that ended. Fix: run dw go $word to take it up, or choose another name (dw records lists the names in use)." >&2
   elif [ "$2" = record ]; then
     # A name for the walkthrough that runs: dw go there would end it
-    echo "dw record: $dir $holds. Fix: choose another name (dw records lists the names in use)." >&2
+    echo "dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use)." >&2
   elif [ -f "$dir/journal.md" ]; then
     echo "dw $verb: $dir is a Record with pages. Fix: run dw go $word to take it up, or use another name." >&2
   else
     echo "dw $verb: $dir holds pages but no journal.md. Fix: put its journal.md back and run dw go $word, or use another name." >&2
   fi
-  # A page of that very Record that dw go kept, though dw end had asked for this dw record to save it
-  [ "$2" != record ] || record_kept_pages "$dir"
   # The answer is yes also when the line could not be written
   return 0
 }
 
-# Name each page dw go kept a copy of because the Record in DIR could not take it (record_pending_page keep), with the
-# place it belongs to: naming the Record puts no page into it, though dw end had asked for that very dw record. A page
-# is no longer named once the Record holds one of its number that is not older: an older one is the text before the last
-# (dw explain --replace or --page). Called by record_folder_taken after it refused the Record to dw record (issue 214)
+# Say where dw keeps a page that the Record in DIR could not take (record_pending_page), as long as no page of that Record
+# holds its text: dw end may have asked for this very dw record to save it, before a dw go kept it aside (issue 214).
+# It is safe there, so nothing is refused for it. Called by cmd_record for the name it was given, refused or not
 record_kept_pages() {
-  local mark kept place n
-  for mark in "$EXPLAIN"/cleared/pages-*/[0-9]*.md.place; do
-    # No file by that pattern, or a pipe, which would hold dw record with its locks (issue 210)
+  local mark kept of page
+  for mark in "$EXPLAIN"/cleared/pages-*/[0-9]*.md.record; do
+    # No file by that pattern, or a pipe, which would hold dw record (issue 210)
     [ -f "$mark" ] || continue
-    { IFS= read -r place < "$mark"; } 2>/dev/null || continue
-    kept="${mark%.place}"
-    n=$(basename "$kept" .md)
-    # Another Record's page, or one put into this Record since. Told by the path too, for a Record's folder can be gone, and
-    # in any capitals, as this Mac's disk takes a name
-    if ! [ "${place%/pages/*}" -ef "$1" ]; then
-      shopt -s nocasematch
-      if [[ "${place%/pages/*}" != "$1" ]]; then shopt -u nocasematch; continue; fi
-      shopt -u nocasematch
-    fi
-    ! record_has_page "$1" "$n" "$kept" || continue
-    echo "dw record: page $((10#$n)) of that walkthrough, as it was shown last, is not in it: dw kept it in $kept. Fix: once the Record can take it, $(kept_page_fix "$place")" >&2
+    { IFS= read -r of < "$mark"; } 2>/dev/null || continue
+    # Told by the path too: a Record's folder can be gone
+    [ "$of" = "$1" ] || [ "$of" -ef "$1" ] || continue
+    kept="${mark%.record}"
+    while IFS=$'\t' read -r _ page; do ! cmp -s "$kept" "$page" || continue 2; done < <(record_pages "$1" 2>/dev/null)
+    echo "dw record: a page shown for $1 is not in it: dw kept it in $kept. $(kept_page_back "$kept" "$1")" >&2
   done
 }
 
@@ -8585,10 +8570,12 @@ cmd_start() {
 # The session: line of a start whose agent-desktop session start its limit ended (start_ad_session's STATUS 124 to
 # 126), with the id it printed before that, if any (issue 208). Called by cmd_start for dw go and dw start
 ad_session_line() {
-  local limit
+  local limit another=""
   limit=$(ad_session_limit)
   if [ -n "$2" ]; then
-    echo "session:  $2, but agent-desktop's session start did not finish within $limit s: dw end ends it. Fix: run dw doctor."
+    # dw end ends the session of that id alone
+    [ "$1" != 126 ] || another=", and another session it made may still be open (agent-desktop session list shows it)"
+    echo "session:  $2, but agent-desktop's session start did not finish within $limit s: dw end ends it$another. Fix: run dw doctor."
     return 0
   fi
   case "$1" in
@@ -8826,8 +8813,8 @@ cmd_end() {
   timing_archive
   # The panel's mark first, then the Record's pointer (cmd_explain reads them the other way round)
   rm -f "$EXPLAIN/.walkthrough" "$DW_HOME/record_dir"
-  # The page of an ended dw explain goes into its Record now; one that cannot is named with dw record, its mark stays,
-  # and the walkthrough ends all the same (status 1)
+  # The page of an ended dw explain goes into its Record now, or into explain/cleared/ when that Record is gone; one that
+  # cannot is named with dw record, its mark stays, and the walkthrough ends all the same (status 1)
   pending_page_at_end || cleanup_failed=1
   # After the page's line: a repeat that follows the journal meets that page inside the walkthrough
   [ -z "$ended_record" ] || journal_to "$ended_record" "■ ウォークスルーを終了"
