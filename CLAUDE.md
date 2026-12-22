@@ -13,14 +13,14 @@ This plugin is ryotamurakami's own, for this Mac (the one [references/this-mac.m
 
 ## Taking an issue through ship
 
-Work in units that can be verified and merged together. Read the issue **and its latest comments** before choosing the unit. Keep a separate branch and worktree for it. This checkout can be the live skill. Check the HUD before updating it and leave a running walkthrough on its current files.
+Work in units that can be verified and merged together. Read the issue **and its latest comments** before choosing the unit. Keep a separate branch and worktree for it. No session runs this checkout ([The Installed Plugin](#the-installed-plugin)), so it can change at any time.
 
 1. **Specify and review.** Use `gstack-spec` to record the current behavior, proposed change and acceptance checks on the issue. Run `gstack-plan-ceo-review` for scope decisions, `gstack-plan-devex-review` for developer-facing changes and `gstack-plan-design-review` for UI changes when needed. Then run `gstack-plan-eng-review` and record the decisions alongside the spec. Reuse a current spec and review when resuming.
 2. **Implement and review the diff.** Reproduce the failure, add a check that catches it and verify the fix. Follow the invariants below, including rebuilding committed artifacts. Run `gstack-design-review` and `gstack-devex-review` where applicable. Before `gstack-ship`, run `open-code-review-delegate` on the full diff against the base branch. Verify each finding against the code. Fix confirmed bugs, retest and repeat the full review until a pass finds no bugs. Other suggestions do not block ship. Use Fable for external reviews (`GSTACK_CLAUDE_MODEL=fable` with `gstack-claude-code`) and verify the model in the result.
 3. **Run `gstack-qa` in the Cua VM** (`local:dw-ui-check`). Verify the revision under review. Map each acceptance check to its test or observation, record any changed checks and identify gaps. Keep GUI suites on the VM or CI.
 4. **Run `gstack-ship` from the feature branch.** Integrate the current base, run the required tests and reviews, audit release files and docs, then verify the final content before push and PR creation. If the internal review reaches its round limit, the owner authorizes shipping after fixing and verifying the last findings. Record that approval and continue without restarting the review. Keep the private ship record outside the checkout. Link the issues and include the tested revision, evidence and remaining gaps in the PR or its evidence comment. Use `Closes` only for issues fully covered by the change.
 5. **Resolve review and merge.** Run `coderabbit-resolver` on the PR. CodeRabbit's incremental review is off. Confirm the initial review or use the resolver's single fallback review if the bot cannot provide one. Check inline threads and findings in the review body. Validate fixes before pushing, answer false positives with evidence and resolve the threads. Go straight to CI after fixes without requesting another review. Run the resolver's `scripts/check-ci-status.sh` on the final head. With no unresolved threads, merge using `gh pr merge "$PR_NUMBER" --merge --match-head-commit "$VERIFIED_SHA"` with the SHA returned by that check. If the head moves, repeat the gate.
-6. **Verify delivery.** Check the merge on `main` and the linked issues. Update the idle checkout and the VM's `~/dw-main`, then verify the Claude Code installation. Reload the plugin after hook changes. Keep any unverified requirement open and record where to resume.
+6. **Verify delivery.** Check the merge on `main` and the linked issues. Run `scripts/plugin-update`: it waits for the version the merge gets and ends with 0 once Claude Code has it. Update the checkout and the VM's `~/dw-main`. Keep any unverified requirement open and record where to resume.
 
 See [PR #142](https://github.com/ryota-murakami/desktop-walkthrough/pull/142) for the [spec](https://github.com/ryota-murakami/desktop-walkthrough/issues/105#issuecomment-7804170970), [engineering review](https://github.com/ryota-murakami/desktop-walkthrough/issues/105#issuecomment-7804326399) and [evidence by acceptance check](https://github.com/ryota-murakami/desktop-walkthrough/pull/142#issuecomment-7806453111).
 
@@ -33,21 +33,18 @@ See [PR #142](https://github.com/ryota-murakami/desktop-walkthrough/pull/142) fo
 - **Development (packages & hooks)**: Node `>=22.12` and `pnpm` (`pnpm@12.21.0`; run `pnpm install`, then `pnpm verify` or `pnpm check`). A walkthrough needs neither: Claude Code runs the hooks as they are, and `dw debug` needs only Node `>=22` (no `pnpm` or `node_modules`) because built artifacts (`packages/mirror/dist/index.html`, `packages/handout/dist/*`, `packages/debug/dist/debug.mjs`) are committed.
 - **Runtime state & records**: built HUD binaries (`StatusHUD`, `HandoutRenderer`), `settings.json`, logs, the Draft of the Mirror's Input box (`mirror-draft.txt`), and `dw debug`'s state (`debug/`: sessions and layout) live in `~/.local/state/desktop-walkthrough/` (never in this repo). The Debug browser's Chrome profile is the IDE's, in `~/Library/Caches/JetBrains/<IDE>/JavaScriptDebugger/chrome-profiles/`: `dw` removes only the run files a Chrome that is gone left there (`SingletonLock`, `SingletonCookie`, `SingletonSocket`, `DevToolsActivePort`). Recorded walkthroughs live in `~/.config/desktop-walkthrough/walkthroughs/`.
 
-## Local Dev Linking
+## The Installed Plugin
 
-Migrate while the HUD is idle. If the skills CLI installed this project, move its two discovery links out of the Claude Code and agent skills folders first. Keep both links for rollback.
+Claude Code runs a copy of this repository, `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`, and replaces it only when the version changes. This checkout is for development: another branch, an uncommitted edit or a `git pull` here changes nothing in a session.
 
-Install once from GitHub so the cache excludes local worktrees and build output. Then point the marketplace at this checkout for live edits. Verify that `readFromFolder` points here. The cache in `installPath` can hold a different version.
+- **Install.** Run the commands of [README.md, Install](README.md#install). Check that `claude plugin list --json` prints one enabled `desktop-walkthrough@desktop-walkthrough`, with its `installPath` in that folder and no `readFromFolder`. When it prints `readFromFolder` (a marketplace added from a folder), run `claude plugin marketplace remove desktop-walkthrough` first: Claude Code does not add GitHub over it.
+- **Version.** After every merge the workflow `plugin-version` raises it on `main` (`scripts/plugin-version`). Leave `version` in `.claude-plugin/plugin.json` alone in a pull request, unless it sets a higher one on purpose (0.22.0).
+- **Update.** Run `scripts/plugin-update` after a merge. It ends with 0 once the copy holds what `main` holds. An open session keeps its version, the manual and `dw` included, until `/reload-plugins`.
+- **Try a branch.** `claude --plugin-dir <worktree>` starts a session with the worktree's plugin alone. Edits load at `/reload-plugins`. Its state folder is everyone's (`~/.local/state/desktop-walkthrough/`): its `dw go` takes over a walkthrough that runs.
+- **Go back.** `claude --plugin-dir ~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>` starts a session with an earlier version. Claude Code keeps its folder for 14 days. For good, revert the merge on `main`: that is a newer version with the older content.
+- **Run the checkout again.** `claude plugin marketplace add "$HOME/repository/desktop-walkthrough"`.
 
-```sh
-claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-walkthrough
-claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
-claude plugin list --json | jq '.[] | select(.id | startswith("desktop-walkthrough@")) | {id, enabled, readFromFolder}'
-```
-
-Expect only `desktop-walkthrough@desktop-walkthrough`, enabled. Check that both old discovery links are absent. If the plugin fails to load, uninstall that marketplace entry and restore both links to their original folders.
-
-After a hook edit, run `/reload-plugins` in an idle session. A fresh session picks up edits to the checkout. To check the hooks, run `scripts/dw start` in that session, check that it prints `bridge:   connected`, and end it with `scripts/dw end`. `dw go`, which the skill runs, returns before that line. Keep the two agent-desktop skills installed separately.
+`scripts/plugin-check` runs these steps in a scratch home. To check that the hooks run, run `dw start` in a session, look for `bridge:   connected`, and end it with `dw end`. `dw go`, which the skill runs, returns before that line. Keep the two agent-desktop skills installed separately.
 
 ## Repo Map
 
@@ -62,6 +59,7 @@ After a hook edit, run `/reload-plugins` in an idle session. A fresh session pic
 | `hud/` | macOS AppKit `StatusHUD` sources (`HUD`, `Bar`, `Border*`, `Acting*`, `LayoutRules`, `HIGRules`, `Mirror*`, `MirrorFocusRules`, `Answers`, `InputBox`, `InputBoxRules`, `InputAttachments`, `Explainer`, `CodePreview*`, `Caption`, `Navigation*`, `AskPrompt`, `AskNotification`, `MenuBarItem`, `Note`, `NoteRules`, `ModifierRelease`, `EditorState`, `KeyCast`, `Reading`, `Sound`, `Effects`, `Settings*`, `Controls`, `Appearance`, `PopupFrame`, `Pending`) |
 | `handout/main.swift`, `explainer/*.html`, `sounds/synth.py` | Offscreen WebKit `HandoutRenderer`, Explainer/Code preview/Note/Effects HTML templates, procedural WAV sound generator |
 | `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check`, `scripts/skill-eval.mjs`, `scripts/dw-bench`, `scripts/gui-lock` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`), verification runners, the lock that lets one GUI check at a time use a desktop, and the questions that check the manual (`fixtures/skill-evals/tasks.json`) |
+| `scripts/plugin-version`, `scripts/plugin-update`, `scripts/plugin-check`, `.github/workflows/plugin-version.yml` | A merge's way to the installed plugin: the version raised on `main`, the copy brought up to it, and the check of both |
 | `hud-tests/`, `fixtures/` | Swift unit (`unit/`), acting (`acting/`), preview (`preview/`), real-pointer (`preview-pointer/`, `mirror-pointer/`), golden (`fixtures/hud-golden/`), and link (`fixtures/code-links/links.tsv`) test suites, and the program of `scripts/hud-typing-bench` (`typing-bench/`) |
 
 ## Commands
@@ -75,6 +73,8 @@ pnpm --filter @dw/debug test                       # dw debug's backends, values
 scripts/handout-check                              # Headless WebKit Handout + HUD golden checks
 pnpm verify                                        # oxlint + prettier check + turbo typecheck/test/build
 claude plugin validate . && claude plugin test .   # Claude Code plugin validation and hook suite
+scripts/plugin-check                               # A merge's way to the installed plugin, with real Claude Code sessions in a scratch home (no sign-in)
+scripts/plugin-update                              # After a merge: bring main's new version into Claude Code's folder
 .claude/skills/verify-dw-explain-protocol/check.sh # TLA+ protocol verification for dw explain acks
 scripts/skill-eval.mjs run after . --out <dir>     # Ask a headless Claude the manual's questions (run on the old manual too, then `compare`)
 scripts/dw-bench --runs 10                         # The commands' share of a walkthrough's waits on the real HUD (VM or CI only), against issue 80's limits

@@ -333,8 +333,11 @@ git clone -q "$github" "$checkout"
 } >> "$GIT_CONFIG_GLOBAL"
 old_version=$(main_version)
 old="$cache/$old_version"
-# Whether the folder holds what GitHub's main holds, file by file
-holds_main() { git --git-dir="$github" --work-tree="$1" diff --quiet main -- 2>/dev/null; }
+# Whether the folder holds what GitHub's main holds, file by file, beside the two marks Claude Code puts into its copies
+holds_main() {
+  rm -rf "$scratch/main" && mkdir "$scratch/main" && git -C "$github" archive main | tar -xf - -C "$scratch/main" &&
+    diff -r --exclude=.in_use --exclude=.orphaned_at "$scratch/main" "$1" > /dev/null
+}
 
 # Value: protects=issue 223: the commands of README.md's Install put the plugin into Claude Code's own folder: one
 #   enabled entry, read from no checkout, with auto-update on, and the folder holds what main holds;

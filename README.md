@@ -6,14 +6,16 @@ Narrated macOS desktop walkthrough plugin for Claude Code that operates real app
 
 ## Install
 
-In Terminal, install the plugin and switch its marketplace to the checkout on this Mac. In an open Claude Code session, run `/reload-plugins` after installation.
+In Terminal, install the plugin from GitHub and turn on auto-update for its marketplace:
 
 ```sh
-claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-walkthrough
-claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
+claude plugin install desktop-walkthrough --marketplace https://github.com/ryota-murakami/desktop-walkthrough.git
+(umask 077; s=~/.claude/settings.json; jq '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate = true' "$s" > "$s.new" && cat "$s.new" > "$s"; rm -f "$s.new")
 ```
 
-Run `/desktop-walkthrough:desktop-walkthrough` with the task. For live edits on this Mac and a check that the hooks run, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
+A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/desktop-walkthrough:desktop-walkthrough` with the task.
+
+Every merge into `main` is a new version. `scripts/plugin-update` brings it at once, and auto-update within ten minutes of a session's first message. To try a branch or go back to an earlier version, see [The Installed Plugin](CLAUDE.md#the-installed-plugin).
 
 ## Usage
 
