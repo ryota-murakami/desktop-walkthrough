@@ -31,7 +31,7 @@ In Claude Code the Answer groups Prompts and replies until you wait for the user
 
 A long Status bar line gives space to its sentence first. When the sentence ends in an ellipsis, hover over or press 全文を表示 to read the Whole line.
 
-`ノッチの外では、ノッチに合わせず文を表示` (settings → ステータスバー, on by default) acts on a sentence clear of the display notch, as in Default Layout. On, the sentence uses the full width, and a window that hangs from the notch can hide part of it. Off, the sentence leaves a gap for that window. A sentence that crosses the notch leaves the gap either way.
+`ノッチの外では、ノッチに合わせず文を表示` (settings → ステータスバー, on by default) acts on a sentence clear of the display notch, as in Default Layout. On, the sentence uses the full width, and a window that hangs from the notch can hide part of it. Off, the sentence leaves a gap for that window, unless less than 160 pt would stay free on both sides of the window. A sentence that crosses the notch leaves the gap either way.
 
 ## Spaces and visibility
 
