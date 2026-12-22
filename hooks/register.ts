@@ -503,7 +503,7 @@ async function holdForRules($: EngineInterface): Promise<string | undefined> {
   // told (a second command of the same response gets the line again)
   tries.toldAtRequest ??= mainLoopRequests()
   if (mainLoopRequests() > tries.toldAtRequest) return undefined
-  return rulesFailedLine($.plugin.name, tries.reason)
+  return rulesFailedLine($.plugin.name, tries.reason, $.plugin.root)
 }
 
 /**

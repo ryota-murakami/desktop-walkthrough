@@ -288,14 +288,19 @@ export function rulesRetryLine(plugin: string, reason: string): string {
  * The answer to a command that acts once the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row: the agent
  * is told to read the rules itself, and the commands that act are run from then on.
  *
+ * It names `dw` by the loaded folder: after `/reload-plugins` the conversation's `$DW` can still be an older version's,
+ * which prints that version's rules (issue 223).
+ *
  * @param plugin - The plugin's name.
  * @param reason - Why the last hand-over failed.
+ * @param pluginRoot - The plugin's folder, absolute.
  * @returns The line.
  *
  * @example
- * rulesFailedLine('desktop-walkthrough', 'session.append denied: busy')
- * // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.'
+ * rulesFailedLine('desktop-walkthrough', 'session.append denied: busy', '/p/0.21.2')
+ * // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: busy). Run "/p/0.21.2/scripts/dw" rules, then "/p/0.21.2/scripts/dw" rules <name> for each file it lists, then go on.'
  */
-export function rulesFailedLine(plugin: string, reason: string): string {
-  return `${plugin}: the plugin could not hand you the rules (${reason}). Run $DW rules, then $DW rules <name> for each file it lists, then go on.`
+export function rulesFailedLine(plugin: string, reason: string, pluginRoot: string): string {
+  const dw = `"${pluginRoot}/scripts/dw"`
+  return `${plugin}: the plugin could not hand you the rules (${reason}). Run ${dw} rules, then ${dw} rules <name> for each file it lists, then go on.`
 }

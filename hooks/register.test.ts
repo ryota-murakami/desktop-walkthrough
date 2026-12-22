@@ -6215,7 +6215,7 @@ test('after a compaction the agent is told again to read the rules itself before
   // Assert
   expect([refusalOf(afterBeingTold), refusalOf(afterCompaction), refusalOf(afterBeingToldAgain)]).toEqual([
     undefined,
-    'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.',
+    `desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run "${PLUGIN_FOLDER}/scripts/dw" rules, then "${PLUGIN_FOLDER}/scripts/dw" rules <name> for each file it lists, then go on.`,
     undefined,
   ])
   expect(h.ran).toEqual(['$DW front w-42', '$DW front w-42'])
@@ -6281,8 +6281,9 @@ test('a record that cannot be written does not make the Bridge hand the rules ov
 //   and written to bridge/errors.txt, the next command tries again, and after the third failure the agent is told
 //   to read the rules with dw rules; the commands run once a request of the model carried that line;
 //   fails_when=a failed append is taken for a hand-over (the agent acts without the rules and nobody knows),
-//   every command that acts stays refused for the rest of the session, or a second command of the response that
-//   was told runs before the model was sent the line (the outside review of the pull request);
+//   every command that acts stays refused for the rest of the session, a second command of the response that
+//   was told runs before the model was sent the line (the outside review of the pull request), or the line says $DW,
+//   which can be an older version's after /reload-plugins: its rules, under this Bridge (issue 223);
 //   seam=the Bridge's own tool.call and turn.step hooks; session.append refuses in the test's bottom hook;
 //   no_claim=why the engine would refuse an append, and that the agent then reads the files
 test('a hand-over that fails is said and tried again, and after three failures the commands run once the model was told', async ($, on) => {
@@ -6307,8 +6308,8 @@ test('a hand-over that fails is said and tried again, and after three failures t
   expect(refusals).toEqual([
     'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: the conversation is busy). Run this command again.',
     'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: the conversation is busy). Run this command again.',
-    'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.',
-    'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.',
+    `desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run "${PLUGIN_FOLDER}/scripts/dw" rules, then "${PLUGIN_FOLDER}/scripts/dw" rules <name> for each file it lists, then go on.`,
+    `desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run "${PLUGIN_FOLDER}/scripts/dw" rules, then "${PLUGIN_FOLDER}/scripts/dw" rules <name> for each file it lists, then go on.`,
     undefined,
   ])
   expect(failureLines.length).toBe(3)
@@ -6347,7 +6348,7 @@ test('after three failed hand-overs the agent is told before any command acts, a
 
   // Assert
   expect([refusalOf(told), refusalOf(afterBeingTold), refusalOf(inNewConversation)]).toEqual([
-    'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.',
+    `desktop-walkthrough: the plugin could not hand you the rules (session.append denied: the conversation is busy). Run "${PLUGIN_FOLDER}/scripts/dw" rules, then "${PLUGIN_FOLDER}/scripts/dw" rules <name> for each file it lists, then go on.`,
     undefined,
     'desktop-walkthrough: the rules of this walkthrough could not be handed to you yet (session.append denied: the conversation is busy). Run this command again.',
   ])
