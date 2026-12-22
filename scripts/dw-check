@@ -3929,7 +3929,7 @@ pg_home="$scratch/rearm-playground-$then_kind"
 DW_HOME="$pg_home" in_dw playground_then_rearm
 # Assert: the reminder, the page, then the line on the check, in this order
 if [[ "$out" == *"first=76 second=0"* ]] &&
-   [[ "$out" == *"↩ Playground since "*"the step ran"*"↩ Playground came first: the page is shown. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct this page with --page <n> if it is wrong now."* ]] &&
+   [[ "$out" == *"↩ Playground since "*"the step ran"*"↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now."* ]] &&
    [ "$(cat "$pg_home/received" 2>/dev/null)" = "step explain $pg_home/page.md" ] && [ ! -e "$pg_home/ask-playground" ]; then
   pass "a page armed again after Playground runs at 次へ, after the reminder, and dw then says what to check before anything else"
 else
@@ -3997,7 +3997,7 @@ pg_used_home="$scratch/rearm-playground-message-$then_kind"
 DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
 # Assert: the page, then the line on the check. The message carried the reminder: this answer has none
 if [[ "$out" == *"first=76 second=0"* ]] && [[ "$out" != *"↩ Playground since "* ]] &&
-   [[ "$out" == *"the step ran"*"↩ Playground came first: the page is shown. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct this page with --page <n> if it is wrong now."* ]] &&
+   [[ "$out" == *"the step ran"*"↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now."* ]] &&
    [ "$(cat "$pg_used_home/received" 2>/dev/null)" = "step explain $pg_used_home/page.md" ]; then
   pass "a page armed again after a message that carried the Playground reminder runs at 次へ, and dw then says what to check before anything else"
 else
@@ -4772,7 +4772,7 @@ done
 then_kind=""
 
 # Value: protects=issue 80: a page that 次へ runs after Playground gives way as it does without Playground, at the press and
-#   while it runs, and one that ends with a status of its own keeps it: the line "the page is shown" is said of none of
+#   while it runs, and one that ends with a status of its own keeps it: the line "the --then step ran" is said of none of
 #   them, and the reminder of the Playground press comes with every answer;
 #   fails_when=the page after Playground runs on a way of its own, past the looks at Stop, typing, a message, a newer card
 #   and the walkthrough's owner; the line is printed whatever the page ended with; or the reminder goes with the page;
