@@ -334,14 +334,38 @@ final class RealPointer {
     func click(at point: NSPoint) {
         move(to: point, steps: 4, stepDelay: 0.01)
         spin(0.04)
-        let cg = toCG(point)
+        pressAndRelease(at: toCG(point))
+        currentPosition = point
+    }
+
+    /// Click where the pointer is, without one move: no page hears where the pointer is before the press.
+    ///
+    /// Why it exists: {@link RealPointer.click} moves to its target first, and a page learns the link under the pointer
+    /// from those moves. A link that a scroll or a page load brings under a pointer at rest is clicked with none
+    /// (issue 218). Called by the cases of a click with the pointer at rest.
+    ///
+    /// @param window - The number of the window the click is for. The window server gives a press to the window it shows at
+    ///   that point, and a panel that has just been ordered in is not shown yet, though its page has laid out the link.
+    /// @returns False, with no click made, when another window stayed at the point of the click for 5 s.
+    func clickInPlace(on window: Int) -> Bool {
+        let point = currentPosition
+        guard reach(within: 5, { NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == window }) else { return false }
+        pressAndRelease(at: toCG(point))
+        return true
+    }
+
+    /// Post a press and, 60 ms later, its release. The button counts as held in between, so that {@link RealPointer.cleanup}
+    /// lets it go when the run is interrupted there; a run whose process ends there leaves that to the backdrop
+    /// ({@link letTheButtonGo}).
+    private func pressAndRelease(at cg: CGPoint) {
         let number = nextEventNumber()
         performOnDriver {
+            self.lock.withLock { self.isButtonDown = true }
             self.postMouse(.leftMouseDown, at: cg, clickState: 1, number: number)
             usleep(60_000)
             self.postMouse(.leftMouseUp, at: cg, clickState: 1, number: number)
+            self.lock.withLock { self.isButtonDown = false }
         }
-        currentPosition = point
     }
 
     /// Press Command-C through the HID event tap (triggers the HUD's Carbon copyHotKey when enabled).

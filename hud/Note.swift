@@ -258,7 +258,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
     private(set) lazy var pointer = PagePointer(webView: webView)
     var onNoteChange: (() -> Void)?
-    var onCodeLink: ((String?, NSRect) -> Void)?
+    /// The open Note's page said which code link is under the pointer, or nil for none, its box on screen, and whether
+    /// the reader pressed it, as {@link Explainer.onCodeLink}.
+    var onCodeLink: ((String?, NSRect, Bool) -> Void)?
     /// Opens a link of the Note in another app; replaceable in checks so no browser opens, as {@link Explainer.open} is.
     var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Opens the code link a click came from in an editor, and says whether it did: false, or nil before it
@@ -673,7 +675,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if url.scheme == "about" || (url.isFileURL && url.path.hasPrefix(explainDir)) { decisionHandler(.allow); return }
         if navigationAction.navigationType == .linkActivated, let scheme = url.scheme, ["http", "https"].contains(scheme) {
-            // A click the Code preview takes to an editor opens the file there; any other click opens the link as before
+            // A click the Code previews take to an editor opens the file there; any other click opens the link
             if openInEditor?(url) != true { openLink(url) }
         }
         decisionHandler(.cancel)
@@ -687,7 +689,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             let box = codeLinkPageBox(body["rect"]).flatMap {
                 webView.screenRect(ofPage: NSRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]))
             }
-            onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero)
+            onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero, body["pressed"] as? Bool == true)
         }
         if body["type"] as? String == "selection" { selection.update(text: body["text"] as? String ?? "") }
         if body["type"] as? String == "overflow", body["id"] as? String == open {

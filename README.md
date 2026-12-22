@@ -54,7 +54,7 @@ Numbered Markdown + Mermaid pages with reading checkmarks and inline variable va
 
 ### Code preview
 
-Hover or pin up to 4 code panels beside the Explainer or a Note, with linked-line markers, copy button, inline values, and buttons that open the local file in a running editor.
+Hover or pin up to 4 code panels beside the Explainer or a Note, with linked-line markers, copy button, inline values, and buttons that open the local file in a running editor. A click on a code link opens its file in the first of those editors when the file is on this Mac, else on GitHub.
 
 ![Code preview](docs/images/code-preview.png)
 

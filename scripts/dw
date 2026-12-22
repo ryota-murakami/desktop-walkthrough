@@ -36,7 +36,9 @@
 #                                  top left). Wait for it before acting. Plain say or the end clears the Caption.
 #   explain <file.md|-> [--title "<title>"] [--replace]
 #                                  show a long explanation (Markdown, ```mermaid diagrams, code) as a page in the
-#                                  HUD's explainer panel; pages are kept, --replace rewrites the newest one
+#                                  HUD's explainer panel; pages are kept, --replace rewrites the newest one. Its last lines
+#                                  say what the text misses: code links with no preview or past the end of their file,
+#                                  and names of the repository left as plain inline code, each as the link to write
 #   explain <file.md> --page N     rewrite page N in place (a correction), without moving the reader
 #   explain <file.md> --back       add the page behind the app's window (the app stays the thing to look at)
 #   explain --back | --show        put the panel behind the app's window (the app is the thing to watch) / in front again
@@ -50,7 +52,8 @@
 #                                  thing's screen rectangle (points from the top-left corner, as element bounds and
 #                                  screenshots give them); the popup takes the side with room. The next note without
 #                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
-#                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
+#                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id,
+#                                  and then what the text misses, as explain does
 #   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
 #                                  remove only the note without --keep; dw go and dw end remove all)
 #   note … --local <GitHub-blob-URL> <file>   open this copy of a dependency from a Code preview
@@ -4445,9 +4448,9 @@ explain_build() {
 #                    empty, binary, not-utf8, unread); an ok entry also names its file, lines, bytes, source
 #   files/NNNN.txt   what was read, byte for byte
 #   clones.tsv       the folder each <owner>/<repo> was found in, tried first the next time
-#   worktrees.tsv    the folder of a linked worktree of such a clone for each commit it has checked out
-#                    ("<owner>/<repo>@<commit>"): the HUD looks a link at that commit up there before the clone, and
-#                    takes the clone's file when the worktree gives none
+#   worktrees.tsv    the checkouts of such a clone for a commit ("<owner>/<repo>@<commit>"), best first: the folder, and
+#                    what it has checked out ("refs/heads/<branch>", or the commit when no branch is). The HUD looks a link
+#                    at that commit up there before the clone; a row counts while its folder still has that checked out
 #   local.tsv        an explicit working copy for a linked file (--local): the last one given for it
 #   local/<origin>.tsv  the --local pairs a Note (note-<id>) or a page (page-<n>) gave, which the HUD reads first for
 #                    the links of that Note or page, so each opens the file it gave (issue 176)
@@ -4573,6 +4576,14 @@ code_budget() {
   code_positive_seconds "${DW_CODE_BUDGET:-20}" 20
 }
 
+# The seconds the search for the names a text leaves plain may take: DW_CODE_NAMES_WAIT, default 1. The agent waits for it at
+# every Note and page, and issue 80 allows dw and the HUD 1 s in a bench sample: no search may take more than that by itself. The
+# usual one is far below it: 0.27 s in the median and 0.48 s at the 95th percentile, for the 112 texts of this Mac's records that
+# hold a name (at a load of 10). Called by code_names
+code_names_wait() {
+  code_positive_seconds "${DW_CODE_NAMES_WAIT:-1}" 1
+}
+
 # Absolute epoch deadline (seconds with ms) for the current budget.
 code_deadline_now() {
   perl -MTime::HiRes=time -e 'printf "%.3f", time + $ARGV[0]' "$(code_budget)"
@@ -4609,7 +4620,8 @@ code_gen() {
 # What the command started is its process group, which it leads. Inside a prepared step (DW_WAIT_OWNER set, as the
 # step's own looks read it) the command stays in the step's process group instead: the step's end KILLs that group
 # 100 ms after its TERM, code_limited among it, before the clean-up above, and a group of its own would leave the
-# command running (issue 193). There what it started is every process below the command as ps gives their parent pids
+# command running (issue 193). The search for plain names has a group of its own there too, and ends itself with the
+# step (code_names). There what it started is every process below the command as ps gives their parent pids
 # at each TERM and KILL: one found once stays found after its parent ends, one whose parent ended before the first read
 # is not found. The step's group itself also holds the step's dw and maybe a HUD it relaunched, which the command's
 # limit must leave running
@@ -4772,15 +4784,15 @@ code_remote_matches() {
 }
 
 # The folders a clone may be in besides the one remembered, one per line: the main working tree of the
-# repository the current folder is in (the parent of its common git folder, so a linked worktree leads
-# to the main one), then each folder beside it that holds a .git entry, in name order. Called by
-# code_find_clone, once for a run
+# repository FOLDER is in (the parent of its common git folder, so a linked worktree leads to the main
+# one), then each folder beside it that holds a .git entry, in name order. Called by code_find_clone,
+# once for a run and folder
 code_candidates() {
-  local common main beside entry
-  common=$(code_git . rev-parse --path-format=absolute --git-common-dir | tail -n 1)
+  local folder="$1" common main beside entry
+  common=$(code_git "$folder" rev-parse --path-format=absolute --git-common-dir | tail -n 1)
   [ -n "$common" ] || return 0
   # A git that does not know --path-format answers with the option and a relative folder
-  case "$common" in /*) ;; *) common=$(cd "$common" 2>/dev/null && pwd -P) || return 0 ;; esac
+  case "$common" in /*) ;; *) common=$(cd "$folder" 2>/dev/null && cd "$common" 2>/dev/null && pwd -P) || return 0 ;; esac
   main="${common%/*}"
   [ -n "$main" ] || return 0
   printf '%s\n' "$main"
@@ -4828,12 +4840,13 @@ code_remember() {
   return 0
 }
 
-# Rewrite the rows of REPO ("<owner>/<repo>") in explain/code/worktrees.tsv with the rows of the file ROWS
-# ("<owner>/<repo>@<commit>", a tab and a folder, one per line), under the code lock. The rows of other repositories
-# stay. A repository whose worktrees are gone loses its rows; nothing is made of a file that has no rows to write and
-# no row to drop. Called by code_worktrees
+# Put the rows of the file ROWS ("<owner>/<repo>@<commit>", a tab, a folder, a tab and what it has checked out, one per line)
+# for REPO ("<owner>/<repo>") into explain/code/worktrees.tsv, under the code lock. The rows of other repositories stay. Of this
+# one, a row of another commit stays while HEADS (a file of "<folder>\t<what it has checked out>" lines, from the listing) still
+# has its folder with the same thing checked out: the branch that had the commit has it still, or has a newer version of that
+# work. Nothing is made of a file that has no rows to write and no row to drop. Called by code_worktrees
 code_remember_worktrees() {
-  local repo="$1" rows="$2" file="$EXPLAIN/code/worktrees.tsv"
+  local repo="$1" rows="$2" heads="$3" file="$EXPLAIN/code/worktrees.tsv" old
   [ -s "$rows" ] || [ -e "$file" ] || return 0
   hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
   if [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; then
@@ -4841,7 +4854,12 @@ code_remember_worktrees() {
     return 0
   fi
   if [ ! -L "$EXPLAIN/code" ] && mkdir -p "$EXPLAIN/code" 2>/dev/null && plain_or_absent "$file" && private_file "$file.part.$$"; then
-    { REPO="$repo" awk -F '\t' 'index($1, ENVIRON["REPO"] "@") != 1' "$file" 2>/dev/null; cat "$rows"; } > "$file.part.$$" \
+    old="$file"; [ -e "$file" ] || old=/dev/null
+    REPO="$repo" awk -F '\t' '
+        FILENAME == ARGV[1] { now[$0]; next }
+        FILENAME == ARGV[2] { fresh[$1]; new[++count] = $0; next }
+        index($1, ENVIRON["REPO"] "@") != 1 || (!($1 in fresh) && (($2 FS $3) in now))
+        END { for (i = 1; i <= count; i++) print new[i] }' "$heads" "$rows" "$old" > "$file.part.$$" 2>/dev/null \
       && mv -f "$file.part.$$" "$file" 2>/dev/null
   fi
   rm -f "$file.part.$$"
@@ -4874,13 +4892,16 @@ code_remember_origin() {
   return 0
 }
 
-# The folder of the clone of OWNER/REPO, or nothing: the remembered one, then the others (code_candidates)
-# in turn, the first whose origin names OWNER/REPO. The one found is remembered. Called by code_clone_of
+# The folder of the clone of OWNER/REPO, or nothing: the first whose origin names OWNER/REPO of the one that holds the
+# file a Note marks (CODE_MARKED, for dw note --code: the reader has that file open, and dw may run far from it), the
+# remembered one, then the others around that file and around the current folder (code_candidates). The one found is
+# remembered. Called by code_clone_of
 code_find_clone() {
   local owner="$1" repo="$2" remembered candidate url
   remembered=$(read_plain "$EXPLAIN/code/clones.tsv" 2>/dev/null | awk -F '\t' -v key="$owner/$repo" '$1 == key { print $2; exit }')
-  [ -e "$CODE_WORK/candidates.txt" ] || code_candidates > "$CODE_WORK/candidates.txt"
-  { [ -z "$remembered" ] || printf '%s\n' "$remembered"; cat "$CODE_WORK/candidates.txt"; } > "$CODE_WORK/try.txt"
+  [ -e "$CODE_WORK/candidates.txt" ] || { cat "$CODE_WORK/marked.txt"; code_candidates .; } > "$CODE_WORK/candidates.txt"
+  { [ -z "${CODE_MARKED:-}" ] || printf '%s\n' "$CODE_MARKED"; [ -z "$remembered" ] || printf '%s\n' "$remembered"; cat "$CODE_WORK/candidates.txt"; } \
+    | awk '!seen[$0]++' > "$CODE_WORK/try.txt"
   while IFS= read -r -u 4 candidate; do
     url=$(code_git "$candidate" config --get remote.origin.url) || continue
     code_remote_matches "$url" "$owner" "$repo" || continue
@@ -5092,58 +5113,112 @@ code_read() {
   code_read_gh "$owner" "$repo" "$ref" "$path"
 }
 
-# Point the rows of OWNER/REPO in explain/code/worktrees.tsv at the linked worktrees of the clone code_read just read
-# from (CODE_CLONE), for a link at the full commit REF: one row for each commit a worktree has checked out
-# ("<owner>/<repo>@<commit>", a tab and the worktree's folder), so that the HUD looks a link at that commit up in the
-# worktree, whose files are that commit's, before the clone, which may be on another branch (it takes the clone's file
-# when the worktree gives none). `git worktree list --porcelain -z` is asked once for each clone in a run (the list of
-# clones asked is CODE_WORK/worktrees-run.txt), outside the code lock like every git call here; a clone it fails for
-# changes nothing. Gets no row: the clone itself, a worktree git marks prunable, a bare one, one at the commit the
-# clone has checked out (the clone serves it), and one whose folder holds a control character (it cannot be a row); of
-# two worktrees at a commit the first listed has the row. A tag or a branch has no worktree: a link to one asks for no
-# listing. Called by explain_code_run after code_read
+# Write the rows of explain/code/worktrees.tsv for a link of OWNER/REPO at the full commit REF: which checkouts of the clone
+# code_read just read from (CODE_CLONE) have it, so that the HUD opens the file of the worktree a pull request is checked out
+# in and not the clone's, which may be on another branch. A row is "<owner>/<repo>@<commit>", a tab, the folder, a tab and what
+# it has checked out as git names it ("refs/heads/<branch>", or the commit when no branch is): the HUD passes a row over once
+# its folder has something else checked out, so a row that is out of date opens no other branch's file (issue 216).
+#
+# The rows, best first, as the HUD takes the first that counts and has the file:
+#   - for each commit checked out somewhere: the checkout dw runs in, then the others as git lists them, which is the
+#     repository's main working tree and then its worktrees by folder;
+#   - for REF when no checkout is at it: the clone alone when its branch holds the commit (a link to the code before a change is
+#     no reason to open some task's worktree), else the worktrees whose branch holds it, the one dw runs in first and then the one
+#     with the fewest commits past it.
+# `git worktree list --porcelain -z` is asked once for each repository in a run and `git for-each-ref --contains` once for each
+# commit no checkout is at, both outside the code lock like every git call here. A clone git cannot list changes nothing. A
+# folder that cannot be opened is no checkout, whatever git still records of it: a worktree git marks prunable, one whose folder
+# is gone (git never marks a locked one), a bare repository (git lists no commit for it), one on a branch with no commit yet, and
+# one whose folder holds a control character (it cannot be a row). A tag or a branch moves: a link to one asks for no listing.
+# Called by explain_code_run after code_read, and for a link whose code is kept already when the marked lines are in a clone of its
+# repository or its commit has no row (code_kept_checkouts)
 code_worktrees() {
-  local owner="$1" repo="$2" ref="$3" clone="${CODE_CLONE:-}" listing="$CODE_WORK/worktrees.list" rows="$CODE_WORK/worktrees.rows"
+  local owner="$1" repo="$2" ref="$3" clone="${CODE_CLONE:-}" name="$CODE_WORK/worktrees.$1@$2" holders="$CODE_WORK/worktrees.holders"
   code_is_commit "$ref" || return 0
   [ -n "$clone" ] || return 0
-  ! grep -Fxq -- "$clone" "$CODE_WORK/worktrees-run.txt" 2>/dev/null || return 0
-  printf '%s\n' "$clone" >> "$CODE_WORK/worktrees-run.txt"
-  code_git "$clone" worktree list --porcelain -z > "$listing" || return 0
-  perl -e '
-    use strict; use warnings; use Cwd qw(realpath);
-    my ($clone, $repo) = @ARGV;
-    local $/;
-    my $data = <STDIN>;
-    $data = "" unless defined $data;
-    # Each record is NUL-ended lines ("worktree <folder>", "HEAD <commit>", then branch, detached, bare, locked or prunable)
-    # and an empty one
-    my (@trees, $own);
-    my $here = realpath($clone);
-    $here = $clone unless defined $here;
-    for my $record (split /\0\0/, $data) {
-      my %tree;
-      for my $line (split /\0/, $record) {
-        if ($line =~ /\Aworktree (.+)\z/s) { $tree{folder} = $1 }
-        elsif ($line =~ /\AHEAD ([0-9a-f]{40})\z/) { $tree{commit} = $1 }
-        elsif ($line eq "bare") { $tree{skip} = 1 }
-        elsif ($line =~ /\Aprunable(?: |\z)/) { $tree{skip} = 1 }
+  ref=$(printf '%s' "$ref" | tr 'A-F' 'a-f')
+  [ ! -e "$name@$ref" ] || return 0
+  : > "$name@$ref"
+  # A listing that failed leaves an empty file: it is not asked for again in this run
+  if [ ! -e "$name.list" ]; then
+    code_git "$clone" worktree list --porcelain -z > "$name.list" || : > "$name.list"
+    # The checkouts, one a line: the folder, what it has checked out, its commit, 1 for the one dw runs in and 1 for the clone
+    perl -e '
+      use strict; use warnings; use Cwd qw(realpath);
+      my $data = do { local $/; <STDIN> };
+      $data = "" unless defined $data;
+      my $real = sub { my $path = realpath($_[0]); defined $path ? $path : $_[0] };
+      my ($here, $clone) = ($real->("."), $real->($ARGV[0]));
+      # Each record is NUL-ended lines ("worktree <folder>", "HEAD <commit>", then branch, detached, bare, locked or prunable)
+      # and an empty one
+      my ($own, @trees);
+      for my $record (split /\0\0/, $data) {
+        my %tree;
+        for my $line (split /\0/, $record) {
+          if ($line =~ /\Aworktree (.+)\z/s) { $tree{folder} = $1 }
+          elsif ($line =~ /\AHEAD ([0-9a-f]{40})\z/) { $tree{commit} = $1 }
+          elsif ($line =~ /\Abranch (.+)\z/) { $tree{head} = $1 }
+          elsif ($line =~ /\Aprunable(?: |\z)/) { $tree{skip} = 1 }
+        }
+        next if $tree{skip} || !defined $tree{folder} || $tree{folder} =~ /[\x00-\x1f\x7f]/ || !-d $tree{folder};
+        next if !defined $tree{commit} || $tree{commit} =~ /\A0+\z/;
+        $tree{head} = $tree{commit} unless defined $tree{head};
+        $tree{real} = $real->($tree{folder});
+        push @trees, \%tree;
+        # A worktree can lie inside the clone: the deepest folder dw runs in is the one
+        $own = \%tree if index("$here/", "$tree{real}/") == 0 && (!$own || length $tree{real} > length $own->{real});
       }
-      next unless defined $tree{folder};
-      my $real = realpath($tree{folder});
-      $real = $tree{folder} unless defined $real;
-      # The clone itself keeps its own commit out of the rows
-      if ($real eq $here) { $own = $tree{commit}; next }
-      push @trees, \%tree;
-    }
-    my %seen;
-    for my $tree (@trees) {
-      my $commit = $tree->{commit};
-      next if $tree->{skip} || !defined $commit || $commit =~ /\A0+\z/;
-      next if defined $own && $commit eq $own;
-      next if $tree->{folder} =~ /[\x00-\x1f\x7f]/ || $seen{$commit}++;
-      print "$repo\@$commit\t$tree->{folder}\n";
-    }' "$clone" "$owner/$repo" < "$listing" > "$rows" || return 0
-  code_remember_worktrees "$owner/$repo" "$rows"
+      print join("\t", @$_{qw(folder head commit)}, $own && $_ == $own ? 1 : 0, $_->{real} eq $clone ? 1 : 0), "\n" for @trees;' \
+      "$clone" < "$name.list" > "$name.trees"
+  fi
+  [ -s "$name.list" ] || return 0
+  : > "$holders"
+  if ! cut -f3 "$name.trees" | grep -Fxq "$ref"; then
+    code_git "$clone" for-each-ref --contains="$ref" --format="%(ahead-behind:$ref) %(refname)" refs/heads > "$holders" || : > "$holders"
+  fi
+  perl -e '
+    use strict; use warnings;
+    my ($repo, $ref, $holders) = @ARGV;
+    my (@trees, %at, @commits);
+    while (<STDIN>) { chomp; my %tree; @tree{qw(folder head commit own clone)} = split /\t/; push @trees, \%tree }
+    my $row = sub { print "$repo\@$_[0]\t$_[1]{folder}\t$_[1]{head}\n" };
+    for my $tree (@trees) { push @commits, $tree->{commit} unless $at{$tree->{commit}}; push @{$at{$tree->{commit}}}, $tree }
+    for my $commit (@commits) { $row->($commit, $_) for sort { $b->{own} <=> $a->{own} } @{$at{$commit}} }
+    unless ($at{$ref}) {
+      # "<commits past it> <commits it lacks> <branch>" for each branch that holds the commit
+      my %past;
+      if (open my $list, "<", $holders) { while (<$list>) { $past{$2} = $1 if /\A(\d+) \d+ (.+)\n?\z/ } }
+      my @hold = grep { defined $past{$_->{head}} } @trees;
+      my @clone = grep { $_->{clone} } @hold;
+      $row->($ref, $_) for @clone ? @clone : sort { $b->{own} <=> $a->{own} || $past{$a->{head}} <=> $past{$b->{head}} } @hold;
+    }' "$owner/$repo" "$ref" "$holders" < "$name.trees" > "$CODE_WORK/worktrees.rows" || return 0
+  cut -f1,2 "$name.trees" > "$CODE_WORK/worktrees.heads"
+  code_remember_worktrees "$owner/$repo" "$CODE_WORK/worktrees.rows" "$CODE_WORK/worktrees.heads"
+}
+
+# Look for the checkouts of the run's links whose code was kept already, for which code_read asked nothing. Two kinds want it:
+#   - a link of the repository the marked lines are in (its origin is MARKED_URL): the code may have come from GitHub or from
+#     another clone, and the file the HUD opens is the one in the clone the reader has open;
+#   - one whose full commit has no row in worktrees.tsv though dw remembers a clone of the repository: a listing drops a row
+#     while its folder has another branch checked out, a worktree can be made after the link's code was read, and another link
+#     of this run can have been the first to find the clone.
+# A commit that has a row asks git nothing, and none does past DEADLINE. Called by explain_code_run once its files are read
+code_kept_checkouts() {
+  local marked_url="$1" deadline="$2" owner repo ref lost
+  read_plain "$EXPLAIN/code/clones.tsv" > "$CODE_WORK/clones-now.tsv" 2>/dev/null
+  read_plain "$EXPLAIN/code/worktrees.tsv" > "$CODE_WORK/worktrees-now.tsv" 2>/dev/null
+  awk -F '\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { clone[$1]; next }
+    FILENAME == ARGV[2] { row[$1]; next }
+    length($4) != 40 || $4 !~ /^[0-9A-Fa-f]+$/ || seen[$2, $3, $4]++ { next }
+    { repo = $2 "/" $3; print $2, $3, $4, ((repo in clone) && !((repo "@" tolower($4)) in row) ? "lost" : "has") }' \
+    "$CODE_WORK/clones-now.tsv" "$CODE_WORK/worktrees-now.tsv" "$CODE_WORK/links.tsv" > "$CODE_WORK/commits.tsv"
+  while IFS=$'\t' read -r -u 3 owner repo ref lost; do
+    [ "$lost" = lost ] || { [ -n "$marked_url" ] && code_remote_matches "$marked_url" "$owner" "$repo"; } || continue
+    ! code_past_deadline "$deadline" || return 0
+    CODE_CLONE=$(code_clone_of "$owner" "$repo")
+    code_worktrees "$owner" "$repo" "$ref"
+  done 3< "$CODE_WORK/commits.tsv"
 }
 
 # Whether the file NAME an index entry gives is a plain regular file in explain/code/files/ (never a symlink)
@@ -5243,7 +5318,7 @@ code_keep() {
 # no lock missed and no failure of the cache stops the command that calls it; it runs in a subshell, so
 # that nothing that goes wrong in it can end dw either, and says by its exit status (7) that gh did not
 # answer, which the caller remembers for the rest of its run (code_read_gh). Called by cmd_explain
-# (for a page's pairs, and through explain_code_held), explain_rebuild and explain_restore
+# (for a page's pairs, and through explain_code_held), cmd_note, explain_rebuild and explain_restore
 explain_code() {
   local status
   ( explain_code_run "$@" )
@@ -5256,9 +5331,14 @@ explain_code() {
 # a scratch folder, one bulk index read, per-run budget (DW_CODE_BUDGET), and the reading itself. ORIGIN (third
 # argument) is the Note (note-<id>) or page (page-<n>) whose --local pairs these are, and its table takes them, or
 # goes when it gave none; without one (a rebuild, a restore, a page's read) the tables stay as they are. With a fourth
-# argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page
+# argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page, and dw note
+# a Note's before the Note is in place, in the Note's table alone. With "shown" it does the same once the Note is on screen, for
+# local.tsv too. With "names" its report ends with the names the text leaves plain (code_names): the agent has just written it.
+# The fifth argument then says how the text is shown again, and a sixth can give the file a Note marks: its
+# repository is searched for the names, and its clone gives the code of the links (code_find_clone). A page built or restored
+# again is an old one, and dw debug show writes its text itself (dw_wrote_the_text): neither gets that part
 explain_code_run() {
-  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need deadline
+  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" again="${5:-}" marked="${6:-}" index="$EXPLAIN/code/index.json" links names="" key owner repo ref path known status file lines reason need deadline marked_url=""
   # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
   # for this page's links once they are on again
   if ! explain_code_enabled; then
@@ -5266,16 +5346,12 @@ explain_code_run() {
     return 0
   fi
   umask 077
-  if [ "$n" = note ]; then
-    # Notes render their own Markdown without page audience markers.
-    links=$(code_links < "$md")
-  else
-    links=$(explain_filter hud "$md" /dev/null 2>/dev/null | code_links)
-  fi
-  # Even without a readable link, report any explicit --local pair the author supplied.
+  links=$(code_text "$n" "$md" | code_links)
+  [ "$mode" != names ] || [ -n "${dw_wrote_the_text:-}" ] || names=$(code_text "$n" "$md" | code_plain_names)
+  # Even without a readable link, report any explicit --local pair the author supplied, and the plain names.
   if [ -z "$links" ] && [ -z "${code_locals:-}" ]; then
     [ -z "$origin" ] || code_remember_origin "$origin" /dev/null
-    return 0
+    [ -n "$names" ] || return 0
   fi
   if ! CODE_WORK=$(mktemp -d) || [ ! -d "$CODE_WORK" ]; then
     echo "dw: note: the code of page $n's links was not read (no scratch folder could be made)" >&2
@@ -5285,17 +5361,27 @@ explain_code_run() {
   CODE_GEN=$(code_gen)
   [ -z "${CODE_GEN_ASKED:-}" ] || [ "$CODE_GEN" = "$CODE_GEN_ASKED" ] || return 0
   deadline="${CODE_DEADLINE:-$(code_deadline_now)}"
-  printf '%s\n' "$links" > "$CODE_WORK/links.tsv"
+  { [ -z "$links" ] || printf '%s\n' "$links"; } > "$CODE_WORK/links.tsv"
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
   : > "$CODE_WORK/results.tsv"
   : > "$CODE_WORK/clones-run.tsv"
+  # The clone that holds the file a Note marks, and what its origin is
+  : > "$CODE_WORK/marked.txt"
+  CODE_MARKED=""
+  if [ -n "$marked" ] && [ -n "$links" ]; then
+    code_candidates "$(dirname "$marked")" > "$CODE_WORK/marked.txt"
+    CODE_MARKED=$(head -n 1 "$CODE_WORK/marked.txt")
+    [ -z "$CODE_MARKED" ] || marked_url=$(code_git "$CODE_MARKED" config --get remote.origin.url)
+  fi
   # An explicit dependency still applies when the committed code was already cached.
   : > "$CODE_WORK/given.tsv"
   if [ -n "${code_locals:-}" ]; then
     while IFS=$'\t' read -r key path; do
       [ -n "$key" ] || continue
       if cut -f1 "$CODE_WORK/links.tsv" | grep -Fxq -- "$key"; then
-        code_remember "$key" "$path" local.tsv
+        # Texts that gave no pair take their file from local.tsv. A Note's pairs go there in its own turn ("shown"): before it
+        # is on screen it may never show, and once it let the next Note go on that one may have given its own
+        case "$mode:$origin" in pairs:note-*|names:note-*) ;; *) code_remember "$key" "$path" local.tsv ;; esac
         printf '%s\t%s\n' "$key" "$path" >> "$CODE_WORK/given.tsv"
       else
         echo "dw: --local ignored: no matching link for $key" >&2
@@ -5309,10 +5395,8 @@ explain_code_run() {
       "$CODE_WORK/given.tsv" > "$CODE_WORK/origin.tsv"
     code_remember_origin "$origin" "$CODE_WORK/origin.tsv"
   fi
-  # The pairs alone: the page's code is read once the page is shown (cmd_explain)
-  [ "$mode" != pairs ] || return 0
-  # No link matched. Leave the cache alone and skip all code reads.
-  [ -n "$links" ] || return 0
+  # The pairs alone: the code is read once the page or the Note is shown (cmd_explain, cmd_note)
+  case "$mode" in pairs|shown) return 0 ;; esac
   # Dump index.json once safely via read_plain instead of forking jq per file
   : > "$CODE_WORK/known.tsv"
   if read_plain "$index" > "$CODE_WORK/index-snap.json" 2>/dev/null; then
@@ -5347,10 +5431,19 @@ explain_code_run() {
     fi
     printf '%s\t%s\t%s\t%s\n' "$key" "$status" "$lines" "$reason" >> "$CODE_WORK/results.tsv"
   done 3< "$CODE_WORK/files.tsv"
+  code_kept_checkouts "$marked_url" "$deadline"
   explain_code_report "$n"
+  if [ -n "$names" ]; then
+    printf '%s\n' "$names" > "$CODE_WORK/names.tsv"
+    code_names "$n" "$again" "$marked" "$deadline"
+  fi
   [ -z "${CODE_GH_STOPPED:-}" ] || return 7
   return 0
 }
+
+# The text of page N (MD is its Markdown) as the HUD shows it; a Note (N is "note") has no audience markers, and is its Markdown.
+# Called by explain_code_run
+code_text() { if [ "$1" = note ]; then cat "$2"; else explain_filter hud "$2" /dev/null 2>/dev/null; fi; }
 
 # The report of explain_code (see there) from the run's results and links, in the scratch folder CODE_WORK.
 # Strips C0 (except newline), DEL and C1 control characters before printing. Called by explain_code_run
@@ -5394,7 +5487,299 @@ explain_code_report() {
     | perl -pe 's/[\x00-\x08\x0B-\x1F\x7F]|\xC2[\x80-\x9F]//g'
 }
 
-# explain_code for page N, its report held back in a file (EXPLAIN_CODE_REPORT) until explain_code_print: the
+# The names the Markdown on standard input writes as plain inline code, not as the text of a link (issue 203), each once and in
+# the order of the text: how it is written, its kind, its name, the types it is qualified with (joined by "/"), and its first and
+# last line, separated by tabs, with "-" where there is none. The kinds:
+#   call    a name before "()": rows(), $writer->write(), XlsxWriter::write()
+#   member  a name after "::" without them: OrderStatus::Paid
+#   type    a name of two words or more in PascalCase, with its namespace or without, and the one before ::class: App\Xlsx\XlsxWriter
+#   file    a file's name or path with an extension, and the lines after it: XlsxWriter.php:6-8
+# No other inline code is a name (a flag, a value, a variable, a command). A fenced block and an HTML comment are left out.
+# Whether a repository declares the name is code_names_at's question. Called by explain_code_run
+code_plain_names() {
+  perl -e '
+    use strict; use warnings;
+    local $/;
+    binmode STDIN;
+    my $text = <STDIN>;
+    $text = "" unless defined $text;
+    my ($fence, @kept) = ("");
+    for my $line (split /\r?\n/, $text, -1) {
+      if ($fence ne "") {
+        # Closed by a run of the same mark, as long or longer
+        $fence = "" if $line =~ /\A[\s>]*(`{3,}|~{3,})\s*\z/ && index($1, $fence) == 0;
+        $line = "";
+      } elsif ($line =~ /\A(?:\s*(?:>|(?:[-*+]|\d+[.)])\s))*\s*(`{3,}|~{3,})(.*)\z/ && !(substr($1, 0, 1) eq "`" && $2 =~ /`/)) {
+        ($fence, $line) = ($1, "");
+      }
+      push @kept, $line;
+    }
+    $text = join "\n", @kept;
+    $text =~ s/<!--.*?-->/ /gs;
+    $text =~ s{<a\s[^>]*>.*?</a>}{ }gis;
+    # A link: its text may hold inline code and one more pair of [ ], its address one more pair of ( )
+    my $span = qr/`[^`\n]*`/;
+    $text =~ s/\[(?:[^\[\]`]|$span|\[(?:[^\[\]`]|$span)*\])*\](?:\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"]*")?\s*\)|\[[^\[\]]*\])/ /g;
+    my $id = qr/[A-Za-z_][A-Za-z0-9_]*/;
+    my $between = qr/::|\?->|->|\?\.|\.|#/;
+    my $space = qr/\\?(?:$id\\)*/;
+    my $part = qr{[^\s/:#`<>"|*?\\(),;]+};
+    my %seen;
+    while ($text =~ /(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)/gs) {
+      my $written = $2;
+      $written =~ s/\A\s+|\s+\z//g;
+      next if $seen{$written}++;
+      my ($kind, $name, $first, $last, @types);
+      if ($written =~ /\A((?:$space\$?$id(?:\(\))?$between)*)#?($id)\(\)\z/) {
+        ($kind, $name) = ("call", $2);
+        # A type starts with a capital; a namespace before it is none
+        for my $before (split $between, $1) { $before =~ s/\(\)\z//; $before =~ s/.*\\//s; push @types, $before if $before =~ /\A[A-Z]/ && $before ne "Self" }
+      } elsif ($written =~ /\A$space([A-Z]\w*)::class\z/ || $written =~ /\A$space((?=\w*[a-z])[A-Z]\w*[A-Z]\w*)\z/) {
+        ($kind, $name) = ("type", $1);
+      } elsif ($written =~ /\A$space([A-Z]\w*)::\$?($id)\z/) {
+        ($kind, $name, @types) = ("member", $2, $1);
+      } elsif ($written =~ m{\A(?:\./)?((?:$part/)*$part\.[A-Za-z][A-Za-z0-9]*)(?::(\d{1,9})(?:(?:-|\xE2\x80\x93)(\d{1,9}))?|#L(\d{1,9})(?:-L?(\d{1,9}))?)?\z}) {
+        ($kind, $name, $first, $last) = ("file", $1, $2 // $4, $3 // $5);
+      } else { next }
+      print join("\t", $written, $kind, $name, @types ? join("/", @types) : "-", $first // "-", $last // "-"), "\n";
+    }'
+}
+
+# The forms in which a line declares a name, as the Perl both programs of code_names_at start with: form(KIND, NAME) is the
+# pattern of a kind for NAME, itself a pattern. git is asked for the lines of every form and name at once, so what it gives is
+# the declarations: a use of a name like id or get is on a hundred thousand lines of a large repository, and none of them comes
+# back. The kinds: type (what a class or a component is), owner (a line that adds methods to a type of another file), function
+# (also a constant or a property whose value is one or comes from a <maker>, a call that is known to give one, and a constant
+# with the name of a hook, useCart, that a plain call makes: a test's jest.spyOn(…) is none. Any other call counts as a value,
+# also one that takes a function: its line cannot show what it gives, "const links = startLinks(link => …" does not, and a name
+# left unsaid is better than a wrong link. A parenthesis that stays open at the end of the line starts a function when a
+# parameter stands after it: most others hold a value),
+# block ("name(…) {", a method where functions have no word of their own; "while (…) {" is a statement) and member.
+# What may stand before a name are the words of <lead>. No part runs past the end of a line (\h for a space, never \s: git holds
+# the pattern to the file and not to the line, and a list of a thousand lines such as "@name" is then one <lead>) or keeps a
+# choice for each character of a long one ([^)\n], *+, {1,400}): git ends the whole search with an error at a place where the
+# pattern would need too much.
+# shellcheck disable=SC2016
+CODE_NAME_FORMS='
+    use strict; use warnings;
+    my %part = (
+      lead => q/^\h*+(?:(?:export|default|declare|public|private|protected|internal|fileprivate|static|async|final|override|abstract|open|sealed|data|readonly|inline|virtual|unsafe|extern|partial|mutating|nonisolated|pub(?:\([^)\n]*+\))?|\@\w++(?:\([^)\n]*+\))?)\h++)*/,
+      type => q/(?:class|interface|trait|enum|struct|protocol|actor|object|record|type|typealias|namespace|module)/,
+      function => q/(?:function|func|fun|fn|def|sub)\b\h*(?:<[^>\n]*+>\h*)?(?:\([^)\n]*+\)\h*)?[*&]?\h*(?:\w++\.)?/,
+      value => q/(?:const|let|var|val)/,
+      round => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+\)/,
+      unclosed => q/\(\h*(?=[{\[]|\.\.\.|\w+\??\h*[:,])(?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+/,
+      maker => q/(?:(?:React|_|lodash)\.)?(?:useCallback|useEffectEvent|memo|forwardRef|observer|debounce|throttle|once|memoize|cache|createSelector|createAsyncThunk)(?:<[^\n]{0,200}>)?\((?!\h*\))/,
+      closure => q/(?:async\h*)?(?:function\b|(?:<[^>\n]*+>\h*)?(?:<round>\h*(?::[^=\n]*+)?=>|<unclosed>$)|[\w\$]+\h*=>)/,
+      statement => q/(?:if|for|foreach|while|switch|catch|try|synchronized|return|function|async)\b/,
+      access => q/(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)/,
+    );
+    my %form = (
+      type => q/<lead>(?:enum\h+)?<type>\h+<name>|<lead><value>\h+<name>\h*(?::.*?)?=/,
+      owner => q/<lead>(?:extension|impl(?:<[^>\n]*+>)?(?:\h+[\w:<>]{1,400}\h+for)?)\h+<name>/,
+      function => q/<lead><function><name>/
+        . q/|<lead><value>\h+<name>\h*(?::.*?)?=\h*(?:<maker>|<closure>)/
+        . q/|<lead><value>\h+(?=use[A-Z])<name>\h*(?::.*?)?=\h*[\w\$]++(?:<[^>\n]*+>)?\(/
+        . q/|<lead><name>\h*=\h*(?:<maker>|<closure>)/
+        . q/|^\h*(?:<access>\h+)+[\w<>\[\],.?&*: ]{1,400}\h+[*&]?<name>\h*\(/,
+      block => q/<lead>(?:get\h+|set\h+|\*\h*|#)?(?!<statement>)<name>\h*(?:<[^>\n]*+>)?<round>\h*(?::[^{;\n]*+)?\{/,
+      member => q/<lead>(?:const|case|let|var|val)\h+(?:[\w?|\\\\]{1,400}\h+)?\$?<name>|<lead>(?:[\w?|\\\\]{1,400}\h+)?\$<name>/,
+    );
+    # A part can hold another one
+    sub form { my ($kind, $name) = @_; my $form = $form{$kind}; 1 while $form =~ s/<(\w+)>/$1 eq "name" ? $name : $part{$1}/ge; return $form }
+    sub rows { my ($file, $end) = @_; local $/ = $end; open my $in, "<", $file or return; my @rows = <$in>; chomp @rows; return @rows }
+    my @names = map { my %n; @n{qw(written kind name types first last)} = split /\t/; $n{types} = $n{types} eq "-" ? [] : [split m{/}, $n{types}]; \%n } rows(shift @ARGV, "\n");
+    # The names to look for in the lines: a file has its path
+    my %wanted = map { $_ => 1 } map { $_->{kind} eq "file" ? () : ($_->{name}, @{$_->{types}}) } @names;'
+
+# Say which names of $CODE_WORK/names.tsv (code_plain_names) the repository REPO ("<owner>/<repo>") declares at COMMIT, from its
+# clone CLONE, and leave the others in that file. Each is said as the link to write: to its one declaration, or to the one in a
+# file the text links; a name with several gets their number, as only the writer knows which is meant.
+#   note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+#     - [`OrderExport`](https://github.com/acme/shop/blob/<commit>/src/Export/OrderExport.php#L12)
+#     - `authorize()`: declared in 14 places
+# A product, a flag or a function of a framework is declared in no linked repository, so none is said and no list of them is
+# needed. A qualified name counts when each type before it is declared too, and the name itself stands in the last one: of the
+# types the text names (another one is not seen) it is the nearest above that is indented less, as a type that ended inside it
+# is not. A method that names its type itself, as in Go, stands in that one, in whatever file.
+# Declarations are lines that start with one (CODE_NAME_FORMS), so prose and a call are none; texts (*.md) and built or foreign
+# code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the text is shown
+# again. OTHERS names the linked commits these names were not looked for in ("acme/lib at v2.0"), or is empty: one of them can
+# declare a name too, and the text can mean that one. Fails when git does. Called by code_names_search
+code_names_at() {
+  local clone="$1" repo="$2" commit="$3" where="$4" again="$5" others="${6:-}" forms found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
+  : > "$found"
+  : > "$files"
+  # Each name stands once in the pattern, however many forms name it: a page can leave hundreds
+  forms=$(perl -e "$CODE_NAME_FORMS"' exit 0 unless %wanted;
+    print join("|", map { form($_, "(?&NAME)") } sort keys %form), "(?(DEFINE)(?<NAME>(?:", join("|", sort keys %wanted), ")\\b))"' "$CODE_WORK/names.tsv")
+  if [ -n "$forms" ]; then
+    code_git "$clone" grep --no-color --no-column --full-name -I -n -z -P -e "$forms" "$commit" -- \
+      ':(exclude)*.md' ':(exclude)*.mdx' ':(exclude)*.txt' ':(exclude)*.min.*' \
+      ':(exclude,glob)**/dist/**' ':(exclude,glob)**/vendor/**' ':(exclude,glob)**/node_modules/**' > "$found"
+    # 1 is no match
+    [ $? -le 1 ] || return 1
+  fi
+  ! cut -f2 "$CODE_WORK/names.tsv" | grep -Fxq file || code_git "$clone" ls-tree -r --name-only -z "$commit" > "$files" || return 1
+  perl -e "$CODE_NAME_FORMS"'
+    my ($links, $found, $files, $repo, $commit, $where, $again, $rest, $others) = @ARGV;
+    my %linked = map { my @link = split /\t/; "$link[1]/$link[2]" eq $repo ? ($link[4] => 1) : () } rows($links, "\n");
+    # Compiled here, once for each name: with the name in a match in the loop, perl compiles it again at every line whose name is
+    # not the one before. A byte of a letter that is not ASCII goes on with the name (rowsが空のとき)
+    my %is;
+    for my $name (keys %wanted) { for my $kind (keys %form) { my $form = form($kind, "$name\\b(?![\\x80-\\xff])"); $is{$name}{$kind} = qr/$form/ } }
+    # starts: for each file, the lines at which a type the text names starts ("Order()" names one too), with its indent
+    my (%types, %starts, %functions, %members);
+    my %typed = map { $_ => 1 } map { (@{$_->{types}}, $_->{kind} eq "type" || ($_->{kind} eq "call" && $_->{name} =~ /\A[A-Z]/) ? $_->{name} : ()) } @names;
+    my $indent = sub { $_[0] =~ /\A(\h*)/; return length $1 };
+    # The type a method names itself: "func (q *OrderQueue) Push(", "fun OrderView.title(", "def OrderBox.empty"
+    my $receiver = sub { return $_[0] =~ /\A\h*func\h*\(\h*(?:\w+\h+)?\*?(\w+)|\A\h*(?:@?\w+(?:\([^)\n]*\))?\h+)*fun\h+(?:<[^>\n]*+>\h*)?([A-Z]\w*)\.|\A\h*def\h+([A-Z]\w*)\./ ? $1 // $2 // $3 : undef };
+    for my $row (rows($found, "\n")) {
+      my ($path, $line, $text) = split /\0/, $row, 3;
+      next unless defined $text;
+      $path =~ s/\A[^:]*://;
+      # A declaration starts its line: the rest of a built file of one line does not matter
+      $text = substr $text, 0, 400;
+      # Where each function has a word of its own, "name(…) {" is a call with a block
+      my $worded = $path =~ /\.(?:swift|kts?|rb|php|py|go|rs)\z/;
+      for my $name (grep { index($text, $_) >= 0 } keys %wanted) {
+        my ($is, $place) = ($is{$name}, [$path, $line, $indent->($text), $receiver->($text)]);
+        my $is_type = $text =~ $is->{type};
+        push @{$types{$name}}, $place if $is_type;
+        $starts{$path}{$line} = [$name, $place->[2]] if $typed{$name} && ($is_type || $text =~ $is->{owner});
+        if ($text =~ $is->{function} || (!$worded && $text =~ $is->{block})) { push @{$functions{$name}}, $place }
+        elsif ($text =~ $is->{member}) { push @{$members{$name}}, $place }
+      }
+    }
+    my $stands_in = sub {
+      my ($type, $path, $line, $in, $named) = @_;
+      return $named eq $type if defined $named;
+      my $of = $starts{$path} || {};
+      my ($nearest) = sort { $b <=> $a } grep { $_ < $line && $of->{$_}[1] < $in } keys %$of;
+      return $nearest && $of->{$nearest}[0] eq $type;
+    };
+    # Built and foreign copies are no file the text means, unless it writes their folder
+    my $copies = qr{(?:\A|/)(?:dist|vendor|node_modules)/};
+    my @paths = rows($files, "\0");
+
+    my (@said, @left);
+    for my $name (@names) {
+      my ($kind, $key, @places) = ($name->{kind}, $name->{name});
+      if ($kind eq "file") {
+        @places = map { [$_] } grep { ($_ eq $key || substr($_, -length("/$key")) eq "/$key") && ($key =~ $copies || $_ !~ $copies) } @paths;
+        @places = ([$key]) if grep { $_->[0] eq $key } @places;
+      }
+      # A component can be a function
+      elsif ($kind eq "type") { @places = @{$types{$key} || $functions{$key} || []} }
+      else {
+        @places = (@{$functions{$key} || []}, $kind eq "member" ? @{$members{$key} || []} : ());
+        my @before = @{$name->{types}};
+        # Order() makes one: the type is what it names
+        push @places, @{$types{$key} || []} if !@before && $kind eq "call" && $key =~ /\A[A-Z]/;
+        @places = () if grep { !$types{$_} } @before;
+        @places = grep { $stands_in->($before[-1], @$_) } @places if @before;
+      }
+      my %once;
+      @places = grep { !$once{join "\t", $_->[0], $_->[1] // ""}++ } @places;
+      if (!@places) { push @left, $name; next }
+      my @near = grep { $linked{$_->[0]} } @places;
+      my $one = @near == 1 ? $near[0] : @places == 1 ? $places[0] : undef;
+      if (!$one) { push @said, "`$name->{written}`: " . ($kind eq "file" ? scalar(@places) . " files have this name" : "declared in " . scalar(@places) . " places"); next }
+      (my $path = $one->[0]) =~ s/([^A-Za-z0-9._~\/-])/sprintf("%%%02X", ord($1))/ge;
+      my ($first, $last) = $kind eq "file" ? ($name->{first}, $name->{last}) : ($one->[1], "-");
+      push @said, "[`$name->{written}`](https://github.com/$repo/blob/$commit/$path" . ($first eq "-" ? "" : "#L$first" . ($last eq "-" ? "" : "-L$last")) . ")";
+    }
+    if (@said) {
+      my $many = @said > 1;
+      printf "%s: %d name%s of %s %s plain inline code, not %s. Show the %s with %s as a link%s:\n", $where, scalar @said, $many ? "s" : "", $repo,
+        $many ? "are" : "is", $many ? "code links" : "a code link", $again, $many ? "each" : "it",
+        $others eq "" ? "" : " (not looked for in $others, which the text links too: link the one you mean)";
+      print "  - $_\n" for @said;
+    }
+    open my $out, ">", $rest or exit 1;
+    print $out join("\t", $_->{written}, $_->{kind}, $_->{name}, join("/", @{$_->{types}}) || "-", $_->{first}, $_->{last}), "\n" for @left;
+    close $out or exit 1;' "$CODE_WORK/names.tsv" "$CODE_WORK/links.tsv" "$found" "$files" "$repo" "$commit" "$where" "$again" "$CODE_WORK/names.left" "$others" \
+    && mv -f "$CODE_WORK/names.left" "$CODE_WORK/names.tsv"
+}
+
+# Look for the names of $CODE_WORK/names.tsv in each repository the text links code of, at the commits it links; for a text with
+# no code link in the one of MARKED, the file whose lines a Note marks (dw note --code), else the one dw runs in, both at the
+# commit that is checked out. Only a clone on this Mac is searched, and a name one commit declares is not looked for in the next:
+# the search has no time for more, and its report says which commits were not asked. WHERE and AGAIN are code_names_at's, which
+# prints the report. Fails when git does. Called by code_names, which ends it at its limit
+code_names_search() {
+  local where="$1" again="$2" marked="$3" owner repo ref clone commit others url folder=.
+  if [ -s "$CODE_WORK/links.tsv" ]; then
+    cut -f2-4 "$CODE_WORK/links.tsv" | awk '!seen[$0]++' > "$CODE_WORK/names.commits"
+    : > "$CODE_WORK/names.asked"
+    while IFS=$'\t' read -r -u 3 owner repo ref; do
+      [ -s "$CODE_WORK/names.tsv" ] || return 0
+      clone=$(code_clone_of "$owner" "$repo")
+      { [ -n "$clone" ] && commit=$(code_resolve_clone_commit "$clone" "$ref") && [ -n "$commit" ]; } || continue
+      printf '%s\t%s\t%s\n' "$owner" "$repo" "$ref" >> "$CODE_WORK/names.asked"
+      others=$(awk -F '\t' '
+        FNR == NR { asked[$0]; next }
+        !($0 in asked) { printf "%s%s/%s at %s", (count++ ? ", " : ""), $1, $2, (length($3) == 40 ? substr($3, 1, 7) : $3) }' \
+        "$CODE_WORK/names.asked" "$CODE_WORK/names.commits")
+      code_names_at "$clone" "$owner/$repo" "$commit" "$where" "$again" "$others" || return 1
+    done 3< "$CODE_WORK/names.commits"
+    return 0
+  fi
+  [ -z "$marked" ] || folder=$(dirname "$marked")
+  clone=$(code_git "$folder" rev-parse --show-toplevel) && url=$(code_git "$clone" config --get remote.origin.url) || return 0
+  url="${url%/}"
+  repo="${url%.git}"; owner="${repo%/*}"; repo="${repo##*/}"; owner="${owner##*[/:]}"
+  code_remote_matches "$url" "$owner" "$repo" && commit=$(code_git "$clone" rev-parse --verify --quiet 'HEAD^{commit}') || return 0
+  code_names_at "$clone" "$(printf '%s/%s' "$owner" "$repo" | LC_ALL=C tr 'A-Z' 'a-z')" "$commit" "$where" "$again"
+}
+
+# Say which names a text leaves as plain inline code though the repository it is about declares them (issue 203): SKILL.md asks for
+# a code link at every mention, and a walkthrough showed a Note without one link that dw had nothing to say about. MARKED and
+# AGAIN are code_names_search's and code_names_at's. It is a report: the command's exit status stays, and a name it misses (a
+# dependency's, a form it does not know) still wants its link.
+# The agent waits for it at every Note and page, so the whole search has DW_CODE_NAMES_WAIT seconds, and no more than the time
+# for code reads has left (DEADLINE). It runs in a process group of its own, which ends whole then, whatever part of it is slow.
+# It ends as well once the dw that waits for it is gone: a TERM to dw's group, or the end of a prepared step (issue 193), reaches
+# neither that group nor the timer that ends it, which has a group of its own too.
+# A search that did not end, or that git failed, says so in one line and shows nothing it had: an empty or a half report would
+# read as a whole one. Called by explain_code_run once the links are read
+code_names() {
+  local n="$1" again="$2" marked="$3" deadline="$4" where="note" left search timer status=1 why="git failed"
+  [ "$n" = note ] || where="explainer: page $n"
+  left=$(perl -MTime::HiRes=time -e 'my ($wait, $end) = @ARGV; my $left = $end - time; $left = $wait if $wait < $left; printf "%.3f", $left if $left > 0' \
+    "$(code_names_wait)" "$deadline")
+  if [ -n "$left" ]; then
+    # Job control for these two launches alone gives each its group, as in start_ad_session
+    set -m
+    code_names_search "$where" "$again" "$marked" > "$CODE_WORK/names.said" < /dev/null &
+    search=$!
+    # Its parent is the shell that waits below. launchd (pid 1) is the parent once that shell is gone, also when it went
+    # before Perl could look
+    perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e '
+      my ($left, $search) = @ARGV;
+      my $dw = getppid();
+      my $limit = clock_gettime(CLOCK_MONOTONIC) + $left;
+      select(undef, undef, undef, 0.025) while $dw != 1 && getppid() == $dw && clock_gettime(CLOCK_MONOTONIC) < $limit;
+      kill "TERM", -$search' "$left" "$search" < /dev/null > /dev/null 2>&1 &
+    timer=$!
+    set +m
+    # What this shell says of a job a signal ended goes nowhere
+    {
+      wait "$search"; status=$?
+      kill "$timer"; wait "$timer"
+    } 2>/dev/null
+  fi
+  if [ "$status" = 0 ]; then
+    cat "$CODE_WORK/names.said"
+    return 0
+  fi
+  # 143: ended by the timer's TERM
+  { [ -n "$left" ] && [ "$status" != 143 ]; } || why="the time for it was over"
+  echo "$where: names left as plain inline code were not looked for ($why): look for them yourself"
+}
+
+# explain_code for page N, whose Markdown is MD, with the names it leaves plain; its report is held back in a file
+# (EXPLAIN_CODE_REPORT) until explain_code_print: the
 # command that shows the page reads the code while the page is on screen, and says what it found last,
 # after whatever else it has to say. Called by cmd_explain
 explain_code_held() {
@@ -5403,7 +5788,7 @@ explain_code_held() {
     echo "dw: note: the code of page $1's links was not read (no scratch file could be made)" >&2
     return 0
   fi
-  explain_code "$@" > "$EXPLAIN_CODE_REPORT"
+  explain_code "$1" "$2" "" names "page again (--page $1)" > "$EXPLAIN_CODE_REPORT"
   return 0
 }
 
@@ -6215,7 +6600,8 @@ cmd_note() {
   fi
   # Taken before the Note is on screen: a clear of the cache while the HUD confirms the Note wins over its read
   local snapshot="" snapshot_gen=""
-  if { [ -n "$code_locals" ] || grep -Fq 'https://github.com/' "$md"; } && explain_code_enabled; then
+  # (a text with inline code may leave a name plain: code_names)
+  if { [ -n "$code_locals" ] || grep -Eq 'https://github\.com/|`' "$md"; } && explain_code_enabled; then
     snapshot_gen=$(code_gen)
   fi
   # The run is written once the page and the Note's file are ready, and they are put in place once the run is
@@ -6224,6 +6610,10 @@ cmd_note() {
   if [ -n "${DW_WAIT_OWNER:-}" ]; then
     prepared_step_status || { local cancelled=$?; rm -f "$page.part" "$json.part"; release_lock 5; return "$cancelled"; }
   fi
+  # The Note's --local pairs are kept before the Note is in place, as dw explain keeps a page's before it lists the page: a
+  # click on a dependency link opens the file this Note gave from its first moment on, and no earlier Note's copy (issue 215).
+  # local.tsv takes them once the Note is shown, and the read of the links after that says which pair has no link
+  [ -z "$code_locals" ] || [ -z "$snapshot_gen" ] || CODE_GEN_ASKED="$snapshot_gen" explain_code note "$md" "note-$id" pairs 2>/dev/null
   # From the run's write until the Note that counts the step is in place, TERM, INT and HUP are ignored, as record_page
   # does for its renames: the watcher of a prepared Note sends its group TERM once the wait is gone, and Stop does, and a
   # Note ended in between would leave a run that counts a step no Note shows (issue 172). Nothing slow belongs in
@@ -6283,6 +6673,8 @@ cmd_note() {
     release_lock 5
     echo "note: written, but the popup did not confirm it is on screen (HUD closed?)"; return 3
   fi
+  # local.tsv takes the pairs before another Note can show: of two dw note commands the Note shown last gives the file
+  [ -z "$code_locals" ] || [ -z "$snapshot_gen" ] || CODE_GEN_ASKED="$snapshot_gen" explain_code note "$md" "note-$id" shown 2>/dev/null
   # Another Note can replace note.md as soon as we let go. Snapshot it for link
   # checks, including unused --local pairs, and release before any git or gh call.
   if [ -n "$snapshot_gen" ]; then
@@ -6297,7 +6689,10 @@ cmd_note() {
   timing_mark dw.note "$([ -n "$keep" ] && echo keep || { [ -n "$step" ] && echo step || echo plain; })"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
   if [ -n "$snapshot" ]; then
-    CODE_GEN_ASKED="$snapshot_gen" explain_code note "$snapshot" "note-$id"
+    # The same command again would add a second step to the run, or leave a second kept Note beside this one
+    local again="text again"
+    if [ -n "$step_n" ]; then again="step again (--replace $step_n)"; elif [ -n "$keep" ]; then again="text again (after dw note --clear $id)"; fi
+    CODE_GEN_ASKED="$snapshot_gen" explain_code note "$snapshot" "note-$id" names "$again" "${code:+$CODE_FILE}"
     rm -f "$snapshot"
   fi
 }
@@ -7330,6 +7725,9 @@ debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
   local n file line picture="" anchor="" width="" left until status=0 part note_before note_now
   local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build=""
+  # The page and the Note are dw's own text around the agent's meaning: the place of the Pause is plain inline code in both, and no
+  # name in them is reported (explain_code_run)
+  local dw_wrote_the_text=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)   title="${2:?--title needs a value}"; shift 2 ;;

@@ -254,8 +254,8 @@ struct CodeEditor {
 
     /// The supported editors among the running apps, the one used last first. CodePreviews reads the list when
     /// a preview opens, for its buttons, and again at a click on a code link: the first button and the click name
-    /// the same editor unless another editor came to the front, or started or quit, while the preview stayed open
-    /// (pinned, or under a pointer at rest).
+    /// the same editor unless another editor came to the front, or started or quit, while a preview of code stayed
+    /// open (pinned, or under a pointer at rest). A preview that shows a notice reads the list at every refresh.
     static func running(_ ids: [String], last: String?) -> [CodeEditor] {
         var editors = supported.filter { ids.contains($0.bundleID) }
         if let index = editors.firstIndex(where: { $0.bundleID == last }) {
@@ -263,6 +263,19 @@ struct CodeEditor {
             editors.insert(first, at: 0)
         }
         return editors
+    }
+
+    /// Whether an open preview takes another list of buttons.
+    ///
+    /// Why it exists: a button that moves under the pointer gets the wrong press. Under code the same editors keep their
+    /// places when another one of them was used last; a notice names the editor a click opens, so its first button is that one.
+    /// Called by {@link CodePreviews.askForEditors} when a table of `dw` changed, and for a notice at every refresh.
+    ///
+    /// @param shown - The bundle ids of the buttons the preview has.
+    /// @param now - The bundle ids of the editors that run, as {@link CodeEditor.running} orders them.
+    /// @param underCode - True for a preview that shows code, false for a notice.
+    static func buttonsChange(from shown: [String], to now: [String], underCode: Bool) -> Bool {
+        underCode ? Set(shown) != Set(now) : shown != now
     }
 
     /// Called for a press on an editor button and for a click on a code link. Pass the absolute path as one
@@ -276,33 +289,28 @@ struct CodeEditor {
     }
 }
 
-/// The editor a click on a code link opens, or nil when the click opens the link in the browser as before.
+/// The editor a click on a code link opens, or nil when the click opens the link in the browser.
 ///
-/// Why it exists: a click on a code link of a page or a Note opened GitHub, and only a press on an editor
-/// button of the link's Code preview opened the editor. The click now takes the reader to the same editor
-/// and file, when the preview shows the link's code: a preview that shows a notice in its place says that a
-/// click opens GitHub ({@link CodePreviewNotice.second}). Called by {@link CodePreviews.openLinkInEditor},
-/// which does every read (the link under the pointer, its local file, what its preview shows, the running
-/// apps) and the opening, for the surface that asks it first ({@link Explainer.openInEditor},
-/// {@link NotePopup.openInEditor}).
+/// Why it exists: a click on a code link takes the reader to the link's file in the editor whenever that file is
+/// on this Mac and an editor runs, at any moment: also before `dw` kept the link's code, and for a file whose code
+/// the Code preview does not show (issue 215). The click and the preview's notice, whose second row says what a
+/// click does ({@link CodePreviewNotice.second}), both ask this function ({@link CodePreviews.clickEditor}), which
+/// does every read: the link, its local file and the running apps.
 ///
-/// The click counts only for the link the page reported under the pointer, and only when the URL clicked
-/// names the same file and lines. WebKit hands over a URL with `..` already resolved, which
+/// The click counts only for the link the page reported under the pointer or at the press, and only when the URL
+/// clicked names the same file and lines. WebKit hands over a URL with `..` already resolved, which
 /// {@link parseCodeLink} refuses as the page wrote it: without the match, a click on
 /// `blob/main/a/../b.ts` would arrive as `blob/main/b.ts`.
 ///
-/// @param url - The URL clicked, as WebKit gives it.
-/// @param link - The code link the page reported under the pointer; nil when it reported none.
+/// @param url - The URL clicked, as WebKit gives it; for a notice, the link's own ({@link CodeLink.url}).
+/// @param link - The code link the page reported; nil when it reported none.
 /// @param localFile - That link's file on this Mac ({@link CodeLink.localFile}); nil when it has none.
-/// @param showsCode - True when the link's Code preview shows its code; false when it shows a notice in
-///   its place ({@link CodePreviewContent.notice}).
 /// @param ids - The bundle ids of the running apps.
 /// @param last - The bundle id of the editor the reader used last ({@link lastCodeEditor}).
-/// @returns The first editor of the list the Code preview's buttons show ({@link CodeEditor.running}); nil
-///   when the click opens the browser: no such link, no local file, a preview that shows a notice, no
-///   supported editor running, or a URL that is not that link.
-func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, showsCode: Bool, running ids: [String], last: String?) -> CodeEditor? {
-    guard let link, localFile != nil, showsCode, let clicked = parseCodeLink(url),
+/// @returns The first of the editors that run ({@link CodeEditor.running}); nil when the click opens the browser:
+///   no such link, no local file, no supported editor running, or a URL that is not that link.
+func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, running ids: [String], last: String?) -> CodeEditor? {
+    guard let link, localFile != nil, let clicked = parseCodeLink(url),
           clicked.key == link.key, clicked.lines == link.lines else { return nil }
     return CodeEditor.running(ids, last: last).first
 }
@@ -328,41 +336,110 @@ func codeLocalTable(origin: String) -> String? {
     return isNote || isPage ? "local/\(origin)" : nil
 }
 
+/// What a folder of git has checked out now, read from git's own files.
+///
+/// Why it exists: a row of `worktrees.tsv` says what its folder had checked out when `dw` listed it, and the folder can
+/// take another branch at any time after that. The HUD runs no git, and each hover asks (issue 216): `.git` and `HEAD`
+/// are two small files. Made by {@link CodeLink.localSource} for a row, and by {@link CodeLinkFile.hasCheckedOut}.
+struct GitCheckout {
+    /// The branch, as `refs/heads/<name>`, or the commit when no branch is checked out: the third field of a row.
+    let head: String
+    /// The folder of the repository that is this checkout's own: a clone's `.git`, or `.git/worktrees/<name>` of the clone.
+    private let gitFolder: URL
+
+    /// @param folder - The checkout's folder.
+    /// @returns nil when the folder has none of git's files, or they cannot be read.
+    init?(folder: String) {
+        let root = URL(fileURLWithPath: folder, isDirectory: true)
+        let dot = root.appendingPathComponent(".git")
+        // A linked worktree's `.git` is a file that names its folder, by an absolute path or one from the worktree
+        if let named = Self.text(dot) {
+            guard named.hasPrefix("gitdir: ") else { return nil }
+            gitFolder = URL(fileURLWithPath: String(named.dropFirst(8)), isDirectory: true, relativeTo: root)
+        } else {
+            gitFolder = dot
+        }
+        guard let head = Self.text(gitFolder.appendingPathComponent("HEAD")) else { return nil }
+        self.head = head.hasPrefix("ref: ") ? String(head.dropFirst(5)) : head
+    }
+
+    /// The commit that is checked out: the branch's, from a file of its own or from `packed-refs`, or `head` itself.
+    var commit: String? {
+        guard head.hasPrefix("refs/") else { return head }
+        // Every checkout of a repository shares its branches: a linked worktree names the folder they are in
+        let shared = Self.text(gitFolder.appendingPathComponent("commondir"))
+            .map { URL(fileURLWithPath: $0, isDirectory: true, relativeTo: gitFolder) } ?? gitFolder
+        if let commit = Self.text(shared.appendingPathComponent(head)) { return commit }
+        let packed = readPlainFile(atPath: shared.appendingPathComponent("packed-refs").path, maxBytes: 16_777_216)
+        // "<commit> <branch>", one per line
+        return packed.map { String(decoding: $0, as: UTF8.self) }?.split(separator: "\n").first { $0.hasSuffix(" \(head)") }
+            .map { String($0.prefix(while: { $0 != " " })) }
+    }
+
+    /// A small file of git's without its line break; nil for a folder and for a file that is not there.
+    private static func text(_ file: URL) -> String? {
+        readPlainFile(atPath: file.path, maxBytes: 65_536).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .newlines) }
+    }
+}
+
+/// A code link's file on this Mac, and the folder that gave it.
+///
+/// Why it exists: whether the editor's line can be trusted without the kept code, and whether a whole file is another
+/// version than the link's, follow from the folder. Made by {@link CodeLink.localSource}; read by {@link CodePreviews}.
+struct CodeLinkFile: Equatable {
+    /// The file's absolute path, symlinks resolved.
+    let path: String
+    /// The checkout it lies in; nil for a `--local` file, which is held to no folder.
+    let folder: String?
+    /// True when a row of `worktrees.tsv` gave the folder: its branch has the link's commit. False for the clone, which
+    /// may be on any branch.
+    let isOnTheLinksBranch: Bool
+
+    /// Whether the folder has this commit checked out now: the lines of a link at it are then the file's own lines, unless
+    /// the file has edits that are not committed ({@link codeEditorPlace}).
+    func hasCheckedOut(_ commit: String) -> Bool { folder.flatMap(GitCheckout.init(folder:))?.commit == commit.lowercased() }
+}
+
 extension CodeLink {
-    /// The key of this link's commit in `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, the commit
-    /// in lower case as git prints it. Nil unless the ref is a full commit: a tag or a branch moves, so no
-    /// worktree stands for it.
-    private var worktreeKey: String? {
-        guard ref.utf8.count == 40, ref.utf8.allSatisfy({ hexValue($0) != nil }) else { return nil }
-        return "\(owner)/\(repo)@\(ref.lowercased())"
+    /// This link's commit, in lower case as git prints it. Nil unless the ref is a full commit: a tag or a branch
+    /// moves, so no checkout stands for it.
+    private var commit: String? {
+        ref.utf8.count == 40 && ref.utf8.allSatisfy({ hexValue($0) != nil }) ? ref.lowercased() : nil
+    }
+
+    /// The path of this link's file on this Mac, or nil when it has none ({@link CodeLink.localSource}).
+    func localFile(clones: String, local: String, worktrees: String = "", own: String = "") -> String? {
+        localSource(clones: clones, local: local, worktrees: worktrees, own: own)?.path
     }
 
     /// Find the local file for the editor buttons when a preview opens, again on press, and on a click.
     ///
-    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere: the Note or
+    /// A page may name a path inside a checkout. Only dw can name a dependency elsewhere: the Note or
     /// page the link was read from first (`own`, issue 176), then the last pair given for the file (`local`). Such
     /// a row (an explicit working copy for the file) decides alone. Without one, the first folder that
-    /// gives the file decides, in this order: the folder of a linked worktree that has the link's commit
-    /// checked out (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository
-    /// (`clones.tsv`), which may be on another commit. A folder gives the file only when it is a regular
-    /// file inside the folder, symlinks resolved, that can be read, so a worktree that is gone, that lacks the
-    /// file or whose file cannot be read leaves the link the clone's file. A row's file is not asked whether it
-    /// can be read: the row decides alone, and the editor's launcher is not started for a file that cannot.
+    /// gives the file decides, in this order: the checkouts that have or hold the link's commit, as `dw` ordered them
+    /// (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository (`clones.tsv`), which may be
+    /// on another branch. A row of a checkout counts while its folder still has what the row names checked out, or the
+    /// link's own commit: a worktree that took another branch is passed over (issue 216). A folder gives the file only
+    /// when it is a regular file inside the folder, symlinks resolved, that can be read, so a worktree that is gone, that
+    /// lacks the file or whose file cannot be read leaves the link the next folder's. A `--local` file is not asked whether
+    /// it can be read: its row decides alone, and the editor's launcher is not started for a file that cannot.
     ///
     /// @param clones - The text of `explain/code/clones.tsv`: `<owner>/<repo>`, a tab and the clone's folder.
     /// @param local - The text of `explain/code/local.tsv`: the link's key, a tab and the file.
-    /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab and the worktree's folder.
-    ///   Empty when no worktree was listed.
+    /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab, a checkout's folder, a
+    ///   tab and what it has checked out ({@link GitCheckout.head}). Empty when no checkout was listed.
     /// @param own - The text of the table of the Note or page the link was read from ({@link codeLocalTable}): the
     ///   link's key, a tab and the file. Empty when that Note or page gave no pair.
-    /// @returns The file's absolute path; nil when no table has a row, or no folder gives the file.
-    func localFile(clones: String, local: String, worktrees: String = "", own: String = "") -> String? {
-        func lookup(_ rows: String, key: String) -> String? {
-            for row in rows.split(separator: "\n") {
-                let fields = row.split(separator: "\t", maxSplits: 1)
-                if fields.count == 2, fields[0] == key, fields[1].hasPrefix("/") { return String(fields[1]) }
+    /// @returns The file and its folder; nil when no table has a row, or no folder gives the file.
+    func localSource(clones: String, local: String, worktrees: String = "", own: String = "") -> CodeLinkFile? {
+        /// The fields after the key of every row with this key whose first one is an absolute path. The last field keeps its
+        /// tabs: a `--local` file can lie in a folder with one in its name
+        func rows(_ table: String, key: String, fields count: Int = 2) -> [[String]] {
+            table.split(separator: "\n").compactMap { row in
+                let fields = row.split(separator: "\t", maxSplits: count - 1).map(String.init)
+                return fields.count > 1 && fields[0] == key && fields[1].hasPrefix("/") ? Array(fields.dropFirst()) : nil
             }
-            return nil
         }
         /// The path of `target` once symlinks are resolved, when it is a regular file (and, with a `folder`, lies inside it)
         func regularFile(_ target: URL, inside folder: URL? = nil) -> String? {
@@ -371,19 +448,66 @@ extension CodeLink {
             return (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? file.path : nil
         }
 
-        if let dependency = lookup(own, key: key) ?? lookup(local, key: key) { return regularFile(URL(fileURLWithPath: dependency)) }
-        // The worktree that has the link's commit checked out holds the file the page means; the clone may be on another commit, so it is asked only when the worktree gives none
-        let folders = [worktreeKey.flatMap { lookup(worktrees, key: $0) }, lookup(clones, key: "\(owner)/\(repo)")].compactMap { $0 }
-        for folder in folders {
+        /// The link's file in a checkout, when it can be read
+        func file(in folder: String) -> String? {
             let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
-            if let file = regularFile(root.appendingPathComponent(path), inside: root), FileManager.default.isReadableFile(atPath: file) { return file }
+            return regularFile(root.appendingPathComponent(path), inside: root).flatMap { FileManager.default.isReadableFile(atPath: $0) ? $0 : nil }
         }
-        return nil
+
+        if let dependency = (rows(own, key: key) + rows(local, key: key)).first?[0] {
+            return regularFile(URL(fileURLWithPath: dependency)).map { CodeLinkFile(path: $0, folder: nil, isOnTheLinksBranch: false) }
+        }
+        // A checkout on the link's branch holds the file the page means
+        for row in commit.map({ rows(worktrees, key: "\(owner)/\(repo)@\($0)", fields: 3) }) ?? [] where row.count > 1 {
+            guard let checkout = GitCheckout(folder: row[0]), checkout.head == row[1] || checkout.commit == commit else { continue }
+            if let file = file(in: row[0]) { return CodeLinkFile(path: file, folder: row[0], isOnTheLinksBranch: true) }
+        }
+        // The clone may be on another branch: asked last
+        guard let clone = rows(clones, key: "\(owner)/\(repo)").first?[0], let file = file(in: clone) else { return nil }
+        return CodeLinkFile(path: file, folder: clone, isOnTheLinksBranch: false)
     }
 }
 
-/// Where a press should open the file. A nil result tells the Status bar to warn before
-/// opening at the linked line. A unique new location must match every linked row in full.
+/// Where an editor opens a link's file, and what the Status bar says when the reader has to know more.
+struct CodeEditorPlace: Equatable {
+    /// 1-based.
+    let line: Int
+    /// nil when the place is the link's.
+    let notice: String?
+}
+
+/// Decide where a press on an editor button or a click opens a link's file.
+///
+/// Why it exists: the file on this Mac can be another version than the link's. The linked rows are looked for in it, and the
+/// Status bar warns when they are not found. Without the code `dw` keeps there is nothing to look for: the link's own line is
+/// taken without a word in a folder that has the link's commit checked out, and is a guess in any other (issue 215). Edits of
+/// the file that are not committed can move the rows there too, and nothing says so: the HUD runs no git, and git's own files
+/// name the commit and not what was edited since. It lasts until `dw` has kept the code, and for good for a file it does not
+/// keep (over 1 MB). A link to a whole file names no rows, so another version would open without a word: it is compared whole,
+/// and the Status bar says so too when there is nothing to compare, unless its folder is on the link's branch, where a later
+/// version is what the reader works on (issue 216). Called by {@link CodePreviews.openEditor}.
+///
+/// @param kept - The file's text at the link's commit, as `dw` kept it; nil when it kept none.
+/// @param lines - The link's own lines; nil when it names none.
+/// @param local - The text of the file on this Mac; nil when it is too large to compare or no text.
+/// @param isAtTheLinksCommit - True when the folder has the link's commit checked out now ({@link CodeLinkFile.hasCheckedOut}).
+/// @param mayBeAnotherBranch - True for a file from the clone, which may be on any branch; false for one from a checkout on
+///   the link's branch and for a `--local` file.
+/// @returns The line the rows moved to, else the link's own first line, else 1.
+func codeEditorPlace(kept: String?, lines: ClosedRange<Int>?, local: String?, isAtTheLinksCommit: Bool, mayBeAnotherBranch: Bool) -> CodeEditorPlace {
+    guard let lines else {
+        func withoutCarriageReturns(_ text: String) -> String { text.replacingOccurrences(of: "\r\n", with: "\n") }
+        guard mayBeAnotherBranch else { return CodeEditorPlace(line: 1, notice: nil) }
+        guard let kept, let local else { return CodeEditorPlace(line: 1, notice: isAtTheLinksCommit ? nil : NavigationRule.versionUnconfirmed) }
+        return CodeEditorPlace(line: 1, notice: withoutCarriageReturns(kept) == withoutCarriageReturns(local) ? nil : NavigationRule.anotherVersion)
+    }
+    if let kept, let local, let line = codeEditorLine(text: kept, lines: lines, local: local) { return CodeEditorPlace(line: line, notice: nil) }
+    if kept == nil, isAtTheLinksCommit { return CodeEditorPlace(line: lines.lowerBound, notice: nil) }
+    return CodeEditorPlace(line: lines.lowerBound, notice: NavigationRule.lineUnconfirmed("\(lines.lowerBound)"))
+}
+
+/// The line linked rows have in the file on this Mac: the link's own while they still match there, else the one place where
+/// all of them stand in full. Nil when there is none, or more than one. Called by {@link codeEditorPlace}.
 func codeEditorLine(text: String, lines: ClosedRange<Int>?, local: String) -> Int? {
     guard let lines else { return 1 }
     guard lines.upperBound <= codeLineCount(text),
@@ -567,8 +691,10 @@ func codeLineCount(_ text: String) -> Int {
 /// The two rows a preview shows in place of code it cannot show, and the row over code whose linked
 /// lines are not in the file.
 enum CodePreviewNotice {
-    /// The second row of every notice: the link itself still works.
-    static let second = "リンクをクリックすると GitHub で開きます"
+    /// The second row of every notice: what a click on the link does now.
+    ///
+    /// @param editor - The editor the click opens ({@link codeLinkClickEditor}); nil when it opens GitHub.
+    static func second(editor: CodeEditor?) -> String { "リンクをクリックすると \(editor?.name ?? "GitHub") で開きます" }
 
     /// The first row.
     ///
@@ -582,15 +708,10 @@ enum CodePreviewNotice {
         case "too-large": return "ファイルが大きいため表示しません（1 MB 超）"
         case "empty": return "このファイルは空です"
         case "binary", "not-utf8": return "テキストとして読めないファイルのため表示しません"
-        default: return "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"
+        // The commit's code: the clone can have the file at another commit, and the second row then names the editor that opens it
+        default: return "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"
         }
     }
-
-    /// True when the code may still arrive: `dw` was still reading when the reader came to the link,
-    /// or a later `dw explain` reads the file after all.
-    ///
-    /// @param status - The entry's status; nil when there is no entry.
-    static func mayArrive(status: String?) -> Bool { status == nil || status == "unread" }
 
     /// The row over the code when the linked lines are past the end of the file.
     ///
@@ -647,18 +768,27 @@ enum CodePreviewStep: Equatable {
 /// Why it exists: the preview follows where the pointer rests, and that must be answerable without
 /// a screen or a clock ("the pointer left 0.37 s ago: is it still there?"). A link's preview shows
 /// once per stay on the link, so a preview the reader closed does not come back under a pointer
-/// that never left. Owned by {@link CodePreviews}, which calls {@link CodePreviewHover.step} on the
-/// HUD's fast timer; hud-tests/unit holds each row of the table in the spec.
+/// that never left, and none comes after the reader pressed the link. Owned by {@link CodePreviews}, which calls
+/// {@link CodePreviewHover.step} on the HUD's fast timer; hud-tests/unit holds each row of the table in the spec.
 struct CodePreviewHover {
     /// The code link the pointer is on, and since when (nil: it is on none).
     private var candidate: CodeLink?
     private var candidateSince: TimeInterval = 0
     /// True once the candidate's preview was asked for: not again until the pointer left the link.
     private var hasShown = false
+    /// The link the reader pressed, until a tick finds the pointer off it: it shows no preview.
+    private var pressed: CodeLink?
     /// Where the pointer was at the previous tick.
     private var lastPoint: CGPoint?
     /// Since when the pointer has been still outside the link and the preview (nil: it is on one of them).
     private var stillSince: TimeInterval?
+
+    /// The reader pressed this link: they are on their way to its file, so its preview stays away until the pointer
+    /// has left the link and comes back, whether or not the pointer rested on the link before (issue 218). A preview of
+    /// the link closes at the next tick: it can have opened between the mouse-down, which closes the one that is open
+    /// ({@link CodePreviews.mouseDown}), and the page's message. Called by {@link CodePreviews.linkChanged} for a press the
+    /// page reports.
+    mutating func press(_ link: CodeLink) { pressed = link }
 
     /// One tick.
     ///
@@ -683,6 +813,8 @@ struct CodePreviewHover {
             candidate = nil
             return .none
         }
+        if let pressed, unpinned?.1 == pressed { return .closeUnpinned }
+        if link?.0 != pressed { pressed = nil }
         if let (onLink, anchor) = link {
             // Another link (or the same one again after the pointer left it): its wait starts over
             if candidate != onLink {
@@ -692,7 +824,7 @@ struct CodePreviewHover {
             }
             // A preview that shows this file with these lines is there already: no second copy
             let isShown = unpinned?.1 == onLink || pinned.contains(onLink)
-            if !hasShown, !isShown, CodePreviewTiming.milliseconds(from: candidateSince, to: now) >= Int(CodePreviewTiming.dwell * 1000) {
+            if !hasShown, !isShown, onLink != pressed, CodePreviewTiming.milliseconds(from: candidateSince, to: now) >= Int(CodePreviewTiming.dwell * 1000) {
                 hasShown = true
                 stillSince = nil
                 return .show(onLink, anchor: anchor)

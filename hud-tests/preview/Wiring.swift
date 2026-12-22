@@ -157,6 +157,8 @@ final class PreviewCheck {
         keepsClearOfTheBar()
         // The reading panels around the previews (Panels.swift: W50 to W56)
         readingPanels()
+        // A click on a code link: what it opens and when (Clicking.swift: W71 to W75)
+        clicksOnCodeLinks()
         // A press on an editor button, with a stand-in editor the check starts (EditorButton.swift: W70)
         pressesTheEditorButton()
         // Last: it clears the explainer's pages and writes them back
@@ -700,12 +702,12 @@ final class PreviewCheck {
                 (Fixture.status("empty"), "このファイルは空です"),
                 (Fixture.status("binary"), "テキストとして読めないファイルのため表示しません"),
                 (Fixture.status("not-utf8"), "テキストとして読めないファイルのため表示しません"),
-                (Fixture.status("unread"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                (Fixture.status("unread"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
                 // The index says the file was kept; the file it names is gone, has no bytes, has one byte over 1 MiB, or is Latin-1
-                (Fixture.status("ok-file-gone"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
-                (Fixture.status("ok-file-empty"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
-                (Fixture.status("ok-file-over-limit"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
-                (Fixture.status("ok-file-not-utf8"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                (Fixture.status("ok-file-gone"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
+                (Fixture.status("ok-file-empty"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
+                (Fixture.status("ok-file-over-limit"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
+                (Fixture.status("ok-file-not-utf8"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
             ]
             for (link, says) in cases {
                 // Act
@@ -926,11 +928,12 @@ final class PreviewCheck {
             // Arrange: a kept file of two lines, the first with a token-shaped value
             startOver()
             let kept = "const key = \"ghp_\(String(repeating: "a1B2c3D4", count: 5))\"\nsend(key)\n"
-            let file = "\(explainDir)/code/files/0010.txt", indexPath = "\(explainDir)/code/index.json"
+            // A number of its own: dw's explain_code took the first free ones for acme/tree (scripts/hud-preview-check)
+            let file = "\(explainDir)/code/files/0057.txt", indexPath = "\(explainDir)/code/index.json"
             try? kept.write(toFile: file, atomically: true, encoding: .utf8)
             if let data = FileManager.default.contents(atPath: indexPath), var index = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                var files = index["files"] as? [String: Any] {
-                files["acme/shop@\(Fixture.commit):src/status/kept-as-it-is.ts"] = ["status": "ok", "file": "0010.txt", "lines": 2, "bytes": kept.utf8.count, "source": "gh"]
+                files["acme/shop@\(Fixture.commit):src/status/kept-as-it-is.ts"] = ["status": "ok", "file": "0057.txt", "lines": 2, "bytes": kept.utf8.count, "source": "gh"]
                 index["files"] = files
                 try? JSONSerialization.data(withJSONObject: index).write(to: URL(fileURLWithPath: indexPath), options: .atomic)
             }
@@ -1287,9 +1290,9 @@ final class PreviewCheck {
             startOver()
             let wired = explainer.onCodeLink
             var handed: [String] = []
-            explainer.onCodeLink = { href, box, values, source in
+            explainer.onCodeLink = { href, box, values, source, pressed in
                 handed.append("\(href ?? "no link") \(box)")
-                wired?(href, box, values, source)
+                wired?(href, box, values, source, pressed)
             }
             // Act: the page posts Board.tsx#L289-L307 with a top and a height at the end of the number range
             explainer.evaluate("""
@@ -1431,7 +1434,7 @@ final class PreviewCheck {
             let link = CodeLink(owner: "acme", repo: "shop", ref: Fixture.commit, path: "src/board/Card.tsx", lines: 1...2)
             let frame = NSRect(x: visible.minX + 40, y: visible.minY + 40, width: 420, height: 120)
             let content = CodePreviewContent(link: link, anchor: frame, text: "const a = 1\nconst b = 2\n", open: 1...2, marked: 1...2,
-                                             notice: nil, note: nil, isValuesNote: false, values: [:], valueSource: nil, mayArrive: false)
+                                             notice: nil, note: nil, isValuesNote: false, values: [:], valueSource: nil)
             // Act: load fails with code.html missing
             probe.present(content, at: frame, forward: false)
             let closedOnFailure = reach(within: 5) { closes == 1 && !probe.panel.isVisible && probe.content == nil }

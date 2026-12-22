@@ -36,7 +36,7 @@ func navigationTests(_ report: TestReport) {
     }
     // Value: protects=Note Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U450", "every Note state gives its place and next move") { expect in
-        verify(.note, "shown stepper stepperEarlier stepperSelectionElsewhere stepperFolded stepperExpanded folded understood cut codeLink editorLocationUnconfirmed codeLinkUnverified", &expect)
+        verify(.note, "shown stepper stepperEarlier stepperSelectionElsewhere stepperFolded stepperExpanded folded understood cut codeLink editorLocationUnconfirmed editorFileOfAnotherVersion editorFileUnconfirmed codeLinkUnverified", &expect)
     }
     // Value: protects=Prompt card Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U451", "every Prompt card state gives its place and next move") { expect in

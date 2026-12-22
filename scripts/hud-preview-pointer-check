@@ -11,12 +11,13 @@
 # HUD with code previews for about a minute; it is not run by scripts/check --screen. Run it only
 # while hands are off the Mac, or inside a macOS VM. The user's clipboard items and pointer position
 # are saved before the run and restored afterwards.
-# references/developing.md, "Checks for the code preview", says what P1 to P4, P15, P20 and S0 to S5 / N0 to N5 cover.
+# references/developing.md, "Checks for the code preview", says what P1 to P4, P15, P20 to P22 and S0 to S5 / N0 to N5 cover.
 # P20 is the case that clicks a code link with the real pointer, in an Explainer page and in a Note, and wants the
 # editor started: a real click begins with the mouse-down that the HUD hears first. scripts/hud-preview-check clicks
 # with the page's own click() after calling CodePreviews.mouseDown() itself (W68, W48), so the window server's
-# mouse-down is no part of it. In this check the editor launcher and the browser openers only record what they are
-# asked: no editor starts and no browser opens.
+# mouse-down is no part of it. P21 and P22 click a link that a scroll, a page load or a new Note brought under the
+# pointer, with no move before the click. In this check the editor launcher and the browser openers only record what they
+# are asked: no editor starts and no browser opens.
 #
 # Usage: scripts/hud-preview-pointer-check [--captures] [--keep]
 #          --captures    also save pictures of the preview's own window (screencapture -l <id>, only
