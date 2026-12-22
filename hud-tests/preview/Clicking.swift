@@ -238,14 +238,16 @@ extension PreviewCheck {
             let withFileAgain = reach(within: 3) { hint(open) == editor }
             let hintWithFileAgain = hint(open)
             let buttonsWithFile = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
-            // Act: WebStorm, which comes first in the list, starts; then PhpStorm quits, and the row still names WebStorm
-            let webStorm = "リンクをクリックすると WebStorm で開きます", webStormApp = (bundleID: "com.jetbrains.WebStorm", icon: { nil as NSImage? })
-            previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil }), webStormApp] }
-            let withTwoEditors = reach(within: 3) { hint(open) == webStorm }
+            // Act: WebStorm starts too; then the editor the row does not name quits. Which of the two that is depends on the
+            // editor last in front on this machine, so the order is asked for (U480 holds it)
+            let both = ["com.jetbrains.PhpStorm", "com.jetbrains.WebStorm"], order = CodeEditor.running(both, last: lastCodeEditor)
+            let named = "リンクをクリックすると \(order[0].name) で開きます"
+            previews.runningApps = { both.map { ($0, { nil }) } }
+            let withTwoEditors = reach(within: 3) { hint(open) == named && open?.editorRow.arrangedSubviews.count == 2 }
             let buttonsOfTwo = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
-            previews.runningApps = { [webStormApp] }
-            let withoutPhpStorm = reach(within: 3) { open?.editorRow.arrangedSubviews.count == 1 }
-            let buttonsOfOne = open?.editorRow.arrangedSubviews.compactMap(\.toolTip), hintWithoutPhpStorm = hint(open)
+            previews.runningApps = { [(order[0].bundleID, { nil })] }
+            let withOneEditor = reach(within: 3) { open?.editorRow.arrangedSubviews.count == 1 }
+            let buttonsOfOne = open?.editorRow.arrangedSubviews.compactMap(\.toolTip), hintOfOne = hint(open)
             previews.runningApps = { [] }
             let withoutEditor = reach(within: 3) { hint(open) == github }
             let hintWithoutEditor = hint(open)
@@ -264,10 +266,10 @@ extension PreviewCheck {
             expect.equal(buttonsWithoutFile, 0, "editor buttons of that preview without the file")
             expect.isTrue(withFileAgain, found: "the open notice says \(hintWithFileAgain ?? "nothing")", expected: "PhpStorm once the row is there again")
             expect.equal(buttonsWithFile, ["PhpStorm で開く"], "editor buttons of that preview with the file again")
-            expect.equal(withTwoEditors, true, "the open notice names WebStorm once that runs too")
-            expect.equal(buttonsOfTwo, ["WebStorm で開く", "PhpStorm で開く"], "editor buttons of that preview with both editors")
-            expect.equal([withoutPhpStorm, hintWithoutPhpStorm == webStorm], [true, true], "PhpStorm's button goes once it quit, under the same row")
-            expect.equal(buttonsOfOne, ["WebStorm で開く"], "editor buttons of that preview without PhpStorm")
+            expect.equal(withTwoEditors, true, "the open notice names \(order[0].name) and has two buttons once WebStorm runs too")
+            expect.equal(buttonsOfTwo, order.map { "\($0.name) で開く" }, "editor buttons of that preview with both editors")
+            expect.equal([withOneEditor, hintOfOne == named], [true, true], "the button of \(order[1].name) goes once it quit, under the same row")
+            expect.equal(buttonsOfOne, ["\(order[0].name) で開く"], "editor buttons of that preview without \(order[1].name)")
             expect.isTrue(withoutEditor, found: "the open notice says \(hintWithoutEditor ?? "nothing")", expected: "GitHub once no editor runs")
             expect.equal(stillOpen, true, "the same preview followed the pointer all the while")
             expect.equal(clickWithoutEditor, ClickResult(page: [url(later)]), "what a click did while the notice said GitHub")
