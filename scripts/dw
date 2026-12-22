@@ -4775,7 +4775,8 @@ explain_code() {
 # a scratch folder, one bulk index read, per-run budget (DW_CODE_BUDGET), and the reading itself. ORIGIN (third
 # argument) is the Note (note-<id>) or page (page-<n>) whose --local pairs these are, and its table takes them, or
 # goes when it gave none; without one (a rebuild, a restore, a page's read) the tables stay as they are. With a fourth
-# argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page
+# argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page, and dw note
+# a Note's before the Note is in place
 explain_code_run() {
   local n="$1" md="$2" origin="${3:-}" mode="${4:-}" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need deadline
   # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
@@ -5702,6 +5703,10 @@ cmd_note() {
   if [ -n "${DW_WAIT_OWNER:-}" ]; then
     prepared_step_status || { local cancelled=$?; rm -f "$page.part" "$json.part"; release_lock 5; return "$cancelled"; }
   fi
+  # The Note's --local pairs are kept before the Note is in place, as dw explain keeps a page's before it lists the page: a
+  # click on a dependency link opens the file this Note gave from its first moment on, and no earlier Note's copy (issue 215).
+  # The read of the links once the Note is shown keeps them again, and says which pair has no link
+  [ -z "$code_locals" ] || [ -z "$snapshot_gen" ] || CODE_GEN_ASKED="$snapshot_gen" explain_code note "$md" "note-$id" pairs 2>/dev/null
   # From the run's write until the Note that counts the step is in place, TERM, INT and HUP are ignored, as record_page
   # does for its renames: the watcher of a prepared Note sends its group TERM once the wait is gone, and Stop does, and a
   # Note ended in between would leave a run that counts a step no Note shows (issue 172). Nothing slow belongs in
