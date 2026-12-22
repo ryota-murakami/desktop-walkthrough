@@ -773,7 +773,8 @@
       "$DW wait-user --wait --until-answered --then explain page3.md",
       "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered --then explain page3.md",
       "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered",
-      "1. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md"
+      "1. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md",
+      "TEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md"
     ]
   },
   {
@@ -792,7 +793,8 @@
       "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md",
       "$DW wait-user --wait --until-answered --then explain page3.md",
       "$DW gate\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered --then explain page3.md",
-      "1. $DW gate\n2. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n3. $DW wait-user --wait --until-answered\n4. $DW explain page3.md"
+      "1. $DW gate\n2. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n3. $DW wait-user --wait --until-answered\n4. $DW explain page3.md",
+      "$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md"
     ]
   }
 ]
