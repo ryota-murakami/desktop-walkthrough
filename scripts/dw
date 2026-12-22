@@ -2604,7 +2604,7 @@ take_ask_answer() {
         exit 0
       fi
       run_prepared_step "${next_step[@]}" || exit $?
-      [ -z "$after_playground" ] || echo "↩ Playground came first: the page is shown. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct this page with --page <n> if it is wrong now."
+      [ -z "$after_playground" ] || echo "↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now."
       exit 0
     fi
     exit 0
