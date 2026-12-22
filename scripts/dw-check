@@ -3020,7 +3020,7 @@ printf '%s' "$table_quit" > "$scratch/table-let-go/owner.pid"
 CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-let-go" in_dw another_session_table sess-b
 table_let_go=$(table_taken "$out")
 # Assert: the reads, and the calls that end, in the order of the words
-if [ "$table_let_go" = 'explain --progress,note --clear,note --clear n-1,debug status,debug end,debug end s,clear,end,effort,record,records,timing,handout,rules,doctor,windows,shot w-1,' ]; then
+if [ "$table_let_go" = 'explain --progress,note --clear,note --clear n-1,diff progress,debug status,debug end,debug end s,clear,end,effort,record,records,timing,handout,rules,doctor,windows,shot w-1,' ]; then
   pass "once the owner's Claude Code has quit, another session may run the commands that read and each form of a call that ends the walkthrough, and nothing else"
 else
   fail "what another session may run once the owner's Claude Code has quit: taken '$table_let_go'"
