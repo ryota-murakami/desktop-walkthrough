@@ -1420,7 +1420,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         if notchRects().isEmpty {
             label.hole = nil
         } else {
-            label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects())
+            label.hole = NotchBandRule.hole(text: screenRect(of: label), cover: textCover(), hardwareNotches: notchRects(),
+                                            plainOutsideNotch: false)
         }
         updateWholeLine()
         settingsButton.isActive = settingsCard.isOpen

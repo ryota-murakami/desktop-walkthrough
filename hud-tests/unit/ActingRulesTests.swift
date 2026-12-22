@@ -973,7 +973,7 @@ func notchHoleTests(_ report: TestReport) {
     }
 }
 
-/// U371: a window hanging from the notch, and the hole it forces (`NotchBandRule`).
+/// U371 and U505: a window hanging from the notch, and the hole it forces (`NotchBandRule`).
 func notchBandTests(_ report: TestReport) {
     // Value: protects=issue 125: the status line stays clear of a window another app has drawn across the notch,
     //   measured from that window and not from a fixed width, and a narrow bar behind the window keeps today's hole;
@@ -1008,8 +1008,8 @@ func notchBandTests(_ report: TestReport) {
             window(CGRect(x: 800, y: 910, width: 500, height: 207)),
             bar,
         ], hudPid: hudPid)
-        let wideHole = NotchBandRule.hole(text: wide, cover: front, hardwareNotches: [notch])
-        let narrowHole = NotchBandRule.hole(text: narrow, cover: front, hardwareNotches: [notch])
+        let wideHole = NotchBandRule.hole(text: wide, cover: front, hardwareNotches: [notch], plainOutsideNotch: true)
+        let narrowHole = NotchBandRule.hole(text: narrow, cover: front, hardwareNotches: [notch], plainOutsideNotch: true)
         let hardware = ActingRule.notchHole(text: narrow, notches: [notch])
         // Assert
         expect.equal(none, nil, "no window")
@@ -1023,5 +1023,37 @@ func notchBandTests(_ report: TestReport) {
         expect.equal(wide.minX + (wideHole?.minX ?? 0), 510, "the wide line's hole starts 10 pt before the window")
         expect.equal(wide.minX + (wideHole?.maxX ?? 0), 1218, "the wide line's hole ends 10 pt after the window")
         expect.equal(narrowHole, hardware, "a narrow line behind the window keeps the hardware notch")
+    }
+
+    // Value: protects=issue 227: under the menu bar, clear of the notch, the sentence uses the whole width of the label
+    //   although another app's window reaches down over it, and the setting off gives issue 125's gap back;
+    //   fails_when=that window still cuts the sentence with the setting on, the setting off leaves text under the
+    //   window, or the setting changes a bar that crosses the notch or a display without one;
+    //   why_new=U371 has the bar in the notch's row alone;
+    //   seam=rectangles as numbers, measured on this Mac on 2026-12-22 and turned to AppKit's bottom-left origin;
+    //   no_claim=the switch in the settings card and the drawn sentence (W301)
+    report.test("U505", "a sentence clear of the notch has no gap, one with the setting off keeps the window's gap, and one that crosses the notch keeps it either way") { expect in
+        // Arrange: the notch, the window at 520 to 1208, and the label of a bar at 0 to 1482, 33 to 66 pt from the top
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let notch = CGRect(x: 771.5, y: 1085, width: 185, height: 32)
+        let windows = [
+            NotchBandRule.Window(pid: 7, rect: CGRect(x: 520, y: 910, width: 688, height: 207), isBar: false),
+            NotchBandRule.Window(pid: 42, rect: CGRect(x: 0, y: 1051, width: 1482, height: 33), isBar: true),
+        ]
+        let underMenuBar = CGRect(x: 38, y: 1051, width: 1022, height: 33)
+        let besideNotch = CGRect(x: 38, y: 1084, width: 1022, height: 33)
+        /// The gap from its left to its right end, in screen points; nil for a sentence without one.
+        func gap(_ text: CGRect, notch: CGRect?, plain: Bool) -> [CGFloat]? {
+            NotchBandRule.hole(text: text, cover: NotchBandRule.cover(notch: notch, screen: screen, windows: windows, hudPid: 42),
+                               hardwareNotches: notch.map { [$0] } ?? [], plainOutsideNotch: plain)
+                .map { [text.minX + $0.minX, text.minX + $0.maxX] }
+        }
+        // Act and assert
+        expect.equal(gap(underMenuBar, notch: notch, plain: true), nil, "under the menu bar, setting on")
+        expect.equal(gap(underMenuBar, notch: notch, plain: false), [510, 1218], "under the menu bar, setting off")
+        expect.equal(gap(besideNotch, notch: notch, plain: true), [510, 1218], "across the notch, setting on")
+        expect.equal(gap(besideNotch, notch: notch, plain: false), [510, 1218], "across the notch, setting off")
+        expect.equal(gap(underMenuBar, notch: nil, plain: true), nil, "a display without a notch, setting on")
+        expect.equal(gap(underMenuBar, notch: nil, plain: false), nil, "a display without a notch, setting off")
     }
 }

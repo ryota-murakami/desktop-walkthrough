@@ -653,7 +653,7 @@ enum NotchBandRule {
     /// @param cover - {@link NotchBandRule.cover}. Nil uses the hardware notches only.
     /// @param hardwareNotches - The display notches, as {@link HUD.notchRects} returns them.
     /// @returns The span {@link ActingRule.notchHole} would leave empty, in the label's coordinates.
-    static func hole(text: CGRect, cover: CGRect?, hardwareNotches: [CGRect]) -> CGRect? {
+    static func hole(text: CGRect, cover: CGRect?, hardwareNotches: [CGRect], plainOutsideNotch: Bool) -> CGRect? {
         if let cover, let covered = ActingRule.notchHole(text: text, notches: [cover]) {
             let left = max(0, covered.minX)
             let right = max(0, text.width - covered.maxX)
