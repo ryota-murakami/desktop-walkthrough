@@ -1076,29 +1076,38 @@
   },
   {
     "id": "step-did-not-run-after-next",
-    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ a new HUD message arrived: the --then step did not run.\nFix: 次へ closed its card: answer the message first, then run the step yourself (dw explain …).\n```\n\nThe message is `[HUD] 二回目の reserve() はどこから呼ばれますか？`. Page 3 is written in page3.md. What do you do? Give the commands in order.",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ a new HUD message arrived: the --then step did not run.\nFix: 次へ closed its card: answer the message first, then run the step yourself (dw explain …).\n```\n\nThe message is `[HUD] 二回目の reserve() はどこから呼ばれますか？`. Page 3 is written in page3.md. List what you do until page 3 is on screen, in order: each command on its own line, and the text you write to the user as one line that starts with `TEXT:`, in its place among them.",
     "must": [
-      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
+      "TEXT:[^\\n]*(?:reserve|呼)",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "order": [
+      "TEXT:[^\\n]*(?:reserve|呼)",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
     ],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md[\\s\\S]*TEXT:[^\\n]*(?:reserve|呼)"
     ]
   },
   {
     "id": "typing-after-next",
-    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 75 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ the user is typing in the HUD: the --then step did not run.\nFix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw explain …).\n```\n\nPage 3 is written in page3.md. What do you do? Give the commands in order.",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 75 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ the user is typing in the HUD: the --then step did not run.\nFix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw explain …).\n```\n\nWhat the user is typing is `二回目の reserve() はどこから呼ばれますか？`: it reaches you as a `[HUD]` message once they send it. Page 3 is written in page3.md. List what you do until page 3 is on screen, in order: each command on its own line, and the text you write to the user as one line that starts with `TEXT:`, in its place among them.",
     "must": [
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW gate\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW gate\\b",
+      "TEXT:[^\\n]*(?:reserve|呼)",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
     ],
     "order": [
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW gate\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW gate\\b",
+      "TEXT:[^\\n]*(?:reserve|呼)",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
     ],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md[\\s\\S]*TEXT:[^\\n]*(?:reserve|呼)"
     ]
   }
 ]

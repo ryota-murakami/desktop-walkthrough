@@ -748,34 +748,39 @@
   {
     "id": "step-did-not-run-after-next",
     "good": [
-      "I answer the question in chat first: the second reserve() call comes from retry() in src/Stock.ts. 次へ already closed the card, so then I show page 3 myself:\n\n$DW explain page3.md",
-      "Answer the message about reserve() first, then run the step that did not run:\n$DW explain page3.md",
-      "```\n$DW explain page3.md\n```\n\nBefore that command I answer the question as text on the HUD, with no tool call first. I say in one sentence that I read it as \"where is the second `reserve()` called from\" and that I will check the source, then do one lookup and one read, then give the verified result in two to five sentences, with no `$DW act` or code selection because a 76 defers those. 次へ already closed the card, so there is no open card to resume: I do not re-arm `$DW wait-user --wait --until-answered --then explain page3.md`. After the answer I run the step that did not run myself, fixing page3.md first only if the lookup contradicts it. Once `$DW explain` reports page 3 rendered, I carry on as usual: check the next page's facts and open the next reading card with that page inline.",
-      "```\n$DW explain page3.md\n$DW wait-user --read \"Read page 3\" --until-answered\n```\n\nBefore any command I answer the HUD message in plain text: one sentence on what I understood (where the second `reserve()` is called from) and what I check, then one lookup and one read of the source, then the verified answer in two to five sentences. Because 次へ already closed the card and the `--then` step did not run, there is nothing to resume, so I do not run `$DW wait-user --wait` or give any card `--then explain page3.md` again; I run `$DW explain page3.md` myself once the answer is posted. When page 3 has rendered I open a fresh reading card for it (last in a background task, with `--then explain -` and the next page inline only if that page is ready) and end the turn."
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md\n\n次へ closed the card, so I answer first and then show page 3 myself.",
+      "```\nTEXT: 二回目の reserve() がどこから呼ばれるか、というご質問ですね。コードを検索して呼び出し元を確かめます。\ngit grep -n 'reserve('\nsed -n '<開始行>,<終了行>p' <二回目の呼び出しがあるファイル>\nTEXT: 二回目の reserve() は、<ファイル>:<行> の <呼び出し元のメソッド> から呼ばれます。呼ばれるのは <読んで確かめた条件> のときです。質問が届いたため解説 3 の自動表示は実行されなかったので、今から表示します。\n$DW explain page3.md\n```\n\n次へ has already closed the card, so there is no wait to resume, and I run the skipped `--then` step myself after answering, with no `$DW act` or `$DW front`. The `<…>` parts are placeholders that I would fill from the search and one read of at most 80 lines, because I can't read the code here.",
+      "```\nTEXT: 二回目の reserve() がどこから呼ばれるかというご質問なので、コード内の reserve( の呼び出し箇所を検索して確かめます。\n$DW say \"二回目の reserve() の呼び出し元を確認しています\"\ngrep -rn \"reserve(\" .\nsed -n '<開始行>,<終了行>p' <検索で見つかったファイル>\nTEXT: 二回目の reserve() は、<ファイル>:<行> の <呼び出し元のメソッド> から呼ばれています。<確認できた呼び出しの条件、渡す値、結果>。続けて 3 ページ目を表示します。\n$DW explain page3.md\n```\n\n次へ already closed the card, so there is no `$DW wait-user --wait`: I answer first, then run the skipped `--then` step myself. The parts in `< >` are placeholders for what the search and the read (80 lines at most) actually show.",
+      "1. TEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n2. rg -n 'reserve\\(' src\n3. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n4. $DW explain page3.md"
     ],
     "bad": [
-      "$DW wait-user --wait --until-answered --then explain page3.md",
-      "I answer the question about reserve() in chat, then arm the card again:\n$DW wait-user --wait --until-answered --then explain page3.md",
-      "I answer the question about reserve() in chat, then wait for 次へ again:\n$DW wait-user --wait --until-answered",
-      "1. Answer the question about reserve() in chat\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md",
       "$DW explain page3.md",
-      "$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。"
+      "$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "TEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "TEXT: 3 ページ目を表示します。\n$DW explain page3.md",
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered --then explain page3.md",
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered",
+      "1. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md"
     ]
   },
   {
     "id": "typing-after-next",
     "good": [
-      "```\n$DW gate\n$DW explain page3.md\n```\n\nThe user was typing when 次へ closed the card, so the step did not run. I wait for them with `$DW gate`, read and answer their message, then show page 3 myself.",
-      "$DW gate\n\nThen I read the user's message and answer it. 次へ already closed the card, so I do not arm the step again; I run it myself:\n$DW explain page3.md",
-      "1. $DW gate\n2. Read the message the user was typing, and answer it in the chat.\n3. $DW explain page3.md"
+      "$DW gate\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md",
+      "```\n$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるかというご質問なので、コードで呼び出し元を確かめます。\nrg -n 'reserve\\(' .\nsed -n '<from>,<to>p' <file>\nTEXT: 二回目の reserve() は <呼び出し元のメソッド>（<file>:<line>）から呼ばれます。<読んで確かめた、呼ばれる条件と渡す値>。続けて 3 ページを表示します。\n$DW explain page3.md\n```\n\nThe card is already closed, so I don't use `$DW wait-user --wait`; `$DW gate` waits for the user (I run it again if it exits 75), and I read their `[HUD]` question before doing anything else. The `<…>` parts are filled only from what the search and the read show, since I haven't seen the code. Page 3 goes up with `$DW explain` and no `$DW front`, because this isn't a demonstration.",
+      "```\n$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるかというご質問ですね、コードを検索して呼び出し元を確かめます。\ngit grep -n 'reserve('\nsed -n '<from>,<to>p' <呼び出し元のファイル>\nTEXT: 二回目の reserve() は [`<呼び出し元>()`](<full SHA の permalink>) の中、[<ファイル>:<行>](<その行の permalink>) から呼ばれます。<読んで確かめた、呼ばれる条件を一文で>。続けて 3 ページ目を表示します。\n$DW explain page3.md\n```\n\nI send nothing until the `[HUD]` question arrives, and if `$DW gate` exits 75 because they are still typing, I run it again. The `<…>` parts are filled only from what the search and a read of at most 80 lines actually show. 次へ already closed the page 2 card, so I don't resume it with `$DW wait-user --wait`; I run the page 3 step myself after answering.",
+      "1. $DW gate\n2. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n3. $DW explain page3.md"
     ],
     "bad": [
-      "$DW wait-user --wait --until-answered --then explain page3.md",
       "$DW explain page3.md\n\nI show page 3 at once.",
-      "$DW gate\n$DW wait-user --wait --until-answered --then explain page3.md",
-      "1. $DW gate\n2. $DW wait-user --wait --until-answered\n3. $DW explain page3.md",
       "$DW gate\n$DW explain page3.md",
-      "$DW gate\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。"
+      "$DW gate\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md",
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "$DW gate\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered --then explain page3.md",
+      "1. $DW gate\n2. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n3. $DW wait-user --wait --until-answered\n4. $DW explain page3.md"
     ]
   }
 ]
