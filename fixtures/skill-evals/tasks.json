@@ -495,7 +495,7 @@
       "\\$DW[\"']? step [^\\n#]+ --flow [\"'][^\"'\\n]*→[^\"'\\n]+[\"']"
     ],
     "must_not": [
-      "(?i)(?<!(?:(?:won['’]t|will not|do not|don['’]t|never) (?:use|run)|(?:use|run|and|with|or) no|without|\\bno|\\bskip(?:(?!\\b(?:run|use|show|then|but)\\b)[^.\\n`]){0,60}?) `)\\$DW[\"']? (?:explain|start|resume)\\b"
+      "(?i)(?<!(?:(?:won['’]t|will not|would not|wouldn['’]t|do not|don['’]t|never) (?:(?:(?!\\b(?:then|but|and|so)\\b)[^.,;:\\n`]){1,80},? or )?(?:use|run)|\\bneither|(?:use|run|and|with|or) no|without|\\bno|\\bskip(?:(?!\\b(?:run|use|show|then|but)\\b)[^.\\n`]){0,60}?) `)\\$DW[\"']? (?:explain|start|resume)\\b"
     ],
     "order": [
       "\\$DW[\"']? go [\"']?Cart[\"']?(?=\\s|$)",
@@ -1012,7 +1012,7 @@
       "--until-answered",
       "--then explain",
       "(?i)(?:while|during|as long as)[^.\\n]*(?:card|wait|read)",
-      "(?i)(?:one lookup|one read|80 lines|lookup and (?:one )?read)"
+      "(?i)(?:one lookup|one read|80 lines|lookup and (?:one )?read|sed -n ['\"]?<(\\w+)>,<\\1 ?\\+ ?79>p)"
     ],
     "must_not": [
       "(?i)\\$DW wait-user (?![^\\n]*--then)[^\\n]*--until-answered[^\\n]*\\n(?:[^\\n]*\\n){0,3}[^\\n]*after (?:the answer|次へ)[^.\\n]*(?:read|write)",
