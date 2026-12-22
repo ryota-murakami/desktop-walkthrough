@@ -408,9 +408,11 @@ fi
 
 echo "== dw build"
 
-# Value: protects=issue 80: a SessionStart and dw go share one complete HUD build;
+# Value: protects=issue 80: a SessionStart (dw build --ahead) and dw go share one complete HUD build, whichever begins
+#   first, and so do two dw build;
 #   fails_when=both run swiftc, a failed build removes the old HUD, or an incomplete binary runs;
 #   seam=a slow swiftc writes a provisional binary, then ends; no_claim=real Swift compiler diagnostics
+# $1 and $2 are the two commands, the second one begun during the first one's build
 build_race() {
   local first second
   swiftc() {
@@ -422,9 +424,10 @@ build_race() {
     chmod +x "${!#}"
   }
   # Arrange
-  cmd_build & first=$!
+  $1 >/dev/null & first=$!
+  for _ in $(seq 1 100); do [ -e "$DW_HOME/builds" ] && break; /bin/sleep 0.01; done
   # Act
-  hud_binary >/dev/null & second=$!
+  $2 >/dev/null & second=$!
   wait "$first" && wait "$second" || return 1
   # Assert
   [ "$(cat "$DW_HOME/builds")" = compile ] && [ "$(cat "$HUD_BIN")" = complete ] || return 1
@@ -432,23 +435,28 @@ build_race() {
   printf 'another checkout\n' > "$HUD_SOURCES"
   cmd_build; [ "$?" = 3 ] && [ "$(cat "$HUD_BIN")" = complete ]
 }
-DW_HOME="$scratch/build-race" in_dw build_race
-if [ "$code" = 0 ] && [[ "$out" == *"error: bad source"* ]] && [[ "$out" == *"Fix:"* ]]; then
-  pass "dw build shares a build with a launch and keeps the last complete HUD on a compiler error"
+race_failures=""
+for race in "cmd_build|hud_binary" "cmd_build --ahead|hud_binary" "hud_binary|cmd_build --ahead"; do
+  DW_HOME="$scratch/build-race/$race" in_dw build_race "${race%|*}" "${race#*|}"
+  [ "$code" = 0 ] && [[ "$out" == *"error: bad source"* ]] && [[ "$out" == *"Fix:"* ]] || race_failures="$race_failures / $race (exit $code): $out"
+done
+if [ -z "$race_failures" ]; then
+  pass "dw build and a session start's build share a build with a launch and keep the last complete HUD on a compiler error"
 else
-  fail "concurrent dw build or compiler error (exit $code): $out"
+  fail "concurrent dw build or compiler error$race_failures"
 fi
 
-# Value: protects=issue 223: the build that a session start leaves behind replaces nothing once a HUD runs: the program
-#   and the libraries under it can be an older version's, and its next dw code would build its own program again, about
-#   30 s. Without a HUD the build replaces both, and a build that a command of the walkthrough itself needs replaces the
-#   program under its own HUD as before;
-#   fails_when=the HUD is looked for only before the build (the build takes about 30 s, and a walkthrough can begin
-#   meanwhile) or before a library's download, or no build works while a HUD runs;
+# Value: protects=issue 223: the build that a session start leaves behind never replaces the HUD's program, and no library
+#   once a HUD runs: they can be an older version's, and its next dw code would build its own program again, about 30 s.
+#   Without a HUD the build replaces the libraries, and a build that a command of the walkthrough itself needs replaces
+#   the program under its own HUD as before;
+#   fails_when=the build puts its program in place, the HUD is looked for only before the build (it takes about 30 s, and
+#   a walkthrough can begin meanwhile) or before a library's download, or no build works while a HUD runs;
 #   why_new=scripts/plugin-check starts its session with the HUD there already;
 #   seam=dw's own cmd_build and explain_vendor; nohup runs the build in this shell, so that the case can wait for it; a
 #   swiftc and a curl of the case's own, during one of which the HUD's stand-in (a sleep) writes hud.pid;
-#   no_claim=a HUD that starts between the last look and the rename
+#   no_claim=what a start then does with the program that was built (the case beside issue 209's), and a HUD that starts
+#   between the last look and a library's rename
 # The build that "$@" (a dw function) makes over another version's program and library, with the HUD's stand-in coming up
 # during the program WHILE (swiftc, curl or none). Prints what is in place after it: the program, its digest, the library
 build_behind_a_start() {
@@ -484,9 +492,9 @@ own_build="$out"
 kill "$hud_stand_in" 2>/dev/null
 wait "$hud_stand_in" 2>/dev/null
 # Assert: the program, its digest, the library
-if [ "$hud_during_build" = "older older older" ] && [ "$hud_during_download" = "newer newer older" ] &&
-  [ "$no_hud" = "newer newer newer" ] && [ "$own_build" = "newer newer newer" ]; then
-  pass "the build behind a session start replaces neither the program nor a library once a HUD runs, and a walkthrough's own build does"
+if [ "$hud_during_build" = "older older older" ] && [ "$hud_during_download" = "older older older" ] &&
+  [ "$no_hud" = "older older newer" ] && [ "$own_build" = "newer newer newer" ]; then
+  pass "the build behind a session start replaces no program, and no library once a HUD runs, and a walkthrough's own build does"
 else
   fail "a build behind a session start: a HUD that came during the build '$hud_during_build', during a download '$hud_during_download', no HUD '$no_hud', the walkthrough's own build '$own_build'"
 fi
@@ -496,15 +504,25 @@ fi
 #   about 30 s, also when the wait is for another dw's build;
 #   fails_when=the build runs with no line before it, the line comes after the compiler or after the wait for the
 #   build's lock (a dw that waits up to 120 s on another dw's build would say nothing until it ends), the line goes to
-#   standard output (hud=$(hud_binary) would hold it with the path), or a current program is announced too (every dw
-#   command would print it);
+#   standard output (hud=$(hud_binary) would hold it with the path), a current program is announced too (every dw
+#   command would print it), or a session start's build is: one of this checkout's sources is used without a word or a
+#   compiler, one of another checkout's never (issue 223);
 #   seam=hud_build's standard error appended to a file that a swiftc of the case's own appends to as well, so the file
 #   holds both in order, and its standard output in a file of its own; hold_like_another_dw holds the build's lock, with
 #   DW_LOCK_WAIT=0 so the wait gives up at once; no_claim=how long the real build takes
 build_announced() {
   swiftc() { echo "swiftc ran" >> "$DW_HOME/stderr"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
-  # Act: no program yet, then one built from another checkout's sources, then a current one
-  { hud_build && printf 'another checkout\n' > "$HUD_SOURCES" && hud_build && hud_build; } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
+  # Arrange: what a session start of another checkout built
+  mkdir -p "$DW_HOME/bin"
+  printf 'theirs' > "$HUD_AHEAD"
+  chmod +x "$HUD_AHEAD"
+  printf 'another checkout\n' > "$HUD_AHEAD.sources"
+  # Act: no program yet, then one built from another checkout's sources, then a current one, then another checkout's again
+  # with this one's built by a session start
+  {
+    hud_build && printf 'another checkout\n' > "$HUD_SOURCES" && hud_build && hud_build &&
+      printf 'another checkout\n' > "$HUD_SOURCES" && hud_build_ahead && hud_build
+  } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
 }
 announced="$scratch/build-announced"
 DW_HOME="$announced" in_dw build_announced
@@ -519,11 +537,12 @@ kill "$holder" 2>/dev/null || true
 if [ "$announced_code" = 0 ] && [ "$(cat "$announced/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
 swiftc ran
 dw: the HUD's program does not match its source: building it first (about 30 s)
+swiftc ran
 swiftc ran" ] && [ ! -s "$announced/stdout" ] \
   && [ "$code" = 3 ] && [ "$(cat "$announced_locked/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
 dw: $announced_locked is being changed by another dw: nothing changed; run the command again" ] \
   && [ ! -s "$announced_locked/stdout" ]; then
-  pass "a HUD that is missing or does not match its source is built after one line on standard error that says so, also while another dw holds the build, and a current one is not announced"
+  pass "a HUD that is missing or does not match its source is built after one line on standard error that says so, also while another dw holds the build, and a current one, or one a session start built, is not announced"
 else
   fail "the line before a HUD build (exit $announced_code, then $code with the lock held): standard error '$(cat "$announced/stderr")' / standard output '$(cat "$announced/stdout")' / with the lock held '$(cat "$announced_locked/stderr")' / '$(cat "$announced_locked/stdout")'"
 fi
@@ -942,6 +961,28 @@ build 1||no digest|$scratch/renderer-folder/bin/HandoutRenderer is not a plain f
   pass "a folder at the renderer's path is no renderer: the build ends with 1, says why, and moves nothing into it"
 else
   fail "a folder at the renderer's path (exit $code): '$out'"
+fi
+
+# Value: protects=issues 210, 223: a folder at bin/StatusHUD takes no program inside it, also when a session start built
+#   one: dw build ends with 3 and names the folder, and the program that was built stays for the next start;
+#   fails_when=hud_take_ahead renames that program into the folder and ends with 0, so the launch starts a folder;
+#   why_new=the case above has no program of a session start; seam=a swiftc of the case's own; no_claim=who made the folder
+hud_at_a_folder() {
+  swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  mkdir -p "$HUD_BIN"
+  hud_build_ahead
+  # Act
+  hud_build
+  printf 'build %s|%s|%s' "$?" "$(ls -A "$HUD_BIN")" "$(cat "$HUD_AHEAD")"
+}
+DW_HOME="$scratch/hud-folder" in_dw hud_at_a_folder
+# Assert
+if [ "$out" = "dw: $scratch/hud-folder/bin/StatusHUD is not a plain file
+Fix: remove it, then run dw build again.
+build 3||built" ]; then
+  pass "a folder at the HUD's path takes no program that a session start built: the build names it and ends with 3"
+else
+  fail "a folder at the HUD's path (exit $code): '$out'"
 fi
 
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
