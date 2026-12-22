@@ -1101,17 +1101,17 @@ looks_count_programs() {
   printf 'gen-looks %s sess-looks\n' "$(date +%s)" > "$DW_HOME/go-checks"
   : > "$DW_HOME/programs"
   go_notice say 2>/dev/null
-  printf '%s|' "$(sort "$DW_HOME/programs" | uniq -c | awk '{ printf "%s %s ", $2, $1 }')"
+  printf '%s|' "$(sort "$DW_HOME/programs" | uniq -c | /usr/bin/awk '{ printf "%s %s ", $2, $1 }')"
   # Act: the same command once the report is there, twice
   printf 'checks: done\n' > "$DW_HOME/go-report"
   : > "$DW_HOME/programs"
   go_notice say 2>/dev/null
   go_notice say 2>/dev/null
-  printf '%s|' "$(sort "$DW_HOME/programs" | uniq -c | awk '{ printf "%s %s ", $2, $1 }')"
+  printf '%s|' "$(sort "$DW_HOME/programs" | uniq -c | /usr/bin/awk '{ printf "%s %s ", $2, $1 }')"
   # Act: the wait for a Bridge that never answers
   : > "$DW_HOME/programs"
   wait_for_bridge sess-looks > /dev/null
-  printf '%s' "$(sort "$DW_HOME/programs" | uniq -c | awk '{ printf "%s %s ", $2, $1 }')"
+  printf '%s' "$(sort "$DW_HOME/programs" | uniq -c | /usr/bin/awk '{ printf "%s %s ", $2, $1 }')"
 }
 looks_bin="$scratch/looks-bin"
 mkdir -p "$looks_bin"
@@ -1394,8 +1394,9 @@ else
 fi
 
 # Value: protects=issue 207: a dw record of the running walkthrough that renames its Record into the name a start is
-#   switching to waits for that start (bridge.lock), so the start never records into the renamed folder, the earlier
-#   Record keeps its name and pages, and nothing is replaced; dw go goes through the last look under bridge.lock after
+#   switching to waits for that start (bridge.lock) and then names nothing, for the panel is another walkthrough's: the
+#   start never records into the renamed folder, the earlier Record keeps its name and pages, and nothing is replaced; dw
+#   go goes through the last look under bridge.lock after
 #   its build, so a journal.md removed during the build, or pages put into a new name's folder then, end it with 1
 #   before anything ends;
 #   fails_when=dw record renames under the explainer's lock alone (the start then records into the earlier Record and
@@ -1443,10 +1444,10 @@ record_during_named_start() {
 DW_HOME="$scratch/record-during-start" DW_CONFIG="$scratch/record-during-start-config" in_dw start_stand_ins record_during_named_start
 during_records="$scratch/record-during-start-config/walkthroughs"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "0 0|renamed|01-一枚目.md 02-二枚目.md sections.tsv |
+if [ "$code" = 0 ] && [ "$out" = "0 1|renamed|01-一枚目.md 02-二枚目.md sections.tsv |
 1|renamed|dw go: $during_records/running holds pages but no journal.md. Fix: put its journal.md back and run dw go 'running', or use another name.
 1|renamed|dw go: $during_records/late holds pages but no journal.md. Fix: put its journal.md back and run dw go 'late', or use another name." ]; then
-  pass "a dw record that renames the running Record into the name a start switches to waits for that start, and dw go looks at the folder again after its build"
+  pass "a dw record that renames the running Record into the name a start switches to waits for that start and names nothing, and dw go looks at the folder again after its build"
 else
   fail "dw record during a named start, and dw go after a build that changed the folder (exit $code): '$out'"
 fi
@@ -1599,8 +1600,8 @@ fi
 #   session's --then is told the walkthrough was started outside Claude Code), or goes on with the earlier owner beside
 #   the new watch.gen when the new one could not be written;
 #   seam=start_stand_ins; a printf of the case's own that looks at bridge/owner whenever it runs (the redirection of
-#   the owner's write is open by then), and an mv that fails for bridge/owner; no_claim=the Bridge's own read of the
-#   file (hooks/register.ts)
+#   the owner's write is open by then), an mv that fails for bridge/owner, and a folder of that name, which the rename
+#   would move the file into; no_claim=the Bridge's own read of the file (hooks/register.ts)
 owner_by_rename() {
   printf() {
     if [ -e "$BRIDGE/owner" ] && [ ! -s "$BRIDGE/owner" ]; then echo empty >> "$DW_HOME/owner-looks"; fi
@@ -1617,11 +1618,17 @@ owner_by_rename() {
   CLAUDE_CODE_SESSION_ID=sess-new cmd_start > /dev/null 2> "$DW_HOME/owner-err"
   builtin printf '%s|%s|%s|%s' "$?" "$([ -e "$BRIDGE/owner" ] && cat "$BRIDGE/owner" || echo 'no owner')" \
     "$([ -e "$BRIDGE/watch.gen" ] && echo watch.gen || echo 'no watch.gen')" "$(cat "$DW_HOME/owner-err")"
+  # Act: a folder has the name of the owner's file
+  mv() { command mv "$@"; }
+  rm -rf "$BRIDGE/owner" && mkdir "$BRIDGE/owner"
+  CLAUDE_CODE_SESSION_ID=sess-new cmd_start > /dev/null 2>&1
+  builtin printf '\na folder: %s|%s inside' "$?" "$(ls "$BRIDGE/owner" | wc -l | tr -d ' ')"
 }
 DW_HOME="$scratch/owner-rename" DW_CONFIG="$scratch/owner-rename-config" in_dw start_stand_ins owner_by_rename
 # Assert
 if [ "$code" = 0 ] && [ "$out" = "0|sess-new|
-1|no owner|no watch.gen|dw: the walkthrough's owner could not be written into $scratch/owner-rename/bridge/owner: nothing was started. Fix: make that folder writable, then run dw go again." ]; then
+1|no owner|no watch.gen|dw: the walkthrough's owner could not be written into $scratch/owner-rename/bridge/owner: nothing was started. Fix: remove a folder of that name, or make $scratch/owner-rename/bridge writable, then run dw go again.
+a folder: 1|0 inside" ]; then
   pass "dw go puts the new owner in place by rename, never empty, and a start whose owner cannot be put in place ends with 1 and leaves no owner"
 else
   fail "the owner's write (exit $code): '$out'"
@@ -2306,25 +2313,35 @@ fi
 #   shell, and the inner one keeps the start until its limit; seam=start_ad_session as cmd_start runs it (a background
 #   job in the case's own group), an agent-desktop of the case's own whose session start never answers; no_claim=a TERM
 #   to the whole group (the case above)
+# Value (fourth review pass of /gstack-ship): protects=issue 208: the session that start had made is ended too;
+#   fails_when=the TERM ends the processes alone: the session's cursor overlay stays on screen, and dw end has no id;
+#   why_new=the row above makes no session; seam=the same agent-desktop, which lists a session with the pid of its start
+#   and notes what was ended; no_claim=none beyond protects
 session_start_term_to_job() {
-  local job i stand_in="dw-check-session-term-job-$$"
+  local job i stand_in="dw-check-session-term-job-$$" made="$DW_HOME/made"
   agent-desktop() {
-    [ "$1 $2" = "session start" ] || return 0
-    perl -e '$0 = shift; sleep 1 while 1' "$stand_in"
+    case "$1 $2" in
+      "session start")
+        perl -e '$0 = shift; open(my $f, ">", $ARGV[0]); printf $f "run-%d-%d-0", time * 1000 + 999, $$; close $f; sleep 1 while 1' "$stand_in" "$made" ;;
+      "session list") printf '{"data":{"sessions":[{"name":"desktop-walkthrough","session_id":"%s","ended_at":null}]}}\n' "$(cat "$made")" ;;
+      "session end") printf '%s' "$AGENT_DESKTOP_SESSION" > "$DW_HOME/ended" ;;
+    esac
   }
   DW_AD_SESSION_LIMIT=10 start_ad_session > /dev/null 2>&1 &
   job=$!
-  for ((i = 0; i < 100; i++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null && break; /bin/sleep 0.05; done
+  for ((i = 0; i < 100; i++)); do [ -s "$made" ] && break; /bin/sleep 0.05; done
   # Act
   kill -TERM "$job" 2>/dev/null
   for ((i = 0; i < 60; i++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null || break; /bin/sleep 0.05; done
   printf '%s' "$(/usr/bin/pgrep -f "^$stand_in( |\$)" | wc -l | tr -d ' ')"
+  for ((i = 0; i < 100; i++)); do kill -0 "$job" 2>/dev/null || break; /bin/sleep 0.05; done
+  cmp -s "$made" "$DW_HOME/ended" && printf '|its session ended' || printf '|its session stays'
   end_processes "$job" "$stand_in"
 }
 DW_HOME="$scratch/session-term-job" in_dw session_start_term_to_job
 # Assert
-if [ "$code" = 0 ] && [ "$out" = 0 ]; then
-  pass "a TERM to start_ad_session's job ends the start's group at once"
+if [ "$code" = 0 ] && [ "$out" = "0|its session ended" ]; then
+  pass "a TERM to start_ad_session's job ends the start's group at once, and the session it had made"
 else
   fail "a TERM to start_ad_session's job (exit $code): '$out' stand-ins left after 3 s"
 fi
@@ -8525,6 +8542,10 @@ fi
 #   fails_when=a clear empties the panel and leaves the pages of the Record that was taken up: the next page is number 1
 #   and replaces its page 1 for good; or a page in that moment is shown and saved nowhere;
 #   why_new=the rows above have a page that began before the start; seam=the case above; no_claim=none beyond protects
+# Value (fourth review pass of /gstack-ship, dw record at a start): protects=issue 172: a dw record of the earlier
+#   walkthrough that waited for bridge.lock through the whole start names nothing: the Record that was taken up keeps its
+#   name; fails_when=the command renames whatever Record is being recorded once it has the lock;
+#   why_new=the rows above call dw explain; seam=the case above, its command cmd_record; no_claim=none beyond protects
 late_explain_after_start() {
   local late i when="$3"
   doctor_tools() { :; }
@@ -8548,7 +8569,11 @@ late_explain_after_start() {
       }
       hold_lock() { [ "$1" != "$EXPLAIN/.dw-lock" ] || : > "$DW_HOME/late-asks"; lock_as_dw "$@"; }
       export CLAUDE_CODE_SESSION_ID=sess-old
-      if [ "$when" = clear ]; then cmd_explain --clear; else cmd_explain "$DW_HOME/late.md"; fi
+      case "$when" in
+        clear) cmd_explain --clear ;;
+        record) : > "$DW_HOME/late-asks"; cmd_record late-name ;;
+        *) cmd_explain "$DW_HOME/late.md" ;;
+      esac
     ) > "$DW_HOME/late.out" 2>&1 &
     late=$!
     for ((i = 0; i < 100; i++)); do [ ! -e "$DW_HOME/late-asks" ] || break; command sleep 0.05; done
@@ -8556,7 +8581,7 @@ late_explain_after_start() {
   }
   launch_hud() {
     case "$when" in
-      named) return 0 ;;
+      named|record) return 0 ;;
       between-clear) ( cmd_explain --clear ) > "$DW_HOME/late.out" 2>&1 ;;
       between-page) ( cmd_explain "$DW_HOME/late.md" ) > "$DW_HOME/late.out" 2>&1 ;;
       *) wait "$late" ;;
@@ -8566,7 +8591,7 @@ late_explain_after_start() {
   # Act: session sess-new takes up the Record $2 (pages 1 and 2)
   cmd_go "$(basename "$2")" > /dev/null 2>&1
   printf '%s|' "$?"
-  if [ "$when" = named ]; then
+  if [ "$when" = named ] || [ "$when" = record ]; then
     : > "$DW_HOME/late-may-go"
     wait "$late"
     echo "$?" > "$DW_HOME/late.status"
@@ -8575,11 +8600,12 @@ late_explain_after_start() {
   printf '%s\n' "$(files_but_lock "$1/pages" | paste -sd ' ' -)" \
     "$(files_but_lock "$2/pages" | paste -sd ' ' -)" "$(jq -c '[.pages[].title]' "$EXPLAIN/index.json" 2>/dev/null)"
   cat "$DW_HOME/late.out"
+  [ "$when" != record ] || printf 'records into %s\n' "$(basename "$(cat "$DW_HOME/record_dir")")"
   # Act: the start is over: the new walkthrough's own page is taken
   [ "$when" != between-page ] || { ( cmd_explain "$DW_HOME/late.md" ) > /dev/null 2>&1; files_but_lock "$2/pages" | paste -sd ' ' -; }
 }
 late_results=""
-for late_when in started named clear between-clear between-page; do
+for late_when in started named clear record between-clear between-page; do
   dir=$(two_page_record "late-explain-$late_when")
   taken_up=$(two_page_record "late-taken-up-$late_when")
   DW_HOME="$scratch/late-explain-$late_when" in_dw start_stand_ins late_explain_after_start "$dir" "$taken_up" "$late_when"
@@ -8597,13 +8623,16 @@ named: 0 $late_lines
 dw: the panel's walkthrough ended, or another one started, while this command waited: nothing changed
 clear: 0 $late_lines
 dw: explain --clear: nothing was removed: the panel's walkthrough ended, or another one started, while this command waited
+record: 0 $late_lines
+dw record: the record was not named or started: the panel's walkthrough ended, or another one started, while this command waited
+records into late-taken-up-record
 between-clear: 0 $late_lines
 dw: explain --clear: nothing was removed: a walkthrough is starting (or its dw go was ended on the way: then run dw go again)
 between-page: 0 $late_lines
 dw: a walkthrough is starting (or its dw go was ended on the way: then run dw go again): nothing changed
 01-一枚目.md 02-二枚目.md 03-遅れたページ.md sections.tsv
 " ]; then
-  pass "a dw explain of the earlier walkthrough, a page or a clear, that waited for another session's dw go changes nothing in either Record or the new panel, and neither does one in the middle of that dw go; after it the next page is taken"
+  pass "a dw explain of the earlier walkthrough, a page or a clear, that waited for another session's dw go changes nothing in either Record or the new panel, and neither does one in the middle of that dw go; a dw record that waited names nothing; after that dw go the next page is taken"
 else
   fail "a dw explain that waited for another session's dw go: '$late_results'"
 fi
@@ -8669,6 +8698,59 @@ dw: the Record being recorded, $dir, is gone: nothing changed. Put its folder ba
   pass "a refused dw explain leaves the mark of an unsaved page alone, and a page whose Record is gone is refused, names the folder, and dw record of a new name saves every page"
 else
   fail "a refused dw explain, and a Record that is gone (exit $code): '$out'"
+fi
+# Value (fourth review pass of /gstack-ship, a Record named anew at that moment): protects=issue 207: a dw go that takes
+#   up a Record looks again under bridge.lock whether it is there: one a dw record gave another name in between ends dw go
+#   with 1 before anything ends, and no empty Record takes its old name;
+#   fails_when=the start goes on with the name alone: the running walkthrough ends for an empty new Record;
+#   why_new=the rows of a new start have a folder that appears, none has a Record that goes; seam=start_stand_ins, the
+#   Record moved away as cmd_start begins (its first need); no_claim=who moved it
+resume_of_a_renamed_record() {
+  doctor_tools() { :; }
+  need() { [ ! -d "$RENAMED" ] || mv "$RENAMED" "$RENAMED-anew"; }
+  mkdir -p "$BRIDGE"
+  printf 'sess-old' > "$BRIDGE/owner"
+  RENAMED="$1"
+  CLAUDE_CODE_SESSION_ID=sess-new cmd_go "$(basename "$1")" > /dev/null 2> "$DW_HOME/go.err"
+  printf '%s|%s|%s\n%s' "$?" "$(cat "$BRIDGE/owner")" "$([ -e "$1" ] && echo 'an empty Record' || echo 'no such Record')" "$(cat "$DW_HOME/go.err")"
+}
+dir=$(two_page_record resume-renamed)
+DW_HOME="$scratch/resume-renamed" in_dw start_stand_ins resume_of_a_renamed_record "$dir"
+if [ "$code" = 0 ] && [ "$out" = "1|sess-old|no such Record
+dw: $dir is no Record any more (another dw named it anew, or it was moved): nothing was started. dw records lists the names in use." ]; then
+  pass "dw go on a Record that another dw named anew at that moment ends nothing and makes no empty Record"
+else
+  fail "dw go on a Record that went meanwhile (exit $code): '$out'"
+fi
+# Value (fourth review pass of /gstack-ship, dw end beside a dw explain): protects=issue 214: a page whose walkthrough
+#   ends while dw explain holds the explainer's lock is refused, or saved, never shown and left out of the Record;
+#   fails_when=dw explain looks at the panel's mark, dw end then removes the mark and record_dir, and dw explain reads no
+#   Record: the page is in the panel alone, and the next dw go drops it;
+#   seam=cmd_explain with the end's own rm line run between its two looks, wherever they are (a record_dir and a
+#   panel_refused of the case's own that run it after the first of them); no_claim=how often an end meets a page
+end_between_the_looks() {
+  local looks=0 end_line
+  pending_page_fixture "$1"
+  printf 'gen-old\n' | tee "$BRIDGE/watch.gen" > "$EXPLAIN/.walkthrough"
+  printf '# 終わりのページ\n' > "$DW_HOME/last.md"
+  end_line=$(sed -n '/^cmd_end() {$/,/^}$/p' "$scratch/dwlib" | grep '^  rm -f .*record_dir')
+  eval "dw_panel_refused() $(declare -f panel_refused | tail -n +2)"
+  eval "dw_record_dir() $(declare -f record_dir | tail -n +2)"
+  # Both run in a $(…): the count is a file
+  first_look() { [ -e "$DW_HOME/looked" ] || { : > "$DW_HOME/looked"; eval "$end_line"; }; }
+  panel_refused() { local status; dw_panel_refused "$@"; status=$?; [ ! -e "$DW_HOME/holds" ] || first_look; return "$status"; }
+  record_dir() { dw_record_dir; [ ! -e "$DW_HOME/holds" ] || first_look; }
+  hold_lock() { : > "$DW_HOME/holds"; }
+  ( cmd_explain "$DW_HOME/last.md" ) 2>&1
+  printf '%s|%s pages in the panel|%s' "$?" "$(jq '.pages | length' "$EXPLAIN/index.json")" "$([ -e "$1/pages/04-終わりのページ.md" ] && echo saved || echo 'not saved')"
+}
+dir=$(two_page_record end-between)
+DW_HOME="$scratch/end-between" in_dw end_between_the_looks "$dir"
+if [ "$code" = 0 ] && [ "$out" = "dw: the panel's walkthrough ended, or another one started, while this command waited: nothing changed
+1|3 pages in the panel|not saved" ]; then
+  pass "a page whose walkthrough ends while dw explain looks at it is refused, not shown and left out of the Record"
+else
+  fail "a dw end between the two looks of a dw explain (exit $code): '$out'"
 fi
 # Value (second review pass of /gstack-ship, a record_dir that stays): protects=issue 172: a start that cannot remove
 #   record_dir ends with 1, says which file, and ends nothing: the running walkthrough keeps its owner, its panel and its
@@ -8841,6 +8923,10 @@ go_keeps_unsaved_page() {
   # Act: the Record's page 3 is an older one of another title (the copy is the text dw explain --page 3 wrote over it)
   mv "$1/pages/03-三枚目.md" "$1/pages/03-前の題.md" && touch -t 202001010000 "$1/pages/03-前の題.md"
   cmd_record "$(basename "$1")" 2>&1 | sed "s#$EXPLAIN/cleared/pages-[-0-9]*/#KEPT/#"
+  # Act: that very Record is the one being recorded (dw go took it up since)
+  printf '%s' "$1" > "$DW_HOME/record_dir"
+  cmd_record "$(basename "$1")" 2>&1 | grep -c 'page 3 of that walkthrough, as it was shown last, is not in it'
+  printf '%s' "$RECORDS/fresh-two" > "$DW_HOME/record_dir"
   # Act: a page whose title changed in its capitals alone, one file on this disk: nothing to remove
   : > "$1/pages/07-Demo.md"
   printf '%s\n' "$(kept_page_fix "$1/pages/07-demo.md")"
@@ -8867,6 +8953,7 @@ dw record: $dir holds the pages of another walkthrough. Fix: choose another name
 1
 dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md and remove $dir/pages/03-前の題.md
+1
 copy that file to $dir/pages/07-demo.md
 dw record: $dir-other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 1
@@ -20403,7 +20490,7 @@ hud-preview-check: unknown argument: --no-such-option (it takes --captures, --ke
 hud-preview-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
 hud-mirror-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
 hud-typing-bench: unknown argument: --no-such-option | exit 2
-usage: scripts/dw-bench [--session|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file] | exit 2
+usage: scripts/dw-bench [--session [--playground]|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file] | exit 2
   ✗ S0 live-hud: a walkthrough HUD is running on $gui_case/state (process $$), expected no live HUD before driving the real pointer | exit 1
   ✗ S0 live-hud: a walkthrough HUD is running on $gui_case/state (process $$), expected no live HUD before posting real clicks and keys | exit 1
 hud-typing-bench: a walkthrough HUD is running on $gui_case/state: the bench posts real keys and does not run beside it | exit 1

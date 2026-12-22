@@ -260,15 +260,20 @@ end_sessions_of_start() {
 # runs in a group of its own (set -m for that launch alone), so its end reaches what it started. The body runs in the
 # background job's own shell (cmd_start runs this function with &, where bash ignores INT), which holds the trap: a TERM
 # or HUP to the job is passed on to the start's group, with the KILL 1 s later, also one that comes before $! is read
-# (jobs -p finds the group then), and the function ends with 130 (issue 210). Called by cmd_start in the background,
-# while the HUD starts
+# (jobs -p finds the group then), the sessions the start had made are ended too, and the function ends with 130 (issues
+# 208, 210). Called by cmd_start in the background, while the HUD starts
 start_ad_session() {
   local limit starter="" waiter pids="" status=0 left=0 printed="$DW_HOME/.ad-start.$$" kept="" began
   limit=$(ad_session_limit)
   began=$(date +%s)
   # Set before the launch: the start's group goes with this function however it is ended
-  trap '[ -n "$starter" ] || starter=$(jobs -p 2>/dev/null | head -n 1)
-    [ -z "$starter" ] || { kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"; } 2>/dev/null
+  trap 'trap "" INT TERM HUP
+    [ -n "$starter" ] || starter=$(jobs -p 2>/dev/null | head -n 1)
+    [ -z "$starter" ] || {
+      pids=$(pgrep -g "$starter" | tr "\n" " ")
+      kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"
+      [ -z "$pids" ] || end_sessions_of_start "$pids" "" "$began"
+    } 2>/dev/null
     rm -f "$printed"; exit 130' \
     INT TERM HUP
   set -m
@@ -1782,10 +1787,16 @@ panel_of() {
   done
 }
 
+# Whose panel this command began on: what the dispatcher read before any wait, else (a caller inside dw's own functions)
+# what is there now. Called by cmd_explain and cmd_record before they wait
+panel_at_begin() {
+  if [ -n "${PANEL_BEGAN+x}" ]; then printf '%s' "$PANEL_BEGAN"; else panel_of; printf '%s' "$PANEL_OF"; fi
+}
+
 # True, with the reason on standard output, when a command that began on the panel BEGAN (PANEL_OF by then) must not change
 # the panel that is there: it is another walkthrough's, or one whose Record is not named yet. A page of it would take a
-# number of the other Record, or go into none (issue 172). Called by cmd_explain, a page and --clear, under the
-# explainer's lock
+# number of the other Record, or go into none, and a name would go to the other Record (issue 172). Called by cmd_explain,
+# a page and --clear, and by cmd_record, under the explainer's lock
 panel_refused() {
   panel_of
   if [ "$PANEL_OF" != "$1" ]; then
@@ -1949,6 +1960,8 @@ cmd_record() {
     return 2
   fi
   dir="$RECORDS/$name"
+  local panel_began
+  panel_began=$(panel_at_begin)
   # The name in a line that says to run dw record again, as one shell word (issue 210)
   word=$(shell_word "$name")
   # Under bridge.lock, then the explainer's lock, from before the record is renamed or pointed at to the last page
@@ -1977,7 +1990,19 @@ cmd_record() {
   # before the save of the page below writes into that folder (issue 210), and acted on after it: no dw explain or dw
   # record adds a page meanwhile
   refusal=""
-  if ! [ "$(record_dir)" -ef "$dir" ]; then refusal=$(record_folder_taken "$name" record 2>&1) || refusal=""; fi
+  # The wait for bridge.lock can last through another session's dw go: its Record is not the one to name
+  if refusal=$(panel_refused "$panel_began"); then
+    release_lock 7
+    release_lock 6
+    echo "dw record: the record was not named or started: $refusal" >&2
+    return 1
+  fi
+  if ! [ "$(record_dir)" -ef "$dir" ]; then
+    refusal=$(record_folder_taken "$name" record 2>&1) || refusal=""
+  else
+    # A page dw go kept for this very Record before it took it up
+    record_kept_pages "$dir"
+  fi
   # The mark's page and folder, read before the save takes the mark away
   [ ! -f "$EXPLAIN_PENDING" ] || { IFS= read -r pending_n && IFS= read -r _ && IFS= read -r pending_dir; } 2>/dev/null < "$EXPLAIN_PENDING"
   # A page that an ended dw explain left unsaved goes into the record it was shown for, before that record is
@@ -5409,8 +5434,7 @@ cmd_explain() {
   local code_locals=""
   # Whose panel the command began on: the dispatcher looked before any wait, a caller inside dw's own functions looks here
   local panel_began refused
-  [ -n "${PANEL_BEGAN+x}" ] || panel_of
-  panel_began=${PANEL_BEGAN-$PANEL_OF}
+  panel_began=$(panel_at_begin)
   local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -5570,6 +5594,9 @@ cmd_explain() {
   # From the page's number to its place in the record, one writer at a time: two calls at once would
   # take the same number and overwrite each other's page
   hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
+  # The Record is read first, then whose panel it is: dw end removes the two in the other order and without this lock, so
+  # a page never goes on with no Record because its walkthrough is ending
+  running=$(record_dir)
   # Before the mark below is read: it is the panel's walkthrough's, too
   if refused=$(panel_refused "$panel_began"); then
     release_lock 7
@@ -5584,11 +5611,10 @@ cmd_explain() {
     rm -f "$staged"
     die "nothing changed: record the page above with dw record first, then run this command again"
   fi
-  # The record this page goes into, read once under the lock (dw record names, renames and points at
+  # The record this page goes into, read once under the lock (above; dw record names, renames and points at
   # a record under it too): the page is saved there whatever the pointer says once it is built (a
   # dw start in another terminal moves it). With --record it is still the record the page belongs
   # to, or nothing changes: the look before the lock could be out of date by now
-  running=$(record_dir)
   if [ -n "$bound" ] && { [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; }; then
     release_lock 7
     rm -f "$staged"
@@ -8117,6 +8143,11 @@ time_restored_page() {
 resume_record_ready() {
   local dir="$1" odd left word
   word=$(shell_word "$(basename "$dir")")
+  # It was a Record when the command looked: a dw record that held bridge.lock can have given it another name since
+  if [ ! -f "$dir/journal.md" ]; then
+    echo "dw: $dir is no Record any more (another dw named it anew, or it was moved): nothing was started. dw records lists the names in use." >&2
+    return 1
+  fi
   record_pages_writable "$dir" || return 1
   if [ -d "$dir/pages" ] && { [ ! -r "$dir/pages" ] || [ ! -x "$dir/pages" ]; }; then
     echo "dw go: $dir/pages cannot be listed. Fix: check its permissions, then run dw go $word again." >&2
@@ -8377,12 +8408,13 @@ cmd_start() {
   # Written under another name and renamed into place: a reader (another session's --then, the Bridge) never finds the
   # owner empty (issue 185). An owner that cannot be put in place ends the start: the earlier owner beside the new
   # watch.gen would let that session's Bridge take this walkthrough
-  if ! { printf '%s' "$sid" > "$BRIDGE/owner.part.$$" && mv -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner"; } 2>/dev/null; then
+  # A folder there would take the renamed file into itself
+  if [ -d "$BRIDGE/owner" ] || ! { printf '%s' "$sid" > "$BRIDGE/owner.part.$$" && mv -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner"; } 2>/dev/null; then
     rm -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner" "$BRIDGE/watch.gen" "$EXPLAIN/.walkthrough"
     wait "$session_job"
     end_ad_session
     release_lock 6
-    echo "dw: the walkthrough's owner could not be written into $BRIDGE/owner: nothing was started. Fix: make that folder writable, then run dw go again." >&2
+    echo "dw: the walkthrough's owner could not be written into $BRIDGE/owner: nothing was started. Fix: remove a folder of that name, or make $BRIDGE writable, then run dw go again." >&2
     return 1
   fi
   timing_begin "$began_ms" "$sid" "$watch_gen"
@@ -8727,7 +8759,8 @@ cmd_end() {
   end_demonstration
   # Into the record, while its name is still known
   timing_archive
-  rm -f "$DW_HOME/record_dir" "$EXPLAIN/.walkthrough"
+  # The panel's mark first, then the Record's pointer (cmd_explain reads them the other way round)
+  rm -f "$EXPLAIN/.walkthrough" "$DW_HOME/record_dir"
   # The page of an ended dw explain goes into its Record now; one that cannot is named with dw record, its mark stays,
   # and the walkthrough ends all the same (status 1)
   pending_page_at_end || cleanup_failed=1
