@@ -4940,6 +4940,34 @@ test("each of two /desktop-walkthrough waiting for their turns sends its own tur
   expect([first?.effort, second?.effort]).toEqual(['medium', 'medium'])
 })
 
+// Value (pre-landing review of /gstack-ship): protects=issue 181: a /desktop-walkthrough sent again from the idle
+//   session, after one that waited behind a turn started no turn of its own, leaves no mark over: its own turn goes out
+//   at the walkthrough's effort, and the turn of a prompt typed over that turn keeps the session's effort;
+//   fails_when=only an ordinary prompt takes the marks left over: the command's turn takes the old mark, and its own
+//   mark lowers the next prompt's whole turn with no walkthrough running;
+//   why_new=the cases above send an ordinary prompt or a background task's notification after the command that started
+//   no turn; seam=the Bridge's own hooks; no_claim=how a command leaves the engine's queue
+test("a prompt typed over the turn of a /desktop-walkthrough that was sent again keeps the session's effort", async ($, on) => {
+  // Arrange: no walkthrough runs; a command waited behind turn-0 and started no turn
+  const h = await setupBridgeHarness($, on)
+  h.files.delete(`${h.bridge}/owner`)
+  await h.setRunningTurn($, 'turn-0')
+  await $.prompt.submit(commandPrompt('続き', 'turn-0'))
+  await h.completeRunningTurn($, 'turn-0')
+
+  // Act: the command again, and a prompt typed over its turn
+  await $.prompt.submit(commandPrompt('続き'))
+  await $.turn.start({ turnId: 'turn-1', text: commandTurnText('続き') } as never)
+  const command = await sendStep($, { turnId: 'turn-1', effort: 'max' })
+  await $.prompt.submit({ text: 'それと', turnId: 'turn-1' } as never)
+  await h.completeRunningTurn($, 'turn-1')
+  await $.turn.start({ turnId: 'turn-2', text: 'それと' } as never)
+  const typedOver = await sendStep($, { turnId: 'turn-2', effort: 'max' })
+
+  // Assert
+  expect([command?.effort, typedOver?.effort]).toEqual(['medium', 'max'])
+})
+
 /**
  * The efforts of three steps of the turn /desktop-walkthrough started: before dw go, after dw go made this Session the
  * owner of a live HUD, and after CHANGE (another session's dw go, or the HUD quit from its settings), each seen by the

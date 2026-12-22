@@ -169,7 +169,8 @@ const S = {
   /**
    * The tokens of the /desktop-walkthrough submissions whose turn has not begun, oldest first (issue 181). A drop or a
    * throw takes its own token alone; the next main-loop turn that starts with a prompt takes the oldest; a prompt that
-   * starts its own turn from an idle session takes them all (those commands started no turn of their own).
+   * starts its own turn from an idle session, another such command included, takes them all (those commands started no
+   * turn of their own).
    */
   commandMarks: [] as number[],
   /** The last token {@link S.commandMarks} was given. */
@@ -1803,7 +1804,8 @@ export const register: Register = on => {
       S.runningTurn = e.turnId
       // The turn of the oldest /desktop-walkthrough waiting for one. A turn that starts with no text (a continuation) is
       // none of theirs. A prompt typed over the running turn before the command, both waiting, would take the command's
-      // mark here: the hooks cannot tell which waiting prompt a turn began with
+      // mark here: the hooks cannot tell which waiting prompt a turn began with. Claude Code 2.1.354 submits a command
+      // only as it leaves the queue, when that prompt's turn has begun already, so there it takes none
       const isCommandTurn = e.text !== '' && S.commandMarks.length > 0
       if (isCommandTurn) S.commandMarks.shift()
       noteTurnStart(e.turnId, isCommandTurn)
@@ -1890,15 +1892,14 @@ export const register: Register = on => {
     // The turn a /desktop-walkthrough starts takes the walkthrough's effort from its first step (mirror.ts): marked
     // before the prompt is handed on, for the same reason as the line above, with a token of its own (issue 181). A
     // prompt that starts its own turn from an idle session (no turnId) takes the marks of commands that started none
-    // of their own; one typed over a running turn leaves them: a command waits behind that turn
-    const isCommand = isSkillCommand(e.command)
+    // of their own, also when it is such a command itself; one typed over a running turn leaves them: a command waits
+    // behind that turn
     let markToken: number | undefined
-    if (isCommand) {
+    if (e.turnId === undefined) S.commandMarks = []
+    if (isSkillCommand(e.command)) {
       S.commandTokens += 1
       markToken = S.commandTokens
       S.commandMarks.push(markToken)
-    } else if (e.turnId === undefined) {
-      S.commandMarks = []
     }
     const dropMark = () => {
       if (markToken !== undefined) S.commandMarks = S.commandMarks.filter((token) => token !== markToken)
