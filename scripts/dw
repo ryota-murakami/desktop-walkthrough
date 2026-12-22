@@ -5077,7 +5077,8 @@ code_names_at() {
     for my $name (@names) {
       my ($kind, $key, @places) = ($name->{kind}, $name->{name});
       if ($kind eq "file") { @places = map { [$_] } grep { $_ eq $key || substr($_, -length("/$key")) eq "/$key" } @paths; @places = ([$key]) if grep { $_->[0] eq $key } @places }
-      elsif ($kind eq "type") { @places = @{$types{$key} || []} }
+      # A component can be a function
+      elsif ($kind eq "type") { @places = @{$types{$key} || $functions{$key} || []} }
       else {
         @places = (@{$functions{$key} || []}, $kind eq "member" ? @{$members{$key} || []} : ());
         my @before = @{$name->{types}};
