@@ -12342,7 +12342,7 @@ property.php|OrderCase::$label|class OrderCase {\n    private readonly ?string $
 static.php|OrderTray::$open|class OrderTray {\n    public static $open = 1;
 FORMS
   # Values of the same names, which declare no function: a call gives what it gives, also one that takes a function
-  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(() => handlers, [handlers])\nconst onPress = presses.map(press => press.id)\nconst onClose = store.cache()\nconst onSave = memo()\nconst onClose = useSelector(state => state.onClose)\nconst onSave = startLinks(message => post(message))\nconst double = getRows<Item>().map<Row>(item => item.id)\nconst onPress = (() => {\n})()\nconst drawRow = (\n  one + two\n)\n' > "$ws/shop/forms/values.tsx"
+  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(() => handlers, [handlers])\nconst onPress = presses.map(press => press.id)\nconst onClose = store.cache()\nconst onSave = memo()\nconst onClose = useSelector(state => state.onClose)\nconst onSave = startLinks(message => post(message))\nconst double = getRows<Item>().map<Row>(item => item.id)\nconst onPress = (() => {\n})()\nconst drawRow = (\n  one + two\n)\nconst useCart = jest.spyOn(cart, "useCart")\n' > "$ws/shop/forms/values.tsx"
   gitx -C "$ws/shop" add forms && gitx -C "$ws/shop" commit -q -m forms
   at=$(gitx -C "$ws/shop" rev-parse HEAD)
   printf '\n\n[a](https://github.com/acme/shop/blob/%s/src/a.ts)\n' "$at" >> "$cw/forms.md"
