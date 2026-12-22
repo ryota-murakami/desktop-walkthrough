@@ -10930,7 +10930,7 @@ listed_with_table() {
 }
 
 explain_code_cases_notes() {
-  local note_url="$C/src/a.ts#L1" note_file="$DW_HOME/explain/note.html" saved
+  local note_url="$C/src/a.ts#L1" note_file="$DW_HOME/explain/note.html" saved last later
   # Arrange
   fresh_state
   mkdir -p "$app/vendor/example"
@@ -11154,12 +11154,14 @@ explain_code_cases_notes() {
   fi
   # Value: protects=issue 215: a Note's --local pair is in the Note's own table before the Note is put on screen, so that a click
   #   on its dependency link opens the file from the Note's first moment on, and never an earlier Note's copy; as the last one
-  #   given (local.tsv, for texts that gave none) only once the Note is shown: a Note that never shows changes no other link;
+  #   given (local.tsv, for texts that gave none) only once the Note is shown: a Note that never shows changes no other link,
+  #   and it takes them before another Note can show: the pair of the Note shown last stays, however long the read takes;
   #   fails_when=dw note keeps the pairs once the HUD has confirmed the Note, tenths of a second later: until then
   #   local.tsv names the file an earlier Note gave, or none does and the click opens GitHub; or both tables take the pair
-  #   before the Note is in place; why_new=the rows above look at the tables once dw note ended (the page's order is held above,
-  #   by its listing); seam=dw's own cmd_note; the tables are read in its wait for the HUD's report, when the Note's file is in
-  #   place; no_claim=the HUD's lookup (U485)
+  #   before the Note is in place, or local.tsv takes it again after the Note let the next one go on;
+  #   why_new=the rows above look at the tables once dw note ended (the page's order is held above, by its listing); seam=dw's
+  #   own cmd_note; the tables are read in its wait for the HUD's report, when the Note's file is in place; no_claim=the HUD's
+  #   lookup (U485)
   fresh_state
   mkdir -p "$DW_HOME/explain/code"
   printf 'acme/shop@%s:src/a.ts\t%s\n' "$commit" "$app/vendor/one/a.ts" > "$DW_HOME/explain/code/local.tsv"
@@ -11177,12 +11179,30 @@ explain_code_cases_notes() {
     cmd_note "$cw/note.md" --title "Source" --local "$note_url" vendor/two/a.ts
   }
   dw_in "$app" hud_shows_notes pairs_when_the_note_is_in_place
+  last=$(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1)
+  # Act: the same Note again; the moment it lets the next Note go on, that one gives its own file
+  rm -f "$cw/later-note"
+  printf 'acme/shop@%s:src/a.ts\t%s\n' "$commit" "$app/vendor/one/a.ts" > "$DW_HOME/explain/code/local.tsv"
+  a_later_note_in_between() {
+    eval "real_$(declare -f release_lock)"
+    release_lock() {
+      real_release_lock "$@"
+      if [ "$1" = 5 ] && [ ! -e "$cw/later-note" ]; then
+        cp "$EXPLAIN/code/local.tsv" "$cw/later-note"
+        printf 'acme/shop@%s:src/a.ts\t%s\n' "$commit" "$app/vendor/one/a.ts" > "$EXPLAIN/code/local.tsv"
+      fi
+    }
+    cmd_note "$cw/note.md" --title "Source" --local "$note_url" vendor/two/a.ts
+  }
+
+  dw_in "$app" hud_shows_notes a_later_note_in_between
+  later="$(cut -f2 "$cw/later-note" 2>&1) $(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1)"
   if [ "$code" = 0 ] && [ "$(cat "$cw/pairs-at-note" 2>&1)" = "$app/vendor/two/a.ts"$'\n'"$app/vendor/one/a.ts" ] \
-    && [ "$(cut -f2 "$DW_HOME/explain/code/local.tsv")" = "$app/vendor/two/a.ts" ] \
+    && [ "$last" = "$app/vendor/two/a.ts" ] && [ "$later" = "$app/vendor/two/a.ts $app/vendor/one/a.ts" ] \
     && [ "$(grep -c . <<< "$out")" -ge 1 ] && [[ "$out" != *"--local ignored"* ]]; then
-    pass "a Note's --local pair is in its own table before the Note is on screen, and the last one given once it is shown"
+    pass "a Note's --local pair is in its own table before the Note is on screen, and the last one given once it is shown, before a later Note's"
   else
-    fail "the --local pairs when the Note was put in place (exit $code): $(tr '\n' ' ' < "$cw/pairs-at-note" 2>&1), expected $app/vendor/two/a.ts in its own table and the earlier one in local.tsv, then $(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1); $out"
+    fail "the --local pairs when the Note was put in place (exit $code): $(tr '\n' ' ' < "$cw/pairs-at-note" 2>&1), expected $app/vendor/two/a.ts in its own table and the earlier one in local.tsv, then $last; local.tsv when a later Note came, and at the end: $later; $out"
   fi
   # Turning previews off skips reading the link and recording its dependency.
   fresh_state

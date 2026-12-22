@@ -4998,8 +4998,9 @@ explain_code() {
 # argument) is the Note (note-<id>) or page (page-<n>) whose --local pairs these are, and its table takes them, or
 # goes when it gave none; without one (a rebuild, a restore, a page's read) the tables stay as they are. With a fourth
 # argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page, and dw note
-# a Note's before the Note is in place. With "names" its report ends with the names the text leaves plain (code_names): the agent
-# has just written it. The fifth argument then says how the text is shown again, and a sixth can give the file a Note marks: its
+# a Note's before the Note is in place, in the Note's table alone. With "shown" it does the same once the Note is on screen, for
+# local.tsv too. With "names" its report ends with the names the text leaves plain (code_names): the agent has just written it.
+# The fifth argument then says how the text is shown again, and a sixth can give the file a Note marks: its
 # repository is searched for the names, and its clone gives the code of the links (code_find_clone). A page built or restored
 # again is an old one, and dw debug show writes its text itself (dw_wrote_the_text): neither gets that part
 explain_code_run() {
@@ -5044,9 +5045,9 @@ explain_code_run() {
     while IFS=$'\t' read -r key path; do
       [ -n "$key" ] || continue
       if cut -f1 "$CODE_WORK/links.tsv" | grep -Fxq -- "$key"; then
-        # A Note that is not on screen yet keeps them in its own table alone: texts that gave no pair take their file from
-        # local.tsv, and this Note may never show. Its read once it is shown keeps them there too; a page's gives none
-        case "$mode:$origin" in pairs:note-*) ;; *) code_remember "$key" "$path" local.tsv ;; esac
+        # Texts that gave no pair take their file from local.tsv. A Note's pairs go there in its own turn ("shown"): before it
+        # is on screen it may never show, and once it let the next Note go on that one may have given its own
+        case "$mode:$origin" in pairs:note-*|names:note-*) ;; *) code_remember "$key" "$path" local.tsv ;; esac
         printf '%s\t%s\n' "$key" "$path" >> "$CODE_WORK/given.tsv"
       else
         echo "dw: --local ignored: no matching link for $key" >&2
@@ -5060,8 +5061,8 @@ explain_code_run() {
       "$CODE_WORK/given.tsv" > "$CODE_WORK/origin.tsv"
     code_remember_origin "$origin" "$CODE_WORK/origin.tsv"
   fi
-  # The pairs alone: the page's code is read once the page is shown (cmd_explain)
-  [ "$mode" != pairs ] || return 0
+  # The pairs alone: the code is read once the page or the Note is shown (cmd_explain, cmd_note)
+  case "$mode" in pairs|shown) return 0 ;; esac
   # Dump index.json once safely via read_plain instead of forking jq per file
   : > "$CODE_WORK/known.tsv"
   if read_plain "$index" > "$CODE_WORK/index-snap.json" 2>/dev/null; then
@@ -6235,7 +6236,7 @@ cmd_note() {
   fi
   # The Note's --local pairs are kept before the Note is in place, as dw explain keeps a page's before it lists the page: a
   # click on a dependency link opens the file this Note gave from its first moment on, and no earlier Note's copy (issue 215).
-  # The read of the links once the Note is shown keeps them again, and says which pair has no link
+  # local.tsv takes them once the Note is shown, and the read of the links after that says which pair has no link
   [ -z "$code_locals" ] || [ -z "$snapshot_gen" ] || CODE_GEN_ASKED="$snapshot_gen" explain_code note "$md" "note-$id" pairs 2>/dev/null
   # From the run's write until the Note that counts the step is in place, TERM, INT and HUP are ignored, as record_page
   # does for its renames: the watcher of a prepared Note sends its group TERM once the wait is gone, and Stop does, and a
@@ -6296,6 +6297,8 @@ cmd_note() {
     release_lock 5
     echo "note: written, but the popup did not confirm it is on screen (HUD closed?)"; return 3
   fi
+  # local.tsv takes the pairs before another Note can show: of two dw note commands the Note shown last gives the file
+  [ -z "$code_locals" ] || [ -z "$snapshot_gen" ] || CODE_GEN_ASKED="$snapshot_gen" explain_code note "$md" "note-$id" shown 2>/dev/null
   # Another Note can replace note.md as soon as we let go. Snapshot it for link
   # checks, including unused --local pairs, and release before any git or gh call.
   if [ -n "$snapshot_gen" ]; then
