@@ -690,7 +690,7 @@ export const HUD_STALE_MS = 8000
  * a step took 25 to 30 s; one question took 38 to 40 s at `xhigh` and 12 to 21 s at `medium`, with the prompt cache
  * kept (issue 80). The setting only lowers: it never makes a step think harder than the session asked.
  * Called by the `turn.step` hook of {@link registerMirror} for each step of the main loop while this Session owns a
- * running HUD, and for the steps of the turn that /desktop-walkthrough started ({@link effortBeforeTheHudIsSeen}).
+ * running HUD, and for the steps of the turn that /desktop-walkthrough started ({@link mainLoopEffort}).
  *
  * @param stepEffort - The step's effort as the engine set it: a level, a number, or absent.
  * @param setting - The text of the state folder's `agent-effort` (`dw effort` writes it); undefined when the file is
@@ -742,7 +742,7 @@ async function ownsWalkthroughNow($: EngineInterface): Promise<boolean> {
  * no step (issue 80). The same reading as register.ts's `isActive`, which this file cannot import, and which the
  * engine does not let a hook take as an argument.
  * Called by the `turn.step` hook for each step of the main loop: in the watched path, and through
- * {@link effortBeforeTheHudIsSeen} for a step the Bridge's last look did not count as watched (issue 181).
+ * {@link mainLoopEffort} for a step the Bridge's last look did not count as watched (issue 181).
  *
  * @returns False when the heartbeat file is missing or older than {@link HUD_STALE_MS}, or the owner is another.
  */
@@ -773,7 +773,7 @@ async function readEffortSetting($: EngineInterface): Promise<string | undefined
 }
 
 /**
- * The effort of a main-loop step while the Bridge has seen no HUD of this Session.
+ * The effort of a main-loop step, whether the Bridge's last look saw a HUD of this Session or not.
  *
  * Why it exists: the Bridge looks for a walkthrough every 600 ms and `dw go` returns sooner, so the step that writes
  * the first page went out at the Session's own effort: 98 s of thinking at max, and 5 to 7 s for the step before it
@@ -792,7 +792,7 @@ async function readEffortSetting($: EngineInterface): Promise<string | undefined
  * // The turn of /desktop-walkthrough, before dw go: { effort: 'max' } goes out at 'medium'
  * // An ordinary turn of a Session that owns no walkthrough: { effort: 'max' } stays 'max'
  */
-async function effortBeforeTheHudIsSeen($: EngineInterface, step: TurnStepInput): Promise<TurnStepInput['effort']> {
+async function mainLoopEffort($: EngineInterface, step: TurnStepInput): Promise<TurnStepInput['effort']> {
   const active = await isActiveNow($)
   if (M.commandTurn === step.turnId) {
     // Before dw go the command's turn is lowered as it is; once a step found this Session owning a live HUD, only while
@@ -1005,7 +1005,7 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     if (e.agentId !== undefined || e.turnId !== M.turn) return yield* next(e)
     if (!isWatched()) {
       // No HUD of this Session is seen: nothing is counted for the Mirror, and only the effort can change
-      const effort = await effortBeforeTheHudIsSeen($, e)
+      const effort = await mainLoopEffort($, e)
       return yield* next(effort === e.effort ? e : { ...e, effort })
     }
     // For dw timing: the model is asked again; what it writes from here can answer a message that waits
@@ -1015,11 +1015,9 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     let text = ''
     // The walkthrough's effort, for this step alone (a rewrite lasts one step). Who owns the walkthrough, and whether
     // its HUD's heartbeat is fresh, is read now: a Session that lost it since the last poll (600 ms at most), or whose
-    // HUD was quit since, sends this step at its own effort (issue 181)
-    const setting = await readEffortSetting($)
-    const active = await isActiveNow($)
-    if (active && e.turnId === M.commandTurn) M.commandTurnOwned = true
-    const effort = active ? walkthroughEffort(e.effort, setting) : e.effort
+    // HUD was quit since, sends this step at its own effort, unless /desktop-walkthrough has just started the turn
+    // (issue 181)
+    const effort = await mainLoopEffort($, e)
     // The Spinner line's "thinking with … effort" names the level the step went out with
     if (typeof effort === 'string') setLive({ effort })
     const stream = next(effort === e.effort ? e : { ...e, effort })

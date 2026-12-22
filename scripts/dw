@@ -1845,13 +1845,14 @@ kept_page_fix() {
 # a page the record cannot take is copied into a folder of its own in explain/cleared/, where dw never deletes anything
 # and dw doctor counts it, the line names that copy and the page's place in the record (NNN.md.place beside the copy
 # keeps the place for record_kept_pages), the mark goes and the status is 0: a Record that cannot take a page keeps no
-# dw go from starting. One that cannot be copied there either keeps its mark (status 1). A page whose Record's folder is
-# gone is kept so by every caller. A save that is itself ended leaves the mark for the next call.
+# dw go from starting. One that cannot be copied there either keeps its mark (status 1). Every caller keeps a page so when
+# its Record's folder is gone, when that Record holds a page no list holds (record_odd_entry), and when the panel's own
+# files cannot be read. A save that is itself ended leaves the mark for the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
 # is gone, cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record,
 # cmd_start (with "keep") before it removes the panel, and pending_page_at_end at dw end
 record_pending_page() {
-  local n="" build="" dir="" data src kept title given quiet="" retry copy place keep="${1:-}"
+  local n="" build="" dir="" data src shown kept title given quiet="" retry copy place keep="${1:-}" unsaved="" odd
   [ -f "$EXPLAIN_PENDING" ] || return 0
   { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } < "$EXPLAIN_PENDING" 2>/dev/null || n=""
   # A mark that is not whole (its writer was ended inside it) names no page
@@ -1860,7 +1861,12 @@ record_pending_page() {
   esac
   n=$((10#$n))
   src="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
-  if [ -z "$build" ] || [ ! -f "$src" ] || ! explain_page_matches_build "$n" "$build" ||
+  shown="$EXPLAIN/$(printf 'pages/%03d.html' "$n")"
+  if [ -n "$build" ] && [ -f "$src" ] && [ -e "$shown" ] &&
+     { [ ! -r "$shown" ] || ! jq -e '.pages | type == "array"' "$EXPLAIN/index.json" >/dev/null 2>&1; }; then
+    # Whether this build is still the one the panel shows cannot be told: the page is kept aside, not dropped
+    unsaved="dw: the panel's own files of page $n cannot be read (check their permissions in $EXPLAIN)"
+  elif [ -z "$build" ] || [ ! -f "$src" ] || ! explain_page_matches_build "$n" "$build" ||
      ! jq -e --argjson n "$n" '[.pages[]?.n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null 2>&1; then
     rm -f "$EXPLAIN_PENDING"
     return 0
@@ -1878,7 +1884,14 @@ record_pending_page() {
   panel_page_title "$data" "$n" "$src"
   if [ ! -d "$dir" ]; then
     # Moved or deleted since: record_page would make the folder anew, so the page is kept aside, whoever asks
-    echo "dw: page $n belongs to the Record $dir, which is gone" >&2
+    unsaved="dw: page $n belongs to the Record $dir, which is gone"
+  elif odd=$(record_odd_entry "$dir"); then
+    # A page there that no list holds, such as one whose name ends in .MD: the disk takes the save's name for it, and an
+    # edit in it would go
+    unsaved="dw: page ${odd%%$'\t'*} in $dir/pages is ${odd#*$'\t'}: rename or remove it"
+  fi
+  if [ -n "$unsaved" ]; then
+    echo "$unsaved" >&2
     keep=keep
   elif record_page "$n" "$title" "$src" "$given" "$quiet" "$dir"; then
     rm -f "$EXPLAIN_PENDING"

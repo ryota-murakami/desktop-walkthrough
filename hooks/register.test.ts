@@ -5110,6 +5110,27 @@ test("the owner's step after the HUD was quit, before the Bridge's next poll, ke
   expect(sent?.effort).toBe('max')
 })
 
+// Value (fourth review pass of /gstack-ship): protects=issue 181: a /desktop-walkthrough sent right after the HUD was
+//   quit, before the Bridge's next poll, sends its first step at the walkthrough's effort as any other one does;
+//   fails_when=the watched path has a rule of its own for a Session without a HUD: the command's first step goes out at
+//   the session's effort (issue 80's slow first step);
+//   why_new=the case above has an ordinary turn; seam=the Bridge's own hooks; no_claim=how fast a person can do both
+test("the first step of a /desktop-walkthrough sent before the Bridge saw the HUD quit goes out at the walkthrough's effort", async ($, on) => {
+  // Arrange: this Session owned a walkthrough the Bridge has seen, and its HUD was quit since
+  const h = await setupBridgeHarness($, on)
+  await h.clock.advance(600)
+  h.files.delete(`${h.home}/hud.alive`)
+  h.writeFile(`${h.home}/hud-closed-by-user`, '')
+
+  // Act
+  await $.prompt.submit(commandPrompt('続き'))
+  await h.setRunningTurn($, 'turn-1')
+  const sent = await sendStep($, { turnId: 'turn-1', effort: 'max' })
+
+  // Assert
+  expect(sent?.effort).toBe('medium')
+})
+
 // Value: protects=issue 80: dw effort session holds for the command's own turn too;
 //   fails_when=the new path lowers without reading the setting;
 //   seam=the Bridge's own hooks, the agent-effort file a walkthrough before this one left; no_claim=none beyond protects
