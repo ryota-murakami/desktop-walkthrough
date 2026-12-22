@@ -116,8 +116,8 @@ git_doing_first() {
 # Value: protects=issue 223: a merge into main gets a version of its own, so Claude Code replaces its copy (27 pull
 #   requests were merged at 0.21.1); without --push the script says that a version is due and changes nothing;
 #   fails_when=main keeps the version after a merge, the commit changes another line or file, does not stand on the
-#   merge, or the clone it ran in is left on another commit, on another branch or with changes; the script says a
-#   version is due when it is not, or raises it a second time;
+#   merge, or the clone it ran in is left on another commit, on another branch, with changes or with another FETCH_HEAD
+#   (a git pull of another session reads it); the script says a version is due when it is not, or raises it a second time;
 #   seam=a bare repository as GitHub; no_claim=that GitHub runs the workflow, and that its token may push (a run on
 #   GitHub showed both, issue 223)
 new_github one-merge
@@ -130,7 +130,7 @@ plugin_version --push
 raised="$code:$(main_version)"
 changed=$(git -C "$github" diff --unified=0 "$merge" main | grep -E '^[-+]' | tr '\n' '|')
 parent=$(git -C "$github" rev-parse main^)
-left="$(git -C "$work" status --porcelain)$(git -C "$work" symbolic-ref --short HEAD)$(git -C "$work" rev-parse HEAD)"
+left="$(git -C "$work" status --porcelain)$(git -C "$work" symbolic-ref --short HEAD)$(git -C "$work" rev-parse HEAD)$(cat "$work/.git/FETCH_HEAD" 2>/dev/null)"
 if [ "$due" = "1:0.21.1" ] && [ "$raised" = "0:0.21.2" ] && [ "$parent" = "$merge" ] && [ "$left" = "main$before" ] &&
   [ "$changed" = "--- a/$manifest|+++ b/$manifest|-  \"version\": \"0.21.1\",|+  \"version\": \"0.21.2\",|" ]; then
   pass "a merge into main gets the next version in a commit of its own, and the clone it is raised from stays as it is"
@@ -173,6 +173,48 @@ if [ -e "$scratch/race/bin/called" ] && [ "$code:$(main_version):$(main_file ear
   pass "a merge that lands during the push stays on main and is under the raised version"
 else
   fail "a merge during the push (exit $code): $(main_version), '$(main_file early.ts)' '$(main_file late.ts)': $out"
+fi
+
+# Value: protects=issue 223: what plugin-version looks at and pushes is main's own commit, also while another session or an
+#   editor runs git fetch in the same checkout: a branch that is not merged never lands on main, and its version never
+#   passes for main's; fails_when=the commit is read from what every fetch writes (FETCH_HEAD): the branch is pushed to
+#   main, or the 0.30.0 it sets ends the run with 0 and the merge stays at 0.21.1;
+#   why_new=nobody else fetches in the clone of the cases above; seam=a git that fetches the branch before each call of the
+#   script; no_claim=a fetch that writes in the middle of one call
+fetched=""
+for version in 0.21.1 0.30.0; do
+  new_github "another-fetch-$version"
+  merge_file hook.ts "a hook"
+  git -C "$other" checkout -q -b unmerged && echo unmerged > "$other/unmerged.ts" &&
+    jq --arg version "$version" '.version = $version' "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
+    git -C "$other" add -A && git -C "$other" commit -qm "Not merged yet, at $version" && git -C "$other" push -q origin unmerged
+  mkdir "$scratch/another-fetch-$version/bin"
+  printf '#!/bin/bash\n%q -C %q fetch -q origin unmerged\nexec %q "$@"\n' "$(command -v git)" "$work" "$(command -v git)" > "$scratch/another-fetch-$version/bin/git"
+  chmod +x "$scratch/another-fetch-$version/bin/git"
+  PATH="$scratch/another-fetch-$version/bin:$PATH" plugin_version --push
+  fetched="$fetched$code:$(main_version):$(main_file hook.ts):$(main_file unmerged.ts) "
+done
+if [ "$fetched" = "0:0.21.2:a hook: 0:0.21.2:a hook: " ]; then
+  pass "a branch that another session fetches meanwhile is not taken for main"
+else
+  fail "beside a git fetch of a branch at 0.21.1, then at 0.30.0 (exit:version:merged:unmerged): $fetched: $out"
+fi
+
+# Value: protects=issue 223: the raised version lands only on the commit it was made for: a merge that is taken back from
+#   main during the push does not come back with it;
+#   fails_when=the push does not say where it expects main, so it goes through as a fast-forward of an earlier commit;
+#   why_new=in the cases above main only goes forward, and GitHub refuses such a push without being told;
+#   seam=a bare repository whose main goes back once, right before the push; no_claim=who takes a merge back that way
+new_github taken-back
+merge_file first.ts first
+first=$(git -C "$github" rev-parse main)
+merge_file second.ts second
+git_doing_first "$scratch/taken-back/bin" 'push\ *' "git -C '$github' update-ref refs/heads/main $first"
+PATH="$scratch/taken-back/bin:$PATH" plugin_version --push
+if [ -e "$scratch/taken-back/bin/called" ] && [ "$code:$(main_version):$(main_file first.ts):$(main_file second.ts)" = "0:0.21.2:first:" ]; then
+  pass "a merge that is taken back during the push does not come back with the raised version"
+else
+  fail "a merge taken back during the push (exit $code): $(main_version), '$(main_file first.ts)' '$(main_file second.ts)': $out"
 fi
 
 # Value: protects=issue 223: a push that GitHub refuses for good ends the run with GitHub's reason, so the failed run of
@@ -693,6 +735,23 @@ if [ -e "$scratch/late-merge/called" ] && [ "$code" = 0 ] && grep -qF "$new" <<<
   pass "plugin-update brings a merge that lands while it looks"
 else
   fail "plugin-update with a merge after its refresh (exit $code), main at $new_version: $out"
+fi
+
+# Value: protects=issue 223: a refresh by another session (auto-update) during plugin-update's comparison brings a newer
+#   clone, and the run goes on with it; fails_when=the copy it has just installed is compared with the newer commit, so the
+#   run says that somebody changed the copy by hand, or it names a commit the copy does not hold;
+#   why_new=in the case above the merge lands on GitHub and Claude Code's clone stays; seam=the git that plugin-update
+#   finds merges a file, raises the version and refreshes the marketplace, right before the comparison;
+#   no_claim=the moment in which Claude Code puts the new clone in the old one's place
+git_doing_first "$scratch/another-refresh" "*\ --work-tree=*" 'merge_file refreshed.ts refreshed; ( cd "$work" && scripts/plugin-version --push ); claude plugin marketplace update desktop-walkthrough'
+out=$(in_home PATH="$scratch/another-refresh:$scratch/bin:$PATH" DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1)
+code=$?
+new_version=$(main_version)
+new="$cache/$new_version"
+if [ -e "$scratch/another-refresh/called" ] && [ "$code" = 0 ] && grep -qF "$new" <<< "$out" && [ -e "$new/refreshed.ts" ] && holds_main "$new"; then
+  pass "plugin-update goes on with the clone that another session refreshed meanwhile"
+else
+  fail "plugin-update beside another session's refresh (exit $code), main at $new_version: $out"
 fi
 
 # Value: protects=issue 223: an installed copy that was changed by hand is said at once, with its files, and the Fix it
