@@ -4612,10 +4612,10 @@ code_read() {
 #     no reason to open some task's worktree), else the worktrees whose branch holds it, the one dw runs in first and then the one
 #     with the fewest commits past it.
 # `git worktree list --porcelain -z` is asked once for each repository in a run and `git for-each-ref --contains` once for each
-# commit no checkout is at, both outside the code lock like every git call here. A clone git cannot list changes nothing. No row
-# has: a worktree git marks prunable, a bare repository (git lists no commit for it), one on a branch with no commit yet, and
-# one whose folder holds a control character (it cannot be a row). A tag or a branch moves: a link to one asks for no listing.
-# Called by explain_code_run after code_read
+# commit no checkout is at, both outside the code lock like every git call here. A clone git cannot list changes nothing. A
+# folder that cannot be opened is no checkout, whatever git still records of it: a worktree git marks prunable, a bare repository
+# (git lists no commit for it), one on a branch with no commit yet, and one whose folder holds a control character (it cannot be
+# a row). A tag or a branch moves: a link to one asks for no listing. Called by explain_code_run after code_read
 code_worktrees() {
   local owner="$1" repo="$2" ref="$3" clone="${CODE_CLONE:-}" name="$CODE_WORK/worktrees.$1@$2" holders="$CODE_WORK/worktrees.holders"
   code_is_commit "$ref" || return 0
@@ -4624,54 +4624,59 @@ code_worktrees() {
   [ ! -e "$name@$ref" ] || return 0
   : > "$name@$ref"
   # A listing that failed leaves an empty file: it is not asked for again in this run
-  [ -e "$name.list" ] || code_git "$clone" worktree list --porcelain -z > "$name.list" || : > "$name.list"
+  if [ ! -e "$name.list" ]; then
+    code_git "$clone" worktree list --porcelain -z > "$name.list" || : > "$name.list"
+    # The checkouts, one a line: the folder, what it has checked out, its commit, 1 for the one dw runs in and 1 for the clone
+    perl -e '
+      use strict; use warnings; use Cwd qw(realpath);
+      my $data = do { local $/; <STDIN> };
+      $data = "" unless defined $data;
+      my $real = sub { my $path = realpath($_[0]); defined $path ? $path : $_[0] };
+      my ($here, $clone) = ($real->("."), $real->($ARGV[0]));
+      # Each record is NUL-ended lines ("worktree <folder>", "HEAD <commit>", then branch, detached, bare, locked or prunable)
+      # and an empty one
+      my ($own, @trees);
+      for my $record (split /\0\0/, $data) {
+        my %tree;
+        for my $line (split /\0/, $record) {
+          if ($line =~ /\Aworktree (.+)\z/s) { $tree{folder} = $1 }
+          elsif ($line =~ /\AHEAD ([0-9a-f]{40})\z/) { $tree{commit} = $1 }
+          elsif ($line =~ /\Abranch (.+)\z/) { $tree{head} = $1 }
+          elsif ($line =~ /\Aprunable(?: |\z)/) { $tree{skip} = 1 }
+        }
+        next if $tree{skip} || !defined $tree{folder} || $tree{folder} =~ /[\x00-\x1f\x7f]/;
+        next if !defined $tree{commit} || $tree{commit} =~ /\A0+\z/;
+        $tree{head} = $tree{commit} unless defined $tree{head};
+        $tree{real} = $real->($tree{folder});
+        push @trees, \%tree;
+        # A worktree can lie inside the clone: the deepest folder dw runs in is the one
+        $own = \%tree if index("$here/", "$tree{real}/") == 0 && (!$own || length $tree{real} > length $own->{real});
+      }
+      print join("\t", @$_{qw(folder head commit)}, $own && $_ == $own ? 1 : 0, $_->{real} eq $clone ? 1 : 0), "\n" for @trees;' \
+      "$clone" < "$name.list" > "$name.trees"
+  fi
   [ -s "$name.list" ] || return 0
   : > "$holders"
-  if ! tr '\0' '\n' < "$name.list" | grep -Fxq "HEAD $ref"; then
+  if ! cut -f3 "$name.trees" | grep -Fxq "$ref"; then
     code_git "$clone" for-each-ref --contains="$ref" --format="%(ahead-behind:$ref) %(refname)" refs/heads > "$holders" || : > "$holders"
   fi
   perl -e '
-    use strict; use warnings; use Cwd qw(realpath);
-    my ($clone, $repo, $ref, $holders, $heads) = @ARGV;
-    my $data = do { local $/; <STDIN> };
-    $data = "" unless defined $data;
-    my $real = sub { my $path = realpath($_[0]); defined $path ? $path : $_[0] };
-    my $here = $real->(".");
-    # Each record is NUL-ended lines ("worktree <folder>", "HEAD <commit>", then branch, detached, bare, locked or prunable)
-    # and an empty one
-    my ($own, @trees);
-    for my $record (split /\0\0/, $data) {
-      my %tree;
-      for my $line (split /\0/, $record) {
-        if ($line =~ /\Aworktree (.+)\z/s) { $tree{folder} = $1 }
-        elsif ($line =~ /\AHEAD ([0-9a-f]{40})\z/) { $tree{commit} = $1 }
-        elsif ($line =~ /\Abranch (.+)\z/) { $tree{head} = $1 }
-        elsif ($line =~ /\Aprunable(?: |\z)/) { $tree{skip} = 1 }
-      }
-      next if $tree{skip} || !defined $tree{folder} || $tree{folder} =~ /[\x00-\x1f\x7f]/;
-      next if !defined $tree{commit} || $tree{commit} =~ /\A0+\z/;
-      $tree{head} = $tree{commit} unless defined $tree{head};
-      $tree{real} = $real->($tree{folder});
-      push @trees, \%tree;
-      # A worktree can lie inside the clone: the deepest folder dw runs in is the one
-      $own = \%tree if index("$here/", "$tree{real}/") == 0 && (!$own || length $tree{real} > length $own->{real});
-    }
-    my $rank = sub { $own && $_[0] == $own ? 0 : 1 };
+    use strict; use warnings;
+    my ($repo, $ref, $holders) = @ARGV;
+    my (@trees, %at, @commits);
+    while (<STDIN>) { chomp; my %tree; @tree{qw(folder head commit own clone)} = split /\t/; push @trees, \%tree }
     my $row = sub { print "$repo\@$_[0]\t$_[1]{folder}\t$_[1]{head}\n" };
-    my (%at, @commits);
     for my $tree (@trees) { push @commits, $tree->{commit} unless $at{$tree->{commit}}; push @{$at{$tree->{commit}}}, $tree }
-    for my $commit (@commits) { $row->($commit, $_) for sort { $rank->($a) <=> $rank->($b) } @{$at{$commit}} }
+    for my $commit (@commits) { $row->($commit, $_) for sort { $b->{own} <=> $a->{own} } @{$at{$commit}} }
     unless ($at{$ref}) {
       # "<commits past it> <commits it lacks> <branch>" for each branch that holds the commit
       my %past;
       if (open my $list, "<", $holders) { while (<$list>) { $past{$2} = $1 if /\A(\d+) \d+ (.+)\n?\z/ } }
       my @hold = grep { defined $past{$_->{head}} } @trees;
-      my @clone = grep { $_->{real} eq $real->($clone) } @hold;
-      $row->($ref, $_) for @clone ? @clone : sort { $rank->($a) <=> $rank->($b) || $past{$a->{head}} <=> $past{$b->{head}} } @hold;
-    }
-    open my $out, ">", $heads or exit 1;
-    print $out "$_->{folder}\t$_->{head}\n" for @trees;
-    close $out or exit 1;' "$clone" "$owner/$repo" "$ref" "$holders" "$CODE_WORK/worktrees.heads" < "$name.list" > "$CODE_WORK/worktrees.rows" || return 0
+      my @clone = grep { $_->{clone} } @hold;
+      $row->($ref, $_) for @clone ? @clone : sort { $b->{own} <=> $a->{own} || $past{$a->{head}} <=> $past{$b->{head}} } @hold;
+    }' "$owner/$repo" "$ref" "$holders" < "$name.trees" > "$CODE_WORK/worktrees.rows" || return 0
+  cut -f1,2 "$name.trees" > "$CODE_WORK/worktrees.heads"
   code_remember_worktrees "$owner/$repo" "$CODE_WORK/worktrees.rows" "$CODE_WORK/worktrees.heads"
 }
 
