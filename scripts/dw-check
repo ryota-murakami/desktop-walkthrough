@@ -7073,6 +7073,58 @@ if [ "$code" = 0 ] && [ "$out" = "1|sess-running|pending-go|3|marked
 else
   fail "dw go with the page of an ended dw explain (exit $code): '$out'"
 fi
+# Value (pre-landing review of /gstack-ship, a dw explain that waited for the start): protects=issue 172: a dw explain of
+#   the earlier walkthrough that waits for the explainer's lock while another session's dw go takes up a Record changes
+#   nothing once it gets the lock: the earlier Record keeps its page 3, and neither the panel nor the Record that was
+#   taken up gets the late page;
+#   fails_when=the start lets the explainer's lock go while record_dir still names the earlier Record: the late page
+#   takes the next number of the panel that was restored, 3, and replaces page 3 of the earlier Record; or the late page
+#   goes into the walkthrough that took over;
+#   why_new=the case above starts while a dw explain was ended, none has one waiting; seam=start_stand_ins; a
+#   timing_archive of the case's own, which cmd_start calls with the explainer's lock held, starts the late dw explain
+#   and waits until it asks for that lock, and launch_hud, which it calls after it let the lock go and before it names
+#   the new Record, waits for that command's end; no_claim=how often two sessions meet there
+late_explain_after_start() {
+  local late i
+  doctor_tools() { :; }
+  go_checks() { :; }
+  export CLAUDE_CODE_SESSION_ID=sess-new
+  # Arrange: session sess-old records into $1, its panel at page 3, which the Record holds too
+  mkdir -p "$BRIDGE"
+  printf 'sess-old' > "$BRIDGE/owner"
+  pending_page_fixture "$1"
+  cp "$EXPLAIN/pages/003.md" "$1/pages/03-三枚目.md"
+  printf '# 遅れたページ\n' > "$DW_HOME/late.md"
+  timing_archive() {
+    (
+      explain_vendor() { : > "$DW_HOME/late-asks"; }
+      CLAUDE_CODE_SESSION_ID=sess-old cmd_explain "$DW_HOME/late.md"
+    ) > "$DW_HOME/late.out" 2>&1 &
+    late=$!
+    for ((i = 0; i < 100; i++)); do [ ! -e "$DW_HOME/late-asks" ] || break; command sleep 0.05; done
+    command sleep 0.3
+  }
+  launch_hud() { wait "$late"; echo "$?" > "$DW_HOME/late.status"; }
+  # Act: session sess-new takes up the Record $2 (pages 1 and 2)
+  cmd_go "$(basename "$2")" > /dev/null 2>&1
+  printf '%s|%s\n' "$?" "$(cat "$DW_HOME/late.status")"
+  printf '%s\n' "$(files_but_lock "$1/pages" | paste -sd ' ' -)" "$(files_but_lock "$2/pages" | paste -sd ' ' -)" \
+    "$(jq -c '[.pages[].title]' "$EXPLAIN/index.json" 2>/dev/null)"
+  cat "$DW_HOME/late.out"
+}
+dir=$(two_page_record late-explain)
+taken_up=$(two_page_record late-taken-up)
+DW_HOME="$scratch/late-explain" in_dw start_stand_ins late_explain_after_start "$dir" "$taken_up"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "0|1
+01-一枚目.md 02-二枚目.md 03-三枚目.md sections.tsv
+01-一枚目.md 02-二枚目.md sections.tsv
+[\"一枚目\",\"二枚目\"]
+dw: this page's walkthrough ended, or another one started, while this command waited for the explainer: nothing changed" ]; then
+  pass "a dw explain of the earlier walkthrough that waited for another session's dw go changes nothing: the earlier Record keeps its page of that number, and the walkthrough that took over gets no page"
+else
+  fail "a dw explain that waited for another session's dw go (exit $code): '$out'"
+fi
 # Value: protects=issue 214: dw end saves the page an ended dw explain left out of the running walkthrough's Record:
 #   the Record holds page 3 with its journal line, before the line of the end (a repeat that follows the journal meets
 #   the page inside the walkthrough), the mark is gone and dw end ends with 0; while another dw holds the explainer's
@@ -7222,6 +7274,38 @@ dw record: $dir-other holds the pages of another walkthrough. Fix: choose anothe
   pass "after dw end, dw go keeps the page of an ended dw explain that its Record cannot take in the panel's kept pages, names it, and starts (and ends nothing while no copy can be kept); a later dw record of that Record names it too"
 else
   fail "dw go with the page of an ended dw explain that its Record cannot take (exit $code): '$out'"
+fi
+# Value (pre-landing review of /gstack-ship, a Record that is gone): protects=issue 172: the page an ended dw explain left
+#   is kept in explain/cleared, with the place it belongs to, when its Record's folder was moved or deleted since, for dw
+#   go and for every other command that settles the mark, and the folder is not made anew;
+#   fails_when=the mark is dropped without a word (the next dw go removes the panel, and with it the page's last copy), or
+#   the save makes a new folder under the old name; why_new=the case above has a Record that is there and cannot take
+#   the page; seam=record_pending_page as its callers run it, the Record's folder moved away; no_claim=who moved it
+pending_page_of_gone_record() {
+  local how status
+  pending_page_fixture "$1"
+  mv "$1" "$1.moved"
+  for how in keep ""; do
+    printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+    record_pending_page "$how" > "$DW_HOME/gone.out" 2>&1
+    status=$?
+    printf '%s|%s|%s|%s\n' "$status" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')" \
+      "$(head -n 1 "$EXPLAIN"/cleared/pages-*/003.md)" "$([ -e "$1" ] && echo 'a new folder' || echo 'no folder')"
+    sed "s#$EXPLAIN/cleared/pages-[-0-9]*/#KEPT/#" "$DW_HOME/gone.out"
+    rm -rf "$EXPLAIN/cleared"
+  done
+}
+dir=$(two_page_record pending-gone)
+DW_HOME="$scratch/pending-gone" in_dw pending_page_of_gone_record "$dir"
+gone_lines="0|no mark|# 三枚目|no folder
+dw: page 3 belongs to the Record $dir, which is gone
+explainer: page 3 is shown, but the record could not keep it (see above): it is kept in KEPT/003.md: once the Record can take it, copy that file to $dir/pages/03-三枚目.md"
+# Assert
+if [ "$code" = 0 ] && [ "$out" = "$gone_lines
+$gone_lines" ]; then
+  pass "the page of an ended dw explain whose Record's folder is gone is kept in the panel's kept pages and named, and the folder is not made anew"
+else
+  fail "the page of an ended dw explain whose Record is gone (exit $code): '$out'"
 fi
 # Value: protects=issue 210: after dw end, dw record on a Record whose only page is the page of the mark an ended dw
 #   explain left saves that page and names the Record, as dw record did before issue 169 (exit 0): the folder check

@@ -1762,13 +1762,13 @@ EXPLAIN_PENDING="$EXPLAIN/.recording"
 # a page the record cannot take is copied into a folder of its own in explain/cleared/, where dw never deletes anything
 # and dw doctor counts it, the line names that copy and the page's place in the record (NNN.md.place beside the copy
 # keeps the place for record_kept_pages), the mark goes and the status is 0: a Record that cannot take a page keeps no
-# dw go from starting. One that cannot be copied there either keeps its mark (status 1). A save that is itself ended
-# leaves the mark for the next call.
+# dw go from starting. One that cannot be copied there either keeps its mark (status 1). A page whose Record's folder is
+# gone is kept so by every caller. A save that is itself ended leaves the mark for the next call.
 # Called with the explainer's lock held, by every command that takes it: run_prepared_step once the step it ended
 # is gone, cmd_explain (a page, --clear), explain_rebuild and cmd_record before they change the panel or the record,
 # cmd_start (with "keep") before it removes the panel, and pending_page_at_end at dw end
 record_pending_page() {
-  local n="" build="" dir="" data src kept title given quiet="" retry copy place
+  local n="" build="" dir="" data src kept title given quiet="" retry copy place keep="${1:-}"
   [ -f "$EXPLAIN_PENDING" ] || return 0
   { IFS= read -r n && IFS= read -r build && IFS= read -r dir; } < "$EXPLAIN_PENDING" 2>/dev/null || n=""
   # A mark that is not whole (its writer was ended inside it) names no page
@@ -1777,7 +1777,7 @@ record_pending_page() {
   esac
   n=$((10#$n))
   src="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
-  if [ -z "$build" ] || [ ! -d "$dir" ] || [ ! -f "$src" ] || ! explain_page_matches_build "$n" "$build" ||
+  if [ -z "$build" ] || [ ! -f "$src" ] || ! explain_page_matches_build "$n" "$build" ||
      ! jq -e --argjson n "$n" '[.pages[]?.n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null 2>&1; then
     rm -f "$EXPLAIN_PENDING"
     return 0
@@ -1793,12 +1793,16 @@ record_pending_page() {
   fi
   data=$(awk '/<script id="dw-data"/{f=1;next} f{print;exit}' "$EXPLAIN/$(printf 'pages/%03d.html' "$n")" 2>/dev/null)
   panel_page_title "$data" "$n" "$src"
-  if record_page "$n" "$title" "$src" "$given" "$quiet" "$dir"; then
+  if [ ! -d "$dir" ]; then
+    # Moved or deleted since: record_page would make the folder anew, so the page is kept aside, whoever asks
+    echo "dw: page $n belongs to the Record $dir, which is gone" >&2
+    keep=keep
+  elif record_page "$n" "$title" "$src" "$given" "$quiet" "$dir"; then
     rm -f "$EXPLAIN_PENDING"
     return 0
   fi
   # dw go: the copy goes into a folder made for it alone (a folder there already is another's, and is left as it is)
-  if [ "${1:-}" = keep ]; then
+  if [ "$keep" = keep ]; then
     copy="$EXPLAIN/cleared/pages-$(date +%Y%m%d-%H%M%S)-$$"
     if mkdir -p "$EXPLAIN/cleared" 2>/dev/null && mkdir "$copy" 2>/dev/null; then
       if cp -p "$src" "$copy/" 2>/dev/null && cmp -s "$src" "$copy/${src##*/}"; then
@@ -5161,7 +5165,7 @@ explain_page_matches_build() {
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
   local code_locals=""
-  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate
+  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running recorded taken_over build_id rendered_report report candidate
   while [ $# -gt 0 ]; do
     case "$1" in
       --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
@@ -5266,10 +5270,10 @@ cmd_explain() {
   # another walkthrough took over, it would otherwise save that walkthrough's page of the same
   # number, or this page into the other record. Looked at here, before the panel is even started,
   # and again under the explainer's lock (below), where the answer can no longer change
+  recorded=$(record_dir)
   if [ -n "$bound" ]; then
     taken_over="--record: this page belongs to the record $(shell_word "$bound"), which is not the one being recorded now: nothing changed"
-    running=$(record_dir)
-    if [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; then die "$taken_over"; fi
+    if [ -z "$recorded" ] || [ "$(basename "$recorded")" != "$bound" ]; then die "$taken_over"; fi
   fi
   if [ -z "$src" ] && [ -n "$request" ]; then
     mkdir -p "$EXPLAIN" || return 1
@@ -5332,6 +5336,13 @@ cmd_explain() {
     release_lock 7
     rm -f "$staged"
     die "$taken_over"
+  fi
+  # A walkthrough was being recorded when this command began and none is now: it ended, or another session's start,
+  # which holds the lock while it replaces the panel, took over. The panel's next number is no longer this page's
+  if [ -n "$recorded" ] && [ -z "$running" ]; then
+    release_lock 7
+    rm -f "$staged"
+    die "this page's walkthrough ended, or another one started, while this command waited for the explainer: nothing changed"
   fi
   [ -f "$EXPLAIN/index.json" ] || printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json"
   n=$(jq -r '.current // 0' "$EXPLAIN/index.json")
@@ -7967,8 +7978,10 @@ cmd_start() {
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json" "$EXPLAIN_PENDING"
-  # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps
-  rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
+  # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps. From here
+  # to this walkthrough's own Record none is being recorded (record_dir): a dw explain of the earlier walkthrough that
+  # waits for the explainer's lock would otherwise save its page over the earlier Record's page of the new panel's number
+  rm -rf "$NOTE_KEPT" "$EXPLAIN/steps" "$DW_HOME/record_dir"
   # What was read for those pages' links goes too (under its own lock: a read may still be keeping one)
   explain_code_clear
   # A resumed walkthrough gets its pages back before the HUD starts: the HUD takes pages that are there
