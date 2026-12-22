@@ -31,6 +31,8 @@ In Claude Code the Answer groups Prompts and replies until you wait for the user
 
 A long Status bar line gives space to its sentence first. When the sentence ends in an ellipsis, hover over or press 全文を表示 to read the Whole line.
 
+`ノッチの外では、ノッチに合わせず文を表示` (settings → ステータスバー, on by default) acts on a sentence clear of the display notch, as in Default Layout. On, the sentence uses the full width, and a window that hangs from the notch can hide part of it. Off, the sentence leaves a gap for that window, unless less than 160 pt would stay free on both sides of the window. A sentence that crosses the notch leaves the gap either way.
+
 ## Spaces and visibility
 
 Only the status bar and screen border show on every Space; other surfaces stay on the Space where they opened. Book/chat bar buttons summon explainer/mirror here. The prompt card follows the open note or page (or current Space if none); the hand button lights while the card is visible and shows a dot while it waits out of sight (another Space, behind the explainer, or put away).

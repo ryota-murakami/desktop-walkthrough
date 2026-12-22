@@ -118,6 +118,9 @@ final class SettingsStore {
                 kind: .toggle, defaultValue: 0, short: "メニューバー"),
         Setting(id: "bar.liquidGlass", section: "bar", title: "ステータスバーに Liquid Glass を使う", symbol: "sparkles.rectangle.stack",
                 kind: .toggle, defaultValue: 0, short: "Liquid Glass"),
+        // On, a sentence clear of the notch leaves no gap for a window that hangs from the notch (issue 227)
+        Setting(id: "bar.plainOutsideNotch", section: "bar", title: "ノッチの外では、ノッチに合わせず文を表示", symbol: "text.alignleft",
+                kind: .toggle, defaultValue: 1, short: "ノッチの外はそのまま"),
         Setting(id: "bar.reset", section: "bar", title: "位置と幅", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "バーを初期位置へ"),
         Setting(id: "ask.sound", section: "ask", title: "確認時にサウンドを鳴らす", symbol: "speaker.wave.2",

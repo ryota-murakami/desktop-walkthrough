@@ -649,18 +649,26 @@ enum NotchBandRule {
 
     /// The hole in the status label: the cover when one piece of the row stays at least 160 pt, else the hardware notch.
     ///
+    /// With `plainOutsideNotch` a label that crosses no hardware notch has no hole, whatever window lies over it
+    /// (issue 227): such a window's frame also counts where the window draws nothing.
+    ///
     /// @param text - The label's rectangle on screen.
-    /// @param cover - {@link NotchBandRule.cover}. Nil uses the hardware notches only.
+    /// @param cover - {@link NotchBandRule.cover}. Nil uses the hardware notches only. Read only when it can matter:
+    ///   the HUD reads the list of on-screen windows for it.
     /// @param hardwareNotches - The display notches, as {@link HUD.notchRects} returns them.
+    /// @param plainOutsideNotch - The setting `bar.plainOutsideNotch`.
     /// @returns The span {@link ActingRule.notchHole} would leave empty, in the label's coordinates.
-    static func hole(text: CGRect, cover: CGRect?, hardwareNotches: [CGRect]) -> CGRect? {
-        if let cover, let covered = ActingRule.notchHole(text: text, notches: [cover]) {
+    static func hole(text: CGRect, cover: @autoclosure () -> CGRect?, hardwareNotches: [CGRect], plainOutsideNotch: Bool) -> CGRect? {
+        let hardware = ActingRule.notchHole(text: text, notches: hardwareNotches)
+        // Clear of every notch the sentence is shown plainly, unless the user turned that off
+        if hardware == nil, plainOutsideNotch { return nil }
+        if let cover = cover(), let covered = ActingRule.notchHole(text: text, notches: [cover]) {
             let left = max(0, covered.minX)
             let right = max(0, text.width - covered.maxX)
             // A cover that eats the row is not used: the hardware notch's hole stays
             if max(left, right) >= 160 { return covered }
         }
-        return ActingRule.notchHole(text: text, notches: hardwareNotches)
+        return hardware
     }
 }
 
