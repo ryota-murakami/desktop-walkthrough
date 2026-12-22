@@ -10339,7 +10339,7 @@ TSX
   #   why_new=dw reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on
   #   a scratch clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a
   #   dependency), and that the agent acts on the report (the skill-eval question names-report-relinks)
-  cat > "$cw/names.md" <<MD
+  cat > "$cw/names.md" <<NAMES_TEXT
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4) builds its rows in \`rows()\` and hands them to \`XlsxWriter::write()\`.
 \`OrderExport\` calls \`authorize()\` first and \`\$writer->write()\` last; \`OrderExport\` ends at \`OrderStatus::Paid\`.
 The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title()\`; \`XlsxWriter::authorize()\` is asked too.
@@ -10352,7 +10352,7 @@ None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`Orde
 - \`\`\`tsx
   useOrder() // \`useOrder()\`
   \`\`\`
-MD
+NAMES_TEXT
   fresh_state
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md" --title Names
   first="$code $(names_said)"
