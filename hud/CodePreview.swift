@@ -1120,14 +1120,18 @@ final class CodePreviews {
             if next.notice != content.notice {
                 panel.showEditors(editorChoices(content.link, origin: panel.origin))
                 panel.present(next, at: frame(for: next, in: panel), forward: false)
+            } else {
+                // Another editor than the one the row names came or went: its icon with it
+                askForEditors(panel, content: content)
             }
         }
     }
 
-    /// Give a preview the editor buttons the tables name now; one whose row appears or goes takes its new height.
+    /// Give a preview the editor buttons the tables and the running apps name now ({@link CodeEditor.buttonsChange}); one whose
+    /// row appears or goes takes its new height.
     private func askForEditors(_ panel: CodePreviewPanel, content: CodePreviewContent) {
         let choices = editorChoices(content.link, origin: panel.origin)
-        guard choices.map(\.0.bundleID) != panel.editors.map(\.bundleID) else { return }
+        guard CodeEditor.buttonsChange(from: panel.editors.map(\.bundleID), to: choices.map(\.0.bundleID), underCode: content.notice == nil) else { return }
         panel.showEditors(choices)
         panel.place(frame(for: content, in: panel))
     }
@@ -1283,8 +1287,8 @@ final class CodePreviews {
     ///
     /// An editor whose app gives no icon keeps its button, with the generic application icon: the list is made as
     /// the one {@link codeLinkClickEditor} takes its first editor from is. The buttons are read when the preview
-    /// opens, when a table changes and when a notice changes. They stay as they are under code when another editor comes
-    /// to the front, starts or quits: a button that moves under the pointer gets the wrong press. A click reads the
+    /// opens and when a table changes, and under a notice at every refresh. They stay as they are under code when another
+    /// editor comes to the front, starts or quits: a button that moves under the pointer gets the wrong press. A click reads the
     /// running editors anew, so it can open another one than the first button then.
     private func editorChoices(_ link: CodeLink, origin: String?) -> [(CodeEditor, NSImage)] {
         guard Self.localFile(link, origin: origin) != nil else { return [] }

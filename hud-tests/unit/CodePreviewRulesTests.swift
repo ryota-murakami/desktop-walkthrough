@@ -86,8 +86,10 @@ private func makeCheckout(_ folder: URL, of clone: URL? = nil, head: String, bra
 
 /// U26 to U29: which link is a code link, and what a preview opens and says for it.
 func codeLinkTests(_ report: TestReport) {
-    // Value: protects=one button per running supported app, most recently used first;
-    //   fails_when=a bundle is mistyped or duplicate instances produce duplicate buttons;
+    // Value: protects=one button per running supported app, most recently used first; an open preview of code keeps its buttons
+    //   in their places while the same editors run, and a notice takes their new order;
+    //   fails_when=a bundle is mistyped or duplicate instances produce duplicate buttons, or a button moves under the pointer
+    //   once dw writes a table after another editor came to the front;
     //   no_claim=the apps accept a file on this Mac
     report.test("U480", "only running editor buttons appear, last used first, once per editor") { expect in
         // Arrange
@@ -99,6 +101,11 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(CodeEditor.supported.map(\.name), ["VS Code", "Zed", "Cursor", "Devin Desktop", "WebStorm", "PhpStorm"], "supported editors")
         expect.equal(editors.map(\.name), ["WebStorm", "VS Code", "Zed", "Cursor", "Devin Desktop", "PhpStorm"], "last used first")
         expect.equal(CodeEditor.running(["com.apple.TextEdit", "dev.zed.Zed"], last: "com.microsoft.VSCode").map(\.name), ["Zed"], "quit app")
+        let shown = ["dev.zed.Zed", "com.jetbrains.PhpStorm"], reordered = ["com.jetbrains.PhpStorm", "dev.zed.Zed"]
+        expect.equal([reordered, ["dev.zed.Zed"], shown].map { CodeEditor.buttonsChange(from: shown, to: $0, underCode: true) }, [false, true, false],
+                     "whether a preview of code takes new buttons: another order, an editor less, the same")
+        expect.equal([reordered, ["dev.zed.Zed"], shown].map { CodeEditor.buttonsChange(from: shown, to: $0, underCode: false) }, [true, true, false],
+                     "whether a notice does")
         expect.equal(editors.map(\.launcher.path), [
             "Contents/MacOS/webstorm", "Contents/Resources/app/bin/code", "Contents/MacOS/cli",
             "Contents/Resources/app/bin/cursor", "Contents/Resources/app/bin/devin-desktop", "Contents/MacOS/phpstorm"
@@ -147,6 +154,7 @@ func codeLinkTests(_ report: TestReport) {
             codeEditorPlace(kept: kept, lines: lines, local: local, isAtTheLinksCommit: atCommit, mayBeAnotherBranch: maybeAnotherBranch)
         }
         let guess = "手元のコードと一致する位置を確認できません。リンクの 2 行目を開きます", another = "手元のファイルは、リンクのコミットと内容が違います"
+        let unknown = "手元のファイルが、リンクのコミットと同じ内容か確認できません"
         // Act
         let rows: [(what: String, found: CodeEditorPlace, line: Int, notice: String?)] = [
             ("rows that moved a line down", place(kept, 2...3, moved), 3, nil),
@@ -159,7 +167,11 @@ func codeLinkTests(_ report: TestReport) {
             ("a whole file of a clone, another version", place(kept, nil, moved, maybeAnotherBranch: true), 1, another),
             ("a whole file of a clone, the same version with other line ends", place(kept, nil, "a\r\nb\r\nc\r\nd\r\n", maybeAnotherBranch: true), 1, nil),
             ("a whole file of a checkout on the link's branch, a later version", place(kept, nil, moved), 1, nil),
-            ("a whole file of a clone, with no kept code to compare", place(nil, nil, moved, maybeAnotherBranch: true), 1, nil),
+            ("a whole file of a clone at another commit, with no kept code to compare", place(nil, nil, moved, maybeAnotherBranch: true), 1, unknown),
+            ("a whole file of a clone at another commit, too large to compare", place(kept, nil, nil, maybeAnotherBranch: true), 1, unknown),
+            ("a whole file of a clone at the link's commit, with no kept code", place(nil, nil, moved, atCommit: true, maybeAnotherBranch: true), 1, nil),
+            ("a whole file of a clone at the link's commit, edited since", place(kept, nil, moved, atCommit: true, maybeAnotherBranch: true), 1, another),
+            ("a whole file of a checkout on the link's branch, with no kept code", place(nil, nil, moved), 1, nil),
         ]
         // Assert
         for row in rows { expect.equal(row.found, CodeEditorPlace(line: row.line, notice: row.notice), row.what) }
@@ -621,8 +633,9 @@ func codeEntryTests(_ report: TestReport) {
 
     // Value: protects=each reason a file shows no code has its own first row, in the reader's language, and the second row
     //   says what a click does: it names the editor the click opens, in the words of that editor's button, or GitHub;
-    //   fails_when=a status falls through to the wrong row (an empty file reported as unreadable), or the second row says
-    //   GitHub for a click that opens an editor (issue 215);
+    //   fails_when=a status falls through to the wrong row (an empty file reported as unreadable), the second row says
+    //   GitHub for a click that opens an editor (issue 215), or the first one says the file is not on this Mac over a second
+    //   one that opens it there (only the link's commit could not be read);
     //   no_claim=how the rows are drawn (packages/codepreview tests the page), and which editor a click opens (U488)
     report.test("U32", "a link whose code cannot be shown says why, and then what a click opens") { expect in
         // Arrange
@@ -635,13 +648,13 @@ func codeEntryTests(_ report: TestReport) {
         expect.equal(rows, [
             "このコミットに、このファイルはありません",
             "このリンクが指しているのはファイルではありません",
-            "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）",
+            "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）",
             "ファイルが大きいため表示しません（1 MB 超）",
             "このファイルは空です",
             "テキストとして読めないファイルのため表示しません",
             "テキストとして読めないファイルのため表示しません",
             "このリンクのコードは、まだ取り込まれていません",
-            "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）",
+            "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）",
         ], "first rows")
         expect.equal(seconds, [
             "リンクをクリックすると GitHub で開きます",

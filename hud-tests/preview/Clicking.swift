@@ -183,10 +183,11 @@ extension PreviewCheck {
         // Value: protects=issue 215: a click on a code link whose code the preview does not show (not read yet, or over 1 MB)
         //   starts the editor when the file is on this Mac and an editor runs, from a page and from a Note; the second row
         //   of the preview's notice names that editor, or GitHub when the click opens GitHub (no file here, or no editor
-        //   runs); a notice that is open changes that row when the file or the editor comes or goes; with no code to compare
+        //   runs); a notice that is open changes that row when the file or the editor comes or goes, and its buttons with the
+        //   editors, also with one its row does not name; with no code to compare
         //   the Status bar says that the place could not be confirmed;
         //   fails_when=a click waits for the kept code and opens GitHub, the notice keeps one fixed sentence, says the
-        //   opposite of what the click does, or is read once when the preview opens;
+        //   opposite of what the click does, or is read once when the preview opens; or the button of an editor that quit stays;
         //   why_new=W68 clicks one link with a notice and W6 reads the notice's first row; no case saw the second row change;
         //   seam=CodePreviews.runningApps lists PhpStorm alone, or nothing; the launcher and the openers only record (hold);
         //   local.tsv names a file of five rows for both links; the entry of later.ts is taken out of the index for the case;
@@ -237,6 +238,14 @@ extension PreviewCheck {
             let withFileAgain = reach(within: 3) { hint(open) == editor }
             let hintWithFileAgain = hint(open)
             let buttonsWithFile = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            // Act: WebStorm, which comes first in the list, starts; then PhpStorm quits, and the row still names WebStorm
+            let webStorm = "リンクをクリックすると WebStorm で開きます", webStormApp = (bundleID: "com.jetbrains.WebStorm", icon: { nil as NSImage? })
+            previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil }), webStormApp] }
+            let withTwoEditors = reach(within: 3) { hint(open) == webStorm }
+            let buttonsOfTwo = open?.editorRow.arrangedSubviews.compactMap(\.toolTip)
+            previews.runningApps = { [webStormApp] }
+            let withoutPhpStorm = reach(within: 3) { open?.editorRow.arrangedSubviews.count == 1 }
+            let buttonsOfOne = open?.editorRow.arrangedSubviews.compactMap(\.toolTip), hintWithoutPhpStorm = hint(open)
             previews.runningApps = { [] }
             let withoutEditor = reach(within: 3) { hint(open) == github }
             let hintWithoutEditor = hint(open)
@@ -255,7 +264,11 @@ extension PreviewCheck {
             expect.equal(buttonsWithoutFile, 0, "editor buttons of that preview without the file")
             expect.isTrue(withFileAgain, found: "the open notice says \(hintWithFileAgain ?? "nothing")", expected: "PhpStorm once the row is there again")
             expect.equal(buttonsWithFile, ["PhpStorm で開く"], "editor buttons of that preview with the file again")
-            expect.isTrue(withoutEditor, found: "the open notice says \(hintWithoutEditor ?? "nothing")", expected: "GitHub once PhpStorm quit")
+            expect.equal(withTwoEditors, true, "the open notice names WebStorm once that runs too")
+            expect.equal(buttonsOfTwo, ["WebStorm で開く", "PhpStorm で開く"], "editor buttons of that preview with both editors")
+            expect.equal([withoutPhpStorm, hintWithoutPhpStorm == webStorm], [true, true], "PhpStorm's button goes once it quit, under the same row")
+            expect.equal(buttonsOfOne, ["WebStorm で開く"], "editor buttons of that preview without PhpStorm")
+            expect.isTrue(withoutEditor, found: "the open notice says \(hintWithoutEditor ?? "nothing")", expected: "GitHub once no editor runs")
             expect.equal(stillOpen, true, "the same preview followed the pointer all the while")
             expect.equal(clickWithoutEditor, ClickResult(page: [url(later)]), "what a click did while the notice said GitHub")
         }

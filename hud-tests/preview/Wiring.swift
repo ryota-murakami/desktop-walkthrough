@@ -702,12 +702,12 @@ final class PreviewCheck {
                 (Fixture.status("empty"), "このファイルは空です"),
                 (Fixture.status("binary"), "テキストとして読めないファイルのため表示しません"),
                 (Fixture.status("not-utf8"), "テキストとして読めないファイルのため表示しません"),
-                (Fixture.status("unread"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                (Fixture.status("unread"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
                 // The index says the file was kept; the file it names is gone, has no bytes, has one byte over 1 MiB, or is Latin-1
-                (Fixture.status("ok-file-gone"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
-                (Fixture.status("ok-file-empty"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
-                (Fixture.status("ok-file-over-limit"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
-                (Fixture.status("ok-file-not-utf8"), "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"),
+                (Fixture.status("ok-file-gone"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
+                (Fixture.status("ok-file-empty"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
+                (Fixture.status("ok-file-over-limit"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
+                (Fixture.status("ok-file-not-utf8"), "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"),
             ]
             for (link, says) in cases {
                 // Act

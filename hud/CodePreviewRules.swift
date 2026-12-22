@@ -265,6 +265,19 @@ struct CodeEditor {
         return editors
     }
 
+    /// Whether an open preview takes another list of buttons.
+    ///
+    /// Why it exists: a button that moves under the pointer gets the wrong press. Under code the same editors keep their
+    /// places when another one of them was used last; a notice names the editor a click opens, so its first button is that one.
+    /// Called by {@link CodePreviews.askForEditors} when a table of `dw` changed, and for a notice at every refresh.
+    ///
+    /// @param shown - The bundle ids of the buttons the preview has.
+    /// @param now - The bundle ids of the editors that run, as {@link CodeEditor.running} orders them.
+    /// @param underCode - True for a preview that shows code, false for a notice.
+    static func buttonsChange(from shown: [String], to now: [String], underCode: Bool) -> Bool {
+        underCode ? Set(shown) != Set(now) : shown != now
+    }
+
     /// Called for a press on an editor button and for a click on a code link. Pass the absolute path as one
     /// argument even when it contains spaces.
     func arguments(file: String, line: Int) -> [String] {
@@ -470,8 +483,8 @@ struct CodeEditorPlace: Equatable {
 /// the file that are not committed can move the rows there too, and nothing says so: the HUD runs no git, and git's own files
 /// name the commit and not what was edited since. It lasts until `dw` has kept the code, and for good for a file it does not
 /// keep (over 1 MB). A link to a whole file names no rows, so another version would open without a word: it is compared whole,
-/// unless its folder is on the link's branch, where a later version is what the reader works on (issue 216). Called by
-/// {@link CodePreviews.openEditor}.
+/// and the Status bar says so too when there is nothing to compare, unless its folder is on the link's branch, where a later
+/// version is what the reader works on (issue 216). Called by {@link CodePreviews.openEditor}.
 ///
 /// @param kept - The file's text at the link's commit, as `dw` kept it; nil when it kept none.
 /// @param lines - The link's own lines; nil when it names none.
@@ -483,8 +496,9 @@ struct CodeEditorPlace: Equatable {
 func codeEditorPlace(kept: String?, lines: ClosedRange<Int>?, local: String?, isAtTheLinksCommit: Bool, mayBeAnotherBranch: Bool) -> CodeEditorPlace {
     guard let lines else {
         func withoutCarriageReturns(_ text: String) -> String { text.replacingOccurrences(of: "\r\n", with: "\n") }
-        guard mayBeAnotherBranch, let kept, let local, withoutCarriageReturns(kept) != withoutCarriageReturns(local) else { return CodeEditorPlace(line: 1, notice: nil) }
-        return CodeEditorPlace(line: 1, notice: NavigationRule.anotherVersion)
+        guard mayBeAnotherBranch else { return CodeEditorPlace(line: 1, notice: nil) }
+        guard let kept, let local else { return CodeEditorPlace(line: 1, notice: isAtTheLinksCommit ? nil : NavigationRule.versionUnconfirmed) }
+        return CodeEditorPlace(line: 1, notice: withoutCarriageReturns(kept) == withoutCarriageReturns(local) ? nil : NavigationRule.anotherVersion)
     }
     if let kept, let local, let line = codeEditorLine(text: kept, lines: lines, local: local) { return CodeEditorPlace(line: line, notice: nil) }
     if kept == nil, isAtTheLinksCommit { return CodeEditorPlace(line: lines.lowerBound, notice: nil) }
@@ -693,7 +707,8 @@ enum CodePreviewNotice {
         case "too-large": return "ファイルが大きいため表示しません（1 MB 超）"
         case "empty": return "このファイルは空です"
         case "binary", "not-utf8": return "テキストとして読めないファイルのため表示しません"
-        default: return "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）"
+        // The commit's code: the clone can have the file at another commit, and the second row then names the editor that opens it
+        default: return "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）"
         }
     }
 

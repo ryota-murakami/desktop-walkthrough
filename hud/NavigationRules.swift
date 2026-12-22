@@ -54,6 +54,8 @@ enum NavigationRule {
     static func lineUnconfirmed(_ line: String) -> String { "手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます" }
     /// The Status bar's line for a link to a whole file that opened another version of it.
     static let anotherVersion = "手元のファイルは、リンクのコミットと内容が違います"
+    /// The same when there is no kept code to compare the file with, and its folder is at another commit.
+    static let versionUnconfirmed = "手元のファイルが、リンクのコミットと同じ内容か確認できません"
     static let moreNote = "↓ 続きがあります"
     static let openNote = "メモを開く"
     /// The Explainer panel's close button: the next move on its last and only page, which have no next page.
@@ -183,6 +185,7 @@ enum NavigationRule {
                 .init("codeLink", .words("<link>"), .words("Code preview")),
                 .init("editorLocationUnconfirmed", .words(lineUnconfirmed("<line>")), .words("Code preview")),
                 .init("editorFileOfAnotherVersion", .words(anotherVersion), .words("Code preview")),
+                .init("editorFileUnconfirmed", .words(versionUnconfirmed), .words("Code preview")),
                 .init("codeLinkUnverified", .words("<lines> 未確認"), .words("理解した")),
             ]
         case .card:
