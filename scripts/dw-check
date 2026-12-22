@@ -12049,6 +12049,9 @@ explain_code_cases_search() {
   # A call with a long body, and a built file of one line
   perl -e 'print "id(\n", "  a(b) + c,\n" x 60000, ")\n"' > "$ws/shop/src/body.js"
   perl -e 'print "save(", "a" x 1000000, "(b)" x 100000, ");\n"' > "$ws/shop/src/built.js"
+  # Lists whose lines are one word that can stand before a declaration
+  perl -e 'print "\@name\n" x 3000' > "$ws/shop/src/owners.list"
+  perl -e 'print "open\n" x 6000' > "$ws/shop/src/states.csv"
   gitx -C "$ws/shop" add src && gitx -C "$ws/shop" commit -q -m rows
   at=$(gitx -C "$ws/shop" rev-parse HEAD)
   printf '[`uses.php`](https://github.com/acme/shop/blob/%s/src/uses.php) asks `$request->user()`, reads `$order->id()` and `$order->name()`, calls `$orders->get()`, `create()` and `$order->save()`.\n' "$at" > "$cw/rows.md"
@@ -12057,7 +12060,8 @@ explain_code_cases_search() {
   #   declare a name, and dw compiles no pattern again at each of them;
   #   fails_when=every line with one of the words comes back, or each row compiles its patterns anew: a Note with these six names
   #   held dw note for 14 s in a repository of 6,000 files (112,870 lines, about 0.1 ms each);
-  #   Or git ends the whole search with an error at a long body or a long line that starts with a name (JIT stack limit reached);
+  #   Or git ends the whole search with an error at a long body, at a long line that starts with a name or at a long list of
+  #   lines such as "@name" (JIT stack limit reached);
   #   why_new=the texts above name what a few lines hold, where neither shows; seam=the git stand-in keeps what git grep gave, and
   #   perl says on its error output each pattern it compiles (PERL5OPT), so that the work is counted and no clock is read;
   #   no_claim=the time on any machine
