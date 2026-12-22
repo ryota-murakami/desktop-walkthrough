@@ -6,7 +6,7 @@ The formatting rules for `dw explain` pages. A page is written for the user's le
 
 Under each diagram show, as far as it exists:
 - **Real screen**: a screenshot with the same parts outlined and labelled (for a sequence, the recorded run: its log or requests, with lines numbered like the arrows).
-- **Real code**: a table with a GitHub permalink at a full commit SHA for every box and every arrow. Hovering the link shows a code preview. `$DW explain` lists links without a preview (`explainer: page 12: 2 of 9 code links show no preview`, each with its reason) and links pointing past the end of their file — fix them before the page is read.
+- **Real code**: a table with a GitHub permalink at a full commit SHA for every box and every arrow. Hovering the link shows a code preview. `$DW explain` lists links without a preview (`explainer: page 12: 2 of 9 code links show no preview`, each with its reason) and links pointing past the end of their file, and names each class, method, function and file the page leaves as plain inline code though the linked repository declares it, with the link to write — fix them before the page is read.
 - **Matching numbers and colours**: use the same numbers and colours in the diagram, on the screenshot, and in the table. A part on the screenshot that is not in the diagram stays plain grey without a number.
 
 ## Hover-link syntax

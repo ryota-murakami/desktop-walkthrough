@@ -1,6 +1,6 @@
 // Unit tests of hud/CodePreviewRules.swift: which link is a code link and what it opens (U26 to U29),
-// which editor opens it and from which file (U480 to U482), which editor a click on it opens (U488),
-// what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45), which rows it opens on
+// which editor opens it, at which line and from which file (U480 to U482, U502, U503), which editor a click on it opens (U488),
+// what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45, U500), which rows it opens on
 // (U46 to U49), its size (U50 to U54), its place beside the explainer (U55 to U64), the rarer cases of a
 // pointer at rest (U65 to U68), which box of a link is taken from a page's message (U69 and U70), a
 // selection drag held in a preview (U78 to U81), whether its release pins the preview (U82 and U83), when
@@ -50,10 +50,46 @@ private func linkRows() -> [LinkRow] {
     }
 }
 
+/// Write git's own files of a checkout, as git leaves them.
+///
+/// Why it exists: the HUD reads what a folder has checked out from `.git` and `HEAD` and runs no git; the unit tests need
+/// folders in each state without a repository. Called by U482 and U502.
+///
+/// @param folder - The checkout.
+/// @param clone - The clone it is a linked worktree of; nil for the clone itself.
+/// @param head - What its `HEAD` file holds: `ref: refs/heads/<branch>`, or a commit.
+/// @param branches - The commit each branch is at, as a file of its own under `refs/heads/`.
+/// @param packed - The same in `packed-refs`; every branch file of before is then gone.
+/// @param relative - True to name the worktree's folder of the repository by a relative path, as git does with
+///   `worktree.useRelativePaths`.
+private func makeCheckout(_ folder: URL, of clone: URL? = nil, head: String, branches: [String: String] = [:],
+                          packed: [String: String] = [:], relative: Bool = false) {
+    let files = FileManager.default
+    let common = (clone ?? folder).appendingPathComponent(".git")
+    let own = clone == nil ? common : common.appendingPathComponent("worktrees/\(folder.lastPathComponent)")
+    let heads = common.appendingPathComponent("refs/heads")
+    for made in [own, heads] { try? files.createDirectory(at: made, withIntermediateDirectories: true) }
+    func write(_ text: String, _ file: URL) { try? (text + "\n").write(to: file, atomically: true, encoding: .utf8) }
+    write(head, own.appendingPathComponent("HEAD"))
+    if clone != nil {
+        write("../..", own.appendingPathComponent("commondir"))
+        let named = relative ? "../\(common.deletingLastPathComponent().lastPathComponent)/.git/worktrees/\(folder.lastPathComponent)" : own.path
+        write("gitdir: \(named)", folder.appendingPathComponent(".git"))
+    }
+    for (branch, commit) in branches { write(commit, heads.appendingPathComponent(branch)) }
+    if !packed.isEmpty {
+        for branch in packed.keys { try? files.removeItem(at: heads.appendingPathComponent(branch)) }
+        write((["# pack-refs with: peeled fully-peeled sorted "] + packed.sorted { $0.key < $1.key }.map { "\($0.value) refs/heads/\($0.key)" }).joined(separator: "\n"),
+              common.appendingPathComponent("packed-refs"))
+    }
+}
+
 /// U26 to U29: which link is a code link, and what a preview opens and says for it.
 func codeLinkTests(_ report: TestReport) {
-    // Value: protects=one button per running supported app, most recently used first;
-    //   fails_when=a bundle is mistyped or duplicate instances produce duplicate buttons;
+    // Value: protects=one button per running supported app, most recently used first; an open preview of code keeps its buttons
+    //   in their places while the same editors run, and a notice takes their new order;
+    //   fails_when=a bundle is mistyped or duplicate instances produce duplicate buttons, or a button moves under the pointer
+    //   once dw writes a table after another editor came to the front;
     //   no_claim=the apps accept a file on this Mac
     report.test("U480", "only running editor buttons appear, last used first, once per editor") { expect in
         // Arrange
@@ -65,6 +101,11 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(CodeEditor.supported.map(\.name), ["VS Code", "Zed", "Cursor", "Devin Desktop", "WebStorm", "PhpStorm"], "supported editors")
         expect.equal(editors.map(\.name), ["WebStorm", "VS Code", "Zed", "Cursor", "Devin Desktop", "PhpStorm"], "last used first")
         expect.equal(CodeEditor.running(["com.apple.TextEdit", "dev.zed.Zed"], last: "com.microsoft.VSCode").map(\.name), ["Zed"], "quit app")
+        let shown = ["dev.zed.Zed", "com.jetbrains.PhpStorm"], reordered = ["com.jetbrains.PhpStorm", "dev.zed.Zed"]
+        expect.equal([reordered, ["dev.zed.Zed"], shown].map { CodeEditor.buttonsChange(from: shown, to: $0, underCode: true) }, [false, true, false],
+                     "whether a preview of code takes new buttons: another order, an editor less, the same")
+        expect.equal([reordered, ["dev.zed.Zed"], shown].map { CodeEditor.buttonsChange(from: shown, to: $0, underCode: false) }, [true, true, false],
+                     "whether a notice does")
         expect.equal(editors.map(\.launcher.path), [
             "Contents/MacOS/webstorm", "Contents/Resources/app/bin/code", "Contents/MacOS/cli",
             "Contents/Resources/app/bin/cursor", "Contents/Resources/app/bin/devin-desktop", "Contents/MacOS/phpstorm"
@@ -96,6 +137,46 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(codeEditorLine(text: text, lines: nil, local: ""), 1, "whole file")
     }
 
+    // Value: protects=issues 215 and 216: the editor opens at the line the linked rows moved to, else at the link's own first
+    //   line, and the Status bar says so when that line may be wrong: the rows are not in the file, or no code is kept and the
+    //   folder has another commit checked out. With no code kept in a folder at the link's commit it says nothing. A link to a
+    //   whole file opens at line 1, and the Status bar says when a clone that may be on another branch has another version of it;
+    //   not for a checkout on the link's branch, where the reader works on, and not for line ends alone;
+    //   fails_when=every click before dw has read the code warns, a line that is a guess gets no warning, or a whole file of
+    //   another branch opens without a word;
+    //   why_new=U481 holds where the rows are; nothing held when the reader is told;
+    //   seam=none; no_claim=what a folder has checked out (U502), the bar that shows the words (W68, W71 and W74), and a warning
+    //   for edits that are not committed in a folder at the link's commit while no code is kept: there is none
+    report.test("U503", "the Status bar says when the line an editor opens at, or a whole file's version, may not be the link's") { expect in
+        // Arrange
+        let kept = "a\nb\nc\nd\n", moved = "new\na\nb\nc\nd\n", changed = "a\nb\nchanged\nd\n"
+        func place(_ kept: String?, _ lines: ClosedRange<Int>?, _ local: String?, atCommit: Bool = false, maybeAnotherBranch: Bool = false) -> CodeEditorPlace {
+            codeEditorPlace(kept: kept, lines: lines, local: local, isAtTheLinksCommit: atCommit, mayBeAnotherBranch: maybeAnotherBranch)
+        }
+        let guess = "手元のコードと一致する位置を確認できません。リンクの 2 行目を開きます", another = "手元のファイルは、リンクのコミットと内容が違います"
+        let unknown = "手元のファイルが、リンクのコミットと同じ内容か確認できません"
+        // Act
+        let rows: [(what: String, found: CodeEditorPlace, line: Int, notice: String?)] = [
+            ("rows that moved a line down", place(kept, 2...3, moved), 3, nil),
+            ("rows that are not in the file", place(kept, 2...3, changed), 2, guess),
+            ("rows that are not in the file, also at the link's commit (an edit that is not committed)", place(kept, 2...3, changed, atCommit: true), 2, guess),
+            ("no kept code, the link's commit checked out", place(nil, 2...3, moved, atCommit: true), 2, nil),
+            ("no kept code, another commit checked out", place(nil, 2...3, moved), 2, guess),
+            ("a file too large to compare", place(kept, 2...3, nil), 2, guess),
+            ("a whole file of a clone, the same version", place(kept, nil, kept, maybeAnotherBranch: true), 1, nil),
+            ("a whole file of a clone, another version", place(kept, nil, moved, maybeAnotherBranch: true), 1, another),
+            ("a whole file of a clone, the same version with other line ends", place(kept, nil, "a\r\nb\r\nc\r\nd\r\n", maybeAnotherBranch: true), 1, nil),
+            ("a whole file of a checkout on the link's branch, a later version", place(kept, nil, moved), 1, nil),
+            ("a whole file of a clone at another commit, with no kept code to compare", place(nil, nil, moved, maybeAnotherBranch: true), 1, unknown),
+            ("a whole file of a clone at another commit, too large to compare", place(kept, nil, nil, maybeAnotherBranch: true), 1, unknown),
+            ("a whole file of a clone at the link's commit, with no kept code", place(nil, nil, moved, atCommit: true, maybeAnotherBranch: true), 1, nil),
+            ("a whole file of a clone at the link's commit, edited since", place(kept, nil, moved, atCommit: true, maybeAnotherBranch: true), 1, another),
+            ("a whole file of a checkout on the link's branch, with no kept code", place(nil, nil, moved), 1, nil),
+        ]
+        // Assert
+        for row in rows { expect.equal(row.found, CodeEditorPlace(line: row.line, notice: row.notice), row.what) }
+    }
+
     // Value: protects=only the local file the agent named (a row of `local.tsv` decides alone), the file of the
     //   worktree that has the link's commit checked out, or a file inside the clone of the link's repository opens, in
     //   that order, so a link at a pull request's commit opens the pull request's version of the file and not the
@@ -115,8 +196,9 @@ func codeLinkTests(_ report: TestReport) {
     //   why_new=every folder of the rows above is a resolved path, and the file that leaves goes to a folder whose name is
     //   no prefix of the worktree's: neither a folder reached through a symlink nor a sibling named like the worktree
     //   plus a suffix was tried;
-    //   seam=none;
-    //   no_claim=the cache was populated by dw, and a file that `local.tsv` names is held to no folder
+    //   seam=none; git's own files of a checkout are written by hand (makeCheckout);
+    //   no_claim=the cache was populated by dw, a file that `local.tsv` names is held to no folder, and a worktree that has
+    //   left what its row names (U502)
     report.test("U482", "a row of local.tsv decides alone and comes first, then the worktree that has the link's commit, then the clone of the link's repository, which also gives the file when the worktree gives none; a worktree's and a clone's file stay inside their folders") { expect in
         // Arrange
         let files = FileManager.default
@@ -144,7 +226,9 @@ func codeLinkTests(_ report: TestReport) {
         let atCommitInUpperCase = CodeLink(owner: "acme", repo: "shop", ref: commit.uppercased(), path: "a b.swift", lines: nil)
         let clones = "acme/shop\t\(clone.path)\n"
         let local = "acme/shop@v1:a b.swift\t\(dependency.path)\n"
-        let worktrees = "acme/shop@\(commit)\t\(tree.path)\n"
+        // The worktree has the branch task checked out, as the row says
+        makeCheckout(tree, of: clone, head: "ref: refs/heads/task")
+        let worktrees = "acme/shop@\(commit)\t\(tree.path)\trefs/heads/task\n"
         // Act: every file is a regular file inside its folder; the last row names a worktree that was removed
         let ordinary = link.localFile(clones: clones, local: "", worktrees: "")
         let explicit = link.localFile(clones: clones, local: local, worktrees: "")
@@ -152,13 +236,13 @@ func codeLinkTests(_ report: TestReport) {
         let inTreeOfUpperCase = atCommitInUpperCase.localFile(clones: clones, local: "", worktrees: worktrees)
         let explicitOverTree = atCommit.localFile(clones: clones, local: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n", worktrees: worktrees)
         let ownOverTree = atCommit.localFile(clones: clones, local: "", worktrees: worktrees, own: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n")
-        let ofAnotherCommit = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(String(repeating: "f", count: 40))\t\(tree.path)\n")
-        let atBranch = link.localFile(clones: clones, local: "", worktrees: "acme/shop@v1\t\(tree.path)\n")
-        let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\n")
+        let ofAnotherCommit = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(String(repeating: "f", count: 40))\t\(tree.path)\trefs/heads/task\n")
+        let atBranch = link.localFile(clones: clones, local: "", worktrees: "acme/shop@v1\t\(tree.path)\trefs/heads/task\n")
+        let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\trefs/heads/task\n")
         let cloneOfAnotherRepository = link.localFile(clones: "acme/other\t\(clone.path)\n", local: "", worktrees: "")
         let ofRowWithNoFile = link.localFile(clones: clones, local: "acme/shop@v1:a b.swift\t\(base.path)/gone.swift\n", worktrees: "")
         // Act: the worktree's folder is a symlink to the folder, and the file is the same regular file inside it
-        let inTreeBehindSymlink = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(treeLink.path)\n")
+        let inTreeBehindSymlink = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(treeLink.path)\trefs/heads/task\n")
         // Act: the worktree's file cannot be read (no permission) and the clone's can; then neither can; a row of
         // local.tsv names the file that cannot be read
         try? files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: treeSource.path)
@@ -203,14 +287,115 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n", worktrees: ""), nil, "directory")
     }
 
-    // Value: protects=a click on a code link opens the first editor the link's Code preview lists, and every other click
-    //   opens GitHub as before: the click is for the link the page reported under the pointer, for its own file and lines
-    //   (for its whole file when it names no lines: the link the manual asks for at every mention of a file), when that
-    //   file is on this Mac, the preview shows the link's code and a supported editor runs; a link that carries the
-    //   values of a page's values block (its `@` header names the link's file) is the same link for the click;
-    //   fails_when=a click opens an editor for a link with no local file, for a link whose preview shows a notice in place
-    //   of its code (the panel says the click opens GitHub), with only TextEdit running, for a pull request, for another
-    //   link than the one under the pointer (another repository at its commit, path and lines, another commit, another
+    // Value: protects=issue 216: a row of worktrees.tsv gives its folder's file while the folder still has what the row names
+    //   checked out: the same branch, also with newer commits, or the same commit with no branch; or while it has the link's
+    //   very commit, also under another branch name; a folder that moved to another branch or commit is passed over; of several
+    //   rows the first that counts and has the file decides, so a worktree at the clone's own commit gives the file the clone
+    //   lacks; with no row left the clone's file is taken; the HUD reads all of it from git's own files, a branch from a file of
+    //   its own or from packed-refs, a worktree's folder of the repository by an absolute or a relative path; the file names its
+    //   folder, whether that is on the link's branch and whether it has the link's commit checked out now (codeEditorPlace's two
+    //   answers); a row of two fields, as dw wrote it before, is passed over;
+    //   fails_when=the HUD opens the file of a worktree that is on another branch now, drops the row of a branch that has a new
+    //   commit, looks at the first row only, or cannot read a branch once git has packed it; or the clone at the link's commit
+    //   counts as at another (each click before dw kept the code warns) or as on the link's branch (another version opens unsaid);
+    //   why_new=U482 has one row, and no folder there moves; before, a row was a folder's name alone; U503 is given both answers;
+    //   seam=none; git's own files are written by hand, as `git worktree add`, `git commit`, `git switch` and `git pack-refs`
+    //   leave them (W74 of the preview check reads folders that git made);
+    //   no_claim=which rows dw writes, and in which order (scripts/dw-check)
+    report.test("U502", "a worktree gives a link's file while it has the branch or the commit its row names, and the next row or the clone does once it has moved on") { expect in
+        // Arrange: a clone on main, a worktree on the branch task and one with no branch; every folder has its own a.swift
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        let clone = base.appendingPathComponent("shop"), task = base.appendingPathComponent("task"), review = base.appendingPathComponent("review")
+        defer { try? files.removeItem(at: base) }
+        for folder in [clone, task, review] {
+            try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? folder.lastPathComponent.write(to: folder.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
+        }
+        let newer = String(repeating: "b", count: 40)
+        let link = CodeLink(owner: "acme", repo: "shop", ref: commit, path: "a.swift", lines: nil)
+        let clones = "acme/shop\t\(clone.path)\n"
+        func row(_ folder: URL, _ head: String) -> String { "acme/shop@\(commit)\t\(folder.path)\t\(head)\n" }
+        /// The folder whose a.swift the link opens, or "none"
+        func opens(_ rows: String) -> String {
+            link.localFile(clones: clones, local: "", worktrees: rows).map { URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent } ?? "none"
+        }
+        makeCheckout(clone, head: "ref: refs/heads/main", branches: ["main": newer])
+        let onTask = row(task, "refs/heads/task")
+
+        // Act: the worktree on its branch, a commit further than the link; then on another branch; then on a new branch that
+        // is at the link's commit, in a file of its own, and after git packed it
+        makeCheckout(task, of: clone, head: "ref: refs/heads/task", branches: ["task": newer])
+        let ahead = opens(onTask)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/other", branches: ["other": newer])
+        let moved = opens(onTask)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/renamed", branches: ["renamed": commit])
+        let renamed = opens(onTask)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/packed", packed: ["packed": commit, "packed-too": newer])
+        let packed = opens(onTask)
+        // Act: a worktree with no branch, at the link's commit and then at another; its folder of the repository by a relative path
+        makeCheckout(review, of: clone, head: commit, relative: true)
+        let detached = opens(row(review, commit))
+        makeCheckout(review, of: clone, head: newer, relative: true)
+        let detachedElsewhere = opens(row(review, commit))
+        // Act: two rows. The first has moved; then it is back and has the file; then it has lost it
+        makeCheckout(review, of: clone, head: commit)
+        makeCheckout(task, of: clone, head: "ref: refs/heads/other", branches: ["other": newer])
+        let secondRow = opens(onTask + row(review, commit))
+        makeCheckout(task, of: clone, head: "ref: refs/heads/task", branches: ["task": newer])
+        let firstRow = opens(onTask + row(review, commit))
+        try? files.removeItem(at: task.appendingPathComponent("a.swift"))
+        let firstRowWithoutFile = opens(onTask + row(review, commit))
+        // Act: the clone has the link's commit and its row comes first, but its file is gone; the worktree at that commit has it
+        makeCheckout(clone, head: "ref: refs/heads/main", branches: ["main": commit])
+        let cloneFirst = opens(row(clone, "refs/heads/main") + row(review, commit))
+        try? files.removeItem(at: clone.appendingPathComponent("a.swift"))
+        let cloneWithoutFile = opens(row(clone, "refs/heads/main") + row(review, commit))
+        // Act: git's file is gone from the only folder with a row, and the clone has no file either
+        try? files.removeItem(at: review.appendingPathComponent(".git"))
+        let noGitFile = opens(row(review, commit))
+        // Act: what the file that opens says of its folder, which codeEditorPlace is given: from a row of a worktree at the link's
+        // commit with no branch, of one on its branch a commit further, from the clone on main at the link's commit, and from a
+        // --local row; whether each folder has the link's commit checked out, also for a link that writes it in capitals
+        for folder in [clone, task] { try? folder.lastPathComponent.write(to: folder.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8) }
+        makeCheckout(review, of: clone, head: commit)
+        let fromDetached = link.localSource(clones: clones, local: "", worktrees: row(review, commit))
+        let fromBranch = link.localSource(clones: clones, local: "", worktrees: onTask)
+        let fromClone = link.localSource(clones: clones, local: "", worktrees: "")
+        let fromLocal = link.localSource(clones: clones, local: "acme/shop@\(commit):a.swift\t\(task.appendingPathComponent("a.swift").path)\n", worktrees: "")
+        let sources = [fromDetached, fromBranch, fromClone, fromLocal]
+        // Act: a row of two fields, as the dw of before wrote it, names nothing its folder has checked out
+        let rowOfBefore = opens("acme/shop@\(commit)\t\(task.path)\n")
+        // Assert
+        let rows: [(what: String, found: String, expected: String)] = [
+            ("the branch the row names, with a newer commit", ahead, "task"),
+            ("another branch, which does not have the commit checked out", moved, "shop"),
+            ("another branch name at the link's very commit", renamed, "task"),
+            ("the same, once git packed the branch", packed, "task"),
+            ("no branch, at the commit the row names", detached, "review"),
+            ("no branch, at another commit", detachedElsewhere, "shop"),
+            ("two rows, the first moved to another branch", secondRow, "review"),
+            ("two rows that both count", firstRow, "task"),
+            ("two rows, the first without the file", firstRowWithoutFile, "review"),
+            ("the clone's row before a worktree's", cloneFirst, "shop"),
+            ("the clone's row before a worktree's, the clone without the file", cloneWithoutFile, "review"),
+            ("a folder without git's file, and a clone without the file", noGitFile, "none"),
+        ]
+        for row in rows { expect.equal(row.found, row.expected, "whose a.swift opens: " + row.what) }
+        expect.equal(sources.map { $0?.folder }, [review.path, task.path, clone.path, nil], "the folder of the file: a row's, the clone's, none for --local")
+        expect.equal(sources.map { $0?.isOnTheLinksBranch }, [true, true, false, false], "whether the file's folder is on the link's branch")
+        expect.equal(sources.map { $0?.hasCheckedOut(commit) }, [true, false, true, false], "whether the file's folder has the link's commit checked out")
+        expect.equal(sources.map { $0?.hasCheckedOut(commit.uppercased()) }, [true, false, true, false], "the same for a commit in capitals")
+        expect.equal(rowOfBefore, "shop", "whose a.swift opens: a row of two fields, as the dw of before wrote it")
+    }
+
+    // Value: protects=a click on a code link opens the first of the editors that run, and every other click opens GitHub:
+    //   the click is for the link the page reported, for its own file and lines (for its whole file when it names no
+    //   lines: the link the manual asks for at every mention of a file), when that file is on this Mac and a supported
+    //   editor runs; a link that carries the values of a page's values block (its `@` header names the link's file) is the
+    //   same link for the click; the link's own URL, which the second row of a notice asks with, gets the same answer;
+    //   fails_when=a click opens an editor for a link with no local file, with only TextEdit running, for a pull request,
+    //   for another link than the one reported (another repository at its commit, path and lines, another commit, another
     //   file at its lines), for other lines of its file, or for the URL WebKit resolved from a link with ".." that the
     //   hover reader refused (no link under the pointer); or the editor is not the first button: the last one used comes
     //   first, else VS Code, as the buttons list them; or a link to a whole file opens GitHub, or takes the click on a link
@@ -221,7 +406,8 @@ func codeLinkTests(_ report: TestReport) {
     //   values, and neither has W68's or P20's: a click that compared the whole link (CodeLink's == counts its values,
     //   U155) passed every case;
     //   seam=none;
-    //   no_claim=that the editor starts, and that a page's click reaches this function (W68 checks both)
+    //   no_claim=that the editor starts, that a page's click reaches this function, and that the click does not wait for
+    //   the kept code (W68 and W71 check them)
     report.test("U488", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
         // Arrange
         let boardUrl = "\(base)/src/board/Board.tsx#L289-L307"
@@ -229,9 +415,9 @@ func codeLinkTests(_ report: TestReport) {
         let boardFile = "/Users/me/worktrees/shop/src/board/Board.tsx"
         let both = ["com.microsoft.VSCode", "com.jetbrains.PhpStorm", "com.apple.TextEdit"]
         // What one click opens: the editor's name, or "GitHub" when the surface opens the URL
-        func opens(_ url: String, under link: CodeLink?, file: String? = boardFile, showsCode: Bool = true,
+        func opens(_ url: String, under link: CodeLink?, file: String? = boardFile,
                    running ids: [String] = both, last: String? = "com.jetbrains.PhpStorm") -> String {
-            codeLinkClickEditor(url: url, link: link, localFile: file, showsCode: showsCode, running: ids, last: last)?.name ?? "GitHub"
+            codeLinkClickEditor(url: url, link: link, localFile: file, running: ids, last: last)?.name ?? "GitHub"
         }
         // Act
         let rows: [(what: String, found: String, expected: String)] = [
@@ -244,7 +430,7 @@ func codeLinkTests(_ report: TestReport) {
             // values block gives it, and the URL clicked carries none
             ("a link that carries the values of a page's values block", opens(boardUrl, under: board?.withValues([290: "count = 1"], source: .run)), "PhpStorm"),
             ("no local file", opens(boardUrl, under: board, file: nil), "GitHub"),
-            ("the preview shows a notice in place of the link's code", opens(boardUrl, under: board, showsCode: false), "GitHub"),
+            ("the link's own URL, as a notice asks", opens(board?.url ?? "", under: board), "PhpStorm"),
             ("only TextEdit runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit"]), "GitHub"),
             ("nothing runs", opens(boardUrl, under: board, running: []), "GitHub"),
             ("a pull request", opens("https://github.com/acme/shop/pull/12", under: board), "GitHub"),
@@ -266,11 +452,12 @@ func codeLinkTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 176: a link opens its Note's or page's own --local file, else the last pair, else the clone,
-    //   also past a table without it; only dw's origins name tables;
+    //   also past a table without it, and a file in a folder whose name holds a tab (dw keeps it whole for a path given from
+    //   that folder); only dw's origins name tables;
     //   fails_when=the last pair of any Note wins over the Note's own, a table without the link hides the last pair and the
-    //   clone, or a text with a path names a table;
+    //   clone, a path is cut at its tab (the click then opens GitHub), or a text with a path names a table;
     //   why_new=W62's Notes give a pair for their only link, so no case had a table without the link (a Note linking its
-    //   app's code and a --local dependency);
+    //   app's code and a --local dependency), and a row of a checkout, which has a third field, is read by the same function;
     //   seam=none;
     //   no_claim=what dw writes (scripts/dw-check) and a press on a preview (W62); files of a temporary folder stand in
     //   for the cache
@@ -282,8 +469,9 @@ func codeLinkTests(_ report: TestReport) {
         let source = clone.appendingPathComponent("a.swift")
         let givenByTheNote = base.appendingPathComponent("one/a.swift")
         let givenLast = base.appendingPathComponent("two/a.swift")
+        let givenPastATab = base.appendingPathComponent("one\tthree/a.swift")
         defer { try? files.removeItem(at: base) }
-        for file in [source, givenByTheNote, givenLast] {
+        for file in [source, givenByTheNote, givenLast, givenPastATab] {
             try? files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? "a".write(to: file, atomically: true, encoding: .utf8)
         }
@@ -295,12 +483,14 @@ func codeLinkTests(_ report: TestReport) {
         let ownForItsOtherLink = "acme/shop@v1:vendor/b.swift\t\(givenByTheNote.path)\n"
         // Act
         let fromItsOwn = link.localFile(clones: clones, local: last, own: own)
+        let fromItsOwnPastATab = link.localFile(clones: clones, local: last, own: "acme/shop@v1:a.swift\t\(givenPastATab.path)\n")
         let fromTheLast = link.localFile(clones: clones, local: last, own: "")
         let fromTheClone = link.localFile(clones: clones, local: "", own: "")
         let fromTheLastPastItsTable = link.localFile(clones: clones, local: last, own: ownForItsOtherLink)
         let fromTheClonePastItsTable = link.localFile(clones: clones, local: "", own: ownForItsOtherLink)
         // Assert
         expect.equal(fromItsOwn, givenByTheNote.path, "a Note that gave its own file")
+        expect.equal(fromItsOwnPastATab, givenPastATab.path, "a Note that gave a file in a folder with a tab in its name")
         expect.equal(fromTheLast, givenLast.path, "a Note that gave none")
         expect.equal(fromTheClone, source.path, "no --local file at all")
         expect.equal(fromTheLastPastItsTable, givenLast.path, "a Note that gave a file for its other link only")
@@ -445,33 +635,41 @@ func codeEntryTests(_ report: TestReport) {
         expect.equal(names, [true, true, false, false, false, false, false, false, false, false], "names taken as a kept file's")
     }
 
-    // Value: protects=each reason a file shows no code has its own first row, in the reader's language, and
-    //   every notice ends with the row that says the link still works; only "not read yet" and "could not be
-    //   read" wait for the code to arrive;
-    //   fails_when=a status falls through to the wrong row (an empty file reported as unreadable), or a preview
-    //   keeps re-reading the index for a file that will never have code;
-    //   no_claim=how the rows are drawn (packages/codepreview tests the page)
-    report.test("U32", "a link whose code cannot be shown says why in two rows, and only a link that may still get its code waits for it") { expect in
+    // Value: protects=each reason a file shows no code has its own first row, in the reader's language, and the second row
+    //   says what a click does: it names the editor the click opens, in the words of that editor's button, or GitHub;
+    //   fails_when=a status falls through to the wrong row (an empty file reported as unreadable), the second row says
+    //   GitHub for a click that opens an editor (issue 215), or the first one says the file is not on this Mac over a second
+    //   one that opens it there (only the link's commit could not be read);
+    //   no_claim=how the rows are drawn (packages/codepreview tests the page), and which editor a click opens (U488)
+    report.test("U32", "a link whose code cannot be shown says why, and then what a click opens") { expect in
         // Arrange
         let statuses: [String?] = ["missing", "not-a-file", "unread", "too-large", "empty", "binary", "not-utf8", nil, "a-status-of-a-later-dw"]
         // Act
         let rows = statuses.map { CodePreviewNotice.first(status: $0) }
-        let waits = statuses.map { CodePreviewNotice.mayArrive(status: $0) }
+        let hints = [nil] + CodeEditor.supported.map(Optional.some)
+        let seconds = hints.map { CodePreviewNotice.second(editor: $0) }
         // Assert
         expect.equal(rows, [
             "このコミットに、このファイルはありません",
             "このリンクが指しているのはファイルではありません",
-            "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）",
+            "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）",
             "ファイルが大きいため表示しません（1 MB 超）",
             "このファイルは空です",
             "テキストとして読めないファイルのため表示しません",
             "テキストとして読めないファイルのため表示しません",
             "このリンクのコードは、まだ取り込まれていません",
-            "コードを読み込めませんでした（手元のクローンにも GitHub にも見つかりません）",
+            "このコミットのコードを読み込めませんでした（手元のクローンからも GitHub からも）",
         ], "first rows")
-        expect.equal(CodePreviewNotice.second, "リンクをクリックすると GitHub で開きます", "second row")
+        expect.equal(seconds, [
+            "リンクをクリックすると GitHub で開きます",
+            "リンクをクリックすると VS Code で開きます",
+            "リンクをクリックすると Zed で開きます",
+            "リンクをクリックすると Cursor で開きます",
+            "リンクをクリックすると Devin Desktop で開きます",
+            "リンクをクリックすると WebStorm で開きます",
+            "リンクをクリックすると PhpStorm で開きます",
+        ], "second rows: no editor, then each supported one")
         expect.equal(CodePreviewNotice.pastEnd(fileLines: 581), "この行はファイルにありません（全 581 行）", "row over code whose linked lines are past the end")
-        expect.equal(waits, [false, false, true, false, false, false, false, true, false], "notices that wait for the code")
     }
 
     // Value: protects=the rows a preview opens on are counted as its page cuts them: at each line feed, a last
@@ -489,7 +687,7 @@ func codeEntryTests(_ report: TestReport) {
     }
 }
 
-/// U34 to U45: when the unpinned preview shows and when it closes.
+/// U34 to U45 and U500: when the unpinned preview shows and when it closes.
 func codePreviewHoverTests(_ report: TestReport) {
     let onBoardLink = CGPoint(x: 1190, y: 609)
     let onParserLink = CGPoint(x: 1180, y: 409)
@@ -693,6 +891,69 @@ func codePreviewHoverTests(_ report: TestReport) {
         expect.equal(afterClosing, [.none, .none, .none], "after the reader closed it, the pointer still on the link")
         expect.equal(back, .none, "back on the link")
         expect.equal(backAndWaited, .show(boardLink, anchor: CGRect(x: 1100, y: 600, width: 180, height: 18)), "0.30 s after coming back")
+    }
+
+    // Value: protects=issue 218: after a press on a link its preview stays away while the pointer stays on the link, whether
+    //   the pointer had rested on it before or the link came under it with the press; it shows again after the pointer left
+    //   the link and came back, and a press on one link leaves the wait of another alone;
+    //   fails_when=the press counts as the pointer's arrival on the link and its preview opens 0.3 s later, over the editor
+    //   the click opened; or a pressed link never shows its preview again;
+    //   why_new=U43 closes a preview that was on screen; a press can come before any preview, on a link no tick has seen;
+    //   seam=none;
+    //   no_claim=that the page reports a press (packages/codepreview) and that the HUD hands it here (W72)
+    report.test("U500", "after a press on a link its preview stays away until the pointer has left the link and come back") { expect in
+        // Arrange
+        var arrived = CodePreviewHover(), underAPointerAtRest = CodePreviewHover(), another = CodePreviewHover()
+        func on(_ hover: inout CodePreviewHover, _ now: Double) -> CodePreviewStep {
+            hover.step(now: now, point: onBoardLink, link: (boardLink, boardAnchor), unpinned: nil, pinned: [])
+        }
+        func off(_ hover: inout CodePreviewHover, _ now: Double) -> CodePreviewStep {
+            hover.step(now: now, point: CGPoint(x: 200, y: 200), link: nil, unpinned: nil, pinned: [])
+        }
+        // Act: the pointer came to the link 0.1 s before the press; then it leaves and comes back
+        let afterArrival = [on(&arrived, 100.0), { arrived.press(boardLink); return on(&arrived, 100.1) }(), on(&arrived, 100.4), on(&arrived, 109.0)]
+        let afterReturn = [off(&arrived, 109.1), on(&arrived, 109.2), on(&arrived, 109.5)]
+        // Act: no tick has seen the link before the press (a scroll brought it under the pointer)
+        let atRest = [off(&underAPointerAtRest, 100.0), { underAPointerAtRest.press(boardLink); return on(&underAPointerAtRest, 100.1) }(), on(&underAPointerAtRest, 100.5)]
+        // Act: a press on another link, then a rest on this one
+        another.press(parserLink)
+        let otherLink = [on(&another, 100.0), on(&another, 100.3)]
+        // Assert
+        let shown = CodePreviewStep.show(boardLink, anchor: CGRect(x: 1100, y: 600, width: 180, height: 18))
+        expect.equal(afterArrival, [.none, .none, .none, .none], "each tick after a press on a link the pointer had come to")
+        expect.equal(afterReturn, [.none, .none, shown], "the ticks after the pointer left the link and came back for 0.3 s")
+        expect.equal(atRest, [.none, .none, .none], "each tick after a press on a link no tick had seen")
+        expect.equal(otherLink, [.none, shown], "a rest of 0.3 s on a link after a press on another one")
+    }
+
+    // Value: protects=issue 218: a press on a link closes the preview of that link also when the preview opened after the mouse
+    //   went down: the HUD's timer can fire between the mouse-down, which found nothing to close, and the page's message; the
+    //   preview of another link is left to the usual rules, and a pinned one stays;
+    //   fails_when=the preview that opened in that tick stays over the editor for as long as the pointer rests on the link;
+    //   why_new=U500 has no preview on screen at the press; seam=none; no_claim=how often a tick falls there (a few milliseconds)
+    report.test("U504", "a press on a link closes the preview of that link which opened in the tick before the press was reported") { expect in
+        // Arrange: the pointer rests on the link, and its preview opens at 100.30
+        var drawn = CodePreviewHover(), notYetDrawn = CodePreviewHover(), another = CodePreviewHover(), pinned = CodePreviewHover()
+        func on(_ hover: inout CodePreviewHover, _ now: Double, _ unpinned: (CGRect, CodeLink)?, pinned: [CodeLink] = []) -> CodePreviewStep {
+            hover.step(now: now, point: onBoardLink, link: (boardLink, boardAnchor), unpinned: unpinned, pinned: pinned)
+        }
+        let opened = [on(&drawn, 100.0, nil), on(&drawn, 100.3, nil)]
+        _ = [on(&notYetDrawn, 100.0, nil), on(&notYetDrawn, 100.3, nil)]
+        // Act: the page's message comes at 100.31, and the timer goes on
+        drawn.press(boardLink)
+        let afterPress = [on(&drawn, 100.33, (boardFrame, boardLink)), on(&drawn, 100.36, nil), on(&drawn, 100.7, nil), on(&drawn, 110.0, nil)]
+        notYetDrawn.press(boardLink)
+        let beforeItsPageIsDrawn = on(&notYetDrawn, 100.33, (.null, boardLink))
+        another.press(boardLink)
+        let ofAnotherLink = on(&another, 100.33, (boardFrame, parserLink))
+        pinned.press(boardLink)
+        let ofAPinnedOne = on(&pinned, 100.33, nil, pinned: [boardLink])
+        // Assert
+        expect.equal(opened, [.none, .show(boardLink, anchor: CGRect(x: 1100, y: 600, width: 180, height: 18))], "the ticks before the press")
+        expect.equal(afterPress, [.closeUnpinned, .none, .none, .none], "the ticks after the press")
+        expect.equal(beforeItsPageIsDrawn, .closeUnpinned, "the tick after the press while the preview's page still draws")
+        expect.equal(ofAnotherLink, .none, "the tick after the press with the preview of another link open")
+        expect.equal(ofAPinnedOne, .none, "the tick after the press with the link's preview pinned")
     }
 
     // Value: protects=B6: with one preview open, 0.3 s on a second code link asks for that link in the same

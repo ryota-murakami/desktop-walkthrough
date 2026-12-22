@@ -568,7 +568,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Opens the code link a click came from in an editor, and says whether it did.
     ///
-    /// Why it is a property: the Code preview knows the link under the pointer, its file on this Mac and the
+    /// Why it is a property: the Code previews know the link the page reported, its file on this Mac and the
     /// running editors, and this panel knows only the URL clicked. Set by {@link CodePreviews.attach}; asked
     /// first by `webView(_:decidePolicyFor:decisionHandler:)`. False, or nil before it is set, leaves the click
     /// to {@link Explainer.open}.
@@ -579,8 +579,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var onPageLoaded: ((Int) -> Void)?
     /// The page said which code link is under the pointer: its `href` as the page wrote it, its
     /// box on screen, and any optional debugger-style `values` and `source` from the page, or nil
-    /// when the pointer is on none (see {@link CodePreviews.linkChanged}).
-    var onCodeLink: ((String?, NSRect, Any?, Any?) -> Void)?
+    /// when the pointer is on none; last, whether the reader pressed it (see {@link CodePreviews.linkChanged}).
+    var onCodeLink: ((String?, NSRect, Any?, Any?, Bool) -> Void)?
     /// A page was loaded (true), or the panel was shown or put away (false): a code preview that
     /// follows a link of the page goes with it (see {@link CodePreviews.explainerChanged}).
     var onChange: ((Bool) -> Void)?
@@ -1085,7 +1085,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if url.scheme == "about" || (url.isFileURL && url.path.hasPrefix(explainDir)) { decisionHandler(.allow); return }
         if navigationAction.navigationType == .linkActivated, isAllowedExplainerExternalScheme(url.scheme) {
-            // A click the Code preview takes to an editor opens the file there; any other click opens the link as before
+            // A click the Code previews take to an editor opens the file there; any other click opens the link
             if openInEditor?(url) != true { open(url) }
         }
         decisionHandler(.cancel)
@@ -1131,7 +1131,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             // What the page says is data: a link without a box on screen is no link
             let box = screenRect(pageRect: body["rect"])
             onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero,
-                        box == nil ? nil : body["values"], box == nil ? nil : body["source"])
+                        box == nil ? nil : body["values"], box == nil ? nil : body["source"], body["pressed"] as? Bool == true)
         default:
             break
         }

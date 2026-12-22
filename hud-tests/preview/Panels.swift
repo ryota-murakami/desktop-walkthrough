@@ -614,12 +614,12 @@ extension PreviewCheck {
     /// Code preview switched off and with no file, and the link of a file on this Mac whose preview shows a notice in
     /// place of the code.
     private func opensTheEditorAtAClick() {
-        // Value: protects=a click on a code link whose file is on this Mac and whose preview shows the code starts the
-        //   first editor of the link's preview at the line its rows moved to, from an Explainer page and from a Note,
-        //   and opens no link; the same click opens the URL as the page wrote it and starts no editor with the Code
-        //   preview setting off (no link is under the pointer then, though the file is on this Mac and PhpStorm runs),
-        //   with a preview that shows a notice in place of the code (its panel says the click opens GitHub), and with no
-        //   file on this Mac; where the page and a Note each gave a file of its own for the link, a click in each opens
+        // Value: protects=a click on a code link whose file is on this Mac starts the first editor of the link's preview,
+        //   at the line its rows moved to, from an Explainer page and from a Note, and opens no link; so does a click on a
+        //   link whose preview shows a notice in place of the code, whose panel names that editor (at the link's own line);
+        //   the same click opens the URL as the page wrote it and starts no editor with the Code preview setting off (no
+        //   link is under the pointer then, though the file is on this Mac and PhpStorm runs), and with no file on this
+        //   Mac; where the page and a Note each gave a file of its own for the link, a click in each opens
         //   that file and not the last one given (issue 176); with no row of local.tsv the file is the one of the
         //   worktree that worktrees.tsv names for the link's commit, though a clone of the repository has the file too; a
         //   click whose editor does not start opens no link and leaves the notice that the editor did not open for the
@@ -629,8 +629,8 @@ extension PreviewCheck {
         //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
         //   when the click comes (the mouse-down a real click starts with, CodePreviews.mouseDown, included), the editor
         //   gets the link's own line and not the moved one, the first button of the preview is not the editor the click
-        //   opens (an editor with no icon lost its button), a link with no file starts an editor, a link whose preview
-        //   shows a notice starts one, a click starts one while the setting is off, a click looks the file up without
+        //   opens (an editor with no icon lost its button), a link with no file starts an editor, a click on a link whose
+        //   preview shows a notice opens GitHub, a click starts an editor while the setting is off, a click looks the file up without
         //   the table of the Note or page the link was read from (the last file given opens), or the HUD leaves
         //   worktrees.tsv unread (another file name, or the table left out of its lookup) and the clone's file opens; or
         //   a click whose launcher answers false opens the browser, or says nothing; or the warning for rows that do not
@@ -645,18 +645,18 @@ extension PreviewCheck {
         //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
         //   src/status/missing.ts, whose entry in the index says that the commit has no such file; for the act of the
         //   own tables local/page-1.tsv and the Note's local/note-<id>.tsv, written as dw writes them, name copies with
-        //   four and five rows added; for the last two acts worktrees.tsv names a folder that holds the copy with three
-        //   rows and clones.tsv a folder that holds the kept file, and a launcher that records what it is asked and
-        //   answers false stands for an editor that does not start; for the acts of the rows that do not match local.tsv
-        //   names a copy of the kept file with its row 290 changed;
+        //   four and five rows added; for the act of the worktree's file and the act of an editor that does not start,
+        //   worktrees.tsv names a folder that holds the copy with three rows, on the branch its row names, and clones.tsv a
+        //   folder that holds the kept file; a launcher that records what it is asked and answers false stands for an editor
+        //   that does not start; for the acts of the rows that do not match local.tsv names a copy of the kept file with its
+        //   row 290 changed;
         //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
         //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
         //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); that dw
         //   writes the tables of a Note or a page (scripts/dw-check holds them) and what an editor button of a pinned
-        //   preview opens (W62, W65); for the last two acts, that dw writes such rows of worktrees.tsv (the worktrees
-        //   case of scripts/dw-check holds them: the act writes both tables itself), and the worktree's file at a click
-        //   in a Note (it clicks from the page)
-        report.test("W68", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, in the file the page or the Note gave before the last one given, in the worktree that has the link's commit before the clone, and with no file on this Mac, no code in its preview or the Code preview off opens the link as the page wrote it") { expect in
+        //   preview opens (W62, W65); for the act of the worktree's file, that dw writes such rows of worktrees.tsv (the act
+        //   writes both tables itself: W74 clicks through dw's own)
+        report.test("W68", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, in the file the page or the Note gave before the last one given, in the worktree that has the link's commit before the clone, also when its preview shows no code, and with no file on this Mac or the Code preview off opens the link as the page wrote it") { expect in
             // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
             startOver()
             _ = showPage(1)
@@ -667,7 +667,8 @@ extension PreviewCheck {
             let copy = "\(scratch)/Board-moved.tsx"
             try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
             let copyPath = URL(fileURLWithPath: copy).resolvingSymlinksInPath().path
-            // For the last act: a worktree at the link's commit and a clone of the repository, each with its own Board.tsx
+            // For the act of the worktree's file: a worktree at the link's commit and a clone of the repository, each with its
+            // own Board.tsx
             let worktreeTable = "\(explainDir)/code/worktrees.tsv", cloneTable = "\(explainDir)/code/clones.tsv"
             let worktree = "\(scratch)/shop-worktree", clone = "\(scratch)/shop-clone"
             let tablesBefore = [worktreeTable, cloneTable].map { ($0, FileManager.default.contents(atPath: $0)) }
@@ -679,7 +680,8 @@ extension PreviewCheck {
             let running = previews.runningApps
             // PhpStorm runs and gives no icon: its button then has the generic one
             previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil })] }
-            // The launcher of the suite, which records and answers true: the last act puts one that answers false in its place
+            // The launcher of the suite, which records and answers true. The two acts of an editor that does not start put
+            // one that answers false in its place, and put this one back
             let launcher = previews.startEditor
             defer {
                 settings.set("explain.codePreview", 1)
@@ -698,6 +700,8 @@ extension PreviewCheck {
                 startOver()
             }
             let moved = EditorLaunch(editor: "PhpStorm", file: copyPath, line: 292)
+            // The link of missing.ts names line 1, and the commit has no such file: there are no rows to look for
+            let atFirstLine = EditorLaunch(editor: "PhpStorm", file: copyPath, line: 1)
             /// How many editors started and links opened so far (the page's, a Note's and a preview's header)
             func marked() -> [Int] { [launched.count, explainerOpened.count, noteOpened.count, opened.count] }
             /// What the surfaces did after `mark`: the editors started and the links the page, a Note and a preview opened
@@ -814,7 +818,10 @@ extension PreviewCheck {
                 try? FileManager.default.createDirectory(atPath: "\(folder)/src/board", withIntermediateDirectories: true)
                 try? text.write(toFile: "\(folder)/\(board.path)", atomically: true, encoding: .utf8)
             }
-            try? "acme/shop@\(Fixture.commit)\t\(worktree)\n".write(toFile: worktreeTable, atomically: true, encoding: .utf8)
+            // The worktree has the branch task checked out, as its row says
+            try? FileManager.default.createDirectory(atPath: "\(worktree)/.git", withIntermediateDirectories: true)
+            try? "ref: refs/heads/task\n".write(toFile: "\(worktree)/.git/HEAD", atomically: true, encoding: .utf8)
+            try? "acme/shop@\(Fixture.commit)\t\(worktree)\trefs/heads/task\n".write(toFile: worktreeTable, atomically: true, encoding: .utf8)
             try? "acme/shop\t\(clone)\n".write(toFile: cloneTable, atomically: true, encoding: .utf8)
             let atWorktree = marked()
             hover(board)
@@ -867,10 +874,10 @@ extension PreviewCheck {
             expect.equal([withOwnFile.page, withOwnFile.note, withOwnFile.previews], [[], [], []], "links opened in the browser while the page and the Note each gave a file of its own (page, Note, preview header)")
             expect.equal(whileOff.editors, [], "editors started by a click with the Code preview off, though the file is on this Mac and PhpStorm runs")
             expect.equal([whileOff.page, whileOff.note, whileOff.previews], [[urlOf(board)], [urlOf(board)], []], "what the page's click, a Note's click and the preview's header opened with the Code preview off")
-            expect.equal(noticeRows.last, "リンクをクリックすると GitHub で開きます", "the preview of the link whose code is not kept says that a click opens GitHub")
+            expect.equal(noticeRows.last, "リンクをクリックすると PhpStorm で開きます", "the preview of the link whose code is not kept names the editor a click opens")
             expect.equal(noticeButtons, ["PhpStorm で開く"], "the preview of that link lists the editor: the file is on this Mac")
-            expect.equal(withNotice.editors, [], "editors started by a click on the link whose preview shows a notice")
-            expect.equal([withNotice.page, withNotice.note, withNotice.previews], [[urlOf(missing)], [urlOf(missing)], []], "what the page's click, a Note's click and the preview's header opened for that link")
+            expect.equal(withNotice.editors, [atFirstLine, atFirstLine], "the editor, the file and the line of each start from the page and from a Note for the link whose preview shows a notice: the link's own line")
+            expect.equal([withNotice.page, withNotice.note, withNotice.previews], [[], [], []], "links opened in the browser by those clicks (page, Note, preview header)")
             expect.equal(withoutFile.editors, [], "editors started by a click with no file on this Mac")
             expect.equal([withoutFile.page, withoutFile.note, withoutFile.previews], [[urlOf(board)], [urlOf(board)], []], "what the page's click, a Note's click and the preview's header opened with no file")
             expect.equal(inWorktree.editors, [movedInWorktree], "the editor, the file and the line of a start from the page with a row of worktrees.tsv, while a clone has the file too: the worktree's file, where the linked row 289 is three rows lower")

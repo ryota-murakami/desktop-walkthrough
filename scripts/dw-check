@@ -12215,6 +12215,19 @@ cat > "$cw/bin/git" <<'EOF'
   printf '\t%s' "$@"
   printf '\n'
 } >> "${DW_CHECK_GIT_CALLS:-/dev/null}"
+# $DW_CHECK_GIT_MODE says what else happens at a call of git worktree: worktree-fails (it ends with 128), worktree-hangs (it
+# answers after 20 s), worktree-clears (the code cache is cleared, as dw explain --clear-code in another terminal does);
+# at one of git grep: grep-ends-early (its first line, then 128), grep-is-kept (what it gives is in $DW_CHECK_GIT_FOUND too),
+# grep-hangs (it answers after 20 s); and at one of git config: config-hangs (the same). A call that hangs writes its process
+# id to $DW_CHECK_GIT_FOUND
+case "${DW_CHECK_GIT_MODE:-} $*" in
+  worktree-fails*" worktree list "*) echo "stand-in git: worktree fails" >&2; exit 128 ;;
+  worktree-hangs*" worktree list "*) sleep 20 ;;
+  grep-hangs*" grep "*|config-hangs*" config "*) echo "$$" > "$DW_CHECK_GIT_FOUND"; sleep 20 ;;
+  grep-ends-early*" grep "*) GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$DW_CHECK_REAL_GIT" "$@" | head -1; exit 128 ;;
+  grep-is-kept*" grep "*) GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$DW_CHECK_REAL_GIT" "$@" | tee "$DW_CHECK_GIT_FOUND"; exit "${PIPESTATUS[0]}" ;;
+  worktree-clears*" worktree list "*) rm -rf "$DW_HOME/explain/code"; printf 'cleared-while-listing\n' > "$DW_HOME/explain/.dw-code-gen" ;;
+esac
 exec env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_NAMESPACE \
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 "$DW_CHECK_REAL_GIT" "$@"
 EOF
@@ -12322,6 +12335,7 @@ dw_in() {
   local dir="$1"
   shift
   PATH="$cw/bin:$PATH" TMPDIR="$cw/tmp" DW_SSH_CONFIG="$cw/ssh_config" DW_CHECK_REAL_GIT="$real_git" DW_CHECK_GIT_CALLS="$cw/git-calls" \
+    DW_CODE_NAMES_WAIT="${DW_CODE_NAMES_WAIT:-60}" DW_CHECK_GIT_FOUND="$cw/found" \
     DW_CHECK_GH_CALLS="$cw/gh-calls" DW_CHECK_GH_ROOT="$cw/gh-root" in_dw in_folder "$dir" "$@"
 }
 
@@ -12494,7 +12508,7 @@ listed_with_table() {
 }
 
 explain_code_cases_notes() {
-  local note_url="$C/src/a.ts#L1" note_file="$DW_HOME/explain/note.html" saved
+  local note_url="$C/src/a.ts#L1" note_file="$DW_HOME/explain/note.html" saved last later
   # Arrange
   fresh_state
   mkdir -p "$app/vendor/example"
@@ -12716,6 +12730,58 @@ explain_code_cases_notes() {
   else
     fail "dw note with a clear during its confirmation (exit $code): $out / $(ls "$DW_HOME/explain/code" 2>&1 | tr '\n' ' ')"
   fi
+  # Value: protects=issue 215: a Note's --local pair is in the Note's own table before the Note is put on screen, so that a click
+  #   on its dependency link opens the file from the Note's first moment on, and never an earlier Note's copy; as the last one
+  #   given (local.tsv, for texts that gave none) only once the Note is shown: a Note that never shows changes no other link,
+  #   and it takes them before another Note can show: the pair of the Note shown last stays, however long the read takes;
+  #   fails_when=dw note keeps the pairs once the HUD has confirmed the Note, tenths of a second later: until then
+  #   local.tsv names the file an earlier Note gave, or none does and the click opens GitHub; or both tables take the pair
+  #   before the Note is in place, or local.tsv takes it again after the Note let the next one go on;
+  #   why_new=the rows above look at the tables once dw note ended (the page's order is held above, by its listing); seam=dw's
+  #   own cmd_note; the tables are read in its wait for the HUD's report, when the Note's file is in place; no_claim=the HUD's
+  #   lookup (U485)
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code"
+  printf 'acme/shop@%s:src/a.ts\t%s\n' "$commit" "$app/vendor/one/a.ts" > "$DW_HOME/explain/code/local.tsv"
+  rm -f "$cw/pairs-at-note"
+  pairs_when_the_note_is_in_place() {
+    eval "reporting_$(declare -f sleep)"
+    sleep() {
+      local id
+      if [ -f "$EXPLAIN/note.json" ] && [ ! -e "$cw/pairs-at-note" ]; then
+        id=$(jq -r .id "$EXPLAIN/note.json")
+        { cut -f2 "$EXPLAIN/code/local/note-$id.tsv" 2>/dev/null || echo none; cut -f2 "$EXPLAIN/code/local.tsv"; } > "$cw/pairs-at-note"
+      fi
+      reporting_sleep "$@"
+    }
+    cmd_note "$cw/note.md" --title "Source" --local "$note_url" vendor/two/a.ts
+  }
+  dw_in "$app" hud_shows_notes pairs_when_the_note_is_in_place
+  last=$(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1)
+  # Act: the same Note again; the moment it lets the next Note go on, that one gives its own file
+  rm -f "$cw/later-note"
+  printf 'acme/shop@%s:src/a.ts\t%s\n' "$commit" "$app/vendor/one/a.ts" > "$DW_HOME/explain/code/local.tsv"
+  a_later_note_in_between() {
+    eval "real_$(declare -f release_lock)"
+    release_lock() {
+      real_release_lock "$@"
+      if [ "$1" = 5 ] && [ ! -e "$cw/later-note" ]; then
+        cp "$EXPLAIN/code/local.tsv" "$cw/later-note"
+        printf 'acme/shop@%s:src/a.ts\t%s\n' "$commit" "$app/vendor/one/a.ts" > "$EXPLAIN/code/local.tsv"
+      fi
+    }
+    cmd_note "$cw/note.md" --title "Source" --local "$note_url" vendor/two/a.ts
+  }
+
+  dw_in "$app" hud_shows_notes a_later_note_in_between
+  later="$(cut -f2 "$cw/later-note" 2>&1) $(cut -f2 "$DW_HOME/explain/code/local.tsv" 2>&1)"
+  if [ "$code" = 0 ] && [ "$(cat "$cw/pairs-at-note" 2>&1)" = "$app/vendor/two/a.ts"$'\n'"$app/vendor/one/a.ts" ] \
+    && [ "$last" = "$app/vendor/two/a.ts" ] && [ "$later" = "$app/vendor/two/a.ts $app/vendor/one/a.ts" ] \
+    && [ "$(grep -c . <<< "$out")" -ge 1 ] && [[ "$out" != *"--local ignored"* ]]; then
+    pass "a Note's --local pair is in its own table before the Note is on screen, and the last one given once it is shown, before a later Note's"
+  else
+    fail "the --local pairs when the Note was put in place (exit $code): $(tr '\n' ' ' < "$cw/pairs-at-note" 2>&1), expected $app/vendor/two/a.ts in its own table and the earlier one in local.tsv, then $last; local.tsv when a later Note came, and at the end: $later; $out"
+  fi
   # Turning previews off skips reading the link and recording its dependency.
   fresh_state
   printf '{"explain.codePreview": 0}\n' > "$DW_HOME/settings.json"
@@ -12786,6 +12852,9 @@ explain_code_cases() {
   explain_code_cases_notes
   explain_code_cases_clone
   explain_code_cases_worktrees
+  explain_code_cases_checkouts
+  explain_code_cases_names
+  explain_code_cases_search
   explain_code_cases_gh
   explain_code_cases_report
   explain_code_cases_cache
@@ -12918,30 +12987,33 @@ explain_code_cases_clone() {
   fi
 }
 
-# The linked worktrees of the clone: explain/code/worktrees.tsv holds a row for each commit one of them has checked out
+# The checkouts of the clone: explain/code/worktrees.tsv holds, for a commit, the folders that have it checked out, else those
+# whose branch holds it, best first, each with what it has checked out
 explain_code_cases_worktrees() {
   local ws="$cw/forms/worktrees" tree="$cw/elsewhere/wt-task" same="$cw/elsewhere/wt-same" gone="$cw/elsewhere/wt-gone"
   local tabbed="$cw/elsewhere/wt${tab}tab" broken="$cw/elsewhere/wt"$'\n'"break"
-  local second third fourth fifth listing worktree_calls wanted
-  # Value: protects=a link at a commit that a linked worktree of the clone has checked out gets a row in worktrees.tsv, so that the
+  local second third fourth fifth listing worktree_calls wanted here
+  # Value: protects=a link at a commit that a worktree of the clone has checked out gets a row in worktrees.tsv, so that the
   #   HUD opens the file of the worktree and not the clone's (a pull request's branch is checked out in a worktree while the
-  #   clone is on dev); no row stands for the clone itself, a worktree at the commit the clone has, one git calls prunable, or
-  #   one whose folder name holds a tab or a line break (a tab-separated table cannot hold either);
-  #   the rows of the repository are rewritten from the listing (a commit no worktree has any more loses its row) and the
-  #   rows of another repository stay; local.tsv keeps only what --local wrote; git lists the worktrees once for the run and
-  #   not at all for a link whose file is kept already; the file is 0600 and goes with explain/code/; the first listing of
-  #   a walkthrough, with no table before it, makes the table;
-  #   fails_when=a worktree at a second commit gets no row, the row is written only into a table that is there already, the clone, a worktree at the clone's commit or a worktree
-  #   whose folder is gone gets one, a worktree whose folder name holds a tab or a line break gets one or adds a line to the
-  #   table, a worktree is written into local.tsv, an old row of the repository stays or another repository's row goes, git
+  #   clone is on dev); a row names what its folder has checked out (the branch, or the commit of a detached one), which the HUD
+  #   compares with the folder; the clone has a row at its own commit, and a worktree at that commit comes after it, so that it
+  #   gives the file when the clone lacks it; no row stands for a worktree git calls prunable, or one whose folder name holds a
+  #   tab or a line break (a tab-separated table cannot hold either); the rows of another repository stay; an old row of this
+  #   repository whose folder is no checkout any more goes; local.tsv keeps only what --local wrote; git lists the worktrees
+  #   once for the run and not at all for a link whose file is kept already; the file is 0600 and goes with explain/code/; the
+  #   first listing of a walkthrough, with no table before it, makes the table;
+  #   fails_when=a worktree at a second commit gets no row, a row does not say what its folder has checked out, the row is
+  #   written only into a table that is there already, a worktree at the clone's commit comes before the clone or has no row, a
+  #   worktree whose folder is gone gets one, a worktree whose folder name holds a tab or a line break gets one or adds a line to
+  #   the table, a worktree is written into local.tsv, a row of a folder that is gone stays or another repository's row goes, git
   #   is asked for the listing for each link, or a second run asks git anything;
   #   why_new=nothing listed the clone's worktrees: the HUD opened a link's file from the clone beside the repository;
   #   seam=PATH: the real git behind the wrapper that logs each call and its lock state, on scratch repositories made here
   #   (a copy of the clone with five linked worktrees: one a commit ahead, one at the clone's commit, one removed from
   #   disk, one whose folder name holds a tab and one a line break, each of those two at a commit of its own), and gitx
   #   for the commits; explain is run as a page with a --local pair; the gh stand-in is never called;
-  #   no_claim=a worktree on a drive that is not mounted, a bare repository, a locked worktree, a repository of another
-  #   git than this machine's, and what the HUD does with the rows (U482 and W68);
+  #   no_claim=a worktree on a drive that is not mounted, a locked worktree, a repository of another git than this
+  #   machine's, and what the HUD does with the rows (U482, U502 and W74);
   #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
   #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh, never called here); in_dw's no-op
   #   gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
@@ -12979,33 +13051,37 @@ explain_code_cases_worktrees() {
     fail "the worktrees of the worktrees.tsv case could not be made (second: $second, third: $third, fourth: $fourth, fifth: $fifth)"
     return 0
   fi
+  here=$(cd "$ws/shop" && pwd -P)
   # A page with a file only the worktree's commit has, a file both commits have and a file at the clone's commit, with a
   # --local pair for the last. The table holds a row of another repository and an old row of this one
   fresh_state
   link_page "$cw/page.md" "https://github.com/acme/shop/blob/$second/src/second.ts#L1" "https://github.com/acme/shop/blob/$second/src/a.ts#L1" "$C/src/b.ts#L1"
   mkdir -p "$DW_HOME/explain/code"
-  printf 'acme/lib@%s\t/elsewhere/lib-tree\nacme/shop@%s\t/elsewhere/old-tree\n' "$lib_commit" "$far_commit" > "$DW_HOME/explain/code/worktrees.tsv"
+  printf 'acme/lib@%s\t/elsewhere/lib-tree\trefs/heads/lib\nacme/shop@%s\t/elsewhere/old-tree\trefs/heads/task\n' "$lib_commit" "$far_commit" > "$DW_HOME/explain/code/worktrees.tsv"
   # Act
   dw_in "$ws/app" cmd_explain "$cw/page.md" --local "$C/src/b.ts" "$cw/files/src/dir/inner.ts"
   listing=$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)
   worktree_calls=$(grep -c "${tab}worktree${tab}list${tab}--porcelain${tab}-z\$" "$cw/git-calls")
-  wanted=$(printf 'acme/lib@%s\t/elsewhere/lib-tree\nacme/shop@%s\t%s' "$lib_commit" "$second" "$(cd "$tree" && pwd -P)")
+  wanted=$(printf 'acme/lib@%s\t/elsewhere/lib-tree\trefs/heads/lib\n' "$lib_commit"
+    printf 'acme/shop@%s\t%s\trefs/heads/main\n' "$commit" "$here"
+    printf 'acme/shop@%s\t%s\t%s\n' "$commit" "$(cd "$same" && pwd -P)" "$commit"
+    printf 'acme/shop@%s\t%s\trefs/heads/task\n' "$second" "$(cd "$tree" && pwd -P)")
   # Assert
   if [ "$listing" = "$wanted" ] && [ "$worktree_calls" = 1 ] && [ "$(cut -f1 "$cw/git-calls" | sort -u | tr '\n' ' ')" = "free " ] \
     && [ "$(cat "$DW_HOME/explain/code/local.tsv")" = "$(printf 'acme/shop@%s:src/b.ts\t%s' "$commit" "$cw/files/src/dir/inner.ts")" ] \
     && [ "$(mode_of "$DW_HOME/explain/code/worktrees.tsv")" = 600 ] \
     && [ "$(index_field "acme/shop@$second:src/second.ts" status)" = ok ] && [ "$(index_field "acme/shop@$commit:src/b.ts" status)" = ok ]; then
-    pass "dw explain rewrites the repository's rows of worktrees.tsv from the clone's linked worktrees: one row for a worktree a commit ahead, none for the clone, one at the clone's commit or a removed one, listed once"
+    pass "dw explain writes a row of worktrees.tsv for each checkout of the clone, with the branch or commit it has checked out: the clone, then a worktree at the clone's commit, then one a commit ahead; none for a removed one, listed once"
   else
     fail "worktrees.tsv (exit $code: $out): [$listing] wanted [$wanted]; worktree calls $worktree_calls; locks $(cut -f1 "$cw/git-calls" | sort -u | tr '\n' ' '); local.tsv: $(cat "$DW_HOME/explain/code/local.tsv" 2>&1)"
   fi
   # Assert (a folder name with a tab or a line break cannot be a row of a tab-separated table: those two worktrees get none,
-  # and the table keeps its two lines)
+  # and the table keeps its four lines)
   if [ "$(grep -cF -e "$fourth" -e "$fifth" "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null)" = 0 ] \
-    && [ "$(lines_of "$DW_HOME/explain/code/worktrees.tsv")" = 2 ]; then
+    && [ "$(lines_of "$DW_HOME/explain/code/worktrees.tsv")" = 4 ]; then
     pass "dw explain writes no row for a worktree whose folder name holds a tab or a line break, and adds no line to worktrees.tsv"
   else
-    fail "worktrees whose folder names hold a tab or a line break: $(grep -cF -e "$fourth" -e "$fifth" "$DW_HOME/explain/code/worktrees.tsv" 2>&1) lines name their commits, and the table has $(lines_of "$DW_HOME/explain/code/worktrees.tsv") lines, wanted 0 and 2: $(tr '\n\t' '|^' < "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
+    fail "worktrees whose folder names hold a tab or a line break: $(grep -cF -e "$fourth" -e "$fifth" "$DW_HOME/explain/code/worktrees.tsv" 2>&1) lines name their commits, and the table has $(lines_of "$DW_HOME/explain/code/worktrees.tsv") lines, wanted 0 and 4: $(tr '\n\t' '|^' < "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
   fi
   # Act (the same page again): every file is kept, so git is not asked anything and the rows stay as they were
   : > "$cw/git-calls"
@@ -13027,21 +13103,21 @@ explain_code_cases_worktrees() {
   fresh_state
   dw_in "$ws/app" explain_code 1 "$cw/page.md"
   # Assert
-  if [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$(printf 'acme/shop@%s\t%s' "$second" "$(cd "$tree" && pwd -P)")" ] \
+  if [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$(tail -n +2 <<< "$wanted")" ] \
     && [ "$(mode_of "$DW_HOME/explain/code/worktrees.tsv")" = 600 ]; then
-    pass "the first listing of a walkthrough makes worktrees.tsv with the worktree's row, for its owner alone"
+    pass "the first listing of a walkthrough makes worktrees.tsv with the checkouts' rows, for its owner alone"
   else
     fail "first listing, with no table before it (exit $code): worktrees.tsv [$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)], mode $(mode_of "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
   fi
   # Act (the worktree that had a commit is gone): a table that names it and another repository's worktree, and a run
   fresh_state
   mkdir -p "$DW_HOME/explain/code"
-  printf 'acme/lib@%s\t/elsewhere/lib-tree\nacme/shop@%s\t%s\n' "$lib_commit" "$second" "$tree" > "$DW_HOME/explain/code/worktrees.tsv"
+  printf 'acme/lib@%s\t/elsewhere/lib-tree\trefs/heads/lib\nacme/shop@%s\t%s\trefs/heads/task\n' "$lib_commit" "$second" "$(cd "$tree" && pwd -P)" > "$DW_HOME/explain/code/worktrees.tsv"
   gitx -C "$ws/shop" worktree remove --force "$tree"
   dw_in "$ws/app" explain_code 1 "$cw/page.md"
   # Assert
-  if [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$(printf 'acme/lib@%s\t/elsewhere/lib-tree' "$lib_commit")" ]; then
-    pass "the listing of a run drops the row of a commit no worktree has any more and keeps the rows of another repository"
+  if [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$(sed '$d' <<< "$wanted")" ]; then
+    pass "the listing of a run drops the row of a folder that is no checkout any more and keeps the rows of another repository"
   else
     fail "worktrees.tsv after the worktree went: $(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
   fi
@@ -13055,6 +13131,810 @@ explain_code_cases_worktrees() {
     pass "a link at a tag asks git for no list of worktrees and makes no worktrees.tsv"
   else
     fail "tag link: worktrees.tsv $([ -e "$DW_HOME/explain/code/worktrees.tsv" ] && echo present || echo absent); git: $(cut -f2- "$cw/git-calls" | tr '\n' ';')"
+  fi
+}
+
+# Which checkouts a link's commit has a row for, and in which order, when the commit is not the only thing checked out: a
+# branch that moved on, a folder that took another branch, the clone, twins, a bare repository and an unborn branch
+explain_code_cases_checkouts() {
+  local ws="$cw/forms/checkouts" task="$cw/elsewhere/co-task" stacked="$cw/elsewhere/co-stacked" twin="$cw/elsewhere/co-twin" unborn="$cw/elsewhere/co-unborn"
+  local base first second top onmain rows here t s w asked u twice nested late
+  # The rows of worktrees.tsv for a commit, as "<folder's name> <what it has checked out>", one after the other
+  rows_for() { awk -F '\t' -v key="acme/shop@$1" '$1 == key { n = split($2, part, "/"); printf "%s %s; ", part[n], $3 }' "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null; }
+  commit_in() { printf '%s\n' "$2" >> "$1/src/$2.ts"; gitx -C "$1" add "src/$2.ts"; gitx -C "$1" commit -q -m "$2"; gitx -C "$1" rev-parse HEAD; }
+  link_at() { link_page "$cw/page.md" "https://github.com/acme/shop/blob/$1/src/a.ts#L1"; }
+  # Arrange: the clone on main at the base; the worktree co-task on the branch task, two commits past it; the worktree
+  # co-stacked on a branch made from task, one commit further
+  rm -rf "$ws" "$task" "$stacked" "$twin" "$unborn"
+  mkdir -p "$ws" "$cw/elsewhere"
+  cp -R "$cw/work/app" "$ws/app"
+  cp -R "$cw/work/shop" "$ws/shop"
+  base="$commit"
+  gitx -C "$ws/shop" worktree add -q "$task" -b task
+  first=$(commit_in "$task" first)
+  second=$(commit_in "$task" second)
+  gitx -C "$task" worktree add -q "$stacked" -b stacked
+  top=$(commit_in "$stacked" top)
+  if [ "${#first}" != 40 ] || [ "${#second}" != 40 ] || [ "${#top}" != 40 ]; then
+    fail "the checkouts of the worktrees.tsv cases could not be made (first: $first, second: $second, top: $top)"
+    return 0
+  fi
+
+  # Value: protects=issue 216: a link at an earlier commit of a worktree's branch gets that worktree's row, also when dw never saw
+  #   the commit checked out (a Note that explains a pull request commit by commit); of two branches that hold it the one with
+  #   fewer commits past it comes first, unless dw runs in the other; a commit of the clone's own branch is the clone's alone, so
+  #   that a link to the code before a change opens no task's worktree; a link that writes the commit in capitals gets the same
+  #   rows, under the commit in lower case, which the HUD looks up;
+  #   fails_when=a row is written for checked-out commits only (the link then opens the clone's other version or GitHub), the
+  #   nearest branch is not first, the folder dw runs in is not preferred, or a commit of main's history opens a worktree; or
+  #   the rows of a commit in capitals stand under the link's letters, where the HUD finds none;
+  #   why_new=the case above has every link at a commit some folder has checked out, each written as git prints it;
+  #   seam=as the case above; explain_code is called directly, in the folder of the repository app, of the clone, or of the
+  #   worktree co-stacked; no_claim=a branch checked out nowhere, a clone with a detached HEAD, and the HUD's choice (U502)
+  # Act: from the repository beside the clone; from the worktree co-stacked; the first link again with its commit in capitals;
+  # and a link at a commit of main, one behind it
+  fresh_state
+  link_at "$first"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  t=$(rows_for "$first")
+  asked=$(grep -c "${tab}for-each-ref${tab}" "$cw/git-calls")
+  fresh_state
+  dw_in "$stacked" explain_code 1 "$cw/page.md"
+  s=$(rows_for "$first")
+  link_at "$(tr 'a-f' 'A-F' <<< "$first")"
+  fresh_state
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  u=$(rows_for "$first")
+  onmain=$(commit_in "$ws/shop" onmain)
+  fresh_state
+  link_at "$base"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  w=$(rows_for "$base")
+  # Assert
+  if [ "$t" = "co-task refs/heads/task; co-stacked refs/heads/stacked; " ] && [ "$asked" = 1 ] \
+    && [ "$s" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ] && [ "$w" = "shop refs/heads/main; " ] && [ "${#onmain}" = 40 ] \
+    && [ "$u" = "$t" ]; then
+    pass "a link at an earlier commit gets the worktrees whose branch holds it, the nearest first or the one dw runs in; a commit of the clone's branch is the clone's alone"
+  else
+    fail "rows of an earlier commit: from beside the clone [$t] (git asked $asked times), from co-stacked [$s], a commit of main [$w], the first commit in capitals [$u]"
+  fi
+
+  # Value: protects=issue 216, the two sequences it measured: the row of a commit stays while its folder is still on the branch
+  #   the row names, when dw lists again for a link at another commit (the first Note's link keeps its worktree once the branch
+  #   has a second commit), also after the commit was amended away; the row goes once the folder has another branch checked out,
+  #   and comes back once the folder is on its branch again and a text links that commit, though its code is kept already;
+  #   git is asked nothing more for the rows that stay, nor for that row once the time for code reads is over; after the four
+  #   listings each row stands in the table once;
+  #   fails_when=each listing leaves rows for the commits checked out then, and the first Note's link loses its worktree; or a
+  #   row stays when its folder has moved to another branch, and the link opens that branch's version of the file; or dw lists
+  #   only when it reads code, and the link of a kept file opens the clone's version for the rest of the walkthrough; or a listing
+  #   keeps the rows it writes again, so that the table grows at every Note and keeps an earlier dw's order first;
+  #   why_new=the case above lists once for each table;
+  #   seam=as above; no_claim=what the HUD does between two listings (U502 and W74)
+  fresh_state
+  link_at "$second"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  t=$(rows_for "$second")
+  third=$(commit_in "$task" third)
+  : > "$cw/git-calls"
+  link_at "$third"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  s="$(rows_for "$second")/ $(rows_for "$third")/ $(grep -c "${tab}for-each-ref${tab}" "$cw/git-calls")"
+  gitx -C "$task" commit -q --amend -m "third, again"
+  fourth=$(gitx -C "$task" rev-parse HEAD)
+  link_at "$fourth"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  s="$s/ $(rows_for "$third")"
+  gitx -C "$task" checkout -q -b elsewhere "$base"
+  link_at "$onmain"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  w=$(rows_for "$second")$(rows_for "$third")$(rows_for "$fourth")
+  # The four listings wrote into one table
+  twice=$(sort "$DW_HOME/explain/code/worktrees.tsv" 2>&1 | uniq -d | tr '\t\n' '|;')
+  # Act: the folder is on its branch again, and a text links the second commit, whose code is kept since the first listing. No
+  # folder is at that commit now, so each worktree whose branch holds it has a row
+  gitx -C "$task" checkout -q task
+  link_at "$second"
+  : > "$cw/git-calls"
+  CODE_DEADLINE=1 dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  late="$(rows_for "$second")$(lines_of "$cw/git-calls")"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  u=$(rows_for "$second")
+  gitx -C "$task" checkout -q elsewhere
+  # Assert
+  if [ "$t" = "co-task refs/heads/task; " ] && [ "$s" = "co-task refs/heads/task; / co-task refs/heads/task; / 0/ co-task refs/heads/task; " ] && [ "$w" = "" ] \
+    && [ "$twice" = "" ] && [ "$u" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ] && [ "$late" = 0 ]; then
+    pass "a commit's row stays while its folder is on the branch the row names, also after an amend, goes once the folder has another branch, and is back with the branch"
+  else
+    fail "rows over time: at first [$t]; after two more commits and an amend [$s]; after another branch [$w]; back on the branch, with the code kept [$u], and with no time left (rows, git calls) [$late]; rows written twice [$twice]"
+  fi
+
+  # Value: protects=issue 216: a link whose code GitHub gave, as dw knew no clone then, gets the row of its worktree in the run
+  #   that finds the clone for another link, wherever that one stands in the text;
+  #   fails_when=dw looks for the kept links' checkouts before the run read its files: the row comes with the next Note or page
+  #   alone, and until then a click opens GitHub; why_new=the case above has the clone remembered from its first listing;
+  #   seam=as above; gh answers from a file; no_claim=none beyond protects
+  fresh_state
+  mkdir -p "$cw/gh-root/acme/shop/$second/src"
+  printf 'from github\n' > "$cw/gh-root/acme/shop/$second/src/a.ts"
+  link_at "$second"
+  dw_in "$cw/empty" explain_code 1 "$cw/page.md"
+  t="$(index_field "acme/shop@$second:src/a.ts" source) $(rows_for "$second")"
+  gitx -C "$task" checkout -q task
+  link_page "$cw/page.md" "https://github.com/acme/shop/blob/$second/src/a.ts#L1" "https://github.com/acme/shop/blob/$top/src/top.ts#L1"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  gitx -C "$task" checkout -q elsewhere
+  rm -rf "$cw/gh-root/acme/shop/$second"
+  if [ "$t" = "gh " ] && [ "$(rows_for "$second")" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ]; then
+    pass "a link whose code came from GitHub gets its worktrees in the run that finds the clone"
+  else
+    fail "rows of a link kept from GitHub: at first [$t], once another link found the clone [$(rows_for "$second")]"
+  fi
+
+  # Value: protects=issue 216 and 217: of worktrees at one commit each has a row, in git's order, with the one dw runs in first
+  #   (two sessions that work from one commit each open their own files), and the clone before them when it has the commit too;
+  #   a worktree inside the clone's folder, where Claude Code puts its own, is the one dw runs in there, not the clone;
+  #   fails_when=the second worktree has no row and never gives its file, or the first listed one wins for a dw that runs in the
+  #   other, or the clone wins for a dw in a worktree inside it; why_new=no case ran dw in a worktree; seam=as above;
+  #   no_claim=none beyond protects
+  gitx -C "$ws/shop" worktree add -q --detach "$twin" "$top"
+  fresh_state
+  link_at "$top"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  t=$(rows_for "$top")
+  fresh_state
+  dw_in "$twin/src" explain_code 1 "$cw/page.md"
+  s=$(rows_for "$top")
+  gitx -C "$twin" checkout -q --detach "$onmain"
+  fresh_state
+  link_at "$onmain"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  w=$(rows_for "$onmain")
+  fresh_state
+  dw_in "$twin" explain_code 1 "$cw/page.md"
+  w="$w/ $(rows_for "$onmain")"
+  # Act: a worktree at the clone's commit inside the clone's folder, as Claude Code makes them; dw runs in it. It goes again after
+  nested="$ws/shop/.claude/worktrees/co-nested"
+  gitx -C "$ws/shop" worktree add -q --detach "$nested" "$onmain"
+  fresh_state
+  dw_in "$nested" explain_code 1 "$cw/page.md"
+  u=$(rows_for "$onmain")
+  gitx -C "$ws/shop" worktree remove --force "$nested"
+  rm -rf "$ws/shop/.claude"
+  # Assert
+  if [ "$t" = "co-stacked refs/heads/stacked; co-twin $top; " ] && [ "$s" = "co-twin $top; co-stacked refs/heads/stacked; " ] \
+    && [ "$w" = "shop refs/heads/main; co-twin $onmain; / co-twin $onmain; shop refs/heads/main; " ] \
+    && [ "$u" = "co-nested $onmain; shop refs/heads/main; co-twin $onmain; " ]; then
+    pass "worktrees at one commit each have a row, the one dw runs in first, and the clone before the others"
+  else
+    fail "rows of twins: from beside the clone [$t], from the second [$s]; at the clone's commit, from beside it and from the worktree [$w]; from a worktree inside the clone [$u]"
+  fi
+
+  # Value: protects=issue 217: a bare repository and a branch with no commit yet give no row, and do not disturb the others';
+  #   fails_when=a row names a bare folder (which has no files) or the all-zero commit; why_new=every checkout above has files
+  #   and a commit; seam=as above, with core.bare set in the clone and a worktree on an unborn branch; no_claim=a repository
+  #   cloned with --bare, which is no folder beside the current repository with a .git entry
+  gitx -C "$ws/shop" worktree add -q --orphan -b empty "$unborn" 2> /dev/null
+  t=$(gitx -C "$ws/shop" worktree list --porcelain | grep -c '^HEAD 0000000000000000000000000000000000000000$')
+  gitx -C "$ws/shop" config core.bare true
+  fresh_state
+  link_at "$top"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  s=$(rows_for "$top")
+  w=$(awk -F '\t' '{ n = split($2, part, "/"); print part[n] }' "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null | sort -u | tr '\n' ' ')
+  gitx -C "$ws/shop" config core.bare false
+  # Assert
+  if [ "$t" = 1 ] && [ "$s" = "co-stacked refs/heads/stacked; " ] && [ "$w" = "co-stacked co-task co-twin " ]; then
+    pass "a bare repository and a worktree on a branch with no commit have no row"
+  else
+    fail "a bare clone and an unborn worktree (unborn ones listed: $t): rows of the top commit [$s], folders with a row [$w]"
+  fi
+
+  # Value: protects=issue 217: when git cannot list the worktrees, or takes longer than it may, the table stays as it was and
+  #   the command ends as it does otherwise, with the link's file kept;
+  #   fails_when=an empty listing drops every row of the repository, or the failure ends dw or its report;
+  #   why_new=every git call above succeeds; seam=the git stand-in fails worktree with 128, or sleeps past DW_CODE_GIT_WAIT;
+  #   no_claim=a git that prints part of a listing and then fails
+  t=""
+  for form in worktree-fails worktree-hangs; do
+    fresh_state
+    mkdir -p "$DW_HOME/explain/code"
+    printf 'acme/shop@%s\t/elsewhere/earlier\trefs/heads/task\n' "$first" > "$DW_HOME/explain/code/worktrees.tsv"
+    link_page "$cw/page.md" "https://github.com/acme/shop/blob/$top/src/top.ts#L1"
+    DW_CHECK_GIT_MODE="$form" DW_CODE_GIT_WAIT=0.5 dw_in "$ws/app" cmd_explain "$cw/page.md"
+    t="$t$code $(index_field "acme/shop@$top:src/top.ts" status) $(cat "$DW_HOME/explain/code/worktrees.tsv" | tr '\t\n' '|;') "
+  done
+  s="3 ok acme/shop@$first|/elsewhere/earlier|refs/heads/task; "
+  # Assert
+  if [ "$t" = "$s$s" ]; then
+    pass "a listing that fails or takes too long leaves worktrees.tsv as it was, and dw explain goes on"
+  else
+    fail "a listing that fails, then one that takes too long: [$t] wanted [$s$s]"
+  fi
+
+  # Value: protects=issue 217, the guards of the table: dw writes no row through a link in the table's place or in the place of
+  #   explain/code, and none into a cache that was cleared while git listed;
+  #   fails_when=the file a link points at takes the rows, a file appears where the folder link points, or the rows of the
+  #   cleared cache come back; why_new=the guards came from the clones' table, whose case plants a link at index.json and
+  #   clears the cache during a gh call, with no listing;
+  #   seam=links made here; the git stand-in clears the cache and moves its generation while it lists; no_claim=a link made
+  #   between the look and the write
+  local outside="$cw/outside-rows"
+  rm -rf "$outside" && mkdir -p "$outside/folder"
+  link_at "$top"
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code"
+  printf 'theirs\n' > "$outside/table"
+  ln -s "$outside/table" "$DW_HOME/explain/code/worktrees.tsv"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  t="$(cat "$outside/table") $([ -L "$DW_HOME/explain/code/worktrees.tsv" ] && echo link)"
+  fresh_state
+  ln -s "$outside/folder" "$DW_HOME/explain/code"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  s=$(ls -A "$outside/folder")
+  fresh_state
+  DW_CHECK_GIT_MODE=worktree-clears dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  w="$([ -e "$DW_HOME/explain/.dw-code-gen" ] && echo cleared) $(ls "$DW_HOME/explain/code" 2>/dev/null)"
+  # Assert
+  if [ "$t" = "theirs link" ] && [ "$s" = "" ] && [ "$w" = "cleared " ]; then
+    pass "no row is written through a link, nor into a cache cleared while git listed"
+  else
+    fail "guards of worktrees.tsv: the linked file and the link [$t], what came into the linked folder [$s], the cache cleared during the listing [$w]"
+  fi
+
+  # Value: protects=issue 216: a commit whose worktree cannot be opened (its folder was removed by hand, locked or not, or its
+  #   name holds a tab) is asked for like one that is checked out nowhere: it gets the worktrees whose branch holds it;
+  #   fails_when=the record git still keeps of such a worktree counts as a checkout, the commit gets no row, and the link opens
+  #   the clone's other version or GitHub until git worktree prune; why_new=in the case above such a commit is on no other branch;
+  #   seam=as above; no_claim=a folder on a drive that is not mounted
+  local lost="$cw/elsewhere/co-lost" tabbed="$cw/elsewhere/co${tab}tab" kept="$cw/elsewhere/co-kept"
+  rm -rf "$lost" "$tabbed" "$kept"
+  gitx -C "$ws/shop" worktree add -q "$lost" -b lost "$base"
+  first=$(commit_in "$lost" lost)
+  gitx -C "$ws/shop" worktree add -q "$tabbed" -b tabbed lost
+  second=$(commit_in "$tabbed" tabbed)
+  gitx -C "$ws/shop" worktree add -q "$kept" -b kept tabbed
+  third=$(commit_in "$kept" kept)
+  rm -rf "$lost"
+  fresh_state
+  link_at "$first"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  t=$(rows_for "$first")
+  # git calls a locked one never prunable (Claude Code locks the worktrees of its agents)
+  gitx -C "$ws/shop" worktree lock "$lost"
+  fresh_state
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  w=$(rows_for "$first")
+  fresh_state
+  link_at "$second"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  s=$(rows_for "$second")
+  # Assert
+  if [ "${#third}" = 40 ] && [ "$t" = "co-kept refs/heads/kept; " ] && [ "$w" = "$t" ] && [ "$s" = "$t" ]; then
+    pass "a commit whose own worktree is gone, or has a tab in its folder name, gets the worktree whose branch holds it"
+  else
+    fail "rows of a commit whose worktree cannot be opened: the folder is gone [$t], also from a locked one [$w], its name holds a tab [$s]"
+  fi
+}
+
+# What the last command said of names, each line without the bullet: "none" when it said nothing of them
+names_said() { awk '/: names left as plain inline code were not looked for/ { print; next } /names? of [^ ]+ (is|are) plain inline code/ { on = 1; print; next } on && /^  - / { print; next } { on = 0 }' <<< "$out" | sed 's/^  - //' | grep . || echo none; }
+
+# The names a Note or a page leaves as plain inline code though the repository declares them (issue 203)
+explain_code_cases_names() {
+  local ws="$cw/forms/names" at base later first again linked spreadsheet marked page rebuilt shown said remembered expected none="none" elsewhere silent unknown repeated kept_id apart
+  # Arrange: copies of the clone and of the repository beside it, with one more commit: the declarations the texts below name
+  rm -rf "$ws"
+  mkdir -p "$ws"
+  cp -R "$cw/work/app" "$ws/app"
+  cp -R "$cw/work/shop" "$ws/shop"
+  mkdir -p "$ws/shop/src/Export" "$ws/shop/src/Xlsx" "$ws/shop/src/ui" "$ws/shop/dist"
+  cat > "$ws/shop/src/Export/OrderExport.php" <<'PHP'
+<?php
+namespace App\Export;
+
+final class OrderExport
+{
+    public function rows(): array
+    {
+        // class XlsxWriter writes them
+        return [];
+    }
+
+    public function authorize(): bool
+    {
+        return true;
+    }
+
+    public function rowsが空のとき(): void
+    {
+    }
+}
+PHP
+  cat > "$ws/shop/src/Xlsx/XlsxWriter.php" <<'PHP'
+<?php
+namespace App\Xlsx;
+
+class XlsxWriter
+{
+    public function write(array $rows): void
+    {
+    }
+
+    public function authorize(): bool
+    {
+        return true;
+    }
+}
+
+enum OrderStatus: string
+{
+    case Paid = 'paid';
+}
+PHP
+  cat > "$ws/shop/src/ui/OrderForm.tsx" <<'TSX'
+export const OrderForm = () => null
+
+export function useOrder() {
+  return null
+}
+
+export class Cart {
+  total(items: Item[]): number {
+    return items.length
+  }
+}
+TSX
+  # A component that is a function, and one with a type of its name
+  printf 'export default function OrderPage({ id }: { id: string }) {\n  return null\n}\n' > "$ws/shop/src/ui/OrderPage.tsx"
+  printf 'export function OrderLine(line: OrderLine) {\n  return null\n}\n\nexport type OrderLine = { id: string }\n' > "$ws/shop/src/ui/OrderLine.tsx"
+  printf "describe('the cart', () => {\n})\n" > "$ws/shop/src/ui/Cart.spec.ts"
+  # Lines that look like a method, "name(…) {", and are statements; one method has the name of an operator
+  cat > "$ws/shop/src/drain.ts" <<'TS'
+class Queue {
+  delete(id: string) {
+    return id
+  }
+}
+function drain(queue: string[]) {
+  while (queue.length > 9) {
+    queue.pop()
+  }
+  if (queue.length) {
+  }
+  for (const item of queue) {
+  }
+  switch (queue.length) {
+  }
+  try {
+  }
+  catch (error) {
+  }
+  queue.forEach(
+    function (item) {
+    },
+    async (item: string): Promise<void> => {
+    })
+  return (item: string): string => {
+    return item
+  }
+}
+TS
+  printf 'class Drain {\n  void run() {\n    synchronized (this) {\n    }\n    try (Reader in = open()) {\n    }\n  }\n}\n' > "$ws/shop/src/Drain.java"
+  printf 'class Drain\n{\n    foreach (var item in queue) {\n    }\n}\n' > "$ws/shop/src/Drain.cs"
+  printf 'struct OrderView: View {\n    var body: some View {\n        OrderRow(order) {\n        }\n    }\n}\n' > "$ws/shop/src/ui/OrderView.swift"
+  printf 'extension OrderView {\n    func title() -> String { "" }\n}\n' > "$ws/shop/src/ui/OrderTitle.swift"
+  # A type inside another one; two classes in one file; a language whose methods stand beside their types
+  printf 'enum OrderRule {\n    struct OrderFailure {\n        let id: Int\n    }\n    static func failures() -> Int { 0 }\n}\n' > "$ws/shop/src/ui/OrderRule.swift"
+  printf '<?php\nclass OrderDraft\n{\n}\n\nclass OrderPrint\n{\n    public function publish(): void\n    {\n    }\n}\n' > "$ws/shop/src/Export/OrderDraft.php"
+  printf 'type OrderQueue struct {\n}\n\ntype OrderStack struct {\n}\n\nfunc (q *OrderQueue) Push(id string) {\n}\n' > "$ws/shop/src/queue.go"
+  printf 'private struct Row {\n    func label() -> String { "" }\n}\n\nstruct OrderCard {\n}\n' > "$ws/shop/src/ui/OrderCard.swift"
+  # Methods that name their type themselves (Go, Kotlin, Ruby), and one whose body only speaks of such a method
+  printf 'class OrderTag {\n    fun signature() = "fun OrderQueue.Pop()"\n}\n' > "$ws/shop/src/ui/OrderTag.kt"
+  printf 'internal inline fun OrderTag.title(): String = ""\n' > "$ws/shop/src/ui/titles.kt"
+  printf 'class OrderBox\nend\n\ndef OrderBox.empty\nend\n' > "$ws/shop/src/box.rb"
+  printf 'package shop\n\nfunc (q *OrderQueue) Pop() string {\n}\n' > "$ws/shop/src/pop.go"
+  printf 'export {}\n' > "$ws/shop/src/ui/index.ts"
+  printf 'export {}\n' > "$ws/shop/src/Xlsx/index.ts"
+  # Built copies of the form and of a file, and a class only a text shows
+  printf 'export const OrderForm = () => null\n' > "$ws/shop/dist/form.js"
+  cp "$ws/shop/src/Xlsx/XlsxWriter.php" "$ws/shop/dist/XlsxWriter.php"
+  printf 'It was:\n\n```php\nclass LegacyExport\n```\n' > "$ws/shop/docs/history.md"
+  gitx -C "$ws/shop" add src docs dist && gitx -C "$ws/shop" commit -q -m names
+  at=$(gitx -C "$ws/shop" rev-parse HEAD)
+  base="https://github.com/acme/shop/blob/$at"
+
+  # Value: protects=issue 203: dw note says which names of the text stand as plain inline code though the repository of its
+  #   code links declares them, each once and as the link to write: a method by its name, with its class or through a variable, a
+  #   component (a const or a function; with a type of its name, the type), a value of a type, a method an extension adds in
+  #   another file, one after a type that ended inside its own, one that stands beside its type (Go), a file, a file with its
+  #   lines, also a name that is a link elsewhere in the text; a name several places declare gets the one in its class, or in a
+  #   file the text links, else their number; of several linked commits the first that declares a name gives it, past a linked
+  #   repository with no clone here, and the report says which linked commits were not asked for the name, as the text may mean
+  #   the one there. Not named: a framework's class, its method though a class here has one of that name, a
+  #   method of a type that another type in its file declares, a function that is only called here, a longer name that starts
+  #   with it, a product, a class only a text or a comment holds, a word of the language ("while (…) {" declares nothing), a
+  #   flag, a value, a variable, a command, and what stands in a link, a comment or a fenced block; the exit status stays;
+  #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), also once the search
+  #   met a linked repository it cannot search, the report names what has no declaration to link (it is ignored after a few
+  #   times), gives a wrong line, takes a file for two because of its built copy, or gives a link as the only one there is
+  #   while a linked commit was not asked, or says so of one that was; or dw note fails because of it; why_new=dw
+  #   reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on a scratch
+  #   clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a dependency),
+  #   and that the agent acts on the report (the skill-eval question names-report-relinks)
+  cat > "$cw/names.md" <<NAMES_TEXT
+[\`OrderExport\`]($base/src/Export/OrderExport.php#L4) builds its rows in \`rows()\` and hands them to \`XlsxWriter::write()\`.
+\`OrderExport\` calls \`authorize()\` first and \`\$writer->write()\` last; \`OrderExport\` ends at \`OrderStatus::Paid\`.
+The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title()\`; \`XlsxWriter::authorize()\` is asked too.
+\`OrderPage\` shows each \`OrderLine\` and calls \`delete()\`.
+Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
+\`OrderRule.failures()\` counts each \`OrderFailure\`, \`OrderPrint()\` prints, \`OrderQueue.Push()\` adds, \`OrderStack\` stays empty, \`OrderQueue.Pop()\` takes.
+\`OrderTag.signature()\` and \`OrderTag.title()\` name it, \`OrderBox.empty()\` clears it.
+
+None: \`OrderDraft::publish()\`, \`OrderStack.Push()\`, \`Cart.useOrder()\`, \`OrderCard.label()\`, \`OrderQueue.signature()\`, \`OrderCard.title()\`, \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderStatus::write()\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
+\`--force\`, \`true\`, \`256M\`, \`\$total\`, \`git push\`, \`SUM()\`, \`config.json\`,
+\`while()\`, \`if()\`, \`for()\`, \`switch()\`, \`catch()\`, \`return()\`, \`function()\`, \`async()\`, \`synchronized()\`, \`try()\`, \`foreach()\`,
+<a href="$base/src/ui/OrderForm.tsx#L3">\`useOrder()\`</a> <!-- \`useOrder()\` -->
+
+- \`\`\`tsx
+  useOrder() // \`useOrder()\`
+  \`\`\`
+NAMES_TEXT
+  fresh_state
+  # Read as bytes: a method named rowsが空のとき is none named rows() in any locale
+  LC_ALL=C dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md" --title Names
+  first="$code $(names_said)"
+  # Every name a link; then one text with links at three commits: the first has none of the names, the other two have both
+  printf '[`OrderExport`](%s/src/Export/OrderExport.php#L4) builds [the `rows()`](%s/src/Export/OrderExport.php#L6) for [`XlsxWriter.php`](%s/src/Xlsx/XlsxWriter.php).\n' "$base" "$base" "$base" > "$cw/linked.md"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/linked.md"
+  linked="$code $(names_said)"
+  later=$(gitx -C "$ws/shop" commit-tree "$at^{tree}" -p "$at" -m later)
+  printf '[before](https://github.com/acme/shop/blob/%s/src/a.ts), [history](%s/docs/history.md), [later](https://github.com/acme/shop/blob/%s/docs/history.md): `authorize()` is asked, `rows()` read.\n' \
+    "$commit" "$base" "$later" > "$cw/again.md"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
+  again="$code $(names_said)"
+  # A text that links a repository with no clone on this Mac (acme/lib, whose code gh gives) before the clone's
+  printf '[lib](https://github.com/acme/lib/blob/v2.0/src/a.ts) calls [a](%s/src/a.ts), which `rows()` reads.\n' "$base" > "$cw/apart.md"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/apart.md"
+  apart="$code $(names_said)"
+  expected="0 note: 26 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+[\`rows()\`]($base/src/Export/OrderExport.php#L6)
+[\`XlsxWriter::write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
+[\`OrderExport\`]($base/src/Export/OrderExport.php#L4)
+[\`authorize()\`]($base/src/Export/OrderExport.php#L12)
+[\`\$writer->write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
+[\`OrderStatus::Paid\`]($base/src/Xlsx/XlsxWriter.php#L18)
+[\`OrderForm()\`]($base/src/ui/OrderForm.tsx#L1)
+[\`total()\`]($base/src/ui/OrderForm.tsx#L8)
+[\`OrderView()\`]($base/src/ui/OrderView.swift#L1)
+[\`OrderView.title()\`]($base/src/ui/OrderTitle.swift#L2)
+[\`XlsxWriter::authorize()\`]($base/src/Xlsx/XlsxWriter.php#L10)
+[\`OrderPage\`]($base/src/ui/OrderPage.tsx#L1)
+[\`OrderLine\`]($base/src/ui/OrderLine.tsx#L5)
+[\`delete()\`]($base/src/drain.ts#L2)
+[\`XlsxWriter.php\`]($base/src/Xlsx/XlsxWriter.php)
+[\`src/ui/OrderForm.tsx:3-5\`]($base/src/ui/OrderForm.tsx#L3-L5)
+\`index.ts\`: 2 files have this name
+[\`OrderRule.failures()\`]($base/src/ui/OrderRule.swift#L5)
+[\`OrderFailure\`]($base/src/ui/OrderRule.swift#L2)
+[\`OrderPrint()\`]($base/src/Export/OrderDraft.php#L6)
+[\`OrderQueue.Push()\`]($base/src/queue.go#L7)
+[\`OrderStack\`]($base/src/queue.go#L4)
+[\`OrderQueue.Pop()\`]($base/src/pop.go#L3)
+[\`OrderTag.signature()\`]($base/src/ui/OrderTag.kt#L2)
+[\`OrderTag.title()\`]($base/src/ui/titles.kt#L1)
+[\`OrderBox.empty()\`]($base/src/box.rb#L4)"
+  if [ "$first" = "$expected" ] && [ "$linked" = "0 $none" ] \
+    && [ "$again" = "0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link (not looked for in acme/shop at ${later:0:7}, which the text links too: link the one you mean):
+\`authorize()\`: declared in 2 places
+[\`rows()\`]($base/src/Export/OrderExport.php#L6)" ] \
+    && [ "$apart" = "0 note: 1 name of acme/shop is plain inline code, not a code link. Show the text again with it as a link (not looked for in acme/lib at v2.0, which the text links too: link the one you mean):
+[\`rows()\`]($base/src/Export/OrderExport.php#L6)" ]; then
+    pass "dw note names what the linked repository declares and the text leaves as plain inline code, each as the link to write, and nothing else"
+  else
+    fail "names of a Note with code links: [$first] wanted [$expected]; every name linked: [$linked]; links at three commits: [$again]; a repository with no clone first: [$apart]"
+  fi
+
+  # Value: protects=issue 203: a text with no code link is held to the repository of the lines it marks (dw note --code), else
+  #   to the one dw runs in, at the commit checked out there: the Note of issue 202, whose six names were all plain, gets its
+  #   report; the report says how to show the text again without a second step in the run or a second kept Note; a Note about a
+  #   spreadsheet gets none, though it writes SUM() as code; dw says nothing it cannot know: no name for a
+  #   repository that is not GitHub's, and none once the time for code reads is over or from a search that git ended with an
+  #   error (its first line would pass for the only declaration): the last two are said in one line, as the names are unknown then;
+  #   fails_when=a text without one code link is never looked at, which is the case the report is for, a formula is named, or a
+  #   half answer of git gives a wrong link;
+  #   why_new=the case above has a link in each text; seam=dw code's two steps are stood in (the file and the rectangle: no IDE);
+  #   the git wrapper ends a search after its first line; CODE_DEADLINE is a second long past;
+  #   no_claim=marking the lines (the dw code cases)
+  code_is_marked() {
+    code_prepare() { CODE_FILE="$ws/shop/src/Xlsx/XlsxWriter.php"; CODE_FROM=6; CODE_TO=8; }
+    code_mark() { CODE_RECT="10,20,300,40"; CODE_CHECKED=1; }
+    gate() { :; }
+    cmd_note "$1" --code "$ws/shop/src/Xlsx/XlsxWriter.php:6-8" --in w-1
+  }
+  printf 'The class `XlsxWriter` takes the rows in `write()`.\n' > "$cw/marked.md"
+  fresh_state
+  dw_in "$ws/app" hud_shows_notes code_is_marked "$cw/marked.md"
+  marked="$code $(names_said)"
+  dw_in "$ws/shop/src" hud_shows_notes cmd_note "$cw/marked.md"
+  elsewhere="$code $(names_said)"
+  # A step of a run and a kept answer: the same command again would add a second step, or a second Note
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md" --step One
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md" --step Two
+  repeated="$(names_said | head -1)"
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md" --keep
+  repeated="$repeated"$'\n'"$(names_said | head -1)"
+  kept_id=$(sed -n 's/^note: shown .* id=//p' <<< "$out")
+  printf 'The cell `B7` adds the column up with `SUM()`, as `ROUND()` does in `C7`.\n' > "$cw/spreadsheet.md"
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/spreadsheet.md"
+  spreadsheet="$code $(names_said)"
+  DW_CHECK_GIT_MODE=grep-ends-early dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
+  silent="$code $(names_said)"
+  CODE_DEADLINE=1 dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
+  silent="$silent/$code $(names_said)"
+  gitx -C "$ws/shop" remote set-url origin https://gitlab.com/acme/shop.git
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md"
+  silent="$silent/$code $(names_said)"
+  gitx -C "$ws/shop" remote set-url origin git@work:acme/shop.git
+  expected="0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+[\`XlsxWriter\`]($base/src/Xlsx/XlsxWriter.php#L4)
+[\`write()\`]($base/src/Xlsx/XlsxWriter.php#L6)"
+  unknown="note: names left as plain inline code were not looked for"
+  unknown="0 $unknown (git failed): look for them yourself/0 $unknown (the time for it was over): look for them yourself"
+  if [ "$marked" = "$expected" ] && [ "$elsewhere" = "$expected" ] && [ "$spreadsheet" = "0 $none" ] && [ "$silent" = "$unknown/0 $none" ] && [ -n "$kept_id" ] \
+    && [ "$repeated" = "note: 2 names of acme/shop are plain inline code, not code links. Show the step again (--replace 2) with each as a link:
+note: 2 names of acme/shop are plain inline code, not code links. Show the text again (after dw note --clear $kept_id) with each as a link:" ]; then
+    pass "a Note with no code link is held to the repository of its --code file, else of the folder dw runs in; no name comes from a spreadsheet, a half search or another host"
+  else
+    fail "names of a Note without a link: with --code [$marked], from the clone's own folder [$elsewhere], wanted [$expected]; a step's and a kept Note's [$repeated]; a spreadsheet's [$spreadsheet]; a search that ended early, no time left, a repository of another host: [$silent]"
+  fi
+
+  # Value: protects=issue 203 (its QA): a Note shown again with the links dw gave for it, from a folder that is neither in the clone
+  #   nor beside it, gets their code from the clone of its --code file, and dw remembers that clone, which the HUD's editors need;
+  #   so it does when dw remembers another clone of that repository, one that lacks the commit, and when the code is kept already,
+  #   from GitHub for a Note that marked no lines;
+  #   fails_when=dw looks for the clone from its current folder and in its memory alone, or only when it reads code: the links it
+  #   just gave show no preview, or a click on them opens GitHub though the file is on this Mac;
+  #   why_new=the case above reads no code of a link; seam=as above; gh answers 404; no_claim=a Note with no --code file
+  mkdir -p "$cw/away"
+  printf 'The class [`XlsxWriter`](%s/src/Xlsx/XlsxWriter.php#L4) takes the rows in [`write()`](%s/src/Xlsx/XlsxWriter.php#L6).\n' "$base" "$base" > "$cw/marked-links.md"
+  said=""
+  for remembered in "" "$cw/work/shop"; do
+    fresh_state
+    mkdir -p "$DW_HOME/explain/code"
+    [ -z "$remembered" ] || printf 'acme/shop\t%s\n' "$remembered" > "$DW_HOME/explain/code/clones.tsv"
+    dw_in "$cw/away" hud_shows_notes code_is_marked "$cw/marked-links.md"
+    said="$said$code $(grep 'show no preview' <<< "$out") $(index_field "acme/shop@$at:src/Xlsx/XlsxWriter.php" source) $(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)|"
+  done
+  # The code is kept already, from GitHub: an earlier Note had the same links and no --code file
+  fresh_state
+  mkdir -p "$cw/gh-root/acme/shop/$at/src/Xlsx"
+  cp "$ws/shop/src/Xlsx/XlsxWriter.php" "$cw/gh-root/acme/shop/$at/src/Xlsx/"
+  dw_in "$cw/away" hud_shows_notes cmd_note "$cw/marked-links.md"
+  silent="$(index_field "acme/shop@$at:src/Xlsx/XlsxWriter.php" source) $(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null || echo none)"
+  dw_in "$cw/away" hud_shows_notes code_is_marked "$cw/marked-links.md"
+  silent="$silent $code $(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null) $(awk -F '\t' '{ print $3 }' "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null)"
+  rm -rf "$cw/gh-root/acme/shop/$at"
+  expected="0  clone $(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")|"
+  if [ "$said" = "$expected$expected" ] && [ "$silent" = "gh none 0 $(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)") refs/heads/main" ]; then
+    pass "a Note about marked lines gets the code of its links from the clone those lines are in, in whatever folder dw runs, and that clone's file when the code is kept already"
+  else
+    fail "the links of a Note about marked lines, with dw in a folder away from the clone, none remembered and another one: [$said] wanted twice [$expected]; with code kept from GitHub: [$silent]"
+  fi
+
+  # Value: protects=issue 203: dw explain ends its report with the names of the page it was just given, and says none for pages it
+  #   builds again (dw explain --rebuild) nor for a Note dw debug show writes itself: the agent wrote neither now; a name in a
+  #   part for the Handout alone is not said, as no code link of it can be hovered in the HUD; with Code previews off nothing is
+  #   searched; fails_when=a rebuild repeats every page's names, a page's own names go unsaid, or the text of the Handout is read;
+  #   why_new=the cases above show Notes; seam=as above, with panel_renders for the page's confirmation; for dw debug show the
+  #   IDE's side is stood in (debug_run writes a Note that holds the Pause's place and a method, as inline code) and no page is
+  #   asked for; no_claim=the text of a Pause (packages/debug)
+  debug_show_stood_in() {
+    gate() { :; }
+    debug_run() {
+      if [ "$1" = show ]; then printf '{"n":1,"shownFile":"%s","line":6,"since":1}\n' "$ws/shop/src/Xlsx/XlsxWriter.php"; return 0; fi
+      printf '**止まった位置** `src/Xlsx/XlsxWriter.php:6`（`write()`）\n' > "$3/note.md"
+      printf '{"noteIsLong":false}\n'
+    }
+    mkdir -p "$DEBUG_HOME"
+    cmd_debug show s --title T --meaning "$cw/marked.md" --no-shot --no-page --no-step
+  }
+  printf '# Names\n\n[history](%s/docs/history.md) and `OrderForm`.\n\n<!-- handout-only -->\n\nAlso `XlsxWriter`.\n\n<!-- /handout-only -->\n' "$base" > "$cw/names-page.md"
+  fresh_state
+  DW_CHECK_RENDERED='{"type":"rendered","page":1,"diagrams":0,"errors":[]}' dw_in "$ws/app" panel_renders cmd_explain "$cw/names-page.md"
+  page="$code $(names_said)"
+  dw_in "$ws/app" cmd_explain --rebuild
+  rebuilt="$code $(names_said)"
+  dw_in "$ws/shop" hud_shows_notes debug_show_stood_in
+  shown="$code $(grep -c 'debug show: pause 1 ' <<< "$out") $(names_said)"
+  printf '{"explain.codePreview": 0}\n' > "$DW_HOME/settings.json"
+  : > "$cw/git-calls"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md"
+  shown="$shown/ $code $(names_said) $(lines_of "$cw/git-calls")"
+  rm -f "$DW_HOME/settings.json"
+  expected="0 explainer: page 1: 1 name of acme/shop is plain inline code, not a code link. Show the page again (--page 1) with it as a link:
+[\`OrderForm\`]($base/src/ui/OrderForm.tsx#L1)"
+  if [ "$page" = "$expected" ] && [ "$rebuilt" = "0 $none" ] && [ "$shown" = "0 1 $none/ 0 $none 0" ]; then
+    pass "dw explain names what its page leaves plain; a rebuild, a Note of dw debug show and Code previews switched off name nothing"
+  else
+    fail "names of a page: [$page] wanted [$expected]; rebuilt [$rebuilt]; dw debug show, then previews off [$shown]"
+  fi
+}
+
+# What the search for those names costs, and when it ends (issue 203)
+explain_code_cases_search() {
+  local ws="$cw/forms/search" at rows compiled said expected wait budget form group pid i file written text
+  # Arrange: a copy of the clone with a hundred classes that each declare id() and save(), and 400 lines that use the names of
+  # the text
+  rm -rf "$ws"
+  mkdir -p "$ws"
+  cp -R "$cw/work/app" "$ws/app"
+  cp -R "$cw/work/shop" "$ws/shop"
+  awk 'BEGIN { print "<?php"; for (i = 1; i <= 100; i++) printf "class Row%d\n{\n    public function id()\n    {\n    }\n    public function save()\n    {\n    }\n}\n", i }' > "$ws/shop/src/rows.php"
+  awk 'BEGIN { print "<?php"; for (i = 1; i <= 400; i++) print "        $order->save($order->id(), $request->user()->name(), $orders->get()); // create" }' > "$ws/shop/src/uses.php"
+  # A call with a long body, a built file of one line, and a long line of types and equals signs
+  perl -e 'print "id(\n", "  a(b) + c,\n" x 60000, ")\n"' > "$ws/shop/src/body.js"
+  perl -e 'print "save(", "a" x 1000000, "(b)" x 100000, ");\n"' > "$ws/shop/src/built.js"
+  perl -e 'print "const create: ", "A<B>=" x 120000, "1\n"' > "$ws/shop/src/generated.ts"
+  # Lists whose lines are one word that can stand before a declaration
+  perl -e 'print "\@name\n" x 3000' > "$ws/shop/src/owners.list"
+  perl -e 'print "open\n" x 6000' > "$ws/shop/src/states.csv"
+  gitx -C "$ws/shop" add src && gitx -C "$ws/shop" commit -q -m rows
+  at=$(gitx -C "$ws/shop" rev-parse HEAD)
+  printf '[`uses.php`](https://github.com/acme/shop/blob/%s/src/uses.php) asks `$request->user()`, reads `$order->id()` and `$order->name()`, calls `$orders->get()`, `create()` and `$order->save()`.\n' "$at" > "$cw/rows.md"
+
+  # Value: protects=issue 203: the search costs what the repository declares and not what it uses: git gives the lines that
+  #   declare a name, and dw compiles no pattern again at each of them;
+  #   fails_when=every line with one of the words comes back, or each row compiles its patterns anew: a Note with these six names
+  #   held dw note for 14 s in a repository of 6,000 files (112,870 lines, about 0.1 ms each);
+  #   Or git ends the whole search with an error at a long body, at a long line that starts with a name or declares one, or at a
+  #   long list of lines such as "@name" (JIT stack limit reached, match limit exceeded);
+  #   why_new=the texts above name what a few lines hold, where neither shows; seam=the git stand-in keeps what git grep gave, and
+  #   perl says on its error output each pattern it compiles (PERL5OPT), so that the work is counted and no clock is read;
+  #   no_claim=the time on any machine
+  fresh_state
+  DW_CHECK_GIT_MODE=grep-is-kept PERL5OPT="-Mre=Debug,FLAGS" dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
+  rows=$(lines_of "$cw/found")
+  compiled=$(grep -c '^Compiling REx' <<< "$out")
+  said="$code $(names_said)"
+  expected="0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+\`\$order->id()\`: declared in 100 places
+\`\$order->save()\`: declared in 100 places"
+  if [ "$said" = "$expected" ] && [ "$rows" -ge 200 ] && [ "$rows" -lt 300 ] && [ "$compiled" -gt 0 ] && [ "$compiled" -lt 200 ]; then
+    pass "the search for plain names reads the lines that declare one, not the 400 that use one, and compiles no pattern for each of them"
+  else
+    fail "the search for six names: git gave $rows lines (200 declare a name, 600 hold one), perl compiled $compiled patterns; said [$said] wanted [$expected]"
+  fi
+
+  # Value: protects=issue 203: the search for plain names ends at a limit of its own (DW_CODE_NAMES_WAIT), and at the end of the
+  #   time for code reads when that comes first, whatever part of it is slow; dw note then goes on as it does otherwise and
+  #   says in one line that the names were not looked for; nothing of the search runs on;
+  #   fails_when=a slow git, or a slow look for the clone, holds the command (a Note is on screen and the agent waits for dw), or
+  #   the report is silent, which reads as "no name is left"; why_new=no search above takes long;
+  #   seam=the git stand-in answers after 20 s and keeps its process id; the link's code is kept already, so that only the search
+  #   asks git; no clock is read: a command that waited for git names the two names; no_claim=how long the limit is
+  fresh_state
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
+  said=""
+  for form in "0.5 20 grep-hangs" "0.5 20 config-hangs" "60 1 grep-hangs"; do
+    read -r wait budget form <<< "$form"
+    : > "$cw/found"
+    DW_CODE_NAMES_WAIT="$wait" DW_CODE_BUDGET="$budget" DW_CODE_GIT_WAIT=60 DW_CHECK_GIT_MODE="$form" dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
+    said="$said$code $(names_said)"
+    pid=$(cat "$cw/found")
+    # The stand-in ends within the moment its group is ended in
+    for ((i = 0; i < 100; i++)); do [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && said="$said; ended"
+    said="$said"$'\n'
+  done
+  expected="0 note: names left as plain inline code were not looked for (the time for it was over): look for them yourself; ended"
+  if [ "$said" = "$expected"$'\n'"$expected"$'\n'"$expected"$'\n' ]; then
+    pass "a search for plain names that takes too long is ended whole, dw note goes on and says that the names were not looked for"
+  else
+    fail "a search held by git grep, by the look for the clone, and past the time for code reads: [$said] wanted three times [$expected]"
+  fi
+
+  # Value: protects=issues 193 and 203: the search for plain names ends with the dw that started it: with a prepared step that Stop
+  #   or a message ends (TERM to its process group, KILL 100 ms later), and with a dw that a TERM to its group ends;
+  #   fails_when=the search, which has a process group of its own, is ended by its limit alone: neither signal reaches it, and its
+  #   git runs on until its own limit (5 s) with nothing that waits for it; why_new=issue 193's cases run commands that stay in
+  #   the step's group, and the case above lets dw run on; seam=explain_code is called directly, in a process group of its own; the
+  #   git stand-in answers after 20 s and keeps its process id; 10 s bound the wait for its end and are no measure of speed;
+  #   no_claim=the end of the step itself (finish_prepared_step)
+  said=""
+  for form in step dw; do
+    : > "$cw/found"
+    set -m
+    (
+      # Set in a prepared step alone: code_limited then keeps git in the group it is called in
+      [ "$form" = dw ] || export DW_WAIT_OWNER="$$ card-1"
+      DW_CODE_NAMES_WAIT=60 DW_CODE_BUDGET=60 DW_CODE_GIT_WAIT=60 DW_CHECK_GIT_MODE=grep-hangs dw_in "$ws/app" explain_code note "$cw/rows.md" "" names "text again"
+    ) > /dev/null 2>&1 &
+    group=$!
+    set +m
+    for ((i = 0; i < 200; i++)); do [ -s "$cw/found" ] && break; sleep 0.05; done
+    pid=$(cat "$cw/found")
+    kill -TERM -- "-$group" 2>/dev/null
+    if [ "$form" = step ]; then sleep 0.1; kill -KILL -- "-$group" 2>/dev/null; fi
+    wait "$group" 2>/dev/null
+    for ((i = 0; i < 100; i++)); do [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    if [ -z "$pid" ]; then said="$said $form: git never asked;"
+    elif kill -0 "$pid" 2>/dev/null; then said="$said $form: git runs on;"; kill -KILL "$pid" 2>/dev/null
+    else said="$said $form: ended;"
+    fi
+  done
+  if [ "$said" = " step: ended; dw: ended;" ]; then
+    pass "the search for plain names ends with the prepared step or the dw that started it"
+  else
+    fail "the search for plain names once what started it was ended:$said"
+  fi
+
+  # Value: protects=issue 203: each form of CODE_NAME_FORMS finds the declarations it is for, in git's pattern and in perl's: the
+  #   words before a declaration, a type parameter, a receiver, a method by its access word, a getter, a private and a generator
+  #   method, a function that is a constant or a property, a method of an extension or an impl block, a constant and a property;
+  #   fails_when=a change of one form, or of a part they share, loses the declarations of a language: the report then reads as "no
+  #   other name is left"; or a constant that holds a value ("const rows = getRows()", "items.map(row => row.id)") counts as a
+  #   function, and gives a wrong link; why_new=the fixture of the names case has few of these forms; seam=the git wrapper runs
+  #   the real git on a scratch clone; each row of the table is a file, with the name declared on its last line; no_claim=a
+  #   form not in the table
+  mkdir -p "$ws/shop/forms"
+  : > "$cw/forms.md"
+  expected=""
+  i=0
+  while IFS='|' read -r file written text; do
+    printf '%b\n' "$text" > "$ws/shop/forms/$file"
+    printf ' `%s`' "$written" >> "$cw/forms.md"
+    expected="$expected"$'\n'"[\`$written\`](https://github.com/acme/shop/blob/COMMIT/forms/$file#L$(lines_of "$ws/shop/forms/$file"))"
+    i=$((i + 1))
+  done <<'FORMS'
+abstract.ts|OrderShelf|export default abstract class OrderShelf {
+decorated.ts|OrderPanel|@Component({ selector: "panel" }) export class OrderPanel {
+alias.ts|OrderKey|export declare type OrderKey = string
+data.kt|OrderRecord|internal data class OrderRecord(
+enum.kt|OrderPhase|enum class OrderPhase {
+generator.ts|fetchAll()|export async function* fetchAll(
+parameter.kt|firstOf()|private inline fun <T : Any> firstOf(
+receiver.go|listen()|func (s *Server) listen(address string) error {
+receiver.kt|slugify()|fun String.slugify(): String
+crate.rs|parse_line()|pub(crate) async fn parse_line(text: &str) {
+self.rb|build_all()|  def self.build_all
+nested.py|load_rows()|    async def load_rows(self):
+reference.php|cells()|    protected static function &cells(array $rows)
+constant.ts|debounce()|export const debounce = (run: () => void, wait = 1) => run
+typed.ts|compare()|const compare: (a: string, b: string) => number = (a, b) => 0
+wrapped.ts|onSave()|  const onSave = useCallback(() => 1, [])
+broken.ts|onClose()|export const onClose = React.useCallback<() => void>(
+store.ts|useCart()|export const useCart = create<Cart>()((set) => ({
+props.tsx|drawRow()|export const drawRow = ({
+single.ts|double()|let double = value => value + value
+property.ts|onPress()|class OrderButton {\n  private onPress = async (event: Event): Promise<void> => {
+access.java|readLines()|  public static List<String> readLines(Path path) {
+array.cs|toRows()|    protected override string[] toRows(int count)
+method.ts|total()|  async total<T>(items: T[], pick: (item: T) => number): Promise<number> {
+getter.ts|height()|  get height(): number {
+setter.ts|width()|  @Input("width") set width(value: number) {
+private.ts|refresh()|  #refresh() {
+walk.ts|walk()|  * walk(tree: Tree) {
+extension.swift|OrderShelf.reset()|extension OrderShelf {\n    mutating func reset() {
+impl.rs|OrderShelf::area()|impl<T> Shape for OrderShelf {\n    fn area(&self) -> f64 {
+constant.php|OrderCarton::LIMIT|class OrderCarton {\n    final public const LIMIT = 5;
+typed.php|OrderCrate::SIZE|class OrderCrate {\n    const int SIZE = 5;
+property.php|OrderCase::$label|class OrderCase {\n    private readonly ?string $label;
+static.php|OrderTray::$open|class OrderTray {\n    public static $open = 1;
+FORMS
+  # Values of the same names, which declare no function: a call gives what it gives, also one that takes a function
+  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(() => handlers, [handlers])\nconst onPress = presses.map(press => press.id)\nconst onClose = store.cache()\nconst onSave = memo()\nconst onClose = useSelector(state => state.onClose)\nconst onSave = startLinks(message => post(message))\nconst double = getRows<Item>().map<Row>(item => item.id)\nconst onPress = (() => {\n})()\nconst drawRow = (\n  one + two\n)\nconst useCart = jest.spyOn(cart, "useCart")\n' > "$ws/shop/forms/values.tsx"
+  gitx -C "$ws/shop" add forms && gitx -C "$ws/shop" commit -q -m forms
+  at=$(gitx -C "$ws/shop" rev-parse HEAD)
+  printf '\n\n[a](https://github.com/acme/shop/blob/%s/src/a.ts)\n' "$at" >> "$cw/forms.md"
+  fresh_state
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/forms.md"
+  said="$code $(names_said)"
+  expected="0 note: $i names of acme/shop are plain inline code, not code links. Show the text again with each as a link:${expected//COMMIT/$at}"
+  if [ "$i" = 34 ] && [ "$said" = "$expected" ]; then
+    pass "dw note finds a declaration in each of 34 forms, in ten languages"
+  else
+    fail "the forms of a declaration ($i rows), wanted (<) and said (>): $(diff <(printf '%s\n' "$expected") <(printf '%s\n' "$said") | grep '^[<>]' | tr '\n' ' ')"
   fi
 }
 

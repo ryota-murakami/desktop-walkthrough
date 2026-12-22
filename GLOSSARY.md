@@ -59,11 +59,11 @@ The steps of one section, explained in the order the code runs (a Call Stack, a 
 _Avoid_: sequence, flow, chain
 
 **Code link**:
-A link to a file of a GitHub repository at a commit, `https://github.com/<owner>/<repo>/blob/<sha>/<path>#L<from>-L<to>`, on an Explainer page or in a Note. The manual asks the agent to write every class, method, function and file such a text names as one (a class, method or function links to its declaration, its `class` or `function` line; a file to the file); `dw` and the HUD neither make nor check those links. Hover shows its Code preview. A click opens the file in the first running editor when the Code preview shows the code. The file comes from the `--local` pair when the link has one, else from a worktree that `dw` listed when it read a file of that repository and whose row is still there, else from the clone. With no such file, or no editor running, the click opens GitHub.
+A link to a file of a GitHub repository at a commit, a tag or a branch, `https://github.com/<owner>/<repo>/blob/<commit, tag or branch>/<path>#L<from>-L<to>`, on an Explainer page or in a Note. The manual asks for a commit's full SHA, and asks the agent to write every class, method, function and file such a text names as one (a class, method or function links to its declaration, its `class` or `function` line; a file to the file); `dw` names each one the text leaves as plain inline code though the repository declares it. Hover shows its Code preview. A click opens the file in the first running editor, at any moment: also when the Code preview shows a notice, or none is open. The file comes from the `--local` pair when the link has one, else from the checkout of the repository whose branch has the link's commit (a worktree or the clone, as `dw` listed them), else from the clone. With no such file, with no supported editor running or with the Code preview setting off, the click opens GitHub.
 _Avoid_: GitHub link, source link
 
 **Code preview**:
-The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor. A click on the Code link opens it in the first of them when the preview shows the code.
+The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor. A click on the Code link opens it in the first of them. A preview with no code to show says what a click opens.
 _Avoid_: popup, tooltip, peek, hover card
 
 **Values**:
