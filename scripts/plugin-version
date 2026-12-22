@@ -13,6 +13,7 @@
 #   (no option)   say whether the tip of BRANCH (default: main) has a version of its own
 #   --push        when it has none, put a commit on it that raises the highest version so far by one, and push it
 #   -h | --help   this text
+#   DW_PLUGIN_WAIT=<seconds>  how long the run takes at most (default 300)
 # Exit: 0 the tip has a version of its own (with --push: now); 1 it has none, or could not get one; 2 usage
 set -u
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
@@ -27,8 +28,25 @@ for argument in "$@"; do
     *) branch="$argument" ;;
   esac
 done
+limit=${DW_PLUGIN_WAIT:-300}
+if [[ ! "$limit" =~ ^[1-9][0-9]{0,4}$ ]]; then
+  echo "plugin-version: DW_PLUGIN_WAIT takes a number of seconds, 1 to 99999: '$limit'" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.." || exit 1
 manifest=.claude-plugin/plugin.json
+
+# dw's own time limit: it ends a command with everything the command started, 124 then
+eval "$(sed -n '/^code_limited() {$/,/^}$/p' scripts/dw)"
+declare -F code_limited > /dev/null || die "code_limited is not in scripts/dw"
+
+# Run git with the arguments "$@", which ask GitHub, in the time that is left of the run
+ask_github() {
+  local left=$((limit - SECONDS)) status=124
+  if [ "$left" -gt 0 ]; then code_limited "$left" git "$@"; status=$?; fi
+  [ "$status" != 124 ] || die "no answer within the $limit s of this run: git $*"
+  return "$status"
+}
 
 # The version the manifest has at COMMIT
 version_at() { git show "$1:$manifest" | jq -r '.version // empty'; }
@@ -55,7 +73,7 @@ commit_version() (
 
 last=""
 while :; do
-  git fetch -q origin "$branch" || die "origin's $branch could not be fetched"
+  ask_github fetch -q origin "$branch" || die "origin's $branch could not be fetched"
   tip=$(git rev-parse FETCH_HEAD)
   # A push that failed while nobody else pushed is no lost race: Git has printed why
   [ "$tip" != "$last" ] || die "the raised version could not be pushed to $branch"
@@ -76,5 +94,5 @@ while :; do
   commit=$(commit_version "$tip" "$next") || die "the commit that raises the version to $next could not be made"
   # Another merge can land after the fetch: the push is then refused, and the next turn looks at the new tip
   last="$tip"
-  git push -q origin "$commit:refs/heads/$branch" && last=""
+  ask_github push -q origin "$commit:refs/heads/$branch" && last=""
 done
