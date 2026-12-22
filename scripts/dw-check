@@ -9247,10 +9247,13 @@ cat > "$cw/bin/git" <<'EOF'
 } >> "${DW_CHECK_GIT_CALLS:-/dev/null}"
 # $DW_CHECK_GIT_MODE says what else happens at a call of git worktree: worktree-fails (it ends with 128), worktree-hangs (it
 # answers after 20 s), worktree-clears (the code cache is cleared, as dw explain --clear-code in another terminal does);
-# and at one of git grep: grep-ends-early (its first line, then 128), grep-is-kept (what it gives is in $DW_CHECK_GIT_FOUND too)
+# at one of git grep: grep-ends-early (its first line, then 128), grep-is-kept (what it gives is in $DW_CHECK_GIT_FOUND too),
+# grep-hangs (it answers after 20 s); and at one of git config: config-hangs (the same). A call that hangs writes its process
+# id to $DW_CHECK_GIT_FOUND
 case "${DW_CHECK_GIT_MODE:-} $*" in
   worktree-fails*" worktree list "*) echo "stand-in git: worktree fails" >&2; exit 128 ;;
   worktree-hangs*" worktree list "*) sleep 20 ;;
+  grep-hangs*" grep "*|config-hangs*" config "*) echo "$$" > "$DW_CHECK_GIT_FOUND"; sleep 20 ;;
   grep-ends-early*" grep "*) GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$DW_CHECK_REAL_GIT" "$@" | head -1; exit 128 ;;
   grep-is-kept*" grep "*) GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$DW_CHECK_REAL_GIT" "$@" | tee "$DW_CHECK_GIT_FOUND"; exit "${PIPESTATUS[0]}" ;;
   worktree-clears*" worktree list "*) rm -rf "$DW_HOME/explain/code"; printf 'cleared-while-listing\n' > "$DW_HOME/explain/.dw-code-gen" ;;
@@ -9362,6 +9365,7 @@ dw_in() {
   local dir="$1"
   shift
   PATH="$cw/bin:$PATH" TMPDIR="$cw/tmp" DW_SSH_CONFIG="$cw/ssh_config" DW_CHECK_REAL_GIT="$real_git" DW_CHECK_GIT_CALLS="$cw/git-calls" \
+    DW_CODE_NAMES_WAIT="${DW_CODE_NAMES_WAIT:-60}" DW_CHECK_GIT_FOUND="$cw/found" \
     DW_CHECK_GH_CALLS="$cw/gh-calls" DW_CHECK_GH_ROOT="$cw/gh-root" in_dw in_folder "$dir" "$@"
 }
 
@@ -10329,11 +10333,11 @@ explain_code_cases_checkouts() {
 }
 
 # What the last command said of names, each line without the bullet: "none" when it said nothing of them
-names_said() { awk '/names? of [^ ]+ (is|are) plain inline code/ { on = 1; print; next } on && /^  - / { print; next } { on = 0 }' <<< "$out" | sed 's/^  - //' | grep . || echo none; }
+names_said() { awk '/: names left as plain inline code were not looked for/ { print; next } /names? of [^ ]+ (is|are) plain inline code/ { on = 1; print; next } on && /^  - / { print; next } { on = 0 }' <<< "$out" | sed 's/^  - //' | grep . || echo none; }
 
 # The names a Note or a page leaves as plain inline code though the repository declares them (issue 203)
 explain_code_cases_names() {
-  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown expected none="none" elsewhere silent repeated kept_id
+  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown expected none="none" elsewhere silent unknown repeated kept_id
   # Arrange: copies of the clone and of the repository beside it, with one more commit: the declarations the texts below name
   rm -rf "$ws"
   mkdir -p "$ws"
@@ -10475,8 +10479,8 @@ NAMES_TEXT
   #   to the one dw runs in, at the commit checked out there: the Note of issue 202, whose six names were all plain, gets its
   #   report; the report says how to show the text again without a second step in the run or a second kept Note; a Note about a
   #   spreadsheet gets none, though it writes SUM() as code; dw says nothing it cannot know: no name for a
-  #   repository that is not GitHub's, once the time for code reads is over, or from a search that ended before its end (its
-  #   first line would pass for the only declaration);
+  #   repository that is not GitHub's, and none once the time for code reads is over or from a search that git ended with an
+  #   error (its first line would pass for the only declaration): the last two are said in one line, as the names are unknown then;
   #   fails_when=a text without one code link is never looked at, which is the case the report is for, a formula is named, or a
   #   half answer of git gives a wrong link;
   #   why_new=the case above has a link in each text; seam=dw code's two steps are stood in (the file and the rectangle: no IDE);
@@ -10515,7 +10519,9 @@ NAMES_TEXT
   expected="0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 [\`XlsxWriter\`]($base/src/Xlsx/XlsxWriter.php#L4)
 [\`write()\`]($base/src/Xlsx/XlsxWriter.php#L6)"
-  if [ "$marked" = "$expected" ] && [ "$elsewhere" = "$expected" ] && [ "$spreadsheet" = "0 $none" ] && [ "$silent" = "0 $none/0 $none/0 $none" ] && [ -n "$kept_id" ] \
+  unknown="note: names left as plain inline code were not looked for"
+  unknown="0 $unknown (git failed): look for them yourself/0 $unknown (the time for it was over): look for them yourself"
+  if [ "$marked" = "$expected" ] && [ "$elsewhere" = "$expected" ] && [ "$spreadsheet" = "0 $none" ] && [ "$silent" = "$unknown/0 $none" ] && [ -n "$kept_id" ] \
     && [ "$repeated" = "note: 2 names of acme/shop are plain inline code, not code links. Show the step again (--replace 2) with each as a link:
 note: 2 names of acme/shop are plain inline code, not code links. Show the text again (after dw note --clear $kept_id) with each as a link:" ]; then
     pass "a Note with no code link is held to the repository of its --code file, else of the folder dw runs in; no name comes from a spreadsheet, a half search or another host"
@@ -10563,7 +10569,7 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
 
 # What the search for those names costs, and when it ends (issue 203)
 explain_code_cases_search() {
-  local ws="$cw/forms/search" at rows compiled said expected
+  local ws="$cw/forms/search" at rows compiled said expected wait budget form pid i
   # Arrange: a copy of the clone with twenty classes that each declare id() and save(), and 400 lines that use the names of
   # the text
   rm -rf "$ws"
@@ -10588,7 +10594,7 @@ explain_code_cases_search() {
   #   perl says on its error output each pattern it compiles (PERL5OPT), so that the work is counted and no clock is read;
   #   no_claim=the time on any machine
   fresh_state
-  DW_CHECK_GIT_FOUND="$cw/found" DW_CHECK_GIT_MODE=grep-is-kept PERL5OPT="-Mre=Debug,FLAGS" dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
+  DW_CHECK_GIT_MODE=grep-is-kept PERL5OPT="-Mre=Debug,FLAGS" dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
   rows=$(lines_of "$cw/found")
   compiled=$(grep -c '^Compiling REx' <<< "$out")
   said="$code $(names_said)"
@@ -10599,6 +10605,34 @@ explain_code_cases_search() {
     pass "the search for plain names reads the lines that declare one, not the 400 that use one, and compiles no pattern for each of them"
   else
     fail "the search for six names: git gave $rows lines (40 declare a name, 440 hold one), perl compiled $compiled patterns; said [$said] wanted [$expected]"
+  fi
+
+  # Value: protects=issue 203: the search for plain names ends at a limit of its own (DW_CODE_NAMES_WAIT), and at the end of the
+  #   time for code reads when that comes first, whatever part of it is slow; dw note then goes on as it does otherwise and
+  #   says in one line that the names were not looked for; nothing of the search runs on;
+  #   fails_when=a slow git, or a slow look for the clone, holds the command (a Note is on screen and the agent waits for dw), or
+  #   the report is silent, which reads as "no name is left"; why_new=no search above takes long;
+  #   seam=the git stand-in answers after 20 s and keeps its process id; the link's code is kept already, so that only the search
+  #   asks git; no clock is read: a command that waited for git names the two names; no_claim=how long the limit is
+  fresh_state
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
+  said=""
+  for form in "0.5 20 grep-hangs" "0.5 20 config-hangs" "60 1 grep-hangs"; do
+    read -r wait budget form <<< "$form"
+    : > "$cw/found"
+    DW_CODE_NAMES_WAIT="$wait" DW_CODE_BUDGET="$budget" DW_CODE_GIT_WAIT=60 DW_CHECK_GIT_MODE="$form" dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
+    said="$said$code $(names_said)"
+    pid=$(cat "$cw/found")
+    # The stand-in ends within the moment its group is ended in
+    for ((i = 0; i < 100; i++)); do [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && said="$said; ended"
+    said="$said"$'\n'
+  done
+  expected="0 note: names left as plain inline code were not looked for (the time for it was over): look for them yourself; ended"
+  if [ "$said" = "$expected"$'\n'"$expected"$'\n'"$expected"$'\n' ]; then
+    pass "a search for plain names that takes too long is ended whole, dw note goes on and says that the names were not looked for"
+  else
+    fail "a search held by git grep, by the look for the clone, and past the time for code reads: [$said] wanted three times [$expected]"
   fi
 }
 
