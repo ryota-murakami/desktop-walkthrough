@@ -1,0 +1,77 @@
+#!/bin/bash
+# plugin-version — give what main holds a version it never had, so that it reaches the installed plugin (issue 223).
+#
+# Why it exists: Claude Code runs a copy of this repository and replaces it only when the version in
+# .claude-plugin/plugin.json changes. The version goes up after the merge, on main itself: several pull requests are
+# open at once, and each would change the same line. No file is left out, so nothing has to decide which merge counts.
+# Called by .github/workflows/plugin-version.yml at every push to main, and by hand when that run failed.
+#
+# It works on origin's branch and makes its commit without a working tree: the checkout it runs in keeps its commit,
+# its branch and its changes.
+#
+# Usage: scripts/plugin-version [--push] [BRANCH]
+#   (no option)   say whether the tip of BRANCH (default: main) has a version of its own
+#   --push        when it has none, put a commit on it that raises the highest version so far by one, and push it
+#   -h | --help   this text
+# Exit: 0 the tip has a version of its own (with --push: now); 1 it has none, or could not get one; 2 usage
+set -u
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+die() { printf 'plugin-version: %s\n' "$1" >&2; exit 1; }
+push=0
+branch=main
+for argument in "$@"; do
+  case "$argument" in
+    --push) push=1 ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "plugin-version: unknown argument: $argument" >&2; usage >&2; exit 2 ;;
+    *) branch="$argument" ;;
+  esac
+done
+cd "$(dirname "$0")/.." || exit 1
+manifest=.claude-plugin/plugin.json
+
+# The version the manifest has at COMMIT
+version_at() { git show "$1:$manifest" | jq -r '.version // empty'; }
+
+# The highest version the branch had before COMMIT: every value the line ever got on the way to its first parent
+highest_before() {
+  git log --first-parent --format= -p "$1^" -- "$manifest" |
+    sed -nE 's/^\+[[:space:]]*"version"[[:space:]]*:[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*$/\1/p' | sort -V | tail -n 1
+}
+
+# A commit on COMMIT that sets the version to VERSION and changes nothing else. Prints its id
+commit_version() (
+  GIT_INDEX_FILE="$(mktemp -d)/index" || exit 1
+  export GIT_INDEX_FILE
+  trap 'rm -rf "$(dirname "$GIT_INDEX_FILE")"' EXIT
+  set -o pipefail
+  blob=$(git show "$1:$manifest" | jq --arg version "$2" '.version = $version' | git hash-object -w --stdin) &&
+    git read-tree "$1" && git update-index --cacheinfo "100644,$blob,$manifest" && tree=$(git write-tree) &&
+    git commit-tree "$tree" -p "$1" -m "Raise the version to $2"
+)
+
+last=""
+while :; do
+  git fetch -q origin "$branch" || die "origin's $branch could not be fetched"
+  tip=$(git rev-parse FETCH_HEAD)
+  # A push that failed while nobody else pushed is no lost race: Git has printed why
+  [ "$tip" != "$last" ] || die "the raised version could not be pushed to $branch"
+  version=$(version_at "$tip")
+  highest=$(highest_before "$tip")
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$manifest at $tip has no version of three numbers: '$version'"
+  # Without the earlier versions nothing can be compared, and a merge would pass for a new version
+  [ -n "$highest" ] || die "the versions before $tip are not in this clone. Fix: git fetch --unshallow, then run this again"
+  if [ "$version" != "$highest" ] && [ "$(printf '%s\n%s\n' "$highest" "$version" | sort -V | tail -n 1)" = "$version" ]; then
+    echo "$branch is at version $version ($(git log -1 --format='%h %s' "$tip"))"
+    exit 0
+  fi
+  if [ "$push" = 0 ]; then
+    echo "$branch has no version of its own: $version stands since an earlier commit (highest so far: $highest)"
+    exit 1
+  fi
+  next="${highest%.*}.$((${highest##*.} + 1))"
+  commit=$(commit_version "$tip" "$next") || die "the commit that raises the version to $next could not be made"
+  # Another merge can land after the fetch: the push is then refused, and the next turn looks at the new tip
+  last="$tip"
+  git push -q origin "$commit:refs/heads/$branch" && last=""
+done

@@ -194,6 +194,19 @@ else
   fail "a version by hand: $chosen, after it $after, after a lowered one $code:$(main_version): $out"
 fi
 
+# Value: protects=issue 223: a clone without main's history (a workflow that fetches one commit) never passes a merge
+#   off as a new version; fails_when=the script ends with 0 there; seam=a clone of depth 1; no_claim=none beyond protects
+new_github shallow
+merge_file hook.ts "a hook"
+rm -rf "$work"
+git clone -q --depth 1 "file://$github" "$work"
+plugin_version --push
+if [ "$code" = 1 ] && [ "$(main_version)" = 0.21.1 ] && grep -q "Fix: git fetch --unshallow" <<< "$out"; then
+  pass "a clone without main's history raises nothing and says how to get it"
+else
+  fail "a clone of depth 1 (exit $code), main at $(main_version): $out"
+fi
+
 if [ "$failures" != 0 ]; then
   echo "plugin-check: $failures case(s) failed"
   exit 1
