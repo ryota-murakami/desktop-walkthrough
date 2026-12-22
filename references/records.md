@@ -15,7 +15,7 @@ One line each, in this order; a line that does not apply is left out.
 
 | Line | What it says | What you do |
 | --- | --- | --- |
-| `explainer:` | the last page of the walkthrough before (its `dw explain` was ended) could not go into that walkthrough's record, for the reason in the line above it: a copy is kept in `explain/cleared/pages-<time>-<pid>/` of dw's state folder, and the new walkthrough starts all the same | once that record can take the page, copy the file to the place the line names |
+| `explainer:` | the last page of the walkthrough before (its `dw explain` was ended) could not go into that walkthrough's record, for the reason in the line above it: a copy is kept in `explain/cleared/pages-<time>-<pid>/` of dw's state folder, and the new walkthrough starts all the same | once that record can take the page, copy the file to the place the line names, and remove the older page when the line names one |
 | `hud:` | the HUD runs, with its pid | nothing |
 | `record:` | the record this walkthrough records into | nothing (`$DW record <name>` renames it) |
 | `new:` | a new record: no pages came back | nothing |

@@ -1233,8 +1233,9 @@ install_entry() {
 # Whether the record holds a page numbered N under any spelling of the number (1-, 01-, 001-), read
 # from the folder's entries themselves: a file record_pages leaves out (a line break in its name, a
 # link) still counts, because record_page would replace it. With FILE, a page older than FILE does not
-# count. Called by dw record before it saves a page of the panel, so a page the record holds is never
-# replaced by the panel's copy, and by record_kept_pages with the page dw go kept.
+# count. RECORD_PAGE is the page found. Called by dw record before it saves a page of the panel, so a
+# page the record holds is never replaced by the panel's copy, by record_kept_pages with the page dw go
+# kept, and by kept_page_fix.
 record_has_page() {
   local dir="$1" n="$2" file="${3:-}" page base number
   for page in "$dir"/pages/[0-9]*-*.md; do
@@ -1243,7 +1244,7 @@ record_has_page() {
     number="${base%%-*}"
     case "$number" in ''|*[!0-9]*) continue ;; esac
     [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$((10#$n))" ] || continue
-    [ -n "$file" ] && [ "$file" -nt "$page" ] || return 0
+    [ -n "$file" ] && [ "$file" -nt "$page" ] || { RECORD_PAGE="$page"; return 0; }
   done
   return 1
 }
@@ -1838,14 +1839,14 @@ record_pending_page() {
   fi
   # dw go: the copy goes into a folder made for it alone (a folder there already is another's, and is left as it is)
   if [ "$keep" = keep ]; then
-    copy="$EXPLAIN/cleared/pages-$(date +%Y%m%d-%H%M%S)-$$"
+    copy=$(cleared_pages_folder)
     if mkdir -p "$EXPLAIN/cleared" 2>/dev/null && mkdir "$copy" 2>/dev/null; then
       if cp -p "$src" "$copy/" 2>/dev/null && cmp -s "$src" "$copy/${src##*/}"; then
         place="$dir/pages/$(printf '%02d' "$n")-$(title_slug "$title").md"
         # The place stands beside the copy too, for a later dw record of that Record (record_kept_pages)
         { printf '%s\n' "$place" > "$copy/${src##*/}.place"; } 2>/dev/null
         echo "explainer: page $n is shown, but the record could not keep it (see above): it is kept in $copy/${src##*/}:" \
-          "once the Record can take it, copy that file to $place" >&2
+          "once the Record can take it, $(kept_page_fix "$place")" >&2
         rm -f "$EXPLAIN_PENDING"
         return 0
       fi
@@ -5258,7 +5259,7 @@ cmd_explain() {
         if [ -d "$EXPLAIN/pages" ]; then
           # One that cannot be moved stays where it is (never deleted): the panel keeps its pages. The
           # name is this clear's alone (mv onto a folder already there would move the pages inside it)
-          kept="$EXPLAIN/cleared/pages-$(date +%Y%m%d-%H%M%S)-$$"
+          kept=$(cleared_pages_folder)
           if ! { mkdir -p "$EXPLAIN/cleared" && [ ! -e "$kept" ] && [ ! -L "$kept" ] && mv "$EXPLAIN/pages" "$kept"; } 2>/dev/null; then
             rm -f "$EXPLAIN/index.json.part.$$"
             release_lock 7
@@ -7916,9 +7917,10 @@ record_kept_pages() {
     { IFS= read -r place < "$mark"; } 2>/dev/null || continue
     kept="${mark%.place}"
     n=$(basename "$kept" .md)
-    # Another Record's page, or one put into this Record since
-    [ "${place%/pages/*}" -ef "$1" ] && ! record_has_page "$1" "$n" "$kept" || continue
-    echo "dw record: page $((10#$n)) of that walkthrough, as it was shown last, is not in it: dw go kept it in $kept. Fix: once the Record can take it, copy that file to $place" >&2
+    # Another Record's page (told by the path too: a Record's folder can be gone), or one put into this Record since
+    [ "${place%/pages/*}" = "$1" ] || [ "${place%/pages/*}" -ef "$1" ] || continue
+    ! record_has_page "$1" "$n" "$kept" || continue
+    echo "dw record: page $((10#$n)) of that walkthrough, as it was shown last, is not in it: dw go kept it in $kept. Fix: once the Record can take it, $(kept_page_fix "$place")" >&2
   done
 }
 
