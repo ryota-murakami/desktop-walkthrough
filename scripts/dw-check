@@ -9684,6 +9684,35 @@ explain_code_cases_notes() {
   else
     fail "dw note with a clear during its confirmation (exit $code): $out / $(ls "$DW_HOME/explain/code" 2>&1 | tr '\n' ' ')"
   fi
+  # Value: protects=issue 215: a Note's --local pair is kept before the Note is put on screen, in its own table and as the last
+  #   one given, so that a click on its dependency link opens the file from the Note's first moment on, and never an earlier
+  #   Note's copy; fails_when=dw note keeps the pairs once the HUD has confirmed the Note, tenths of a second later: until then
+  #   local.tsv names the file an earlier Note gave, or none does and the click opens GitHub; why_new=the rows above look at
+  #   the tables once dw note ended (the page's order is held above, by its listing); seam=dw's own cmd_note; the tables are
+  #   read in its wait for the HUD's report, when the Note's file is in place; no_claim=the HUD's lookup (U485)
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code"
+  printf 'acme/shop@%s:src/a.ts\t%s\n' "$commit" "$app/vendor/one/a.ts" > "$DW_HOME/explain/code/local.tsv"
+  rm -f "$cw/pairs-at-note"
+  pairs_when_the_note_is_in_place() {
+    eval "reporting_$(declare -f sleep)"
+    sleep() {
+      local id
+      if [ -f "$EXPLAIN/note.json" ] && [ ! -e "$cw/pairs-at-note" ]; then
+        id=$(jq -r .id "$EXPLAIN/note.json")
+        { cut -f2 "$EXPLAIN/code/local/note-$id.tsv" 2>/dev/null || echo none; cut -f2 "$EXPLAIN/code/local.tsv"; } > "$cw/pairs-at-note"
+      fi
+      reporting_sleep "$@"
+    }
+    cmd_note "$cw/note.md" --title "Source" --local "$note_url" vendor/two/a.ts
+  }
+  dw_in "$app" hud_shows_notes pairs_when_the_note_is_in_place
+  if [ "$code" = 0 ] && [ "$(cat "$cw/pairs-at-note" 2>&1)" = "$app/vendor/two/a.ts"$'\n'"$app/vendor/two/a.ts" ] \
+    && [ "$(grep -c . <<< "$out")" -ge 1 ] && [[ "$out" != *"--local ignored"* ]]; then
+    pass "a Note's --local pair is kept before the Note is on screen, in its own table and as the last one given"
+  else
+    fail "the --local pairs when the Note was put in place (exit $code): $(tr '\n' ' ' < "$cw/pairs-at-note" 2>&1), expected $app/vendor/two/a.ts in both tables; $out"
+  fi
   # Turning previews off skips reading the link and recording its dependency.
   fresh_state
   printf '{"explain.codePreview": 0}\n' > "$DW_HOME/settings.json"
