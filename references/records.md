@@ -40,6 +40,8 @@ One line each, in this order; a line that does not apply is left out.
 | `notes/NNN-title.md` | `dw note`: each note, in the order shown | showing the same notes beside the same code in a repeat |
 | `progress.json` | the HUD, as the reader marks blocks | what was marked as read on each page, the notes understood, the achievements. `dw go` gives it back to the HUD when it resumes the record, so the marks are there again; `dw explain --progress` prints it |
 | `README.md` | you | starting a repeat or a resume without the old conversation |
+| `images/` | you, and `dw debug show` | the pictures pages show (copied to `<state>/explain/images/` too), and each Pause's picture of the Debug browser (`pause-*.png`), which `dw go` copies back into the Explainer on resume |
+| `timing/` | `dw`, when a walkthrough starts or ends | the timing log of each walkthrough, one folder each: where its waits went (`dw timing` reads it) |
 | `tools/`, input files | you | the helper scripts and inputs a repeat needs. Nothing secret: tokens and env files stay out |
 
 ## The README you write
