@@ -276,6 +276,34 @@ else
   fail "after 0.30.0 on one line: $one_line; after 0.30.0 beside a dependency's 2.1.0: $code:$(main_version): $out"
 fi
 
+# Value: protects=issue 223: a merge that git pull makes in a clone that was behind, pushed to main, gets a version too: main
+#   as GitHub had it is that merge's second parent, with a version that was raised, or that a pull request chose;
+#   fails_when=only the way to the first parent is looked at, so the version main had passes for a new one and the clone's
+#   own commit never arrives; why_new=each merge above has main as its first parent, as a pull request's has;
+#   seam=a bare repository as GitHub, and GitHub's name on the merge it makes; no_claim=a rebase, which has no merge
+pulled=""
+for before in raised:0.21.3 chosen:0.22.1; do
+  new_github "pulled-${before%:*}"
+  behind=$(git -C "$github" rev-parse main)
+  if [ "${before%:*}" = raised ]; then
+    merge_file hook.ts "a hook"
+    plugin_version --push
+  else
+    GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com merge_version 0.22.0
+  fi
+  git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main "$behind" && echo mine > "$other/mine.ts" &&
+    git -C "$other" add mine.ts && git -C "$other" commit -qm "Add mine.ts" &&
+    git -C "$other" pull -q --no-rebase --no-edit origin main && git -C "$other" push -q origin main
+  plugin_version --push
+  [ "$code" = 0 ] && [ "$(main_version)" = "${before#*:}" ] && [ "$(main_file mine.ts)" = mine ] ||
+    pulled="$pulled / main $before (exit $code), main at $(main_version): $out"
+done
+if [ -z "$pulled" ]; then
+  pass "a merge made in a clone that was behind main gets a version too"
+else
+  fail "a git pull's merge on main$pulled"
+fi
+
 # Value: protects=issue 223: a clone without main's whole history (a workflow that fetches one commit, or a few) never
 #   passes a merge off as a new version, and never raises main to a version it had before;
 #   fails_when=the script ends with 0 there, or raises above the versions it can see (0.21.2, while the history it lacks
