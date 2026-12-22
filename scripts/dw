@@ -4106,6 +4106,11 @@ code_budget() {
   code_positive_seconds "${DW_CODE_BUDGET:-20}" 20
 }
 
+# The seconds the search for the names a text leaves plain may take: DW_CODE_NAMES_WAIT, default 1. Called by code_names
+code_names_wait() {
+  code_positive_seconds "${DW_CODE_NAMES_WAIT:-1}" 1
+}
+
 # Absolute epoch deadline (seconds with ms) for the current budget.
 code_deadline_now() {
   perl -MTime::HiRes=time -e 'printf "%.3f", time + $ARGV[0]' "$(code_budget)"
@@ -5026,7 +5031,7 @@ CODE_NAME_FORMS='
 # needed. A qualified name counts when each type before it is declared too, and the name itself in a file of the last one.
 # Declarations are lines that start with one (CODE_NAME_FORMS), so prose and a call are none; texts (*.md) and built or foreign
 # code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the text is shown
-# again. Called by code_names
+# again. Fails when git does. Called by code_names_search
 code_names_at() {
   local clone="$1" repo="$2" commit="$3" where="$4" again="$5" forms found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
   : > "$found"
@@ -5038,10 +5043,10 @@ code_names_at() {
     code_git "$clone" grep --no-color --no-column --full-name -I -n -z -P -e "$forms" "$commit" -- \
       ':(exclude)*.md' ':(exclude)*.mdx' ':(exclude)*.txt' ':(exclude)*.min.*' \
       ':(exclude,glob)**/dist/**' ':(exclude,glob)**/vendor/**' ':(exclude,glob)**/node_modules/**' > "$found"
-    # 1 is no match; a search that failed or took too long says nothing
-    [ $? -le 1 ] || : > "$found"
+    # 1 is no match
+    [ $? -le 1 ] || return 1
   fi
-  ! cut -f2 "$CODE_WORK/names.tsv" | grep -Fxq file || code_git "$clone" ls-tree -r --name-only -z "$commit" > "$files" || : > "$files"
+  ! cut -f2 "$CODE_WORK/names.tsv" | grep -Fxq file || code_git "$clone" ls-tree -r --name-only -z "$commit" > "$files" || return 1
   perl -e "$CODE_NAME_FORMS"'
     my ($links, $found, $files, $repo, $commit, $where, $again, $rest) = @ARGV;
     my %linked = map { my @link = split /\t/; "$link[1]/$link[2]" eq $repo ? ($link[4] => 1) : () } rows($links, "\n");
@@ -5103,23 +5108,19 @@ code_names_at() {
     && mv -f "$CODE_WORK/names.left" "$CODE_WORK/names.tsv"
 }
 
-# Say which names a text leaves as plain inline code though the repository it is about declares them (issue 203): SKILL.md asks for
-# a code link at every mention, and a walkthrough showed a Note without one link that dw had nothing to say about. That is each
-# repository the text links code of, at the commits it links; for a text with no code link the one of MARKED, the file whose lines
-# a Note marks (dw note --code), else the one dw runs in, both at the commit that is checked out. Only a clone on this Mac is
-# searched. AGAIN ends "Show the …": how the text is shown again. It is a report: the command's exit status stays, and a name it
-# misses (a dependency's, a form it does not know) still wants its link. Called by explain_code_run once the links are read
-code_names() {
-  local n="$1" again="$2" marked="$3" deadline="$4" where="note" owner repo ref clone commit url folder=.
-  [ "$n" = note ] || where="explainer: page $n"
+# Look for the names of $CODE_WORK/names.tsv in each repository the text links code of, at the commits it links; for a text with
+# no code link in the one of MARKED, the file whose lines a Note marks (dw note --code), else the one dw runs in, both at the
+# commit that is checked out. Only a clone on this Mac is searched. WHERE and AGAIN are code_names_at's, which prints the report.
+# Fails when git does. Called by code_names, which ends it at its limit
+code_names_search() {
+  local where="$1" again="$2" marked="$3" owner repo ref clone commit url folder=.
   if [ -s "$CODE_WORK/links.tsv" ]; then
     cut -f2-4 "$CODE_WORK/links.tsv" | awk '!seen[$0]++' > "$CODE_WORK/names.commits"
     while IFS=$'\t' read -r -u 3 owner repo ref; do
-      # Until every name is said, or the time for code reads is over
-      { [ -s "$CODE_WORK/names.tsv" ] && ! code_past_deadline "$deadline"; } || return 0
+      [ -s "$CODE_WORK/names.tsv" ] || return 0
       clone=$(code_clone_of "$owner" "$repo")
       { [ -n "$clone" ] && commit=$(code_resolve_clone_commit "$clone" "$ref") && [ -n "$commit" ]; } || continue
-      code_names_at "$clone" "$owner/$repo" "$commit" "$where" "$again"
+      code_names_at "$clone" "$owner/$repo" "$commit" "$where" "$again" || return 1
     done 3< "$CODE_WORK/names.commits"
     return 0
   fi
@@ -5129,6 +5130,42 @@ code_names() {
   repo="${url%.git}"; owner="${repo%/*}"; repo="${repo##*/}"; owner="${owner##*[/:]}"
   code_remote_matches "$url" "$owner" "$repo" && commit=$(code_git "$clone" rev-parse --verify --quiet 'HEAD^{commit}') || return 0
   code_names_at "$clone" "$(printf '%s/%s' "$owner" "$repo" | LC_ALL=C tr 'A-Z' 'a-z')" "$commit" "$where" "$again"
+}
+
+# Say which names a text leaves as plain inline code though the repository it is about declares them (issue 203): SKILL.md asks for
+# a code link at every mention, and a walkthrough showed a Note without one link that dw had nothing to say about. MARKED and
+# AGAIN are code_names_search's and code_names_at's. It is a report: the command's exit status stays, and a name it misses (a
+# dependency's, a form it does not know) still wants its link.
+# The agent waits for it at every Note and page, so the whole search has DW_CODE_NAMES_WAIT seconds, and no more than the time
+# for code reads has left (DEADLINE). It runs in a process group of its own, which ends whole then, whatever part of it is slow.
+# A search that did not end, or that git failed, says so in one line and shows nothing it had: an empty or a half report would
+# read as a whole one. Called by explain_code_run once the links are read
+code_names() {
+  local n="$1" again="$2" marked="$3" deadline="$4" where="note" left search timer status=1 why="git failed"
+  [ "$n" = note ] || where="explainer: page $n"
+  left=$(perl -MTime::HiRes=time -e 'my ($wait, $end) = @ARGV; my $left = $end - time; $left = $wait if $wait < $left; printf "%.3f", $left if $left > 0' \
+    "$(code_names_wait)" "$deadline")
+  if [ -n "$left" ]; then
+    # Job control for this launch alone gives the search its group, as in start_ad_session
+    set -m
+    code_names_search "$where" "$again" "$marked" > "$CODE_WORK/names.said" < /dev/null &
+    search=$!
+    set +m
+    # What this shell says of a job a signal ended goes nowhere
+    {
+      perl -e 'select(undef, undef, undef, $ARGV[0]); kill "TERM", -$ARGV[1]' "$left" "$search" &
+      timer=$!
+      wait "$search"; status=$?
+      kill "$timer"; wait "$timer"
+    } 2>/dev/null
+  fi
+  if [ "$status" = 0 ]; then
+    cat "$CODE_WORK/names.said"
+    return 0
+  fi
+  # 143: ended by the timer's TERM
+  { [ -n "$left" ] && [ "$status" != 143 ]; } || why="the time for it was over"
+  echo "$where: names left as plain inline code were not looked for ($why): look for them yourself"
 }
 
 # explain_code for page N, whose Markdown is MD, with the names it leaves plain; its report is held back in a file
