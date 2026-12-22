@@ -11600,10 +11600,12 @@ explain_code_cases_checkouts() {
 
   # Value: protects=issue 216, the two sequences it measured: the row of a commit stays while its folder is still on the branch
   #   the row names, when dw lists again for a link at another commit (the first Note's link keeps its worktree once the branch
-  #   has a second commit), also after the commit was amended away; the row goes once the folder has another branch checked out;
+  #   has a second commit), also after the commit was amended away; the row goes once the folder has another branch checked out,
+  #   and comes back once the folder is on its branch again and a text links that commit, though its code is kept already;
   #   git is asked nothing more for the rows that stay; after the four listings each row stands in the table once;
   #   fails_when=each listing leaves rows for the commits checked out then, and the first Note's link loses its worktree; or a
-  #   row stays when its folder has moved to another branch, and the link opens that branch's version of the file; or a listing
+  #   row stays when its folder has moved to another branch, and the link opens that branch's version of the file; or dw lists
+  #   only when it reads code, and the link of a kept file opens the clone's version for the rest of the walkthrough; or a listing
   #   keeps the rows it writes again, so that the table grows at every Note and keeps an earlier dw's order first;
   #   why_new=the case above lists once for each table;
   #   seam=as above; no_claim=what the HUD does between two listings (U502 and W74)
@@ -11627,12 +11629,19 @@ explain_code_cases_checkouts() {
   w=$(rows_for "$second")$(rows_for "$third")$(rows_for "$fourth")
   # The four listings wrote into one table
   twice=$(sort "$DW_HOME/explain/code/worktrees.tsv" 2>&1 | uniq -d | tr '\t\n' '|;')
+  # Act: the folder is on its branch again, and a text links the second commit, whose code is kept since the first listing. No
+  # folder is at that commit now, so each worktree whose branch holds it has a row
+  gitx -C "$task" checkout -q task
+  link_at "$second"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  u=$(rows_for "$second")
+  gitx -C "$task" checkout -q elsewhere
   # Assert
   if [ "$t" = "co-task refs/heads/task; " ] && [ "$s" = "co-task refs/heads/task; / co-task refs/heads/task; / 0/ co-task refs/heads/task; " ] && [ "$w" = "" ] \
-    && [ "$twice" = "" ]; then
-    pass "a commit's row stays while its folder is on the branch the row names, also after an amend, and goes once the folder has another branch"
+    && [ "$twice" = "" ] && [ "$u" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ]; then
+    pass "a commit's row stays while its folder is on the branch the row names, also after an amend, goes once the folder has another branch, and is back with the branch"
   else
-    fail "rows over time: at first [$t]; after two more commits and an amend [$s]; after another branch [$w]; rows written twice [$twice]"
+    fail "rows over time: at first [$t]; after two more commits and an amend [$s]; after another branch [$w]; back on the branch, with the code kept [$u]; rows written twice [$twice]"
   fi
 
   # Value: protects=issue 216 and 217: of worktrees at one commit each has a row, in git's order, with the one dw runs in first
@@ -12029,9 +12038,10 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
 
   # Value: protects=issue 203 (its QA): a Note shown again with the links dw gave for it, from a folder that is neither in the clone
   #   nor beside it, gets their code from the clone of its --code file, and dw remembers that clone, which the HUD's editors need;
-  #   so it does when dw remembers another clone of that repository, one that lacks the commit;
-  #   fails_when=dw looks for the clone from its current folder and in its memory alone: the links it just gave show no preview,
-  #   and a click on them opens GitHub though the file is on this Mac;
+  #   so it does when dw remembers another clone of that repository, one that lacks the commit, and when the code is kept already,
+  #   from GitHub for a Note that marked no lines;
+  #   fails_when=dw looks for the clone from its current folder and in its memory alone, or only when it reads code: the links it
+  #   just gave show no preview, or a click on them opens GitHub though the file is on this Mac;
   #   why_new=the case above reads no code of a link; seam=as above; gh answers 404; no_claim=a Note with no --code file
   mkdir -p "$cw/away"
   printf 'The class [`XlsxWriter`](%s/src/Xlsx/XlsxWriter.php#L4) takes the rows in [`write()`](%s/src/Xlsx/XlsxWriter.php#L6).\n' "$base" "$base" > "$cw/marked-links.md"
@@ -12043,11 +12053,20 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
     dw_in "$cw/away" hud_shows_notes code_is_marked "$cw/marked-links.md"
     said="$said$code $(grep 'show no preview' <<< "$out") $(index_field "acme/shop@$at:src/Xlsx/XlsxWriter.php" source) $(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)|"
   done
+  # The code is kept already, from GitHub: an earlier Note had the same links and no --code file
+  fresh_state
+  mkdir -p "$cw/gh-root/acme/shop/$at/src/Xlsx"
+  cp "$ws/shop/src/Xlsx/XlsxWriter.php" "$cw/gh-root/acme/shop/$at/src/Xlsx/"
+  dw_in "$cw/away" hud_shows_notes cmd_note "$cw/marked-links.md"
+  silent="$(index_field "acme/shop@$at:src/Xlsx/XlsxWriter.php" source) $(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null || echo none)"
+  dw_in "$cw/away" hud_shows_notes code_is_marked "$cw/marked-links.md"
+  silent="$silent $code $(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null) $(awk -F '\t' '{ print $3 }' "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null)"
+  rm -rf "$cw/gh-root/acme/shop/$at"
   expected="0  clone $(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")|"
-  if [ "$said" = "$expected$expected" ]; then
-    pass "a Note about marked lines gets the code of its links from the clone those lines are in, in whatever folder dw runs"
+  if [ "$said" = "$expected$expected" ] && [ "$silent" = "gh none 0 $(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)") refs/heads/main" ]; then
+    pass "a Note about marked lines gets the code of its links from the clone those lines are in, in whatever folder dw runs, and that clone's file when the code is kept already"
   else
-    fail "the links of a Note about marked lines, with dw in a folder away from the clone, none remembered and another one: [$said] wanted twice [$expected]"
+    fail "the links of a Note about marked lines, with dw in a folder away from the clone, none remembered and another one: [$said] wanted twice [$expected]; with code kept from GitHub: [$silent]"
   fi
 
   # Value: protects=issue 203: dw explain ends its report with the names of the page it was just given, and says none for pages it

@@ -4569,17 +4569,14 @@ code_remember_origin() {
 }
 
 # The folder of the clone of OWNER/REPO, or nothing: the first whose origin names OWNER/REPO of the one that holds the
-# file a Note marks (CODE_MARKED, dw note --code: the reader has that file open, and dw may run far from it), the
+# file a Note marks (CODE_MARKED, for dw note --code: the reader has that file open, and dw may run far from it), the
 # remembered one, then the others around that file and around the current folder (code_candidates). The one found is
 # remembered. Called by code_clone_of
 code_find_clone() {
   local owner="$1" repo="$2" remembered candidate url
   remembered=$(read_plain "$EXPLAIN/code/clones.tsv" 2>/dev/null | awk -F '\t' -v key="$owner/$repo" '$1 == key { print $2; exit }')
-  if [ ! -e "$CODE_WORK/candidates.txt" ]; then
-    { [ -z "${CODE_MARKED:-}" ] || code_candidates "$(dirname "$CODE_MARKED")"; } > "$CODE_WORK/marked.txt"
-    { cat "$CODE_WORK/marked.txt"; code_candidates .; } > "$CODE_WORK/candidates.txt"
-  fi
-  { head -n 1 "$CODE_WORK/marked.txt"; [ -z "$remembered" ] || printf '%s\n' "$remembered"; cat "$CODE_WORK/candidates.txt"; } \
+  [ -e "$CODE_WORK/candidates.txt" ] || { cat "$CODE_WORK/marked.txt"; code_candidates .; } > "$CODE_WORK/candidates.txt"
+  { [ -z "${CODE_MARKED:-}" ] || printf '%s\n' "$CODE_MARKED"; [ -z "$remembered" ] || printf '%s\n' "$remembered"; cat "$CODE_WORK/candidates.txt"; } \
     | awk '!seen[$0]++' > "$CODE_WORK/try.txt"
   while IFS= read -r -u 4 candidate; do
     url=$(code_git "$candidate" config --get remote.origin.url) || continue
@@ -4809,7 +4806,8 @@ code_read() {
 # folder that cannot be opened is no checkout, whatever git still records of it: a worktree git marks prunable, one whose folder
 # is gone (git never marks a locked one), a bare repository (git lists no commit for it), one on a branch with no commit yet, and
 # one whose folder holds a control character (it cannot be a row). A tag or a branch moves: a link to one asks for no listing.
-# Called by explain_code_run after code_read
+# Called by explain_code_run after code_read, and for a link whose code is kept already when the marked lines are in a clone of its
+# repository or its commit has no row (code_commits_without_row)
 code_worktrees() {
   local owner="$1" repo="$2" ref="$3" clone="${CODE_CLONE:-}" name="$CODE_WORK/worktrees.$1@$2" holders="$CODE_WORK/worktrees.holders"
   code_is_commit "$ref" || return 0
@@ -4872,6 +4870,21 @@ code_worktrees() {
     }' "$owner/$repo" "$ref" "$holders" < "$name.trees" > "$CODE_WORK/worktrees.rows" || return 0
   cut -f1,2 "$name.trees" > "$CODE_WORK/worktrees.heads"
   code_remember_worktrees "$owner/$repo" "$CODE_WORK/worktrees.rows" "$CODE_WORK/worktrees.heads"
+}
+
+# The full commits the run's links name ("<owner>/<repo>@<commit>", one per line, as links.tsv has them) that have no row in
+# worktrees.tsv though dw remembers a clone of the repository: a listing drops a row while its folder has another branch checked
+# out, and a worktree can be made after the link's code was read. explain_code_run lists the checkouts for them also when the
+# code is kept already; a commit that has a row asks git nothing. Called by explain_code_run, once for a run
+code_commits_without_row() {
+  read_plain "$EXPLAIN/code/clones.tsv" > "$CODE_WORK/clones-now.tsv" 2>/dev/null
+  read_plain "$EXPLAIN/code/worktrees.tsv" > "$CODE_WORK/worktrees-now.tsv" 2>/dev/null
+  awk -F '\t' '
+    FILENAME == ARGV[1] { clone[$1]; next }
+    FILENAME == ARGV[2] { row[$1]; next }
+    { repo = $2 "/" $3 }
+    (repo in clone) && length($4) == 40 && $4 ~ /^[0-9A-Fa-f]+$/ && !((repo "@" tolower($4)) in row) && !seen[repo "@" $4]++ { print repo "@" $4 }' \
+    "$CODE_WORK/clones-now.tsv" "$CODE_WORK/worktrees-now.tsv" "$CODE_WORK/links.tsv"
 }
 
 # Whether the file NAME an index entry gives is a plain regular file in explain/code/files/ (never a symlink)
@@ -4990,7 +5003,7 @@ explain_code() {
 # repository is searched for the names, and its clone gives the code of the links (code_find_clone). A page built or restored
 # again is an old one, and dw debug show writes its text itself (dw_wrote_the_text): neither gets that part
 explain_code_run() {
-  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" again="${5:-}" marked="${6:-}" index="$EXPLAIN/code/index.json" links names="" key owner repo ref path known status file lines reason need deadline
+  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" again="${5:-}" marked="${6:-}" index="$EXPLAIN/code/index.json" links names="" key owner repo ref path known status file lines reason need deadline marked_url=""
   # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
   # for this page's links once they are on again
   if ! explain_code_enabled; then
@@ -5017,7 +5030,14 @@ explain_code_run() {
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
   : > "$CODE_WORK/results.tsv"
   : > "$CODE_WORK/clones-run.tsv"
-  CODE_MARKED="$marked"
+  # The clone that holds the file a Note marks, and what its origin is
+  : > "$CODE_WORK/marked.txt"
+  CODE_MARKED=""
+  if [ -n "$marked" ] && [ -n "$links" ]; then
+    code_candidates "$(dirname "$marked")" > "$CODE_WORK/marked.txt"
+    CODE_MARKED=$(head -n 1 "$CODE_WORK/marked.txt")
+    [ -z "$CODE_MARKED" ] || marked_url=$(code_git "$CODE_MARKED" config --get remote.origin.url)
+  fi
   # An explicit dependency still applies when the committed code was already cached.
   : > "$CODE_WORK/given.tsv"
   if [ -n "${code_locals:-}" ]; then
@@ -5046,6 +5066,7 @@ explain_code_run() {
     jq -r '(.files // {}) | to_entries[] | [.key, (.value.status // ""), (.value.file // "-"), ((.value.lines // "-") | tostring), (.value.reason // "")] | join("\t")' \
       "$CODE_WORK/index-snap.json" > "$CODE_WORK/known.tsv" 2>/dev/null || : > "$CODE_WORK/known.tsv"
   fi
+  code_commits_without_row > "$CODE_WORK/no-row.txt"
   # Each file once, in the order of its first link
   awk -F '\t' '!seen[$1]++' "$CODE_WORK/links.tsv" > "$CODE_WORK/files.tsv"
   while IFS=$'\t' read -r -u 3 key owner repo ref path _ _; do
@@ -5071,6 +5092,11 @@ explain_code_run() {
       code_worktrees "$owner" "$repo" "$ref"
       if code_keep "$key"; then :; else CODE_STATUS=unread; CODE_REASON="could not be saved"; fi
       status="$CODE_STATUS"; lines="$CODE_LINES"; reason="$CODE_REASON"
+    elif { [ -n "$marked_url" ] && code_remote_matches "$marked_url" "$owner" "$repo"; } || grep -Fxq -- "$owner/$repo@$ref" "$CODE_WORK/no-row.txt"; then
+      # The code is kept already, and maybe came from GitHub or from another clone: the file the HUD opens is the one in the
+      # clone the marked lines are in
+      CODE_CLONE=$(code_clone_of "$owner" "$repo")
+      code_worktrees "$owner" "$repo" "$ref"
     fi
     printf '%s\t%s\t%s\t%s\n' "$key" "$status" "$lines" "$reason" >> "$CODE_WORK/results.tsv"
   done 3< "$CODE_WORK/files.tsv"
