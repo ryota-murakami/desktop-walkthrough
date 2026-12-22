@@ -8812,7 +8812,7 @@ go_keeps_unsaved_page() {
   printf 'sess-end' > "$BRIDGE/owner"
   printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
   holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock")
-  DW_LOCK_WAIT=0 cmd_end > /dev/null 2>&1
+  CLAUDE_CODE_SESSION_ID=sess-end DW_LOCK_WAIT=0 cmd_end > /dev/null 2>&1
   kill "$holder" 2>/dev/null
   # Arrange: the Record's pages/ moved away and linked back: no save goes into it
   mv "$1/pages" "$1.pages-elsewhere" && ln -s "$1.pages-elsewhere" "$1/pages"
