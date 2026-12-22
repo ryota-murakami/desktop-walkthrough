@@ -2190,6 +2190,13 @@ fi
 #   answers), or an unread list is said as no session made;
 #   why_new=the rows above have a list that answers at once; seam=none (the fourth row's agent-desktop above, whose
 #   session list hangs too); no_claim=how long a real agent-desktop's list hangs
+# Value (pre-landing review of /gstack-ship, whose session, and whether it ended): protects=issue 208: an open session
+#   of an earlier start whose pid macOS gave again stays open, and when the end of the start's own session fails, dw go
+#   says that one may still be open;
+#   fails_when=a session is told by the pid alone (another walkthrough loses its session and cursor overlay), or a failed
+#   session end is said as ended; why_new=the rows above have one session a pid, and every end answers;
+#   seam=none (the last two rows' agent-desktop above: an older entry of the same pid, and a session end that fails);
+#   no_claim=none beyond protects
 session_start_past_limit() {
   local job i row stand_in="dw-check-session-past-limit-$$" list="$DW_HOME/sessions.json"
   doctor_tools() { :; }
@@ -2198,18 +2205,20 @@ session_start_past_limit() {
   agent-desktop() {
     case "$1 $2" in
       "session start")
-        perl -e '$0 = shift; my ($list, $print, $form) = @ARGV; my $id = sprintf($form, time * 1000, $$);
+        perl -e '$0 = shift; my ($list, $print, $form, $old) = @ARGV; my $id = sprintf($form, time * 1000, $$);
           open(my $f, "<", $list); local $/; my $text = <$f> // "[]"; close $f; $text =~ s/\]\s*$//;
+          $text .= ",{\"name\":\"desktop-walkthrough\",\"session_id\":\"run-1000-$$-0\",\"created_at\":1000,\"ended_at\":null}" if $old;
           $text .= ($text =~ /\{/ ? "," : "") . "{\"name\":\"desktop-walkthrough\",\"session_id\":\"$id\",\"created_at\":" . int(time * 1000) . ",\"ended_at\":null}]";
           open($f, ">", $list); print $f $text; close $f;
           if ($print) { $| = 1; print "{\"data\":{\"session_id\":\"$id\"}}\n" }
-          sleep 1 while 1' "$AD_STAND_IN" "$AD_LIST" "$AD_PRINTS" "$AD_FORM" ;;
+          sleep 1 while 1' "$AD_STAND_IN" "$AD_LIST" "$AD_PRINTS" "$AD_FORM" "$AD_OLD_PID" ;;
       "session list")
         # The fourth row: agent-desktop hangs, its list too
         [ -z "${AD_LIST_HANGS:-}" ] || perl -e '$0 = shift; sleep 1 while 1' "$AD_STAND_IN"
         printf '{"data":{"sessions":%s}}\n' "$(cat "$AD_LIST" 2>/dev/null || echo '[]')" ;;
       "session end")
         echo "end $AGENT_DESKTOP_SESSION" >> "$AD_LOG"
+        [ -z "$AD_END_FAILS" ] || return 1
         perl -i -pe 's/("session_id":"\Q$ENV{AGENT_DESKTOP_SESSION}\E","created_at":\d+,"ended_at":)null/${1}1/' "$AD_LIST" ;;
       "cursor-overlay disable") echo "overlay off $AGENT_DESKTOP_SESSION" >> "$AD_LOG" ;;
     esac
@@ -2218,10 +2227,14 @@ session_start_past_limit() {
   printf '[{"name":"desktop-walkthrough","session_id":"run-%s-999999-0","created_at":%s,"ended_at":null}]' \
     "$(( $(date +%s) * 1000 + 60000 ))" "$(( $(date +%s) * 1000 + 60000 ))" > "$list"
   # Act: a start that makes a session and hangs, one that prints its id first and hangs, one whose session has an id
-  # of another form (another agent-desktop's), and one whose session list hangs too
-  for row in hangs prints other-form list-hangs; do
-    export AD_PRINTS="" AD_FORM="run-%d-%d-0" AD_LIST_HANGS=""
-    case "$row" in prints) AD_PRINTS=1 ;; other-form) AD_FORM="session-%d-%d" ;; list-hangs) AD_LIST_HANGS=1 ;; esac
+  # of another form (another agent-desktop's), one whose session list hangs too, one beside an older open session of its
+  # own pid, and one whose session end fails
+  for row in hangs prints other-form list-hangs old-pid end-fails; do
+    export AD_PRINTS="" AD_FORM="run-%d-%d-0" AD_LIST_HANGS="" AD_OLD_PID="" AD_END_FAILS=""
+    case "$row" in
+      prints) AD_PRINTS=1 ;; other-form) AD_FORM="session-%d-%d" ;; list-hangs) AD_LIST_HANGS=1 ;;
+      old-pid) AD_OLD_PID=1 ;; end-fails) AD_END_FAILS=1 ;;
+    esac
     : > "$DW_HOME/ad.log"
     DW_AD_SESSION_LIMIT=1 cmd_go "past-limit-$row" > "$DW_HOME/go-out" 2>&1 &
     job=$!
@@ -2247,8 +2260,10 @@ if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start within
 0|session:  <id>, but agent-desktop's session start did not finish within 1 s: dw end ends it. Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":null 
 end: overlay off <id> end <id> 
 0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null 
-0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null " ]; then
-  pass "a session start past its limit ends the session it made (another start's stays open), and dw go says the start did not finish in time, naming the id a start printed first, or that a session whose id names no process may still be open; with a list that hangs too, dw go still ends and says so"
+0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null 
+0|session:  agent-desktop did not start within 1 s (the session it made was ended). Fix: run dw doctor.|overlay off <id> end <id> |\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null \"ended_at\":null \"ended_at\":1 
+0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.|overlay off <id> end <id> |\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null \"ended_at\":null \"ended_at\":1 \"ended_at\":null " ]; then
+  pass "a session start past its limit ends the session it made (another start's stays open, also one of the same pid), and dw go says the start did not finish in time, naming the id a start printed first, or that a session may still be open: its id names no process, its end failed, or the list hangs too"
 else
   fail "a session start past its limit (exit $code): '$out'"
 fi

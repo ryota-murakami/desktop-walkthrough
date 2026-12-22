@@ -221,14 +221,17 @@ ad_bounded() {
 # printed (dw end ends that one). agent-desktop names a session run-<ms>-<pid>-<n>, the pid being the process that ran
 # session start (agent-desktop 1.4.1, checked in the Cua VM on 2026-12-22): a session of another start, of another
 # state folder, is never this start's. The list and each end have 5 s. Status 0 when one was ended, 1 when there was
-# none, 2 when one may still be open: the list could not be read, or an open session has an id of another form, which
-# names no process (it stays: nothing tells whose it is). Called by start_ad_session on its limit path (issue 208)
+# none, 2 when one may still be open: the list could not be read, an end failed or did not answer, or an open session
+# has an id of another form, which names no process (it stays: nothing tells whose it is). BEGAN is the second the start
+# began in: a session of an earlier start whose pid macOS gave again is older. Called by start_ad_session on its limit
+# path (issue 208)
 end_sessions_of_start() {
-  local pids=" $1 " kept="${2:-}" list ids id
+  local pids=" $1 " kept="${2:-}" began="${3:-0}" list ids id left=0
   list=$(ad_bounded 5 session list 2>/dev/null) || return 2
-  ids=$(printf '%s' "$list" | jq -r --arg pids "$pids" --arg kept "$kept" '.data.sessions[]?
+  ids=$(printf '%s' "$list" | jq -r --arg pids "$pids" --arg kept "$kept" --argjson began "$began" '.data.sessions[]?
     | select(.name == "desktop-walkthrough" and .ended_at == null and (.session_id | type) == "string")
     | .session_id | select(. != $kept and test("^run-[0-9]+-[0-9]+-[0-9]+$"))
+    | select((split("-") | .[1] | tonumber) >= $began * 1000)
     | select(. as $id | $pids | contains(" " + ($id | split("-")[2]) + " "))') ||
     return 2
   if [ -z "$ids" ]; then
@@ -239,9 +242,9 @@ end_sessions_of_start() {
   fi
   while IFS= read -r id; do
     AGENT_DESKTOP_SESSION="$id" ad_bounded 5 cursor-overlay disable > /dev/null 2>&1
-    AGENT_DESKTOP_SESSION="$id" ad_bounded 5 session end > /dev/null 2>&1
+    AGENT_DESKTOP_SESSION="$id" ad_bounded 5 session end > /dev/null 2>&1 || left=2
   done <<< "$ids"
-  return 0
+  return "$left"
 }
 
 # Start the walkthrough's agent-desktop session and print its id, or nothing when the start fails or does not answer.
@@ -257,8 +260,9 @@ end_sessions_of_start() {
 # (jobs -p finds the group then), and the function ends with 130 (issue 210). Called by cmd_start in the background,
 # while the HUD starts
 start_ad_session() {
-  local limit starter="" waiter pids="" status=0 left=0 printed="$DW_HOME/.ad-start.$$" kept=""
+  local limit starter="" waiter pids="" status=0 left=0 printed="$DW_HOME/.ad-start.$$" kept="" began
   limit=$(ad_session_limit)
+  began=$(date +%s)
   # Set before the launch: the start's group goes with this function however it is ended
   trap '[ -n "$starter" ] || starter=$(jobs -p 2>/dev/null | head -n 1)
     [ -z "$starter" ] || { kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"; } 2>/dev/null
@@ -289,7 +293,7 @@ start_ad_session() {
   { IFS= read -r kept < "$printed"; } 2>/dev/null
   rm -f "$printed"
   [ "$left" = 1 ] || return "$status"
-  end_sessions_of_start "$pids" "$kept"
+  end_sessions_of_start "$pids" "$kept" "$began"
   case $? in 0) return 125 ;; 2) return 126 ;; *) return 124 ;; esac
 }
 
