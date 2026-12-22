@@ -408,9 +408,11 @@ fi
 
 echo "== dw build"
 
-# Value: protects=issue 80: a SessionStart and dw go share one complete HUD build;
+# Value: protects=issue 80: a SessionStart (dw build --ahead) and dw go share one complete HUD build, whichever begins
+#   first, and so do two dw build;
 #   fails_when=both run swiftc, a failed build removes the old HUD, or an incomplete binary runs;
 #   seam=a slow swiftc writes a provisional binary, then ends; no_claim=real Swift compiler diagnostics
+# $1 and $2 are the two commands, the second one begun during the first one's build
 build_race() {
   local first second
   swiftc() {
@@ -422,9 +424,10 @@ build_race() {
     chmod +x "${!#}"
   }
   # Arrange
-  cmd_build & first=$!
+  $1 >/dev/null & first=$!
+  for _ in $(seq 1 100); do [ -e "$DW_HOME/builds" ] && break; /bin/sleep 0.01; done
   # Act
-  hud_binary >/dev/null & second=$!
+  $2 >/dev/null & second=$!
   wait "$first" && wait "$second" || return 1
   # Assert
   [ "$(cat "$DW_HOME/builds")" = compile ] && [ "$(cat "$HUD_BIN")" = complete ] || return 1
@@ -432,11 +435,109 @@ build_race() {
   printf 'another checkout\n' > "$HUD_SOURCES"
   cmd_build; [ "$?" = 3 ] && [ "$(cat "$HUD_BIN")" = complete ]
 }
-DW_HOME="$scratch/build-race" in_dw build_race
-if [ "$code" = 0 ] && [[ "$out" == *"error: bad source"* ]] && [[ "$out" == *"Fix:"* ]]; then
-  pass "dw build shares a build with a launch and keeps the last complete HUD on a compiler error"
+race_failures=""
+for race in "cmd_build|hud_binary" "cmd_build --ahead|hud_binary" "hud_binary|cmd_build --ahead"; do
+  DW_HOME="$scratch/build-race/$race" in_dw build_race "${race%|*}" "${race#*|}"
+  [ "$code" = 0 ] && [[ "$out" == *"error: bad source"* ]] && [[ "$out" == *"Fix:"* ]] || race_failures="$race_failures / $race (exit $code): $out"
+done
+if [ -z "$race_failures" ]; then
+  pass "dw build and a session start's build share a build with a launch and keep the last complete HUD on a compiler error"
 else
-  fail "concurrent dw build or compiler error (exit $code): $out"
+  fail "concurrent dw build or compiler error$race_failures"
+fi
+
+# Value: protects=issue 223: the build that a session start leaves behind never replaces the HUD's program, and no library
+#   once a HUD runs: they can be an older version's, and its next dw code would build its own program again, about 30 s.
+#   Without a HUD the build replaces the libraries, and a build that a command of the walkthrough itself needs replaces
+#   the program under its own HUD as before;
+#   fails_when=the build puts its program in place, the HUD is looked for only before the build (it takes about 30 s, and
+#   a walkthrough can begin meanwhile) or before a library's download, or no build works while a HUD runs;
+#   why_new=scripts/plugin-check starts its session with the HUD there already;
+#   seam=dw's own cmd_build and explain_vendor; nohup runs the build in this shell, so that the case can wait for it; a
+#   swiftc and a curl of the case's own, during one of which the HUD's stand-in (a sleep) writes hud.pid;
+#   no_claim=what a start then does with the program that was built (the case beside issue 209's), and a HUD that starts
+#   between the last look and a library's rename
+# The build that "$@" (a dw function) makes over another version's program and library, with the HUD's stand-in coming up
+# during the program WHILE (swiftc, curl or none). Prints what is in place after it: the program, its digest, the library
+build_behind_a_start() {
+  local while_running="$1"
+  shift
+  eval "$(sed -n '/^explain_vendor() ($/,/^)$/p' "$scratch/dwlib")"
+  # Read by dw's explain_vendor: the digest of "newer"
+  # shellcheck disable=SC2034
+  EXPLAIN_VENDOR="a.js|one|$(printf newer | shasum -a 256 | cut -d' ' -f1)"
+  nohup() { shift 2; cmd_build "$@"; }
+  hud_comes_during() { [ "$while_running" != "$1" ] || echo "$hud_stand_in" > "$DW_HOME/hud.pid"; }
+  swiftc() { printf newer > "${!#}"; chmod +x "${!#}"; hud_comes_during swiftc; }
+  curl() { printf newer > "${!#}"; hud_comes_during curl; }
+  # Arrange
+  mkdir -p "$DW_HOME/bin" "$EXPLAIN/vendor"
+  printf older | tee "$HUD_BIN" "$HUD_SOURCES" "$EXPLAIN/vendor/a.js" > /dev/null
+  chmod +x "$HUD_BIN"
+  # Act
+  "$@" 2> /dev/null
+  wait
+  printf '%s %s %s' "$(cat "$HUD_BIN")" "$(grep -qx older "$HUD_SOURCES" && echo older || echo newer)" "$(cat "$EXPLAIN/vendor/a.js")"
+}
+/bin/sleep 60 &
+hud_stand_in=$!
+DW_HOME="$scratch/ahead-1" in_dw build_behind_a_start swiftc cmd_build --background
+hud_during_build="$out"
+DW_HOME="$scratch/ahead-2" in_dw build_behind_a_start curl cmd_build --background
+hud_during_download="$out"
+DW_HOME="$scratch/ahead-3" in_dw build_behind_a_start none cmd_build --background
+no_hud="$out"
+DW_HOME="$scratch/ahead-4" in_dw build_behind_a_start swiftc cmd_build
+own_build="$out"
+kill "$hud_stand_in" 2>/dev/null
+wait "$hud_stand_in" 2>/dev/null
+# Assert: the program, its digest, the library
+if [ "$hud_during_build" = "older older older" ] && [ "$hud_during_download" = "older older older" ] &&
+  [ "$no_hud" = "older older newer" ] && [ "$own_build" = "newer newer newer" ]; then
+  pass "the build behind a session start replaces no program, and no library once a HUD runs, and a walkthrough's own build does"
+else
+  fail "a build behind a session start: a HUD that came during the build '$hud_during_build', during a download '$hud_during_download', no HUD '$no_hud', the walkthrough's own build '$own_build'"
+fi
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 223: a session start that finds a library missing and this checkout's program current, in place
+#   or built ahead by an earlier session start, downloads the library and compiles nothing;
+#   fails_when=hud_build_ahead no longer looks at the program in place or at the one built ahead, so each such session
+#   start compiles for about 30 s more beside the user's work;
+#   why_new=the rows above all start from another version's program, so a build is due in each;
+#   seam=dw's own cmd_build and explain_vendor; nohup runs the build in this shell; a swiftc and a curl of the case's own;
+#   no_claim=how often a library goes missing
+# The build a session start leaves behind when the library is missing and the program WHERE (bin or ahead) is current.
+# Prints the compiles (none, or one line each) and the library after it
+build_with_a_current_program() {
+  local program="$HUD_BIN"
+  [ "$1" = bin ] || program="$HUD_AHEAD"
+  eval "$(sed -n '/^explain_vendor() ($/,/^)$/p' "$scratch/dwlib")"
+  # Read by dw's explain_vendor: the digest of "newer"
+  # shellcheck disable=SC2034
+  EXPLAIN_VENDOR="a.js|one|$(printf newer | shasum -a 256 | cut -d' ' -f1)"
+  nohup() { shift 2; cmd_build "$@"; }
+  swiftc() { echo compiled >> "$DW_HOME/compiles"; printf newer > "${!#}"; chmod +x "${!#}"; }
+  curl() { printf newer > "${!#}"; }
+  # Arrange: no library, and this checkout's program with its digest
+  mkdir -p "$DW_HOME/bin" "$EXPLAIN/vendor"
+  printf current > "$program"
+  chmod +x "$program"
+  hud_sources_digest > "$program.sources"
+  # Act
+  cmd_build --background 2> /dev/null
+  wait
+  printf '%s %s' "$(cat "$DW_HOME/compiles" 2> /dev/null || echo 'no compile')" "$(cat "$EXPLAIN/vendor/a.js" 2> /dev/null)"
+}
+DW_HOME="$scratch/current-in-place" in_dw build_with_a_current_program bin
+current_in_place="$out"
+DW_HOME="$scratch/current-ahead" in_dw build_with_a_current_program ahead
+current_ahead="$out"
+# Assert
+if [ "$current_in_place" = "no compile newer" ] && [ "$current_ahead" = "no compile newer" ]; then
+  pass "a session start that finds a library missing and the program current, in place or built ahead, downloads it and compiles nothing"
+else
+  fail "a session start with a library missing: the program current in place '$current_in_place', built ahead '$current_ahead' (expected 'no compile newer')"
 fi
 
 # Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
@@ -444,15 +545,25 @@ fi
 #   about 30 s, also when the wait is for another dw's build;
 #   fails_when=the build runs with no line before it, the line comes after the compiler or after the wait for the
 #   build's lock (a dw that waits up to 120 s on another dw's build would say nothing until it ends), the line goes to
-#   standard output (hud=$(hud_binary) would hold it with the path), or a current program is announced too (every dw
-#   command would print it);
+#   standard output (hud=$(hud_binary) would hold it with the path), a current program is announced too (every dw
+#   command would print it), or a session start's build is: one of this checkout's sources is used without a word or a
+#   compiler, one of another checkout's never (issue 223);
 #   seam=hud_build's standard error appended to a file that a swiftc of the case's own appends to as well, so the file
 #   holds both in order, and its standard output in a file of its own; hold_like_another_dw holds the build's lock, with
 #   DW_LOCK_WAIT=0 so the wait gives up at once; no_claim=how long the real build takes
 build_announced() {
   swiftc() { echo "swiftc ran" >> "$DW_HOME/stderr"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
-  # Act: no program yet, then one built from another checkout's sources, then a current one
-  { hud_build && printf 'another checkout\n' > "$HUD_SOURCES" && hud_build && hud_build; } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
+  # Arrange: what a session start of another checkout built
+  mkdir -p "$DW_HOME/bin"
+  printf 'theirs' > "$HUD_AHEAD"
+  chmod +x "$HUD_AHEAD"
+  printf 'another checkout\n' > "$HUD_AHEAD.sources"
+  # Act: no program yet, then one built from another checkout's sources, then a current one, then another checkout's again
+  # with this one's built by a session start
+  {
+    hud_build && printf 'another checkout\n' > "$HUD_SOURCES" && hud_build && hud_build &&
+      printf 'another checkout\n' > "$HUD_SOURCES" && hud_build_ahead && hud_build
+  } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
 }
 announced="$scratch/build-announced"
 DW_HOME="$announced" in_dw build_announced
@@ -467,11 +578,12 @@ kill "$holder" 2>/dev/null || true
 if [ "$announced_code" = 0 ] && [ "$(cat "$announced/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
 swiftc ran
 dw: the HUD's program does not match its source: building it first (about 30 s)
+swiftc ran
 swiftc ran" ] && [ ! -s "$announced/stdout" ] \
   && [ "$code" = 3 ] && [ "$(cat "$announced_locked/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
 dw: $announced_locked is being changed by another dw: nothing changed; run the command again" ] \
   && [ ! -s "$announced_locked/stdout" ]; then
-  pass "a HUD that is missing or does not match its source is built after one line on standard error that says so, also while another dw holds the build, and a current one is not announced"
+  pass "a HUD that is missing or does not match its source is built after one line on standard error that says so, also while another dw holds the build, and a current one, or one a session start built, is not announced"
 else
   fail "the line before a HUD build (exit $announced_code, then $code with the lock held): standard error '$(cat "$announced/stderr")' / standard output '$(cat "$announced/stdout")' / with the lock held '$(cat "$announced_locked/stderr")' / '$(cat "$announced_locked/stdout")'"
 fi
@@ -892,6 +1004,28 @@ else
   fail "a folder at the renderer's path (exit $code): '$out'"
 fi
 
+# Value: protects=issues 210, 223: a folder at bin/StatusHUD takes no program inside it, also when a session start built
+#   one: dw build ends with 3 and names the folder, and the program that was built stays for the next start;
+#   fails_when=hud_take_ahead renames that program into the folder and ends with 0, so the launch starts a folder;
+#   why_new=the case above has no program of a session start; seam=a swiftc of the case's own; no_claim=who made the folder
+hud_at_a_folder() {
+  swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  mkdir -p "$HUD_BIN"
+  hud_build_ahead
+  # Act
+  hud_build
+  printf 'build %s|%s|%s' "$?" "$(ls -A "$HUD_BIN")" "$(cat "$HUD_AHEAD")"
+}
+DW_HOME="$scratch/hud-folder" in_dw hud_at_a_folder
+# Assert
+if [ "$out" = "dw: $scratch/hud-folder/bin/StatusHUD is not a plain file
+Fix: remove it, then run dw build again.
+build 3||built" ]; then
+  pass "a folder at the HUD's path takes no program that a session start built: the build names it and ends with 3"
+else
+  fail "a folder at the HUD's path (exit $code): '$out'"
+fi
+
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
 #   fails_when=the summary hides exit 3 or points at hud.log, or an old binary launches;
 #   seam=the real build and launch functions with a failing compiler and a stand-in session;
@@ -1265,7 +1399,7 @@ printf 'gen-earlier sess-go\n' > "$scratch/go-live-line/go-rules"
 earlier_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" scripts/dw effort 2>&1 >/dev/null)
 earlier_left=$([ -e "$scratch/go-live-line/go-rules" ] && echo kept || echo gone)
 # Assert
-if [ "$stale_go" = "0|rules:    bridge loaded, wait for the rules before acting|" ] \
+if [ "$stale_go" = "0|rules:    bridge loaded: wait for the rules before acting, unless this conversation has them already|" ] \
   && [ "$stale_next" = "⚠ from dw go: no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names" ] \
   && [ "$stale_timed" = inside ] \
   && [ -z "$stale_after" ] && [ -z "$live_next" ] && [ "$live_left" = gone ] \
@@ -1988,7 +2122,7 @@ go_checks_doctor_status() {
   cmd_windows() { echo w-1; }
   doctor_debug() { :; }
   case "$1" in
-    missing) cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable or update scripts/tools.\n'; return 3; } ;;
+    missing) cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable, or change scripts/tools in a pull request.\n'; return 3; } ;;
     # Two checks passed, then the doctor stopped, as bash 3.2 does on an unbound variable under set -u
     stopped) cmd_doctor() { echo '✓ agent-desktop native binary (0.1.0)'; echo '✓ clipboard helper'; echo '/x/scripts/dw: line 8003: real: unbound variable' >&2; return 127; } ;;
     # Every check passed; the • line fails nothing (no Node for dw debug)
@@ -10722,64 +10856,72 @@ fi
 mkdir -p "$scratch/doctor-bin"
 doctor_path="$scratch/doctor-bin:$PATH"
 own_version=$(jq -r .version .claude-plugin/plugin.json)
-
-# Value: protects=#120. A versioned marketplace install can drift from the checkout
-#   fails_when=doctor looks in a skills folder, includes a disabled entry or splits installPath
-#   seam=the observed claude plugin list --json fields; no_claim=marketplace availability
-# Arrange
-export marketplace="$scratch/Claude Code/desktop-walkthrough/0.0.1"
-mkdir -p "$marketplace/.claude-plugin"
-printf '{"version":"0.0.1"}\n' > "$marketplace/.claude-plugin/plugin.json"
-cat > "$scratch/doctor-bin/claude" <<'EOF'
+cat > "$scratch/doctor-bin/claude" <<'STAND_IN'
 #!/bin/bash
 [ "$*" = "plugin list --json" ] || exit 1
-jq -n --arg path "$marketplace" --argjson enabled "${marketplace_enabled:?}" \
-  '[{id:"desktop-walkthrough@inline", enabled:true, installPath:$path},
+jq -n --arg path "$doctor_folder" --argjson enabled "${doctor_enabled:?}" \
+  '[{id:"desktop-walkthrough@inline", enabled:true, installPath:"/a/session/of/its/own"},
     {id:"desktop-walkthrough@desktop-walkthrough", enabled:$enabled, installPath:$path}
-      + (if env.marketplace_source then {readFromFolder:env.marketplace_source} else {} end)]'
+      + (if env.doctor_reads then {readFromFolder:env.doctor_reads} else {} end)]'
 # A stalled CLI may already have printed a complete list.
 if [ -n "${DW_CHECK_CLAUDE_CALLS:-}" ]; then
   echo started >> "$DW_CHECK_CLAUDE_CALLS"
   sleep 10
   echo finished >> "$DW_CHECK_CLAUDE_CALLS"
 fi
-EOF
+STAND_IN
 chmod +x "$scratch/doctor-bin/claude"
+# A folder of the plugin at version VERSION, as Claude Code keeps it; its path holds a space
+version_folder() {
+  mkdir -p "$scratch/Claude Code/$1/.claude-plugin"
+  printf '{"version":"%s"}\n' "$1" > "$scratch/Claude Code/$1/.claude-plugin/plugin.json"
+  printf '%s' "$scratch/Claude Code/$1"
+}
+# What the doctor says of the installs when Claude Code lists FOLDER, enabled or not (true, false)
+doctor_of() {
+  doctor_folder="$1" doctor_enabled="$2" PATH="$doctor_path" HOME="$scratch/empty-home" in_dw doctor_installs
+}
 
+# Value: protects=issues 120, 223: dw doctor says which version and folder this dw is, and which one a new session loads
+#   when that is another: after an update an open session goes on with the older folder, and the line shows whether the
+#   update arrived. The folders are compared, not the versions: a branch tried in one session can have the installed
+#   version's number;
+#   fails_when=the line is missing or names another folder, an update or a branch looks like the installed copy, the
+#   session's own entry or a disabled one is taken for the installed one, a folder Claude Code reads in place is
+#   passed over for its cached copy, or a path with a space is cut;
+#   seam=the fields of claude plugin list --json as Claude Code 2.1.354 prints them; no_claim=what a session loads
+#   (scripts/plugin-check asks a real one)
+# Arrange
+newer=$(version_folder 99.0.0)
+same=$(version_folder "$own_version")
 # Act
-PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-installed="$out"
-# With a local marketplace, the session runs the checkout even when the cached copy is older.
-marketplace_source="$scratch/Claude Code/checkout"
-mkdir -p "$marketplace_source/.claude-plugin"
-cp .claude-plugin/plugin.json "$marketplace_source/.claude-plugin/plugin.json"
-export marketplace_source
-PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-live_version="$out"
-# A newer checkout must direct the update to the older local copy.
-printf '{"version":"99.0.0"}\n' > "$marketplace_source/.claude-plugin/plugin.json"
-PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-newer_elsewhere="$out"
-unset marketplace_source
-PATH="$doctor_path" marketplace_enabled=false HOME="$scratch/empty-home" in_dw doctor_installs
-
+doctor_of "$PWD" true
+this_one="$out"
+doctor_of "$newer" true
+another="$out"
+doctor_of "$same" true
+same_version="$out"
+doctor_reads="$PWD" doctor_of "$newer" true
+read_in_place="$out"
+doctor_of "$newer" false
 # Assert
-if [ "$installed" = "• Claude Code runs desktop-walkthrough 0.0.1 and this copy is $own_version: both keep their state in one folder, so update the older copy ($marketplace)" ] \
-  && [[ "$newer_elsewhere" = "• Claude Code runs desktop-walkthrough 99.0.0 and this copy is $own_version: both keep their state in one folder, so update the older copy ($PWD)" ]] \
-  && [ -z "$live_version" ] && [ -z "$out" ]; then
-  pass "dw doctor names the enabled Claude Code marketplace install, ignoring inline and disabled entries"
+here="desktop-walkthrough $own_version ($PWD)"
+if [ "$this_one" = "✓ $here" ] && [ "$another" = "• $here: a new session loads 99.0.0 ($newer)" ] &&
+  [ "$same_version" = "• $here: a new session loads $own_version ($same)" ] && [ "$read_in_place" = "✓ $here" ] &&
+  [ "$out" = "• $here: Claude Code has no enabled desktop-walkthrough@desktop-walkthrough (README.md, Install)" ]; then
+  pass "dw doctor names its own version and folder, and the folder a new session loads when that is another"
 else
-  fail "dw doctor missed the enabled Claude Code install or flagged an inactive one: $installed / $live_version / $out"
+  fail "dw doctor on the installs: '$this_one' / '$another' / '$same_version' / '$read_in_place' / '$out'"
 fi
 
 # Value: protects=#120. A stalled plugin list cannot delay the remaining checks indefinitely
 #   fails_when=doctor waits for the CLI, retries it or trusts its output after a timeout
 #   seam=the stand-in writes a list then sleeps for ten seconds; no_claim=real CLI latency
 # Arrange and Act
-DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" PATH="$doctor_path" marketplace_enabled=true HOME="$scratch/empty-home" in_dw doctor_installs
-unset marketplace
+DW_CHECK_CLAUDE_CALLS="$scratch/claude-calls" doctor_of "$newer" true
 # Assert
-if [ "$code" = 0 ] && [ -z "$out" ] && [ "$(cat "$scratch/claude-calls")" = started ]; then
+if [ "$code" = 0 ] && [ "$out" = "• $here: claude plugin list did not answer, so what a new session loads is not known" ] &&
+  [ "$(cat "$scratch/claude-calls")" = started ]; then
   pass "dw doctor ends a stalled Claude Code lookup once and ignores the partial result"
 else
   fail "dw doctor on a stalled Claude Code lookup (exit $code): $out"
@@ -17077,16 +17219,19 @@ echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 #   fails_when=the line is missing, promises a hand-over no bridge can make (none is loaded, or the one that
 #   answers was loaded before the plugin handed rules over: the session then waits for a message that never comes),
 #   tells a session that holds the rules to expect them again, says "in your conversation" of a message that still
-#   waits for a request, or dw end or dw start
-#   removes the record of the hand-over;
+#   waits for a request or that the folder of another version than the Bridge's handed over (after an update and
+#   /reload-plugins the Bridge hands its own over, also when the agent still calls the older dw, and when the older
+#   version is one from before issue 223, whose record names no folder), promises a second message before
+#   /reload-plugins, or dw end or dw start removes the record of the hand-over;
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
 #   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
 #   no_claim=that a bridge hands the rules over (hooks/register.test.ts)
-# The stand-in of a bridge that hands the rules over: as bridge_answers, with the word its bridge/state.json carries
+# The stand-in of a bridge that hands the rules over: as bridge_answers, with the word and the folder its
+# bridge/state.json carries
 bridge_hands_rules() {
   local sid="$1"
   shift
-  sleep() { printf '{"sessionId":"%s","rules":true}' "$sid" > "$BRIDGE/state.json"; }
+  sleep() { printf '{"sessionId":"%s","rules":true,"root":"/p/desktop-walkthrough/0.21.2"}' "$sid" > "$BRIDGE/state.json"; }
   "$@"
 }
 # Arrange
@@ -17097,7 +17242,7 @@ rm -f "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_hands_rules sess-rules cmd_start --name rules-start
 rules_coming="$code:$(printf '%s\n' "$out" | grep '^rules:')"
 in_dw start_stand_ins cmd_end
-printf '%s\n' '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' > "$DW_HOME/bridge/rules.json"
+printf '%s\n' '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[],"root":"/p/desktop-walkthrough/0.21.2"}' > "$DW_HOME/bridge/rules.json"
 TZ=UTC CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_hands_rules sess-rules cmd_start --name rules-start
 rules_held="$code:$(printf '%s\n' "$out" | grep '^rules:')"
 in_dw start_stand_ins cmd_end
@@ -17107,6 +17252,28 @@ printf '%s\n' '{"sessionId":"sess-rules","rules":true}' > "$DW_HOME/bridge/state
 printf '%s\n' '{"session":"sess-rules","state":"handed","at":1797476642664,"why":"start","files":[],"missing":[]}' > "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw rules_line connected sess-rules
 rules_waiting="$code:$out"
+# The rules that the folder FROM handed over, under the Bridge of the folder BRIDGE. An empty one: a version from before
+# issue 223, which names none
+rules_from() {
+  printf '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]%s}\n' "${1:+,\"root\":\"$1\"}" > "$DW_HOME/bridge/rules.json"
+  printf '{"sessionId":"sess-rules","rules":true%s}\n' "${2:+,\"root\":\"$2\"}" > "$DW_HOME/bridge/state.json"
+  TZ=UTC in_dw rules_line connected sess-rules
+}
+# After an update and /reload-plugins: the new version's dw, then the older one's, which the agent can still call. Then
+# the new version's dw before /reload-plugins, and one version alone
+rules_from /p/desktop-walkthrough/0.21.1 "$PWD"
+rules_reloaded="$code:$out"
+rules_from "$PWD" /p/desktop-walkthrough/0.21.2
+rules_older_dw="$code:$out"
+rules_from /p/desktop-walkthrough/0.21.1 /p/desktop-walkthrough/0.21.1
+rules_newer_dw="$code:$out"
+rules_from "$PWD" "$PWD"
+rules_one_version="$code:$out"
+# The first update that brings issue 223, after /reload-plugins and before it
+rules_from "" "$PWD"
+rules_no_folder="$code:$out"
+rules_from "" ""
+rules_no_folders="$code:$out"
 rm -f "$DW_HOME/bridge/rules.json" "$DW_HOME/bridge/state.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_answers sess-rules cmd_start --name rules-start
 rules_old_bridge="$code:$(printf '%s\n' "$out" | grep '^rules:')"
@@ -17118,13 +17285,16 @@ in_dw start_stand_ins cmd_end
 rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos"
 if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
   && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
-  && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
+  && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[],"root":"/p/desktop-walkthrough/0.21.2"}' ] \
   && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
+  && [ "$rules_reloaded" = "$rules_waiting" ] && [ "$rules_older_dw" = "$rules_waiting" ] \
+  && [ "$rules_newer_dw" = "$rules_held" ] && [ "$rules_one_version" = "$rules_held" ] \
+  && [ "$rules_no_folder" = "$rules_waiting" ] && [ "$rules_no_folders" = "$rules_held" ] \
   && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $rules_names" ] \
   && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $rules_names" ]; then
   pass "dw start says who hands the rules to the agent: the plugin with its next message, the conversation that already holds them, or dw rules with an older bridge or none"
 else
-  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
+  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | after /reload-plugins '$rules_reloaded', by the older dw '$rules_older_dw' | the newer dw before it '$rules_newer_dw' | one version '$rules_one_version' | a record of a version from before issue 223 '$rules_no_folder', under that version's bridge '$rules_no_folders' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
 fi
 rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/rules.json" \
   "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \
@@ -17230,7 +17400,7 @@ const texts = list.map(file => {
   const path = rulePath(file, process.cwd(), process.env.HOME)
   return { file, text: existsSync(path) ? readFileSync(path, 'utf8') : undefined }
 })
-const { files, missing } = rulesMessage(texts)
+const { files, missing } = rulesMessage(texts, process.cwd())
 // Walk the actual message in order, putting the unavailable files back in their slots.
 for (const { file } of texts) {
   if (missing[0] === file.name) console.log(missing.shift(), 'missing')
@@ -18638,6 +18808,69 @@ else
   fail "the Mirror's page across checkouts at a launch (exit $code): '$out'"
 fi
 
+# Value: protects=issues 209, 223: a session of a newer version starts with no HUD on screen, and its background build
+#   (about 30 s) goes on while walkthroughs start: dw go of the older version, whose program is in place, starts at once
+#   and keeps its program; dw go of the newer version uses what that build made, whether it comes during the build or
+#   after it, and with the older version's HUD on screen; the compiler runs once in all;
+#   fails_when=the build holds the lock a launch takes (the older start waits up to 30 s), puts its program in place under
+#   that start (which builds its own again, 30 s more), or throws its result away for the HUD on screen (the newer start
+#   builds it a second time);
+#   why_new=the case of issue 223 behind dw build has a HUD's pid and no start, the ones of issue 209 no build of a
+#   session start; seam=dw's own cmd_build, hud_build and launch_hud, the two steps with which cmd_go comes to its HUD,
+#   for two scratch checkouts with one Swift source each; a swiftc of the case's own that ends when the case says so, or
+#   after 3 s, and makes a stand-in HUD that notes whose it is; no_claim=how long the real build takes
+starts_beside_a_build() {
+  local during="$1"
+  sleep() { command sleep "$@"; }
+  prepare_assets() { :; }
+  vendor_present() { return 0; }
+  explain_vendor() { :; }
+  swiftc() {
+    echo "${SKILL_DIR##*/}" >> "$DW_HOME/compiled"
+    for _ in $(seq 1 60); do [ -e "$DW_HOME/may-end" ] && break; command sleep 0.05; done
+    mirror_lock_program "${SKILL_DIR##*/}" > "${!#}"
+    chmod +x "${!#}"
+  }
+  # The launch's nohup keeps the pid that launch_hud waits for; the session start's runs the build in this shell
+  nohup() {
+    if [ "$1" = "$HUD_BIN" ]; then exec "$@"; fi
+    shift 2
+    cmd_build "$@"
+    touch "$DW_HOME/build-ended"
+  }
+  go_from() { ( SKILL_DIR="$scratch/versions/$1"; hud_build && launch_hud own ) >> "$DW_HOME/go.err" 2>&1 || echo "dw go of the $1 version failed" >> "$DW_HOME/started"; }
+  until_there() { for _ in $(seq 1 200); do [ -e "$DW_HOME/$1" ] && break; command sleep 0.05; done; }
+  # Arrange: the older version's program is in place, and a session of the newer one starts
+  mkdir -p "$DW_HOME/bin" "$DW_HOME/mirror"
+  mirror_lock_program older > "$HUD_BIN"
+  chmod +x "$HUD_BIN"
+  SKILL_DIR="$scratch/versions/older" hud_sources_digest > "$HUD_SOURCES"
+  ( SKILL_DIR="$scratch/versions/newer"; cmd_build --background )
+  until_there compiled
+  # Act: dw go of the older version, then of the newer one, during the build or after it
+  go_from older
+  printf '%s|' "$([ -e "$DW_HOME/build-ended" ] && echo 'waited for the build' || echo 'at once')"
+  if [ "$during" = during ]; then ( command sleep 0.5; touch "$DW_HOME/may-end" ) & else touch "$DW_HOME/may-end"; until_there build-ended; fi
+  printf '%s|' "$([ "$(cat "$HUD_SOURCES")" = "$(SKILL_DIR="$scratch/versions/older" hud_sources_digest)" ] && echo 'its own program' || echo 'another program')"
+  go_from newer
+  until_there build-ended
+  printf '%s|compiled %s' "$(cut -d' ' -f1 "$DW_HOME/started" | tr '\n' ' ')" "$(tr '\n' ' ' < "$DW_HOME/compiled")"
+  quit_stand_in_hud "$DW_HOME"
+}
+page_checkout "$scratch/versions/older" 'the older page' '// the older version' 203701010000 > /dev/null
+page_checkout "$scratch/versions/newer" 'the newer page' '// the newer version' 203701010000 > /dev/null
+DW_HOME="$scratch/start-during-build" in_dw starts_beside_a_build during
+during_build="$out"
+DW_HOME="$scratch/start-after-build" in_dw starts_beside_a_build after
+after_build="$out"
+# Assert
+one_build="at once|its own program|older newer |compiled newer "
+if [ "$during_build" = "$one_build" ] && [ "$after_build" = "$one_build" ]; then
+  pass "a walkthrough that starts beside a session start's build waits for no other version's, keeps its program and uses its own version's, which is built once"
+else
+  fail "walkthroughs beside a session start's build, expected '$one_build': the newer one during the build '$during_build', after it '$after_build' ($(tr '\n' ' ' < "$scratch/start-during-build/go.err"))"
+fi
+
 # Value: protects=issue 210: a pipe at hud.sources holds no dw: sync_mirror_page reads that file only as a regular file
 #   that is no link, and launch_hud's hud_sources_for writes it under another name and renames it into place;
 #   fails_when=either opens the pipe (a read waits for a writer and a write for a reader, so every command, or the
@@ -19168,6 +19401,47 @@ exit 1' ] \
   pass "scripts/check passes a tree whose guides are all in scripts/rules, and names a guide the list forgets, a listed file that is gone and a pointer in SKILL.md"
 else
   fail "rules_reach_the_agent: clean '$rules_clean' / a guide the list forgets '$rules_forgotten' / a listed file gone '$rules_file_gone' / a pointer in SKILL.md '$rules_pointer' / this repository '$rules_here'"
+fi
+
+echo "== scripts/check: what a walkthrough learns goes into a file the next version keeps (issue 223)"
+# facts_outlive_an_update cut out of scripts/check and run in the tree $1. Prints what it printed, then "exit" and its status
+facts_lint() {
+  # shellcheck source=/dev/null
+  (cd "$1" && source "$scratch/facts-outlive.sh" && facts_outlive_an_update 2>&1; printf 'exit %s' "$?")
+}
+sed -n '/^facts_outlive_an_update() {$/,/^}$/p' scripts/check > "$scratch/facts-outlive.sh"
+# Value: protects=the step of scripts/check that keeps what a walkthrough learns (issue 223): the next version replaces
+#   the plugin's folder, so no rule file sends the agent there with a fact;
+#   fails_when=a line that has the agent add to references/ or to "this file" passes because a dot stands before the
+#   name ("e.g.", a file's ending), a sentence of its own about a guide is taken for such a line, a file under ~ is
+#   read, or scripts/check no longer runs the step;
+#   seam=facts_outlive_an_update cut out of scripts/check by sed and run in trees of the case's own, and in this
+#   repository; no_claim=what a model does with the rule (fixtures/skill-evals)
+# Arrange: a tree as the rule wants it, and one with three lines that send a fact into the plugin's folder
+for tree in facts-clean facts-lost; do
+  mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/references" "$scratch/$tree/~/.config"
+  printf '%s\n' '# The rule files' 'skill        SKILL.md' 'this-mac     references/this-mac.md' 'notes        ~/.config/notes.md' > "$scratch/$tree/scripts/rules"
+  printf '%s\n' '# Manual' 'Append a fact to `~/.config/notes.md`. The guides are in `references/`.' > "$scratch/$tree/SKILL.md"
+  printf '%s\n' '# This Mac' 'An app update can make any of it wrong. This file comes with the plugin.' > "$scratch/$tree/references/this-mac.md"
+  printf 'Add to this file.\n' > "$scratch/$tree/~/.config/notes.md"
+done
+printf '%s\n' 'Add it (e.g. a keymap) to `references/this-mac.md`.' 'Append it to `notes.md` and `references/this-mac.md`.' >> "$scratch/facts-lost/SKILL.md"
+printf '%s\n' 'When a fact fails, correct this file.' >> "$scratch/facts-lost/references/this-mac.md"
+# Act
+facts_clean=$(facts_lint "$scratch/facts-clean")
+facts_lost=$(facts_lint "$scratch/facts-lost")
+facts_here=$(facts_lint .)
+facts_runs=$(grep -cFx 'run "rules: what a walkthrough learns goes into a file the next version keeps" facts_outlive_an_update' scripts/check)
+# Assert
+if [ "$facts_clean" = "exit 0" ] && [ "$facts_here" = "exit 0" ] && [ "$facts_runs" = 1 ] \
+  && [ "$facts_lost" = 'SKILL.md:3: Add it (e.g. a keymap) to `references/this-mac.md`.
+SKILL.md:4: Append it to `notes.md` and `references/this-mac.md`.
+references/this-mac.md:3: When a fact fails, correct this file.
+the next version replaces the plugin'"'"'s folder: send the agent to ~/.config/desktop-walkthrough/notes.md
+exit 1' ]; then
+  pass "scripts/check passes rule files that send a fact to notes.md, and names each line that sends one into the plugin's folder"
+else
+  fail "facts_outlive_an_update: clean '$facts_clean' / lines that send a fact into the plugin's folder '$facts_lost' / this repository '$facts_here' / lines of scripts/check that run it: $facts_runs (1)"
 fi
 
 echo "== scripts/check: dw go is the one start command the rule files name (issue 80)"
@@ -20830,9 +21104,9 @@ else
 fi
 
 # Value: protects=issue 101: the manual's evaluation gives its model what a walkthrough's agent has: the rules
-#   message built from the copy's own list by its own hooks/rules.ts, and no tool;
-#   for a question about what happens before dw start, SKILL.md alone;
-#   fails_when=a question misses a rule file, a question
+#   message built from the copy's own list by its own hooks/rules.ts, with the copy's folder where the Bridge names the
+#   plugin's (issue 223), and no tool; for a question about what happens before dw start, SKILL.md alone;
+#   fails_when=a question misses a rule file, the message names no folder, either text leaves the variable for it, a question
 #   marked before_start is given the rule files, the model is given tools to read files with, the result file
 #   does not say how the model was given the manual, or a claude that ends without reading its input ends the whole
 #   run with nothing saved (the write into its closed pipe is an error nobody took);
@@ -20846,7 +21120,7 @@ if node --input-type=module -e 'await import(process.argv[1])' "$PWD/hooks/rules
   mkdir -p "$handed/skill/scripts" "$handed/skill/hooks" "$handed/skill/references" "$handed/bin" "$handed/calls" "$handed/home"
   cp hooks/rules.ts "$handed/skill/hooks/"
   printf '%s\n' 'skill SKILL.md' 'for-claude references/claude.md' > "$handed/skill/scripts/rules"
-  printf '# The manual\n' > "$handed/skill/SKILL.md"
+  printf '# The manual\n`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`\n' > "$handed/skill/SKILL.md"
   printf 'RULE-FOR-CLAUDE\n' > "$handed/skill/references/claude.md"
   cat > "$scratch/eval-root/fixtures/skill-evals/tasks.json" <<'EOF'
 [{"id": "a-claude", "prompt": "QUESTION-ONE", "must": ["."]},
@@ -20868,6 +21142,8 @@ EOF
     if grep -q 'RULE-FOR-CLAUDE' "$file"; then got="$got claude"; fi
     if grep -q '^# The manual' "$file"; then got="$got manual"; fi
     if grep -q '^===== ' "$file"; then got="$got rule-files"; fi
+    if grep -qF "by the plugin in $handed/skill." "$file"; then got="$got its-folder"; fi
+    if grep -qxF "\`DW\` is \`$handed/skill/scripts/dw\`" "$file"; then got="$got its-dw"; fi
     # --tools is followed by an empty argument when the model gets no tool
     got="$got $(awk '/^ARG:--tools$/ { getline; print ($0 == "ARG:" ? "no-tools" : "tools") }' "$file")"
     printf '%s' "${got# }"
@@ -20887,7 +21163,7 @@ EOF
   # Assert
   if [ "$handed_run" = "1/1	a-claude
 1/1	c-before
-exit 0" ] && [ "$handed_given" = "claude manual rule-files no-tools | manual no-tools" ] \
+exit 0" ] && [ "$handed_given" = "claude manual rule-files its-folder its-dw no-tools | manual its-dw no-tools" ] \
     && [ "$handed_mode" = handed ] && [ "$handed_deaf" = "1/1	a-claude
 exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
     pass "skill-eval.mjs run gives its model the Claude Code rules message and no tool, SKILL.md alone for a question about what happens before dw start, and saves its results when a claude ends without reading"
@@ -27466,7 +27742,7 @@ in_dw doctor_debug_without_build
 without_build="$code:$(printf '%s\n' "$out" | tail -n 2)"
 in_dw doctor_debug_without_node
 # Assert
-if [ "$without_build" = "1:✗ debug build missing: run pnpm build in the skill folder
+if [ "$without_build" = "1:✗ debug build missing: run pnpm build in the checkout
 • PhpStorm debugger: not checked (it takes node and the debug build)" ] && [ "$code:$out" = "0:• node 22 or newer missing: dw debug is unavailable
 ✓ debug build (packages/debug/dist)
 • PhpStorm debugger: not checked (it takes node and the debug build)" ]; then

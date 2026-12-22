@@ -1,0 +1,40 @@
+name: plugin-version
+
+# Claude Code replaces its copy of the plugin only when the version changes (issue 223): every push to main ends with
+# a version main never had. scripts/plugin-version says how. When a run fails, run that command by hand
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run at a time, and the one under way is never cancelled. GitHub cancels a run that waits when a later merge queues
+# another: each looks at main as it is then, so the last one covers every merge before it
+concurrency:
+  group: plugin-version
+  cancel-in-progress: false
+
+jobs:
+  raise:
+    name: Raise the plugin's version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The push of the raised version. A push with this token starts no other run
+    permissions:
+      contents: write
+    env:
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      # The whole history (10 MB): the next version is above every version main had
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Raise the version when main's is not new
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: scripts/plugin-version --push --before "$BEFORE" "$GITHUB_REF_NAME"

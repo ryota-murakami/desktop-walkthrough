@@ -178,6 +178,8 @@ HUD_BIN="$DW_HOME/bin/StatusHUD"
 # The digest of the swiftc flags and the hud/*.swift the program was built from: hud_build writes it, hud_current reads
 # it (issue 178)
 HUD_SOURCES="$HUD_BIN.sources"
+# The program a session start builds for the next start that needs it, with its digest in HUD_AHEAD.sources (issue 223)
+HUD_AHEAD="$HUD_BIN.ahead"
 # swiftc's flags for the program. They count in its digest, so a dw with another target or flag builds it again
 HUD_SWIFTC_FLAGS=(-O -target arm64-apple-macos26.0 -swift-version 5)
 # Explainer pages (pages/NNN.html + .md, index.json) and the libraries that render them (vendor/)
@@ -4157,6 +4159,8 @@ explain_vendor() (
     target="$EXPLAIN/vendor/$name"
     [ ! -L "$target" ] && [ -f "$target" ] && [ "$(sha256_of "$target")" = "$sum" ] && continue
     curl -sfL --max-time 60 "$url" -o "$target.part.$$" 2>/dev/null
+    # The build behind a session start, and a HUD runs by now: the libraries are its walkthrough's (issue 223)
+    if [ "${BUILD_AHEAD:-}" = 1 ] && hud_alive; then rm -f "$target.part.$$"; return 0; fi
     if [ "$(sha256_of "$target.part.$$")" = "$sum" ]; then
       mv "$target.part.$$" "$target"
     else
@@ -6798,6 +6802,32 @@ program_current() {
 # the build's lock, and by dw build
 hud_current() { program_current "$HUD_BIN" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
 
+# Whether a session start left this checkout's program for the next start. Called by hud_build_ahead, hud_take_ahead,
+# hud_build_said and cmd_build
+hud_ahead_current() { program_current "$HUD_AHEAD" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
+
+# Build this checkout's program for the next start, into a file of its own (HUD_AHEAD) under a lock of its own: the build
+# takes about 30 s, and a walkthrough can begin meanwhile, of another version too. Its start finds build.lock free and
+# the program in place as it was (issues 209, 223). build.lock is held only to wait for a start that builds now, which
+# makes this very program or another; ahead.lock is taken before it is let go, so a start that comes next waits for this
+# build and takes it (hud_take_ahead). Another session start's build is not waited for. Called by cmd_build
+hud_build_ahead() (
+  hold_lock "$DW_HOME/build.lock" 5 120 || return 3
+  hold_lock "$DW_HOME/ahead.lock" 4 0 2>/dev/null || return 0
+  release_lock 5
+  if hud_current || hud_ahead_current; then return 0; fi
+  swift_build "$HUD_AHEAD" "$DW_HOME/hud-build-ahead.log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"
+)
+
+# Put the program a session start built for this checkout in place of the one that is there. Status 1 when there is none,
+# or a program of another checkout: the caller builds its own. A build that still runs is waited for, 120 s at most. The
+# digests go and come as in swift_build. Called by hud_build_held, under build.lock
+hud_take_ahead() (
+  hold_lock "$DW_HOME/ahead.lock" 4 120 2>/dev/null || return 1
+  hud_ahead_current && plain_or_absent "$HUD_BIN" || return 1
+  { rm -f "$HUD_SOURCES" && mv -f "$HUD_AHEAD" "$HUD_BIN" && mv -f "$HUD_AHEAD.sources" "$HUD_SOURCES"; } 2>/dev/null
+)
+
 # Build PROGRAM from DIR's *.swift with the flags after DIR, beside its digest (PROGRAM.sources), swiftc's output in LOG.
 # The program is built beside and renamed into place, so an interrupted build leaves the one before it. The digest is
 # taken before swiftc reads the sources and again after it ends, and written beside the program only when the two
@@ -6806,7 +6836,7 @@ hud_current() { program_current "$HUD_BIN" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[
 # digest could not be taken before the build; 3: swiftc failed, or the program could not be put in place; 4: the digest
 # could not be taken after the build; 5: the digest could not be written; 6: PROGRAM's path holds something other than
 # a plain file (a folder there would take the program inside it, issue 210), and its digest goes. LOG says why for each.
-# Called by hud_build and handout_renderer under their build locks (issues 178, 192)
+# Called by hud_build_held, hud_build_ahead and handout_renderer under their build locks (issues 178, 192)
 swift_build() (
   local program="$1" log="$2" dir="$3" part="$1.part.$$" digest after
   shift 3
@@ -6821,9 +6851,8 @@ swift_build() (
     echo "the digest of $dir/*.swift could not be taken (md5)" > "$log"
     return 2
   fi
-  if ! swiftc "$@" "$dir"/*.swift -o "$part" 2>"$log" || ! { rm -f "$program.sources"; mv -f "$part" "$program"; } 2>>"$log"; then
-    return 3
-  fi
+  swiftc "$@" "$dir"/*.swift -o "$part" 2>"$log" || return 3
+  { rm -f "$program.sources"; mv -f "$part" "$program"; } 2>>"$log" || return 3
   after=$(swift_sources_digest "$dir" "$@")
   if [ -z "$after" ]; then
     echo "the digest of $dir/*.swift could not be taken again after the build (md5)" >> "$log"
@@ -6835,7 +6864,7 @@ swift_build() (
   { printf '%s\n' "$digest" > "$program.sources"; } 2>>"$log" || return 5
 )
 
-# A launch and both SessionStart hooks can race. Recheck after the other compiler finishes; swift_build replaces the
+# A launch and a dw build can race. Recheck after the other compiler finishes; swift_build replaces the
 # program in one rename, so the previous HUD survives an interrupted build. A digest that cannot be taken, before or
 # after the compiler, or written ends the build with 3
 hud_build() (
@@ -6847,8 +6876,9 @@ hud_build() (
 )
 
 # What a build of the HUD's program says before it waits for build.lock (or another dw's build): the command prints
-# nothing else until the build ends. Called by hud_build and launch_hud
+# nothing else until the build ends. Nothing when a session start has built it already. Called by hud_build and launch_hud
 hud_build_said() {
+  if hud_ahead_current; then return 0; fi
   if [ -x "$HUD_BIN" ]; then
     echo "dw: the HUD's program does not match its source: building it first (about 30 s)" >&2
   else
@@ -6856,11 +6886,12 @@ hud_build_said() {
   fi
 }
 
-# Build the HUD's program from this checkout's hud/*.swift and say why when that fails (status 3). The caller holds
-# build.lock. Called by hud_build, and by launch_hud when another checkout's program took the place of this one after
-# hud_build (issue 209)
+# Put this checkout's program in place: the one a session start built for it, else one built here from its hud/*.swift.
+# Say why when that fails (status 3). The caller holds build.lock. Called by hud_build, and by launch_hud when another
+# checkout's program took the place of this one after hud_build (issue 209)
 hud_build_held() {
   local log="$DW_HOME/hud-build.log" status=0
+  if hud_take_ahead; then return 0; fi
   swift_build "$HUD_BIN" "$log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}" || status=$?
   case "$status" in
     0) return 0 ;;
@@ -6875,15 +6906,28 @@ hud_build_held() {
   return 3
 }
 
-# Start before the first request. Never leave a child's pipes connected to the hook.
+# Start before the first request. Never leave a child's pipes connected to the hook. While a HUD runs, nothing is
+# prepared: the libraries are the ones of the walkthrough on screen, which can be an older version's (issue 223), and a
+# build of 30 s would slow it down. The next session start without a HUD prepares both, and so does dw go. With --ahead,
+# the build that --background leaves behind, the program goes into a file of its own for the next start
+# (hud_build_ahead), and a HUD that comes on screen meanwhile keeps its libraries (BUILD_AHEAD, read by explain_vendor)
 cmd_build() {
+  local BUILD_AHEAD=""
   if [ "$#" = 1 ] && [ "$1" = --background ]; then
-    if hud_current && vendor_present; then return 0; fi
-    nohup "$SKILL_DIR/scripts/dw" build </dev/null >"$DW_HOME/build.log" 2>&1 &
+    if hud_alive; then return 0; fi
+    if { hud_current || hud_ahead_current; } && vendor_present; then return 0; fi
+    nohup "$SKILL_DIR/scripts/dw" build --ahead </dev/null >"$DW_HOME/build.log" 2>&1 &
     return 0
   fi
-  if [ "$#" != 0 ]; then echo "usage: dw build [--background]" >&2; return 2; fi
-  hud_build || return 3
+  if [ "$#" = 1 ] && [ "$1" = --ahead ]; then
+    BUILD_AHEAD=1
+    hud_build_ahead || return 3
+  elif [ "$#" = 0 ]; then
+    hud_build || return 3
+  else
+    echo "usage: dw build [--background]" >&2
+    return 2
+  fi
   explain_vendor
 }
 
@@ -7547,7 +7591,7 @@ debug_node() {
 debug_run() {
   local node
   node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer at $NODE_BIN (check scripts/tools)" >&2; return 1; }
-  [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the skill folder" >&2; return 1; }
+  [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the checkout" >&2; return 1; }
   # The dispatcher binds every debugger call to this request, even if no browser existed yet.
   # A direct call from the plumbing checks has no dispatcher or live HUD.
   if [ "${DW_DISPATCHED:-}" = 1 ]; then local -x DW_DEBUG_DEMONSTRATION="$DW_DEMONSTRATION"; fi
@@ -8815,7 +8859,7 @@ go_report_overdue() {
   rm -f "$claimed"
 }
 
-# dw go said "bridge loaded, wait for the rules" on a line of bridge/mod.log alone and wrote go-rules ("<generation>
+# dw go said "bridge loaded: wait for the rules" on a line of bridge/mod.log alone and wrote go-rules ("<generation>
 # <session id>"), but a session whose hooks are gone keeps its line there for days (issue 174). In that session's next
 # command, wait for the Bridge as dw go does (wait_for_bridge): one that names the session with rules: true hands the
 # rules over, or tells the agent itself when it cannot. Else say once what rules_line says now. The file is taken by
@@ -9162,7 +9206,7 @@ cmd_start() {
     elif [ -z "$ad_session_id" ]; then echo "session:  agent-desktop did not start. Fix: run dw doctor."; fi
     if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
     if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
-      echo "rules:    bridge loaded, wait for the rules before acting"
+      echo "rules:    bridge loaded: wait for the rules before acting, unless this conversation has them already"
       # A line of mod.log outlives the session's hooks: the next command looks whether a Bridge answered (go_notice)
       { printf '%s %s\n' "$watch_gen" "$sid" > "$DW_HOME/go-rules"; } 2>/dev/null
     else
@@ -10112,7 +10156,11 @@ rules_line() {
   # A Bridge loaded before this feature can answer without delivering rules.
   elif ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $names"
-  elif [ -n "$sid" ] && jq -e --arg sid "$sid" '.session == $sid and .state == "in force"' "$BRIDGE/rules.json" >/dev/null 2>&1; then
+  # Rules that the folder of another version than the Bridge's handed over do not count: the Bridge hands its own over
+  # (recordOf in hooks/rulesRecord.ts, issue 223). This dw's folder says nothing: after /reload-plugins the agent can
+  # still call the older version's. A version from before issue 223 names no folder, in its state and in its record
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --slurpfile bridge "$BRIDGE/state.json" \
+    '.session == $sid and .state == "in force" and .root == $bridge[0].root' "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
     echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"
@@ -10147,7 +10195,7 @@ doctor_tools() {
     case "$key" in
       *_BIN)
         if [ ! -f "${!key}" ] || [ ! -x "${!key}" ]; then
-          printf 'dw: missing %s (%s in scripts/tools).\nFix: restore that executable or update scripts/tools.\n' "${!key}" "$key" >&2
+          printf 'dw: missing %s (%s in scripts/tools).\nFix: restore that executable, or change scripts/tools in a pull request.\n' "${!key}" "$key" >&2
           return 3
         fi ;;
     esac
@@ -10167,7 +10215,7 @@ cmd_doctor() {
   agent-desktop permissions 2>/dev/null | jq -r '.data | to_entries[] | "\(if .value.state == "granted" then "✓" else "•" end) permission \(.key): \(.value.state)"'
   if agent-desktop clipboard-get >/dev/null 2>&1; then echo "✓ clipboard helper"; else echo "✗ clipboard helper unavailable (same postinstall fix)"; ok=1; fi
   echo "✓ swiftc (the HUD and the Handout renderer can be built)"
-  if [ -f "$HANDOUT_DIST/builder.html" ] && [ -f "$HANDOUT_DIST/purify.js" ]; then echo "✓ handout builder (packages/handout/dist)"; else echo "✗ handout builder missing: run pnpm build in the skill folder"; ok=1; fi
+  if [ -f "$HANDOUT_DIST/builder.html" ] && [ -f "$HANDOUT_DIST/purify.js" ]; then echo "✓ handout builder (packages/handout/dist)"; else echo "✗ handout builder missing: run pnpm build in the checkout"; ok=1; fi
   echo "✓ python3 (sound effects can be rendered)"
   doctor_debug || ok=1
   doctor_rules || ok=1
@@ -10176,23 +10224,28 @@ cmd_doctor() {
   return $ok
 }
 
-# Compare the active Claude Code installation with this checkout because they share runtime state.
+# Say which version and folder this dw is, and which folder a new session loads when that is another one (issue 223).
+# Each version has a folder of its own: after an update an open session goes on with the older one, and this line shows
+# whether the update arrived. The folders are compared, not the versions: a branch tried with --plugin-dir can have the
+# installed version's number. A line of information: it fails nothing. Called by cmd_doctor
 doctor_installs() {
-  local own other dir older plugins
-  own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
+  local here installed="" plugins
+  here="desktop-walkthrough $(jq -r '.version // "?"' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) ($SKILL_DIR)"
   # A stalled plugin list must not delay the remaining checks.
-  if plugins=$(code_limited 5 "$CLAUDE_BIN" plugin list --json </dev/null 2>/dev/null); then
-    # Claude Code reads a local marketplace in place, even with an older version in its cache.
-    dir=$(jq -r '
-      first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
-        | (.readFromFolder // .installPath) | strings) // empty' <<< "$plugins" 2>/dev/null) || dir=""
-    [ -n "$dir" ] || return 0
-    other=$(jq -r '.version // empty' "$dir/.claude-plugin/plugin.json" 2>/dev/null) || other=""
-    if [ -n "$other" ] && [ "$other" != "$own" ]; then
-      # The older of the two is the one to update: sort -V puts it first
-      if [ "$(printf '%s\n%s\n' "$own" "$other" | sort -V | head -n 1)" = "$own" ]; then older="$SKILL_DIR"; else older="$dir"; fi
-      echo "• Claude Code runs desktop-walkthrough $other and this copy is $own: both keep their state in one folder, so update the older copy ($older)"
-    fi
+  if ! plugins=$(code_limited 5 "$CLAUDE_BIN" plugin list --json </dev/null 2>/dev/null); then
+    echo "• $here: claude plugin list did not answer, so what a new session loads is not known"
+    return 0
+  fi
+  # Claude Code reads a marketplace added from a folder in place, whatever its cache holds
+  installed=$(jq -r '
+    first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
+      | (.readFromFolder // .installPath) | strings) // empty' <<< "$plugins" 2>/dev/null) || installed=""
+  if [ -z "$installed" ]; then
+    echo "• $here: Claude Code has no enabled desktop-walkthrough@desktop-walkthrough (README.md, Install)"
+  elif [ "$installed" -ef "$SKILL_DIR" ]; then
+    echo "✓ $here"
+  else
+    echo "• $here: a new session loads $(jq -r '.version // "?"' "$installed/.claude-plugin/plugin.json" 2>/dev/null) ($installed)"
   fi
   return 0
 }
@@ -10203,7 +10256,7 @@ doctor_installs() {
 doctor_debug() {
   local node_bin="" status=0
   if node_bin=$(debug_node); then echo "✓ node $("$node_bin" --version 2>/dev/null | sed 's/^v//') (dw debug)"; else echo "• node 22 or newer missing: dw debug is unavailable"; fi
-  if [ -f "$DEBUG_DIST" ]; then echo "✓ debug build (packages/debug/dist)"; else echo "✗ debug build missing: run pnpm build in the skill folder"; status=1; fi
+  if [ -f "$DEBUG_DIST" ]; then echo "✓ debug build (packages/debug/dist)"; else echo "✗ debug build missing: run pnpm build in the checkout"; status=1; fi
   if [ -n "$node_bin" ] && [ -f "$DEBUG_DIST" ]; then
     debug_run doctor
   else

@@ -158,4 +158,4 @@ To show a line while the program runs, pause the IDE's own debugger there with `
 
 ## What you learn
 
-Write a fact about this Mac (a keymap, the screen, how the user arranges a walkthrough) into `references/this-mac.md`, and one about the user's projects into `~/.config/desktop-walkthrough/notes.md` (private, outside the repo).
+Append a fact the next walkthrough needs to `~/.config/desktop-walkthrough/notes.md` (private, outside the plugin): one about this Mac (a keymap, the screen, how the user arranges a walkthrough) or about the user's projects. When `references/this-mac.md` is wrong, append the right fact to `notes.md` too and say what it replaces: `notes.md` wins, and the next version of the plugin replaces its own files.

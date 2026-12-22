@@ -166,11 +166,15 @@ async function handedTexts(skillDir) {
     process.exit(1)
   }
   const list = rules.parseRulesList(listed)
-  const message = rules.rulesMessage(list.map((file) => {
+  // Claude Code writes the plugin's folder into the skill, and the Bridge into each rule file; a Bridge from before issue
+  // 223 left the variable there
+  const nameFolder = rules.nameFolder ?? ((text) => text)
+  const texts = list.map((file) => {
     const at = rules.rulePath(file, skillDir, os.homedir())
-    return { file, text: existsSync(at) ? readFileSync(at, 'utf8') : undefined }
-  })).text
-  const manual = `The skill's manual (SKILL.md), which you have before \`dw start\` has run:\n\n${readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')}`
+    return { file, text: existsSync(at) ? nameFolder(readFileSync(at, 'utf8'), skillDir) : undefined }
+  })
+  const message = rules.rulesMessage(texts, skillDir).text
+  const manual = `The skill's manual (SKILL.md), which you have before \`dw start\` has run:\n\n${readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8').replaceAll('${CLAUDE_PLUGIN_ROOT}', skillDir)}`
   return (task) => (task.before_start ? manual : message)
 }
 
