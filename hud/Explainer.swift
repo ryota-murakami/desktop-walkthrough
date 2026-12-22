@@ -566,6 +566,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private let progressLine = ProgressLine()
     /// Opens an external link in another app; replaceable in checks so no browser opens.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Opens the code link a click came from in an editor, and says whether it did.
+    ///
+    /// Why it is a property: the Code preview knows the link under the pointer, its file on this Mac and the
+    /// running editors, and this panel knows only the URL clicked. Set by {@link CodePreviews.attach}; asked
+    /// first by `webView(_:decidePolicyFor:decisionHandler:)`. False, or nil before it is set, leaves the click
+    /// to {@link Explainer.open}.
+    var openInEditor: ((URL) -> Bool)?
     /// The page reported a change of its reading marks (`{type: "reading", …}`).
     var onReading: (([String: Any]) -> Void)?
     /// A page finished loading: the number of the page on screen.
@@ -1078,7 +1085,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if url.scheme == "about" || (url.isFileURL && url.path.hasPrefix(explainDir)) { decisionHandler(.allow); return }
         if navigationAction.navigationType == .linkActivated, isAllowedExplainerExternalScheme(url.scheme) {
-            open(url)
+            // A click the Code preview takes to an editor opens the file there; any other click opens the link as before
+            if openInEditor?(url) != true { open(url) }
         }
         decisionHandler(.cancel)
     }

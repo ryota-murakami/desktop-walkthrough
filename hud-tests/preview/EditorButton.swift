@@ -102,10 +102,12 @@ extension PreviewCheck {
         //   launcher that fails makes the Status bar say that the editor did not open;
         //   fails_when=the press starts nothing, a launcher outside the editor's bundle (a lookup on PATH), the link's own
         //   line instead of the moved one, a relative or unresolved path, or says nothing when the launcher fails;
-        //   why_new=U480 to U482 hold the rules alone, and W58 compares two empty lists where no editor runs;
+        //   why_new=U480 to U482 hold the rules alone, W58 compares two empty lists where no editor runs, and the cases
+        //   that open a file (W62, W65, W67, W68) put a recorder in the launcher's place, as the whole check does;
         //   seam=a stand-in app with Devin Desktop's bundle id, started by the check (its launcher writes its arguments
-        //   down); local.tsv names a copy of the kept Board.tsx with three rows added at its top; the button's own
-        //   press (performClick); the Status bar's line read from the HUD;
+        //   down); the HUD's own CodePreviews.startEditor put back for the case (hudStartsEditor); local.tsv names a copy
+        //   of the kept Board.tsx with three rows added at its top; the button's own press (performClick); the Status
+        //   bar's line read from the HUD;
         //   no_claim=a real editor opening the file, a click of the real pointer, and the buttons of other running
         //   editors (the press goes to the stand-in's, and only the stand-in is ended)
         report.test("W70", "a press on a Code preview's editor button starts that editor's launcher with the file on this Mac and the matched line, and a launcher that fails is named on the Status bar") { expect in
@@ -137,7 +139,9 @@ extension PreviewCheck {
             let folder = scratch + "/stand-in-editor"
             let table = "\(explainDir)/code/local.tsv"
             let copy = "\(folder)/Board-moved.tsx"
+            let recorder = previews.startEditor
             defer {
+                previews.startEditor = recorder
                 // A stand-in that did not start in time may still start: its launch's answer is waited for (30 s at
                 // most), so the app it gives is ended too
                 if !started { reach(within: 30) { launch.hasAnswered } }
@@ -151,6 +155,8 @@ extension PreviewCheck {
                 return
             }
             startOver()
+            // The check's recorder starts nothing (hold): the presses below go through the HUD's own launcher
+            if let hudStartsEditor { previews.startEditor = hudStartsEditor }
             _ = showPage(1)
             let kept = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
             try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)

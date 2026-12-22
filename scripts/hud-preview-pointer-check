@@ -11,7 +11,12 @@
 # HUD with code previews for about a minute; it is not run by scripts/check --screen. Run it only
 # while hands are off the Mac, or inside a macOS VM. The user's clipboard items and pointer position
 # are saved before the run and restored afterwards.
-# references/developing.md, "Checks for the code preview", says what P1 to P4, P15 and S0 to S5 / N0 to N5 cover.
+# references/developing.md, "Checks for the code preview", says what P1 to P4, P15, P20 and S0 to S5 / N0 to N5 cover.
+# P20 is the case that clicks a code link with the real pointer, in an Explainer page and in a Note, and wants the
+# editor started: a real click begins with the mouse-down that the HUD hears first. scripts/hud-preview-check clicks
+# with the page's own click() after calling CodePreviews.mouseDown() itself (W68, W48), so the window server's
+# mouse-down is no part of it. In this check the editor launcher and the browser openers only record what they are
+# asked: no editor starts and no browser opens.
 #
 # Usage: scripts/hud-preview-pointer-check [--captures] [--keep]
 #          --captures    also save pictures of the preview's own window (screencapture -l <id>, only
@@ -136,7 +141,7 @@ fi
 # code. (A file, not "source <(…)", which bash 3.2 reads as empty)
 sed '/^case "\${1:-}" in$/,$d' scripts/dw > "$scratch/dwlib"
 
-# S5: build the fixture pages and copy explainer/code.html into the scratch state folder
+# S5: build the fixture pages and the Note page's template, and copy explainer/code.html into the scratch state folder
 built=$(
   # dw makes its state folders as it is loaded: for the check they are the scratch ones, never the
   # real state and config of whoever runs it (read by dw's code sourced below)
@@ -159,6 +164,9 @@ LIST
   status=ok
   explain_build 2 "縦に長いページ" "preview check" fixtures/code-preview/page-2.md 1 || status=failed
   explain_build 1 "コードプレビューの確認" "preview check" fixtures/code-preview/page-1.md 1 || status=failed
+  # The Note page of dw note, with its data left for P20 to fill in once for its Note
+  printf '%s\n' '<!--DW_DATA-->' > "$EXPLAIN/note-placeholder"
+  note_page "$EXPLAIN/note-placeholder" "" > "$EXPLAIN/note-template.html" || status=failed
   cp explainer/code.html "$EXPLAIN/code.html" || status=failed
   printf 'built=%s\nmissing=%s\n' "$status" "$missing"
 )

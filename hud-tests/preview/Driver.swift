@@ -52,6 +52,13 @@ struct FixtureLink {
     func isThe(_ link: CodeLink?) -> Bool { link?.path == path && link?.lines == lines }
 }
 
+/// One start of an editor that the check held back: which editor, the file it was given and the line.
+struct EditorLaunch: Equatable {
+    let editor: String
+    let file: String
+    let line: Int
+}
+
 /// The links of the two fixture pages. Board.tsx has 581 rows and Card.tsx 40
 /// (scripts/hud-preview-check writes both); the files under `src/status/` have the status of their
 /// name, and those named `ok-file-…` an entry that says ok for a file the HUD cannot read.

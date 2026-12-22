@@ -9815,6 +9815,7 @@ explain_code_cases() {
   mkdir -p "$cw/empty"
   explain_code_cases_notes
   explain_code_cases_clone
+  explain_code_cases_worktrees
   explain_code_cases_gh
   explain_code_cases_report
   explain_code_cases_cache
@@ -9944,6 +9945,146 @@ explain_code_cases_clone() {
     pass "a remembered clone is tried first, and a remembered folder that is gone is replaced by the one found beside the repository"
   else
     fail "remembered clone: first run [$result] wanted [$expected]; stale run: $(cat "$DW_HOME/explain/code/clones.tsv" 2>&1)"
+  fi
+}
+
+# The linked worktrees of the clone: explain/code/worktrees.tsv holds a row for each commit one of them has checked out
+explain_code_cases_worktrees() {
+  local ws="$cw/forms/worktrees" tree="$cw/elsewhere/wt-task" same="$cw/elsewhere/wt-same" gone="$cw/elsewhere/wt-gone"
+  local tabbed="$cw/elsewhere/wt${tab}tab" broken="$cw/elsewhere/wt"$'\n'"break"
+  local second third fourth fifth listing worktree_calls wanted
+  # Value: protects=a link at a commit that a linked worktree of the clone has checked out gets a row in worktrees.tsv, so that the
+  #   HUD opens the file of the worktree and not the clone's (a pull request's branch is checked out in a worktree while the
+  #   clone is on dev); no row stands for the clone itself, a worktree at the commit the clone has, one git calls prunable, or
+  #   one whose folder name holds a tab or a line break (a tab-separated table cannot hold either);
+  #   the rows of the repository are rewritten from the listing (a commit no worktree has any more loses its row) and the
+  #   rows of another repository stay; local.tsv keeps only what --local wrote; git lists the worktrees once for the run and
+  #   not at all for a link whose file is kept already; the file is 0600 and goes with explain/code/; the first listing of
+  #   a walkthrough, with no table before it, makes the table;
+  #   fails_when=a worktree at a second commit gets no row, the row is written only into a table that is there already, the clone, a worktree at the clone's commit or a worktree
+  #   whose folder is gone gets one, a worktree whose folder name holds a tab or a line break gets one or adds a line to the
+  #   table, a worktree is written into local.tsv, an old row of the repository stays or another repository's row goes, git
+  #   is asked for the listing for each link, or a second run asks git anything;
+  #   why_new=nothing listed the clone's worktrees: the HUD opened a link's file from the clone beside the repository;
+  #   seam=PATH: the real git behind the wrapper that logs each call and its lock state, on scratch repositories made here
+  #   (a copy of the clone with five linked worktrees: one a commit ahead, one at the clone's commit, one removed from
+  #   disk, one whose folder name holds a tab and one a line break, each of those two at a commit of its own), and gitx
+  #   for the commits; explain is run as a page with a --local pair; the gh stand-in is never called;
+  #   no_claim=a worktree on a drive that is not mounted, a bare repository, a locked worktree, a repository of another
+  #   git than this machine's, and what the HUD does with the rows (U482 and W68);
+  #   stand-ins (none is the real thing): the git wrapper (this machine's git behind a script that logs each call; it
+  #   fetches nothing); the gh script (answers from files: not GitHub, not the real gh, never called here); in_dw's no-op
+  #   gate, note_owner, ensure_hud, explain_vendor, handout_renderer and sleep (no HUD, no vendor files, no renderer, no pause)
+  # Arrange: a copy of the clone beside a copy of the repository; the worktree task is a commit ahead and has a file only it
+  # has, the worktree same is at the clone's commit, the worktree gone is a commit ahead too and its folder is removed; the
+  # folder names of the worktrees tabbed and broken hold a tab and a line break, and each is a commit ahead of its own
+  rm -rf "$ws" "$tree" "$same" "$gone" "$tabbed" "$broken"
+  mkdir -p "$ws" "$cw/elsewhere"
+  cp -R "$cw/work/app" "$ws/app"
+  cp -R "$cw/work/shop" "$ws/shop"
+  gitx -C "$ws/shop" worktree add -q "$tree" -b task
+  printf 'second\n' > "$tree/src/second.ts"
+  gitx -C "$tree" add src/second.ts
+  gitx -C "$tree" commit -q -m second
+  second=$(gitx -C "$tree" rev-parse HEAD)
+  gitx -C "$ws/shop" worktree add -q --detach "$same" "$commit"
+  gitx -C "$ws/shop" worktree add -q "$gone" -b gone
+  printf 'third\n' > "$gone/src/third.ts"
+  gitx -C "$gone" add src/third.ts
+  gitx -C "$gone" commit -q -m third
+  third=$(gitx -C "$gone" rev-parse HEAD)
+  rm -rf "$gone"
+  gitx -C "$ws/shop" worktree add -q "$tabbed" -b tabbed
+  printf 'fourth\n' > "$tabbed/src/fourth.ts"
+  gitx -C "$tabbed" add src/fourth.ts
+  gitx -C "$tabbed" commit -q -m fourth
+  fourth=$(gitx -C "$tabbed" rev-parse HEAD)
+  gitx -C "$ws/shop" worktree add -q "$broken" -b broken
+  printf 'fifth\n' > "$broken/src/fifth.ts"
+  gitx -C "$broken" add src/fifth.ts
+  gitx -C "$broken" commit -q -m fifth
+  fifth=$(gitx -C "$broken" rev-parse HEAD)
+  if [ "${#second}" != 40 ] || [ "${#third}" != 40 ] || [ "${#fourth}" != 40 ] || [ "${#fifth}" != 40 ] \
+    || [ "$(printf '%s\n' "$second" "$third" "$fourth" "$fifth" | sort -u | wc -l | tr -d ' ')" != 4 ]; then
+    fail "the worktrees of the worktrees.tsv case could not be made (second: $second, third: $third, fourth: $fourth, fifth: $fifth)"
+    return 0
+  fi
+  # A page with a file only the worktree's commit has, a file both commits have and a file at the clone's commit, with a
+  # --local pair for the last. The table holds a row of another repository and an old row of this one
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/shop/blob/$second/src/second.ts#L1" "https://github.com/acme/shop/blob/$second/src/a.ts#L1" "$C/src/b.ts#L1"
+  mkdir -p "$DW_HOME/explain/code"
+  printf 'acme/lib@%s\t/elsewhere/lib-tree\nacme/shop@%s\t/elsewhere/old-tree\n' "$lib_commit" "$far_commit" > "$DW_HOME/explain/code/worktrees.tsv"
+  # Act
+  dw_in "$ws/app" cmd_explain "$cw/page.md" --local "$C/src/b.ts" "$cw/files/src/dir/inner.ts"
+  listing=$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)
+  worktree_calls=$(grep -c "${tab}worktree${tab}list${tab}--porcelain${tab}-z\$" "$cw/git-calls")
+  wanted=$(printf 'acme/lib@%s\t/elsewhere/lib-tree\nacme/shop@%s\t%s' "$lib_commit" "$second" "$(cd "$tree" && pwd -P)")
+  # Assert
+  if [ "$listing" = "$wanted" ] && [ "$worktree_calls" = 1 ] && [ "$(cut -f1 "$cw/git-calls" | sort -u | tr '\n' ' ')" = "free " ] \
+    && [ "$(cat "$DW_HOME/explain/code/local.tsv")" = "$(printf 'acme/shop@%s:src/b.ts\t%s' "$commit" "$cw/files/src/dir/inner.ts")" ] \
+    && [ "$(mode_of "$DW_HOME/explain/code/worktrees.tsv")" = 600 ] \
+    && [ "$(index_field "acme/shop@$second:src/second.ts" status)" = ok ] && [ "$(index_field "acme/shop@$commit:src/b.ts" status)" = ok ]; then
+    pass "dw explain rewrites the repository's rows of worktrees.tsv from the clone's linked worktrees: one row for a worktree a commit ahead, none for the clone, one at the clone's commit or a removed one, listed once"
+  else
+    fail "worktrees.tsv (exit $code: $out): [$listing] wanted [$wanted]; worktree calls $worktree_calls; locks $(cut -f1 "$cw/git-calls" | sort -u | tr '\n' ' '); local.tsv: $(cat "$DW_HOME/explain/code/local.tsv" 2>&1)"
+  fi
+  # Assert (a folder name with a tab or a line break cannot be a row of a tab-separated table: those two worktrees get none,
+  # and the table keeps its two lines)
+  if [ "$(grep -cF -e "$fourth" -e "$fifth" "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null)" = 0 ] \
+    && [ "$(lines_of "$DW_HOME/explain/code/worktrees.tsv")" = 2 ]; then
+    pass "dw explain writes no row for a worktree whose folder name holds a tab or a line break, and adds no line to worktrees.tsv"
+  else
+    fail "worktrees whose folder names hold a tab or a line break: $(grep -cF -e "$fourth" -e "$fifth" "$DW_HOME/explain/code/worktrees.tsv" 2>&1) lines name their commits, and the table has $(lines_of "$DW_HOME/explain/code/worktrees.tsv") lines, wanted 0 and 2: $(tr '\n\t' '|^' < "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
+  fi
+  # Act (the same page again): every file is kept, so git is not asked anything and the rows stay as they were
+  : > "$cw/git-calls"
+  dw_in "$ws/app" cmd_explain "$cw/page.md" --local "$C/src/b.ts" "$cw/files/src/dir/inner.ts"
+  # Assert
+  if [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$wanted" ]; then
+    pass "a second dw explain of the page asks git nothing and leaves worktrees.tsv as it was"
+  else
+    fail "second run (exit $code): git calls $(lines_of "$cw/git-calls"): $(cut -f2- "$cw/git-calls" | tr '\n' ';'); worktrees.tsv: $(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
+  fi
+  # The clear takes the table with the rest of explain/code/
+  dw_in "$ws/app" cmd_explain --clear-code
+  if [ ! -e "$DW_HOME/explain/code" ]; then
+    pass "dw explain --clear-code removes worktrees.tsv with the rest of explain/code/"
+  else
+    fail "--clear-code left $(ls "$DW_HOME/explain/code" 2>&1 | tr '\n' ' ')"
+  fi
+  # Act (no table yet, as in every walkthrough after dw start cleared explain/code/): the first listing has to make it
+  fresh_state
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  # Assert
+  if [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$(printf 'acme/shop@%s\t%s' "$second" "$(cd "$tree" && pwd -P)")" ] \
+    && [ "$(mode_of "$DW_HOME/explain/code/worktrees.tsv")" = 600 ]; then
+    pass "the first listing of a walkthrough makes worktrees.tsv with the worktree's row, for its owner alone"
+  else
+    fail "first listing, with no table before it (exit $code): worktrees.tsv [$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)], mode $(mode_of "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
+  fi
+  # Act (the worktree that had a commit is gone): a table that names it and another repository's worktree, and a run
+  fresh_state
+  mkdir -p "$DW_HOME/explain/code"
+  printf 'acme/lib@%s\t/elsewhere/lib-tree\nacme/shop@%s\t%s\n' "$lib_commit" "$second" "$tree" > "$DW_HOME/explain/code/worktrees.tsv"
+  gitx -C "$ws/shop" worktree remove --force "$tree"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  # Assert
+  if [ "$(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)" = "$(printf 'acme/lib@%s\t/elsewhere/lib-tree' "$lib_commit")" ]; then
+    pass "the listing of a run drops the row of a commit no worktree has any more and keeps the rows of another repository"
+  else
+    fail "worktrees.tsv after the worktree went: $(cat "$DW_HOME/explain/code/worktrees.tsv" 2>&1)"
+  fi
+  # Act (a link at a tag has no worktree to ask for): the clone is not listed
+  fresh_state
+  link_page "$cw/page.md" "https://github.com/acme/shop/blob/v1.0/src/a.ts#L1"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  # Assert
+  if [ "$(index_field "acme/shop@v1.0:src/a.ts" status)" = ok ] && [ ! -e "$DW_HOME/explain/code/worktrees.tsv" ] \
+    && ! grep -q "${tab}worktree${tab}" "$cw/git-calls"; then
+    pass "a link at a tag asks git for no list of worktrees and makes no worktrees.tsv"
+  else
+    fail "tag link: worktrees.tsv $([ -e "$DW_HOME/explain/code/worktrees.tsv" ] && echo present || echo absent); git: $(cut -f2- "$cw/git-calls" | tr '\n' ';')"
   fi
 }
 
@@ -10289,7 +10430,8 @@ explain_code_cases_report() {
   #   can now answer becomes ok and is not read a fourth time; git never fetches, pulls or clones, and neither git nor gh
   #   runs while dw holds the code lock;
   #   fails_when=every run reads every file, a tag or an unread entry is kept as final, git is asked for anything but
-  #   rev-parse, config and cat-file, or a call is made with the lock held;
+  #   rev-parse, config, ls-tree, cat-file and one `git -C <clone> worktree list --porcelain -z` (any other git worktree
+  #   call fails the case, git worktree prune and a second listing included), or a call is made with the lock held;
   #   why_new=nothing cached a read before explain_code;
   #   seam=PATH: the git wrapper, which logs each call with the lock's state at that moment, on scratch repositories, and the
   #   gh stand-in script, which logs each call the same way; the first runs go through dw explain and the repeated ones call
@@ -10307,6 +10449,8 @@ explain_code_cases_report() {
   first_blobs=$(grep -c "${tab}cat-file${tab}blob${tab}" "$cw/git-calls")
   first_gh=$(lines_of "$cw/gh-calls")
   git_commands=$(cut -f4 "$cw/git-calls" | sort -u | tr '\n' ' ')
+  # Every call that names a worktree, whole: the lock's state, -C, the folder and the arguments, one call a line
+  worktree_calls=$(grep -e "${tab}worktree${tab}" -e "${tab}worktree\$" "$cw/git-calls")
   locks=$( { cut -f1 "$cw/git-calls"; cut -f2 "$cw/gh-calls"; } | sort -u | tr '\n' ' ')
   : > "$cw/git-calls"
   : > "$cw/gh-calls"
@@ -10315,10 +10459,11 @@ explain_code_cases_report() {
   second_gh=$(lines_of "$cw/gh-calls")
   # Assert
   if [ "$first_blobs" = 2 ] && [ "$first_gh" = 1 ] && [ "$second_blobs" = 0 ] && [ "$second_gh" = 0 ] \
-    && [ "$git_commands" = "cat-file config ls-tree rev-parse " ] && [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$locks" = "free " ]; then
+    && [ "$git_commands" = "cat-file config ls-tree rev-parse worktree " ] && [ "$(lines_of "$cw/git-calls")" = 0 ] && [ "$locks" = "free " ] \
+    && [ "$worktree_calls" = "$(printf 'free\t-C\t%s\tworktree\tlist\t--porcelain\t-z' "$(cd "$shop" && pwd -P)")" ]; then
     pass "a second dw explain of a page whose files are ok at 40-hex commits runs git cat-file blob and gh zero times"
   else
-    fail "second run: first blobs/gh $first_blobs/$first_gh, second $second_blobs/$second_gh, git commands [$git_commands], locks [$locks], git calls left: $(lines_of "$cw/git-calls")"
+    fail "second run: first blobs/gh $first_blobs/$first_gh, second $second_blobs/$second_gh, git commands [$git_commands], worktree calls [$(printf '%s' "$worktree_calls" | tr '\t\n' ' ;')], locks [$locks], git calls left: $(lines_of "$cw/git-calls")"
   fi
   # Arrange (read again): an unread file (a repository nobody has), a file at a tag, a file already ok
   link_page "$cw/page2.md" "https://github.com/acme/ghost/blob/$lib_commit/README.md" "https://github.com/acme/shop/blob/v1.0/src/b.ts" "$C/src/a.ts#L1"
