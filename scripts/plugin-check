@@ -770,6 +770,18 @@ else
   fail "--plugin-dir: the branch '$branch', the earlier version '$loaded $skill_dw', entries: $(rows)"
 fi
 
+# Value: protects=issue 223: plugin-update ends with 0 for the copy that main holds, also once sessions and a walkthrough ran
+#   it; fails_when=a file that Claude Code or dw writes into the copy they run passes for a change by hand;
+#   why_new=the cases below look at a copy that nothing ran; seam=the sessions and the walkthrough above; no_claim=a mark
+#   that a later Claude Code puts there
+out=$(in_home DW_PLUGIN_WAIT=20 scripts/plugin-update 2>&1)
+code=$?
+if [ "$code" = 0 ] && grep -qF "$new" <<< "$out"; then
+  pass "plugin-update takes a copy that sessions and a walkthrough ran for what main holds"
+else
+  fail "plugin-update on a copy that ran (exit $code): $out"
+fi
+
 # Value: protects=issue 223: a merge that lands between plugin-update's refresh and its look at GitHub is brought too;
 #   fails_when=the clone Claude Code made is not compared with the commit GitHub names, so the copy of the merge before it
 #   passes for what main holds; why_new=in the cases above no merge lands during a look;
@@ -807,9 +819,11 @@ fi
 #   names brings main's content back; fails_when=it waits for a version that is there already, names the workflow as the
 #   cause, leaves a file out, or its Fix changes nothing or turns auto-update off;
 #   why_new=in the other cases a copy that differs is an older one; seam=a line put into a rule file of the copy, as six
-#   of six answers did under the old manual, and a file taken away; no_claim=a session that runs that copy meanwhile
+#   of six answers did under the old manual, a file taken away and one added; no_claim=a session that runs that copy
+#   meanwhile
 echo "- a fact" >> "$new/references/this-mac.md"
 rm "$new/LICENSE"
+echo "# By hand" > "$new/references/by-hand.md"
 out=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
 code=$?
 by_hand=$(sed -n 's/^Fix: .*: \(claude plugin .*\)$/\1/p' <<< "$out")
@@ -817,6 +831,7 @@ in_home bash -c "$by_hand" > "$scratch/by-hand.out" 2>&1
 fixed=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
 fixed_code=$?
 if [ "$code" = 1 ] && ! grep -q waiting <<< "$out" && grep -q "references/this-mac.md" <<< "$out" && grep -q LICENSE <<< "$out" &&
+  grep -q "references/by-hand.md" <<< "$out" &&
   [ -n "$by_hand" ] && [ "$fixed_code" = 0 ] && holds_main "$new" && [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] &&
   [ "$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$home/.claude/settings.json")" = true ]; then
   pass "plugin-update names the files of a copy that was changed by hand, and its Fix brings main's back"

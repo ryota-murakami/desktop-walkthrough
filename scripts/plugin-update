@@ -74,11 +74,10 @@ installed_from() {
     "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null
 }
 # The files of the copy that are not as in the clone's commit. The copy is taken as the commit's work tree: every file Git
-# knows is compared. A file that a merge took away is none of those, so a copy from another commit is searched for files
-# the clone does not have (.in_use and .orphaned_at are Claude Code's own marks)
+# knows is compared, and the copy is searched for files Git does not know, which a merge took away or somebody put there
+# (.in_use and .orphaned_at are Claude Code's own marks)
 changed_files() {
-  GIT_OPTIONAL_LOCKS=0 git --git-dir="$clone/.git" --work-tree="$path" diff --name-status HEAD -- || return
-  [ "$(installed_from)" = "$here" ] ||
+  GIT_OPTIONAL_LOCKS=0 git --git-dir="$clone/.git" --work-tree="$path" diff --name-status HEAD -- &&
     (cd "$path" && git --git-dir="$clone/.git" --work-tree=. ls-files --others --exclude-per-directory=.gitignore -x .in_use -x .orphaned_at)
 }
 
