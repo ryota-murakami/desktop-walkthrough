@@ -1775,11 +1775,14 @@ cleared_pages_folder() {
 }
 
 # How a kept page goes back to PLACE, for a Fix line. The Record's page of the same number under another title goes then:
-# two files of one number stop dw handout (HANDOUT_RECORD). Called by record_pending_page and record_kept_pages
+# two files of one number stop dw handout (HANDOUT_RECORD). Never PLACE itself in other capitals: this Mac's disk takes the
+# two for one file. Called by record_pending_page and record_kept_pages
 kept_page_fix() {
   local n="${1##*/}"
   printf 'copy that file to %s' "$1"
-  if record_has_page "${1%/pages/*}" "${n%%-*}" && [ "$RECORD_PAGE" != "$1" ]; then printf ' and remove %s' "$RECORD_PAGE"; fi
+  if record_has_page "${1%/pages/*}" "${n%%-*}" && [ "$RECORD_PAGE" != "$1" ] && ! [ "$RECORD_PAGE" -ef "$1" ]; then
+    printf ' and remove %s' "$RECORD_PAGE"
+  fi
 }
 
 # Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
@@ -8002,15 +8005,18 @@ cmd_start() {
     release_lock 6
     return 1
   fi
-  # A new HUD could show the previous section's flow, and a page of the new panel would replace the earlier Record's page
-  # of its number while record_dir stays. Refuse before ending any running walkthrough.
-  local stuck=""
-  rm -f "$DW_HOME/flow.txt" || stuck=flow.txt
-  if [ -e "$DW_HOME/record_dir" ] && { [ ! -w "$DW_HOME/record_dir" ] || [ ! -w "$DW_HOME" ]; }; then stuck=record_dir; fi
+  # A new HUD could show the previous section's flow. While record_dir stays, a page of the new panel would replace the
+  # earlier Record's page of its number, and while .walkthrough stays, a late dw explain would take the panel for its own.
+  # Refuse before ending any running walkthrough.
+  local stays stuck=""
+  rm -f "$DW_HOME/flow.txt" || stuck="$DW_HOME/flow.txt"
+  for stays in "$DW_HOME/record_dir" "$EXPLAIN/.walkthrough"; do
+    if [ -e "$stays" ] && { [ ! -w "$stays" ] || [ ! -w "${stays%/*}" ]; }; then stuck="$stays"; fi
+  done
   if [ -n "$stuck" ]; then
     release_lock 7
     release_lock 6
-    echo "dw: cannot remove $DW_HOME/$stuck. Unlock the file or restore permission to remove it, then run dw go again" >&2
+    echo "dw: cannot remove $stuck. Unlock the file or restore permission to remove it, then run dw go again" >&2
     return 1
   fi
   # The log of where this walkthrough's time goes: what an earlier walkthrough left goes into its record now, and

@@ -7187,11 +7187,12 @@ else
   fail "a dw explain that waited for another session's dw go: '$late_results'"
 fi
 # Value (second review pass of /gstack-ship, a record_dir that stays): protects=issue 172: a start that cannot remove
-#   record_dir ends with 1, says which file, and ends nothing: the running walkthrough keeps its owner and its panel;
-#   fails_when=the failure is ignored (the new walkthrough records into the earlier Record), or it is seen only once the
-#   panel is gone: either way page 1 of an empty panel replaces that Record's page 1;
-#   seam=start_stand_ins, record_dir locked (chflags uchg); no_claim=who locked it
-start_with_locked_record_dir() {
+#   record_dir ends with 1, says which file, and ends nothing: the running walkthrough keeps its owner and its panel; the
+#   same for the panel's mark, explain/.walkthrough;
+#   fails_when=the failure is ignored (the new walkthrough records into the earlier Record, or a late clear empties the
+#   panel of the new one), or it is seen only once the panel is gone: page 1 of an empty panel then replaces that Record's
+#   page 1; seam=start_stand_ins, the file $2 locked (chflags uchg); no_claim=who locked it
+start_with_locked_file() {
   local status
   doctor_tools() { :; }
   go_checks() { :; }
@@ -7199,21 +7200,24 @@ start_with_locked_record_dir() {
   mkdir -p "$BRIDGE"
   printf 'sess-old' > "$BRIDGE/owner"
   pending_page_fixture "$1"
-  chflags uchg "$DW_HOME/record_dir"
+  printf 'gen-old\n' > "$EXPLAIN/.walkthrough"
+  chflags uchg "$DW_HOME/$2"
   cmd_go fresh-locked > /dev/null 2> "$DW_HOME/go.err"
   status=$?
-  chflags nouchg "$DW_HOME/record_dir"
+  chflags nouchg "$DW_HOME/$2"
   printf '%s|%s|%s|%s\n%s' "$status" "$(cat "$BRIDGE/owner")" "$(jq '.pages | length' "$EXPLAIN/index.json" 2>/dev/null) pages in the panel" \
     "$([ -e "$RECORDS/fresh-locked" ] && echo 'a new Record' || echo 'no new Record')" "$(grep '^dw: ' "$DW_HOME/go.err")"
 }
-dir=$(two_page_record locked-pointer)
-DW_HOME="$scratch/locked-pointer" in_dw start_stand_ins start_with_locked_record_dir "$dir"
-if [ "$code" = 0 ] && [ "$out" = "1|sess-old|3 pages in the panel|no new Record
-dw: cannot remove $scratch/locked-pointer/record_dir. Unlock the file or restore permission to remove it, then run dw go again" ]; then
-  pass "dw go ends nothing and starts nothing while it cannot remove the pointer to the earlier Record, and names the file"
-else
-  fail "dw go with a locked record_dir (exit $code): '$out'"
-fi
+for locked_file in record_dir explain/.walkthrough; do
+  dir=$(two_page_record "locked-${locked_file##*[/.]}")
+  DW_HOME="$scratch/locked-${locked_file##*[/.]}" in_dw start_stand_ins start_with_locked_file "$dir" "$locked_file"
+  if [ "$code" = 0 ] && [ "$out" = "1|sess-old|3 pages in the panel|no new Record
+dw: cannot remove $scratch/locked-${locked_file##*[/.]}/$locked_file. Unlock the file or restore permission to remove it, then run dw go again" ]; then
+    pass "dw go ends nothing and starts nothing while it cannot remove $locked_file, and names the file"
+  else
+    fail "dw go with a locked $locked_file (exit $code): '$out'"
+  fi
+done
 # Value: protects=issue 214: dw end saves the page an ended dw explain left out of the running walkthrough's Record:
 #   the Record holds page 3 with its journal line, before the line of the end (a repeat that follows the journal meets
 #   the page inside the walkthrough), the mark is gone and dw end ends with 0; while another dw holds the explainer's
@@ -7351,6 +7355,10 @@ go_keeps_unsaved_page() {
   # Act: the Record's page 3 is an older one of another title (the copy is the text dw explain --page 3 wrote over it)
   mv "$1/pages/03-三枚目.md" "$1/pages/03-前の題.md" && touch -t 202001010000 "$1/pages/03-前の題.md"
   cmd_record "$(basename "$1")" 2>&1 | sed "s#$EXPLAIN/cleared/pages-[-0-9]*/#KEPT/#"
+  # Act: a page whose title changed in its capitals alone, one file on this disk: nothing to remove
+  : > "$1/pages/07-Demo.md"
+  printf '%s\n' "$(kept_page_fix "$1/pages/07-demo.md")"
+  rm "$1/pages/07-Demo.md"
   # Act: another Record with pages, while the copy waits for its place again
   rm "$1/pages/03-前の題.md"
   cmd_record "$(basename "$(two_page_record pending-kept-other)")" 2>&1
@@ -7373,6 +7381,7 @@ dw record: $dir holds the pages of another walkthrough. Fix: choose another name
 1
 dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md and remove $dir/pages/03-前の題.md
+copy that file to $dir/pages/07-demo.md
 dw record: $dir-other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 1
 dw record: $dir is the Record of another walkthrough. Fix: choose another name (dw records lists the names in use).
