@@ -359,6 +359,29 @@ else
   fail "order and titles: $out / $toc"
 fi
 
+# Value: protects=issue 228: a colleague reads every file of a Diff page in the Handout, though nothing there can be pressed;
+#   fails_when=the block stays JSON, only the file on screen is written, or the diff's own HTML becomes an element;
+#   no_claim=how it looks beside the panel
+new_record diff-page
+rm "$RECORDS/diff-page/pages/"0*.md
+{
+  echo '```diff-page'
+  jq -cn '{title: "保存を押す", spec: "名前は 40 文字まで。", total: 5, before: 2, excluded: 1, startedAt: 1, pace: 2, files: [
+    {path: "src/a.ts", previous: null, additions: 1, deletions: 0, role: "保存の API", again: false, link: null,
+      url: "https://github.com/acme/shop/pull/42/files#diff-1", lines: ["@@ -0,0 +1 @@", "+first <b>line</b>"], above: 0, below: 0, focus: 1},
+    {path: "src/b.ts", previous: null, additions: 1, deletions: 0, role: "一覧", again: true, link: null,
+      url: "https://github.com/acme/shop/pull/42/files#diff-2", lines: ["@@ -0,0 +1 @@", "+second"], above: 0, below: 7, focus: 1}]}'
+  echo '```'
+} > "$RECORDS/diff-page/pages/01-保存を押す.md"
+printf '1\t保存\t保存を押す\n' > "$RECORDS/diff-page/pages/sections.tsv"
+export_record diff-page
+drawn=$(grep -o 'class="diff-lines"\|+first &lt;b&gt;line&lt;/b&gt;\|+second\|<b>3</b>\|language-diff-page' "$RECORDS/diff-page/handout.html" 2>/dev/null | sort | uniq -c | awk '{ n = $1; $1 = ""; printf "%s:%s ", n, $0 }')
+if [ "$code" = 0 ] && [ "$drawn" = '1: +first &lt;b&gt;line&lt;/b&gt; 1: +second 1: <b>3</b> 2: class="diff-lines" ' ]; then
+  pass "a Diff page lists every file with its diff in the Handout"
+else
+  fail "a Diff page in a Handout (exit $code): $drawn | $out"
+fi
+
 mkdir -p "$RECORDS/empty/pages"
 printf '# 記録：empty\n' > "$RECORDS/empty/journal.md"
 export_record empty
