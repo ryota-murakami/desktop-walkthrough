@@ -52,7 +52,8 @@ bash_syntax() {
     && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check \
     && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
     && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools \
-    && /bin/bash -n scripts/gui-lock
+    && /bin/bash -n scripts/gui-lock && /bin/bash -n scripts/plugin-version && /bin/bash -n scripts/plugin-update \
+    && /bin/bash -n scripts/plugin-check
 }
 
 # The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
@@ -850,7 +851,7 @@ run "only this Mac: dw go is the one start command the rule files name" one_star
 run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only
 run "this public repository: no name of the owner's other projects" private_names
 if command -v shellcheck >/dev/null 2>&1; then
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
@@ -867,7 +868,24 @@ run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
 run "masks: only the Handout's builder and a Pause's Handout form import the masker" masks_only_for_a_handout
+# Value: protects=issue 223: a fact an agent writes down in a walkthrough is there in the next one: the plugin runs from
+#   a copy that the next version replaces, so no rule file of the plugin has the agent write into the plugin's folder
+#   (six of six answers edited references/this-mac.md there before);
+#   fails_when=a line of such a file tells the agent to write, add, append, put, record, edit, change, update or correct
+#   something in references/ or in "this file", within one sentence (the dots of "e.g.", "i.e." and a file's name end
+#   none); seam=the words of the line; no_claim=what a model does with the rule (skill-eval: learned-mac-fact,
+#   mac-fact-changed)
+facts_outlive_an_update() {
+  local name file hit=0
+  while read -r name file _; do
+    # A path under ~ is the user's own file, which no version replaces
+    case "$name$file" in \#*|"$name"|*\~/*) continue ;; esac
+    perl -ne 'if (/\b(?:write|append|add|correct|put|record|edit|change|update)\b(?:(?!(?<!e\.g)(?<!i\.e)\.(?:\s|$)).)*(?:`?references\/|\bthis file\b)/i) { print "$ARGV:$.: $_"; $hit = 1 } END { exit($hit ? 1 : 0) }' "$file" || hit=1
+  done < scripts/rules
+  [ "$hit" = 0 ] || { echo "the next version replaces the plugin's folder: send the agent to ~/.config/desktop-walkthrough/notes.md"; return 1; }
+}
 run "rules: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the agent to no file" rules_reach_the_agent
+run "rules: what a walkthrough learns goes into a file the next version keeps" facts_outlive_an_update
 run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
 # The rows the plugin holds by itself (issue 101): no rule of a walkthrough, and held by their checks all the same
 run "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md
@@ -897,6 +915,8 @@ if command -v claude >/dev/null 2>&1; then
 else
   echo "== claude CLI not found: plugin validate and tests skipped"
 fi
+# From a merge to what a session loads, in scratch folders (issue 223)
+run "plugin: a merge into main reaches the installed plugin" scripts/plugin-check
 run "SKILL.md: symlinked, no button for questions" skill_manual
 run "hooks types: tsc" scripts/typecheck-hooks
 if [ -d node_modules ] && command -v pnpm >/dev/null 2>&1; then

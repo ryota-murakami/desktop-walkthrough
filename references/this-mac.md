@@ -1,6 +1,6 @@
 # This Mac
 
-The skill is used on one machine by one person, so what was learned about that machine is written here instead of being rediscovered. An app update can change any of it: when a fact below fails, check it and correct this file.
+The skill is used on one machine by one person, so what was learned about that machine is kept here instead of being rediscovered. An app update can make any of it wrong. This file comes with the plugin, and the next version replaces it: a walkthrough appends a new or corrected fact to `~/.config/desktop-walkthrough/notes.md`, which wins where the two differ. A pull request brings a checked fact with nothing private in it from there to here.
 
 ## Screen and shell
 

@@ -1,0 +1,926 @@
+#!/bin/bash
+# plugin-check — the way of a merge to the plugin that Claude Code runs, step by step (issue 223): the version goes up
+# on main, and the new version arrives in Claude Code's own folder and is what a session loads.
+#
+# Why it exists: Claude Code runs a copy of this repository and replaces it only when the version changes. A merge
+# whose version stays, an update that brings nothing and a session that loads another folder all look like a change
+# that was merged and does nothing.
+#
+# Everything happens in a scratch folder: a bare repository stands in for GitHub, HOME and CLAUDE_CONFIG_DIR are
+# scratch folders. Nothing of the user's Claude Code, of the state folder or on the screen is read or changed.
+# scripts/check runs it on this Mac, and CI runs it too.
+#
+# Usage: scripts/plugin-check
+#        scripts/plugin-check -h | --help   this text
+#
+# Exit: 0 every case passed; 1 at least one failed, or setup failed; 2 an unknown argument
+set -u
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+for argument in "$@"; do
+  case "$argument" in
+    -h|--help) usage; exit 0 ;;
+    *) echo "plugin-check: unknown argument: $argument (it takes -h)" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+failures=0
+pass() { printf '  ✓ %s\n' "$1"; }
+fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
+
+# Run the command after SECONDS for that long at most: a script that never ends fails its case and does not hold the check
+limited() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+
+cd "$(dirname "$0")/.." || exit 1
+repo="$PWD"
+manifest=.claude-plugin/plugin.json
+if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
+  echo "plugin-check: could not make a scratch folder" >&2
+  exit 1
+fi
+trap 'rm -rf "$scratch"' EXIT
+
+# No Git setting of the user reaches a case (a signing key, a hook folder, a name)
+export GIT_CONFIG_GLOBAL="$scratch/gitconfig" GIT_CONFIG_NOSYSTEM=1
+printf '[user]\n\tname = plugin-check\n\temail = plugin-check@example.invalid\n[init]\n\tdefaultBranch = main\n' > "$GIT_CONFIG_GLOBAL"
+
+# == the version on main
+
+# A GitHub of the case NAME: a bare repository whose main holds the manifest at 0.21.1, one file the plugin runs and the
+# script under test, and two clones of it: work, where the script runs, and other, where merges are made.
+# Sets github, work and other
+new_github() {
+  github="$scratch/$1/github.git"
+  work="$scratch/$1/work"
+  other="$scratch/$1/other"
+  mkdir -p "$other/.claude-plugin" "$other/scripts"
+  git -C "$other" init -q
+  printf '{\n  "name": "desktop-walkthrough",\n  "version": "0.21.1",\n  "description": "a manifest with \\"version\\": \\"9.9.9\\" in its text"\n}\n' > "$other/$manifest"
+  echo one > "$other/SKILL.md"
+  cp "$repo/scripts/plugin-version" "$repo/scripts/dw" "$other/scripts/" 2>/dev/null
+  git -C "$other" add -A
+  git -C "$other" commit -qm "The plugin at 0.21.1"
+  git clone -q --bare "$other" "$github"
+  git -C "$other" remote add origin "$github"
+  git -C "$other" fetch -q
+  git clone -q "$github" "$work"
+}
+
+# Merge a branch that adds file NAME with TEXT into GitHub's main, as a pull request does. main is where GitHub has it
+merge_file() {
+  git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main origin/main &&
+    git -C "$other" checkout -q -b "add-$1" && printf '%s\n' "$2" > "$other/$1" && git -C "$other" add "$1" &&
+    git -C "$other" commit -qm "Add $1" && git -C "$other" checkout -q main &&
+    git -C "$other" merge -q --no-ff -m "Merge pull request: $1" "add-$1" && git -C "$other" push -q origin main
+}
+
+# Merge a pull request NAME that changes the manifest by the jq FILTER, written with the jq options after it
+merge_manifest() {
+  local name="$1" filter="$2"
+  shift 2
+  git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main origin/main &&
+    git -C "$other" checkout -q -b "$name" &&
+    jq "$@" "$filter" "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
+    git -C "$other" commit -qam "Manifest: $name" && git -C "$other" checkout -q main &&
+    git -C "$other" merge -q --no-ff -m "Merge pull request: $name" "$name" && git -C "$other" push -q origin main
+}
+
+# Merge a pull request that sets the version to VERSION
+merge_version() { merge_manifest "version-$1" ".version = \"$1\""; }
+
+# What GitHub's main holds: its version, or the text of file NAME
+main_version() { git -C "$github" show "main:$manifest" | jq -r .version; }
+main_file() { git -C "$github" show "main:$1" 2>/dev/null; }
+
+# Run the script under test in the clone work, as the workflow does; its output in $out, its exit status in $code
+plugin_version() {
+  out=$(cd "$work" && limited 60 scripts/plugin-version "$@" 2>&1)
+  code=$?
+}
+
+# Put a git into folder DIR that runs the commands DO (they can call merge_file) right before its first call whose
+# arguments are like PATTERN, and passes every call on: something happens on GitHub between two steps of a script.
+# DIR/called is there once it happened
+git_doing_first() {
+  mkdir -p "$1"
+  {
+    printf '#!/bin/bash\nreal=%q other=%q work=%q called=%q\n' "$(command -v git)" "$other" "$work" "$1/called"
+    # The calls of DO go past this file
+    printf 'git() { "$real" "$@"; }\n'
+    declare -f merge_file
+    printf 'case "$*" in %s) if [ ! -e "$called" ]; then touch "$called"; { %s; } >&2; fi ;; esac\n' "$2" "$3"
+    printf 'exec "$real" "$@"\n'
+  } > "$1/git"
+  chmod +x "$1/git"
+}
+
+# Value: protects=issue 223: a merge into main gets a version main never had, so Claude Code replaces its copy (27 pull
+#   requests were merged at 0.21.1); without --push the script says that a version is due and changes nothing;
+#   fails_when=main keeps the version after a merge, the commit changes another line or file, does not stand on the
+#   merge, or the clone it ran in is left on another commit, on another branch, with changes or with another FETCH_HEAD
+#   (a git pull of another session reads it); the script says a version is due when it is not, or raises it a second time;
+#   seam=a bare repository as GitHub; no_claim=that GitHub runs the workflow, and that its token may push (a run on
+#   GitHub showed both, issue 223)
+new_github one-merge
+merge_file hook.ts "a hook"
+merge=$(git -C "$github" rev-parse main)
+before=$(git -C "$work" rev-parse HEAD)
+plugin_version
+due="$code:$(main_version)"
+plugin_version --push
+raised="$code:$(main_version)"
+changed=$(git -C "$github" diff --unified=0 "$merge" main | grep -E '^[-+]' | tr '\n' '|')
+parent=$(git -C "$github" rev-parse main^)
+left="$(git -C "$work" status --porcelain)$(git -C "$work" symbolic-ref --short HEAD)$(git -C "$work" rev-parse HEAD)$(cat "$work/.git/FETCH_HEAD" 2>/dev/null)"
+if [ "$due" = "1:0.21.1" ] && [ "$raised" = "0:0.21.2" ] && [ "$parent" = "$merge" ] && [ "$left" = "main$before" ] &&
+  [ "$changed" = "--- a/$manifest|+++ b/$manifest|-  \"version\": \"0.21.1\",|+  \"version\": \"0.21.2\",|" ]; then
+  pass "a merge into main gets the next version in a commit of its own, and the clone it is raised from stays as it is"
+else
+  fail "a merge at 0.21.1: due $due, raised $raised, parent $parent of $merge, clone '$left', changed '$changed': $out"
+fi
+tip=$(git -C "$github" rev-parse main)
+plugin_version --push
+again="$code:$(main_version)"
+plugin_version
+if [ "$again" = "0:0.21.2" ] && [ "$code" = 0 ] && [ "$(git -C "$github" rev-parse main)" = "$tip" ]; then
+  pass "a second run for the same merge raises nothing"
+else
+  fail "a second run (exit $code): $again, main $(git -C "$github" rev-parse main) of $tip: $out"
+fi
+
+# Value: protects=issue 223: two merges that land before the version is raised arrive together, under one version;
+#   fails_when=the second merge stays at a version main had before, or a file of either is missing from the version;
+#   seam=a bare repository as GitHub; no_claim=how GitHub queues the two runs of the workflow
+new_github two-merges
+merge_file first.ts first
+merge_file second.ts second
+plugin_version --push
+if [ "$code:$(main_version):$(main_file first.ts):$(main_file second.ts)" = "0:0.21.2:first:second" ]; then
+  pass "two merges before one run arrive together under one version"
+else
+  fail "two merges before one run (exit $code): $(main_version), '$(main_file first.ts)' '$(main_file second.ts)': $out"
+fi
+
+# Value: protects=issue 223: a merge that lands while the version is pushed keeps its commit and gets a version too;
+#   fails_when=the lost push ends the run, the merge is pushed over (a forced push), or main rests on the merge without
+#   a version; why_new=the cases above have no other writer; seam=the clone's git merges a file once, right before it
+#   pushes; no_claim=GitHub's own answer to a lost push, and a merge in the moment after Git compared main: GitHub
+#   refuses that push by itself, a forced one too
+new_github race
+merge_file early.ts early
+git_doing_first "$scratch/race/bin" 'push\ *' 'merge_file late.ts late'
+PATH="$scratch/race/bin:$PATH" plugin_version --push
+if [ -e "$scratch/race/bin/called" ] && [ "$code:$(main_version):$(main_file early.ts):$(main_file late.ts)" = "0:0.21.2:early:late" ]; then
+  pass "a merge that lands during the push stays on main and is under the raised version"
+else
+  fail "a merge during the push (exit $code): $(main_version), '$(main_file early.ts)' '$(main_file late.ts)': $out"
+fi
+
+# Value: protects=issue 223: what plugin-version looks at and pushes is main's own commit, also while another session or an
+#   editor runs git fetch in the same checkout: a branch that is not merged never lands on main, and its version never
+#   passes for main's; fails_when=the commit is read from what every fetch writes (FETCH_HEAD): the branch is pushed to
+#   main, or the 0.30.0 it sets ends the run with 0 and the merge stays at 0.21.1;
+#   why_new=nobody else fetches in the clone of the cases above; seam=a git that fetches the branch before each call of the
+#   script; no_claim=a fetch that writes in the middle of one call
+fetched=""
+for version in 0.21.1 0.30.0; do
+  new_github "another-fetch-$version"
+  merge_file hook.ts "a hook"
+  git -C "$other" checkout -q -b unmerged && echo unmerged > "$other/unmerged.ts" &&
+    jq --arg version "$version" '.version = $version' "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
+    git -C "$other" add -A && git -C "$other" commit -qm "Not merged yet, at $version" && git -C "$other" push -q origin unmerged
+  mkdir "$scratch/another-fetch-$version/bin"
+  printf '#!/bin/bash\n%q -C %q fetch -q origin unmerged\nexec %q "$@"\n' "$(command -v git)" "$work" "$(command -v git)" > "$scratch/another-fetch-$version/bin/git"
+  chmod +x "$scratch/another-fetch-$version/bin/git"
+  PATH="$scratch/another-fetch-$version/bin:$PATH" plugin_version --push
+  fetched="$fetched$code:$(main_version):$(main_file hook.ts):$(main_file unmerged.ts) "
+done
+if [ "$fetched" = "0:0.21.2:a hook: 0:0.21.2:a hook: " ]; then
+  pass "a branch that another session fetches meanwhile is not taken for main"
+else
+  fail "beside a git fetch of a branch at 0.21.1, then at 0.30.0 (exit:version:merged:unmerged): $fetched: $out"
+fi
+
+# Value: protects=issue 223: the raised version lands only on the commit it was made for: a merge that is taken back from
+#   main during the push does not come back with it;
+#   fails_when=the push does not say where it expects main, so it goes through as a fast-forward of an earlier commit;
+#   why_new=in the cases above main only goes forward, and GitHub refuses such a push without being told;
+#   seam=a bare repository whose main goes back once, right before the push; no_claim=who takes a merge back that way
+new_github taken-back
+merge_file first.ts first
+first=$(git -C "$github" rev-parse main)
+merge_file second.ts second
+git_doing_first "$scratch/taken-back/bin" 'push\ *' "git -C '$github' update-ref refs/heads/main $first"
+PATH="$scratch/taken-back/bin:$PATH" plugin_version --push
+if [ -e "$scratch/taken-back/bin/called" ] && [ "$code:$(main_version):$(main_file first.ts):$(main_file second.ts)" = "0:0.21.2:first:" ]; then
+  pass "a merge that is taken back during the push does not come back with the raised version"
+else
+  fail "a merge taken back during the push (exit $code): $(main_version), '$(main_file first.ts)' '$(main_file second.ts)': $out"
+fi
+
+# Value: protects=issue 223: a push that GitHub refuses for good ends the run with GitHub's reason, so the failed run of
+#   the workflow says why; fails_when=the script ends with 0, tries on without an end, or hides the reason;
+#   seam=a bare repository that refuses every push; no_claim=the words GitHub refuses with
+new_github refused
+merge_file hook.ts "a hook"
+printf '#!/bin/bash\necho "no push is allowed here" >&2\nexit 1\n' > "$github/hooks/pre-receive"
+chmod +x "$github/hooks/pre-receive"
+plugin_version --push
+if [ "$code" = 1 ] && [ "$(main_version)" = 0.21.1 ] && grep -q "no push is allowed here" <<< "$out"; then
+  pass "a push that is refused ends the run with the reason"
+else
+  fail "a refused push (exit $code), main at $(main_version): $out"
+fi
+
+# Value: protects=issue 223: a pull request can choose the version (0.22.0), and it stays; the merge after it counts on
+#   from there; a revert that lowers the version leads to a version main never had, also when one more merge lands before
+#   the run, so no copy in Claude Code's cache is taken for it; fails_when=the chosen version is raised at once, the
+#   count goes on from the old one, or a lowered version is taken as new or raised from what main had last (0.21.1)
+#   instead of the highest it ever had, to one it had before (0.21.2);
+#   seam=a bare repository as GitHub; no_claim=what Claude Code does with a folder of that version
+new_github by-hand
+merge_file hook.ts "a hook"
+plugin_version --push
+merge_version 0.22.0
+plugin_version --push
+chosen="$code:$(main_version)"
+merge_file next.ts next
+plugin_version --push
+after="$code:$(main_version)"
+merge_version 0.21.1
+merge_file last.ts last
+plugin_version --push
+if [ "$chosen" = "0:0.22.0" ] && [ "$after" = "0:0.22.1" ] && [ "$code:$(main_version)" = "0:0.22.2" ]; then
+  pass "a version chosen in a pull request stays, and a lowered one leads to a version main never had"
+else
+  fail "a version by hand: $chosen, after it $after, after a lowered one $code:$(main_version): $out"
+fi
+
+# Value: protects=issue 223: the version is the manifest's own field "version", in the manifests before a merge as in the
+#   merge itself: a manifest written on one line, and one that holds a version of something else (a dependency's), count
+#   as what they are; fails_when=the earlier manifests are read by their lines: 0.30.0 on one line is not found and the
+#   next merge passes for a new version, or the dependency's 2.1.0 counts and main jumps to 2.1.1;
+#   why_new=the manifests above have the field on a line of its own and no other field of that name;
+#   seam=a bare repository as GitHub; no_claim=what Claude Code makes of such a manifest
+new_github one-line
+merge_manifest one-line '.version = "0.30.0"' -c
+merge_file next.ts next
+plugin_version --push
+one_line="$code:$(main_version)"
+new_github dependency
+merge_manifest dependency '.version = "0.30.0" | .dependencies = [{name: "other", version: "2.1.0"}]'
+merge_file next.ts next
+plugin_version --push
+if [ "$one_line" = "0:0.30.1" ] && [ "$code:$(main_version)" = "0:0.30.1" ]; then
+  pass "the version before a merge is the manifest's own, on one line and beside a dependency's too"
+else
+  fail "after 0.30.0 on one line: $one_line; after 0.30.0 beside a dependency's 2.1.0: $code:$(main_version): $out"
+fi
+
+# Value: protects=issue 223: a merge that git pull makes in a clone that was behind, pushed to main, gets a version too: main
+#   as it was is that merge's second parent, with a version that was raised, or that somebody chose; and a chosen version
+#   stays, whoever committed it under whatever title;
+#   fails_when=only the way to the first parent is looked at, so the version main had passes for a new one and the clone's
+#   own commit never arrives; the versions of a pull request's branch count as main's; or the workflow no longer tells the
+#   script where main was;
+#   why_new=each merge above has main as its first parent, as a pull request's has; seam=a bare repository as GitHub, and
+#   the workflow's own line, run with what GitHub gives it; no_claim=a rebase, which has no merge, and a run by hand, which
+#   does not know where main was
+on_push=$(sed -n 's/^ *run: \(scripts\/plugin-version .*\)$/\1/p' .github/workflows/plugin-version.yml)
+pulled=""
+for case in raised:0.21.3 chosen:0.22.1; do
+  new_github "pulled-${case%:*}"
+  behind=$(git -C "$github" rev-parse main)
+  if [ "${case%:*}" = raised ]; then
+    merge_file hook.ts "a hook"
+    plugin_version --push
+  else
+    git -C "$other" checkout -q -b choose && jq '.version = "0.22.0"' "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
+      GIT_COMMITTER_NAME=GitHub GIT_COMMITTER_EMAIL=noreply@github.com git -C "$other" commit -qam "Raise the version to 0.22.0" &&
+      git -C "$other" checkout -q main && git -C "$other" merge -q --no-ff -m "Merge pull request: choose" choose && git -C "$other" push -q origin main
+    out=$(cd "$work" && BEFORE="$behind" GITHUB_REF_NAME=main limited 60 bash -c "$on_push" 2>&1)
+    [ "$(main_version)" = 0.22.0 ] || pulled="$pulled / 0.22.0 did not stay, main at $(main_version): $out"
+  fi
+  was=$(git -C "$github" rev-parse main)
+  git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main "$behind" && echo mine > "$other/mine.ts" &&
+    git -C "$other" add mine.ts && git -C "$other" commit -qm "Add mine.ts" &&
+    git -C "$other" pull -q --no-rebase --no-edit origin main && git -C "$other" push -q origin main
+  out=$(cd "$work" && BEFORE="$was" GITHUB_REF_NAME=main limited 60 bash -c "$on_push" 2>&1)
+  code=$?
+  [ "$code" = 0 ] && [ "$(main_version)" = "${case#*:}" ] && [ "$(main_file mine.ts)" = mine ] ||
+    pulled="$pulled / after main was ${case%:*} (exit $code), main at $(main_version): $out"
+done
+if [ -z "$pulled" ]; then
+  pass "a merge made in a clone that was behind main gets a version too, and a chosen version stays whoever committed it"
+else
+  fail "a git pull's merge on main$pulled"
+fi
+
+# Value: protects=issue 223: a clone without main's whole history (a workflow that fetches one commit, or a few) never
+#   passes a merge off as a new version, and never raises main to a version it had before;
+#   fails_when=the script ends with 0 there, or raises above the versions it can see (0.21.2, while the history it lacks
+#   holds 0.22.0 and a pull request that lowered it); seam=clones of depth 1 and 2; no_claim=none beyond protects
+new_github shallow
+merge_version 0.22.0
+merge_version 0.21.1
+merge_file hook.ts "a hook"
+shallow=""
+for depth in 1 2; do
+  rm -rf "$work"
+  git clone -q --depth "$depth" "file://$github" "$work"
+  plugin_version --push
+  [ "$code" = 1 ] && [ "$(main_version)" = 0.21.1 ] && grep -q "Fix: git fetch --unshallow" <<< "$out" ||
+    shallow="$shallow / depth $depth (exit $code), main at $(main_version): $out"
+done
+if [ -z "$shallow" ]; then
+  pass "a clone without main's whole history raises nothing and says how to get it"
+else
+  fail "a shallow clone$shallow"
+fi
+
+# A git and a claude in folder DIR that wait 40 s, and do nothing, at the calls whose arguments hold $STALLED
+stall_in() {
+  local program
+  mkdir -p "$1"
+  for program in git claude; do
+    printf '#!/bin/bash\ncase "$*" in *$STALLED*) exec sleep 40 ;; esac\nexec %q "$@"\n' "$(command -v "$program")" > "$1/$program"
+    chmod +x "$1/$program"
+  done
+}
+
+# Value: protects=issue 223: plugin-version, run by hand after a failed run of the workflow, ends within DW_PLUGIN_WAIT
+#   when GitHub does not answer the look at main, the fetch or the push, and says which; a value that is no number of seconds is
+#   refused; fails_when=a step with GitHub has no limit, or 5m is taken for a number;
+#   why_new=GitHub answers in the cases above; seam=a git that waits 40 s at one step, and a limit of 5 s;
+#   no_claim=how long GitHub takes, and the limit of the workflow's job
+new_github stalled
+merge_file hook.ts "a hook"
+stall_in "$scratch/stalled-version"
+endless=""
+for step in ls-remote fetch push; do
+  began=$SECONDS
+  PATH="$scratch/stalled-version:$PATH" STALLED="$step -" DW_PLUGIN_WAIT=5 plugin_version --push
+  [ "$code" = 1 ] && [ "$((SECONDS - began))" -lt 20 ] && grep -q "5 s of this run: git $step" <<< "$out" ||
+    endless="$endless / $step (exit $code, $((SECONDS - began)) s): $out"
+done
+DW_PLUGIN_WAIT=5m plugin_version
+if [ -z "$endless" ] && [ "$code" = 2 ] && grep -q "DW_PLUGIN_WAIT.*5m" <<< "$out" && [ "$(main_version)" = 0.21.1 ]; then
+  pass "plugin-version ends within its limit when GitHub does not answer, and refuses a limit that is no number"
+else
+  fail "plugin-version without an answer$endless; with DW_PLUGIN_WAIT=5m (exit $code), main at $(main_version): $out"
+fi
+
+# == README.md's Install: the line that turns auto-update on
+
+install=$(awk '/^## Install/ { section = 1; next } section && /^## / { exit } section && /^```sh/ { block = 1; next } block && /^```/ { exit } block' README.md)
+settings="$scratch/settings-home/.claude/settings.json"
+# Run that line in SHELL with a settings file that holds TEXT (none without TEXT). Prints whether it ended with 0, what
+# auto-update is then, whether the file is as before, and whether a file was left behind. The file that was there has a
+# second name: written into in place, it would be half written for a moment, and an interrupt would leave it so
+settings_line() {
+  local before="$scratch/settings-home/before" witness="$scratch/settings-home/witness" ended=0
+  rm -rf "$scratch/settings-home" && mkdir -p "${settings%/*}"
+  if [ "$#" = 2 ]; then
+    printf '%s\n' "$2" > "$settings" && chmod 600 "$settings" && cp "$settings" "$before" && ln "$settings" "$witness"
+  fi
+  env -i PATH="$PATH" HOME="$scratch/settings-home" TERM=dumb "$1" -c "$(tail -n 1 <<< "$install")" > /dev/null 2>&1 || ended=1
+  printf '%s %s %s %s' "$ended" "$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$settings" 2>/dev/null)" \
+    "$(cmp -s "$settings" "$before" && echo same || echo changed)" "$(ls "${settings%/*}" | paste -sd, -)"
+  [ "$#" = 1 ] || cmp -s "$witness" "$before" || printf ' written in place'
+}
+
+# Value: protects=issue 223: the last line of README.md's Install turns auto-update on in the shell Terminal opens (fish)
+#   and in zsh and bash, and ends with 0 only then; the settings file is replaced whole or not at all;
+#   fails_when=it ends with 0 when jq cannot read the file, there is none, or GitHub's marketplace is not in it (its
+#   install failed, over one that reads a folder for example), so nothing arrives without a word; the file is written in place, loses its other settings or a file
+#   is left beside it; or a shell of the three cannot run it;
+#   why_new=the Install below runs both commands in bash, where each works; seam=settings files of the case's own in a
+#   scratch home; no_claim=what Claude Code does with the setting, and a shell that is not on this machine
+registered='{"model": "haiku", "extraKnownMarketplaces": {"desktop-walkthrough": {"source": {"source": "git"}}}}'
+line_failures=""
+for shell in bash zsh fish; do
+  command -v "$shell" >/dev/null 2>&1 || continue
+  turned_on=$(settings_line "$shell" "$registered")
+  kept="$(jq -r .model "$settings" 2>/dev/null) $(perl -e 'printf "%o", (stat shift)[2] & 07777' "$settings")"
+  unreadable=$(settings_line "$shell" "// a comment
+$registered")
+  not_installed=$(settings_line "$shell" '{"model": "haiku"}')
+  reads_a_folder=$(settings_line "$shell" '{"extraKnownMarketplaces": {"desktop-walkthrough": {"source": {"source": "directory"}}}}')
+  no_file=$(settings_line "$shell")
+  [ "$turned_on" = "0 true changed settings.json" ] && [ "$kept" = "haiku 600" ] && [ "$unreadable" = "1  same settings.json" ] &&
+    [ "$not_installed" = "1 null same settings.json" ] && [ "$reads_a_folder" = "$not_installed" ] && [ "$no_file" = "1  changed " ] ||
+    line_failures="$line_failures / $shell: turned on '$turned_on' and kept '$kept', a file jq cannot read '$unreadable', no marketplace '$not_installed', one that reads a folder '$reads_a_folder', no file '$no_file'"
+done
+if [ -z "$line_failures" ]; then
+  pass "README.md's settings line turns auto-update on, or fails and leaves the settings as they were"
+else
+  fail "README.md's settings line$line_failures"
+fi
+
+# == the installed plugin
+
+# The last line and the exit status of the run
+finish() {
+  if [ "$failures" != 0 ]; then
+    echo "plugin-check: $failures case(s) failed"
+    exit 1
+  fi
+  echo "plugin-check: every case passed${1:-}"
+  exit 0
+}
+for program in claude node perl; do
+  command -v "$program" >/dev/null 2>&1 || finish " (the cases of the installed plugin need $program: skipped)"
+done
+
+# A user's home of this run: Claude Code's folder, the state folder, the notes and the checkout are all in it
+home="$scratch/home"
+state="$home/.local/state/desktop-walkthrough"
+config="$home/.config/desktop-walkthrough"
+cache="$home/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough"
+checkout="$home/repository/desktop-walkthrough"
+mkdir -p "$home/repository" "$home/project" "$config" "$scratch/bin" "$scratch/walk-bin" "$scratch/sessions"
+# A fact about the Mac, as a session writes it
+echo "In PhpStorm, plugin-check-fact opens the terminal." > "$config/notes.md"
+
+# Programs that must not reach this Mac: each writes its call into calls.log. swiftc and curl fail, so a build and a
+# download show there and make nothing. A walkthrough has a node, a gh and a claude that fail too: with a real node, the
+# look at the IDEs that begins with it would call a PhpStorm that runs on this Mac
+for program in swiftc curl node gh claude agent-desktop osascript screencapture; do
+  case "$program" in agent-desktop|osascript|screencapture) status=0 ;; *) status=1 ;; esac
+  printf '#!/bin/bash\necho "%s $*" >> "%s/calls.log"\nexit %s\n' "$program" "$scratch" "$status" > "$scratch/walk-bin/$program"
+  chmod +x "$scratch/walk-bin/$program"
+  case "$program" in node|gh|claude) ;; *) ln -s "$scratch/walk-bin/$program" "$scratch/bin/$program" ;; esac
+done
+: > "$scratch/calls.log"
+# node can be a launcher that reads the user's home: the program behind it is linked
+ln -s "$(node -p process.execPath)" "$scratch/bin/node"
+ln -s "$(command -v jq)" "$scratch/walk-bin/jq"
+
+port=9
+# Run "$@" in that home, with nothing of this session's environment. Nothing goes to Anthropic: the API is the
+# stand-in's address, the key is none
+in_home() {
+  limited 400 env -i PATH="$scratch/bin:$PATH" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 TERM=dumb \
+    GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" GIT_CONFIG_NOSYSTEM=1 \
+    DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 \
+    ANTHROPIC_API_KEY=none ANTHROPIC_BASE_URL="http://127.0.0.1:$port" DW_TOOLS="$repo/scripts/test-tools" "$@"
+}
+
+# What Claude Code lists of this plugin, one object a row
+rows() { in_home claude plugin list --json 2>/dev/null | jq -c '.[] | select(.id | startswith("desktop-walkthrough@"))'; }
+
+# Wait until the command after SECONDS succeeds, SECONDS at most
+wait_until() {
+  local end=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 0.1
+  done
+}
+
+api="" beat="" updater=""
+# Every process this run started ends with it, the HUD's stand-in too
+end_all() {
+  local pid
+  for pid in $api $beat $updater $(cat "$state/hud.pid" 2>/dev/null); do kill "$pid" 2>/dev/null; done
+  wait 2>/dev/null
+  rm -rf "$scratch"
+}
+trap end_all EXIT
+node "$repo/fixtures/plugin/messages-api.mjs" "$scratch/requests.jsonl" "$scratch/port" &
+api=$!
+wait_until 10 test -s "$scratch/port" || { fail "the stand-in for the Messages API did not start"; finish; }
+port=$(cat "$scratch/port")
+
+# The texts of the requests on standard input, one block after the other
+request_texts() {
+  jq -r '.messages[].content | if type == "array" then .[] else {type: "text", text: .} end | select(.type == "text") | .text' 2>/dev/null
+}
+# The dw that a manual on standard input names
+manual_dw() { sed -nE 's/^`DW` is `([^`]*)`.*/\1/p' | sort -u | paste -sd, -; }
+
+# One headless session NAME in folder CWD, with the rest as further arguments of claude: it invokes the skill, waits and
+# ends. sid, when set, is its id. Sets loaded (this plugin's folders by Claude Code's own init event), skill_dw (the dw
+# the skill's text names), requests (what it sent) and calls (what its start ran of the stand-ins above)
+session() {
+  local folder="$scratch/sessions/$1" cwd="$2"
+  shift 2
+  mkdir -p "$folder"
+  : > "$scratch/requests.jsonl"
+  : > "$scratch/calls.log"
+  ( cd "$cwd" && in_home CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 perl -e 'alarm shift; exec @ARGV' 60 claude "$@" \
+      -p '/desktop-walkthrough:desktop-walkthrough clear' --model haiku --allowedTools 'Bash(sleep:*)' \
+      --session-id "${sid:-$(uuidgen | tr 'A-Z' 'a-z')}" \
+      --output-format stream-json --verbose < /dev/null > "$folder/stream.jsonl" 2> "$folder/stderr.txt" )
+  # The SessionStart hook leaves its build behind the session: 3 s for its first call
+  wait_until 3 test -s "$scratch/calls.log"
+  loaded=$(jq -r 'select(.type == "system" and .subtype == "init") | .plugins[] | select(.name == "desktop-walkthrough") | .path' "$folder/stream.jsonl" 2>/dev/null | paste -sd, -)
+  requests=$(cat "$scratch/requests.jsonl")
+  # The last request holds the whole conversation. The skill's own text comes first in it, the Rules message after it
+  skill_dw=$(head -n 1 <<< "$requests" | request_texts | manual_dw)
+  calls=$(cat "$scratch/calls.log")
+}
+
+# The GitHub of the installed plugin: its main holds this working tree (the files Git knows, with their changes). The URL
+# README.md installs from leads to it. The user's checkout is a clone of it
+seed="$scratch/installed/seed"
+mkdir -p "$seed"
+git ls-files -z | perl -0ne 'chomp; print "$_\0" if -e $_ || -l $_' |
+  tar --null -T - -cf - | tar -xf - -C "$seed"
+git -C "$seed" init -q && git -C "$seed" add -A && git -C "$seed" commit -qm "This working tree"
+github="$scratch/installed/github.git"
+work="$scratch/installed/work"
+other="$scratch/installed/other"
+git clone -q --bare "$seed" "$github"
+git clone -q "$github" "$work"
+git clone -q "$github" "$other"
+git clone -q "$github" "$checkout"
+{
+  printf '[url "file://%s"]\n' "$github"
+  printf '\tinsteadOf = https://github.com/ryota-murakami/desktop-walkthrough.git\n\tinsteadOf = git@github.com:ryota-murakami/desktop-walkthrough.git\n'
+  printf '[protocol "file"]\n\tallow = always\n'
+} >> "$GIT_CONFIG_GLOBAL"
+old_version=$(main_version)
+old="$cache/$old_version"
+# Whether the folder holds what GitHub's main holds, file by file, beside the two marks Claude Code puts into its copies
+holds_main() {
+  rm -rf "$scratch/main" && mkdir "$scratch/main" && git -C "$github" archive main | tar -xf - -C "$scratch/main" &&
+    diff -r --exclude=.in_use --exclude=.orphaned_at "$scratch/main" "$1" > /dev/null
+}
+
+# Value: protects=issue 223: the commands of README.md's Install put the plugin into Claude Code's own folder: one
+#   enabled entry, read from no checkout, with auto-update on, and the folder holds what main holds;
+#   fails_when=the commands register a folder (readFromFolder), leave two enabled entries or none, or leave auto-update
+#   off; seam=a bare repository behind GitHub's URL; no_claim=GitHub's answer over HTTPS (a run on the issue)
+in_home bash -c "$install" > "$scratch/install.out" 2>&1
+entry=$(rows | jq -r '"\(.id) \(.enabled) \(.installPath) \(.readFromFolder)"')
+auto=$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$home/.claude/settings.json" 2>/dev/null)
+if [ "$entry" = "desktop-walkthrough@desktop-walkthrough true $old null" ] && [ "$auto" = true ] && holds_main "$old"; then
+  pass "README.md's Install puts one enabled copy into Claude Code's folder, read from no checkout, with auto-update on"
+else
+  fail "README.md's Install: auto-update '$auto', entries '$entry': $(tail -n 3 "$scratch/install.out" | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 223: another branch and an uncommitted edit in the checkout change nothing in a new session,
+#   also in one that starts inside the checkout: the skill, dw and the SessionStart hook are the installed version's;
+#   fails_when=the session loads the checkout, or a second copy beside the installed one;
+#   seam=a real session, with a stand-in for the Messages API; no_claim=what the model does with the manual
+git -C "$checkout" checkout -q -b try-a-branch
+echo "CHECKOUT-WORD" >> "$checkout/SKILL.md"
+session beside-the-checkout "$checkout"
+if [ "$loaded" = "$old" ] && [ "$skill_dw" = "$old/scripts/dw" ] && ! grep -q CHECKOUT-WORD <<< "$requests" &&
+  grep -q "^swiftc .*$old/hud/HUD.swift" <<< "$calls"; then
+  pass "a new session runs the installed version, whatever the checkout holds"
+else
+  fail "a session beside a checkout on another branch: loaded '$loaded', dw '$skill_dw', calls '$(cut -c1-160 <<< "$calls")'"
+fi
+
+# The dw of the version in FOLDER, run with the rest as arguments by the session SESSION: with the system's own programs
+# and the stand-ins
+walk() {
+  local folder="$1" session_id="$2"
+  shift 2
+  limited 120 env -i PATH="$scratch/walk-bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
+    DW_TOOLS="$folder/scripts/test-tools" CLAUDE_CODE_SESSION_ID="$session_id" CLAUDE_PID=$$ "$folder/scripts/dw" "$@"
+}
+# The HUD's stand-in: until it is told to quit it says that it lives, and that the newest page rendered, as the HUD does.
+# A walkthrough's swiftc puts it where the program goes, so dw builds, names and starts it as its own
+cat > "$scratch/hud" <<'HUD'
+#!/bin/bash
+echo $$ > "$1/hud.pid"
+until [ -e "$1/quit" ]; do
+  printf '%s %s\n' "$(date +%s)" $$ > "$1/hud.alive"
+  page=$(ls -t "$1"/explain/pages/*.html 2>/dev/null | head -n 1)
+  build=$([ -z "$page" ] || grep -oE '"buildId": ?"[^"]+"' "$page" | head -n 1 | cut -d '"' -f 4)
+  if [ -n "$build" ]; then
+    printf '{"page":%d,"buildId":"%s","diagrams":0,"errors":[]}\n' "$((10#$(basename "$page" .html)))" "$build" > "$1/explain/rendered.part" &&
+      mv "$1/explain/rendered.part" "$1/explain/rendered.json"
+  fi
+  sleep 0.1
+done
+rm -f "$1/hud.pid" "$1/quit"
+HUD
+cat > "$scratch/walk-bin/swiftc" <<COMPILER
+#!/bin/bash
+echo "swiftc \$*" >> "$scratch/calls.log"
+while [ "\$1" != -o ]; do shift; done
+cp "$scratch/hud" "\$2" && chmod +x "\$2"
+COMPILER
+# The real compiler would build the real HUD, and dw would start it on this Mac's screen: no walkthrough without the stand-in
+compiler=$(env -i PATH="$scratch/walk-bin:/usr/bin:/bin" HOME="$home" bash -c 'source "$1"; echo "$SWIFTC_BIN"' _ "$old/scripts/test-tools" 2>/dev/null)
+if [ "$compiler" != "$scratch/walk-bin/swiftc" ]; then
+  fail "the walkthroughs were not run: dw would build the HUD with '$compiler'"
+  finish
+fi
+# Begin the walkthrough RECORD by the session SESSION with the dw in FOLDER. The checks behind the start take the
+# walkthrough's lock once more, for their report, and a dw step in that moment is told to run again: they are waited for
+begin() {
+  local status
+  walk "$1" "$2" go "$3" >> "$scratch/walk-go.out" 2>&1
+  status=$?
+  wait_until 20 test -e "$state/go-report"
+  return "$status"
+}
+begin "$old" older during-the-update
+started=$?
+cp "$state/bin/StatusHUD.sources" "$scratch/hud-before" 2>/dev/null
+
+# A pull request that changes the manual and the HUD is merged on GitHub
+git -C "$other" checkout -q -b newer && printf '\nNEW-MANUAL-WORD\n' >> "$other/SKILL.md" &&
+  printf '\n// A newer HUD\n' >> "$other/hud/main.swift" && echo '<!-- A newer page -->' >> "$other/packages/mirror/dist/index.html" && git -C "$other" commit -qam "Change the manual and the HUD" &&
+  git -C "$other" checkout -q main && git -C "$other" merge -q --no-ff -m "Merge pull request: newer" newer &&
+  git -C "$other" push -q origin main
+
+# Value: protects=issue 223: an update that cannot bring the merge says so: main rests on the version Claude Code has,
+#   because nothing raised it; fails_when=plugin-update ends with 0 there, or does not name what raises the version;
+#   seam=a merge on the bare repository, and a wait of 5 s in place of 5 minutes; no_claim=how long GitHub takes
+out=$(in_home DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
+code=$?
+if [ "$code" = 1 ] && grep -q "Fix: .*scripts/plugin-version --push" <<< "$out" && [ "$(rows | jq -r .installPath)" = "$old" ]; then
+  pass "an update of a merge whose version was not raised fails and says how to raise it"
+else
+  fail "plugin-update before the version is raised (exit $code): $out"
+fi
+
+# Value: protects=issue 223: a merge reaches Claude Code's folder with no git pull: plugin-update, started before the
+#   version is raised, waits for it, ends with 0 and names the new folder, which holds what main holds; the older
+#   version's folder stays, and so does the checkout;
+#   fails_when=it ends before the new version is there, passes the older copy off as new, or changes the checkout;
+#   seam=the workflow's script runs by hand in a clone; no_claim=GitHub's queue
+# Its refs too: the uncommitted SKILL.md stops a git pull after the fetch
+checkout_state() { git -C "$checkout" rev-parse HEAD; git -C "$checkout" for-each-ref; git -C "$checkout" status --porcelain; }
+checkout_before=$(checkout_state)
+in_home scripts/plugin-update > "$scratch/update.out" 2>&1 &
+updater=$!
+wait_until 60 grep -q "waiting" "$scratch/update.out"
+plugin_version --push
+new_version=$(main_version)
+new="$cache/$new_version"
+wait "$updater"
+code=$?
+updater=""
+if [ "$code" = 0 ] && [ "$new" != "$old" ] && grep -qF "$new" "$scratch/update.out" && [ -d "$old" ] &&
+  [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] && holds_main "$new" && [ "$(checkout_state)" = "$checkout_before" ]; then
+  pass "plugin-update waits for the raised version and brings it into Claude Code's folder, with no git pull"
+else
+  fail "plugin-update during the raise (exit $code) from $old_version to $new_version: $(cat "$scratch/update.out"); entries: $(rows)"
+fi
+
+# Value: protects=issue 223: a session that starts with the new version while a walkthrough of the older one runs
+#   replaces nothing under it, neither the HUD's program nor the Explainer's libraries (the older dw would build its own
+#   program again at its next dw code, about 30 s, once for each session that starts);
+#   fails_when=the SessionStart hook builds or downloads while a HUD runs; why_new=without a HUD it must do both, which
+#   the case beside the checkout holds; seam=stand-ins for the HUD, swiftc and curl; no_claim=a real HUD
+session during-the-walkthrough "$home/project"
+if [ "$started" = 0 ] && [ "$loaded" = "$new" ] && ! grep -qE '^(swiftc|curl) ' <<< "$calls" &&
+  cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" && kill -0 "$(cat "$state/hud.pid" 2>/dev/null)" 2>/dev/null; then
+  pass "a session of the new version prepares nothing under a walkthrough of the older one"
+else
+  fail "a new session during the walkthrough (its start: $started, $(tail -n 2 "$scratch/walk-go.out" | tr '\n' ' ')): loaded '$loaded', calls '$(cut -c1-160 <<< "$calls")'"
+fi
+
+# A section, a page and the end of the walkthrough RECORD, by the session SESSION with the dw in FOLDER. Sets went (the
+# three exit statuses, the owner at the end and what is left of the walkthrough after it)
+go_on() {
+  local folder="$1" session_id="$2" record="$3" owner statuses
+  printf '# %s\n\nThis page is of %s.\n' "$record" "$session_id" > "$scratch/page.md"
+  walk "$folder" "$session_id" step "$record" > "$scratch/walk-step.out" 2>&1
+  statuses=$?
+  walk "$folder" "$session_id" explain "$scratch/page.md" > "$scratch/walk-explain.out" 2>&1
+  statuses="$statuses $?"
+  owner=$(cat "$state/bridge/owner" 2>/dev/null)
+  walk "$folder" "$session_id" end > "$scratch/walk-end.out" 2>&1
+  went="$statuses $? $owner"
+  grep -rq "This page is of $session_id" "$config/walkthroughs/$record/pages" 2>/dev/null || went="$went, the Record holds no page"
+  [ ! -e "$state/bridge/owner" ] && [ ! -e "$state/hud.pid" ] || went="$went, the HUD or the owner is still there"
+}
+
+# Value: protects=issue 223: a walkthrough that runs during the update goes on and ends normally with its own version's
+#   dw: a section, a page and the end, each with 0 and with no build, and the Record holds the page;
+#   fails_when=the older dw cannot go on beside the new version (its folder is gone, it builds, or the walkthrough is no
+#   longer its own); seam=stand-ins for the HUD and agent-desktop; no_claim=a real HUD, and the Bridge's side of it
+: > "$scratch/calls.log"
+go_on "$old" older during-the-update
+if [ "$went" = "0 0 0 older" ] && ! grep -q '^swiftc ' "$scratch/calls.log"; then
+  pass "a walkthrough that runs during the update goes on and ends normally"
+else
+  fail "the walkthrough after the update: $went: $(tail -qn 2 "$scratch"/walk-*.out | tr '\n' ' ')"
+fi
+
+# Value: protects=issues 209, 223: a walkthrough of the new version that begins while one of the older version runs takes
+#   the state folder over with its own HUD and its own Mirror page, and ends normally; so does one of the older version
+#   after it; fails_when=a version shows the other's program or page, or its walkthrough cannot begin or end;
+#   why_new=scripts/dw-check has two checkouts whose functions it calls, and here are two installed versions with whole
+#   commands; seam=as above; no_claim=a real HUD
+begin "$old" older older-again
+begin "$new" newer newer-one
+began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
+cmp -s "$new/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
+! cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
+go_on "$new" newer newer-one
+newer="$began $went"
+begin "$old" older older-last
+began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
+cmp -s "$old/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
+cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
+go_on "$old" older older-last
+if [ "$newer" = "0:newer 0 0 0 newer" ] && [ "$began $went" = "0:older 0 0 0 older" ]; then
+  pass "walkthroughs of two versions follow each other, each with its own HUD and Mirror page"
+else
+  fail "walkthroughs of two versions: the newer '$newer', the older after it '$began $went': $(tail -qn 4 "$scratch"/walk-*.out | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 223: after the update a new session runs the new version, all of it: the manual, dw, and the
+#   Bridge, whose Rules message names the dw of that folder and holds the new manual; a fact that a session wrote into
+#   notes.md before the update is in that message;
+#   fails_when=one part comes from another folder, the message leaves ${CLAUDE_PLUGIN_ROOT} for the agent to guess, or
+#   the fact is gone; why_new=hooks/register.test.ts has a stand-in for the engine and for the files;
+#   seam=a real session that owns a walkthrough by the files a start writes, with a stand-in for the Messages API;
+#   no_claim=that the model follows the rules
+sid=$(uuidgen | tr 'A-Z' 'a-z')
+printf '%s' "$sid" > "$state/bridge/owner"
+( while :; do printf '%s 1\n' "$(date +%s)" > "$state/hud.alive"; sleep 1; done ) &
+beat=$!
+session owner "$home/project"
+kill "$beat" 2>/dev/null
+wait "$beat" 2>/dev/null
+beat=""
+sid=""
+rm -f "$state/bridge/owner" "$state/hud.alive"
+rules=$(tail -n 1 <<< "$requests" | jq -r '.messages[].content | if type == "array" then .[] else {type: "text", text: .} end | select(.type == "text") | .text | select(contains("The rules of this walkthrough"))' 2>/dev/null)
+rules_dw=$(manual_dw <<< "$rules")
+if [ "$loaded" = "$new" ] && [ "$skill_dw" = "$new/scripts/dw" ] && [ "$rules_dw" = "$new/scripts/dw" ] &&
+  grep -q NEW-MANUAL-WORD <<< "$rules" && grep -q plugin-check-fact <<< "$rules"; then
+  pass "after the update a new session has the new manual, dw and Bridge, and the fact written before it"
+else
+  fail "a session after the update: loaded '$loaded', dw '$skill_dw'; the Rules message (${#rules} characters) names '$rules_dw', holds the new manual $(grep -c NEW-MANUAL-WORD <<< "$rules") time(s) and the fact $(grep -c plugin-check-fact <<< "$rules") time(s)"
+fi
+
+# Value: protects=issue 223: a branch before its merge, and an earlier version, each run in one session as its only
+#   copy, and the installed one stays as it is; fails_when=the session loads two copies, or the installed one;
+#   seam=a real session, with a stand-in for the Messages API; no_claim=what claude plugin list prints with the flag (the
+#   installed entry stays enabled in the settings, beside the session's own)
+session a-branch "$home/project" --plugin-dir "$checkout"
+branch="$loaded $skill_dw $(grep -c CHECKOUT-WORD <<< "$requests")"
+session an-earlier-version "$home/project" --plugin-dir "$old"
+if [ "${branch% *}" = "$checkout $checkout/scripts/dw" ] && [ "${branch##* }" != 0 ] && [ "$loaded $skill_dw" = "$old $old/scripts/dw" ] &&
+  [ "$(rows | jq -r .installPath)" = "$new" ]; then
+  pass "a branch, and an earlier version, run in one session as its only copy"
+else
+  fail "--plugin-dir: the branch '$branch', the earlier version '$loaded $skill_dw', entries: $(rows)"
+fi
+
+# Value: protects=issue 223: plugin-update ends with 0 for the copy that main holds, also once sessions and a walkthrough ran
+#   it; fails_when=a file that Claude Code or dw writes into the copy they run passes for a change by hand;
+#   why_new=the cases below look at a copy that nothing ran; seam=the sessions and the walkthrough above; no_claim=a mark
+#   that a later Claude Code puts there
+out=$(in_home DW_PLUGIN_WAIT=20 scripts/plugin-update 2>&1)
+code=$?
+if [ "$code" = 0 ] && grep -qF "$new" <<< "$out"; then
+  pass "plugin-update takes a copy that sessions and a walkthrough ran for what main holds"
+else
+  fail "plugin-update on a copy that ran (exit $code): $out"
+fi
+
+# Value: protects=issue 223: a merge that lands between plugin-update's refresh and its look at GitHub is brought too;
+#   fails_when=the clone Claude Code made is not compared with the commit GitHub names, so the copy of the merge before it
+#   passes for what main holds; why_new=in the cases above no merge lands during a look;
+#   seam=the git that plugin-update finds merges a file, and raises the version, right before it asks GitHub;
+#   no_claim=how soon GitHub names a merge
+git_doing_first "$scratch/late-merge" "-C\ $home/*\ ls-remote\ *" 'merge_file late.ts late; ( cd "$work" && scripts/plugin-version --push )'
+out=$(in_home PATH="$scratch/late-merge:$scratch/bin:$PATH" DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1)
+code=$?
+new_version=$(main_version)
+new="$cache/$new_version"
+if [ -e "$scratch/late-merge/called" ] && [ "$code" = 0 ] && grep -qF "$new" <<< "$out" && [ -e "$new/late.ts" ] && holds_main "$new"; then
+  pass "plugin-update brings a merge that lands while it looks"
+else
+  fail "plugin-update with a merge after its refresh (exit $code), main at $new_version: $out"
+fi
+
+# Value: protects=issue 223: a refresh by another session (auto-update) during plugin-update's comparison brings a newer
+#   clone, and the run goes on with it; fails_when=the copy it has just installed is compared with the newer commit, so the
+#   run says that somebody changed the copy by hand, or it names a commit the copy does not hold;
+#   why_new=in the case above the merge lands on GitHub and Claude Code's clone stays; seam=the git that plugin-update
+#   finds merges a file, raises the version and refreshes the marketplace, right before the comparison;
+#   no_claim=the moment in which Claude Code puts the new clone in the old one's place
+git_doing_first "$scratch/another-refresh" "*\ --work-tree=*" 'merge_file refreshed.ts refreshed; ( cd "$work" && scripts/plugin-version --push ); claude plugin marketplace update desktop-walkthrough'
+out=$(in_home PATH="$scratch/another-refresh:$scratch/bin:$PATH" DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1)
+code=$?
+new_version=$(main_version)
+new="$cache/$new_version"
+if [ -e "$scratch/another-refresh/called" ] && [ "$code" = 0 ] && grep -qF "$new" <<< "$out" && [ -e "$new/refreshed.ts" ] && holds_main "$new"; then
+  pass "plugin-update goes on with the clone that another session refreshed meanwhile"
+else
+  fail "plugin-update beside another session's refresh (exit $code), main at $new_version: $out"
+fi
+
+# Value: protects=issue 223: an installed copy that was changed by hand is said at once, with its files, and the Fix it
+#   names brings main's content back; fails_when=it waits for a version that is there already, names the workflow as the
+#   cause, leaves a file out, or its Fix changes nothing or turns auto-update off;
+#   why_new=in the other cases a copy that differs is an older one; seam=a line put into a rule file of the copy, as six
+#   of six answers did under the old manual, a file taken away and one added; no_claim=a session that runs that copy
+#   meanwhile
+echo "- a fact" >> "$new/references/this-mac.md"
+rm "$new/LICENSE"
+echo "# By hand" > "$new/references/by-hand.md"
+out=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
+code=$?
+by_hand=$(sed -n 's/^Fix: .*: \(claude plugin .*\)$/\1/p' <<< "$out")
+in_home bash -c "$by_hand" > "$scratch/by-hand.out" 2>&1
+fixed=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
+fixed_code=$?
+if [ "$code" = 1 ] && ! grep -q waiting <<< "$out" && grep -q "references/this-mac.md" <<< "$out" && grep -q LICENSE <<< "$out" &&
+  grep -q "references/by-hand.md" <<< "$out" &&
+  [ -n "$by_hand" ] && [ "$fixed_code" = 0 ] && holds_main "$new" && [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] &&
+  [ "$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$home/.claude/settings.json")" = true ]; then
+  pass "plugin-update names the files of a copy that was changed by hand, and its Fix brings main's back"
+else
+  fail "plugin-update on a changed copy (exit $code): $out; its Fix '$by_hand': $(tail -n 1 "$scratch/by-hand.out"); after it (exit $fixed_code): $fixed"
+fi
+
+# Value: protects=issue 223: a merge that only takes a file away is a change too: the copy that still has the file does not
+#   pass for main, and the raised version brings a folder without it;
+#   fails_when=plugin-update compares only the files that main has, and ends with 0 before the version is raised;
+#   why_new=in the cases above each merge adds or changes a file; seam=a merge on the bare repository, and a wait of 5 s in
+#   place of 5 minutes; no_claim=a file that somebody put into the copy by hand
+git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main origin/main && git -C "$other" checkout -q -b remove-late &&
+  git -C "$other" rm -q late.ts && git -C "$other" commit -qm "Remove late.ts" && git -C "$other" checkout -q main &&
+  git -C "$other" merge -q --no-ff -m "Merge pull request: remove-late" remove-late && git -C "$other" push -q origin main
+early=$(in_home DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
+early_code=$?
+plugin_version --push
+new="$cache/$(main_version)"
+out=$(in_home DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1)
+code=$?
+if [ "$early_code" = 1 ] && grep -q "Fix: .*scripts/plugin-version --push" <<< "$early" && [ "$code" = 0 ] && [ ! -e "$new/late.ts" ] && holds_main "$new"; then
+  pass "plugin-update sees a merge that only takes a file away"
+else
+  fail "plugin-update after a merge that removes late.ts (exit $early_code): $early; after the raise (exit $code): $out"
+fi
+
+# Value: protects=issue 223: plugin-update ends within DW_PLUGIN_WAIT whichever of its steps gets no answer, and says
+#   which; a value that is no number of seconds is refused, for it would never end the wait;
+#   fails_when=a step runs without a limit, or 5m is taken for a number;
+#   why_new=every step answers in the cases above; seam=a git and a claude that wait 40 s at one step each, and a limit of
+#   5 s; no_claim=how long a real step takes
+stall_in "$scratch/stalled-update"
+endless=""
+# Claude Code's refresh runs a git ls-remote of its own: plugin-update's is the one with the clone's folder before it
+for step in "plugin list" "marketplace update" "desktop-walkthrough ls-remote" "plugin update"; do
+  began=$SECONDS
+  out=$(in_home PATH="$scratch/stalled-update:$scratch/bin:$PATH" STALLED="$step" DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
+  code=$?
+  [ "$code" = 1 ] && [ "$((SECONDS - began))" -lt 20 ] && grep -q "5 s of this run: .*$step" <<< "$out" ||
+    endless="$endless / $step (exit $code, $((SECONDS - began)) s): $out"
+done
+out=$(in_home DW_PLUGIN_WAIT=5m perl -e 'alarm shift; exec @ARGV' 20 scripts/plugin-update 2>&1)
+code=$?
+if [ -z "$endless" ] && [ "$code" = 2 ] && grep -q "DW_PLUGIN_WAIT.*5m" <<< "$out"; then
+  pass "plugin-update ends within its limit whichever step gets no answer, and refuses a limit that is no number"
+else
+  fail "plugin-update without an end$endless; with DW_PLUGIN_WAIT=5m (exit $code): $out"
+fi
+
+# Value: protects=issue 223: with the marketplace pinned to another branch (README.md's Install pins none), plugin-update
+#   names the branch it compared with, and a way to raise that branch's version; fails_when=it says main for it;
+#   why_new=every case above follows main; seam=a branch of the bare repository, first as main is, then with a merge more;
+#   no_claim=a pin to a tag
+git -C "$github" branch pinned-branch main
+# Claude Code keeps the marketplace it has when the same name is added again: it is removed first
+in_home bash -c 'claude plugin marketplace remove desktop-walkthrough && claude plugin marketplace add "$1" &&
+  claude plugin install desktop-walkthrough@desktop-walkthrough' _ https://github.com/ryota-murakami/desktop-walkthrough.git#pinned-branch > "$scratch/pin.out" 2>&1
+pinned=$(in_home DW_PLUGIN_WAIT=20 scripts/plugin-update 2>&1)
+pinned_code=$?
+git -C "$other" fetch -q origin && git -C "$other" checkout -q -B pinned-branch origin/pinned-branch &&
+  echo pinned > "$other/pinned.ts" && git -C "$other" add pinned.ts && git -C "$other" commit -qm "Add pinned" &&
+  git -C "$other" push -q origin pinned-branch && git -C "$other" checkout -q main
+out=$(in_home DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
+code=$?
+if [ "$pinned_code" = 0 ] && grep -q "^(pinned-branch at " <<< "$pinned" && [ "$code" = 1 ] &&
+  grep -q "pinned-branch holds a change" <<< "$out" && grep -q "Fix: .*scripts/plugin-version --push pinned-branch" <<< "$out" &&
+  ! grep -q "main holds" <<< "$out"; then
+  pass "plugin-update names the branch the marketplace is pinned to"
+else
+  fail "plugin-update on a pinned branch ($(tail -n 1 "$scratch/pin.out"); exit $pinned_code): $pinned; with a change on it (exit $code): $out"
+fi
+
+# Value: protects=issue 223: plugin-update never passes an old copy off as new: it fails while GitHub cannot be reached,
+#   and while Claude Code reads the plugin from a folder; one command registers the checkout again, which is the way back;
+#   fails_when=either ends with 0 or does not say what to do; seam=the bare repository moved away;
+#   no_claim=GitHub's own errors
+mv "$github" "$github.away"
+out=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
+unreachable=$?
+mv "$github.away" "$github"
+in_home claude plugin marketplace add "$checkout" > /dev/null 2>&1
+back=$(rows | jq -r .readFromFolder)
+from_folder=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
+folder=$?
+if [ "$unreachable$folder" = 11 ] && [ "$back" = "$checkout" ] && grep -q "could not be refreshed" <<< "$out" &&
+  grep -q "Fix: .*marketplace remove desktop-walkthrough" <<< "$from_folder"; then
+  pass "plugin-update fails without GitHub, and while Claude Code reads the plugin from a folder"
+else
+  fail "plugin-update without GitHub (exit $unreachable): $out; from the folder '$back' (exit $folder): $from_folder"
+fi
+finish

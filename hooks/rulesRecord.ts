@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import { parseRulesRecord } from './rules'
+import { parseRulesRecord, rulesMessageStart } from './rules'
 import type { RulesRecord, RulesState } from './rules'
 import { stateHome } from './timing'
 
@@ -63,7 +63,10 @@ async function rulesRecordPath($: EngineInterface): Promise<string> {
  * The record of this session's hand-over.
  *
  * Memory comes first: a record that could not be written to the file still counts, so nothing is appended twice.
- * After a load, a reload, or a change of the session's id (`/clear`), the file is looked at once.
+ * After a load, a reload, or a change of the session's id (`/clear`), the file is looked at once. A record of rules
+ * that another version's folder handed over (the Bridge was loaded again after an update) does not count: the agent
+ * would go on with that version's manual and `dw` under this one's Bridge (issue 223). A record that names no folder
+ * is of a version from before that issue.
  *
  * @returns The record, or undefined when nothing was handed to this session.
  */
@@ -77,7 +80,8 @@ async function recordOf($: EngineInterface): Promise<RulesRecord | undefined> {
   } catch {
     onFile = undefined
   }
-  known = { session, record: onFile?.session === session ? onFile : undefined }
+  const counts = onFile?.session === session && onFile.root === $.plugin.root
+  known = { session, record: counts ? onFile : undefined }
   requestsWhenHanded = requests
   return known.record
 }
@@ -129,7 +133,7 @@ async function rowStanding(
     if (after !== undefined) return { standing: after > 0 ? 'carried' : 'waiting', row: record.row }
   }
   // The id names nothing any more: the row is found by its name, or it is gone
-  let named: readonly { uuid?: string }[] | undefined
+  let named: readonly { uuid?: string; text: string }[] | undefined
   try {
     const rows = await $.session.messages({ name: RULES_ROW })
     named = Array.isArray(rows) ? rows : undefined
@@ -138,7 +142,10 @@ async function rowStanding(
   }
   // Neither read was answered: nothing is known, and nothing is forgotten for it
   if (named === undefined) return { standing: 'unknown', row: record.row }
-  const row = named.at(-1)?.uuid
+  // After a rewind the last one can be another version's, with that version's manual and dw: it does not count, and
+  // neither does one of this version's before it
+  const last = named.at(-1)
+  const row = last?.text.startsWith(rulesMessageStart($.plugin.root)) ? last.uuid : undefined
   if (row === undefined) return { standing: 'gone', row: undefined }
   const after = await rowsAfter($, row)
   // The row is there, but what stands after it cannot be read: nothing is known of where it stands

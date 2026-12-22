@@ -59,10 +59,27 @@ export interface RulesRecord {
   missing: string[]
   /** The Bridge looks up this Row in the conversation to check whether a request carried it. */
   row?: string
+  /** The plugin's folder the Bridge was loaded from: one for each version. A version from before issue 223 names none. */
+  root?: string
 }
 
-/** How the rules message begins. */
-const RULES_MESSAGE_START = '[desktop-walkthrough] The rules of this walkthrough'
+/**
+ * How the rules message of the plugin in one folder begins.
+ *
+ * Each version has a folder of its own, and all their messages have one row name (issue 223): by this line the Bridge
+ * tells its own message from an earlier version's that a rewind left in the conversation. Called by
+ * {@link rulesMessage} and by rulesRecord.ts, when it looks the row up by its name.
+ *
+ * @param pluginRoot - The plugin's folder, absolute.
+ * @returns The first two sentences of the message: the words after the folder tell `/p/demo` from `/p/demo.v2`.
+ *
+ * @example
+ * rulesMessageStart('/p/0.21.2')
+ * // => '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /p/0.21.2. They are in force now.'
+ */
+export function rulesMessageStart(pluginRoot: string): string {
+  return `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${pluginRoot}. They are in force now.`
+}
 
 /** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
 export const RULES_FAILURE_LIMIT = 3
@@ -106,6 +123,24 @@ export function rulePath(file: RuleFile, pluginRoot: string, home: string): stri
 }
 
 /**
+ * A rule file's text with the plugin's folder written out.
+ *
+ * Claude Code fills the variable in only where it reads the text itself (the skill, when it is invoked). The Rules
+ * message reaches the agent as it is, and the folder changes with every version (issue 223). Called by register.ts's
+ * `composeRules`.
+ *
+ * @param text - The file's text.
+ * @param pluginRoot - The plugin's folder, absolute.
+ * @returns The text with every `${CLAUDE_PLUGIN_ROOT}` replaced by the folder.
+ *
+ * @example
+ * nameFolder('`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`', '/p/0.21.2') // => '`DW` is `/p/0.21.2/scripts/dw`'
+ */
+export function nameFolder(text: string, pluginRoot: string): string {
+  return text.split('${CLAUDE_PLUGIN_ROOT}').join(pluginRoot)
+}
+
+/**
  * Build the message that hands the rules over.
  *
  * Every file is in it whole, under a line that names it, between a first and a last line of the plugin's own. A
@@ -113,13 +148,14 @@ export function rulePath(file: RuleFile, pluginRoot: string, home: string): stri
  * not get and is not told that it has everything.
  *
  * @param texts - The files in the list's order, each with its text (undefined when it could not be read).
+ * @param pluginRoot - The plugin's folder, absolute: the message says which version hands it over.
  * @returns The message, the files it holds and the names of those it misses.
  *
  * @example
- * rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }]).text
+ * rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }], '/p/0.21.2').text
  * // => '[desktop-walkthrough] The rules of this walkthrough, …\n\n===== hud: references/hud.md =====\n# The HUD\n\n[desktop-walkthrough] End of the rules: 1 file.'
  */
-export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
+export function rulesMessage(texts: readonly RuleText[], pluginRoot: string): RulesMessage {
   const files: { name: string; chars: number }[] = []
   const missing: string[] = []
   const parts: string[] = []
@@ -139,7 +175,7 @@ export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
     missing.length === 0
       ? 'Every rule file is in this message: read none of them again.'
       : `${missing.length} rule ${missing.length === 1 ? 'file' : 'files'} could not be read and ${missing.length === 1 ? 'is' : 'are'} named below as missing (${missing.join(', ')}); every other rule file is in this message: read none of those again.`
-  parts.unshift(`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. ${holds}`)
+  parts.unshift(`${rulesMessageStart(pluginRoot)} ${holds}`)
   return { text: parts.join('\n\n'), files, missing }
 }
 
@@ -187,6 +223,7 @@ export function parseRulesRecord(text: string): RulesRecord | undefined {
     files: 'files' in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
     missing: 'missing' in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === 'string') : [],
     ...('row' in value && typeof value.row === 'string' ? { row: value.row } : {}),
+    ...('root' in value && typeof value.root === 'string' ? { root: value.root } : {}),
   }
 }
 
@@ -251,14 +288,19 @@ export function rulesRetryLine(plugin: string, reason: string): string {
  * The answer to a command that acts once the hand-over failed {@link RULES_FAILURE_LIMIT} times in a row: the agent
  * is told to read the rules itself, and the commands that act are run from then on.
  *
+ * It names `dw` by the loaded folder: after `/reload-plugins` the conversation's `$DW` can still be an older version's,
+ * which prints that version's rules (issue 223).
+ *
  * @param plugin - The plugin's name.
  * @param reason - Why the last hand-over failed.
+ * @param pluginRoot - The plugin's folder, absolute.
  * @returns The line.
  *
  * @example
- * rulesFailedLine('desktop-walkthrough', 'session.append denied: busy')
- * // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: busy). Run $DW rules, then $DW rules <name> for each file it lists, then go on.'
+ * rulesFailedLine('desktop-walkthrough', 'session.append denied: busy', '/p/0.21.2')
+ * // => 'desktop-walkthrough: the plugin could not hand you the rules (session.append denied: busy). Run "/p/0.21.2/scripts/dw" rules, then "/p/0.21.2/scripts/dw" rules <name> for each file it lists, then go on.'
  */
-export function rulesFailedLine(plugin: string, reason: string): string {
-  return `${plugin}: the plugin could not hand you the rules (${reason}). Run $DW rules, then $DW rules <name> for each file it lists, then go on.`
+export function rulesFailedLine(plugin: string, reason: string, pluginRoot: string): string {
+  const dw = `"${pluginRoot}/scripts/dw"`
+  return `${plugin}: the plugin could not hand you the rules (${reason}). Run ${dw} rules, then ${dw} rules <name> for each file it lists, then go on.`
 }

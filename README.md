@@ -6,18 +6,20 @@ Narrated macOS desktop walkthrough plugin for Claude Code that operates real app
 
 ## Install
 
-In Terminal, install the plugin and switch its marketplace to the checkout on this Mac. In an open Claude Code session, run `/reload-plugins` after installation.
+In Terminal, install the plugin from GitHub and turn on auto-update for its marketplace. If Claude Code reads the plugin from a folder now (`claude plugin list --json` prints `readFromFolder`), run `claude plugin marketplace remove desktop-walkthrough` first.
 
 ```sh
-claude plugin install desktop-walkthrough --marketplace ryota-murakami/desktop-walkthrough
-claude plugin marketplace add "$HOME/repository/desktop-walkthrough"
+claude plugin install desktop-walkthrough --marketplace https://github.com/ryota-murakami/desktop-walkthrough.git
+bash -c 's=~/.claude/settings.json; m=".extraKnownMarketplaces[\"desktop-walkthrough\"]"; cp -p "$s" "$s.new" && jq -e "select($m.source.source == \"git\") | $m.autoUpdate = true" "$s" > "$s.new" && mv "$s.new" "$s" || { rm -f "$s.new"; echo "auto-update was not turned on" >&2; exit 1; }'
 ```
 
-Run `/desktop-walkthrough:desktop-walkthrough` with the task. For live edits on this Mac and a check that the hooks run, see [Local Dev Linking](CLAUDE.md#local-dev-linking).
+A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/desktop-walkthrough:desktop-walkthrough` with the task.
+
+What is merged into `main` arrives under a new version. Merges that land close together can share one. `scripts/plugin-update` brings it at once, and auto-update within ten minutes of a session's first message. To try a branch or go back to an earlier version, see [The Installed Plugin](CLAUDE.md#the-installed-plugin).
 
 ## Usage
 
-SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). Update that file when a program moves.
+SessionStart runs `scripts/dw build --background` to compile the HUD and fetch the Explainer libraries, unless a HUD runs. Run `scripts/dw doctor` to check the paths in [scripts/tools](scripts/tools). When a program moves, change that file in a pull request.
 
 - **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
