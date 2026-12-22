@@ -4191,6 +4191,9 @@ explain_build() {
 #                    empty, binary, not-utf8, unread); an ok entry also names its file, lines, bytes, source
 #   files/NNNN.txt   what was read, byte for byte
 #   clones.tsv       the folder each <owner>/<repo> was found in, tried first the next time
+#   worktrees.tsv    the folder of a linked worktree of such a clone for each commit it has checked out
+#                    ("<owner>/<repo>@<commit>"): the HUD looks a link at that commit up there before the clone, and
+#                    takes the clone's file when the worktree gives none
 #   local.tsv        an explicit working copy for a linked file (--local): the last one given for it
 #   local/<origin>.tsv  the --local pairs a Note (note-<id>) or a page (page-<n>) gave, which the HUD reads first for
 #                    the links of that Note or page, so each opens the file it gave (issue 176)
@@ -4534,6 +4537,27 @@ code_remember() {
   return 0
 }
 
+# Rewrite the rows of REPO ("<owner>/<repo>") in explain/code/worktrees.tsv with the rows of the file ROWS
+# ("<owner>/<repo>@<commit>", a tab and a folder, one per line), under the code lock. The rows of other repositories
+# stay. A repository whose worktrees are gone loses its rows; nothing is made of a file that has no rows to write and
+# no row to drop. Called by code_worktrees
+code_remember_worktrees() {
+  local repo="$1" rows="$2" file="$EXPLAIN/code/worktrees.tsv"
+  [ -s "$rows" ] || [ -e "$file" ] || return 0
+  hold_lock "$EXPLAIN/.dw-code-lock" 9 2>/dev/null || return 0
+  if [ -n "${CODE_GEN:-}" ] && [ "$(code_gen)" != "$CODE_GEN" ]; then
+    release_lock 9
+    return 0
+  fi
+  if [ ! -L "$EXPLAIN/code" ] && mkdir -p "$EXPLAIN/code" 2>/dev/null && plain_or_absent "$file" && private_file "$file.part.$$"; then
+    { REPO="$repo" awk -F '\t' 'index($1, ENVIRON["REPO"] "@") != 1' "$file" 2>/dev/null; cat "$rows"; } > "$file.part.$$" \
+      && mv -f "$file.part.$$" "$file" 2>/dev/null
+  fi
+  rm -f "$file.part.$$"
+  release_lock 9
+  return 0
+}
+
 # Keep the --local pairs ORIGIN gave in explain/code/local/<origin>.tsv, in place of the ones it gave before, under the
 # code lock and only while the cache is the one the read began on (CODE_GEN). ORIGIN is note-<id> for a Note and
 # page-<n> for an Explainer page; PAIRS is a file of "<key>\t<file>" lines, and an empty one removes the table: a page
@@ -4735,13 +4759,16 @@ code_resolve_clone_commit() {
 
 # Read one file for the link (OWNER REPO REF PATH): a local clone first, gh second. Resolves REF to
 # one commit, inspects the tree entry's mode (rejecting symlinks 120000, submodules 160000 and trees
-# 040000 as not-a-file), checks size and reads the blob by its immutable OID.
+# 040000 as not-a-file), checks size and reads the blob by its immutable OID. Sets CODE_CLONE to the
+# clone that has the commit, or to nothing.
 code_read() {
   local owner="$1" repo="$2" ref="$3" path="$4" bytes="$CODE_WORK/bytes" clone commit_sha entry mode type oid size
-  CODE_STATUS=""; CODE_REASON=""; CODE_SOURCE=""; CODE_BYTES=0; CODE_LINES=0
+  CODE_STATUS=""; CODE_REASON=""; CODE_SOURCE=""; CODE_BYTES=0; CODE_LINES=0; CODE_CLONE=""
   rm -f "$bytes"
   clone=$(code_clone_of "$owner" "$repo")
   if [ -n "$clone" ] && commit_sha=$(code_resolve_clone_commit "$clone" "$ref") && [ -n "$commit_sha" ]; then
+    # The clone has the commit, whether or not it has the path: code_worktrees asks it for its worktrees
+    CODE_CLONE="$clone"
     if entry=$(code_git "$clone" ls-tree "$commit_sha" -- ":(literal)$path"); then
       if [ -z "$entry" ]; then
         if code_filtered "$clone"; then
@@ -4772,6 +4799,60 @@ code_read() {
     fi
   fi
   code_read_gh "$owner" "$repo" "$ref" "$path"
+}
+
+# Point the rows of OWNER/REPO in explain/code/worktrees.tsv at the linked worktrees of the clone code_read just read
+# from (CODE_CLONE), for a link at the full commit REF: one row for each commit a worktree has checked out
+# ("<owner>/<repo>@<commit>", a tab and the worktree's folder), so that the HUD looks a link at that commit up in the
+# worktree, whose files are that commit's, before the clone, which may be on another branch (it takes the clone's file
+# when the worktree gives none). `git worktree list --porcelain -z` is asked once for each clone in a run (the list of
+# clones asked is CODE_WORK/worktrees-run.txt), outside the code lock like every git call here; a clone it fails for
+# changes nothing. Gets no row: the clone itself, a worktree git marks prunable, a bare one, one at the commit the
+# clone has checked out (the clone serves it), and one whose folder holds a control character (it cannot be a row); of
+# two worktrees at a commit the first listed has the row. A tag or a branch has no worktree: a link to one asks for no
+# listing. Called by explain_code_run after code_read
+code_worktrees() {
+  local owner="$1" repo="$2" ref="$3" clone="${CODE_CLONE:-}" listing="$CODE_WORK/worktrees.list" rows="$CODE_WORK/worktrees.rows"
+  code_is_commit "$ref" || return 0
+  [ -n "$clone" ] || return 0
+  ! grep -Fxq -- "$clone" "$CODE_WORK/worktrees-run.txt" 2>/dev/null || return 0
+  printf '%s\n' "$clone" >> "$CODE_WORK/worktrees-run.txt"
+  code_git "$clone" worktree list --porcelain -z > "$listing" || return 0
+  perl -e '
+    use strict; use warnings; use Cwd qw(realpath);
+    my ($clone, $repo) = @ARGV;
+    local $/;
+    my $data = <STDIN>;
+    $data = "" unless defined $data;
+    # Each record is NUL-ended lines ("worktree <folder>", "HEAD <commit>", then branch, detached, bare, locked or prunable)
+    # and an empty one
+    my (@trees, $own);
+    my $here = realpath($clone);
+    $here = $clone unless defined $here;
+    for my $record (split /\0\0/, $data) {
+      my %tree;
+      for my $line (split /\0/, $record) {
+        if ($line =~ /\Aworktree (.+)\z/s) { $tree{folder} = $1 }
+        elsif ($line =~ /\AHEAD ([0-9a-f]{40})\z/) { $tree{commit} = $1 }
+        elsif ($line eq "bare") { $tree{skip} = 1 }
+        elsif ($line =~ /\Aprunable(?: |\z)/) { $tree{skip} = 1 }
+      }
+      next unless defined $tree{folder};
+      my $real = realpath($tree{folder});
+      $real = $tree{folder} unless defined $real;
+      # The clone itself keeps its own commit out of the rows
+      if ($real eq $here) { $own = $tree{commit}; next }
+      push @trees, \%tree;
+    }
+    my %seen;
+    for my $tree (@trees) {
+      my $commit = $tree->{commit};
+      next if $tree->{skip} || !defined $commit || $commit =~ /\A0+\z/;
+      next if defined $own && $commit eq $own;
+      next if $tree->{folder} =~ /[\x00-\x1f\x7f]/ || $seen{$commit}++;
+      print "$repo\@$commit\t$tree->{folder}\n";
+    }' "$clone" "$owner/$repo" < "$listing" > "$rows" || return 0
+  code_remember_worktrees "$owner/$repo" "$rows"
 }
 
 # Whether the file NAME an index entry gives is a plain regular file in explain/code/files/ (never a symlink)
@@ -4969,6 +5050,7 @@ explain_code_run() {
         continue
       fi
       code_read "$owner" "$repo" "$ref" "$path"
+      code_worktrees "$owner" "$repo" "$ref"
       if code_keep "$key"; then :; else CODE_STATUS=unread; CODE_REASON="could not be saved"; fi
       status="$CODE_STATUS"; lines="$CODE_LINES"; reason="$CODE_REASON"
     fi

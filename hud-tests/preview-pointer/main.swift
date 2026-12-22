@@ -8,8 +8,8 @@
 //   2. Check runner:   `hud-preview-pointer-check <scratch> [--captures] [--keep]`
 //      Enforces S3 guards (scratch marker, no live scratch HUD, no live walkthrough HUD, quiet
 //      settings, no running StatusHUD), verifies screen (N0) and Accessibility permission (N4),
-//      starts the inert backdrop child, starts the real HUD with no mocked seams, runs P1 to P4 and P15,
-//      and restores the clipboard, pointer position and screen before exiting.
+//      starts the inert backdrop child, starts the real HUD with no mocked pointer, clock, button or clipboard
+//      seams, runs P1 to P4, P15 and P20, and restores the clipboard, pointer position and screen before exiting.
 import AppKit
 import ApplicationServices
 
@@ -197,7 +197,8 @@ try? "{\"busy\": false}\n".write(toFile: statePath, atomically: true, encoding: 
 
 // Start the real HUD with zero mocked pointer/clock/button/clipboard/Command-C seams
 let hud = startHUD()
-// Keep VoiceOver silent and never launch external browsers during an automated run
+// Keep VoiceOver silent and never launch external browsers during an automated run. The check puts recorders in
+// the place of the openers of a page, a Note and a preview, and of the editor launcher, before its first case
 hud.speak = { _ in }
 hud.codePreviews.open = { _ in }
 

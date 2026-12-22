@@ -3,6 +3,7 @@
 // Which link, when, which rows, how large and where are plain functions in CodePreviewRules.swift;
 // the panels here hold none of those rules.
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// The preview's page (from `explainer/code.html`), beside the explainer's `vendor/` libraries.
@@ -862,20 +863,26 @@ final class CodePreviews {
     /// Opens a link in the browser. A property so that a check opens nothing.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// The apps that run, each with its bundle id and its icon, read only for an editor of the list: the editors a
-    /// preview offers come from them.
+    /// preview offers and the one a click on a code link opens come from them.
     ///
     /// Why it is a property: the preview check passes an editor of its own, as no editor runs where it runs
-    /// (the Cua VM, CI). Read by {@link CodePreviews.editorChoices} whenever a preview asks for its buttons.
+    /// (the Cua VM, CI). Read by {@link CodePreviews.editorChoices} whenever a preview asks for its buttons, and by
+    /// {@link CodePreviews.openLinkInEditor} at a click.
     var runningApps: () -> [(bundleID: String, icon: () -> NSImage?)] = {
         NSWorkspace.shared.runningApplications.compactMap { app in app.bundleIdentifier.map { ($0, { app.icon }) } }
     }
-    /// Starts an editor at a file and line, once a press on its button found the file. `unconfirmed` is true
-    /// when the local file did not show the linked code, so the line is the link's own.
+    /// Starts an editor at a file and line, once a press on its button or a click on a code link found the file,
+    /// and says whether its launcher started. False tells {@link CodePreviews.openEditor} to say on the Status bar
+    /// that the editor did not open; a launcher that starts and then fails says so itself when it ends.
     ///
-    /// Why it is a property: the preview check records the file a press opens instead of starting an editor.
-    /// Called by {@link CodePreviews.openEditor} on the main thread.
-    lazy var startEditor: (CodeEditor, String, Int, Bool) -> Void = { [weak self] editor, file, line, unconfirmed in
-        self?.launch(editor, file: file, line: line, unconfirmed: unconfirmed)
+    /// Why it is a property: the preview check records the file a press or a click opens instead of starting an
+    /// editor. Called by {@link CodePreviews.openEditor} on the main thread.
+    ///
+    /// @param editor - The editor; its app has to run and keeps its own launcher, inside its bundle.
+    /// @param file - The absolute path of the file.
+    /// @param line - The 1-based line to open it at.
+    lazy var startEditor: (CodeEditor, String, Int) -> Bool = { [weak self] editor, file, line in
+        self?.launch(editor, file: file, line: line) ?? false
     }
     /// The pasteboard the copy buttons write to: the system's clipboard.
     ///
@@ -963,12 +970,14 @@ final class CodePreviews {
         }
         explainer.onChange = { [weak self] pageLoaded in self?.explainerChanged(pageLoaded: pageLoaded) }
         explainer.onCleared = { [weak self] in self?.clearPagePreviews() }
+        explainer.openInEditor = { [weak self] url in self?.openLinkInEditor(url) ?? false }
     }
 
     /// Listen to the open Note in the same hover loop as the page.
     func attach(to note: NotePopup) {
         self.note = note
         note.onCodeLink = { [weak self] href, rect in self?.linkChanged(href: href, rect: rect, fromNote: true) }
+        note.openInEditor = { [weak self] url in self?.openLinkInEditor(url) ?? false }
         note.onNoteChange = { [weak self] in
             guard let self else { return }
             // The link and the rest waited on it belong to the Note that went: a link of the next Note starts over, also
@@ -1227,16 +1236,17 @@ final class CodePreviews {
     }
 
 
-    /// A page only supplies a GitHub link. Resolve the editor destination from dw's
-    /// private cache whenever the link opens or a button is pressed: the table of the Note or page the link was read
-    /// from first ({@link codeLocalTable}), then the last pair given, then the clones.
+    /// A page only supplies a code link. Resolve the editor destination from dw's
+    /// private cache whenever the link opens, a button is pressed or the link is clicked: the table of the Note or
+    /// page the link was read from first ({@link codeLocalTable}), then the last pair given, then the worktrees and
+    /// the clones.
     private static func localFile(_ link: CodeLink, origin: String?) -> String? {
         func table(_ name: String) -> String {
             guard let data = readPlainFile(atPath: "\(explainDir)/code/\(name).tsv", maxBytes: 4_194_304) else { return "" }
             return String(decoding: data, as: UTF8.self)
         }
         let own = origin.flatMap(codeLocalTable).map(table) ?? ""
-        return link.localFile(clones: table("clones"), local: table("local"), own: own)
+        return link.localFile(clones: table("clones"), local: table("local"), worktrees: table("worktrees"), own: own)
     }
 
     /// Where the link under the pointer was read: the open Note or the Explainer's page on screen.
@@ -1248,38 +1258,84 @@ final class CodePreviews {
         return explainer.map { "page-\($0.shown)" }
     }
 
-    /// A hover only reads the list and icons. No file goes to an editor until a press.
+    /// The editors a click or a press can open, first the one a click opens. A hover only reads the list
+    /// and icons. No file goes to an editor until a press or a click.
+    ///
+    /// An editor whose app gives no icon keeps its button, with the generic application icon: the list is made as
+    /// the one {@link codeLinkClickEditor} takes its first editor from is. The buttons are read when the preview
+    /// opens and when a table changes, and a click reads the running editors anew, so the first button and the
+    /// click name the same editor unless another editor came to the front, or started or quit, while the preview
+    /// stayed open (pinned, or under a pointer at rest).
     private func editorChoices(_ link: CodeLink, origin: String?) -> [(CodeEditor, NSImage)] {
         guard Self.localFile(link, origin: origin) != nil else { return [] }
         let apps = runningApps()
-        return CodeEditor.running(apps.map(\.bundleID), last: lastCodeEditor).compactMap { editor in
-            guard let icon = apps.first(where: { $0.bundleID == editor.bundleID })?.icon() else { return nil }
-            return (editor, icon)
+        return CodeEditor.running(apps.map(\.bundleID), last: lastCodeEditor).map { editor in
+            (editor, apps.first(where: { $0.bundleID == editor.bundleID })?.icon() ?? NSWorkspace.shared.icon(for: .applicationBundle))
         }
     }
 
+    /// What the Status bar says when an editor did not open.
+    private static func openFailure(_ editor: CodeEditor) -> String { "\(editor.name) で開けませんでした" }
+
     /// Recheck the file and linked code off the HUD thread, then hand the absolute path
-    /// to the selected running app ({@link CodePreviews.startEditor}). A stale button gets a notice.
+    /// to the selected running app ({@link CodePreviews.startEditor}). A stale button or a failed launcher gets a notice.
+    /// Called for a press on an editor button and for a click on a code link.
     private func openEditor(_ editor: CodeEditor, content: CodePreviewContent, origin: String?) {
+        let failure = Self.openFailure(editor)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let file = Self.localFile(content.link, origin: origin), FileManager.default.isReadableFile(atPath: file) else {
-                DispatchQueue.main.async { [weak self] in self?.note?.showNotice("\(editor.name) で開けませんでした") }
+                DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
                 return
             }
             let local = readPlainFile(atPath: file, maxBytes: codeFileLimit).flatMap { String(data: $0, encoding: .utf8) }
             let matched = local.flatMap { codeEditorLine(text: content.text, lines: content.link.lines, local: $0) }
             let line = matched ?? content.link.lines?.lowerBound ?? 1
             DispatchQueue.main.async { [weak self] in
-                self?.startEditor(editor, file, line, matched == nil && content.link.lines != nil)
+                guard let self else { return }
+                guard startEditor(editor, file, line) else { note?.showNotice(failure); return }
+                if matched == nil && content.link.lines != nil {
+                    note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
+                }
             }
         }
     }
 
-    /// Start the editor's own launcher at the file and line. A failed launcher gets a notice.
-    private func launch(_ editor: CodeEditor, file: String, line: Int, unconfirmed: Bool) {
-        let failure = "\(editor.name) で開けませんでした"
+    /// A click on a link of the Explainer's page or of a Note: open the file in the editor the click names,
+    /// the way that editor's button does.
+    ///
+    /// Why it exists: a click on a code link opened GitHub, and the editor was two steps away: a hover, a
+    /// wait and a press on a small icon. The surface asks first ({@link Explainer.openInEditor},
+    /// {@link NotePopup.openInEditor}); whether it is a click for an editor is {@link codeLinkClickEditor}'s
+    /// decision, from the link the page reported under the pointer ({@link CodePreviews.link}, which is
+    /// none while "explain.codePreview" is off), that link's local file, what its preview shows and the
+    /// running editors. The local file is the one its Note or page gave, when it gave one
+    /// ({@link CodePreviews.linkOrigin}), as for that link's preview. What a preview of the link would show now is
+    /// built first: with a notice in place of the code, the click opens GitHub, as that notice says. It is not
+    /// read from a preview on screen: the mouse-down of the click has closed the one that follows the pointer
+    /// ({@link CodePreviews.mouseDown}), and a pinned one shows the code of a file `dw` has just read only at the
+    /// next refresh, up to 0.25 s later. The file and its rows are read anew, as for a press.
+    ///
+    /// @param url - The URL clicked, as WebKit hands it over.
+    /// @returns True when the click went to an editor, or failed to and said so on the Status bar: the
+    ///   surface then opens nothing. False when the surface opens the URL as before.
+    func openLinkInEditor(_ url: URL) -> Bool {
+        guard let (hovered, anchor) = link else { return false }
+        let origin = linkOrigin
+        let content = Self.content(for: hovered, anchor: anchor)
+        guard let editor = codeLinkClickEditor(url: url.absoluteString, link: hovered, localFile: Self.localFile(hovered, origin: origin),
+                                               showsCode: content.notice == nil, running: runningApps().map(\.bundleID),
+                                               last: lastCodeEditor) else { return false }
+        openEditor(editor, content: content, origin: origin)
+        return true
+    }
+
+    /// Start the editor's own launcher at the file and line, and bring the editor forward.
+    ///
+    /// @returns False when the editor does not run or its launcher did not start. A launcher that starts and then
+    ///   fails gets its notice here, when it ends.
+    private func launch(_ editor: CodeEditor, file: String, line: Int) -> Bool {
         guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == editor.bundleID }),
-              !app.isTerminated, let bundle = app.bundleURL else { note?.showNotice(failure); return }
+              !app.isTerminated, let bundle = app.bundleURL else { return false }
         let task = Process()
         task.executableURL = bundle.appendingPathComponent(editor.launcher.path)
         task.arguments = editor.arguments(file: file, line: line)
@@ -1292,18 +1348,16 @@ final class CodePreviews {
         task.standardError = FileHandle.nullDevice
         task.terminationHandler = { [weak self] process in
             if process.terminationStatus != 0 {
-                DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
+                DispatchQueue.main.async { [weak self] in self?.note?.showNotice(Self.openFailure(editor)) }
             }
         }
         do {
             try task.run()
             // Some launchers reuse a hidden window without activating its app.
             app.activate(options: [])
-            if unconfirmed {
-                note?.showNotice("手元のコードと一致する位置を確認できません。リンクの \(line) 行目を開きます")
-            }
+            return true
         } catch {
-            note?.showNotice(failure)
+            return false
         }
     }
 
