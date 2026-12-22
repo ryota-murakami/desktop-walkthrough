@@ -4005,10 +4005,10 @@ else
 fi
 then_kind=""
 
-# Value: protects=issue 182: a step armed with --read does not run when 次へ comes with its card's Playground mark: the
-#   answer prints the reminder and says that the step did not run, as for a step armed again with --wait;
-#   fails_when=the hold at 次へ reads only the used mark that a message leaves (ask-playground-used), or holds a step
-#   armed again with --wait alone: the step runs right after the reminder, before the agent checked the setup;
+# Value: protects=issue 182: a Note armed with --read does not run when 次へ comes with its card's Playground mark: the
+#   answer prints the reminder and says that the step did not run, as for a Note or a Pause armed again with --wait;
+#   fails_when=the hold at 次へ reads only the used mark that a message leaves (ask-playground-used), or holds a Note or a
+#   Pause armed again with --wait alone: it runs right after the reminder, before the agent checked the setup;
 #   why_new=the cases above give the reminder only to a step armed again with --wait;
 #   seam=cmd_ask with --read, a stand-in for the step's dw, this process as the HUD: the card's mark, written as the HUD
 #   writes it, and the press in one look, the press's message missing from the inbox (as when its line could not be
@@ -4041,16 +4041,16 @@ DW_HOME="$read_mark_home" in_dw playground_mark_at_read_answer
 if [ "$code" = 0 ] && [[ "$out" == *"↩ Playground since "* ]] &&
    [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
    [ ! -e "$read_mark_home/received" ] && [ ! -e "$read_mark_home/ask-playground" ]; then
-  pass "a step armed with --read does not run when 次へ comes with its card's Playground mark"
+  pass "a Note armed with --read does not run when 次へ comes with its card's Playground mark"
 else
-  fail "a step armed with --read, 次へ with its card's Playground mark (exit $code): $out | received: $(cat "$read_mark_home/received" 2>/dev/null)"
+  fail "a Note armed with --read, 次へ with its card's Playground mark (exit $code): $out | received: $(cat "$read_mark_home/received" 2>/dev/null)"
 fi
 
 # Value: protects=issue 185: a new card that cannot keep its Note's file does not go out, and the card that stays open
-#   keeps what it had: its used Playground mark, so a step armed again on it still waits for the agent at 次へ, and its
-#   kept file;
+#   keeps what it had: its used Playground mark, so a Note or a Pause armed again on it still waits for the agent at
+#   次へ, and its kept file;
 #   fails_when=cmd_ask removes the open card's marks and kept file before it keeps the new card's: the new card fails,
-#   the open card stays on screen with neither, and 次へ runs a step armed again on it without the check of the setup
+#   the open card stays on screen with neither, and 次へ runs a Note armed again on it without the check of the setup
 #   (CodeRabbit's review of #198);
 #   why_new=in the cases above every new card goes out;
 #   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: card-a open, with
@@ -4084,17 +4084,17 @@ new_card_cannot_keep_its_file() {
   ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note "$DW_HOME/next.txt" ); first=$?
   rmdir "$DW_HOME/ask-step-file.$$"
   echo "after the new card: $(jq -r .id "$DW_HOME/ask.json" 2>/dev/null) | used: $(cat "$DW_HOME/ask-playground-used" 2>/dev/null | cut -d' ' -f1) | kept: $(cat "$DW_HOME/ask-step-file" 2>/dev/null)"
-  # Act: the agent arms the step again on the card that stayed open, and 次へ comes
+  # Act: the agent arms the Note again on the card that stayed open, and 次へ comes
   ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note "$DW_HOME/next.txt" ); second=$?
   echo "first=$first second=$second"
 }
 cannot_keep_home="$scratch/new-card-cannot-keep"
 DW_HOME="$cannot_keep_home" in_dw new_card_cannot_keep_its_file
-# Assert: the new card failed and card-a kept its mark and its file; armed again, its step did not run at 次へ
+# Assert: the new card failed and card-a kept its mark and its file; armed again, its Note did not run at 次へ
 if [[ "$out" == *"first=1 second=0"* ]] &&
    [[ "$out" == *"after the new card: card-a | used: card-a | kept: card-a $cannot_keep_home/older.txt"* ]] &&
    [[ "$out" == *"↩ Playground came first: the --then step did not run."* ]] && [ ! -e "$cannot_keep_home/received" ]; then
-  pass "a new card that cannot keep its Note's file leaves the open card its Playground mark and kept file, and a step armed again on it waits at 次へ"
+  pass "a new card that cannot keep its Note's file leaves the open card its Playground mark and kept file, and a Note armed again on it waits at 次へ"
 else
   fail "a new card that cannot keep its Note's file (exit $code): $out | received: $(cat "$cannot_keep_home/received" 2>/dev/null)"
 fi
