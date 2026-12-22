@@ -756,18 +756,19 @@ struct CodePreviewHover {
     private var candidateSince: TimeInterval = 0
     /// True once the candidate's preview was asked for: not again until the pointer left the link.
     private var hasShown = false
+    /// The link the reader pressed, until a tick finds the pointer off it: it shows no preview.
+    private var pressed: CodeLink?
     /// Where the pointer was at the previous tick.
     private var lastPoint: CGPoint?
     /// Since when the pointer has been still outside the link and the preview (nil: it is on one of them).
     private var stillSince: TimeInterval?
 
     /// The reader pressed this link: they are on their way to its file, so its preview stays away until the pointer
-    /// has left the link and comes back, whether or not the pointer rested on the link before (issue 218). Called by
-    /// {@link CodePreviews.linkChanged} for a press the page reports.
-    mutating func press(_ link: CodeLink) {
-        candidate = link
-        hasShown = true
-    }
+    /// has left the link and comes back, whether or not the pointer rested on the link before (issue 218). A preview of
+    /// the link closes at the next tick: it can have opened between the mouse-down, which closes the one that is open
+    /// ({@link CodePreviews.mouseDown}), and the page's message. Called by {@link CodePreviews.linkChanged} for a press the
+    /// page reports.
+    mutating func press(_ link: CodeLink) { pressed = link }
 
     /// One tick.
     ///
@@ -792,6 +793,8 @@ struct CodePreviewHover {
             candidate = nil
             return .none
         }
+        if let pressed, unpinned?.1 == pressed { return .closeUnpinned }
+        if link?.0 != pressed { pressed = nil }
         if let (onLink, anchor) = link {
             // Another link (or the same one again after the pointer left it): its wait starts over
             if candidate != onLink {
@@ -801,7 +804,7 @@ struct CodePreviewHover {
             }
             // A preview that shows this file with these lines is there already: no second copy
             let isShown = unpinned?.1 == onLink || pinned.contains(onLink)
-            if !hasShown, !isShown, CodePreviewTiming.milliseconds(from: candidateSince, to: now) >= Int(CodePreviewTiming.dwell * 1000) {
+            if !hasShown, !isShown, onLink != pressed, CodePreviewTiming.milliseconds(from: candidateSince, to: now) >= Int(CodePreviewTiming.dwell * 1000) {
                 hasShown = true
                 stillSince = nil
                 return .show(onLink, anchor: anchor)
