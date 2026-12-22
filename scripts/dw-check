@@ -11862,6 +11862,7 @@ function drain(queue: string[]) {
 }
 TS
   printf 'class Drain {\n  void run() {\n    synchronized (this) {\n    }\n    try (Reader in = open()) {\n    }\n  }\n}\n' > "$ws/shop/src/Drain.java"
+  printf 'class Drain\n{\n    foreach (var item in queue) {\n    }\n}\n' > "$ws/shop/src/Drain.cs"
   printf 'struct OrderView: View {\n    var body: some View {\n        OrderRow(order) {\n        }\n    }\n}\n' > "$ws/shop/src/ui/OrderView.swift"
   printf 'extension OrderView {\n    func title() -> String { "" }\n}\n' > "$ws/shop/src/ui/OrderTitle.swift"
   printf 'export {}\n' > "$ws/shop/src/ui/index.ts"
@@ -11896,7 +11897,7 @@ Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
 
 None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
 \`--force\`, \`true\`, \`256M\`, \`\$total\`, \`git push\`, \`SUM()\`, \`config.json\`,
-\`while()\`, \`if()\`, \`for()\`, \`switch()\`, \`catch()\`, \`return()\`, \`function()\`, \`async()\`, \`synchronized()\`, \`try()\`,
+\`while()\`, \`if()\`, \`for()\`, \`switch()\`, \`catch()\`, \`return()\`, \`function()\`, \`async()\`, \`synchronized()\`, \`try()\`, \`foreach()\`,
 <a href="$base/src/ui/OrderForm.tsx#L3">\`useOrder()\`</a> <!-- \`useOrder()\` -->
 
 - \`\`\`tsx
@@ -12037,13 +12038,13 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
 # What the search for those names costs, and when it ends (issue 203)
 explain_code_cases_search() {
   local ws="$cw/forms/search" at rows compiled said expected wait budget form pid i file written text
-  # Arrange: a copy of the clone with twenty classes that each declare id() and save(), and 400 lines that use the names of
+  # Arrange: a copy of the clone with a hundred classes that each declare id() and save(), and 400 lines that use the names of
   # the text
   rm -rf "$ws"
   mkdir -p "$ws"
   cp -R "$cw/work/app" "$ws/app"
   cp -R "$cw/work/shop" "$ws/shop"
-  awk 'BEGIN { print "<?php"; for (i = 1; i <= 20; i++) printf "class Row%d\n{\n    public function id()\n    {\n    }\n    public function save()\n    {\n    }\n}\n", i }' > "$ws/shop/src/rows.php"
+  awk 'BEGIN { print "<?php"; for (i = 1; i <= 100; i++) printf "class Row%d\n{\n    public function id()\n    {\n    }\n    public function save()\n    {\n    }\n}\n", i }' > "$ws/shop/src/rows.php"
   awk 'BEGIN { print "<?php"; for (i = 1; i <= 400; i++) print "        $order->save($order->id(), $request->user()->name(), $orders->get()); // create" }' > "$ws/shop/src/uses.php"
   # A call with a long body, and a built file of one line
   perl -e 'print "id(\n", "  a(b) + c,\n" x 60000, ")\n"' > "$ws/shop/src/body.js"
@@ -12066,12 +12067,12 @@ explain_code_cases_search() {
   compiled=$(grep -c '^Compiling REx' <<< "$out")
   said="$code $(names_said)"
   expected="0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
-\`\$order->id()\`: declared in 20 places
-\`\$order->save()\`: declared in 20 places"
-  if [ "$said" = "$expected" ] && [ "$rows" -ge 40 ] && [ "$rows" -lt 80 ] && [ "$compiled" -gt 0 ] && [ "$compiled" -lt 200 ]; then
+\`\$order->id()\`: declared in 100 places
+\`\$order->save()\`: declared in 100 places"
+  if [ "$said" = "$expected" ] && [ "$rows" -ge 200 ] && [ "$rows" -lt 300 ] && [ "$compiled" -gt 0 ] && [ "$compiled" -lt 200 ]; then
     pass "the search for plain names reads the lines that declare one, not the 400 that use one, and compiles no pattern for each of them"
   else
-    fail "the search for six names: git gave $rows lines (40 declare a name, 440 hold one), perl compiled $compiled patterns; said [$said] wanted [$expected]"
+    fail "the search for six names: git gave $rows lines (200 declare a name, 600 hold one), perl compiled $compiled patterns; said [$said] wanted [$expected]"
   fi
 
   # Value: protects=issue 203: the search for plain names ends at a limit of its own (DW_CODE_NAMES_WAIT), and at the end of the
