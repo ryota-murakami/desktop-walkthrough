@@ -798,6 +798,29 @@ else
   fail "plugin-update without an end$endless; with DW_PLUGIN_WAIT=5m (exit $code): $out"
 fi
 
+# Value: protects=issue 223: with the marketplace pinned to another branch (README.md's Install pins none), plugin-update
+#   names the branch it compared with, and a way to raise that branch's version; fails_when=it says main for it;
+#   why_new=every case above follows main; seam=a branch of the bare repository, first as main is, then with a merge more;
+#   no_claim=a pin to a tag
+git -C "$github" branch pinned-branch main
+# Claude Code keeps the marketplace it has when the same name is added again: it is removed first
+in_home bash -c 'claude plugin marketplace remove desktop-walkthrough && claude plugin marketplace add "$1" &&
+  claude plugin install desktop-walkthrough@desktop-walkthrough' _ https://github.com/ryota-murakami/desktop-walkthrough.git#pinned-branch > "$scratch/pin.out" 2>&1
+pinned=$(in_home DW_PLUGIN_WAIT=20 scripts/plugin-update 2>&1)
+pinned_code=$?
+git -C "$other" fetch -q origin && git -C "$other" checkout -q -B pinned-branch origin/pinned-branch &&
+  echo pinned > "$other/pinned.ts" && git -C "$other" add pinned.ts && git -C "$other" commit -qm "Add pinned" &&
+  git -C "$other" push -q origin pinned-branch && git -C "$other" checkout -q main
+out=$(in_home DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
+code=$?
+if [ "$pinned_code" = 0 ] && grep -q "^(pinned-branch at " <<< "$pinned" && [ "$code" = 1 ] &&
+  grep -q "pinned-branch holds a change" <<< "$out" && grep -q "Fix: .*scripts/plugin-version --push pinned-branch" <<< "$out" &&
+  ! grep -q "main holds" <<< "$out"; then
+  pass "plugin-update names the branch the marketplace is pinned to"
+else
+  fail "plugin-update on a pinned branch ($(tail -n 1 "$scratch/pin.out"); exit $pinned_code): $pinned; with a change on it (exit $code): $out"
+fi
+
 # Value: protects=issue 223: plugin-update never passes an old copy off as new: it fails while GitHub cannot be reached,
 #   and while Claude Code reads the plugin from a folder; one command registers the checkout again, which is the way back;
 #   fails_when=either ends with 0 or does not say what to do; seam=the bare repository moved away;

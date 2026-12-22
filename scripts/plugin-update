@@ -65,6 +65,8 @@ marketplace=$(jq -c --arg name "$plugin" 'first(.[] | select(.name == $name)) //
 clone=$(jq -r '.installLocation // empty' <<< "$marketplace")
 # The branch the marketplace is pinned to, else GitHub's default branch
 ref=$(jq -r '.ref // "HEAD"' <<< "$marketplace")
+# Its name in what the run prints
+branch=${ref/#HEAD/main}
 
 # The commit the copy was installed from, as Claude Code notes it. It stays when an update brings nothing
 installed_from() {
@@ -91,8 +93,8 @@ while :; do
     now=$(git -C "$clone" log -1 --format='%H %h %s')
     [ "${now%% *}" = "$here" ] || continue
     if [ "$compared" = 0 ] && [ -z "$changed" ]; then
-      printf '%s %s is installed: %s\n(main at %s)\nA new session runs it. An open one keeps its version until /reload-plugins.\n' \
-        "$plugin" "$(jq -r .version "$path/.claude-plugin/plugin.json")" "$path" "${now#* }"
+      printf '%s %s is installed: %s\n(%s at %s)\nA new session runs it. An open one keeps its version until /reload-plugins.\n' \
+        "$plugin" "$(jq -r .version "$path/.claude-plugin/plugin.json")" "$path" "$branch" "${now#* }"
       exit 0
     fi
     # Installed from the commit main is at, and still not the same: no newer version is on its way
@@ -100,10 +102,10 @@ while :; do
 $(head -n 20 <<< "$changed")
 Put what is worth keeping into ~/.config/desktop-walkthrough/notes.md or a pull request.
 Fix: install it again: claude plugin uninstall $id && claude plugin install $id"
-    waiting="main holds a change under the version Claude Code has already ($(jq -r .version "$clone/.claude-plugin/plugin.json")), so it did not arrive.
-Fix: look at the last run of the workflow plugin-version on GitHub, or raise the version by hand: scripts/plugin-version --push. Then run this again"
+    waiting="$branch holds a change under the version Claude Code has already ($(jq -r .version "$clone/.claude-plugin/plugin.json")), so it did not arrive.
+Fix: look at the last run of the workflow plugin-version on GitHub, or raise the version by hand: scripts/plugin-version --push $branch. Then run this again"
     if [ "$said" = 0 ]; then
-      echo "main holds a change, and its new version is not there yet: waiting for the workflow plugin-version, $limit s at most"
+      echo "$branch holds a change, and its new version is not there yet: waiting for the workflow plugin-version, $limit s at most"
       said=1
     fi
   else
