@@ -16830,14 +16830,14 @@ else
 fi
 rm -rf "$marker_home" "$marker_stub" "$marker_touched"
 
-# Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground takes the one path left with no page
-#   prepared, 次へ after a Playground press: --playground without --session ends with 2 and makes no output folder; the
+# Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground measures 次へ after a Playground
+#   press: --playground without --session ends with 2 and makes no output folder; the
 #   bench's press writes, with --press file, the HUD's whole message into the inbox and the HUD's mark for the card,
 #   and with --press click asks the press helper for Playground and waits for the HUD's mark; the card counts as waited
 #   for again only once a new live waiter names it;
 #   fails_when=the option is missing or taken without a session, the press skips or shortens the message (the agent is not
-#   told to wait and to look at the state again) or skips the mark (the prepared
-#   step then runs, and the row gets no sample), or 次へ is pressed before the agent armed the card again;
+#   told to wait and to look at the state again) or skips the mark (the run then measures a 次へ with no Playground
+#   before it), or 次へ is pressed before the agent armed the card again;
 #   seam=the bench's own press_playground and card_waits_again cut out of scripts/dw-bench, with a stand-in for the
 #   press helper; no_claim=a real session's run (the Cua VM, with a model)
 playground_out="$scratch/bench-playground-out"
@@ -16893,9 +16893,12 @@ fi
 
 # Value (pre-landing review of /gstack-ship, the order of the samples): protects=issue 80 (acceptance 7): a session run of
 #   dw-bench counts only with one hud, one first-page, one question and two 次へ, and with --playground only when the first
-#   次へ is the one not prepared; fails_when=the bench takes one sample of each 次へ row in any order: a step that ran
-#   though Playground was pressed, with a slow second page, would pass for the row's measure; why_new=the case above holds
-#   the press, not what the run measured; seam=session_samples cut out of scripts/dw-bench; no_claim=a real session's run
+#   次へ, the one after Playground, was prepared. A run that does not count names its reason; the second 次へ may be either
+#   row, as without --playground;
+#   fails_when=the bench takes one sample of each 次へ row in any order: a page after Playground that waited for the model
+#   passes for the second 次へ, whose 10 s it may well keep; or a second 次へ that was not prepared stops the bench, and
+#   its other runs are lost; why_new=the case above holds the press, not what the run measured;
+#   seam=session_samples cut out of scripts/dw-bench; no_claim=a real session's run
 sed -n '/^session_samples() {$/,/^}$/p' scripts/dw-bench > "$scratch/bench-samples"
 bench_samples=$(
   # shellcheck source=/dev/null
@@ -16903,21 +16906,57 @@ bench_samples=$(
   for playground in 1 0; do
     for rows in "next next-prepared" "next-prepared next" "next-prepared next-prepared" "next-prepared"; do
       # shellcheck disable=SC2086
-      printf '%s\t1\n' hud first-page $rows question | session_samples && echo "$playground $rows: counts" || echo "$playground $rows: does not count"
+      if said=$(printf '%s\t1\n' hud first-page $rows question | session_samples); then said=counts; fi
+      echo "$playground $rows: $said"
     done
   done
 )
-if [ "$bench_samples" = "1 next next-prepared: counts
-1 next-prepared next: does not count
-1 next-prepared next-prepared: does not count
-1 next-prepared: does not count
+if [ "$bench_samples" = "1 next next-prepared: the first 次へ, after Playground, was not prepared
+1 next-prepared next: counts
+1 next-prepared next-prepared: counts
+1 next-prepared: dw timing --tsv did not have one hud, one first-page, one question and two next samples
 0 next next-prepared: counts
 0 next-prepared next: counts
 0 next-prepared next-prepared: counts
-0 next-prepared: does not count" ]; then
-  pass "a session run of dw-bench counts with two 次へ, and with --playground only when the first one is not prepared and the second one is"
+0 next-prepared: dw timing --tsv did not have one hud, one first-page, one question and two next samples" ]; then
+  pass "a session run of dw-bench counts with two 次へ, and with --playground only when the first one, after Playground, was prepared; else it names the reason"
 else
   fail "the samples of a dw-bench session run: '$bench_samples'"
+fi
+
+# Value: protects=issue 80 (acceptance 7): the table of dw-bench --session --playground tells the 次へ after Playground
+#   from the other prepared ones: its samples stand on a line of their own, in the order of the runs. Without --playground
+#   there is no such line. The row "not prepared" has no sample when every 次へ was prepared, which is no failure;
+#   fails_when=the samples after Playground are mixed with the others (nobody can read from the table what a Playground
+#   press costs), another run's or the second 次へ's sample stands on the line, or the empty row fails the bench;
+#   seam=the table cut out of scripts/dw-bench, with the lines of two runs; no_claim=a real session's run
+bench_table_dir="$scratch/bench-table"
+mkdir -p "$bench_table_dir"
+sed -n '/^  RUNS="$runs" MODEL=/,/^  . < "$out\/bench.tsv"$/p' scripts/dw-bench > "$bench_table_dir/table"
+# <run> <row> <total> <commands> <outside> <dw> <webkit> <tools> <model>: the after-Playground 次へ of each run comes first
+printf '%s\t%s\t%s\t0\t%s\t%s\t0\t0\t0\n' \
+  run-1 hud 1000 1000 1000 run-1 first-page 900 900 900 run-1 next-prepared 540 540 540 run-1 next-prepared 360 360 360 \
+  run-1 question 800 800 800 run-2 hud 1000 1000 1000 run-2 first-page 900 900 900 run-2 next-prepared 420 420 420 \
+  run-2 next-prepared 700 700 700 run-2 question 800 800 800 > "$bench_table_dir/bench.tsv"
+bench_table() {
+  # Read by the table sourced below
+  # shellcheck disable=SC2034
+  local runs=2 reported=opus effort=max press=click playground="$1" out="$bench_table_dir"
+  # shellcheck source=/dev/null
+  source "$bench_table_dir/table"
+}
+bench_table_after=$(bench_table 1); bench_table_after_code=$?
+bench_table_plain=$(bench_table 0); bench_table_plain_code=$?
+if [ "$bench_table_after_code" = 0 ] && [ "$bench_table_plain_code" = 0 ] &&
+   [[ "$bench_table_after" == *"      samples: 0.36 0.42 0.54 0.70
+      the first 次へ of each run, after Playground: 0.54 0.42
+"* ]] && [ "$(grep -c 'after Playground' <<< "$bench_table_after")" = 1 ] &&
+   [[ "$bench_table_after" == *"not measured  次へ → the next page, not prepared (every 次へ was prepared)"* ]] &&
+   [[ "$bench_table_plain" == *"      samples: 0.36 0.42 0.54 0.70
+"* ]] && [[ "$bench_table_plain" != *"after Playground"* ]]; then
+  pass "the table of dw-bench --session --playground gives the samples of the 次へ after Playground on a line of their own"
+else
+  fail "the table of a dw-bench session: with --playground (exit $bench_table_after_code) '$bench_table_after' | without (exit $bench_table_plain_code) '$bench_table_plain'"
 fi
 
 # Value: protects=issue 80: two sessions that choose the same name both start a new record;
