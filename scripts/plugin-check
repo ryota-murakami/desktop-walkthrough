@@ -276,24 +276,6 @@ else
   fail "after 0.30.0 on one line: $one_line; after 0.30.0 beside a dependency's 2.1.0: $code:$(main_version): $out"
 fi
 
-# Value: protects=issue 223: a merge made in a clone that was behind (git pull, then a push to main) gets a version too:
-#   main as GitHub had it is that merge's second parent, and the raise before it is no version of its own;
-#   fails_when=only the first parents are looked at, so the version the merge took over from the raise passes for new and
-#   the clone's own commit never arrives; why_new=each merge above has main as its first parent, as a pull request's has;
-#   seam=a bare repository as GitHub; no_claim=a rebase, which has no merge
-new_github pulled
-merge_file hook.ts "a hook"
-plugin_version --push
-git -C "$other" checkout -q -B main origin/main && git -C "$other" reset -q --hard "$(git -C "$github" rev-parse main^)" &&
-  echo mine > "$other/mine.ts" && git -C "$other" add mine.ts && git -C "$other" commit -qm "Add mine.ts" &&
-  git -C "$other" pull -q --no-rebase --no-edit origin main && git -C "$other" push -q origin main
-plugin_version --push
-if [ "$code" = 0 ] && [ "$(main_version)" = 0.21.3 ] && [ "$(main_file mine.ts)" = mine ]; then
-  pass "a merge made in a clone that was behind main gets a version too"
-else
-  fail "a git pull's merge on main (exit $code), main at $(main_version): $out"
-fi
-
 # Value: protects=issue 223: a clone without main's whole history (a workflow that fetches one commit, or a few) never
 #   passes a merge off as a new version, and never raises main to a version it had before;
 #   fails_when=the script ends with 0 there, or raises above the versions it can see (0.21.2, while the history it lacks

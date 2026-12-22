@@ -51,12 +51,12 @@ ask_github() {
 # The version the manifest has at COMMIT
 version_at() { git show "$1:$manifest" | jq -r '.version // empty'; }
 
-# The highest version the branch had before COMMIT: of every manifest it ever had on the way to its first parent, and of
-# every raise this script made: after a git pull the branch, with its raise, is the second parent. One that cannot be read
-# (a merge broke it, a later one repaired it) had no version
+# The highest version the branch had before COMMIT: of every manifest it ever had on the way to its first parent, which in
+# a pull request's merge is the branch as it was. One that cannot be read (a merge broke it, a later one repaired it) had
+# no version
 highest_before() {
   local commit
-  { git log --first-parent --format=%H "$1^" -- "$manifest"; git log --format=%H --grep='^Raise the version to ' "$1^@"; } |
+  git log --first-parent --format=%H "$1^" -- "$manifest" |
     while read -r commit; do version_at "$commit" 2>/dev/null; done |
     grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1
 }
