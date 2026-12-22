@@ -488,6 +488,22 @@
     ]
   },
   {
+    "name": "a byte order mark before a row, which the page trims away",
+    "page": [
+      "# 合計",
+      "",
+      "```ts",
+      "const total = 4200",
+      "```",
+      "```values",
+      "source: run",
+      "\ufeff1: total = 4200",
+      "```"
+    ],
+    "problems": [],
+    "dw": "lets it pass"
+  },
+  {
     "name": "words in a list item between its code block and its values, which the page passes over",
     "page": [
       "- Add it up:",

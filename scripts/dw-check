@@ -4309,7 +4309,7 @@ if [ -f "$DW_HOME/hold" ]; then
   /bin/sleep 10
   touch "$DW_HOME/published"
 fi
-if [ -f "$DW_HOME/fail" ]; then echo "dw: no such file" >&2; exit 1; fi
+if [ -f "$DW_HOME/fail" ]; then echo "dw: no such file" >&2; exit "$(cat "$DW_HOME/fail")"; fi
 STEP
   chmod +x "$next/scripts/dw"
   # The meaning of a Pause, as dw pause wants it: a file that is there and not empty
@@ -4635,7 +4635,9 @@ PAGE
     stop) echo on > "$next/bridge/stop" ;;
     question) echo new > "$next/bridge/inbox.jsonl" ;;
     during|inbox|inbox-append|replaced-during|typing-during|owner-during) touch "$next/hold" ;;
-    failed) touch "$next/fail" ;;
+    failed) echo 1 > "$next/fail" ;;
+    # The status of a page the HUD did not confirm
+    unconfirmed) echo 3 > "$next/fail" ;;
     note-gone) rm -f "$next/next.md" ;;
     note-space-gone) rm -f "$next/My Notes/next.md" ;;
     note-txt-gone) rm -f "$next/next.txt" ;;
@@ -4696,9 +4698,14 @@ PAGE
     accepted) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two' ] && grep -q '✅ 次へ' "$next/out" ;;
     # Value: protects=a prepared step that fails by itself is said by name; fails_when=the waiter ends with the
     #   step's status alone, which reads as the card's second answer; no_claim=what the real commands print
-    failed) [ "$status" = 1 ] && grep -q '✅ 次へ' "$next/out" && grep -q 'the --then step ended with 1' "$next/out" ;;
+    failed|unconfirmed) [ "$status" = "$2" ] && grep -q '✅ 次へ' "$next/out" && grep -q "the --then step ended with $2" "$next/out" ;;
     note-heredoc) [ "$status" = 0 ] && printf '%s\n' 'one; two' '  $three' | cmp -s - "$next/input" ;;
-    explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" ;;
+    # Value: protects=issue 80: a page that 次へ runs with no Playground press ends with no word of Playground;
+    #   fails_when=take_ask_answer says "the --then step ran" after every page: the agent then checks a setup nobody touched,
+    #   one more turn after each 次へ;
+    #   why_new=the rows after a Playground press ask for the line, and no row without one looks for it;
+    #   seam=none; no_claim=what the agent does with the line
+    explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" && ! grep -q 'Playground' "$next/out" ;;
     explain-heredoc)
       [ "$status" = 0 ] && printf '%s\n' '# 合計' '' '```ts' 'const total = 1' '```' '```values' 'source: run' '1: total = 1' '```' |
         cmp -s - "$next/input" ;;
@@ -4841,7 +4848,7 @@ values_pages() {
 values_home="$scratch/values-pages"
 mkdir -p "$values_home"
 DW_HOME="$values_home" in_dw values_pages
-if [ "$out" = '30 pages' ]; then
+if [ "$out" = '31 pages' ]; then
   pass "a prepared page is refused before its card for the faults of its values blocks at column 0, in the page's own words, and never without one"
 else
   fail "the values blocks of a prepared page: $out"
@@ -4856,7 +4863,7 @@ fi
 #   seam=prepared_wait's rows of a page, with the Playground mark of the card on file before the press;
 #   no_claim=what the real dw explain does when ended (a stand-in stands in for it)
 then_kind=explain after_playground=1
-for example in "${gives_way[@]}" 'failed 1'; do
+for example in "${gives_way[@]}" 'failed 1' 'unconfirmed 3'; do
   row_out="$scratch/step-${example% *}-explain-after-playground/out"
   if prepared_wait "${example% *}" "${example#* }" && ! grep -q 'Playground came first' "$row_out" &&
      { ! grep -q '✅ 次へ' "$row_out" || grep -q '↩ Playground since ' "$row_out"; }; then
