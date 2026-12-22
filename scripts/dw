@@ -5600,9 +5600,10 @@ CODE_NAME_FORMS='
 # is not. A method that names its type itself, as in Go, stands in that one, in whatever file.
 # Declarations are lines that start with one (CODE_NAME_FORMS), so prose and a call are none; texts (*.md) and built or foreign
 # code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the text is shown
-# again. Fails when git does. Called by code_names_search
+# again. OTHERS names the linked commits these names were not looked for in ("acme/lib at v2.0"), or is empty: one of them can
+# declare a name too, and the text can mean that one. Fails when git does. Called by code_names_search
 code_names_at() {
-  local clone="$1" repo="$2" commit="$3" where="$4" again="$5" forms found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
+  local clone="$1" repo="$2" commit="$3" where="$4" again="$5" others="${6:-}" forms found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
   : > "$found"
   : > "$files"
   # Each name stands once in the pattern, however many forms name it: a page can leave hundreds
@@ -5617,7 +5618,7 @@ code_names_at() {
   fi
   ! cut -f2 "$CODE_WORK/names.tsv" | grep -Fxq file || code_git "$clone" ls-tree -r --name-only -z "$commit" > "$files" || return 1
   perl -e "$CODE_NAME_FORMS"'
-    my ($links, $found, $files, $repo, $commit, $where, $again, $rest) = @ARGV;
+    my ($links, $found, $files, $repo, $commit, $where, $again, $rest, $others) = @ARGV;
     my %linked = map { my @link = split /\t/; "$link[1]/$link[2]" eq $repo ? ($link[4] => 1) : () } rows($links, "\n");
     # Compiled here, once for each name: with the name in a match in the loop, perl compiles it again at every line whose name is
     # not the one before. A byte of a letter that is not ASCII goes on with the name (rowsが空のとき)
@@ -5686,29 +5687,37 @@ code_names_at() {
     }
     if (@said) {
       my $many = @said > 1;
-      printf "%s: %d name%s of %s %s plain inline code, not %s. Show the %s with %s as a link:\n", $where, scalar @said, $many ? "s" : "", $repo,
-        $many ? "are" : "is", $many ? "code links" : "a code link", $again, $many ? "each" : "it";
+      printf "%s: %d name%s of %s %s plain inline code, not %s. Show the %s with %s as a link%s:\n", $where, scalar @said, $many ? "s" : "", $repo,
+        $many ? "are" : "is", $many ? "code links" : "a code link", $again, $many ? "each" : "it",
+        $others eq "" ? "" : " (not looked for in $others, which the text links too: link the one you mean)";
       print "  - $_\n" for @said;
     }
     open my $out, ">", $rest or exit 1;
     print $out join("\t", $_->{written}, $_->{kind}, $_->{name}, join("/", @{$_->{types}}) || "-", $_->{first}, $_->{last}), "\n" for @left;
-    close $out or exit 1;' "$CODE_WORK/names.tsv" "$CODE_WORK/links.tsv" "$found" "$files" "$repo" "$commit" "$where" "$again" "$CODE_WORK/names.left" \
+    close $out or exit 1;' "$CODE_WORK/names.tsv" "$CODE_WORK/links.tsv" "$found" "$files" "$repo" "$commit" "$where" "$again" "$CODE_WORK/names.left" "$others" \
     && mv -f "$CODE_WORK/names.left" "$CODE_WORK/names.tsv"
 }
 
 # Look for the names of $CODE_WORK/names.tsv in each repository the text links code of, at the commits it links; for a text with
 # no code link in the one of MARKED, the file whose lines a Note marks (dw note --code), else the one dw runs in, both at the
-# commit that is checked out. Only a clone on this Mac is searched. WHERE and AGAIN are code_names_at's, which prints the report.
-# Fails when git does. Called by code_names, which ends it at its limit
+# commit that is checked out. Only a clone on this Mac is searched, and a name one commit declares is not looked for in the next:
+# the search has no time for more, and its report says which commits were not asked. WHERE and AGAIN are code_names_at's, which
+# prints the report. Fails when git does. Called by code_names, which ends it at its limit
 code_names_search() {
-  local where="$1" again="$2" marked="$3" owner repo ref clone commit url folder=.
+  local where="$1" again="$2" marked="$3" owner repo ref clone commit others url folder=.
   if [ -s "$CODE_WORK/links.tsv" ]; then
     cut -f2-4 "$CODE_WORK/links.tsv" | awk '!seen[$0]++' > "$CODE_WORK/names.commits"
+    : > "$CODE_WORK/names.asked"
     while IFS=$'\t' read -r -u 3 owner repo ref; do
       [ -s "$CODE_WORK/names.tsv" ] || return 0
       clone=$(code_clone_of "$owner" "$repo")
       { [ -n "$clone" ] && commit=$(code_resolve_clone_commit "$clone" "$ref") && [ -n "$commit" ]; } || continue
-      code_names_at "$clone" "$owner/$repo" "$commit" "$where" "$again" || return 1
+      printf '%s\t%s\t%s\n' "$owner" "$repo" "$ref" >> "$CODE_WORK/names.asked"
+      others=$(awk -F '\t' '
+        FNR == NR { asked[$0]; next }
+        !($0 in asked) { printf "%s%s/%s at %s", (count++ ? ", " : ""), $1, $2, (length($3) == 40 ? substr($3, 1, 7) : $3) }' \
+        "$CODE_WORK/names.asked" "$CODE_WORK/names.commits")
+      code_names_at "$clone" "$owner/$repo" "$commit" "$where" "$again" "$others" || return 1
     done 3< "$CODE_WORK/names.commits"
     return 0
   fi

@@ -13422,7 +13422,7 @@ names_said() { awk '/: names left as plain inline code were not looked for/ { pr
 
 # The names a Note or a page leaves as plain inline code though the repository declares them (issue 203)
 explain_code_cases_names() {
-  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown said remembered expected none="none" elsewhere silent unknown repeated kept_id apart
+  local ws="$cw/forms/names" at base later first again linked spreadsheet marked page rebuilt shown said remembered expected none="none" elsewhere silent unknown repeated kept_id apart
   # Arrange: copies of the clone and of the repository beside it, with one more commit: the declarations the texts below name
   rm -rf "$ws"
   mkdir -p "$ws"
@@ -13550,13 +13550,15 @@ TS
   #   another file, one after a type that ended inside its own, one that stands beside its type (Go), a file, a file with its
   #   lines, also a name that is a link elsewhere in the text; a name several places declare gets the one in its class, or in a
   #   file the text links, else their number; of several linked commits the first that declares a name gives it, past a linked
-  #   repository with no clone here. Not named: a framework's class, its method though a class here has one of that name, a
+  #   repository with no clone here, and the report says which linked commits were not asked for the name, as the text may mean
+  #   the one there. Not named: a framework's class, its method though a class here has one of that name, a
   #   method of a type that another type in its file declares, a function that is only called here, a longer name that starts
   #   with it, a product, a class only a text or a comment holds, a word of the language ("while (…) {" declares nothing), a
   #   flag, a value, a variable, a command, and what stands in a link, a comment or a fenced block; the exit status stays;
   #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), also once the search
   #   met a linked repository it cannot search, the report names what has no declaration to link (it is ignored after a few
-  #   times), gives a wrong line, or takes a file for two because of its built copy; or dw note fails because of it; why_new=dw
+  #   times), gives a wrong line, takes a file for two because of its built copy, or gives a link as the only one there is
+  #   while a linked commit was not asked, or says so of one that was; or dw note fails because of it; why_new=dw
   #   reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on a scratch
   #   clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a dependency),
   #   and that the agent acts on the report (the skill-eval question names-report-relinks)
@@ -13586,8 +13588,9 @@ NAMES_TEXT
   printf '[`OrderExport`](%s/src/Export/OrderExport.php#L4) builds [the `rows()`](%s/src/Export/OrderExport.php#L6) for [`XlsxWriter.php`](%s/src/Xlsx/XlsxWriter.php).\n' "$base" "$base" "$base" > "$cw/linked.md"
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/linked.md"
   linked="$code $(names_said)"
+  later=$(gitx -C "$ws/shop" commit-tree "$at^{tree}" -p "$at" -m later)
   printf '[before](https://github.com/acme/shop/blob/%s/src/a.ts), [history](%s/docs/history.md), [later](https://github.com/acme/shop/blob/%s/docs/history.md): `authorize()` is asked, `rows()` read.\n' \
-    "$commit" "$base" "$(gitx -C "$ws/shop" commit-tree "$at^{tree}" -p "$at" -m later)" > "$cw/again.md"
+    "$commit" "$base" "$later" > "$cw/again.md"
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
   again="$code $(names_said)"
   # A text that links a repository with no clone on this Mac (acme/lib, whose code gh gives) before the clone's
@@ -13622,10 +13625,10 @@ NAMES_TEXT
 [\`OrderTag.title()\`]($base/src/ui/titles.kt#L1)
 [\`OrderBox.empty()\`]($base/src/box.rb#L4)"
   if [ "$first" = "$expected" ] && [ "$linked" = "0 $none" ] \
-    && [ "$again" = "0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+    && [ "$again" = "0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link (not looked for in acme/shop at ${later:0:7}, which the text links too: link the one you mean):
 \`authorize()\`: declared in 2 places
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)" ] \
-    && [ "$apart" = "0 note: 1 name of acme/shop is plain inline code, not a code link. Show the text again with it as a link:
+    && [ "$apart" = "0 note: 1 name of acme/shop is plain inline code, not a code link. Show the text again with it as a link (not looked for in acme/lib at v2.0, which the text links too: link the one you mean):
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)" ]; then
     pass "dw note names what the linked repository declares and the text leaves as plain inline code, each as the link to write, and nothing else"
   else
