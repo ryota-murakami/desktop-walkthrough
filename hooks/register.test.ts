@@ -5543,20 +5543,27 @@ test('a Bridge of another version hands its own rules over, a reloaded one of th
   expect(h.ran).toEqual(['$DW start --name demo', '$DW front w-42'])
 })
 
-// Value: protects=issue 223: after an update, a rewind to a point before this version's Rules message leaves an older
-//   version's message in the conversation, and the agent is handed this version's rules again;
-//   fails_when=the older message, which has the same name, passes for this version's, so the agent goes on with the older
-//   manual and dw under this Bridge; why_new=the rewind of the case below leaves no message at all;
+// Value: protects=issue 223: after an update, a rewind to a point before this version's Rules message leaves another
+//   version's message as the last one in the conversation, and the agent is handed this version's rules again;
+//   fails_when=the other message, which has the same name, passes for this version's, or this version's own message from
+//   before the other one does (a version that was left and came back), so the agent goes on with the other manual and dw
+//   under this Bridge; why_new=the rewind of the case below leaves no message at all;
 //   seam=the Bridge's own turn.start hook; the conversation the Bridge asks about its row is the test's bottom hook;
 //   no_claim=that the engine leaves a cut row out of that read (its documentation says so)
-test("after a rewind an earlier version's rules in the conversation do not pass for this version's", async ($, on) => {
-  // Arrange: a walkthrough whose rules this version handed over; an older version's message stands before them
+test("after a rewind another version's rules in the conversation do not pass for this version's", async ($, on) => {
+  // Arrange: a walkthrough whose rules this version handed over a second time, after another version's
   const h = await setupBridgeHarness($, on)
   writeRuleFiles(h)
 
-  // Act: the rewind cuts the conversation after the older message, and the next turn begins
+  // Act: the rewind cuts the conversation after the other version's message, and the next turn begins
   h.conversation.length = 0
   h.conversation.push(
+    {
+      uuid: 'row-of-the-first-time',
+      name: 'desktop-walkthrough.rules',
+      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}.`,
+      isWaiting: false,
+    },
     {
       uuid: 'row-of-0.21.1',
       name: 'desktop-walkthrough.rules',

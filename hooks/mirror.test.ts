@@ -647,7 +647,8 @@ test('an unknown word in the effort file sends a walkthrough step at medium', ()
 //   no_claim=how the terminal draws the Rules row itself (the Bridge appends it under its own name)
 test('a question that quotes the Rules message stays in the Mirror as a human Prompt', () => {
   // Arrange
-  const text = '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. What does this line mean?'
+  const text =
+    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /plugins/desktop-walkthrough/0.21.2. What does this line mean?'
 
   // Act
   const row = buildRow('question', {

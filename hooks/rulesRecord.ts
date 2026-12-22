@@ -132,18 +132,20 @@ async function rowStanding(
     const after = await rowsAfter($, record.row)
     if (after !== undefined) return { standing: after > 0 ? 'carried' : 'waiting', row: record.row }
   }
-  // The id names nothing any more: the row is found by its name, or it is gone. After a rewind the conversation can
-  // still hold another version's message under that name, with that version's manual and dw: it does not count
-  let named: readonly { uuid?: string }[] | undefined
+  // The id names nothing any more: the row is found by its name, or it is gone
+  let named: readonly { uuid?: string; text: string }[] | undefined
   try {
     const rows = await $.session.messages({ name: RULES_ROW })
-    named = Array.isArray(rows) ? rows.filter((row) => row.text.startsWith(rulesMessageStart($.plugin.root))) : undefined
+    named = Array.isArray(rows) ? rows : undefined
   } catch {
     named = undefined
   }
   // Neither read was answered: nothing is known, and nothing is forgotten for it
   if (named === undefined) return { standing: 'unknown', row: record.row }
-  const row = named.at(-1)?.uuid
+  // After a rewind the last one can be another version's, with that version's manual and dw: it does not count, and
+  // neither does one of this version's before it
+  const last = named.at(-1)
+  const row = last?.text.startsWith(rulesMessageStart($.plugin.root)) ? last.uuid : undefined
   if (row === undefined) return { standing: 'gone', row: undefined }
   const after = await rowsAfter($, row)
   // The row is there, but what stands after it cannot be read: nothing is known of where it stands

@@ -17397,7 +17397,7 @@ const texts = list.map(file => {
   const path = rulePath(file, process.cwd(), process.env.HOME)
   return { file, text: existsSync(path) ? readFileSync(path, 'utf8') : undefined }
 })
-const { files, missing } = rulesMessage(texts)
+const { files, missing } = rulesMessage(texts, process.cwd())
 // Walk the actual message in order, putting the unavailable files back in their slots.
 for (const { file } of texts) {
   if (missing[0] === file.name) console.log(missing.shift(), 'missing')
@@ -21101,9 +21101,9 @@ else
 fi
 
 # Value: protects=issue 101: the manual's evaluation gives its model what a walkthrough's agent has: the rules
-#   message built from the copy's own list by its own hooks/rules.ts, and no tool;
-#   for a question about what happens before dw start, SKILL.md alone;
-#   fails_when=a question misses a rule file, a question
+#   message built from the copy's own list by its own hooks/rules.ts, with the copy's folder where the Bridge names the
+#   plugin's (issue 223), and no tool; for a question about what happens before dw start, SKILL.md alone;
+#   fails_when=a question misses a rule file, the message names no folder or leaves the variable for it, a question
 #   marked before_start is given the rule files, the model is given tools to read files with, the result file
 #   does not say how the model was given the manual, or a claude that ends without reading its input ends the whole
 #   run with nothing saved (the write into its closed pipe is an error nobody took);
@@ -21117,7 +21117,7 @@ if node --input-type=module -e 'await import(process.argv[1])' "$PWD/hooks/rules
   mkdir -p "$handed/skill/scripts" "$handed/skill/hooks" "$handed/skill/references" "$handed/bin" "$handed/calls" "$handed/home"
   cp hooks/rules.ts "$handed/skill/hooks/"
   printf '%s\n' 'skill SKILL.md' 'for-claude references/claude.md' > "$handed/skill/scripts/rules"
-  printf '# The manual\n' > "$handed/skill/SKILL.md"
+  printf '# The manual\n`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`\n' > "$handed/skill/SKILL.md"
   printf 'RULE-FOR-CLAUDE\n' > "$handed/skill/references/claude.md"
   cat > "$scratch/eval-root/fixtures/skill-evals/tasks.json" <<'EOF'
 [{"id": "a-claude", "prompt": "QUESTION-ONE", "must": ["."]},
@@ -21139,6 +21139,7 @@ EOF
     if grep -q 'RULE-FOR-CLAUDE' "$file"; then got="$got claude"; fi
     if grep -q '^# The manual' "$file"; then got="$got manual"; fi
     if grep -q '^===== ' "$file"; then got="$got rule-files"; fi
+    if grep -qF "by the plugin in $handed/skill." "$file" && grep -qxF "\`DW\` is \`$handed/skill/scripts/dw\`" "$file"; then got="$got its-folder"; fi
     # --tools is followed by an empty argument when the model gets no tool
     got="$got $(awk '/^ARG:--tools$/ { getline; print ($0 == "ARG:" ? "no-tools" : "tools") }' "$file")"
     printf '%s' "${got# }"
@@ -21158,7 +21159,7 @@ EOF
   # Assert
   if [ "$handed_run" = "1/1	a-claude
 1/1	c-before
-exit 0" ] && [ "$handed_given" = "claude manual rule-files no-tools | manual no-tools" ] \
+exit 0" ] && [ "$handed_given" = "claude manual rule-files its-folder no-tools | manual no-tools" ] \
     && [ "$handed_mode" = handed ] && [ "$handed_deaf" = "1/1	a-claude
 exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
     pass "skill-eval.mjs run gives its model the Claude Code rules message and no tool, SKILL.md alone for a question about what happens before dw start, and saves its results when a claude ends without reading"

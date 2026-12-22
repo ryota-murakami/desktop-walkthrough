@@ -166,10 +166,13 @@ async function handedTexts(skillDir) {
     process.exit(1)
   }
   const list = rules.parseRulesList(listed)
-  const message = rules.rulesMessage(list.map((file) => {
+  // The Bridge writes the plugin's folder into each text; one from before issue 223 left the variable in it
+  const nameFolder = rules.nameFolder ?? ((text) => text)
+  const texts = list.map((file) => {
     const at = rules.rulePath(file, skillDir, os.homedir())
-    return { file, text: existsSync(at) ? readFileSync(at, 'utf8') : undefined }
-  })).text
+    return { file, text: existsSync(at) ? nameFolder(readFileSync(at, 'utf8'), skillDir) : undefined }
+  })
+  const message = rules.rulesMessage(texts, skillDir).text
   const manual = `The skill's manual (SKILL.md), which you have before \`dw start\` has run:\n\n${readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')}`
   return (task) => (task.before_start ? manual : message)
 }
