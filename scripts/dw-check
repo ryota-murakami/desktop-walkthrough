@@ -3541,10 +3541,11 @@ if [ -e "$DW_HOME/read-input" ]; then
   touch "$DW_HOME/published"
 fi
 if [ -f "$DW_HOME/hold" ]; then
-  # A slow backend can ignore TERM. It must never get as far as publishing after Stop.
+  # A slow backend can ignore TERM. It must never get as far as publishing after Stop. The 10 s are no measure of speed:
+  # no slow Mac ends the step that late, and a step that runs on does publish (issue 222)
   trap '' TERM
   echo "$$" > "$DW_HOME/backend"
-  /bin/sleep 1
+  /bin/sleep 10
   touch "$DW_HOME/published"
 fi
 if [ -f "$DW_HOME/fail" ]; then echo "dw: no such file" >&2; exit 1; fi
@@ -3955,7 +3956,8 @@ NOTE
       # is its group, which holds the sleep
       if [ -s "$next/backend" ] && read -r backend < "$next/backend" && [ -n "$group" ] &&
         ! kill -0 "$backend" 2>/dev/null && ! kill -0 -- "-$group" 2>/dev/null &&
-        [ "$status" = "$2" ] && [ ! -f "$next/published" ] && [ "$elapsed" -le 500 ]; then # gstack-timing-ok: issue 80's own limit for Stop, a message, typing and a new card
+        [ "$status" = "$2" ] && [ ! -f "$next/published" ] &&
+        { [ -n "${then_kind:-}" ] || [ "$elapsed" -le 500 ]; }; then # gstack-timing-ok: issue 80's own limit for Stop, a message, typing and a new card, in the rows of a Note
         return 0
       fi
       echo "$action took ${elapsed}ms, exit $status, step's group: $([ -z "$group" ] && echo unread ||
@@ -3988,7 +3990,9 @@ done
 #   branch): a page or a Pause runs after what it should give way to;
 #   why_new=the rows above arm a Note for every one of these;
 #   seam=prepared_wait's rows with the words of a page (a file) and of a Pause (a session, a place, a meaning file);
-#   no_claim=what the real dw explain and dw pause do when ended (the stand-in step stands in for both)
+#   no_claim=what the real dw explain and dw pause do when ended (the stand-in step stands in for both), and how soon
+#   they end: one code ends every kind, the rows of a Note hold issue 80's 500 ms for it, and these rows would fail on a
+#   slow Mac for the time alone (issue 222)
 for then_kind in explain pause; do
   for example in 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' 'replaced-during 77' \
     'typing-during 75'; do
@@ -4285,17 +4289,17 @@ fi
 #   for a Note, a page and a Pause alike (issue 197);
 #   why_new=every case above ends the wait by Stop, a message, typing or a new card, and the wait itself then ends the
 #   step;
-#   seam=a real dw wait-user --then with a stand-in for the step's dw that notes its process, sleeps a second and then
+#   seam=a real dw wait-user --then with a stand-in for the step's dw that notes its process, sleeps 10 s and then
 #   writes; the press written as the HUD writes it; the wait ended by KILL once the step runs;
-#   no_claim=a request an IDE got before the end (the end takes nothing back)
+#   no_claim=a request an IDE got before the end (the end takes nothing back), and how soon the group ends
 step_after_killed_wait() {
   local next="$scratch/killed-wait${then_kind:+-$then_kind}" waiter group="" i gone=no step group_state wait_state
-  # Arrange: this process is the HUD; the step (of the kind the loop below names, issue 197) notes its process, waits a
-  # second, then writes
+  # Arrange: this process is the HUD; the step (of the kind the loop below names, issue 197) notes its process, waits
+  # 10 s, then writes
   mkdir -p "$next"/{bridge,scripts}
   printf '%s\n' "$$" > "$next/hud.pid"
   echo first > "$next/bridge/watch.gen"
-  printf '%s\n' '#!/bin/bash' 'echo "$$" > "$DW_HOME/step"' '/bin/sleep 1' 'touch "$DW_HOME/published"' > "$next/scripts/dw"
+  printf '%s\n' '#!/bin/bash' 'echo "$$" > "$DW_HOME/step"' '/bin/sleep 10' 'touch "$DW_HOME/published"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
   ln -s "$PWD/scripts/tools" "$next/scripts/tools"
   then_step_words "$next"
@@ -4322,9 +4326,10 @@ step_after_killed_wait() {
   # Act: the wait is ended by KILL while its step runs
   kill -KILL "$waiter" 2>/dev/null
   wait "$waiter" 2>/dev/null
-  # Assert: the step's group is gone within 500 ms, and the step never wrote. Once the group is gone no process of the
-  # step is left to write
-  for ((i = 0; i < 25; i++)); do
+  # Assert: the step's group is gone, and the step never wrote: once the group is gone no process of the step is left to
+  # write. The look's 15 s only bound the wait for a group that does not end, and are no measure of speed (issue 222): a
+  # step that runs on writes 10 s after its start, and its mark fails the case
+  for ((i = 0; i < 750; i++)); do
     if [ -n "$group" ] && ! kill -0 -- "-$group" 2>/dev/null; then gone=yes; break; fi
     /bin/sleep 0.02
   done
@@ -4502,7 +4507,8 @@ fi
 #   why_new=the cases above keep the wall clock as it is;
 #   seam=a real dw wait-user --then; a module that every perl of the case loads (PERL5OPT) sets main::time, the clock of
 #   -MTime::HiRes=time, an hour back from its second read in a process on; a stand-in step in Perl that ignores TERM
-#   and runs until it is KILLed; the press written as the HUD writes it; 5 s bound each wait for an end;
+#   and runs until it is KILLed; the press written as the HUD writes it; 15 s bound each wait for an end and are no
+#   measure of speed (issue 222);
 #   no_claim=a clock that steps forward (the KILL then comes at once: the same clock reading guards it)
 mkdir -p "$scratch/clock-back"
 cat > "$scratch/clock-back/DwCheckClockBack.pm" <<'PM'
@@ -4541,8 +4547,8 @@ step_with_the_clock_set_back() {
   fi
   # Act: Stop, or the wait ended by KILL
   if [ "$end" = stop ]; then echo on > "$next/bridge/stop"; else kill -KILL "$waiter" 2>/dev/null; fi
-  # Assert: within 5 s the wait has ended (after Stop) and the step's group is gone
-  for ((i = 0; i < 250; i++)); do
+  # Assert: the wait has ended (after Stop) and the step's group is gone, looked at for 15 s at most
+  for ((i = 0; i < 750; i++)); do
     if ! kill -0 "$waiter" 2>/dev/null && ! kill -0 -- "-$group" 2>/dev/null; then gone=yes; break; fi
     /bin/sleep 0.02
   done
@@ -4570,7 +4576,8 @@ done
 #   why_new=the cases of code_limited run it outside a prepared step, where go_checks gives it 2 s;
 #   seam=a real dw wait-user --then whose stand-in step runs dw's own code_limited (cut out of scripts/dw) with a command
 #   in Perl that ignores TERM, notes its process and runs until it is KILLed; the press written as the HUD writes it;
-#   then Stop, or the wait ended by KILL; 3 s bound the wait for the command's end;
+#   then Stop, or the wait ended by KILL; 15 s bound the wait for the command's end and are no measure of speed (issue
+#   222);
 #   no_claim=git and gh themselves, which end at TERM
 step_with_a_limited_command() {
   local end="$1" next="$scratch/limited-in-step-$1" waiter group="" i limited_pid="" gone=no
@@ -4599,8 +4606,8 @@ step_with_a_limited_command() {
   fi
   # Act: Stop, or the wait ended by KILL
   if [ "$end" = stop ]; then echo on > "$next/bridge/stop"; else kill -KILL "$waiter" 2>/dev/null; fi
-  # Assert: the command is gone within 3 s
-  for ((i = 0; i < 150; i++)); do
+  # Assert: the command is gone, looked at for 15 s at most
+  for ((i = 0; i < 750; i++)); do
     if ! kill -0 "$limited_pid" 2>/dev/null; then gone=yes; break; fi
     /bin/sleep 0.02
   done
@@ -4661,8 +4668,9 @@ step_with_a_timed_out_command() {
   # started is not running now (gone, or ended and not yet reaped)
   read -r child < "$next/child" 2>/dev/null
   read -r limited < "$next/limited" 2>/dev/null
-  # Read for up to 0.5 s: the KILL code_limited sent as it ended (ignores-term) can still be on its way
-  for ((i = 0; i < 25; i++)); do
+  # Read for 10 s at most: the KILL code_limited sent as it ended (ignores-term) can still be on its way, and a child
+  # that was left runs for 30 s
+  for ((i = 0; i < 500; i++)); do
     [ -z "$child" ] || state=$(ps -o stat= -p "$child" 2>/dev/null | tr -d ' ')
     { [ -z "$state" ] || [[ "$state" == Z* ]]; } && break
     /bin/sleep 0.02
