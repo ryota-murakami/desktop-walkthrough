@@ -14,6 +14,10 @@ _Avoid_: the process, the engine, the real one
 One guided tour of a piece of work, performed by a Session's agent for one user, from its start to a pause or its end.
 _Avoid_: demo, tour
 
+**Diff Walkthrough**:
+A Walkthrough of one pull request: the agent uses the app, and beside it the user sees the diff of each file the current action uses, with a count of the files shown so far.
+_Avoid_: PR tour, diff review (nobody approves a file in it)
+
 **Demonstration**:
 The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
 
