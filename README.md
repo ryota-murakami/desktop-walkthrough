@@ -10,7 +10,7 @@ In Terminal, install the plugin from GitHub and turn on auto-update for its mark
 
 ```sh
 claude plugin install desktop-walkthrough --marketplace https://github.com/ryota-murakami/desktop-walkthrough.git
-(umask 077; s=~/.claude/settings.json; jq '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate = true' "$s" > "$s.new" && cat "$s.new" > "$s"; rm -f "$s.new")
+bash -c 'umask 077; s=~/.claude/settings.json; jq ".extraKnownMarketplaces[\"desktop-walkthrough\"].autoUpdate = true" "$s" > "$s.new" && cat "$s.new" > "$s"; rm -f "$s.new"'
 ```
 
 A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/desktop-walkthrough:desktop-walkthrough` with the task.
