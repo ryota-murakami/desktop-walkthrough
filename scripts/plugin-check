@@ -367,15 +367,17 @@ else
   fail "a session beside a checkout on another branch: loaded '$loaded', dw '$skill_dw', calls '$(cut -c1-160 <<< "$calls")'"
 fi
 
-# The older version's dw, run as the session that owns the walkthrough: with the system's own programs and the stand-ins
+# The dw of the version in FOLDER, run with the rest as arguments by the session SESSION: with the system's own programs
+# and the stand-ins
 walk() {
+  local folder="$1" session_id="$2"
+  shift 2
   env -i PATH="$scratch/walk-bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
-    DW_TOOLS="$old/scripts/test-tools" CLAUDE_CODE_SESSION_ID=plugin-check-walk CLAUDE_PID=$$ "$old/scripts/dw" "$@"
+    DW_TOOLS="$folder/scripts/test-tools" CLAUDE_CODE_SESSION_ID="$session_id" CLAUDE_PID=$$ "$folder/scripts/dw" "$@"
 }
 # The HUD's stand-in: until it is told to quit it says that it lives, and that the newest page rendered, as the HUD does.
-# Its digest says that it was built from the older version's sources: no build starts for it, and no real HUD ever
-mkdir -p "$state/bin"
-cat > "$state/bin/StatusHUD" <<'HUD'
+# A walkthrough's swiftc puts it where the program goes, so dw builds, names and starts it as its own
+cat > "$scratch/hud" <<'HUD'
 #!/bin/bash
 echo $$ > "$1/hud.pid"
 until [ -e "$1/quit" ]; do
@@ -390,17 +392,25 @@ until [ -e "$1/quit" ]; do
 done
 rm -f "$1/hud.pid" "$1/quit"
 HUD
-chmod +x "$state/bin/StatusHUD"
-sed '/^case "\${1:-}" in$/,$d' "$old/scripts/dw" > "$scratch/dw-functions"
-env -i PATH="$scratch/walk-bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" DW_SKILL_DIR="$old" DW_TOOLS="$old/scripts/test-tools" \
-  bash -c 'source "$1"; hud_sources_digest' _ "$scratch/dw-functions" > "$state/bin/StatusHUD.sources"
-cp "$state/bin/StatusHUD" "$scratch/hud-before"
-walk go during-the-update > "$scratch/walk-go.out" 2>&1
+cat > "$scratch/walk-bin/swiftc" <<COMPILER
+#!/bin/bash
+echo "swiftc \$*" >> "$scratch/calls.log"
+while [ "\$1" != -o ]; do shift; done
+cp "$scratch/hud" "\$2" && chmod +x "\$2"
+COMPILER
+# The real compiler would build the real HUD, and dw would start it on this Mac's screen: no walkthrough without the stand-in
+compiler=$(env -i PATH="$scratch/walk-bin:/usr/bin:/bin" HOME="$home" bash -c 'source "$1"; echo "$SWIFTC_BIN"' _ "$old/scripts/test-tools" 2>/dev/null)
+if [ "$compiler" != "$scratch/walk-bin/swiftc" ]; then
+  fail "the walkthroughs were not run: dw would build the HUD with '$compiler'"
+  finish
+fi
+walk "$old" older go during-the-update > "$scratch/walk-go.out" 2>&1
 started=$?
+cp "$state/bin/StatusHUD.sources" "$scratch/hud-before" 2>/dev/null
 
 # A pull request that changes the manual and the HUD is merged on GitHub
 git -C "$other" checkout -q -b newer && printf '\nNEW-MANUAL-WORD\n' >> "$other/SKILL.md" &&
-  printf '\n// A newer HUD\n' >> "$other/hud/main.swift" && git -C "$other" commit -qam "Change the manual and the HUD" &&
+  printf '\n// A newer HUD\n' >> "$other/hud/main.swift" && echo '<!-- A newer page -->' >> "$other/packages/mirror/dist/index.html" && git -C "$other" commit -qam "Change the manual and the HUD" &&
   git -C "$other" checkout -q main && git -C "$other" merge -q --no-ff -m "Merge pull request: newer" newer &&
   git -C "$other" push -q origin main
 
@@ -445,31 +455,61 @@ fi
 #   the case beside the checkout holds; seam=stand-ins for the HUD, swiftc and curl; no_claim=a real HUD
 session during-the-walkthrough "$home/project"
 if [ "$started" = 0 ] && [ "$loaded" = "$new" ] && ! grep -qE '^(swiftc|curl) ' <<< "$calls" &&
-  cmp -s "$scratch/hud-before" "$state/bin/StatusHUD" && kill -0 "$(cat "$state/hud.pid" 2>/dev/null)" 2>/dev/null; then
+  cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" && kill -0 "$(cat "$state/hud.pid" 2>/dev/null)" 2>/dev/null; then
   pass "a session of the new version prepares nothing under a walkthrough of the older one"
 else
   fail "a new session during the walkthrough (its start: $started, $(tail -n 2 "$scratch/walk-go.out" | tr '\n' ' ')): loaded '$loaded', calls '$(cut -c1-160 <<< "$calls")'"
 fi
+
+# A section, a page and the end of the walkthrough RECORD, by the session SESSION with the dw in FOLDER. Sets went (the
+# three exit statuses, the owner at the end and what is left of the walkthrough after it)
+go_on() {
+  local folder="$1" session_id="$2" record="$3" owner statuses
+  printf '# %s\n\nThis page is of %s.\n' "$record" "$session_id" > "$scratch/page.md"
+  walk "$folder" "$session_id" step "$record" > "$scratch/walk-step.out" 2>&1
+  statuses=$?
+  walk "$folder" "$session_id" explain "$scratch/page.md" > "$scratch/walk-explain.out" 2>&1
+  statuses="$statuses $?"
+  owner=$(cat "$state/bridge/owner" 2>/dev/null)
+  walk "$folder" "$session_id" end > "$scratch/walk-end.out" 2>&1
+  went="$statuses $? $owner"
+  grep -rq "This page is of $session_id" "$config/walkthroughs/$record/pages" 2>/dev/null || went="$went, the Record holds no page"
+  [ ! -e "$state/bridge/owner" ] && [ ! -e "$state/hud.pid" ] || went="$went, the HUD or the owner is still there"
+}
 
 # Value: protects=issue 223: a walkthrough that runs during the update goes on and ends normally with its own version's
 #   dw: a section, a page and the end, each with 0 and with no build, and the Record holds the page;
 #   fails_when=the older dw cannot go on beside the new version (its folder is gone, it builds, or the walkthrough is no
 #   longer its own); seam=stand-ins for the HUD and agent-desktop; no_claim=a real HUD, and the Bridge's side of it
 : > "$scratch/calls.log"
-walk step "After the update" > "$scratch/walk-step.out" 2>&1
-stepped=$?
-printf '# After the update\n\nThe older version shows this page.\n' > "$scratch/page.md"
-walk explain "$scratch/page.md" > "$scratch/walk-explain.out" 2>&1
-explained=$?
-owner=$(cat "$state/bridge/owner" 2>/dev/null)
-walk end > "$scratch/walk-end.out" 2>&1
-ended=$?
-if [ "$stepped$explained$ended" = 000 ] && [ "$owner" = plugin-check-walk ] && [ ! -e "$state/bridge/owner" ] && [ ! -e "$state/hud.pid" ] &&
-  grep -rq "The older version shows this page" "$config/walkthroughs/during-the-update/pages" 2>/dev/null &&
-  ! grep -q '^swiftc ' "$scratch/calls.log"; then
+go_on "$old" older during-the-update
+if [ "$went" = "0 0 0 older" ] && ! grep -q '^swiftc ' "$scratch/calls.log"; then
   pass "a walkthrough that runs during the update goes on and ends normally"
 else
-  fail "the walkthrough after the update: step $stepped, explain $explained, end $ended, owner '$owner': $(tail -qn 2 "$scratch"/walk-*.out | tr '\n' ' ')"
+  fail "the walkthrough after the update: $went: $(tail -qn 2 "$scratch"/walk-*.out | tr '\n' ' ')"
+fi
+
+# Value: protects=issues 209, 223: a walkthrough of the new version that begins while one of the older version runs takes
+#   the state folder over with its own HUD and its own Mirror page, and ends normally; so does one of the older version
+#   after it; fails_when=a version shows the other's program or page, or its walkthrough cannot begin or end;
+#   why_new=scripts/dw-check has two checkouts whose functions it calls, and here are two installed versions with whole
+#   commands; seam=as above; no_claim=a real HUD
+walk "$old" older go older-again > "$scratch/walk-go.out" 2>&1
+walk "$new" newer go newer-one >> "$scratch/walk-go.out" 2>&1
+began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
+cmp -s "$new/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
+! cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
+go_on "$new" newer newer-one
+newer="$began $went"
+walk "$old" older go older-last >> "$scratch/walk-go.out" 2>&1
+began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
+cmp -s "$old/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
+cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
+go_on "$old" older older-last
+if [ "$newer" = "0:newer 0 0 0 newer" ] && [ "$began $went" = "0:older 0 0 0 older" ]; then
+  pass "walkthroughs of two versions follow each other, each with its own HUD and Mirror page"
+else
+  fail "walkthroughs of two versions: the newer '$newer', the older after it '$began $went': $(tail -n 4 "$scratch/walk-go.out" | tr '\n' ' ')"
 fi
 
 # Value: protects=issue 223: after the update a new session runs the new version, all of it: the manual, dw, and the
