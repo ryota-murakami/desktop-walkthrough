@@ -23655,12 +23655,12 @@ jq -n '[[{filename: "src/ItemForm.tsx", status: "added", additions: 4, deletions
    {filename: "src/new/ItemModal.tsx", previous_filename: "src/old/ItemModal.tsx", status: "renamed", additions: 0, deletions: 0},
    {filename: "src/gone.ts", status: "removed", additions: 0, deletions: 1, patch: "@@ -1 +0,0 @@\n-gone"}],
   [{filename: "src/long.ts", status: "added", additions: 1699, deletions: 0,
-    patch: ("@@ -0,0 +1,1699 @@\n" + ([range(1; 1700) | "+line \(.);"] | join("\n")))},
+    patch: ("@@ -0,0 +1,1699 @@\n" + ([range(1; 1700) | "+\tline \(.);"] | join("\n")))},
    {filename: "public/item.png", status: "modified", additions: 0, deletions: 0},
    {filename: "ItemForm.spec.tsx", status: "added", additions: 9, deletions: 0, patch: "@@ -0,0 +1 @@\n+test"}]]' > "$diff_dir/files.json"
 jq -n '{steps: [
   {title: "「＋ 商品を追加」を押す", spec: "必須は商品名だけ。", files: [{path: "src/ItemForm.tsx", role: "フォーム"}, {path: "src/new/ItemModal.tsx", role: "モーダル"}]},
-  {title: "鉛筆を押す", spec: "同じフォームで直す。", files: [{path: "src/ItemForm.tsx", role: "フォーム"}, {path: "src/long.ts", role: "一覧", at: "line 900;"}]},
+  {title: "鉛筆を押す", spec: "同じフォームで直す。", files: [{path: "src/ItemForm.tsx", role: "フォーム"}, {path: "src/long.ts", role: "一覧\nの行", at: "\tline 900;"}]},
   {title: "画面に出ないもの", spec: "消したファイルと画像。", files: [{path: "src/gone.ts", role: "使わなくなった"}, {path: "public/item.png", role: "画像"}]}]}' > "$diff_dir/map.json"
 # dw's function "$@" on that pull request, with the panel confirming page DIFF_PAGE
 diff_page_shown=1
@@ -23680,7 +23680,7 @@ diff_block() { sed -n 2p "$diff_record/pages/$(printf '%02d' "$1")"-*.md; }
 diff_dw diff_open "$diff_url/files" --map "$diff_dir/map.json" --exclude '**/*.spec.*'
 # Assert
 diff_kept=$(jq -c '[.pr.url, .pr.head[0:7], .pace, [.files[].path], .excluded, (.steps | length), .shown]' "$diff_record/diff.json" 2>/dev/null)
-if [ "$code" = 0 ] && [[ "$out" == *"5 files in 3 actions, 1 excluded, 0 shown so far"* ]] &&
+if [ "$code" = 0 ] && [[ "$out" == *"5 files in 3 actions, 1 excluded, 0 shown so far"*"excluded: ItemForm.spec.tsx" ]] &&
    [ "$diff_kept" = '["https://github.com/acme/shop/pull/42","0123456",2,["src/ItemForm.tsx","src/new/ItemModal.tsx","src/gone.ts","src/long.ts","public/item.png"],["ItemForm.spec.tsx"],3,[]]' ]; then
   pass "dw diff open keeps every file of the pull request, what is excluded and the actions in the record"
 else fail "dw diff open (exit $code): $out | $diff_kept"; fi
@@ -23712,7 +23712,7 @@ for diff_map in '{"steps":[]}' '{"steps":[{"title":" ","spec":"s","files":[{"pat
   diff_said="$diff_said$code:$(sed 1d <<< "$out" | tr '\n' '|') "
 done
 # Assert
-if [ "$diff_said" = '1:steps: a list with at least one action| 1:steps[0].title: a text|steps[0].files[0].role: a text|steps[0].files[0].at: a text, or left out| 1:steps[0].files: a is there twice| 1:not JSON| 1:steps[0].files[0].path: a text| 1:one JSON object, not 2| ' ] &&
+if [ "$diff_said" = '1:steps: a list with at least one action| 1:steps[0].title: a text on one line|steps[0].files[0].role: a text|steps[0].files[0].at: a text, or left out| 1:steps[0].files: a is there twice| 1:not JSON| 1:steps[0].files[0].path: a text on one line| 1:one JSON object, not 2| ' ] &&
    cmp -s "$diff_dir/before.json" "$diff_record/diff.json"; then
   pass "dw diff open says where the actions are wrong"
 else fail "dw diff open with broken actions: $diff_said"; fi
@@ -23760,7 +23760,7 @@ diff_text=$(diff_block 1 | jq -c '.files[0].lines')
 diff_links=$(for n in 1 2 3; do bash -c 'source "$1"; code_links' _ "$scratch/dwlib" < "$diff_record/pages/$(basename "$diff_record"/pages/0"$n"-*.md)"; done | cut -f1 | sort -u | tr '\n' ' ')
 diff_kinds=$(diff_block 1 | jq -c '.files[1] | [.previous, .lines, .link != null]')$(diff_block 3 | jq -c '.files | map([.lines == null, .link])')
 # Assert
-if [ "$diff_long" = '[400,700,600,"+line 900;"]' ] && [ "$(wc -l < "$(echo "$diff_record"/pages/01-*.md)" | tr -d ' ')" = 3 ] &&
+if [ "$diff_long" = '[400,700,600,"+\tline 900;"]' ] && [ "$(wc -l < "$(echo "$diff_record"/pages/01-*.md)" | tr -d ' ')" = 3 ] &&
    [ "$diff_text" = '["@@ -0,0 +1,4 @@","+const form = 1","+</script><!-- hud-only -->","+```","+// https://github.com/acme/other/blob/main/a.ts#L1"]' ] &&
    [ "$diff_links" = "$(printf 'acme/shop@0123456789abcdef0123456789abcdef01234567:%s ' src/ItemForm.tsx src/long.ts src/new/ItemModal.tsx)" ] &&
    [ "$diff_kinds" = '["src/old/ItemModal.tsx",null,true][[false,null],[true,null]]' ]; then

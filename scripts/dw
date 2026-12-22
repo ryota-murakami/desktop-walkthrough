@@ -7288,18 +7288,22 @@ diff_pace_ok() { jq -en --arg s "$1" '($s | test("^[0-9]+([.][0-9]+)?$")) and ((
 # What is wrong with the actions of the file MAP, one line each; nothing when it can be used. Called by diff_open
 diff_map_problems() {
   jq -rs '
-    def text: type == "string" and test("[^[:space:]]") and (test("[[:cntrl:]]") | not);
+    def text: type == "string" and test("[^[:space:]]");
+    # A path and a title stand in lists of lines. The other texts may hold a tab or a line break
+    def line: text and (test("[[:cntrl:]]") | not);
     if length != 1 then "one JSON object, not \(length)" else .[0] |
     if type != "object" or (.steps | type) != "array" or (.steps | length) == 0 then "steps: a list with at least one action"
     else .steps | to_entries[] | "steps[\(.key)]" as $at | .value |
       if type != "object" then "\($at): an object"
       else
-        (("title", "spec") as $k | select(.[$k] | text | not) | "\($at).\($k): a text"),
+        (select(.title | line | not) | "\($at).title: a text on one line"),
+        (select(.spec | text | not) | "\($at).spec: a text"),
         (if (.files | type) != "array" or (.files | length) == 0 then "\($at).files: a list with at least one file"
          else
            (.files | to_entries[] | "\($at).files[\(.key)]" as $f | .value |
              if type != "object" then "\($f): an object"
-             else (("path", "role") as $k | select(.[$k] | text | not) | "\($f).\($k): a text"),
+             else (select(.path | line | not) | "\($f).path: a text on one line"),
+                  (select(.role | text | not) | "\($f).role: a text"),
                   (select(has("at") and (.at | text | not)) | "\($f).at: a text, or left out") end),
            (.files | map(select(type == "object") | .path) | group_by(.)[] | select(length > 1) | "\($at).files: \(.[0]) is there twice")
          end)
@@ -7391,7 +7395,7 @@ diff_open() {
   # A line to show first that the diff does not hold is no reason to stop: the page begins at the first change
   lost=$(jq -r '(.files | map({key: .path, value: .patch}) | from_entries) as $patch
     | .steps | to_entries[] | (.key + 1) as $n | .value.files[] | select(has("at")) | . as $f
-    | select(($patch[$f.path] // "") | contains($f.at) | not) | "  action \($n), \($f.path): \($f.at)"' "$target")
+    | select(($patch[$f.path] // "") | split("\n") | any(contains($f.at)) | not) | "  action \($n), \($f.path): \($f.at)"' "$target")
   [ -z "$lost" ] || printf 'not in the diff (at), so the page begins at the first change:\n%s\n' "$lost"
 }
 
