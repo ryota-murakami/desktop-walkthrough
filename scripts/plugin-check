@@ -89,6 +89,22 @@ plugin_version() {
   code=$?
 }
 
+# Put a git into folder DIR that runs the commands DO (they can call merge_file) right before its first call whose
+# arguments are like PATTERN, and passes every call on: something happens on GitHub between two steps of a script.
+# DIR/called is there once it happened
+git_doing_first() {
+  mkdir -p "$1"
+  {
+    printf '#!/bin/bash\nreal=%q other=%q work=%q called=%q\n' "$(command -v git)" "$other" "$work" "$1/called"
+    # The calls of DO go past this file
+    printf 'git() { "$real" "$@"; }\n'
+    declare -f merge_file
+    printf 'case "$*" in %s) if [ ! -e "$called" ]; then touch "$called"; { %s; } >&2; fi ;; esac\n' "$2" "$3"
+    printf 'exec "$real" "$@"\n'
+  } > "$1/git"
+  chmod +x "$1/git"
+}
+
 # Value: protects=issue 223: a merge into main gets a version of its own, so Claude Code replaces its copy (27 pull
 #   requests were merged at 0.21.1); without --push the script says that a version is due and changes nothing;
 #   fails_when=main keeps the version after a merge, the commit changes another line or file, does not stand on the
@@ -137,22 +153,15 @@ else
 fi
 
 # Value: protects=issue 223: a merge that lands while the version is pushed keeps its commit and gets a version too;
-#   fails_when=the lost push ends the run, the merge is pushed over, or main rests on the merge without a version;
-#   why_new=the cases above have no other writer; seam=a pre-push hook of the clone, which Git runs between the look at
-#   main and the push, merges a file once; no_claim=GitHub's own answer to a lost push
+#   fails_when=the lost push ends the run, the merge is pushed over (a forced push), or main rests on the merge without
+#   a version; why_new=the cases above have no other writer; seam=the clone's git merges a file once, right before it
+#   pushes; no_claim=GitHub's own answer to a lost push, and a merge in the moment after Git compared main: GitHub
+#   refuses that push by itself, a forced one too
 new_github race
 merge_file early.ts early
-merge_file_now="$scratch/race/merge-late"
-{
-  printf '#!/bin/bash\n[ ! -e "%s.done" ] || exit 0\ntouch "%s.done"\n' "$merge_file_now" "$merge_file_now"
-  # Git names its own folder to a hook: the merge is made in another clone
-  printf 'unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\nother="%s"\n' "$other"
-  declare -f merge_file
-  printf 'merge_file late.ts late >&2\n'
-} > "$work/.git/hooks/pre-push"
-chmod +x "$work/.git/hooks/pre-push"
-plugin_version --push
-if [ -e "$merge_file_now.done" ] && [ "$code:$(main_version):$(main_file early.ts):$(main_file late.ts)" = "0:0.21.2:early:late" ]; then
+git_doing_first "$scratch/race/bin" 'push\ *' 'merge_file late.ts late'
+PATH="$scratch/race/bin:$PATH" plugin_version --push
+if [ -e "$scratch/race/bin/called" ] && [ "$code:$(main_version):$(main_file early.ts):$(main_file late.ts)" = "0:0.21.2:early:late" ]; then
   pass "a merge that lands during the push stays on main and is under the raised version"
 else
   fail "a merge during the push (exit $code): $(main_version), '$(main_file early.ts)' '$(main_file late.ts)': $out"
