@@ -404,7 +404,16 @@ if [ "$compiler" != "$scratch/walk-bin/swiftc" ]; then
   fail "the walkthroughs were not run: dw would build the HUD with '$compiler'"
   finish
 fi
-walk "$old" older go during-the-update > "$scratch/walk-go.out" 2>&1
+# Begin the walkthrough RECORD by the session SESSION with the dw in FOLDER. The checks behind the start take the
+# walkthrough's lock once more, for their report, and a dw step in that moment is told to run again: they are waited for
+begin() {
+  local status
+  walk "$1" "$2" go "$3" >> "$scratch/walk-go.out" 2>&1
+  status=$?
+  wait_until 20 test -e "$state/go-report"
+  return "$status"
+}
+begin "$old" older during-the-update
 started=$?
 cp "$state/bin/StatusHUD.sources" "$scratch/hud-before" 2>/dev/null
 
@@ -494,14 +503,14 @@ fi
 #   after it; fails_when=a version shows the other's program or page, or its walkthrough cannot begin or end;
 #   why_new=scripts/dw-check has two checkouts whose functions it calls, and here are two installed versions with whole
 #   commands; seam=as above; no_claim=a real HUD
-walk "$old" older go older-again > "$scratch/walk-go.out" 2>&1
-walk "$new" newer go newer-one >> "$scratch/walk-go.out" 2>&1
+begin "$old" older older-again
+begin "$new" newer newer-one
 began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
 cmp -s "$new/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
 ! cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
 go_on "$new" newer newer-one
 newer="$began $went"
-walk "$old" older go older-last >> "$scratch/walk-go.out" 2>&1
+begin "$old" older older-last
 began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
 cmp -s "$old/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
 cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
@@ -509,7 +518,7 @@ go_on "$old" older older-last
 if [ "$newer" = "0:newer 0 0 0 newer" ] && [ "$began $went" = "0:older 0 0 0 older" ]; then
   pass "walkthroughs of two versions follow each other, each with its own HUD and Mirror page"
 else
-  fail "walkthroughs of two versions: the newer '$newer', the older after it '$began $went': $(tail -n 4 "$scratch/walk-go.out" | tr '\n' ' ')"
+  fail "walkthroughs of two versions: the newer '$newer', the older after it '$began $went': $(tail -qn 4 "$scratch"/walk-*.out | tr '\n' ' ')"
 fi
 
 # Value: protects=issue 223: after the update a new session runs the new version, all of it: the manual, dw, and the
