@@ -23,7 +23,7 @@ function drawn(lines: string[]): string {
   pre.className = 'diff-lines'
   for (const text of lines) {
     const line = document.createElement('span')
-    line.textContent = text
+    line.textContent = `${text}\n`
     pre.append(line)
   }
   return `<section class="diff-page"><h1>保存</h1>${pre.outerHTML}</section>`
@@ -56,6 +56,15 @@ test('a diff that adds a private key is left out as a whole', () => {
   expect(result.masked).toBeGreaterThan(0)
   expect(result.html).not.toContain('M'.repeat(64))
   expect(scanRenderedPage(page(''), result.html)).toEqual([])
+})
+
+// Value: protects=a diff without a value stays readable for the colleague; fails_when=empty variables on lines of their own
+//   read as one value and the whole diff is left out; no_claim=that page.html ends its lines this way (handout-check)
+test('empty variables of an example env file are no secret', () => {
+  // Arrange
+  const html = drawn(['+OPENAI_API_KEY=', '+GITHUB_TOKEN=', '+PORT=3000'])
+  // Act and Assert
+  expect(maskDiffLines(html)).toEqual({ html, masked: 0 })
 })
 
 // Value: protects=a value the agent wrote itself still stops the export; fails_when=the whole block is left out of the scan;

@@ -7463,8 +7463,10 @@ diff_show() {
   data=$(diff_page_data "$file" "$n" "$(now_ms)" "$pace")
   [ -n "$data" ] || die "dw diff show: the page of action $n could not be made from $file: run dw diff open again"
   printf '```diff-page\n%s\n```\n' "$data" > "$work/page.md"
-  # In a shell of its own: dw explain sets an exit trap and ends the shell it runs in when it fails
-  ( cmd_explain "$work/page.md" --title "$title" ); part=$?
+  # In a shell of its own: dw explain sets an exit trap and ends the shell it runs in when it fails. The code of the
+  # page's links gets half the usual time: no command renews the demonstration while it is read, and the HUD ends one
+  # after 30 s
+  ( DW_CODE_BUDGET="${DW_CODE_BUDGET:-10}"; cmd_explain "$work/page.md" --title "$title" ); part=$?
   # 3: the page is written and the HUD did not confirm it. Any other failure leaves the count as it was
   case "$part" in 0|3) ;; *) return "$part" ;; esac
   hold_lock "$DW_HOME/.diff-lock" 9 || exit 1

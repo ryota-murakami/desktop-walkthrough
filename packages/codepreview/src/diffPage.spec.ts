@@ -142,7 +142,7 @@ describe('Diff page', () => {
     // Act
     const page = show({ files: [file({ lines: [line], focus: 0 })] })
     // Assert
-    expect(diff(page)).toBe(line)
+    expect(diff(page)).toBe(`${line}\n`)
     expect(page.querySelector('.diff-lines img, .diff-lines b')).toBeNull()
   })
 

@@ -1262,8 +1262,9 @@ function diffPage(source, { handout = false } = {}) {
     rest('上の', file.above);
     file.lines.forEach((text, i) => {
       const kind = { '+': 'diff-add', '-': 'diff-del', '@': 'diff-hunk', '\\': 'diff-rest' }[text[0]] || '';
-      // An empty line still takes its height
-      const line = make('span', kind, text || '\u00a0');
+      // An empty line still takes its height. The line break shows nothing at the end of a block, and keeps two lines
+      // apart for whoever reads the text as one: a copy, and the Handout's scan for secret shapes
+      const line = make('span', kind, `${text || '\u00a0'}\n`);
       if (i === file.focus) line.classList.add('diff-focus');
       lines.append(line);
     });
