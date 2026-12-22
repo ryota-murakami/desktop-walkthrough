@@ -443,7 +443,7 @@ extension ActingCheck {
             preview.present(code, at: frame, forward: true)
             expect.equal(labels(window).contains("読み込み中…"), false, "no loading flash")
             // A single run loop iteration can service the spinner and the timeout before the check sees either.
-            expect.equal(reach(within: 0.45) { self.labels(window).contains("読み込み中…") }, true, "slow load")
+            expect.equal(reach { self.labels(window).contains("読み込み中…") }, true, "slow load")
             expect.equal(delay, 5, "shown receipt deadline")
             expect.isTrue(timeout != nil, found: "no watchdog", expected: "a scheduled timeout")
             preview.scheduleShownTimeout = schedule

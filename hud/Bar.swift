@@ -1341,8 +1341,8 @@ extension HUD {
     ///
     /// Why it exists: the hardware notch is not the only thing that covers the status line on this Mac.
     /// Called by {@link HUD.refresh} once per look, and only when the bar's screen has a notch: a display
-    /// without one never asks. A nil list is no cover. Window names are not read, and Screen Recording
-    /// permission is not requested.
+    /// without one never asks, nor does a sentence clear of the notch while `bar.plainOutsideNotch` is on.
+    /// A nil list is no cover. Window names are not read, and Screen Recording permission is not requested.
     ///
     /// @returns The cover in screen points, or nil.
     func textCover() -> CGRect? {

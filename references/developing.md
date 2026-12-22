@@ -436,7 +436,8 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U373 | a sentence from `status.txt` carries `（N 分前）` from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none (`StatusLineRule`) | the same |
 | U462 | an unread or preparing Answer cannot hide a delivery failure | `HIGRulesTests.swift` |
 | U463 | a failed Layout restore takes priority over Answer progress, an ordinary notice waits | the same |
-| U371 | a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
+| U371 | for a line that crosses the notch, a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
+| U505 | with the bar under the menu bar, clear of the notch, that window makes no hole while `bar.plainOutsideNotch` is on and its hole while it is off; a line that crosses the notch keeps the hole and a display without a notch has none, on or off (`NotchBandRule.hole`, issue 227) | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |
 | U329 | Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together as one, and the modifiers of a key press as none (`ShortcutCaptureRule`) | the same |
@@ -457,7 +458,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | W129 | the first frame `note-shown.json` holds for a Note is the Note panel's frame one second later, for a Note that opens the panel and for a longer one that takes its place, both with the page `dw note` writes | `dw note` prints that frame at its first look (every 0.05 s): a frame reported before the Note was placed, or one the measure on screen then changes, would send the agent to a rectangle the Note has left (issue 80) |
 | W241 | a short Note reports `whole: true` and one taller than its visible page reports `whole: false`, with the open Note’s id | the same |
 
-The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 125, 127, 131, 132, 154). U371, U372 and U373 hold the choice, the notch window and the section's flow. The acting checks read the real label and capture what the HUD tells VoiceOver.
+The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 125, 127, 131, 132, 154, 227). U371, U372, U373 and U505 hold the choice, the notch window and the section's flow. The acting checks read the real label and capture what the HUD tells VoiceOver.
 
 | Id | What | When it fails |
 | --- | --- | --- |
@@ -470,6 +471,7 @@ The Status bar's sentence and the Prompt card's announcement (issues 123, 124, 1
 | W300 | with Liquid Glass on (`bar.liquidGlass`) and Reduce transparency off (the Cua VM), the bar's box is the glass's content and its controls stay where they were, the glass's tint follows Stop (running, stopped, running), with captures the `解除` button's white title is drawn over it (a capture that does not come back fails it), and turned off the material and the box are back; with Reduce transparency on (GitHub's hosted Macs) the setting mounts no glass and the bar keeps its material | the same |
 | W180 | an input waiting on `応答を待っています…` is settled by a card published after it, and a note's notice ends when a card opens; `status.txt` is not rewritten | the same |
 | W181 | the age mark can take the next row. A sentence too long for the last row ends in `…` with `（5 分前）` whole, and the accessibility value is the whole sentence and the mark; a 708 pt hole ends the part before it with ` ⋯`, text follows, the mark stays whole, and a short sentence draws no ` ⋯` | the same |
+| W301 | with the bar clear of the notch and a window over the sentence, the sentence is whole; the settings card's switch for `bar.plainOutsideNotch` cuts it before that window, a second press gives it back, each at the HUD's next refresh, and `settings.json` read again holds the choice. The case hands over the notch and the window (`HUD.sentenceNotches`, `HUD.sentenceCover`) | the same |
 | W182 | with `bar.flash` on, two sentences a second apart each flash, the same sentence does not, the age mark does not and does not fade, and the setting off adds no flash; a new sentence flashes in the neutral colour and Stop flashes red | the same |
 | W183 | an old sentence gives way to the section's flow, the age mark goes, and the change flashes when `bar.flash` is on | the same |
 | W235 | a replacement during refresh keeps the old sentence's age and shows the new sentence on the next refresh | the check replaces status.txt immediately after the HUD reads it |
