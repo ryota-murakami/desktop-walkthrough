@@ -36,7 +36,9 @@
 #                                  top left). Wait for it before acting. Plain say or the end clears the Caption.
 #   explain <file.md|-> [--title "<title>"] [--replace]
 #                                  show a long explanation (Markdown, ```mermaid diagrams, code) as a page in the
-#                                  HUD's explainer panel; pages are kept, --replace rewrites the newest one
+#                                  HUD's explainer panel; pages are kept, --replace rewrites the newest one. Its last lines
+#                                  say what the text misses: code links with no preview or past the end of their file,
+#                                  and names of the repository left as plain inline code, each as the link to write
 #   explain <file.md> --page N     rewrite page N in place (a correction), without moving the reader
 #   explain <file.md> --back       add the page behind the app's window (the app stays the thing to look at)
 #   explain --back | --show        put the panel behind the app's window (the app is the thing to watch) / in front again
@@ -50,7 +52,8 @@
 #                                  thing's screen rectangle (points from the top-left corner, as element bounds and
 #                                  screenshots give them); the popup takes the side with room. The next note without
 #                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
-#                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id
+#                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id,
+#                                  and then what the text misses, as explain does
 #   note --clear [<id>]            remove every note, or the one with that id (a new explainer page and dw debug resume
 #                                  remove only the note without --keep; dw go and dw end remove all)
 #   note … --local <GitHub-blob-URL> <file>   open this copy of a dependency from a Code preview
