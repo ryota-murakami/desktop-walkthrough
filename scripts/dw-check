@@ -10331,8 +10331,8 @@ explain_code_cases_checkouts() {
     fail "guards of worktrees.tsv: the linked file and the link [$t], what came into the linked folder [$s], the cache cleared during the listing [$w]"
   fi
 
-  # Value: protects=issue 216: a commit whose worktree cannot be opened (its folder was removed by hand, or its name holds a tab)
-  #   is asked for like one that is checked out nowhere: it gets the worktrees whose branch holds it;
+  # Value: protects=issue 216: a commit whose worktree cannot be opened (its folder was removed by hand, locked or not, or its
+  #   name holds a tab) is asked for like one that is checked out nowhere: it gets the worktrees whose branch holds it;
   #   fails_when=the record git still keeps of such a worktree counts as a checkout, the commit gets no row, and the link opens
   #   the clone's other version or GitHub until git worktree prune; why_new=in the case above such a commit is on no other branch;
   #   seam=as above; no_claim=a folder on a drive that is not mounted
@@ -10349,15 +10349,20 @@ explain_code_cases_checkouts() {
   link_at "$first"
   dw_in "$ws/app" explain_code 1 "$cw/page.md"
   t=$(rows_for "$first")
+  # git calls a locked one never prunable (Claude Code locks the worktrees of its agents)
+  gitx -C "$ws/shop" worktree lock "$lost"
+  fresh_state
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  w=$(rows_for "$first")
   fresh_state
   link_at "$second"
   dw_in "$ws/app" explain_code 1 "$cw/page.md"
   s=$(rows_for "$second")
   # Assert
-  if [ "${#third}" = 40 ] && [ "$t" = "co-kept refs/heads/kept; " ] && [ "$s" = "co-kept refs/heads/kept; " ]; then
+  if [ "${#third}" = 40 ] && [ "$t" = "co-kept refs/heads/kept; " ] && [ "$w" = "$t" ] && [ "$s" = "$t" ]; then
     pass "a commit whose own worktree is gone, or has a tab in its folder name, gets the worktree whose branch holds it"
   else
-    fail "rows of a commit whose worktree cannot be opened: the folder is gone [$t], its name holds a tab [$s]"
+    fail "rows of a commit whose worktree cannot be opened: the folder is gone [$t], also from a locked one [$w], its name holds a tab [$s]"
   fi
 }
 
@@ -10478,12 +10483,13 @@ TS
 
   # Value: protects=issue 203: dw note says which names of the text stand as plain inline code though the repository of its
   #   code links declares them, each once and as the link to write: a method by its name, with its class or through a variable, a
-  #   component (a const or a function; with a type of its name, the type), a value of a type, a method an extension adds in another file, a file, a file with its lines, also a name that
-  #   is a link elsewhere in the text; a name several places declare gets the one in its class, or in a file the text links, else
-  #   their number; of several linked commits the first that declares a name gives it. Not named: a framework's class, its
-  #   method though a class here has one of that name, a function that is only called here, a product, a class only a text or a
-  #   comment holds, a word of the language ("while (…) {" declares nothing), a flag, a value, a variable, a command, and what stands in a link, a comment or a fenced block; the exit
-  #   status stays;
+  #   component (a const or a function; with a type of its name, the type), a value of a type, a method an extension adds in
+  #   another file, a file, a file with its lines, also a name that is a link elsewhere in the text; a name several places
+  #   declare gets the one in its class, or in a file the text links, else their number; of several linked commits the first that
+  #   declares a name gives it. Not named: a framework's class, its method though a class here has one of that name, a function
+  #   that is only called here, a longer name that starts with it, a product, a class only a text or a comment holds, a word of
+  #   the language ("while (…) {" declares nothing), a flag, a value, a variable, a command, and what stands in a link, a comment
+  #   or a fenced block; the exit status stays;
   #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), the report names what
   #   has no declaration to link (it is ignored after a few times), or gives a wrong line; or dw note fails because of it;
   #   why_new=dw reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on
