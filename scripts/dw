@@ -8154,7 +8154,7 @@ go_report_overdue() {
   rm -f "$claimed"
 }
 
-# dw go said "bridge loaded, wait for the rules" on a line of bridge/mod.log alone and wrote go-rules ("<generation>
+# dw go said "bridge loaded: wait for the rules" on a line of bridge/mod.log alone and wrote go-rules ("<generation>
 # <session id>"), but a session whose hooks are gone keeps its line there for days (issue 174). In that session's next
 # command, wait for the Bridge as dw go does (wait_for_bridge): one that names the session with rules: true hands the
 # rules over, or tells the agent itself when it cannot. Else say once what rules_line says now. The file is taken by
@@ -8501,7 +8501,7 @@ cmd_start() {
     elif [ -z "$ad_session_id" ]; then echo "session:  agent-desktop did not start. Fix: run dw doctor."; fi
     if [ -n "$sid" ] && state_has_session "$sid"; then bridge=connected; fi
     if [ -z "$bridge" ] && [ -n "$sid" ] && mod_log_has_session "$sid"; then
-      echo "rules:    bridge loaded, wait for the rules before acting"
+      echo "rules:    bridge loaded: wait for the rules before acting, unless this conversation has them already"
       # A line of mod.log outlives the session's hooks: the next command looks whether a Bridge answered (go_notice)
       { printf '%s %s\n' "$watch_gen" "$sid" > "$DW_HOME/go-rules"; } 2>/dev/null
     else

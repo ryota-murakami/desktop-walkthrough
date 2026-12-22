@@ -1358,7 +1358,7 @@ printf 'gen-earlier sess-go\n' > "$scratch/go-live-line/go-rules"
 earlier_next=$(CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-live-line" DW_CONFIG="$scratch/go-live-line-config" scripts/dw effort 2>&1 >/dev/null)
 earlier_left=$([ -e "$scratch/go-live-line/go-rules" ] && echo kept || echo gone)
 # Assert
-if [ "$stale_go" = "0|rules:    bridge loaded, wait for the rules before acting|" ] \
+if [ "$stale_go" = "0|rules:    bridge loaded: wait for the rules before acting, unless this conversation has them already|" ] \
   && [ "$stale_next" = "⚠ from dw go: no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names" ] \
   && [ "$stale_timed" = inside ] \
   && [ -z "$stale_after" ] && [ -z "$live_next" ] && [ "$live_left" = gone ] \
