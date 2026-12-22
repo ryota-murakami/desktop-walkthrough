@@ -4800,8 +4800,9 @@ code_read() {
 # `git worktree list --porcelain -z` is asked once for each repository in a run and `git for-each-ref --contains` once for each
 # commit no checkout is at, both outside the code lock like every git call here. A clone git cannot list changes nothing. A
 # folder that cannot be opened is no checkout, whatever git still records of it: a worktree git marks prunable, one whose folder
-# is gone (git marks a locked one never), a bare repository (git lists no commit for it), one on a branch with no commit yet, and
-# one whose folder holds a control character (it cannot be a row). A tag or a branch moves: a link to one asks for no listing. Called by explain_code_run after code_read
+# is gone (git never marks a locked one), a bare repository (git lists no commit for it), one on a branch with no commit yet, and
+# one whose folder holds a control character (it cannot be a row). A tag or a branch moves: a link to one asks for no listing.
+# Called by explain_code_run after code_read
 code_worktrees() {
   local owner="$1" repo="$2" ref="$3" clone="${CODE_CLONE:-}" name="$CODE_WORK/worktrees.$1@$2" holders="$CODE_WORK/worktrees.holders"
   code_is_commit "$ref" || return 0
