@@ -2316,20 +2316,24 @@ fi
 # Value (fourth review pass of /gstack-ship): protects=issue 208: the session that start had made is ended too;
 #   fails_when=the TERM ends the processes alone: the session's cursor overlay stays on screen, and dw end has no id;
 #   why_new=the row above makes no session; seam=the same agent-desktop, which lists a session with the pid of its start
-#   and notes what was ended; no_claim=none beyond protects
+#   and notes what was ended; in the second row the TERM comes once the start is past its limit, while its sessions are
+#   listed; no_claim=none beyond protects
 session_start_term_to_job() {
-  local job i stand_in="dw-check-session-term-job-$$" made="$DW_HOME/made"
+  local job i case_limit="$1" stand_in="dw-check-session-term-job-$$" made="$DW_HOME/made"
   agent-desktop() {
     case "$1 $2" in
       "session start")
         perl -e '$0 = shift; open(my $f, ">", $ARGV[0]); printf $f "run-%d-%d-0", time * 1000 + 999, $$; close $f; sleep 1 while 1' "$stand_in" "$made" ;;
-      "session list") printf '{"data":{"sessions":[{"name":"desktop-walkthrough","session_id":"%s","ended_at":null}]}}\n' "$(cat "$made")" ;;
+      "session list") : > "$DW_HOME/listing"; [ "$case_limit" != 1 ] || [ -e "$DW_HOME/listed" ] || { : > "$DW_HOME/listed"; /bin/sleep 1; }; printf '{"data":{"sessions":[{"name":"desktop-walkthrough","session_id":"%s","ended_at":null}]}}\n' "$(cat "$made")" ;;
       "session end") printf '%s' "$AGENT_DESKTOP_SESSION" > "$DW_HOME/ended" ;;
     esac
   }
-  DW_AD_SESSION_LIMIT=10 start_ad_session > /dev/null 2>&1 &
+  DW_AD_SESSION_LIMIT=$case_limit start_ad_session > /dev/null 2>&1 &
   job=$!
-  for ((i = 0; i < 100; i++)); do [ -s "$made" ] && break; /bin/sleep 0.05; done
+  for ((i = 0; i < 160; i++)); do
+    if [ -s "$made" ] && { [ "$case_limit" != 1 ] || [ -e "$DW_HOME/listing" ]; }; then break; fi
+    /bin/sleep 0.05
+  done
   # Act
   kill -TERM "$job" 2>/dev/null
   for ((i = 0; i < 60; i++)); do /usr/bin/pgrep -f "^$stand_in( |\$)" > /dev/null || break; /bin/sleep 0.05; done
@@ -2338,9 +2342,12 @@ session_start_term_to_job() {
   cmp -s "$made" "$DW_HOME/ended" && printf '|its session ended' || printf '|its session stays'
   end_processes "$job" "$stand_in"
 }
-DW_HOME="$scratch/session-term-job" in_dw session_start_term_to_job
+DW_HOME="$scratch/session-term-job" in_dw session_start_term_to_job 10
+term_job="$code $out"
+DW_HOME="$scratch/session-term-job-late" in_dw session_start_term_to_job 1
+out="$term_job, past its limit $code $out"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "0|its session ended" ]; then
+if [ "$out" = "0 0|its session ended, past its limit 0 0|its session ended" ]; then
   pass "a TERM to start_ad_session's job ends the start's group at once, and the session it had made"
 else
   fail "a TERM to start_ad_session's job (exit $code): '$out' stand-ins left after 3 s"
@@ -8712,12 +8719,20 @@ resume_of_a_renamed_record() {
   printf 'sess-old' > "$BRIDGE/owner"
   RENAMED="$1"
   CLAUDE_CODE_SESSION_ID=sess-new cmd_go "$(basename "$1")" > /dev/null 2> "$DW_HOME/go.err"
+  printf '%s|%s|%s\n%s\n' "$?" "$(cat "$BRIDGE/owner")" "$([ -e "$1" ] && echo 'an empty Record' || echo 'no such Record')" "$(cat "$DW_HOME/go.err")"
+  # Act: the same, named anew during the build, before dw go chooses between a resume and a new start
+  need() { :; }
+  mv "$1-anew" "$1"
+  hud_build() { mv "$RENAMED" "$RENAMED-anew"; }
+  ( CLAUDE_CODE_SESSION_ID=sess-new cmd_go "$(basename "$1")" ) > /dev/null 2> "$DW_HOME/go.err"
   printf '%s|%s|%s\n%s' "$?" "$(cat "$BRIDGE/owner")" "$([ -e "$1" ] && echo 'an empty Record' || echo 'no such Record')" "$(cat "$DW_HOME/go.err")"
 }
 dir=$(two_page_record resume-renamed)
 DW_HOME="$scratch/resume-renamed" in_dw start_stand_ins resume_of_a_renamed_record "$dir"
 if [ "$code" = 0 ] && [ "$out" = "1|sess-old|no such Record
-dw: $dir is no Record any more (another dw named it anew, or it was moved): nothing was started. dw records lists the names in use." ]; then
+dw: $dir is no Record any more (another dw named it anew, or it was moved): nothing was started. dw records lists the names in use.
+1|sess-old|no such Record
+dw: no such record: $dir (dw records lists them)" ]; then
   pass "dw go on a Record that another dw named anew at that moment ends nothing and makes no empty Record"
 else
   fail "dw go on a Record that went meanwhile (exit $code): '$out'"
@@ -8926,6 +8941,7 @@ go_keeps_unsaved_page() {
   # Act: that very Record is the one being recorded (dw go took it up since)
   printf '%s' "$1" > "$DW_HOME/record_dir"
   cmd_record "$(basename "$1")" 2>&1 | grep -c 'page 3 of that walkthrough, as it was shown last, is not in it'
+  printf '%s\n' "${PIPESTATUS[0]}"
   printf '%s' "$RECORDS/fresh-two" > "$DW_HOME/record_dir"
   # Act: a page whose title changed in its capitals alone, one file on this disk: nothing to remove
   : > "$1/pages/07-Demo.md"
@@ -8953,6 +8969,7 @@ dw record: $dir holds the pages of another walkthrough. Fix: choose another name
 1
 dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 dw record: page 3 of that walkthrough, as it was shown last, is not in it: dw go kept it in KEPT/003.md. Fix: once the Record can take it, copy that file to $dir/pages/03-三枚目.md and remove $dir/pages/03-前の題.md
+1
 1
 copy that file to $dir/pages/07-demo.md
 dw record: $dir-other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).

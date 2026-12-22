@@ -270,7 +270,8 @@ start_ad_session() {
   trap 'trap "" INT TERM HUP
     [ -n "$starter" ] || starter=$(jobs -p 2>/dev/null | head -n 1)
     [ -z "$starter" ] || {
-      pids=$(pgrep -g "$starter" | tr "\n" " ")
+      # Read already when the signal comes while the limit path ends the sessions: the group is gone by then
+      [ -n "$pids" ] || pids=$(pgrep -g "$starter" | tr "\n" " ")
       kill -TERM -- "-$starter"; wait_gone 1 "-$starter" || kill -KILL -- "-$starter"
       [ -z "$pids" ] || end_sessions_of_start "$pids" "" "$began"
     } 2>/dev/null
@@ -1960,7 +1961,7 @@ cmd_record() {
     return 2
   fi
   dir="$RECORDS/$name"
-  local panel_began
+  local panel_began kept_lines=""
   panel_began=$(panel_at_begin)
   # The name in a line that says to run dw record again, as one shell word (issue 210)
   word=$(shell_word "$name")
@@ -2000,8 +2001,9 @@ cmd_record() {
   if ! [ "$(record_dir)" -ef "$dir" ]; then
     refusal=$(record_folder_taken "$name" record 2>&1) || refusal=""
   else
-    # A page dw go kept for this very Record before it took it up
-    record_kept_pages "$dir"
+    # A page dw go kept for this very Record before it took it up: not saved here, so the status is 1 (below)
+    kept_lines=$(record_kept_pages "$dir" 2>&1)
+    [ -z "$kept_lines" ] || printf '%s\n' "$kept_lines" >&2
   fi
   # The mark's page and folder, read before the save takes the mark away
   [ ! -f "$EXPLAIN_PENDING" ] || { IFS= read -r pending_n && IFS= read -r _ && IFS= read -r pending_dir; } 2>/dev/null < "$EXPLAIN_PENDING"
@@ -2075,7 +2077,7 @@ cmd_record() {
   if [ "$unnumbered" -gt 0 ]; then
     echo "dw record: $unnumbered of the entries in the panel's index ($EXPLAIN/index.json) carry no page number (a whole number from 1): they were not saved" >&2
   fi
-  [ -z "$missing" ] && [ -z "$lost" ] && [ "$unnumbered" = 0 ]
+  [ -z "$missing" ] && [ -z "$lost" ] && [ "$unnumbered" = 0 ] && [ -z "$kept_lines" ]
 }
 
 cmd_records() {
@@ -8248,12 +8250,15 @@ cmd_go() {
     echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
   fi
   if record_folder_taken "$name" go; then return 1; fi
+  local was_record=""
+  [ ! -f "$RECORDS/$name/journal.md" ] || was_record=1
   # Include these checks in both start and resume. Only cmd_start can open the new timing log.
   go_began_ms=$(now_ms)
   doctor_tools || return 3
   hud_build || return 3
   vendor_present || explain_vendor
-  if [ -f "$RECORDS/$name/journal.md" ]; then cmd_resume "$name"; else cmd_start --name "$name"; fi
+  # A Record that went during the build (a dw record named it anew) is no new name: cmd_resume says that it is gone
+  if [ -f "$RECORDS/$name/journal.md" ] || { [ -n "$was_record" ] && [ ! -e "$RECORDS/$name" ]; }; then cmd_resume "$name"; else cmd_start --name "$name"; fi
 }
 
 cmd_start() {
