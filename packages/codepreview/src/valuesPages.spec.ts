@@ -15,7 +15,7 @@ type ValuesPage = {
   shown?: string[]
   /** The problems the page reports, in order. */
   problems: string[]
-  /** Given where `dw` cannot tell from the Markdown and opens the card. */
+  /** Given where `dw` does not read the page that far and opens the card. */
   dw?: 'lets it pass'
 }
 

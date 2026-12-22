@@ -55,6 +55,50 @@
     ]
   },
   {
+    "name": "a list between the code block and its values",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "- The coupon is taken off last.",
+      "  It is never more than the total.",
+      "- 0 is allowed.",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
+    "name": "a table between the code block and its values",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "| Coupon | Paid |",
+      "| --- | --- |",
+      "| 420 | 3780 |",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": [
+      "values: no code block before it"
+    ]
+  },
+  {
     "name": "values after a code link, without the @ line",
     "page": [
       "[`checkout()`](https://github.com/acme/shop/blob/main/src/cart/checkout.ts#L14) adds it up.",
@@ -188,7 +232,8 @@
     ],
     "problems": [
       "values: row 4 is past the block's 3 rows"
-    ]
+    ],
+    "dw": "lets it pass"
   },
   {
     "name": "a page that shows how a values block is written",
@@ -223,7 +268,8 @@
     ],
     "problems": [
       "values: row 4 is past the block's 3 rows"
-    ]
+    ],
+    "dw": "lets it pass"
   },
   {
     "name": "a code block inside a list item, its values after the list",
@@ -243,7 +289,8 @@
     ],
     "problems": [
       "values: no code block before it"
-    ]
+    ],
+    "dw": "lets it pass"
   },
   {
     "name": "values under the words of a list item",
@@ -257,7 +304,8 @@
     ],
     "problems": [
       "values: no code block before it"
-    ]
+    ],
+    "dw": "lets it pass"
   },
   {
     "name": "values under a diagram",
@@ -273,7 +321,8 @@
     ],
     "problems": [
       "values: no code block before it"
-    ]
+    ],
+    "dw": "lets it pass"
   },
   {
     "name": "values under a recorded log",
@@ -288,7 +337,8 @@
     ],
     "problems": [
       "values: no code block before it"
-    ]
+    ],
+    "dw": "lets it pass"
   },
   {
     "name": "rows of another form, row 0 and no source line",
@@ -496,6 +546,25 @@
     "problems": [
       "values: no code block before it"
     ],
+    "dw": "lets it pass"
+  },
+  {
+    "name": "a link definition between the code block and its values, which the page passes over",
+    "page": [
+      "```ts",
+      "const total = price * count",
+      "const paid = total - coupon",
+      "return paid",
+      "```",
+      "",
+      "[coupons]: https://github.com/acme/shop/blob/main/docs/coupons.md",
+      "",
+      "```values",
+      "source: run",
+      "3: paid = 3780",
+      "```"
+    ],
+    "problems": [],
     "dw": "lets it pass"
   }
 ]

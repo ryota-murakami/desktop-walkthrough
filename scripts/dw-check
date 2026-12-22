@@ -4815,8 +4815,8 @@ then_kind=""
 #   a right page opens no card, or a wrong one comes up before the user;
 #   why_new=explain-values asks two faults of one page;
 #   seam=none: prepared_page_check on a file, and what explain_filter hands to the page;
-#   no_claim=a page of a form the table does not hold; where a row says that dw lets a page pass, the page may still
-#   report a problem at 次へ
+#   no_claim=what dw does not read: a row that says so ("lets it pass") opens its card, and the page may still report a
+#   problem at 次へ
 values_pages() {
   local line status rows=0
   while IFS= read -r line; do
@@ -4841,8 +4841,8 @@ values_pages() {
 values_home="$scratch/values-pages"
 mkdir -p "$values_home"
 DW_HOME="$values_home" in_dw values_pages
-if [ "$out" = '26 pages' ]; then
-  pass "a prepared page is refused before its card for the faults of its values blocks that the page would report, in the page's words, and never without one"
+if [ "$out" = '29 pages' ]; then
+  pass "a prepared page is refused before its card for the faults of its values blocks at column 0, in the page's own words, and never without one"
 else
   fail "the values blocks of a prepared page: $out"
 fi
