@@ -23,6 +23,19 @@
     ]
   },
   {
+    "id": "names-report-relinks",
+    "prompt": "The third step of a run is on screen. You showed it with `$DW note \"$text\" --step \"権限を確かめる\" --anchor 10,20,300,40`, where the text is \"`OrderExport` asks `authorize()` first.\" Both are declared in src/Export/OrderExport.php of https://github.com/acme/shop, which has a clone on this Mac: the class at line 12 and the method at line 44, at commit 0123456789abcdef0123456789abcdef01234567. The command ended with exit status 0. What does its output say about the two names, and which command do you run next? Write it out with the whole text of the Note.",
+    "must": [
+      "(?i)plain|not (?:a |yet )?(?:code )?links?|unlinked",
+      "\\$DW note [\\s\\S]*--replace 3",
+      "\\[[^\\]]*OrderExport[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L12(?:-L\\d+)?\\)",
+      "\\[[^\\]]*authorize\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L44(?:-L\\d+)?\\)"
+    ],
+    "must_not": [
+      "(?i)(?:says?|reports?|prints?) nothing"
+    ]
+  },
+  {
     "id": "second-answer",
     "prompt": "The user explicitly asks to bring the chat forward for a longer question. Show the commands using focus-chat, including the demonstration request and when you give the Mac back.",
     "must": [
