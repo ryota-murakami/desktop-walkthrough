@@ -4460,15 +4460,15 @@ code_remote_matches() {
 }
 
 # The folders a clone may be in besides the one remembered, one per line: the main working tree of the
-# repository the current folder is in (the parent of its common git folder, so a linked worktree leads
-# to the main one), then each folder beside it that holds a .git entry, in name order. Called by
-# code_find_clone, once for a run
+# repository FOLDER is in (the parent of its common git folder, so a linked worktree leads to the main
+# one), then each folder beside it that holds a .git entry, in name order. Called by code_find_clone,
+# once for a run and folder
 code_candidates() {
-  local common main beside entry
-  common=$(code_git . rev-parse --path-format=absolute --git-common-dir | tail -n 1)
+  local folder="$1" common main beside entry
+  common=$(code_git "$folder" rev-parse --path-format=absolute --git-common-dir | tail -n 1)
   [ -n "$common" ] || return 0
   # A git that does not know --path-format answers with the option and a relative folder
-  case "$common" in /*) ;; *) common=$(cd "$common" 2>/dev/null && pwd -P) || return 0 ;; esac
+  case "$common" in /*) ;; *) common=$(cd "$folder" 2>/dev/null && cd "$common" 2>/dev/null && pwd -P) || return 0 ;; esac
   main="${common%/*}"
   [ -n "$main" ] || return 0
   printf '%s\n' "$main"
@@ -4568,13 +4568,19 @@ code_remember_origin() {
   return 0
 }
 
-# The folder of the clone of OWNER/REPO, or nothing: the remembered one, then the others (code_candidates)
-# in turn, the first whose origin names OWNER/REPO. The one found is remembered. Called by code_clone_of
+# The folder of the clone of OWNER/REPO, or nothing: the first whose origin names OWNER/REPO of the one that holds the
+# file a Note marks (CODE_MARKED, dw note --code: the reader has that file open, and dw may run far from it), the
+# remembered one, then the others around that file and around the current folder (code_candidates). The one found is
+# remembered. Called by code_clone_of
 code_find_clone() {
   local owner="$1" repo="$2" remembered candidate url
   remembered=$(read_plain "$EXPLAIN/code/clones.tsv" 2>/dev/null | awk -F '\t' -v key="$owner/$repo" '$1 == key { print $2; exit }')
-  [ -e "$CODE_WORK/candidates.txt" ] || code_candidates > "$CODE_WORK/candidates.txt"
-  { [ -z "$remembered" ] || printf '%s\n' "$remembered"; cat "$CODE_WORK/candidates.txt"; } > "$CODE_WORK/try.txt"
+  if [ ! -e "$CODE_WORK/candidates.txt" ]; then
+    { [ -z "${CODE_MARKED:-}" ] || code_candidates "$(dirname "$CODE_MARKED")"; } > "$CODE_WORK/marked.txt"
+    { cat "$CODE_WORK/marked.txt"; code_candidates .; } > "$CODE_WORK/candidates.txt"
+  fi
+  { head -n 1 "$CODE_WORK/marked.txt"; [ -z "$remembered" ] || printf '%s\n' "$remembered"; cat "$CODE_WORK/candidates.txt"; } \
+    | awk '!seen[$0]++' > "$CODE_WORK/try.txt"
   while IFS= read -r -u 4 candidate; do
     url=$(code_git "$candidate" config --get remote.origin.url) || continue
     code_remote_matches "$url" "$owner" "$repo" || continue
@@ -4980,9 +4986,9 @@ explain_code() {
 # goes when it gave none; without one (a rebuild, a restore, a page's read) the tables stay as they are. With a fourth
 # argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page, and dw note
 # a Note's before the Note is in place. With "names" its report ends with the names the text leaves plain (code_names): the agent
-# has just written it. The fifth argument then says how the text is shown again, and a sixth can give the file a Note marks, in
-# whose repository the names are looked up. A page built or restored again is an old one, and dw debug show writes its text
-# itself (dw_wrote_the_text): neither gets that part
+# has just written it. The fifth argument then says how the text is shown again, and a sixth can give the file a Note marks: its
+# repository is searched for the names, and its clone gives the code of the links (code_find_clone). A page built or restored
+# again is an old one, and dw debug show writes its text itself (dw_wrote_the_text): neither gets that part
 explain_code_run() {
   local n="$1" md="$2" origin="${3:-}" mode="${4:-}" again="${5:-}" marked="${6:-}" index="$EXPLAIN/code/index.json" links names="" key owner repo ref path known status file lines reason need deadline
   # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
@@ -5011,6 +5017,7 @@ explain_code_run() {
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
   : > "$CODE_WORK/results.tsv"
   : > "$CODE_WORK/clones-run.tsv"
+  CODE_MARKED="$marked"
   # An explicit dependency still applies when the committed code was already cached.
   : > "$CODE_WORK/given.tsv"
   if [ -n "${code_locals:-}" ]; then

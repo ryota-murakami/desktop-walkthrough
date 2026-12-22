@@ -11763,7 +11763,7 @@ names_said() { awk '/: names left as plain inline code were not looked for/ { pr
 
 # The names a Note or a page leaves as plain inline code though the repository declares them (issue 203)
 explain_code_cases_names() {
-  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown expected none="none" elsewhere silent unknown repeated kept_id
+  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown said remembered expected none="none" elsewhere silent unknown repeated kept_id
   # Arrange: copies of the clone and of the repository beside it, with one more commit: the declarations the texts below name
   rm -rf "$ws"
   mkdir -p "$ws"
@@ -11958,11 +11958,11 @@ NAMES_TEXT
     code_prepare() { CODE_FILE="$ws/shop/src/Xlsx/XlsxWriter.php"; CODE_FROM=6; CODE_TO=8; }
     code_mark() { CODE_RECT="10,20,300,40"; CODE_CHECKED=1; }
     gate() { :; }
-    cmd_note "$cw/marked.md" --code "$ws/shop/src/Xlsx/XlsxWriter.php:6-8" --in w-1
+    cmd_note "$1" --code "$ws/shop/src/Xlsx/XlsxWriter.php:6-8" --in w-1
   }
   printf 'The class `XlsxWriter` takes the rows in `write()`.\n' > "$cw/marked.md"
   fresh_state
-  dw_in "$ws/app" hud_shows_notes code_is_marked
+  dw_in "$ws/app" hud_shows_notes code_is_marked "$cw/marked.md"
   marked="$code $(names_said)"
   dw_in "$ws/shop/src" hud_shows_notes cmd_note "$cw/marked.md"
   elsewhere="$code $(names_said)"
@@ -11995,6 +11995,29 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
     pass "a Note with no code link is held to the repository of its --code file, else of the folder dw runs in; no name comes from a spreadsheet, a half search or another host"
   else
     fail "names of a Note without a link: with --code [$marked], from the clone's own folder [$elsewhere], wanted [$expected]; a step's and a kept Note's [$repeated]; a spreadsheet's [$spreadsheet]; a search that ended early, no time left, a repository of another host: [$silent]"
+  fi
+
+  # Value: protects=issue 203 (its QA): a Note shown again with the links dw gave for it, from a folder that is neither in the clone
+  #   nor beside it, gets their code from the clone of its --code file, and dw remembers that clone, which the HUD's editors need;
+  #   so it does when dw remembers another clone of that repository, one that lacks the commit;
+  #   fails_when=dw looks for the clone from its current folder and in its memory alone: the links it just gave show no preview,
+  #   and a click on them opens GitHub though the file is on this Mac;
+  #   why_new=the case above reads no code of a link; seam=as above; gh answers 404; no_claim=a Note with no --code file
+  mkdir -p "$cw/away"
+  printf 'The class [`XlsxWriter`](%s/src/Xlsx/XlsxWriter.php#L4) takes the rows in [`write()`](%s/src/Xlsx/XlsxWriter.php#L6).\n' "$base" "$base" > "$cw/marked-links.md"
+  said=""
+  for remembered in "" "$cw/work/shop"; do
+    fresh_state
+    mkdir -p "$DW_HOME/explain/code"
+    [ -z "$remembered" ] || printf 'acme/shop\t%s\n' "$remembered" > "$DW_HOME/explain/code/clones.tsv"
+    dw_in "$cw/away" hud_shows_notes code_is_marked "$cw/marked-links.md"
+    said="$said$code $(grep 'show no preview' <<< "$out") $(index_field "acme/shop@$at:src/Xlsx/XlsxWriter.php" source) $(cat "$DW_HOME/explain/code/clones.tsv" 2>/dev/null)|"
+  done
+  expected="0  clone $(printf 'acme/shop\t%s' "$(cd "$ws/shop" && pwd -P)")|"
+  if [ "$said" = "$expected$expected" ]; then
+    pass "a Note about marked lines gets the code of its links from the clone those lines are in, in whatever folder dw runs"
+  else
+    fail "the links of a Note about marked lines, with dw in a folder away from the clone, none remembered and another one: [$said] wanted twice [$expected]"
   fi
 
   # Value: protects=issue 203: dw explain ends its report with the names of the page it was just given, and says none for pages it
