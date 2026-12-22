@@ -10,9 +10,9 @@
 #                    [--press click|file]
 #
 # --pause prepares an idle dw pause against the stand-in IDE instead of a Note in command mode. --playground (session
-# mode) presses Playground on the first reading card of each run before its 次へ: the step prepared for that card does
-# not run, and the agent shows the next page itself, so each run gives one sample to "次へ → the next page, not
-# prepared" and one to the prepared row (issue 80, acceptance 7).
+# mode) presses Playground on the first reading card of each run before its 次へ. The agent arms the card again with the
+# page prepared for it, and dw shows that page at 次へ. A run whose first 次へ was not prepared fails and says so. The
+# table lists the samples of that first 次へ on a line of their own (issue 80, acceptance 7).
 # --model is the session's model (default opus) and --effort is CLAUDE_CODE_EFFORT_LEVEL (default max). --read is
 # how long the bench reads the first page before it presses 次へ (default 20). --runs is the measured runs after
 # one warm-up (default 10). The warm-up has no session in either mode: it builds what is missing, and its page
@@ -74,7 +74,7 @@ not_run() { echo "dw-bench: not run: $1" >&2; exit 2; }
 # Only a marked VM may open a session or drive an idle Pause.
 if [ "$session" = 1 ] && [ "$pause" = 1 ]; then not_run "cannot combine --session and --pause"; fi
 if [ "$playground" = 1 ] && [ "$session" != 1 ]; then
-  not_run "--playground needs --session: only a session's agent shows the page after a Playground press"
+  not_run "--playground needs --session: only a session's agent arms the card again after a Playground press"
 fi
 if [ "$pause" = 1 ] && [ ! -f "${HOME:-}/.config/desktop-walkthrough/screen-checks-here" ]; then
   not_run "an idle Pause needs ${HOME:-}/.config/desktop-walkthrough/screen-checks-here"
@@ -387,13 +387,19 @@ card_waits_again() {
 }
 
 # True when the rows of dw timing --tsv on standard input are those of one whole session run: one hud, one first-page,
-# one question and two 次へ. With --playground the first 次へ is the one not prepared and the second one is (dw timing
-# prints the rows in the order the waits ended). Called by session_run
+# one question and two 次へ. With --playground the first 次へ, the one after Playground, must be prepared (dw timing
+# prints the rows in the order the waits ended); the second may be either row, as without it. Prints why a run does not
+# count. Called by session_run
 session_samples() {
   awk -F'\t' -v playground="$playground" '
     $1 == "hud" { h++ } $1 == "first-page" { f++ } $1 == "question" { q++ }
-    $1 == "next" || $1 == "next-prepared" { presses = presses " " $1; n++ }
-    END { exit !(h == 1 && f == 1 && q == 1 && n == 2 && (playground != 1 || presses == " next next-prepared")) }'
+    $1 == "next" || $1 == "next-prepared" { if (!n++) first = $1 }
+    END {
+      if (h != 1 || f != 1 || q != 1 || n != 2)
+        why = "dw timing --tsv did not have one hud, one first-page, one question and two next samples"
+      else if (playground == 1 && first != "next-prepared") why = "the first 次へ, after Playground, was not prepared"
+      if (why != "") { print why; exit 1 }
+    }'
 }
 
 # Value: protects=issue 80: a prepared Pause after the turn ends reaches the Note in 3 s at p95;
@@ -620,7 +626,7 @@ stop_session() {
 
 # One walkthrough with a real session. Measurements on standard output; status 1 names the step in the log
 session_run() {
-  local name="$1" sid fifo ready msg i measured session_limit
+  local name="$1" sid fifo ready msg i measured why session_limit
   run_log="$out/$name.log"
   run_stream="$out/$name-stream.tsv"
   : > "$run_log"
@@ -699,8 +705,8 @@ session_run() {
     end_hud >> "$run_log" 2>&1 || true
     return 1
   }
-  if ! printf '%s\n' "$measured" | session_samples; then
-    echo "dw timing --tsv did not have one hud, one first-page, one question and two next samples$([ "$playground" != 1 ] || echo ' (the first not prepared, the second prepared)'): $(printf '%s\n' "$measured" | tr '\n' ' ')" >> "$run_log"
+  if ! why=$(printf '%s\n' "$measured" | session_samples); then
+    echo "$why: $(printf '%s\n' "$measured" | tr '\n' ' ')" >> "$run_log"
     end_hud >> "$run_log" 2>&1 || true
     return 1
   fi
@@ -786,7 +792,7 @@ if [ "$session" = 1 ]; then
   [ -n "$reported" ] || reported="unknown"
   # The table. A row no run gave a sample to, while the other 次へ row has samples, is not measured: that is not a
   # pass and not a failure. dw + HUD over 1 s in any sample fails, and so does a row over its limit at the 95th
-  RUNS="$runs" MODEL="$reported" EFFORT="$effort" PRESS="$press" perl -CS -e '
+  RUNS="$runs" MODEL="$reported" EFFORT="$effort" PRESS="$press" PLAYGROUND="$playground" perl -CS -e '
     use strict; use warnings; use utf8;
     my %limit = (hud => 5000, "first-page" => 20000, "next-prepared" => 3000, next => 10000, question => 5000);
     my @rows = (
@@ -850,6 +856,10 @@ if [ "$session" = 1 ]; then
       $stages->("median", $median);
       $stages->("p95", $p95);
       printf "      samples: %s\n", join(" ", map { sprintf "%.2f", $_->[0] / 1000 } @m);
+      # A run counts only when its first 次へ, the one after Playground, was prepared (session_samples)
+      printf "      the first 次へ of each run, after Playground: %s\n", join(" ", map {
+        my $of_run = $sample{$id}{"run-$_"}; $of_run ? sprintf("%.2f", $of_run->[0][0] / 1000) : ()
+      } 1 .. $ENV{RUNS}) if $ENV{PLAYGROUND} == 1 && $id eq "next-prepared";
     }
     if (defined $dw_max) {
       my $dw_ok = $dw_max <= 1000;
