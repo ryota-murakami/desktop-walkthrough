@@ -63,7 +63,9 @@ async function rulesRecordPath($: EngineInterface): Promise<string> {
  * The record of this session's hand-over.
  *
  * Memory comes first: a record that could not be written to the file still counts, so nothing is appended twice.
- * After a load, a reload, or a change of the session's id (`/clear`), the file is looked at once.
+ * After a load, a reload, or a change of the session's id (`/clear`), the file is looked at once. A record of rules
+ * that another version's folder handed over (the Bridge was loaded again after an update) does not count: the agent
+ * would go on with that version's manual and `dw` under this one's Bridge (issue 223).
  *
  * @returns The record, or undefined when nothing was handed to this session.
  */
@@ -77,7 +79,8 @@ async function recordOf($: EngineInterface): Promise<RulesRecord | undefined> {
   } catch {
     onFile = undefined
   }
-  known = { session, record: onFile?.session === session ? onFile : undefined }
+  const isOfThisVersion = onFile?.root === undefined || onFile.root === $.plugin.root
+  known = { session, record: onFile?.session === session && isOfThisVersion ? onFile : undefined }
   requestsWhenHanded = requests
   return known.record
 }

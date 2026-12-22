@@ -59,6 +59,8 @@ export interface RulesRecord {
   missing: string[]
   /** The Bridge looks up this Row in the conversation to check whether a request carried it. */
   row?: string
+  /** The plugin's folder the Bridge was loaded from: one for each version. A record from before issue 223 has none. */
+  root?: string
 }
 
 /** How the rules message begins. */
@@ -103,6 +105,24 @@ export function parseRulesList(list: string): RuleFile[] {
 export function rulePath(file: RuleFile, pluginRoot: string, home: string): string {
   if (file.path.startsWith('~/')) return `${home}/${file.path.slice(2)}`
   return file.path.startsWith('/') ? file.path : `${pluginRoot}/${file.path}`
+}
+
+/**
+ * A rule file's text with the plugin's folder written out.
+ *
+ * Claude Code fills the variable in only where it reads the text itself (the skill, when it is invoked). The Rules
+ * message reaches the agent as it is, and the folder changes with every version (issue 223). Called by register.ts's
+ * `composeRules`.
+ *
+ * @param text - The file's text.
+ * @param pluginRoot - The plugin's folder, absolute.
+ * @returns The text with every `${CLAUDE_PLUGIN_ROOT}` replaced by the folder.
+ *
+ * @example
+ * nameFolder('`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`', '/p/0.21.2') // => '`DW` is `/p/0.21.2/scripts/dw`'
+ */
+export function nameFolder(text: string, pluginRoot: string): string {
+  return text.split('${CLAUDE_PLUGIN_ROOT}').join(pluginRoot)
 }
 
 /**
@@ -187,6 +207,7 @@ export function parseRulesRecord(text: string): RulesRecord | undefined {
     files: 'files' in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
     missing: 'missing' in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === 'string') : [],
     ...('row' in value && typeof value.row === 'string' ? { row: value.row } : {}),
+    ...('root' in value && typeof value.root === 'string' ? { root: value.root } : {}),
   }
 }
 

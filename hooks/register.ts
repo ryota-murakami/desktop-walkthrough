@@ -5,6 +5,7 @@ import { HUD_STALE_MS, flushMirror, noteTurnComplete, noteTurnStart, registerMir
 import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsForUser, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
+  nameFolder,
   parseRulesList,
   rulePath,
   rulesFailedLine,
@@ -44,7 +45,7 @@ import {
  * - `bridge/mod.log`       mod → dw   one line per load: time and session id
  * - `bridge/state.json`    mod → HUD, dw  `{ busy, turnId, stopped, sessionId, at, tools, rules }`; `rules: true` tells
  *                                    `dw start` that this Bridge hands the rules of a walkthrough over (issue 101)
- * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row }`
+ * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row, root }`
  *                                    (rulesRecord.ts keeps it for `dw rules` and `dw start`)
  * - `bridge/inbox.jsonl`   HUD → mod  `{"at": ms, "text": "..."}` lines typed in the HUD's message box, and `{"at": ms, "text": "...", "card": true}`
  *                                    for a press on the Prompt card (dropped while `bridge/stop` is on: a press never lifts Stop)
@@ -360,7 +361,7 @@ async function composeRules($: EngineInterface): Promise<RulesMessage> {
   for (const file of files) {
     let text: string | undefined
     try {
-      text = String(await $.fs.read(rulePath(file, root, home)))
+      text = nameFolder(String(await $.fs.read(rulePath(file, root, home))), root)
     } catch {
       // Named in the message as missing; the others are still handed over
       text = undefined
@@ -425,6 +426,7 @@ function handRulesOver($: EngineInterface, why: RulesWhy): Promise<void> {
             files: message.files,
             missing: message.missing,
             ...(appended?.uuid === undefined ? {} : { row: appended.uuid }),
+            root: $.plugin.root,
           },
           () => isOwner($),
         )
