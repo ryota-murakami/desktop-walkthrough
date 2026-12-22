@@ -220,7 +220,8 @@ JSON
 chmod 600 "$scratch/explain/code/index.json" "$scratch/explain/code/files/"*
 
 # What dw itself keeps for the links of a Note into a scratch clone of acme/tree with a linked worktree (W74): its own
-# explain_code writes the rows of worktrees.tsv and clones.tsv and the code, and the HUD reads them in this run. The links
+# explain_code writes the rows of worktrees.tsv and clones.tsv and the code (files/0010.txt and 0011.txt, the first free
+# numbers: a case that writes a file of its own takes one far from them), and the HUD reads them in this run. The links
 # are at the first commit of the branch task (tree-commit); the worktree tree-task is a commit past it (tree-head), and the
 # clone is on main. git runs with no configuration of the user's
 tree_git() {

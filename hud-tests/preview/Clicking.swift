@@ -163,6 +163,20 @@ extension PreviewCheck {
         reach { self.hud.notePopup.noticeLine() == nil }
     }
 
+    /// Take the entry of a link's file out of `explain/code/index.json`, as it is before `dw` has read the file: an earlier case
+    /// (W11) gives later.ts one.
+    ///
+    /// @returns Puts the index back as it was.
+    private func beforeItIsRead(_ link: FixtureLink) -> () -> Void {
+        let index = URL(fileURLWithPath: "\(explainDir)/code/index.json")
+        guard let before = try? Data(contentsOf: index), var object = (try? JSONSerialization.jsonObject(with: before)) as? [String: Any],
+              var files = object["files"] as? [String: Any] else { return {} }
+        files["acme/shop@\(Fixture.commit):\(link.path)"] = nil
+        object["files"] = files
+        try? JSONSerialization.data(withJSONObject: object).write(to: index, options: .atomic)
+        return { try? before.write(to: index, options: .atomic) }
+    }
+
     // MARK: the cases
 
     private func saysWhatAClickOpens() {
@@ -175,7 +189,7 @@ extension PreviewCheck {
         //   opposite of what the click does, or is read once when the preview opens;
         //   why_new=W68 clicks one link with a notice and W6 reads the notice's first row; no case saw the second row change;
         //   seam=CodePreviews.runningApps lists PhpStorm alone, or nothing; the launcher and the openers only record (hold);
-        //   local.tsv names a file of five rows for both links;
+        //   local.tsv names a file of five rows for both links; the entry of later.ts is taken out of the index for the case;
         //   no_claim=that dw writes the rows while a notice is open (scripts/dw-check holds what it writes), and a click of
         //   the real pointer
         report.test("W71", "a click on a link whose preview shows a notice starts the editor the notice names, and opens GitHub when the notice says GitHub; an open notice follows the file and the editor") { expect in
@@ -184,11 +198,12 @@ extension PreviewCheck {
             _ = showPage(1)
             let table = "\(explainDir)/code/local.tsv"
             let later = Fixture.later, tooLarge = Fixture.status("too-large")
-            let stopPhpStorm = letPhpStormRun()
+            let stopPhpStorm = letPhpStormRun(), putIndexBack = beforeItIsRead(later)
             let file = give("one\ntwo\nthree\nfour\nfive\n", as: "status-on-this-mac.ts", for: [later, tooLarge])
             let rows = FileManager.default.contents(atPath: table)
             defer {
                 stopPhpStorm()
+                putIndexBack()
                 try? FileManager.default.removeItem(atPath: table)
                 try? FileManager.default.removeItem(atPath: file)
                 takeNoteAway()

@@ -928,11 +928,12 @@ final class PreviewCheck {
             // Arrange: a kept file of two lines, the first with a token-shaped value
             startOver()
             let kept = "const key = \"ghp_\(String(repeating: "a1B2c3D4", count: 5))\"\nsend(key)\n"
-            let file = "\(explainDir)/code/files/0010.txt", indexPath = "\(explainDir)/code/index.json"
+            // A number of its own: dw's explain_code took the first free ones for acme/tree (scripts/hud-preview-check)
+            let file = "\(explainDir)/code/files/0057.txt", indexPath = "\(explainDir)/code/index.json"
             try? kept.write(toFile: file, atomically: true, encoding: .utf8)
             if let data = FileManager.default.contents(atPath: indexPath), var index = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                var files = index["files"] as? [String: Any] {
-                files["acme/shop@\(Fixture.commit):src/status/kept-as-it-is.ts"] = ["status": "ok", "file": "0010.txt", "lines": 2, "bytes": kept.utf8.count, "source": "gh"]
+                files["acme/shop@\(Fixture.commit):src/status/kept-as-it-is.ts"] = ["status": "ok", "file": "0057.txt", "lines": 2, "bytes": kept.utf8.count, "source": "gh"]
                 index["files"] = files
                 try? JSONSerialization.data(withJSONObject: index).write(to: URL(fileURLWithPath: indexPath), options: .atomic)
             }
