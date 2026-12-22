@@ -5598,7 +5598,7 @@ cmd_explain() {
   if [ -z "$running" ] && [ -s "$DW_HOME/record_dir" ]; then
     release_lock 7
     rm -f "$staged"
-    die "the Record being recorded, $(cat "$DW_HOME/record_dir"), is gone: nothing changed. Put its folder back, then run this command again"
+    die "the Record being recorded, $(cat "$DW_HOME/record_dir"), is gone: nothing changed. Put its folder back, or run dw record <new name> (it saves every page of the panel), then run this command again"
   fi
   [ -f "$EXPLAIN/index.json" ] || printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json"
   n=$(jq -r '.current // 0' "$EXPLAIN/index.json")

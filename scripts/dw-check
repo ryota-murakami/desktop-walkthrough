@@ -8642,6 +8642,7 @@ fi
 #   is shown and saved nowhere without a word; seam=cmd_explain with PANEL_BEGAN of another walkthrough, the Record's pages/
 #   a link (no save goes into it), then its folder moved away; no_claim=who moved it
 refused_explain_leaves_the_mark() {
+  local code
   pending_page_fixture "$1"
   printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
   mv "$1/pages" "$1.elsewhere" && ln -s "$1.elsewhere" "$1/pages"
@@ -8653,15 +8654,19 @@ refused_explain_leaves_the_mark() {
   rm -f "$EXPLAIN/.recording"
   mv "$1" "$1.moved"
   ( cmd_explain "$DW_HOME/late.md" ) 2>&1
-  printf '%s|%s pages' "$?" "$(jq '.pages | length' "$EXPLAIN/index.json")"
+  code=$?
+  cmd_record "$(basename "$1")-again" > /dev/null 2>&1
+  printf '%s|%s pages in the new Record\n' "$?" "$(files_but_lock "$1-again/pages" | grep -c '^0')"
+  printf '%s|%s pages' "$code" "$(jq '.pages | length' "$EXPLAIN/index.json")"
 }
 dir=$(two_page_record refused-mark)
 DW_HOME="$scratch/refused-mark" in_dw refused_explain_leaves_the_mark "$dir"
 if [ "$code" = 0 ] && [ "$out" = "dw: the panel's walkthrough ended, or another one started, while this command waited: nothing changed
 1|marked
-dw: the Record being recorded, $dir, is gone: nothing changed. Put its folder back, then run this command again
+dw: the Record being recorded, $dir, is gone: nothing changed. Put its folder back, or run dw record <new name> (it saves every page of the panel), then run this command again
+0|3 pages in the new Record
 1|3 pages" ]; then
-  pass "a refused dw explain leaves the mark of an unsaved page alone, and a page whose Record is gone is refused and names the folder"
+  pass "a refused dw explain leaves the mark of an unsaved page alone, and a page whose Record is gone is refused, names the folder, and dw record of a new name saves every page"
 else
   fail "a refused dw explain, and a Record that is gone (exit $code): '$out'"
 fi
