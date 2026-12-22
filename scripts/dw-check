@@ -15112,6 +15112,47 @@ else
   fail "rules_reach_the_agent: clean '$rules_clean' / a guide the list forgets '$rules_forgotten' / a listed file gone '$rules_file_gone' / a pointer in SKILL.md '$rules_pointer' / this repository '$rules_here'"
 fi
 
+echo "== scripts/check: what a walkthrough learns goes into a file the next version keeps (issue 223)"
+# facts_outlive_an_update cut out of scripts/check and run in the tree $1. Prints what it printed, then "exit" and its status
+facts_lint() {
+  # shellcheck source=/dev/null
+  (cd "$1" && source "$scratch/facts-outlive.sh" && facts_outlive_an_update 2>&1; printf 'exit %s' "$?")
+}
+sed -n '/^facts_outlive_an_update() {$/,/^}$/p' scripts/check > "$scratch/facts-outlive.sh"
+# Value: protects=the step of scripts/check that keeps what a walkthrough learns (issue 223): the next version replaces
+#   the plugin's folder, so no rule file sends the agent there with a fact;
+#   fails_when=a line that has the agent add to references/ or to "this file" passes because a dot stands before the
+#   name ("e.g.", a file's ending), a sentence of its own about a guide is taken for such a line, a file under ~ is
+#   read, or scripts/check no longer runs the step;
+#   seam=facts_outlive_an_update cut out of scripts/check by sed and run in trees of the case's own, and in this
+#   repository; no_claim=what a model does with the rule (fixtures/skill-evals)
+# Arrange: a tree as the rule wants it, and one with three lines that send a fact into the plugin's folder
+for tree in facts-clean facts-lost; do
+  mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/references" "$scratch/$tree/~/.config"
+  printf '%s\n' '# The rule files' 'skill        SKILL.md' 'this-mac     references/this-mac.md' 'notes        ~/.config/notes.md' > "$scratch/$tree/scripts/rules"
+  printf '%s\n' '# Manual' 'Append a fact to `~/.config/notes.md`. The guides are in `references/`.' > "$scratch/$tree/SKILL.md"
+  printf '%s\n' '# This Mac' 'An app update can make any of it wrong. This file comes with the plugin.' > "$scratch/$tree/references/this-mac.md"
+  printf 'Add to this file.\n' > "$scratch/$tree/~/.config/notes.md"
+done
+printf '%s\n' 'Add it (e.g. a keymap) to `references/this-mac.md`.' 'Append it to `notes.md` and `references/this-mac.md`.' >> "$scratch/facts-lost/SKILL.md"
+printf '%s\n' 'When a fact fails, correct this file.' >> "$scratch/facts-lost/references/this-mac.md"
+# Act
+facts_clean=$(facts_lint "$scratch/facts-clean")
+facts_lost=$(facts_lint "$scratch/facts-lost")
+facts_here=$(facts_lint .)
+facts_runs=$(grep -cFx 'run "rules: what a walkthrough learns goes into a file the next version keeps" facts_outlive_an_update' scripts/check)
+# Assert
+if [ "$facts_clean" = "exit 0" ] && [ "$facts_here" = "exit 0" ] && [ "$facts_runs" = 1 ] \
+  && [ "$facts_lost" = 'SKILL.md:3: Add it (e.g. a keymap) to `references/this-mac.md`.
+SKILL.md:4: Append it to `notes.md` and `references/this-mac.md`.
+references/this-mac.md:3: When a fact fails, correct this file.
+the next version replaces the plugin'"'"'s folder: send the agent to ~/.config/desktop-walkthrough/notes.md
+exit 1' ]; then
+  pass "scripts/check passes rule files that send a fact to notes.md, and names each line that sends one into the plugin's folder"
+else
+  fail "facts_outlive_an_update: clean '$facts_clean' / lines that send a fact into the plugin's folder '$facts_lost' / this repository '$facts_here' / lines of scripts/check that run it: $facts_runs (1)"
+fi
+
 echo "== scripts/check: dw go is the one start command the rule files name (issue 80)"
 # one_start_command cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
 start_lint() {
