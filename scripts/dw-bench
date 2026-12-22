@@ -870,9 +870,10 @@ if [ "$session" = 1 ]; then
       print "dw + HUD: not measured (no complete runs)\n";
       $missed = 1;
     }
-    # The page lines of each run'"'"'s log (timing_page_shown in scripts/dw)
+    # The page lines of each run'"'"'s log (timing_page_shown in scripts/dw). A run that did not count has no sample, and the
+    # log under its name can be an earlier bench'"'"'s (--out)
     my ($pages, $faulty) = (0, 0);
-    for my $run (1 .. $ENV{RUNS}) {
+    for my $run (grep { $sample{hud}{"run-$_"} } 1 .. $ENV{RUNS}) {
       open(my $log, "<", "$ENV{OUT}/run-$run-timing/dw.tsv") or next;
       while (<$log>) { next unless /\tdw\.page\tfront/; $pages++; $faulty++ if /problem$/ }
     }

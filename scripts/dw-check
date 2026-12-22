@@ -17067,13 +17067,16 @@ fi
 #   seam=the table cut out of scripts/dw-bench, with the lines of two runs; no_claim=a real session's run
 # Value: protects=issue 80: the table says how many of the pages came up with a problem: such a page ends its wait, so
 #   without the line a run of wrong pages would read as a good one;
-#   fails_when=the pages with a problem are not counted, or a run's are left out;
+#   fails_when=the pages with a problem are not counted, a run's are left out, or a run that did not count adds the log that an
+#   earlier bench left in the same results folder;
 #   why_new=the case above holds the samples alone;
 #   seam=as above, with the timing logs the bench keeps of each run; no_claim=which problem a page had (the run's log)
 bench_table_dir="$scratch/bench-table"
-mkdir -p "$bench_table_dir"/run-{1,2}-timing
+mkdir -p "$bench_table_dir"/run-{1,2,3}-timing
 printf '%s\t%s\t%s\n' 1 dw.page front 2 dw.page "front problem" 3 dw.page front > "$bench_table_dir/run-1-timing/dw.tsv"
 printf '%s\t%s\t%s\n' 1 dw.page front 2 dw.note plain 3 dw.page "front problem" > "$bench_table_dir/run-2-timing/dw.tsv"
+# Run 3 failed before its page: the log is an earlier bench's
+printf '%s\t%s\t%s\n' 1 dw.page "front problem" > "$bench_table_dir/run-3-timing/dw.tsv"
 sed -n '/^  RUNS="$runs" MODEL=/,/^  . < "$out\/bench.tsv"$/p' scripts/dw-bench > "$bench_table_dir/table"
 # <run> <row> <total> <commands> <outside> <dw> <webkit> <tools> <model>: the after-Playground 次へ of each run comes first
 printf '%s\t%s\t%s\t0\t%s\t%s\t0\t0\t0\n' \
@@ -17083,7 +17086,7 @@ printf '%s\t%s\t%s\t0\t%s\t%s\t0\t0\t0\n' \
 bench_table() {
   # Read by the table sourced below
   # shellcheck disable=SC2034
-  local runs=2 reported=opus effort=max press=click playground="$1" out="$bench_table_dir"
+  local runs=3 reported=opus effort=max press=click playground="$1" out="$bench_table_dir"
   # shellcheck source=/dev/null
   source "$bench_table_dir/table"
 }
