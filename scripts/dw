@@ -5225,9 +5225,10 @@ code_plain_names() {
 # pattern of a kind for NAME, itself a pattern. git is asked for the lines of every form and name at once, so what it gives is
 # the declarations: a use of a name like id or get is on a hundred thousand lines of a large repository, and none of them comes
 # back. The kinds: type (what a class or a component is), owner (a line that adds methods to a type of another file), function
-# (also a constant or a property whose value is one, or comes from a call that gives one: a <maker>, or a plain call that wraps a
-# function, "withAuth(async request => …", but for the known ones that give a value, such as useMemo. "const rows = getRows()" and
-# "items.map(row => row.id)" are values and declare no rows()),
+# (also a constant or a property whose value is one or comes from a <maker>, a call that is known to give one, and a constant
+# with the name of a hook, useCart. Any other call counts as a value, also one that takes a function: its line cannot show what
+# it gives, "const links = startLinks(link => …" does not, and a name left unsaid is better than a wrong link. A parenthesis
+# that stays open at the end of the line starts a function when a parameter stands after it: most others hold a value),
 # block ("name(…) {", a method where functions have no word of their own; "while (…) {" is a statement) and member.
 # What may stand before a name are the words of <lead>. No part runs past the end of a line (\h for a space, never \s: git holds
 # the pattern to the file and not to the line, and a list of a thousand lines such as "@name" is then one <lead>) or keeps a
@@ -5242,9 +5243,8 @@ CODE_NAME_FORMS='
       function => q/(?:function|func|fun|fn|def|sub)\b\h*(?:<[^>\n]*+>\h*)?(?:\([^)\n]*+\)\h*)?[*&]?\h*(?:\w++\.)?/,
       value => q/(?:const|let|var|val)/,
       round => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+\)/,
-      unclosed => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+/,
-      maker => q/(?:(?:React|_|lodash)\.)?(?:useCallback|useEffectEvent|memo|forwardRef|lazy|observer|debounce|throttle|once|memoize|cache|createSelector|createAsyncThunk)(?:<[^\n]{0,200}>)?\((?!\h*\))/,
-      wrapped => q/(?!(?:use[A-Z]\w*|computed|ref|signal|derived|reactive|set(?:Timeout|Interval|Immediate)|requestAnimationFrame|render\w*)\b)[\w\$]+(?:<[^\n]{0,200}>)?(?:\(\))?\(\h*<closure>/,
+      unclosed => q/\(\h*(?=[{\[]|\.\.\.|\w+\??\h*[:,])(?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+/,
+      maker => q/(?:(?:React|_|lodash)\.)?(?:useCallback|useEffectEvent|memo|forwardRef|observer|debounce|throttle|once|memoize|cache|createSelector|createAsyncThunk)(?:<[^\n]{0,200}>)?\((?!\h*\))/,
       closure => q/(?:async\h*)?(?:function\b|(?:<[^>\n]*+>\h*)?(?:<round>\h*(?::[^=\n]*+)?=>|<unclosed>$)|[\w\$]+\h*=>)/,
       statement => q/(?:if|for|foreach|while|switch|catch|try|synchronized|return|function|async)\b/,
       access => q/(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)/,
@@ -5253,8 +5253,9 @@ CODE_NAME_FORMS='
       type => q/<lead>(?:enum\h+)?<type>\h+<name>|<lead><value>\h+<name>\h*(?::.*?)?=/,
       owner => q/<lead>(?:extension|impl(?:<[^>\n]*+>)?(?:\h+[\w:<>]{1,400}\h+for)?)\h+<name>/,
       function => q/<lead><function><name>/
-        . q/|<lead><value>\h+<name>\h*(?::.*?)?=\h*(?:<maker>|<wrapped>|<closure>)/
-        . q/|<lead><name>\h*=\h*(?:<maker>|<wrapped>|<closure>)/
+        . q/|<lead><value>\h+<name>\h*(?::.*?)?=\h*(?:<maker>|<closure>)/
+        . q/|<lead><value>\h+(?=use[A-Z])<name>\h*(?::.*?)?=/
+        . q/|<lead><name>\h*=\h*(?:<maker>|<closure>)/
         . q/|^\h*(?:<access>\h+)+[\w<>\[\],.?&*: ]{1,400}\h+[*&]?<name>\h*\(/,
       block => q/<lead>(?:get\h+|set\h+|\*\h*|#)?(?!<statement>)<name>\h*(?:<[^>\n]*+>)?<round>\h*(?::[^{;\n]*+)?\{/,
       member => q/<lead>(?:const|case|let|var|val)\h+(?:[\w?|\\\\]{1,400}\h+)?\$?<name>|<lead>(?:[\w?|\\\\]{1,400}\h+)?\$<name>/,
@@ -5305,8 +5306,8 @@ code_names_at() {
     my (%types, %starts, %functions, %members);
     my %typed = map { $_ => 1 } map { (@{$_->{types}}, $_->{kind} eq "type" || ($_->{kind} eq "call" && $_->{name} =~ /\A[A-Z]/) ? $_->{name} : ()) } @names;
     my $indent = sub { $_[0] =~ /\A(\h*)/; return length $1 };
-    # "func (q *OrderQueue) Push(" and "fun OrderView.title(": the type a method names itself
-    my $receiver = sub { return $_[0] =~ /\A\h*func\h*\(\h*(?:\w+\h+)?\*?(\w+)|\bfun\b\h*(?:<[^>\n]*+>\h*)?(\w+)\./ ? $1 // $2 : undef };
+    # The type a method names itself: "func (q *OrderQueue) Push(", "fun OrderView.title(", "def OrderBox.empty"
+    my $receiver = sub { return $_[0] =~ /\A\h*func\h*\(\h*(?:\w+\h+)?\*?(\w+)|\A\h*(?:@?\w+(?:\([^)\n]*\))?\h+)*fun\h+(?:<[^>\n]*+>\h*)?([A-Z]\w*)\.|\A\h*def\h+([A-Z]\w*)\./ ? $1 // $2 // $3 : undef };
     for my $row (rows($found, "\n")) {
       my ($path, $line, $text) = split /\0/, $row, 3;
       next unless defined $text;
