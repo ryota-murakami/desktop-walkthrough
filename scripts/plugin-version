@@ -51,11 +51,12 @@ ask_github() {
 # The version the manifest has at COMMIT
 version_at() { git show "$1:$manifest" | jq -r '.version // empty'; }
 
-# The highest version the branch had before COMMIT: of every manifest it ever had on the way to its first parent. One that
-# cannot be read (a merge broke it, a later one repaired it) had no version
+# The highest version the branch had before COMMIT: of every manifest it ever had on the way to its first parent, and of
+# every raise this script made: after a git pull the branch, with its raise, is the second parent. One that cannot be read
+# (a merge broke it, a later one repaired it) had no version
 highest_before() {
   local commit
-  git log --first-parent --format=%H "$1^" -- "$manifest" |
+  { git log --first-parent --format=%H "$1^" -- "$manifest"; git log --format=%H --grep='^Raise the version to ' "$1^@"; } |
     while read -r commit; do version_at "$commit" 2>/dev/null; done |
     grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1
 }
@@ -83,8 +84,9 @@ while :; do
   version=$(version_at "$tip")
   highest=$(highest_before "$tip")
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$manifest at $tip has no version of three numbers: '$version'"
-  # Without the earlier versions nothing can be compared, and a merge would pass for a new version
-  [ -n "$highest" ] || die "the versions before $tip are not in this clone. Fix: git fetch --unshallow, then run this again"
+  # Without every earlier version a merge would pass for a new one, or get a version that main had before
+  [ -n "$highest" ] && [ "$(git rev-parse --is-shallow-repository)" = false ] ||
+    die "not every version before $tip is in this clone. Fix: git fetch --unshallow, then run this again"
   if [ "$version" != "$highest" ] && [ "$(printf '%s\n%s\n' "$highest" "$version" | sort -V | tail -n 1)" = "$version" ]; then
     echo "$branch is at version $version ($(git log -1 --format='%h %s' "$tip"))"
     exit 0
