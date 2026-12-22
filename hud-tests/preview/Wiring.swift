@@ -32,6 +32,10 @@ final class PreviewCheck {
     private(set) var opened: [URL] = []
     /// Every external link the explainer opened, captured via Explainer.open.
     private(set) var explainerOpened: [URL] = []
+    /// Every link a Note opened in the browser, captured via NotePopup.openLink.
+    private(set) var noteOpened: [URL] = []
+    /// Every editor the previews started, which the check does in its place (CodePreviews.startEditor).
+    private(set) var launched: [EditorLaunch] = []
 
     var previews: CodePreviews { hud.codePreviews }
     var explainer: Explainer { hud.explainer }
@@ -50,8 +54,8 @@ final class PreviewCheck {
     }
 
     /// Take the previews' pointer, clock and mouse buttons, move Command-C to keys no app uses, give the
-    /// copy buttons a pasteboard of the check's own, open no link, hear no click of the user's, and say
-    /// nothing to VoiceOver.
+    /// copy buttons a pasteboard of the check's own, open no link and start no editor, hear no click of the
+    /// user's, and say nothing to VoiceOver.
     func hold() {
         point = emptyDesktop
         previews.pointer = { [unowned self] in self.readPointer() }
@@ -60,6 +64,14 @@ final class PreviewCheck {
         previews.buttons = { heldButtons }
         previews.open = { [unowned self] in self.opened.append($0) }
         explainer.open = { [unowned self] in self.explainerOpened.append($0) }
+        hud.notePopup.openLink = { [unowned self] in self.noteOpened.append($0) }
+        // No editor starts, whatever runs on this Mac: the launcher only keeps what it was asked for. A case
+        // that needs an editor to be running replaces CodePreviews.runningApps for itself (W61 to W68), and one that
+        // reads the file a press opens puts a launcher of its own here and puts this one back
+        previews.startEditor = { [unowned self] editor, file, line in
+            self.launched.append(EditorLaunch(editor: editor.name, file: file, line: line))
+            return true
+        }
         previews.hearsClicks = false
         hud.speak = { _ in }
         // A selection the cases make can take Command-C from every app (HUD.updateCopyHotKey): the scratch HUD
@@ -165,7 +177,7 @@ final class PreviewCheck {
     ///
     /// @param scroll - Script run first, with `link` the element: where the page scrolls to. Without
     ///   one the page scrolls only when the link is out of view.
-    private func pointerScript(on link: FixtureLink, scroll: String?) -> String {
+    func pointerScript(on link: FixtureLink, scroll: String?) -> String {
         let move = scroll ?? "if (!box || box.top < 0 || box.bottom > innerHeight) link.scrollIntoView({ block: 'center', behavior: 'instant' })"
         return """
         (() => {

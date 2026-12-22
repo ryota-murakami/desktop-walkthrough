@@ -252,7 +252,10 @@ struct CodeEditor {
         CodeEditor(name: "PhpStorm", bundleID: "com.jetbrains.PhpStorm", launcher: .jetBrains("phpstorm")),
     ]
 
-    /// CodePreviews takes one snapshot when the reader rests on a link.
+    /// The supported editors among the running apps, the one used last first. CodePreviews reads the list when
+    /// a preview opens, for its buttons, and again at a click on a code link: the first button and the click name
+    /// the same editor unless another editor came to the front, or started or quit, while the preview stayed open
+    /// (pinned, or under a pointer at rest).
     static func running(_ ids: [String], last: String?) -> [CodeEditor] {
         var editors = supported.filter { ids.contains($0.bundleID) }
         if let index = editors.firstIndex(where: { $0.bundleID == last }) {
@@ -262,7 +265,8 @@ struct CodeEditor {
         return editors
     }
 
-    /// Called only on press. Pass the absolute path as one argument even when it contains spaces.
+    /// Called for a press on an editor button and for a click on a code link. Pass the absolute path as one
+    /// argument even when it contains spaces.
     func arguments(file: String, line: Int) -> [String] {
         switch launcher {
         case .goto: return ["--goto", "\(file):\(line):1"]
@@ -270,6 +274,37 @@ struct CodeEditor {
         case .jetBrains: return ["--line", String(line), file]
         }
     }
+}
+
+/// The editor a click on a code link opens, or nil when the click opens the link in the browser as before.
+///
+/// Why it exists: a click on a code link of a page or a Note opened GitHub, and only a press on an editor
+/// button of the link's Code preview opened the editor. The click now takes the reader to the same editor
+/// and file, when the preview shows the link's code: a preview that shows a notice in its place says that a
+/// click opens GitHub ({@link CodePreviewNotice.second}). Called by {@link CodePreviews.openLinkInEditor},
+/// which does every read (the link under the pointer, its local file, what its preview shows, the running
+/// apps) and the opening, for the surface that asks it first ({@link Explainer.openInEditor},
+/// {@link NotePopup.openInEditor}).
+///
+/// The click counts only for the link the page reported under the pointer, and only when the URL clicked
+/// names the same file and lines. WebKit hands over a URL with `..` already resolved, which
+/// {@link parseCodeLink} refuses as the page wrote it: without the match, a click on
+/// `blob/main/a/../b.ts` would arrive as `blob/main/b.ts`.
+///
+/// @param url - The URL clicked, as WebKit gives it.
+/// @param link - The code link the page reported under the pointer; nil when it reported none.
+/// @param localFile - That link's file on this Mac ({@link CodeLink.localFile}); nil when it has none.
+/// @param showsCode - True when the link's Code preview shows its code; false when it shows a notice in
+///   its place ({@link CodePreviewContent.notice}).
+/// @param ids - The bundle ids of the running apps.
+/// @param last - The bundle id of the editor the reader used last ({@link lastCodeEditor}).
+/// @returns The first editor of the list the Code preview's buttons show ({@link CodeEditor.running}); nil
+///   when the click opens the browser: no such link, no local file, a preview that shows a notice, no
+///   supported editor running, or a URL that is not that link.
+func codeLinkClickEditor(url: String, link: CodeLink?, localFile: String?, showsCode: Bool, running ids: [String], last: String?) -> CodeEditor? {
+    guard let link, localFile != nil, showsCode, let clicked = parseCodeLink(url),
+          clicked.key == link.key, clicked.lines == link.lines else { return nil }
+    return CodeEditor.running(ids, last: last).first
 }
 
 /// The table of `--local` pairs that a Note or an Explainer page gave, under `explain/code/`: `local/<origin>`, for
@@ -294,10 +329,34 @@ func codeLocalTable(origin: String) -> String? {
 }
 
 extension CodeLink {
-    /// Find the local file for the editor buttons when a preview opens and again on press.
-    /// A page may name a path inside its clone. Only dw can name a dependency elsewhere: the Note or page the link
-    /// was read from first (`own`, issue 176), then the last pair given for the file (`local`).
-    func localFile(clones: String, local: String, own: String = "") -> String? {
+    /// The key of this link's commit in `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, the commit
+    /// in lower case as git prints it. Nil unless the ref is a full commit: a tag or a branch moves, so no
+    /// worktree stands for it.
+    private var worktreeKey: String? {
+        guard ref.utf8.count == 40, ref.utf8.allSatisfy({ hexValue($0) != nil }) else { return nil }
+        return "\(owner)/\(repo)@\(ref.lowercased())"
+    }
+
+    /// Find the local file for the editor buttons when a preview opens, again on press, and on a click.
+    ///
+    /// A page may name a path inside a worktree or a clone. Only dw can name a dependency elsewhere: the Note or
+    /// page the link was read from first (`own`, issue 176), then the last pair given for the file (`local`). Such
+    /// a row (an explicit working copy for the file) decides alone. Without one, the first folder that
+    /// gives the file decides, in this order: the folder of a linked worktree that has the link's commit
+    /// checked out (`worktrees.tsv`, for a link at a full commit only), then the clone of the repository
+    /// (`clones.tsv`), which may be on another commit. A folder gives the file only when it is a regular
+    /// file inside the folder, symlinks resolved, that can be read, so a worktree that is gone, that lacks the
+    /// file or whose file cannot be read leaves the link the clone's file. A row's file is not asked whether it
+    /// can be read: the row decides alone, and the editor's launcher is not started for a file that cannot.
+    ///
+    /// @param clones - The text of `explain/code/clones.tsv`: `<owner>/<repo>`, a tab and the clone's folder.
+    /// @param local - The text of `explain/code/local.tsv`: the link's key, a tab and the file.
+    /// @param worktrees - The text of `explain/code/worktrees.tsv`: `<owner>/<repo>@<commit>`, a tab and the worktree's folder.
+    ///   Empty when no worktree was listed.
+    /// @param own - The text of the table of the Note or page the link was read from ({@link codeLocalTable}): the
+    ///   link's key, a tab and the file. Empty when that Note or page gave no pair.
+    /// @returns The file's absolute path; nil when no table has a row, or no folder gives the file.
+    func localFile(clones: String, local: String, worktrees: String = "", own: String = "") -> String? {
         func lookup(_ rows: String, key: String) -> String? {
             for row in rows.split(separator: "\n") {
                 let fields = row.split(separator: "\t", maxSplits: 1)
@@ -305,18 +364,21 @@ extension CodeLink {
             }
             return nil
         }
-
-        let file: URL
-        if let dependency = lookup(own, key: key) ?? lookup(local, key: key) {
-            file = URL(fileURLWithPath: dependency).resolvingSymlinksInPath()
-        } else {
-            guard let folder = lookup(clones, key: "\(owner)/\(repo)") else { return nil }
-            let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
-            file = root.appendingPathComponent(path).resolvingSymlinksInPath()
-            guard file.path.hasPrefix(root.path + "/") else { return nil }
+        /// The path of `target` once symlinks are resolved, when it is a regular file (and, with a `folder`, lies inside it)
+        func regularFile(_ target: URL, inside folder: URL? = nil) -> String? {
+            let file = target.resolvingSymlinksInPath()
+            if let folder, !file.path.hasPrefix(folder.path + "/") { return nil }
+            return (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true ? file.path : nil
         }
-        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
-        return file.path
+
+        if let dependency = lookup(own, key: key) ?? lookup(local, key: key) { return regularFile(URL(fileURLWithPath: dependency)) }
+        // The worktree that has the link's commit checked out holds the file the page means; the clone may be on another commit, so it is asked only when the worktree gives none
+        let folders = [worktreeKey.flatMap { lookup(worktrees, key: $0) }, lookup(clones, key: "\(owner)/\(repo)")].compactMap { $0 }
+        for folder in folders {
+            let root = URL(fileURLWithPath: folder).resolvingSymlinksInPath()
+            if let file = regularFile(root.appendingPathComponent(path), inside: root), FileManager.default.isReadableFile(atPath: file) { return file }
+        }
+        return nil
     }
 }
 
