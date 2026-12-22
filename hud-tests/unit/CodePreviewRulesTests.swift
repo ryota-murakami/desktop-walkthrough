@@ -888,6 +888,36 @@ func codePreviewHoverTests(_ report: TestReport) {
         expect.equal(otherLink, [.none, shown], "a rest of 0.3 s on a link after a press on another one")
     }
 
+    // Value: protects=issue 218: a press on a link closes the preview of that link also when the preview opened after the mouse
+    //   went down: the HUD's timer can fire between the mouse-down, which found nothing to close, and the page's message; the
+    //   preview of another link is left to the usual rules, and a pinned one stays;
+    //   fails_when=the preview that opened in that tick stays over the editor for as long as the pointer rests on the link;
+    //   why_new=U500 has no preview on screen at the press; seam=none; no_claim=how often a tick falls there (a few milliseconds)
+    report.test("U504", "a press on a link closes the preview of that link which opened in the tick before the press was reported") { expect in
+        // Arrange: the pointer rests on the link, and its preview opens at 100.30
+        var drawn = CodePreviewHover(), notYetDrawn = CodePreviewHover(), another = CodePreviewHover(), pinned = CodePreviewHover()
+        func on(_ hover: inout CodePreviewHover, _ now: Double, _ unpinned: (CGRect, CodeLink)?, pinned: [CodeLink] = []) -> CodePreviewStep {
+            hover.step(now: now, point: onBoardLink, link: (boardLink, boardAnchor), unpinned: unpinned, pinned: pinned)
+        }
+        let opened = [on(&drawn, 100.0, nil), on(&drawn, 100.3, nil)]
+        _ = [on(&notYetDrawn, 100.0, nil), on(&notYetDrawn, 100.3, nil)]
+        // Act: the page's message comes at 100.31, and the timer goes on
+        drawn.press(boardLink)
+        let afterPress = [on(&drawn, 100.33, (boardFrame, boardLink)), on(&drawn, 100.36, nil), on(&drawn, 100.7, nil), on(&drawn, 110.0, nil)]
+        notYetDrawn.press(boardLink)
+        let beforeItsPageIsDrawn = on(&notYetDrawn, 100.33, (.null, boardLink))
+        another.press(boardLink)
+        let ofAnotherLink = on(&another, 100.33, (boardFrame, parserLink))
+        pinned.press(boardLink)
+        let ofAPinnedOne = on(&pinned, 100.33, nil, pinned: [boardLink])
+        // Assert
+        expect.equal(opened, [.none, .show(boardLink, anchor: CGRect(x: 1100, y: 600, width: 180, height: 18))], "the ticks before the press")
+        expect.equal(afterPress, [.closeUnpinned, .none, .none, .none], "the ticks after the press")
+        expect.equal(beforeItsPageIsDrawn, .closeUnpinned, "the tick after the press while the preview's page still draws")
+        expect.equal(ofAnotherLink, .none, "the tick after the press with the preview of another link open")
+        expect.equal(ofAPinnedOne, .none, "the tick after the press with the link's preview pinned")
+    }
+
     // Value: protects=B6: with one preview open, 0.3 s on a second code link asks for that link in the same
     //   preview, before the first one would have closed (0.4 s);
     //   fails_when=the open preview is closed first and a new one opens, or the second link waits for the first
