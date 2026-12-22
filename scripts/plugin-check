@@ -70,14 +70,19 @@ merge_file() {
     git -C "$other" merge -q --no-ff -m "Merge pull request: $1" "add-$1" && git -C "$other" push -q origin main
 }
 
-# Merge a pull request that sets the version to VERSION
-merge_version() {
+# Merge a pull request NAME that changes the manifest by the jq FILTER, written with the jq options after it
+merge_manifest() {
+  local name="$1" filter="$2"
+  shift 2
   git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main origin/main &&
-    git -C "$other" checkout -q -b "version-$1" &&
-    jq --arg v "$1" '.version = $v' "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
-    git -C "$other" commit -qam "Version $1" && git -C "$other" checkout -q main &&
-    git -C "$other" merge -q --no-ff -m "Merge pull request: version $1" "version-$1" && git -C "$other" push -q origin main
+    git -C "$other" checkout -q -b "$name" &&
+    jq "$@" "$filter" "$other/$manifest" > "$other/m.json" && mv "$other/m.json" "$other/$manifest" &&
+    git -C "$other" commit -qam "Manifest: $name" && git -C "$other" checkout -q main &&
+    git -C "$other" merge -q --no-ff -m "Merge pull request: $name" "$name" && git -C "$other" push -q origin main
 }
+
+# Merge a pull request that sets the version to VERSION
+merge_version() { merge_manifest "version-$1" ".version = \"$1\""; }
 
 # What GitHub's main holds: its version, or the text of file NAME
 main_version() { git -C "$github" show "main:$manifest" | jq -r .version; }
@@ -203,6 +208,27 @@ if [ "$chosen" = "0:0.22.0" ] && [ "$after" = "0:0.22.1" ] && [ "$code:$(main_ve
   pass "a version chosen in a pull request stays, and a lowered one leads to a version main never had"
 else
   fail "a version by hand: $chosen, after it $after, after a lowered one $code:$(main_version): $out"
+fi
+
+# Value: protects=issue 223: the version is the manifest's own field "version", in the manifests before a merge as in the
+#   merge itself: a manifest written on one line, and one that holds a version of something else (a dependency's), count
+#   as what they are; fails_when=the earlier manifests are read by their lines: 0.30.0 on one line is not found and the
+#   next merge passes for a new version, or the dependency's 2.1.0 counts and main jumps to 2.1.1;
+#   why_new=the manifests above have the field on a line of its own and no other field of that name;
+#   seam=a bare repository as GitHub; no_claim=what Claude Code makes of such a manifest
+new_github one-line
+merge_manifest one-line '.version = "0.30.0"' -c
+merge_file next.ts next
+plugin_version --push
+one_line="$code:$(main_version)"
+new_github dependency
+merge_manifest dependency '.version = "0.30.0" | .dependencies = [{name: "other", version: "2.1.0"}]'
+merge_file next.ts next
+plugin_version --push
+if [ "$one_line" = "0:0.30.1" ] && [ "$code:$(main_version)" = "0:0.30.1" ]; then
+  pass "the version before a merge is the manifest's own, on one line and beside a dependency's too"
+else
+  fail "after 0.30.0 on one line: $one_line; after 0.30.0 beside a dependency's 2.1.0: $code:$(main_version): $out"
 fi
 
 # Value: protects=issue 223: a clone without main's history (a workflow that fetches one commit) never passes a merge
