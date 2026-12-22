@@ -15,7 +15,7 @@ bash -c 's=~/.claude/settings.json; m=".extraKnownMarketplaces[\"desktop-walkthr
 
 A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/desktop-walkthrough:desktop-walkthrough` with the task.
 
-Every merge into `main` is a new version. `scripts/plugin-update` brings it at once, and auto-update within ten minutes of a session's first message. To try a branch or go back to an earlier version, see [The Installed Plugin](CLAUDE.md#the-installed-plugin).
+What is merged into `main` arrives under a new version. Merges that land close together can share one. `scripts/plugin-update` brings it at once, and auto-update within ten minutes of a session's first message. To try a branch or go back to an earlier version, see [The Installed Plugin](CLAUDE.md#the-installed-plugin).
 
 ## Usage
 

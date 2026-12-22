@@ -113,7 +113,7 @@ git_doing_first() {
   chmod +x "$1/git"
 }
 
-# Value: protects=issue 223: a merge into main gets a version of its own, so Claude Code replaces its copy (27 pull
+# Value: protects=issue 223: a merge into main gets a version main never had, so Claude Code replaces its copy (27 pull
 #   requests were merged at 0.21.1); without --push the script says that a version is due and changes nothing;
 #   fails_when=main keeps the version after a merge, the commit changes another line or file, does not stand on the
 #   merge, or the clone it ran in is left on another commit, on another branch, with changes or with another FETCH_HEAD
