@@ -4776,11 +4776,12 @@ explain_code() {
 # argument) is the Note (note-<id>) or page (page-<n>) whose --local pairs these are, and its table takes them, or
 # goes when it gave none; without one (a rebuild, a restore, a page's read) the tables stay as they are. With a fourth
 # argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page, and dw note
-# a Note's before the Note is in place. With "names" its report ends with the names the text leaves plain (code_names), whose
-# repository a fifth argument can give (the file a Note marks): the agent has just written this text. A page built or restored
-# again is an old one, and dw debug show writes its text itself (dw_wrote_the_text): neither gets that part
+# a Note's before the Note is in place. With "names" its report ends with the names the text leaves plain (code_names): the agent
+# has just written it. The fifth argument then says how the text is shown again, and a sixth can give the file a Note marks, in
+# whose repository the names are looked up. A page built or restored again is an old one, and dw debug show writes its text
+# itself (dw_wrote_the_text): neither gets that part
 explain_code_run() {
-  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" marked="${5:-}" index="$EXPLAIN/code/index.json" links names="" key owner repo ref path known status file lines reason need deadline
+  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" again="${5:-}" marked="${6:-}" index="$EXPLAIN/code/index.json" links names="" key owner repo ref path known status file lines reason need deadline
   # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
   # for this page's links once they are on again
   if ! explain_code_enabled; then
@@ -4866,7 +4867,7 @@ explain_code_run() {
   explain_code_report "$n"
   if [ -n "$names" ]; then
     printf '%s\n' "$names" > "$CODE_WORK/names.tsv"
-    code_names "$n" "$marked" "$deadline"
+    code_names "$n" "$again" "$marked" "$deadline"
   fi
   [ -z "${CODE_GH_STOPPED:-}" ] || return 7
   return 0
@@ -4985,9 +4986,10 @@ code_plain_names() {
 # A product, a flag or a function of a framework is declared in no linked repository, so none is said and no list of them is
 # needed. A qualified name counts when each type before it is declared too, and the name itself in a file of the last one.
 # Declarations are lines that start with one (after words like public and export), so prose and a call are none; texts (*.md)
-# and built or foreign code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report. Called by code_names
+# and built or foreign code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the
+# text is shown again. Called by code_names
 code_names_at() {
-  local clone="$1" repo="$2" commit="$3" where="$4" word found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
+  local clone="$1" repo="$2" commit="$3" where="$4" again="$5" word found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
   local -a words=()
   while IFS= read -r word; do words+=(-e "$word"); done < <(
     awk -F '\t' '$2 != "file" { print $3; if ($4 != "-") { gsub("/", "\n", $4); print $4 } }' "$CODE_WORK/names.tsv" | sort -u)
@@ -5003,7 +5005,7 @@ code_names_at() {
   ! cut -f2 "$CODE_WORK/names.tsv" | grep -Fxq file || code_git "$clone" ls-tree -r --name-only -z "$commit" > "$files" || : > "$files"
   perl -e '
     use strict; use warnings;
-    my ($names, $links, $found, $files, $repo, $commit, $where, $rest) = @ARGV;
+    my ($names, $links, $found, $files, $repo, $commit, $where, $again, $rest) = @ARGV;
     sub rows { my ($file, $end) = @_; local $/ = $end; open my $in, "<", $file or return; my @rows = <$in>; chomp @rows; return @rows }
     my @names = map { my %n; @n{qw(written kind name types first last)} = split /\t/; $n{types} = $n{types} eq "-" ? [] : [split m{/}, $n{types}]; \%n } rows($names, "\n");
     my %linked = map { my @link = split /\t/; "$link[1]/$link[2]" eq $repo ? ($link[4] => 1) : () } rows($links, "\n");
@@ -5063,13 +5065,13 @@ code_names_at() {
     }
     if (@said) {
       my $many = @said > 1;
-      printf "%s: %d name%s of %s %s plain inline code, not %s. Show the text again with %s as a link:\n", $where, scalar @said, $many ? "s" : "", $repo,
-        $many ? "are" : "is", $many ? "code links" : "a code link", $many ? "each" : "it";
+      printf "%s: %d name%s of %s %s plain inline code, not %s. Show the %s with %s as a link:\n", $where, scalar @said, $many ? "s" : "", $repo,
+        $many ? "are" : "is", $many ? "code links" : "a code link", $again, $many ? "each" : "it";
       print "  - $_\n" for @said;
     }
     open my $out, ">", $rest or exit 1;
     print $out join("\t", $_->{written}, $_->{kind}, $_->{name}, join("/", @{$_->{types}}) || "-", $_->{first}, $_->{last}), "\n" for @left;
-    close $out or exit 1;' "$CODE_WORK/names.tsv" "$CODE_WORK/links.tsv" "$found" "$files" "$repo" "$commit" "$where" "$CODE_WORK/names.left" \
+    close $out or exit 1;' "$CODE_WORK/names.tsv" "$CODE_WORK/links.tsv" "$found" "$files" "$repo" "$commit" "$where" "$again" "$CODE_WORK/names.left" \
     && mv -f "$CODE_WORK/names.left" "$CODE_WORK/names.tsv"
 }
 
@@ -5077,10 +5079,10 @@ code_names_at() {
 # a code link at every mention, and a walkthrough showed a Note without one link that dw had nothing to say about. That is each
 # repository the text links code of, at the commits it links; for a text with no code link the one of MARKED, the file whose lines
 # a Note marks (dw note --code), else the one dw runs in, both at the commit that is checked out. Only a clone on this Mac is
-# searched. It is a report: the command's exit status stays, and a name it misses (a dependency's, a form it does not know) still
-# wants its link. Called by explain_code_run once the links are read
+# searched. AGAIN ends "Show the …": how the text is shown again. It is a report: the command's exit status stays, and a name it
+# misses (a dependency's, a form it does not know) still wants its link. Called by explain_code_run once the links are read
 code_names() {
-  local n="$1" marked="$2" deadline="$3" where="note" owner repo ref clone commit url folder=.
+  local n="$1" again="$2" marked="$3" deadline="$4" where="note" owner repo ref clone commit url folder=.
   [ "$n" = note ] || where="explainer: page $n"
   if [ -s "$CODE_WORK/links.tsv" ]; then
     cut -f2-4 "$CODE_WORK/links.tsv" | awk '!seen[$0]++' > "$CODE_WORK/names.commits"
@@ -5089,7 +5091,7 @@ code_names() {
       { [ -s "$CODE_WORK/names.tsv" ] && ! code_past_deadline "$deadline"; } || return 0
       clone=$(code_clone_of "$owner" "$repo")
       { [ -n "$clone" ] && commit=$(code_resolve_clone_commit "$clone" "$ref") && [ -n "$commit" ]; } || continue
-      code_names_at "$clone" "$owner/$repo" "$commit" "$where"
+      code_names_at "$clone" "$owner/$repo" "$commit" "$where" "$again"
     done 3< "$CODE_WORK/names.commits"
     return 0
   fi
@@ -5098,7 +5100,7 @@ code_names() {
   url="${url%/}"
   repo="${url%.git}"; owner="${repo%/*}"; repo="${repo##*/}"; owner="${owner##*[/:]}"
   code_remote_matches "$url" "$owner" "$repo" && commit=$(code_git "$clone" rev-parse --verify --quiet 'HEAD^{commit}') || return 0
-  code_names_at "$clone" "$(printf '%s/%s' "$owner" "$repo" | LC_ALL=C tr 'A-Z' 'a-z')" "$commit" "$where"
+  code_names_at "$clone" "$(printf '%s/%s' "$owner" "$repo" | LC_ALL=C tr 'A-Z' 'a-z')" "$commit" "$where" "$again"
 }
 
 # explain_code for page N, whose Markdown is MD, with the names it leaves plain; its report is held back in a file
@@ -5111,7 +5113,7 @@ explain_code_held() {
     echo "dw: note: the code of page $1's links was not read (no scratch file could be made)" >&2
     return 0
   fi
-  explain_code "$1" "$2" "" names > "$EXPLAIN_CODE_REPORT"
+  explain_code "$1" "$2" "" names "page again (--page $1)" > "$EXPLAIN_CODE_REPORT"
   return 0
 }
 
@@ -5962,7 +5964,10 @@ cmd_note() {
   timing_mark dw.note "$([ -n "$keep" ] && echo keep || { [ -n "$step" ] && echo step || echo plain; })"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
   if [ -n "$snapshot" ]; then
-    CODE_GEN_ASKED="$snapshot_gen" explain_code note "$snapshot" "note-$id" names "${code:+$CODE_FILE}"
+    # The same command again would add a second step to the run, or leave a second kept Note beside this one
+    local again="text again"
+    if [ -n "$step_n" ]; then again="step again (--replace $step_n)"; elif [ -n "$keep" ]; then again="text again (after dw note --clear $id)"; fi
+    CODE_GEN_ASKED="$snapshot_gen" explain_code note "$snapshot" "note-$id" names "$again" "${code:+$CODE_FILE}"
     rm -f "$snapshot"
   fi
 }
