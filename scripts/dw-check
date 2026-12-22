@@ -17679,6 +17679,69 @@ else
   fail "the Mirror's page across checkouts at a launch (exit $code): '$out'"
 fi
 
+# Value: protects=issues 209, 223: a session of a newer version starts with no HUD on screen, and its background build
+#   (about 30 s) goes on while walkthroughs start: dw go of the older version, whose program is in place, starts at once
+#   and keeps its program; dw go of the newer version uses what that build made, whether it comes during the build or
+#   after it, and with the older version's HUD on screen; the compiler runs once in all;
+#   fails_when=the build holds the lock a launch takes (the older start waits up to 30 s), puts its program in place under
+#   that start (which builds its own again, 30 s more), or throws its result away for the HUD on screen (the newer start
+#   builds it a second time);
+#   why_new=the case of issue 223 behind dw build has a HUD's pid and no start, the ones of issue 209 no build of a
+#   session start; seam=dw's own cmd_build, hud_build and launch_hud, the two steps with which cmd_go comes to its HUD,
+#   for two scratch checkouts with one Swift source each; a swiftc of the case's own that ends when the case says so, or
+#   after 3 s, and makes a stand-in HUD that notes whose it is; no_claim=how long the real build takes
+starts_beside_a_build() {
+  local during="$1"
+  sleep() { command sleep "$@"; }
+  prepare_assets() { :; }
+  vendor_present() { return 0; }
+  explain_vendor() { :; }
+  swiftc() {
+    echo "${SKILL_DIR##*/}" >> "$DW_HOME/compiled"
+    for _ in $(seq 1 60); do [ -e "$DW_HOME/may-end" ] && break; command sleep 0.05; done
+    mirror_lock_program "${SKILL_DIR##*/}" > "${!#}"
+    chmod +x "${!#}"
+  }
+  # The launch's nohup keeps the pid that launch_hud waits for; the session start's runs the build in this shell
+  nohup() {
+    if [ "$1" = "$HUD_BIN" ]; then exec "$@"; fi
+    shift 2
+    cmd_build "$@"
+    touch "$DW_HOME/build-ended"
+  }
+  go_from() { ( SKILL_DIR="$scratch/versions/$1"; hud_build && launch_hud own ) >> "$DW_HOME/go.err" 2>&1 || echo "dw go of the $1 version failed" >> "$DW_HOME/started"; }
+  until_there() { for _ in $(seq 1 200); do [ -e "$DW_HOME/$1" ] && break; command sleep 0.05; done; }
+  # Arrange: the older version's program is in place, and a session of the newer one starts
+  mkdir -p "$DW_HOME/bin" "$DW_HOME/mirror"
+  mirror_lock_program older > "$HUD_BIN"
+  chmod +x "$HUD_BIN"
+  SKILL_DIR="$scratch/versions/older" hud_sources_digest > "$HUD_SOURCES"
+  ( SKILL_DIR="$scratch/versions/newer"; cmd_build --background )
+  until_there compiled
+  # Act: dw go of the older version, then of the newer one, during the build or after it
+  go_from older
+  printf '%s|' "$([ -e "$DW_HOME/build-ended" ] && echo 'waited for the build' || echo 'at once')"
+  if [ "$during" = during ]; then ( command sleep 0.5; touch "$DW_HOME/may-end" ) & else touch "$DW_HOME/may-end"; until_there build-ended; fi
+  printf '%s|' "$([ "$(cat "$HUD_SOURCES")" = "$(SKILL_DIR="$scratch/versions/older" hud_sources_digest)" ] && echo 'its own program' || echo 'another program')"
+  go_from newer
+  until_there build-ended
+  printf '%s|compiled %s' "$(cut -d' ' -f1 "$DW_HOME/started" | tr '\n' ' ')" "$(tr '\n' ' ' < "$DW_HOME/compiled")"
+  quit_stand_in_hud "$DW_HOME"
+}
+page_checkout "$scratch/versions/older" 'the older page' '// the older version' 203701010000 > /dev/null
+page_checkout "$scratch/versions/newer" 'the newer page' '// the newer version' 203701010000 > /dev/null
+DW_HOME="$scratch/start-during-build" in_dw starts_beside_a_build during
+during_build="$out"
+DW_HOME="$scratch/start-after-build" in_dw starts_beside_a_build after
+after_build="$out"
+# Assert
+one_build="at once|its own program|older newer |compiled newer "
+if [ "$during_build" = "$one_build" ] && [ "$after_build" = "$one_build" ]; then
+  pass "a walkthrough that starts beside a session start's build waits for no other version's, keeps its program and uses its own version's, which is built once"
+else
+  fail "walkthroughs beside a session start's build, expected '$one_build': the newer one during the build '$during_build', after it '$after_build' ($(tr '\n' ' ' < "$scratch/start-during-build/go.err"))"
+fi
+
 # Value: protects=issue 210: a pipe at hud.sources holds no dw: sync_mirror_page reads that file only as a regular file
 #   that is no link, and launch_hud's hud_sources_for writes it under another name and renames it into place;
 #   fails_when=either opens the pipe (a read waits for a writer and a write for a reader, so every command, or the
