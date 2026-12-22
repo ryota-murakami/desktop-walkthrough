@@ -11902,8 +11902,9 @@ TS
   printf 'extension OrderView {\n    func title() -> String { "" }\n}\n' > "$ws/shop/src/ui/OrderTitle.swift"
   printf 'export {}\n' > "$ws/shop/src/ui/index.ts"
   printf 'export {}\n' > "$ws/shop/src/Xlsx/index.ts"
-  # A built copy of the form, and a class only a text shows
+  # Built copies of the form and of a file, and a class only a text shows
   printf 'export const OrderForm = () => null\n' > "$ws/shop/dist/form.js"
+  cp "$ws/shop/src/Xlsx/XlsxWriter.php" "$ws/shop/dist/XlsxWriter.php"
   printf 'It was:\n\n```php\nclass LegacyExport\n```\n' > "$ws/shop/docs/history.md"
   gitx -C "$ws/shop" add src docs dist && gitx -C "$ws/shop" commit -q -m names
   at=$(gitx -C "$ws/shop" rev-parse HEAD)
@@ -11915,12 +11916,12 @@ TS
   #   another file, a file, a file with its lines, also a name that is a link elsewhere in the text; a name several places
   #   declare gets the one in its class, or in a file the text links, else their number; of several linked commits the first that
   #   declares a name gives it, past a linked repository with no clone here. Not named: a framework's class, its method though a
-  #   class here has one of that name, a function that is only called here, a longer name that starts with it, a product, a class
+  #   class here has one of that name, a method of a type that another type in its file declares, a function that is only called here, a longer name that starts with it, a product, a class
   #   only a text or a comment holds, a word of the language ("while (…) {" declares nothing), a flag, a value, a variable, a
   #   command, and what stands in a link, a comment or a fenced block; the exit status stays;
   #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), also once the search
   #   met a linked repository it cannot search, the report names what has no declaration to link (it is ignored after a few
-  #   times), or gives a wrong line; or dw note fails because of it;
+  #   times), gives a wrong line, or takes a file for two because of its built copy; or dw note fails because of it;
   #   why_new=dw reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on
   #   a scratch clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a
   #   dependency), and that the agent acts on the report (the skill-eval question names-report-relinks)
@@ -11931,7 +11932,7 @@ The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title
 \`OrderPage\` shows each \`OrderLine\` and calls \`delete()\`.
 Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
 
-None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
+None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderStatus::write()\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
 \`--force\`, \`true\`, \`256M\`, \`\$total\`, \`git push\`, \`SUM()\`, \`config.json\`,
 \`while()\`, \`if()\`, \`for()\`, \`switch()\`, \`catch()\`, \`return()\`, \`function()\`, \`async()\`, \`synchronized()\`, \`try()\`, \`foreach()\`,
 <a href="$base/src/ui/OrderForm.tsx#L3">\`useOrder()\`</a> <!-- \`useOrder()\` -->
@@ -12222,7 +12223,7 @@ explain_code_cases_search() {
   #   words before a declaration, a type parameter, a receiver, a method by its access word, a getter, a private and a generator
   #   method, a function that is a constant or a property, a method of an extension or an impl block, a constant and a property;
   #   fails_when=a change of one form, or of a part they share, loses the declarations of a language: the report then reads as "no
-  #   other name is left"; why_new=the fixture of the names case has few of these forms; seam=the git wrapper runs the real git
+  #   other name is left"; or a constant that holds a value ("const rows = getRows()") counts as a function, and gives a wrong link; why_new=the fixture of the names case has few of these forms; seam=the git wrapper runs the real git
   #   on a scratch clone; each row of the table is a file, with the name declared on its last line; no_claim=a form not in the table
   mkdir -p "$ws/shop/forms"
   : > "$cw/forms.md"
@@ -12266,6 +12267,8 @@ typed.php|OrderCrate::SIZE|class OrderCrate {\n    const int SIZE = 5;
 property.php|OrderCase::$label|class OrderCase {\n    private readonly ?string $label;
 static.php|OrderTray::$open|class OrderTray {\n    public static $open = 1;
 FORMS
+  # Values of the same names, which declare no function
+  printf 'const debounce = getDebounce()\nlet double = (one + two) * 2\nconst compare = <Row />\nconst onSave = useMemo(handlers)\n' > "$ws/shop/forms/values.tsx"
   gitx -C "$ws/shop" add forms && gitx -C "$ws/shop" commit -q -m forms
   at=$(gitx -C "$ws/shop" rev-parse HEAD)
   printf '\n\n[a](https://github.com/acme/shop/blob/%s/src/a.ts)\n' "$at" >> "$cw/forms.md"

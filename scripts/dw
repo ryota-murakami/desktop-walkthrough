@@ -5218,7 +5218,8 @@ code_plain_names() {
 # The forms in which a line declares a name, as the Perl both programs of code_names_at start with: form(KIND, NAME) is the
 # pattern of a kind for NAME, itself a pattern. git is asked for the lines of every form and name at once, so what it gives is
 # the declarations: a use of a name like id or get is on a hundred thousand lines of a large repository, and none of them comes
-# back. The kinds: type (what a class or a component is), owner (a line that adds methods to a type of another file), function,
+# back. The kinds: type (what a class or a component is), owner (a line that adds methods to a type of another file), function
+# (also a constant or a property whose value is one, bare or in a call: "const rows = getRows()" is a value and declares no rows()),
 # block ("name(…) {", a method where functions have no word of their own; "while (…) {" is a statement) and member.
 # What may stand before a name are the words of <lead>. No part runs past the end of a line (\h for a space, never \s: git holds
 # the pattern to the file and not to the line, and a list of a thousand lines such as "@name" is then one <lead>) or keeps a
@@ -5233,6 +5234,8 @@ CODE_NAME_FORMS='
       function => q/(?:function|func|fun|fn|def|sub)\b\h*(?:<[^>\n]*+>\h*)?(?:\([^)\n]*+\)\h*)?[*&]?\h*(?:\w++\.)?/,
       value => q/(?:const|let|var|val)/,
       round => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+\)/,
+      unclosed => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+/,
+      closure => q/(?:async\h*)?(?:function\b|(?:<[^>\n]*+>\h*)?(?:<round>\h*(?::[^=\n]*+)?=>|<unclosed>$)|[\w\$]+\h*=>)/,
       statement => q/(?:if|for|foreach|while|switch|catch|try|synchronized|return|function|async)\b/,
       access => q/(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)/,
     );
@@ -5240,13 +5243,14 @@ CODE_NAME_FORMS='
       type => q/<lead>(?:enum\h+)?<type>\h+<name>|<lead><value>\h+<name>\h*(?::.*?)?=/,
       owner => q/<lead>(?:extension|impl(?:<[^>\n]*+>)?(?:\h+[\w:<>]{1,400}\h+for)?)\h+<name>/,
       function => q/<lead><function><name>/
-        . q/|<lead><value>\h+<name>\h*(?::.*?)?=\h*(?:async\h*)?(?:function\b|\(|<|[\w\$]+\h*=>|[\w\$.]+(?:<[^>\n]*+>)?\()/
-        . q/|<lead><name>\h*=\h*(?:async\h*)?(?:function\b|<round>\h*(?::[^=\n]*+)?=>|[\w\$]+\h*=>)/
+        . q/|<lead><value>\h+<name>\h*(?::.*?)?=\h*(?:[\w\$.]+(?:<[^>\n]*+>)?\(\h*)?<closure>/
+        . q/|<lead><name>\h*=\h*<closure>/
         . q/|^\h*(?:<access>\h+)+[\w<>\[\],.?&*: ]{1,400}\h+[*&]?<name>\h*\(/,
       block => q/<lead>(?:get\h+|set\h+|\*\h*|#)?(?!<statement>)<name>\h*(?:<[^>\n]*+>)?<round>\h*(?::[^{;\n]*+)?\{/,
       member => q/<lead>(?:const|case|let|var|val)\h+(?:[\w?|\\\\]{1,400}\h+)?\$?<name>|<lead>(?:[\w?|\\\\]{1,400}\h+)?\$<name>/,
     );
-    sub form { my ($kind, $name) = @_; (my $form = $form{$kind}) =~ s/<(\w+)>/$1 eq "name" ? $name : $part{$1}/ge; return $form }
+    # A part can hold another one
+    sub form { my ($kind, $name) = @_; my $form = $form{$kind}; 1 while $form =~ s/<(\w+)>/$1 eq "name" ? $name : $part{$1}/ge; return $form }
     sub rows { my ($file, $end) = @_; local $/ = $end; open my $in, "<", $file or return; my @rows = <$in>; chomp @rows; return @rows }
     my @names = map { my %n; @n{qw(written kind name types first last)} = split /\t/; $n{types} = $n{types} eq "-" ? [] : [split m{/}, $n{types}]; \%n } rows(shift @ARGV, "\n");
     # The names to look for in the lines: a file has its path
@@ -5259,7 +5263,8 @@ CODE_NAME_FORMS='
 #     - [`OrderExport`](https://github.com/acme/shop/blob/<commit>/src/Export/OrderExport.php#L12)
 #     - `authorize()`: declared in 14 places
 # A product, a flag or a function of a framework is declared in no linked repository, so none is said and no list of them is
-# needed. A qualified name counts when each type before it is declared too, and the name itself in a file of the last one.
+# needed. A qualified name counts when each type before it is declared too, and the name itself after the last one, in its file
+# and before another type the text names (one it does not name is not seen).
 # Declarations are lines that start with one (CODE_NAME_FORMS), so prose and a call are none; texts (*.md) and built or foreign
 # code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the text is shown
 # again. Fails when git does. Called by code_names_search
@@ -5285,7 +5290,9 @@ code_names_at() {
     # not the one before. A byte of a letter that is not ASCII goes on with the name (rowsが空のとき)
     my %is;
     for my $name (keys %wanted) { for my $kind (keys %form) { my $form = form($kind, "$name\\b(?![\\x80-\\xff])"); $is{$name}{$kind} = qr/$form/ } }
-    my (%types, %owners, %functions, %members);
+    # starts: the lines of each file at which a type the text names starts
+    my (%types, %starts, %functions, %members);
+    my %typed = map { $_ => 1 } map { (@{$_->{types}}, $_->{kind} eq "type" ? $_->{name} : ()) } @names;
     for my $row (rows($found, "\n")) {
       my ($path, $line, $text) = split /\0/, $row, 3;
       next unless defined $text;
@@ -5296,18 +5303,25 @@ code_names_at() {
       my $worded = $path =~ /\.(?:swift|kts?|rb|php|py|go|rs)\z/;
       for my $name (grep { index($text, $_) >= 0 } keys %wanted) {
         my ($is, $place) = ($is{$name}, [$path, $line]);
-        if ($text =~ $is->{type}) { push @{$types{$name}}, $place; $owners{$name}{$path} = 1 }
-        elsif ($text =~ $is->{owner}) { $owners{$name}{$path} = 1 }
+        my $is_type = $text =~ $is->{type};
+        push @{$types{$name}}, $place if $is_type;
+        $starts{$path}{$line} = $name if $typed{$name} && ($is_type || $text =~ $is->{owner});
         if ($text =~ $is->{function} || (!$worded && $text =~ $is->{block})) { push @{$functions{$name}}, $place }
         elsif ($text =~ $is->{member}) { push @{$members{$name}}, $place }
       }
     }
+    my $type_at = sub { my ($path, $line) = @_; my ($start) = sort { $b <=> $a } grep { $_ <= $line } keys %{$starts{$path} || {}}; return $start ? $starts{$path}{$start} : "" };
+    # Built and foreign copies are no file the text means, unless it writes their folder
+    my $copies = qr{(?:\A|/)(?:dist|vendor|node_modules)/};
     my @paths = rows($files, "\0");
 
     my (@said, @left);
     for my $name (@names) {
       my ($kind, $key, @places) = ($name->{kind}, $name->{name});
-      if ($kind eq "file") { @places = map { [$_] } grep { $_ eq $key || substr($_, -length("/$key")) eq "/$key" } @paths; @places = ([$key]) if grep { $_->[0] eq $key } @places }
+      if ($kind eq "file") {
+        @places = map { [$_] } grep { ($_ eq $key || substr($_, -length("/$key")) eq "/$key") && ($key =~ $copies || $_ !~ $copies) } @paths;
+        @places = ([$key]) if grep { $_->[0] eq $key } @places;
+      }
       # A component can be a function
       elsif ($kind eq "type") { @places = @{$types{$key} || $functions{$key} || []} }
       else {
@@ -5316,7 +5330,7 @@ code_names_at() {
         # Order() makes one: the type is what it names
         push @places, @{$types{$key} || []} if !@before && $kind eq "call" && $key =~ /\A[A-Z]/;
         @places = () if grep { !$types{$_} } @before;
-        @places = grep { $owners{$before[-1]}{$_->[0]} } @places if @before;
+        @places = grep { $type_at->(@$_) eq $before[-1] } @places if @before;
       }
       my %once;
       @places = grep { !$once{join "\t", @$_}++ } @places;
