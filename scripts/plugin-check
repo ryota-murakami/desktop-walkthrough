@@ -207,8 +207,324 @@ else
   fail "a clone of depth 1 (exit $code), main at $(main_version): $out"
 fi
 
-if [ "$failures" != 0 ]; then
-  echo "plugin-check: $failures case(s) failed"
-  exit 1
+# == the installed plugin
+
+# The last line and the exit status of the run
+finish() {
+  if [ "$failures" != 0 ]; then
+    echo "plugin-check: $failures case(s) failed"
+    exit 1
+  fi
+  echo "plugin-check: every case passed${1:-}"
+  exit 0
+}
+for program in claude node perl; do
+  command -v "$program" >/dev/null 2>&1 || finish " (the cases of the installed plugin need $program: skipped)"
+done
+
+# A user's home of this run: Claude Code's folder, the state folder, the notes and the checkout are all in it
+home="$scratch/home"
+state="$home/.local/state/desktop-walkthrough"
+config="$home/.config/desktop-walkthrough"
+cache="$home/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough"
+checkout="$home/repository/desktop-walkthrough"
+mkdir -p "$home/repository" "$home/project" "$config" "$scratch/bin" "$scratch/walk-bin" "$scratch/sessions"
+# A fact about the Mac, as a session writes it
+echo "In PhpStorm, plugin-check-fact opens the terminal." > "$config/notes.md"
+
+# Programs that must not reach this Mac: each writes its call into calls.log. swiftc and curl fail, so a build and a
+# download show there and make nothing. A walkthrough has a node, a gh and a claude that fail too: with a real node, the
+# look at the IDEs that begins with it would call a PhpStorm that runs on this Mac
+for program in swiftc curl node gh claude agent-desktop osascript screencapture; do
+  case "$program" in agent-desktop|osascript|screencapture) status=0 ;; *) status=1 ;; esac
+  printf '#!/bin/bash\necho "%s $*" >> "%s/calls.log"\nexit %s\n' "$program" "$scratch" "$status" > "$scratch/walk-bin/$program"
+  chmod +x "$scratch/walk-bin/$program"
+  case "$program" in node|gh|claude) ;; *) ln -s "$scratch/walk-bin/$program" "$scratch/bin/$program" ;; esac
+done
+: > "$scratch/calls.log"
+# node can be a launcher that reads the user's home: the program behind it is linked
+ln -s "$(node -p process.execPath)" "$scratch/bin/node"
+ln -s "$(command -v jq)" "$scratch/walk-bin/jq"
+
+port=9
+# Run "$@" in that home, with nothing of this session's environment. Nothing goes to Anthropic: the API is the
+# stand-in's address, the key is none
+in_home() {
+  env -i PATH="$scratch/bin:$PATH" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 TERM=dumb \
+    GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" GIT_CONFIG_NOSYSTEM=1 \
+    DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1 \
+    ANTHROPIC_API_KEY=none ANTHROPIC_BASE_URL="http://127.0.0.1:$port" DW_TOOLS="$repo/scripts/test-tools" "$@"
+}
+
+# What Claude Code lists of this plugin, one object a row
+rows() { in_home claude plugin list --json 2>/dev/null | jq -c '.[] | select(.id | startswith("desktop-walkthrough@"))'; }
+
+# Wait until the command after SECONDS succeeds, SECONDS at most
+wait_until() {
+  local end=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 0.1
+  done
+}
+
+api="" beat="" updater=""
+# Every process this run started ends with it, the HUD's stand-in too
+end_all() {
+  local pid
+  for pid in $api $beat $updater $(cat "$state/hud.pid" 2>/dev/null); do kill "$pid" 2>/dev/null; done
+  wait 2>/dev/null
+  rm -rf "$scratch"
+}
+trap end_all EXIT
+node "$repo/fixtures/plugin/messages-api.mjs" "$scratch/requests.jsonl" "$scratch/port" &
+api=$!
+wait_until 10 test -s "$scratch/port" || { fail "the stand-in for the Messages API did not start"; finish; }
+port=$(cat "$scratch/port")
+
+# The texts of the requests on standard input, one block after the other
+request_texts() {
+  jq -r '.messages[].content | if type == "array" then .[] else {type: "text", text: .} end | select(.type == "text") | .text' 2>/dev/null
+}
+# The dw that a manual on standard input names
+manual_dw() { sed -nE 's/^`DW` is `([^`]*)`.*/\1/p' | sort -u | paste -sd, -; }
+
+# One headless session NAME in folder CWD, with the rest as further arguments of claude: it invokes the skill, waits and
+# ends. sid, when set, is its id. Sets loaded (this plugin's folders by Claude Code's own init event), skill_dw (the dw
+# the skill's text names), requests (what it sent) and calls (what its start ran of the stand-ins above)
+session() {
+  local folder="$scratch/sessions/$1" cwd="$2"
+  shift 2
+  mkdir -p "$folder"
+  : > "$scratch/requests.jsonl"
+  : > "$scratch/calls.log"
+  ( cd "$cwd" && in_home CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 perl -e 'alarm shift; exec @ARGV' 60 claude "$@" \
+      -p '/desktop-walkthrough:desktop-walkthrough clear' --model haiku --allowedTools 'Bash(sleep:*)' \
+      --session-id "${sid:-$(uuidgen | tr 'A-Z' 'a-z')}" \
+      --output-format stream-json --verbose < /dev/null > "$folder/stream.jsonl" 2> "$folder/stderr.txt" )
+  # The SessionStart hook leaves its build behind the session: 3 s for its first call
+  wait_until 3 test -s "$scratch/calls.log"
+  loaded=$(jq -r 'select(.type == "system" and .subtype == "init") | .plugins[] | select(.name == "desktop-walkthrough") | .path' "$folder/stream.jsonl" 2>/dev/null | paste -sd, -)
+  requests=$(cat "$scratch/requests.jsonl")
+  # The last request holds the whole conversation. The skill's own text comes first in it, the Rules message after it
+  skill_dw=$(head -n 1 <<< "$requests" | request_texts | manual_dw)
+  calls=$(cat "$scratch/calls.log")
+}
+
+# The GitHub of the installed plugin: its main holds this working tree (the files Git knows, with their changes). The URL
+# README.md installs from leads to it. The user's checkout is a clone of it
+seed="$scratch/installed/seed"
+mkdir -p "$seed"
+git ls-files -z | perl -0ne 'chomp; print "$_\0" if -e $_ || -l $_' |
+  tar --null -T - -cf - | tar -xf - -C "$seed"
+git -C "$seed" init -q && git -C "$seed" add -A && git -C "$seed" commit -qm "This working tree"
+github="$scratch/installed/github.git"
+work="$scratch/installed/work"
+other="$scratch/installed/other"
+git clone -q --bare "$seed" "$github"
+git clone -q "$github" "$work"
+git clone -q "$github" "$other"
+git clone -q "$github" "$checkout"
+{
+  printf '[url "file://%s"]\n' "$github"
+  printf '\tinsteadOf = https://github.com/ryota-murakami/desktop-walkthrough.git\n\tinsteadOf = git@github.com:ryota-murakami/desktop-walkthrough.git\n'
+  printf '[protocol "file"]\n\tallow = always\n'
+} >> "$GIT_CONFIG_GLOBAL"
+old_version=$(main_version)
+old="$cache/$old_version"
+# Whether the folder holds what GitHub's main holds, file by file
+holds_main() { git --git-dir="$github" --work-tree="$1" diff --quiet main -- 2>/dev/null; }
+
+# Value: protects=issue 223: the commands of README.md's Install put the plugin into Claude Code's own folder: one
+#   enabled entry, read from no checkout, with auto-update on, and the folder holds what main holds;
+#   fails_when=the commands register a folder (readFromFolder), leave two enabled entries or none, or leave auto-update
+#   off; seam=a bare repository behind GitHub's URL; no_claim=GitHub's answer over HTTPS (a run on the issue)
+install=$(awk '/^## Install/ { section = 1; next } section && /^## / { exit } section && /^```sh/ { block = 1; next } block && /^```/ { exit } block' README.md)
+in_home bash -c "$install" > "$scratch/install.out" 2>&1
+entry=$(rows | jq -r '"\(.id) \(.enabled) \(.installPath) \(.readFromFolder)"')
+auto=$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$home/.claude/settings.json" 2>/dev/null)
+if [ "$entry" = "desktop-walkthrough@desktop-walkthrough true $old null" ] && [ "$auto" = true ] && holds_main "$old"; then
+  pass "README.md's Install puts one enabled copy into Claude Code's folder, read from no checkout, with auto-update on"
+else
+  fail "README.md's Install: auto-update '$auto', entries '$entry': $(tail -n 3 "$scratch/install.out" | tr '\n' ' ')"
 fi
-echo "plugin-check: every case passed"
+
+# Value: protects=issue 223: another branch and an uncommitted edit in the checkout change nothing in a new session,
+#   also in one that starts inside the checkout: the skill, dw and the SessionStart hook are the installed version's;
+#   fails_when=the session loads the checkout, or a second copy beside the installed one;
+#   seam=a real session, with a stand-in for the Messages API; no_claim=what the model does with the manual
+git -C "$checkout" checkout -q -b try-a-branch
+echo "CHECKOUT-WORD" >> "$checkout/SKILL.md"
+session beside-the-checkout "$checkout"
+if [ "$loaded" = "$old" ] && [ "$skill_dw" = "$old/scripts/dw" ] && ! grep -q CHECKOUT-WORD <<< "$requests" &&
+  grep -q "^swiftc .*$old/hud/HUD.swift" <<< "$calls"; then
+  pass "a new session runs the installed version, whatever the checkout holds"
+else
+  fail "a session beside a checkout on another branch: loaded '$loaded', dw '$skill_dw', calls '$(cut -c1-160 <<< "$calls")'"
+fi
+
+# The older version's dw, run as the session that owns the walkthrough: with the system's own programs and the stand-ins
+walk() {
+  env -i PATH="$scratch/walk-bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
+    DW_TOOLS="$old/scripts/test-tools" CLAUDE_CODE_SESSION_ID=plugin-check-walk CLAUDE_PID=$$ "$old/scripts/dw" "$@"
+}
+# The HUD's stand-in: until it is told to quit it says that it lives, and that the newest page rendered, as the HUD does.
+# Its digest says that it was built from the older version's sources: no build starts for it, and no real HUD ever
+mkdir -p "$state/bin"
+cat > "$state/bin/StatusHUD" <<'HUD'
+#!/bin/bash
+echo $$ > "$1/hud.pid"
+until [ -e "$1/quit" ]; do
+  printf '%s %s\n' "$(date +%s)" $$ > "$1/hud.alive"
+  page=$(ls -t "$1"/explain/pages/*.html 2>/dev/null | head -n 1)
+  build=$([ -z "$page" ] || grep -oE '"buildId": ?"[^"]+"' "$page" | head -n 1 | cut -d '"' -f 4)
+  if [ -n "$build" ]; then
+    printf '{"page":%d,"buildId":"%s","diagrams":0,"errors":[]}\n' "$((10#$(basename "$page" .html)))" "$build" > "$1/explain/rendered.part" &&
+      mv "$1/explain/rendered.part" "$1/explain/rendered.json"
+  fi
+  sleep 0.1
+done
+rm -f "$1/hud.pid" "$1/quit"
+HUD
+chmod +x "$state/bin/StatusHUD"
+sed '/^case "\${1:-}" in$/,$d' "$old/scripts/dw" > "$scratch/dw-functions"
+env -i PATH="$scratch/walk-bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" DW_SKILL_DIR="$old" DW_TOOLS="$old/scripts/test-tools" \
+  bash -c 'source "$1"; hud_sources_digest' _ "$scratch/dw-functions" > "$state/bin/StatusHUD.sources"
+cp "$state/bin/StatusHUD" "$scratch/hud-before"
+walk go during-the-update > "$scratch/walk-go.out" 2>&1
+started=$?
+
+# A pull request that changes the manual and the HUD is merged on GitHub
+git -C "$other" checkout -q -b newer && printf '\nNEW-MANUAL-WORD\n' >> "$other/SKILL.md" &&
+  printf '\n// A newer HUD\n' >> "$other/hud/main.swift" && git -C "$other" commit -qam "Change the manual and the HUD" &&
+  git -C "$other" checkout -q main && git -C "$other" merge -q --no-ff -m "Merge pull request: newer" newer &&
+  git -C "$other" push -q origin main
+
+# Value: protects=issue 223: an update that cannot bring the merge says so: main rests on the version Claude Code has,
+#   because nothing raised it; fails_when=plugin-update ends with 0 there, or does not name what raises the version;
+#   seam=a merge on the bare repository, and a wait of 1 s in place of 5 minutes; no_claim=how long GitHub takes
+out=$(in_home DW_PLUGIN_WAIT=1 scripts/plugin-update 2>&1)
+code=$?
+if [ "$code" = 1 ] && grep -q "Fix: .*scripts/plugin-version --push" <<< "$out" && [ "$(rows | jq -r .installPath)" = "$old" ]; then
+  pass "an update of a merge whose version was not raised fails and says how to raise it"
+else
+  fail "plugin-update before the version is raised (exit $code): $out"
+fi
+
+# Value: protects=issue 223: a merge reaches Claude Code's folder with no git pull: plugin-update, started before the
+#   version is raised, waits for it, ends with 0 and names the new folder, which holds what main holds; the older
+#   version's folder stays, and so does the checkout;
+#   fails_when=it ends before the new version is there, passes the older copy off as new, or changes the checkout;
+#   seam=the workflow's script runs by hand in a clone; no_claim=GitHub's queue
+checkout_state() { git -C "$checkout" rev-parse HEAD; git -C "$checkout" status --porcelain; }
+checkout_before=$(checkout_state)
+in_home scripts/plugin-update > "$scratch/update.out" 2>&1 &
+updater=$!
+wait_until 60 grep -q "waiting" "$scratch/update.out"
+plugin_version --push
+new_version=$(main_version)
+new="$cache/$new_version"
+wait "$updater"
+code=$?
+updater=""
+if [ "$code" = 0 ] && [ "$new" != "$old" ] && grep -qF "$new" "$scratch/update.out" && [ -d "$old" ] &&
+  [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] && holds_main "$new" && [ "$(checkout_state)" = "$checkout_before" ]; then
+  pass "plugin-update waits for the raised version and brings it into Claude Code's folder, with no git pull"
+else
+  fail "plugin-update during the raise (exit $code) from $old_version to $new_version: $(cat "$scratch/update.out"); entries: $(rows)"
+fi
+
+# Value: protects=issue 223: a session that starts with the new version while a walkthrough of the older one runs
+#   replaces nothing under it, neither the HUD's program nor the Explainer's libraries (the older dw would build its own
+#   program again at its next dw code, about 30 s, once for each session that starts);
+#   fails_when=the SessionStart hook builds or downloads while a HUD runs; why_new=without a HUD it must do both, which
+#   the case beside the checkout holds; seam=stand-ins for the HUD, swiftc and curl; no_claim=a real HUD
+session during-the-walkthrough "$home/project"
+if [ "$started" = 0 ] && [ "$loaded" = "$new" ] && ! grep -qE '^(swiftc|curl) ' <<< "$calls" &&
+  cmp -s "$scratch/hud-before" "$state/bin/StatusHUD" && kill -0 "$(cat "$state/hud.pid" 2>/dev/null)" 2>/dev/null; then
+  pass "a session of the new version prepares nothing under a walkthrough of the older one"
+else
+  fail "a new session during the walkthrough (its start: $started, $(tail -n 2 "$scratch/walk-go.out" | tr '\n' ' ')): loaded '$loaded', calls '$(cut -c1-160 <<< "$calls")'"
+fi
+
+# Value: protects=issue 223: a walkthrough that runs during the update goes on and ends normally with its own version's
+#   dw: a section, a page and the end, each with 0 and with no build, and the Record holds the page;
+#   fails_when=the older dw cannot go on beside the new version (its folder is gone, it builds, or the walkthrough is no
+#   longer its own); seam=stand-ins for the HUD and agent-desktop; no_claim=a real HUD, and the Bridge's side of it
+: > "$scratch/calls.log"
+walk step "After the update" > "$scratch/walk-step.out" 2>&1
+stepped=$?
+printf '# After the update\n\nThe older version shows this page.\n' > "$scratch/page.md"
+walk explain "$scratch/page.md" > "$scratch/walk-explain.out" 2>&1
+explained=$?
+owner=$(cat "$state/bridge/owner" 2>/dev/null)
+walk end > "$scratch/walk-end.out" 2>&1
+ended=$?
+if [ "$stepped$explained$ended" = 000 ] && [ "$owner" = plugin-check-walk ] && [ ! -e "$state/bridge/owner" ] && [ ! -e "$state/hud.pid" ] &&
+  grep -rq "The older version shows this page" "$config/walkthroughs/during-the-update/pages" 2>/dev/null &&
+  ! grep -q '^swiftc ' "$scratch/calls.log"; then
+  pass "a walkthrough that runs during the update goes on and ends normally"
+else
+  fail "the walkthrough after the update: step $stepped, explain $explained, end $ended, owner '$owner': $(tail -qn 2 "$scratch"/walk-*.out | tr '\n' ' ')"
+fi
+
+# Value: protects=issue 223: after the update a new session runs the new version, all of it: the manual, dw, and the
+#   Bridge, whose Rules message names the dw of that folder and holds the new manual; a fact that a session wrote into
+#   notes.md before the update is in that message;
+#   fails_when=one part comes from another folder, the message leaves ${CLAUDE_PLUGIN_ROOT} for the agent to guess, or
+#   the fact is gone; why_new=hooks/register.test.ts has a stand-in for the engine and for the files;
+#   seam=a real session that owns a walkthrough by the files a start writes, with a stand-in for the Messages API;
+#   no_claim=that the model follows the rules
+sid=$(uuidgen | tr 'A-Z' 'a-z')
+printf '%s' "$sid" > "$state/bridge/owner"
+( while :; do printf '%s 1\n' "$(date +%s)" > "$state/hud.alive"; sleep 1; done ) &
+beat=$!
+session owner "$home/project"
+kill "$beat" 2>/dev/null
+wait "$beat" 2>/dev/null
+beat=""
+sid=""
+rm -f "$state/bridge/owner" "$state/hud.alive"
+rules=$(tail -n 1 <<< "$requests" | jq -r '.messages[].content | if type == "array" then .[] else {type: "text", text: .} end | select(.type == "text") | .text | select(contains("The rules of this walkthrough"))' 2>/dev/null)
+rules_dw=$(manual_dw <<< "$rules")
+if [ "$loaded" = "$new" ] && [ "$skill_dw" = "$new/scripts/dw" ] && [ "$rules_dw" = "$new/scripts/dw" ] &&
+  grep -q NEW-MANUAL-WORD <<< "$rules" && grep -q plugin-check-fact <<< "$rules"; then
+  pass "after the update a new session has the new manual, dw and Bridge, and the fact written before it"
+else
+  fail "a session after the update: loaded '$loaded', dw '$skill_dw'; the Rules message (${#rules} characters) names '$rules_dw', holds the new manual $(grep -c NEW-MANUAL-WORD <<< "$rules") time(s) and the fact $(grep -c plugin-check-fact <<< "$rules") time(s)"
+fi
+
+# Value: protects=issue 223: a branch before its merge, and an earlier version, each run in one session as its only
+#   copy, and the installed one stays as it is; fails_when=the session loads two copies, or the installed one;
+#   seam=a real session, with a stand-in for the Messages API; no_claim=what claude plugin list prints with the flag (the
+#   installed entry stays enabled in the settings, beside the session's own)
+session a-branch "$home/project" --plugin-dir "$checkout"
+branch="$loaded $skill_dw $(grep -c CHECKOUT-WORD <<< "$requests")"
+session an-earlier-version "$home/project" --plugin-dir "$old"
+if [ "${branch% *}" = "$checkout $checkout/scripts/dw" ] && [ "${branch##* }" != 0 ] && [ "$loaded $skill_dw" = "$old $old/scripts/dw" ] &&
+  [ "$(rows | jq -r .installPath)" = "$new" ]; then
+  pass "a branch, and an earlier version, run in one session as its only copy"
+else
+  fail "--plugin-dir: the branch '$branch', the earlier version '$loaded $skill_dw', entries: $(rows)"
+fi
+
+# Value: protects=issue 223: plugin-update never passes an old copy off as new: it fails while GitHub cannot be reached,
+#   and while Claude Code reads the plugin from a folder; one command registers the checkout again, which is the way back;
+#   fails_when=either ends with 0 or does not say what to do; seam=the bare repository moved away;
+#   no_claim=GitHub's own errors
+mv "$github" "$github.away"
+out=$(in_home scripts/plugin-update 2>&1)
+unreachable=$?
+mv "$github.away" "$github"
+in_home claude plugin marketplace add "$checkout" > /dev/null 2>&1
+back=$(rows | jq -r .readFromFolder)
+from_folder=$(in_home scripts/plugin-update 2>&1)
+folder=$?
+if [ "$unreachable$folder" = 11 ] && [ "$back" = "$checkout" ] && grep -q "could not be refreshed" <<< "$out" &&
+  grep -q "Fix: .*marketplace remove desktop-walkthrough" <<< "$from_folder"; then
+  pass "plugin-update fails without GitHub, and while Claude Code reads the plugin from a folder"
+else
+  fail "plugin-update without GitHub (exit $unreachable): $out; from the folder '$back' (exit $folder): $from_folder"
+fi
+finish
