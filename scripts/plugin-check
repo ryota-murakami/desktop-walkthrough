@@ -598,6 +598,22 @@ else
   fail "--plugin-dir: the branch '$branch', the earlier version '$loaded $skill_dw', entries: $(rows)"
 fi
 
+# Value: protects=issue 223: a merge that lands between plugin-update's refresh and its look at GitHub is brought too;
+#   fails_when=the clone Claude Code made is not compared with the commit GitHub names, so the copy of the merge before it
+#   passes for what main holds; why_new=in the cases above no merge lands during a look;
+#   seam=the git that plugin-update finds merges a file, and raises the version, right before it asks GitHub;
+#   no_claim=how soon GitHub names a merge
+git_doing_first "$scratch/late-merge" "-C\ $home/*\ ls-remote\ *" 'merge_file late.ts late; ( cd "$work" && scripts/plugin-version --push )'
+out=$(in_home PATH="$scratch/late-merge:$scratch/bin:$PATH" scripts/plugin-update 2>&1)
+code=$?
+new_version=$(main_version)
+new="$cache/$new_version"
+if [ -e "$scratch/late-merge/called" ] && [ "$code" = 0 ] && grep -qF "$new" <<< "$out" && [ -e "$new/late.ts" ] && holds_main "$new"; then
+  pass "plugin-update brings a merge that lands while it looks"
+else
+  fail "plugin-update with a merge after its refresh (exit $code), main at $new_version: $out"
+fi
+
 # Value: protects=issue 223: plugin-update never passes an old copy off as new: it fails while GitHub cannot be reached,
 #   and while Claude Code reads the plugin from a folder; one command registers the checkout again, which is the way back;
 #   fails_when=either ends with 0 or does not say what to do; seam=the bare repository moved away;
