@@ -4762,7 +4762,7 @@ code_keep() {
 # no lock missed and no failure of the cache stops the command that calls it; it runs in a subshell, so
 # that nothing that goes wrong in it can end dw either, and says by its exit status (7) that gh did not
 # answer, which the caller remembers for the rest of its run (code_read_gh). Called by cmd_explain
-# (for a page's pairs, and through explain_code_held), explain_rebuild and explain_restore
+# (for a page's pairs, and through explain_code_held), cmd_note, explain_rebuild and explain_restore
 explain_code() {
   local status
   ( explain_code_run "$@" )
@@ -4776,9 +4776,11 @@ explain_code() {
 # argument) is the Note (note-<id>) or page (page-<n>) whose --local pairs these are, and its table takes them, or
 # goes when it gave none; without one (a rebuild, a restore, a page's read) the tables stay as they are. With a fourth
 # argument "pairs" it keeps the pairs and reads nothing: dw explain keeps a page's pairs before it lists the page, and dw note
-# a Note's before the Note is in place
+# a Note's before the Note is in place. With "names" its report ends with the names the text leaves plain (code_names), whose
+# repository a fifth argument can give (the file a Note marks): the agent has just written this text. A page built or restored
+# again is an old one, and dw debug show writes its text itself (dw_wrote_the_text): neither gets that part
 explain_code_run() {
-  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" index="$EXPLAIN/code/index.json" links key owner repo ref path known status file lines reason need deadline
+  local n="$1" md="$2" origin="${3:-}" mode="${4:-}" marked="${5:-}" index="$EXPLAIN/code/index.json" links names="" key owner repo ref path known status file lines reason need deadline
   # With Code previews off nothing is read or kept, and the Note's or page's table of before goes: it would name a file
   # for this page's links once they are on again
   if ! explain_code_enabled; then
@@ -4786,16 +4788,12 @@ explain_code_run() {
     return 0
   fi
   umask 077
-  if [ "$n" = note ]; then
-    # Notes render their own Markdown without page audience markers.
-    links=$(code_links < "$md")
-  else
-    links=$(explain_filter hud "$md" /dev/null 2>/dev/null | code_links)
-  fi
-  # Even without a readable link, report any explicit --local pair the author supplied.
+  links=$(code_text "$n" "$md" | code_links)
+  [ "$mode" != names ] || [ -n "${dw_wrote_the_text:-}" ] || names=$(code_text "$n" "$md" | code_plain_names)
+  # Even without a readable link, report any explicit --local pair the author supplied, and the plain names.
   if [ -z "$links" ] && [ -z "${code_locals:-}" ]; then
     [ -z "$origin" ] || code_remember_origin "$origin" /dev/null
-    return 0
+    [ -n "$names" ] || return 0
   fi
   if ! CODE_WORK=$(mktemp -d) || [ ! -d "$CODE_WORK" ]; then
     echo "dw: note: the code of page $n's links was not read (no scratch folder could be made)" >&2
@@ -4805,7 +4803,7 @@ explain_code_run() {
   CODE_GEN=$(code_gen)
   [ -z "${CODE_GEN_ASKED:-}" ] || [ "$CODE_GEN" = "$CODE_GEN_ASKED" ] || return 0
   deadline="${CODE_DEADLINE:-$(code_deadline_now)}"
-  printf '%s\n' "$links" > "$CODE_WORK/links.tsv"
+  { [ -z "$links" ] || printf '%s\n' "$links"; } > "$CODE_WORK/links.tsv"
   printf '{"v":1,"files":{}}\n' > "$CODE_WORK/empty.json"
   : > "$CODE_WORK/results.tsv"
   : > "$CODE_WORK/clones-run.tsv"
@@ -4831,8 +4829,6 @@ explain_code_run() {
   fi
   # The pairs alone: the page's code is read once the page is shown (cmd_explain)
   [ "$mode" != pairs ] || return 0
-  # No link matched. Leave the cache alone and skip all code reads.
-  [ -n "$links" ] || return 0
   # Dump index.json once safely via read_plain instead of forking jq per file
   : > "$CODE_WORK/known.tsv"
   if read_plain "$index" > "$CODE_WORK/index-snap.json" 2>/dev/null; then
@@ -4868,9 +4864,17 @@ explain_code_run() {
     printf '%s\t%s\t%s\t%s\n' "$key" "$status" "$lines" "$reason" >> "$CODE_WORK/results.tsv"
   done 3< "$CODE_WORK/files.tsv"
   explain_code_report "$n"
+  if [ -n "$names" ]; then
+    printf '%s\n' "$names" > "$CODE_WORK/names.tsv"
+    code_names "$n" "$marked" "$deadline"
+  fi
   [ -z "${CODE_GH_STOPPED:-}" ] || return 7
   return 0
 }
+
+# The text of page N (MD is its Markdown) as the HUD shows it; a Note (N is "note") has no audience markers, and is its Markdown.
+# Called by explain_code_run
+code_text() { if [ "$1" = note ]; then cat "$2"; else explain_filter hud "$2" /dev/null 2>/dev/null; fi; }
 
 # The report of explain_code (see there) from the run's results and links, in the scratch folder CODE_WORK.
 # Strips C0 (except newline), DEL and C1 control characters before printing. Called by explain_code_run
@@ -4914,7 +4918,191 @@ explain_code_report() {
     | perl -pe 's/[\x00-\x08\x0B-\x1F\x7F]|\xC2[\x80-\x9F]//g'
 }
 
-# explain_code for page N, its report held back in a file (EXPLAIN_CODE_REPORT) until explain_code_print: the
+# The names the Markdown on standard input writes as plain inline code, not as the text of a link (issue 203), each once and in
+# the order of the text: how it is written, its kind, its name, the types it is qualified with (joined by "/"), and its first and
+# last line, separated by tabs, with "-" where there is none. The kinds:
+#   call    a name before "()": rows(), $writer->write(), XlsxWriter::write()
+#   member  a name after "::" without them: OrderStatus::Paid
+#   type    a name of two words or more in PascalCase, with its namespace or without, and the one before ::class: App\Xlsx\XlsxWriter
+#   file    a file's name or path with an extension, and the lines after it: XlsxWriter.php:6-8
+# No other inline code is a name (a flag, a value, a variable, a command). A fenced block and an HTML comment are left out.
+# Whether a repository declares the name is code_names_at's question. Called by explain_code_run
+code_plain_names() {
+  perl -e '
+    use strict; use warnings;
+    local $/;
+    binmode STDIN;
+    my $text = <STDIN>;
+    $text = "" unless defined $text;
+    my ($fence, @kept) = ("");
+    for my $line (split /\r?\n/, $text, -1) {
+      if ($fence ne "") {
+        # Closed by a run of the same mark, as long or longer
+        $fence = "" if $line =~ /\A[\s>]*(`{3,}|~{3,})\s*\z/ && index($1, $fence) == 0;
+        $line = "";
+      } elsif ($line =~ /\A(?:\s*(?:>|(?:[-*+]|\d+[.)])\s))*\s*(`{3,}|~{3,})(.*)\z/ && !(substr($1, 0, 1) eq "`" && $2 =~ /`/)) {
+        ($fence, $line) = ($1, "");
+      }
+      push @kept, $line;
+    }
+    $text = join "\n", @kept;
+    $text =~ s/<!--.*?-->/ /gs;
+    $text =~ s{<a\s[^>]*>.*?</a>}{ }gis;
+    # A link: its text may hold inline code and one more pair of [ ], its address one more pair of ( )
+    my $span = qr/`[^`\n]*`/;
+    $text =~ s/\[(?:[^\[\]`]|$span|\[(?:[^\[\]`]|$span)*\])*\](?:\((?:[^()\s]|\([^()\s]*\))*(?:\s+"[^"]*")?\s*\)|\[[^\[\]]*\])/ /g;
+    my $id = qr/[A-Za-z_][A-Za-z0-9_]*/;
+    my $between = qr/::|\?->|->|\?\.|\.|#/;
+    my $space = qr/\\?(?:$id\\)*/;
+    my $part = qr{[^\s/:#`<>"|*?\\(),;]+};
+    my %seen;
+    while ($text =~ /(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)/gs) {
+      my $written = $2;
+      $written =~ s/\A\s+|\s+\z//g;
+      next if $seen{$written}++;
+      my ($kind, $name, $first, $last, @types);
+      if ($written =~ /\A((?:$space\$?$id(?:\(\))?$between)*)#?($id)\(\)\z/) {
+        ($kind, $name) = ("call", $2);
+        # A type starts with a capital; a namespace before it is none
+        for my $before (split $between, $1) { $before =~ s/\(\)\z//; $before =~ s/.*\\//s; push @types, $before if $before =~ /\A[A-Z]/ && $before ne "Self" }
+      } elsif ($written =~ /\A$space([A-Z]\w*)::class\z/ || $written =~ /\A$space((?=\w*[a-z])[A-Z]\w*[A-Z]\w*)\z/) {
+        ($kind, $name) = ("type", $1);
+      } elsif ($written =~ /\A$space([A-Z]\w*)::\$?($id)\z/) {
+        ($kind, $name, @types) = ("member", $2, $1);
+      } elsif ($written =~ m{\A(?:\./)?((?:$part/)*$part\.[A-Za-z][A-Za-z0-9]*)(?::(\d{1,9})(?:(?:-|\xE2\x80\x93)(\d{1,9}))?|#L(\d{1,9})(?:-L?(\d{1,9}))?)?\z}) {
+        ($kind, $name, $first, $last) = ("file", $1, $2 // $4, $3 // $5);
+      } else { next }
+      print join("\t", $written, $kind, $name, @types ? join("/", @types) : "-", $first // "-", $last // "-"), "\n";
+    }'
+}
+
+# Say which names of $CODE_WORK/names.tsv (code_plain_names) the repository REPO ("<owner>/<repo>") declares at COMMIT, from its
+# clone CLONE, and leave the others in that file. Each is said as the link to write: to its one declaration, or to the one in a
+# file the text links; a name with several gets their number, as only the writer knows which is meant.
+#   note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+#     - [`OrderExport`](https://github.com/acme/shop/blob/<commit>/src/Export/OrderExport.php#L12)
+#     - `authorize()`: declared in 14 places
+# A product, a flag or a function of a framework is declared in no linked repository, so none is said and no list of them is
+# needed. A qualified name counts when each type before it is declared too, and the name itself in a file of the last one.
+# Declarations are lines that start with one (after words like public and export), so prose and a call are none; texts (*.md)
+# and built or foreign code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report. Called by code_names
+code_names_at() {
+  local clone="$1" repo="$2" commit="$3" where="$4" word found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
+  local -a words=()
+  while IFS= read -r word; do words+=(-e "$word"); done < <(
+    awk -F '\t' '$2 != "file" { print $3; if ($4 != "-") { gsub("/", "\n", $4); print $4 } }' "$CODE_WORK/names.tsv" | sort -u)
+  : > "$found"
+  : > "$files"
+  if [ "${#words[@]}" -gt 0 ]; then
+    code_git "$clone" grep --no-color --no-column --full-name -I -n -w -F -z "${words[@]}" "$commit" -- \
+      ':(exclude)*.md' ':(exclude)*.mdx' ':(exclude)*.txt' ':(exclude)*.min.*' \
+      ':(exclude,glob)**/dist/**' ':(exclude,glob)**/vendor/**' ':(exclude,glob)**/node_modules/**' > "$found"
+    # 1 is no match; a search that failed or took too long says nothing
+    [ $? -le 1 ] || : > "$found"
+  fi
+  ! cut -f2 "$CODE_WORK/names.tsv" | grep -Fxq file || code_git "$clone" ls-tree -r --name-only -z "$commit" > "$files" || : > "$files"
+  perl -e '
+    use strict; use warnings;
+    my ($names, $links, $found, $files, $repo, $commit, $where, $rest) = @ARGV;
+    sub rows { my ($file, $end) = @_; local $/ = $end; open my $in, "<", $file or return; my @rows = <$in>; chomp @rows; return @rows }
+    my @names = map { my %n; @n{qw(written kind name types first last)} = split /\t/; $n{types} = $n{types} eq "-" ? [] : [split m{/}, $n{types}]; \%n } rows($names, "\n");
+    my %linked = map { my @link = split /\t/; "$link[1]/$link[2]" eq $repo ? ($link[4] => 1) : () } rows($links, "\n");
+    my %wanted = map { $_ => 1 } map { $_->{kind} eq "file" ? () : ($_->{name}, @{$_->{types}}) } @names;
+
+    # What may stand before a declaration on its line, and the words that start one
+    my $lead = qr/\A\s*(?:(?:export|default|declare|public|private|protected|internal|fileprivate|static|async|final|override|abstract|open|sealed|data|readonly|inline|virtual|unsafe|extern|partial|mutating|nonisolated|pub(?:\([^)]*\))?|\@\w+(?:\([^)]*\))?)\s+)*/;
+    my $type = qr/(?:class|interface|trait|enum|struct|protocol|actor|object|record|type|typealias|namespace|module)/;
+    my $function = qr/(?:function|func|fun|fn|def|sub)\b\s*(?:<[^>]*>\s*)?(?:\([^)]*\)\s*)?[*&]?\s*(?:\w+\.)?/;
+    my $value = qr/(?:const|let|var|val)/;
+    my $round = qr/\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/;
+    my (%types, %owners, %functions, %members);
+    for my $row (rows($found, "\n")) {
+      my ($path, $line, $text) = split /\0/, $row, 3;
+      next unless defined $text;
+      $path =~ s/\A[^:]*://;
+      # A declaration starts its line: the rest of a built file of one line does not matter
+      $text = substr $text, 0, 400;
+      # Where each function has a word of its own, "name(…) {" is a call with a block
+      my $worded = $path =~ /\.(?:swift|kts?|rb|php|py|go|rs)\z/;
+      for my $name (grep { index($text, $_) >= 0 } keys %wanted) {
+        my $n = qr/\Q$name\E\b/;
+        my $place = [$path, $line];
+        if ($text =~ /$lead(?:enum\s+)?$type\s+$n/ || $text =~ /$lead$value\s+$n\s*(?::.*?)?=/) { push @{$types{$name}}, $place; $owners{$name}{$path} = 1 }
+        elsif ($text =~ /$lead(?:extension|impl(?:<[^>]*>)?(?:\s+[\w:<>]+\s+for)?)\s+$n/) { $owners{$name}{$path} = 1 }
+        if ($text =~ /$lead$function$n/ || $text =~ /$lead$value\s+$n\s*(?::.*?)?=\s*(?:async\s*)?(?:function\b|\(|<|[\w\$]+\s*=>|[\w\$.]+(?:<[^>]*>)?\()/
+          || $text =~ /$lead$n\s*=\s*(?:async\s*)?(?:function\b|$round\s*(?::[^=]*)?=>|[\w\$]+\s*=>)/
+          || $text =~ /\A\s*(?:(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)\s+)+[\w<>\[\],.?&*: ]+\s+[*&]?$n\s*\(/
+          || (!$worded && $text =~ /$lead(?:get\s+|set\s+|\*\s*|#)?$n\s*(?:<[^>]*>)?$round\s*(?::[^{;]*)?\{/)) { push @{$functions{$name}}, $place }
+        elsif ($text =~ /$lead(?:const|case|let|var|val)\s+(?:[\w?|\\]+\s+)?\$?$n/ || $text =~ /$lead(?:[\w?|\\]+\s+)?\$$n/) { push @{$members{$name}}, $place }
+      }
+    }
+    my @paths = rows($files, "\0");
+
+    my (@said, @left);
+    for my $name (@names) {
+      my ($kind, $key, @places) = ($name->{kind}, $name->{name});
+      if ($kind eq "file") { @places = map { [$_] } grep { $_ eq $key || substr($_, -length("/$key")) eq "/$key" } @paths; @places = ([$key]) if grep { $_->[0] eq $key } @places }
+      elsif ($kind eq "type") { @places = @{$types{$key} || []} }
+      else {
+        @places = (@{$functions{$key} || []}, $kind eq "member" ? @{$members{$key} || []} : ());
+        my @before = @{$name->{types}};
+        # Order() makes one: the type is what it names
+        push @places, @{$types{$key} || []} if !@before && $kind eq "call" && $key =~ /\A[A-Z]/;
+        @places = () if grep { !$types{$_} } @before;
+        @places = grep { $owners{$before[-1]}{$_->[0]} } @places if @before;
+      }
+      my %once;
+      @places = grep { !$once{join "\t", @$_}++ } @places;
+      if (!@places) { push @left, $name; next }
+      my @near = grep { $linked{$_->[0]} } @places;
+      my $one = @near == 1 ? $near[0] : @places == 1 ? $places[0] : undef;
+      if (!$one) { push @said, "`$name->{written}`: " . ($kind eq "file" ? scalar(@places) . " files have this name" : "declared in " . scalar(@places) . " places"); next }
+      (my $path = $one->[0]) =~ s/([^A-Za-z0-9._~\/-])/sprintf("%%%02X", ord($1))/ge;
+      my ($first, $last) = $kind eq "file" ? ($name->{first}, $name->{last}) : ($one->[1], "-");
+      push @said, "[`$name->{written}`](https://github.com/$repo/blob/$commit/$path" . ($first eq "-" ? "" : "#L$first" . ($last eq "-" ? "" : "-L$last")) . ")";
+    }
+    if (@said) {
+      my $many = @said > 1;
+      printf "%s: %d name%s of %s %s plain inline code, not %s. Show the text again with %s as a link:\n", $where, scalar @said, $many ? "s" : "", $repo,
+        $many ? "are" : "is", $many ? "code links" : "a code link", $many ? "each" : "it";
+      print "  - $_\n" for @said;
+    }
+    open my $out, ">", $rest or exit 1;
+    print $out join("\t", $_->{written}, $_->{kind}, $_->{name}, join("/", @{$_->{types}}) || "-", $_->{first}, $_->{last}), "\n" for @left;
+    close $out or exit 1;' "$CODE_WORK/names.tsv" "$CODE_WORK/links.tsv" "$found" "$files" "$repo" "$commit" "$where" "$CODE_WORK/names.left" \
+    && mv -f "$CODE_WORK/names.left" "$CODE_WORK/names.tsv"
+}
+
+# Say which names a text leaves as plain inline code though the repository it is about declares them (issue 203): SKILL.md asks for
+# a code link at every mention, and a walkthrough showed a Note without one link that dw had nothing to say about. That is each
+# repository the text links code of, at the commits it links; for a text with no code link the one of MARKED, the file whose lines
+# a Note marks (dw note --code), else the one dw runs in, both at the commit that is checked out. Only a clone on this Mac is
+# searched. It is a report: the command's exit status stays, and a name it misses (a dependency's, a form it does not know) still
+# wants its link. Called by explain_code_run once the links are read
+code_names() {
+  local n="$1" marked="$2" deadline="$3" where="note" owner repo ref clone commit url folder=.
+  [ "$n" = note ] || where="explainer: page $n"
+  if [ -s "$CODE_WORK/links.tsv" ]; then
+    cut -f2-4 "$CODE_WORK/links.tsv" | awk '!seen[$0]++' > "$CODE_WORK/names.commits"
+    while IFS=$'\t' read -r -u 3 owner repo ref; do
+      # Until every name is said, or the time for code reads is over
+      { [ -s "$CODE_WORK/names.tsv" ] && ! code_past_deadline "$deadline"; } || return 0
+      clone=$(code_clone_of "$owner" "$repo")
+      { [ -n "$clone" ] && commit=$(code_resolve_clone_commit "$clone" "$ref") && [ -n "$commit" ]; } || continue
+      code_names_at "$clone" "$owner/$repo" "$commit" "$where"
+    done 3< "$CODE_WORK/names.commits"
+    return 0
+  fi
+  [ -z "$marked" ] || folder=$(dirname "$marked")
+  clone=$(code_git "$folder" rev-parse --show-toplevel) && url=$(code_git "$clone" config --get remote.origin.url) || return 0
+  url="${url%/}"
+  repo="${url%.git}"; owner="${repo%/*}"; repo="${repo##*/}"; owner="${owner##*[/:]}"
+  code_remote_matches "$url" "$owner" "$repo" && commit=$(code_git "$clone" rev-parse --verify --quiet 'HEAD^{commit}') || return 0
+  code_names_at "$clone" "$(printf '%s/%s' "$owner" "$repo" | LC_ALL=C tr 'A-Z' 'a-z')" "$commit" "$where"
+}
+
+# explain_code for page N, whose Markdown is MD, with the names it leaves plain; its report is held back in a file
+# (EXPLAIN_CODE_REPORT) until explain_code_print: the
 # command that shows the page reads the code while the page is on screen, and says what it found last,
 # after whatever else it has to say. Called by cmd_explain
 explain_code_held() {
@@ -4923,7 +5111,7 @@ explain_code_held() {
     echo "dw: note: the code of page $1's links was not read (no scratch file could be made)" >&2
     return 0
   fi
-  explain_code "$@" > "$EXPLAIN_CODE_REPORT"
+  explain_code "$1" "$2" "" names > "$EXPLAIN_CODE_REPORT"
   return 0
 }
 
@@ -5694,7 +5882,8 @@ cmd_note() {
   fi
   # Taken before the Note is on screen: a clear of the cache while the HUD confirms the Note wins over its read
   local snapshot="" snapshot_gen=""
-  if { [ -n "$code_locals" ] || grep -Fq 'https://github.com/' "$md"; } && explain_code_enabled; then
+  # (a text with inline code may leave a name plain: code_names)
+  if { [ -n "$code_locals" ] || grep -Eq 'https://github\.com/|`' "$md"; } && explain_code_enabled; then
     snapshot_gen=$(code_gen)
   fi
   # The run is written once the page and the Note's file are ready, and they are put in place once the run is
@@ -5773,7 +5962,7 @@ cmd_note() {
   timing_mark dw.note "$([ -n "$keep" ] && echo keep || { [ -n "$step" ] && echo step || echo plain; })"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
   if [ -n "$snapshot" ]; then
-    CODE_GEN_ASKED="$snapshot_gen" explain_code note "$snapshot" "note-$id"
+    CODE_GEN_ASKED="$snapshot_gen" explain_code note "$snapshot" "note-$id" names "${code:+$CODE_FILE}"
     rm -f "$snapshot"
   fi
 }
@@ -6747,6 +6936,9 @@ debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
   local n file line picture="" anchor="" width="" left until status=0 part note_before note_now
   local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build=""
+  # The page and the Note are dw's own text around the agent's meaning: the place of the Pause is plain inline code in both, and no
+  # name in them is reported (explain_code_run)
+  local dw_wrote_the_text=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
