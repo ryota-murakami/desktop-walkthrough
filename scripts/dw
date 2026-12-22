@@ -422,9 +422,13 @@ file_written_ms() {
 # is on another one (--page N) renders nothing; and a page put behind the app's window is not on screen. A render mark
 # with no hand-over (an older HUD) is dw.page alone, and the page's drawing is not split out of dw
 timing_page_shown() {
-  local place="$1" status="${3:-0}" build at handed
+  local place="$1" status="${3:-0}" build at handed i
   build=$(basename "${2:-}" .json)
   [[ "$build" =~ ^[0-9A-Fa-f-]{1,64}$ ]] || return 0
+  # A page its record could not keep ends cmd_explain before the page has drawn: its mark gets 2 s
+  if [ "$place:$status" = front:1 ] && [ -d "$TIMING/pages" ]; then
+    for ((i = 0; i < 40; i++)); do [ -e "$TIMING/pages/$build" ] && break; sleep 0.05; done
+  fi
   at=$(file_written_ms "$TIMING/pages/$build")
   handed=$(file_written_ms "$TIMING/pages/$build.in")
   rm -f "$TIMING/pages/$build" "$TIMING/pages/$build.in"
