@@ -10,7 +10,7 @@
 #
 # Usage: scripts/plugin-update
 #        scripts/plugin-update -h | --help   this text
-#        DW_PLUGIN_WAIT=<seconds>            how long to wait for main's new version (default 300)
+#        DW_PLUGIN_WAIT=<seconds>            how long the run takes at most (default 300): it waits for main's new version
 # Exit: 0 Claude Code has what main holds; 1 it has not, and the last lines say why; 2 usage
 set -u
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
@@ -20,49 +20,93 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   *) echo "plugin-update: unknown argument: $1" >&2; usage >&2; exit 2 ;;
 esac
+limit=${DW_PLUGIN_WAIT:-300}
+if [[ ! "$limit" =~ ^[1-9][0-9]{0,4}$ ]]; then
+  echo "plugin-update: DW_PLUGIN_WAIT takes a number of seconds, 1 to 99999: '$limit'" >&2
+  exit 2
+fi
 plugin=desktop-walkthrough
 id="$plugin@$plugin"
 
-# The user's entry of the plugin, as Claude Code lists it. A session started in the home folder adds a second entry, of
-# that folder as a project
-entry() { claude plugin list --json | jq -c --arg id "$id" 'first(.[] | select(.id == $id and .scope == "user")) // {}'; }
-installed=$(entry)
-[ "$(jq -r '.enabled // false' <<< "$installed")" = true ] ||
+# dw's own time limit: it ends a command with everything the command started, 124 then
+eval "$(sed -n '/^code_limited() {$/,/^}$/p' "$(dirname "$0")/dw")"
+declare -F code_limited > /dev/null || die "code_limited is not in $(dirname "$0")/dw"
+
+# What the run waits for, once it knows
+waiting=""
+# Run "$@" in the time that is left, its standard output in $out. A step that gets no answer ends the run
+step() {
+  local left=$((limit - SECONDS)) status=124
+  if [ "$left" -gt 0 ]; then
+    out=$(code_limited "$left" "$@" < /dev/null)
+    status=$?
+  fi
+  [ "$status" != 124 ] || die "no answer within the $limit s of this run: $*${waiting:+
+$waiting}"
+  return "$status"
+}
+
+# Put the user's entry of the plugin, as Claude Code lists it, into $entry. A session started in the home folder adds a
+# second entry, of that folder as a project
+read_entry() {
+  step claude plugin list --json || die "Claude Code could not list its plugins:
+$out"
+  entry=$(jq -c --arg id "$id" 'first(.[] | select(.id == $id and .scope == "user")) // {}' <<< "$out")
+}
+read_entry
+[ "$(jq -r '.enabled // false' <<< "$entry")" = true ] ||
   die "Claude Code has no enabled $id. Fix: run the commands of README.md, Install"
-folder=$(jq -r '.readFromFolder // empty' <<< "$installed")
+folder=$(jq -r '.readFromFolder // empty' <<< "$entry")
 [ -z "$folder" ] ||
   die "Claude Code reads the plugin from $folder, so no version arrives. Fix: claude plugin marketplace remove $plugin, then the commands of README.md, Install"
 
-marketplace=$(claude plugin marketplace list --json | jq -c --arg name "$plugin" 'first(.[] | select(.name == $name)) // {}')
+step claude plugin marketplace list --json || die "Claude Code could not list its marketplaces:
+$out"
+marketplace=$(jq -c --arg name "$plugin" 'first(.[] | select(.name == $name)) // {}' <<< "$out")
 clone=$(jq -r '.installLocation // empty' <<< "$marketplace")
 # The branch the marketplace is pinned to, else GitHub's default branch
 ref=$(jq -r '.ref // "HEAD"' <<< "$marketplace")
-limit=${DW_PLUGIN_WAIT:-300}
+
+# The commit the copy was installed from, as Claude Code notes it. It stays when an update brings nothing
+installed_from() {
+  jq -r --arg id "$id" 'first(.plugins[$id][] | select(.scope == "user")).gitCommitSha // empty' \
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null
+}
+# The copy as the work tree of the clone's commit: every file Git knows is compared, what Claude Code adds is not
+compare_copy() { GIT_OPTIONAL_LOCKS=0 git --git-dir="$clone/.git" --work-tree="$path" diff "$@" HEAD -- 2>/dev/null; }
+
 said=0
 while :; do
   # A step of its own: claude plugin update passes over a refresh that failed, or was made less than 30 s ago
-  out=$(claude plugin marketplace update "$plugin" 2>&1) || die "the marketplace could not be refreshed:
+  step claude plugin marketplace update "$plugin" || die "the marketplace could not be refreshed:
 $out"
-  here=$(git -C "$clone" rev-parse HEAD) && there=$(git -C "$clone" ls-remote origin "$ref" | awk 'NR == 1 { print $1 }') && [ -n "$there" ] ||
-    die "GitHub's commit could not be read ($clone)"
+  here=$(git -C "$clone" rev-parse HEAD) && step git -C "$clone" ls-remote origin "$ref" &&
+    there=$(awk 'NR == 1 { print $1 }' <<< "$out") && [ -n "$there" ] || die "GitHub's commit could not be read ($clone)"
   if [ "$here" = "$there" ]; then
-    out=$(claude plugin update --scope user "$id" 2>&1) || die "the update failed:
+    step claude plugin update --scope user "$id" || die "the update failed:
 $out"
-    path=$(entry | jq -r '.installPath // empty')
-    # The copy as the work tree of the clone's commit: every file Git knows is compared, what Claude Code adds is not
-    if GIT_OPTIONAL_LOCKS=0 git --git-dir="$clone/.git" --work-tree="$path" diff --quiet HEAD -- 2>/dev/null; then
+    read_entry
+    path=$(jq -r '.installPath // empty' <<< "$entry")
+    if compare_copy --quiet; then
       printf '%s %s is installed: %s\n(main at %s)\nA new session runs it. An open one keeps its version until /reload-plugins.\n' \
         "$plugin" "$(jq -r .version "$path/.claude-plugin/plugin.json")" "$path" "$(git -C "$clone" log -1 --format='%h %s')"
       exit 0
     fi
-  fi
-  if [ "$SECONDS" -ge "$limit" ]; then
-    die "main holds a change under the version Claude Code has already ($(jq -r .version "$clone/.claude-plugin/plugin.json")), so it did not arrive within $limit s.
+    # Installed from the commit main is at, and still not the same: no newer version is on its way
+    [ "$(installed_from)" != "$here" ] || die "the installed copy was changed after its install ($path):
+$(compare_copy --name-status | head -n 20)
+Put what is worth keeping into ~/.config/desktop-walkthrough/notes.md or a pull request.
+Fix: install it again: claude plugin uninstall $id && claude plugin install $id"
+    waiting="main holds a change under the version Claude Code has already ($(jq -r .version "$clone/.claude-plugin/plugin.json")), so it did not arrive.
 Fix: look at the last run of the workflow plugin-version on GitHub, or raise the version by hand: scripts/plugin-version --push. Then run this again"
+    if [ "$said" = 0 ]; then
+      echo "main holds a change, and its new version is not there yet: waiting for the workflow plugin-version, $limit s at most"
+      said=1
+    fi
+  else
+    # A merge landed after the refresh: the next turn has it
+    waiting="GitHub is at $there, and Claude Code's clone of it stays at $here ($clone)"
   fi
-  if [ "$said" = 0 ]; then
-    echo "main holds a change, and its new version is not there yet: waiting for the workflow plugin-version, $limit s at most"
-    said=1
-  fi
+  [ "$((SECONDS + 3))" -lt "$limit" ] || die "not within the $limit s of this run: $waiting"
   sleep 3
 done
