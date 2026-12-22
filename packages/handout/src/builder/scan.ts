@@ -1,6 +1,7 @@
 import { findSecrets } from '../../../../hooks/secrets'
 import type { Diagnostic, HandoutPage } from '../contract'
 import { collectReadableText } from '../utils/collectReadableText'
+import { withoutDiffLines } from './diffPages'
 
 /**
  * Find every secret shape in what the Handout would carry, before anything is rendered (DX D8).
@@ -8,6 +9,7 @@ import { collectReadableText } from '../utils/collectReadableText'
  * Why it exists: a Handout leaves the machine. A signed link behind harmless link text or a key in
  * a diagram source would reach a colleague's inbox, so the export stops and names where each one is.
  * Reads the page sources (link targets and diagram sources included), titles and section names.
+ * The lines of a Diff page's diffs are left to {@link maskDiffLines}: nobody can take a value out of them.
  * A page is named by its number, never its file name: dw makes that from the title, where a value
  * the scan found would read again. Called first by {@link buildHandout}.
  *
@@ -22,7 +24,7 @@ import { collectReadableText } from '../utils/collectReadableText'
 export function scanForSecrets(pages: readonly HandoutPage[]): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   for (const page of pages) {
-    const sourceFindings = findSecrets(page.markdown)
+    const sourceFindings = findSecrets(withoutDiffLines(page.markdown))
     for (const finding of sourceFindings) {
       diagnostics.push({
         code: 'HANDOUT_SECRET',

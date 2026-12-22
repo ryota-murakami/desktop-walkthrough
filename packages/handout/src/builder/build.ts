@@ -39,6 +39,7 @@ import { createImageLedger, embedImages } from './images'
 import { judgeRenderedPage, missingLibraries } from './judge'
 import { checkHandout, handoutCheckSchema, measurePage, pageMeasurementSchema, probeBody } from './probes'
 import { drawnFiles, localLinks, unembeddableResources } from './references'
+import { maskDiffLines } from './diffPages'
 import { idsOf, ownDrawingIds } from './drawingIds'
 import { sanitizePage } from './sanitize'
 import { scanForSecrets, scanRenderedPage } from './scan'
@@ -108,6 +109,7 @@ export async function buildHandout(
   const rendered: Array<{ page: HandoutInput['pages'][number]; html: string }> = []
   const expectedLabels: DiagramLabels[] = []
   let diagramCount = 0
+  const maskWarnings: Array<{ message: string }> = []
   let vendorReported = false
   const measureProbe = probeBody(measurePage, { contentId: PAGE_CONTENT_ID })
   for (const page of input.pages) {
@@ -131,7 +133,14 @@ export async function buildHandout(
         labels: diagram.labels.map((label) => label.text).filter((text) => text !== ''),
       })
     }
-    rendered.push({ page, html: measurement.html })
+    // A diff's lines are the pull request's: a secret shape in them is masked here, for the colleague's copy alone
+    const diff = maskDiffLines(measurement.html)
+    if (diff.masked > 0) {
+      maskWarnings.push({
+        message: `page ${page.n}: a secret shape in its diff is masked in the Handout (${diff.masked} place(s)); the HUD shows it as it is`,
+      })
+    }
+    rendered.push({ page, html: diff.html })
   }
   if (diagnostics.length > 0) return fail(diagnostics)
 
@@ -206,6 +215,6 @@ export async function buildHandout(
     html,
     pages: pages.length,
     diagrams: diagramCount,
-    warnings: [...linkWarnings, ...pictureWarnings],
+    warnings: [...maskWarnings, ...linkWarnings, ...pictureWarnings],
   }
 }

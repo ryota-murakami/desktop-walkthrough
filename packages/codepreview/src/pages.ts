@@ -35,6 +35,12 @@ export const VALUES_BEGIN = '<!-- hud: values begin -->'
 /** Comment in page.html after that script. */
 export const VALUES_END = '<!-- hud: values end -->'
 
+/** Comment in page.html before the script of its Diff pages. */
+export const DIFF_PAGE_BEGIN = '<!-- hud: diff page begin -->'
+
+/** Comment in page.html after that script. */
+export const DIFF_PAGE_END = '<!-- hud: diff page end -->'
+
 /** Comment in page.html before the script of its code links. */
 export const CODE_LINKS_BEGIN = '<!-- hud: code links begin -->'
 
