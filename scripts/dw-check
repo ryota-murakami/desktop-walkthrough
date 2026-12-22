@@ -499,6 +499,47 @@ else
   fail "a build behind a session start: a HUD that came during the build '$hud_during_build', during a download '$hud_during_download', no HUD '$no_hud', the walkthrough's own build '$own_build'"
 fi
 
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 223: a session start that finds a library missing and this checkout's program current, in place
+#   or built ahead by an earlier session start, downloads the library and compiles nothing;
+#   fails_when=hud_build_ahead no longer looks at the program in place or at the one built ahead, so each such session
+#   start compiles for about 30 s more beside the user's work;
+#   why_new=the rows above all start from another version's program, so a build is due in each;
+#   seam=dw's own cmd_build and explain_vendor; nohup runs the build in this shell; a swiftc and a curl of the case's own;
+#   no_claim=how often a library goes missing
+# The build a session start leaves behind when the library is missing and the program WHERE (bin or ahead) is current.
+# Prints the compiles (none, or one line each) and the library after it
+build_with_a_current_program() {
+  local program="$HUD_BIN"
+  [ "$1" = bin ] || program="$HUD_AHEAD"
+  eval "$(sed -n '/^explain_vendor() ($/,/^)$/p' "$scratch/dwlib")"
+  # Read by dw's explain_vendor: the digest of "newer"
+  # shellcheck disable=SC2034
+  EXPLAIN_VENDOR="a.js|one|$(printf newer | shasum -a 256 | cut -d' ' -f1)"
+  nohup() { shift 2; cmd_build "$@"; }
+  swiftc() { echo compiled >> "$DW_HOME/compiles"; printf newer > "${!#}"; chmod +x "${!#}"; }
+  curl() { printf newer > "${!#}"; }
+  # Arrange: no library, and this checkout's program with its digest
+  mkdir -p "$DW_HOME/bin" "$EXPLAIN/vendor"
+  printf current > "$program"
+  chmod +x "$program"
+  hud_sources_digest > "$program.sources"
+  # Act
+  cmd_build --background 2> /dev/null
+  wait
+  printf '%s %s' "$(cat "$DW_HOME/compiles" 2> /dev/null || echo 'no compile')" "$(cat "$EXPLAIN/vendor/a.js" 2> /dev/null)"
+}
+DW_HOME="$scratch/current-in-place" in_dw build_with_a_current_program bin
+current_in_place="$out"
+DW_HOME="$scratch/current-ahead" in_dw build_with_a_current_program ahead
+current_ahead="$out"
+# Assert
+if [ "$current_in_place" = "no compile newer" ] && [ "$current_ahead" = "no compile newer" ]; then
+  pass "a session start that finds a library missing and the program current, in place or built ahead, downloads it and compiles nothing"
+else
+  fail "a session start with a library missing: the program current in place '$current_in_place', built ahead '$current_ahead' (expected 'no compile newer')"
+fi
+
 # Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
 #   one line on standard error says the program is missing, or does not match its source, before the build's wait of
 #   about 30 s, also when the wait is for another dw's build;
