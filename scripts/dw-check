@@ -1598,7 +1598,7 @@ go_checks_doctor_status() {
   cmd_windows() { echo w-1; }
   doctor_debug() { :; }
   case "$1" in
-    missing) cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable or update scripts/tools.\n'; return 3; } ;;
+    missing) cmd_doctor() { printf 'dw: missing /opt/x/jq (JQ_BIN in scripts/tools).\nFix: restore that executable, or change scripts/tools in a pull request.\n'; return 3; } ;;
     # Two checks passed, then the doctor stopped, as bash 3.2 does on an unbound variable under set -u
     stopped) cmd_doctor() { echo '✓ agent-desktop native binary (0.1.0)'; echo '✓ clipboard helper'; echo '/x/scripts/dw: line 8003: real: unbound variable' >&2; return 127; } ;;
     # Every check passed; the • line fails nothing (no Node for dw debug)

@@ -6279,7 +6279,7 @@ debug_node() {
 debug_run() {
   local node
   node=$(debug_node) || { echo "dw: DEBUG_NODE dw debug needs Node 22 or newer at $NODE_BIN (check scripts/tools)" >&2; return 1; }
-  [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the skill folder" >&2; return 1; }
+  [ -f "$DEBUG_DIST" ] || { echo "dw: DEBUG_NODE $DEBUG_DIST is missing: run pnpm build in the checkout" >&2; return 1; }
   # The dispatcher binds every debugger call to this request, even if no browser existed yet.
   # A direct call from the plumbing checks has no dispatcher or live HUD.
   if [ "${DW_DISPATCHED:-}" = 1 ]; then local -x DW_DEBUG_DEMONSTRATION="$DW_DEMONSTRATION"; fi
@@ -8580,7 +8580,7 @@ doctor_tools() {
     case "$key" in
       *_BIN)
         if [ ! -f "${!key}" ] || [ ! -x "${!key}" ]; then
-          printf 'dw: missing %s (%s in scripts/tools).\nFix: restore that executable or update scripts/tools.\n' "${!key}" "$key" >&2
+          printf 'dw: missing %s (%s in scripts/tools).\nFix: restore that executable, or change scripts/tools in a pull request.\n' "${!key}" "$key" >&2
           return 3
         fi ;;
     esac
@@ -8600,7 +8600,7 @@ cmd_doctor() {
   agent-desktop permissions 2>/dev/null | jq -r '.data | to_entries[] | "\(if .value.state == "granted" then "✓" else "•" end) permission \(.key): \(.value.state)"'
   if agent-desktop clipboard-get >/dev/null 2>&1; then echo "✓ clipboard helper"; else echo "✗ clipboard helper unavailable (same postinstall fix)"; ok=1; fi
   echo "✓ swiftc (the HUD and the Handout renderer can be built)"
-  if [ -f "$HANDOUT_DIST/builder.html" ] && [ -f "$HANDOUT_DIST/purify.js" ]; then echo "✓ handout builder (packages/handout/dist)"; else echo "✗ handout builder missing: run pnpm build in the skill folder"; ok=1; fi
+  if [ -f "$HANDOUT_DIST/builder.html" ] && [ -f "$HANDOUT_DIST/purify.js" ]; then echo "✓ handout builder (packages/handout/dist)"; else echo "✗ handout builder missing: run pnpm build in the checkout"; ok=1; fi
   echo "✓ python3 (sound effects can be rendered)"
   doctor_debug || ok=1
   doctor_rules || ok=1
@@ -8609,23 +8609,28 @@ cmd_doctor() {
   return $ok
 }
 
-# Compare the active Claude Code installation with this checkout because they share runtime state.
+# Say which version and folder this dw is, and which folder a new session loads when that is another one (issue 223).
+# Each version has a folder of its own: after an update an open session goes on with the older one, and this line shows
+# whether the update arrived. The folders are compared, not the versions: a branch tried with --plugin-dir can have the
+# installed version's number. A line of information: it fails nothing. Called by cmd_doctor
 doctor_installs() {
-  local own other dir older plugins
-  own=$(jq -r '.version // empty' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) || own=""
+  local here installed="" plugins
+  here="desktop-walkthrough $(jq -r '.version // "?"' "$SKILL_DIR/.claude-plugin/plugin.json" 2>/dev/null) ($SKILL_DIR)"
   # A stalled plugin list must not delay the remaining checks.
-  if plugins=$(code_limited 5 "$CLAUDE_BIN" plugin list --json </dev/null 2>/dev/null); then
-    # Claude Code reads a local marketplace in place, even with an older version in its cache.
-    dir=$(jq -r '
-      first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
-        | (.readFromFolder // .installPath) | strings) // empty' <<< "$plugins" 2>/dev/null) || dir=""
-    [ -n "$dir" ] || return 0
-    other=$(jq -r '.version // empty' "$dir/.claude-plugin/plugin.json" 2>/dev/null) || other=""
-    if [ -n "$other" ] && [ "$other" != "$own" ]; then
-      # The older of the two is the one to update: sort -V puts it first
-      if [ "$(printf '%s\n%s\n' "$own" "$other" | sort -V | head -n 1)" = "$own" ]; then older="$SKILL_DIR"; else older="$dir"; fi
-      echo "• Claude Code runs desktop-walkthrough $other and this copy is $own: both keep their state in one folder, so update the older copy ($older)"
-    fi
+  if ! plugins=$(code_limited 5 "$CLAUDE_BIN" plugin list --json </dev/null 2>/dev/null); then
+    echo "• $here: claude plugin list did not answer, so what a new session loads is not known"
+    return 0
+  fi
+  # Claude Code reads a marketplace added from a folder in place, whatever its cache holds
+  installed=$(jq -r '
+    first(.[] | select(.enabled == true and .id == "desktop-walkthrough@desktop-walkthrough")
+      | (.readFromFolder // .installPath) | strings) // empty' <<< "$plugins" 2>/dev/null) || installed=""
+  if [ -z "$installed" ]; then
+    echo "• $here: Claude Code has no enabled desktop-walkthrough@desktop-walkthrough (README.md, Install)"
+  elif [ "$installed" -ef "$SKILL_DIR" ]; then
+    echo "✓ $here"
+  else
+    echo "• $here: a new session loads $(jq -r '.version // "?"' "$installed/.claude-plugin/plugin.json" 2>/dev/null) ($installed)"
   fi
   return 0
 }
@@ -8636,7 +8641,7 @@ doctor_installs() {
 doctor_debug() {
   local node_bin="" status=0
   if node_bin=$(debug_node); then echo "✓ node $("$node_bin" --version 2>/dev/null | sed 's/^v//') (dw debug)"; else echo "• node 22 or newer missing: dw debug is unavailable"; fi
-  if [ -f "$DEBUG_DIST" ]; then echo "✓ debug build (packages/debug/dist)"; else echo "✗ debug build missing: run pnpm build in the skill folder"; status=1; fi
+  if [ -f "$DEBUG_DIST" ]; then echo "✓ debug build (packages/debug/dist)"; else echo "✗ debug build missing: run pnpm build in the checkout"; status=1; fi
   if [ -n "$node_bin" ] && [ -f "$DEBUG_DIST" ]; then
     debug_run doctor
   else
