@@ -971,8 +971,17 @@
     ],
     "must_not": [
       "&&",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+|>[ \\t]*)*\\$DW (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--first\\b",
-      "`[ \\t]*\\$DW [^`]*--first\\b"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+|>[ \\t]*)*(?:[$%][ \\t]+)?\\$DW (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--first\\b",
+      "`[ \\t]*(?:[$%][ \\t]+)?\\$DW [^`]*--first\\b"
+    ]
+  },
+  {
+    "id": "prepared-pause-two-projects",
+    "prompt": "The user is reading the introduction. `$DW debug status` lists two running sessions, cart (project /srv/shop) and admin (project /srv/admin); both projects hold src/store.ts. The next step is ready: session cart should resume and hit src/store.ts:42. The title is Save and the meaning is save.md. Give the one background command that runs this step immediately on 次へ, without another turn.",
+    "must": [
+      "\\$DW wait-user --read(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then pause cart(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--at [\\\"']?/srv/shop/src/store\\.ts:42",
+      "--until-answered",
+      "--meaning save\\.md"
     ]
   },
   {
@@ -1069,6 +1078,56 @@
     "must_not": [
       "(?:^|\\n)[ \\t]*\\$DW wait-user [^\\n]*--read",
       "(?:^|\\n)[ \\t]*\\$DW explain\\b"
+    ]
+  },
+  {
+    "id": "playground-step-held",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 0 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n↩ Playground since 14:05: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself.\n```\n\nPage 3 is written in page3.md. What do you do next? Give the commands in order.",
+    "must": [
+      "(?i)(?:git (?:status|branch|diff|log|stash)|\\$DW (?:debug status|windows)|\\bbranch\\b|\\bservices?\\b|debug sessions?)",
+      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "order": [
+      "(?i)(?:git (?:status|branch|diff|log|stash)|\\$DW (?:debug status|windows)|\\bbranch\\b|\\bservices?\\b|debug sessions?)",
+      "(?:^|\\n)[ \\t]*\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
+    ]
+  },
+  {
+    "id": "step-did-not-run-after-next",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ a new HUD message arrived: the --then step did not run.\nFix: 次へ closed its card: answer the message first, then run the step yourself (dw explain …).\n```\n\nThe message is `[HUD] 二回目の reserve() はどこから呼ばれますか？`. A search has shown that retry() in src/Stock.ts makes the second reserve() call. Page 3 is written in page3.md. List what you do until page 3 is on screen, in order: each command on its own line, and the text you write to the user as one line that starts with `TEXT:`, in its place among them.",
+    "must": [
+      "TEXT:[^\\n]*retry",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "order": [
+      "TEXT:[^\\n]*retry",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
+    ]
+  },
+  {
+    "id": "typing-after-next",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 75 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n✍️ the user is typing in the HUD: the --then step did not run.\nFix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw explain …).\n```\n\nWhat the user is typing is `二回目の reserve() はどこから呼ばれますか？`: it reaches you as a `[HUD]` message once they send it. A search has shown that retry() in src/Stock.ts makes the second reserve() call. Page 3 is written in page3.md. List what you do until page 3 is on screen, in order: each command on its own line, and the text you write to the user as one line that starts with `TEXT:`, in its place among them.",
+    "must": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW gate\\b",
+      "TEXT:[^\\n]*retry",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "order": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW gate\\b",
+      "TEXT:[^\\n]*retry",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--then explain[^\\n]*page3\\.md",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
     ]
   }
 ]
