@@ -58,6 +58,10 @@ Hover or pin up to 4 code panels beside the Explainer or a Note, with linked-lin
 
 ![Code preview](docs/images/code-preview.png)
 
+### Diff Walkthrough
+
+`dw diff` puts a pull request's Diff beside the app: after each action a Diff page shows the files it uses, one by one, with a count of the files seen so far.
+
 ### Handout export
 
 `dw handout` exports a recorded walkthrough into one offline HTML file with TOC, diagrams, secret scan, and inline values.
