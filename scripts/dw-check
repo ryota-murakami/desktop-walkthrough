@@ -7097,9 +7097,14 @@ fi
 #   goes into the walkthrough that took over;
 #   why_new=the case above starts while a dw explain was ended, none has one waiting; seam=start_stand_ins; a
 #   timing_archive of the case's own, which cmd_start calls with the explainer's lock held, starts the late dw explain
-#   and waits until it asks for that lock, and launch_hud, which it calls after it let the lock go and before it names
-#   the new Record, waits for that command's end; in the second row the late command goes on only once the new Record is
-#   named (its source is read that late); no_claim=how often two sessions meet there
+#   and waits until it asks for that lock, and launch_hud, which it calls after it let the lock go, waits for that
+#   command's end; in the second row the late command goes on only once the start is over (its source is read that late);
+#   no_claim=how often two sessions meet there
+# Value (second review pass of /gstack-ship, dw explain --clear at a start): protects=issue 172: a clear of the earlier
+#   walkthrough that waited for the start removes nothing, and one that comes between the start's panel and its HUD
+#   archives the pages of the Record that was taken up, so the next page's number is free there too;
+#   fails_when=either empties the panel and leaves that Record's pages: the next page is number 1 and replaces its page 1
+#   for good; why_new=the rows above write a page; seam=the case above, its command a clear; no_claim=none beyond protects
 late_explain_after_start() {
   local late i when="$3"
   doctor_tools() { :; }
@@ -7111,19 +7116,32 @@ late_explain_after_start() {
   pending_page_fixture "$1"
   cp "$EXPLAIN/pages/003.md" "$1/pages/03-三枚目.md"
   printf '# 遅れたページ\n' > "$DW_HOME/late.md"
+  printf 'gen-old\n' > "$EXPLAIN/.walkthrough"
+  eval "lock_as_dw() $(declare -f hold_lock | tail -n +2)"
   timing_archive() {
+    [ "$when" != between ] || return 0
     (
       explain_vendor() {
+        [ "$when" = named ] || return 0
         : > "$DW_HOME/late-asks"
-        [ "$when" != named ] || for ((i = 0; i < 200; i++)); do [ ! -e "$DW_HOME/late-may-go" ] || break; command sleep 0.05; done
+        for ((i = 0; i < 200; i++)); do [ ! -e "$DW_HOME/late-may-go" ] || break; command sleep 0.05; done
       }
-      CLAUDE_CODE_SESSION_ID=sess-old cmd_explain "$DW_HOME/late.md"
+      hold_lock() { [ "$1" != "$EXPLAIN/.dw-lock" ] || : > "$DW_HOME/late-asks"; lock_as_dw "$@"; }
+      export CLAUDE_CODE_SESSION_ID=sess-old
+      if [ "$when" = clear ]; then cmd_explain --clear; else cmd_explain "$DW_HOME/late.md"; fi
     ) > "$DW_HOME/late.out" 2>&1 &
     late=$!
     for ((i = 0; i < 100; i++)); do [ ! -e "$DW_HOME/late-asks" ] || break; command sleep 0.05; done
     command sleep 0.3
   }
-  launch_hud() { [ "$when" = named ] || { wait "$late"; echo "$?" > "$DW_HOME/late.status"; }; }
+  launch_hud() {
+    case "$when" in
+      named) return 0 ;;
+      between) ( cmd_explain --clear ) > "$DW_HOME/late.out" 2>&1 ;;
+      *) wait "$late" ;;
+    esac
+    echo "$?" > "$DW_HOME/late.status"
+  }
   # Act: session sess-new takes up the Record $2 (pages 1 and 2)
   cmd_go "$(basename "$2")" > /dev/null 2>&1
   printf '%s|' "$?"
@@ -7133,12 +7151,13 @@ late_explain_after_start() {
     echo "$?" > "$DW_HOME/late.status"
   fi
   cat "$DW_HOME/late.status"
-  printf '%s\n' "$(files_but_lock "$1/pages" | paste -sd ' ' -)" "$(files_but_lock "$2/pages" | paste -sd ' ' -)" \
-    "$(jq -c '[.pages[].title]' "$EXPLAIN/index.json" 2>/dev/null)"
+  printf '%s\n' "$(files_but_lock "$1/pages" | paste -sd ' ' -)" \
+    "$(files_but_lock "$2/pages" | sed 's/^cleared-[-0-9]*$/ARCHIVE/' | paste -sd ' ' -)" "$(jq -c '[.pages[].title]' "$EXPLAIN/index.json" 2>/dev/null)"
   cat "$DW_HOME/late.out"
+  [ "$when" != between ] || files_but_lock "$2"/pages/cleared-*/ | paste -sd ' ' -
 }
 late_results=""
-for late_when in started named; do
+for late_when in started named clear between; do
   dir=$(two_page_record "late-explain-$late_when")
   taken_up=$(two_page_record "late-taken-up-$late_when")
   DW_HOME="$scratch/late-explain-$late_when" in_dw start_stand_ins late_explain_after_start "$dir" "$taken_up" "$late_when"
@@ -7148,15 +7167,52 @@ done
 late_lines="0|1
 01-一枚目.md 02-二枚目.md 03-三枚目.md sections.tsv
 01-一枚目.md 02-二枚目.md sections.tsv
-[\"一枚目\",\"二枚目\"]
-dw: this page's walkthrough ended, or another one started, while this command waited: nothing changed"
+[\"一枚目\",\"二枚目\"]"
 # Assert
 if [ "$late_results" = "started: 0 $late_lines
+dw: this page's walkthrough ended, or another one started, while this command waited: nothing changed
 named: 0 $late_lines
+dw: this page's walkthrough ended, or another one started, while this command waited: nothing changed
+clear: 0 $late_lines
+dw: explain --clear: nothing was removed: this panel's walkthrough ended, or another one started, while the command waited
+between: 0 0|0
+01-一枚目.md 02-二枚目.md 03-三枚目.md sections.tsv
+ARCHIVE sections.tsv
+[]
+explainer: every page removed
+01-一枚目.md 02-二枚目.md sections.tsv
 " ]; then
-  pass "a dw explain of the earlier walkthrough that waited for another session's dw go changes nothing: the earlier Record keeps its page of that number, and the walkthrough that took over gets no page"
+  pass "a dw explain of the earlier walkthrough, a page or a clear, that waited for another session's dw go changes nothing in either Record or the new panel, and a clear in the middle of that dw go archives the pages of the Record it took up"
 else
   fail "a dw explain that waited for another session's dw go: '$late_results'"
+fi
+# Value (second review pass of /gstack-ship, a record_dir that stays): protects=issue 172: a start that cannot remove
+#   record_dir ends with 1, says which file, and ends nothing: the running walkthrough keeps its owner and its panel;
+#   fails_when=the failure is ignored (the new walkthrough records into the earlier Record), or it is seen only once the
+#   panel is gone: either way page 1 of an empty panel replaces that Record's page 1;
+#   seam=start_stand_ins, record_dir locked (chflags uchg); no_claim=who locked it
+start_with_locked_record_dir() {
+  local status
+  doctor_tools() { :; }
+  go_checks() { :; }
+  export CLAUDE_CODE_SESSION_ID=sess-new
+  mkdir -p "$BRIDGE"
+  printf 'sess-old' > "$BRIDGE/owner"
+  pending_page_fixture "$1"
+  chflags uchg "$DW_HOME/record_dir"
+  cmd_go fresh-locked > /dev/null 2> "$DW_HOME/go.err"
+  status=$?
+  chflags nouchg "$DW_HOME/record_dir"
+  printf '%s|%s|%s|%s\n%s' "$status" "$(cat "$BRIDGE/owner")" "$(jq '.pages | length' "$EXPLAIN/index.json" 2>/dev/null) pages in the panel" \
+    "$([ -e "$RECORDS/fresh-locked" ] && echo 'a new Record' || echo 'no new Record')" "$(grep '^dw: ' "$DW_HOME/go.err")"
+}
+dir=$(two_page_record locked-pointer)
+DW_HOME="$scratch/locked-pointer" in_dw start_stand_ins start_with_locked_record_dir "$dir"
+if [ "$code" = 0 ] && [ "$out" = "1|sess-old|3 pages in the panel|no new Record
+dw: cannot remove $scratch/locked-pointer/record_dir. Unlock the file or restore permission to remove it, then run dw go again" ]; then
+  pass "dw go ends nothing and starts nothing while it cannot remove the pointer to the earlier Record, and names the file"
+else
+  fail "dw go with a locked record_dir (exit $code): '$out'"
 fi
 # Value: protects=issue 214: dw end saves the page an ended dw explain left out of the running walkthrough's Record:
 #   the Record holds page 3 with its journal line, before the line of the end (a repeat that follows the journal meets
@@ -7360,29 +7416,30 @@ else
 fi
 # Value (pre-landing review of /gstack-ship, pipes at two more files): protects=issue 210: a pipe at bridge/state.json
 #   or at the place file beside a kept page holds no dw: the wait for the Bridge ends at its 2 s with 1, and the kept
-#   pages of a Record are named without that one;
-#   fails_when=wait_for_bridge or record_kept_pages opens whatever is at that path: the open waits for a writer, and with
-#   it nearly every command of the session, or dw record with bridge.lock and the explainer's lock held;
+#   pages of a Record are named without that one; one at the panel's explain/.walkthrough neither (every dw explain);
+#   fails_when=wait_for_bridge, record_kept_pages or panel_walkthrough opens whatever is at that path: the open waits for
+#   a writer, and with it nearly every command of the session, or dw record with bridge.lock and the explainer's lock held;
 #   seam=none (a pipe at each path; feed_stuck_readers ends such a read after 10 s); no_claim=who put a pipe there
 pipes_dw_would_read() {
   local watchdog started place="$EXPLAIN/cleared/pages-20260101-000000-1/003.md.place"
   mkdir -p "$BRIDGE" "${place%/*}" "$1/pages"
-  mkfifo "$BRIDGE/state.json" "$place"
-  watchdog="$(feed_stuck_readers "$BRIDGE/state.json") $(feed_stuck_readers "$place")"
+  mkfifo "$BRIDGE/state.json" "$place" "$EXPLAIN/.walkthrough"
+  watchdog="$(feed_stuck_readers "$BRIDGE/state.json") $(feed_stuck_readers "$place") $(feed_stuck_readers "$EXPLAIN/.walkthrough")"
   # Act
   started=$(date +%s)
   wait_for_bridge sess-pipe
   printf 'the Bridge: %s\n' "$?"
   record_kept_pages "$1"
-  # Assert: neither read needed the watchdog
-  if [ "$(( $(date +%s) - started ))" -lt 10 ]; then echo 'both ended by themselves'; else echo 'held by a pipe'; fi
+  panel_walkthrough
+  # Assert: no read needed the watchdog
+  if [ "$(( $(date +%s) - started ))" -lt 10 ]; then echo 'all ended by themselves'; else echo 'held by a pipe'; fi
   # shellcheck disable=SC2086
   kill $watchdog 2>/dev/null
 }
 DW_HOME="$scratch/pipes-read" in_dw pipes_dw_would_read "$scratch/pipes-read-record"
 if [ "$code" = 0 ] && [ "$out" = "the Bridge: 1
-both ended by themselves" ]; then
-  pass "a pipe at the Bridge's state file or at a kept page's place file holds no dw"
+all ended by themselves" ]; then
+  pass "a pipe at the Bridge's state file, at a kept page's place file or at the panel's own mark holds no dw"
 else
   fail "a pipe at a file dw reads (exit $code): '$out'"
 fi

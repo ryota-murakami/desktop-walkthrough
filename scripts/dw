@@ -1753,6 +1753,34 @@ panel_page_title() {
 # the mark of a save that failed, for the next dw record)
 EXPLAIN_PENDING="$EXPLAIN/.recording"
 
+# The walkthrough the panel belongs to ($EXPLAIN/.walkthrough), nothing when there is none. A start writes it under the
+# explainer's lock once the panel holds its pages, and dw end removes it. Called by cmd_explain before it waits and again
+# under that lock: another answer means that the panel changed hands meanwhile (issue 172)
+panel_walkthrough() {
+  [ -f "$EXPLAIN/.walkthrough" ] && [ ! -L "$EXPLAIN/.walkthrough" ] || return 0
+  local id=""
+  { IFS= read -r id < "$EXPLAIN/.walkthrough"; } 2>/dev/null
+  printf '%s' "$id"
+}
+
+# A folder of explain/cleared/ that is not there yet, for pages kept aside: two in one second and one dw (a page whose
+# Record is gone, then the panel's own pages at a clear) get two. Called by record_pending_page and dw explain --clear
+cleared_pages_folder() {
+  local base tries=0 folder
+  base="$EXPLAIN/cleared/pages-$(date +%Y%m%d-%H%M%S)-$$"
+  folder=$base
+  while [ -e "$folder" ] || [ -L "$folder" ]; do tries=$((tries + 1)); folder="$base-$tries"; done
+  printf '%s' "$folder"
+}
+
+# How a kept page goes back to PLACE, for a Fix line. The Record's page of the same number under another title goes then:
+# two files of one number stop dw handout (HANDOUT_RECORD). Called by record_pending_page and record_kept_pages
+kept_page_fix() {
+  local n="${1##*/}"
+  printf 'copy that file to %s' "$1"
+  if record_has_page "${1%/pages/*}" "${n%%-*}" && [ "$RECORD_PAGE" != "$1" ]; then printf ' and remove %s' "$RECORD_PAGE"; fi
+}
+
 # Save the page of the mark a dw explain left when it was ended between the panel and the record. That page alone,
 # and only when the panel lists it and shows the build the mark names: text the panel never showed is not saved.
 # - The record lacks the page, or holds an earlier text of it: the page is saved with its journal line.
@@ -5172,7 +5200,10 @@ explain_page_matches_build() {
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
   local code_locals=""
-  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running recorded began="" now="" taken_over build_id rendered_report report candidate
+  # Read before the command waits for anything, its text on standard input included
+  local walkthrough
+  walkthrough=$(panel_walkthrough)
+  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate
   while [ $# -gt 0 ]; do
     case "$1" in
       --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
@@ -5193,6 +5224,11 @@ cmd_explain() {
         hold_lock "$EXPLAIN/.dw-lock" 7 || exit 1
         # A page that an ended dw explain left unsaved is saved first, and archived with the rest. One that could
         # not be saved was named with its retry, and the clear, which would move the source that retry names, stops
+        # A clear that waited while the panel went to another walkthrough would empty that one's panel and Record
+        if [ "$(panel_walkthrough)" != "$walkthrough" ]; then
+          release_lock 7
+          die "explain --clear: nothing was removed: this panel's walkthrough ended, or another one started, while the command waited"
+        fi
         if ! record_pending_page; then
           release_lock 7
           die "explain --clear: nothing was removed: record the page above first, then clear again"
@@ -5277,12 +5313,10 @@ cmd_explain() {
   # another walkthrough took over, it would otherwise save that walkthrough's page of the same
   # number, or this page into the other record. Looked at here, before the panel is even started,
   # and again under the explainer's lock (below), where the answer can no longer change
-  recorded=$(record_dir)
-  # The walkthrough this page is for, told again under the lock
-  { IFS= read -r began < "$BRIDGE/watch.gen"; } 2>/dev/null
   if [ -n "$bound" ]; then
     taken_over="--record: this page belongs to the record $(shell_word "$bound"), which is not the one being recorded now: nothing changed"
-    if [ -z "$recorded" ] || [ "$(basename "$recorded")" != "$bound" ]; then die "$taken_over"; fi
+    running=$(record_dir)
+    if [ -z "$running" ] || [ "$(basename "$running")" != "$bound" ]; then die "$taken_over"; fi
   fi
   if [ -z "$src" ] && [ -n "$request" ]; then
     mkdir -p "$EXPLAIN" || return 1
@@ -5346,11 +5380,9 @@ cmd_explain() {
     rm -f "$staged"
     die "$taken_over"
   fi
-  # The walkthrough this page is for went while the command waited (for its text or this lock): the panel's next number
-  # and the Record are another one's. A start clears record_dir while it holds this lock and writes its own watch.gen
-  # and Record only later, so in between the missing Record tells it, and afterwards the other watch.gen
-  { IFS= read -r now < "$BRIDGE/watch.gen"; } 2>/dev/null
-  if { [ -n "$recorded" ] && [ -z "$running" ]; } || [ "$now" != "$began" ]; then
+  # The panel went to another walkthrough, or its own one ended, while the command waited: the next number is another
+  # Record's
+  if [ "$(panel_walkthrough)" != "$walkthrough" ]; then
     release_lock 7
     rm -f "$staged"
     die "this page's walkthrough ended, or another one started, while this command waited: nothing changed"
@@ -7968,11 +8000,15 @@ cmd_start() {
     release_lock 6
     return 1
   fi
-  # A new HUD could show the previous section's flow. Refuse before ending any running walkthrough.
-  if ! rm -f "$DW_HOME/flow.txt"; then
+  # A new HUD could show the previous section's flow, and a page of the new panel would replace the earlier Record's page
+  # of its number while record_dir stays. Refuse before ending any running walkthrough.
+  local stuck=""
+  rm -f "$DW_HOME/flow.txt" || stuck=flow.txt
+  if [ -e "$DW_HOME/record_dir" ] && { [ ! -w "$DW_HOME/record_dir" ] || [ ! -w "$DW_HOME" ]; }; then stuck=record_dir; fi
+  if [ -n "$stuck" ]; then
     release_lock 7
     release_lock 6
-    echo "dw: cannot remove $DW_HOME/flow.txt. Unlock the file or restore permission to remove it, then run dw go again" >&2
+    echo "dw: cannot remove $DW_HOME/$stuck. Unlock the file or restore permission to remove it, then run dw go again" >&2
     return 1
   fi
   # The log of where this walkthrough's time goes: what an earlier walkthrough left goes into its record now, and
@@ -7997,16 +8033,22 @@ cmd_start() {
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json" "$EXPLAIN_PENDING"
-  # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps. From here
-  # to this walkthrough's own Record none is being recorded (record_dir): a dw explain of the earlier walkthrough that
-  # waits for the explainer's lock would otherwise save its page over the earlier Record's page of the new panel's number
-  rm -rf "$NOTE_KEPT" "$EXPLAIN/steps" "$DW_HOME/record_dir"
+  # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps. The
+  # earlier Record goes with its panel, under this lock: a page of the new panel saved there would replace that Record's
+  # page of its number
+  rm -rf "$NOTE_KEPT" "$EXPLAIN/steps" "$DW_HOME/record_dir" "$EXPLAIN/.walkthrough"
   # What was read for those pages' links goes too (under its own lock: a read may still be keeping one)
   explain_code_clear
   # A resumed walkthrough gets its pages back before the HUD starts: the HUD takes pages that are there
   # at launch as already read, so the panel stays open or closed as the user left it
   [ -z "$restore" ] || explain_restore_pictures "$restore"
   [ -z "$restore" ] || explain_restore "$restore"
+  # A resumed Record is the one being recorded from the moment its pages are in the panel: a page or a clear that comes
+  # before the HUD is there goes by that Record's numbers. A new one is named once its folder is made (below)
+  if [ -n "$restore" ] && [ "$restore" = "$RECORDS/$name" ]; then printf '%s' "$restore" > "$DW_HOME/record_dir"; fi
+  # Whose panel it is (panel_walkthrough): a dw explain of the earlier walkthrough that waits for this lock reads it next
+  watch_gen="$(date +%s)-$$-$RANDOM"
+  printf '%s\n' "$watch_gen" > "$EXPLAIN/.walkthrough"
   # The panel holds this walkthrough's pages: let the explainer's lock go before anything starts in the background (a
   # process started with it open would hold it for good)
   release_lock 7
@@ -8025,7 +8067,6 @@ cmd_start() {
   sid=$(session_id)
   tty=$([ -n "$owner" ] && ps -o tty= -p "$owner" 2>/dev/null | tr -d ' ')
   chat=$([ -n "$tty" ] && [ "$tty" != "??" ] && window_for_tty "$tty")
-  watch_gen="$(date +%s)-$$-$RANDOM"
   # Publish offsets and Bridge state before the owner while holding bridge.lock (fd 6).
   echo off > "$BRIDGE/stop"
   # The Claude Code Bridge starts reading the inbox at inbox.offset (issue 105): it is written before the
@@ -8034,6 +8075,7 @@ cmd_start() {
   # would start at it
   if ! publish_line_end_offset "$BRIDGE/inbox.jsonl" "$BRIDGE/inbox.offset" \
     || ! publish_line_end_offset "$BRIDGE/control.jsonl" "$BRIDGE/control.offset"; then
+    rm -f "$DW_HOME/record_dir"
     release_lock 6
     die "where the Bridge starts to read could be neither written nor removed ($BRIDGE/inbox.offset or $BRIDGE/control.offset): messages of an earlier walkthrough would be handed over again. Remove the two and run the command again"
   fi
@@ -8045,7 +8087,7 @@ cmd_start() {
   # owner empty (issue 185). An owner that cannot be put in place ends the start: the earlier owner beside the new
   # watch.gen would let that session's Bridge take this walkthrough
   if ! { printf '%s' "$sid" > "$BRIDGE/owner.part.$$" && mv -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner"; } 2>/dev/null; then
-    rm -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner" "$BRIDGE/watch.gen"
+    rm -f "$BRIDGE/owner.part.$$" "$BRIDGE/owner" "$BRIDGE/watch.gen" "$DW_HOME/record_dir"
     wait "$session_job"
     end_ad_session
     release_lock 6
@@ -8372,7 +8414,7 @@ cmd_end() {
   end_demonstration
   # Into the record, while its name is still known
   timing_archive
-  rm -f "$DW_HOME/record_dir"
+  rm -f "$DW_HOME/record_dir" "$EXPLAIN/.walkthrough"
   # The page of an ended dw explain goes into its Record now; one that cannot is named with dw record, its mark stays,
   # and the walkthrough ends all the same (status 1)
   pending_page_at_end || cleanup_failed=1
