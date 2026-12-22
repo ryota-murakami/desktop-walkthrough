@@ -1838,7 +1838,8 @@ kept_page_back() {
 # - The record lacks the page, or holds an earlier text of it: the page is saved with its journal line.
 # - The record holds the same text, written after the mark (that dw explain was ended once the record had the
 #   page, while the handbook was rebuilt): saved again without a second journal line, for its row and the handbook.
-#   The same text from before the mark is an earlier showing: the page was shown again, and gets its line.
+#   The same text from before the mark is an earlier showing: the page was shown again, and gets its line. So does a
+#   page the journal does not name (that save could not write the line).
 # - The record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
 # The title is the one that build's page holds: the index can still list the title of before.
 # One attempt: the mark goes when the save ends, saved or not, and a page the record could not take is named with
@@ -1880,7 +1881,8 @@ record_pending_page() {
   kept=$(record_pages "$dir" 2>/dev/null | awk -F'\t' -v n="$n" '$1 == n { print $2; exit }')
   if [ -n "$kept" ]; then
     if cmp -s "$src" "$kept"; then
-      [ "$kept" -ot "$EXPLAIN_PENDING" ] || quiet=quiet
+      [ "$kept" -ot "$EXPLAIN_PENDING" ] ||
+        ! { read_plain "$dir/journal.md" 2>/dev/null | grep -qF "→ pages/${kept##*/}"; } || quiet=quiet
     elif [ "$kept" -nt "$EXPLAIN_PENDING" ]; then
       rm -f "$EXPLAIN_PENDING"
       return 0
@@ -7802,7 +7804,8 @@ prepare_assets() {
     rm -rf "$DW_HOME/sounds"; mv "$DW_HOME/sounds.part" "$DW_HOME/sounds"
   else
     rm -rf "$DW_HOME/sounds.part"
-    echo "dw: note: the sounds could not be rendered (see $DW_HOME/sounds-build.log): the HUD stays silent" >&2
+    echo "dw: note: the sounds could not be rendered (see $DW_HOME/sounds-build.log): the HUD" \
+      "$([ -f "$DW_HOME/sounds/sounds.json" ] && echo 'plays the ones it had' || echo 'stays silent')" >&2
   fi
 }
 
@@ -8523,10 +8526,12 @@ cmd_start() {
 # The session: line of a start whose agent-desktop session start its limit ended (start_ad_session's STATUS 124 to
 # 126), with the id it printed before that, if any (issue 208). Called by cmd_start for dw go and dw start
 ad_session_line() {
-  local limit
+  local limit another=""
   limit=$(ad_session_limit)
   if [ -n "$2" ]; then
-    echo "session:  $2, but agent-desktop's session start did not finish within $limit s: dw end ends it. Fix: run dw doctor."
+    # dw end ends the session of that id alone
+    [ "$1" != 126 ] || another=", and another session it made may still be open (agent-desktop session list shows it)"
+    echo "session:  $2, but agent-desktop's session start did not finish within $limit s: dw end ends it$another. Fix: run dw doctor."
     return 0
   fi
   case "$1" in
