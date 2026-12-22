@@ -4982,6 +4982,40 @@ code_plain_names() {
     }'
 }
 
+# The forms in which a line declares a name, as the Perl both programs of code_names_at start with: form(KIND, NAME) is the
+# pattern of a kind for NAME, itself a pattern. git is asked for the lines of every form and name at once, so what it gives is
+# the declarations: a use of a name like id or get is on a hundred thousand lines of a large repository, and none of them comes
+# back. The kinds: type (what a class or a component is), owner (a line that adds methods to a type of another file), function,
+# block ("name(…) {", a method where functions have no word of their own) and member.
+# What may stand before a name are the words of <lead>. No part runs past the end of a line or keeps a choice for each character
+# of a long one ([^)\n], *+, {1,400}): git ends the whole search with an error at a line where the pattern would need too much.
+# shellcheck disable=SC2016
+CODE_NAME_FORMS='
+    use strict; use warnings;
+    my %part = (
+      lead => q/^\s*+(?:(?:export|default|declare|public|private|protected|internal|fileprivate|static|async|final|override|abstract|open|sealed|data|readonly|inline|virtual|unsafe|extern|partial|mutating|nonisolated|pub(?:\([^)\n]*+\))?|\@\w++(?:\([^)\n]*+\))?)\s++)*/,
+      type => q/(?:class|interface|trait|enum|struct|protocol|actor|object|record|type|typealias|namespace|module)/,
+      function => q/(?:function|func|fun|fn|def|sub)\b\s*(?:<[^>\n]*+>\s*)?(?:\([^)\n]*+\)\s*)?[*&]?\s*(?:\w++\.)?/,
+      value => q/(?:const|let|var|val)/,
+      round => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+\)/,
+      access => q/(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)/,
+    );
+    my %form = (
+      type => q/<lead>(?:enum\s+)?<type>\s+<name>|<lead><value>\s+<name>\s*(?::.*?)?=/,
+      owner => q/<lead>(?:extension|impl(?:<[^>\n]*+>)?(?:\s+[\w:<>]{1,400}\s+for)?)\s+<name>/,
+      function => q/<lead><function><name>/
+        . q/|<lead><value>\s+<name>\s*(?::.*?)?=\s*(?:async\s*)?(?:function\b|\(|<|[\w\$]+\s*=>|[\w\$.]+(?:<[^>\n]*+>)?\()/
+        . q/|<lead><name>\s*=\s*(?:async\s*)?(?:function\b|<round>\s*(?::[^=\n]*+)?=>|[\w\$]+\s*=>)/
+        . q/|^\s*(?:<access>\s+)+[\w<>\[\],.?&*: ]{1,400}\s+[*&]?<name>\s*\(/,
+      block => q/<lead>(?:get\s+|set\s+|\*\s*|#)?<name>\s*(?:<[^>\n]*+>)?<round>\s*(?::[^{;\n]*+)?\{/,
+      member => q/<lead>(?:const|case|let|var|val)\s+(?:[\w?|\\\\]{1,400}\s+)?\$?<name>|<lead>(?:[\w?|\\\\]{1,400}\s+)?\$<name>/,
+    );
+    sub form { my ($kind, $name) = @_; (my $form = $form{$kind}) =~ s/<(\w+)>/$1 eq "name" ? $name : $part{$1}/ge; return $form }
+    sub rows { my ($file, $end) = @_; local $/ = $end; open my $in, "<", $file or return; my @rows = <$in>; chomp @rows; return @rows }
+    my @names = map { my %n; @n{qw(written kind name types first last)} = split /\t/; $n{types} = $n{types} eq "-" ? [] : [split m{/}, $n{types}]; \%n } rows(shift @ARGV, "\n");
+    # The names to look for in the lines: a file has its path
+    my %wanted = map { $_ => 1 } map { $_->{kind} eq "file" ? () : ($_->{name}, @{$_->{types}}) } @names;'
+
 # Say which names of $CODE_WORK/names.tsv (code_plain_names) the repository REPO ("<owner>/<repo>") declares at COMMIT, from its
 # clone CLONE, and leave the others in that file. Each is said as the link to write: to its one declaration, or to the one in a
 # file the text links; a name with several gets their number, as only the writer knows which is meant.
@@ -4990,38 +5024,31 @@ code_plain_names() {
 #     - `authorize()`: declared in 14 places
 # A product, a flag or a function of a framework is declared in no linked repository, so none is said and no list of them is
 # needed. A qualified name counts when each type before it is declared too, and the name itself in a file of the last one.
-# Declarations are lines that start with one (after words like public and export), so prose and a call are none; texts (*.md)
-# and built or foreign code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the
-# text is shown again. Called by code_names
+# Declarations are lines that start with one (CODE_NAME_FORMS), so prose and a call are none; texts (*.md) and built or foreign
+# code (dist, vendor, node_modules, *.min.*) are not searched. WHERE starts the report, and AGAIN says how the text is shown
+# again. Called by code_names
 code_names_at() {
-  local clone="$1" repo="$2" commit="$3" where="$4" again="$5" word found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
-  local -a words=()
-  while IFS= read -r word; do words+=(-e "$word"); done < <(
-    awk -F '\t' '$2 != "file" { print $3; if ($4 != "-") { gsub("/", "\n", $4); print $4 } }' "$CODE_WORK/names.tsv" | sort -u)
+  local clone="$1" repo="$2" commit="$3" where="$4" again="$5" forms found="$CODE_WORK/names.found" files="$CODE_WORK/names.files"
   : > "$found"
   : > "$files"
-  if [ "${#words[@]}" -gt 0 ]; then
-    code_git "$clone" grep --no-color --no-column --full-name -I -n -w -F -z "${words[@]}" "$commit" -- \
+  # Each name stands once in the pattern, however many forms name it: a page can leave hundreds
+  forms=$(perl -e "$CODE_NAME_FORMS"' exit 0 unless %wanted;
+    print join("|", map { form($_, "(?&NAME)") } sort keys %form), "(?(DEFINE)(?<NAME>(?:", join("|", sort keys %wanted), ")\\b))"' "$CODE_WORK/names.tsv")
+  if [ -n "$forms" ]; then
+    code_git "$clone" grep --no-color --no-column --full-name -I -n -z -P -e "$forms" "$commit" -- \
       ':(exclude)*.md' ':(exclude)*.mdx' ':(exclude)*.txt' ':(exclude)*.min.*' \
       ':(exclude,glob)**/dist/**' ':(exclude,glob)**/vendor/**' ':(exclude,glob)**/node_modules/**' > "$found"
     # 1 is no match; a search that failed or took too long says nothing
     [ $? -le 1 ] || : > "$found"
   fi
   ! cut -f2 "$CODE_WORK/names.tsv" | grep -Fxq file || code_git "$clone" ls-tree -r --name-only -z "$commit" > "$files" || : > "$files"
-  perl -e '
-    use strict; use warnings;
-    my ($names, $links, $found, $files, $repo, $commit, $where, $again, $rest) = @ARGV;
-    sub rows { my ($file, $end) = @_; local $/ = $end; open my $in, "<", $file or return; my @rows = <$in>; chomp @rows; return @rows }
-    my @names = map { my %n; @n{qw(written kind name types first last)} = split /\t/; $n{types} = $n{types} eq "-" ? [] : [split m{/}, $n{types}]; \%n } rows($names, "\n");
+  perl -e "$CODE_NAME_FORMS"'
+    my ($links, $found, $files, $repo, $commit, $where, $again, $rest) = @ARGV;
     my %linked = map { my @link = split /\t/; "$link[1]/$link[2]" eq $repo ? ($link[4] => 1) : () } rows($links, "\n");
-    my %wanted = map { $_ => 1 } map { $_->{kind} eq "file" ? () : ($_->{name}, @{$_->{types}}) } @names;
-
-    # What may stand before a declaration on its line, and the words that start one
-    my $lead = qr/\A\s*(?:(?:export|default|declare|public|private|protected|internal|fileprivate|static|async|final|override|abstract|open|sealed|data|readonly|inline|virtual|unsafe|extern|partial|mutating|nonisolated|pub(?:\([^)]*\))?|\@\w+(?:\([^)]*\))?)\s+)*/;
-    my $type = qr/(?:class|interface|trait|enum|struct|protocol|actor|object|record|type|typealias|namespace|module)/;
-    my $function = qr/(?:function|func|fun|fn|def|sub)\b\s*(?:<[^>]*>\s*)?(?:\([^)]*\)\s*)?[*&]?\s*(?:\w+\.)?/;
-    my $value = qr/(?:const|let|var|val)/;
-    my $round = qr/\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/;
+    # Compiled here, once for each name: with the name in a match in the loop, perl compiles it again at every line whose name is
+    # not the one before
+    my %is;
+    for my $name (keys %wanted) { for my $kind (keys %form) { my $form = form($kind, "$name\\b"); $is{$name}{$kind} = qr/$form/ } }
     my (%types, %owners, %functions, %members);
     for my $row (rows($found, "\n")) {
       my ($path, $line, $text) = split /\0/, $row, 3;
@@ -5032,15 +5059,11 @@ code_names_at() {
       # Where each function has a word of its own, "name(…) {" is a call with a block
       my $worded = $path =~ /\.(?:swift|kts?|rb|php|py|go|rs)\z/;
       for my $name (grep { index($text, $_) >= 0 } keys %wanted) {
-        my $n = qr/\Q$name\E\b/;
-        my $place = [$path, $line];
-        if ($text =~ /$lead(?:enum\s+)?$type\s+$n/ || $text =~ /$lead$value\s+$n\s*(?::.*?)?=/) { push @{$types{$name}}, $place; $owners{$name}{$path} = 1 }
-        elsif ($text =~ /$lead(?:extension|impl(?:<[^>]*>)?(?:\s+[\w:<>]+\s+for)?)\s+$n/) { $owners{$name}{$path} = 1 }
-        if ($text =~ /$lead$function$n/ || $text =~ /$lead$value\s+$n\s*(?::.*?)?=\s*(?:async\s*)?(?:function\b|\(|<|[\w\$]+\s*=>|[\w\$.]+(?:<[^>]*>)?\()/
-          || $text =~ /$lead$n\s*=\s*(?:async\s*)?(?:function\b|$round\s*(?::[^=]*)?=>|[\w\$]+\s*=>)/
-          || $text =~ /\A\s*(?:(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)\s+)+[\w<>\[\],.?&*: ]+\s+[*&]?$n\s*\(/
-          || (!$worded && $text =~ /$lead(?:get\s+|set\s+|\*\s*|#)?$n\s*(?:<[^>]*>)?$round\s*(?::[^{;]*)?\{/)) { push @{$functions{$name}}, $place }
-        elsif ($text =~ /$lead(?:const|case|let|var|val)\s+(?:[\w?|\\]+\s+)?\$?$n/ || $text =~ /$lead(?:[\w?|\\]+\s+)?\$$n/) { push @{$members{$name}}, $place }
+        my ($is, $place) = ($is{$name}, [$path, $line]);
+        if ($text =~ $is->{type}) { push @{$types{$name}}, $place; $owners{$name}{$path} = 1 }
+        elsif ($text =~ $is->{owner}) { $owners{$name}{$path} = 1 }
+        if ($text =~ $is->{function} || (!$worded && $text =~ $is->{block})) { push @{$functions{$name}}, $place }
+        elsif ($text =~ $is->{member}) { push @{$members{$name}}, $place }
       }
     }
     my @paths = rows($files, "\0");
