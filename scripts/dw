@@ -47,6 +47,16 @@
 #   explain --clear-code           remove only the Code preview cache (explain/code/), keeping every page
 #   explain --progress             what the reader marked as read: blocks of each page, notes understood, achievements
 #   explain --rebuild              build every page again from its Markdown (after the page template changed)
+#   diff open <pull request URL> --map <file.json> [--exclude "<glob>"]... [--pace <seconds>]
+#                                  a Diff Walkthrough: read the pull request's files and check them against the actions of
+#                                  the map: {"steps": [{"title", "spec", "files": [{"path", "role", "at"}]}]} (at: a text
+#                                  of the line to show first, may be left out). Every file that no --exclude matches has to
+#                                  be in an action; one file may be in several. Files that do not fit are all named, and
+#                                  nothing changes. Kept in the record's diff.json. Shows nothing yet
+#   diff show <n> [--pace <seconds>]
+#                                  add the Diff page of action n to the explainer: its files come out one by one (2 s each,
+#                                  or --pace), each with its diff. Ends when the last one is out. A file counts once
+#   diff progress                  how many files were shown, and which are left in which action
 #   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] [--keep]
 #                                  show a short explanation in a popup beside what it explains: the anchor is that
 #                                  thing's screen rectangle (points from the top-left corner, as element bounds and
@@ -2791,6 +2801,7 @@ refuse_another_session() {
     doctor|rules|records|timing|handout|windows|shot) return 0 ;;
     record|effort) [ "$#" -gt 1 ] || return 0 ;;
     explain) [ "$#" != 2 ] || [ "$2" != --progress ] || return 0 ;;
+    diff) [ "${2:-}" != progress ] || return 0 ;;
     debug) [ "$#" != 2 ] || [ "$2" != status ] || return 0 ;;
   esac
   case "$verb" in
@@ -7214,6 +7225,280 @@ cmd_code() {
   echo "marked: $CODE_FILE L$CODE_FROM-$CODE_TO at $CODE_RECT$([ "$CODE_CHECKED" = 1 ] || printf ' (not read back)')"
 }
 
+# ---- dw diff: a pull request's Diff beside the app that uses it (issue 228) --------------------------
+#
+# Why it exists: a list of a pull request's files does not say which screen, which button and which callback uses each
+# of them. In a Diff Walkthrough the agent uses the app, and after each action dw diff show adds a Diff page to the
+# Explainer: the files that action uses, one after another, and how many of the pull request's files the user has seen.
+# The agent writes which file belongs to which action (steps.json); dw checks that none is missing. Everything is kept
+# in the Record's diff.json and in the pages' Markdown, so a resume needs nothing more. A page is a page of
+# cmd_explain's: its number, its place in the Record and its confirmation are that function's.
+
+# The lines of a file's diff a page holds at most, and the seconds one read of GitHub may take (a page of 100 files with
+# their diffs is up to a megabyte)
+DIFF_LINES=400
+DIFF_GH_WAIT=60
+
+# Path of the running walkthrough's diff.json; status 1, with the reason, when no Record is being recorded
+diff_file() {
+  local dir
+  dir=$(record_dir)
+  [ -n "$dir" ] || { echo "dw diff: no walkthrough is being recorded: start one with dw go <name>" >&2; return 1; }
+  printf '%s/diff.json' "$dir"
+}
+
+# One GET of GitHub's API into the file OUT, as the account gh uses. Status 1, with the reason, when it fails. Called by
+# diff_open
+diff_gh() {
+  local out="$1" err="$1.err"; shift
+  code_limited "$DIFF_GH_WAIT" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_HOST=github.com "$GH_BIN" api "$@" \
+    > "$out" 2> "$err" < /dev/null
+  case $? in
+    0) return 0 ;;
+    124) echo "dw diff open: GitHub did not answer within $DIFF_GH_WAIT s: nothing changed" >&2 ;;
+    126|127) echo "dw diff open: $GH_BIN is missing or cannot run (GH_BIN in scripts/tools): nothing changed" >&2 ;;
+    *)
+      if grep -q 'HTTP 404' "$err" 2>/dev/null; then
+        echo "dw diff open: GitHub answered 404: there is no such pull request, or the account gh uses cannot read the repository (gh auth status): nothing changed" >&2
+      else
+        echo "dw diff open: gh could not read the pull request: check gh auth status and the network: nothing changed" >&2
+      fi ;;
+  esac
+  return 1
+}
+
+# Whether PATH matches one of the globs that follow. * matches / too, and **/ at the start also matches no folder at all.
+# Called by diff_open for each file of the pull request
+diff_excluded() {
+  local path="$1" glob; shift
+  for glob in "$@"; do
+    # The glob is meant as a pattern
+    # shellcheck disable=SC2053
+    if [[ "$path" == $glob ]] || { [[ "$glob" == '**/'* ]] && [[ "$path" == ${glob#'**/'} ]]; }; then return 0; fi
+  done
+  return 1
+}
+
+# Whether SECONDS is a pace a page can take: 0.5 to 30
+diff_pace_ok() { jq -en --arg s "$1" '($s | test("^[0-9]+([.][0-9]+)?$")) and (($s | tonumber) >= 0.5) and (($s | tonumber) <= 30)' > /dev/null 2>&1; }
+
+# What is wrong with the actions of the file MAP, one line each; nothing when it can be used. Called by diff_open
+diff_map_problems() {
+  jq -r '
+    def text: type == "string" and test("[^[:space:]]");
+    if type != "object" or (.steps | type) != "array" or (.steps | length) == 0 then "steps: a list with at least one action"
+    else .steps | to_entries[] | "steps[\(.key)]" as $at | .value |
+      if type != "object" then "\($at): an object"
+      else
+        (("title", "spec") as $k | select(.[$k] | text | not) | "\($at).\($k): a text"),
+        (if (.files | type) != "array" or (.files | length) == 0 then "\($at).files: a list with at least one file"
+         else
+           (.files | to_entries[] | "\($at).files[\(.key)]" as $f | .value |
+             if type != "object" then "\($f): an object"
+             else (("path", "role") as $k | select(.[$k] | text | not) | "\($f).\($k): a text"),
+                  (select(has("at") and (.at | text | not)) | "\($f).at: a text, or left out") end),
+           (.files | map(select(type == "object") | .path) | group_by(.)[] | select(length > 1) | "\($at).files: \(.[0]) is there twice")
+         end)
+      end
+    end' "$1" 2>/dev/null || echo "not JSON"
+}
+
+# dw diff open URL --map FILE [--exclude GLOB]... [--pace SECONDS]: read the pull request, check the actions against its
+# files and keep both in the Record's diff.json. No page is shown. Nothing changes unless everything fits. The files
+# already shown stay counted when the same pull request is opened again (its actions corrected, or new commits)
+diff_open() {
+  local url="" map="" pace=2 target work owner repo number problems path missing="" unknown="" left_out="" total lost
+  local -a globs=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --map)     map="${2:?--map needs a file}"; shift 2 ;;
+      --exclude) globs+=("${2:?--exclude needs a glob}"); shift 2 ;;
+      --pace)    pace="${2:?--pace needs seconds}"; shift 2 ;;
+      -*)        die "dw diff open: unknown option $1" ;;
+      *)         [ -z "$url" ] || die "dw diff open: one pull request at a time"; url="$1"; shift ;;
+    esac
+  done
+  [ -n "$url" ] && [ -n "$map" ] || die 'usage: dw diff open <pull request URL> --map <file.json> [--exclude "<glob>"]... [--pace <seconds>]'
+  [[ "$url" =~ ^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]*)([/?#].*)?$ ]] \
+    || die "dw diff open: not the address of a pull request (https://github.com/<owner>/<repo>/pull/<number>): nothing changed"
+  owner="${BASH_REMATCH[1]}"; repo="${BASH_REMATCH[2]}"; number="${BASH_REMATCH[3]}"
+  # A tab of the pull request (…/files) names the same one
+  url="https://github.com/$owner/$repo/pull/$number"
+  diff_pace_ok "$pace" || die "dw diff open: --pace takes 0.5 to 30 seconds: nothing changed"
+  [ -f "$map" ] || die "no such file: $map"
+  target=$(diff_file) || exit 1
+  plain_or_absent "$target" || die "dw diff open: $target is not a plain file: nothing changed"
+  problems=$(diff_map_problems "$map")
+  [ -z "$problems" ] || die "dw diff open: $map cannot be used: nothing changed"$'\n'"$problems"
+  stop_gate
+  work=$(mktemp -d) || die "no scratch folder could be made (mktemp failed: is the disk full?): nothing changed"
+  # Not a local variable: the EXIT trap runs after the function's own are gone
+  DIFF_WORK="$work"
+  trap 'rm -rf "$DIFF_WORK"' EXIT
+  diff_gh "$work/pr.json" "repos/$owner/$repo/pulls/$number" || exit 1
+  diff_gh "$work/pages.json" --paginate --slurp "repos/$owner/$repo/pulls/$number/files?per_page=100" || exit 1
+  jq -e '(.head.sha | type == "string") and (.changed_files | type == "number")' "$work/pr.json" > /dev/null 2>&1 \
+    && jq -e 'add // [] | map({path: .filename, status, previous: (.previous_filename // null), additions, deletions, patch: (.patch // null)})' \
+      "$work/pages.json" > "$work/files.json" 2>/dev/null \
+    || die "dw diff open: GitHub's answer is not a pull request's: nothing changed"
+  # GitHub lists 3,000 files at most, and a push between the two reads changes the list
+  [ "$(jq length "$work/files.json")" = "$(jq .changed_files "$work/pr.json")" ] \
+    || die "dw diff open: GitHub listed $(jq length "$work/files.json") of the $(jq .changed_files "$work/pr.json") changed files: run the command again (a pull request of more than 3,000 files cannot be shown): nothing changed"
+  jq -r '.[].path' "$work/files.json" > "$work/paths"
+  while IFS= read -r path; do
+    if diff_excluded "$path" ${globs[@]+"${globs[@]}"}; then left_out="$left_out$path"$'\n'; fi
+  done < "$work/paths"
+  printf '%s' "$left_out" > "$work/excluded"
+  jq -r '[.steps[].files[].path] | unique[]' "$map" > "$work/mapped"
+  # Three ways a file can be in the wrong place, each named in full: the agent corrects them in one go
+  missing=$(grep -Fvx -f "$work/mapped" "$work/paths" | { if [ -s "$work/excluded" ]; then grep -Fvx -f "$work/excluded"; else cat; fi; })
+  unknown=$(grep -Fvx -f "$work/paths" "$work/mapped")
+  left_out=$([ ! -s "$work/excluded" ] || grep -Fx -f "$work/excluded" "$work/mapped")
+  if [ -n "$missing$unknown$left_out" ]; then
+    echo "dw diff open: the actions and the Diff do not fit: nothing changed" >&2
+    [ -z "$missing" ] || printf 'in the Diff, in no action:\n%s\n' "$(sed 's/^/  /' <<< "$missing")" >&2
+    [ -z "$unknown" ] || printf 'in an action, not in the Diff:\n%s\n' "$(sed 's/^/  /' <<< "$unknown")" >&2
+    [ -z "$left_out" ] || printf 'in an action, but excluded:\n%s\n' "$(sed 's/^/  /' <<< "$left_out")" >&2
+    exit 1
+  fi
+  hold_lock "$DW_HOME/.diff-lock" 9 || exit 1
+  printf 'null\n' > "$work/before.json"
+  if [ -f "$target" ]; then jq . "$target" > "$work/before.json" 2>/dev/null || printf 'null\n' > "$work/before.json"; fi
+  if ! jq -n --slurpfile pr "$work/pr.json" --slurpfile files "$work/files.json" --slurpfile map "$map" --slurpfile before "$work/before.json" \
+      --rawfile excluded "$work/excluded" --arg url "$url" --arg owner "$owner" --arg repo "$repo" \
+      --argjson number "$number" --arg pace "$pace" '
+      ($excluded | split("\n") | map(select(. != ""))) as $out
+      | {version: 1, pr: {url: $url, owner: $owner, repo: $repo, number: $number, title: $pr[0].title, head: $pr[0].head.sha},
+         pace: ($pace | tonumber), files: ($files[0] | map(select(.path as $p | $out | index($p) | not))), excluded: $out,
+         steps: ($map[0].steps | map({title, spec, files: (.files | map({path, role} + (if has("at") then {at} else {} end)))}))}
+      | [.files[].path] as $paths
+      | .shown = (if $before[0].pr.url == $url then [$before[0].shown[]? | select(. as $p | $paths | index($p))] else [] end)' > "$target.part.$$" \
+    || ! mv -f "$target.part.$$" "$target"; then
+    rm -f "$target.part.$$"
+    die "dw diff open: $target could not be written: nothing changed"
+  fi
+  release_lock 9
+  total=$(jq '.files | length' "$target")
+  journal "dw diff open: $url ($total files, $(jq '.steps | length' "$target") actions)"
+  echo "diff: $url at $(jq -r '.pr.head[0:9]' "$target"): $total files in $(jq '.steps | length' "$target") actions, $(jq '.excluded | length' "$target") excluded, $(jq '.shown | length' "$target") shown so far"
+  # A line to show first that the diff does not hold is no reason to stop: the page begins at the first change
+  lost=$(jq -r '(.files | map({key: .path, value: .patch}) | from_entries) as $patch
+    | .steps | to_entries[] | (.key + 1) as $n | .value.files[] | select(has("at")) | . as $f
+    | select(($patch[$f.path] // "") | contains($f.at) | not) | "  action \($n), \($f.path): \($f.at)"' "$target")
+  [ -z "$lost" ] || printf 'not in the diff (at), so the page begins at the first change:\n%s\n' "$lost"
+}
+
+# The JSON of the Diff page of action N (from 1), on one line, from the diff.json FILE: what diffPage of
+# explainer/page.html draws. STARTED: the time the first file is out, in ms. PACE: seconds a file, or empty for the
+# Walkthrough's own. A file's diff is cut to DIFF_LINES around the line to show first. Every / of a text is written \/
+# but in the files' own code links, so that dw reads the code of no link a diff happens to hold (code_links). Called by
+# diff_show
+diff_page_data() {
+  local file="$1" n="$2" started="$3" pace="$4" digests path
+  # GitHub's name for a file in a pull request's Diff is the digest of its path
+  digests=$(jq -r --argjson n "$n" '.steps[$n - 1].files[].path' "$file" | while IFS= read -r path; do
+    printf '%s\t%s\n' "$(printf '%s' "$path" | shasum -a 256 | cut -d' ' -f1)" "$path"
+  done)
+  jq -c --argjson n "$n" --argjson started "$started" --arg pace "$pace" --argjson most "$DIFF_LINES" --arg digests "$digests" '
+    . as $all
+    | ($digests | split("\n") | map(split("\t") | {key: .[1], value: .[0]}) | from_entries) as $digest
+    | (.files | map({key: .path, value: .}) | from_entries) as $files
+    | .steps[$n - 1] as $step
+    | {title: $step.title, spec: $step.spec, total: (.files | length), before: (.shown | length), excluded: (.excluded | length),
+       startedAt: $started, pace: (if $pace == "" then .pace else ($pace | tonumber) end),
+       files: [$step.files[] | . as $want | $files[.path] as $f
+         | (if $f.patch == null then null else ($f.patch | split("\n")) end) as $lines
+         | (if $lines == null then 0 else
+              # The line named by at, best on the new side; else the first change
+              (($want.at // "") as $at | [$lines | to_entries[] | select($at != "" and (.value | contains($at)))]
+                | (map(select(.value | startswith("-") | not)) + .)[0].key)
+              // ([$lines | to_entries[] | select(.value | test("^[-+]"))][0].key) // 0 end) as $focus
+         | (if $lines == null then 0 else ([0, ([$focus - ($most / 2 | floor), ($lines | length) - $most] | min)] | max) end) as $from
+         | {path: $f.path, previous: $f.previous, additions: $f.additions, deletions: $f.deletions, role: $want.role,
+            again: (.path as $p | $all.shown | index($p) != null),
+            link: (if $f.status == "removed" then null else
+              "https://github.com/\($all.pr.owner)/\($all.pr.repo)/blob/\($all.pr.head)/\($f.path | split("/") | map(@uri) | join("/"))" end),
+            url: "\($all.pr.url)/files#diff-\($digest[$f.path])",
+            lines: (if $lines == null then null else $lines[$from:$from + $most] end),
+            above: $from, below: (if $lines == null then 0 else ([0, ($lines | length) - $from - $most] | max) end), focus: ($focus - $from)}]}' "$file" \
+    | perl -pe 's{/}{\\/}g; s{("link":")((?:[^"\\]|\\.)*)"}{ my ($name, $link) = ($1, $2); $link =~ s{\\/}{/}g; "$name$link\"" }ge'
+}
+
+# dw diff show N [--pace SECONDS]: add the Diff page of action N to the Explainer and wait until its last file is out.
+# The page goes by its own clock, so the action's files count from the moment it is on screen, also when Stop or a
+# message ends the wait
+diff_show() {
+  local n="" pace="" file steps data work part left title
+  # The page is dw's own text: no name in it is reported (explain_code_run)
+  local dw_wrote_the_text=1
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --pace) pace="${2:?--pace needs seconds}"; shift 2 ;;
+      -*)     die "dw diff show: unknown option $1" ;;
+      *)      [ -z "$n" ] || die "dw diff show: one action at a time"; n="$1"; shift ;;
+    esac
+  done
+  [[ "$n" =~ ^[1-9][0-9]{0,3}$ ]] || die "usage: dw diff show <number of the action, from 1> [--pace <seconds>]"
+  [ -z "$pace" ] || diff_pace_ok "$pace" || die "dw diff show: --pace takes 0.5 to 30 seconds"
+  file=$(diff_file) || exit 1
+  [ -f "$file" ] || die "dw diff show: this walkthrough has no pull request yet: run dw diff open first"
+  steps=$(jq '.steps | length' "$file" 2>/dev/null) || die "dw diff show: $file cannot be read: run dw diff open again"
+  [ "$n" -le "$steps" ] || die "dw diff show: there are $steps actions, no $n"
+  gate; ensure_hud || exit 3
+  title=$(jq -r --argjson n "$n" '.steps[$n - 1].title' "$file")
+  work=$(mktemp -d) || die "no scratch folder could be made (mktemp failed: is the disk full?): nothing changed"
+  DIFF_WORK="$work"
+  trap 'rm -rf "$DIFF_WORK"' EXIT
+  data=$(diff_page_data "$file" "$n" "$(now_ms)" "$pace")
+  [ -n "$data" ] || die "dw diff show: the page of action $n could not be made from $file: run dw diff open again"
+  printf '```diff-page\n%s\n```\n' "$data" > "$work/page.md"
+  # In a shell of its own: dw explain sets an exit trap and ends the shell it runs in when it fails
+  ( cmd_explain "$work/page.md" --title "$title" ); part=$?
+  # 3: the page is written and the HUD did not confirm it. Any other failure leaves the count as it was
+  case "$part" in 0|3) ;; *) return "$part" ;; esac
+  hold_lock "$DW_HOME/.diff-lock" 9 || exit 1
+  if ! { jq --argjson n "$n" '.shown as $s | .shown += ([.steps[$n - 1].files[].path] - $s)' "$file" > "$file.part.$$" && mv -f "$file.part.$$" "$file"; }; then
+    rm -f "$file.part.$$"
+    die "dw diff show: the page is shown, but $file could not be written: its files are not counted"
+  fi
+  release_lock 9
+  journal "dw diff show: action $n/$steps ${title}"
+  echo "diff: action $n/$steps, $(diff_count "$file")"
+  [ "$part" = 0 ] || return "$part"
+  left=$(jq -n --argjson started "$(perl -ne 'print $1 if /"startedAt":([0-9]+)/' "$work/page.md")" --argjson now "$(now_ms)" \
+    --argjson files "$(jq --argjson n "$n" '.steps[$n - 1].files | length' "$file")" --arg pace "${pace:-$(jq .pace "$file")}" \
+    '($started + $files * ($pace | tonumber) * 1000 - $now) / 200 | ceil')
+  while [ "$left" -gt 0 ]; do
+    yield_to_user
+    sleep 0.2
+    left=$((left - 1))
+  done
+}
+
+# "20/54 files" of the diff.json FILE
+diff_count() { jq -r '"\(.shown | length)/\(.files | length) files"' "$1"; }
+
+# dw diff progress: how many files were shown, which are left, and the commit they come from
+diff_progress() {
+  local file
+  file=$(diff_file) || exit 1
+  [ -f "$file" ] || die "dw diff progress: this walkthrough has no pull request yet: run dw diff open first"
+  echo "diff: $(diff_count "$file"), $(jq -r '"\(.excluded | length) excluded, \(.pr.url) at \(.pr.head[0:9])"' "$file")"
+  jq -r '.shown as $s | .steps | to_entries[] | (.key + 1) as $n | .value | ([.files[].path] - $s) as $left
+    | select($left != []) | "  action \($n) \(.title): \($left | join(", "))"' "$file"
+}
+
+cmd_diff() {
+  local verb="${1:-}"
+  [ $# -eq 0 ] || shift
+  case "$verb" in
+    open)     diff_open "$@" ;;
+    show)     diff_show "$@" ;;
+    progress) diff_progress ;;
+    *)        die "usage: dw diff open <pull request URL> --map <file.json> [--exclude \"<glob>\"]... [--pace <seconds>] | dw diff show <n> [--pace <seconds>] | dw diff progress" ;;
+  esac
+}
+
 # ---- dw debug: the IDE's own debugger, one Pause at a time ----------------------------------------
 #
 # Why it exists: a Walkthrough could put code beside an app and explain it, but not stop the running
@@ -10099,6 +10384,7 @@ case "${1:-}" in
   layout)   shift; cmd_layout "$@" ;;
   stage)    shift; cmd_stage "$@" ;;
   pause)    shift; cmd_pause "$@" ;;
+  diff)     shift; cmd_diff "$@" ;;
   debug)    shift; cmd_debug "$@" ;;
   term)   shift; cmd_term "$@" ;;
   *)        dw_usage ;;

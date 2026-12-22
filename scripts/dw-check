@@ -2956,6 +2956,9 @@ layout w-1 w-2
 stage w-1
 code a.ts:1 --in w-1
 pause s --at a.ts:1 --title t --meaning m.md
+diff open https://github.com/acme/shop/pull/42 --map m.json
+diff show 1
+diff progress
 debug status
 debug wait
 debug show s
@@ -2992,7 +2995,7 @@ table_outside=$(table_taken "$out")
 outside_said=$(CLAUDE_CODE_SESSION_ID=sess-a DW_HOME="$scratch/table-outside" bash -c '
   source "$1"; mkdir -p "$BRIDGE"; printf "" > "$BRIDGE/owner"; refuse_another_session say 次' _ "$scratch/dwlib" 2>&1)
 # Assert
-table_reads='explain --progress,debug status,effort,record,records,timing,handout,rules,doctor,windows,shot w-1,'
+table_reads='explain --progress,diff progress,debug status,effort,record,records,timing,handout,rules,doctor,windows,shot w-1,'
 if [ "$table_other" = "$table_reads" ] && [ "$table_outside" = "$table_reads" ] &&
    [ "$table_none_refused" = 'wait-user --read 読んでください --until-answered --then note 次,' ] &&
    [ "$outside_said" = $'dw say: the walkthrough was started outside a Claude Code session: this command is not taken.\nFix: leave the HUD to whoever started the walkthrough, and answer in this chat.' ]; then
@@ -23622,6 +23625,202 @@ if [ ! -e "$ack_home/explain/rendered" ] && [ ! -e "$ack_home/explain/rendered.j
 else
   fail "dw start cleanup (exit $code): $(ls -la "$ack_home/explain" 2>&1 | tr '\n' ' ')"
 fi
+
+echo "== dw diff: a pull request's Diff beside the app that uses it (issue 228)"
+# Every case runs dw's own diff_open, diff_show and diff_progress on a pull request of acme/shop that a stand-in gh gives
+# from files, in GitHub's shapes (read from its API on 2026-12-22). No HUD runs: panel_renders confirms each page.
+diff_dir="$scratch/diff"
+diff_home="$diff_dir/state"
+diff_record="$RECORDS/diff-check"
+mkdir -p "$diff_dir/bin" "$diff_home/bridge" "$diff_record/pages"
+printf '%s' "$diff_record" > "$diff_home/record_dir"
+cat > "$diff_dir/bin/gh" <<'EOF'
+#!/bin/bash
+# api repos/acme/shop/pulls/42, and its files with --paginate --slurp: the answers of $DW_CHECK_DIFF
+[ "${1:-}" = api ] || { echo "stand-in gh: only api is answered" >&2; exit 2; }
+case "${!#}" in
+  repos/acme/shop/pulls/42) cat "$DW_CHECK_DIFF/pr.json" ;;
+  'repos/acme/shop/pulls/42/files?per_page=100') cat "$DW_CHECK_DIFF/files.json" ;;
+  *) echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$diff_dir/bin/gh"
+# The pull request: six files on two pages of GitHub's list. The form's diff holds what could end the page's block or its
+# script, and a link to another file; the long one has 1,700 lines; the picture has no patch
+jq -n '{title: "商品を追加できるようにする", changed_files: 6, head: {sha: "0123456789abcdef0123456789abcdef01234567"}}' > "$diff_dir/pr.json"
+jq -n '[[{filename: "src/ItemForm.tsx", status: "added", additions: 4, deletions: 0,
+    patch: "@@ -0,0 +1,4 @@\n+const form = 1\n+</script><!-- hud-only -->\n+```\n+// https://github.com/acme/other/blob/main/a.ts#L1"},
+   {filename: "src/new/ItemModal.tsx", previous_filename: "src/old/ItemModal.tsx", status: "renamed", additions: 0, deletions: 0},
+   {filename: "src/gone.ts", status: "removed", additions: 0, deletions: 1, patch: "@@ -1 +0,0 @@\n-gone"}],
+  [{filename: "src/long.ts", status: "added", additions: 1699, deletions: 0,
+    patch: ("@@ -0,0 +1,1699 @@\n" + ([range(1; 1700) | "+line \(.);"] | join("\n")))},
+   {filename: "public/item.png", status: "modified", additions: 0, deletions: 0},
+   {filename: "ItemForm.spec.tsx", status: "added", additions: 9, deletions: 0, patch: "@@ -0,0 +1 @@\n+test"}]]' > "$diff_dir/files.json"
+jq -n '{steps: [
+  {title: "「＋ 商品を追加」を押す", spec: "必須は商品名だけ。", files: [{path: "src/ItemForm.tsx", role: "フォーム"}, {path: "src/new/ItemModal.tsx", role: "モーダル"}]},
+  {title: "鉛筆を押す", spec: "同じフォームで直す。", files: [{path: "src/ItemForm.tsx", role: "フォーム"}, {path: "src/long.ts", role: "一覧", at: "line 900;"}]},
+  {title: "画面に出ないもの", spec: "消したファイルと画像。", files: [{path: "src/gone.ts", role: "使わなくなった"}, {path: "public/item.png", role: "画像"}]}]}' > "$diff_dir/map.json"
+# dw's function "$@" on that pull request, with the panel confirming page DIFF_PAGE
+diff_page_shown=1
+diff_dw() {
+  DW_CHECK_DIFF="$diff_dir" DW_HOME="$diff_home" DW_CHECK_RENDERED='{"type":"rendered","page":'"$diff_page_shown"',"diagrams":0,"errors":[]}' \
+    in_dw_with_trap gh_at "$diff_dir/bin/gh" panel_renders "$@"
+}
+diff_url=https://github.com/acme/shop/pull/42
+# The data of the Diff page N of the record, as the page's script reads it
+diff_block() { sed -n 2p "$diff_record/pages/$(printf '%02d' "$1")"-*.md; }
+
+# Value: protects=issue 228: what the pull request holds is kept in the record before anything is shown;
+#   fails_when=a file of GitHub's second page is lost, an excluded file stays in the count, or a glob that begins with **/
+#   misses a file at the top;
+#   seam=a gh stand-in that answers from files; no_claim=GitHub's API itself (tried by hand on a public pull request)
+# Act
+diff_dw diff_open "$diff_url/files" --map "$diff_dir/map.json" --exclude '**/*.spec.*'
+# Assert
+diff_kept=$(jq -c '[.pr.url, .pr.head[0:7], .pace, [.files[].path], .excluded, (.steps | length), .shown]' "$diff_record/diff.json" 2>/dev/null)
+if [ "$code" = 0 ] && [[ "$out" == *"5 files in 3 actions, 1 excluded, 0 shown so far"* ]] &&
+   [ "$diff_kept" = '["https://github.com/acme/shop/pull/42","0123456",2,["src/ItemForm.tsx","src/new/ItemModal.tsx","src/gone.ts","src/long.ts","public/item.png"],["ItemForm.spec.tsx"],3,[]]' ]; then
+  pass "dw diff open keeps every file of the pull request, what is excluded and the actions in the record"
+else fail "dw diff open (exit $code): $out | $diff_kept"; fi
+
+# Value: protects=no file of the Diff is passed over in silence, and a mistake costs one round;
+#   fails_when=only the first misplaced file is named, open goes on, or the kept diff.json changes;
+#   seam=as above; no_claim=none beyond protects
+# Arrange: one file in no action, one that is not in the Diff, one that is excluded
+cp "$diff_record/diff.json" "$diff_dir/before.json"
+jq '.steps[2].files = [{path: "src/gone.ts", role: "r"}, {path: "src/nowhere.ts", role: "r"}, {path: "ItemForm.spec.tsx", role: "r"}]' "$diff_dir/map.json" > "$diff_dir/bad.json"
+# Act
+diff_dw diff_open "$diff_url" --map "$diff_dir/bad.json" --exclude '**/*.spec.*'
+# Assert
+if [ "$code" = 1 ] && cmp -s "$diff_dir/before.json" "$diff_record/diff.json" &&
+   [[ "$out" == *$'in the Diff, in no action:\n  public/item.png\nin an action, not in the Diff:\n  src/nowhere.ts\nin an action, but excluded:\n  ItemForm.spec.tsx'* ]]; then
+  pass "dw diff open names every file that does not fit and changes nothing"
+else fail "dw diff open with files that do not fit (exit $code): $out"; fi
+
+# Value: protects=the agent learns which part of its actions is wrong; fails_when=a missing text, an empty list or a
+#   text that is no JSON is taken, or the message does not say where; seam=as above; no_claim=none beyond protects
+# Arrange
+diff_said=""
+for diff_map in '{"steps":[]}' '{"steps":[{"title":" ","spec":"s","files":[{"path":"a","at":""}]}]}' \
+  '{"steps":[{"title":"t","spec":"s","files":[{"path":"a","role":"r"},{"path":"a","role":"r"}]}]}' 'steps'; do
+  printf '%s' "$diff_map" > "$diff_dir/bad.json"
+  # Act
+  diff_dw diff_open "$diff_url" --map "$diff_dir/bad.json"
+  diff_said="$diff_said$code:$(sed 1d <<< "$out" | tr '\n' '|') "
+done
+# Assert
+if [ "$diff_said" = '1:steps: a list with at least one action| 1:steps[0].title: a text|steps[0].files[0].role: a text|steps[0].files[0].at: a text, or left out| 1:steps[0].files: a is there twice| 1:not JSON| ' ] &&
+   cmp -s "$diff_dir/before.json" "$diff_record/diff.json"; then
+  pass "dw diff open says where the actions are wrong"
+else fail "dw diff open with broken actions: $diff_said"; fi
+
+# Value: protects=a pull request the account cannot read is said as that; fails_when=an empty or half answer is kept, or the
+#   reason is lost; seam=as above; no_claim=the words of the real gh
+# Act
+diff_dw diff_open https://github.com/acme/shop/pull/7 --map "$diff_dir/map.json"
+diff_said="$code:$out"
+# Arrange: a push between the two reads: GitHub's list holds fewer files than the pull request says
+cp "$diff_dir/pr.json" "$diff_dir/pr.keep"; jq '.changed_files = 7' "$diff_dir/pr.keep" > "$diff_dir/pr.json"
+# Act
+diff_dw diff_open "$diff_url" --map "$diff_dir/map.json" --exclude '**/*.spec.*'
+mv "$diff_dir/pr.keep" "$diff_dir/pr.json"
+# Assert
+if [[ "$diff_said" == "1:"*"GitHub answered 404"*"nothing changed"* ]] && [ "$code" = 1 ] && [[ "$out" == *"listed 6 of the 7 changed files"* ]] &&
+   cmp -s "$diff_dir/before.json" "$diff_record/diff.json"; then
+  pass "dw diff open keeps nothing of a pull request it could not read whole"
+else fail "dw diff open on a failed read: $diff_said | $code:$out"; fi
+
+# Value: protects=issue 228: an action's files count once they are shown, and one of an earlier action counts no second time;
+#   fails_when=the count jumps to every file, a repeated file counts twice, or the page's own numbers differ from dw's;
+#   seam=as above, and panel_renders for the HUD's confirmation; no_claim=that the page draws (packages/codepreview) and the
+#   HUD shows it (the VM)
+# Act
+diff_page_shown=1; diff_dw diff_show 1 --pace 0.5; diff_said="$code:$(grep '^diff:' <<< "$out")"
+diff_page_shown=2; diff_dw diff_show 2 --pace 0.5; diff_said="$diff_said|$code:$(grep '^diff:' <<< "$out")"
+diff_dw diff_progress; diff_left="$out"
+diff_page_shown=3; diff_dw diff_show 3 --pace 0.5; diff_said="$diff_said|$code:$(grep '^diff:' <<< "$out")"
+# Assert
+diff_seen=$(for n in 1 2 3; do diff_block "$n" | jq -c '[.before, .total, .excluded, .pace, [.files[].again]]'; done | tr '\n' ' ')
+if [ "$diff_said" = '0:diff: action 1/3, 2/5 files|0:diff: action 2/3, 3/5 files|0:diff: action 3/3, 5/5 files' ] &&
+   [ "$diff_seen" = '[0,5,1,0.5,[false,false]] [2,5,1,0.5,[true,false]] [3,5,1,0.5,[false,false]] ' ] &&
+   [[ "$diff_left" == *"3/5 files"*"action 3 画面に出ないもの: src/gone.ts, public/item.png"* ]]; then
+  pass "dw diff show adds a page for each action, and each file of the pull request counts once"
+else fail "dw diff show: $diff_said | $diff_seen | $diff_left | $out"; fi
+
+# Value: protects=a page holds what it needs and no more, whatever the diff says: a long diff is cut around the line the
+#   agent named, a text that looks like the end of the block stays text, and dw reads no code of a link inside a diff;
+#   fails_when=1,700 lines go into the page, the block ends early, the cut misses the line, or a removed file gets a code link;
+#   seam=as above; no_claim=how it is drawn
+# Act
+diff_long=$(diff_block 2 | jq -c '.files[1] | [(.lines | length), .above, .below, .lines[.focus]]')
+diff_text=$(diff_block 1 | jq -c '.files[0].lines')
+diff_links=$(for n in 1 2 3; do bash -c 'source "$1"; code_links' _ "$scratch/dwlib" < "$diff_record/pages/$(basename "$diff_record"/pages/0"$n"-*.md)"; done | cut -f1 | sort -u | tr '\n' ' ')
+diff_kinds=$(diff_block 1 | jq -c '.files[1] | [.previous, .lines, .link != null]')$(diff_block 3 | jq -c '.files | map([.lines == null, .link])')
+# Assert
+if [ "$diff_long" = '[400,700,600,"+line 900;"]' ] && [ "$(wc -l < "$(echo "$diff_record"/pages/01-*.md)" | tr -d ' ')" = 3 ] &&
+   [ "$diff_text" = '["@@ -0,0 +1,4 @@","+const form = 1","+</script><!-- hud-only -->","+```","+// https://github.com/acme/other/blob/main/a.ts#L1"]' ] &&
+   [ "$diff_links" = "$(printf 'acme/shop@0123456789abcdef0123456789abcdef01234567:%s ' public/item.png src/ItemForm.tsx src/long.ts src/new/ItemModal.tsx)" ] &&
+   [ "$diff_kinds" = '["src/old/ItemModal.tsx",null,true][[false,null],[true,"https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/public/item.png"]]' ]; then
+  pass "a Diff page holds 400 lines around the named one, every text as it is, and links only its own files"
+else fail "the data of a Diff page: $diff_long | $diff_text | $diff_links | $diff_kinds"; fi
+
+# Value: protects=issue 228: a resumed walkthrough goes on where it stopped; fails_when=the pages or the count start over, or
+#   the same action shown again counts again; seam=explain_restore as dw resume calls it; no_claim=dw go around it
+# Arrange: the Explainer's own files gone, as after dw end
+rm -rf "$diff_home/explain"
+# Act
+diff_dw explain_restore "$diff_record"
+diff_back=$(jq -c '[.pages[].title]' "$diff_home/explain/index.json" 2>/dev/null)
+diff_page_shown=4; diff_dw diff_show 1 --pace 0.5
+# Assert
+if [ "$diff_back" = '["「＋ 商品を追加」を押す","鉛筆を押す","画面に出ないもの"]' ] && [ "$code" = 0 ] && [[ "$out" == *"diff: action 1/3, 5/5 files"* ]] &&
+   [ "$(diff_block 4 | jq -c '[.before, [.files[].again]]')" = '[5,[true,true]]' ]; then
+  pass "a resumed walkthrough has its Diff pages and its count back"
+else fail "a resumed Diff Walkthrough (exit $code): $diff_back | $out"; fi
+
+# Value: protects=corrected actions and new commits keep what was seen; fails_when=opening the same pull request again starts
+#   the count over, or a file that left the Diff stays in it; seam=as above; no_claim=none beyond protects
+# Arrange: the picture is excluded now
+jq '.steps[2].files |= .[0:1]' "$diff_dir/map.json" > "$diff_dir/map-2.json"
+# Act
+diff_dw diff_open "$diff_url" --map "$diff_dir/map-2.json" --exclude '**/*.spec.*' --exclude '**/*.png'
+# Assert
+if [ "$code" = 0 ] && [[ "$out" == *"4 files in 3 actions, 2 excluded, 4 shown so far"* ]]; then
+  pass "opening the same pull request again keeps the files that were shown"
+else fail "dw diff open again (exit $code): $out"; fi
+
+# Value: protects=Stop ends the wait at once, and the count agrees with the page, which plays to its end by its own clock;
+#   fails_when=show goes on waiting, ends with 0, or leaves the action's files uncounted;
+#   seam=sleep presses Stop once the page is counted; no_claim=the real Stop button
+# Arrange
+jq '.shown = []' "$diff_record/diff.json" > "$diff_dir/part" && mv "$diff_dir/part" "$diff_record/diff.json"
+diff_stopped() {
+  # The sleep of panel_renders, and Stop at the first wait after the count
+  eval "confirm_page() $(declare -f sleep | sed 1d)"
+  sleep() { confirm_page; if [ "$(jq '.shown | length' "$diff_record/diff.json")" != 0 ]; then echo "waited" >> "$diff_dir/waits"; echo on > "$BRIDGE/stop"; fi; }
+  "$@"
+}
+rm -f "$diff_dir/waits"; diff_page_shown=5
+# Act
+diff_dw diff_stopped diff_show 2 --pace 30
+rm -f "$diff_home/bridge/stop"
+# Assert
+if [ "$code" = 130 ] && [ "$(wc -l < "$diff_dir/waits" | tr -d ' ')" = 1 ] && [ "$(jq -c .shown "$diff_record/diff.json")" = '["src/ItemForm.tsx","src/long.ts"]' ]; then
+  pass "Stop ends the wait of dw diff show, and the action's files stay counted"
+else fail "Stop during dw diff show (exit $code, waits $(cat "$diff_dir/waits" 2>/dev/null | wc -l)): $out | $(jq -c .shown "$diff_record/diff.json")"; fi
+
+# Value: protects=a page that failed counts nothing; fails_when=the count moves although the panel reported a problem;
+#   seam=panel_renders reports one; no_claim=none beyond protects
+# Arrange
+diff_dw_broken() { DW_CHECK_RENDERED='{"type":"rendered","page":6,"diagrams":0,"errors":["diff-page: broken"]}' "$@"; }
+# Act
+diff_dw diff_dw_broken diff_show 3
+diff_said="$code:$(jq -c '.shown | length' "$diff_record/diff.json")"
+diff_dw diff_show 4
+# Assert
+if [ "$diff_said" = 1:2 ] && [ "$code" = 1 ] && [[ "$out" == *"there are 3 actions, no 4"* ]]; then
+  pass "a Diff page with a problem counts no file, and an action that is not there shows none"
+else fail "a Diff page with a problem: $diff_said | $code:$out"; fi
 
 echo "== dw debug: the IDE's own debugger, one Pause at a time"
 # Every case runs dw's own cmd_debug (and packages/debug's committed build under it) against stand-in

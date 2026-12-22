@@ -115,7 +115,8 @@
   .diagram-error { color: #ff9b9b; text-align: left; white-space: pre-wrap; cursor: default; }
   /* A Diff page (```diff-page): the count, what the action does, its files, and the diff of one of them. It fills the
      panel, so the count stays in sight while the files and the diff scroll inside it */
-  .diff-page { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 88px); min-height: 420px; }
+  .diff-page { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 56px); min-height: 420px; }
+  body:not(.handout):has(.diff-page) { padding-bottom: 16px; }
   .diff-page h1 { margin: 0; }
   .diff-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: #b1bac4; }
   .diff-count b { font-size: 2.3em; line-height: 1; color: var(--accent); font-variant-numeric: tabular-nums; }
@@ -1315,6 +1316,12 @@ function diffPage(source, { handout = false } = {}) {
     return button;
   });
 
+  /** Bring `part` a third of the way down its scrolling `holder`, by where the two are drawn: offsetTop counts from the
+   *  nearest positioned element, which a diff is and the list is not. */
+  function scrollTo(holder, part) {
+    holder.scrollTop += part.getBoundingClientRect().top - holder.getBoundingClientRect().top - holder.clientHeight / 3;
+  }
+
   /** Bring the page to what the clock says, and come back for the next file. */
   function update() {
     const out = diffFilesOut(data, Date.now());
@@ -1332,9 +1339,8 @@ function diffPage(source, { handout = false } = {}) {
       view.replaceChildren(...draw(data.files[now]));
       const lines = view.querySelector('.diff-lines');
       const focus = view.querySelector('.diff-focus');
-      if (lines && focus) lines.scrollTop = Math.max(0, focus.offsetTop - lines.offsetTop - lines.clientHeight / 3);
-      const button = buttons[now];
-      list.scrollTop = Math.max(0, button.offsetTop - list.offsetTop - list.clientHeight / 2);
+      if (lines && focus) scrollTo(lines, focus);
+      scrollTo(list, buttons[now]);
     }
     if (out < data.files.length) setTimeout(update, Math.max(50, data.startedAt + out * data.pace * 1000 - Date.now()));
   }
