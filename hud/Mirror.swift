@@ -807,8 +807,8 @@ extension HUD {
         answers.refresh(self)
         // A local echo can be the first thing the page has to show.
         _ = updateMirrorPage()
-        // Used up once the line that carries it is written, and kept as used: dw holds a step armed again on this card
-        // at 次へ (issue 185). A mark that cannot be moved stays, and the next line carries it once more
+        // Used up once the line that carries it is written, and kept as used: dw holds a Note or a Pause armed again
+        // on this card at 次へ (issue 185). A mark that cannot be moved stays, and the next line carries it once more
         if playgroundSince != nil { _ = rename(askPlaygroundPath, askPlaygroundUsedPath) }
         timingMark(.mirrorSent, at: sentAt)
         // Kept as the user wrote it, beside what the line carries (a Playground reminder may stand behind it): the

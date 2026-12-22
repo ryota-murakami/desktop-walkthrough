@@ -3871,22 +3871,24 @@ for rearm_case in 'message 76' 'stop 130' 'typing 75' 'newer 77'; do
 done
 [ "$rearm_rows" != 4 ] || pass "a step armed again with --wait does not run after a message, Stop, typing at the press or a newer card during its second wait"
 
-# Value: protects=issue 80: after Playground, a step armed again on the open reading card does not run at 次へ: the
-#   answer prints the Playground reminder and a line that says the step did not run, so the agent checks what the
-#   walkthrough set up before it runs the step itself; for a Note, a page and a Pause alike (issue 197);
-#   fails_when=the step runs right after the reminder (a --then pause resumes the Debug session before the check the
-#   manual asks for), or no line says that it did not run;
+# Value: protects=issue 80: after Playground, a Note or a Pause armed again on the open reading card does not run at
+#   次へ: the answer prints the Playground reminder and a line that says the step did not run, so the agent checks what
+#   the walkthrough set up before it runs the step itself. A page, which acts on nothing, runs at once: the reminder
+#   comes before it, and the line that says what to check before anything else after it;
+#   fails_when=a Note or a Pause runs right after the reminder (a --then pause resumes the Debug session before the
+#   check the manual asks for) or no line says that it did not run; or a page waits for the model, which took 11 to 56 s
+#   in four runs, or shows with no word of the check;
 #   why_new=--wait takes --then since this issue, so a step can be armed again after a Playground press (found by the
 #   second review of its pull request);
 #   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: the Playground
 #   mark and its inbox line, written as the HUD writes them, end the first wait; a press answers the second;
-#   no_claim=the HUD's writing of the mark (W96 in hud-acting-check)
+#   no_claim=the HUD's writing of the mark (W96 in hud-acting-check), and what the page shows (a stand-in runs it)
 playground_then_rearm() {
   local polls=0 phase=first first second
   # Arrange: run only a stand-in child, and make this process the live HUD.
   SKILL_DIR="$DW_HOME"
   mkdir -p "$SKILL_DIR/scripts"
-  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"; echo "the step ran"' > "$SKILL_DIR/scripts/dw"
   chmod +x "$SKILL_DIR/scripts/dw"
   echo "$$" > "$DW_HOME/hud.pid"
   sleep() {
@@ -3909,7 +3911,7 @@ playground_then_rearm() {
   echo "first=$first second=$second"
 }
 pg_rows=0
-for then_kind in note explain pause; do
+for then_kind in note pause; do
   pg_home="$scratch/rearm-playground-$then_kind"
   DW_HOME="$pg_home" in_dw playground_then_rearm
   # Assert
@@ -3921,15 +3923,26 @@ for then_kind in note explain pause; do
     fail "a $then_kind step armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
   fi
 done
+[ "$pg_rows" != 2 ] || pass "a Note or a Pause armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run"
+then_kind=explain
+pg_home="$scratch/rearm-playground-$then_kind"
+DW_HOME="$pg_home" in_dw playground_then_rearm
+# Assert: the reminder, the page, then the line on the check, in this order
+if [[ "$out" == *"first=76 second=0"* ]] &&
+   [[ "$out" == *"↩ Playground since "*"the step ran"*"↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now."* ]] &&
+   [ "$(cat "$pg_home/received" 2>/dev/null)" = "step explain $pg_home/page.md" ] && [ ! -e "$pg_home/ask-playground" ]; then
+  pass "a page armed again after Playground runs at 次へ, after the reminder, and dw then says what to check before anything else"
+else
+  fail "a page armed again after Playground (exit $code): $out | received: $(cat "$pg_home/received" 2>/dev/null)"
+fi
 then_kind=""
-[ "$pg_rows" != 3 ] || pass "a step (a Note, a page or a Pause) armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run"
 
 # Value: protects=issue 185: after Playground, when the reader came back by writing a message instead of pressing 次へ
-#   (the HUD put the reminder into that message and moved the card's mark to ask-playground-used), a step armed again
-#   on the card does not run at 次へ either: dw says it did not run, as after 次へ with the reminder; for a Note, a page and
-#   a Pause alike (issue 197);
-#   fails_when=dw looks for ask-playground alone: the mark is gone by then, and 次へ runs the step whether or not the
-#   agent checked what the walkthrough set up;
+#   (the HUD put the reminder into that message and moved the card's mark to ask-playground-used), a Note or a Pause
+#   armed again on the card does not run at 次へ either: dw says it did not run, as after 次へ with the reminder. A page
+#   runs, and dw says what to check, as after 次へ with the reminder (issue 80);
+#   fails_when=dw looks for ask-playground alone: the mark is gone by then, and 次へ runs a Note or a Pause whether or not
+#   the agent checked what the walkthrough set up, and a page with no word of the check;
 #   why_new=the case above follows Playground with 次へ, whose answer carries the reminder; here a message carried it;
 #   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: the Playground mark
 #   and its inbox line end the first wait; then the Prompt with the reminder and the mark moved, as HUD.submitPrompt
@@ -3940,7 +3953,7 @@ playground_message_then_rearm() {
   # Arrange: run only a stand-in child, and make this process the live HUD.
   SKILL_DIR="$DW_HOME"
   mkdir -p "$SKILL_DIR/scripts"
-  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"' > "$SKILL_DIR/scripts/dw"
+  printf '%s\n' '#!/bin/bash' 'echo "step $*" >> "$DW_HOME/received"; echo "the step ran"' > "$SKILL_DIR/scripts/dw"
   chmod +x "$SKILL_DIR/scripts/dw"
   echo "$$" > "$DW_HOME/hud.pid"
   sleep() {
@@ -3966,7 +3979,7 @@ playground_message_then_rearm() {
   echo "first=$first second=$second"
 }
 pg_used_rows=0
-for then_kind in note explain pause; do
+for then_kind in note pause; do
   pg_used_home="$scratch/rearm-playground-message-$then_kind"
   DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
   # Assert
@@ -3978,13 +3991,24 @@ for then_kind in note explain pause; do
     fail "a $then_kind step armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
   fi
 done
+[ "$pg_used_rows" != 2 ] || pass "a Note or a Pause armed again after a message that carried the Playground reminder does not run at 次へ"
+then_kind=explain
+pg_used_home="$scratch/rearm-playground-message-$then_kind"
+DW_HOME="$pg_used_home" in_dw playground_message_then_rearm
+# Assert: the page, then the line on the check. The message carried the reminder: this answer has none
+if [[ "$out" == *"first=76 second=0"* ]] && [[ "$out" != *"↩ Playground since "* ]] &&
+   [[ "$out" == *"the step ran"*"↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now."* ]] &&
+   [ "$(cat "$pg_used_home/received" 2>/dev/null)" = "step explain $pg_used_home/page.md" ]; then
+  pass "a page armed again after a message that carried the Playground reminder runs at 次へ, and dw then says what to check before anything else"
+else
+  fail "a page armed again after a message that carried the Playground reminder (exit $code): $out | received: $(cat "$pg_used_home/received" 2>/dev/null)"
+fi
 then_kind=""
-[ "$pg_used_rows" != 3 ] || pass "a step (a Note, a page or a Pause) armed again after a message that carried the Playground reminder does not run at 次へ"
 
-# Value: protects=issue 182: a step armed with --read does not run when 次へ comes with its card's Playground mark: the
-#   answer prints the reminder and says that the step did not run, as for a step armed again with --wait;
-#   fails_when=the hold at 次へ reads only the used mark that a message leaves (ask-playground-used), or holds a step
-#   armed again with --wait alone: the step runs right after the reminder, before the agent checked the setup;
+# Value: protects=issue 182: a Note armed with --read does not run when 次へ comes with its card's Playground mark: the
+#   answer prints the reminder and says that the step did not run, as for a Note or a Pause armed again with --wait;
+#   fails_when=the hold at 次へ reads only the used mark that a message leaves (ask-playground-used), or holds a Note or a
+#   Pause armed again with --wait alone: it runs right after the reminder, before the agent checked the setup;
 #   why_new=the cases above give the reminder only to a step armed again with --wait;
 #   seam=cmd_ask with --read, a stand-in for the step's dw, this process as the HUD: the card's mark, written as the HUD
 #   writes it, and the press in one look, the press's message missing from the inbox (as when its line could not be
@@ -4017,16 +4041,16 @@ DW_HOME="$read_mark_home" in_dw playground_mark_at_read_answer
 if [ "$code" = 0 ] && [[ "$out" == *"↩ Playground since "* ]] &&
    [[ "$out" == *"↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself."* ]] &&
    [ ! -e "$read_mark_home/received" ] && [ ! -e "$read_mark_home/ask-playground" ]; then
-  pass "a step armed with --read does not run when 次へ comes with its card's Playground mark"
+  pass "a Note armed with --read does not run when 次へ comes with its card's Playground mark"
 else
-  fail "a step armed with --read, 次へ with its card's Playground mark (exit $code): $out | received: $(cat "$read_mark_home/received" 2>/dev/null)"
+  fail "a Note armed with --read, 次へ with its card's Playground mark (exit $code): $out | received: $(cat "$read_mark_home/received" 2>/dev/null)"
 fi
 
 # Value: protects=issue 185: a new card that cannot keep its Note's file does not go out, and the card that stays open
-#   keeps what it had: its used Playground mark, so a step armed again on it still waits for the agent at 次へ, and its
-#   kept file;
+#   keeps what it had: its used Playground mark, so a Note or a Pause armed again on it still waits for the agent at
+#   次へ, and its kept file;
 #   fails_when=cmd_ask removes the open card's marks and kept file before it keeps the new card's: the new card fails,
-#   the open card stays on screen with neither, and 次へ runs a step armed again on it without the check of the setup
+#   the open card stays on screen with neither, and 次へ runs a Note armed again on it without the check of the setup
 #   (CodeRabbit's review of #198);
 #   why_new=in the cases above every new card goes out;
 #   seam=cmd_ask twice in one state folder, a stand-in for the step's dw, this process as the HUD: card-a open, with
@@ -4060,17 +4084,17 @@ new_card_cannot_keep_its_file() {
   ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then note "$DW_HOME/next.txt" ); first=$?
   rmdir "$DW_HOME/ask-step-file.$$"
   echo "after the new card: $(jq -r .id "$DW_HOME/ask.json" 2>/dev/null) | used: $(cat "$DW_HOME/ask-playground-used" 2>/dev/null | cut -d' ' -f1) | kept: $(cat "$DW_HOME/ask-step-file" 2>/dev/null)"
-  # Act: the agent arms the step again on the card that stayed open, and 次へ comes
+  # Act: the agent arms the Note again on the card that stayed open, and 次へ comes
   ( DW_ASK_KIND=wait-user cmd_ask --wait --until-answered --then note "$DW_HOME/next.txt" ); second=$?
   echo "first=$first second=$second"
 }
 cannot_keep_home="$scratch/new-card-cannot-keep"
 DW_HOME="$cannot_keep_home" in_dw new_card_cannot_keep_its_file
-# Assert: the new card failed and card-a kept its mark and its file; armed again, its step did not run at 次へ
+# Assert: the new card failed and card-a kept its mark and its file; armed again, its Note did not run at 次へ
 if [[ "$out" == *"first=1 second=0"* ]] &&
    [[ "$out" == *"after the new card: card-a | used: card-a | kept: card-a $cannot_keep_home/older.txt"* ]] &&
    [[ "$out" == *"↩ Playground came first: the --then step did not run."* ]] && [ ! -e "$cannot_keep_home/received" ]; then
-  pass "a new card that cannot keep its Note's file leaves the open card its Playground mark and kept file, and a step armed again on it waits at 次へ"
+  pass "a new card that cannot keep its Note's file leaves the open card its Playground mark and kept file, and a Note armed again on it waits at 次へ"
 else
   fail "a new card that cannot keep its Note's file (exit $code): $out | received: $(cat "$cannot_keep_home/received" 2>/dev/null)"
 fi
@@ -4261,7 +4285,7 @@ prepared_wait_ms() {
 #   fails_when=an unapproved command opens a card, a superseded command runs, or an inbox write is missed;
 #   seam=the HUD is this live process, the child inspects the passed words; no_claim=the real Note's frame
 prepared_wait() {
-  local action="$1" next="$scratch/step-$1${then_kind:+-$then_kind}" pid i id status backend group="" elapsed=0
+  local action="$1" next="$scratch/step-$1${then_kind:+-$then_kind}${after_playground:+-after-playground}" pid i id status backend group="" elapsed=0
   # A link a --local pair takes: a GitHub blob URL at a full commit
   local prepared_blob="https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/a.ts"
   mkdir -p "$next"/{bridge,scripts}
@@ -4285,7 +4309,7 @@ if [ -f "$DW_HOME/hold" ]; then
   /bin/sleep 10
   touch "$DW_HOME/published"
 fi
-if [ -f "$DW_HOME/fail" ]; then echo "dw: no such file" >&2; exit 1; fi
+if [ -f "$DW_HOME/fail" ]; then echo "dw: no such file" >&2; exit "$(cat "$DW_HOME/fail")"; fi
 STEP
   chmod +x "$next/scripts/dw"
   # The meaning of a Pause, as dw pause wants it: a file that is there and not empty
@@ -4297,8 +4321,8 @@ STEP
       local-missing|planned-missing|note-space-missing|title-empty|explain-title-empty|note-step-missing|note-in|\
       note-match|pause-option-name|note-progress|note-relative-missing|note-keep-step|note-first-alone|note-first-replace|\
       note-replace-alone|note-place-alone|note-planned-alone|note-replace-form|note-anchor-form|note-width-form|\
-      note-planned-replace)
-      local command=(front Safari)
+      note-planned-replace|explain-values|explain-values-file)
+      local command=(front Safari) input=/dev/null
       case "$action" in
         clear) command=(explain --clear) ;;
         code) command=(note read.md --code a.ts:3 --in w-9) ;;
@@ -4394,8 +4418,20 @@ STEP
         #   seam=none;
         #   no_claim=a name with white space from the working folder, which is the Note's text (note-text-md-line)
         note-relative-missing) command=(note dw-check-missing-note.md --title 次) ;;
+        # Value: protects=issue 80: a prepared page whose values blocks the page would report as wrong is refused before
+        #   its card, on standard input (as the agent gives it) and as a file, with the page's own words and what to do;
+        #   fails_when=the page is read only at 次へ: it comes up wrong before the user, and the agent needs another
+        #   half a minute to mend it (four of twelve prepared pages in the bench's sessions);
+        #   why_new=the rows above refuse a step by its words, never by what its page holds;
+        #   seam=none;
+        #   no_claim=which pages are wrong (the table of fixtures/values-blocks/pages.json, below)
+        explain-values|explain-values-file)
+          printf '%s\n' '# 合計' '' '```ts' 'const total = 1' 'const paid = 2' '```' '```values' 'source: run' '3: paid = 2' '```' '' \
+            '支払いの合計です。' '' '```values' 'source: run' '1: total = 1' '```' > "$next/wrong.md"
+          command=(explain - --title 合計); input="$next/wrong.md"
+          if [ "$action" = explain-values-file ]; then command=(explain "$next/wrong.md"); input=/dev/null; fi ;;
       esac
-      DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1
+      DW_HOME="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then "${command[@]}" >"$next/out" 2>&1 <"$input"
       [ "$?" = 2 ] && [ ! -f "$next/ask.json" ] || return 1
       # Value: protects=issue 172: the Fix line before the card offers the step's text inline only for a refusal of its
       #   source (none, or its file is not there); a refusal of another of its words (an option's value, a --local
@@ -4412,6 +4448,9 @@ STEP
           note-first-alone|note-first-replace|note-replace-alone|note-place-alone|note-planned-alone|note-replace-form|\
           note-anchor-form|note-width-form|note-planned-replace)
           grep -qxF 'Fix: correct the step.' "$next/out" && ! grep -q 'inline' "$next/out" ;;
+        explain-values|explain-values-file)
+          [ "$(grep '^  - ' "$next/out")" = "  - values: row 3 is past the block's 2 rows"$'\n''  - values: no code block before it' ] &&
+            grep -q '^Fix: correct the page' "$next/out" ;;
         *) grep -q 'Fix:' "$next/out" ;;
       esac
       return ;;
@@ -4421,7 +4460,7 @@ STEP
   local -x DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2
   local wait_for_press=(scripts/dw wait-user --read read --then)
   case "$action" in
-    note-heredoc|explain-pipe|title-dash|pause-input|stop-read|explain-title) touch "$next/read-input" ;;
+    note-heredoc|explain-pipe|explain-heredoc|title-dash|pause-input|stop-read|explain-title) touch "$next/read-input" ;;
   esac
   case "$action" in
     note-heredoc)
@@ -4432,6 +4471,24 @@ NOTE
       ;;
     explain-pipe)
       printf '# A page\n\n次へ' | "${wait_for_press[@]}" explain --title "a page" - >"$next/out" 2>&1 & ;;
+    # Value: protects=issue 80: the page that dw read on standard input before the card opened reaches its step whole;
+    #   fails_when=the look at the page's values blocks takes the text off standard input: 次へ shows an empty page;
+    #   why_new=explain-pipe's text comes through a pipe, which that look leaves alone;
+    #   seam=none;
+    #   no_claim=what the page shows (a stand-in runs the step)
+    explain-heredoc)
+      "${wait_for_press[@]}" explain - >"$next/out" 2>&1 <<'PAGE' &
+# 合計
+
+```ts
+const total = 1
+```
+```values
+source: run
+1: total = 1
+```
+PAGE
+      ;;
     title-dash)
       "${wait_for_press[@]}" note "a Note" --title - <<<"unrelated" >"$next/out" 2>&1 & ;;
     pause-input)
@@ -4568,6 +4625,8 @@ NOTE
   pid=$!
   for ((i=0; i<80; i++)); do [ -s "$next/ask.json" ] && break; /bin/sleep 0.02; done
   id=$(jq -r .id "$next/ask.json" 2>/dev/null)
+  # The card's Playground mark, as the HUD writes it at the press
+  if [ -n "${after_playground:-}" ]; then printf '%s %s' "$id" "$(date +%s)" > "$next/ask-playground"; fi
   # Act
   case "$action" in
     replaced) echo 'other card' > "$next/ask-waiter" ;;
@@ -4575,8 +4634,10 @@ NOTE
     typing) touch "$next/typing" ;;
     stop) echo on > "$next/bridge/stop" ;;
     question) echo new > "$next/bridge/inbox.jsonl" ;;
-    during|inbox|inbox-append|replaced-during|typing-during) touch "$next/hold" ;;
-    failed) touch "$next/fail" ;;
+    during|inbox|inbox-append|replaced-during|typing-during|owner-during) touch "$next/hold" ;;
+    failed) echo 1 > "$next/fail" ;;
+    # The status of a page the HUD did not confirm
+    unconfirmed) echo 3 > "$next/fail" ;;
     note-gone) rm -f "$next/next.md" ;;
     note-space-gone) rm -f "$next/My Notes/next.md" ;;
     note-txt-gone) rm -f "$next/next.txt" ;;
@@ -4611,6 +4672,8 @@ NOTE
       echo replacement > "$next/bridge/acting"
       echo 'other card' > "$next/ask-waiter"
     elif [ "$action" = typing-during ]; then touch "$next/typing"
+    # Another session's dw go took the walkthrough over (this wait began with no owner on file)
+    elif [ "$action" = owner-during ]; then printf '%s' sess-b > "$next/bridge/owner"
     else echo on > "$next/bridge/stop"
     fi
     if [ "$action" = stop-read ]; then
@@ -4635,9 +4698,17 @@ NOTE
     accepted) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two' ] && grep -q '✅ 次へ' "$next/out" ;;
     # Value: protects=a prepared step that fails by itself is said by name; fails_when=the waiter ends with the
     #   step's status alone, which reads as the card's second answer; no_claim=what the real commands print
-    failed) [ "$status" = 1 ] && grep -q '✅ 次へ' "$next/out" && grep -q 'the --then step ended with 1' "$next/out" ;;
+    failed|unconfirmed) [ "$status" = "$2" ] && grep -q '✅ 次へ' "$next/out" && grep -q "the --then step ended with $2" "$next/out" ;;
     note-heredoc) [ "$status" = 0 ] && printf '%s\n' 'one; two' '  $three' | cmp -s - "$next/input" ;;
-    explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" ;;
+    # Value: protects=issue 80: a page that 次へ runs with no Playground press ends with no word of Playground;
+    #   fails_when=take_ask_answer says "the --then step ran" after every page: the agent then checks a setup nobody touched,
+    #   one more turn after each 次へ;
+    #   why_new=the rows after a Playground press ask for the line, and no row without one looks for it;
+    #   seam=none; no_claim=what the agent does with the line
+    explain-pipe) [ "$status" = 0 ] && printf '# A page\n\n次へ' | cmp -s - "$next/input" && ! grep -q 'Playground' "$next/out" ;;
+    explain-heredoc)
+      [ "$status" = 0 ] && printf '%s\n' '# 合計' '' '```ts' 'const total = 1' '```' '```values' 'source: run' '1: total = 1' '```' |
+        cmp -s - "$next/input" ;;
     title-dash|pause-input) [ "$status" = 0 ] && [ -f "$next/input" ] && [ ! -s "$next/input" ] ;;
     title-option) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'note\none; two\n--title\n--show' ] ;;
     explain-title) [ "$status" = 0 ] && [ "$(cat "$next/received")" = $'explain\n--title\n--hide\n-' ] && [ "$(cat "$next/input")" = '# A page' ] ;;
@@ -4687,7 +4758,7 @@ NOTE
       elapsed=$(prepared_wait_ms "$next")
       # gstack-timing-ok: 500 ms from Stop to the end of the wait is issue 80's own limit
       [ "$status" = 130 ] && [ -e "$next/input" ] && [ ! -e "$next/published" ] && [ "$elapsed" -le 500 ] ;;
-    during|inbox|inbox-append|replaced-during|typing-during)
+    during|inbox|inbox-append|replaced-during|typing-during|owner-during)
       elapsed=$(prepared_wait_ms "$next")
       # The backend's sleep inherited its ignored TERM. Neither may survive cancellation: the backend is gone, and so
       # is its group, which holds the sleep
@@ -4712,7 +4783,8 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   'pause-option-name 2' 'note-nl-gone 2' 'note-colon-text 0' 'note-progress 2' 'note-text-md-line 0' 'note-relative-missing 2' \
   'note-match 2' 'explain-gone 2' 'pause-gone 2' 'note-keep-step 2' 'note-first-alone 2' 'note-first-replace 2' \
   'note-replace-alone 2' 'note-place-alone 2' 'note-planned-alone 2' 'note-replace-form 2' 'note-anchor-form 2' \
-  'note-width-form 2' 'note-planned-replace 2' 'note-keep 0' 'note-step-first 0'; do
+  'note-width-form 2' 'note-planned-replace 2' 'note-keep 0' 'note-step-first 0' 'explain-values 2' 'explain-values-file 2' \
+  'explain-heredoc 0'; do
   if prepared_wait "${example% *}" "${example#* }"; then
     pass "wait-user --then: ${example% *} (exit ${example#* })"
   else
@@ -4720,9 +4792,9 @@ for example in 'front 2' 'clear 2' 'code 2' 'accepted 0' 'failed 1' 'new 77' 're
   fi
 done
 # Value: protects=issue 197: a prepared page and a prepared Pause give way as a prepared Note does: a newer card or
-#   another waiter (77), Stop (130), typing (75) and a message (76) end the wait before 次へ, and Stop, a message, typing
-#   and another waiter end it while the step runs; the step does not run, or its group ends, and the stand-in writes
-#   nothing;
+#   another waiter (77), Stop (130), typing (75) and a message (76) end the wait before 次へ, and Stop, a message, typing,
+#   another waiter and another session's walkthrough end it while the step runs; the step does not run, or its group
+#   ends, and the stand-in writes nothing;
 #   fails_when=the looks of the wait, or those while the step runs, are made for a Note's step alone (a kind's own
 #   branch): a page or a Pause runs after what it should give way to;
 #   why_new=the rows above arm a Note for every one of these;
@@ -4730,9 +4802,10 @@ done
 #   no_claim=what the real dw explain and dw pause do when ended (the stand-in step stands in for both), and how soon
 #   they end: one code ends every kind, the rows of a Note hold issue 80's 500 ms for it, and these rows would fail on a
 #   slow Mac for the time alone (issue 222)
+gives_way=('new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' 'replaced-during 77'
+  'typing-during 75' 'owner-during 77')
 for then_kind in explain pause; do
-  for example in 'new 77' 'replaced 77' 'stop 130' 'typing 75' 'question 76' 'during 130' 'inbox 76' 'replaced-during 77' \
-    'typing-during 75'; do
+  for example in "${gives_way[@]}"; do
     if prepared_wait "${example% *}" "${example#* }"; then
       pass "wait-user --then $then_kind: ${example% *} (exit ${example#* })"
     else
@@ -4741,6 +4814,143 @@ for then_kind in explain pause; do
   done
 done
 then_kind=""
+
+# Value: protects=issue 80: dw judges the values blocks of a prepared page as the page itself does (prepared_page_check):
+#   the rows of one table (fixtures/values-blocks/pages.json, which packages/codepreview asks explainer/page.html too) are
+#   refused with the page's own words in the page's order, and a page that shows without a problem is never refused;
+#   fails_when=dw counts rows, ends a fence or finds the code block before a values block in another way than the page:
+#   a right page opens no card, or a wrong one comes up before the user;
+#   why_new=explain-values asks two faults of one page;
+#   seam=none: prepared_page_check on a file, and what explain_filter hands to the page;
+#   no_claim=what dw does not read: a row that says so ("lets it pass") opens its card, and the page may still report a
+#   problem at 次へ
+values_pages() {
+  local line status rows=0
+  while IFS= read -r line; do
+    rows=$((rows + 1))
+    # Arrange
+    jq -rj '.page | join("\n") + "\n"' <<< "$line" > "$DW_HOME/page.md"
+    jq -rj '(.shown // .page) | join("\n") + "\n"' <<< "$line" > "$DW_HOME/shown.md"
+    jq -r 'select(.dw == null) | .problems[] | "  - " + .' <<< "$line" > "$DW_HOME/expected"
+    # Act
+    prepared_page_check "$DW_HOME/page.md" > "$DW_HOME/said" 2>&1; status=$?
+    # Assert
+    if ! explain_filter hud "$DW_HOME/page.md" /dev/null | cmp -s - "$DW_HOME/shown.md"; then
+      echo "the page gets another text: $(jq -r .name <<< "$line")"
+    fi
+    if [ "$status" != "$([ -s "$DW_HOME/expected" ] && echo 2 || echo 0)" ] ||
+       ! grep '^  - ' "$DW_HOME/said" | cmp -s - "$DW_HOME/expected"; then
+      echo "$(jq -r .name <<< "$line") (exit $status): $(cat "$DW_HOME/said")"
+    fi
+  done < <(jq -c '.[]' fixtures/values-blocks/pages.json)
+  echo "$rows pages"
+}
+values_home="$scratch/values-pages"
+mkdir -p "$values_home"
+DW_HOME="$values_home" in_dw values_pages
+if [ "$out" = '32 pages' ]; then
+  pass "a prepared page is refused before its card for the faults of its values blocks at column 0, in the page's own words, and never without one"
+else
+  fail "the values blocks of a prepared page: $out"
+fi
+
+# Value: protects=issue 80: a prepared page with more than the 500 values explainer/page.html takes is refused before its card, once
+#   and in the page's words, and one with 500 is not;
+#   fails_when=dw counts no values, leaves those of a code link out, or counts those of a block the page drops (one with no code
+#   block, one with a wrong link): a page comes up with values missing, or is refused in words it would not say;
+#   why_new=the table's pages have a few values each;
+#   seam=none: prepared_page_check on a page made here;
+#   no_claim=the page's own count (values.spec.ts holds it at 500, with these words)
+values_limit() {
+  local fence='```' link='@ https://github.com/acme/shop/blob/main/src/cart/total.ts' five_hundred
+  # Not yes | head: with SIGPIPE ignored, as on GitHub's Mac, yes writes "Broken pipe"
+  five_hundred=$(perl -e 'print "1: a\n" x 500')
+  # A block under words has no code block: the page drops its values without counting them
+  printf '%s\n' "$fence"values 'source: run' '1: a' "$fence" "$fence"ts 'one row' "$fence" "$fence"values 'source: run' "$five_hundred" "$fence" > "$DW_HOME/full.md"
+  prepared_page_check "$DW_HOME/full.md" 2>&1 | grep '^  - '
+  # Rows past the code block's end in the values that are dropped are not said
+  printf '%s\n' "$fence"values 'source: run' '1: a' '9: b' "$fence" "$fence"values 'source: run' '1: a' "$fence" >> "$DW_HOME/full.md"
+  echo "then two more blocks"
+  prepared_page_check "$DW_HOME/full.md" 2>&1 | grep '^  - '
+  printf '%s\n' "$fence"values '@ src/total.ts' 'source: run' '1: a' "$fence" "$fence"values "$link" 'source: run' "$five_hundred" "$fence" > "$DW_HOME/links.md"
+  echo "code links, one of them wrong"
+  prepared_page_check "$DW_HOME/links.md" 2>&1 | grep '^  - '
+  printf '%s\n' "$fence"values "$link" 'source: run' '2: b' "$fence" >> "$DW_HOME/links.md"
+  echo "then one more"
+  prepared_page_check "$DW_HOME/links.md" 2>&1 | grep '^  - '
+}
+DW_HOME="$values_home" in_dw values_limit
+if [ "$out" = '  - values: no code block before it
+then two more blocks
+  - values: no code block before it
+  - values: more than 500 entries
+code links, one of them wrong
+  - values: "@ src/total.ts" is not a GitHub blob URL
+then one more
+  - values: "@ src/total.ts" is not a GitHub blob URL
+  - values: more than 500 entries' ]; then
+  pass "a prepared page with more than 500 values is refused before its card, said once, and one with 500 is not"
+else
+  fail "the limit of 500 values on a prepared page: $out"
+fi
+
+# Value: protects=issue 80: a prepared page is judged before its card whatever its file's name: one with "=" in it, and -n;
+#   fails_when=dw hands the name to awk or cat as a word: awk takes "total=2.md" for a variable, cat takes -n for an option, and
+#   both read standard input, so the card opens for a wrong page, or dw wait-user waits for input that never comes;
+#   why_new=every other case gives a path that begins with "/";
+#   seam=none: prepared_page_check in the page's folder, with nothing on standard input;
+#   no_claim=other commands of dw that take a file
+page_of_any_name() {
+  local name
+  cd "$DW_HOME" || return 1
+  for name in total=2.md -n; do
+    printf '%s\n' '# 合計' '' '```values' 'source: run' '1: total = 1' '```' > "./$name"
+    echo "$name: $(prepared_page_check "$name" 2>&1 < /dev/null | grep '^  - ')"
+  done
+}
+DW_HOME="$values_home" in_dw page_of_any_name
+if [ "$out" = 'total=2.md:   - values: no code block before it
+-n:   - values: no code block before it' ]; then
+  pass "a prepared page whose file name reads like a variable of awk or an option of cat is judged before its card"
+else
+  fail "a prepared page called total=2.md or -n: $out"
+fi
+
+# Value: protects=issue 80: a prepared page whose audience markers dw explain refuses is refused before its card, with the line of
+#   the marker and what to do;
+#   fails_when=the check lets such a page pass: at 次へ dw explain changes nothing, and the user waits before an old page;
+#   why_new=the cases above judge values blocks, and "a marker error from dw explain" is about 次へ;
+#   seam=none: prepared_page_check on a page from standard input, as the agent gives it;
+#   no_claim=which markers are wrong (the cases of explain_filter)
+prepared_marker() { prepared_page_check - <<< $'# 合計\n\n<!-- hud-only -->\n右の画面です。' 2>&1; echo "exit $?"; }
+DW_HOME="$values_home" in_dw prepared_marker
+if [ "$out" = 'dw: the page of --then explain:3: <!-- hud-only --> is never closed
+Fix: correct the audience markers, then run the command again.
+exit 2' ]; then
+  pass "a prepared page with an audience marker that has no partner is refused before its card"
+else
+  fail "a prepared page with an audience marker that has no partner: $out"
+fi
+
+# Value: protects=issue 80: a page that 次へ runs after Playground gives way as it does without Playground, at the press and
+#   while it runs, and one that ends with a status of its own keeps it: the line "the --then step ran" is said of none of
+#   them, and the reminder of the Playground press comes with every answer;
+#   fails_when=the page after Playground runs on a way of its own, past the looks at Stop, typing, a message, a newer card
+#   and the walkthrough's owner; the line is printed whatever the page ended with; or the reminder goes with the page;
+#   why_new=the rows above have no Playground press, and in the cases after a Playground press the page runs to its end;
+#   seam=prepared_wait's rows of a page, with the Playground mark of the card on file before the press;
+#   no_claim=what the real dw explain does when ended (a stand-in stands in for it)
+then_kind=explain after_playground=1
+for example in "${gives_way[@]}" 'failed 1' 'unconfirmed 3'; do
+  row_out="$scratch/step-${example% *}-explain-after-playground/out"
+  if prepared_wait "${example% *}" "${example#* }" && ! grep -q 'Playground came first' "$row_out" &&
+     { ! grep -q '✅ 次へ' "$row_out" || grep -q '↩ Playground since ' "$row_out"; }; then
+    pass "wait-user --then explain after Playground: ${example% *} (exit ${example#* })"
+  else
+    fail "wait-user --then explain after Playground: $example: $(head -4 "$row_out")"
+  fi
+done
+then_kind="" after_playground=""
 
 # Value: protects=issue 172: a Note's file is kept with its card: armed again with --wait after its first wait ended
 #   (a message, or its time), the step does not run at 次へ when the file is gone by then, whatever its name;
@@ -10667,6 +10877,23 @@ if [ "$code" != 0 ] && [ -s "$scratch/shown-before.md" ] && cmp -s "$DW_HOME/exp
 else
   fail "unreadable --page source (exit $code: $out): $(cat "$DW_HOME/explain/pages/001.md" 2>/dev/null)"
 fi
+
+# Value: protects=issue 80: dw explain shows a page's file called -n, and the page it takes the place of is not emptied;
+#   fails_when=dw hands the name to cat as a word: cat takes -n for an option and reads standard input, and an empty page
+#   replaces the one the user had, in the panel and in the record;
+#   why_new=every other case gives a path that begins with "/"; page_of_any_name holds the look before a prepared page's card;
+#   seam=none: cmd_explain in the page's folder, with nothing on standard input;
+#   no_claim=other commands of dw that take a file
+explain_dash_n() { cd "$scratch" && cmd_explain -n --page 1 < /dev/null; }
+printf '# 一枚目\n\n名前が -n のファイル\n' > "$scratch/-n"
+in_dw explain_dash_n
+# Assert (no HUD draws the page here, so dw ends with 3)
+if cmp -s "$DW_HOME/explain/pages/001.md" "$scratch/-n" && cmp -s "$dir"/pages/01-*.md "$scratch/-n"; then
+  pass "dw explain shows a page whose file is called -n, and leaves no empty page in the place of the one it replaces"
+else
+  fail "dw explain with a file called -n (exit $code: $out): $(cat "$DW_HOME/explain/pages/001.md" 2>/dev/null)"
+fi
+rm -f "$scratch/-n"
 
 # Every name a clear in that second could take is a file already: no archive folder can be made
 for tries in '' $(seq 1 99); do : > "$dir/pages/cleared-20261128-010000${tries:+-$tries}"; done
@@ -16743,6 +16970,64 @@ else
 fi
 rm -rf "$DW_HOME/timing"
 
+# Value: protects=issue 80: a page that came up with a problem is on screen: the wait after 次へ ends when it was drawn,
+#   not when the corrected page came, and its line says that dw reported a problem. A page the HUD did not draw has no line,
+#   and one it drew too late for dw explain, which then ends with 3, has a line that names no problem. A page its record
+#   could not keep, which dw explain leaves before the HUD drew it, has its line too;
+#   fails_when=dw counts a page only when its dw explain ended with 0: 次へ → the next page then runs on over the
+#   correction (37 s for a page the user saw after 0.5 s), and a prepared page counts as not prepared; or any status but 0
+#   reads as a problem, and the bench counts a page that had none; or dw looks for the HUD's file once;
+#   why_new=the cases above call timing_page_shown themselves, and none ends dw explain with 1;
+#   seam=the explain branch of the dispatcher, cut out of scripts/dw, with a stand-in for cmd_explain that leaves its
+#   build and its status; the two empty files the HUD leaves; the press and the tool call written by hand;
+#   no_claim=that the HUD leaves its files for a page with a problem (the bench's sessions show it)
+# Arrange
+rm -rf "$DW_HOME/timing"
+mkdir -p "$DW_HOME/timing/pages"
+sed -n '/^  explain)  shift;/,/;;$/p' scripts/dw > "$scratch/explain-branch"
+dispatch_explain() {
+  local build="$1" ends="$2"
+  # Called by the branch, which reads the build it leaves
+  # shellcheck disable=SC2034,SC2317
+  cmd_explain() { DW_EXPLAIN_RENDERED="$DW_HOME/explain/rendered/$build.json"; return "$ends"; }
+  set -- explain page.md
+  eval "case explain in $(cat "$scratch/explain-branch") esac"
+}
+wrong_build=1C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D right_build=2C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D
+late_build=4C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D unkept_build=5C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D
+# The HUD draws the page while dw waits for it
+dispatch_unkept() {
+  # shellcheck disable=SC2317
+  sleep() { perl -MTime::HiRes=utime -e 'open my $f, ">", $ARGV[0]; utime 1797340060, 1797340060, $ARGV[0]' "$TIMING/pages/$unkept_build"; }
+  dispatch_explain "$unkept_build" 1
+}
+for drawn in "$wrong_build 1797340000.500" "$right_build 1797340037.000" "$late_build 1797340050.000"; do
+  : > "$DW_HOME/timing/pages/${drawn% *}"
+  perl -MTime::HiRes=utime -e 'utime $ARGV[1], $ARGV[1], $ARGV[0]' "$DW_HOME/timing/pages/${drawn% *}" "${drawn#* }"
+done
+printf '%s\t%s\t%s\n' 1797340000000 card.press "ok read" > "$DW_HOME/timing/hud.tsv"
+printf 'd1ad5422\n' > "$DW_HOME/timing/walkthrough"
+printf '%s\t%s\t%s\n' 1797340002000 tool.start other 1797340003000 tool.end other > "$DW_HOME/timing/turn-d1ad5422-1-1.tsv"
+# Act: the prepared page with a problem, one the HUD did not draw, the corrected page, one drawn too late for dw, then one
+# its record could not keep
+in_dw dispatch_explain "$wrong_build" 1; wrong_code=$code
+in_dw dispatch_explain 3C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D 3; undrawn_code=$code
+in_dw dispatch_explain "$right_build" 0; right_code=$code
+in_dw dispatch_explain "$late_build" 3; late_code=$code
+in_dw dispatch_unkept; unkept_code=$code
+page_lines=$(cat "$DW_HOME/timing/dw.tsv" 2>/dev/null)
+measure_shown() { timing_lines "$DW_HOME/timing" | timing_measure; }
+in_dw measure_shown
+# Assert
+if [ "$wrong_code:$undrawn_code:$right_code:$late_code:$unkept_code" = 1:3:0:3:1 ] &&
+   [ "$page_lines" = $'1797340000500\tdw.page\tfront problem\n1797340037000\tdw.page\tfront\n1797340050000\tdw.page\tfront\n1797340060000\tdw.page\tfront problem' ] &&
+   [ "$out" = $'next-prepared\t500\t0\t500\t0\t0\t0\t500' ]; then
+  pass "a page that came up with a problem ends the wait after 次へ when it was drawn, and its line of the timing log says so; a page its record could not keep has a line too"
+else
+  fail "the time of a page with a problem: exits $wrong_code:$undrawn_code:$right_code:$late_code:$unkept_code | lines '$page_lines' | measured '$out'"
+fi
+rm -rf "$DW_HOME/timing" "$scratch/explain-branch"
+
 # Value: protects=issue 80: scripts/dw-bench --session where the marker file is missing ends with 2 and starts
 #   nothing (no session, no results folder);
 #   fails_when=the bench starts claude, or makes its output folder, on a machine that has not said the screen
@@ -16784,14 +17069,14 @@ else
 fi
 rm -rf "$marker_home" "$marker_stub" "$marker_touched"
 
-# Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground takes the one path left with no page
-#   prepared, 次へ after a Playground press: --playground without --session ends with 2 and makes no output folder; the
+# Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground measures 次へ after a Playground
+#   press: --playground without --session ends with 2 and makes no output folder; the
 #   bench's press writes, with --press file, the HUD's whole message into the inbox and the HUD's mark for the card,
 #   and with --press click asks the press helper for Playground and waits for the HUD's mark; the card counts as waited
 #   for again only once a new live waiter names it;
 #   fails_when=the option is missing or taken without a session, the press skips or shortens the message (the agent is not
-#   told to wait and to look at the state again) or skips the mark (the prepared
-#   step then runs, and the row gets no sample), or 次へ is pressed before the agent armed the card again;
+#   told to wait and to look at the state again) or skips the mark (the run then measures a 次へ with no Playground
+#   before it), or 次へ is pressed before the agent armed the card again;
 #   seam=the bench's own press_playground and card_waits_again cut out of scripts/dw-bench, with a stand-in for the
 #   press helper; no_claim=a real session's run (the Cua VM, with a model)
 playground_out="$scratch/bench-playground-out"
@@ -16847,9 +17132,12 @@ fi
 
 # Value (pre-landing review of /gstack-ship, the order of the samples): protects=issue 80 (acceptance 7): a session run of
 #   dw-bench counts only with one hud, one first-page, one question and two 次へ, and with --playground only when the first
-#   次へ is the one not prepared; fails_when=the bench takes one sample of each 次へ row in any order: a step that ran
-#   though Playground was pressed, with a slow second page, would pass for the row's measure; why_new=the case above holds
-#   the press, not what the run measured; seam=session_samples cut out of scripts/dw-bench; no_claim=a real session's run
+#   次へ, the one after Playground, was prepared. A run that does not count names its reason; the second 次へ may be either
+#   row, as without --playground;
+#   fails_when=the bench takes one sample of each 次へ row in any order: a page after Playground that waited for the model
+#   passes for the second 次へ, whose 10 s it may well keep; or a second 次へ that was not prepared stops the bench, and
+#   its other runs are lost; why_new=the case above holds the press, not what the run measured;
+#   seam=session_samples cut out of scripts/dw-bench; no_claim=a real session's run
 sed -n '/^session_samples() {$/,/^}$/p' scripts/dw-bench > "$scratch/bench-samples"
 bench_samples=$(
   # shellcheck source=/dev/null
@@ -16857,21 +17145,72 @@ bench_samples=$(
   for playground in 1 0; do
     for rows in "next next-prepared" "next-prepared next" "next-prepared next-prepared" "next-prepared"; do
       # shellcheck disable=SC2086
-      printf '%s\t1\n' hud first-page $rows question | session_samples && echo "$playground $rows: counts" || echo "$playground $rows: does not count"
+      if said=$(printf '%s\t1\n' hud first-page $rows question | session_samples); then said=counts; fi
+      echo "$playground $rows: $said"
     done
   done
 )
-if [ "$bench_samples" = "1 next next-prepared: counts
-1 next-prepared next: does not count
-1 next-prepared next-prepared: does not count
-1 next-prepared: does not count
+if [ "$bench_samples" = "1 next next-prepared: the first 次へ, after Playground, was not prepared
+1 next-prepared next: counts
+1 next-prepared next-prepared: counts
+1 next-prepared: dw timing --tsv did not have one hud, one first-page, one question and two next samples
 0 next next-prepared: counts
 0 next-prepared next: counts
 0 next-prepared next-prepared: counts
-0 next-prepared: does not count" ]; then
-  pass "a session run of dw-bench counts with two 次へ, and with --playground only when the first one is not prepared and the second one is"
+0 next-prepared: dw timing --tsv did not have one hud, one first-page, one question and two next samples" ]; then
+  pass "a session run of dw-bench counts with two 次へ, and with --playground only when the first one, after Playground, was prepared; else it names the reason"
 else
   fail "the samples of a dw-bench session run: '$bench_samples'"
+fi
+
+# Value: protects=issue 80 (acceptance 7): the table of dw-bench --session --playground tells the 次へ after Playground
+#   from the other prepared ones: its samples stand on a line of their own, in the order of the runs. Without --playground
+#   there is no such line. The row "not prepared" has no sample when every 次へ was prepared, which is no failure;
+#   fails_when=the samples after Playground are mixed with the others (nobody can read from the table what a Playground
+#   press costs), another run's or the second 次へ's sample stands on the line, or the empty row fails the bench;
+#   seam=the table cut out of scripts/dw-bench, with the lines of two runs; no_claim=a real session's run
+# Value: protects=issue 80: the table says how many of the pages came up with a problem: such a page ends its wait, so
+#   without the line a run of wrong pages would read as a good one;
+#   fails_when=the pages with a problem are not counted, a run's are left out, or a run that did not count adds the log that an
+#   earlier bench left in the same results folder;
+#   why_new=the case above holds the samples alone;
+#   seam=as above, with the timing logs the bench keeps of each run; no_claim=which problem a page had (the run's log)
+bench_table_dir="$scratch/bench-table"
+mkdir -p "$bench_table_dir"/run-{1,2,3}-timing
+printf '%s\t%s\t%s\n' 1 dw.page front 2 dw.page "front problem" 3 dw.page front > "$bench_table_dir/run-1-timing/dw.tsv"
+printf '%s\t%s\t%s\n' 1 dw.page front 2 dw.note plain 3 dw.page "front problem" > "$bench_table_dir/run-2-timing/dw.tsv"
+# Run 3 failed before its page: the log is an earlier bench's
+printf '%s\t%s\t%s\n' 1 dw.page "front problem" > "$bench_table_dir/run-3-timing/dw.tsv"
+sed -n '/^  RUNS="$runs" MODEL=/,/^  . < "$out\/bench.tsv"$/p' scripts/dw-bench > "$bench_table_dir/table"
+# <run> <row> <total> <commands> <outside> <dw> <webkit> <tools> <model>: the after-Playground 次へ of each run comes first
+printf '%s\t%s\t%s\t0\t%s\t%s\t0\t0\t0\n' \
+  run-1 hud 1000 1000 1000 run-1 first-page 900 900 900 run-1 next-prepared 540 540 540 run-1 next-prepared 360 360 360 \
+  run-1 question 800 800 800 run-2 hud 1000 1000 1000 run-2 first-page 900 900 900 run-2 next-prepared 420 420 420 \
+  run-2 next-prepared 700 700 700 run-2 question 800 800 800 > "$bench_table_dir/bench.tsv"
+bench_table() {
+  # Read by the table sourced below
+  # shellcheck disable=SC2034
+  local runs=3 reported=opus effort=max press=click playground="$1" out="$bench_table_dir"
+  # shellcheck source=/dev/null
+  source "$bench_table_dir/table"
+}
+bench_table_after=$(bench_table 1); bench_table_after_code=$?
+bench_table_plain=$(bench_table 0); bench_table_plain_code=$?
+if [ "$bench_table_after_code" = 0 ] && [ "$bench_table_plain_code" = 0 ] &&
+   [[ "$bench_table_after" == *"      samples: 0.36 0.42 0.54 0.70
+      the first 次へ of each run, after Playground: 0.54 0.42
+"* ]] && [ "$(grep -c 'after Playground' <<< "$bench_table_after")" = 1 ] &&
+   [[ "$bench_table_after" == *"not measured  次へ → the next page, not prepared (every 次へ was prepared)"* ]] &&
+   [[ "$bench_table_plain" == *"      samples: 0.36 0.42 0.54 0.70
+"* ]] && [[ "$bench_table_plain" != *"after Playground"* ]]; then
+  pass "the table of dw-bench --session --playground gives the samples of the 次へ after Playground on a line of their own"
+else
+  fail "the table of a dw-bench session: with --playground (exit $bench_table_after_code) '$bench_table_after' | without (exit $bench_table_plain_code) '$bench_table_plain'"
+fi
+if grep -qxF 'pages that came up with a problem: 2 of 5' <<< "$bench_table_plain"; then
+  pass "the table of a dw-bench session says how many pages came up with a problem"
+else
+  fail "the pages with a problem in the table of a dw-bench session: '$bench_table_plain'"
 fi
 
 # Value: protects=issue 80: two sessions that choose the same name both start a new record;

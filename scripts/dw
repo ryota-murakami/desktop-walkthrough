@@ -93,7 +93,8 @@
 #                                  resume unless --first, wait for a watched Pause there, show it without taking focus;
 #                                  FILE relative to its project, in full when two watched projects hold it
 #   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
-#                                  run one prepared command on 次へ while this card still owns the wait
+#                                  run one prepared command on 次へ while this card still owns the wait. After Playground
+#                                  explain alone runs: check the setup, then run note or pause yourself
 #   wait-user --wait --until-answered --then pause|note|explain ARGS
 #                                  the same on the reading card that is still open, after a message ended its wait (76)
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
@@ -376,7 +377,7 @@ timing_tag() {
 timing_mark() {
   [ -d "$TIMING" ] || return 0
   case "$1" in dw.start|dw.hud|dw.page|dw.note|dw.in|dw.out|hud.page) ;; *) return 0 ;; esac
-  case "${2:-}" in ''|front|keep|step|plain) ;; *) return 0 ;; esac
+  case "${2:-}" in ''|front|'front problem'|keep|step|plain) ;; *) return 0 ;; esac
   case "${3:-0}" in *[!0-9]*) return 0 ;; esac
   perl -MFcntl -MTime::HiRes=time -e '
     my ($path, $event, $detail, $at) = @ARGV;
@@ -411,24 +412,29 @@ file_written_ms() {
 }
 
 # Write that the page a dw explain put in front of the user came on screen: called by the dispatcher once
-# cmd_explain returned 0. PLACE: explain_page_place of its arguments. REPORT: the path of the HUD's report of that
-# command's own build (cmd_explain leaves it in DW_EXPLAIN_RENDERED): its name is the build's id. The HUD left a
-# mark under that id in timing/pages/ at the build's first render (timingPageRendered in hud/HUD.swift), and the
-# mark's time is the time of dw.page. It also left pages/<build>.in at the moment it handed that build to the
-# page's web view (timingPageHanded): that time is hud.page, written first. Both marks are taken away here. No
-# render mark, no line: a page rewritten while the reader is on another one (--page N) renders nothing; and a
-# page put behind the app's window is not on screen. A render mark with no hand-over (an older HUD) is dw.page
-# alone, and the page's drawing is not split out of dw
+# cmd_explain returned. PLACE: explain_page_place of its arguments. STATUS: what it returned (0 when left out). A page
+# with a problem is on screen too, and the user reads it: its detail is "front problem", also for a page its record
+# could not keep (both end with 1). REPORT: the path of the HUD's report of that command's own build (cmd_explain
+# leaves it in DW_EXPLAIN_RENDERED): its name is the build's id. The HUD left a mark under that id in timing/pages/ at
+# the build's first render (timingPageRendered in hud/HUD.swift), and the mark's time is the time of dw.page. It also
+# left pages/<build>.in at the moment it handed that build to the page's web view (timingPageHanded): that time is
+# hud.page, written first. Both marks are taken away here. No render mark, no line: a page rewritten while the reader
+# is on another one (--page N) renders nothing; and a page put behind the app's window is not on screen. A render mark
+# with no hand-over (an older HUD) is dw.page alone, and the page's drawing is not split out of dw
 timing_page_shown() {
-  local place="$1" build at handed
+  local place="$1" status="${3:-0}" build at handed i
   build=$(basename "${2:-}" .json)
   [[ "$build" =~ ^[0-9A-Fa-f-]{1,64}$ ]] || return 0
+  # A page its record could not keep ends cmd_explain before the page has drawn: its mark gets 2 s
+  if [ "$place:$status" = front:1 ] && [ -d "$TIMING/pages" ]; then
+    for ((i = 0; i < 40; i++)); do [ -e "$TIMING/pages/$build" ] && break; sleep 0.05; done
+  fi
   at=$(file_written_ms "$TIMING/pages/$build")
   handed=$(file_written_ms "$TIMING/pages/$build.in")
   rm -f "$TIMING/pages/$build" "$TIMING/pages/$build.in"
   [ "$place" = front ] && [ -n "$at" ] || return 0
   [ -n "$handed" ] && timing_mark hud.page "" "$handed"
-  timing_mark dw.page front "$at"
+  timing_mark dw.page "$([ "$status" = 1 ] && echo 'front problem' || echo front)" "$at"
 }
 
 # Start the log of the walkthrough GEN that began at BEGAN (ms) and is owned by the session SID. Called by
@@ -499,7 +505,7 @@ timing_lines() {
       $name =~ /\A([0-9]+-[0-9]+)(?:-([0-9]+))?\z/ ? ($1, defined $2 ? $2 : 0) : ($name, 0) };
     push @files, sort { my @a = $order->($a); my @b = $order->($b); $a[0] cmp $b[0] || $a[1] <=> $b[1] }
       glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
-    my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "ok read", "ok card", "no read", "no card");
+    my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "front problem", "ok read", "ok card", "no read", "no card");
     my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent
       prompt turn.start turn.end tool.start tool.end reply.first);
     my @lines;
@@ -625,7 +631,7 @@ timing_measure() {
           $emit->("hud", $t, $start, $start_busy, $start_dw, $start_webkit, $start_tools, $start_model); $hud_done = 1
         }
       }
-      elsif ($event eq "dw.page") { $webkit-- if $webkit > 0; $on_screen->($t) if $detail eq "front" }
+      elsif ($event eq "dw.page") { $webkit-- if $webkit > 0; $on_screen->($t) if $detail =~ /^front/ }
       elsif ($event eq "note.shown") {
         if ($detail eq "keep") {
           if (defined $asked) {
@@ -2563,7 +2569,7 @@ check_demonstration() {
 # Both the HUD and dw take the answer by renaming the same file to different destinations,
 # so exactly one of the two has it, and an answer is never delivered twice
 take_ask_answer() {
-  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" taken="$DW_HOME/.ask-answer.$1.$$"
+  local id="$1" kind="$2" ok_label="$3" no_label="$4" reading="$5" ans="" after_playground="" taken="$DW_HOME/.ask-answer.$1.$$"
   # An explicit end wakes the waiter even if the user never pressed either button.
   if [ -n "$DW_ACT_CONTEXT" ] && [ ! -f "$BRIDGE/demonstration-pending.$id" ]; then
     timing_user_back
@@ -2594,14 +2600,17 @@ take_ask_answer() {
     timing_user_back
     if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; fi
     if [ -n "${has_step:-}" ]; then
-      # After Playground the agent checks the setup first: a --then pause would resume the Debug session before it.
       # Also when a message carried the reminder before this wait, and the step was armed again (issue 185)
-      if [ -n "${PLAYGROUND_SINCE:-}" ] || playground_used "$id"; then
+      if [ -n "${PLAYGROUND_SINCE:-}" ] || playground_used "$id"; then after_playground=1; fi
+      # After Playground the agent checks the setup first: a --then pause would resume the Debug session before it, and a
+      # Note's rectangle may be gone. A page acts on nothing and stands beside nothing: it runs at once (issue 80)
+      if [ -n "$after_playground" ] && [ "${next_step[0]}" != explain ]; then
         echo "↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself." >&2
         exit 0
       fi
-      run_prepared_step "${next_step[@]}"
-      exit $?
+      run_prepared_step "${next_step[@]}" || exit $?
+      [ -z "$after_playground" ] || echo "↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now."
+      exit 0
     fi
     exit 0
   fi
@@ -2624,7 +2633,7 @@ take_ask_answer() {
 # After the answer to card ID, the line that reminds the agent of a Playground press on that card, used up once
 # printed. The HUD writes ask-playground ("<card id> <epoch>") at the first press of a reading card's Playground
 # button: the user went to try things in their own editor, and what the walkthrough set up may be gone.
-# PLAYGROUND_SINCE keeps the press's time once the line is printed: a step prepared for this card must not run then
+# PLAYGROUND_SINCE keeps the press's time once the line is printed: take_ask_answer then holds a prepared Note or Pause
 playground_reminder() {
   local mark_id="" since=""
   PLAYGROUND_SINCE=""
@@ -2637,8 +2646,8 @@ playground_reminder() {
 }
 
 # True when ask-playground-used names card ID: the first Prompt after a Playground press on that card carried the
-# reminder, and the HUD moved the mark there (HUD.submitPrompt). A step armed again on the card then waits for the
-# agent, who checks the setup first, as after 次へ with the reminder (issue 185). Called by take_ask_answer
+# reminder, and the HUD moved the mark there (HUD.submitPrompt). A Note or a Pause armed again on the card then waits for
+# the agent, who checks the setup first, as after 次へ with the reminder (issue 185). Called by take_ask_answer
 playground_used() {
   local mark_id=""
   { read -r mark_id _ < "$DW_HOME/ask-playground-used"; } 2>/dev/null
@@ -2946,7 +2955,7 @@ finish_prepared_step() {
 # note or dw explain would refuse (code_local_pair), a --planned file that is not there, a Note's options that dw note
 # refuses together or whose form it refuses (note_options_refusal: --keep with --step, --first with --replace, an
 # --anchor or a --width of another form, …), and a Pause that dw pause refuses (pause_args). The form of a page's --page
-# is left to dw explain.
+# is left to dw explain, and what a page holds to prepared_page_check.
 # Prints what is wrong and a Fix line, and returns 2. The Fix line says what to do at this look (empty: the caller
 # says it): SOURCE_FIX for a step with no source or a source file that is not there, FIX for a step whose other words
 # cannot run. Sets the caller's step_source to the source the command reads last ("-": standard input). The words come
@@ -3034,6 +3043,95 @@ prepared_step_check() {
   [ -n "$why" ] || return 0
   printf 'dw wait-user: --then %s cannot run as given: %s.\n' "$kind" "$why" >&2
   [ -z "$fix" ] || printf '%s\n' "$fix" >&2
+  return 2
+}
+
+# Read the audience markers and the ```values blocks of a prepared page before its card opens, and refuse a page that dw
+# explain would refuse or explainer/page.html would report: four of the twelve pages prepared in the bench's sessions had
+# a wrong block, and the user, who had pressed 次へ, waited half a minute more for the right page (issue 80). Called by
+# cmd_ask for an explain step; not again at 次へ, where a page with a problem is better than none.
+# The rules are the page's own (parseValues and drawValues in page.html, on the HTML that marked makes): the table
+# fixtures/values-blocks/pages.json holds both to them. Only fences of backticks at column 0 are read, each with the last
+# line before it: such a fence ends every list, quote and paragraph above it. The reading ends (`last`) at the first line
+# that could take such a fence in: any other fence, a tag, a link definition. So a right page is never refused, and what
+# is not read here the page still reports at 次へ.
+# SOURCE is the page's file, or - for standard input. That is read only when it is a file (a heredoc is one in zsh and
+# in macOS's bash) and set back for the step: a pipe cannot be set back, and its writer may never end.
+# Prints the problems, those of the blocks in the page's words, with a Fix line, and returns 2
+prepared_page_check() {
+  local source="$1" page text problems
+  if [ "$source" = - ]; then
+    page=$(perl -e '-f STDIN or exit 1; my $at = sysseek(STDIN, 0, 1) or exit 1; local $/; print scalar <STDIN>;
+      sysseek(STDIN, $at, 0)') || return 0
+  else
+    page=$(cat 2>/dev/null < "$source") || return 0
+  fi
+  # An audience marker that dw explain refuses: at 次へ no page would come
+  if ! text=$(explain_filter hud /dev/stdin /dev/null <<< "$page"); then
+    explain_filter hud /dev/stdin /dev/stderr <<< "$page" 2>&1 > /dev/null | explain_problems "the page of --then explain" /dev/stdin >&2
+    echo 'Fix: correct the audience markers, then run the command again.' >&2
+    return 2
+  fi
+  # Most pages have none: no Perl is started for them
+  [[ "$text" == *values* ]] || return 0
+  problems=$(perl -e '
+    use strict; use warnings;
+    local $/; my $page = <STDIN>;
+    binmode STDOUT, ":utf8";
+    # Bytes and line ends that JavaScript reads in another way
+    exit 0 unless utf8::decode($page) && $page !~ /[\0\r\x{85}\x{2028}\x{2029}\x{feff}]/;
+    # What stands before the next block: "code" (a code block of $rows rows), "none", or "" (not judged)
+    my ($before, $rows, $mark, $lang, @body, @problems) = ("none", 0);
+    # The values the page still takes (VALUE_PAGE_LIMIT), and whether it said that there are more
+    my ($room, $full) = (500, 0);
+    for my $line (split(/\n/, $page), undef) {
+      if (!defined $mark) {
+        last unless defined $line;
+        next if $line !~ /[^ \t]/;
+        if ($line =~ /^(`{3,})([^`]*)$/) { $mark = $1; ($lang) = $2 =~ /^\s*(\S*)/; @body = (); next }
+        # Another fence, a tag outside of a code span or a link definition: what stands at column 0 below may be part of it
+        (my $text = $line) =~ s/`[^`]*`//g;
+        last if $line =~ /`{3}|~{3}|\\`|^\s*\[(?:[^\]]*$|.*\]:)/ || $text =~ /<[A-Za-z!?\/]/;
+        # Words, a heading, or a line of a list, a quote or a table: an element of the page that is no code block
+        $before = $line =~ /^\S/ ? "none" : "";
+        next;
+      }
+      if (defined $line && ($line !~ /^ {0,3}(`{3,}) *$/ || length $1 < length $mark)) { push @body, $line; next }
+      undef $mark;
+      if ($lang ne "values") {
+        # marked leaves one line end off at the end of a code block, so a blank last line is no row
+        my $code = join "\n", @body;
+        $rows = $code eq "" ? 0 : 1 + ($code =~ s/\n\z//r =~ tr/\n//);
+        $before = $lang =~ /^(?:mermaid|record|diff-page)$/ ? "" : "code"; next;
+      }
+      my ($seen, $target, $wrong, $source, @entries) = (0);
+      for my $i (0 .. $#body) {
+        (my $entry = $body[$i]) =~ s/^\s+|\s+$//g;
+        next if $entry eq "";
+        if (!$seen++ && $entry =~ /^\@\s+(.+)$/) {
+          ($target = $1) =~ s/[?#].*$//;
+          $wrong = push @problems, "values: \"\@ $target\" is not a GitHub blob URL"
+            unless $target =~ m{^https://github\.com/[^/\s#?]+/[^/\s#?]+/blob/[^/\s#?]+/[^\s#?]+$}i;
+        } elsif ($entry =~ /^source:\s*(?:run|test|example)$/) { $source = 1
+        # The largest row number JavaScript counts exactly
+        } elsif ($entry !~ /^([0-9]+):[ \t]+./ || $1 > 9007199254740991) { push @problems, "values: line " . ($i + 1) . " is not \"<row>: <text>\""
+        } elsif ($1 == 0) { push @problems, "values: row 0 is not a row (rows count from 1)"
+        } else { push @entries, $1 + 0 }
+      }
+      push @problems, "values: no source line (source: run | test | example)" if @entries && !$source;
+      push @problems, "values: no code block before it" if !defined $target && $before eq "none";
+      # The page counts no values of a block it drops; whether it drops one that is not judged is not known here
+      next if $wrong || !defined $target && $before ne "code";
+      push @problems, "values: more than 500 entries" if @entries > $room && !$full++;
+      splice @entries, $room if @entries > $room;
+      $room -= @entries;
+      push @problems, map { "values: row $_ is past the block\x27s $rows rows" } grep { $_ > $rows } @entries if !defined $target;
+    }
+    print "  - $_\n" for @problems;' <<< "$text")
+  [ -n "$problems" ] || return 0
+  printf 'dw wait-user: the page of --then explain would show with %s problem(s):\n%s\n' \
+    "$(grep -c . <<< "$problems")" "$problems" >&2
+  printf 'Fix: correct the page, then run the command again. A values block stands right after its code block, and its rows count from 1 in that block; for a code link it starts with "@ <GitHub blob URL>".\n' >&2
   return 2
 }
 
@@ -3168,6 +3266,8 @@ cmd_ask() {
           fi
           prepared_input=/dev/stdin
         fi
+        # What the page holds, too, while the user still reads the one before it (issue 80)
+        if [ "$1" = explain ]; then prepared_page_check "$step_source" || return 2; fi
         next_step=("$@"); break ;;
       # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
       --step)   of_step=1; shift ;;
@@ -5994,7 +6094,7 @@ cmd_explain() {
   trap 'rm -f "$DW_EXPLAIN_STAGED" "$DW_EXPLAIN_PROBLEMS" "$EXPLAIN_CODE_REPORT" ${DW_EXPLAIN_RENDERED:+"$DW_EXPLAIN_RENDERED"}' EXIT
   label="$src"; [ "$src" = /dev/stdin ] && label="(standard input)"
   # A source that cannot be read (its permissions) is no empty page: nothing changes
-  if ! cat "$src" > "$staged"; then
+  if ! cat < "$src" > "$staged"; then
     rm -f "$staged" "$problems"
     die "$label could not be read: nothing changed"
   fi
@@ -10439,7 +10539,7 @@ case "${1:-}" in
   # The page's time is written here, not in cmd_explain (whose text the explain protocol's check holds to its model)
   explain)  shift; explain_place=$(explain_page_place "$@")
             cmd_explain "$@"; explain_status=$?
-            [ "$explain_status" != 0 ] || timing_page_shown "$explain_place" "${DW_EXPLAIN_RENDERED:-}"
+            timing_page_shown "$explain_place" "${DW_EXPLAIN_RENDERED:-}" "$explain_status"
             exit "$explain_status" ;;
   timing)   shift; cmd_timing "$@" ;;
   gate)     gate ;;

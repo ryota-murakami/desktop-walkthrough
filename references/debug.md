@@ -19,7 +19,7 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 3. In a demonstration, `dw front <the IDE window of the paused session>`; end it once the IDE is in front.
 4. Show the Pause as the user chose at the start.
    - **「Prompt card で補足しながら実演」** (no pages) — `dw debug show <name> --title "<what runs here>" --meaning <file.md> --no-page` keeps the Note and skips the Explainer page.
-   - **With pages** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` shows the Note and adds the page.
+   - **「ページあり」** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` adds the page.
 
    In a few sentences: what the line does, why it runs now, what changes on screen next. Each Pause is a step of the Note's Stepper: leave the count out of the title. `--no-step` shows a Pause outside the run; showing a Pause again rewrites its step.
 5. `dw say` where to look, then `dw wait-user --read --step`. After `--no-step`: `dw wait-user --read "<what to read>"`.

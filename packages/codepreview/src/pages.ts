@@ -20,6 +20,9 @@ export const HANDOUT_CSS = resolve(SKILL_ROOT, 'packages/handout/src/controller/
 /** The one list of links that dw, the HUD and the page read the same way. */
 export const LINKS_FIXTURE = resolve(SKILL_ROOT, 'fixtures/code-links/links.tsv')
 
+/** The one list of pages whose ```values blocks the page and `dw` judge the same way. */
+export const VALUES_PAGES_FIXTURE = resolve(SKILL_ROOT, 'fixtures/values-blocks/pages.json')
+
 /** The helper that pins the libraries the pages load (its EXPLAIN_VENDOR table). */
 export const DW_SCRIPT = resolve(SKILL_ROOT, 'scripts/dw')
 
