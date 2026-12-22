@@ -14,6 +14,10 @@ _Avoid_: the process, the engine, the real one
 One guided tour of a piece of work, performed by a Session's agent for one user, from its start to a pause or its end.
 _Avoid_: demo, tour
 
+**Diff Walkthrough**:
+A Walkthrough of one pull request: the agent uses the app, and beside it the user sees the diff of each file the current action uses, with a count of the files shown so far.
+_Avoid_: PR tour, diff review (nobody approves a file in it)
+
 **Demonstration**:
 The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
 
@@ -45,6 +49,10 @@ One sentence in an orange frame beside a Demonstration target. A Caption takes n
 
 **Explainer**:
 The panel of numbered pages that carry the reasoning.
+
+**Diff page**:
+The Explainer page of one action in a Diff Walkthrough: what the action does, the files it uses, the diff of one of them and how many of the pull request's files the user has seen so far.
+_Avoid_: diff panel (the Explainer is the panel), diff viewer
 
 **Note**:
 A short explanation shown beside the thing it explains. A link on a name or file range can show a Code preview. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
