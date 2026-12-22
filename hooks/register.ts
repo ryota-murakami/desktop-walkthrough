@@ -43,8 +43,9 @@ import {
  * - `bridge/feed.jsonl`    mod → HUD  the conversation: prompts, the agent's text, one line per tool call
  * - `bridge/owner`         dw → mod   id of the session the walkthrough belongs to
  * - `bridge/mod.log`       mod → dw   one line per load: time and session id
- * - `bridge/state.json`    mod → HUD, dw  `{ busy, turnId, stopped, sessionId, at, tools, rules }`; `rules: true` tells
- *                                    `dw start` that this Bridge hands the rules of a walkthrough over (issue 101)
+ * - `bridge/state.json`    mod → HUD, dw  `{ busy, turnId, stopped, sessionId, at, tools, rules, root }`; `rules: true`
+ *                                    tells `dw start` that this Bridge hands the rules of a walkthrough over (issue 101),
+ *                                    `root` from which version's folder (issue 223)
  * - `bridge/rules.json`    mod → dw   the last hand-over of the rules: `{ session, state, at, why, files, missing, row, root }`
  *                                    (rulesRecord.ts keeps it for `dw rules` and `dw start`)
  * - `bridge/inbox.jsonl`   HUD → mod  `{"at": ms, "text": "..."}` lines typed in the HUD's message box, and `{"at": ms, "text": "...", "card": true}`
@@ -557,6 +558,9 @@ async function writeState($: EngineInterface) {
     // Tells `dw start` that this Bridge hands the rules of a walkthrough to the agent (issue 101): a session that
     // loaded the plugin before that answers without it, and dw start then says what to do
     rules: true,
+    // The folder this Bridge was loaded from: rules that another version's folder handed over are not in force (issue
+    // 223), and the agent can call either version's `dw`
+    root: $.plugin.root,
   }
   await $.fs.write((await paths($)).state, JSON.stringify(state))
 }

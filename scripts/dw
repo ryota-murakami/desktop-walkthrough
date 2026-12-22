@@ -8824,7 +8824,7 @@ cmd_rules() {
 # dw start's line about the rules: who gives them to the agent, and when.
 # $1 = "connected" when a bridge of this session answers, $2 = the session's id.
 rules_line() {
-  local bridge="$1" sid="$2" count names root
+  local bridge="$1" sid="$2" count names
   [ -f "$SKILL_DIR/scripts/rules" ] || { echo "rules:    the list of rule files is missing ($SKILL_DIR/scripts/rules): dw doctor"; return 0; }
   count=$(rules_list | awk 'END { print NR }')
   names=$(rules_list | cut -f1 | paste -sd, - | sed 's/,/, /g')
@@ -8833,11 +8833,11 @@ rules_line() {
   # A Bridge loaded before this feature can answer without delivering rules.
   elif ! jq -e '.rules == true' "$BRIDGE/state.json" >/dev/null 2>&1; then
     echo "rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $names"
-  # Rules that another version's folder handed over do not count: the Bridge hands over the ones of its own (recordOf in
-  # hooks/rulesRecord.ts, issue 223). A record from before issue 223 names no folder
-  elif [ -n "$sid" ] &&
-    root=$(jq -er --arg sid "$sid" 'select(.session == $sid and .state == "in force") | .root // ""' "$BRIDGE/rules.json" 2>/dev/null) &&
-    { [ -z "$root" ] || [ "$root" -ef "$SKILL_DIR" ]; }; then
+  # Rules that the folder of another version than the Bridge's handed over do not count: the Bridge hands its own over
+  # (recordOf in hooks/rulesRecord.ts, issue 223). This dw's folder says nothing: after /reload-plugins the agent can
+  # still call the older version's. A record from before issue 223 names no folder
+  elif [ -n "$sid" ] && jq -e --arg sid "$sid" --slurpfile bridge "$BRIDGE/state.json" \
+    'select(.session == $sid and .state == "in force") | (.root // $bridge[0].root) == $bridge[0].root' "$BRIDGE/rules.json" >/dev/null 2>&1; then
     echo "rules:    in your conversation since $(date -r "$(jq -r '(.at // 0) / 1000 | floor' "$BRIDGE/rules.json")" '+%H:%M') ($count files): the plugin handed them to you"
   else
     echo "rules:    the plugin hands them to you with its next message ($count files): start nothing that acts in this call"

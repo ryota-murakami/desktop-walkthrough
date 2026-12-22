@@ -14589,11 +14589,12 @@ echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
 #   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
 #   no_claim=that a bridge hands the rules over (hooks/register.test.ts)
-# The stand-in of a bridge that hands the rules over: as bridge_answers, with the word its bridge/state.json carries
+# The stand-in of a bridge that hands the rules over: as bridge_answers, with the word and the folder its
+# bridge/state.json carries. The record of rules_held is from before issue 223: it names no folder and counts
 bridge_hands_rules() {
   local sid="$1"
   shift
-  sleep() { printf '{"sessionId":"%s","rules":true}' "$sid" > "$BRIDGE/state.json"; }
+  sleep() { printf '{"sessionId":"%s","rules":true,"root":"/p/desktop-walkthrough/0.21.2"}' "$sid" > "$BRIDGE/state.json"; }
   "$@"
 }
 # Arrange
