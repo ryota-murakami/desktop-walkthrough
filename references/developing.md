@@ -60,6 +60,8 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 
 Everything the three parts say to each other goes through small files in the state folder. A new signal is a new file: name its path in `hud/HUD.swift` (or the surface's own file) with who writes it and what it means, and list it in the header of `hooks/register.ts` when the bridge reads or writes it.
 
+Only the session that owns a walkthrough can change it (issue 185): `refuse_another_session` in `scripts/dw` ends a call of another Claude Code session with exit 2 before anything runs. Another session can always run what only reads (`doctor`, `rules`, `records`, `timing`, `handout`, `windows`, `shot`, `record` and `effort` with no word after them, `explain --progress`, `debug status`) and what starts a walkthrough (`go`, `start`, `resume`, `build`). Once the owner's Claude Code has quit, it can also run `end`, `clear`, `debug end` and `note --clear`; the session that `/clear` starts in the owner's own Claude Code can do so at once. A call with no session id (Terminal) is refused only its `--then`. A new command is refused to another session until that function lists it as one that only reads.
+
 ## Editing the manual
 
 `SKILL.md` covers startup and the steps of a walkthrough. The Bridge sends the files in `scripts/rules` as one message after `dw go`, `dw start` or `dw resume` and again after compaction. See `hooks/rules.ts`, `hooks/register.ts` and `hooks/rulesRecord.ts`. Add each new guide to `scripts/rules`. Keep directions to read files out of `SKILL.md`. The check `rules_reach_the_agent` enforces both rules. This file and `references/incidents.md` stay outside the list. Run `scripts/dw` without arguments to list commands and flags.
