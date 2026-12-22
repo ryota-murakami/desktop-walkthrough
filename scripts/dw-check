@@ -11560,7 +11560,7 @@ explain_code_cases_worktrees() {
 # branch that moved on, a folder that took another branch, the clone, twins, a bare repository and an unborn branch
 explain_code_cases_checkouts() {
   local ws="$cw/forms/checkouts" task="$cw/elsewhere/co-task" stacked="$cw/elsewhere/co-stacked" twin="$cw/elsewhere/co-twin" unborn="$cw/elsewhere/co-unborn"
-  local base first second top onmain rows here t s w asked u twice nested
+  local base first second top onmain rows here t s w asked u twice nested late
   # The rows of worktrees.tsv for a commit, as "<folder's name> <what it has checked out>", one after the other
   rows_for() { awk -F '\t' -v key="acme/shop@$1" '$1 == key { n = split($2, part, "/"); printf "%s %s; ", part[n], $3 }' "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null; }
   commit_in() { printf '%s\n' "$2" >> "$1/src/$2.ts"; gitx -C "$1" add "src/$2.ts"; gitx -C "$1" commit -q -m "$2"; gitx -C "$1" rev-parse HEAD; }
@@ -11625,7 +11625,8 @@ explain_code_cases_checkouts() {
   #   the row names, when dw lists again for a link at another commit (the first Note's link keeps its worktree once the branch
   #   has a second commit), also after the commit was amended away; the row goes once the folder has another branch checked out,
   #   and comes back once the folder is on its branch again and a text links that commit, though its code is kept already;
-  #   git is asked nothing more for the rows that stay; after the four listings each row stands in the table once;
+  #   git is asked nothing more for the rows that stay, nor for that row once the time for code reads is over; after the four
+  #   listings each row stands in the table once;
   #   fails_when=each listing leaves rows for the commits checked out then, and the first Note's link loses its worktree; or a
   #   row stays when its folder has moved to another branch, and the link opens that branch's version of the file; or dw lists
   #   only when it reads code, and the link of a kept file opens the clone's version for the rest of the walkthrough; or a listing
@@ -11656,15 +11657,40 @@ explain_code_cases_checkouts() {
   # folder is at that commit now, so each worktree whose branch holds it has a row
   gitx -C "$task" checkout -q task
   link_at "$second"
+  : > "$cw/git-calls"
+  CODE_DEADLINE=1 dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  late="$(rows_for "$second")$(lines_of "$cw/git-calls")"
   dw_in "$ws/app" explain_code 1 "$cw/page.md"
   u=$(rows_for "$second")
   gitx -C "$task" checkout -q elsewhere
   # Assert
   if [ "$t" = "co-task refs/heads/task; " ] && [ "$s" = "co-task refs/heads/task; / co-task refs/heads/task; / 0/ co-task refs/heads/task; " ] && [ "$w" = "" ] \
-    && [ "$twice" = "" ] && [ "$u" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ]; then
+    && [ "$twice" = "" ] && [ "$u" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ] && [ "$late" = 0 ]; then
     pass "a commit's row stays while its folder is on the branch the row names, also after an amend, goes once the folder has another branch, and is back with the branch"
   else
-    fail "rows over time: at first [$t]; after two more commits and an amend [$s]; after another branch [$w]; back on the branch, with the code kept [$u]; rows written twice [$twice]"
+    fail "rows over time: at first [$t]; after two more commits and an amend [$s]; after another branch [$w]; back on the branch, with the code kept [$u], and with no time left (rows, git calls) [$late]; rows written twice [$twice]"
+  fi
+
+  # Value: protects=issue 216: a link whose code GitHub gave, as dw knew no clone then, gets the row of its worktree in the run
+  #   that finds the clone for another link, wherever that one stands in the text;
+  #   fails_when=dw looks for the kept links' checkouts before the run read its files: the row comes with the next Note or page
+  #   alone, and until then a click opens GitHub; why_new=the case above has the clone remembered from its first listing;
+  #   seam=as above; gh answers from a file; no_claim=none beyond protects
+  fresh_state
+  mkdir -p "$cw/gh-root/acme/shop/$second/src"
+  printf 'from github\n' > "$cw/gh-root/acme/shop/$second/src/a.ts"
+  link_at "$second"
+  dw_in "$cw/empty" explain_code 1 "$cw/page.md"
+  t="$(index_field "acme/shop@$second:src/a.ts" source) $(rows_for "$second")"
+  gitx -C "$task" checkout -q task
+  link_page "$cw/page.md" "https://github.com/acme/shop/blob/$second/src/a.ts#L1" "https://github.com/acme/shop/blob/$top/src/top.ts#L1"
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  gitx -C "$task" checkout -q elsewhere
+  rm -rf "$cw/gh-root/acme/shop/$second"
+  if [ "$t" = "gh " ] && [ "$(rows_for "$second")" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ]; then
+    pass "a link whose code came from GitHub gets its worktrees in the run that finds the clone"
+  else
+    fail "rows of a link kept from GitHub: at first [$t], once another link found the clone [$(rows_for "$second")]"
   fi
 
   # Value: protects=issue 216 and 217: of worktrees at one commit each has a row, in git's order, with the one dw runs in first
