@@ -6,11 +6,11 @@ Narrated macOS desktop walkthrough plugin for Claude Code that operates real app
 
 ## Install
 
-In Terminal, install the plugin from GitHub and turn on auto-update for its marketplace:
+In Terminal, install the plugin from GitHub and turn on auto-update for its marketplace. If Claude Code reads the plugin from a folder now (`claude plugin list --json` prints `readFromFolder`), run `claude plugin marketplace remove desktop-walkthrough` first.
 
 ```sh
 claude plugin install desktop-walkthrough --marketplace https://github.com/ryota-murakami/desktop-walkthrough.git
-bash -c 's=~/.claude/settings.json; m=".extraKnownMarketplaces[\"desktop-walkthrough\"]"; cp -p "$s" "$s.new" && jq -e "select($m.source) | $m.autoUpdate = true" "$s" > "$s.new" && mv "$s.new" "$s" || { rm -f "$s.new"; echo "auto-update was not turned on" >&2; exit 1; }'
+bash -c 's=~/.claude/settings.json; m=".extraKnownMarketplaces[\"desktop-walkthrough\"]"; cp -p "$s" "$s.new" && jq -e "select($m.source.source == \"git\") | $m.autoUpdate = true" "$s" > "$s.new" && mv "$s.new" "$s" || { rm -f "$s.new"; echo "auto-update was not turned on" >&2; exit 1; }'
 ```
 
 A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/desktop-walkthrough:desktop-walkthrough` with the task.

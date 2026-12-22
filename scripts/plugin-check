@@ -369,8 +369,8 @@ settings_line() {
 
 # Value: protects=issue 223: the last line of README.md's Install turns auto-update on in the shell Terminal opens (fish)
 #   and in zsh and bash, and ends with 0 only then; the settings file is replaced whole or not at all;
-#   fails_when=it ends with 0 when jq cannot read the file, there is none, or the marketplace is not in it (its install
-#   failed), so auto-update stays off without a word; the file is written in place, loses its other settings or a file
+#   fails_when=it ends with 0 when jq cannot read the file, there is none, or GitHub's marketplace is not in it (its
+#   install failed, over one that reads a folder for example), so nothing arrives without a word; the file is written in place, loses its other settings or a file
 #   is left beside it; or a shell of the three cannot run it;
 #   why_new=the Install below runs both commands in bash, where each works; seam=settings files of the case's own in a
 #   scratch home; no_claim=what Claude Code does with the setting, and a shell that is not on this machine
@@ -383,10 +383,11 @@ for shell in bash zsh fish; do
   unreadable=$(settings_line "$shell" "// a comment
 $registered")
   not_installed=$(settings_line "$shell" '{"model": "haiku"}')
+  reads_a_folder=$(settings_line "$shell" '{"extraKnownMarketplaces": {"desktop-walkthrough": {"source": {"source": "directory"}}}}')
   no_file=$(settings_line "$shell")
   [ "$turned_on" = "0 true changed settings.json" ] && [ "$kept" = "haiku 600" ] && [ "$unreadable" = "1  same settings.json" ] &&
-    [ "$not_installed" = "1 null same settings.json" ] && [ "$no_file" = "1  changed " ] ||
-    line_failures="$line_failures / $shell: turned on '$turned_on' and kept '$kept', a file jq cannot read '$unreadable', no marketplace '$not_installed', no file '$no_file'"
+    [ "$not_installed" = "1 null same settings.json" ] && [ "$reads_a_folder" = "$not_installed" ] && [ "$no_file" = "1  changed " ] ||
+    line_failures="$line_failures / $shell: turned on '$turned_on' and kept '$kept', a file jq cannot read '$unreadable', no marketplace '$not_installed', one that reads a folder '$reads_a_folder', no file '$no_file'"
 done
 if [ -z "$line_failures" ]; then
   pass "README.md's settings line turns auto-update on, or fails and leaves the settings as they were"
@@ -800,6 +801,26 @@ if [ "$code" = 1 ] && ! grep -q waiting <<< "$out" && grep -q "references/this-m
   pass "plugin-update names the files of a copy that was changed by hand, and its Fix brings main's back"
 else
   fail "plugin-update on a changed copy (exit $code): $out; its Fix '$by_hand': $(tail -n 1 "$scratch/by-hand.out"); after it (exit $fixed_code): $fixed"
+fi
+
+# Value: protects=issue 223: a merge that only takes a file away is a change too: the copy that still has the file does not
+#   pass for main, and the raised version brings a folder without it;
+#   fails_when=plugin-update compares only the files that main has, and ends with 0 before the version is raised;
+#   why_new=in the cases above each merge adds or changes a file; seam=a merge on the bare repository, and a wait of 5 s in
+#   place of 5 minutes; no_claim=a file that somebody put into the copy by hand
+git -C "$other" fetch -q origin && git -C "$other" checkout -q -B main origin/main && git -C "$other" checkout -q -b remove-late &&
+  git -C "$other" rm -q late.ts && git -C "$other" commit -qm "Remove late.ts" && git -C "$other" checkout -q main &&
+  git -C "$other" merge -q --no-ff -m "Merge pull request: remove-late" remove-late && git -C "$other" push -q origin main
+early=$(in_home DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
+early_code=$?
+plugin_version --push
+new="$cache/$(main_version)"
+out=$(in_home DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1)
+code=$?
+if [ "$early_code" = 1 ] && grep -q "Fix: .*scripts/plugin-version --push" <<< "$early" && [ "$code" = 0 ] && [ ! -e "$new/late.ts" ] && holds_main "$new"; then
+  pass "plugin-update sees a merge that only takes a file away"
+else
+  fail "plugin-update after a merge that removes late.ts (exit $early_code): $early; after the raise (exit $code): $out"
 fi
 
 # Value: protects=issue 223: plugin-update ends within DW_PLUGIN_WAIT whichever of its steps gets no answer, and says
