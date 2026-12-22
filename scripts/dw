@@ -430,7 +430,7 @@ timing_page_shown() {
   rm -f "$TIMING/pages/$build" "$TIMING/pages/$build.in"
   [ "$place" = front ] && [ -n "$at" ] || return 0
   [ -n "$handed" ] && timing_mark hud.page "" "$handed"
-  timing_mark dw.page "$([ "$status" = 0 ] && echo front || echo 'front problem')" "$at"
+  timing_mark dw.page "$([ "$status" = 1 ] && echo 'front problem' || echo front)" "$at"
 }
 
 # Start the log of the walkthrough GEN that began at BEGAN (ms) and is owned by the session SID. Called by
