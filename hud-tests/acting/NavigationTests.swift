@@ -33,9 +33,14 @@ extension ActingCheck {
         views(window.contentView).compactMap { ($0 as? NSTextField)?.stringValue }
     }
 
+    /// The HUD's own web view in a surface, nil while the surface shows none.
+    private func webView(_ window: NSWindow) -> WKWebView? {
+        views(window.contentView).lazy.compactMap { $0 as? WKWebView }.first
+    }
+
     /// Read the DOM after WebKit has processed a page change, in the HUD's own WKWebView.
     private func page(_ window: NSWindow, _ expression: String) -> String {
-        guard let view = views(window.contentView).first(where: { $0 is WKWebView }) as? WKWebView else { return "no page" }
+        guard let view = webView(window) else { return "no page" }
         var answer: String?
         view.evaluateJavaScript("String(\(expression))") { value, _ in answer = value as? String ?? "script error" }
         reach(within: pageLimit) { answer != nil }
@@ -176,7 +181,8 @@ extension ActingCheck {
             publish("\(folder)/1.html", html)
             let broken = "<script>window.marked={parse:()=>'<pre><code class=\"language-mermaid\">bad graph</code></pre>'}</script>"
             publish("\(folder)/2.html", html.replacingOccurrences(of: "</head>", with: broken + "</head>"))
-            publish("\(folder)/3.html", "<!doctype html><body>保存</body>")
+            // Without its charset WebKit reads the page as windows-1252, and its text never matches
+            publish("\(folder)/3.html", "<!doctype html><meta charset=\"utf-8\"><body>保存</body>")
             publish(explainIndexPath, #"{"current":1,"pages":[{"n":1,"title":"注文履歴","file":"pages/1.html"},{"n":2,"title":"処理の流れ","file":"pages/2.html"},{"n":3,"title":"保存","file":"pages/3.html"}]}"#)
             settings.set("explain.visible", 1)
             // Act and Assert
@@ -192,11 +198,13 @@ extension ActingCheck {
             hud.explainer.show(3)
             expect.equal(labels(panel).contains("3/3"), true, "last page")
             // Hold the real page hint longer than a local WebKit navigation. Its commit cannot be delayed.
-            _ = reach(within: pageLimit) { self.page(panel, "document.body.innerText") == "保存" }
+            // The end of a navigation ends the hint, so page 3 finishes before the case starts a hint of its own
+            expect.equal(reach(within: pageLimit) { self.page(panel, "document.body.innerText") == "保存" }, true, "last page's text")
+            expect.equal(reach(within: pageLimit) { self.webView(panel)?.isLoading == false }, true, "last page finished")
             _ = page(panel, "document.body.innerText=''")
             hud.explainer.loading.start()
-            spin(0.35)
-            expect.equal(labels(panel).contains("読み込み中…"), true, "load state")
+            // Due after 0.3 s, it came up to 1.1 s after the start on a hosted Mac, which runs the HUD's timers late
+            expect.equal(reach { self.labels(panel).contains("読み込み中…") }, true, "load state")
             hud.explainer.loading.end()
             expect.equal(next?.isEnabled, false, "no fourth page")
             hud.explainer.setProgress(read: 2, total: 2, animated: false)
