@@ -24,7 +24,7 @@
   font-weight: bold;
 }
 
-/* Running marker: visible 600 ms, blank 600 ms. Without motion it is steady and white */
+/* Running marker: visible 600 ms, blank 600 ms */
 .tool-running > .marker {
   animation: tool-blink 1.2s steps(1, end) infinite;
 }

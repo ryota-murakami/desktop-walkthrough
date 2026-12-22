@@ -7,6 +7,7 @@
 // - a copy with scripts/rules: the rules message its Bridge hands over after dw start (SKILL.md and every rule
 //   file of the list, whole), built by the copy's own hooks/rules.ts. It has no tool.
 //   A question marked "before_start" is about what happens before dw start: it gets SKILL.md alone.
+//   A copy from before issue 165 (its list gives a file to one host) is refused: its own evaluator grades it.
 // - a copy without scripts/rules (the manual before issue 101): SKILL.md, references/ and GLOSSARY.md as files,
 //   and tools to read them: it chooses what to read, as an agent then had to.
 //
@@ -152,7 +153,19 @@ async function handedTexts(skillDir) {
   } catch (error) {
     throw new Error(`${skillDir}/hooks/rules.ts could not be loaded (it takes a Node that runs TypeScript: 22.18, 23.6 or newer)`, { cause: error })
   }
-  const list = rules.parseRulesList(readFileSync(path.join(skillDir, 'scripts/rules'), 'utf8'))
+  const listed = readFileSync(path.join(skillDir, 'scripts/rules'), 'utf8')
+  // A checkout from before issue 165 gives a file to one host: a third word on its line, which its rulesFor reads.
+  // This evaluator knows no host and would hand that file to every question: that checkout's own evaluator grades it
+  const perHost = listed.split('\n').some((line) => line.replace(/#.*$/, '').trim().split(/\s+/).length > 2)
+  if (perHost || typeof rules.rulesFor === 'function') {
+    console.error(
+      `${skillDir} is a checkout from before issue 165: its scripts/rules gives a rule file to one host, and this ` +
+        'evaluator knows no host. Grade it with its own evaluator, one --task for each question this checkout still ' +
+        `asks: node ${path.join(skillDir, 'scripts/skill-eval.mjs')} run <label> ${skillDir} --out <dir> --task <id>`,
+    )
+    process.exit(1)
+  }
+  const list = rules.parseRulesList(listed)
   const message = rules.rulesMessage(list.map((file) => {
     const at = rules.rulePath(file, skillDir, os.homedir())
     return { file, text: existsSync(at) ? readFileSync(at, 'utf8') : undefined }

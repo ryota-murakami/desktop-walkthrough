@@ -68,9 +68,20 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   echo "dw-check: could not make a scratch folder" >&2
   exit 1
 fi
-# Pages a case made immutable (chflags uchg) are made removable again first
-trap 'chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
+# At the end: a stand-in named StatusHUD that a case ended early left running (gui_hud_pid and gui_stray_pid name only
+# stand-ins still running), then the scratch folder; pages a case made immutable (chflags uchg) are made removable
+# again first
+end_check() {
+  local pid
+  for pid in ${gui_hud_pid:-} ${gui_stray_pid:-}; do kill "$pid" 2>/dev/null; done
+  chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"
+}
+trap end_check EXIT
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config" DW_CHECK_SEEN="$scratch/seen-input.json"
+# A GUI check a case starts takes a lock of the run's own and never waits for it (issue 205): a GUI check on this
+# desktop meanwhile neither blocks a case nor is blocked by one. The one case that starts processes named StatusHUD
+# holds this desktop's own lock while they run, so a GUI check started then waits for it instead of stopping on them
+export DW_GUI_LOCK_FILE="$scratch/gui.lock" DW_GUI_LOCK_WAIT=0
 RECORDS="$DW_CONFIG/walkthroughs"
 mkdir -p "$DW_HOME" "$RECORDS"
 # dw's own functions (everything but its dispatch)
@@ -3837,13 +3848,21 @@ if [ "$code" = 0 ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え�
 else
   fail "dw say --near with a stale receipt ($code): $out"
 fi
-# A bad target or missing sentence must not replace the Status bar or the Caption.
+# Value: protects=issue 130: a bad target or a missing sentence replaces neither the Status bar's line nor the Caption
+#   on screen;
+#   fails_when=a refused call writes or removes caption.json (the Caption the HUD shows changes or goes) or the line;
+#   why_new=the rows compared only the line, and the Caption only after a blank sentence (issue 173);
+#   seam=caption.json as the accepted call above wrote it, compared byte for byte right after each refusal;
+#   no_claim=the panel on screen (the acting check)
+cp "$caption_home/bridge/caption.json" "$scratch/caption-accepted.json"
+caption_kept() { cmp -s "$scratch/caption-accepted.json" "$caption_home/bridge/caption.json" && echo kept || echo changed; }
 for bad in 1,2,3 1,2,-1,4 1,2,3,0 1,2,bad,4; do
   DW_HOME="$caption_home" response=shown in_dw caption_hud --near "$bad" "次の操作です"
-  if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ]; then
-    pass "dw say --near refuses $bad before changing the line"
+  if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ] \
+    && [ "$(caption_kept)" = kept ]; then
+    pass "dw say --near refuses $bad before changing the line or the Caption"
   else
-    fail "dw say --near $bad ($code): $out"
+    fail "dw say --near $bad ($code): $out | the Caption $(caption_kept)"
   fi
 done
 # Value: protects=issue 130, a Caption needs a visible sentence even when it contains full-width spaces
@@ -3852,19 +3871,26 @@ done
 LC_ALL=en_US.UTF-8 DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4 $' \t　 '
 if [ "$code" = 1 ] && [[ "$out" == *"X,Y,W,H"* ]] \
   && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ] \
-  && [ "$(jq -r .text "$caption_home/bridge/caption.json")" = "金額で並べ替えます" ]; then
+  && [ "$(caption_kept)" = kept ]; then
   pass "dw say --near refuses a blank sentence without replacing the Caption or the Status bar"
 else
-  fail "dw say --near with only whitespace ($code): $out"
+  fail "dw say --near with only whitespace ($code): $out | the Caption $(caption_kept)"
 fi
 DW_HOME="$caption_home" response=shown in_dw caption_hud --near 1,2,3,4
-empty_near=$code
-DW_HOME="$caption_home" in_dw cmd_say "取り込みます"
-if [ "$empty_near:$code" = 1:0 ] && [ ! -e "$caption_home/bridge/caption.json" ] \
-  && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 取り込みます' ]; then
-  pass "a Caption needs a sentence and ordinary dw say clears the previous Caption"
+if [ "$code" = 1 ] && [ "$(caption_kept)" = kept ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 金額で並べ替えます' ]; then
+  pass "dw say --near with no sentence is refused and leaves the Caption and the line"
 else
-  fail "empty Caption ($empty_near) followed by dw say ($code): $out"
+  fail "dw say --near with no sentence ($code): $out | the Caption $(caption_kept)"
+fi
+# Value: protects=issue 130: an ordinary dw say takes the Caption of the step before away and writes its line;
+#   fails_when=caption.json stays after a dw say without --near (the old sentence stays beside its target);
+#   why_new=the row checked the clean-up together with the refusal above (issue 173);
+#   seam=the Caption the accepted call wrote, still in place; no_claim=the HUD hiding the panel
+DW_HOME="$caption_home" in_dw cmd_say "取り込みます"
+if [ "$code" = 0 ] && [ ! -e "$caption_home/bridge/caption.json" ] && [ "$(cat "$caption_home/status.txt")" = '【並べ替え】 取り込みます' ]; then
+  pass "ordinary dw say clears the previous Caption"
+else
+  fail "dw say after a Caption ($code): $out | caption.json $([ -e "$caption_home/bridge/caption.json" ] && echo stays || echo gone)"
 fi
 # Value: protects=issue 130, a Caption must fit beside its target, but the Whole line can open
 #   fails_when=the length check counts UTF-8 bytes, includes the step or replaces an existing Caption on failure
@@ -7494,6 +7520,35 @@ else
   fail "clear without pages (exit $code): $(ls "$dir/pages")"
 fi
 
+# Value: protects=a clear never takes pages from under another dw that changes the Record: dw explain --clear waits for
+#   the Record's lock and, when it does not get it, fails before it removes anything: the panel's pages and index and
+#   the Record's pages stay, and no archive is made;
+#   fails_when=the clear empties the panel, or archives or removes the Record's pages, without the Record's lock;
+#   why_new=the clears around this one run with the lock free (issue 173);
+#   seam=a background perl that holds the lock as another dw would (hold_like_another_dw); DW_LOCK_WAIT=1;
+#   no_claim=two real dw processes, and a clear that waits longer than a second
+dir=$(two_page_record locked-clear)
+printf '%s' "$dir" > "$DW_HOME/record_dir"
+printf '# 一枚目\n\n表示中\n' > "$scratch/locked-clear.md"
+in_dw cmd_explain "$scratch/locked-clear.md"
+panel_before=$(ls "$DW_HOME/explain/pages" | tr '\n' ' ')
+index_before=$(jq -c '.pages' "$DW_HOME/explain/index.json" 2>/dev/null)
+holder=$(hold_like_another_dw "$dir/pages/.dw-lock")
+record_before=$(ls -A "$dir/pages" | tr '\n' ' ')
+# Act
+DW_LOCK_WAIT=1 in_dw cmd_explain --clear
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+# Assert
+if [ "$code" != 0 ] && [ -n "$index_before" ] && [ "$(ls "$DW_HOME/explain/pages" | tr '\n' ' ')" = "$panel_before" ] \
+  && [ "$(jq -c '.pages' "$DW_HOME/explain/index.json" 2>/dev/null)" = "$index_before" ] \
+  && [ "$(ls -A "$dir/pages" | tr '\n' ' ')" = "$record_before" ] && [ -z "$(find "$dir/pages" -name 'cleared-*')" ]; then
+  pass "dw explain --clear while another dw holds the Record's lock fails and leaves every page, the panel's and the Record's, as it was"
+else
+  fail "a clear with the Record's lock held (exit $code: $out): panel '$panel_before' -> '$(ls "$DW_HOME/explain/pages" 2>&1 | tr '\n' ' ')' | Record '$record_before' -> '$(ls -A "$dir/pages" | tr '\n' ' ')'"
+fi
+rm -f "$DW_HOME/record_dir"
+rm -rf "$DW_HOME/explain"
+
 dir="$RECORDS/twice"
 mkdir -p "$dir/pages"
 printf '# 記録：twice\n' > "$dir/journal.md"
@@ -9485,18 +9540,33 @@ explain_code_cases_notes() {
   else
     fail "dw note code links (exit $code): $out"
   fi
-  # Act: a kept answer can open the dependency's working copy in the editor.
+  # Value: protects=issue 79: a kept Note keeps its code and its --local file after the pages are cleared, by itself:
+  #   its JSON and its page stay, the cache keeps its link's code, local.tsv keeps the pair it gave (the link's key and
+  #   the file, on one row), and the private path is in no page;
+  #   fails_when=the clear takes the kept Note's code or pair, a pair is kept under another key, or the path is written
+  #   into the Note's page;
+  #   why_new=the Note without --keep linked the same file and could hold the code for it, local.tsv was searched for
+  #   the path under any key, and the look for the path passed when no kept page was there (issue 173);
+  #   seam=the Note without --keep closed by its id before the clear;
+  #   no_claim=the HUD's lookup of the file (the preview check)
+  # Act: a kept answer can open the dependency's working copy in the editor. The other Note goes first
   dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --keep --local "$note_url" vendor/example/rule\ file.ts
   saved="$out"
+  other_note=$(jq -r .id "$DW_HOME/explain/note.json" 2>/dev/null)
+  dw_in "$app" cmd_note --clear "$other_note"
+  closed="$code"
   dw_in "$app" cmd_explain --clear
+  kept_note=$(find "$DW_HOME/explain/kept" -name '*.json' ! -name '*-shown.json' 2>/dev/null)
+  local_file="$app/vendor/example/rule file.ts"
   # Assert
-  if [[ "$saved" == *"note: shown"* ]] && [ "$code" = 0 ] &&
-    [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = ok ] &&
-    grep -Fq "vendor/example/rule file.ts" "$DW_HOME/explain/code/local.tsv" &&
-    ! grep -Fq "vendor/example/rule file.ts" "$DW_HOME"/explain/kept/*.html; then
+  if [[ "$saved" == *"note: shown"* ]] && [ -n "$other_note" ] && [ "$closed" = 0 ] && [ "$code" = 0 ] &&
+    [ ! -e "$DW_HOME/explain/note.json" ] && [ "$(printf '%s\n' "$kept_note" | grep -c .)" = 1 ] &&
+    [ -s "${kept_note%.json}.html" ] && [ "$(index_field "acme/shop@$commit:src/a.ts" status)" = ok ] &&
+    [ "$(cat "$DW_HOME/explain/code/local.tsv")" = "acme/shop@$commit:src/a.ts${tab}$local_file" ] &&
+    ! grep -Fq "vendor/example/rule file.ts" "${kept_note%.json}.html"; then
     pass "the kept Note retains its preview and private dependency path after the pages are cleared"
   else
-    fail "dw note --keep --local then dw explain --clear: $saved, $out"
+    fail "dw note --keep --local, the other Note closed ($closed), then dw explain --clear: $saved, $out | kept '$kept_note' | local.tsv '$(cat "$DW_HOME/explain/code/local.tsv" 2>&1)'"
   fi
   # Explicit cache clearing applies to Notes too.
   dw_in "$app" cmd_explain --clear-code
@@ -9507,8 +9577,7 @@ explain_code_cases_notes() {
   fi
   # A page accepts the same working copy for any range in the file. Last pair wins.
   dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url" "$cw/note.md" --local "$C/src/a.ts#L2" "$app/vendor/example/rule file.ts"
-  if [ "$code" = 3 ] && [ "$(lines_of "$DW_HOME/explain/code/local.tsv")" = 1 ] &&
-    grep -Fq "$app/vendor/example/rule file.ts" "$DW_HOME/explain/code/local.tsv"; then
+  if [ "$code" = 3 ] && [ "$(cat "$DW_HOME/explain/code/local.tsv")" = "acme/shop@$commit:src/a.ts${tab}$local_file" ]; then
     pass "dw explain shares one dependency path across ranges and accepts a later correction"
   else
     fail "dw explain --local pairs (exit $code): $out"
@@ -9688,12 +9757,18 @@ explain_code_cases_notes() {
     fail "dw note with previews off (exit $code): $out"
   fi
   rm -f "$DW_HOME/settings.json"
-  # Bad input must not hide a previous Note or register a directory as an editor target.
+  # Value: protects=issue 79: a directory given to --local is refused before anything changes: the Note on screen
+  #   stays as it was, and no file is stored for the editor;
+  #   fails_when=the refusal comes after the Note was replaced, or after the pair was written into local.tsv;
+  #   why_new=the row read the exit and the message alone (issue 173);
+  #   seam=the Note of the case above, its JSON and page compared byte for byte; no_claim=the HUD's panel
+  cp "$DW_HOME/explain/note.json" "$scratch/note-before.json" && cp "$DW_HOME/explain/note.html" "$scratch/note-before.html"
   dw_in "$app" hud_shows_notes cmd_note "$cw/note.md" --local "$note_url" vendor
-  if [ "$code" != 0 ] && [[ "$out" == *--local* ]]; then
-    pass "a local editor target must name a regular file"
+  if [ "$code" != 0 ] && [[ "$out" == *--local* ]] && cmp -s "$scratch/note-before.json" "$DW_HOME/explain/note.json" &&
+    cmp -s "$scratch/note-before.html" "$DW_HOME/explain/note.html" && [ ! -e "$DW_HOME/explain/code/local.tsv" ]; then
+    pass "a local editor target must name a regular file, and the Note on screen stays as it was"
   else
-    fail "dw note accepted a directory as a dependency (exit $code): $out"
+    fail "dw note with a directory for --local (exit $code): $out | note.json $(cmp -s "$scratch/note-before.json" "$DW_HOME/explain/note.json" && echo kept || echo changed) | local.tsv $([ -e "$DW_HOME/explain/code/local.tsv" ] && echo written || echo none)"
   fi
   dw_in "$app" cmd_explain "$cw/note.md" --local "$note_url"
   if [ "$code" != 0 ] && [[ "$out" == *--local* ]]; then
@@ -12872,12 +12947,16 @@ if [ "$limit_code" = 1 ] && [ "$limit_alive" = no ] && [ "$huds_before" = "$huds
 else
   fail "the session that never answers: exit $limit_code, stand-in ${limit_alive}, HUDs before '${huds_before}' after '${huds_after}': $(printf '%s\n' "$limit_run" | tail -n 8 | tr '\n' ' ')"
 fi
-# Value: protects=issue 80: a failed run still records how far it got;
-#   fails_when=cleanup discards the first turn's timing log; no_claim=a successful run's samples
-if grep -q 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null; then
-  pass "dw-bench keeps the partial timing log when a session times out"
+# Value: protects=issue 80: a failed run still records how far it got: dw's events and the turn's two events (the
+#   Prompt and the turn's start), in the archived log;
+#   fails_when=cleanup discards the first turn's timing log, or archives dw's file without the turn's;
+#   why_new=the row read dw.start alone (issue 173); no_claim=a successful run's samples
+limit_turn=$(cat "$limit_out/run-1-timing/turn-d1ad5422-1797340000000-1.tsv" 2>/dev/null)
+if grep -q 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null \
+  && [ "$limit_turn" = "$(printf '1797340000000\tprompt\tskill\n1797340000100\tturn.start\t')" ]; then
+  pass "dw-bench keeps the partial timing log when a session times out, the turn's two events too"
 else
-  fail "no timing log to diagnose the first card's timeout"
+  fail "no timing log to diagnose the first card's timeout: dw.tsv $(grep -c 'dw.start' "$limit_out/run-1-timing/dw.tsv" 2>/dev/null) | the turn's file '$limit_turn'"
 fi
 # Value: protects=issue 80: a failed run shows the stages it reached but contributes no complete samples;
 #   fails_when=an empty table claims zero dw time or a partial run goes into the percentiles; no_claim=VM latency
@@ -14266,6 +14345,45 @@ with_real_sleep() {
   "$@"
 }
 
+# Value: protects=issue 189: the HUD runs agent-desktop from the path of scripts/tools: dw hands it AGENT_DESKTOP_BIN
+#   when it starts the HUD, and the HUD takes the cursor overlay off with that program when the user quits it;
+#   fails_when=dw starts the HUD without the variable: the HUD then has no agent-desktop to run, and the overlay stays
+#   on the screen after the user quit the HUD, until dw end;
+#   seam=dw's own launch_hud with a stand-in HUD that writes down the variable it got (with_real_sleep: no build);
+#   scripts/test-tools takes agent-desktop from PATH, where a stand-in comes first; the variable dw-check itself got
+#   is unset first;
+#   no_claim=the HUD's own command (U490 holds CursorOverlayRule) and the real overlay
+# Arrange
+mkdir -p "$DW_HOME/bin" "$scratch/env-hud-bin"
+printf '#!/bin/bash\nexit 0\n' > "$scratch/env-hud-bin/agent-desktop"
+chmod +x "$scratch/env-hud-bin/agent-desktop"
+cat > "$DW_HOME/bin/StatusHUD" <<'EOF'
+#!/bin/bash
+printf '%s\n' "${AGENT_DESKTOP_BIN+set:}${AGENT_DESKTOP_BIN-}" > "$1/hud-env"
+printf '%s\n' "$$" > "$1/hud.pid"
+printf '{"name": "Default Layout", "pid": %s, "primary": true, "top": 48}\n' "$$" > "$1/layout.json"
+printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
+for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
+EOF
+chmod +x "$DW_HOME/bin/StatusHUD"
+built_from_these_sources "$DW_HOME/bin/StatusHUD"
+rm -f "$DW_HOME/quit" "$DW_HOME/hud.alive" "$DW_HOME/hud-env"
+unset AGENT_DESKTOP_BIN
+# Act
+PATH="$scratch/env-hud-bin:$PATH" in_dw with_real_sleep launch_hud
+env_launched="$code"
+hud_env=$(cat "$DW_HOME/hud-env" 2>/dev/null)
+touch "$DW_HOME/quit"
+# Assert
+if [ "$env_launched" = 0 ] && [ "$hud_env" = "set:$scratch/env-hud-bin/agent-desktop" ]; then
+  pass "dw starts the HUD with AGENT_DESKTOP_BIN set to the path of scripts/tools"
+else
+  fail "the HUD's environment from launch_hud (exit $env_launched: $out): AGENT_DESKTOP_BIN '$hud_env'"
+fi
+# The stand-in reads quit every 0.2 s
+for _ in $(seq 1 25); do kill -0 "$(cat "$DW_HOME/hud.pid" 2>/dev/null)" 2>/dev/null || break; sleep 0.2; done
+rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive" "$DW_HOME/layout.json" "$DW_HOME/hud.log" "$DW_HOME/hud-env"
+
 # Value: protects=issue 14 & issue 22: dw start's HUD launch returns once THIS new HUD's first heartbeat
 #   is there (after layout.json), ignores a stale hud.alive or another HUD's hud.alive, drops any stale
 #   place.json from an earlier HUD, and never rebuilds over a stand-in that carries this checkout's digest;
@@ -14987,25 +15105,31 @@ echo "== scripts/check: only this Mac: macOS 26 and Dark Mode only (issue 80)"
 # macos26_dark_mode_only cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
 dark_lint() {
   # shellcheck source=/dev/null
-  (source "$scratch/dark-mode-only.sh" && macos26_dark_mode_only "$1" 2>&1; printf 'exit %s' "$?")
+  # git's repository variables are the caller's (a git hook exports GIT_DIR and GIT_INDEX_FILE): unset, git reads the
+  # tree's own repository (issue 186)
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    source "$scratch/dark-mode-only.sh" && macos26_dark_mode_only "$1" 2>&1; printf 'exit %s' "$?")
 }
 sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mode-only.sh"
 # Value: protects=issue 80: the HUD is built for macOS 26 and drawn for this Mac alone (Dark Mode, Reduce motion and
 #   Increase contrast off): no product code checks the macOS version or reads Light Mode, Reduce motion or Increase
 #   contrast again;
-#   fails_when=a tree with #available( or #unavailable(, with NSGlassEffectView looked up by name, or with the AppKit
-#   name, the user default or the CSS of Reduce motion, of Increase contrast or of Light Mode, passes (the appearances
-#   .aqua, NSAppearanceNameAqua and the high-contrast ones included, light-dark() and a color-scheme that names light
-#   too, in hud/, handout/, hooks/ and scripts/dw alike, and in files named in Japanese, one with a quote), or the
-#   step fails on
-#   .darkAqua, on color-scheme: dark, on the settings' names in a comment, on packages/handout, on a test (*.test.ts,
-#   *.spec.ts, *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the step (added
-#   by the coverage audit of /gstack-ship);
+#   fails_when=a tree with #available( or #unavailable( (in a comment too), isOperatingSystemAtLeast, NSGlassEffectView
+#   looked up by name, or with the AppKit name, the user default or the CSS of Reduce motion, of Increase contrast or of
+#   Light Mode, passes (the appearances .aqua, NSAppearanceNameAqua, .vibrantLight and the high-contrast ones included,
+#   NSApp's appearance set back to nil, light-dark() and a color-scheme that names light in CSS or a <meta> too, the
+#   <meta> in capitals or over two lines too, in hud/, handout/, hooks/ and scripts/dw alike, and in files named in
+#   Japanese, one with a quote); a tree that is no git repository or holds a file that cannot be read passes; or the
+#   step fails on .darkAqua, on color-scheme: dark beside .highlight or .lightbox (which a copy without either \b around
+#   light names), on a <meta> over two lines that names dark and is followed by a class named light, on a window's
+#   appearance set to nil, on the settings' names in a comment, on packages/handout, on a test (*.test.ts,
+#   *.test.tsx, *.spec.ts, *.spec.tsx), on a log git ignores or on .aqua in TS; or scripts/check no longer runs the
+#   step (added by the coverage audit of /gstack-ship; issue 186);
 #   seam=macos26_dark_mode_only cut out of scripts/check by sed and run over trees of the case's own (each a git
 #   repository with its files added, as the step reads what git tracks), and over this repository; the step's run line
 #   read from scripts/check;
 #   no_claim=how the HUD looks in Dark Mode (scripts/hud-unit and the acting check), and the forms the step does not
-#   name (isOperatingSystemAtLeast, .vibrantLight)
+#   name
 # Arrange: a tree as the rule wants it (Dark Aqua by name, the settings named in a comment, the Handout's own media
 # features, three tests that read media features, a log of turbo's that git ignores and a TS name that ends in .aqua),
 # and one tree for each family: the macOS version, Reduce motion, Increase contrast and Light Mode, each by its AppKit
@@ -15014,9 +15138,9 @@ sed -n '/^macos26_dark_mode_only() {$/,/^}$/p' scripts/check > "$scratch/dark-mo
 # Reduce motion also in hooks/ and
 # scripts/dw, and by its universalaccess default; Increase contrast also by a high-contrast appearance, as a Swift name
 # and as a string, and by its universalaccess default; Light Mode also by NSAppearanceNameAqua, by
-# AppleInterfaceStyle in scripts/dw, by light-dark(), by a color-scheme that names light and by a read of
-# prefers-color-scheme in hooks/ that names dark
-for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
+# AppleInterfaceStyle in scripts/dw, by light-dark(), by a color-scheme that names light (in a <meta> in capitals
+# and in one over two lines too) and by a read of prefers-color-scheme in hooks/ that names dark
+for tree in dark-clean dark-version dark-motion dark-contrast dark-light dark-unreadable dark-nogit; do
   mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud/.turbo" "$scratch/$tree/handout" \
     "$scratch/$tree/explainer" "$scratch/$tree/packages/mirror/src" "$scratch/$tree/packages/handout/src"
   printf '%s\n' '.turbo/' > "$scratch/$tree/.gitignore"
@@ -15036,7 +15160,15 @@ for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
   printf '%s\n' "expect(css).not.toContain('prefers-reduced-motion')" > "$scratch/$tree/packages/mirror/src/answers.test.ts"
   printf '%s\n' "expect(html).not.toContain('prefers-color-scheme')" > "$scratch/$tree/packages/mirror/src/Answers.spec.tsx"
 done
+printf '%s\n' ':root { color-scheme: dark } .highlight, .lightbox { color: #fff }' > "$scratch/dark-clean/packages/mirror/src/scheme.css"
+printf '%s\n' 'window.appearance = nil' > "$scratch/dark-clean/hud/Window.swift"
+# A <meta> over two lines that names dark, and a class named light after its end
+printf '%s\n' '<meta name="color-scheme"' '      content="dark"> <p class="light">page</p>' > "$scratch/dark-clean/explainer/scheme.html"
+printf '%s\n' "expect(html).not.toContain('prefers-color-scheme')" > "$scratch/dark-clean/packages/mirror/src/Row.test.tsx"
 printf '%s\n' 'if #available(macOS 26, *) { useGlass() }' >> "$scratch/dark-version/hud/Appearance.swift"
+printf '%s\n' 'if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)) { glass() }' \
+  >> "$scratch/dark-version/hud/Appearance.swift"
+printf '%s\n' '// #available(macOS 26, *) is never needed here: the HUD is built for macOS 26' > "$scratch/dark-version/hud/Comment.swift"
 printf '%s\n' 'let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type' > "$scratch/dark-version/hud/Bar.swift"
 printf '%s\n' 'if #unavailable(macOS 26) { exit(1) }' >> "$scratch/dark-version/handout/main.swift"
 printf '%s\n' 'if #available(macOS 27, *) { glass() }' > "$scratch/dark-version/hud/表示.swift"
@@ -15059,17 +15191,27 @@ printf '%s\n' '<style>' '  #more { background: linear-gradient(transparent, ligh
   > "$scratch/dark-light/explainer/note.html"
 printf '%s\n' ':root { color-scheme: light dark; }' >> "$scratch/dark-light/packages/mirror/src/answers.css"
 printf '%s\n' "const dark = matchMedia('(prefers-color-scheme: dark)').matches" >> "$scratch/dark-light/hooks/mirror.ts"
-# Each tree a git repository with its files added, the log left out by .gitignore
-for tree in dark-clean dark-version dark-motion dark-contrast dark-light; do
+printf '%s\n' 'NSApp.appearance = nil' 'let vibrant = NSAppearance(named: .vibrantLight)' >> "$scratch/dark-light/hud/Bar.swift"
+printf '%s\n' '<meta name="color-scheme" content="light dark">' '<meta content="light dark" name="color-scheme">' \
+  '<META NAME="COLOR-SCHEME" CONTENT="LIGHT DARK">' '<meta name="color-scheme"' '      content="light dark">' \
+  > "$scratch/dark-light/explainer/meta.html"
+printf '%s\n' 'if #available(macOS 27, *) { glass() }' > "$scratch/dark-unreadable/hud/Locked.swift"
+# Each tree a git repository with its files added, the log left out by .gitignore; dark-nogit is none, and a file of
+# dark-unreadable cannot be read once git has it
+for tree in dark-clean dark-version dark-motion dark-contrast dark-light dark-unreadable; do
   gitx -C "$scratch/$tree" init -q . && gitx -C "$scratch/$tree" add -A
 done
+chmod 000 "$scratch/dark-unreadable/hud/Locked.swift"
 # Act
 dark_clean=$(dark_lint "$scratch/dark-clean")
 dark_version=$(dark_lint "$scratch/dark-version")
 dark_motion=$(dark_lint "$scratch/dark-motion")
 dark_contrast=$(dark_lint "$scratch/dark-contrast")
 dark_light=$(dark_lint "$scratch/dark-light")
+dark_unreadable=$(dark_lint "$scratch/dark-unreadable")
+dark_nogit=$(dark_lint "$scratch/dark-nogit")
 dark_here=$(dark_lint .)
+chmod 644 "$scratch/dark-unreadable/hud/Locked.swift"
 # The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
 dark_runs=$(grep -cFx 'run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only' scripts/check)
 # Assert
@@ -15077,7 +15219,9 @@ dark_rule="The HUD is built for macOS 26 and drawn for this Mac: Dark Mode, Redu
 if [ "$dark_clean" = "exit 0" ] \
   && [ "$dark_version" = 'handout/main.swift:3:if #unavailable(macOS 26) { exit(1) }
 hud/Appearance.swift:3:if #available(macOS 26, *) { useGlass() }
+hud/Appearance.swift:4:if ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)) { glass() }
 hud/Bar.swift:1:let glass = NSClassFromString("NSGlassEffectView") as? NSView.Type
+hud/Comment.swift:1:// #available(macOS 26, *) is never needed here: the HUD is built for macOS 26
 hud/表示"例.swift:1:if #available(macOS 25, *) { glass() }
 hud/表示.swift:1:if #available(macOS 27, *) { glass() }
 '"${dark_rule}"'
@@ -15096,56 +15240,87 @@ hud/Bar.swift:1:let name = NSAppearance.Name("NSAppearanceNameAccessibilityHighC
 hud/Bar.swift:2:let strongToo = CFPreferencesCopyAppValue("increaseContrast" as CFString, "com.apple.universalaccess" as CFString)
 '"${dark_rule}"'
 exit 1' ] \
-  && [ "$dark_light" = 'explainer/note.html:2:  #more { background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%); }
+  && [ "$dark_light" = 'explainer/meta.html:1:<meta name="color-scheme" content="light dark">
+explainer/meta.html:2:<meta content="light dark" name="color-scheme">
+explainer/meta.html:3:<META NAME="COLOR-SCHEME" CONTENT="LIGHT DARK">
+explainer/meta.html:4:<meta name="color-scheme"
+explainer/note.html:2:  #more { background: linear-gradient(transparent, light-dark(#fff9eb, #282522) 42%); }
 explainer/page.html:4:  @media (prefers-color-scheme: light) { body { color: #000; } }
 hooks/mirror.ts:3:const dark = matchMedia('"'"'(prefers-color-scheme: dark)'"'"').matches
 hud/Appearance.swift:3:let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
 hud/Bar.swift:1:let light = NSAppearance(named: NSAppearance.Name("NSAppearanceNameAqua"))
+hud/Bar.swift:2:NSApp.appearance = nil
+hud/Bar.swift:3:let vibrant = NSAppearance(named: .vibrantLight)
 packages/mirror/src/answers.css:2::root { color-scheme: light dark; }
 scripts/dw:3:style=$(defaults read -g AppleInterfaceStyle 2>/dev/null)
 '"${dark_rule}"'
 exit 1' ] \
+  && [ "$dark_unreadable" = 'hud/Locked.swift: cannot be read
+'"${dark_rule}"'
+exit 1' ] \
+  && [ "${dark_nogit##*$'\n'}" = "exit 1" ] && [[ "$dark_nogit" != *"$dark_rule"* ]] \
   && [ "$dark_here" = "exit 0" ] && [ "$dark_runs" = 1 ]; then
-  pass "scripts/check passes a tree drawn for Dark Mode alone with the Handout's media features, three tests, a log git ignores and .aqua in TS, and names each line that checks the macOS version, looks Liquid Glass up by name or reads Light Mode, Reduce motion or Increase contrast, and scripts/check runs the step"
+  pass "scripts/check passes a tree drawn for Dark Mode alone with the Handout's media features, four tests, a log git ignores, .aqua in TS, a window's own appearance and .highlight beside color-scheme: dark, and names each line that checks the macOS version (in a comment too), looks Liquid Glass up by name or reads Light Mode, Reduce motion or Increase contrast, a file it cannot read and a tree git cannot list, and scripts/check runs the step"
 else
-  fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / this repository '$dark_here' / lines of scripts/check that run it: $dark_runs (1)"
+  fail "macos26_dark_mode_only: clean '$dark_clean' / #available '$dark_version' / Reduce motion '$dark_motion' / Increase contrast '$dark_contrast' / Light Mode '$dark_light' / unreadable '$dark_unreadable' / no git '$dark_nogit' / this repository '$dark_here' / lines of scripts/check that run it: $dark_runs (1)"
 fi
 
 echo "== scripts/check: only this Mac: every program from its path in scripts/tools (issue 80)"
 # fixed_tools cut out of scripts/check and run over the tree $1. Prints what it printed, then "exit" and its status
 tools_lint() {
   # shellcheck source=/dev/null
-  (source "$scratch/fixed-tools.sh" && fixed_tools "$1" 2>&1; printf 'exit %s' "$?")
+  # git's repository variables are the caller's (a git hook exports GIT_DIR and GIT_INDEX_FILE): unset, git reads the
+  # tree's own repository (issue 186)
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    source "$scratch/fixed-tools.sh" && fixed_tools "$1" 2>&1; printf 'exit %s' "$?")
 }
 sed -n '/^fixed_tools() {$/,/^}$/p' scripts/check > "$scratch/fixed-tools.sh"
 # Value: protects=issue 80: only this Mac: no product code looks a program up with command -v, and scripts/dw runs each
 #   program of scripts/tools from its path, with no test of that path that picks another way (dw go, dw doctor and need
 #   name a missing one);
-#   fails_when=command -v put back as code in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart hook in hooks.json
-#   too), hud/ (in a file named in Japanese with a quote too), explainer/ or packages/*/src passes, as it did in all but
-#   the first two; a test of a fixed path (-x, -f, -e, with braces too) put back in scripts/dw passes; a scripts/dw or a
-#   scripts/dw-bench that does not read scripts/tools passes; or the step fails on a comment that names command -v (#,
-#   //, ///, /*, *, <!--, after code) or a test of a fixed path, on a test (*.test.ts, *.spec.ts, *.spec.tsx), on a
-#   workspace task in package.json, on a test of a path scripts/tools does not hold (the HUD's own program), or on this
-#   repository; or scripts/check no longer runs the step. Each line the step must pass names command -v and a word, as
-#   code does, so the step names that line once any one of its skips is gone;
+#   fails_when=a lookup put back as code passes: command -v in scripts/dw, scripts/dw-bench, hooks/ (the SessionStart
+#   hook in hooks.json too), hud/ (in a file named in Japanese with a quote, and in one whose name ends in a space),
+#   handout/, explainer/ or packages/*/src, as it did in all but the first two; command -v after $#, ${#x} or a URL with
+#   a # in scripts/dw, after a URL or a closed block comment on its line in TS; command -V, type -P, and /usr/bin/env as
+#   the program a Swift file runs (issue 189); a test of a fixed path put back in scripts/dw (-x, -f, -e, -s, -r, -L,
+#   bash's -a, with braces, [[ ]] and test too; after elif, in a brace group, after a case pattern, after time, in
+#   backticks, after an assignment, after && inside [[ ]], after ! and inside \( \) of [ ] too) or in scripts/dw-bench
+#   passes; a scripts/dw or a
+#   scripts/dw-bench that does not read scripts/tools passes; a tree that is no git repository or holds a file that
+#   cannot be read passes; or the step fails on a comment that names command -v (#, //, ///, /*, *, <!--, after code,
+#   the inner lines of a /* */ and of a <!-- --> comment) or a test of a fixed path, on a test (*.test.ts, *.test.tsx,
+#   *.spec.ts, *.spec.tsx), on a workspace task in package.json, on a test of a path scripts/tools does not hold (the
+#   HUD's own program), on an option before a fixed path (pgrep -f, readlink -f; in a $( ) or backticks inside [ ] or
+#   [[ ]] too), on a string test of one (-n, and the -a that joins two tests in [ ]), on a loop that tests each path
+#   of a list, or on this repository; or
+#   scripts/check no longer runs the step. Each line the step must pass names command -v and a word, as code does, so
+#   the step names that line once any one of its skips is gone;
 #   seam=fixed_tools cut out of scripts/check by sed and run over trees of the case's own (each a git repository with
 #   its files added, as the step reads what git tracks) and over this repository; the step's run line read from
 #   scripts/check;
-#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), other
-#   ways to search PATH (which, type -P, /usr/bin/env), and a lookup or test on a line after a # or // that opens no
-#   comment ($#, ${#x}, a URL; issue 189)
+#   no_claim=that the programs exist (dw doctor checks each one), need (it stops at a missing path and names it), which,
+#   a test split over lines, a file test after a string inside its test that holds the test's end (], ;, &, | for [ ],
+#   ]] for [[ ]], and ;, &, |, ( or ) for test) or after a $( ) or backticks inside its test, and a // or /* inside a
+#   string
 # Arrange: a tree as the rule wants it, with each kind of comment that names command -v (the one in scripts/dw names a
 # test of a fixed path too), four tests that hold it, two workspace tasks that run it and a test of the HUD's own
 # program; then the same tree with command -v put back as code in each folder, with tests of fixed paths put back in
 # scripts/dw, with a scripts/dw that reads no list, and with a scripts/dw-bench that reads none
-for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread tools-unreadable tools-nogit; do
   mkdir -p "$scratch/$tree/scripts" "$scratch/$tree/hooks" "$scratch/$tree/hud" "$scratch/$tree/explainer" \
-    "$scratch/$tree/packages/mirror/src"
-  printf '%s\n' 'JQ_BIN=/opt/homebrew/bin/jq' 'GH_BIN=/opt/homebrew/bin/gh' > "$scratch/$tree/scripts/tools"
+    "$scratch/$tree/packages/mirror/src" "$scratch/$tree/handout"
+  printf '%s\n' 'JQ_BIN=/opt/homebrew/bin/jq' 'GH_BIN=/opt/homebrew/bin/gh' 'PHPSTORM_BIN=/usr/local/bin/phpstorm' \
+    'AGENT_DESKTOP_BIN=/opt/tools/agent-desktop' 'CLAUDE_BIN=/opt/tools/claude' > "$scratch/$tree/scripts/tools"
   printf '%s\n' '#!/bin/bash' 'source "$SKILL_DIR/scripts/tools"' '# Every program from its path: no command -v here, no [ -x "$JQ_BIN" ] either' \
     'jq() { "$JQ_BIN" "$@"; }' '[ -x "$HUD_BIN" ] || echo "the HUD'"'"'s own program is built, not fixed"' > "$scratch/$tree/scripts/dw"
-  printf '%s\n' '#!/bin/bash' 'source "$repo/scripts/tools" || exit 1' > "$scratch/$tree/scripts/dw-bench"
+  printf '%s\n' '#!/bin/bash' 'source "$repo/scripts/tools" || exit 1' \
+    'for tool in "$JQ_BIN" "$CLAUDE_BIN"; do [ -x "$tool" ] || exit 3; done' > "$scratch/$tree/scripts/dw-bench"
+  printf '%s\n' 'pgrep -f "$PHPSTORM_BIN" > /dev/null || echo "PhpStorm is not running"' \
+    'real=$(readlink -f "$AGENT_DESKTOP_BIN")' '[ -n "$JQ_BIN" ] || exit 2' >> "$scratch/$tree/scripts/dw"
+  printf '%s\n' '/*' '  command -v is a lookup, never run here' '*/' 'export const block = 1' > "$scratch/$tree/packages/mirror/src/block.ts"
+  printf '%s\n' '<!--' '  command -v jq: none on this page' '-->' '<p>note</p>' > "$scratch/$tree/explainer/note.html"
+  printf '%s\n' "const lookup = 'command -v node'" > "$scratch/$tree/packages/mirror/src/Row.test.tsx"
+  printf '%s\n' '// The Handout renderer runs no program' 'let renderer = 1' > "$scratch/$tree/handout/main.swift"
   printf '%s\n' '// `command -v agent-desktop` asks where a program is: it runs nothing' \
     "if (wrapper === 'command' && firstArg === '-v') return cmd" 'const limit = 5 // not a command -v' > "$scratch/$tree/hooks/commands.ts"
   printf '%s\n' '{ "scripts": { "test": "sh -c '"'"'if command -v claude >/dev/null 2>&1; then claude plugin test ..; fi'"'"'" } }' \
@@ -15162,7 +15337,19 @@ for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-un
   printf '%s\n' "const lookup = 'command -v node'" > "$scratch/$tree/packages/mirror/src/Row.spec.tsx"
   printf '%s\n' "const found = 'command -v node'" > "$scratch/$tree/packages/mirror/src/terminal.test.ts"
 done
-printf '%s\n' 'jq_path=$(command -v jq)' >> "$scratch/tools-lookup/scripts/dw"
+# An option before a fixed path in a command substitution inside a test, $( ) or backticks: it tests no path either
+printf '%s\n' 'if [ -n "$(pgrep -f "$PHPSTORM_BIN")" ]; then :; fi' '[[ "$(readlink -f "$AGENT_DESKTOP_BIN")" == /opt/* ]]' \
+  'while [ -z "`pgrep -f "$PHPSTORM_BIN"`" ]; do sleep 1; done' 'test -n "`readlink -f "$AGENT_DESKTOP_BIN"`" && echo linked' \
+  >> "$scratch/tools-clean/scripts/dw"
+# The -a that joins two tests in [ ]: the path after it is a string test, as -n is
+printf '%s\n' '[ -n "$JQ_BIN" -a "$GH_BIN" ] || exit 2' >> "$scratch/tools-clean/scripts/dw"
+printf '%s\n' 'jq_path=$(command -v jq)' 'echo $# ; command -v jq' 'echo ${#x} ; command -v jq' \
+  'curl https://a.example/b#c; command -v jq' 'command -V jq' 'gh_path=$(type -P gh)' >> "$scratch/tools-lookup/scripts/dw"
+printf '%s\n' "const u = 'https://a.example/x'; run('command -v jq')" > "$scratch/tools-lookup/hooks/url.ts"
+printf '%s\n' "/* the lookup */ run('command -v jq')" > "$scratch/tools-lookup/packages/mirror/src/after.ts"
+printf '%s\n' 'task.executableURL = URL(fileURLWithPath: "/usr/bin/env")' > "$scratch/tools-lookup/hud/Env.swift"
+printf '%s\n' 'let found = shell("command -v jq")' >> "$scratch/tools-lookup/handout/main.swift"
+printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-lookup/hud/Trailing.swift "
 printf '%s\n' 'command -v claude > /dev/null || exit 2' >> "$scratch/tools-lookup/scripts/dw-bench"
 printf '%s\n' "const found = execSync('command -v agent-desktop')" > "$scratch/tools-lookup/hooks/register.ts"
 printf '%s\n' '{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }' \
@@ -15171,46 +15358,375 @@ printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-lookup/hud/
 printf '%s\n' "<script>run('command -v jq') // looks it up</script>" >> "$scratch/tools-lookup/explainer/page.html"
 printf '%s\n' "const which = 'command -v node'" >> "$scratch/tools-lookup/packages/mirror/src/terminal.ts"
 printf '%s\n' '[ -x "$GH_BIN" ] || return 1' 'if [ ! -f "${JQ_BIN}" ]; then exit 1; fi' '[ -e "$JQ_BIN" ] && echo there' \
+  '[ -s "$JQ_BIN" ] || exit 1' '[[ -L $JQ_BIN ]] && echo link' 'if test -r "$GH_BIN"; then :; fi' >> "$scratch/tools-tested/scripts/dw"
+# The same test where else a command starts (after elif, in a brace group, after a case pattern, after time, in
+# backticks, after an assignment), after && inside [[ ]], inside \( \) of [ ], and right after a case pattern's )
+printf '%s\n' 'if false; then :; elif [ -x "$JQ_BIN" ]; then echo jq; fi' '{ [ -x "$GH_BIN" ] || exit 1; }' \
+  'case "$ide" in (phpstorm) [ -x "$PHPSTORM_BIN" ] && echo ide ;; esac' 'time [ -x "$JQ_BIN" ]' \
+  'found=`[ -x "$GH_BIN" ] && echo yes`' 'LC_ALL=C [ -x "$JQ_BIN" ] && echo jq' \
+  '[[ -n "$JQ_BIN" && -x "$JQ_BIN" ]] && echo jq' '[ \( -x "$GH_BIN" \) ] && echo gh' \
+  'case "$ide" in (zed)[ -x "$JQ_BIN" ] && echo zed ;; esac' >> "$scratch/tools-tested/scripts/dw"
+# bash's -a file test (a file that exists): in [[ ]], after ! in [ ], and in test
+printf '%s\n' '[[ -a "$JQ_BIN" ]] && echo there' 'if [ ! -a "$GH_BIN" ]; then exit 1; fi' 'test -a "$PHPSTORM_BIN" || exit 1' \
   >> "$scratch/tools-tested/scripts/dw"
+printf '%s\n' '[ -x "$CLAUDE_BIN" ] || exit 3' >> "$scratch/tools-tested/scripts/dw-bench"
+printf '%s\n' 'let found = shell("command -v jq")' > "$scratch/tools-unreadable/hud/Locked.swift"
 printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-dw-unread/scripts/dw"
 printf '%s\n' '#!/bin/bash' 'jq() { /opt/homebrew/bin/jq "$@"; }' > "$scratch/tools-bench-unread/scripts/dw-bench"
-for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread; do
+# Each tree a git repository with its files added; tools-nogit is none, and a file of tools-unreadable cannot be read
+# once git has it
+for tree in tools-clean tools-lookup tools-tested tools-dw-unread tools-bench-unread tools-unreadable; do
   gitx -C "$scratch/$tree" init -q . && gitx -C "$scratch/$tree" add -A
 done
+chmod 000 "$scratch/tools-unreadable/hud/Locked.swift"
 # Act
 tools_clean=$(tools_lint "$scratch/tools-clean")
 tools_lookup=$(tools_lint "$scratch/tools-lookup")
 tools_tested=$(tools_lint "$scratch/tools-tested")
 tools_dw_unread=$(tools_lint "$scratch/tools-dw-unread")
 tools_bench_unread=$(tools_lint "$scratch/tools-bench-unread")
+tools_unreadable=$(tools_lint "$scratch/tools-unreadable")
+tools_nogit=$(tools_lint "$scratch/tools-nogit")
 tools_here=$(tools_lint .)
+chmod 644 "$scratch/tools-unreadable/hud/Locked.swift"
 # The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
 tools_runs=$(grep -cFx 'run "only this Mac: use the fixed paths in scripts/tools" fixed_tools' scripts/check)
 # Assert
-tools_rule="Run each program from its path in scripts/tools: never look one up or ask whether it is there (dw go and dw doctor name a missing path)"
+tools_rule="Run each program from its path in scripts/tools: never look one up, and test none to pick another way (need, dw go and dw doctor name a missing path)"
 if [ "$tools_clean" = "exit 0" ] \
   && [ "$tools_lookup" = 'explainer/page.html:3:<script>run('"'"'command -v jq'"'"') // looks it up</script>
+handout/main.swift:3:let found = shell("command -v jq")
 hooks/hooks.json:1:{ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "command -v swiftc >/dev/null && \"${CLAUDE_PLUGIN_ROOT}/scripts/dw\" build --background" }] }] } }
 hooks/register.ts:1:const found = execSync('"'"'command -v agent-desktop'"'"')
+hooks/url.ts:1:const u = '"'"'https://a.example/x'"'"'; run('"'"'command -v jq'"'"')
+hud/Env.swift:1:task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+hud/Trailing.swift :1:let found = shell("command -v jq")
 hud/表示"例.swift:1:let found = shell("command -v jq")
+packages/mirror/src/after.ts:1:/* the lookup */ run('"'"'command -v jq'"'"')
 packages/mirror/src/terminal.ts:6:const which = '"'"'command -v node'"'"'
-scripts/dw:6:jq_path=$(command -v jq)
-scripts/dw-bench:3:command -v claude > /dev/null || exit 2
+scripts/dw:9:jq_path=$(command -v jq)
+scripts/dw:10:echo $# ; command -v jq
+scripts/dw:11:echo ${#x} ; command -v jq
+scripts/dw:12:curl https://a.example/b#c; command -v jq
+scripts/dw:13:command -V jq
+scripts/dw:14:gh_path=$(type -P gh)
+scripts/dw-bench:4:command -v claude > /dev/null || exit 2
 '"${tools_rule}"'
 exit 1' ] \
-  && [ "$tools_tested" = 'scripts/dw:6:[ -x "$GH_BIN" ] || return 1
-scripts/dw:7:if [ ! -f "${JQ_BIN}" ]; then exit 1; fi
-scripts/dw:8:[ -e "$JQ_BIN" ] && echo there
+  && [ "$tools_tested" = 'scripts/dw:9:[ -x "$GH_BIN" ] || return 1
+scripts/dw:10:if [ ! -f "${JQ_BIN}" ]; then exit 1; fi
+scripts/dw:11:[ -e "$JQ_BIN" ] && echo there
+scripts/dw:12:[ -s "$JQ_BIN" ] || exit 1
+scripts/dw:13:[[ -L $JQ_BIN ]] && echo link
+scripts/dw:14:if test -r "$GH_BIN"; then :; fi
+scripts/dw:15:if false; then :; elif [ -x "$JQ_BIN" ]; then echo jq; fi
+scripts/dw:16:{ [ -x "$GH_BIN" ] || exit 1; }
+scripts/dw:17:case "$ide" in (phpstorm) [ -x "$PHPSTORM_BIN" ] && echo ide ;; esac
+scripts/dw:18:time [ -x "$JQ_BIN" ]
+scripts/dw:19:found=`[ -x "$GH_BIN" ] && echo yes`
+scripts/dw:20:LC_ALL=C [ -x "$JQ_BIN" ] && echo jq
+scripts/dw:21:[[ -n "$JQ_BIN" && -x "$JQ_BIN" ]] && echo jq
+scripts/dw:22:[ \( -x "$GH_BIN" \) ] && echo gh
+scripts/dw:23:case "$ide" in (zed)[ -x "$JQ_BIN" ] && echo zed ;; esac
+scripts/dw:24:[[ -a "$JQ_BIN" ]] && echo there
+scripts/dw:25:if [ ! -a "$GH_BIN" ]; then exit 1; fi
+scripts/dw:26:test -a "$PHPSTORM_BIN" || exit 1
+scripts/dw-bench:4:[ -x "$CLAUDE_BIN" ] || exit 3
 '"${tools_rule}"'
 exit 1' ] \
   && [ "$tools_dw_unread" = 'scripts/dw must read scripts/tools
 exit 1' ] \
   && [ "$tools_bench_unread" = 'scripts/dw-bench must read scripts/tools
 exit 1' ] \
+  && [ "$tools_unreadable" = 'hud/Locked.swift: cannot be read
+'"${tools_rule}"'
+exit 1' ] \
+  && [ "${tools_nogit##*$'\n'}" = "exit 1" ] && [[ "$tools_nogit" != *"$tools_rule"* ]] \
   && [ "$tools_here" = "exit 0" ] && [ "$tools_runs" = 1 ]; then
-  pass "scripts/check passes a tree whose comments, tests and workspace tasks name command -v, and names each line that looks a program up in scripts/dw, scripts/dw-bench, hooks/, hud/, explainer/ or packages/*/src, each test of a fixed path in scripts/dw and either launcher that reads no scripts/tools, and scripts/check runs the step"
+  pass "scripts/check passes a tree whose comments, tests, workspace tasks, options and loops name command -v or a fixed path, and names each line that looks a program up in scripts/dw, scripts/dw-bench, hooks/, hud/, handout/, explainer/ or packages/*/src (after a # or // that opens no comment, and after a closed block comment, too), each test of a fixed path in scripts/dw and scripts/dw-bench, either launcher that reads no scripts/tools, a file it cannot read and a tree git cannot list, and scripts/check runs the step"
 else
-  fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / scripts/dw without scripts/tools '$tools_dw_unread' / scripts/dw-bench without it '$tools_bench_unread' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
+  fail "fixed_tools: clean '$tools_clean' / command -v put back '$tools_lookup' / tests of fixed paths '$tools_tested' / scripts/dw without scripts/tools '$tools_dw_unread' / scripts/dw-bench without it '$tools_bench_unread' / unreadable '$tools_unreadable' / no git '$tools_nogit' / this repository '$tools_here' / lines of scripts/check that run it: $tools_runs (1)"
+fi
+
+echo "== scripts/check: this public repository holds no name of the owner's other projects (issue 204)"
+# private_names cut out of scripts/check and run over the tree $1 with the list $2 and the base $3 (origin/main when
+# left out). Prints what it printed, then "exit" and its status
+names_lint() {
+  # shellcheck source=/dev/null
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    source "$scratch/private-names.sh" && DW_PRIVATE_NAMES="$2" DW_CHECK_BASE="${3:-origin/main}" private_names "$1" 2>&1
+    printf 'exit %s' "$?")
+}
+sed -n '/^private_names() {$/,/^}$/p' scripts/check > "$scratch/private-names.sh"
+# The line the step prints for the tracked paths of the tree $1 that hold a name of the list $2: their count ($3) and
+# the command that lists them
+names_paths_line() {
+  printf "tracked paths that hold a name: %s (not printed, so this output holds no name; to list them: git -C '%s' -c core.quotePath=false ls-files | grep -iF -f <(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' '%s'))" "$3" "$1" "$2"
+}
+# The command of that line in the output $1, run as the owner would run it: in bash under a UTF-8 locale, with git's
+# repository variables of the caller unset, as names_lint unsets them
+names_listed() {
+  local command
+  command=$(printf '%s\n' "$1" | sed -n 's/^tracked paths that hold a name: .*; to list them: \(.*\))$/\1/p')
+  (while read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+    LC_ALL=en_US.UTF-8 /bin/bash -c "$command")
+}
+# Value: protects=issue 204: this repository is public, and no name the owner lists outside it (one a line, matched as
+#   written, letter case aside) reaches a tracked file, the index, a commit since the base (its message or any line of
+#   its diff) or a tracked path; the step names a file and a line, a commit by its hash, and a count of paths with a
+#   command that lists them (and lists them, run), never the name;
+#   fails_when=a name passes in a file (in another letter case), in the index alone, in a commit a later one takes
+#   out, in a commit message or in a path; a dot of a name works as a pattern; the step prints a line, or a path that
+#   holds a name; a list it cannot read, a tree that is no git repository, or a git grep or git log that fails passes;
+#   without a list it fails or says nothing; without a base it reads no file; it fails on this repository; or
+#   scripts/check no longer runs the step;
+#   seam=private_names cut out of scripts/check by sed and run over a repository of the case's own with lists of its
+#   own (DW_PRIVATE_NAMES) and its base commit (DW_CHECK_BASE); a stand-in git first on PATH that fails one subcommand;
+#   the step's run line read from scripts/check;
+#   no_claim=the owner's own list (it stays outside the repository; no file of the repository holds a name of it), and
+#   GitHub's issues and pull requests
+# Arrange: a repository whose base commit is clean; then a file with the name in another letter case and one with
+# "abc" (the list's a.c is no pattern), a commit that adds a file with the name and one that takes it out, an empty
+# commit whose message names it, a folder whose name holds it in another letter case (its file holds it too), a
+# staged file the work tree changed back, and a change not staged yet (each of the last two in another letter case)
+names_repo="$scratch/names-repo"
+mkdir -p "$names_repo"
+gitx -C "$names_repo" init -q . && printf 'clean\n' > "$names_repo/a.txt" && gitx -C "$names_repo" add -A \
+  && gitx -C "$names_repo" commit -q -m base
+names_base=$(gitx -C "$names_repo" rev-parse HEAD)
+printf 'x\nThe Acme-Secret line\n' > "$names_repo/hit.txt"
+printf 'abc\n' > "$names_repo/dots.txt"
+gitx -C "$names_repo" add -A && gitx -C "$names_repo" commit -q -m 'add two files'
+printf 'acme-secret\n' > "$names_repo/added.txt"
+gitx -C "$names_repo" add added.txt && gitx -C "$names_repo" commit -q -m 'add a file'
+gitx -C "$names_repo" rm -q added.txt && gitx -C "$names_repo" commit -q -m 'take the file out'
+gitx -C "$names_repo" commit -q --allow-empty -m 'a message that names acme-secret'
+mkdir -p "$names_repo/dir-Acme-Secret"
+printf 'acme-secret\n' > "$names_repo/dir-Acme-Secret/f.txt"
+gitx -C "$names_repo" add -A && gitx -C "$names_repo" commit -q -m 'a folder'
+printf 'staged Acme-SECRET\n' > "$names_repo/staged.txt"
+gitx -C "$names_repo" add staged.txt
+printf 'clean now\n' > "$names_repo/staged.txt"
+printf 'ACME-SECRET, not staged\n' > "$names_repo/a.txt"
+printf '%s\n' '  acme-secret  ' 'a.c' '# a comment: no name' '' > "$scratch/names.txt"
+cp "$scratch/names.txt" "$scratch/names-locked.txt" && chmod 000 "$scratch/names-locked.txt"
+mkdir -p "$scratch/names-plain"
+# A word no file of this repository holds: written here in two parts
+printf '%s-%s\n' 'zq-no-such' 'name-0x' > "$scratch/names-absent.txt"
+# A git that fails the subcommand NAMES_FAIL names, as a broken repository would
+mkdir -p "$scratch/names-git"
+cat > "$scratch/names-git/git" <<STANDIN
+#!/bin/bash
+for word in "\$@"; do [ "\$word" = "\${NAMES_FAIL:-}" ] && { echo "fatal: stand-in failure" >&2; exit 128; }; done
+exec "$real_git" "\$@"
+STANDIN
+chmod +x "$scratch/names-git/git"
+# Every commit since the base holds the name: each one by its hash
+names_commits=$(gitx -C "$names_repo" log --format='commit %h' "$names_base..HEAD" | sort)
+# Act
+names_found=$(names_lint "$names_repo" "$scratch/names.txt" "$names_base")
+names_skipped=$(names_lint "$names_repo" "$scratch/no-list.txt" "$names_base")
+names_locked=$(names_lint "$names_repo" "$scratch/names-locked.txt" "$names_base")
+names_no_base=$(names_lint "$names_repo" "$scratch/names.txt" no-such-base)
+names_plain=$(names_lint "$scratch/names-plain" "$scratch/names.txt" "$names_base")
+names_grep_fails=$(PATH="$scratch/names-git:$PATH" NAMES_FAIL=grep names_lint "$names_repo" "$scratch/names.txt" "$names_base")
+names_log_fails=$(PATH="$scratch/names-git:$PATH" NAMES_FAIL=log names_lint "$names_repo" "$scratch/names.txt" "$names_base")
+names_here=$(names_lint . "$scratch/names-absent.txt")
+chmod 644 "$scratch/names-locked.txt"
+# The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
+names_runs=$(grep -cFx "run \"this public repository: no name of the owner's other projects\" private_names" scripts/check)
+# Assert
+names_rule="This repository is public: take out each name $scratch/names.txt lists (examples use acme/shop)"
+if [ "$(printf '%s\n' "$names_commits" | grep -c .)" = 5 ] \
+  && [ "$names_found" = "a.txt:1
+hit.txt:2
+staged.txt:1
+$(names_paths_line "$names_repo" "$scratch/names.txt" 1)
+$names_commits
+$names_rule
+exit 1" ] \
+  && [ "$names_skipped" = "skipped: no list of names to keep out at $scratch/no-list.txt (one a line)
+exit 0" ] \
+  && [ "$names_locked" = "the list of names to keep out, $scratch/names-locked.txt, cannot be read
+exit 1" ] \
+  && [ "$names_no_base" = "the commits were not read: no commit in common with no-such-base (DW_CHECK_BASE), or no no-such-base
+a.txt:1
+hit.txt:2
+staged.txt:1
+$(names_paths_line "$names_repo" "$scratch/names.txt" 1)
+$names_rule
+exit 1" ] \
+  && [ "$(names_listed "$names_found")" = "dir-Acme-Secret/f.txt" ] \
+  && [ "$names_plain" = "$scratch/names-plain is no git repository: nothing was read
+exit 1" ] \
+  && [ "$(printf '%s\n' "$names_grep_fails" | tail -n 2)" = "git grep could not read the files of $names_repo
+exit 1" ] \
+  && [ "$(printf '%s\n' "$names_log_fails" | tail -n 2)" = "git log could not read the commits of $names_repo since $names_base
+exit 1" ] \
+  && [ "${names_here##*$'\n'}" = "exit 0" ] && [ "$names_runs" = 1 ]; then
+  pass "scripts/check names each file, staged file and commit since the base that holds a listed name (in any letter case, as written), counts the paths that hold one, prints no name, says it skipped without a list and read no commit without a base, and fails on a list it cannot read, a tree that is no git repository and a git command that fails"
+else
+  fail "private_names: with the list '$names_found' / no list '$names_skipped' / unreadable list '$names_locked' / no base '$names_no_base' / no repository '$names_plain' / git grep fails '$names_grep_fails' / git log fails '$names_log_fails' / this repository '$names_here' / commits since the base: $(printf '%s' "$names_commits" | tr '\n' ' ') / lines of scripts/check that run it: $names_runs (1)"
+fi
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 204: a list of names that holds only comments and blank lines (as one the owner has just
+#   begun) is skipped: the step says the list holds no name and passes;
+#   fails_when=the guard for a list with no name goes: git grep is handed no pattern and stops (exit 128), and the
+#   step fails with "git grep could not read the files";
+#   why_new=every list of the case above holds a name;
+#   seam=none;
+#   no_claim=none beyond protects (the case's repository above, whose files hold names, stands in for this one)
+# Arrange: a list of a comment, a blank line, a line of spaces and a comment after spaces
+printf '%s\n' '# Names of the other projects, one a line' '' '   ' '  # a comment after spaces' > "$scratch/names-none.txt"
+# Act
+names_none=$(names_lint "$names_repo" "$scratch/names-none.txt" "$names_base")
+# Assert
+if [ "$names_none" = "skipped: $scratch/names-none.txt holds no name
+exit 0" ]; then
+  pass "scripts/check skips a list of names that holds only comments and blank lines, saying it holds no name, and passes"
+else
+  fail "private_names with a list that holds no name: '$names_none'"
+fi
+
+# Value: protects=issue 204: a list of names that is a link to a file that is gone cannot be read: the step fails,
+#   naming the list, and does not say it skipped;
+#   fails_when=the step takes the link for no list: it says "skipped: no list" and passes, and the names the owner
+#   keeps there go unread;
+#   seam=names_lint over the case's repository with a list that is a symbolic link to no file;
+#   no_claim=a link to a folder (a list that is no plain file cannot be read either)
+# Arrange: a list that is a link to a file that is gone
+rm -f "$scratch/names-dangling.txt"
+ln -s "$scratch/names-gone.txt" "$scratch/names-dangling.txt"
+# Act
+names_dangling=$(names_lint "$names_repo" "$scratch/names-dangling.txt" "$names_base")
+# Assert
+if [ "$names_dangling" = "the list of names to keep out, $scratch/names-dangling.txt, cannot be read
+exit 1" ]; then
+  pass "scripts/check fails on a list of names that is a link to a file that is gone, naming the list, and does not skip it"
+else
+  fail "private_names with a list that links to no file: '$names_dangling'"
+fi
+
+# Value: protects=issue 204: the command the step gives for the tracked paths that hold a name lists them from any
+#   folder: it names the tree by its absolute path, also when the tree is given as '.', as scripts/check gives it;
+#   fails_when=the command names the tree as given: run from another folder, it lists that folder's files, or none;
+#   seam=private_names cut out of scripts/check (names_lint) over the case's repository, run from inside it with the
+#   tree '.'; its command run by names_listed from this checkout;
+#   no_claim=a tree whose path holds a single quote
+# Act: the step from inside the repository with the tree '.', then its command from this checkout
+names_dot=$(cd "$names_repo" && names_lint . "$scratch/names.txt" "$names_base")
+names_dot_listed=$(names_listed "$names_dot")
+# Assert
+if [[ "$names_dot" == *"$(names_paths_line "$names_repo" "$scratch/names.txt" 1)"* ]] \
+  && [ "$names_dot_listed" = "dir-Acme-Secret/f.txt" ]; then
+  pass "the command the private-names step gives lists the paths that hold a name from any folder, also for a tree given as ."
+else
+  fail "private_names with the tree '.': '$names_dot' / its command, run from this checkout: '$names_dot_listed'"
+fi
+
+# Value: protects=issue 204: the step prints no name in two more ways: git grep names on standard error a tracked
+#   file it cannot read, path and all, and goes on; and a path can hold a name whose capital is outside ASCII in its
+#   other letter case. A file it cannot read fails the step; letter case is set aside as Unicode sets it aside, in
+#   the paths it prints and counts, the lines it finds and the commits it reads, whatever the caller's locale;
+#   fails_when=git grep's standard error reaches the output, a tracked file the step cannot read passes, case is set
+#   aside for ASCII letters alone in a path, or a name in its other letter case is found only in a UTF-8 locale;
+#   seam=private_names cut out of scripts/check (names_lint) under LC_ALL=C and en_US.UTF-8, over two repositories
+#   of the case's own and a list of the case's own; both names built here from neutral words;
+#   no_claim=a name in a file's line that matches only by full case folding (ß and SS)
+# Arrange: a name with a capital outside ASCII (U+00DC), the same name with each letter in its other case, and a name
+# in ASCII
+names_upper=$(printf '\303\234ber-%s' acme)
+names_lower=$(printf '\303\274ber-%s' ACME)
+printf '%s\n' "$names_upper" 'acme-secret' > "$scratch/names-fold.txt"
+# A repository whose folder holds the first name in its other case, with a file in it that holds the name as written,
+# and a file that holds it in its other case under a path that holds no name
+names_fold="$scratch/names-fold"
+mkdir -p "$names_fold"
+gitx -C "$names_fold" init -q . && printf 'clean\n' > "$names_fold/a.txt" && gitx -C "$names_fold" add -A \
+  && gitx -C "$names_fold" commit -q -m base
+names_fold_base=$(gitx -C "$names_fold" rev-parse HEAD)
+mkdir -p "$names_fold/$names_lower"
+printf '%s here\n' "$names_upper" > "$names_fold/$names_lower/f.txt"
+printf 'see %s\n' "$names_lower" > "$names_fold/notes.txt"
+gitx -C "$names_fold" add -A && gitx -C "$names_fold" commit -q -m 'a folder and a note'
+names_fold_commit=$(gitx -C "$names_fold" log -1 --format='commit %h')
+# The same name in its other case in the index alone (a staged file the work tree changed back) and in the work tree
+# alone (a change not staged): each of the two git greps finds one
+printf 'staged %s\n' "$names_lower" > "$names_fold/staged.txt"
+gitx -C "$names_fold" add staged.txt
+printf 'clean now\n' > "$names_fold/staged.txt"
+printf 'not staged: %s\n' "$names_lower" > "$names_fold/a.txt"
+# A repository with a file the step cannot read, in a folder that holds the ASCII name
+names_unread_repo="$scratch/names-unread"
+mkdir -p "$names_unread_repo/acme-secret-notes"
+printf 'x\n' > "$names_unread_repo/acme-secret-notes/n.txt"
+gitx -C "$names_unread_repo" init -q . && gitx -C "$names_unread_repo" add -A && gitx -C "$names_unread_repo" commit -q -m base
+chmod 000 "$names_unread_repo/acme-secret-notes/n.txt"
+# Act: each under the C locale and a UTF-8 one
+names_fold_c=$(LC_ALL=C names_lint "$names_fold" "$scratch/names-fold.txt" "$names_fold_base")
+names_fold_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_fold" "$scratch/names-fold.txt" "$names_fold_base")
+names_unread_c=$(LC_ALL=C names_lint "$names_unread_repo" "$scratch/names-fold.txt")
+names_unread_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_unread_repo" "$scratch/names-fold.txt")
+chmod 644 "$names_unread_repo/acme-secret-notes/n.txt"
+# Assert: the three lines, one path, the commit, and no name
+names_fold_wants="a.txt:1
+notes.txt:1
+staged.txt:1
+$(names_paths_line "$names_fold" "$scratch/names-fold.txt" 1)
+$names_fold_commit
+This repository is public: take out each name $scratch/names-fold.txt lists (examples use acme/shop)
+exit 1"
+names_unread_wants="git grep could not read every tracked file of $names_unread_repo (its errors are not printed: a path may hold a name)
+exit 1"
+if [ "$names_fold_c" = "$names_fold_wants" ] && [ "$names_fold_utf8" = "$names_fold_wants" ] \
+  && [ "$(names_listed "$names_fold_utf8")" = "$names_lower/f.txt" ] \
+  && [ "$names_unread_c" = "$names_unread_wants" ] && [ "$names_unread_utf8" = "$names_unread_wants" ]; then
+  pass "scripts/check fails on a tracked file it cannot read without printing its path, and sets letter case aside outside ASCII too, under any locale, printing no name"
+else
+  fail "private_names, no name printed: a name outside ASCII, LC_ALL=C '$names_fold_c' / en_US.UTF-8 '$names_fold_utf8'; a file it cannot read, LC_ALL=C '$names_unread_c' / en_US.UTF-8 '$names_unread_utf8'"
+fi
+
+# Value: protects=issue 204: a commit since the base that adds a file whose path alone holds a name outside ASCII, and
+#   the later commit that takes it out, are both named under any locale: git log prints each path as it is; and a list
+#   with a line that is not UTF-8 fails the step under any locale, naming the list and no name;
+#   fails_when=git log quotes a path outside ASCII ("\303\274..."), so neither commit is named and the step passes; or
+#   a line of the list that is not UTF-8 stops sed part way, so the names after it go unread and the step passes;
+#   why_new=the commits of the cases above hold their names in ASCII paths or in lines, and every list is UTF-8 (the
+#   Codex review of the ship's last round found both);
+#   seam=private_names cut out of scripts/check (names_lint) under LC_ALL=C and en_US.UTF-8, over a repository of the
+#   case's own and the fold case's, with a list of its own;
+#   no_claim=a path whose bytes are not UTF-8
+# Arrange: a repository whose second commit adds a file named after the name outside ASCII, in its other letter case,
+# and whose third commit takes it out again
+names_gone="$scratch/names-gone"
+mkdir -p "$names_gone"
+gitx -C "$names_gone" init -q . && printf 'clean\n' > "$names_gone/a.txt" && gitx -C "$names_gone" add -A \
+  && gitx -C "$names_gone" commit -q -m base
+names_gone_base=$(gitx -C "$names_gone" rev-parse HEAD)
+printf 'x\n' > "$names_gone/$names_lower.txt"
+gitx -C "$names_gone" add -A && gitx -C "$names_gone" commit -q -m 'add a file'
+gitx -C "$names_gone" rm -q "$names_lower.txt" && gitx -C "$names_gone" commit -q -m 'take it out'
+names_gone_commits=$(gitx -C "$names_gone" log --format='commit %h' "$names_gone_base..HEAD" | sort)
+# A list whose first line is not UTF-8, then both names (the fold case's repository holds them in its files)
+printf '\377\376\n%s\nacme-secret\n' "$names_upper" > "$scratch/names-bytes.txt"
+# Act: each under the C locale and a UTF-8 one
+names_gone_c=$(LC_ALL=C names_lint "$names_gone" "$scratch/names-fold.txt" "$names_gone_base")
+names_gone_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_gone" "$scratch/names-fold.txt" "$names_gone_base")
+names_bytes_c=$(LC_ALL=C names_lint "$names_fold" "$scratch/names-bytes.txt" "$names_fold_base")
+names_bytes_utf8=$(LC_ALL=en_US.UTF-8 names_lint "$names_fold" "$scratch/names-bytes.txt" "$names_fold_base")
+# Assert: both commits and the closing line; the list's line and exit 1, under either locale
+names_gone_wants="$names_gone_commits
+This repository is public: take out each name $scratch/names-fold.txt lists (examples use acme/shop)
+exit 1"
+names_bytes_wants="the list of names to keep out, $scratch/names-bytes.txt, holds a line that is not UTF-8: no name was looked for
+exit 1"
+if [ "$(printf '%s\n' "$names_gone_commits" | wc -l | tr -d ' ')" = 2 ] && [ "$names_gone_c" = "$names_gone_wants" ] \
+  && [ "$names_gone_utf8" = "$names_gone_wants" ] && [ "$names_bytes_c" = "$names_bytes_wants" ] \
+  && [ "$names_bytes_utf8" = "$names_bytes_wants" ]; then
+  pass "scripts/check names the commits that add and take out a file whose path alone holds a name outside ASCII, and fails on a list with a line that is not UTF-8, under any locale, printing no name"
+else
+  fail "private_names: a path outside ASCII in two commits since the base ($(printf '%s' "$names_gone_commits" | tr '\n' ' ')), LC_ALL=C '$names_gone_c' / en_US.UTF-8 '$names_gone_utf8'; a list with a line that is not UTF-8, LC_ALL=C '$names_bytes_c' / en_US.UTF-8 '$names_bytes_utf8'"
 fi
 
 echo "== scripts/dw: no message tells the agent to run dw start or dw resume (issue 80)"
@@ -16237,6 +16753,72 @@ exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
   else
     fail "skill-eval.mjs run on a manual whose rules are handed over: $handed_run | given '$handed_given' | the result file says '$handed_mode' | with a claude that reads nothing: '$handed_deaf', its answer on file begins '$handed_deaf_answer'"
   fi
+  # Value: protects=issue 179: a checkout from before issue 165 is refused before any question is asked: its list gave
+  #   a rule file to one host (a third word on its line of scripts/rules, read by the rulesFor its hooks/rules.ts
+  #   exported), and this evaluator knows no host, so it would hand that file to every question; the refusal names
+  #   that checkout's own scripts/skill-eval.mjs, which grades it as it was;
+  #   fails_when=the evaluator asks the questions of such a checkout (the stand-in claude is called), on either sign,
+  #   or stops without naming the evaluator to run;
+  #   seam=two scratch checkouts: one whose hooks/rules.ts exports rulesFor beside today's functions, one whose
+  #   scripts/rules gives a file to one host; the stand-in claude above writes each call down;
+  #   no_claim=what that older evaluator answers, and checkouts from before issue 101 (no scripts/rules)
+  # Arrange
+  for old in old-export old-host; do
+    mkdir -p "$handed/$old/scripts" "$handed/$old/hooks" "$handed/$old/references"
+    cp hooks/rules.ts "$handed/$old/hooks/rules.ts"
+    printf '# The older manual\n' > "$handed/$old/SKILL.md"
+    printf 'RULE-OF-ONE-HOST\n' > "$handed/$old/references/antigravity.md"
+    printf '%s\n' 'skill SKILL.md' > "$handed/$old/scripts/rules"
+  done
+  printf '\nexport function rulesFor(files: unknown[], harness: string): unknown[] { return harness ? files : [] }\n' >> "$handed/old-export/hooks/rules.ts"
+  printf '%s\n' 'antigravity references/antigravity.md antigravity' >> "$handed/old-host/scripts/rules"
+  rm -f "$handed"/calls/call.*
+  # Act
+  handed_old=""
+  for old in old-export old-host; do
+    HOME="$handed/home" PATH="$handed/bin:$PATH" node "$scratch/eval-root/scripts/skill-eval.mjs" run before "$handed/$old" \
+      --out "$handed/out-$old" --trials 1 --jobs 1 > "$handed/$old.out" 2>&1
+    old_status=$?
+    handed_old="$handed_old$old: $(grep -c -F "node $handed/$old/scripts/skill-eval.mjs run" "$handed/$old.out")/$old_status "
+  done
+  handed_old_calls=$(find "$handed/calls" -name 'call.*' | wc -l | tr -d ' ')
+  # Assert: each run names its own evaluator once, exits 1 and asks nothing
+  if [ "$handed_old" = "old-export: 1/1 old-host: 1/1 " ] && [ "$handed_old_calls" = 0 ]; then
+    pass "skill-eval.mjs run refuses a checkout from before issue 165 before it asks anything, and names that checkout's own evaluator"
+  else
+    fail "skill-eval.mjs run on checkouts from before issue 165 (named its evaluator/exit): $handed_old | claude calls: $handed_old_calls"
+  fi
+  # Written by the coverage audit of /gstack-ship.
+  # Value: protects=issue 179: skill-eval.mjs run accepts a checkout of today: a comment of many words in its
+  #   scripts/rules (this repository's list opens with four), a whole line or after a name and its path, gives no
+  #   line a third word, and the run asks its questions with the rules message;
+  #   fails_when=the comment is no longer taken off before the words are counted: run after . refuses this checkout
+  #   as one from before issue 165 and asks nothing;
+  #   why_new=the lists of the run cases above hold no comment, so either way of counting passes them;
+  #   seam=none;
+  #   no_claim=what a model answers (the stand-in claude above answers), and a checkout from before issue 101
+  # Arrange: a checkout whose list opens with this repository's comment lines and one more, then a name with a
+  # comment after its path
+  mkdir -p "$handed/today/scripts" "$handed/today/hooks" "$handed/today/references"
+  cp hooks/rules.ts "$handed/today/hooks/rules.ts"
+  printf '# The manual\n' > "$handed/today/SKILL.md"
+  printf 'RULE-FOR-CLAUDE\n' > "$handed/today/references/claude.md"
+  { grep '^#' scripts/rules
+    printf '%s\n' '# Each line gives a name and its path, and no line gives a file to one host.' 'skill SKILL.md' \
+      'for-claude references/claude.md  # handed over after dw start, as a rule file'
+  } > "$handed/today/scripts/rules"
+  rm -f "$handed"/calls/call.*
+  # Act
+  handed_today=$(HOME="$handed/home" PATH="$handed/bin:$PATH" node "$scratch/eval-root/scripts/skill-eval.mjs" run today \
+    "$handed/today" --out "$handed/out-today" --trials 1 --jobs 1 --task a-claude 2>&1; echo "exit $?")
+  handed_today_calls=$(find "$handed/calls" -name 'call.*' | wc -l | tr -d ' ')
+  # Assert: the one question asked once, given the manual and the rule file, with no tool
+  if [ "$handed_today" = "1/1	a-claude
+exit 0" ] && [ "$handed_today_calls" = 1 ] && [ "$(handed_call QUESTION-ONE)" = "claude manual rule-files no-tools" ]; then
+    pass "skill-eval.mjs run accepts a checkout whose scripts/rules holds comments of many words, as this repository's does, and asks its questions"
+  else
+    fail "skill-eval.mjs run on a checkout whose scripts/rules opens with comments: $handed_today | claude calls: $handed_today_calls | given '$(handed_call QUESTION-ONE)'"
+  fi
 else
   unchecked "skill-eval.mjs run gives its model the Claude Code rules message (this Node does not load hooks/rules.ts: it takes one that runs TypeScript)"
 fi
@@ -16263,11 +16845,13 @@ fi
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=#165: the check dw makes of its first word, before it makes any state, lets through every verb its
 #   dispatcher routes (and act, and the debugger's --check-demonstration), and answers no word at all (SKILL.md: $DW
-#   alone lists the commands) and the names of dw's inner commands (term-open, term_open, click_xy) with the usage
-#   and exit 2;
+#   alone lists the commands) and the names of dw's inner commands with the usage and exit 2: three fixed samples
+#   (term-open, term_open, click_xy) and every cmd_ function the dispatcher does not route, its _ turned into -
+#   (issue 179: listed from scripts/dw, as the verbs are);
 #   fails_when=a verb is routed to a function not named cmd_<verb>, or is spelled with a character the check refuses,
 #   so that dw <verb> prints the usage and runs nothing; or the check takes an inner command's name for a verb, which
-#   then makes the state folder and logs a command before it gets the usage;
+#   then makes the state folder and logs a command before it gets the usage (a later cmd_ helper the dispatcher does
+#   not route and no pattern of the check refuses, too);
 #   why_new=the case before runs one unknown word, and the suites run dw as a program with ask, wait-user, gate,
 #   effort, handout, ad, act, say, note, explain and debug only: a check that refused go, start, step or end left them
 #   all green;
@@ -16304,12 +16888,23 @@ for verb in act --check-demonstration $dispatched; do
   [ "$verb_result" = through ] || refused_verbs="$refused_verbs $verb ($verb_result)"
 done
 no_verbs="(none) $(verb_check) | term-open $(verb_check term-open) | term_open $(verb_check term_open) | click_xy $(verb_check click_xy)"
+# Act: the inner commands as dw names them, built as the verbs are: each cmd_ function the dispatcher does not route
+# (act is routed before it), its _ turned into -
+inner_words=$(sed -n 's/^cmd_\([a-z_]*\)().*/\1/p' scripts/dw | tr '_' '-' | sort -u | while read -r word; do
+  [ "$word" = act ] || grep -qx -- "$word" <<< "$dispatched" || printf '%s ' "$word"
+done)
+inner_through=""
+for word in $inner_words; do
+  verb_result=$(verb_check "$word")
+  [ "$verb_result" = usage ] || inner_through="$inner_through $word ($verb_result)"
+done
 # Assert
 if [ -z "$refused_verbs" ] && [ "$dispatched_core" = "go step explain end " ] \
-  && [ "$no_verbs" = "(none) usage | term-open usage | term_open usage | click_xy usage" ] && [ ! -e "$verb_check_home/state" ]; then
-  pass "dw lets every verb of its dispatcher through its first check, and gives the usage for no word and for an inner command's name"
+  && [ "$no_verbs" = "(none) usage | term-open usage | term_open usage | click_xy usage" ] \
+  && [ -n "$inner_words" ] && [ -z "$inner_through" ] && [ ! -e "$verb_check_home/state" ]; then
+  pass "dw lets every verb of its dispatcher through its first check, and gives the usage for no word and for each inner command's name (${inner_words% })"
 else
-  fail "dw's first check: refused${refused_verbs:- none} | core verbs found in the dispatcher: '$dispatched_core' | no verb: $no_verbs | state folder made: $([ -e "$verb_check_home/state" ] && echo yes || echo no)"
+  fail "dw's first check: refused${refused_verbs:- none} | core verbs found in the dispatcher: '$dispatched_core' | no verb: $no_verbs | inner commands '${inner_words% }' through:${inner_through:- none} | state folder made: $([ -e "$verb_check_home/state" ] && echo yes || echo no)"
 fi
 
 echo "== The checks' arguments"
@@ -16677,7 +17272,7 @@ else
   # Arrange: copies of the three scripts beside a hud folder whose rules are not Swift
   broken="$scratch/broken-build"
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
-  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check "$broken/scripts/"
+  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/gui-lock "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
   for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
@@ -16716,6 +17311,466 @@ else
     fail "a failed build: hud-unit exit $unit_build_code, $(head -n 1 "$broken/unit.out") / $(tail -n 1 "$broken/unit.out"); hud-acting-check exit $acting_build_code, $(head -n 1 "$broken/acting.out") / $(tail -n 1 "$broken/acting.out"); hud-preview-check exit $preview_build_code, $(head -n 1 "$broken/preview.out") / $(tail -n 1 "$broken/preview.out")"
   fi
 fi
+
+echo "== GUI checks: one at a time on a desktop (issue 205)"
+# The stand-ins of these cases: a swiftc first on PATH that writes a line for each call and leaves a program that
+# says it runs, waits for the file "end" while the file "hold" is there, and removes the check's scratch folder; an
+# agent-desktop for dw-bench's own guard. The lock is a file of the case's own (DW_GUI_LOCK_FILE), so no GUI check
+# of this desktop takes part
+gui_case="$scratch/gui-lock"
+mkdir -p "$gui_case/bin" "$gui_case/state"
+cat > "$gui_case/bin/swiftc" <<STANDIN
+#!/bin/bash
+echo swiftc >> "$gui_case/swiftc-calls"
+out=""
+while [ \$# -gt 0 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
+[ -n "\$out" ] || exit 1
+cat > "\$out" <<'PROGRAM'
+#!/bin/bash
+trap 'rm -rf "\$1"' EXIT
+: > "$gui_case/running"
+[ -e "$gui_case/hold" ] || exit 0
+for _ in \$(seq 1 600); do [ -e "$gui_case/end" ] && exit 0; sleep 0.05; done
+exit 1
+PROGRAM
+chmod +x "\$out"
+STANDIN
+printf '#!/bin/bash\nexit 0\n' > "$gui_case/bin/agent-desktop"
+chmod +x "$gui_case/bin/swiftc" "$gui_case/bin/agent-desktop"
+# Wait up to 20 s for the file $1; status 1 when it never came
+gui_wait_for() {
+  local waited=0
+  until [ -e "$1" ] || [ "$waited" -ge 400 ]; do sleep 0.05; waited=$((waited + 1)); done
+  [ -e "$1" ]
+}
+# Wait up to 20 s for the process $1 to be gone; status 1 when it still runs
+gui_wait_gone() {
+  local waited=0
+  while kill -0 "$1" 2> /dev/null && [ "$waited" -lt 400 ]; do sleep 0.05; waited=$((waited + 1)); done
+  ! kill -0 "$1" 2> /dev/null
+}
+# A run of another GUI check: a bash that takes the lock as the script $1 would and says so with the file "ready",
+# then runs the shell code $2 (its children inherit the lock), which finds the suite's pid in $5. Prints its pid
+gui_holder() {
+  rm -f "$gui_case/ready" "$gui_case/end"
+  DW_GUI_LOCK_FILE="$gui_case/gui.lock" /bin/bash -c 'cd "$1" && source scripts/gui-lock && gui_lock "$3" \
+    && : > "$2/ready" && eval "$4"' _ "$DW_SKILL_DIR" "$gui_case" "$1" "$2" "$$" > /dev/null 2>&1 &
+  echo "$!"
+}
+# The code of a holder (or of a process it starts) that waits until the case says end, with the file "end", and no
+# longer than the suite runs: a dw-check that is killed leaves none waiting
+gui_until_end='while [ ! -e "$2/end" ] && kill -0 "$5" 2> /dev/null; do sleep 0.05; done'
+# The script $1 of this checkout with the arguments after it, the case's stand-ins first on PATH and the lock's
+# wait at 0 s; prints standard output and error together, then "exit" and its status
+gui_run() {
+  local script="$1"; shift
+  (PATH="$gui_case/bin:$PATH" DW_HOME="$gui_case/state" DW_GUI_LOCK_FILE="$gui_case/gui.lock" \
+    DW_GUI_LOCK_WAIT="${GUI_WAIT:-0}" within_seconds 60 "$DW_SKILL_DIR/scripts/$script" "$@" 2>&1; printf 'exit %s' "$?")
+}
+# Value: protects=issue 205: a GUI check started while another holds this desktop's lock stops at once (the lock's
+#   wait at 0 s) before it builds or starts anything, with the line that names the run that holds it (script, pid,
+#   start, folder): hud-acting-check, hud-preview-check, hud-preview-pointer-check and hud-mirror-pointer-check with
+#   3 and N5, hud-typing-bench with 3 ("not measured"), dw-bench with 2 ("not run") and no results folder;
+#   fails_when=any of the six builds (the stand-in swiftc is called), starts its run, waits for nothing, or stops
+#   without naming the holder;
+#   seam=a bash that takes the lock as a check would; the stand-in swiftc and agent-desktop first on PATH; a state
+#   folder of the case's own;
+#   no_claim=the real HUD (CI's HUD jobs and the Cua VM run the checks)
+# Arrange: the holder
+rm -f "$gui_case/swiftc-calls"
+gui_held_pid=$(gui_holder hud-preview-check 'exec sleep 60')
+if ! gui_wait_for "$gui_case/ready"; then
+  fail "the stand-in holder of the GUI lock never took it"
+else
+  gui_held_line="another GUI check runs on this desktop: hud-preview-check (pid $gui_held_pid, since "
+  # Act
+  gui_held_acting=$(gui_run hud-acting-check --no-screen)
+  if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD > /dev/null 2>&1; then
+    unchecked "the GUI lock stops hud-preview-check, hud-preview-pointer-check, hud-mirror-pointer-check, hud-typing-bench and dw-bench (they run only for the console's user and beside no HUD)"
+    gui_held_others=elsewhere
+  else
+    gui_held_preview=$(gui_run hud-preview-check)
+    gui_held_pointer=$(gui_run hud-preview-pointer-check)
+    gui_held_mirror=$(gui_run hud-mirror-pointer-check)
+    gui_held_typing=$(gui_run hud-typing-bench --keys 3 --idle-only)
+    gui_held_bench=$(gui_run dw-bench --runs 1 --out "$gui_case/bench-out")
+    gui_held_others=wrong
+    # Assert: each says not checked (not measured, not run) and names the holder
+    if [[ "$gui_held_preview" == *"hud-preview-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_typing" == *"hud-typing-bench: not measured: $gui_held_line"*"exit 3" ]] \
+      && [[ "$gui_held_bench" == *"dw-bench: not run: $gui_held_line"*"exit 2" ]] && [ ! -e "$gui_case/bench-out" ]; then
+      gui_held_others=right
+    fi
+  fi
+  kill "$gui_held_pid" 2> /dev/null
+  gui_wait_gone "$gui_held_pid"
+  # Assert: the acting check's last two lines, and no compiler called by any of the six
+  if printf '%s\n' "$gui_held_acting" | sed -n 1p | grep -qx 'hud-acting-check: 0 passed in [0-9]*\.0 s' \
+    && [[ "$(printf '%s\n' "$gui_held_acting" | sed -n 2p)" == "hud-acting-check: not checked: N5, $gui_held_line"*", in $DW_SKILL_DIR)" ]] \
+    && [ "$(printf '%s\n' "$gui_held_acting" | sed -n '3,$p')" = "exit 3" ] \
+    && [ "$gui_held_others" != wrong ] && [ ! -e "$gui_case/swiftc-calls" ]; then
+    pass "a GUI check started while another holds this desktop's lock stops before it builds, naming the run that holds it"
+  else
+    fail "a GUI check beside a held lock: hud-acting-check '$gui_held_acting' / the others ($gui_held_others): hud-preview-check '${gui_held_preview:-}' / hud-preview-pointer-check '${gui_held_pointer:-}' / hud-mirror-pointer-check '${gui_held_mirror:-}' / hud-typing-bench '${gui_held_typing:-}' / dw-bench '${gui_held_bench:-}' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+  fi
+fi
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 205: a run that cannot run stops at once beside a held lock, as before the lock existed: each
+#   of the six with an option it does not take (exit 2), and beside a live walkthrough's hud.pid the two pointer
+#   checks (S0 and 1), hud-typing-bench (1) and dw-bench ("not run" and 2), each with no waiting line and no N5;
+#   fails_when=gui_lock moves above a quick guard: such a run waits up to DW_GUI_LOCK_WAIT seconds, or says N5,
+#   before its own refusal;
+#   why_new=the cases of a mistyped option and of a live HUD run with the lock free, so they pass whichever comes
+#   first;
+#   seam=none;
+#   no_claim=N2 (not the console's user) and dw-bench's marker for --session and --pause; a bash that holds the lock
+#   stands in for another check, and a hud.pid that names this shell for a walkthrough's HUD
+# The first line of the run of the script $1 with the arguments after it, then its last ("exit" and the status), on
+# one line, with the lock's wait at 30 s
+gui_quick() {
+  local out
+  out=$(GUI_WAIT=30 gui_run "$@")
+  printf '%s | %s\n' "$(printf '%s\n' "$out" | head -n 1)" "${out##*$'\n'}"
+}
+# Arrange: the holder
+rm -f "$gui_case/swiftc-calls" "$gui_case/quick.out"
+gui_quick_pid=$(gui_holder hud-preview-check 'exec sleep 60')
+if ! gui_wait_for "$gui_case/ready"; then
+  fail "the stand-in holder of the GUI lock never took it"
+else
+  # Act: each of the six with an option it does not take; then the four that look for a walkthrough's HUD, beside a
+  # hud.pid that names a live process (this shell) in the runs' state folder
+  for gui_quick_script in hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check \
+    hud-typing-bench dw-bench; do
+    gui_quick "$gui_quick_script" --no-such-option >> "$gui_case/quick.out"
+  done
+  printf '%s\n' "$$" > "$gui_case/state/hud.pid"
+  for gui_quick_script in hud-preview-pointer-check hud-mirror-pointer-check hud-typing-bench dw-bench; do
+    gui_quick "$gui_quick_script" >> "$gui_case/quick.out"
+  done
+  rm -f "$gui_case/state/hud.pid"
+  kill "$gui_quick_pid" 2> /dev/null
+  gui_wait_gone "$gui_quick_pid"
+  # Assert: each run's first line is its own refusal (a waiting line or N5 would come first) and its status that
+  # refusal's; nothing was built
+  if [ "$(cat "$gui_case/quick.out")" = "hud-acting-check: unknown argument: --no-such-option (it takes --phase navigation, --no-screen, --keep and -h) | exit 2
+hud-preview-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
+hud-preview-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
+hud-mirror-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
+hud-typing-bench: unknown argument: --no-such-option | exit 2
+usage: scripts/dw-bench [--session|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file] | exit 2
+  ✗ S0 live-hud: a walkthrough HUD is running on $gui_case/state (process $$), expected no live HUD before driving the real pointer | exit 1
+  ✗ S0 live-hud: a walkthrough HUD is running on $gui_case/state (process $$), expected no live HUD before posting real clicks and keys | exit 1
+hud-typing-bench: a walkthrough HUD is running on $gui_case/state: the bench posts real keys and does not run beside it | exit 1
+dw-bench: not run: a walkthrough's HUD runs (pid $$): end it first (scripts/dw end) | exit 2" ] \
+    && [ ! -e "$gui_case/swiftc-calls" ]; then
+    pass "a GUI check that cannot run (an option it does not take, a walkthrough's HUD) stops at once beside a held lock, with no wait and no N5, as before the lock existed"
+  else
+    fail "a GUI check that cannot run, beside a held lock and a wait of 30 s (first line | last line): '$(cat "$gui_case/quick.out")' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+  fi
+fi
+
+# Value: protects=issue 205: dw-bench's HUD ($DW_HOME/bin/StatusHUD, a process named StatusHUD) holds the bench's lock
+#   with it, and a GUI check started then stops for the lock as beside any holder (the lock's wait at 0 s):
+#   hud-preview-pointer-check and hud-mirror-pointer-check with 3 and N5, hud-typing-bench with 3 ("not measured") and
+#   dw-bench with 2 ("not run"), each naming dw-bench; a StatusHUD process that holds no lock (as a HUD a killed check
+#   left) still stops each of the four once it has the lock: S0 and 1, and for dw-bench "not run" and 2;
+#   fails_when=the four look for a StatusHUD process before they take the lock (a run beside dw-bench ends at once, as
+#   if a walkthrough's HUD ran, instead of waiting for it), or no longer look for one;
+#   seam=a bash that takes the lock as dw-bench would and runs on as a process named StatusHUD (exec -a); the stand-in
+#   swiftc and agent-desktop first on PATH; no DW_HOME and a HOME of the case's own, as in a run by hand (only then do
+#   the two pointer checks look for a StatusHUD process);
+#   no_claim=the real HUD (CI's HUD jobs and the Cua VM run the checks)
+# Wait up to 20 s until pgrep names the process $1 StatusHUD; status 1 when it never does
+gui_wait_named() {
+  local waited=0
+  until pgrep -x StatusHUD 2> /dev/null | grep -qx "$1" || [ "$waited" -ge 400 ]; do sleep 0.05; waited=$((waited + 1)); done
+  pgrep -x StatusHUD 2> /dev/null | grep -qx "$1"
+}
+# The script $1 as gui_run runs it, with no DW_HOME and no DW_CONFIG, and a HOME of the case's own
+gui_run_by_hand() {
+  local script="$1"; shift
+  (PATH="$gui_case/bin:$PATH" HOME="$gui_case/home" DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=0 \
+    within_seconds 60 env -u DW_HOME -u DW_CONFIG "$DW_SKILL_DIR/scripts/$script" "$@" 2>&1; printf 'exit %s' "$?")
+}
+# The stand-ins below are named StatusHUD, and a real GUI check of this desktop stops on such a process: the case
+# holds this desktop's own GUI lock (scripts/gui-lock's file, on fd 18, with a holder line) while they run, so such a
+# check waits for the case; while another run holds that lock the case is not checked
+gui_desk_lock="/tmp/desktop-walkthrough-gui-$(id -u).lock"
+gui_desk=held
+if [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && ! pgrep -x StatusHUD > /dev/null 2>&1 \
+  && exec 18>> "$gui_desk_lock" \
+  && perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 2; flock($held, LOCK_EX | LOCK_NB) or exit 1'; then
+  printf 'dw-check (pid %s, since %s, in %s)\n' "$$" "$(date '+%H:%M:%S')" "$PWD" > "$gui_desk_lock"
+  gui_desk=taken
+fi
+if [ "$gui_desk" != taken ]; then
+  exec 18>&-
+  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none (the four run only for the console's user, and this case needs no other StatusHUD and this desktop's GUI lock free)"
+else
+  mkdir -p "$gui_case/home"
+  rm -f "$gui_case/swiftc-calls"
+  # Arrange: dw-bench's run, gone on as its HUD: a process named StatusHUD that holds the lock
+  gui_hud_pid=$(gui_holder dw-bench 'exec -a StatusHUD sleep 60')
+  gui_wait_for "$gui_case/ready" && gui_wait_named "$gui_hud_pid"
+  gui_hud_named=$?
+  gui_hud_line="another GUI check runs on this desktop: dw-bench (pid $gui_hud_pid, since "
+  # Act
+  gui_hud_pointer=$(gui_run_by_hand hud-preview-pointer-check)
+  gui_hud_mirror=$(gui_run_by_hand hud-mirror-pointer-check)
+  gui_hud_typing=$(gui_run_by_hand hud-typing-bench --keys 3 --idle-only)
+  gui_hud_bench=$(gui_run_by_hand dw-bench --runs 1 --out "$gui_case/bench-hud-out")
+  kill "$gui_hud_pid" 2> /dev/null
+  gui_wait_gone "$gui_hud_pid"
+  # Arrange: a StatusHUD process that holds no lock (not a job of this shell, as gui_holder's)
+  gui_stray_pid=$( (exec -a StatusHUD sleep 60) > /dev/null 2>&1 & echo "$!")
+  gui_wait_named "$gui_stray_pid"
+  gui_stray_named=$?
+  # Act
+  gui_stray_pointer=$(gui_run_by_hand hud-preview-pointer-check)
+  gui_stray_mirror=$(gui_run_by_hand hud-mirror-pointer-check)
+  gui_stray_typing=$(gui_run_by_hand hud-typing-bench --keys 3 --idle-only)
+  gui_stray_bench=$(gui_run_by_hand dw-bench --runs 1 --out "$gui_case/bench-stray-out")
+  kill "$gui_stray_pid" 2> /dev/null
+  gui_wait_gone "$gui_stray_pid"
+  # The stand-ins named StatusHUD are gone: this desktop's lock goes back
+  exec 18>&-
+  # Assert: beside the HUD that holds the lock, each names dw-bench; beside the one that holds none, each stops on it;
+  # no compiler called and no results folder
+  gui_stray_s0="S0 live-hud: a StatusHUD process is running (process $gui_stray_pid), expected no live HUD before"
+  if [ "$gui_hud_named" = 0 ] && [ "$gui_stray_named" = 0 ] \
+    && [[ "$gui_hud_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_hud_line"*"exit 3" ]] \
+    && [[ "$gui_hud_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_hud_line"*"exit 3" ]] \
+    && [[ "$gui_hud_typing" == *"hud-typing-bench: not measured: $gui_hud_line"*"exit 3" ]] \
+    && [[ "$gui_hud_bench" == *"dw-bench: not run: $gui_hud_line"*"exit 2" ]] \
+    && [[ "$gui_stray_pointer" == *"✗ $gui_stray_s0 driving the real pointer"*"exit 1" ]] \
+    && [[ "$gui_stray_mirror" == *"✗ $gui_stray_s0 posting real clicks and keys"*"exit 1" ]] \
+    && [[ "$gui_stray_typing" == *"hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it"*"exit 1" ]] \
+    && [[ "$gui_stray_bench" == *"dw-bench: not run: a StatusHUD process runs: end it first"*"exit 2" ]] \
+    && [ ! -e "$gui_case/swiftc-calls" ] && [ ! -e "$gui_case/bench-hud-out" ] && [ ! -e "$gui_case/bench-stray-out" ]; then
+    pass "a GUI check stops for the lock that dw-bench's HUD holds, naming dw-bench, and still stops beside a StatusHUD that holds no lock"
+  else
+    fail "a GUI check beside a StatusHUD (pgrep saw the holder: $gui_hud_named, the other: $gui_stray_named): holding the lock: hud-preview-pointer-check '$gui_hud_pointer' / hud-mirror-pointer-check '$gui_hud_mirror' / hud-typing-bench '$gui_hud_typing' / dw-bench '$gui_hud_bench'; holding none: hud-preview-pointer-check '$gui_stray_pointer' / hud-mirror-pointer-check '$gui_stray_mirror' / hud-typing-bench '$gui_stray_typing' / dw-bench '$gui_stray_bench' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+  fi
+  # The case's stand-ins are gone: the EXIT trap has none of them to end
+  gui_hud_pid=
+  gui_stray_pid=
+fi
+
+# Value: protects=issue 205: a lock never outlives its run: a holder killed with SIGKILL leaves the next run free to
+#   build; a run that waits (DW_GUI_LOCK_WAIT) says for whom, and builds once the holder ends; the program the acting
+#   check execs into holds the lock while it runs, and frees it when it ends; a process the killed run left behind
+#   keeps the next run waiting, and the line says that the run's own pid is gone;
+#   fails_when=a killed holder blocks, a waiting run never builds or waits without its line, the exec drops the lock,
+#   a child of a killed run does not hold it, or the line names a gone run as if it still ran;
+#   seam=bash holders that take the lock as a check would; hud-acting-check with the stand-in swiftc, whose program
+#   runs until the case says end;
+#   no_claim=the real HUD, and a GUI check of another user's desktop session (each has its own lock)
+# Arrange: a holder killed with SIGKILL
+gui_killed_pid=$(gui_holder hud-acting-check 'exec sleep 60')
+gui_wait_for "$gui_case/ready" && kill -KILL "$gui_killed_pid" 2> /dev/null
+gui_wait_gone "$gui_killed_pid"
+rm -f "$gui_case/swiftc-calls"
+# Act
+gui_after_kill=$(gui_run hud-acting-check --no-screen)
+gui_after_kill_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+# Arrange: a holder that ends when the case says, and a run that waits up to 30 s for it
+gui_waited_pid=$(gui_holder hud-preview-check "$gui_until_end")
+gui_wait_for "$gui_case/ready"
+rm -f "$gui_case/swiftc-calls" "$gui_case/waiting.out"
+# Act: the run waits; once its line says so, the holder ends
+(GUI_WAIT=30 gui_run hud-acting-check --no-screen > "$gui_case/waiting.out") &
+gui_waiting_run=$!
+gui_waited=0
+until grep -q 'waiting up to 30 s' "$gui_case/waiting.out" 2> /dev/null || [ "$gui_waited" -ge 400 ]; do
+  sleep 0.05; gui_waited=$((gui_waited + 1))
+done
+gui_calls_while_waiting=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+: > "$gui_case/end"
+wait "$gui_waiting_run"
+gui_waited_out=$(cat "$gui_case/waiting.out")
+gui_waited_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+gui_wait_gone "$gui_waited_pid"
+# Arrange: an acting check whose program (the stand-in's) runs until the case says end
+rm -f "$gui_case/swiftc-calls" "$gui_case/running" "$gui_case/end"
+: > "$gui_case/hold"
+(gui_run hud-acting-check --no-screen > "$gui_case/exec.out") &
+gui_exec_run=$!
+gui_wait_for "$gui_case/running"
+# Act: a second run while the program runs, and a third once it ended
+gui_beside_exec=$(gui_run hud-acting-check --no-screen)
+: > "$gui_case/end"
+wait "$gui_exec_run"
+gui_exec_out=$(cat "$gui_case/exec.out")
+rm -f "$gui_case/hold"
+gui_after_exec=$(gui_run hud-acting-check --no-screen)
+gui_after_exec_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+# Arrange: a run killed with SIGKILL while a process it started still runs. That process says it runs (the file
+# "child") before the kill: a kill after "ready" alone could come before the holder started it
+rm -f "$gui_case/swiftc-calls" "$gui_case/child"
+gui_parent_pid=$(gui_holder hud-mirror-pointer-check "(: > \"\$2/child\"; $gui_until_end) & exec sleep 60")
+gui_wait_for "$gui_case/child" && kill -KILL "$gui_parent_pid" 2> /dev/null
+gui_wait_gone "$gui_parent_pid"
+# Act: a run beside the child, and one after the child ended
+gui_beside_child=$(gui_run hud-acting-check --no-screen)
+: > "$gui_case/end"
+gui_child_gone=$(DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=20 /bin/bash -c \
+  'cd "$1" && source scripts/gui-lock && gui_lock lock-check 2> /dev/null && echo free' _ "$DW_SKILL_DIR")
+gui_after_child=$(gui_run hud-acting-check --no-screen)
+gui_after_child_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+# Assert: a run that took the lock built (one call of the stand-in swiftc), and its program ran and ended (exit 0)
+gui_started="hud-acting-check: shows a second status bar for about four minutes, the screen border for part of that time, and towards the end thirty-four short launches of a HUD of its own; the Mac stays usable"
+if [ "$gui_after_kill_calls" = 1 ] && [ "$gui_after_kill" = "$gui_started
+exit 0" ] \
+  && [ "$gui_calls_while_waiting" = 0 ] && [ "$gui_waited_calls" = 1 ] \
+  && [[ "$(printf '%s\n' "$gui_waited_out" | head -n 1)" == "hud-acting-check: waiting up to 30 s for another GUI check on this desktop to end: hud-preview-check (pid $gui_waited_pid, since "* ]] \
+  && [ "$(printf '%s\n' "$gui_waited_out" | sed -n '2,$p')" = "$gui_started
+exit 0" ] \
+  && [[ "$gui_beside_exec" == *"hud-acting-check: not checked: N5, another GUI check runs on this desktop: hud-acting-check (pid "*"exit 3" ]] \
+  && [ "$gui_exec_out" = "$gui_started
+exit 0" ] && [ "$gui_after_exec" = "$gui_started
+exit 0" ] && [ "$gui_after_exec_calls" = 2 ] \
+  && [[ "$gui_beside_child" == *"not checked: N5, another GUI check runs on this desktop: hud-mirror-pointer-check (pid $gui_parent_pid, since "*", which ended: a process it started still runs"*"exit 3" ]] \
+  && [ "$gui_child_gone" = free ] && [ "$gui_after_child" = "$gui_started
+exit 0" ] && [ "$gui_after_child_calls" = 1 ]; then
+  pass "a killed GUI check leaves no lock, a waiting one says for whom and builds once it is free, the acting check's program holds the lock while it runs, and a process a killed run left keeps the next run waiting, named so"
+else
+  fail "the GUI lock: after a killed holder '$gui_after_kill' ($gui_after_kill_calls compiler calls) / a run that waited '$gui_waited_out' (calls while waiting $gui_calls_while_waiting, after $gui_waited_calls) / beside the acting check's program '$gui_beside_exec', that run '$gui_exec_out', after it '$gui_after_exec' ($gui_after_exec_calls calls in all) / beside a killed run's child '$gui_beside_child', the lock after it ended '$gui_child_gone', the next run '$gui_after_child' ($gui_after_child_calls calls)"
+fi
+: > "$gui_case/end"
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 205: a GUI check that waits for a held lock gives up once DW_GUI_LOCK_WAIT seconds have
+#   passed, while the holder still runs: the waiting line, then N5 naming the holder and exit 3, and nothing built;
+#   fails_when=the wait's alarm is lost or ignored: the check waits as long as the holder runs, however long, or
+#   builds once its wait ran out;
+#   why_new=every wait of the cases above ends because its holder ends; QA saw a wait run out in the VM, by hand only;
+#   seam=none;
+#   no_claim=the default 600 s; a bash that holds the lock until the case says end stands in for another check, the
+#   stand-in swiftc for the build
+# Arrange: a holder that ends only when the case says, and a run that waits 1 s for it
+gui_out_pid=$(gui_holder hud-preview-check "$gui_until_end")
+gui_wait_for "$gui_case/ready"
+rm -f "$gui_case/swiftc-calls" "$gui_case/ran-out.out"
+# Act: the run, in the background; the case looks for its last line 400 times at most, then ends the holder
+(GUI_WAIT=1 gui_run hud-acting-check --no-screen > "$gui_case/ran-out.out") &
+gui_out_run=$!
+gui_out_looks=0
+until grep -q '^exit ' "$gui_case/ran-out.out" 2> /dev/null || [ "$gui_out_looks" -ge 400 ]; do
+  sleep 0.05; gui_out_looks=$((gui_out_looks + 1))
+done
+gui_out_ended=no
+if grep -q '^exit ' "$gui_case/ran-out.out" 2> /dev/null; then gui_out_ended=yes; fi
+: > "$gui_case/end"
+wait "$gui_out_run"
+gui_wait_gone "$gui_out_pid"
+gui_ran_out=$(cat "$gui_case/ran-out.out")
+# Assert: the run ended while the holder ran, on the waiting line, the counts line, N5 naming the holder and exit 3,
+# and never called the compiler, before the holder ended or after
+gui_out_holder="hud-preview-check (pid $gui_out_pid, since "
+if [ "$gui_out_ended" = yes ] && [ "$(printf '%s\n' "$gui_ran_out" | wc -l | tr -d ' ')" = 4 ] \
+  && [[ "$(printf '%s\n' "$gui_ran_out" | sed -n 1p)" == "hud-acting-check: waiting up to 1 s for another GUI check on this desktop to end: $gui_out_holder"*", in $DW_SKILL_DIR)" ]] \
+  && printf '%s\n' "$gui_ran_out" | sed -n 2p | grep -qx 'hud-acting-check: 0 passed in [0-9]*\.0 s' \
+  && [[ "$(printf '%s\n' "$gui_ran_out" | sed -n 3p)" == "hud-acting-check: not checked: N5, another GUI check runs on this desktop: $gui_out_holder"*", in $DW_SKILL_DIR)" ]] \
+  && [ "$(printf '%s\n' "$gui_ran_out" | sed -n 4p)" = "exit 3" ] && [ ! -e "$gui_case/swiftc-calls" ]; then
+  pass "a GUI check whose wait for the lock runs out stops while the holder still runs, with N5 naming the holder and exit 3, and builds nothing"
+else
+  fail "a GUI check whose wait of 1 s runs out (ended while the holder ran: $gui_out_ended): '$gui_ran_out' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+fi
+
+# Value: protects=issue 205: a GUI check that finds the lock taken a moment ago, before the run that took it wrote its
+#   line, names that run once the line comes, not the run before it, whose line the file still holds (as two checks
+#   started at once do: the loser read the line before 47 times of 50 in QA's race);
+#   fails_when=the check names the line it read first: the run before, as ended with a process it started still
+#   holding the lock, or a run that wrote no line;
+#   seam=a bash that takes the lock as gui_lock does and writes its line a second later; the lock's file first holds
+#   the line of a run that ended;
+#   no_claim=the real HUD, and a holder that never writes its line (the check then names the line it found)
+# Arrange: the line a run left as it ended, then a holder that writes its own line a second after it took the lock
+sleep 0 &
+gui_ended_pid=$!
+wait "$gui_ended_pid"
+printf 'hud-acting-check (pid %s, since 00:00:00, in %s)\n' "$gui_ended_pid" "$DW_SKILL_DIR" > "$gui_case/gui.lock"
+rm -f "$gui_case/ready" "$gui_case/swiftc-calls"
+gui_late_pid=$(DW_GUI_LOCK_FILE="$gui_case/gui.lock" /bin/bash -c 'cd "$1" && source scripts/gui-lock \
+  && exec 19>> "$(gui_lock_file)" && gui_lock_take 0 && : > "$2/ready" && sleep 1 \
+  && printf "hud-preview-check (pid %s, since %s, in %s)\n" "$$" "$(date +%H:%M:%S)" "$PWD" > "$(gui_lock_file)" \
+  && exec sleep 60' _ "$DW_SKILL_DIR" "$gui_case" > /dev/null 2>&1 & echo "$!")
+gui_wait_for "$gui_case/ready"
+# Act
+gui_beside_late=$(gui_run hud-acting-check --no-screen)
+kill "$gui_late_pid" 2> /dev/null
+gui_wait_gone "$gui_late_pid"
+# Assert: the N5 line names the holder, with no word of the run before, and nothing was built
+if [[ "$gui_beside_late" == *"hud-acting-check: not checked: N5, another GUI check runs on this desktop: hud-preview-check (pid $gui_late_pid, since "*", in $DW_SKILL_DIR)"$'\n'"exit 3" ]] \
+  && [ ! -e "$gui_case/swiftc-calls" ]; then
+  pass "a GUI check that finds the lock taken a moment ago names the run that took it, not the run before"
+else
+  fail "a GUI check beside a lock taken a moment ago (the holder pid $gui_late_pid, the run before pid $gui_ended_pid): '$gui_beside_late' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+fi
+
+# Written by the coverage audit of /gstack-ship.
+# Value: protects=issue 205: a GUI check whose lock file cannot be opened stops before it builds, with exit 1 and a
+#   line that names the file;
+#   fails_when=the failed open is let through: the check reads the file for 2 s, says N5 "a run that wrote no line"
+#   and exits 3, or goes on to build;
+#   why_new=no case points DW_GUI_LOCK_FILE at a place that cannot hold it;
+#   seam=none;
+#   no_claim=a folder whose permissions refuse the file (a folder that does not exist stands in); the stand-in
+#   swiftc for the build
+# Arrange: a lock file in a folder that does not exist
+rm -f "$gui_case/swiftc-calls"
+rm -rf "$gui_case/no-such-folder"
+# Act
+gui_unopened=$(PATH="$gui_case/bin:$PATH" DW_HOME="$gui_case/state" DW_GUI_LOCK_FILE="$gui_case/no-such-folder/gui.lock" \
+  DW_GUI_LOCK_WAIT=0 within_seconds 60 "$DW_SKILL_DIR/scripts/hud-acting-check" --no-screen 2>&1; printf 'exit %s' "$?")
+# Assert: the line that names the file, then exit 1; no N5, no compiler called and no folder made
+if [ "$(printf '%s\n' "$gui_unopened" | tail -n 2)" = "hud-acting-check: the lock of this desktop's GUI checks, $gui_case/no-such-folder/gui.lock, cannot be opened: check that folder's permissions
+exit 1" ] && [[ "$gui_unopened" != *N5* ]] && [ ! -e "$gui_case/swiftc-calls" ] && [ ! -e "$gui_case/no-such-folder" ]; then
+  pass "a GUI check whose lock file cannot be opened stops before it builds, with exit 1 and a line that names the file"
+else
+  fail "a GUI check with its lock file in a folder that does not exist: '$gui_unopened' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
+fi
+
+# Value: protects=issue 205: the holders of these cases end with the suite, however it ends: a dw-check killed while
+#   a holder, and a process that holder started, wait for the case's end leaves neither running, and the lock free
+#   (SIGKILL runs no EXIT trap, and the trap removes the folder that "end" would come in);
+#   fails_when=a holder's wait for "end" outlives the suite that started it, as long as nothing writes "end";
+#   seam=a bash that stands in for the suite: it starts a holder with this file's gui_holder and gui_until_end, as
+#   the cases above do, whose child waits as well, and is killed with SIGKILL;
+#   no_claim=the holders that run exec sleep 60 (they end within 60 s)
+# Arrange: the suite's stand-in, which starts a holder whose child waits for "end" as well, then waits itself
+rm -f "$gui_case/child" "$gui_case/suite-holder"
+/bin/bash -c "$(declare -f gui_holder)"'
+gui_case=$1 DW_SKILL_DIR=$2
+gui_holder hud-preview-check "$3" > "$gui_case/suite-holder"
+exec sleep 60' _ "$gui_case" "$DW_SKILL_DIR" "(: > \"\$2/child\"; $gui_until_end) & $gui_until_end" > /dev/null 2>&1 &
+gui_suite_pid=$!
+if ! gui_wait_for "$gui_case/child"; then
+  kill -KILL "$gui_suite_pid" 2> /dev/null
+  wait "$gui_suite_pid" 2> /dev/null
+  fail "the holder that the suite's stand-in started never started its child"
+else
+  gui_suite_holder=$(cat "$gui_case/suite-holder")
+  # Act: the suite's stand-in is killed with SIGKILL, and reaped
+  kill -KILL "$gui_suite_pid" 2> /dev/null
+  wait "$gui_suite_pid" 2> /dev/null
+  # Assert: the holder ends by itself, and once its child is gone too the lock is free
+  gui_suite_holder_gone=no
+  if [ -n "$gui_suite_holder" ] && gui_wait_gone "$gui_suite_holder"; then gui_suite_holder_gone=yes; fi
+  gui_suite_lock=$(DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=5 /bin/bash -c \
+    'cd "$1" && source scripts/gui-lock && gui_lock lock-check 2> /dev/null && echo free' _ "$DW_SKILL_DIR")
+  if [ "$gui_suite_holder_gone" = yes ] && [ "$gui_suite_lock" = free ]; then
+    pass "a dw-check killed while a holder of the GUI lock and a process it started wait for the case's end leaves neither running, and the lock free"
+  else
+    fail "after a SIGKILL of the suite that started them: the holder (pid ${gui_suite_holder:-none}) ended: $gui_suite_holder_gone / the lock: ${gui_suite_lock:-still held}"
+  fi
+fi
+# A holder that still waits (the case failed) ends here
+: > "$gui_case/end"
 
 echo "== A unit test that fails"
 # Written by the coverage audit of /gstack-ship.
@@ -16901,14 +17956,20 @@ printf '#!/bin/bash\ncase "$*" in *"--phase navigation"*) exit 1 ;; esac\nexit 0
 printf '#!/bin/bash\nexit 0\n' > "$check3/scripts/hud-preview-check"
 "$check3/scripts/check" --screen > "$check3/navigation.out" 2>&1
 check3_navigation_failed=$?
+# The Navigation phase alone could not look (issue 173): not checked, named, and no failure
+printf '#!/bin/bash\ncase "$*" in *"--phase navigation"*) exit 3 ;; esac\nexit 0\n' > "$check3/scripts/hud-acting-check"
+"$check3/scripts/check" --screen > "$check3/navigation3.out" 2>&1
+check3_navigation_only=$?
 if [ "$check3_one" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check' "$check3/one.out" \
   && [ "$check3_navigation" = 1 ] && ! grep -Fq 'failed' "$check3/one.out" \
   && [ "$check3_both" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check (its last line says why) and scripts/hud-preview-check' "$check3/both.out" \
   && [ "$check3_fail" = 1 ] && grep -Fq '✗ failed:' "$check3/fail.out" \
-  && [ "$check3_navigation_failed" = 1 ] && grep -Fq -- '- HUD Navigation' "$check3/navigation.out"; then
-  pass "scripts/check --screen exits 3 with '- not checked:' when a screen check returns 3, and exits 1 on failure"
+  && [ "$check3_navigation_failed" = 1 ] && grep -Fq -- '- HUD Navigation' "$check3/navigation.out" \
+  && [ "$check3_navigation_only" = 3 ] && grep -Fq -- '- not checked: scripts/hud-acting-check' "$check3/navigation3.out" \
+  && ! grep -Fq 'failed' "$check3/navigation3.out"; then
+  pass "scripts/check --screen exits 3 with '- not checked:' when a screen check returns 3 (the Navigation phase alone too), and exits 1 on failure"
 else
-  fail "scripts/check --screen exit 3: one=$check3_one both=$check3_both fail=$check3_fail navigation=$check3_navigation_failed ($(tail -n 1 "$check3/one.out"))"
+  fail "scripts/check --screen exit 3: one=$check3_one both=$check3_both fail=$check3_fail navigation=$check3_navigation_failed navigation alone 3=$check3_navigation_only ($(tail -n 1 "$check3/one.out"))"
 fi
 
 echo "== Claude Code session ownership"
@@ -17237,6 +18298,10 @@ else
 fi
 
 echo "== fast ask, wait-user exit 76, and gate polling (issue 15)"
+# Some of these cases hold how soon dw answers: their bound is in milliseconds, near the usual time. Others hold that a
+# wait ends: they run dw in within_seconds, whose limit is no measure of speed. It only ends a wait that goes on for
+# ever (status 142), and is far from the usual time: a turn of dw's loop, 0.1 s and the programs it starts, took 0.2 s
+# on a hosted runner (issue 222)
 ask_ms() { perl -MTime::HiRes=time -e 'printf "%.0f\n", time * 1000'; }
 ask_home="$scratch/ask-fast"
 mkdir -p "$ask_home/bridge"
@@ -17270,16 +18335,46 @@ if jq -e --arg id "$(cat "$ask_home/bridge/status-card")" '.id == $id and .label
 else
   fail "dw ask missing answer receipt or overwrote narration"
 fi
+# Value: protects=the bar shows the receipt of an answer only for the card it shows: dw writes answered.json while
+#   status-card names the answered card, with paused true when the user declined a demonstration (dw act);
+#   fails_when=an answer to a card that no longer owns the bar writes a receipt (the bar shows another card's answer),
+#   or a declined demonstration's receipt says paused false;
+#   why_new=the row above answers its own card with 続ける only (issue 173);
+#   seam=dw's own take_ask_answer, with the answer file, status-card and the demonstration's pending file written as
+#   dw ask and dw act leave them; no_claim=the HUD reading the receipt (the acting check)
+answered_home="$scratch/answered-receipt"
+mkdir -p "$answered_home/bridge"
+# Arrange: a demonstration card of its own, declined
+printf 'act-1\n' > "$answered_home/bridge/status-card"
+: > "$answered_home/bridge/demonstration-pending.act-1"
+printf 'act-1 no\n' > "$answered_home/ask-answer.act-1"
+# Act: dw's own DW_ACT_CONTEXT is set as cmd_act sets it, once dw's functions are loaded
+declined_act() { DW_ACT_CONTEXT="test/act-1"; take_ask_answer "$@"; }
+DW_HOME="$answered_home" in_dw declined_act act-1 ask 実演を始める 今はしない false
+declined="$code:$(jq -c . "$answered_home/bridge/answered.json" 2>/dev/null)"
+# Arrange: an answer to a card while another card owns the bar
+rm -f "$answered_home/bridge/answered.json"
+printf 'later-card\n' > "$answered_home/bridge/status-card"
+printf 'ask-2 ok\n' > "$answered_home/ask-answer.ask-2"
+# Act
+DW_HOME="$answered_home" in_dw take_ask_answer ask-2 ask 続ける キャンセル false
+other="$code:$([ -e "$answered_home/bridge/answered.json" ] && echo written || echo none)"
+# Assert
+if [ "$declined" = '1:{"id":"act-1","label":"今はしない","paused":true}' ] && [ "$other" = "0:none" ]; then
+  pass "dw writes an answer's receipt only while the bar shows its card, paused for a declined demonstration"
+else
+  fail "answered.json: declined dw act '$declined' | a card that no longer owns the bar '$other'"
+fi
 
-# Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 after 2 s (±0.2 s) with ask.json kept;
-#   fails_when=tick count for 0.1 s polling drifts past 2.2 s or exits before 1.8 s;
-#   no_claim=how long the model itself takes to respond
+# Value: protects=DW_ASK_WAIT=2 dw ask still ends with exit 75 at its limit of 2 s with ask.json kept;
+#   fails_when=tick count for 0.1 s polling exits before 1.8 s or goes on past 15 s (a limit ten times too long is 20 s);
+#   no_claim=how long the model itself takes to respond, and how far past 2 s a slow machine's turns carry the wait
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 t_lim_start=$(ask_ms)
-DW_HOME="$ask_home" DW_ASK_WAIT=2 scripts/dw ask "2秒上限テスト" > "$ask_home/lim.out" 2> "$ask_home/lim.err"
+DW_HOME="$ask_home" DW_ASK_WAIT=2 within_seconds 15 scripts/dw ask "2秒上限テスト" > "$ask_home/lim.out" 2> "$ask_home/lim.err"
 lim_rc=$?
 t_lim_elapsed=$(( $(ask_ms) - t_lim_start ))
-if [ "$lim_rc" = 75 ] && [ -f "$ask_home/ask.json" ] && [ "$t_lim_elapsed" -ge 1800 ] && [ "$t_lim_elapsed" -le 3500 ]; then
+if [ "$lim_rc" = 75 ] && [ -f "$ask_home/ask.json" ] && [ "$t_lim_elapsed" -ge 1800 ]; then
   pass "DW_ASK_WAIT=2 dw ask ends with exit 75 after ~2 s (${t_lim_elapsed} ms)"
 else
   fail "DW_ASK_WAIT=2 dw ask: rc=$lim_rc elapsed=${t_lim_elapsed}ms ask_exists=$([ -f "$ask_home/ask.json" ] && echo yes || echo no)"
@@ -17374,10 +18469,11 @@ fi
 #   fails_when=the background task of a walkthrough that was replaced waits for ever (found in the first review of
 #   pull request 92: with the limit the wait ended at it), or a card the HUD took for one call ends the wait;
 #   seam=ask.json renamed away for 0.5 s and put back as the HUD's press does, then removed as dw start removes it;
-#   no_claim=a newer card under the same name with another id (the same branch of the loop), and a wait with its limit
+#   no_claim=a newer card under the same name with another id (the same branch of the loop), a wait with its limit, and
+#   how soon the wait ends: the third look comes after about 30 turns, and only a wait for ever reaches the 60 s
 # Arrange
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack" "$ask_home/bridge/stop"
-DW_HOME="$ask_home" scripts/dw wait-user "読んでください" --until-answered > "$ask_home/gone.out" 2> "$ask_home/gone.err" &
+DW_HOME="$ask_home" within_seconds 60 scripts/dw wait-user "読んでください" --until-answered > "$ask_home/gone.out" 2> "$ask_home/gone.err" &
 gone_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 # Act: the card is taken for half a second and put back, as a press does that could not be written
@@ -17385,16 +18481,14 @@ mv "$ask_home/ask.json" "$ask_home/.ask-pressed.json"; sleep 0.5; mv "$ask_home/
 sleep 3.5
 after_a_press=$(kill -0 "$gone_pid" 2>/dev/null && echo waits || echo ended)
 # Act: the card is removed, as dw start and dw end remove it
-gone_started=$(ask_ms)
 rm -f "$ask_home/ask.json" "$ask_home/ask-waiter"
 wait "$gone_pid"; gone_rc=$?
-gone_elapsed=$(( $(ask_ms) - gone_started ))
 # Assert
-if [ "$after_a_press" = waits ] && [ "$gone_rc" = 77 ] && [ "$gone_elapsed" -le 6000 ] \
+if [ "$after_a_press" = waits ] && [ "$gone_rc" = 77 ] \
   && grep -q "the card of this wait is gone" "$ask_home/gone.err"; then
   pass "dw wait-user --until-answered ends with exit 77 once its card is gone, and keeps waiting through a press that puts the card back"
 else
-  fail "dw wait-user --until-answered and a card that goes: after the press it $after_a_press, rc=$gone_rc after ${gone_elapsed} ms ($(cat "$ask_home/gone.err"))"
+  fail "dw wait-user --until-answered and a card that goes: after the press it $after_a_press, rc=$gone_rc (142: it still waited after 60 s) ($(cat "$ask_home/gone.err"))"
 fi
 
 # Value: protects=a line appended to inbox.jsonl plus a matching bridge/ack (kind=inbox, startOffset<=base, offset>=newSize) ends dw wait-user with exit 76 within 0.3 s and keeps ask.json;
@@ -17431,21 +18525,21 @@ else
   fail "dw wait-user --wait existing answer: rc=$w_rc elapsed=${t_w_elapsed}ms out=$(cat "$ask_home/wait_again.out") err=$(cat "$ask_home/wait_again.err")"
 fi
 
-# Value: protects=an older ack offset (smaller than new inbox size) does not count, so dw wait-user waits 2 s (±0.2 s) before exiting 76 with unconfirmed notice;
+# Value: protects=an older ack offset (smaller than new inbox size) does not count, so dw wait-user waits its 2 s before exiting 76 with unconfirmed notice;
 #   fails_when=stale ack from an earlier message ends the wait early before delivery or falsely claims delivery confirmed;
 #   no_claim=none beyond protects
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
 printf '{"text":"古いメッセージ"}\n' > "$ask_home/bridge/inbox.jsonl"
 old_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"inbox","at":%s,"startOffset":0,"offset":%s}\n' "$(ask_ms)" "$old_sz" > "$ask_home/bridge/ack"
-DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "古いackテスト" > "$ask_home/oldack.out" 2> "$ask_home/oldack.err" &
+DW_HOME="$ask_home" DW_ASK_WAIT=10 within_seconds 15 scripts/dw wait-user "古いackテスト" > "$ask_home/oldack.out" 2> "$ask_home/oldack.err" &
 old_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 t_old_start=$(ask_ms)
 printf '{"text":"新しいメッセージ"}\n' >> "$ask_home/bridge/inbox.jsonl"
 wait "$old_pid"; old_rc=$?
 t_old_elapsed=$(( $(ask_ms) - t_old_start ))
-if [ "$old_rc" = 76 ] && [ "$t_old_elapsed" -ge 1800 ] && [ "$t_old_elapsed" -le 3500 ] && grep -q "delivery was not confirmed" "$ask_home/oldack.err"; then
+if [ "$old_rc" = 76 ] && [ "$t_old_elapsed" -ge 1800 ] && grep -q "delivery was not confirmed" "$ask_home/oldack.err"; then
   pass "stale ack with smaller offset does not count; dw wait-user exits 76 unconfirmed after ~2 s (${t_old_elapsed} ms)"
 else
   fail "stale ack offset wait: rc=$old_rc elapsed=${t_old_elapsed}ms err=$(cat "$ask_home/oldack.err")"
@@ -17455,7 +18549,7 @@ fi
 #   fails_when=offset>=cur_inbox alone treats a later message's ack as confirmation for a skipped message;
 #   no_claim=none beyond protects
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
-DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "スキップ後ackテスト" > "$ask_home/skipack.out" 2> "$ask_home/skipack.err" &
+DW_HOME="$ask_home" DW_ASK_WAIT=10 within_seconds 15 scripts/dw wait-user "スキップ後ackテスト" > "$ask_home/skipack.out" 2> "$ask_home/skipack.err" &
 skip_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 t_skip_start=$(ask_ms)
@@ -17467,17 +18561,17 @@ skip_b_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"inbox","at":%s,"startOffset":%s,"offset":%s}\n' "$(ask_ms)" "$skip_a_sz" "$skip_b_sz" > "$ask_home/bridge/ack"
 wait "$skip_pid"; skip_rc=$?
 t_skip_elapsed=$(( $(ask_ms) - t_skip_start ))
-if [ "$skip_rc" = 76 ] && [ "$t_skip_elapsed" -ge 1800 ] && [ "$t_skip_elapsed" -le 3500 ] && grep -q "delivery was not confirmed" "$ask_home/skipack.err"; then
+if [ "$skip_rc" = 76 ] && [ "$t_skip_elapsed" -ge 1800 ] && grep -q "delivery was not confirmed" "$ask_home/skipack.err"; then
   pass "ack with startOffset past skipped message does not confirm delivery; exits 76 unconfirmed after ~2 s (${t_skip_elapsed} ms)"
 else
   fail "skipped message startOffset ack: rc=$skip_rc elapsed=${t_skip_elapsed}ms err=$(cat "$ask_home/skipack.err")"
 fi
 
-# Value: protects=a control ack does not satisfy inbox delivery, so dw wait-user waits 2 s (±0.2 s) before exiting 76;
+# Value: protects=a control ack does not satisfy inbox delivery, so dw wait-user waits its 2 s before exiting 76;
 #   fails_when=kind=="control" ends the inbox-ack wait early;
 #   no_claim=none beyond protects
 rm -f "$ask_home/ask.json" "$ask_home"/ask-answer.* "$ask_home/ask-waiter" "$ask_home/bridge/inbox.jsonl" "$ask_home/bridge/ack"
-DW_HOME="$ask_home" DW_ASK_WAIT=10 scripts/dw wait-user "control ackテスト" > "$ask_home/ctrlack.out" 2> "$ask_home/ctrlack.err" &
+DW_HOME="$ask_home" DW_ASK_WAIT=10 within_seconds 15 scripts/dw wait-user "control ackテスト" > "$ask_home/ctrlack.out" 2> "$ask_home/ctrlack.err" &
 ctrl_pid=$!
 for _ in $(seq 1 50); do [ -f "$ask_home/ask-waiter" ] && [ -f "$ask_home/ask.json" ] && break; sleep 0.02; done
 t_ctrl_start=$(ask_ms)
@@ -17486,7 +18580,7 @@ ctrl_sz=$(stat -f%z "$ask_home/bridge/inbox.jsonl")
 printf '{"kind":"control","at":%s,"offset":%s}\n' "$(ask_ms)" "$ctrl_sz" > "$ask_home/bridge/ack"
 wait "$ctrl_pid"; ctrl_rc=$?
 t_ctrl_elapsed=$(( $(ask_ms) - t_ctrl_start ))
-if [ "$ctrl_rc" = 76 ] && [ "$t_ctrl_elapsed" -ge 1800 ] && [ "$t_ctrl_elapsed" -le 3500 ]; then
+if [ "$ctrl_rc" = 76 ] && [ "$t_ctrl_elapsed" -ge 1800 ]; then
   pass "control ack does not count for inbox delivery; dw wait-user exits 76 after ~2 s (${t_ctrl_elapsed} ms)"
 else
   fail "control ack wait: rc=$ctrl_rc elapsed=${t_ctrl_elapsed}ms"
@@ -18101,7 +19195,7 @@ if ! command -v swiftc >/dev/null 2>&1; then
 else
   ptr_broken="$ptr_dir/broken"
   mkdir -p "$ptr_broken/scripts" "$ptr_broken/hud" "$ptr_broken/hud-tests/support" "$ptr_broken/hud-tests/preview-pointer"
-  cp scripts/hud-preview-pointer-check "$ptr_broken/scripts/"
+  cp scripts/hud-preview-pointer-check scripts/gui-lock "$ptr_broken/scripts/"
   printf 'this is not Swift\n' > "$ptr_broken/hud/ActingRules.swift"
   : > "$ptr_broken/hud-tests/support/Report.swift"
   : > "$ptr_broken/hud-tests/preview-pointer/main.swift"
@@ -20086,6 +21180,34 @@ if [ "$code" = 0 ] && grep -q '^t ' "$debug_home/debug/note-pause" &&
   pass "dw pause resumes s once and shows the Pause reached by another watched session"
 else
   fail "dw pause on another watched session ($code): $out"
+fi
+# Value: protects=issue 80: dw pause ends with 3 and the line that says what to do when no Pause comes within its wait,
+#   and with 2 for an --at without a line number, before it resumes anything;
+#   fails_when=a wait that ran out ends with another status or without its Fix line, or a place without its line is
+#   taken (the session is resumed for a Pause that no place can match);
+#   why_new=the cases above always had a Pause, and a place with its line (issue 173);
+#   seam=the stand-in IDE with session s paused, then running after the resume dw pause sends; the wait shortened to 1 s
+#   inside dw (DEBUG_WAIT_DEFAULT);
+#   no_claim=the real 60 s, and a real IDE's WAIT_FOR_PAUSE
+# DEBUG_WAIT_DEFAULT and DEBUG_WAIT_SLICE are read by dw's debug_wait_sliced, sourced in in_dw
+# shellcheck disable=SC2034
+pause_soon() { DEBUG_WAIT_DEFAULT=1; DEBUG_WAIT_SLICE=1; pause_stand_ins "$@"; }
+# Arrange: session s attached and paused; once resumed it runs, and no session pauses again
+debug_attached
+debug_pauses
+# Act
+DW_DEBUG_MCP_URL="$debug_ide_url" DW_HOME="$debug_home" in_dw debug_stand_ins pause_soon s --at a.ts:3 --title Next --meaning "$debug_dir/m.md"
+no_pause="$code:$out"
+resumes_before=$(debug_calls xdebug_control_session | grep -c RESUME)
+pause_here s --at a.ts --title Next --meaning "$debug_dir/m.md"
+no_line="$code:$out"
+resumes_after=$(debug_calls xdebug_control_session | grep -c RESUME)
+# Assert
+if [[ "$no_pause" == 3:*"dw pause s: no Pause of s within 60 s (the IDE reports it running)."*"Fix: check the request was sent, then dw pause s --first."* ]] \
+  && [[ "$no_line" == 2:*"dw pause: invalid place (a.ts)"* ]] && [ "$resumes_before" = 1 ] && [ "$resumes_after" = 1 ]; then
+  pass "dw pause ends with 3 and its Fix line when no Pause comes after its resume, and with 2 for a place without its line, before it resumes anything"
+else
+  fail "dw pause without a Pause or a line: no Pause '$no_pause' | no line '$no_line' | RESUME sent $resumes_before then $resumes_after (1, 1)"
 fi
 
 

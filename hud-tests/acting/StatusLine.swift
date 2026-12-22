@@ -266,28 +266,77 @@ extension ActingCheck {
             reach { self.hud.label.stringValue == "The acting check is running" && self.hud.label.mark.isEmpty && !self.hud.askPanel.isVisible }
         }
 
-        // Value: protects=issue 80: the user can stop a prepared step after the model turn;
-        //   fails_when=the idle turn hides Stop, a step claims a demonstration, or a dead child keeps Stop on screen;
-        //   seam=this process stands for the live child; no_claim=how quickly an IDE call ends
-        report.test("W240", "Stop stays on the Status bar for a prepared step after the turn ends") { expect in
-            // Arrange
+        // Value: protects=issue 80: the user can stop a prepared step after the model turn: Stop shows while the step's
+        //   process lives, a press says the stop is on its way (停止中…, 停止を再送 on the button and in the menu) until that
+        //   process is gone, then 解除; and a step that has exited keeps no Stop on screen;
+        //   fails_when=the idle turn hides Stop, a step claims a demonstration, the press shows 解除 (or the menu offers
+        //   停止を解除) while the step's process lives, 停止中… stays after it is gone, or the pid of a step that has
+        //   exited keeps Stop on screen (issue 173: a 0 written there stopped at the pid > 1 guard, before the look at
+        //   the process);
+        //   seam=a child of this process (sleep) stands for the step's process, its pid in bridge/acting as dw writes it;
+        //   the press is the Stop button's own action (toggleStop); the menu is built as the menu bar item builds it;
+        //   no_claim=how quickly an IDE call ends, and the Bridge's handling of the stop
+        report.test("W240", "Stop stays on the Status bar for a prepared step after the turn ends, says 停止中… after a press until the step's process is gone, and goes with that process") { expect in
+            // Arrange: the step's process, a child that runs until it is ended, its pid in bridge/acting
             let acting = "\(bridgeDir)/acting"
-            defer { try? FileManager.default.removeItem(atPath: acting) }
+            let step = Process()
+            step.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            step.arguments = ["60"]
+            defer {
+                if step.isRunning { step.terminate() }
+                try? FileManager.default.removeItem(atPath: acting)
+                if isStopOn() { Session.stop(false) }
+                hud.pendingInput = nil
+                settings.set("mirror.visible", 0)
+                hud.mirror.makeFirstResponder(nil)
+            }
             Session.busy(false)
-            try? "\(getpid())\n".write(toFile: acting, atomically: true, encoding: .utf8)
+            if isStopOn() { Session.stop(false) }
+            let started = (try? step.run()) != nil
+            try? "\(step.processIdentifier)\n".write(toFile: acting, atomically: true, encoding: .utf8)
+            let menu = NSMenu()
+            func menuTitles() -> [String] {
+                hud.menuBarItem.menuNeedsUpdate(menu)
+                return menu.items.map(\.title)
+            }
 
-            // Act
+            // Act: the turn has ended while the step acts
             hud.refresh()
+            let acted = (hud.lastActivity, hud.label.stringValue, hud.borderTarget, hud.stopButton.isHidden)
+            // Act: Stop pressed while the step's process lives
+            hud.toggleStop()
+            hud.refresh()
+            let pressed = (hud.stopButton.attributedTitle.string, hud.stopButton.accessibilityLabel() ?? "", hud.label.stringValue,
+                           menuTitles().contains(NavigationRule.resendStop), isStopOn())
+            // Act: the step's process ends; Stop is still on
+            step.terminate()
+            step.waitUntilExit()
+            hud.refresh()
+            let ended = (hud.stopButton.attributedTitle.string, hud.stopButton.accessibilityLabel() ?? "", hud.stopButton.isHidden,
+                         menuTitles().contains("停止を解除"), menuTitles().contains(NavigationRule.resendStop))
+            // Act: Stop cleared, the pid of the step that has exited still in bridge/acting
+            Session.stop(false)
+            hud.refresh()
+            let gone = (kill(step.processIdentifier, 0) != 0, hud.lastActivity, hud.stopButton.isHidden)
 
             // Assert
-            expect.equal(hud.lastActivity, .waiting, "a step has no demonstration approval")
-            expect.equal(hud.label.stringValue, "次の手順を実行中です。停止で中断できます", "a prepared step is not an idle invitation")
-            expect.equal(hud.borderTarget, 0, "no blue border")
-            expect.equal(hud.stopButton.isHidden, false, "Stop while the step acts")
-            try? "0\n".write(toFile: acting, atomically: true, encoding: .utf8)
-            hud.refresh()
-            expect.equal(hud.lastActivity, .waiting, "ended step")
-            expect.equal(hud.stopButton.isHidden, true, "Stop hides when the child exits")
+            expect.equal(started, true, "the step's process started")
+            expect.equal(acted.0, .waiting, "a step has no demonstration approval")
+            expect.equal(acted.1, "次の手順を実行中です。停止で中断できます", "a prepared step is not an idle invitation")
+            expect.equal(acted.2, 0, "no blue border")
+            expect.equal(acted.3, false, "Stop while the step acts")
+            expect.equal(pressed.0, " \(NavigationRule.stopPending)", "the button after the press, while the step's process lives")
+            expect.equal(pressed.1, NavigationRule.resendStop, "what VoiceOver hears of the button")
+            expect.equal(pressed.2, NavigationRule.stopping, "the bar's line while the stop is on its way")
+            expect.equal(pressed.3, true, "the menu offers 停止を再送")
+            expect.equal(pressed.4, true, "the press turned Stop on")
+            expect.equal(ended.0, " 解除", "the button once the step's process is gone")
+            expect.equal(ended.1, "停止を解除", "what VoiceOver hears of it then")
+            expect.equal(ended.2, false, "Stop stays on the bar while stopped")
+            expect.equal([ended.3, ended.4], [true, false], "the menu offers 停止を解除, no longer 停止を再送")
+            expect.equal(gone.0, true, "the step's process has exited")
+            expect.equal(gone.1, .waiting, "ended step")
+            expect.equal(gone.2, true, "Stop hides once the step's process is gone, though its pid stays in bridge/acting")
         }
 
         // Value: protects=issue 124 and issue 132: the bar shows the open card's line and returns to the sentence

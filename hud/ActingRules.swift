@@ -123,6 +123,27 @@ enum StopAction: Equatable {
     case ignore
 }
 
+/// The command that takes the agent's cursor overlay off the screen when the user quits the HUD.
+///
+/// Why it exists: the HUD runs agent-desktop from the path of `scripts/tools`, as `dw` does, and never looks it up on
+/// `PATH` (issue 189): `dw` exports `AGENT_DESKTOP_BIN` when it starts the HUD. Called by {@link HUD.hideCursorOverlay};
+/// U490 holds it.
+enum CursorOverlayRule {
+    /// The program to run, its arguments and its environment.
+    ///
+    /// @param environment - The HUD's environment: `AGENT_DESKTOP_BIN` names the program, by its absolute path.
+    /// @param session - The walkthrough's agent-desktop session (`ad_session`), whose process draws the overlay.
+    /// @returns nil without such a program or without a session; else the program, `cursor-overlay disable`, and the
+    ///   environment with `AGENT_DESKTOP_SESSION` set to the session.
+    static func command(environment: [String: String], session: String)
+        -> (program: String, arguments: [String], environment: [String: String])? {
+        guard let program = environment["AGENT_DESKTOP_BIN"], program.hasPrefix("/"), !session.isEmpty else { return nil }
+        var withSession = environment
+        withSession["AGENT_DESKTOP_SESSION"] = session
+        return (program, ["cursor-overlay", "disable"], withSession)
+    }
+}
+
 /// Rules for HUD stop / re-send / resume decisions and `control.jsonl` stop payload construction.
 ///
 /// Why it exists: if the first `control.jsonl` stop line is lost while `bridge/stop` is already on

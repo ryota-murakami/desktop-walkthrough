@@ -37,7 +37,8 @@ final class ActingLabel: NSView {
         ActingLabel(words: ActingTiming.words, spokenName: ActingTiming.spokenActingName)
     }
 
-    /// Build the Preparing label for the time between Demonstrations.
+    /// Build the Preparing label for the time between two stretches of a walkthrough: between Demonstrations, and
+    /// after `dw say`, `dw explain` or `dw note` when no demonstration ran (`ActivityRule.step`).
     static func preparing() -> ActingLabel {
         ActingLabel(words: ActingTiming.preparingWords, spokenName: ActingTiming.spokenPreparingName)
     }
