@@ -4991,7 +4991,7 @@ code_plain_names() {
 # pattern of a kind for NAME, itself a pattern. git is asked for the lines of every form and name at once, so what it gives is
 # the declarations: a use of a name like id or get is on a hundred thousand lines of a large repository, and none of them comes
 # back. The kinds: type (what a class or a component is), owner (a line that adds methods to a type of another file), function,
-# block ("name(…) {", a method where functions have no word of their own) and member.
+# block ("name(…) {", a method where functions have no word of their own; "while (…) {" is a statement) and member.
 # What may stand before a name are the words of <lead>. No part runs past the end of a line or keeps a choice for each character
 # of a long one ([^)\n], *+, {1,400}): git ends the whole search with an error at a line where the pattern would need too much.
 # shellcheck disable=SC2016
@@ -5003,6 +5003,7 @@ CODE_NAME_FORMS='
       function => q/(?:function|func|fun|fn|def|sub)\b\s*(?:<[^>\n]*+>\s*)?(?:\([^)\n]*+\)\s*)?[*&]?\s*(?:\w++\.)?/,
       value => q/(?:const|let|var|val)/,
       round => q/\((?:[^()\n]++|\((?:[^()\n]++|\([^()\n]*+\))*+\))*+\)/,
+      statement => q/(?:if|for|foreach|while|switch|catch|try|synchronized|return|function|async)\b/,
       access => q/(?:public|private|protected|internal|static|final|abstract|virtual|override|synchronized)/,
     );
     my %form = (
@@ -5012,7 +5013,7 @@ CODE_NAME_FORMS='
         . q/|<lead><value>\s+<name>\s*(?::.*?)?=\s*(?:async\s*)?(?:function\b|\(|<|[\w\$]+\s*=>|[\w\$.]+(?:<[^>\n]*+>)?\()/
         . q/|<lead><name>\s*=\s*(?:async\s*)?(?:function\b|<round>\s*(?::[^=\n]*+)?=>|[\w\$]+\s*=>)/
         . q/|^\s*(?:<access>\s+)+[\w<>\[\],.?&*: ]{1,400}\s+[*&]?<name>\s*\(/,
-      block => q/<lead>(?:get\s+|set\s+|\*\s*|#)?<name>\s*(?:<[^>\n]*+>)?<round>\s*(?::[^{;\n]*+)?\{/,
+      block => q/<lead>(?:get\s+|set\s+|\*\s*|#)?(?!<statement>)<name>\s*(?:<[^>\n]*+>)?<round>\s*(?::[^{;\n]*+)?\{/,
       member => q/<lead>(?:const|case|let|var|val)\s+(?:[\w?|\\\\]{1,400}\s+)?\$?<name>|<lead>(?:[\w?|\\\\]{1,400}\s+)?\$<name>/,
     );
     sub form { my ($kind, $name) = @_; (my $form = $form{$kind}) =~ s/<(\w+)>/$1 eq "name" ? $name : $part{$1}/ge; return $form }
