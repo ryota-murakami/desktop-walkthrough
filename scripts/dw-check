@@ -10404,6 +10404,38 @@ TSX
   printf 'export default function OrderPage({ id }: { id: string }) {\n  return null\n}\n' > "$ws/shop/src/ui/OrderPage.tsx"
   printf 'export function OrderLine(line: OrderLine) {\n  return null\n}\n\nexport type OrderLine = { id: string }\n' > "$ws/shop/src/ui/OrderLine.tsx"
   printf "describe('the cart', () => {\n})\n" > "$ws/shop/src/ui/Cart.spec.ts"
+  # Lines that look like a method, "name(…) {", and are statements; one method has the name of an operator
+  cat > "$ws/shop/src/drain.ts" <<'TS'
+class Queue {
+  delete(id: string) {
+    return id
+  }
+}
+function drain(queue: string[]) {
+  while (queue.length > 9) {
+    queue.pop()
+  }
+  if (queue.length) {
+  }
+  for (const item of queue) {
+  }
+  switch (queue.length) {
+  }
+  try {
+  }
+  catch (error) {
+  }
+  queue.forEach(
+    function (item) {
+    },
+    async (item: string): Promise<void> => {
+    })
+  return (item: string): string => {
+    return item
+  }
+}
+TS
+  printf 'class Drain {\n  void run() {\n    synchronized (this) {\n    }\n    try (Reader in = open()) {\n    }\n  }\n}\n' > "$ws/shop/src/Drain.java"
   printf 'struct OrderView: View {\n    var body: some View {\n        OrderRow(order) {\n        }\n    }\n}\n' > "$ws/shop/src/ui/OrderView.swift"
   printf 'extension OrderView {\n    func title() -> String { "" }\n}\n' > "$ws/shop/src/ui/OrderTitle.swift"
   printf 'export {}\n' > "$ws/shop/src/ui/index.ts"
@@ -10421,7 +10453,7 @@ TSX
   #   is a link elsewhere in the text; a name several places declare gets the one in its class, or in a file the text links, else
   #   their number; of several linked commits the first that declares a name gives it. Not named: a framework's class, its
   #   method though a class here has one of that name, a function that is only called here, a product, a class only a text or a
-  #   comment holds, a flag, a value, a variable, a command, and what stands in a link, a comment or a fenced block; the exit
+  #   comment holds, a word of the language ("while (…) {" declares nothing), a flag, a value, a variable, a command, and what stands in a link, a comment or a fenced block; the exit
   #   status stays;
   #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), the report names what
   #   has no declaration to link (it is ignored after a few times), or gives a wrong line; or dw note fails because of it;
@@ -10432,11 +10464,12 @@ TSX
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4) builds its rows in \`rows()\` and hands them to \`XlsxWriter::write()\`.
 \`OrderExport\` calls \`authorize()\` first and \`\$writer->write()\` last; \`OrderExport\` ends at \`OrderStatus::Paid\`.
 The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title()\`; \`XlsxWriter::authorize()\` is asked too.
-\`OrderPage\` shows each \`OrderLine\`.
+\`OrderPage\` shows each \`OrderLine\` and calls \`delete()\`.
 Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
 
 None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
 \`--force\`, \`true\`, \`256M\`, \`\$total\`, \`git push\`, \`SUM()\`, \`config.json\`,
+\`while()\`, \`if()\`, \`for()\`, \`switch()\`, \`catch()\`, \`return()\`, \`function()\`, \`async()\`, \`synchronized()\`, \`try()\`,
 <a href="$base/src/ui/OrderForm.tsx#L3">\`useOrder()\`</a> <!-- \`useOrder()\` -->
 
 - \`\`\`tsx
@@ -10455,7 +10488,7 @@ NAMES_TEXT
     "$commit" "$base" "$(gitx -C "$ws/shop" commit-tree "$at^{tree}" -p "$at" -m later)" > "$cw/again.md"
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
   again="$code $(names_said)"
-  expected="0 note: 16 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+  expected="0 note: 17 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)
 [\`XlsxWriter::write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4)
@@ -10469,6 +10502,7 @@ NAMES_TEXT
 [\`XlsxWriter::authorize()\`]($base/src/Xlsx/XlsxWriter.php#L10)
 [\`OrderPage\`]($base/src/ui/OrderPage.tsx#L1)
 [\`OrderLine\`]($base/src/ui/OrderLine.tsx#L5)
+[\`delete()\`]($base/src/drain.ts#L2)
 [\`XlsxWriter.php\`]($base/src/Xlsx/XlsxWriter.php)
 [\`src/ui/OrderForm.tsx:3-5\`]($base/src/ui/OrderForm.tsx#L3-L5)
 \`index.ts\`: 2 files have this name"
