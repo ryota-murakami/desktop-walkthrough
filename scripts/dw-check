@@ -16868,6 +16868,51 @@ else
 fi
 rm -rf "$DW_HOME/timing"
 
+# Value: protects=issue 80: a page that came up with a problem is on screen: the wait after 次へ ends when it was drawn,
+#   not when the corrected page came, and its line says that dw reported a problem. A page the HUD did not draw has no line;
+#   fails_when=dw counts a page only when its dw explain ended with 0: 次へ → the next page then runs on over the
+#   correction (37 s for a page the user saw after 0.5 s), and a prepared page counts as not prepared;
+#   why_new=the cases above call timing_page_shown themselves, and none ends dw explain with 1;
+#   seam=the explain branch of the dispatcher, cut out of scripts/dw, with a stand-in for cmd_explain that leaves its
+#   build and its status; the two empty files the HUD leaves; the press and the tool call written by hand;
+#   no_claim=that the HUD leaves its files for a page with a problem (the bench's sessions show it)
+# Arrange
+rm -rf "$DW_HOME/timing"
+mkdir -p "$DW_HOME/timing/pages"
+sed -n '/^  explain)  shift;/,/;;$/p' scripts/dw > "$scratch/explain-branch"
+dispatch_explain() {
+  local build="$1" ends="$2"
+  # Called by the branch, which reads the build it leaves
+  # shellcheck disable=SC2034,SC2317
+  cmd_explain() { DW_EXPLAIN_RENDERED="$DW_HOME/explain/rendered/$build.json"; return "$ends"; }
+  set -- explain page.md
+  eval "case explain in $(cat "$scratch/explain-branch") esac"
+}
+wrong_build=1C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D right_build=2C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D
+for drawn in "$wrong_build 1797340000.500" "$right_build 1797340037.000"; do
+  : > "$DW_HOME/timing/pages/${drawn% *}"
+  perl -MTime::HiRes=utime -e 'utime $ARGV[1], $ARGV[1], $ARGV[0]' "$DW_HOME/timing/pages/${drawn% *}" "${drawn#* }"
+done
+printf '%s\t%s\t%s\n' 1797340000000 card.press "ok read" > "$DW_HOME/timing/hud.tsv"
+printf 'd1ad5422\n' > "$DW_HOME/timing/walkthrough"
+printf '%s\t%s\t%s\n' 1797340002000 tool.start other 1797340003000 tool.end other > "$DW_HOME/timing/turn-d1ad5422-1-1.tsv"
+# Act: the prepared page with a problem, one the HUD did not draw, then the corrected page
+in_dw dispatch_explain "$wrong_build" 1; wrong_code=$code
+in_dw dispatch_explain 3C1D2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D 3; undrawn_code=$code
+in_dw dispatch_explain "$right_build" 0; right_code=$code
+page_lines=$(cat "$DW_HOME/timing/dw.tsv" 2>/dev/null)
+measure_shown() { timing_lines "$DW_HOME/timing" | timing_measure; }
+in_dw measure_shown
+# Assert
+if [ "$wrong_code:$undrawn_code:$right_code" = 1:3:0 ] &&
+   [ "$page_lines" = $'1797340000500\tdw.page\tfront problem\n1797340037000\tdw.page\tfront' ] &&
+   [ "$out" = $'next-prepared\t500\t0\t500\t0\t0\t0\t500' ]; then
+  pass "a page that came up with a problem ends the wait after 次へ when it was drawn, and its line of the timing log says so"
+else
+  fail "the time of a page with a problem: exits $wrong_code:$undrawn_code:$right_code | lines '$page_lines' | measured '$out'"
+fi
+rm -rf "$DW_HOME/timing" "$scratch/explain-branch"
+
 # Value: protects=issue 80: scripts/dw-bench --session where the marker file is missing ends with 2 and starts
 #   nothing (no session, no results folder);
 #   fails_when=the bench starts claude, or makes its output folder, on a machine that has not said the screen
@@ -17009,8 +17054,15 @@ fi
 #   fails_when=the samples after Playground are mixed with the others (nobody can read from the table what a Playground
 #   press costs), another run's or the second 次へ's sample stands on the line, or the empty row fails the bench;
 #   seam=the table cut out of scripts/dw-bench, with the lines of two runs; no_claim=a real session's run
+# Value: protects=issue 80: the table says how many of the pages came up with a problem: such a page ends its wait, so
+#   without the line a run of wrong pages would read as a good one;
+#   fails_when=the pages with a problem are not counted, or a run's are left out;
+#   why_new=the case above holds the samples alone;
+#   seam=as above, with the timing logs the bench keeps of each run; no_claim=which problem a page had (the run's log)
 bench_table_dir="$scratch/bench-table"
-mkdir -p "$bench_table_dir"
+mkdir -p "$bench_table_dir"/run-{1,2}-timing
+printf '%s\t%s\t%s\n' 1 dw.page front 2 dw.page "front problem" 3 dw.page front > "$bench_table_dir/run-1-timing/dw.tsv"
+printf '%s\t%s\t%s\n' 1 dw.page front 2 dw.note plain 3 dw.page "front problem" > "$bench_table_dir/run-2-timing/dw.tsv"
 sed -n '/^  RUNS="$runs" MODEL=/,/^  . < "$out\/bench.tsv"$/p' scripts/dw-bench > "$bench_table_dir/table"
 # <run> <row> <total> <commands> <outside> <dw> <webkit> <tools> <model>: the after-Playground 次へ of each run comes first
 printf '%s\t%s\t%s\t0\t%s\t%s\t0\t0\t0\n' \
@@ -17036,6 +17088,11 @@ if [ "$bench_table_after_code" = 0 ] && [ "$bench_table_plain_code" = 0 ] &&
   pass "the table of dw-bench --session --playground gives the samples of the 次へ after Playground on a line of their own"
 else
   fail "the table of a dw-bench session: with --playground (exit $bench_table_after_code) '$bench_table_after' | without (exit $bench_table_plain_code) '$bench_table_plain'"
+fi
+if grep -qxF 'pages that came up with a problem: 2 of 5' <<< "$bench_table_plain"; then
+  pass "the table of a dw-bench session says how many pages came up with a problem"
+else
+  fail "the pages with a problem in the table of a dw-bench session: '$bench_table_plain'"
 fi
 
 # Value: protects=issue 80: two sessions that choose the same name both start a new record;
