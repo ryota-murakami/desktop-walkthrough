@@ -1207,7 +1207,7 @@ final class CodePreviews {
     /// What the preview of a link read from `origin` shows now ({@link CodePreviews.content}), its notice with what a click on
     /// that link does.
     private func content(for link: CodeLink, anchor: CGRect, origin: String?) -> CodePreviewContent {
-        Self.content(for: link, anchor: anchor) { self.clickEditor(url: link.url, link: link, origin: origin) }
+        Self.content(for: link, anchor: anchor) { self.clickEditor(url: link.url, link: link, file: Self.localFile(link, origin: origin)) }
     }
 
     /// Read what a link's preview shows from what `dw explain` kept: the file, or why there is none.
@@ -1276,9 +1276,9 @@ final class CodePreviews {
     ///
     /// @param url - The URL clicked, or the link's own for a notice.
     /// @param link - The link the page reported.
-    /// @param origin - Where the link was read ({@link CodePreviews.origin}): its Note's or page's file comes first.
-    private func clickEditor(url: String, link: CodeLink, origin: String?) -> CodeEditor? {
-        codeLinkClickEditor(url: url, link: link, localFile: Self.localFile(link, origin: origin)?.path,
+    /// @param file - That link's file on this Mac now ({@link CodePreviews.localFile}); nil when it has none.
+    private func clickEditor(url: String, link: CodeLink, file: CodeLinkFile?) -> CodeEditor? {
+        codeLinkClickEditor(url: url, link: link, localFile: file?.path,
                             running: runningApps().map(\.bundleID), last: lastCodeEditor)
     }
 
@@ -1301,13 +1301,16 @@ final class CodePreviews {
     /// What the Status bar says when an editor did not open.
     private static func openFailure(_ editor: CodeEditor) -> String { "\(editor.name) で開けませんでした" }
 
-    /// Recheck the file and linked code off the HUD thread, then hand the absolute path and the place
+    /// Read the file and look for the linked code off the HUD thread, then hand the absolute path and the place
     /// ({@link codeEditorPlace}) to the selected running app ({@link CodePreviews.startEditor}). A stale button or a failed
     /// launcher gets a notice. Called for a press on an editor button and for a click on a code link.
-    private func openEditor(_ editor: CodeEditor, content: CodePreviewContent, origin: String?) {
+    ///
+    /// @param file - The link's file as the press or the click found it; nil when a button outlived its file. It is not looked up
+    ///   again: `dw` can write its tables in between, and the file that made the click an editor's is the one to open.
+    private func openEditor(_ editor: CodeEditor, content: CodePreviewContent, file: CodeLinkFile?) {
         let failure = Self.openFailure(editor)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let file = Self.localFile(content.link, origin: origin), FileManager.default.isReadableFile(atPath: file.path) else {
+            guard let file, FileManager.default.isReadableFile(atPath: file.path) else {
                 DispatchQueue.main.async { [weak self] in self?.note?.showNotice(failure) }
                 return
             }
@@ -1340,10 +1343,10 @@ final class CodePreviews {
     /// @returns True when the click went to an editor, or failed to and said so on the Status bar: the
     ///   surface then opens nothing. False when the surface opens the URL.
     func openLinkInEditor(_ url: URL, fromNote: Bool) -> Bool {
-        let origin = origin(fromNote: fromNote)
-        guard let (clicked, anchor) = link,
-              let editor = clickEditor(url: url.absoluteString, link: clicked, origin: origin) else { return false }
-        openEditor(editor, content: Self.content(for: clicked, anchor: anchor), origin: origin)
+        guard let (clicked, anchor) = link else { return false }
+        let file = Self.localFile(clicked, origin: origin(fromNote: fromNote))
+        guard let editor = clickEditor(url: url.absoluteString, link: clicked, file: file) else { return false }
+        openEditor(editor, content: Self.content(for: clicked, anchor: anchor), file: file)
         return true
     }
 
@@ -1430,7 +1433,9 @@ final class CodePreviews {
         if let spare = panels.first(where: { $0.content == nil }) { return spare }
         let panel = CodePreviewPanel()
         panel.onPin = { [weak self] in self?.pinPressed($0) }
-        panel.onEditorPress = { [weak self, weak panel] in self?.openEditor($0, content: $1, origin: panel?.origin) }
+        panel.onEditorPress = { [weak self, weak panel] in
+            self?.openEditor($0, content: $1, file: Self.localFile($1.link, origin: panel?.origin))
+        }
         panel.onClose = { [weak self] in self?.close($0) }
         panel.onDragged = { [weak self] in self?.pin($0) }
         panel.onOpen = { [weak self] link in

@@ -452,11 +452,12 @@ func codeLinkTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 176: a link opens its Note's or page's own --local file, else the last pair, else the clone,
-    //   also past a table without it; only dw's origins name tables;
+    //   also past a table without it, and a file in a folder whose name holds a tab (dw keeps it whole for a path given from
+    //   that folder); only dw's origins name tables;
     //   fails_when=the last pair of any Note wins over the Note's own, a table without the link hides the last pair and the
-    //   clone, or a text with a path names a table;
+    //   clone, a path is cut at its tab (the click then opens GitHub), or a text with a path names a table;
     //   why_new=W62's Notes give a pair for their only link, so no case had a table without the link (a Note linking its
-    //   app's code and a --local dependency);
+    //   app's code and a --local dependency), and a row of a checkout, which has a third field, is read by the same function;
     //   seam=none;
     //   no_claim=what dw writes (scripts/dw-check) and a press on a preview (W62); files of a temporary folder stand in
     //   for the cache
@@ -468,8 +469,9 @@ func codeLinkTests(_ report: TestReport) {
         let source = clone.appendingPathComponent("a.swift")
         let givenByTheNote = base.appendingPathComponent("one/a.swift")
         let givenLast = base.appendingPathComponent("two/a.swift")
+        let givenPastATab = base.appendingPathComponent("one\tthree/a.swift")
         defer { try? files.removeItem(at: base) }
-        for file in [source, givenByTheNote, givenLast] {
+        for file in [source, givenByTheNote, givenLast, givenPastATab] {
             try? files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? "a".write(to: file, atomically: true, encoding: .utf8)
         }
@@ -481,12 +483,14 @@ func codeLinkTests(_ report: TestReport) {
         let ownForItsOtherLink = "acme/shop@v1:vendor/b.swift\t\(givenByTheNote.path)\n"
         // Act
         let fromItsOwn = link.localFile(clones: clones, local: last, own: own)
+        let fromItsOwnPastATab = link.localFile(clones: clones, local: last, own: "acme/shop@v1:a.swift\t\(givenPastATab.path)\n")
         let fromTheLast = link.localFile(clones: clones, local: last, own: "")
         let fromTheClone = link.localFile(clones: clones, local: "", own: "")
         let fromTheLastPastItsTable = link.localFile(clones: clones, local: last, own: ownForItsOtherLink)
         let fromTheClonePastItsTable = link.localFile(clones: clones, local: "", own: ownForItsOtherLink)
         // Assert
         expect.equal(fromItsOwn, givenByTheNote.path, "a Note that gave its own file")
+        expect.equal(fromItsOwnPastATab, givenPastATab.path, "a Note that gave a file in a folder with a tab in its name")
         expect.equal(fromTheLast, givenLast.path, "a Note that gave none")
         expect.equal(fromTheClone, source.path, "no --local file at all")
         expect.equal(fromTheLastPastItsTable, givenLast.path, "a Note that gave a file for its other link only")

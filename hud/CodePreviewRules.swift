@@ -433,10 +433,11 @@ extension CodeLink {
     ///   link's key, a tab and the file. Empty when that Note or page gave no pair.
     /// @returns The file and its folder; nil when no table has a row, or no folder gives the file.
     func localSource(clones: String, local: String, worktrees: String = "", own: String = "") -> CodeLinkFile? {
-        /// The fields after the key of every row with this key whose first one is an absolute path
-        func rows(_ table: String, key: String) -> [[String]] {
+        /// The fields after the key of every row with this key whose first one is an absolute path. The last field keeps its
+        /// tabs: a `--local` file can lie in a folder with one in its name
+        func rows(_ table: String, key: String, fields count: Int = 2) -> [[String]] {
             table.split(separator: "\n").compactMap { row in
-                let fields = row.split(separator: "\t").map(String.init)
+                let fields = row.split(separator: "\t", maxSplits: count - 1).map(String.init)
                 return fields.count > 1 && fields[0] == key && fields[1].hasPrefix("/") ? Array(fields.dropFirst()) : nil
             }
         }
@@ -457,7 +458,7 @@ extension CodeLink {
             return regularFile(URL(fileURLWithPath: dependency)).map { CodeLinkFile(path: $0, folder: nil, isOnTheLinksBranch: false) }
         }
         // A checkout on the link's branch holds the file the page means
-        for row in commit.map({ rows(worktrees, key: "\(owner)/\(repo)@\($0)") }) ?? [] where row.count > 1 {
+        for row in commit.map({ rows(worktrees, key: "\(owner)/\(repo)@\($0)", fields: 3) }) ?? [] where row.count > 1 {
             guard let checkout = GitCheckout(folder: row[0]), checkout.head == row[1] || checkout.commit == commit else { continue }
             if let file = file(in: row[0]) { return CodeLinkFile(path: file, folder: row[0], isOnTheLinksBranch: true) }
         }

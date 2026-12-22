@@ -356,49 +356,64 @@ extension PreviewCheck {
 
     private func opensTheFileOfTheSurfaceClicked() {
         // Value: protects=issue 218: with the same link on the Explainer's page and in a Note, each with a --local file of its
-        //   own, a click opens the file of the surface that was clicked, whichever of the two reported the link last;
+        //   own, a click opens the file of the surface that was clicked, whichever of the two reported the link last; and the
+        //   file the click found is the one that opens, also when dw names another one for the link right then;
         //   fails_when=the click looks the file up for the surface of the last report (the Note's file opens for a click in
-        //   the page), or such a click is refused and opens GitHub though the file is on this Mac;
+        //   the page), such a click is refused and opens GitHub though the file is on this Mac, or the file is looked up again
+        //   after the click (another one opens than the one the click was decided for);
         //   why_new=W68 brings the pointer to the link of the surface it then clicks;
-        //   seam=local/page-1.tsv and local/note-<id>.tsv written as dw writes them; each click is the page's own click(),
-        //   which no mouse-down precedes, so the last report stays the other surface's;
-        //   no_claim=how often a click comes before the clicked page's own report
-        report.test("W73", "with the same link in the page and in a Note, a click opens the file of the one that was clicked, whichever reported the link last") { expect in
+        //   seam=local/page-1.tsv and local/note-<id>.tsv written as dw writes them; each surface's openInEditor is called as
+        //   its web view's navigation calls it: a click in the page, a script's too, reports its link first, and the last
+        //   report would be the clicked surface's; the list of running apps, which a click asks for once it has the file,
+        //   writes the page's table anew for the last act;
+        //   no_claim=a click that comes before the clicked page's own report (W71 and W72 click the pages themselves)
+        report.test("W73", "with the same link in the page and in a Note, a click opens the file of the one that was clicked, whichever reported the link last, and the file it found") { expect in
             // Arrange: the page's own file has four rows added, the Note's five
             startOver()
             _ = showPage(1)
-            let stopPhpStorm = letPhpStormRun()
+            let stopPhpStorm = letPhpStormRun(), phpStormRuns = previews.runningApps
+            let later = "\(scratch)/Board-named-later.tsx"
             let ofPage = give(boardMoved(by: 4), as: "Board-of-the-page.tsx", for: [Fixture.board], in: "local/page-1.tsv")
             let ofNote = give(boardMoved(by: 5), as: "Board-of-the-note.tsx", for: [Fixture.board], in: "local/note-same-link.tsv")
             defer {
                 stopPhpStorm()
-                for path in ["\(explainDir)/code/local", ofPage, ofNote] { try? FileManager.default.removeItem(atPath: path) }
+                for path in ["\(explainDir)/code/local", ofPage, ofNote, later] { try? FileManager.default.removeItem(atPath: path) }
                 takeNoteAway()
                 startOver()
             }
-            /// Click the link with the page's own click(), as a script does: no mouse-down comes before it
-            func scriptClick(in web: WKWebView?) -> [EditorLaunch] {
-                let before = [launched.count, explainerOpened.count + noteOpened.count]
-                web?.evaluateJavaScript("[...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(Fixture.board.href)')).click()")
-                reach(within: 5) { [self.launched.count, self.explainerOpened.count + self.noteOpened.count] != before }
+            /// What the HUD started for a click on the link that a surface's web view asks about
+            func startsFor(_ openInEditor: ((URL) -> Bool)?) -> [EditorLaunch] {
+                let before = launched.count
+                guard let link = URL(string: url(Fixture.board)), openInEditor?(link) == true else { return [] }
+                reach(within: 5) { self.launched.count != before }
                 spin(0.2)
-                return Array(launched.dropFirst(before[0]))
+                return Array(launched.dropFirst(before))
             }
             let noteShown = putNote("same-link", "[Board.tsx](\(url(Fixture.board)))")
 
             // Act: the Note reports the link, and the click comes in the page
             _ = noteView.flatMap { answer("(() => { const b = document.querySelector('#content a').getBoundingClientRect(); dwPointer(b.left + 1, b.top + 1); })()", in: $0) }
             let noteReported = reach { Fixture.board.isThe(self.previews.link?.0) }
-            let inThePage = scriptClick(in: pageView)
+            let inThePage = startsFor(explainer.openInEditor)
             // Act: the page reports the link, and the click comes in the Note
             _ = noteView.flatMap { answer("dwPointer()", in: $0) }
             let pageReported = rest(on: Fixture.board)
-            let inTheNote = scriptClick(in: noteView)
+            let inTheNote = startsFor(hud.notePopup.openInEditor)
+            // Act: dw names another file for the page's link once the click has found this one
+            previews.runningApps = {
+                _ = self.give(self.boardMoved(by: 6), as: "Board-named-later.tsx", for: [Fixture.board], in: "local/page-1.tsv")
+                return phpStormRuns()
+            }
+            let whileDwWrites = startsFor(explainer.openInEditor)
+            previews.runningApps = phpStormRuns
+            let afterwards = startsFor(explainer.openInEditor)
 
             // Assert
             expect.equal([noteShown, noteReported, pageReported], [true, true, true], "the Note showed, its page made a report, and then the Explainer's page did")
             expect.equal(inThePage, [EditorLaunch(editor: "PhpStorm", file: ofPage, line: 293)], "the start for a click in the page while the last report is the Note's: the page's file, four rows lower")
             expect.equal(inTheNote, [EditorLaunch(editor: "PhpStorm", file: ofNote, line: 294)], "the start for a click in the Note while the last report is the page's: the Note's file, five rows lower")
+            expect.equal(whileDwWrites, [EditorLaunch(editor: "PhpStorm", file: ofPage, line: 293)], "the start for a click in the page while dw names another file for its link: the file the click found")
+            expect.equal(afterwards, [EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: later).resolvingSymlinksInPath().path, line: 295)], "the start for the next click in the page: the file dw named, six rows lower")
         }
     }
 
