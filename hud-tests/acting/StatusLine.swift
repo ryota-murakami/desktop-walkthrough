@@ -1,9 +1,10 @@
 // The Status bar's sentence (issues 123, 124, 125, 127, 132): a card's line and back (W188), a waiting
 // input and a note's notice settled by a card (W180), the age mark drawn whole (W181), and the flash
 // when the words change (W182), an old sentence giving way to the section's flow (W183) and a Prompt
-// card's announcement on a handoff (W186, W187 and W190, issue 154). It runs after the other surfaces and
-// before the layouts, which move the bar. A display here has no notch, so the cover's hole is given
-// to the label, as W17 reads the hole the label kept.
+// card's announcement on a handoff (W186, W187 and W190, issue 154), and the setting for a sentence
+// outside the notch (W301, issue 227). It runs after the other surfaces and before the layouts, which
+// move the bar. A display here has no notch, so the cover's hole is given to the label, as W17 reads
+// the hole the label kept, and W301 gives the notch and the cover to the HUD.
 import AppKit
 import QuartzCore
 
@@ -596,6 +597,50 @@ extension ActingCheck {
             expect.equal(short, "短い文", "a short sentence before the hole")
             expect.equal(short.contains(" ⋯"), false, "a short sentence draws no continuation")
             placeBar(x: home.minX, y: home.minY, width: home.width)
+        }
+
+        // Value: protects=issue 227: with the bar clear of the notch the sentence is drawn whole under another app's
+        //   window; the switch in the settings card brings the gap back and takes it away at the HUD's next refresh,
+        //   and a HUD started again reads the choice from settings.json;
+        //   fails_when=the setting does not reach the label, the label keeps its old layout until the sentence
+        //   changes, or the choice goes with the process;
+        //   why_new=U505 has the rule's numbers alone, and no case reads a stored choice back;
+        //   seam=the notch and the window over the sentence are handed to the HUD, since a display here has no notch;
+        //   the card's switch is pressed through accessibility; no_claim=which window that is (U371), the real pointer
+        report.test("W301", "the settings card's switch gives a sentence outside the notch its gap back and takes it away at the next refresh, and the choice is kept") { expect in
+            // Arrange: a notch above the bar, and a window over the sentence from its 210th point to its end
+            // The sentence fits the two rows of the label and not two rows of 200 pt
+            let id = "bar.plainOutsideNotch"
+            let sentence = "注文の一覧から未発送の注文だけを絞り込んで、発送日と配送会社をまとめて入力します"
+            let notches = hud.sentenceNotches, cover = hud.sentenceCover
+            defer {
+                hud.sentenceNotches = notches
+                hud.sentenceCover = cover
+                hud.settingsCard.dismiss()
+            }
+            let text = hud.screenRect(of: hud.label)
+            hud.sentenceNotches = { [NSRect(x: text.minX + 260, y: text.maxY + 40, width: 185, height: 32)] }
+            hud.sentenceCover = { NSRect(x: text.minX + 210, y: text.minY, width: text.width, height: text.height + 72) }
+            writeStatus(sentence)
+            hud.toggleSettings()
+            let control = views(HUDSwitch.self, in: hud.settingsCard.list?.row(id)).first
+            // Act: nobody touched the switch, then two presses. The HUD's own timer refreshes the bar
+            let whole = reach { self.hud.label.laidOutSentence == sentence }
+            let before = hud.label.laidOutSentence
+            let first = control?.accessibilityPerformPress() ?? false
+            let cut = reach { self.hud.label.laidOutSentence.hasSuffix("…") }
+            let gap = hud.label.hole.map { [$0.minX, $0.maxX] }
+            let keptOff = SettingsStore(stateDir: stateDir).isOn(id)
+            let second = control?.accessibilityPerformPress() ?? false
+            let wholeAgain = reach { self.hud.label.laidOutSentence == sentence }
+            // Assert
+            expect.equal(whole, true, "the whole sentence before a press (laid out: \(before))")
+            expect.equal([first, second], [true, true], "the two presses of the switch")
+            expect.equal(cut, true, "the sentence cut before the window with the setting off")
+            expect.equal(gap, [200, text.width + 220], "the gap with the setting off, 10 pt wider than the window at each end")
+            expect.equal(keptOff, false, "the setting a new HUD reads after the first press")
+            expect.equal(wholeAgain, true, "the whole sentence after the second press (laid out: \(hud.label.laidOutSentence))")
+            expect.equal(SettingsStore(stateDir: stateDir).isOn(id), true, "the setting a new HUD reads after the second press")
         }
 
         // Value: protects=issue 123: two different sentences a second apart each flash when bar.flash is on, the same
