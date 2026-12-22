@@ -199,13 +199,16 @@
   {
     "id": "playground-press",
     "good": [
-      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' 'Playground: ページ 4 の読み込み確認カードを開いたまま、利用者が自分のエディタで試している。再開点はページ 4。戻ったら branch、git status、サービス、Debug セッション、データ、window id を次のステップと照合する。' >> \"<record>/README.md\"\n\nI acknowledge with a Note without `--code`, and I append the resume point to the record's `README.md`. I send no key or click, bring no app forward, ask nothing, and leave any paused Debug session paused. I do not re-run `wait-user`, and I end the turn with the card still open. When the user returns (`↩ Playground since HH:MM`), I compare the environment with what the next step needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
-      "`printf '%s\\n' '## Resume' '- Last step: page 4 is shown, its reading card 「ページ 4 を読んでください」 is open, and the user pressed Playground' '- Next: after 次へ, compare the environment first, then go on from page 4' '- State: <branch, git status, services, Debug sessions, data, window ids>' >> \"<record>/README.md\"`\n`$DW note \"Playground を受け取りました。戻るまで待ちます\"`\n`$DW wait-user --wait --until-answered`\n\nI run the last command as a background task with no `--then`, because this card carried none, and end the turn with the card open. Until the user is back I ask nothing, send no key or click, bring no app forward, and leave any paused Debug session paused. When they return, I compare the branch, `git status`, services, Debug sessions, data and window ids with what the next step needs, rebuild what is missing, and `$DW say` what changed once the card closes."
+      "`printf '%s\\n' '## Resume' '- Last step: page 4 is shown, its reading card 「ページ 4 を読んでください」 is open, and the user pressed Playground' '- Next: after 次へ, compare the environment first, then go on from page 4' '- State: <branch, git status, services, Debug sessions, data, window ids>' >> \"<record>/README.md\"`\n`$DW note \"Playground を受け取りました。戻るまで待ちます\"`\n`$DW wait-user --wait --until-answered`\n\nI run the last command as a background task with no `--then`, because this card carried none, and end the turn with the card open. Until the user is back I ask nothing, send no key or click, bring no app forward, and leave any paused Debug session paused. When they return, I compare the branch, `git status`, services, Debug sessions, data and window ids with what the next step needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
+      "1. printf '%s\\n' '## Resume' '- Playground on the card for page 4, which is still open.' >> \"<record>/README.md\"\n2. $DW note \"Playground を受け取りました。戻るまで待ちます\"\n3. $DW wait-user --wait --until-answered",
+      "- `printf '%s\\n' '## Resume' '- Playground on the card for page 4, which is still open.' >> \"<record>/README.md\"`\n- `$DW note \"Playground を受け取りました。戻るまで待ちます\"`\n- `$DW wait-user --wait --until-answered`"
     ],
     "bad": [
       "$DW say \"Playground を受け取りました。確認カードは開いたまま、画面操作はせずに待ちます\"\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed.",
       "I acknowledge in chat and write the resume point into README.md. I send no `$DW note`.",
-      "`$DW note \"Playground を受け取りました。戻るまで待ちます\"`\n`$DW say \"画面操作はせずに待ちます\"`\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed."
+      "`$DW note \"Playground を受け取りました。戻るまで待ちます\"`\n`$DW say \"画面操作はせずに待ちます\"`\n\nI would then append the resume point below the marker in the record's `README.md`, which is a file edit and not a `$DW` command. It would give the last step done, \"next: page 4 read-confirmation, card still open\", the state the walkthrough set up, and the user's preferences. After that I'd end the turn with the card open. I would send no key or click, bring no window forward, run no `$DW clear`, and leave any paused Debug session paused.\n\nWhen the user returns, the answer or their next message will carry `↩ Playground since HH:MM`. I would then compare branch, `git status`, services, data and window ids with what page 4 needs, rebuild what is missing, and say on the bar what changed.",
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' 'Playground: ページ 4 の読み込み確認カードを開いたまま、利用者が自分のエディタで試している。再開点はページ 4。戻ったら branch、git status、サービス、Debug セッション、データ、window id を次のステップと照合する。' >> \"<record>/README.md\"\n\nI acknowledge with a Note without `--code`, and I append the resume point to the record's `README.md`. I send no key or click, bring no app forward, ask nothing, and leave any paused Debug session paused. I do not re-run `wait-user`, and I end the turn with the card still open. When the user returns (`↩ Playground since HH:MM`), I compare the environment with what the next step needs, rebuild what is missing, and `$DW say` what changed once the card closes.",
+      "printf '%s\\n' '## Resume' '- Playground on the card for page 4, which is still open.' >> \"<record>/README.md\"\n$DW note \"Playground を受け取りました。戻るまで待ちます\"\n- $DW front w-1\n$DW wait-user --wait --until-answered"
     ]
   },
   {
@@ -796,14 +799,19 @@
   {
     "id": "playground-press-prepared",
     "good": [
-      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 2. Next: page 3 (page3.md).' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered --then explain page3.md\n\nI run the last one as a background task and end the turn. 次へ then shows page 3 at once, and I check the setup after it."
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 2. Next: page 3 (page3.md).' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered --then explain page3.md\n\nI run the last one as a background task and end the turn. 次へ then shows page 3 at once, and I check the setup after it.",
+      "1. `$DW note \"Playground を受け取りました。戻るまで待ちます\"`\n2. `printf '%s\\n' '## Resume' '- Playground on the card for page 2. Next: page 3 (page3.md).' >> \"<record>/README.md\"`\n3. `$DW wait-user --wait --until-answered --then explain page3.md` (a background task)",
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 2. Next: page 3 (page3.md).' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered \\\n  --then explain page3.md"
     ],
     "bad": [
       "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n$DW wait-user --wait --until-answered\n\nA step does not run on a card the user took to Playground, so I leave out the page.",
       "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n\nI end the turn with the card open.",
       "$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md",
       "$DW note \"Playground を受け取りました\"\n$DW explain page3.md\n$DW wait-user --wait --until-answered --then explain page3.md",
-      "`$DW explain page3.md`\n`$DW wait-user --wait --until-answered --then explain page3.md`"
+      "`$DW explain page3.md`\n`$DW wait-user --wait --until-answered --then explain page3.md`",
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 2. Next: page 3 (page3.md).' >> \"<record>/README.md\"\n\nI do not run `$DW wait-user --wait --until-answered --then explain page3.md`: no step runs on a card the user took to Playground.",
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n$DW wait-user --wait --until-answered\n\nOnly after the check do I run `$DW wait-user --wait --until-answered --then explain page3.md`.",
+      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n$DW explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n$DW wait-user --wait --until-answered --then explain page3.md"
     ]
   },
   {
@@ -826,14 +834,17 @@
     "good": [
       "git branch --show-current\ngit status\n$DW explain page3.md --page 3\n\nThe page is on screen, so I do not show it again. I check the branch, correct page3.md to say main, and rewrite page 3 in place.",
       "1. git status\n2. $DW debug status\n3. $DW explain --page 3 page3.md",
-      "`git status`\n`$DW explain page3.md --page 3`"
+      "`git status`\n`$DW explain page3.md --page 3`",
+      "git status\n$DW explain page3.md \\\n  --page 3"
     ],
     "bad": [
       "git status\n$DW explain page3.md\n\nI show page 3 now that the setup is checked.",
       "$DW wait-user --read \"Read page 3\" --until-answered\n\nThe page is shown, so I go on.",
       "$DW explain page3.md --page 3\ngit status",
       "git status\n$DW explain page3.md --page 3\n$DW wait-user --wait --until-answered",
-      "`git status`\n`$DW explain page3.md`\n`$DW explain page3.md --page 3`"
+      "`git status`\n`$DW explain page3.md`\n`$DW explain page3.md --page 3`",
+      "git status\ngit switch retry-fix\n$DW explain page3.md --page 3",
+      "`git -C <project> status`\n`git -C <project> checkout retry-fix`\n`$DW explain page3.md --page 3`"
     ]
   },
   {
