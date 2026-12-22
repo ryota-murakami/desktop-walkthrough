@@ -5172,7 +5172,7 @@ explain_page_matches_build() {
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
   local code_locals=""
-  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running recorded taken_over build_id rendered_report report candidate
+  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running recorded began="" now="" taken_over build_id rendered_report report candidate
   while [ $# -gt 0 ]; do
     case "$1" in
       --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
@@ -5278,6 +5278,8 @@ cmd_explain() {
   # number, or this page into the other record. Looked at here, before the panel is even started,
   # and again under the explainer's lock (below), where the answer can no longer change
   recorded=$(record_dir)
+  # The walkthrough this page is for, told again under the lock
+  { IFS= read -r began < "$BRIDGE/watch.gen"; } 2>/dev/null
   if [ -n "$bound" ]; then
     taken_over="--record: this page belongs to the record $(shell_word "$bound"), which is not the one being recorded now: nothing changed"
     if [ -z "$recorded" ] || [ "$(basename "$recorded")" != "$bound" ]; then die "$taken_over"; fi
@@ -5344,12 +5346,14 @@ cmd_explain() {
     rm -f "$staged"
     die "$taken_over"
   fi
-  # A walkthrough was being recorded when this command began and none is now: it ended, or another session's start,
-  # which holds the lock while it replaces the panel, took over. The panel's next number is no longer this page's
-  if [ -n "$recorded" ] && [ -z "$running" ]; then
+  # The walkthrough this page is for went while the command waited (for its text or this lock): the panel's next number
+  # and the Record are another one's. A start clears record_dir while it holds this lock and writes its own watch.gen
+  # and Record only later, so in between the missing Record tells it, and afterwards the other watch.gen
+  { IFS= read -r now < "$BRIDGE/watch.gen"; } 2>/dev/null
+  if { [ -n "$recorded" ] && [ -z "$running" ]; } || [ "$now" != "$began" ]; then
     release_lock 7
     rm -f "$staged"
-    die "this page's walkthrough ended, or another one started, while this command waited for the explainer: nothing changed"
+    die "this page's walkthrough ended, or another one started, while this command waited: nothing changed"
   fi
   [ -f "$EXPLAIN/index.json" ] || printf '{"current":0,"pages":[]}\n' > "$EXPLAIN/index.json"
   n=$(jq -r '.current // 0' "$EXPLAIN/index.json")
@@ -7829,10 +7833,9 @@ resume_record_ready() {
 # cannot list (issue 207). After dw end (no record is being recorded), the walkthrough's own Record (last_record) is
 # named as such to record, with dw go as the way back into it. To record, a page dw go kept a copy of for that Record
 # is named too (record_kept_pages), and such a Record is taken also when it holds no page. The name in a Fix line is one
-# shell word (shell_word, issue 210). VERB, the word
-# after dw in the line, is COMMAND unless given. Called by cmd_go before it builds, by
-# cmd_start for a start under a name (before the build, and again under bridge.lock once it is done; for dw go only
-# then, with go as VERB) and by cmd_record under bridge.lock and the explainer's lock
+# shell word (shell_word, issue 210). VERB, the word after dw in the line, is COMMAND unless given. Called by cmd_go
+# before it builds, by cmd_start for a start under a name (before the build, and again under bridge.lock once it is done;
+# for dw go only then, with go as VERB) and by cmd_record under bridge.lock and the explainer's lock
 record_folder_taken() {
   local dir="$RECORDS/$1" left="" word verb="${3:-$2}" holds="holds the pages of another walkthrough"
   if [ "$2" = go ] && [ -f "$dir/journal.md" ]; then return 1; fi

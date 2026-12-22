@@ -7098,9 +7098,10 @@ fi
 #   why_new=the case above starts while a dw explain was ended, none has one waiting; seam=start_stand_ins; a
 #   timing_archive of the case's own, which cmd_start calls with the explainer's lock held, starts the late dw explain
 #   and waits until it asks for that lock, and launch_hud, which it calls after it let the lock go and before it names
-#   the new Record, waits for that command's end; no_claim=how often two sessions meet there
+#   the new Record, waits for that command's end; in the second row the late command goes on only once the new Record is
+#   named (its source is read that late); no_claim=how often two sessions meet there
 late_explain_after_start() {
-  local late i
+  local late i when="$3"
   doctor_tools() { :; }
   go_checks() { :; }
   export CLAUDE_CODE_SESSION_ID=sess-new
@@ -7112,33 +7113,50 @@ late_explain_after_start() {
   printf '# 遅れたページ\n' > "$DW_HOME/late.md"
   timing_archive() {
     (
-      explain_vendor() { : > "$DW_HOME/late-asks"; }
+      explain_vendor() {
+        : > "$DW_HOME/late-asks"
+        [ "$when" != named ] || for ((i = 0; i < 200; i++)); do [ ! -e "$DW_HOME/late-may-go" ] || break; command sleep 0.05; done
+      }
       CLAUDE_CODE_SESSION_ID=sess-old cmd_explain "$DW_HOME/late.md"
     ) > "$DW_HOME/late.out" 2>&1 &
     late=$!
     for ((i = 0; i < 100; i++)); do [ ! -e "$DW_HOME/late-asks" ] || break; command sleep 0.05; done
     command sleep 0.3
   }
-  launch_hud() { wait "$late"; echo "$?" > "$DW_HOME/late.status"; }
+  launch_hud() { [ "$when" = named ] || { wait "$late"; echo "$?" > "$DW_HOME/late.status"; }; }
   # Act: session sess-new takes up the Record $2 (pages 1 and 2)
   cmd_go "$(basename "$2")" > /dev/null 2>&1
-  printf '%s|%s\n' "$?" "$(cat "$DW_HOME/late.status")"
+  printf '%s|' "$?"
+  if [ "$when" = named ]; then
+    : > "$DW_HOME/late-may-go"
+    wait "$late"
+    echo "$?" > "$DW_HOME/late.status"
+  fi
+  cat "$DW_HOME/late.status"
   printf '%s\n' "$(files_but_lock "$1/pages" | paste -sd ' ' -)" "$(files_but_lock "$2/pages" | paste -sd ' ' -)" \
     "$(jq -c '[.pages[].title]' "$EXPLAIN/index.json" 2>/dev/null)"
   cat "$DW_HOME/late.out"
 }
-dir=$(two_page_record late-explain)
-taken_up=$(two_page_record late-taken-up)
-DW_HOME="$scratch/late-explain" in_dw start_stand_ins late_explain_after_start "$dir" "$taken_up"
-# Assert
-if [ "$code" = 0 ] && [ "$out" = "0|1
+late_results=""
+for late_when in started named; do
+  dir=$(two_page_record "late-explain-$late_when")
+  taken_up=$(two_page_record "late-taken-up-$late_when")
+  DW_HOME="$scratch/late-explain-$late_when" in_dw start_stand_ins late_explain_after_start "$dir" "$taken_up" "$late_when"
+  late_results="$late_results$late_when: $code $out
+"
+done
+late_lines="0|1
 01-一枚目.md 02-二枚目.md 03-三枚目.md sections.tsv
 01-一枚目.md 02-二枚目.md sections.tsv
 [\"一枚目\",\"二枚目\"]
-dw: this page's walkthrough ended, or another one started, while this command waited for the explainer: nothing changed" ]; then
+dw: this page's walkthrough ended, or another one started, while this command waited: nothing changed"
+# Assert
+if [ "$late_results" = "started: 0 $late_lines
+named: 0 $late_lines
+" ]; then
   pass "a dw explain of the earlier walkthrough that waited for another session's dw go changes nothing: the earlier Record keeps its page of that number, and the walkthrough that took over gets no page"
 else
-  fail "a dw explain that waited for another session's dw go (exit $code): '$out'"
+  fail "a dw explain that waited for another session's dw go: '$late_results'"
 fi
 # Value: protects=issue 214: dw end saves the page an ended dw explain left out of the running walkthrough's Record:
 #   the Record holds page 3 with its journal line, before the line of the end (a repeat that follows the journal meets
