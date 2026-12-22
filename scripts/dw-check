@@ -10356,6 +10356,10 @@ final class OrderExport
     {
         return true;
     }
+
+    public function rowsが空のとき(): void
+    {
+    }
 }
 PHP
   cat > "$ws/shop/src/Xlsx/XlsxWriter.php" <<'PHP'
@@ -10432,7 +10436,8 @@ None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`Orde
   \`\`\`
 NAMES_TEXT
   fresh_state
-  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md" --title Names
+  # Read as bytes: a method named rowsが空のとき is none named rows() in any locale
+  LC_ALL=C dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md" --title Names
   first="$code $(names_said)"
   # Every name a link; then one text with links at three commits: the first has none of the names, the other two have both
   printf '[`OrderExport`](%s/src/Export/OrderExport.php#L4) builds [the `rows()`](%s/src/Export/OrderExport.php#L6) for [`XlsxWriter.php`](%s/src/Xlsx/XlsxWriter.php).\n' "$base" "$base" "$base" > "$cw/linked.md"
@@ -10567,6 +10572,9 @@ explain_code_cases_search() {
   cp -R "$cw/work/shop" "$ws/shop"
   awk 'BEGIN { print "<?php"; for (i = 1; i <= 20; i++) printf "class Row%d\n{\n    public function id()\n    {\n    }\n    public function save()\n    {\n    }\n}\n", i }' > "$ws/shop/src/rows.php"
   awk 'BEGIN { print "<?php"; for (i = 1; i <= 400; i++) print "        $order->save($order->id(), $request->user()->name(), $orders->get()); // create" }' > "$ws/shop/src/uses.php"
+  # A call with a long body, and a built file of one line
+  perl -e 'print "id(\n", "  a(b) + c,\n" x 60000, ")\n"' > "$ws/shop/src/body.js"
+  perl -e 'print "save(", "a" x 1000000, "(b)" x 100000, ");\n"' > "$ws/shop/src/built.js"
   gitx -C "$ws/shop" add src && gitx -C "$ws/shop" commit -q -m rows
   at=$(gitx -C "$ws/shop" rev-parse HEAD)
   printf '[`uses.php`](https://github.com/acme/shop/blob/%s/src/uses.php) asks `$request->user()`, reads `$order->id()` and `$order->name()`, calls `$orders->get()`, `create()` and `$order->save()`.\n' "$at" > "$cw/rows.md"
@@ -10575,6 +10583,7 @@ explain_code_cases_search() {
   #   declare a name, and dw compiles no pattern again at each of them;
   #   fails_when=every line with one of the words comes back, or each row compiles its patterns anew: a Note with these six names
   #   held dw note for 14 s in a repository of 6,000 files (112,870 lines, about 0.1 ms each);
+  #   Or git ends the whole search with an error at a long body or a long line that starts with a name (JIT stack limit reached);
   #   why_new=the texts above name what a few lines hold, where neither shows; seam=the git stand-in keeps what git grep gave, and
   #   perl says on its error output each pattern it compiles (PERL5OPT), so that the work is counted and no clock is read;
   #   no_claim=the time on any machine
