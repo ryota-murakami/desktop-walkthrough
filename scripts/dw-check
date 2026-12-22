@@ -4841,7 +4841,7 @@ values_pages() {
 values_home="$scratch/values-pages"
 mkdir -p "$values_home"
 DW_HOME="$values_home" in_dw values_pages
-if [ "$out" = '29 pages' ]; then
+if [ "$out" = '30 pages' ]; then
   pass "a prepared page is refused before its card for the faults of its values blocks at column 0, in the page's own words, and never without one"
 else
   fail "the values blocks of a prepared page: $out"

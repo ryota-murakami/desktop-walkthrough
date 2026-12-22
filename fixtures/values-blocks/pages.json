@@ -380,6 +380,21 @@
     ]
   },
   {
+    "name": "an @ line that names no file on GitHub, with an accent in its path",
+    "page": [
+      "The total.",
+      "",
+      "```values",
+      "@ src/café.ts",
+      "source: run",
+      "14: total = 4200",
+      "```"
+    ],
+    "problems": [
+      "values: \"@ src/café.ts\" is not a GitHub blob URL"
+    ]
+  },
+  {
     "name": "a block for the Handout between the code block and its values",
     "page": [
       "```ts",
