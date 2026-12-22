@@ -2184,6 +2184,12 @@ fi
 #   whose session end and
 #   cursor-overlay disable note what they ended; no_claim=a real agent-desktop's hang (its start took 443 to 499 ms in
 #   the Cua VM, idle and under load)
+# Value (coverage audit of /gstack-ship, a list that hangs too): protects=issue 208: when agent-desktop's session list
+#   hangs as its start did, dw go still ends (the list has 5 s) and its session: line says a session may still be open;
+#   fails_when=end_sessions_of_start waits for the list with no limit (dw go holds bridge.lock until agent-desktop
+#   answers), or an unread list is said as no session made;
+#   why_new=the rows above have a list that answers at once; seam=none (the fourth row's agent-desktop above, whose
+#   session list hangs too); no_claim=how long a real agent-desktop's list hangs
 session_start_past_limit() {
   local job i row stand_in="dw-check-session-past-limit-$$" list="$DW_HOME/sessions.json"
   doctor_tools() { :; }
@@ -2198,7 +2204,10 @@ session_start_past_limit() {
           open($f, ">", $list); print $f $text; close $f;
           if ($print) { $| = 1; print "{\"data\":{\"session_id\":\"$id\"}}\n" }
           sleep 1 while 1' "$AD_STAND_IN" "$AD_LIST" "$AD_PRINTS" "$AD_FORM" ;;
-      "session list") printf '{"data":{"sessions":%s}}\n' "$(cat "$AD_LIST" 2>/dev/null || echo '[]')" ;;
+      "session list")
+        # The fourth row: agent-desktop hangs, its list too
+        [ -z "${AD_LIST_HANGS:-}" ] || perl -e '$0 = shift; sleep 1 while 1' "$AD_STAND_IN"
+        printf '{"data":{"sessions":%s}}\n' "$(cat "$AD_LIST" 2>/dev/null || echo '[]')" ;;
       "session end")
         echo "end $AGENT_DESKTOP_SESSION" >> "$AD_LOG"
         perl -i -pe 's/("session_id":"\Q$ENV{AGENT_DESKTOP_SESSION}\E","created_at":\d+,"ended_at":)null/${1}1/' "$AD_LIST" ;;
@@ -2208,11 +2217,11 @@ session_start_past_limit() {
   # Arrange: a session of another start, open and newer than any start of this case
   printf '[{"name":"desktop-walkthrough","session_id":"run-%s-999999-0","created_at":%s,"ended_at":null}]' \
     "$(( $(date +%s) * 1000 + 60000 ))" "$(( $(date +%s) * 1000 + 60000 ))" > "$list"
-  # Act: a start that makes a session and hangs, one that prints its id first and hangs, and one whose session has an id
-  # of another form (another agent-desktop's)
-  for row in hangs prints other-form; do
-    export AD_PRINTS="" AD_FORM="run-%d-%d-0"
-    case "$row" in prints) AD_PRINTS=1 ;; other-form) AD_FORM="session-%d-%d" ;; esac
+  # Act: a start that makes a session and hangs, one that prints its id first and hangs, one whose session has an id
+  # of another form (another agent-desktop's), and one whose session list hangs too
+  for row in hangs prints other-form list-hangs; do
+    export AD_PRINTS="" AD_FORM="run-%d-%d-0" AD_LIST_HANGS=""
+    case "$row" in prints) AD_PRINTS=1 ;; other-form) AD_FORM="session-%d-%d" ;; list-hangs) AD_LIST_HANGS=1 ;; esac
     : > "$DW_HOME/ad.log"
     DW_AD_SESSION_LIMIT=1 cmd_go "past-limit-$row" > "$DW_HOME/go-out" 2>&1 &
     job=$!
@@ -2237,8 +2246,9 @@ DW_HOME="$scratch/session-past-limit" DW_CONFIG="$scratch/session-past-limit-con
 if [ "$code" = 0 ] && [ "$out" = "0|session:  agent-desktop did not start within 1 s (the session it made was ended). Fix: run dw doctor.|overlay off <id> end <id> |\"ended_at\":null \"ended_at\":1 
 0|session:  <id>, but agent-desktop's session start did not finish within 1 s: dw end ends it. Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":null 
 end: overlay off <id> end <id> 
-0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null " ]; then
-  pass "a session start past its limit ends the session it made (another start's stays open), and dw go says the start did not finish in time, naming the id a start printed first, or that a session whose id names no process may still be open"
+0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null 
+0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null " ]; then
+  pass "a session start past its limit ends the session it made (another start's stays open), and dw go says the start did not finish in time, naming the id a start printed first, or that a session whose id names no process may still be open; with a list that hangs too, dw go still ends and says so"
 else
   fail "a session start past its limit (exit $code): '$out'"
 fi
@@ -7073,20 +7083,36 @@ fi
 #   page into it;
 #   seam=start_stand_ins, the panel and mark of pending_page_fixture, another dw's hold of a lock with a wait of 0 s
 #   for the first try; no_claim=who ended the dw explain, or how long a real dw holds the lock
+# Value (coverage audit of /gstack-ship, dw end's own wait): protects=issue 214: with no DW_LOCK_WAIT (every real dw
+#   end), dw end waits about 2 s for the explainer's lock another dw holds, then ends as the rows above say;
+#   fails_when=pending_page_at_end takes the explainer's lock with the 10 s every other command waits (an end hangs on
+#   a stuck dw explain), or with none; why_new=the rows above set DW_LOCK_WAIT=0, so dw end's own wait never runs;
+#   seam=none (the explainer row, with dw end run as it is, timed); no_claim=the wait for the Record's lock inside it
 end_saves_pending_page() {
-  local holder="" first
+  local holder="" first began
   pending_page_fixture "$1"
   mkdir -p "$BRIDGE"
   printf 'sess-end' > "$BRIDGE/owner"
   printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
   # Act: while another dw holds the lock $2 names
   case "$2" in
-    explainer) holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock") ;;
+    explainer|explainer-wait) holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock") ;;
     record) holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$1/pages/.dw-lock") ;;
   esac
-  DW_LOCK_WAIT=0 cmd_end > /dev/null 2> "$DW_HOME/end.err"
+  began=$(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000')
+  if [ "$2" = explainer-wait ]; then
+    # As a real dw end runs: no DW_LOCK_WAIT, so dw end's own wait
+    ( unset DW_LOCK_WAIT; cmd_end ) > /dev/null 2> "$DW_HOME/end.err"
+  else
+    DW_LOCK_WAIT=0 cmd_end > /dev/null 2> "$DW_HOME/end.err"
+  fi
   first="$?|$([ -e "$BRIDGE/owner" ] && echo owner || echo 'no owner')|$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
   first="$first|$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')|$(cat "$DW_HOME/end.err")"
+  if [ "$2" = explainer-wait ]; then
+    began=$(( $(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000') - began ))
+    # gstack-timing-ok: the wait is perl's alarm of 2 s; the bounds tell it from no wait and from the usual 10 s
+    if [ "$began" -ge 1500 ] && [ "$began" -lt 8000 ]; then first="$first|about 2 s"; else first="$first|$began ms"; fi
+  fi
   [ -z "$holder" ] || kill "$holder" 2>/dev/null
   printf '%s\n' "$first"
   # The journal's last two lines as dw end left them, without their times
@@ -7097,7 +7123,7 @@ end_saves_pending_page() {
     "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
 }
 end_results=""
-for end_lock in none explainer record; do
+for end_lock in none explainer record explainer-wait; do
   dir=$(two_page_record "pending-end-$end_lock")
   DW_HOME="$scratch/pending-end-$end_lock" in_dw start_stand_ins end_saves_pending_page "$dir" "$end_lock"
   end_results="$end_results$end_lock: $code $out
@@ -7115,8 +7141,11 @@ record: 0 1|no owner|marked|not saved|dw: $end_dir/pending-end-record/pages is b
 explainer: page 3 is shown, but the record could not keep it (see above): run dw record 'pending-end-record' to save it
 dw record: page 3 went into $end_dir/pending-end-record, the Record of the walkthrough that ended (dw go 'pending-end-record' takes it up)
 0|# 三枚目|1|no record_dir
+explainer-wait: 0 1|no owner|marked|not saved|explainer: page 3 is shown, but the Record pending-end-explainer-wait does not hold it yet (another dw holds the explainer): run dw record 'pending-end-explainer-wait' to save it|about 2 s
+dw record: page 3 went into $end_dir/pending-end-explainer-wait, the Record of the walkthrough that ended (dw go 'pending-end-explainer-wait' takes it up)
+0|# 三枚目|1|no record_dir
 " ]; then
-  pass "dw end saves the page of an ended dw explain into the running walkthrough's Record, and when a lock is held ends all the same, names dw record and keeps the mark for it"
+  pass "dw end saves the page of an ended dw explain into the running walkthrough's Record, and when a lock is held ends all the same (after about 2 s of its own wait), names dw record and keeps the mark for it"
 else
   fail "dw end with the page of an ended dw explain: '$end_results'"
 fi
@@ -7130,6 +7159,11 @@ fi
 #   seam=start_stand_ins, the panel and mark of pending_page_fixture, dw end while another dw holds the explainer's
 #   lock (its mark stays), then the Record's pages/ moved away and linked back, and put back before dw record;
 #   no_claim=how a Record's pages/ becomes a link
+# Value (coverage audit of /gstack-ship, a page that cannot be kept either): protects=issue 172: a page that neither
+#   its Record nor explain/cleared can take ends dw go with 1 and both lines, before anything ends (mark, panel, owner);
+#   fails_when=record_pending_page keep ends with 0 when no copy could be made: dw go then removes the panel and the
+#   mark, and with them the page's last copy; why_new=the rows above have an explain/cleared that takes the copy;
+#   seam=none (explain/cleared made read-only, chmod 555, for the first dw go); no_claim=what makes that folder unwritable
 go_keeps_unsaved_page() {
   local holder kept
   doctor_tools() { :; }
@@ -7145,6 +7179,14 @@ go_keeps_unsaved_page() {
   kill "$holder" 2>/dev/null
   # Arrange: the Record's pages/ moved away and linked back: no save goes into it
   mv "$1/pages" "$1.pages-elsewhere" && ln -s "$1.pages-elsewhere" "$1/pages"
+  # Act: while explain/cleared cannot take a folder for the copy either
+  mkdir -p "$EXPLAIN/cleared" && chmod 555 "$EXPLAIN/cleared"
+  cmd_go fresh-zero > /dev/null 2> "$DW_HOME/go0.err"
+  printf 'go 0: %s|%s|%s|%s|%s %s\n' "$?" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')" \
+    "$(head -n 1 "$EXPLAIN/pages/003.md" 2>/dev/null)" "$(cat "$BRIDGE/owner" 2>/dev/null || echo 'no owner')" \
+    "$(grep -c -F "and no copy of it could be kept in $EXPLAIN/cleared" "$DW_HOME/go0.err")" \
+    "$(grep -c -F 'the walkthrough was not started: the page above was neither saved nor kept' "$DW_HOME/go0.err")"
+  chmod 755 "$EXPLAIN/cleared"
   # Act
   cmd_go fresh-one > /dev/null 2> "$DW_HOME/go1.err"
   printf 'go 1: %s|%s|%s\n' "$?" "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')" "$(cat "$BRIDGE/owner" 2>/dev/null)"
@@ -7167,7 +7209,8 @@ go_keeps_unsaved_page() {
 dir=$(two_page_record pending-kept)
 DW_HOME="$scratch/pending-kept" in_dw start_stand_ins go_keeps_unsaved_page "$dir"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "go 1: 0|no mark|sess-new
+if [ "$code" = 0 ] && [ "$out" = "go 0: 1|marked|# 三枚目|no owner|1 1
+go 1: 0|no mark|sess-new
 # 三枚目  本文 3 |1
 go 2: 0|sess-new
 dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
@@ -7176,7 +7219,7 @@ dw record: $dir holds the pages of another walkthrough. Fix: choose another name
 1
 dw record: $dir-other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
 1" ]; then
-  pass "after dw end, dw go keeps the page of an ended dw explain that its Record cannot take in the panel's kept pages, names it, and starts; a later dw record of that Record names it too"
+  pass "after dw end, dw go keeps the page of an ended dw explain that its Record cannot take in the panel's kept pages, names it, and starts (and ends nothing while no copy can be kept); a later dw record of that Record names it too"
 else
   fail "dw go with the page of an ended dw explain that its Record cannot take (exit $code): '$out'"
 fi
@@ -7218,21 +7261,34 @@ fi
 #   why_new=the case above saves the page of the mark while the walkthrough records; seam=record_dir removed and
 #   last_record kept, as dw end leaves them, with the mark and panel of pending_page_fixture; no_claim=what the reader
 #   does with the refusal
+# Value (coverage audit of /gstack-ship, another name): protects=issue 214: after dw end, dw record of another Record
+#   that holds pages saves the pending page into the Record it was shown for, and refuses the name with 1;
+#   fails_when=dw record says that the page went into the Record it was given: the agent takes up the wrong walkthrough
+#   with dw go; why_new=every row names the mark's own Record; seam=none; no_claim=none beyond protects
 record_after_end_saves_pending() {
+  local other
   pending_page_fixture "$1"
   printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
   rm -f "$DW_HOME/record_dir"
   printf '%s' "$1" > "$DW_HOME/last_record"
   # Act
   cmd_record "$(basename "$1")" > /dev/null 2>&1
-  printf '%s|%s|%s|%s' "$?" "$(cat "$1/pages/03-三枚目.md" 2>/dev/null | tr '\n' ' ')" \
+  printf '%s|%s|%s|%s\n' "$?" "$(cat "$1/pages/03-三枚目.md" 2>/dev/null | tr '\n' ' ')" \
     "$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')" "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
+  # Act: the page waits again, and dw record is given another Record with pages
+  rm -f "$1/pages/03-三枚目.md"
+  printf '3\nbuild-3\n%s\n' "$1" > "$EXPLAIN/.recording"
+  other=$(two_page_record "$(basename "$1")-other")
+  { cmd_record "$(basename "$other")"; } 2>&1
+  printf '%s|%s|%s' "$?" "$(head -n 1 "$1/pages/03-三枚目.md" 2>/dev/null)" "$(files_but_lock "$other/pages" | tr '\n' ' ')"
 }
 dir=$(two_page_record pending-after-end)
 DW_HOME="$scratch/pending-after-end" in_dw record_after_end_saves_pending "$dir"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "0|# 三枚目  本文 3 |no mark|no record_dir" ]; then
-  pass "dw record after dw end saves the page a dw explain was ended on into its Record, and names no record"
+if [ "$code" = 0 ] && [ "$out" = "0|# 三枚目  本文 3 |no mark|no record_dir
+dw record: $dir-other holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).
+1|# 三枚目|01-一枚目.md 02-二枚目.md sections.tsv " ]; then
+  pass "dw record after dw end saves the page a dw explain was ended on into its Record, and names no record, also when it is given another Record, which it refuses"
 else
   fail "dw record after dw end with the mark of an ended dw explain (exit $code): '$out'"
 fi
@@ -15562,6 +15618,9 @@ cmd_start_looking_at_the_lock() {
   agent-desktop() {
     if [ "${1:-} ${2:-}" = "session start" ]; then
       if { : >&6; } 2>/dev/null; then echo open; else echo closed; fi > "$DW_HOME/session-start-lock"
+      # The explainer's lock, tried without waiting as the next dw explain would take it
+      perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or do { print "none"; exit 0 }; print flock($f, LOCK_EX | LOCK_NB) ? "free" : "held"' \
+        "$EXPLAIN/.dw-lock" > "$DW_HOME/session-start-explainer" 2>/dev/null
       echo '{"data":{"session_id":"s-1"}}'
     fi
     return 0
@@ -15580,6 +15639,19 @@ if [ "$(cat "$DW_HOME/session-start-lock" 2>/dev/null)" = closed ] && grep -q '^
   pass "dw start starts the agent-desktop session without the bridge lock's descriptor, so dw end can take the lock later"
 else
   fail "dw start and the bridge lock: descriptor 6 was '$(cat "$DW_HOME/session-start-lock" 2>&1)' at session start | $out"
+fi
+# Value (coverage audit of /gstack-ship, the explainer's lock): protects=issue 172: dw start lets go of the explainer's
+#   lock it holds while it replaces the panel before the agent-desktop session, the HUD and the checks start;
+#   fails_when=cmd_start keeps that lock past the panel: the session's process, the HUD and the checks hold it, and
+#   every dw explain says another dw is changing the explainer;
+#   why_new=the case above looks at descriptor 6 alone, and no case takes the explainer's lock after dw go returns;
+#   seam=none (the agent-desktop above tries the lock without waiting, from the session start's own process);
+#   no_claim=a dw explain that already holds the lock when dw start comes (go_saves_pending_page)
+# Assert
+if [ "$(cat "$DW_HOME/session-start-explainer" 2>/dev/null)" = free ] && grep -q '^session:  s-1' <<< "$out"; then
+  pass "dw start lets the explainer's lock go before it starts the agent-desktop session, so no process it starts holds it"
+else
+  fail "dw start and the explainer's lock: '$(cat "$DW_HOME/session-start-explainer" 2>&1)' at session start | $out"
 fi
 # Value: protects=dw start says which Debug sessions an earlier walkthrough left attached, and how to end them;
 #   fails_when=a new walkthrough's first dw debug wait answers with a Pause of the last one, and nothing said why;
