@@ -70,7 +70,7 @@ Read every result with the pstack `/statechart` skill. For a violation it shows 
 
 | Action in DwExplain.tla | Code |
 |---|---|
-| `TakeLock`, `LockBusy` | `hold_lock "$EXPLAIN/.dw-lock" 7`, which gives up after `DW_LOCK_WAIT` ("being changed by another dw: nothing changed") |
+| `TakeLock`, `LockBusy` | `hold_lock "$EXPLAIN/.dw-lock" 7`, which gives up after `DW_LOCK_WAIT` ("being changed by another dw: nothing changed"). A page that gets the lock and finds its walkthrough ended, or its `--record` taken over, gives up the same way: it lets the lock go and writes nothing |
 | `Number` | `n=$(jq -r '.current // 0' ...)`, then max + 1 for a new page. Under lock 7, `--page N` takes N or refuses the rewrite if the page is missing or its build no longer matches the expected Pause build |
 | `CancelPrepared` | A prepared page gives way to typing, a message, a replacement card or Stop before the first page write. The computed number stays local, and lock 7 is released. |
 | `RmRendered` | Pre-#10 mutant only (`Variant = "shared-rendered"`): `rm -f "$EXPLAIN/rendered.json"` before explain_build |
