@@ -12036,7 +12036,7 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
 
 # What the search for those names costs, and when it ends (issue 203)
 explain_code_cases_search() {
-  local ws="$cw/forms/search" at rows compiled said expected wait budget form pid i
+  local ws="$cw/forms/search" at rows compiled said expected wait budget form pid i file written text
   # Arrange: a copy of the clone with twenty classes that each declare id() and save(), and 400 lines that use the names of
   # the text
   rm -rf "$ws"
@@ -12100,6 +12100,67 @@ explain_code_cases_search() {
     pass "a search for plain names that takes too long is ended whole, dw note goes on and says that the names were not looked for"
   else
     fail "a search held by git grep, by the look for the clone, and past the time for code reads: [$said] wanted three times [$expected]"
+  fi
+
+  # Value: protects=issue 203: each form of CODE_NAME_FORMS finds the declarations it is for, in git's pattern and in perl's: the
+  #   words before a declaration, a type parameter, a receiver, a method by its access word, a getter, a private and a generator
+  #   method, a function that is a constant or a property, a method of an extension or an impl block, a constant and a property;
+  #   fails_when=a change of one form, or of a part they share, loses the declarations of a language: the report then reads as "no
+  #   other name is left"; why_new=the fixture of the names case has few of these forms; seam=the git wrapper runs the real git
+  #   on a scratch clone; each row of the table is a file, with the name declared on its last line; no_claim=a form not in the table
+  mkdir -p "$ws/shop/forms"
+  : > "$cw/forms.md"
+  expected=""
+  i=0
+  while IFS='|' read -r file written text; do
+    printf '%b\n' "$text" > "$ws/shop/forms/$file"
+    printf ' `%s`' "$written" >> "$cw/forms.md"
+    expected="$expected"$'\n'"[\`$written\`](https://github.com/acme/shop/blob/COMMIT/forms/$file#L$(lines_of "$ws/shop/forms/$file"))"
+    i=$((i + 1))
+  done <<'FORMS'
+abstract.ts|OrderShelf|export default abstract class OrderShelf {
+decorated.ts|OrderPanel|@Component({ selector: "panel" }) export class OrderPanel {
+alias.ts|OrderKey|export declare type OrderKey = string
+data.kt|OrderRecord|internal data class OrderRecord(
+enum.kt|OrderPhase|enum class OrderPhase {
+generator.ts|fetchAll()|export async function* fetchAll(
+parameter.kt|firstOf()|private inline fun <T : Any> firstOf(
+receiver.go|listen()|func (s *Server) listen(address string) error {
+receiver.kt|slugify()|fun String.slugify(): String
+crate.rs|parse_line()|pub(crate) async fn parse_line(text: &str) {
+self.rb|build_all()|  def self.build_all
+nested.py|load_rows()|    async def load_rows(self):
+reference.php|cells()|    protected static function &cells(array $rows)
+constant.ts|debounce()|export const debounce = (run: () => void, wait = 1) => run
+typed.ts|compare()|const compare: (a: string, b: string) => number = (a, b) => 0
+wrapped.ts|onSave()|  const onSave = useCallback(() => 1, [])
+single.ts|double()|let double = value => value + value
+property.ts|onPress()|class OrderButton {\n  private onPress = async (event: Event): Promise<void> => {
+access.java|readLines()|  public static List<String> readLines(Path path) {
+array.cs|toRows()|    protected override string[] toRows(int count)
+method.ts|total()|  async total<T>(items: T[], pick: (item: T) => number): Promise<number> {
+getter.ts|height()|  get height(): number {
+setter.ts|width()|  @Input("width") set width(value: number) {
+private.ts|refresh()|  #refresh() {
+walk.ts|walk()|  * walk(tree: Tree) {
+extension.swift|OrderShelf.reset()|extension OrderShelf {\n    mutating func reset() {
+impl.rs|OrderShelf::area()|impl<T> Shape for OrderShelf {\n    fn area(&self) -> f64 {
+constant.php|OrderCarton::LIMIT|class OrderCarton {\n    final public const LIMIT = 5;
+typed.php|OrderCrate::SIZE|class OrderCrate {\n    const int SIZE = 5;
+property.php|OrderCase::$label|class OrderCase {\n    private readonly ?string $label;
+static.php|OrderTray::$open|class OrderTray {\n    public static $open = 1;
+FORMS
+  gitx -C "$ws/shop" add forms && gitx -C "$ws/shop" commit -q -m forms
+  at=$(gitx -C "$ws/shop" rev-parse HEAD)
+  printf '\n\n[a](https://github.com/acme/shop/blob/%s/src/a.ts)\n' "$at" >> "$cw/forms.md"
+  fresh_state
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/forms.md"
+  said="$code $(names_said)"
+  expected="0 note: $i names of acme/shop are plain inline code, not code links. Show the text again with each as a link:${expected//COMMIT/$at}"
+  if [ "$i" = 31 ] && [ "$said" = "$expected" ]; then
+    pass "dw note finds a declaration in each of 31 forms, in ten languages"
+  else
+    fail "the forms of a declaration ($i rows), wanted (<) and said (>): $(diff <(printf '%s\n' "$expected") <(printf '%s\n' "$said") | grep '^[<>]' | tr '\n' ' ')"
   fi
 }
 
