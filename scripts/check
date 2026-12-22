@@ -872,14 +872,15 @@ run "masks: only the Handout's builder and a Pause's Handout form import the mas
 #   a copy that the next version replaces, so no rule file of the plugin has the agent write into the plugin's folder
 #   (six of six answers edited references/this-mac.md there before);
 #   fails_when=a line of such a file tells the agent to write, add, append, put, record, edit, change, update or correct
-#   something in references/ or in "this file"; seam=the words of the line; no_claim=what a model does with the rule
-#   (skill-eval: learned-mac-fact, mac-fact-changed)
+#   something in references/ or in "this file", within one sentence (the dots of "e.g.", "i.e." and a file's name end
+#   none); seam=the words of the line; no_claim=what a model does with the rule (skill-eval: learned-mac-fact,
+#   mac-fact-changed)
 facts_outlive_an_update() {
   local name file hit=0
   while read -r name file _; do
     # A path under ~ is the user's own file, which no version replaces
     case "$name$file" in \#*|"$name"|*\~/*) continue ;; esac
-    perl -ne 'if (/\b(?:write|append|add|correct|put|record|edit|change|update)\b[^.]*(?:`?references\/|\bthis file\b)/i) { print "$ARGV:$.: $_"; $hit = 1 } END { exit($hit ? 1 : 0) }' "$file" || hit=1
+    perl -ne 'if (/\b(?:write|append|add|correct|put|record|edit|change|update)\b(?:(?!(?<!e\.g)(?<!i\.e)\.(?:\s|$)).)*(?:`?references\/|\bthis file\b)/i) { print "$ARGV:$.: $_"; $hit = 1 } END { exit($hit ? 1 : 0) }' "$file" || hit=1
   done < scripts/rules
   [ "$hit" = 0 ] || { echo "the next version replaces the plugin's folder: send the agent to ~/.config/desktop-walkthrough/notes.md"; return 1; }
 }
