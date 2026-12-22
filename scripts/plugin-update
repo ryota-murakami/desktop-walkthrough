@@ -34,7 +34,8 @@ declare -F code_limited > /dev/null || die "code_limited is not in $(dirname "$0
 
 # What the run waits for, once it knows
 waiting=""
-# Run "$@" in the time that is left, its standard output in $out. A step that gets no answer ends the run
+# Run "$@" in the time that is left, its standard output in $out; what it says on standard error is printed. A step that
+# gets no answer ends the run
 step() {
   local left=$((limit - SECONDS)) status=124
   if [ "$left" -gt 0 ]; then
@@ -49,8 +50,7 @@ $waiting}"
 # Put the user's entry of the plugin, as Claude Code lists it, into $entry. A session started in the home folder adds a
 # second entry, of that folder as a project
 read_entry() {
-  step claude plugin list --json || die "Claude Code could not list its plugins:
-$out"
+  step claude plugin list --json || die "Claude Code could not list its plugins (its reason is above)"
   entry=$(jq -c --arg id "$id" 'first(.[] | select(.id == $id and .scope == "user")) // {}' <<< "$out")
 }
 read_entry
@@ -60,8 +60,7 @@ folder=$(jq -r '.readFromFolder // empty' <<< "$entry")
 [ -z "$folder" ] ||
   die "Claude Code reads the plugin from $folder, so no version arrives. Fix: claude plugin marketplace remove $plugin, then the commands of README.md, Install"
 
-step claude plugin marketplace list --json || die "Claude Code could not list its marketplaces:
-$out"
+step claude plugin marketplace list --json || die "Claude Code could not list its marketplaces (its reason is above)"
 marketplace=$(jq -c --arg name "$plugin" 'first(.[] | select(.name == $name)) // {}' <<< "$out")
 clone=$(jq -r '.installLocation // empty' <<< "$marketplace")
 # The branch the marketplace is pinned to, else GitHub's default branch
@@ -72,29 +71,28 @@ installed_from() {
   jq -r --arg id "$id" 'first(.plugins[$id][] | select(.scope == "user")).gitCommitSha // empty' \
     "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null
 }
-# The copy as the work tree of the clone's commit: every file Git knows is compared, what Claude Code adds is not
-compare_copy() { GIT_OPTIONAL_LOCKS=0 git --git-dir="$clone/.git" --work-tree="$path" diff "$@" HEAD -- 2>/dev/null; }
+# The files of the copy that are not as in the clone's commit. The copy is taken as the commit's work tree: every file Git
+# knows is compared, what Claude Code adds is not
+changed_files() { GIT_OPTIONAL_LOCKS=0 git --git-dir="$clone/.git" --work-tree="$path" diff --name-status HEAD --; }
 
 said=0
 while :; do
   # A step of its own: claude plugin update passes over a refresh that failed, or was made less than 30 s ago
-  step claude plugin marketplace update "$plugin" || die "the marketplace could not be refreshed:
-$out"
+  step claude plugin marketplace update "$plugin" || die "the marketplace could not be refreshed (the reason is above)"
   here=$(git -C "$clone" rev-parse HEAD) && step git -C "$clone" ls-remote origin "$ref" &&
     there=$(awk 'NR == 1 { print $1 }' <<< "$out") && [ -n "$there" ] || die "GitHub's commit could not be read ($clone)"
   if [ "$here" = "$there" ]; then
-    step claude plugin update --scope user "$id" || die "the update failed:
-$out"
+    step claude plugin update --scope user "$id" || die "the update failed (the reason is above)"
     read_entry
     path=$(jq -r '.installPath // empty' <<< "$entry")
-    if compare_copy --quiet; then
+    if changed=$(changed_files) && [ -z "$changed" ]; then
       printf '%s %s is installed: %s\n(main at %s)\nA new session runs it. An open one keeps its version until /reload-plugins.\n' \
         "$plugin" "$(jq -r .version "$path/.claude-plugin/plugin.json")" "$path" "$(git -C "$clone" log -1 --format='%h %s')"
       exit 0
     fi
     # Installed from the commit main is at, and still not the same: no newer version is on its way
-    [ "$(installed_from)" != "$here" ] || die "the installed copy was changed after its install ($path):
-$(compare_copy --name-status | head -n 20)
+    [ "$(installed_from)" != "$here" ] || die "the installed copy is not what its install put there ($path):
+$(head -n 20 <<< "$changed")
 Put what is worth keeping into ~/.config/desktop-walkthrough/notes.md or a pull request.
 Fix: install it again: claude plugin uninstall $id && claude plugin install $id"
     waiting="main holds a change under the version Claude Code has already ($(jq -r .version "$clone/.claude-plugin/plugin.json")), so it did not arrive.
