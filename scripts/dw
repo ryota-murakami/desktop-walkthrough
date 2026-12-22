@@ -2484,6 +2484,9 @@ check_demonstration() {
         check) end_demonstration; return ;;
         *) return 0 ;;
       esac ;;
+    # A Diff page takes no focus, so it needs no approval. Inside a demonstration it belongs to it: the wait for its files
+    # (dw diff show) can outlast the 30 s after which the HUD ends one that no command renews
+    diff) [ "${2:-}" = show ] && [ -f "$BRIDGE/demonstration" ] || return 0 ;;
     debug) case "${2:-}" in attach|layout) ;; wait) end_demonstration; return ;;
       end) debug_has_browser "${@:3}" || return 0; closing_browser=1 ;; *) return 0 ;; esac ;;
     clear|end)
@@ -7284,8 +7287,9 @@ diff_pace_ok() { jq -en --arg s "$1" '($s | test("^[0-9]+([.][0-9]+)?$")) and ((
 
 # What is wrong with the actions of the file MAP, one line each; nothing when it can be used. Called by diff_open
 diff_map_problems() {
-  jq -r '
-    def text: type == "string" and test("[^[:space:]]");
+  jq -rs '
+    def text: type == "string" and test("[^[:space:]]") and (test("[[:cntrl:]]") | not);
+    if length != 1 then "one JSON object, not \(length)" else .[0] |
     if type != "object" or (.steps | type) != "array" or (.steps | length) == 0 then "steps: a list with at least one action"
     else .steps | to_entries[] | "steps[\(.key)]" as $at | .value |
       if type != "object" then "\($at): an object"
@@ -7300,7 +7304,7 @@ diff_map_problems() {
            (.files | map(select(type == "object") | .path) | group_by(.)[] | select(length > 1) | "\($at).files: \(.[0]) is there twice")
          end)
       end
-    end' "$1" 2>/dev/null || echo "not JSON"
+    end end' "$1" 2>/dev/null || echo "not JSON"
 }
 
 # dw diff open URL --map FILE [--exclude GLOB]... [--pace SECONDS]: read the pull request, check the actions against its
@@ -7372,7 +7376,8 @@ diff_open() {
          pace: ($pace | tonumber), files: ($files[0] | map(select(.path as $p | $out | index($p) | not))), excluded: $out,
          steps: ($map[0].steps | map({title, spec, files: (.files | map({path, role} + (if has("at") then {at} else {} end)))}))}
       | [.files[].path] as $paths
-      | .shown = (if $before[0].pr.url == $url then [$before[0].shown[]? | select(. as $p | $paths | index($p))] else [] end)' > "$target.part.$$" \
+      # GitHub reads an owner and a repository in any letter case
+      | .shown = (if ($before[0].pr.url // "" | ascii_downcase) == ($url | ascii_downcase) then [$before[0].shown[]? | select(. as $p | $paths | index($p))] else [] end)' > "$target.part.$$" \
     || ! mv -f "$target.part.$$" "$target"; then
     rm -f "$target.part.$$"
     die "dw diff open: $target could not be written: nothing changed"
@@ -7381,6 +7386,8 @@ diff_open() {
   total=$(jq '.files | length' "$target")
   journal "dw diff open: $url ($total files, $(jq '.steps | length' "$target") actions)"
   echo "diff: $url at $(jq -r '.pr.head[0:9]' "$target"): $total files in $(jq '.steps | length' "$target") actions, $(jq '.excluded | length' "$target") excluded, $(jq '.shown | length' "$target") shown so far"
+  # Named, not only counted: a glob can take more than it was meant for
+  [ ! -s "$work/excluded" ] || awk 'NR <= 20 { print "  excluded: " $0 } END { if (NR > 20) print "  … and " NR - 20 " more" }' "$work/excluded"
   # A line to show first that the diff does not hold is no reason to stop: the page begins at the first change
   lost=$(jq -r '(.files | map({key: .path, value: .patch}) | from_entries) as $patch
     | .steps | to_entries[] | (.key + 1) as $n | .value.files[] | select(has("at")) | . as $f
@@ -7416,7 +7423,7 @@ diff_page_data() {
          | (if $lines == null then 0 else ([0, ([$focus - ($most / 2 | floor), ($lines | length) - $most] | min)] | max) end) as $from
          | {path: $f.path, previous: $f.previous, additions: $f.additions, deletions: $f.deletions, role: $want.role,
             again: (.path as $p | $all.shown | index($p) != null),
-            link: (if $f.status == "removed" then null else
+            link: (if $f.status == "removed" or ($f.patch == null and $f.previous == null and $f.additions + $f.deletions == 0) then null else
               "https://github.com/\($all.pr.owner)/\($all.pr.repo)/blob/\($all.pr.head)/\($f.path | split("/") | map(@uri) | join("/"))" end),
             url: "\($all.pr.url)/files#diff-\($digest[$f.path])",
             lines: (if $lines == null then null else $lines[$from:$from + $most] end),
@@ -7428,7 +7435,7 @@ diff_page_data() {
 # The page goes by its own clock, so the action's files count from the moment it is on screen, also when Stop or a
 # message ends the wait
 diff_show() {
-  local n="" pace="" file steps data work part left title
+  local n="" pace="" file steps data work part until title said
   # The page is dw's own text: no name in it is reported (explain_code_run)
   local dw_wrote_the_text=1
   while [ $# -gt 0 ]; do
@@ -7465,13 +7472,18 @@ diff_show() {
   journal "dw diff show: action $n/$steps ${title}"
   echo "diff: action $n/$steps, $(diff_count "$file")"
   [ "$part" = 0 ] || return "$part"
-  left=$(jq -n --argjson started "$(perl -ne 'print $1 if /"startedAt":([0-9]+)/' "$work/page.md")" --argjson now "$(now_ms)" \
-    --argjson files "$(jq --argjson n "$n" '.steps[$n - 1].files | length' "$file")" --arg pace "${pace:-$(jq .pace "$file")}" \
-    '($started + $files * ($pace | tonumber) * 1000 - $now) / 200 | ceil')
-  while [ "$left" -gt 0 ]; do
-    yield_to_user
+  until=$(jq '.startedAt + (.files | length) * .pace * 1000 | ceil' <<< "$data")
+  # Looked at once also when the files are out already: Stop or a message may have come while the page was made
+  while :; do
+    # In a shell of its own, so that its advice to run the command again can be put right: the page is there
+    said=$( ( yield_to_user ) 2>&1 ); part=$?
+    if [ "$part" != 0 ]; then
+      echo "${said//run this command again/go on with the next action}" >&2
+      echo "dw diff show: action $n is on screen and its files are counted: do not show it again" >&2
+      return "$part"
+    fi
+    [ "$(now_ms)" -lt "$until" ] || return 0
     sleep 0.2
-    left=$((left - 1))
   done
 }
 

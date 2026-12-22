@@ -1250,11 +1250,12 @@ function diffPage(source, { handout = false } = {}) {
     const head = make('div', 'diff-head');
     head.append(file.link ? linkTo(file.path, file.link) : make('span', '', file.path), linkTo('GitHub の Diff', file.url));
     if (!file.lines) {
-      // A file GitHub sends no lines for: one it only renamed has none, any other is too large or binary
-      const renamed = file.previous && file.additions + file.deletions === 0;
-      return [head, make('p', 'diff-none', renamed
-        ? `名前だけの変更です：${file.previous} → ${file.path}`
-        : 'GitHub がこのファイルの diff を返しません（大きすぎるか、バイナリです）')];
+      // GitHub sends no lines for a file that is too large, and for one without a changed line: renamed, empty, binary or
+      // with other permissions. It counts the lines of the first alone
+      const why = file.additions + file.deletions > 0 ? '大きすぎるため、GitHub がこのファイルの diff を返しません'
+        : file.previous ? `名前だけの変更です：${file.previous} → ${file.path}`
+          : '変わった行はありません（画像などのバイナリ、空のファイル、または権限だけの変更です）';
+      return [head, make('p', 'diff-none', why)];
     }
     const lines = make('pre', 'diff-lines');
     const rest = (where, count) => { if (count > 0) lines.append(make('span', 'diff-rest', `… ${where} ${count} 行は GitHub で`)); };
@@ -1306,6 +1307,7 @@ function diffPage(source, { handout = false } = {}) {
   /** The file the reader pressed; null while the page follows the clock. */
   let pressed = null;
   let shown = -1;
+  let next = 0;
   const buttons = data.files.map((file, i) => {
     const button = make('button');
     button.type = 'button';
@@ -1342,7 +1344,8 @@ function diffPage(source, { handout = false } = {}) {
       if (lines && focus) scrollTo(lines, focus);
       scrollTo(list, buttons[now]);
     }
-    if (out < data.files.length) setTimeout(update, Math.max(50, data.startedAt + out * data.pace * 1000 - Date.now()));
+    clearTimeout(next);
+    if (out < data.files.length) next = setTimeout(update, Math.max(50, data.startedAt + out * data.pace * 1000 - Date.now()));
   }
   return { section, start: update };
 }

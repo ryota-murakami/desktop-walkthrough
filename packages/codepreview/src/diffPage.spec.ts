@@ -151,13 +151,15 @@ describe('Diff page', () => {
   test('says why a file has no diff and how many lines it leaves out', () => {
     // Act
     const tooLarge = show({ files: [file({ lines: null, additions: 5961 })] }).textContent
+    const picture = show({ files: [file({ lines: null, additions: 0, deletions: 0 })] }).textContent
     const renamed = show({
       files: [file({ lines: null, additions: 0, deletions: 0, previous: 'src/OldModal.tsx' })],
     })
     const renamedText = renamed.textContent
     const cut = diff(show({ files: [file({ above: 120, below: 1180 })] }))
     // Assert
-    expect(tooLarge).toContain('GitHub がこのファイルの diff を返しません（大きすぎるか、バイナリです）')
+    expect(tooLarge).toContain('大きすぎるため、GitHub がこのファイルの diff を返しません')
+    expect(picture).toContain('変わった行はありません（画像などのバイナリ、空のファイル、または権限だけの変更です）')
     expect(renamedText).toContain('OldModal.tsx → NewItemModal.tsx')
     expect(renamedText).toContain('名前だけの変更です：src/OldModal.tsx → src/NewItemModal.tsx')
     expect(cut).toContain('… 上の 120 行は GitHub で')
