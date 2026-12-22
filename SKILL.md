@@ -62,7 +62,7 @@ In a Note and on a page, write each class, method and function the text names as
 
 - Explain one idea at the user’s level. Give its purpose, design and what breaks without it. Show the page before the action. Say which page with `$DW say`. Announce the section once with `--flow` before its pages. Repeating `$DW step` starts a new run. Correct with `$DW explain <file.md> --page N`.
 - A diagram for a sequence, a relation or a before/after: under it, the real screen and commit-permalink links, same numbers and colours. Fix what `$DW explain` reports, then `--replace`.
-- After a code block or a code link, a ` ```values ` block: values from a run, else tests or seeds, else domain-shaped; never `foo`/`bar`/`123`.
+- Right after a code block (nothing between), or with an `@` line for a code link, a ` ```values ` block: values from a run, else tests or seeds, else domain-shaped; never `foo`/`bar`/`123`.
 - Words that only make sense on the HUD (「右の画面で」) go between `<!-- hud-only -->` and `<!-- /hud-only -->`, each marker on its own line at column 0.
 - The panel takes no keyboard focus. A new page and `$DW explain --show` put it in front, `--back` puts it behind the app's window, `--hide` closes it.
 

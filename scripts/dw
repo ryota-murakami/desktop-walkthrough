@@ -2950,7 +2950,7 @@ finish_prepared_step() {
 # note or dw explain would refuse (code_local_pair), a --planned file that is not there, a Note's options that dw note
 # refuses together or whose form it refuses (note_options_refusal: --keep with --step, --first with --replace, an
 # --anchor or a --width of another form, …), and a Pause that dw pause refuses (pause_args). The form of a page's --page
-# is left to dw explain.
+# is left to dw explain, and what a page holds to prepared_page_check.
 # Prints what is wrong and a Fix line, and returns 2. The Fix line says what to do at this look (empty: the caller
 # says it): SOURCE_FIX for a step with no source or a source file that is not there, FIX for a step whose other words
 # cannot run. Sets the caller's step_source to the source the command reads last ("-": standard input). The words come
@@ -3038,6 +3038,141 @@ prepared_step_check() {
   [ -n "$why" ] || return 0
   printf 'dw wait-user: --then %s cannot run as given: %s.\n' "$kind" "$why" >&2
   [ -z "$fix" ] || printf '%s\n' "$fix" >&2
+  return 2
+}
+
+# Read the ```values blocks of a prepared page before its card opens, and refuse the page for what explainer/page.html
+# would report of them: four of the twelve pages prepared in the bench's sessions had such a problem, and the user, who
+# had pressed 次へ, waited half a minute more for the right page (issue 80). Called by cmd_ask for an explain step; not
+# again at 次へ, where a page with a problem is better than none.
+# The rules are the page's own (parseValues and drawValues in page.html, on the HTML that marked makes): the table
+# fixtures/values-blocks/pages.json holds both to them. Only the common forms of Markdown are read. From the first line
+# that could be read in more than one way (`last`) the rest of the page is let pass: a right page is never refused, and
+# what is let pass the page still reports at 次へ.
+# SOURCE is the page's file, or - for standard input. That is read only when it is a file (a heredoc is one in zsh and
+# in macOS's bash) and set back for the step: a pipe cannot be set back, and its writer may never end.
+# Prints the problems in the page's words with a Fix line, and returns 2
+prepared_page_check() {
+  local source="$1" text problems
+  if [ "$source" = - ]; then
+    text=$(perl -e '-f STDIN or exit 1; my $at = sysseek(STDIN, 0, 1) or exit 1; local $/; print scalar <STDIN>;
+      sysseek(STDIN, $at, 0)' | explain_filter hud /dev/stdin /dev/null) || return 0
+  else
+    text=$(explain_filter hud "$source" /dev/null 2>/dev/null) || return 0
+  fi
+  # Most pages have none: no Perl is started for them
+  [[ "$text" == *values* ]] || return 0
+  problems=$(perl -e '
+    use strict; use warnings;
+    local $/; my $page = <STDIN>;
+    # Line ends and bytes that JavaScript reads in another way
+    exit 0 unless defined $page && utf8::decode($page) && $page !~ /[\0\r\x{85}\x{2028}\x{2029}]/;
+    $page =~ s/\n\z//;
+    # White space as JavaScript trims it; the tags that leave the blocks after them as they are; a heading or a quote
+    my $ws = "[\\t\\n\\x0b\\f\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{202f}\\x{205f}\\x{3000}\\x{feff}]";
+    my $tag = qr/^(?:a|b|br|code|details|div|em|h[1-6]|hr|i|img|kbd|li|mark|ol|p|s|small|span|strong|sub|summary|sup|u|ul)$/i;
+    my $solid = qr/^(?:#{1,6}(?: |$)|>)/;
+    # What stands right before the next block: "code" (a code block of $rows rows, in the list item whose text starts at
+    # column $home, 0 outside of lists), "none" (no code block for certain), or "doubt"
+    my ($before, $rows, $home) = ("none", 0, 0);
+    # The text columns of the list items that are open; whether the line before was blank; how a paragraph that is not
+    # plain text began ("html" or "text"); whether a line went on with an item without its indent
+    my ($blank, $doubt, $lazy, @items) = (1, "", 0);
+    # The open fence: its mark, its language, its column and its lines
+    my ($mark, $lang, $at, @body);
+    my @problems;
+    LINE: for my $line (split(/\n/, $page, -1), undef) {
+      if (defined $mark) {
+        # A fence ends at a mark of its kind at least as long, or with the page
+        if (defined $line && !($line =~ /^( *)(`{3,}|~{3,}) *$/ && index($2, $mark) == 0 &&
+            (@items ? length $1 == $at : length $1 < 4))) {
+          # In a list item a line with less indent can end the item, and a fence at another column the block
+          last if @items && $line =~ /[^ \t]/ && $line !~ /^ {$at}(?!.*(?:`{3}|~{3}))/;
+          push @body, $line; next;
+        }
+        undef $mark; $blank = 0;
+        my $here = @items ? $items[-1] : 0;
+        if ($lang ne "values") {
+          # marked leaves one line end off at the end of a code block, so a blank last line is no row
+          my $code = join "\n", @body;
+          $rows = $code eq "" ? 0 : 1 + ($code =~ s/\n\z//r =~ tr/\n//);
+          $before = $lang =~ /^(?:mermaid|record)$/ ? "none" : $lang eq "diff-page" || $code =~ /^[ \t]+\z/m ? "doubt" : "code";
+          $home = $here; next;
+        }
+        # One values block (parseValues)
+        my ($seen, $target, $source, @rows) = (0);
+        for my $i (0 .. $#body) {
+          (my $entry = $body[$i]) =~ s/^$ws+|$ws+$//g;
+          next if $entry eq "";
+          if (!$seen++ && $entry =~ /^\@$ws+(.+)$/) {
+            ($target = $1) =~ s/[?#].*$//;
+            push @problems, "values: \"\@ $target\" is not a GitHub blob URL"
+              unless $target =~ m{^https://github\.com/[^/\s#?]+/[^/\s#?]+/blob/[^/\s#?]+/[^\s#?]+$}i;
+          } elsif ($entry =~ /^source:$ws*(?:run|test|example)$/) { $source = 1
+          } elsif ($entry !~ /^([0-9]+):[ \t]+./) {
+            push @problems, "values: line " . ($i + 1) . " is not \"<row>: <text>\"";
+          } elsif (length $1 > 15) { last LINE
+          } elsif ($1 == 0) { push @problems, "values: row 0 is not a row (rows count from 1)"
+          } else { push @rows, $1 + 0 }
+        }
+        push @problems, "values: no source line (source: run | test | example)" if @rows && !$source;
+        # The code block before it, with other values blocks between the two at most (findPrecedingCode)
+        next if defined $target;
+        $before = "none" if $before eq "code" && $here != $home;
+        push @problems, "values: no code block before it" if $before eq "none";
+        push @problems, map { "values: row $_ is past the block\x27s $rows rows" } grep { $_ > $rows } @rows if $before eq "code";
+        next;
+      }
+      last unless defined $line;
+      if ($line !~ /[^ \t]/) { ($blank, $doubt) = (1, ""); next }
+      # Blank for a list, but not for a paragraph (a wide space alone)
+      last if $line =~ /^$ws+$/;
+      my ($lead, $rest) = $line =~ /^([ \t]*)(.*)$/;
+      my $tab = $lead =~ /\t/;
+      1 while $lead =~ s/^( *)\t/$1 . " " x (4 - length($1) % 4)/e;
+      my ($in, @open) = (length $lead, @items);
+      my $goes_on = @items && !$blank;
+      pop @items while @items && $items[-1] > $in;
+      $lazy = 0 unless @items;
+      # Four columns in, a line can be a code block or go on with the paragraph
+      my $deep = $tab || $in - (@items ? $items[-1] : 0) > 3;
+      if ($line =~ /`{3}|~{3}/) {
+        last if $deep || $lazy && $in || $doubt eq "html" || $rest !~ /^(?:(`{3,})([^`]*)|(~{3,})(.*))$/;
+        ($mark, my $info) = defined $1 ? ($1, $2) : ($3, $4);
+        ($lang) = $info =~ /^$ws*((?:(?!$ws).)*)/;
+        ($at, @body) = ($in); $doubt = ""; next;
+      }
+      # The tags of the line outside of its code spans. One that goes on in the next line can take the blocks after it in
+      (my $text = $rest) =~ s/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/x/g;
+      my $html = $text =~ s/<!--.*?-->/ /g;
+      last if $text =~ /<[!?]|<[A-Za-z\/][^>]*$/;
+      while ($text =~ /<\/?([A-Za-z][^\s>\/]*)/g) { $html = 1; last LINE unless $1 =~ $tag || $1 =~ /[:\@]/ }
+      my $listed = $goes_on || @items;
+      my $item = 0;
+      if (!$deep) {
+        # Only a 1 begins a list in the middle of a paragraph
+        last if $rest =~ /^[0-9]{1,9}[.)] / && $rest !~ /^1[.)]/ && !$blank && !$listed;
+        while ($rest =~ /^(?:[-*+]|[0-9]{1,9}[.)])(?:( {1,4})(?=[^ \t])|[ \t]|$)/) {
+          last LINE if !$1 || $doubt eq "html";
+          $rest = substr $rest, $+[0]; $in += $+[0]; push @items, $in; $item = 1;
+        }
+        # A link reference definition shows nothing
+        last if $rest =~ /^\[(?:[^\[\]\\]|\\.)*(?:\]:|$)/;
+      }
+      my $element = $item || $rest =~ $solid;
+      $doubt = "" if $doubt eq "text" && !$deep && $element;
+      if ($doubt || $deep || $html) { $before = "doubt"; $doubt = $rest =~ /^</ ? "html" : $doubt || "text" }
+      # Words of a list item can be text with no element of its own, which the page passes over
+      elsif ($listed && !$element && $before ne "none") { ($before, $doubt) = ("doubt", "text") }
+      else { $before = "none" }
+      if ($goes_on && @items < @open && !$element) { @items = @open; $lazy = 1 }
+      $blank = 0;
+    }
+    print "  - $_\n" for @problems;' <<< "$text")
+  [ -n "$problems" ] || return 0
+  printf 'dw wait-user: the page of --then explain would show with %s problem(s):\n%s\n' \
+    "$(grep -c . <<< "$problems")" "$problems" >&2
+  printf 'Fix: correct the page, then run the command again. A values block stands right after its code block, and its rows count from 1 in that block; for a code link it starts with "@ <GitHub blob URL>".\n' >&2
   return 2
 }
 
@@ -3172,6 +3307,8 @@ cmd_ask() {
           fi
           prepared_input=/dev/stdin
         fi
+        # What the page holds, too, while the user still reads the one before it (issue 80)
+        if [ "$1" = explain ]; then prepared_page_check "$step_source" || return 2; fi
         next_step=("$@"); break ;;
       # With --read: the card names the current step of the section's run (dw note --step), so the count is never typed
       --step)   of_step=1; shift ;;
