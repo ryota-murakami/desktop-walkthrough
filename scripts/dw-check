@@ -10253,7 +10253,7 @@ explain_code_cases_checkouts() {
 
 # The names a Note or a page leaves as plain inline code though the repository declares them (issue 203)
 explain_code_cases_names() {
-  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown expected none="none" elsewhere silent
+  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown expected none="none" elsewhere silent repeated kept_id
   # What the last command said of names, each line without the bullet: "none" when it said nothing of them
   names_said() { awk '/names? of [^ ]+ (is|are) plain inline code/ { on = 1; print; next } on && /^  - / { print; next } { on = 0 }' <<< "$out" | sed 's/^  - //' | grep . || echo none; }
   # Arrange: copies of the clone and of the repository beside it, with one more commit: the declarations the texts below name
@@ -10390,7 +10390,8 @@ MD
 
   # Value: protects=issue 203: a text with no code link is held to the repository of the lines it marks (dw note --code), else
   #   to the one dw runs in, at the commit checked out there: the Note of issue 202, whose six names were all plain, gets its
-  #   report; a Note about a spreadsheet gets none, though it writes SUM() as code; dw says nothing it cannot know: no name for a
+  #   report; the report says how to show the text again without a second step in the run or a second kept Note; a Note about a
+  #   spreadsheet gets none, though it writes SUM() as code; dw says nothing it cannot know: no name for a
   #   repository that is not GitHub's, once the time for code reads is over, or from a search that ended before its end (its
   #   first line would pass for the only declaration);
   #   fails_when=a text without one code link is never looked at, which is the case the report is for, a formula is named, or a
@@ -10410,6 +10411,13 @@ MD
   marked="$code $(names_said)"
   dw_in "$ws/shop/src" hud_shows_notes cmd_note "$cw/marked.md"
   elsewhere="$code $(names_said)"
+  # A step of a run and a kept answer: the same command again would add a second step, or a second Note
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md" --step One
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md" --step Two
+  repeated="$(names_said | head -1)"
+  dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/marked.md" --keep
+  repeated="$repeated"$'\n'"$(names_said | head -1)"
+  kept_id=$(sed -n 's/^note: shown .* id=//p' <<< "$out")
   printf 'The cell `B7` adds the column up with `SUM()`, as `ROUND()` does in `C7`.\n' > "$cw/spreadsheet.md"
   dw_in "$ws/shop" hud_shows_notes cmd_note "$cw/spreadsheet.md"
   spreadsheet="$code $(names_said)"
@@ -10424,10 +10432,12 @@ MD
   expected="0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 [\`XlsxWriter\`]($base/src/Xlsx/XlsxWriter.php#L4)
 [\`write()\`]($base/src/Xlsx/XlsxWriter.php#L6)"
-  if [ "$marked" = "$expected" ] && [ "$elsewhere" = "$expected" ] && [ "$spreadsheet" = "0 $none" ] && [ "$silent" = "0 $none/0 $none/0 $none" ]; then
+  if [ "$marked" = "$expected" ] && [ "$elsewhere" = "$expected" ] && [ "$spreadsheet" = "0 $none" ] && [ "$silent" = "0 $none/0 $none/0 $none" ] && [ -n "$kept_id" ] \
+    && [ "$repeated" = "note: 2 names of acme/shop are plain inline code, not code links. Show the step again (--replace 2) with each as a link:
+note: 2 names of acme/shop are plain inline code, not code links. Show the text again (after dw note --clear $kept_id) with each as a link:" ]; then
     pass "a Note with no code link is held to the repository of its --code file, else of the folder dw runs in; no name comes from a spreadsheet, a half search or another host"
   else
-    fail "names of a Note without a link: with --code [$marked], from the clone's own folder [$elsewhere], wanted [$expected]; a spreadsheet's [$spreadsheet]; a search that ended early, no time left, a repository of another host: [$silent]"
+    fail "names of a Note without a link: with --code [$marked], from the clone's own folder [$elsewhere], wanted [$expected]; a step's and a kept Note's [$repeated]; a spreadsheet's [$spreadsheet]; a search that ended early, no time left, a repository of another host: [$silent]"
   fi
 
   # Value: protects=issue 203: dw explain ends its report with the names of the page it was just given, and says none for pages it
@@ -10459,7 +10469,7 @@ MD
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/names.md"
   shown="$shown/ $code $(names_said) $(lines_of "$cw/git-calls")"
   rm -f "$DW_HOME/settings.json"
-  expected="0 explainer: page 1: 1 name of acme/shop is plain inline code, not a code link. Show the text again with it as a link:
+  expected="0 explainer: page 1: 1 name of acme/shop is plain inline code, not a code link. Show the page again (--page 1) with it as a link:
 [\`OrderForm\`]($base/src/ui/OrderForm.tsx#L1)"
   if [ "$page" = "$expected" ] && [ "$rebuilt" = "0 $none" ] && [ "$shown" = "0 1 $none/ 0 $none 0" ]; then
     pass "dw explain names what its page leaves plain; a rebuild, a Note of dw debug show and Code previews switched off name nothing"
