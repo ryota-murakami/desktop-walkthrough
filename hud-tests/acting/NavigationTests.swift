@@ -19,6 +19,10 @@ extension ActingCheck {
         menuNavigation()
     }
 
+    /// Seconds a surface's web page has to load and to answer. The cases hold that a page shows, not how fast: WebKit took
+    /// over 3 s on a slow CI runner (W227). No runner needs 20 s, and a page that never shows still fails its case.
+    private var pageLimit: TimeInterval { 20 }
+
     /// Traverse actual visible views, including labels nested under the web view's siblings.
     private func views(_ root: NSView?) -> [NSView] {
         guard let root, !root.isHidden else { return [] }
@@ -34,7 +38,7 @@ extension ActingCheck {
         guard let view = views(window.contentView).first(where: { $0 is WKWebView }) as? WKWebView else { return "no page" }
         var answer: String?
         view.evaluateJavaScript("String(\(expression))") { value, _ in answer = value as? String ?? "script error" }
-        reach(within: 1) { answer != nil }
+        reach(within: pageLimit) { answer != nil }
         return answer ?? "no reply"
     }
 
@@ -177,18 +181,18 @@ extension ActingCheck {
             settings.set("explain.visible", 1)
             // Act and Assert
             hud.refresh()
-            expect.equal(reach { self.labels(panel).contains("1/3") }, true, "page number")
+            expect.equal(reach(within: pageLimit) { self.labels(panel).contains("1/3") }, true, "page number")
             expect.equal(labels(panel).contains("注文履歴"), true, "page title")
-            expect.equal(reach { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true, "raw Markdown explained")
+            expect.equal(reach(within: pageLimit) { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true, "raw Markdown explained")
             let next = views(panel.contentView).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "次の解説" }
             expect.equal(next?.isEnabled, true, "next page")
             next?.performClick(nil)
-            expect.equal(reach { self.page(panel, "document.body.innerText").contains("この図は描けませんでした。下は元の文です") }, true, "diagram source explained")
+            expect.equal(reach(within: pageLimit) { self.page(panel, "document.body.innerText").contains("この図は描けませんでした。下は元の文です") }, true, "diagram source explained")
             expect.equal(labels(panel).contains("2/3"), true, "second page")
             hud.explainer.show(3)
             expect.equal(labels(panel).contains("3/3"), true, "last page")
             // Hold the real page hint longer than a local WebKit navigation. Its commit cannot be delayed.
-            _ = reach { self.page(panel, "document.body.innerText") == "保存" }
+            _ = reach(within: pageLimit) { self.page(panel, "document.body.innerText") == "保存" }
             _ = page(panel, "document.body.innerText=''")
             hud.explainer.loading.start()
             spin(0.35)
@@ -202,8 +206,8 @@ extension ActingCheck {
             publish(explainIndexPath, #"{"current":1,"pages":[{"n":1,"title":"注文履歴","file":"pages/1.html"}]}"#)
             hud.refresh()
             hud.explainer.show(1)
-            expect.equal(reach { self.labels(panel).contains("1/1") }, true, "the only page")
-            expect.equal(reach { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true,
+            expect.equal(reach(within: pageLimit) { self.labels(panel).contains("1/1") }, true, "the only page")
+            expect.equal(reach(within: pageLimit) { self.page(panel, "document.body.innerText").contains("表示の部品が足りないため、文のまま表示しています") }, true,
                          "the only page says why it shows the Markdown")
             expect.equal(next?.isEnabled, false, "no next page on the only page")
             var named: String?
@@ -240,14 +244,14 @@ extension ActingCheck {
             keepNote("order", seq: 2, title: "注文の詳細", page: template.replacingOccurrences(of: "<!--DW_DATA-->", with: payload))
             hud.refresh()
             // Act and Assert
-            expect.equal(reach { self.hud.notePopup.openID == "order" && panel.isVisible }, true, "current Note")
+            expect.equal(reach(within: pageLimit) { self.hud.notePopup.openID == "order" && panel.isVisible }, true, "current Note")
             let folded = hud.notePopup.headers["list"]
             expect.equal(folded?.accessibilityLabel()?.contains("注文一覧"), true, "title")
             expect.equal(folded?.accessibilityHelp(), "メモを開く", "folded row")
             expect.equal(folded?.toolTip, "メモを開く", "tooltip")
             expect.equal(folded?.titleLabel.toolTip, "注文一覧\nメモを開く", "the folded title's tooltip keeps the whole title")
             let body = "document.body.innerText"
-            expect.equal(reach { self.page(panel, body).contains("ステップ 10/10") }, true, "current step")
+            expect.equal(reach(within: pageLimit) { self.page(panel, body).contains("ステップ 10/10") }, true, "current step")
             expect.equal(page(panel, body).contains("エディタの選択はステップ 1 のまま"), true, "editor selection")
             expect.equal(page(panel, body).contains("未確認"), true, "unchecked lines")
             expect.equal(page(panel, body).contains("を表示"), true, "folded Stepper")
@@ -258,13 +262,13 @@ extension ActingCheck {
             _ = page(panel, "document.querySelector('#viewing-back').click()")
             _ = page(panel, "window.scrollTo(0,0)")
             let more = "document.querySelector('#more:not([hidden])')?.innerText"
-            expect.equal(reach { self.page(panel, more) == "↓ 続きがあります" }, true, "more Note text")
+            expect.equal(reach(within: pageLimit) { self.page(panel, more) == "↓ 続きがあります" }, true, "more Note text")
             expect.equal(panel.accessibilityHelp(), "↓ 続きがあります", "overflow help")
             _ = page(panel, "window.scrollTo(0,document.documentElement.scrollHeight)")
-            expect.equal(reach { self.page(panel, more) == "undefined" && panel.accessibilityHelp() == nil }, true, "at bottom")
+            expect.equal(reach(within: pageLimit) { self.page(panel, more) == "undefined" && panel.accessibilityHelp() == nil }, true, "at bottom")
             expect.equal(page(panel, body).contains("理解した"), true, "mark understood")
             _ = page(panel, "window.scrollTo(0,0)")
-            expect.equal(reach { panel.accessibilityHelp() == "↓ 続きがあります" }, true, "scroll back up")
+            expect.equal(reach(within: pageLimit) { panel.accessibilityHelp() == "↓ 続きがあります" }, true, "scroll back up")
             clearNotes()
         }
     }
@@ -333,23 +337,23 @@ extension ActingCheck {
             rows(60)
             hud.refresh()
             // Act and Assert
-            expect.equal(reach(within: 5) { web.isReady }, true, "Mirror ready")
+            expect.equal(reach(within: pageLimit) { web.isReady }, true, "Mirror ready")
             expect.equal(hud.busyLabel.stringValue, "● 作業中", "working")
-            expect.equal(reach { self.page(window, "document.body.innerText").contains("注文 60") }, true, "latest row")
+            expect.equal(reach(within: pageLimit) { self.page(window, "document.body.innerText").contains("注文 60") }, true, "latest row")
             _ = page(window, "\(scroll).scrollTop=0")
             spin(0.2)
             rows(61)
-            expect.equal(reach { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "new row below")
+            expect.equal(reach(within: pageLimit) { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "new row below")
             expect.equal(page(window, "\(pill)?.getAttribute('aria-label')"), "新しい行へ移動", "pill label")
             _ = page(window, "\(pill)?.click()")
             let bottom = "\(scroll).scrollHeight - \(scroll).clientHeight - \(scroll).scrollTop < 2 && !\(pill)"
-            expect.equal(reach { self.page(window, bottom) == "true" }, true, "press returns to the end")
+            expect.equal(reach(within: pageLimit) { self.page(window, bottom) == "true" }, true, "press returns to the end")
             _ = page(window, "\(scroll).scrollTop=0")
             spin(0.2)
             rows(62)
-            expect.equal(reach { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "second arrival")
+            expect.equal(reach(within: pageLimit) { self.page(window, "\(pill)?.innerText") == "↓ 新しい行" }, true, "second arrival")
             _ = page(window, "document.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))")
-            expect.equal(reach { self.page(window, bottom) == "true" }, true, "End returns")
+            expect.equal(reach(within: pageLimit) { self.page(window, bottom) == "true" }, true, "End returns")
             // Use a real Prompt, then vary its live receipts to exercise the WebKit controls.
             let path = URL(fileURLWithPath: inboxPath)
             let question = "注文の保存先は？"
