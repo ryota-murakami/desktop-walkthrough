@@ -1,6 +1,6 @@
 # Developing the skill
 
-How to change the HUD, the session bridge or `dw`, and try the change without disturbing the walkthrough on screen. A session runs an installed copy of a merged version, never a checkout: `CLAUDE.md` says how a merge reaches it (The Installed Plugin).
+How to change the HUD, the session bridge or `dw`, and try the change without disturbing the walkthrough on screen. A session runs an installed copy of a merged version, and a checkout only when `claude --plugin-dir` names it (the loop, steps 7 and 12). `CLAUDE.md` says how a merge reaches a session (The Installed Plugin).
 
 ## What the HUD is for
 
