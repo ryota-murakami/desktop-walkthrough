@@ -1208,9 +1208,14 @@ go_in_a_session() {
 DW_CHECK_BRIDGE_AT=0.6 DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-bridge-late" \
   DW_CONFIG="$scratch/go-bridge-late-config" in_dw start_stand_ins bridge_after go_in_a_session late none
 bridge_late="$code|$(grep '^rules:' <<< "$out")|$(awk '{ print ($1 < 2000 ? "within 2 s" : "2 s or more") }' "$scratch/go-bridge-late/waits" 2>/dev/null)"
-DW_CHECK_BRIDGE_AT='' DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-bridge-none" \
-  DW_CONFIG="$scratch/go-bridge-none-config" in_dw start_stand_ins bridge_after go_in_a_session none none
-bridge_none="$code|$(grep '^rules:' <<< "$out")|$(awk '{ print ($1 < 2000 ? "within 2 s" : "2 s or more") }' "$scratch/go-bridge-none/waits" 2>/dev/null)"
+# gstack-timing-ok: a wait of 3 s never ends within 2.9 s, and one of 2 s that a loaded machine held up gets two more tries
+for bridge_try in 1 2 3; do
+  DW_CHECK_BRIDGE_AT='' DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID=sess-go DW_HOME="$scratch/go-bridge-none" \
+    DW_CONFIG="$scratch/go-bridge-none-config" in_dw start_stand_ins bridge_after go_in_a_session "none-$bridge_try" none
+  bridge_waited=$(awk '{ print ($1 < 2000 ? "within 2 s" : $1 < 2900 ? "2 s" : "longer") }' "$scratch/go-bridge-none/waits" 2>/dev/null)
+  [ "$bridge_waited" = longer ] || break
+done
+bridge_none="$code|$(grep '^rules:' <<< "$out")|$bridge_waited"
 # No session id, as in scripts/dw-bench
 DW_CHECK_BRIDGE_AT='' DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID='' DW_HOME="$scratch/go-bridge-no-session" \
   DW_CONFIG="$scratch/go-bridge-no-session-config" in_dw start_stand_ins bridge_after go_in_a_session no-session none
@@ -1218,7 +1223,7 @@ bridge_no_session="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-bridge-
 # Assert
 go_rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos"
 if [ "$bridge_late" = "0|rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call|within 2 s" ] \
-  && [ "$bridge_none" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|2 s or more" ] \
+  && [ "$bridge_none" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|2 s" ] \
   && [ "$bridge_no_session" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|" ]; then
   pass "dw go waits up to 2 s for the Bridge when neither state.json nor mod.log names the session, takes a Bridge that answers within them for connected, and waits for none with no session id"
 else
@@ -2213,12 +2218,17 @@ fi
 #   answers), or an unread list is said as no session made;
 #   why_new=the rows above have a list that answers at once; seam=none (the fourth row's agent-desktop above, whose
 #   session list hangs too); no_claim=how long a real agent-desktop's list hangs
+# Value (review of the pull request, an id and more): protects=issue 208: when a start printed its id, and its other sessions
+#   could not be listed or ended, dw go's line names the id and says that another one may still be open;
+#   fails_when=the id hides what the look for the others found: dw end ends that one session, and nobody is told to look;
+#   why_new=the rows above have one or the other; seam=none (the last row: the id printed, and a list that hangs);
+#   no_claim=none beyond protects
 # Value (pre-landing review of /gstack-ship, whose session, and whether it ended): protects=issue 208: an open session
 #   of an earlier start whose pid macOS gave again stays open, and when the end of the start's own session fails, dw go
 #   says that one may still be open;
 #   fails_when=a session is told by the pid alone (another walkthrough loses its session and cursor overlay), or a failed
 #   session end is said as ended; why_new=the rows above have one session a pid, and every end answers;
-#   seam=none (the last two rows' agent-desktop above: an older entry of the same pid, and a session end that fails);
+#   seam=none (the next two rows' agent-desktop above: an older entry of the same pid, and a session end that fails);
 #   no_claim=none beyond protects
 session_start_past_limit() {
   local job i row stand_in="dw-check-session-past-limit-$$" list="$DW_HOME/sessions.json"
@@ -2251,12 +2261,12 @@ session_start_past_limit() {
     "$(( $(date +%s) * 1000 + 60000 ))" "$(( $(date +%s) * 1000 + 60000 ))" > "$list"
   # Act: a start that makes a session and hangs, one that prints its id first and hangs, one whose session has an id
   # of another form (another agent-desktop's), one whose session list hangs too, one beside an older open session of its
-  # own pid, and one whose session end fails
-  for row in hangs prints other-form list-hangs old-pid end-fails; do
+  # own pid, one whose session end fails, and one that prints its id while the list hangs
+  for row in hangs prints other-form list-hangs old-pid end-fails prints-list-hangs; do
     export AD_PRINTS="" AD_FORM="run-%d-%d-0" AD_LIST_HANGS="" AD_OLD_PID="" AD_END_FAILS=""
     case "$row" in
       prints) AD_PRINTS=1 ;; other-form) AD_FORM="session-%d-%d" ;; list-hangs) AD_LIST_HANGS=1 ;;
-      old-pid) AD_OLD_PID=1 ;; end-fails) AD_END_FAILS=1 ;;
+      old-pid) AD_OLD_PID=1 ;; end-fails) AD_END_FAILS=1 ;; prints-list-hangs) AD_PRINTS=1 AD_LIST_HANGS=1 ;;
     esac
     : > "$DW_HOME/ad.log"
     DW_AD_SESSION_LIMIT=1 cmd_go "past-limit-$row" > "$DW_HOME/go-out" 2>&1 &
@@ -2285,7 +2295,9 @@ end: overlay off <id> end <id>
 0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null 
 0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null 
 0|session:  agent-desktop did not start within 1 s (the session it made was ended). Fix: run dw doctor.|overlay off <id> end <id> |\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null \"ended_at\":null \"ended_at\":1 
-0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.|overlay off <id> end <id> |\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null \"ended_at\":null \"ended_at\":1 \"ended_at\":null " ]; then
+0|session:  agent-desktop did not start within 1 s, and a session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.|overlay off <id> end <id> |\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null \"ended_at\":null \"ended_at\":1 \"ended_at\":null 
+0|session:  <id>, but agent-desktop's session start did not finish within 1 s: dw end ends it, and another session it made may still be open (agent-desktop session list shows it). Fix: run dw doctor.||\"ended_at\":null \"ended_at\":1 \"ended_at\":1 \"ended_at\":null \"ended_at\":null \"ended_at\":null \"ended_at\":1 \"ended_at\":null \"ended_at\":null 
+end: overlay off <id> end <id> " ]; then
   pass "a session start past its limit ends the session it made (another start's stays open, also one of the same pid), and dw go says the start did not finish in time, naming the id a start printed first, or that a session may still be open: its id names no process, its end failed, or the list hangs too"
 else
   fail "a session start past its limit (exit $code): '$out'"
@@ -6074,6 +6086,9 @@ page_checkout() {
 #   touched script renders them again;
 #   seam=a scratch checkout of the case's own with one synth.py, and a python3 of the case's own that writes sounds.json
 #   and counts its renders; no_claim=what the real synth.py renders
+# Value (review of the pull request, a render that fails): protects=issue 192: dw says what the HUD plays then: the sounds it
+#   had, or none; fails_when=it says that the HUD stays silent while another checkout's sounds are there and play;
+#   why_new=every render above succeeds; seam=a python3 that fails; no_claim=what the HUD does with the files
 sounds_by_digest() {
   local checkout="$1"
   need() { :; }
@@ -6092,18 +6107,27 @@ sounds_by_digest() {
   printf '%s ' "$(grep -c . "$DW_HOME/renders" 2>/dev/null || echo 0)"
   rm -f "$DW_HOME/sounds/sounds.json"
   prepare_assets 2>/dev/null
-  printf '%s' "$(grep -c . "$DW_HOME/renders" 2>/dev/null || echo 0)"
+  printf '%s\n' "$(grep -c . "$DW_HOME/renders" 2>/dev/null || echo 0)"
+  # Act: a render that fails, with another script's sounds there, then with none
+  python3() { return 1; }
+  echo 'another digest' > "$DW_HOME/sounds/synth.sources"
+  prepare_assets 2>&1 | sed 's/.*sounds-build.log): //'
+  rm -f "$DW_HOME/sounds/sounds.json"
+  prepare_assets 2>&1 | sed 's/.*sounds-build.log): //'
 }
 sounds_checkout="$scratch/sounds-checkout"
-mkdir -p "$sounds_checkout/sounds"
+mkdir -p "$sounds_checkout/sounds" "$sounds_checkout/explainer"
 printf '# the sounds of this checkout\n' > "$sounds_checkout/sounds/synth.py"
+: > "$sounds_checkout/explainer/note.html"
 touch -t 200101010101 "$sounds_checkout/sounds/synth.py"
 DW_HOME="$scratch/sounds-home" in_dw sounds_by_digest "$sounds_checkout"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "1 1 2" ]; then
-  pass "prepare_assets renders the sounds again when another script rendered them, not when this one did though it is newer, and when they are missing"
+if [ "$code" = 0 ] && [ "$out" = "1 1 2
+the HUD plays the ones it had
+the HUD stays silent" ]; then
+  pass "prepare_assets renders the sounds again when another script rendered them, not when this one did though it is newer, and when they are missing, and says what the HUD plays when it cannot"
 else
-  fail "the sounds' rendering by digest (exit $code): '$out', expected '1 1 2'"
+  fail "the sounds' rendering by digest (exit $code): '$out'"
 fi
 
 # Value: protects=issue 98's review and issue 192: a HUD that runs keeps the Mirror's page it was built for: the HUD
@@ -8794,6 +8818,35 @@ if [ "$code" = 0 ] && [ "$out" = "dw: the panel's walkthrough ended, or another 
 else
   fail "a dw end between the two looks of a dw explain (exit $code): '$out'"
 fi
+# Value (review of the pull request, dw end's side of it): protects=issue 214: dw end removes the panel's mark before
+#   record_dir, so a dw explain that reads them the other way round finds a Record or a panel that ended, at any moment;
+#   fails_when=dw end removes record_dir first: a page in between finds its panel there and no Record, and is shown and
+#   saved nowhere; why_new=the row above runs both removals at one moment; seam=cmd_end with an rm of the case's own that
+#   removes one file at a time and looks at the two after each; no_claim=none beyond protects
+end_removes_the_mark_first() {
+  mkdir -p "$BRIDGE"
+  printf 'sess-end' > "$BRIDGE/owner"
+  pending_page_fixture "$1"
+  printf 'gen-old\n' | tee "$BRIDGE/watch.gen" > "$EXPLAIN/.walkthrough"
+  rm() {
+    local flags=() file
+    while [[ "${1:-}" == -* ]]; do flags+=("$1"); shift; done
+    for file in "$@"; do
+      command rm ${flags[@]+"${flags[@]}"} "$file"
+      [ ! -e "$EXPLAIN/.walkthrough" ] || [ -e "$DW_HOME/record_dir" ] || echo 'a panel with no Record' >> "$DW_HOME/moments"
+    done
+  }
+  # Act
+  CLAUDE_CODE_SESSION_ID=sess-end cmd_end > /dev/null 2>&1
+  printf '%s|%s|%s' "$?" "$([ -e "$EXPLAIN/.walkthrough" ] || [ -e "$DW_HOME/record_dir" ] && echo 'one stays' || echo 'both gone')" \
+    "$(cat "$DW_HOME/moments" 2>/dev/null || echo 'a Record at every moment')"
+}
+DW_HOME="$scratch/end-order" in_dw start_stand_ins end_removes_the_mark_first "$(two_page_record end-order)"
+if [ "$code" = 0 ] && [ "$out" = "0|both gone|a Record at every moment" ]; then
+  pass "dw end takes the panel's mark away before record_dir, so no dw explain finds the panel without its Record"
+else
+  fail "the order in which dw end removes the panel's mark and record_dir (exit $code): '$out'"
+fi
 # Value (second review pass of /gstack-ship, a record_dir that stays): protects=issue 172: a start that cannot remove
 #   record_dir ends with 1, says which file, and ends nothing: the running walkthrough keeps its owner, its panel and its
 #   flow; the same for the panel's mark, explain/.walkthrough;
@@ -8843,6 +8896,11 @@ done
 #   fails_when=pending_page_at_end takes the explainer's lock with the 10 s every other command waits (an end hangs on
 #   a stuck dw explain), or with none; why_new=the rows above set DW_LOCK_WAIT=0, so dw end's own wait never runs;
 #   seam=none (the explainer row, with dw end run as it is, timed); no_claim=the wait for the Record's lock inside it
+# Value (review of the pull request, the journal's line): protects=issue 214: when dw end saves the page and the journal
+#   cannot take its line, dw end says so with 1, and the dw record it names writes that line, once;
+#   fails_when=that dw record takes the page it finds in the Record for a whole save: the journal never names the page;
+#   why_new=the rows above save the page and its line together; seam=journal.md read-only at dw end (chmod 444);
+#   no_claim=who made it read-only
 end_saves_pending_page() {
   local holder="" first began
   pending_page_fixture "$1"
@@ -8853,6 +8911,7 @@ end_saves_pending_page() {
   case "$2" in
     explainer|explainer-wait) holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$EXPLAIN/.dw-lock") ;;
     record) holder=$(sleep() { command sleep "$@"; }; hold_like_another_dw "$1/pages/.dw-lock") ;;
+    journal) chmod 444 "$1/journal.md" ;;
   esac
   began=$(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000')
   if [ "$2" = explainer-wait ]; then
@@ -8862,23 +8921,24 @@ end_saves_pending_page() {
     DW_LOCK_WAIT=0 cmd_end > /dev/null 2> "$DW_HOME/end.err"
   fi
   first="$?|$([ -e "$BRIDGE/owner" ] && echo owner || echo 'no owner')|$([ -e "$EXPLAIN/.recording" ] && echo marked || echo 'no mark')"
-  first="$first|$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')|$(cat "$DW_HOME/end.err")"
+  first="$first|$([ -f "$1/pages/03-三枚目.md" ] && echo saved || echo 'not saved')|$(grep -v 'Permission denied' "$DW_HOME/end.err")"
   if [ "$2" = explainer-wait ]; then
     began=$(( $(perl -MTime::HiRes=time -e 'printf "%.0f", time * 1000') - began ))
     # gstack-timing-ok: the wait is perl's alarm of 2 s; the bounds tell it from no wait and from the usual 10 s
     if [ "$began" -ge 1500 ] && [ "$began" -lt 8000 ]; then first="$first|about 2 s"; else first="$first|$began ms"; fi
   fi
   [ -z "$holder" ] || kill "$holder" 2>/dev/null
+  chmod 644 "$1/journal.md"
   printf '%s\n' "$first"
   # The journal's last two lines as dw end left them, without their times
-  [ -n "$holder" ] || { tail -n 2 "$1/journal.md" | sed 's/^- [0-9:]* //'; return 0; }
+  [ "$2" != none ] || { tail -n 2 "$1/journal.md" | sed 's/^- [0-9:]* //'; return 0; }
   # Act: the dw record dw end named, once the lock is free
   cmd_record "$(basename "$1")" 2>&1
   printf '%s|%s|%s|%s' "$?" "$(head -n 1 "$1/pages/03-三枚目.md" 2>/dev/null)" "$(grep -c '解説 3「三枚目」' "$1/journal.md")" \
     "$([ -e "$DW_HOME/record_dir" ] && echo pointed || echo 'no record_dir')"
 }
 end_results=""
-for end_lock in none explainer record explainer-wait; do
+for end_lock in none explainer record journal explainer-wait; do
   dir=$(two_page_record "pending-end-$end_lock")
   DW_HOME="$scratch/pending-end-$end_lock" in_dw start_stand_ins end_saves_pending_page "$dir" "$end_lock"
   end_results="$end_results$end_lock: $code $out
@@ -8895,6 +8955,9 @@ dw record: page 3 went into $end_dir/pending-end-explainer, the Record of the wa
 record: 0 1|no owner|marked|not saved|dw: $end_dir/pending-end-record/pages is being changed by another dw: nothing changed; run the command again
 explainer: page 3 is shown, but the record could not keep it (see above): run dw record 'pending-end-record' to save it
 dw record: page 3 went into $end_dir/pending-end-record, the Record of the walkthrough that ended (dw go 'pending-end-record' takes it up)
+0|# 三枚目|1|no record_dir
+journal: 0 1|no owner|marked|saved|explainer: page 3 is shown, but the record could not keep it (see above): run dw record 'pending-end-journal' to save it
+dw record: page 3 went into $end_dir/pending-end-journal, the Record of the walkthrough that ended (dw go 'pending-end-journal' takes it up)
 0|# 三枚目|1|no record_dir
 explainer-wait: 0 1|no owner|marked|not saved|explainer: page 3 is shown, but the Record pending-end-explainer-wait does not hold it yet (another dw holds the explainer): run dw record 'pending-end-explainer-wait' to save it|about 2 s
 dw record: page 3 went into $end_dir/pending-end-explainer-wait, the Record of the walkthrough that ended (dw go 'pending-end-explainer-wait' takes it up)
@@ -15698,10 +15761,11 @@ rm -rf "$marker_home" "$marker_stub" "$marker_touched"
 
 # Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground takes the one path left with no page
 #   prepared, 次へ after a Playground press: --playground without --session ends with 2 and makes no output folder; the
-#   bench's press writes, with --press file, the HUD's feedback line into the inbox and the HUD's mark for the card,
+#   bench's press writes, with --press file, the HUD's whole message into the inbox and the HUD's mark for the card,
 #   and with --press click asks the press helper for Playground and waits for the HUD's mark; the card counts as waited
 #   for again only once a new live waiter names it;
-#   fails_when=the option is missing or taken without a session, the press skips the line or the mark (the prepared
+#   fails_when=the option is missing or taken without a session, the press skips or shortens the message (the agent is not
+#   told to wait and to look at the state again) or skips the mark (the prepared
 #   step then runs, and the row gets no sample), or 次へ is pressed before the agent armed the card again;
 #   seam=the bench's own press_playground and card_waits_again cut out of scripts/dw-bench, with a stand-in for the
 #   press helper; no_claim=a real session's run (the Cua VM, with a model)
@@ -15722,7 +15786,7 @@ bench_presses=$(
   printf '4242 card-7' > "$DW_HOME/ask-waiter"
   # Act: with --press file
   press='file' press_playground || echo "file press failed"
-  jq -r 'select(.card == true) | .text | split("\n")[0]' "$DW_HOME/bridge/inbox.jsonl"
+  jq -r 'select(.card == true) | .text' "$DW_HOME/bridge/inbox.jsonl"
   # The press read the waiter into playground_waiter (the sourced functions set it)
   # shellcheck disable=SC2154
   echo "mark: $(cut -d' ' -f1 "$DW_HOME/ask-playground") waiter: $playground_waiter"
@@ -15741,9 +15805,11 @@ bench_presses=$(
   printf '%s card-8' "$$" > "$DW_HOME/ask-waiter"
   card_waits_again && echo "another card counts" || echo "another card does not count"
 )
-# Assert
-if [ "$playground_refused_code" = 2 ] && [[ "$playground_refused" == *"--playground needs --session"* ]] && [ ! -e "$playground_out" ] \
+# Assert: the message's second line is the HUD's own, read from its source
+playground_line=$(sed -n 's/^ *static let playgroundPressLine = "\(.*\)"$/\1/p' hud/HIGRules.swift)
+if [ -n "$playground_line" ] && [ "$playground_refused_code" = 2 ] && [[ "$playground_refused" == *"--playground needs --session"* ]] && [ ! -e "$playground_out" ] \
   && [ "$bench_presses" = "[HUD] フィードバック「Playground」（確認「❓ 読んでください」は開いたままです）
+$playground_line
 mark: card-7 waiter: 4242
 asked for: Playground
 the same waiter does not count
