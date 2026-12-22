@@ -3067,6 +3067,7 @@ prepared_page_check() {
   problems=$(perl -e '
     use strict; use warnings;
     local $/; my $page = <STDIN>;
+    binmode STDOUT, ":encoding(UTF-8)";
     # Bytes and line ends that JavaScript reads in another way
     exit 0 unless utf8::decode($page) && $page !~ /[\0\r\x{85}\x{2028}\x{2029}\x{feff}]/;
     # What stands before the next block: "code" (a code block of $rows rows), "none", or "" (not judged)
