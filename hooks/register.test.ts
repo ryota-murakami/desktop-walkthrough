@@ -539,6 +539,8 @@ type TestHarness = {
 }
 
 /** The pieces of text the model "writes" for the next `turn.step` of a test ({@link askModel}). */
+/** The folder this run loaded the plugin from, as `$.plugin.root` gives it to the hooks: the record of a hand-over names it. */
+const PLUGIN_FOLDER = new URL('..', (import.meta as ImportMeta & { url: string }).url).pathname.replace(/\/$/, '')
 const STEP_PIECES: string[] = []
 /** Each `turn.step` as the model received it, after every plugin's hook ({@link sendStep}). */
 const SENT_STEPS: Record<string, unknown>[] = []
@@ -631,12 +633,12 @@ async function setupBridgeHarness(
   if (rules !== 'none') {
     writeFile(
       `${bridge}/rules.json`,
-      `${JSON.stringify({ session: sessionId, state: rules, at: 1, why: 'start', files: [], missing: [], row: 'row-given' })}\n`,
+      `${JSON.stringify({ session: sessionId, state: rules, at: 1, why: 'start', files: [], missing: [], row: 'row-given', root: PLUGIN_FOLDER })}\n`,
     )
     conversation.push({
       uuid: 'row-given',
       name: 'desktop-walkthrough.rules',
-      text: '[desktop-walkthrough] The rules of this walkthrough',
+      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}.`,
       isWaiting: rules === 'handed',
     })
     if (rules === 'in force') conversation.push({ uuid: 'reply-given', text: 'a reply', isWaiting: false })
@@ -5443,7 +5445,7 @@ test('right after dw start the session is handed every rule file as one message'
   expect(refusalOf(started)).toBeUndefined()
   expect(h.appended).toEqual([
     [
-      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
+      `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}. They are in force now. Every rule file is in this message: read none of them again.`,
       '===== skill: SKILL.md =====\n# Desktop Walkthrough\n',
       '===== notes: ~/.config/desktop-walkthrough/notes.md =====\n# Notes\n',
       '[desktop-walkthrough] End of the rules: 2 files.',
@@ -5504,8 +5506,8 @@ test("the Bridge's state names the same folder as the record of the rules it han
 // Value: protects=issue 223: a session whose Bridge comes from another version's folder than the rules it was handed
 //   (after /reload-plugins, or resumed after an update) is handed the rules of the new version before it acts, so its
 //   manual, its dw and its Bridge are one version. A reload of the same version hands nothing over again;
-//   fails_when=the older rules, with the older dw, stay in force under the newer Bridge, or every reload appends the
-//   rules again (over 100,000 characters);
+//   fails_when=the older rules, with the older dw, stay in force under the newer Bridge (also those of a version from
+//   before issue 223, whose record names no folder), or every reload appends the rules again (over 100,000 characters);
 //   why_new=the record's session and row are the same in both, and no other case has a second folder;
 //   seam=the folder in bridge/rules.json, and session.start, which resets the Bridge as a reload does;
 //   no_claim=that a resumed conversation keeps its session id (its documentation says so)
@@ -5526,14 +5528,48 @@ test('a Bridge of another version hands its own rules over, a reloaded one of th
   h.writeFile(`${h.bridge}/rules.json`, (h.readFile(`${h.bridge}/rules.json`) ?? '').replace(own ?? 'no folder', older))
   await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
   const nextVersion = await $.tool.call({ tool: 'Bash', command: '$DW front w-43' } as never)
+  const ofThisVersion = JSON.parse(h.readFile(`${h.bridge}/rules.json`) ?? '{}') as Record<string, unknown>
+  h.writeFile(`${h.bridge}/rules.json`, JSON.stringify({ ...ofThisVersion, state: 'in force', root: undefined }))
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  const afterNoFolder = await $.tool.call({ tool: 'Bash', command: '$DW front w-44' } as never)
 
   // Assert
   expect(refusalOf(sameVersion)).toBeUndefined()
   expect(handOversOfOneVersion).toBe(1)
   expect(refusalOf(nextVersion)).toBe(RULES_HANDED_LINE)
-  expect(h.appended.length).toBe(2)
+  expect(refusalOf(afterNoFolder)).toBe(RULES_HANDED_LINE)
+  expect(h.appended.length).toBe(3)
   expect(rulesFolderOf(h)).toBe(own)
   expect(h.ran).toEqual(['$DW start --name demo', '$DW front w-42'])
+})
+
+// Value: protects=issue 223: after an update, a rewind to a point before this version's Rules message leaves an older
+//   version's message in the conversation, and the agent is handed this version's rules again;
+//   fails_when=the older message, which has the same name, passes for this version's, so the agent goes on with the older
+//   manual and dw under this Bridge; why_new=the rewind of the case below leaves no message at all;
+//   seam=the Bridge's own turn.start hook; the conversation the Bridge asks about its row is the test's bottom hook;
+//   no_claim=that the engine leaves a cut row out of that read (its documentation says so)
+test("after a rewind an earlier version's rules in the conversation do not pass for this version's", async ($, on) => {
+  // Arrange: a walkthrough whose rules this version handed over; an older version's message stands before them
+  const h = await setupBridgeHarness($, on)
+  writeRuleFiles(h)
+
+  // Act: the rewind cuts the conversation after the older message, and the next turn begins
+  h.conversation.length = 0
+  h.conversation.push(
+    {
+      uuid: 'row-of-0.21.1',
+      name: 'desktop-walkthrough.rules',
+      text: '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /cache/desktop-walkthrough/0.21.1.',
+      isWaiting: false,
+    },
+    { uuid: 'reply-1', text: 'a reply', isWaiting: false },
+  )
+  await h.setRunningTurn($, 'turn-1')
+
+  // Assert
+  expect(h.appended.length).toBe(1)
+  expect(rulesRecordOf(h)).toMatchObject({ state: 'handed', why: 'lost' })
 })
 
 // Value: protects=the first request after dw start carries both the Rules message and the queued Prompt.
@@ -5847,7 +5883,7 @@ test('after a compaction the rules are handed over again at once', async ($, on)
   // Assert
   expect([appendedByTheCompaction, recordAfterTheCompaction]).toEqual([1, 'compaction'])
   expect(h.appended.map((message) => message.split('\n')[0])).toEqual([
-    '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. Every rule file is in this message: read none of them again.',
+    `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}. They are in force now. Every rule file is in this message: read none of them again.`,
   ])
   expect(rulesRecordOf(h)).toEqual({
     session: 'sess-15',
@@ -5938,7 +5974,12 @@ test('a rules message the engine stored under a new id is found by its name, and
   const h = await setupBridgeHarness($, on, { rules: 'handed' })
   h.conversation.length = 0
   h.conversation.push(
-    { uuid: 'row-after-restart', name: 'desktop-walkthrough.rules', text: 'the rules', isWaiting: false },
+    {
+      uuid: 'row-after-restart',
+      name: 'desktop-walkthrough.rules',
+      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}.`,
+      isWaiting: false,
+    },
     { uuid: 'reply-1', text: 'a reply', isWaiting: false },
   )
 
@@ -6018,7 +6059,7 @@ test('a rule file that is gone is named in the message and in errors.txt, and th
   // Assert
   expect(h.appended).toEqual([
     [
-      '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin. They are in force now. 1 rule file could not be read and is named below as missing (notes); every other rule file is in this message: read none of those again.',
+      `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}. They are in force now. 1 rule file could not be read and is named below as missing (notes); every other rule file is in this message: read none of those again.`,
       '===== skill: SKILL.md =====\n# Desktop Walkthrough\n',
       '===== notes: ~/.config/desktop-walkthrough/notes.md is missing =====',
       '[desktop-walkthrough] End of the rules: 1 file.',

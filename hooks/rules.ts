@@ -59,12 +59,26 @@ export interface RulesRecord {
   missing: string[]
   /** The Bridge looks up this Row in the conversation to check whether a request carried it. */
   row?: string
-  /** The plugin's folder the Bridge was loaded from: one for each version. A record from before issue 223 has none. */
+  /** The plugin's folder the Bridge was loaded from: one for each version. A version from before issue 223 names none. */
   root?: string
 }
 
-/** How the rules message begins. */
-const RULES_MESSAGE_START = '[desktop-walkthrough] The rules of this walkthrough'
+/**
+ * How the rules message of the plugin in one folder begins.
+ *
+ * Each version has a folder of its own, and all their messages have one row name (issue 223): by this line the Bridge
+ * tells its own message from an earlier version's that a rewind left in the conversation. Called by
+ * {@link rulesMessage} and by rulesRecord.ts, when it looks the row up by its name.
+ *
+ * @param pluginRoot - The plugin's folder, absolute.
+ * @returns The first sentence of the message.
+ *
+ * @example
+ * rulesMessageStart('/p/0.21.2') // => '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /p/0.21.2.'
+ */
+export function rulesMessageStart(pluginRoot: string): string {
+  return `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${pluginRoot}.`
+}
 
 /** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
 export const RULES_FAILURE_LIMIT = 3
@@ -133,13 +147,14 @@ export function nameFolder(text: string, pluginRoot: string): string {
  * not get and is not told that it has everything.
  *
  * @param texts - The files in the list's order, each with its text (undefined when it could not be read).
+ * @param pluginRoot - The plugin's folder, absolute: the message says which version hands it over.
  * @returns The message, the files it holds and the names of those it misses.
  *
  * @example
- * rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }]).text
+ * rulesMessage([{ file: { name: 'hud', path: 'references/hud.md' }, text: '# The HUD\n' }], '/p/0.21.2').text
  * // => '[desktop-walkthrough] The rules of this walkthrough, …\n\n===== hud: references/hud.md =====\n# The HUD\n\n[desktop-walkthrough] End of the rules: 1 file.'
  */
-export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
+export function rulesMessage(texts: readonly RuleText[], pluginRoot: string): RulesMessage {
   const files: { name: string; chars: number }[] = []
   const missing: string[] = []
   const parts: string[] = []
@@ -159,7 +174,7 @@ export function rulesMessage(texts: readonly RuleText[]): RulesMessage {
     missing.length === 0
       ? 'Every rule file is in this message: read none of them again.'
       : `${missing.length} rule ${missing.length === 1 ? 'file' : 'files'} could not be read and ${missing.length === 1 ? 'is' : 'are'} named below as missing (${missing.join(', ')}); every other rule file is in this message: read none of those again.`
-  parts.unshift(`${RULES_MESSAGE_START}, handed to you by the plugin. They are in force now. ${holds}`)
+  parts.unshift(`${rulesMessageStart(pluginRoot)} They are in force now. ${holds}`)
   return { text: parts.join('\n\n'), files, missing }
 }
 

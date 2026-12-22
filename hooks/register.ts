@@ -376,7 +376,7 @@ async function composeRules($: EngineInterface): Promise<RulesMessage> {
     }
     texts.push({ file, text })
   }
-  const message = rulesMessage(texts)
+  const message = rulesMessage(texts, root)
   // A list that names nothing, or of which no file can be read, hands nothing over: a failure, not rules in force
   if (message.files.length === 0) throw new Error('no rule file of scripts/rules could be read')
   return message

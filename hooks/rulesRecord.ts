@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import { parseRulesRecord } from './rules'
+import { parseRulesRecord, rulesMessageStart } from './rules'
 import type { RulesRecord, RulesState } from './rules'
 import { stateHome } from './timing'
 
@@ -65,7 +65,8 @@ async function rulesRecordPath($: EngineInterface): Promise<string> {
  * Memory comes first: a record that could not be written to the file still counts, so nothing is appended twice.
  * After a load, a reload, or a change of the session's id (`/clear`), the file is looked at once. A record of rules
  * that another version's folder handed over (the Bridge was loaded again after an update) does not count: the agent
- * would go on with that version's manual and `dw` under this one's Bridge (issue 223).
+ * would go on with that version's manual and `dw` under this one's Bridge (issue 223). A record that names no folder
+ * is of a version from before that issue.
  *
  * @returns The record, or undefined when nothing was handed to this session.
  */
@@ -79,8 +80,8 @@ async function recordOf($: EngineInterface): Promise<RulesRecord | undefined> {
   } catch {
     onFile = undefined
   }
-  const isOfThisVersion = onFile?.root === undefined || onFile.root === $.plugin.root
-  known = { session, record: onFile?.session === session && isOfThisVersion ? onFile : undefined }
+  const counts = onFile?.session === session && onFile.root === $.plugin.root
+  known = { session, record: counts ? onFile : undefined }
   requestsWhenHanded = requests
   return known.record
 }
@@ -131,11 +132,12 @@ async function rowStanding(
     const after = await rowsAfter($, record.row)
     if (after !== undefined) return { standing: after > 0 ? 'carried' : 'waiting', row: record.row }
   }
-  // The id names nothing any more: the row is found by its name, or it is gone
+  // The id names nothing any more: the row is found by its name, or it is gone. After a rewind the conversation can
+  // still hold another version's message under that name, with that version's manual and dw: it does not count
   let named: readonly { uuid?: string }[] | undefined
   try {
     const rows = await $.session.messages({ name: RULES_ROW })
-    named = Array.isArray(rows) ? rows : undefined
+    named = Array.isArray(rows) ? rows.filter((row) => row.text.startsWith(rulesMessageStart($.plugin.root))) : undefined
   } catch {
     named = undefined
   }
