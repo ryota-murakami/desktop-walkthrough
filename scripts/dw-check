@@ -11537,7 +11537,7 @@ explain_code_cases_worktrees() {
 # branch that moved on, a folder that took another branch, the clone, twins, a bare repository and an unborn branch
 explain_code_cases_checkouts() {
   local ws="$cw/forms/checkouts" task="$cw/elsewhere/co-task" stacked="$cw/elsewhere/co-stacked" twin="$cw/elsewhere/co-twin" unborn="$cw/elsewhere/co-unborn"
-  local base first second top onmain rows here t s w asked
+  local base first second top onmain rows here t s w asked u twice nested
   # The rows of worktrees.tsv for a commit, as "<folder's name> <what it has checked out>", one after the other
   rows_for() { awk -F '\t' -v key="acme/shop@$1" '$1 == key { n = split($2, part, "/"); printf "%s %s; ", part[n], $3 }' "$DW_HOME/explain/code/worktrees.tsv" 2>/dev/null; }
   commit_in() { printf '%s\n' "$2" >> "$1/src/$2.ts"; gitx -C "$1" add "src/$2.ts"; gitx -C "$1" commit -q -m "$2"; gitx -C "$1" rev-parse HEAD; }
@@ -11562,13 +11562,16 @@ explain_code_cases_checkouts() {
   # Value: protects=issue 216: a link at an earlier commit of a worktree's branch gets that worktree's row, also when dw never saw
   #   the commit checked out (a Note that explains a pull request commit by commit); of two branches that hold it the one with
   #   fewer commits past it comes first, unless dw runs in the other; a commit of the clone's own branch is the clone's alone, so
-  #   that a link to the code before a change opens no task's worktree;
+  #   that a link to the code before a change opens no task's worktree; a link that writes the commit in capitals gets the same
+  #   rows, under the commit in lower case, which the HUD looks up;
   #   fails_when=a row is written for checked-out commits only (the link then opens the clone's other version or GitHub), the
-  #   nearest branch is not first, the folder dw runs in is not preferred, or a commit of main's history opens a worktree;
-  #   why_new=the case above has every link at a commit some folder has checked out;
+  #   nearest branch is not first, the folder dw runs in is not preferred, or a commit of main's history opens a worktree; or
+  #   the rows of a commit in capitals stand under the link's letters, where the HUD finds none;
+  #   why_new=the case above has every link at a commit some folder has checked out, each written as git prints it;
   #   seam=as the case above; explain_code is called directly, in the folder of the repository app, of the clone, or of the
   #   worktree co-stacked; no_claim=a branch checked out nowhere, a clone with a detached HEAD, and the HUD's choice (U502)
-  # Act: from the repository beside the clone; from the worktree co-stacked; and a link at a commit of main, one behind it
+  # Act: from the repository beside the clone; from the worktree co-stacked; the first link again with its commit in capitals;
+  # and a link at a commit of main, one behind it
   fresh_state
   link_at "$first"
   dw_in "$ws/app" explain_code 1 "$cw/page.md"
@@ -11577,6 +11580,10 @@ explain_code_cases_checkouts() {
   fresh_state
   dw_in "$stacked" explain_code 1 "$cw/page.md"
   s=$(rows_for "$first")
+  link_at "$(tr 'a-f' 'A-F' <<< "$first")"
+  fresh_state
+  dw_in "$ws/app" explain_code 1 "$cw/page.md"
+  u=$(rows_for "$first")
   onmain=$(commit_in "$ws/shop" onmain)
   fresh_state
   link_at "$base"
@@ -11584,18 +11591,20 @@ explain_code_cases_checkouts() {
   w=$(rows_for "$base")
   # Assert
   if [ "$t" = "co-task refs/heads/task; co-stacked refs/heads/stacked; " ] && [ "$asked" = 1 ] \
-    && [ "$s" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ] && [ "$w" = "shop refs/heads/main; " ] && [ "${#onmain}" = 40 ]; then
+    && [ "$s" = "co-stacked refs/heads/stacked; co-task refs/heads/task; " ] && [ "$w" = "shop refs/heads/main; " ] && [ "${#onmain}" = 40 ] \
+    && [ "$u" = "$t" ]; then
     pass "a link at an earlier commit gets the worktrees whose branch holds it, the nearest first or the one dw runs in; a commit of the clone's branch is the clone's alone"
   else
-    fail "rows of an earlier commit: from beside the clone [$t] (git asked $asked times), from co-stacked [$s], a commit of main [$w]"
+    fail "rows of an earlier commit: from beside the clone [$t] (git asked $asked times), from co-stacked [$s], a commit of main [$w], the first commit in capitals [$u]"
   fi
 
   # Value: protects=issue 216, the two sequences it measured: the row of a commit stays while its folder is still on the branch
   #   the row names, when dw lists again for a link at another commit (the first Note's link keeps its worktree once the branch
   #   has a second commit), also after the commit was amended away; the row goes once the folder has another branch checked out;
-  #   git is asked nothing more for the rows that stay;
+  #   git is asked nothing more for the rows that stay; after the four listings each row stands in the table once;
   #   fails_when=each listing leaves rows for the commits checked out then, and the first Note's link loses its worktree; or a
-  #   row stays when its folder has moved to another branch, and the link opens that branch's version of the file;
+  #   row stays when its folder has moved to another branch, and the link opens that branch's version of the file; or a listing
+  #   keeps the rows it writes again, so that the table grows at every Note and keeps an earlier dw's order first;
   #   why_new=the case above lists once for each table;
   #   seam=as above; no_claim=what the HUD does between two listings (U502 and W74)
   fresh_state
@@ -11616,17 +11625,22 @@ explain_code_cases_checkouts() {
   link_at "$onmain"
   dw_in "$ws/app" explain_code 1 "$cw/page.md"
   w=$(rows_for "$second")$(rows_for "$third")$(rows_for "$fourth")
+  # The four listings wrote into one table
+  twice=$(sort "$DW_HOME/explain/code/worktrees.tsv" 2>&1 | uniq -d | tr '\t\n' '|;')
   # Assert
-  if [ "$t" = "co-task refs/heads/task; " ] && [ "$s" = "co-task refs/heads/task; / co-task refs/heads/task; / 0/ co-task refs/heads/task; " ] && [ "$w" = "" ]; then
+  if [ "$t" = "co-task refs/heads/task; " ] && [ "$s" = "co-task refs/heads/task; / co-task refs/heads/task; / 0/ co-task refs/heads/task; " ] && [ "$w" = "" ] \
+    && [ "$twice" = "" ]; then
     pass "a commit's row stays while its folder is on the branch the row names, also after an amend, and goes once the folder has another branch"
   else
-    fail "rows over time: at first [$t]; after two more commits and an amend [$s]; after another branch [$w]"
+    fail "rows over time: at first [$t]; after two more commits and an amend [$s]; after another branch [$w]; rows written twice [$twice]"
   fi
 
   # Value: protects=issue 216 and 217: of worktrees at one commit each has a row, in git's order, with the one dw runs in first
   #   (two sessions that work from one commit each open their own files), and the clone before them when it has the commit too;
+  #   a worktree inside the clone's folder, where Claude Code puts its own, is the one dw runs in there, not the clone;
   #   fails_when=the second worktree has no row and never gives its file, or the first listed one wins for a dw that runs in the
-  #   other; why_new=no case ran dw in a worktree; seam=as above; no_claim=none beyond protects
+  #   other, or the clone wins for a dw in a worktree inside it; why_new=no case ran dw in a worktree; seam=as above;
+  #   no_claim=none beyond protects
   gitx -C "$ws/shop" worktree add -q --detach "$twin" "$top"
   fresh_state
   link_at "$top"
@@ -11643,12 +11657,21 @@ explain_code_cases_checkouts() {
   fresh_state
   dw_in "$twin" explain_code 1 "$cw/page.md"
   w="$w/ $(rows_for "$onmain")"
+  # Act: a worktree at the clone's commit inside the clone's folder, as Claude Code makes them; dw runs in it. It goes again after
+  nested="$ws/shop/.claude/worktrees/co-nested"
+  gitx -C "$ws/shop" worktree add -q --detach "$nested" "$onmain"
+  fresh_state
+  dw_in "$nested" explain_code 1 "$cw/page.md"
+  u=$(rows_for "$onmain")
+  gitx -C "$ws/shop" worktree remove --force "$nested"
+  rm -rf "$ws/shop/.claude"
   # Assert
   if [ "$t" = "co-stacked refs/heads/stacked; co-twin $top; " ] && [ "$s" = "co-twin $top; co-stacked refs/heads/stacked; " ] \
-    && [ "$w" = "shop refs/heads/main; co-twin $onmain; / co-twin $onmain; shop refs/heads/main; " ]; then
+    && [ "$w" = "shop refs/heads/main; co-twin $onmain; / co-twin $onmain; shop refs/heads/main; " ] \
+    && [ "$u" = "co-nested $onmain; shop refs/heads/main; co-twin $onmain; " ]; then
     pass "worktrees at one commit each have a row, the one dw runs in first, and the clone before the others"
   else
-    fail "rows of twins: from beside the clone [$t], from the second [$s]; at the clone's commit, from beside it and from the worktree [$w]"
+    fail "rows of twins: from beside the clone [$t], from the second [$s]; at the clone's commit, from beside it and from the worktree [$w]; from a worktree inside the clone [$u]"
   fi
 
   # Value: protects=issue 217: a bare repository and a branch with no commit yet give no row, and do not disturb the others';
@@ -11763,7 +11786,7 @@ names_said() { awk '/: names left as plain inline code were not looked for/ { pr
 
 # The names a Note or a page leaves as plain inline code though the repository declares them (issue 203)
 explain_code_cases_names() {
-  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown said remembered expected none="none" elsewhere silent unknown repeated kept_id
+  local ws="$cw/forms/names" at base first again linked spreadsheet marked page rebuilt shown said remembered expected none="none" elsewhere silent unknown repeated kept_id apart
   # Arrange: copies of the clone and of the repository beside it, with one more commit: the declarations the texts below name
   rm -rf "$ws"
   mkdir -p "$ws"
@@ -11879,12 +11902,13 @@ TS
   #   component (a const or a function; with a type of its name, the type), a value of a type, a method an extension adds in
   #   another file, a file, a file with its lines, also a name that is a link elsewhere in the text; a name several places
   #   declare gets the one in its class, or in a file the text links, else their number; of several linked commits the first that
-  #   declares a name gives it. Not named: a framework's class, its method though a class here has one of that name, a function
-  #   that is only called here, a longer name that starts with it, a product, a class only a text or a comment holds, a word of
-  #   the language ("while (…) {" declares nothing), a flag, a value, a variable, a command, and what stands in a link, a comment
-  #   or a fenced block; the exit status stays;
-  #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), the report names what
-  #   has no declaration to link (it is ignored after a few times), or gives a wrong line; or dw note fails because of it;
+  #   declares a name gives it, past a linked repository with no clone here. Not named: a framework's class, its method though a
+  #   class here has one of that name, a function that is only called here, a longer name that starts with it, a product, a class
+  #   only a text or a comment holds, a word of the language ("while (…) {" declares nothing), a flag, a value, a variable, a
+  #   command, and what stands in a link, a comment or a fenced block; the exit status stays;
+  #   fails_when=a plain name goes unsaid (the agent then leaves it, as in the walkthrough of issue 202), also once the search
+  #   met a linked repository it cannot search, the report names what has no declaration to link (it is ignored after a few
+  #   times), or gives a wrong line; or dw note fails because of it;
   #   why_new=dw reported on links alone; seam=the HUD confirms the Note (hud_shows_notes); the git wrapper runs the real git on
   #   a scratch clone made here; no_claim=declarations in a form the search does not know (a signature over several lines, a
   #   dependency), and that the agent acts on the report (the skill-eval question names-report-relinks)
@@ -11916,6 +11940,10 @@ NAMES_TEXT
     "$commit" "$base" "$(gitx -C "$ws/shop" commit-tree "$at^{tree}" -p "$at" -m later)" > "$cw/again.md"
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
   again="$code $(names_said)"
+  # A text that links a repository with no clone on this Mac (acme/lib, whose code gh gives) before the clone's
+  printf '[lib](https://github.com/acme/lib/blob/v2.0/src/a.ts) calls [a](%s/src/a.ts), which `rows()` reads.\n' "$base" > "$cw/apart.md"
+  dw_in "$ws/app" hud_shows_notes cmd_note "$cw/apart.md"
+  apart="$code $(names_said)"
   expected="0 note: 17 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)
 [\`XlsxWriter::write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
@@ -11937,10 +11965,12 @@ NAMES_TEXT
   if [ "$first" = "$expected" ] && [ "$linked" = "0 $none" ] \
     && [ "$again" = "0 note: 2 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 \`authorize()\`: declared in 2 places
+[\`rows()\`]($base/src/Export/OrderExport.php#L6)" ] \
+    && [ "$apart" = "0 note: 1 name of acme/shop is plain inline code, not a code link. Show the text again with it as a link:
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)" ]; then
     pass "dw note names what the linked repository declares and the text leaves as plain inline code, each as the link to write, and nothing else"
   else
-    fail "names of a Note with code links: [$first] wanted [$expected]; every name linked: [$linked]; links at three commits: [$again]"
+    fail "names of a Note with code links: [$first] wanted [$expected]; every name linked: [$linked]; links at three commits: [$again]; a repository with no clone first: [$apart]"
   fi
 
   # Value: protects=issue 203: a text with no code link is held to the repository of the lines it marks (dw note --code), else
@@ -12021,8 +12051,9 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
   fi
 
   # Value: protects=issue 203: dw explain ends its report with the names of the page it was just given, and says none for pages it
-  #   builds again (dw explain --rebuild) nor for a Note dw debug show writes itself: the agent wrote neither now; with Code
-  #   previews off nothing is searched; fails_when=a rebuild repeats every page's names, or a page's own names go unsaid;
+  #   builds again (dw explain --rebuild) nor for a Note dw debug show writes itself: the agent wrote neither now; a name in a
+  #   part for the Handout alone is not said, as no code link of it can be hovered in the HUD; with Code previews off nothing is
+  #   searched; fails_when=a rebuild repeats every page's names, a page's own names go unsaid, or the text of the Handout is read;
   #   why_new=the cases above show Notes; seam=as above, with panel_renders for the page's confirmation; for dw debug show the
   #   IDE's side is stood in (debug_run writes a Note that holds the Pause's place and a method, as inline code) and no page is
   #   asked for; no_claim=the text of a Pause (packages/debug)
@@ -12036,7 +12067,7 @@ note: 2 names of acme/shop are plain inline code, not code links. Show the text 
     mkdir -p "$DEBUG_HOME"
     cmd_debug show s --title T --meaning "$cw/marked.md" --no-shot --no-page --no-step
   }
-  printf '# Names\n\n[history](%s/docs/history.md) and `OrderForm`.\n' "$base" > "$cw/names-page.md"
+  printf '# Names\n\n[history](%s/docs/history.md) and `OrderForm`.\n\n<!-- handout-only -->\n\nAlso `XlsxWriter`.\n\n<!-- /handout-only -->\n' "$base" > "$cw/names-page.md"
   fresh_state
   DW_CHECK_RENDERED='{"type":"rendered","page":1,"diagrams":0,"errors":[]}' dw_in "$ws/app" panel_renders cmd_explain "$cw/names-page.md"
   page="$code $(names_said)"

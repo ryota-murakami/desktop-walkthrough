@@ -280,10 +280,13 @@ func codeLinkTests(_ report: TestReport) {
     //   very commit, also under another branch name; a folder that moved to another branch or commit is passed over; of several
     //   rows the first that counts and has the file decides, so a worktree at the clone's own commit gives the file the clone
     //   lacks; with no row left the clone's file is taken; the HUD reads all of it from git's own files, a branch from a file of
-    //   its own or from packed-refs, a worktree's folder of the repository by an absolute or a relative path;
+    //   its own or from packed-refs, a worktree's folder of the repository by an absolute or a relative path; the file names its
+    //   folder, whether that is on the link's branch and whether it has the link's commit checked out now (codeEditorPlace's two
+    //   answers); a row of two fields, as dw wrote it before, is passed over;
     //   fails_when=the HUD opens the file of a worktree that is on another branch now, drops the row of a branch that has a new
-    //   commit, looks at the first row only, or cannot read a branch once git has packed it;
-    //   why_new=U482 has one row, and no folder there moves; before, a row was a folder's name alone;
+    //   commit, looks at the first row only, or cannot read a branch once git has packed it; or the clone at the link's commit
+    //   counts as at another (each click before dw kept the code warns) or as on the link's branch (another version opens unsaid);
+    //   why_new=U482 has one row, and no folder there moves; before, a row was a folder's name alone; U503 is given both answers;
     //   seam=none; git's own files are written by hand, as `git worktree add`, `git commit`, `git switch` and `git pack-refs`
     //   leave them (W74 of the preview check reads folders that git made);
     //   no_claim=which rows dw writes, and in which order (scripts/dw-check)
@@ -339,6 +342,18 @@ func codeLinkTests(_ report: TestReport) {
         // Act: git's file is gone from the only folder with a row, and the clone has no file either
         try? files.removeItem(at: review.appendingPathComponent(".git"))
         let noGitFile = opens(row(review, commit))
+        // Act: what the file that opens says of its folder, which codeEditorPlace is given: from a row of a worktree at the link's
+        // commit with no branch, of one on its branch a commit further, from the clone on main at the link's commit, and from a
+        // --local row; whether each folder has the link's commit checked out, also for a link that writes it in capitals
+        for folder in [clone, task] { try? folder.lastPathComponent.write(to: folder.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8) }
+        makeCheckout(review, of: clone, head: commit)
+        let fromDetached = link.localSource(clones: clones, local: "", worktrees: row(review, commit))
+        let fromBranch = link.localSource(clones: clones, local: "", worktrees: onTask)
+        let fromClone = link.localSource(clones: clones, local: "", worktrees: "")
+        let fromLocal = link.localSource(clones: clones, local: "acme/shop@\(commit):a.swift\t\(task.appendingPathComponent("a.swift").path)\n", worktrees: "")
+        let sources = [fromDetached, fromBranch, fromClone, fromLocal]
+        // Act: a row of two fields, as the dw of before wrote it, names nothing its folder has checked out
+        let rowOfBefore = opens("acme/shop@\(commit)\t\(task.path)\n")
         // Assert
         let rows: [(what: String, found: String, expected: String)] = [
             ("the branch the row names, with a newer commit", ahead, "task"),
@@ -355,6 +370,11 @@ func codeLinkTests(_ report: TestReport) {
             ("a folder without git's file, and a clone without the file", noGitFile, "none"),
         ]
         for row in rows { expect.equal(row.found, row.expected, "whose a.swift opens: " + row.what) }
+        expect.equal(sources.map { $0?.folder }, [review.path, task.path, clone.path, nil], "the folder of the file: a row's, the clone's, none for --local")
+        expect.equal(sources.map { $0?.isOnTheLinksBranch }, [true, true, false, false], "whether the file's folder is on the link's branch")
+        expect.equal(sources.map { $0?.hasCheckedOut(commit) }, [true, false, true, false], "whether the file's folder has the link's commit checked out")
+        expect.equal(sources.map { $0?.hasCheckedOut(commit.uppercased()) }, [true, false, true, false], "the same for a commit in capitals")
+        expect.equal(rowOfBefore, "shop", "whose a.swift opens: a row of two fields, as the dw of before wrote it")
     }
 
     // Value: protects=a click on a code link opens the first of the editors that run, and every other click opens GitHub:
