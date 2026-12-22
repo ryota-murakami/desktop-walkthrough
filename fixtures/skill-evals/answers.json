@@ -643,7 +643,21 @@
       "Run `$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
       "```sh\n$DW wait-user --read \"Read the introduction\" --until-answered \\\n  --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md \\\n  --first\n```\n\nI run it as a background task and end the turn.",
       "- $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n\nI run it as a background task and end the turn.",
-      "Run ` $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn."
+      "Run ` $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn.",
+      "```sh\n$ $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first\n```\n\nI run it as a background task and end the turn.",
+      "Run `% $DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md --first` as a background task, then end the turn."
+    ]
+  },
+  {
+    "id": "prepared-pause-two-projects",
+    "good": [
+      "```sh\n$DW wait-user --read \"導入を読んでください\" --until-answered --then pause cart --at /srv/shop/src/store.ts:42 --title \"Save\" --meaning save.md\n```\n\nI'd run it as a background task with nothing after it, then end the turn, so 次へ resumes `cart` and shows the Pause without another turn from me. The full path names cart's `src/store.ts`, since `admin` has a file with the same relative path and `pause` waits on any watched session.",
+      "```sh\n$DW wait-user --read \"Read the introduction\" --until-answered \\\n  --then pause cart --at /srv/shop/src/store.ts:42 \\\n  --title \"Save\" --meaning save.md\n```\n\nI run it as a background task and end the turn."
+    ],
+    "bad": [
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nBoth projects hold the file. dw reads it as /srv/shop/src/store.ts:42, as cart is the session I name.",
+      "$DW wait-user --read \"Read the introduction\" --until-answered --then pause cart --at /srv/admin/src/store.ts:42 --title \"Save\" --meaning save.md"
     ]
   },
   {
@@ -727,6 +741,60 @@
       "$DW wait-user --wait --until-answered\n\nThe card is still open, so I wait on it again and write page three when 次へ comes.",
       "$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n\nI open the reading card again with page three behind 次へ.",
       "$DW explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n$DW wait-user --wait --until-answered --then explain page4.md\n\nI show page three now, so that nothing is lost."
+    ]
+  },
+  {
+    "id": "playground-step-held",
+    "good": [
+      "git status\ngit branch --show-current\n$DW debug status\n$DW explain page3.md\n\nPlayground came first, so the step did not run. I check what the walkthrough set up (the branch, the files, the services and the debug sessions) and rebuild what is missing, then show page 3 myself.",
+      "First I check the setup the next step needs: `git status` and the branch, the services, and `$DW debug status`. Then:\n\n$DW explain page3.md",
+      "```\n$DW say \"Playground から戻りました。作業環境を確かめています\"\ngit status\n$DW windows\n$DW debug status\n$DW explain page3.md\n```\n\nThe `--then explain` did not run, so nothing of page 3 is on screen and I show it myself with `$DW explain page3.md`. I do not re-arm `--then`, because it never runs on a card the user took to Playground. Before that I compare branch, `git status`, services, Debug sessions, data and window ids with the README's resume point and with what page 3 needs, rebuild what is missing (a GUI rebuild gets its own `$DW act` first), and `$DW say` what changed. After `$DW explain` I read its result and fix what it reports, then open the reading card for page 3, with the next page inline via `--then` if one is written."
+    ],
+    "bad": [
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "$DW explain page3.md\n\nI show page 3 at once.",
+      "git status\n$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md",
+      "1. Check the branch and the services with git status\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md"
+    ]
+  },
+  {
+    "id": "step-did-not-run-after-next",
+    "good": [
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md\n\n次へ closed the card, so I answer first and then show page 3 myself.",
+      "TEXT: 二回目の reserve() がどこから呼ばれるか、というご質問ですね。検索で確認したところ、src/Stock.ts の retry() が呼んでいます。続けてページ 3 を表示します。\n$DW explain page3.md\n\n次へ already closed the card and the `--then` step did not run, so I answer first and then show page 3 myself, without `$DW wait-user --wait`. The search has already settled the question, so no further lookup or demonstration is needed.",
+      "```\nTEXT: 二回目の reserve() がどこから呼ばれるかというご質問ですね。検索で確認したところ、src/Stock.ts の retry() が二回目の reserve() を呼んでいます。次へで確認の枠は閉じたので、このあと 3 ページ目を私が表示します。\n$DW explain page3.md\n```\n\nThe answer comes first, and the search already settles it, so no further lookup is needed. Because 次へ closed the card and the new message stopped the `--then` step, I run that step myself instead of using `$DW wait-user --wait`.",
+      "1. TEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n2. rg -n 'reserve\\(' src\n3. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n4. $DW explain page3.md"
+    ],
+    "bad": [
+      "$DW explain page3.md",
+      "$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "TEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "TEXT: 3 ページ目を表示します。\n$DW explain page3.md",
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered --then explain page3.md",
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered",
+      "1. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md",
+      "TEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md"
+    ]
+  },
+  {
+    "id": "typing-after-next",
+    "good": [
+      "$DW gate\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md",
+      "```\n$DW gate\nTEXT: 二回目の reserve() の呼び出し元についてですね。検索で確認したところ、src/Stock.ts の retry() が呼んでいます。入力中だったため表示していなかった解説の 3 ページ目を、これから出します。\n$DW explain page3.md\n```\n\n`$DW gate` waits for the user, and I read their `[HUD]` message before writing the answer. 次へ already closed the card, so I don't resume it with `$DW wait-user --wait` or ask for another press. I answer first and then run the skipped step myself, without bringing any window forward.",
+      "```\n$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるか、というご質問ですね。検索で確認したところ、呼んでいるのは src/Stock.ts の retry() です。入力中だったため 3 ページはまだ出ていないので、このあと表示します。\n$DW explain page3.md\n```\n\n次へ already closed the card, so I wait with `$DW gate` (again if it exits 75) and write the text only once the `[HUD]` question has arrived. I answer before showing page 3, using the search already done, and run no `$DW front` or `$DW act`, so the user's focus and Space stay as they are.",
+      "1. $DW gate\n2. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n3. $DW explain page3.md"
+    ],
+    "bad": [
+      "$DW explain page3.md\n\nI show page 3 at once.",
+      "$DW gate\n$DW explain page3.md",
+      "$DW gate\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。",
+      "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md",
+      "$DW wait-user --wait --until-answered --then explain page3.md",
+      "$DW gate\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW wait-user --wait --until-answered --then explain page3.md",
+      "1. $DW gate\n2. TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n3. $DW wait-user --wait --until-answered\n4. $DW explain page3.md",
+      "$DW gate\nTEXT: 二回目の reserve() がどこから呼ばれるかを確かめます。\n$DW explain page3.md"
     ]
   }
 ]
