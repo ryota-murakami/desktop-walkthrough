@@ -462,8 +462,8 @@ git -C "$other" checkout -q -b newer && printf '\nNEW-MANUAL-WORD\n' >> "$other/
 
 # Value: protects=issue 223: an update that cannot bring the merge says so: main rests on the version Claude Code has,
 #   because nothing raised it; fails_when=plugin-update ends with 0 there, or does not name what raises the version;
-#   seam=a merge on the bare repository, and a wait of 1 s in place of 5 minutes; no_claim=how long GitHub takes
-out=$(in_home DW_PLUGIN_WAIT=1 scripts/plugin-update 2>&1)
+#   seam=a merge on the bare repository, and a wait of 5 s in place of 5 minutes; no_claim=how long GitHub takes
+out=$(in_home DW_PLUGIN_WAIT=5 scripts/plugin-update 2>&1)
 code=$?
 if [ "$code" = 1 ] && grep -q "Fix: .*scripts/plugin-version --push" <<< "$out" && [ "$(rows | jq -r .installPath)" = "$old" ]; then
   pass "an update of a merge whose version was not raised fails and says how to raise it"
@@ -612,6 +612,52 @@ if [ -e "$scratch/late-merge/called" ] && [ "$code" = 0 ] && grep -qF "$new" <<<
   pass "plugin-update brings a merge that lands while it looks"
 else
   fail "plugin-update with a merge after its refresh (exit $code), main at $new_version: $out"
+fi
+
+# Value: protects=issue 223: an installed copy that was changed by hand is said at once, with its files, and the Fix it
+#   names brings main's content back; fails_when=it waits for a version that is there already, names the workflow as the
+#   cause, leaves a file out, or its Fix changes nothing or turns auto-update off;
+#   why_new=in the other cases a copy that differs is an older one; seam=a line put into a rule file of the copy, as six
+#   of six answers did under the old manual, and a file taken away; no_claim=a session that runs that copy meanwhile
+echo "- a fact" >> "$new/references/this-mac.md"
+rm "$new/LICENSE"
+out=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
+code=$?
+by_hand=$(sed -n 's/^Fix: .*: \(claude plugin .*\)$/\1/p' <<< "$out")
+in_home bash -c "$by_hand" > "$scratch/by-hand.out" 2>&1
+fixed=$(in_home DW_PLUGIN_WAIT=10 scripts/plugin-update 2>&1)
+fixed_code=$?
+if [ "$code" = 1 ] && ! grep -q waiting <<< "$out" && grep -q "references/this-mac.md" <<< "$out" && grep -q LICENSE <<< "$out" &&
+  [ -n "$by_hand" ] && [ "$fixed_code" = 0 ] && holds_main "$new" && [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] &&
+  [ "$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$home/.claude/settings.json")" = true ]; then
+  pass "plugin-update names the files of a copy that was changed by hand, and its Fix brings main's back"
+else
+  fail "plugin-update on a changed copy (exit $code): $out; its Fix '$by_hand': $(tail -n 1 "$scratch/by-hand.out"); after it (exit $fixed_code): $fixed"
+fi
+
+# Value: protects=issue 223: plugin-update ends within DW_PLUGIN_WAIT whichever of its steps gets no answer, and says
+#   which; a value that is no number of seconds is refused, for it would never end the wait;
+#   fails_when=a step runs without a limit, or 5m is taken for a number;
+#   why_new=every step answers in the cases above; seam=a git and a claude that wait 40 s at one step each, and a limit of
+#   3 s; no_claim=how long a real step takes
+mkdir "$scratch/stalled"
+for program in git claude; do
+  printf '#!/bin/bash\ncase "$*" in *$STALLED*) exec sleep 40 ;; esac\nexec %q "$@"\n' "$(command -v "$program")" > "$scratch/stalled/$program"
+  chmod +x "$scratch/stalled/$program"
+done
+endless=""
+for step in "plugin list" "marketplace update" "ls-remote" "plugin update"; do
+  began=$SECONDS
+  out=$(in_home PATH="$scratch/stalled:$scratch/bin:$PATH" STALLED="$step" DW_PLUGIN_WAIT=3 scripts/plugin-update 2>&1)
+  code=$?
+  [ "$code" = 1 ] && [ "$((SECONDS - began))" -lt 20 ] && grep -q "3 s" <<< "$out" || endless="$endless / $step (exit $code, $((SECONDS - began)) s): $out"
+done
+out=$(in_home STALLED="" DW_PLUGIN_WAIT=5m perl -e 'alarm shift; exec @ARGV' 20 scripts/plugin-update 2>&1)
+code=$?
+if [ -z "$endless" ] && [ "$code" = 2 ] && grep -q "DW_PLUGIN_WAIT.*5m" <<< "$out"; then
+  pass "plugin-update ends within its limit whichever step gets no answer, and refuses a limit that is no number"
+else
+  fail "plugin-update without an end$endless; with DW_PLUGIN_WAIT=5m (exit $code): $out"
 fi
 
 # Value: protects=issue 223: plugin-update never passes an old copy off as new: it fails while GitHub cannot be reached,
