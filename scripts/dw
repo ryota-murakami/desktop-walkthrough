@@ -3060,7 +3060,7 @@ prepared_page_check() {
     page=$(perl -e '-f STDIN or exit 1; my $at = sysseek(STDIN, 0, 1) or exit 1; local $/; print scalar <STDIN>;
       sysseek(STDIN, $at, 0)') || return 0
   else
-    page=$(cat "$source" 2>/dev/null) || return 0
+    page=$(cat 2>/dev/null < "$source") || return 0
   fi
   # An audience marker that dw explain refuses: at 次へ no page would come
   if ! text=$(explain_filter hud /dev/stdin /dev/null <<< "$page"); then

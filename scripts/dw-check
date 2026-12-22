@@ -4856,12 +4856,13 @@ fi
 
 # Value: protects=issue 80: a prepared page with more than the 500 values explainer/page.html takes is refused before its card, once
 #   and in the page's words, and one with 500 is not;
-#   fails_when=dw counts no values, or counts those of a block the page drops: a page comes up with values missing;
+#   fails_when=dw counts no values, leaves those of a code link out, or counts those of a block the page drops (one with no code
+#   block, one with a wrong link): a page comes up with values missing, or is refused in words it would not say;
 #   why_new=the table's pages have a few values each;
 #   seam=none: prepared_page_check on a page made here;
 #   no_claim=the page's own count (values.spec.ts holds it at 500, with these words)
 values_limit() {
-  local fence='```' five_hundred
+  local fence='```' link='@ https://github.com/acme/shop/blob/main/src/cart/total.ts' five_hundred
   five_hundred=$(yes '1: a' | head -500)
   # A block under words has no code block: the page drops its values without counting them
   printf '%s\n' "$fence"values 'source: run' '1: a' "$fence" "$fence"ts 'one row' "$fence" "$fence"values 'source: run' "$five_hundred" "$fence" > "$DW_HOME/full.md"
@@ -4870,33 +4871,48 @@ values_limit() {
   printf '%s\n' "$fence"values 'source: run' '1: a' '9: b' "$fence" "$fence"values 'source: run' '1: a' "$fence" >> "$DW_HOME/full.md"
   echo "then two more blocks"
   prepared_page_check "$DW_HOME/full.md" 2>&1 | grep '^  - '
+  printf '%s\n' "$fence"values '@ src/total.ts' 'source: run' '1: a' "$fence" "$fence"values "$link" 'source: run' "$five_hundred" "$fence" > "$DW_HOME/links.md"
+  echo "code links, one of them wrong"
+  prepared_page_check "$DW_HOME/links.md" 2>&1 | grep '^  - '
+  printf '%s\n' "$fence"values "$link" 'source: run' '2: b' "$fence" >> "$DW_HOME/links.md"
+  echo "then one more"
+  prepared_page_check "$DW_HOME/links.md" 2>&1 | grep '^  - '
 }
 DW_HOME="$values_home" in_dw values_limit
 if [ "$out" = '  - values: no code block before it
 then two more blocks
   - values: no code block before it
+  - values: more than 500 entries
+code links, one of them wrong
+  - values: "@ src/total.ts" is not a GitHub blob URL
+then one more
+  - values: "@ src/total.ts" is not a GitHub blob URL
   - values: more than 500 entries' ]; then
   pass "a prepared page with more than 500 values is refused before its card, said once, and one with 500 is not"
 else
   fail "the limit of 500 values on a prepared page: $out"
 fi
 
-# Value: protects=issue 80: a prepared page is judged before its card whatever its file's name: one with "=" in it too;
-#   fails_when=dw hands the name to awk as a word: awk takes "total=2.md" for a variable and reads standard input, so the
-#   card opens for a wrong page, or dw wait-user waits for input that never comes;
-#   why_new=every other case gives a path with "/" before its "=", which awk takes for a file;
+# Value: protects=issue 80: a prepared page is judged before its card whatever its file's name: one with "=" in it, and -n;
+#   fails_when=dw hands the name to awk or cat as a word: awk takes "total=2.md" for a variable, cat takes -n for an option, and
+#   both read standard input, so the card opens for a wrong page, or dw wait-user waits for input that never comes;
+#   why_new=every other case gives a path that begins with "/";
 #   seam=none: prepared_page_check in the page's folder, with nothing on standard input;
 #   no_claim=other commands of dw that take a file
-page_named_like_a_variable() {
+page_of_any_name() {
+  local name
   cd "$DW_HOME" || return 1
-  printf '%s\n' '# 合計' '' '```values' 'source: run' '1: total = 1' '```' > total=2.md
-  prepared_page_check total=2.md 2>&1 < /dev/null; echo "exit $?"
+  for name in total=2.md -n; do
+    printf '%s\n' '# 合計' '' '```values' 'source: run' '1: total = 1' '```' > "./$name"
+    echo "$name: $(prepared_page_check "$name" 2>&1 < /dev/null | grep '^  - ')"
+  done
 }
-DW_HOME="$values_home" in_dw page_named_like_a_variable
-if [[ "$out" == *'  - values: no code block before it'$'\n'*$'\nexit 2' ]]; then
-  pass "a prepared page whose file name reads like a variable of awk is judged before its card"
+DW_HOME="$values_home" in_dw page_of_any_name
+if [ "$out" = 'total=2.md:   - values: no code block before it
+-n:   - values: no code block before it' ]; then
+  pass "a prepared page whose file name reads like a variable of awk or an option of cat is judged before its card"
 else
-  fail "a page named total=2.md: $out"
+  fail "a prepared page called total=2.md or -n: $out"
 fi
 
 # Value: protects=issue 80: a prepared page whose audience markers dw explain refuses is refused before its card, with the line of
