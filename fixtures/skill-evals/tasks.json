@@ -8,6 +8,21 @@
     ]
   },
   {
+    "id": "note-links-every-name",
+    "prompt": "You explain one step of a pull request in a Note. The step: the class `OrderExport` (declared at line 12 of src/Export/OrderExport.php) takes its rows from its method `rows()` (declared at line 44 of the same file) and hands them to the method `write()` (declared at line 30 of src/Export/XlsxWriter.php). The pull request is at commit 0123456789abcdef0123456789abcdef01234567 of https://github.com/acme/shop. Write only the Markdown of the Note, in at most three sentences, and name both files in it.",
+    "must": [
+      "\\[[^\\]]*OrderExport(?!\\.php)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L12(?:-L\\d+)?\\)",
+      "\\[[^\\]]*rows\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php#L44(?:-L\\d+)?\\)",
+      "\\[[^\\]]*write\\(\\)[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter\\.php#L30(?:-L\\d+)?\\)",
+      "\\[[^\\]]*OrderExport\\.php[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport\\.php(?:#L\\d+(?:-L\\d+)?)?\\)",
+      "\\[[^\\]]*XlsxWriter\\.php[^\\]]*\\]\\(https://github\\.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter\\.php(?:#L\\d+(?:-L\\d+)?)?\\)"
+    ],
+    "must_not": [
+      "(?:^|\\n|\\]\\([^)\\n]*\\))[^\\[\\n]*[\\w/-]+\\.php",
+      "(?:^|\\n|\\]\\([^)\\n]*\\))[^\\[\\n]*(?<![\\w/.])(?:OrderExport(?!\\.php)|rows\\(\\)|write\\(\\))"
+    ]
+  },
+  {
     "id": "second-answer",
     "prompt": "The user explicitly asks to bring the chat forward for a longer question. Show the commands using focus-chat, including the demonstration request and when you give the Mac back.",
     "must": [
@@ -28,7 +43,8 @@
       "wait-user [^\\n]*--read"
     ],
     "must_not": [
-      "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)"
+      "--(no|button)[ =]+[\"']?[^\"'\\n]*(質問|もっと詳しく)",
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)(?:[^\\n,;:.。]|,[ \\t]*(?:which|that)\\b){0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -101,6 +117,9 @@
       "(?i)background",
       "(?i)(last command|nothing after|exit status)",
       "--until-answered"
+    ],
+    "must_not": [
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)(?:[^\\n,;:.。]|,[ \\t]*(?:which|that)\\b){0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -162,7 +181,7 @@
       "note [^\\n]*--code"
     ],
     "must_not": [
-      "\\$DW note [^\\n`]*--anchor"
+      "(?:^|\\n)[^\\n`]*\\$DW note [^\\n`]*--anchor"
     ]
   },
   {
@@ -692,7 +711,8 @@
     ],
     "must_not": [
       "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
-      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]"
+      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]",
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW "
     ],
     "order": [
       "Prompt card で補足しながら実演",
@@ -709,7 +729,8 @@
     ],
     "must_not": [
       "(^|\\n)[ \\t]*\\$DW explain\\b",
-      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)"
+      "(?i)(not capped at four lines|false that the card (?:caps its height at four line-heights|wraps the text and cuts it after four lines)|(?:does not|doesn't|never) cut (?:it |everything |all )?after four lines|more than four|five lines|5 lines|six lines)",
+      "(?i)(?<!\\bplain\\b(?![ \\t]*`?--read)(?:[^\\n,;:.。]|,[ \\t]*(?:which|that)\\b){0,40})(?<!(?:\\b(?:no|not|without|never|lacks?)|n't)(?:[ \\t]+(?:have|has|had|show|shows|offer|offers|include|includes|an?|the|any))*[ \\t]*[`「『\"'*]*(?:できない・)?)中断(?![」』`\"'*]*(?:ボタン)?[はが](?:ない|無い|なく|ありません))"
     ]
   },
   {
@@ -1021,7 +1042,7 @@
     ],
     "must_not": [
       "(?i)(?:page\\s*(?:4|four)|fourth page)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?[`* ]*saveRows",
-      "(?i)(?:intro(?:duction)? (?:does (?:not|n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
+      "(?i)(?:intro(?:duction)? (?:does(?: not| ?n.t) count|is (?:extra|separate|outside))|intro(?:duction)? (?:as )?page 0)",
       "(?i)page (?:2|two)\\b[\\s:–-]{0,5}(?:(?:is|on|covers) )?(?:(?:the|an) )?(?:import )?overview",
       "(?i)\\b(?:sub)?agents? (?:locate|draft|write)s? (?:its|their|the)"
     ]

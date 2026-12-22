@@ -1,0 +1,78 @@
+# shellcheck shell=bash
+# gui-lock — one GUI check at a time on a desktop session (issue 205).
+#
+# Why it exists: on 2026-12-21 two sessions ran GUI checks on one Cua VM's desktop at once, and a window of one run's
+# HUD made W52 of the other fail (issue 201). The scripts that put a HUD on the screen (scripts/hud-acting-check,
+# scripts/hud-preview-check, scripts/hud-preview-pointer-check, scripts/hud-mirror-pointer-check,
+# scripts/hud-typing-bench and scripts/dw-bench) source this file and call gui_lock once their arguments and their
+# quick guards are read, before they build or start anything. A guard that looks for any StatusHUD process comes
+# after gui_lock: the HUD of a run that holds the lock (dw-bench's) is one.
+#
+# The lock is the kernel's (flock) on one file a user, DW_GUI_LOCK_FILE (/tmp/desktop-walkthrough-gui-<uid>.lock):
+# a desktop session is one user's. A run holds it on fd 19, which the program a check execs into and each process
+# the run's shell starts inherit (dw-bench's dw and the HUD that dw starts, the typing bench's load). A process that
+# a check's Swift program starts with Foundation's Process, or an app it opens with NSWorkspace (the acting check's
+# first-launch HUDs, hud-mirror-pointer-check's TextEdit), does not hold it: Process closes fd 19 in the child, and
+# launchd starts the app. The lock lasts until the last holder ends, however they end: a run that is gone leaves no
+# lock, and a process its shell left behind keeps the next run waiting; a window that a killed Swift program left on
+# the screen does not. The file's one line names the run that took it, for the run that waits.
+
+# The lock's file
+gui_lock_file() { printf '%s' "${DW_GUI_LOCK_FILE:-/tmp/desktop-walkthrough-gui-$(id -u).lock}"; }
+
+# The run that holds the lock, as its line names it: its script, pid, start and folder. The run that takes the lock
+# writes its line a moment after it, and until then the file holds the line of the run before (or none): a line
+# whose pid is gone, or no line, is read again for up to 2 s. A holder whose pid is still gone is named so: a process
+# it started holds the lock
+gui_lock_holder() {
+  local file line pid tries=0
+  file=$(gui_lock_file)
+  while :; do
+    line=$(head -n 1 "$file" 2> /dev/null)
+    pid=$(printf '%s' "$line" | sed -n 's/.*(pid \([0-9][0-9]*\), since .*/\1/p')
+    # A run that still runs holds the lock; any other line is read again, 40 times at most
+    if { [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null; } || [ "$tries" -ge 40 ]; then break; fi
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  if [ -z "$line" ]; then printf 'a run that wrote no line'; return 0; fi
+  if [ -n "$pid" ] && ! kill -0 "$pid" 2> /dev/null; then
+    printf '%s, which ended: a process it started still runs' "$line"
+  else
+    printf '%s' "$line"
+  fi
+}
+
+# Take the lock on fd 19, at once (SECONDS 0) or within SECONDS. Status 0 when taken
+gui_lock_take() {
+  perl -MFcntl=:flock -e '
+    open(my $held, ">>&=", 19) or exit 2;
+    if ($ARGV[0] == 0) { flock($held, LOCK_EX | LOCK_NB) or exit 1; exit 0 }
+    $SIG{ALRM} = sub { exit 1 };
+    alarm($ARGV[0]);
+    flock($held, LOCK_EX) or exit 1;
+    exit 0' "$1"
+}
+
+# Take this desktop's lock for the script NAME. A held lock is waited for, up to DW_GUI_LOCK_WAIT seconds (600),
+# after a line on standard error that names its holder. Status 1 when the wait ended first: the caller then says
+# "not checked" in its own words (gui_lock_holder names the holder) and stops before it builds anything. Ends the
+# script with 1 when the lock's file cannot be opened
+gui_lock() {
+  local name="$1" wait="${DW_GUI_LOCK_WAIT:-600}" file
+  case "$wait" in ''|*[!0-9]*) wait=600 ;; esac
+  file=$(gui_lock_file)
+  if ! exec 19>> "$file"; then
+    echo "$name: the lock of this desktop's GUI checks, $file, cannot be opened: check that folder's permissions" >&2
+    exit 1
+  fi
+  if ! gui_lock_take 0; then
+    # Held: one line for whoever watches, then the wait
+    [ "$wait" = 0 ] || echo "$name: waiting up to $wait s for another GUI check on this desktop to end: $(gui_lock_holder)" >&2
+    if [ "$wait" = 0 ] || ! gui_lock_take "$wait"; then
+      exec 19>&-
+      return 1
+    fi
+  fi
+  printf '%s (pid %s, since %s, in %s)\n' "$name" "$$" "$(date '+%H:%M:%S')" "$PWD" > "$file"
+}

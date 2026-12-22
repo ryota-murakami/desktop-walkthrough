@@ -2,8 +2,9 @@
 // sets its cursor from an always-active tracking area (W50), one outline width for every surface (W51), a click
 // in the Explainer sends a Prompt card behind it (W52), Command-C in an Explainer page and in a Note (W53), the
 // book button lit only while the Explainer is in sight (W54, with a window of another process over the panel),
-// a number in a table cell kept on one line (W55), and the window server told that the HUD sets the pointer's
-// shape while another app is active (W56). Read from the HUD's own objects and pages.
+// a number in a table cell kept on one line (W55), the window server told that the HUD sets the pointer's
+// shape while another app is active (W56), and a click on a code link that starts an editor, in an Explainer
+// page and in a Note (W68). Read from the HUD's own objects and pages.
 import AppKit
 import WebKit
 
@@ -66,6 +67,8 @@ extension PreviewCheck {
         opensItsOwnBesideAPinnedTwin()
         closesAtRestWithNoPage()
         givesWayToTheOpenNotesOwn()
+        // Issue 202: a click on a code link (W68)
+        opensTheEditorAtAClick()
     }
 
     /// What a script gives in the Explainer's page, as text ("" when it gave nothing within 3 s).
@@ -307,7 +310,10 @@ extension PreviewCheck {
             var started: [String] = []
             let wiredApps = previews.runningApps, wiredStart = previews.startEditor
             previews.runningApps = { [unowned self] in self.anEditorThatRuns }
-            previews.startEditor = { _, file, _, _ in started.append(file) }
+            previews.startEditor = { _, file, _ in
+                started.append(file)
+                return true
+            }
             defer {
                 previews.runningApps = wiredApps
                 previews.startEditor = wiredStart
@@ -455,7 +461,10 @@ extension PreviewCheck {
             var started: [String] = []
             let wiredApps = previews.runningApps, wiredStart = previews.startEditor
             previews.runningApps = { [unowned self] in self.anEditorThatRuns }
-            previews.startEditor = { _, file, _, _ in started.append(file) }
+            previews.startEditor = { _, file, _ in
+                started.append(file)
+                return true
+            }
             defer {
                 previews.runningApps = wiredApps
                 previews.startEditor = wiredStart
@@ -563,7 +572,10 @@ extension PreviewCheck {
             var started: [String] = []
             let wiredApps = previews.runningApps, wiredStart = previews.startEditor
             previews.runningApps = { [unowned self] in self.anEditorThatRuns }
-            previews.startEditor = { _, file, _, _ in started.append(file) }
+            previews.startEditor = { _, file, _ in
+                started.append(file)
+                return true
+            }
             defer {
                 previews.runningApps = wiredApps
                 previews.startEditor = wiredStart
@@ -594,6 +606,284 @@ extension PreviewCheck {
             expect.isTrue(gaveWay, found: "the preview on the second Note's link is \(previews.unpinned?.origin ?? "none")'s",
                           expected: "the second Note's own preview")
             expect.equal(fromIt, two, "the file its editor button opens")
+        }
+    }
+
+
+    /// W68 clicks code links in an Explainer page and in a Note: the Board.tsx link with a file on this Mac, with the
+    /// Code preview switched off and with no file, and the link of a file on this Mac whose preview shows a notice in
+    /// place of the code.
+    private func opensTheEditorAtAClick() {
+        // Value: protects=a click on a code link whose file is on this Mac and whose preview shows the code starts the
+        //   first editor of the link's preview at the line its rows moved to, from an Explainer page and from a Note,
+        //   and opens no link; the same click opens the URL as the page wrote it and starts no editor with the Code
+        //   preview setting off (no link is under the pointer then, though the file is on this Mac and PhpStorm runs),
+        //   with a preview that shows a notice in place of the code (its panel says the click opens GitHub), and with no
+        //   file on this Mac; where the page and a Note each gave a file of its own for the link, a click in each opens
+        //   that file and not the last one given (issue 176); with no row of local.tsv the file is the one of the
+        //   worktree that worktrees.tsv names for the link's commit, though a clone of the repository has the file too; a
+        //   click whose editor does not start opens no link and leaves the notice that the editor did not open for the
+        //   Status bar; a click whose local rows no longer match the kept code starts the editor at the link's own line
+        //   and leaves the warning that the place could not be confirmed, and only the notice of the failed start when
+        //   the editor does not start;
+        //   fails_when=a surface opens the browser as well as the editor or instead of it, no link is under the pointer
+        //   when the click comes (the mouse-down a real click starts with, CodePreviews.mouseDown, included), the editor
+        //   gets the link's own line and not the moved one, the first button of the preview is not the editor the click
+        //   opens (an editor with no icon lost its button), a link with no file starts an editor, a link whose preview
+        //   shows a notice starts one, a click starts one while the setting is off, a click looks the file up without
+        //   the table of the Note or page the link was read from (the last file given opens), or the HUD leaves
+        //   worktrees.tsv unread (another file name, or the table left out of its lookup) and the clone's file opens; or
+        //   a click whose launcher answers false opens the browser, or says nothing; or the warning for rows that do not
+        //   match is lost, or stands in place of the notice of an editor that did not start;
+        //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
+        //   U482 hands CodeLink.localFile its rows as text and dw-check reads the rows dw writes, so no case read
+        //   worktrees.tsv through the HUD's own lookup;
+        //   seam=CodePreviews.runningApps lists PhpStorm alone, with no icon, and CodePreviews.startEditor, Explainer.open
+        //   and NotePopup.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
+        //   the HUD's click watcher calls at the first thing of a real click (the watcher is off here, as in W48); the
+        //   setting is switched off through the store, as W10 does, and the pointer is brought to the link with it off;
+        //   local.tsv names a copy of the kept Board.tsx with three rows added at its top for Board.tsx and for
+        //   src/status/missing.ts, whose entry in the index says that the commit has no such file; for the act of the
+        //   own tables local/page-1.tsv and the Note's local/note-<id>.tsv, written as dw writes them, name copies with
+        //   four and five rows added; for the last two acts worktrees.tsv names a folder that holds the copy with three
+        //   rows and clones.tsv a folder that holds the kept file, and a launcher that records what it is asked and
+        //   answers false stands for an editor that does not start; for the acts of the rows that do not match local.tsv
+        //   names a copy of the kept file with its row 290 changed;
+        //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
+        //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
+        //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); that dw
+        //   writes the tables of a Note or a page (scripts/dw-check holds them) and what an editor button of a pinned
+        //   preview opens (W62, W65); for the last two acts, that dw writes such rows of worktrees.tsv (the worktrees
+        //   case of scripts/dw-check holds them: the act writes both tables itself), and the worktree's file at a click
+        //   in a Note (it clicks from the page)
+        report.test("W68", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, in the file the page or the Note gave before the last one given, in the worktree that has the link's commit before the clone, and with no file on this Mac, no code in its preview or the Code preview off opens the link as the page wrote it") { expect in
+            // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
+            startOver()
+            _ = showPage(1)
+            let board = Fixture.board, missing = Fixture.status("missing")
+            func urlOf(_ link: FixtureLink) -> String { "https://github.com/acme/shop/blob/\(Fixture.commit)/\(link.href)" }
+            let table = "\(explainDir)/code/local.tsv"
+            let kept = (try? String(contentsOfFile: "\(codeFilesDir)/0001.txt", encoding: .utf8)) ?? ""
+            let copy = "\(scratch)/Board-moved.tsx"
+            try? ("// one\n// two\n// three\n" + kept).write(toFile: copy, atomically: true, encoding: .utf8)
+            let copyPath = URL(fileURLWithPath: copy).resolvingSymlinksInPath().path
+            // For the last act: a worktree at the link's commit and a clone of the repository, each with its own Board.tsx
+            let worktreeTable = "\(explainDir)/code/worktrees.tsv", cloneTable = "\(explainDir)/code/clones.tsv"
+            let worktree = "\(scratch)/shop-worktree", clone = "\(scratch)/shop-clone"
+            let tablesBefore = [worktreeTable, cloneTable].map { ($0, FileManager.default.contents(atPath: $0)) }
+            // For the act of the own tables: the page's and a Note's own file, with four and five rows added
+            let ownTables = "\(explainDir)/code/local"
+            let copyOfPage = "\(scratch)/Board-of-page.tsx", copyOfNote = "\(scratch)/Board-of-note.tsx"
+            // For the acts of the rows that do not match: the kept file with its row 290 changed
+            let copyChanged = "\(scratch)/Board-changed.tsx"
+            let running = previews.runningApps
+            // PhpStorm runs and gives no icon: its button then has the generic one
+            previews.runningApps = { [(bundleID: "com.jetbrains.PhpStorm", icon: { nil })] }
+            // The launcher of the suite, which records and answers true: the last act puts one that answers false in its place
+            let launcher = previews.startEditor
+            defer {
+                settings.set("explain.codePreview", 1)
+                previews.runningApps = running
+                previews.startEditor = launcher
+                try? FileManager.default.removeItem(atPath: table)
+                try? FileManager.default.removeItem(atPath: ownTables)
+                for file in [copy, copyOfPage, copyOfNote, copyChanged] { try? FileManager.default.removeItem(atPath: file) }
+                // Each table as it was before the case: a file that was not there is removed
+                for (path, before) in tablesBefore {
+                    if let before { try? before.write(to: URL(fileURLWithPath: path), options: .atomic) } else { try? FileManager.default.removeItem(atPath: path) }
+                }
+                try? FileManager.default.removeItem(atPath: worktree)
+                try? FileManager.default.removeItem(atPath: clone)
+                clearNote()
+                startOver()
+            }
+            let moved = EditorLaunch(editor: "PhpStorm", file: copyPath, line: 292)
+            /// How many editors started and links opened so far (the page's, a Note's and a preview's header)
+            func marked() -> [Int] { [launched.count, explainerOpened.count, noteOpened.count, opened.count] }
+            /// What the surfaces did after `mark`: the editors started and the links the page, a Note and a preview opened
+            func since(_ mark: [Int]) -> (editors: [EditorLaunch], page: [String], note: [String], previews: [String]) {
+                (Array(launched.dropFirst(mark[0])), explainerOpened.dropFirst(mark[1]).map(\.absoluteString),
+                 noteOpened.dropFirst(mark[2]).map(\.absoluteString), opened.dropFirst(mark[3]).map(\.absoluteString))
+            }
+            /// Click a link of the Explainer's page, and wait until the click has done something (started an editor or
+            /// opened a link) and a moment more for a second thing. The mouse-down a real click starts with comes first
+            func clickInPage(_ link: FixtureLink) {
+                let before = marked()
+                previews.mouseDown()
+                explainer.evaluate("""
+                (() => {
+                  const link = [...document.querySelectorAll('a[href]')].find(a => a.getAttribute('href').endsWith('\(link.href)'));
+                  if (link) link.click();
+                })()
+                """)
+                reach(within: 5) { marked() != before }
+                spin(0.2)
+            }
+            /// Show a Note with the link, rest the pointer on it (the Note reports the link under the pointer), send the
+            /// mouse-down and click it, and wait as clickInPage does. With the Code preview off the HUD keeps no link:
+            /// `reported` is false then
+            func clickInNote(_ id: String, _ link: FixtureLink, reported: Bool = true) -> Bool {
+                guard showNote(id, markdown: "[\(link.path)](\(urlOf(link)))") else { return false }
+                _ = noteAnswer("""
+                  (() => {
+                    const b = document.querySelector('#content a').getBoundingClientRect();
+                    dwPointer(b.left + 1, b.top + 1);
+                  })()
+                  """)
+                if reported {
+                    guard reach({ link.isThe(self.previews.link?.0) }) else { return false }
+                } else {
+                    spin(0.3)
+                }
+                let before = marked()
+                previews.mouseDown()
+                _ = noteAnswer("document.querySelector('#content a').click()")
+                reach(within: 5) { marked() != before }
+                spin(0.2)
+                return true
+            }
+
+            // Act: with a file on this Mac, from the page and then from a Note
+            try? [board, missing].map { "acme/shop@\(Fixture.commit):\($0.path)\t\(copy)\n" }.joined()
+                .write(toFile: table, atomically: true, encoding: .utf8)
+            let atFile = marked()
+            let panel = hover(board)
+            let buttons = panel?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            clickInPage(board)
+            startOver()
+            let noteWithFile = clickInNote("click-with-file", board)
+            let withFile = since(atFile)
+            // Act: local.tsv still names the copy with three rows added, the last pair given; the page's own table and a
+            // Note's own table each name another copy. From the page and then from that Note
+            clearNote()
+            startOver()
+            try? ("// one\n// two\n// three\n// four\n" + kept).write(toFile: copyOfPage, atomically: true, encoding: .utf8)
+            try? ("// one\n// two\n// three\n// four\n// five\n" + kept).write(toFile: copyOfNote, atomically: true, encoding: .utf8)
+            try? FileManager.default.createDirectory(atPath: ownTables, withIntermediateDirectories: true)
+            for (origin, file) in [("page-1", copyOfPage), ("note-click-own-file", copyOfNote)] {
+                try? "acme/shop@\(Fixture.commit):\(board.path)\t\(file)\n".write(toFile: "\(ownTables)/\(origin).tsv", atomically: true, encoding: .utf8)
+            }
+            let atOwnFile = marked()
+            hover(board)
+            clickInPage(board)
+            startOver()
+            let noteWithOwnFile = clickInNote("click-own-file", board)
+            let withOwnFile = since(atOwnFile)
+            let movedInOwnFiles = [(copyOfPage, 293), (copyOfNote, 294)].map {
+                EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: $0.0).resolvingSymlinksInPath().path, line: $0.1)
+            }
+            try? FileManager.default.removeItem(atPath: ownTables)
+            // Act: the same file and editor with the Code preview off, the pointer brought to the link, from the page and then from a Note
+            clearNote()
+            startOver()
+            settings.set("explain.codePreview", 0)
+            let atOff = marked()
+            explainer.evaluate(pointerScript(on: board, scroll: nil))
+            spin(0.3)
+            clickInPage(board)
+            startOver()
+            let noteWhileOff = clickInNote("click-while-off", board, reported: false)
+            let whileOff = since(atOff)
+            settings.set("explain.codePreview", 1)
+            // Act: the file is on this Mac, but the preview shows a notice in place of the code, from the page and then from a Note
+            clearNote()
+            startOver()
+            let atNotice = marked()
+            let noticePanel = hover(missing)
+            let noticeButtons = noticePanel?.editorRow.arrangedSubviews.compactMap(\.toolTip) ?? []
+            let noticeRows = noticePanel?.content?.notice ?? []
+            clickInPage(missing)
+            startOver()
+            let noteWithNotice = clickInNote("click-with-notice", missing)
+            let withNotice = since(atNotice)
+            // Act: with no file on this Mac, from the page and then from a Note
+            clearNote()
+            try? FileManager.default.removeItem(atPath: table)
+            startOver()
+            let atNoFile = marked()
+            hover(board)
+            clickInPage(board)
+            startOver()
+            let noteWithoutFile = clickInNote("click-without-file", board)
+            let withoutFile = since(atNoFile)
+            // Act: still no row of local.tsv; worktrees.tsv names a folder for the link's commit and clones.tsv a folder for
+            // the repository. The worktree's Board.tsx has the three rows added, the clone's is the kept file. From the page
+            clearNote()
+            startOver()
+            for (folder, text) in [(worktree, "// one\n// two\n// three\n" + kept), (clone, kept)] {
+                try? FileManager.default.createDirectory(atPath: "\(folder)/src/board", withIntermediateDirectories: true)
+                try? text.write(toFile: "\(folder)/\(board.path)", atomically: true, encoding: .utf8)
+            }
+            try? "acme/shop@\(Fixture.commit)\t\(worktree)\n".write(toFile: worktreeTable, atomically: true, encoding: .utf8)
+            try? "acme/shop\t\(clone)\n".write(toFile: cloneTable, atomically: true, encoding: .utf8)
+            let atWorktree = marked()
+            hover(board)
+            clickInPage(board)
+            let inWorktree = since(atWorktree)
+            let movedInWorktree = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: "\(worktree)/\(board.path)").resolvingSymlinksInPath().path, line: 292)
+            // Act: the same tables, and a launcher that is asked and does not start the editor. From the page
+            startOver()
+            previews.startEditor = { editor, file, line in
+                _ = launcher(editor, file, line)
+                return false
+            }
+            let atNoStart = marked()
+            hover(board)
+            clickInPage(board)
+            let notStarted = since(atNoStart)
+            let noStartNotice = hud.notePopup.noticeLine()
+            previews.startEditor = launcher
+            // Act: local.tsv names a copy whose row 290, one of the linked rows, was changed on this Mac. From the page
+            startOver()
+            var changedRows = kept.components(separatedBy: "\n")
+            if changedRows.count > 289 { changedRows[289] = "// changed on this Mac" }
+            try? changedRows.joined(separator: "\n").write(toFile: copyChanged, atomically: true, encoding: .utf8)
+            try? "acme/shop@\(Fixture.commit):\(board.path)\t\(copyChanged)\n".write(toFile: table, atomically: true, encoding: .utf8)
+            let atUnmatched = marked()
+            hover(board)
+            clickInPage(board)
+            let unmatched = since(atUnmatched)
+            let unmatchedNotice = hud.notePopup.noticeLine()
+            let atLinkedLine = EditorLaunch(editor: "PhpStorm", file: URL(fileURLWithPath: copyChanged).resolvingSymlinksInPath().path, line: 289)
+            // Act: the same file, and the launcher that does not start the editor. From the page
+            startOver()
+            previews.startEditor = { editor, file, line in
+                _ = launcher(editor, file, line)
+                return false
+            }
+            let atUnmatchedNoStart = marked()
+            hover(board)
+            clickInPage(board)
+            let unmatchedNotStarted = since(atUnmatchedNoStart)
+            let unmatchedNoStartNotice = hud.notePopup.noticeLine()
+            previews.startEditor = launcher
+
+            // Assert
+            expect.equal(buttons, ["PhpStorm で開く"], "the first button of the preview")
+            expect.equal([noteWithFile, noteWithOwnFile, noteWhileOff, noteWithNotice, noteWithoutFile], [true, true, true, true, true], "each Note showed and, with the Code preview on, the HUD reported its link under the pointer")
+            expect.equal(withFile.editors, [moved, moved], "the editor, the file and the line of each start from the page and from a Note: the linked row 289, three rows lower")
+            expect.equal([withFile.page, withFile.note, withFile.previews], [[], [], []], "links opened in the browser while the file was on this Mac (page, Note, preview header)")
+            expect.equal(withOwnFile.editors, movedInOwnFiles, "the editor, the file and the line of each start where the page and the Note each gave a file of its own and local.tsv names another: the page's file, where the linked row 289 is four rows lower, and the Note's, five rows lower")
+            expect.equal([withOwnFile.page, withOwnFile.note, withOwnFile.previews], [[], [], []], "links opened in the browser while the page and the Note each gave a file of its own (page, Note, preview header)")
+            expect.equal(whileOff.editors, [], "editors started by a click with the Code preview off, though the file is on this Mac and PhpStorm runs")
+            expect.equal([whileOff.page, whileOff.note, whileOff.previews], [[urlOf(board)], [urlOf(board)], []], "what the page's click, a Note's click and the preview's header opened with the Code preview off")
+            expect.equal(noticeRows.last, "リンクをクリックすると GitHub で開きます", "the preview of the link whose code is not kept says that a click opens GitHub")
+            expect.equal(noticeButtons, ["PhpStorm で開く"], "the preview of that link lists the editor: the file is on this Mac")
+            expect.equal(withNotice.editors, [], "editors started by a click on the link whose preview shows a notice")
+            expect.equal([withNotice.page, withNotice.note, withNotice.previews], [[urlOf(missing)], [urlOf(missing)], []], "what the page's click, a Note's click and the preview's header opened for that link")
+            expect.equal(withoutFile.editors, [], "editors started by a click with no file on this Mac")
+            expect.equal([withoutFile.page, withoutFile.note, withoutFile.previews], [[urlOf(board)], [urlOf(board)], []], "what the page's click, a Note's click and the preview's header opened with no file")
+            expect.equal(inWorktree.editors, [movedInWorktree], "the editor, the file and the line of a start from the page with a row of worktrees.tsv, while a clone has the file too: the worktree's file, where the linked row 289 is three rows lower")
+            expect.equal([inWorktree.page, inWorktree.note, inWorktree.previews], [[], [], []], "links opened in the browser while the worktree had the file (page, Note, preview header)")
+            expect.equal(notStarted.editors, [movedInWorktree], "what the launcher was asked for by a click whose editor then did not start")
+            expect.equal([notStarted.page, notStarted.note, notStarted.previews], [[], [], []], "links opened in the browser by a click whose editor did not start (page, Note, preview header)")
+            expect.equal(noStartNotice, "PhpStorm で開けませんでした", "the notice for the Status bar after a click whose editor did not start")
+            expect.equal(unmatched.editors, [atLinkedLine], "the editor, the file and the line of a start whose local rows do not match the kept code: the link's own first line")
+            expect.equal([unmatched.page, unmatched.note, unmatched.previews], [[], [], []], "links opened in the browser by a click whose local rows do not match (page, Note, preview header)")
+            expect.equal(unmatchedNotice, "手元のコードと一致する位置を確認できません。リンクの 289 行目を開きます", "the warning for the Status bar after that start")
+            expect.equal(unmatchedNotStarted.editors, [atLinkedLine], "what the launcher was asked for by the same click when the editor then did not start")
+            expect.equal([unmatchedNotStarted.page, unmatchedNotStarted.note, unmatchedNotStarted.previews], [[], [], []], "links opened in the browser by that click (page, Note, preview header)")
+            expect.equal(unmatchedNoStartNotice, "PhpStorm で開けませんでした", "the notice for the Status bar when the rows do not match and the editor did not start: the failed start alone")
         }
     }
 

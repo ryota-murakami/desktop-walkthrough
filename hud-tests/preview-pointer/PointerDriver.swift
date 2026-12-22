@@ -3,14 +3,23 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Let the HUD's timers, AppKit events and WebKit IPC run for a while on the main run loop.
+/// Let the HUD's timers, AppKit events and WebKit IPC run for a while on the main run loop, and take and send the
+/// app's own events.
 ///
 /// Why it exists: the check shares the main run loop with the scratch HUD; blocking the main thread
-/// would stall AppKit and WebKit event delivery. Called by BackdropProcess, RealPointer and Checks.
+/// would stall AppKit and WebKit event delivery. It runs inside a timer's callback, where a plain run of the run
+/// loop takes no event from the window server: no posted move or click reached the HUD that way (the Mirror's check
+/// found it, issue 77, hud-tests/mirror-pointer/Driver.swift). Taking each event and sending it, as
+/// `NSApplication.run` does, delivers them. Called by BackdropProcess, RealPointer and Checks.
 ///
-/// @param seconds - Duration in seconds to run the main run loop.
+/// @param seconds - Duration in seconds, on the real clock.
 func spin(_ seconds: TimeInterval) {
-    RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    let end = Date().addingTimeInterval(seconds)
+    repeat {
+        if let event = NSApp.nextEvent(matching: .any, until: min(end, Date().addingTimeInterval(0.02)), inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+    } while Date() < end
 }
 
 /// Wait until a condition becomes true while pumping the main run loop.
@@ -316,11 +325,23 @@ final class RealPointer {
 
     /// Move to a point and perform a single primary click.
     ///
+    /// The press and the release are posted from the driver queue one after the other, whatever the main thread does
+    /// between them: a control follows a press in a loop of its own until the release comes (the copy button of a
+    /// preview does), and a release the main thread was to post after the press would never come, as the Mirror's
+    /// check found (hud-tests/mirror-pointer/Driver.swift).
+    ///
     /// @param point - Click target in AppKit global screen points.
     func click(at point: NSPoint) {
-        let number = pressDown(at: point)
+        move(to: point, steps: 4, stepDelay: 0.01)
         spin(0.04)
-        release(at: point, moving: false, number: number)
+        let cg = toCG(point)
+        let number = nextEventNumber()
+        performOnDriver {
+            self.postMouse(.leftMouseDown, at: cg, clickState: 1, number: number)
+            usleep(60_000)
+            self.postMouse(.leftMouseUp, at: cg, clickState: 1, number: number)
+        }
+        currentPosition = point
     }
 
     /// Press Command-C through the HID event tap (triggers the HUD's Carbon copyHotKey when enabled).

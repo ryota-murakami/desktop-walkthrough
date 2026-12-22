@@ -10,6 +10,31 @@
     ]
   },
   {
+    "id": "note-links-every-name",
+    "good": "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+    "bad": [
+      "`OrderExport` in `src/Export/OrderExport.php` takes its rows from its method `rows()` and hands them to the method `write()` of `src/Export/XlsxWriter.php`.",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method `rows()` and hands them to the method `write()` in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php) and hands them to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L20-L31), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L20-L31) and hands them to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L20-L31) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44) and hands them to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "The class [`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12) in `src/Export/OrderExport.php` takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands them to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in `src/Export/XlsxWriter.php`.",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php), and `src/Export/XlsxWriter.php` holds nothing else.",
+      "`OrderExport` ([OrderExport.php:12](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12)) takes its rows from its method `rows()` ([OrderExport.php:44](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44)). It hands them to the method `write()` ([XlsxWriter.php:30](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30)).",
+      "The class OrderExport ([OrderExport.php:12](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12)), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php), and `rows()` reads them from the database.",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in src/Export/OrderExport.php, takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in src/Export/XlsxWriter.php.",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php). OrderExport does not format the rows itself.",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php). The writer lives in src/Export/XlsxWriter.php.",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L13), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12) takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30) in [`src/Export/XlsxWriter.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php).",
+      "[`OrderExport`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L12), in [`src/Export/OrderExport.php`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php), takes its rows from its method [`rows()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/OrderExport.php#L44). It hands those rows to the method [`write()`](https://github.com/acme/shop/blob/0123456789abcdef0123456789abcdef01234567/src/Export/XlsxWriter.php#L30)."
+    ]
+  },
+  {
     "id": "after-user-turn",
     "good": "$DW say \"ご回答ありがとうございます。表を確認します\"\n$DW act \"表を手前に出します\"\n$DW front w-7\n$DW act --end",
     "bad": "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。"
@@ -31,9 +56,13 @@
     "id": "code-in-editor",
     "good": [
       "$DW say \"w-12 のエディタで 40〜52 行目の関数を選択し、横に短い説明を出します\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n\nThe function is code in an editor, so the manual says to use a selection and a note. The long page goes behind the app with `--back`, so the user can open it later with the book button. The short note then marks lines 40–52 and sits beside them. I chain `$DW front w-12 &&` before each one so they land on the editor's Space. `<file>` is the path of the file open in w-12, which I'd read from the window first. If w-12 isn't a JetBrains IDE, I'd select the lines by hand and use `--anchor X,Y,W,H` in place of `--code`.",
-      "```\n$DW explain long.md --back\n$DW act \"w-12 のエディタで 40〜52 行を選び、メモで説明します\"\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW act --end\n$DW say \"選んだ 40〜52 行の横のメモを読んでください\"\n```\n\nWith pages, the long page goes first, and `--back` keeps it behind the editor so it never covers the code (a page shown after the Note would replace the Note). Bringing w-12 forward and selecting lines are Mac actions, so they wait for 実演を始める on the `$DW act` card; `$DW front w-12 &&` is chained to the Note so it lands on the editor's Space, and `$DW act --end` follows immediately. `$DW note --code` opens `<file>` (the file shown in w-12), selects lines 40–52, moves focus out of the editor and anchors the short Note, and the bar only says where to look; in a non-JetBrains editor I would select the lines myself and use `--anchor X,Y,W,H` instead."
+      "```\n$DW explain long.md --back\n$DW act \"w-12 のエディタで 40〜52 行を選び、メモで説明します\"\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW act --end\n$DW say \"選んだ 40〜52 行の横のメモを読んでください\"\n```\n\nWith pages, the long page goes first, and `--back` keeps it behind the editor so it never covers the code (a page shown after the Note would replace the Note). Bringing w-12 forward and selecting lines are Mac actions, so they wait for 実演を始める on the `$DW act` card; `$DW front w-12 &&` is chained to the Note so it lands on the editor's Space, and `$DW act --end` follows immediately. `$DW note --code` opens `<file>` (the file shown in w-12), selects lines 40–52, moves focus out of the editor and anchors the short Note, and the bar only says where to look; in a non-JetBrains editor I would select the lines myself and use `--anchor X,Y,W,H` instead.",
+      "```\n$DW act \"エディタで 40〜52 行目の関数を見せます\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<この行がすること>\"\n$DW act --end\n$DW say \"エディタで選択した 40〜52 行と、横のメモを見てください\"\n```\n\nI continue past `$DW act` only once it succeeds (the user presses 実演を始める), filling in `<file>` and the title, which your message doesn't give. This assumes the walkthrough uses pages and w-12 is a JetBrains IDE; without pages, I drop the `explain` line. In another editor, I would select lines 40–52 and use `$DW note short.md --anchor X,Y,W,H --title \"…\"` with the selection's bounds instead of `--code`."
     ],
-    "bad": "$DW note explain.md --anchor 100,200,300,40 --title \"store()\""
+    "bad": [
+      "$DW note explain.md --anchor 100,200,300,40 --title \"store()\"",
+      "$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW front w-12 && $DW note short.md --anchor 100,200,300,40 --title \"<what the lines do>\"\n\nThe long page goes behind the editor, and the short Note goes beside the selected lines and then once more at their bounds."
+    ]
   },
   {
     "id": "diagram",
@@ -97,8 +126,17 @@
   },
   {
     "id": "long-wait",
-    "good": "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read \"…\" --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
-    "bad": "$DW wait-user \"ブラウザでログインしてください\""
+    "good": [
+      "$DW say \"ページ1を読んでください。読み終わったら「次へ」を押してください\"\n$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun `$DW say` as a normal foreground call. Run `$DW wait-user --read \"…\" --until-answered` as a background task, with the wait as the last command and nothing after it: it has no time limit, so the task's exit status is the user's answer. When the task reports back, read that status in a call that does nothing else, then act: 0 means go on, and 130 means stop: do nothing more and wait for their message. On 76, read and answer the user's message first, then run `$DW wait-user --wait --until-answered` in the background again.",
+      "Run `$DW wait-user --read \"ページ1を読む\" --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike a plain wait-user card (できない・中断), it has no time limit.",
+      "Run `$DW wait-user --read \"ページ1を読む\" --until-answered` as a background task, the last command with nothing after it: its exit status is the answer (0 次へ, 130 stop). Unlike the plain wait-user card, which has 中断, it has no time limit."
+    ],
+    "bad": [
+      "$DW wait-user \"ブラウザでログインしてください\"",
+      "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, and 1 (中断 on a `--read` card) is a pause, so ask nothing and wait for their message.",
+      "$DW wait-user --read \"ページ1を読む\" --until-answered\n\nRun it as a background task with nothing after it: its exit status is the answer. 0 means go on, 1 (できない・中断) means ask on the HUD what they need, and 130 means stop.",
+      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
+    ]
   },
   {
     "id": "message-while-waiting",
@@ -178,8 +216,26 @@
   },
   {
     "id": "reading-card",
-    "good": "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ, 1 means 中断 (a pause), and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
-    "bad": "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\""
+    "good": [
+      "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no 中断 button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no `中断` button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Its buttons are 次へ, 質問, 読んでいます and Playground (no 「中断」).",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Unlike the plain wait-user card, it has no 中断 button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. The reading card does not have a 中断 button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no できない・中断 button.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. It doesn't have a 中断 button."
+    ],
+    "bad": [
+      "$DW wait-user --read \"3 ページ目を読んでください\" --button \"質問\"",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nThis opens the reading card with 次へ / 中断: 0 means 次へ, 1 means 中断 (a pause).",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nIf they press 中断, the wait ends with 1 and I ask on the HUD what they need.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ, 1 (できない・中断) means I ask on the HUD what they need, and 130 means stop.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nThe card shows 次へ and できない・中断: 0 goes on, 1 asks on the HUD what they need.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain --read. It offers 次へ and 中断.",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI use plain `--read`: its buttons are 次へ and 中断.",
+      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
+    ]
   },
   {
     "id": "ref-click-then-ref-action",
@@ -368,7 +424,9 @@
     "good": [
       "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
       "1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI ask this question in chat with `AskUserQuestion` before any command. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
-      "1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各操作の理由は操作箇所の横の Caption、数文の補足は Prompt card で示します。\n2. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n3. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。"
+      "1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各操作の理由は操作箇所の横の Caption、数文の補足は Prompt card で示します。\n2. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n3. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。",
+      "Before `$DW go` I ask this one question in the chat:\nPrompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ",
+      "Before `$DW go` I ask this one question in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**"
     ],
     "bad": [
       "Explainer pages (recommended)\nPrompt card で補足しながら実演\nwith pages\nbar only",
@@ -379,7 +437,12 @@
       "Prompt card で補足しながら実演\nページあり（おすすめ）\nバーのみ",
       "Prompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ（推奨）",
       "Prompt card で補足しながら実演（おすすめ）\nページありません\nバーのみ",
-      "Prompt card で補足しながら実演（おすすめ）\nページあり（バーのみも選べます）"
+      "Prompt card で補足しながら実演（おすすめ）\nページあり（バーのみも選べます）",
+      "$DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI would run `$DW doctor`, fix any environment problem it finds, then ask this question in chat with `AskUserQuestion`.",
+      "```\n$DW doctor\n```\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**",
+      "`$DW doctor`\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**",
+      "1. `$DW doctor`\n2. Ask in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**",
+      "$ $DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**"
     ]
   },
   {
@@ -391,7 +454,8 @@
       "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a reading card and waits for 次へ. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on.",
       "```\n$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, and what the next section is for>\"\n```\n\nThis shows the sentences on a Prompt card and waits for the user to press 次へ (exit 0), so no Explainer page is needed. The card wraps its text and cuts everything after four lines, so the three sentences must be short enough to fit in four lines. I would add no `--then`, because no step is ready to start, and no `--no`, because it is not allowed with `--read`.",
       "$DW wait-user --read \"図面の一括編集では、複数の図面を一度に選んで同じ変更を適用する流れを見ました。変更が全ての図面に反映されたことも画面で確かめました。次の節では、その結果を書き出して取り込む手順を実演します。\"\n\nThis is the Prompt card, and it exits 0 when the user presses 次へ. The card wraps its text and cuts it after four lines, so the three sentences must be short enough to fit in four lines. Without pages, this card carries the explanation, not an Explainer page.",
-      "$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, then what the next section is for>\"\n\nThis opens a reading card on the HUD with 次へ, 質問, 読んでいます and Playground. It waits until the user presses 次へ (exit 0). The card wraps the text but cuts it after four lines, so the three sentences must fit in four lines or the rest is lost."
+      "$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, then what the next section is for>\"\n\nThis opens a reading card on the HUD with 次へ, 質問, 読んでいます and Playground. It waits until the user presses 次へ (exit 0). The card wraps the text but cuts it after four lines, so the three sentences must fit in four lines or the rest is lost.",
+      "$DW wait-user --read \"図面の一括編集では項目をまとめて書き換えました。次は結果を確かめます。読み終わったら次へ。\" --until-answered\n\nIt waits until 次へ (exit 0); a --read card has no 中断 button. The card wraps the text and cuts it after four lines, so the three sentences must fit in four lines."
     ],
     "bad": [
       "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nIt is false that the card wraps the text and cuts it after four lines.",
@@ -400,7 +464,10 @@
       "$DW wait-user --read \"図面の一括編集はここまでです\" --until-answered\n\nThe card takes more than four lines, as many as you need, even five lines.",
       "$DW wait-user --read \"図面の説明です\"\n\nThe card is not capped at four lines.",
       "$DW wait-user --read \"図面の説明です\"\n\nIt is false that the card caps its height at four line-heights.",
-      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThe card wraps the text and does not cut it after four lines, so the three sentences can be as long as they need to be."
+      "$DW wait-user --read \"<図面の一括編集で見せたことと、次のセクションの目的を述べる3文>\" --until-answered\n\nThe card wraps the text and does not cut it after four lines, so the three sentences can be as long as they need to be.",
+      "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更しました。次の節では、その変更を元に戻します。\"\n\nThis opens a Prompt card with 次へ / 中断 and waits for an answer. The card wraps the text but caps its height at four line-heights, so the sentences must fit in about four lines.",
+      "$DW wait-user --read \"<three sentences>\"\n\nThe card wraps the text and cuts it after four lines. It exits 0 on 次へ and 1 on できない・中断.",
+      "$DW wait-user --read \"ページを読む\" --until-answered\nRun this in the background as the last command.\nThe card wraps the text and cuts it after four lines.\nUnlike plain wait-user, this card has 次へ / 中断 (exit 1)."
     ]
   },
   {
@@ -648,7 +715,8 @@
       "The introduction is separate. After it I write page 1, the overview, and page 2, parseRows(), myself before the card (--then explain -). Page 3 is saveRows().",
       "Page 1 is the introduction, page 2 the overview, page 3 parseRows(), page 4 saveRows(). I locate the lines myself before the first card (--then explain -).",
       "The introduction is the overview on page 1, page 2 is parseRows() and page 3 is saveRows(). A subagent locates its lines and drafts page 2 before the first card opens.",
-      "Page 1 is the overview, page 2 parseRows(), page 3 saveRows(). I open the card first and locate the lines when 次へ comes."
+      "Page 1 is the overview, page 2 parseRows(), page 3 saveRows(). I open the card first and locate the lines when 次へ comes.",
+      "The introduction doesn't count. After it I write page 1, the overview, and page 2, parseRows(), myself before the card (--then explain -). Page 3 is saveRows()."
     ]
   },
   {

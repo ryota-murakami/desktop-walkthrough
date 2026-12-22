@@ -12,11 +12,11 @@
 # It shows a second status bar, an explainer panel and code previews for about a minute. It never
 # touches the HUD the user is watching: its state folder is a scratch one, it registers no shortcut
 # a person presses (the scratch HUD's Command-C, which a selection the check makes may take, is moved
-# to Control-Option-Command-F19), it opens no link, it says nothing to VoiceOver, and its copy cases
-# write a pasteboard of its own, never the clipboard. The user's own pointer plays no part: moving
-# the mouse or clicking in another app does not change the result (a click on the check's own panels
-# does). references/developing.md, "Checks for the code preview", says what each id covers and what
-# each S and N asks of whoever reads it.
+# to Control-Option-Command-F19), it opens no link and starts no editor of the user's (W70 makes, starts
+# and ends a stand-in), it says nothing to VoiceOver, and its copy cases write a pasteboard of its own,
+# never the clipboard. The user's own pointer plays no part: moving the mouse or clicking in another app
+# does not change the result (a click on the check's own panels does). references/developing.md, "Checks for
+# the code preview", says what each id covers and what each S and N asks of whoever reads it.
 #
 # Usage: scripts/hud-preview-check [--captures] [--keep]
 #          --captures    also save a picture of the previews' windows into the scratch folder, and
@@ -32,7 +32,8 @@
 #       2 an unknown argument
 #       3 not checked, and nothing failed: N0, no screen session (as over ssh); N2, WebKit lays out
 #         no page for this process (it does only for the user logged in at the screen); N3, the
-#         libraries that render an explainer page are not there and could not be fetched
+#         libraries that render an explainer page are not there and could not be fetched; N5,
+#         another GUI check held this desktop for DW_GUI_LOCK_WAIT seconds (600; scripts/gui-lock)
 set -u
 
 # The header comment above is the usage text. It is read before the folder changes below: the script
@@ -73,6 +74,13 @@ setup_failed() {
 if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ]; then
   not_checked "N2, WebKit lays out no page for this process (it does only for the user logged in at the screen): run it in a logged-in macOS session. Nothing was checked"
 fi
+
+# N5: one GUI check at a time on this desktop (issue 205): wait for another to end before building anything. The
+# check's time counts from the lock
+# shellcheck source=/dev/null
+source scripts/gui-lock || exit 1
+gui_lock hud-preview-check || not_checked "N5, another GUI check runs on this desktop: $(gui_lock_holder)"
+HUD_CHECK_STARTED=$(date +%s)
 
 # S1: the compiler
 command -v swiftc >/dev/null 2>&1 \

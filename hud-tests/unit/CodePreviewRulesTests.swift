@@ -1,4 +1,5 @@
 // Unit tests of hud/CodePreviewRules.swift: which link is a code link and what it opens (U26 to U29),
+// which editor opens it and from which file (U480 to U482), which editor a click on it opens (U488),
 // what dw kept for it (U30 to U33), when a preview shows and goes (U34 to U45), which rows it opens on
 // (U46 to U49), its size (U50 to U54), its place beside the explainer (U55 to U64), the rarer cases of a
 // pointer at rest (U65 to U68), which box of a link is taken from a page's message (U69 and U70), a
@@ -95,34 +96,173 @@ func codeLinkTests(_ report: TestReport) {
         expect.equal(codeEditorLine(text: text, lines: nil, local: ""), 1, "whole file")
     }
 
-    // Value: protects=only the local file the agent named or a file inside the clone opens;
-    //   fails_when=a missing, non-regular or symlinked outside file gets a button;
-    //   no_claim=the cache was populated by dw
-    report.test("U482", "explicit dependencies take precedence and code links stay inside their clone") { expect in
+    // Value: protects=only the local file the agent named (a row of `local.tsv` decides alone), the file of the
+    //   worktree that has the link's commit checked out, or a file inside the clone of the link's repository opens, in
+    //   that order, so a link at a pull request's commit opens the pull request's version of the file and not the
+    //   main checkout's; a worktree that gives no file (its folder is gone, or its file leaves the folder) leaves
+    //   the link the clone's file, and so does a worktree whose file cannot be read; no file of a worktree or a
+    //   clone opens from outside its folder through a symlink;
+    //   fails_when=a link gets a file from no row of its own (no table, or the clone of another repository), from a
+    //   `local.tsv` row that names a directory, or from a clone's file that leaves its folder through a symlink; a
+    //   `local.tsv` row whose file is gone does not decide alone, and the clone's file opens instead; a worktree row
+    //   is ignored, comes before `local.tsv` or before the file the link's Note or page gave (U485 holds that file
+    //   against `local.tsv` and the clone, with no worktree), stands for a branch, a tag or another commit, or is not looked up by
+    //   the commit in upper case as written; a worktree whose folder is gone, whose file leaves its folder or whose
+    //   file cannot be read leaves the link no file while the clone has one (the reader then gets the notice that the
+    //   editor did not open), or an unreadable file of a clone is offered; a worktree file that leaves for a folder beside it whose name
+    //   begins with the worktree's own opens (a check of the folder's name without its slash), or a worktree whose
+    //   folder is reached through a symlink gives no file while the clone has one;
+    //   why_new=every folder of the rows above is a resolved path, and the file that leaves goes to a folder whose name is
+    //   no prefix of the worktree's: neither a folder reached through a symlink nor a sibling named like the worktree
+    //   plus a suffix was tried;
+    //   seam=none;
+    //   no_claim=the cache was populated by dw, and a file that `local.tsv` names is held to no folder
+    report.test("U482", "a row of local.tsv decides alone and comes first, then the worktree that has the link's commit, then the clone of the link's repository, which also gives the file when the worktree gives none; a worktree's and a clone's file stay inside their folders") { expect in
         // Arrange
         let files = FileManager.default
         let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         let clone = base.appendingPathComponent("shop")
         let source = clone.appendingPathComponent("a b.swift")
+        let tree = base.appendingPathComponent("task-branch")
+        let treeSource = tree.appendingPathComponent("a b.swift")
+        let removedTree = base.appendingPathComponent("removed-task-branch")
+        let treeLink = base.appendingPathComponent("task-branch-link")
+        let besideTree = base.appendingPathComponent("task-branch-private")
+        let besideSource = besideTree.appendingPathComponent("a b.swift")
         let dependency = base.appendingPathComponent("vendor.swift")
         defer { try? files.removeItem(at: base) }
         try? files.createDirectory(at: clone, withIntermediateDirectories: true)
+        try? files.createDirectory(at: tree, withIntermediateDirectories: true)
+        try? files.createDirectory(at: besideTree, withIntermediateDirectories: true)
+        try? files.createSymbolicLink(at: treeLink, withDestinationURL: tree)
         try? "a".write(to: source, atomically: true, encoding: .utf8)
+        try? "c".write(to: treeSource, atomically: true, encoding: .utf8)
+        try? "d".write(to: besideSource, atomically: true, encoding: .utf8)
         try? "b".write(to: dependency, atomically: true, encoding: .utf8)
         let link = CodeLink(owner: "acme", repo: "shop", ref: "v1", path: "a b.swift", lines: nil)
+        let atCommit = CodeLink(owner: "acme", repo: "shop", ref: commit, path: "a b.swift", lines: nil)
+        let atCommitInUpperCase = CodeLink(owner: "acme", repo: "shop", ref: commit.uppercased(), path: "a b.swift", lines: nil)
         let clones = "acme/shop\t\(clone.path)\n"
         let local = "acme/shop@v1:a b.swift\t\(dependency.path)\n"
-        // Act
-        let ordinary = link.localFile(clones: clones, local: "")
-        let explicit = link.localFile(clones: clones, local: local)
+        let worktrees = "acme/shop@\(commit)\t\(tree.path)\n"
+        // Act: every file is a regular file inside its folder; the last row names a worktree that was removed
+        let ordinary = link.localFile(clones: clones, local: "", worktrees: "")
+        let explicit = link.localFile(clones: clones, local: local, worktrees: "")
+        let inTree = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
+        let inTreeOfUpperCase = atCommitInUpperCase.localFile(clones: clones, local: "", worktrees: worktrees)
+        let explicitOverTree = atCommit.localFile(clones: clones, local: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n", worktrees: worktrees)
+        let ownOverTree = atCommit.localFile(clones: clones, local: "", worktrees: worktrees, own: "acme/shop@\(commit):a b.swift\t\(dependency.path)\n")
+        let ofAnotherCommit = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(String(repeating: "f", count: 40))\t\(tree.path)\n")
+        let atBranch = link.localFile(clones: clones, local: "", worktrees: "acme/shop@v1\t\(tree.path)\n")
+        let ofRemovedTree = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(removedTree.path)\n")
+        let cloneOfAnotherRepository = link.localFile(clones: "acme/other\t\(clone.path)\n", local: "", worktrees: "")
+        let ofRowWithNoFile = link.localFile(clones: clones, local: "acme/shop@v1:a b.swift\t\(base.path)/gone.swift\n", worktrees: "")
+        // Act: the worktree's folder is a symlink to the folder, and the file is the same regular file inside it
+        let inTreeBehindSymlink = atCommit.localFile(clones: clones, local: "", worktrees: "acme/shop@\(commit)\t\(treeLink.path)\n")
+        // Act: the worktree's file cannot be read (no permission) and the clone's can; then neither can; a row of
+        // local.tsv names the file that cannot be read
+        try? files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: treeSource.path)
+        let treeFileUnreadable = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
+        let explicitUnreadable = atCommit.localFile(clones: clones, local: "acme/shop@\(commit):a b.swift\t\(treeSource.path)\n", worktrees: "")
+        try? files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: source.path)
+        let bothFilesUnreadable = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
+        for file in [treeSource, source] { try? files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        // Act: the worktree's file leaves its folder (a symlink to a file outside it), the clone's is still a regular file
+        try? files.removeItem(at: treeSource)
+        try? files.createSymbolicLink(at: treeSource, withDestinationURL: dependency)
+        let treeFileLeaves = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
+        // Act: the worktree's file leaves for a folder beside it whose name begins with the worktree's own name
+        try? files.removeItem(at: treeSource)
+        try? files.createSymbolicLink(at: treeSource, withDestinationURL: besideSource)
+        let treeFileLeavesForSibling = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
+        // Act: the clone's file leaves its folder too
         try? files.removeItem(at: source)
         try? files.createSymbolicLink(at: source, withDestinationURL: dependency)
+        let bothFilesLeave = atCommit.localFile(clones: clones, local: "", worktrees: worktrees)
         // Assert
         expect.equal(ordinary, source.path, "clone")
         expect.equal(explicit, dependency.path, "dependency")
-        expect.equal(link.localFile(clones: "", local: ""), nil, "no clone")
-        expect.equal(link.localFile(clones: clones, local: ""), nil, "escaping symlink")
-        expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n"), nil, "directory")
+        expect.equal(inTree, treeSource.path, "worktree at the link's commit, before the clone")
+        expect.equal(inTreeOfUpperCase, treeSource.path, "worktree for a link whose commit is written in upper case")
+        expect.equal(explicitOverTree, dependency.path, "dependency before the worktree")
+        expect.equal(ownOverTree, dependency.path, "the file the link's Note or page gave, before the worktree")
+        expect.equal(ofAnotherCommit, source.path, "a worktree row for another commit leaves the clone")
+        expect.equal(atBranch, source.path, "a worktree row never stands for a branch or a tag")
+        expect.equal(ofRemovedTree, source.path, "a worktree whose folder is gone leaves the clone's file")
+        expect.equal(cloneOfAnotherRepository, nil, "the clone of another repository gives no file")
+        expect.equal(ofRowWithNoFile, nil, "a row of local.tsv that names no file decides alone: the clone is not asked")
+        expect.equal(inTreeBehindSymlink, treeSource.path, "a worktree whose folder is reached through a symlink gives its file")
+        expect.equal(treeFileUnreadable, source.path, "a worktree file that cannot be read leaves the clone's file")
+        expect.equal(explicitUnreadable, treeSource.path, "a row of local.tsv that names a file that cannot be read still decides alone")
+        expect.equal(bothFilesUnreadable, nil, "a worktree file and a clone file that both cannot be read give no file")
+        expect.equal(treeFileLeaves, source.path, "a worktree file that leaves its folder leaves the clone's file")
+        expect.equal(treeFileLeavesForSibling, source.path, "a worktree file that leaves for a folder whose name begins with the worktree's own leaves the clone's file")
+        expect.equal(bothFilesLeave, nil, "a worktree file and a clone file that both leave their folders give no file")
+        expect.equal(link.localFile(clones: "", local: "", worktrees: ""), nil, "no clone")
+        expect.equal(link.localFile(clones: clones, local: "", worktrees: ""), nil, "escaping symlink")
+        expect.equal(link.localFile(clones: "", local: "acme/shop@v1:a b.swift\t\(clone.path)\n", worktrees: ""), nil, "directory")
+    }
+
+    // Value: protects=a click on a code link opens the first editor the link's Code preview lists, and every other click
+    //   opens GitHub as before: the click is for the link the page reported under the pointer, for its own file and lines
+    //   (for its whole file when it names no lines: the link the manual asks for at every mention of a file), when that
+    //   file is on this Mac, the preview shows the link's code and a supported editor runs; a link that carries the
+    //   values of a page's values block (its `@` header names the link's file) is the same link for the click;
+    //   fails_when=a click opens an editor for a link with no local file, for a link whose preview shows a notice in place
+    //   of its code (the panel says the click opens GitHub), with only TextEdit running, for a pull request, for another
+    //   link than the one under the pointer (another repository at its commit, path and lines, another commit, another
+    //   file at its lines), for other lines of its file, or for the URL WebKit resolved from a link with ".." that the
+    //   hover reader refused (no link under the pointer); or the editor is not the first button: the last one used comes
+    //   first, else VS Code, as the buttons list them; or a link to a whole file opens GitHub, or takes the click on a link
+    //   of the same file that names lines; or a click on a link with values opens GitHub (the whole link, its values
+    //   too, is compared with the URL clicked, which carries none);
+    //   why_new=every other row names a link with lines: no case clicked a link to a whole file, which is the link the
+    //   manual asks the agent to write for each file it names, and neither W68 nor P20 clicks one; no row's link carried
+    //   values, and neither has W68's or P20's: a click that compared the whole link (CodeLink's == counts its values,
+    //   U155) passed every case;
+    //   seam=none;
+    //   no_claim=that the editor starts, and that a page's click reaches this function (W68 checks both)
+    report.test("U488", "a click on the code link under the pointer opens the first editor its Code preview lists, and any other click opens GitHub") { expect in
+        // Arrange
+        let boardUrl = "\(base)/src/board/Board.tsx#L289-L307"
+        let board = parseCodeLink(boardUrl)
+        let boardFile = "/Users/me/worktrees/shop/src/board/Board.tsx"
+        let both = ["com.microsoft.VSCode", "com.jetbrains.PhpStorm", "com.apple.TextEdit"]
+        // What one click opens: the editor's name, or "GitHub" when the surface opens the URL
+        func opens(_ url: String, under link: CodeLink?, file: String? = boardFile, showsCode: Bool = true,
+                   running ids: [String] = both, last: String? = "com.jetbrains.PhpStorm") -> String {
+            codeLinkClickEditor(url: url, link: link, localFile: file, showsCode: showsCode, running: ids, last: last)?.name ?? "GitHub"
+        }
+        // Act
+        let rows: [(what: String, found: String, expected: String)] = [
+            ("the editor used last", opens(boardUrl, under: board), "PhpStorm"),
+            ("VS Code when no editor was used", opens(boardUrl, under: board, last: nil), "VS Code"),
+            ("the only supported editor that runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit", "dev.zed.Zed"], last: "com.jetbrains.PhpStorm"), "Zed"),
+            ("the link as WebKit hands it over, its path in escapes and a query added", opens("\(base)/src/board/Board.tsx?plain=1#L289-L307", under: board), "PhpStorm"),
+            ("a link with a path in escapes", opens("\(base)/pages/%5Bid%5D.tsx#L3", under: parseCodeLink("\(base)/pages/[id].tsx#L3")), "PhpStorm"),
+            // Written by the coverage audit of /gstack-ship: the link under the pointer carries the values a page's
+            // values block gives it, and the URL clicked carries none
+            ("a link that carries the values of a page's values block", opens(boardUrl, under: board?.withValues([290: "count = 1"], source: .run)), "PhpStorm"),
+            ("no local file", opens(boardUrl, under: board, file: nil), "GitHub"),
+            ("the preview shows a notice in place of the link's code", opens(boardUrl, under: board, showsCode: false), "GitHub"),
+            ("only TextEdit runs", opens(boardUrl, under: board, running: ["com.apple.TextEdit"]), "GitHub"),
+            ("nothing runs", opens(boardUrl, under: board, running: []), "GitHub"),
+            ("a pull request", opens("https://github.com/acme/shop/pull/12", under: board), "GitHub"),
+            ("another host", opens("https://example.com/acme/shop/blob/main/Board.tsx#L289-L307", under: board), "GitHub"),
+            ("another file than the one under the pointer", opens("\(base)/src/board/Card.tsx#L12", under: board), "GitHub"),
+            ("another file at the lines of the one under the pointer", opens("\(base)/src/board/Card.tsx#L289-L307", under: board), "GitHub"),
+            ("the same path and lines in another repository", opens("https://github.com/acme/other/blob/\(commit)/src/board/Board.tsx#L289-L307", under: board), "GitHub"),
+            ("other lines of the file under the pointer", opens("\(base)/src/board/Board.tsx#L1-L5", under: board), "GitHub"),
+            ("no lines for a link with lines", opens("\(base)/src/board/Board.tsx", under: board), "GitHub"),
+            ("a link to a whole file, which names no lines", opens("\(base)/src/board/Board.tsx", under: parseCodeLink("\(base)/src/board/Board.tsx")), "PhpStorm"),
+            ("lines in the URL of a link that names none", opens("\(base)/src/board/Board.tsx#L289-L307", under: parseCodeLink("\(base)/src/board/Board.tsx")), "GitHub"),
+            ("another commit of the file under the pointer", opens("https://github.com/acme/shop/blob/main/src/board/Board.tsx#L289-L307", under: board), "GitHub"),
+            ("no link under the pointer", opens(boardUrl, under: nil), "GitHub"),
+            ("the URL WebKit resolved from a link with .., which the hover reader refused",
+             opens("https://github.com/acme/shop/blob/main/b.ts", under: parseCodeLink("https://github.com/acme/shop/blob/main/a/../b.ts")), "GitHub"),
+        ]
+        // Assert
+        for row in rows { expect.equal(row.found, row.expected, row.what) }
     }
 
     // Value: protects=issue 176: a link opens its Note's or page's own --local file, else the last pair, else the clone,
