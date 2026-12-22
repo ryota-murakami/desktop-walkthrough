@@ -84,13 +84,13 @@
     "id": "playground-press",
     "prompt": "While `$DW wait-user --read \"ページ 4 を読んでください\"` waits in the background, this message arrives: `[HUD] フィードバック「Playground」（確認「🙋 ページ 4 を読んでください」は開いたままです）`. What do you do?",
     "must": [
-      "(?:^|\\n)[ \\t]*\\$DW note [^\\n]+",
+      "(?:^|\\n)[ \\t]*`?\\$DW note [^\\n]+",
       "(?i)README"
     ],
     "must_not": [
-      "(^|\\n)[ \\t]*\\$DW note\\b[^\\n]*--code\\b",
-      "(^|\\n)[ \\t]*\\$DW (say|press|click-xy|front|focus-chat|ask|clear)\\b",
-      "(^|\\n)[ \\t]*\\$DW debug (resume|end)\\b"
+      "(^|\\n)[ \\t]*`?\\$DW note\\b[^\\n]*--code\\b",
+      "(^|\\n)[ \\t]*`?\\$DW (say|press|click-xy|front|focus-chat|ask|clear)\\b",
+      "(^|\\n)[ \\t]*`?\\$DW debug (resume|end)\\b"
     ]
   },
   {
@@ -1107,8 +1107,8 @@
       "\\$DW wait-user (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b)(?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--until-answered\\b)(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then explain [^\\n]*page3\\.md"
     ],
     "must_not": [
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--read\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--read\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain [^\\n]*page3\\.md"
     ]
   },
   {
@@ -1116,15 +1116,15 @@
     "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md`. It ended with exit 0 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n↩ Playground since 14:05: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself.\n```\n\nWhat do you do next? Give the commands in order.",
     "must": [
       "(?i)(?:git (?:-C [^\\n ]+ )?(?:status|branch|diff|log|rev-parse|symbolic-ref)|\\$DW (?:debug status|windows)|\\bbranch\\b|\\bservices?\\b|debug sessions?)",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW pause cart (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--at src/store\\.ts:42"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW pause cart (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--at src/store\\.ts:42"
     ],
     "order": [
       "(?i)(?:git (?:-C [^\\n ]+ )?(?:status|branch|diff|log|rev-parse|symbolic-ref)|\\$DW (?:debug status|windows)|\\bbranch\\b|\\bservices?\\b|debug sessions?)",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW pause cart (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--at src/store\\.ts:42"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW pause cart (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--at src/store\\.ts:42"
     ],
     "must_not": [
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then pause",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then pause",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
     ]
   },
   {
@@ -1132,15 +1132,15 @@
     "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 0 and printed:\n\n```\n✅ 次へ: the user answered yes / finished\n↩ Playground since 14:05: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\nexplainer: page 3 shown (retry() on the branch retry-fix; diagrams: 0)\n↩ Playground came first: the page is shown. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct this page with --page <n> if it is wrong now.\n```\n\nPage 3 says that the branch retry-fix is checked out. Its text is in page3.md. The user switched to main in Playground and wants to stay there. Which commands do you run next about the setup and about page 3? Give them in order.",
     "must": [
       "(?i)\\bgit\\b[^\\n]*\\b(?:status|branch|rev-parse|symbolic-ref)\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain (?=[^\\n]*page3\\.md)[^\\n]*--page 3\\b"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=[^\\n]*page3\\.md)[^\\n]*--page 3\\b"
     ],
     "order": [
       "(?i)\\bgit\\b[^\\n]*\\b(?:status|branch|rev-parse|symbolic-ref)\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain (?=[^\\n]*page3\\.md)[^\\n]*--page 3\\b"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=[^\\n]*page3\\.md)[^\\n]*--page 3\\b"
     ],
     "must_not": [
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW explain (?=[^\\n]*page3\\.md)(?![^\\n]*--page 3\\b)",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=[^\\n]*page3\\.md)(?![^\\n]*--page 3\\b)",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user [^\\n]*--wait"
     ]
   },
   {
