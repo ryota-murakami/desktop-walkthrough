@@ -73,8 +73,11 @@ commit_version() (
 
 last=""
 while :; do
-  ask_github fetch -q origin "$branch" || die "origin's $branch could not be fetched"
-  tip=$(git rev-parse FETCH_HEAD)
+  # The commit's own id, as GitHub names it: FETCH_HEAD and origin/main are written by every fetch in this checkout, another
+  # session's too. FETCH_HEAD stays as it is here, for a git pull that runs beside this
+  tip=$(ask_github ls-remote --exit-code origin "refs/heads/$branch") || die "origin's $branch could not be read"
+  tip=${tip%%[[:space:]]*}
+  ask_github fetch -q --no-write-fetch-head origin "$tip" || die "origin's $branch could not be fetched"
   # A push that failed while nobody else pushed is no lost race: Git has printed why
   [ "$tip" != "$last" ] || die "the raised version could not be pushed to $branch"
   version=$(version_at "$tip")
@@ -92,7 +95,8 @@ while :; do
   fi
   next="${highest%.*}.$((${highest##*.} + 1))"
   commit=$(commit_version "$tip" "$next") || die "the commit that raises the version to $next could not be made"
-  # Another merge can land after the fetch: the push is then refused, and the next turn looks at the new tip
+  # The branch can move after the look, forward or back: the push asks for it at the tip and is refused otherwise, and the
+  # next turn looks at the new tip
   last="$tip"
-  ask_github push -q origin "$commit:refs/heads/$branch" && last=""
+  ask_github push -q --force-with-lease="$branch:$tip" origin "$commit:refs/heads/$branch" && last=""
 done

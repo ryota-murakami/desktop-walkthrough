@@ -300,7 +300,7 @@ stall_in() {
 }
 
 # Value: protects=issue 223: plugin-version, run by hand after a failed run of the workflow, ends within DW_PLUGIN_WAIT
-#   when GitHub does not answer the look at main or the push, and says which; a value that is no number of seconds is
+#   when GitHub does not answer the look at main, the fetch or the push, and says which; a value that is no number of seconds is
 #   refused; fails_when=a step with GitHub has no limit, or 5m is taken for a number;
 #   why_new=GitHub answers in the cases above; seam=a git that waits 40 s at one step, and a limit of 5 s;
 #   no_claim=how long GitHub takes, and the limit of the workflow's job
@@ -308,9 +308,9 @@ new_github stalled
 merge_file hook.ts "a hook"
 stall_in "$scratch/stalled-version"
 endless=""
-for step in fetch push; do
+for step in ls-remote fetch push; do
   began=$SECONDS
-  PATH="$scratch/stalled-version:$PATH" STALLED="$step -q" DW_PLUGIN_WAIT=5 plugin_version --push
+  PATH="$scratch/stalled-version:$PATH" STALLED="$step -" DW_PLUGIN_WAIT=5 plugin_version --push
   [ "$code" = 1 ] && [ "$((SECONDS - began))" -lt 20 ] && grep -q "5 s of this run: git $step" <<< "$out" ||
     endless="$endless / $step (exit $code, $((SECONDS - began)) s): $out"
 done

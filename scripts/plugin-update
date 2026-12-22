@@ -85,9 +85,14 @@ while :; do
     step claude plugin update --scope user "$id" || die "the update failed (the reason is above)"
     read_entry
     path=$(jq -r '.installPath // empty' <<< "$entry")
-    if changed=$(changed_files) && [ -z "$changed" ]; then
+    changed=$(changed_files)
+    compared=$?
+    # Another session's refresh puts a new clone in this one's place, at any moment: the next turn compares with that one
+    now=$(git -C "$clone" log -1 --format='%H %h %s')
+    [ "${now%% *}" = "$here" ] || continue
+    if [ "$compared" = 0 ] && [ -z "$changed" ]; then
       printf '%s %s is installed: %s\n(main at %s)\nA new session runs it. An open one keeps its version until /reload-plugins.\n' \
-        "$plugin" "$(jq -r .version "$path/.claude-plugin/plugin.json")" "$path" "$(git -C "$clone" log -1 --format='%h %s')"
+        "$plugin" "$(jq -r .version "$path/.claude-plugin/plugin.json")" "$path" "${now#* }"
       exit 0
     fi
     # Installed from the commit main is at, and still not the same: no newer version is on its way
