@@ -1227,16 +1227,18 @@ install_entry() {
 
 # Whether the record holds a page numbered N under any spelling of the number (1-, 01-, 001-), read
 # from the folder's entries themselves: a file record_pages leaves out (a line break in its name, a
-# link) still counts, because record_page would replace it. Called by dw record before it saves a
-# page of the panel, so a page the record holds is never replaced by the panel's copy.
+# link) still counts, because record_page would replace it. With FILE, a page older than FILE does not
+# count. Called by dw record before it saves a page of the panel, so a page the record holds is never
+# replaced by the panel's copy, and by record_kept_pages with the page dw go kept.
 record_has_page() {
-  local dir="$1" n="$2" page base number
+  local dir="$1" n="$2" file="${3:-}" page base number
   for page in "$dir"/pages/[0-9]*-*.md; do
     [ -e "$page" ] || [ -L "$page" ] || continue
     base="${page##*/}"
     number="${base%%-*}"
     case "$number" in ''|*[!0-9]*) continue ;; esac
-    [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$((10#$n))" ] && return 0
+    [ "${#number}" -le 9 ] && [ "$((10#$number))" = "$((10#$n))" ] || continue
+    [ -n "$file" ] && [ "$file" -nt "$page" ] || return 0
   done
   return 1
 }
@@ -7819,12 +7821,13 @@ resume_record_ready() {
 # a name, dw go's new start included) and record refuse any folder that holds pages (issue 169), and a pages/ they
 # cannot list (issue 207). After dw end (no record is being recorded), the walkthrough's own Record (last_record) is
 # named as such to record, with dw go as the way back into it. To record, a page dw go kept a copy of for that Record
-# is named too (record_kept_pages). The name in a Fix line is one shell word (shell_word, issue 210). VERB, the word
+# is named too (record_kept_pages), and such a Record is taken also when it holds no page. The name in a Fix line is one
+# shell word (shell_word, issue 210). VERB, the word
 # after dw in the line, is COMMAND unless given. Called by cmd_go before it builds, by
 # cmd_start for a start under a name (before the build, and again under bridge.lock once it is done; for dw go only
 # then, with go as VERB) and by cmd_record under bridge.lock and the explainer's lock
 record_folder_taken() {
-  local dir="$RECORDS/$1" left="" word verb="${3:-$2}"
+  local dir="$RECORDS/$1" left="" word verb="${3:-$2}" holds="holds the pages of another walkthrough"
   if [ "$2" = go ] && [ -f "$dir/journal.md" ]; then return 1; fi
   # A pages/ that cannot be listed hides whatever pages it holds: no look below could see them (issue 207)
   if [ -d "$dir/pages" ] && { [ ! -r "$dir/pages" ] || [ ! -x "$dir/pages" ]; }; then
@@ -7836,14 +7839,18 @@ record_folder_taken() {
       [ -e "$left" ] && break
       left=""
     done
-    [ -n "$left" ] || return 1
+    # No page in it: taken all the same by a page dw go kept for it, whose number the running walkthrough's would take
+    if [ -z "$left" ]; then
+      [ "$2" = record ] && [ -n "$(record_kept_pages "$dir" 2>&1)" ] || return 1
+      holds="is the Record of another walkthrough"
+    fi
   fi
   word=$(shell_word "$1")
   if [ "$2" = record ] && [ -z "$(record_dir)" ] && [ "$dir" -ef "$(read_trimmed "$DW_HOME/last_record")" ]; then
     echo "dw record: $dir is the Record of the walkthrough that ended. Fix: run dw go $word to take it up, or choose another name (dw records lists the names in use)." >&2
   elif [ "$2" = record ]; then
     # A name for the walkthrough that runs: dw go there would end it
-    echo "dw record: $dir holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use)." >&2
+    echo "dw record: $dir $holds. Fix: choose another name (dw records lists the names in use)." >&2
   elif [ -f "$dir/journal.md" ]; then
     echo "dw $verb: $dir is a Record with pages. Fix: run dw go $word to take it up, or use another name." >&2
   else
@@ -7857,8 +7864,8 @@ record_folder_taken() {
 
 # Name each page dw go kept a copy of because the Record in DIR could not take it (record_pending_page keep), with the
 # place it belongs to: naming the Record puts no page into it, though dw end had asked for that very dw record. A page
-# is no longer named once the Record holds one of its number. Called by record_folder_taken after it refused the Record
-# to dw record (issue 214)
+# is no longer named once the Record holds one of its number that is not older: an older one is the text before the last
+# (dw explain --replace or --page). Called by record_folder_taken after it refused the Record to dw record (issue 214)
 record_kept_pages() {
   local mark kept place n
   for mark in "$EXPLAIN"/cleared/pages-*/[0-9]*.md.place; do
@@ -7866,8 +7873,8 @@ record_kept_pages() {
     kept="${mark%.place}"
     n=$(basename "$kept" .md)
     # Another Record's page, or one put into this Record since
-    [ "${place%/pages/*}" -ef "$1" ] && ! record_has_page "$1" "$n" || continue
-    echo "dw record: page $((10#$n)) of that walkthrough is not in it: dw go kept it in $kept. Fix: once the Record can take it, copy that file to $place" >&2
+    [ "${place%/pages/*}" -ef "$1" ] && ! record_has_page "$1" "$n" "$kept" || continue
+    echo "dw record: page $((10#$n)) of that walkthrough, as it was shown last, is not in it: dw go kept it in $kept. Fix: once the Record can take it, copy that file to $place" >&2
   done
 }
 
