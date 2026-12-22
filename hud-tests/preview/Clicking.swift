@@ -187,7 +187,8 @@ extension PreviewCheck {
         //   editors, also with one its row does not name; with no code to compare
         //   the Status bar says that the place could not be confirmed;
         //   fails_when=a click waits for the kept code and opens GitHub, the notice keeps one fixed sentence, says the
-        //   opposite of what the click does, or is read once when the preview opens; or the button of an editor that quit stays;
+        //   opposite of what the click does, or is read once when the preview opens, or the preview's page keeps the row it drew
+        //   first; or the button of an editor that quit stays;
         //   why_new=W68 clicks one link with a notice and W6 reads the notice's first row; no case saw the second row change;
         //   seam=CodePreviews.runningApps lists PhpStorm alone, or nothing; the launcher and the openers only record (hold);
         //   local.tsv names a file of five rows for both links; the entry of later.ts is taken out of the index for the case;
@@ -213,7 +214,11 @@ extension PreviewCheck {
             }
             let editor = "リンクをクリックすると PhpStorm で開きます", github = "リンクをクリックすると GitHub で開きます"
             let started = EditorLaunch(editor: "PhpStorm", file: file, line: 1)
-            func hint(_ panel: CodePreviewPanel?) -> String? { panel?.content?.notice?.last }
+            /// The second row as the preview's page has drawn it
+            func hint(_ panel: CodePreviewPanel?) -> String? {
+                guard let panel, panel.isDrawn else { return nil }
+                return text(panel, "document.querySelector('.notice-hint')?.textContent ?? ''")
+            }
 
             // Act: the file is here and PhpStorm runs; from the page, for a link not read yet and for one over 1 MB, then from a Note
             let laterHint = hint(hover(later))
