@@ -757,7 +757,9 @@
       "$DW wait-user --wait --until-answered --then explain page3.md",
       "I answer the question about reserve() in chat, then arm the card again:\n$DW wait-user --wait --until-answered --then explain page3.md",
       "I answer the question about reserve() in chat, then wait for 次へ again:\n$DW wait-user --wait --until-answered",
-      "1. Answer the question about reserve() in chat\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md"
+      "1. Answer the question about reserve() in chat\n2. $DW wait-user --wait --until-answered\n\nThen page 3:\n$DW explain page3.md",
+      "$DW explain page3.md",
+      "$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。"
     ]
   },
   {
@@ -771,7 +773,9 @@
       "$DW wait-user --wait --until-answered --then explain page3.md",
       "$DW explain page3.md\n\nI show page 3 at once.",
       "$DW gate\n$DW wait-user --wait --until-answered --then explain page3.md",
-      "1. $DW gate\n2. $DW wait-user --wait --until-answered\n3. $DW explain page3.md"
+      "1. $DW gate\n2. $DW wait-user --wait --until-answered\n3. $DW explain page3.md",
+      "$DW gate\n$DW explain page3.md",
+      "$DW gate\n$DW explain page3.md\nTEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。"
     ]
   }
 ]
