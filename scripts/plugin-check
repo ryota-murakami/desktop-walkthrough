@@ -556,7 +556,8 @@ fi
 #   version's folder stays, and so does the checkout;
 #   fails_when=it ends before the new version is there, passes the older copy off as new, or changes the checkout;
 #   seam=the workflow's script runs by hand in a clone; no_claim=GitHub's queue
-checkout_state() { git -C "$checkout" rev-parse HEAD; git -C "$checkout" status --porcelain; }
+# Its refs too: the uncommitted SKILL.md stops a git pull after the fetch
+checkout_state() { git -C "$checkout" rev-parse HEAD; git -C "$checkout" for-each-ref; git -C "$checkout" status --porcelain; }
 checkout_before=$(checkout_state)
 in_home scripts/plugin-update > "$scratch/update.out" 2>&1 &
 updater=$!
