@@ -14583,9 +14583,9 @@ echo "== dw rules: the rule files the plugin hands to the agent (issue 101)"
 #   fails_when=the line is missing, promises a hand-over no bridge can make (none is loaded, or the one that
 #   answers was loaded before the plugin handed rules over: the session then waits for a message that never comes),
 #   tells a session that holds the rules to expect them again, says "in your conversation" of a message that still
-#   waits for a request or that another version's folder handed over (after an update and /reload-plugins the Bridge
-#   hands this version's over, issue 223), or dw end or dw start
-#   removes the record of the hand-over;
+#   waits for a request or that the folder of another version than the Bridge's handed over (after an update and
+#   /reload-plugins the Bridge hands its own over, also when the agent still calls the older dw, issue 223), promises a
+#   second message before /reload-plugins, or dw end or dw start removes the record of the hand-over;
 #   seam=dw's own cmd_start with the screen, the HUD and agent-desktop replaced (start_stand_ins), the bridge's
 #   answer by a stand-in (bridge_answers) and bridge/rules.json written as a bridge writes it;
 #   no_claim=that a bridge hands the rules over (hooks/register.test.ts)
@@ -14614,13 +14614,22 @@ printf '%s\n' '{"sessionId":"sess-rules","rules":true}' > "$DW_HOME/bridge/state
 printf '%s\n' '{"session":"sess-rules","state":"handed","at":1797476642664,"why":"start","files":[],"missing":[]}' > "$DW_HOME/bridge/rules.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw rules_line connected sess-rules
 rules_waiting="$code:$out"
-# The rules of an earlier version's folder, then the ones of this folder
-printf '%s\n' '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[],"root":"/p/desktop-walkthrough/0.21.1"}' > "$DW_HOME/bridge/rules.json"
-in_dw rules_line connected sess-rules
-rules_of_another_version="$code:$out"
-jq -c --arg root "$PWD" '.root = $root' "$DW_HOME/bridge/rules.json" > "$scratch/rules.json" && mv "$scratch/rules.json" "$DW_HOME/bridge/rules.json"
-TZ=UTC in_dw rules_line connected sess-rules
-rules_of_this_version="$code:$out"
+# The rules that the folder FROM handed over, under the Bridge of the folder BRIDGE
+rules_from() {
+  printf '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[],"root":"%s"}\n' "$1" > "$DW_HOME/bridge/rules.json"
+  printf '{"sessionId":"sess-rules","rules":true,"root":"%s"}\n' "$2" > "$DW_HOME/bridge/state.json"
+  TZ=UTC in_dw rules_line connected sess-rules
+}
+# After an update and /reload-plugins: the new version's dw, then the older one's, which the agent can still call. Then
+# the new version's dw before /reload-plugins, and one version alone
+rules_from /p/desktop-walkthrough/0.21.1 "$PWD"
+rules_reloaded="$code:$out"
+rules_from "$PWD" /p/desktop-walkthrough/0.21.2
+rules_older_dw="$code:$out"
+rules_from /p/desktop-walkthrough/0.21.1 /p/desktop-walkthrough/0.21.1
+rules_newer_dw="$code:$out"
+rules_from "$PWD" "$PWD"
+rules_one_version="$code:$out"
 rm -f "$DW_HOME/bridge/rules.json" "$DW_HOME/bridge/state.json"
 CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins bridge_answers sess-rules cmd_start --name rules-start
 rules_old_bridge="$code:$(printf '%s\n' "$out" | grep '^rules:')"
@@ -14634,12 +14643,13 @@ if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next m
   && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
   && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[]}' ] \
   && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
-  && [ "$rules_of_another_version" = "$rules_waiting" ] && [ "$rules_of_this_version" = "$rules_held" ] \
+  && [ "$rules_reloaded" = "$rules_waiting" ] && [ "$rules_older_dw" = "$rules_waiting" ] \
+  && [ "$rules_newer_dw" = "$rules_held" ] && [ "$rules_one_version" = "$rules_held" ] \
   && [ "$rules_old_bridge" = "0:rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: $rules_names" ] \
   && [ "$rules_no_bridge" = "0:rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $rules_names" ]; then
   pass "dw start says who hands the rules to the agent: the plugin with its next message, the conversation that already holds them, or dw rules with an older bridge or none"
 else
-  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | handed over by another version '$rules_of_another_version' | by this one '$rules_of_this_version' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
+  fail "dw start's rules line: a bridge answers '$rules_coming' | handed over before '$rules_held' | the record after dw end and dw start '$rules_record_kept' | a message that still waits '$rules_waiting' | after /reload-plugins '$rules_reloaded', by the older dw '$rules_older_dw' | the newer dw before it '$rules_newer_dw' | one version '$rules_one_version' | a bridge from before the hand-over '$rules_old_bridge' | no bridge '$rules_no_bridge'"
 fi
 rm -rf "$RECORDS/rules-start" "$DW_HOME/explain" "$DW_HOME/record_dir" "$DW_HOME/ad_session" "$DW_HOME/bridge/rules.json" \
   "$DW_HOME/bridge/owner" "$DW_HOME/bridge/watch.gen" "$DW_HOME/bridge/stop" "$DW_HOME/bridge/inbox.offset" \

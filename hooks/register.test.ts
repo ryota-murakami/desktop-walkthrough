@@ -5038,6 +5038,25 @@ test("the rules name dw by the plugin's own folder, not by a variable the agent 
   expect(h.appended[0]).not.toContain('CLAUDE_PLUGIN_ROOT')
 })
 
+// Value: protects=issue 223: bridge/state.json names the folder this Bridge was loaded from, as the record of its own
+//   hand-over does: by the two dw go tells the rules that are in force from an earlier version's, whichever version's dw
+//   the agent calls; fails_when=the state names no folder or another one, so dw go promises a message that never comes, or
+//   says that the older rules are in force; no_claim=the line dw go prints (scripts/dw-check)
+test("the Bridge's state names the same folder as the record of the rules it handed over", async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on, { rules: 'none' })
+  writeRuleFiles(h)
+
+  // Act
+  await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
+  await h.clock.advance(600)
+
+  // Assert
+  const state = JSON.parse(h.readFile(`${h.bridge}/state.json`) ?? '{}') as { root?: string }
+  expect(state.root).toMatch(/^\/.+[^/]$/)
+  expect(state.root).toBe(rulesFolderOf(h))
+})
+
 // Value: protects=issue 223: a session whose Bridge comes from another version's folder than the rules it was handed
 //   (after /reload-plugins, or resumed after an update) is handed the rules of the new version before it acts, so its
 //   manual, its dw and its Bridge are one version. A reload of the same version hands nothing over again;
