@@ -7349,7 +7349,11 @@ diff_open() {
     && jq -e 'add // [] | map({path: .filename, status, previous: (.previous_filename // null), additions, deletions, patch: (.patch // null)})' \
       "$work/pages.json" > "$work/files.json" 2>/dev/null \
     || die "dw diff open: GitHub's answer is not a pull request's: nothing changed"
-  # GitHub lists 3,000 files at most, and a push between the two reads changes the list
+  # A push while the files were read: their diffs would be of another commit than the code links beside them
+  diff_gh "$work/pr-after.json" "repos/$owner/$repo/pulls/$number" || exit 1
+  [ "$(jq -c '[.head.sha, .base.sha]' "$work/pr.json")" = "$(jq -c '[.head.sha, .base.sha]' "$work/pr-after.json")" ] \
+    || die "dw diff open: the pull request changed while it was read: run the command again: nothing changed"
+  # GitHub lists 3,000 files at most
   [ "$(jq length "$work/files.json")" = "$(jq .changed_files "$work/pr.json")" ] \
     || die "dw diff open: GitHub listed $(jq length "$work/files.json") of the $(jq .changed_files "$work/pr.json") changed files: run the command again (a pull request of more than 3,000 files cannot be shown): nothing changed"
   jq -r '.[].path' "$work/files.json" > "$work/paths"

@@ -191,7 +191,11 @@ describe('Diff page', () => {
     const page = show({}, { handout: true })
     // Assert
     expect(count(page)).toBe('22')
-    expect(Array.from(page.querySelectorAll('.diff-lines'), (lines) => lines.textContent)).toHaveLength(3)
+    expect(Array.from(page.querySelectorAll('.diff-lines'), (lines) => lines.textContent)).toEqual([
+      '@@ -1,2 +1,3 @@\n-const a = 1\n+const a = 2\n+const b = 3\n',
+      '@@ -0,0 +1 @@\n+form\n',
+      '@@ -0,0 +1 @@\n+save\n',
+    ])
     expect(page.querySelector('button')).toBeNull()
   })
 })

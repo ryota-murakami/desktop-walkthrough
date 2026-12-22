@@ -23642,7 +23642,9 @@ cat > "$diff_dir/bin/gh" <<'EOF'
 shopt -s nocasematch
 case "${!#}" in
   repos/acme/shop/pulls/42) cat "$DW_CHECK_DIFF/pr.json" ;;
-  'repos/acme/shop/pulls/42/files?per_page=100') cat "$DW_CHECK_DIFF/files.json" ;;
+  # With a next.json the pull request gets a push while its files are read
+  'repos/acme/shop/pulls/42/files?per_page=100') cat "$DW_CHECK_DIFF/files.json"
+    [ ! -f "$DW_CHECK_DIFF/next.json" ] || mv "$DW_CHECK_DIFF/next.json" "$DW_CHECK_DIFF/pr.json" ;;
   *) echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 EOF
@@ -23722,16 +23724,21 @@ else fail "dw diff open with broken actions: $diff_said"; fi
 # Act
 diff_dw diff_open https://github.com/acme/shop/pull/7 --map "$diff_dir/map.json"
 diff_said="$code:$out"
-# Arrange: a push between the two reads: GitHub's list holds fewer files than the pull request says
-cp "$diff_dir/pr.json" "$diff_dir/pr.keep"; jq '.changed_files = 7' "$diff_dir/pr.keep" > "$diff_dir/pr.json"
+# Arrange: a push while the files are read, which leaves their number as it was
+cp "$diff_dir/pr.json" "$diff_dir/pr.keep"; jq '.head.sha = "89abcdef0123456789abcdef0123456789abcdef"' "$diff_dir/pr.keep" > "$diff_dir/next.json"
+# Act
+diff_dw diff_open "$diff_url" --map "$diff_dir/map.json" --exclude '**/*.spec.*'
+diff_pushed="$code:$out"
+# Arrange: GitHub's list holds fewer files than the pull request says
+jq '.changed_files = 7' "$diff_dir/pr.keep" > "$diff_dir/pr.json"
 # Act
 diff_dw diff_open "$diff_url" --map "$diff_dir/map.json" --exclude '**/*.spec.*'
 mv "$diff_dir/pr.keep" "$diff_dir/pr.json"
 # Assert
-if [[ "$diff_said" == "1:"*"GitHub answered 404"*"nothing changed"* ]] && [ "$code" = 1 ] && [[ "$out" == *"listed 6 of the 7 changed files"* ]] &&
+if [[ "$diff_said" == "1:"*"GitHub answered 404"*"nothing changed"* ]] && [[ "$diff_pushed" == "1:"*"changed while it was read"* ]] && [ "$code" = 1 ] && [[ "$out" == *"listed 6 of the 7 changed files"* ]] &&
    cmp -s "$diff_dir/before.json" "$diff_record/diff.json"; then
   pass "dw diff open keeps nothing of a pull request it could not read whole"
-else fail "dw diff open on a failed read: $diff_said | $code:$out"; fi
+else fail "dw diff open on a failed read: $diff_said | $diff_pushed | $code:$out"; fi
 
 # Value: protects=issue 228: an action's files count once they are shown, and one of an earlier action counts no second time;
 #   fails_when=the count jumps to every file, a repeated file counts twice, or the page's own numbers differ from dw's;
