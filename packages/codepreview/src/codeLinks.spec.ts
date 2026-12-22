@@ -647,6 +647,41 @@ describe('a press names its link', () => {
     }
     expect(beforeThePress).toEqual([])
     expect(atThePress).toEqual([reported])
+    // Once the 350 ms are over, the link is read again and has not changed
+    expect(posted).toEqual([reported])
+  })
+
+  // Value: protects=issue 218: a page that still scrolls between the press and the release (a scroll event reaches the
+  // page late) takes the pressed link back, and the click names it again before the HUD is asked what it opens;
+  // fails_when=the page reports the mouse-down alone: the HUD then holds no link at the click, and it opens GitHub;
+  // why_new=the spec above scrolls before the press; seam=none; no_claim=that WebKit asks after the click's message
+  // (measured: 400 of 400 clicks on macOS 26 and 27)
+  test('a click on a link that moved under the pointer after the press names that link again', () => {
+    // Arrange: the press on the second link, which a late scroll event then finds 5 px higher
+    vi.useFakeTimers()
+    const { anchors } = drawPage(TWO_CODE_LINKS_AND_A_PULL)
+    startCodeLinks(post)
+    const link = anchors[1]
+    press(link, 310, 350)
+    document.elementFromPoint = () => link ?? null
+    if (link) link.getClientRects = () => [new DOMRect(300, 335, 60, 20)] as unknown as DOMRectList
+    dispatchEvent(new Event('scroll'))
+    const afterTheScroll = posted.at(-1)
+    posted = []
+
+    // Act
+    link?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 310, clientY: 350 }))
+
+    // Assert
+    expect(afterTheScroll).toEqual({ type: 'codeLink', href: null })
+    expect(posted).toEqual([
+      {
+        type: 'codeLink',
+        href: 'https://github.com/acme/shop/blob/main/src/b.ts#L2-L4',
+        rect: [300, 335, 60, 20],
+        pressed: true,
+      },
+    ])
   })
 
   // Value: protects=a press on a link the HUD was told of already is told again: the HUD has to hear the press itself

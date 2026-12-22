@@ -1185,7 +1185,7 @@ function isCodeLinkHref(href) {
  *
  * @param post - Sends a message to the HUD: `{type: 'codeLink', href, rect: [left, top, width, height]}`
  *   (plus `values` and `source` when the page declared `@` values for that address) when the link
- *   or its box changed, the same with `pressed: true` at every press on a code link, and
+ *   or its box changed, the same with `pressed: true` at every press on a code link and at the click, and
  *   `{type: 'codeLink', href: null}` when the pointer left the last one.
  * @param valuesByAddress - Optional `Map<address, { values, source }>` from {@link drawValues}.
  * @returns `at(x, y)`: the pointer is at that point of the viewport; `at()`: it is gone.
@@ -1266,14 +1266,17 @@ function startCodeLinks(post, valuesByAddress) {
     else if (focused) reportLink(focused, focused.getBoundingClientRect());
   }
 
-  // The press a click starts with: the link of the element that was pressed, so that a press by VoiceOver,
-  // which has no place on the page, counts too
-  addEventListener('mousedown', event => {
+  // The press a click starts with, and the click itself: the link of the element that was pressed, so that a press by
+  // VoiceOver, which has no place on the page, counts too. The click is told as well: a page that still scrolls after the
+  // press takes the pressed link back (below), and WebKit asks what the click opens right after this event
+  const tellPress = event => {
     const link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
     if (!link || !isCodeLinkHref(link.getAttribute('href'))) return;
     place = { x: event.clientX, y: event.clientY };
     reportLink(link, boxAt(link, place.x, place.y), true);
-  }, { capture: true, passive: true });
+  };
+  addEventListener('mousedown', tellPress, { capture: true, passive: true });
+  addEventListener('click', tellPress, { capture: true, passive: true });
 
   // Keyboard or VoiceOver focus on a code link reports it without needing a pointer
   addEventListener('focusin', event => {
