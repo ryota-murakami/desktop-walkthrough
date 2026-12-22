@@ -21,6 +21,7 @@ extension PreviewCheck {
         clicksALinkNoMoveReported()
         opensTheFileOfTheSurfaceClicked()
         opensTheWorktreesFileThroughDwsRows()
+        saysWhenTheFileIsGoneOrUnreadable()
     }
 
     // MARK: a click handed to a page
@@ -63,8 +64,10 @@ extension PreviewCheck {
     /// (`CodePreviews.mouseDown`), before the page hears the press.
     ///
     /// @param place - In CSS px of the page's view.
+    /// @param endsWithNotice - True when the Status bar's line is all the click is to leave: the wait ends with it, as it is
+    ///   gone 4 s later. The case forgets an earlier line first ({@link PreviewCheck.forgetNotice}).
     /// @returns What the HUD did within 5 s, and in the moment after it did the first thing.
-    private func click(at place: CGPoint, in web: WKWebView) -> ClickResult {
+    private func click(at place: CGPoint, in web: WKWebView, endsWithNotice: Bool = false) -> ClickResult {
         let before = [launched.count, explainerOpened.count, noteOpened.count, opened.count]
         let box = web.convert(web.bounds, to: nil)
         let location = NSPoint(x: box.minX + place.x * web.pageZoom, y: box.maxY - place.y * web.pageZoom)
@@ -79,7 +82,10 @@ extension PreviewCheck {
         hand(.leftMouseDown)
         holdButton(false)
         hand(.leftMouseUp)
-        reach(within: 5) { [self.launched.count, self.explainerOpened.count, self.noteOpened.count, self.opened.count] != before }
+        reach(within: 5) {
+            [self.launched.count, self.explainerOpened.count, self.noteOpened.count, self.opened.count] != before
+                || (endsWithNotice && self.hud.notePopup.noticeLine() != nil)
+        }
         spin(0.2)
         return ClickResult(editors: Array(launched.dropFirst(before[0])), page: explainerOpened.dropFirst(before[1]).map(\.absoluteString),
                            note: noteOpened.dropFirst(before[2]).map(\.absoluteString), header: opened.dropFirst(before[3]).map(\.absoluteString))
@@ -455,6 +461,72 @@ extension PreviewCheck {
             expect.equal(wordAfterwards, "手元のファイルは、リンクのコミットと内容が違います", "the Status bar's line for the clone's version of shared.ts")
             expect.equal(buttonsBeforeTheRow, 0, "editor buttons of the open preview before dw wrote the worktree's row")
             expect.equal(buttonsWithTheRow, ["PhpStorm で開く"], "editor buttons of the same preview with the row")
+        }
+    }
+
+    private func saysWhenTheFileIsGoneOrUnreadable() {
+        // Value: protects=issue 217: a press on an editor button whose file went away while the preview was open says that the
+        //   editor did not open, and starts none; a click then finds no file and opens GitHub, as for any link without one; a
+        //   click on a link whose --local file is there and cannot be read says that the editor did not open, starts none and
+        //   opens no link: its row decides alone;
+        //   fails_when=the launcher is started with a file that is gone or unreadable (the editor then shows an empty new
+        //   file or an error of its own), a press or a click does nothing and says nothing, or a press opens the browser;
+        //   why_new=W68 holds a launcher that answers false and rows that do not match; no case took the file away;
+        //   seam=the file is removed, and later made unreadable (mode 000), between the hover and the press or the click; the
+        //   launcher and the openers only record (hold); PhpStorm alone runs;
+        //   no_claim=a file that goes between the check and the launcher's start
+        report.test("W75", "a press on an editor button whose file is gone says that the editor did not open, and a click then opens GitHub; a --local file that cannot be read says so at a click") { expect in
+            // Arrange
+            startOver()
+            _ = showPage(1)
+            let table = "\(explainDir)/code/local.tsv"
+            let stopPhpStorm = letPhpStormRun()
+            let text = boardMoved(by: 3)
+            let file = give(text, as: "Board-that-goes.tsx", for: [Fixture.board])
+            defer {
+                stopPhpStorm()
+                try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file)
+                for path in [table, file] { try? FileManager.default.removeItem(atPath: path) }
+                forgetNotice()
+                startOver()
+            }
+            /// What a press on the first editor button of a preview did, once the Status bar has a line for it
+            func press(_ panel: CodePreviewPanel?) -> ClickResult {
+                let before = [launched.count, explainerOpened.count, noteOpened.count, opened.count]
+                (panel?.editorRow.arrangedSubviews.first as? NSButton)?.performClick(nil)
+                reach(within: 5) { self.hud.notePopup.noticeLine() != nil }
+                spin(0.2)
+                return ClickResult(editors: Array(launched.dropFirst(before[0])), page: explainerOpened.dropFirst(before[1]).map(\.absoluteString),
+                                   note: noteOpened.dropFirst(before[2]).map(\.absoluteString), header: opened.dropFirst(before[3]).map(\.absoluteString))
+            }
+
+            // Act: the file goes while its preview is open; a press on the button, then a click on the link
+            forgetNotice()
+            let panel = hover(Fixture.board)
+            let buttons = panel?.editorRow.arrangedSubviews.count
+            try? FileManager.default.removeItem(atPath: file)
+            let pressed = press(panel)
+            let wordAfterPress = hud.notePopup.noticeLine()
+            forgetNotice()
+            let clicked = click(Fixture.board, in: pageView)
+            let wordAfterClick = hud.notePopup.noticeLine()
+            // Act: the file is back and cannot be read; a click on the link
+            startOver()
+            _ = give(text, as: "Board-that-goes.tsx", for: [Fixture.board])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file)
+            forgetNotice()
+            let place = pageView.flatMap { middle(of: Fixture.board.href, in: $0) }
+            let unreadable = place.flatMap { place in pageView.map { click(at: place, in: $0, endsWithNotice: true) } }
+            let wordForUnreadable = hud.notePopup.noticeLine()
+
+            // Assert
+            expect.equal(buttons, 1, "editor buttons of the preview while the file was there")
+            expect.equal(pressed, ClickResult(), "what a press on the button did once the file was gone: no editor, no link")
+            expect.equal(wordAfterPress, "PhpStorm で開けませんでした", "the Status bar's line for that press")
+            expect.equal(clicked, ClickResult(page: [url(Fixture.board)]), "what a click on the link did then")
+            expect.equal(wordAfterClick, nil, "the Status bar's line for that click")
+            expect.equal(unreadable, ClickResult(), "what a click did for a --local file that cannot be read: no editor, no link")
+            expect.equal(wordForUnreadable, "PhpStorm で開けませんでした", "the Status bar's line for that click")
         }
     }
 }
