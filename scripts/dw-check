@@ -10400,6 +10400,9 @@ export class Cart {
   }
 }
 TSX
+  # A component that is a function, and one with a type of its name
+  printf 'export default function OrderPage({ id }: { id: string }) {\n  return null\n}\n' > "$ws/shop/src/ui/OrderPage.tsx"
+  printf 'export function OrderLine(line: OrderLine) {\n  return null\n}\n\nexport type OrderLine = { id: string }\n' > "$ws/shop/src/ui/OrderLine.tsx"
   printf "describe('the cart', () => {\n})\n" > "$ws/shop/src/ui/Cart.spec.ts"
   printf 'struct OrderView: View {\n    var body: some View {\n        OrderRow(order) {\n        }\n    }\n}\n' > "$ws/shop/src/ui/OrderView.swift"
   printf 'extension OrderView {\n    func title() -> String { "" }\n}\n' > "$ws/shop/src/ui/OrderTitle.swift"
@@ -10414,7 +10417,7 @@ TSX
 
   # Value: protects=issue 203: dw note says which names of the text stand as plain inline code though the repository of its
   #   code links declares them, each once and as the link to write: a method by its name, with its class or through a variable, a
-  #   component, a value of a type, a method an extension adds in another file, a file, a file with its lines, also a name that
+  #   component (a const or a function; with a type of its name, the type), a value of a type, a method an extension adds in another file, a file, a file with its lines, also a name that
   #   is a link elsewhere in the text; a name several places declare gets the one in its class, or in a file the text links, else
   #   their number; of several linked commits the first that declares a name gives it. Not named: a framework's class, its
   #   method though a class here has one of that name, a function that is only called here, a product, a class only a text or a
@@ -10429,6 +10432,7 @@ TSX
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4) builds its rows in \`rows()\` and hands them to \`XlsxWriter::write()\`.
 \`OrderExport\` calls \`authorize()\` first and \`\$writer->write()\` last; \`OrderExport\` ends at \`OrderStatus::Paid\`.
 The page has \`OrderForm()\`, \`total()\`, \`OrderView()\` and \`OrderView.title()\`; \`XlsxWriter::authorize()\` is asked too.
+\`OrderPage\` shows each \`OrderLine\`.
 Files: \`XlsxWriter.php\`, \`src/ui/OrderForm.tsx:3-5\`, \`index.ts\`.
 
 None: \`RuntimeException\`, \`Gate::authorize()\`, \`OrderStatus::Gone\`, \`OrderRow()\`, \`describe()\`, \`PhpStorm\`, \`LegacyExport\`,
@@ -10451,7 +10455,7 @@ NAMES_TEXT
     "$commit" "$base" "$(gitx -C "$ws/shop" commit-tree "$at^{tree}" -p "$at" -m later)" > "$cw/again.md"
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/again.md"
   again="$code $(names_said)"
-  expected="0 note: 14 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
+  expected="0 note: 16 names of acme/shop are plain inline code, not code links. Show the text again with each as a link:
 [\`rows()\`]($base/src/Export/OrderExport.php#L6)
 [\`XlsxWriter::write()\`]($base/src/Xlsx/XlsxWriter.php#L6)
 [\`OrderExport\`]($base/src/Export/OrderExport.php#L4)
@@ -10463,6 +10467,8 @@ NAMES_TEXT
 [\`OrderView()\`]($base/src/ui/OrderView.swift#L1)
 [\`OrderView.title()\`]($base/src/ui/OrderTitle.swift#L2)
 [\`XlsxWriter::authorize()\`]($base/src/Xlsx/XlsxWriter.php#L10)
+[\`OrderPage\`]($base/src/ui/OrderPage.tsx#L1)
+[\`OrderLine\`]($base/src/ui/OrderLine.tsx#L5)
 [\`XlsxWriter.php\`]($base/src/Xlsx/XlsxWriter.php)
 [\`src/ui/OrderForm.tsx:3-5\`]($base/src/ui/OrderForm.tsx#L3-L5)
 \`index.ts\`: 2 files have this name"
