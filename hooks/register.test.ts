@@ -638,7 +638,7 @@ async function setupBridgeHarness(
     conversation.push({
       uuid: 'row-given',
       name: 'desktop-walkthrough.rules',
-      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}.`,
+      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}. They are in force now.`,
       isWaiting: rules === 'handed',
     })
     if (rules === 'in force') conversation.push({ uuid: 'reply-given', text: 'a reply', isWaiting: false })
@@ -5547,7 +5547,7 @@ test('a Bridge of another version hands its own rules over, a reloaded one of th
 //   version's message as the last one in the conversation, and the agent is handed this version's rules again;
 //   fails_when=the other message, which has the same name, passes for this version's, or this version's own message from
 //   before the other one does (a version that was left and came back), so the agent goes on with the other manual and dw
-//   under this Bridge; why_new=the rewind of the case below leaves no message at all;
+//   under this Bridge, also when the other folder's name begins with this one's and a dot; why_new=the rewind of the case below leaves no message at all;
 //   seam=the Bridge's own turn.start hook; the conversation the Bridge asks about its row is the test's bottom hook;
 //   no_claim=that the engine leaves a cut row out of that read (its documentation says so)
 test("after a rewind another version's rules in the conversation do not pass for this version's", async ($, on) => {
@@ -5561,13 +5561,13 @@ test("after a rewind another version's rules in the conversation do not pass for
     {
       uuid: 'row-of-the-first-time',
       name: 'desktop-walkthrough.rules',
-      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}.`,
+      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}. They are in force now.`,
       isWaiting: false,
     },
     {
-      uuid: 'row-of-0.21.1',
+      uuid: 'row-of-another-version',
       name: 'desktop-walkthrough.rules',
-      text: '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /cache/desktop-walkthrough/0.21.1.',
+      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}.v2. They are in force now.`,
       isWaiting: false,
     },
     { uuid: 'reply-1', text: 'a reply', isWaiting: false },
@@ -5970,7 +5970,7 @@ test('a conversation that lost the rules is handed them again when its next turn
 
 // Value: protects=issue 101: a message the engine stored under a new id (it does so for a row sent after a restart)
 //   is found again by its name, so a session that was restarted while its rules waited neither stays held for
-//   ever nor gets the rules twice;
+//   ever nor gets the rules twice, also when an earlier version's message stands before it (issue 223);
 //   fails_when=the Bridge trusts the id of its append alone: the read by that id is refused, the row counts as
 //   lost and the rules are appended again, or the commands stay refused;
 //   seam=the Bridge's own tool.call hook; the test's conversation holds the named row under another id than the
@@ -5982,9 +5982,15 @@ test('a rules message the engine stored under a new id is found by its name, and
   h.conversation.length = 0
   h.conversation.push(
     {
+      uuid: 'row-of-an-earlier-version',
+      name: 'desktop-walkthrough.rules',
+      text: '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /cache/desktop-walkthrough/0.21.1. They are in force now.',
+      isWaiting: false,
+    },
+    {
       uuid: 'row-after-restart',
       name: 'desktop-walkthrough.rules',
-      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}.`,
+      text: `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${PLUGIN_FOLDER}. They are in force now.`,
       isWaiting: false,
     },
     { uuid: 'reply-1', text: 'a reply', isWaiting: false },

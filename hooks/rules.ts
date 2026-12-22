@@ -71,13 +71,14 @@ export interface RulesRecord {
  * {@link rulesMessage} and by rulesRecord.ts, when it looks the row up by its name.
  *
  * @param pluginRoot - The plugin's folder, absolute.
- * @returns The first sentence of the message.
+ * @returns The first two sentences of the message: the words after the folder tell `/p/demo` from `/p/demo.v2`.
  *
  * @example
- * rulesMessageStart('/p/0.21.2') // => '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /p/0.21.2.'
+ * rulesMessageStart('/p/0.21.2')
+ * // => '[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in /p/0.21.2. They are in force now.'
  */
 export function rulesMessageStart(pluginRoot: string): string {
-  return `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${pluginRoot}.`
+  return `[desktop-walkthrough] The rules of this walkthrough, handed to you by the plugin in ${pluginRoot}. They are in force now.`
 }
 
 /** After this many failed hand-overs in a row the commands that act are run again, with {@link rulesFailedLine}. */
@@ -174,7 +175,7 @@ export function rulesMessage(texts: readonly RuleText[], pluginRoot: string): Ru
     missing.length === 0
       ? 'Every rule file is in this message: read none of them again.'
       : `${missing.length} rule ${missing.length === 1 ? 'file' : 'files'} could not be read and ${missing.length === 1 ? 'is' : 'are'} named below as missing (${missing.join(', ')}); every other rule file is in this message: read none of those again.`
-  parts.unshift(`${rulesMessageStart(pluginRoot)} They are in force now. ${holds}`)
+  parts.unshift(`${rulesMessageStart(pluginRoot)} ${holds}`)
   return { text: parts.join('\n\n'), files, missing }
 }
 

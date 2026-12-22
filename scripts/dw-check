@@ -21103,7 +21103,7 @@ fi
 # Value: protects=issue 101: the manual's evaluation gives its model what a walkthrough's agent has: the rules
 #   message built from the copy's own list by its own hooks/rules.ts, with the copy's folder where the Bridge names the
 #   plugin's (issue 223), and no tool; for a question about what happens before dw start, SKILL.md alone;
-#   fails_when=a question misses a rule file, the message names no folder or leaves the variable for it, a question
+#   fails_when=a question misses a rule file, the message names no folder, either text leaves the variable for it, a question
 #   marked before_start is given the rule files, the model is given tools to read files with, the result file
 #   does not say how the model was given the manual, or a claude that ends without reading its input ends the whole
 #   run with nothing saved (the write into its closed pipe is an error nobody took);
@@ -21139,7 +21139,8 @@ EOF
     if grep -q 'RULE-FOR-CLAUDE' "$file"; then got="$got claude"; fi
     if grep -q '^# The manual' "$file"; then got="$got manual"; fi
     if grep -q '^===== ' "$file"; then got="$got rule-files"; fi
-    if grep -qF "by the plugin in $handed/skill." "$file" && grep -qxF "\`DW\` is \`$handed/skill/scripts/dw\`" "$file"; then got="$got its-folder"; fi
+    if grep -qF "by the plugin in $handed/skill." "$file"; then got="$got its-folder"; fi
+    if grep -qxF "\`DW\` is \`$handed/skill/scripts/dw\`" "$file"; then got="$got its-dw"; fi
     # --tools is followed by an empty argument when the model gets no tool
     got="$got $(awk '/^ARG:--tools$/ { getline; print ($0 == "ARG:" ? "no-tools" : "tools") }' "$file")"
     printf '%s' "${got# }"
@@ -21159,7 +21160,7 @@ EOF
   # Assert
   if [ "$handed_run" = "1/1	a-claude
 1/1	c-before
-exit 0" ] && [ "$handed_given" = "claude manual rule-files its-folder no-tools | manual no-tools" ] \
+exit 0" ] && [ "$handed_given" = "claude manual rule-files its-folder its-dw no-tools | manual its-dw no-tools" ] \
     && [ "$handed_mode" = handed ] && [ "$handed_deaf" = "1/1	a-claude
 exit 0" ] && [ "$handed_deaf_answer" = "[claude exited 7]" ]; then
     pass "skill-eval.mjs run gives its model the Claude Code rules message and no tool, SKILL.md alone for a question about what happens before dw start, and saves its results when a claude ends without reading"
