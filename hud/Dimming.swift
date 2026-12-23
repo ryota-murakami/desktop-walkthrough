@@ -322,7 +322,10 @@ extension HUD {
         // The user writes a question about the target
         if inputBox.surface.hasKeyboard { own.append(mirror) }
         let places = own.filter { $0.isVisible && $0.alphaValue > 0 && $0.isOnActiveSpace }.map(\.frame)
-        dimming.show([isPage ? explainer.panel.frame : shown] + places, under: dimming.tracker.covers, isPage: isPage,
+        var covers = dimming.tracker.covers
+        // The Mirror floats over the page where both stand at the right: dark as a whole, not cut in two by the page's light
+        if isPage, mirror.isVisible, mirror.alphaValue > 0, mirror.isOnActiveSpace { covers.append(mirror.frame) }
+        dimming.show([isPage ? explainer.panel.frame : shown] + places, under: covers, isPage: isPage,
                      depth: settings.value("explain.dimmingDepth"), on: screen)
     }
 }

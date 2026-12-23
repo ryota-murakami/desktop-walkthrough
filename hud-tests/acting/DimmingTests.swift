@@ -352,6 +352,15 @@ extension ActingCheck {
             hud.followSurfacesWithDimming()
             expect.equal([isDark(NSPoint(x: panel.frame.minX + 5, y: panel.frame.midY)), isDark(NSPoint(x: frame.maxX - 5, y: frame.midY))], [false, true],
                          "dark after a move and a resize, before the next refresh: the new left edge, the old right edge")
+            // The Mirror over the page's upper part
+            let mirrorFrame = hud.mirror.frame, wasShown = settings.isOn("mirror.visible")
+            settings.set("mirror.visible", 1)
+            hud.mirror.setFrame(NSRect(x: panel.frame.minX - 50, y: panel.frame.midY + 40, width: 400, height: 260), display: true)
+            _ = dimmingShows()
+            expect.equal([hud.mirror.isVisible, isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)), isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY))],
+                         [true, true, false], "the Mirror on screen, dark: where it lies over the page, the page under it")
+            hud.mirror.setFrame(mirrorFrame, display: true)
+            settings.set("mirror.visible", wasShown ? 1 : 0)
             // The switch during the card, and a card that comes with it off
             settings.set("explain.dimming", 0)
             hud.applySetting("explain.dimming")
