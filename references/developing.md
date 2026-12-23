@@ -196,6 +196,7 @@ This section and the next two are the index of the cases, and their tables of id
 | W324 | a page of its own takes the place of everything on screen | the same |
 | W325 | a press the Bridge gives up can be made again | the same |
 | W326 | a page stacked over the lit one is lit with it, and closing it leaves the page under it lit; after a click in an app the stacked page comes in front without the dark; 次へ from a stacked page to the next page stays dark | the seams of W330 |
+| W327 | Command-C on a dragged area of a diagram copies the names under it, and a drag past the diagram's lower edge gives it no scroll bar | a diagram and a drag made by script in the real page, a scratch pasteboard; the real key is tried in the VM |
 | W225 | Navigation in the Status bar | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W226 | Navigation in the Explainer panel | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W227 | Navigation in the Note | Read the live controls in `scripts/hud-acting-check --phase navigation`. |

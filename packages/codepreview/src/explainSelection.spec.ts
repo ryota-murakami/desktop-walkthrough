@@ -52,6 +52,20 @@ beforeEach(() => {
     const [left, top, width, height] = numbers(this.getAttribute('data-box'))
     return new DOMRect(left, top, width, height)
   }
+  Object.defineProperties(Element.prototype, {
+    clientWidth: {
+      configurable: true,
+      get: function (this: Element) {
+        return this.getBoundingClientRect().width
+      },
+    },
+    clientHeight: {
+      configurable: true,
+      get: function (this: Element) {
+        return this.getBoundingClientRect().height
+      },
+    },
+  })
   Object.assign(SVGElement.prototype, {
     getScreenCTM: () => null,
     getTotalLength(this: Element) {
@@ -287,7 +301,7 @@ test('a drag over two nodes of a diagram selects them and the arrow between them
 
   // Assert
   expect(posted).toEqual([
-    { type: 'selection', text: '② Cart\n③ Rule\n② Cart →「check()」→ ③ Rule' },
+    { type: 'selection', text: '② Cart\n③ Rule\n② Cart →「check()」→ ③ Rule', isArea: true },
     {
       type: 'explainSelection',
       kind: 'diagram',

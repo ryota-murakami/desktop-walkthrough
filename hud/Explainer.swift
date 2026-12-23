@@ -224,6 +224,9 @@ final class PageSelection {
     private weak var webView: WKWebView?
     /// The selected text as the page last reported it ("" = nothing is selected).
     private var text = ""
+    /// True for the names under a dragged area of a diagram: nothing is selected in the page itself, and its own Copy would
+    /// empty the pasteboard.
+    private var isArea = false
     /// False once the reader clicked anywhere else: the selection is still drawn, and Command-C
     /// belongs to the app they went to.
     private var isCurrent = false
@@ -252,6 +255,14 @@ final class PageSelection {
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The pasteboard {@link PageSelection.copy} writes to. A property so preview checks can use a scratch pasteboard.
     var pasteboard: () -> NSPasteboard = { .general }
+    /// Asks the page for its own Copy, as its context menu does it: formatted text and plain text. False when it was not
+    /// asked: it writes NSPasteboard.general alone, which a check with a scratch pasteboard must leave as it is. A property
+    /// so that a check can stand in for the page.
+    var copyInPage: (WKWebView, NSPasteboard) -> Bool = { webView, board in
+        guard board === NSPasteboard.general else { return false }
+        NSApp.sendAction(#selector(NSText.copy(_:)), to: webView, from: nil)
+        return true
+    }
 
     /// Must be created before the web view loads its first page: the report script is added to pages loaded afterwards.
     init(panel: NSPanel, webView: WKWebView) {
@@ -273,10 +284,13 @@ final class PageSelection {
     }
 
     /// The page reported its selection. A late debounced report after a click elsewhere must not reclaim Command-C.
-    func update(text reported: String) {
+    ///
+    /// @param isArea - The text is what lies under a dragged area of a diagram.
+    func update(text reported: String, isArea: Bool = false) {
         let previous = text
         let wasCurrent = isCurrent
         text = reported
+        self.isArea = isArea
         isCurrent = selectionUpdateIsCurrent(reported: reported, previous: previous, wasCurrent: wasCurrent,
                                              clickedOutsideSinceInteraction: clickedOutsideSinceInteraction)
         onChange?()
@@ -352,20 +366,15 @@ final class PageSelection {
         guard !text.isEmpty, let webView else { return }
         let board = pasteboard()
         let plain = text
-        // A scratch pasteboard in checks must not call NSText.copy(_:), which writes NSPasteboard.general
-        if board !== NSPasteboard.general {
+        func write() {
             board.clearContents()
             board.setString(plain, forType: .string)
-            return
         }
         let before = board.changeCount
-        // The page's own Copy, as its context menu does it: formatted text and plain text
-        NSApp.sendAction(#selector(NSText.copy(_:)), to: webView, from: nil)
+        guard !isArea, copyInPage(webView, board) else { return write() }
         // The page copies in its own process and may refuse a view that has no focus: the text it reported is the fallback
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            guard board.changeCount == before else { return }
-            board.clearContents()
-            board.setString(plain, forType: .string)
+            if board.changeCount == before { write() }
         }
     }
 }
@@ -1350,7 +1359,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         case "selection":
-            sheet.selection.update(text: body["text"] as? String ?? "")
+            sheet.selection.update(text: body["text"] as? String ?? "", isArea: body["isArea"] as? Bool == true)
         case "reading":
             onReading?(body)
         case "codeLink":

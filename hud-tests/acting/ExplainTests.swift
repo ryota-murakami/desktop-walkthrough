@@ -1,4 +1,4 @@
-// Acting checks of the Explain button and the stacked pages (W320 to W325, issue 239): the real Explainer with real pages
+// Acting checks of the Explain button and the stacked pages (W320 to W325 and W327, issue 239): the real Explainer with real pages
 // of explainer/page.html, whose selection the check makes by script. Real drags and presses are tried in the VM.
 import AppKit
 import WebKit
@@ -227,6 +227,38 @@ extension ActingCheck {
             expect.equal([waiting, wait], ["「部分適用」を送信中…", ""], "before and after")
             expect.equal([button(page)?.isHidden == false, said(page) == ""], [true, true], "the button")
             try? FileManager.default.removeItem(atPath: bridgeInboxFailedPath)
+        }
+
+        // Value: protects=Command-C on a dragged area of a diagram gives the names under it: the page has nothing selected, and
+        //   WebKit's own Copy then empties the pasteboard; fails_when=the page is asked to copy, or the area counts as an
+        //   ordinary selection; and a drag past the diagram's lower edge gives the diagram no scroll bar;
+        //   seam=a diagram and a drag made by script in the real page, a scratch pasteboard, a stand-in for WebKit's Copy that
+        //   does what it was seen to do in the VM; no_claim=the real key and the user's pasteboard (the VM)
+        report.test("W327", "Command-C on a dragged area of a diagram copies the names under it") { expect in
+            // Arrange
+            let page = sheets.last, board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.setString("before", forType: .string)
+            page?.selection.pasteboard = { board }
+            page?.selection.copyInPage = { _, board in board.clearContents(); return true }
+            _ = ask(page, """
+            (() => { const d = document.createElement('div'); d.className = 'diagram'; d.id = 'drawing';
+              d.innerHTML = '<svg width="300" height="120"><g class="node"><rect x="20" y="20" width="100" height="60"/><text x="40" y="50">在庫</text></g></svg>';
+              document.querySelector('#content').prepend(d); scrollTo(0, 0) })()
+            """)
+            // Act
+            let bars = ask(page, """
+            (() => { const d = document.querySelector('#drawing'), svg = d.querySelector('svg'), r = svg.getBoundingClientRect(), before = d.scrollHeight - d.clientHeight;
+              const at = (type, x, y, buttons) => svg.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons, bubbles: true, cancelable: true }));
+              at('mousedown', r.left + 5, r.top + 5, 1); at('mousemove', r.left + 150, r.bottom + 200, 1);
+              const during = d.scrollHeight - d.clientHeight; at('mouseup', r.left + 150, r.bottom + 200, 0); return [before, during] })()
+            """)
+            let shown = reach { self.button(page)?.isHidden == false }
+            page?.selection.copy()
+            spin(0.3)
+            // Assert
+            expect.equal([shown, bars == "0,0"], [true, true], "Explain beside the area; what the diagram can scroll before and during the drag: \(bars)")
+            expect.equal(board.string(forType: .string), "在庫", "the pasteboard")
         }
     }
 }

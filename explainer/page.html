@@ -1835,9 +1835,13 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
   /** The dragged area in the window, inside its diagram. */
   function areaOf({ holder, x, y }, to) {
     const own = holder.getBoundingClientRect();
+    const [left, top] = [own.left + holder.clientLeft, own.top + holder.clientTop];
+    // Not over its border or a scroll bar: the diagram would get one more scroll bar for the area
+    const right = Math.min(left + holder.clientWidth, own.right - holder.clientLeft);
+    const bottom = Math.min(top + holder.clientHeight, own.bottom - holder.clientTop);
     const within = (value, from, until) => Math.min(Math.max(value, from), until);
-    const [atX, atY] = [within(to.clientX, own.left, own.right), within(to.clientY, own.top, own.bottom)];
-    return { left: Math.min(x, atX), top: Math.min(y, atY), right: Math.max(x, atX), bottom: Math.max(y, atY) };
+    const [fromX, fromY, atX, atY] = [within(x, left, right), within(y, top, bottom), within(to.clientX, left, right), within(to.clientY, top, bottom)];
+    return { left: Math.min(fromX, atX), top: Math.min(fromY, atY), right: Math.max(fromX, atX), bottom: Math.max(fromY, atY) };
   }
 
   addEventListener('mousedown', event => {
@@ -1894,11 +1898,11 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     setTimeout(() => removeEventListener('click', swallow, { capture: true }), 0);
     const { holder, box, found, x, y } = ended;
     const [toLeft, toTop] = [event.clientX < x, event.clientY < y];
-    // Command-C copies the names of the parts: the HUD keeps the text it is told
+    // Command-C copies the names of the parts: the HUD keeps the text it is told, as the page itself has nothing to copy
     const text = [...found.parts, ...found.arrows].join('\n');
     // Nothing under it, or nothing with a name (the dot a state diagram starts with)
     if (!text) { forget(); return; }
-    post({ type: 'selection', text });
+    post({ type: 'selection', text, isArea: true });
     tell({ kind: 'diagram', text, parts: found.parts, arrows: found.arrows, heading: headingOver(holder), source: holder.dataset.source || '' }, () => {
       // The corner the drag ended at, of the area and of what is selected: the button covers none of it
       const own = box.getBoundingClientRect();
