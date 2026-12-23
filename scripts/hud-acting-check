@@ -56,7 +56,6 @@ while [ "$#" -gt 0 ]; do
         1/2|2/2) part="$1" ;;
         *) echo "hud-acting-check: --part takes 1/2 or 2/2, not \"${1:-}\"" >&2; usage >&2; exit 2 ;;
       esac
-      flags+=("--part=${1%/2}")
       shift ;;
     --no-screen|--keep) flags+=("$argument") ;;
     -h|--help) usage; exit 0 ;;
@@ -67,6 +66,7 @@ done
 if [ -n "$part" ] && [ -n "$phase" ]; then
   echo "hud-acting-check: --part and --phase each say what to run: give one of them" >&2; usage >&2; exit 2
 fi
+if [ -n "$part" ]; then flags+=("--part=${part%/2}"); fi
 cd "$(dirname "$0")/.." || exit 1
 
 # The check's last line counts the time from here, the build included

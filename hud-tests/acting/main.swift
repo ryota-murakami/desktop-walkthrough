@@ -154,9 +154,10 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
         // That it did is an event of the window server, and a wait inside this timer takes none by itself
         let gaveBack = reach {
             while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
-            return !NSApp.isActive
+            return !NSApp.isActive && NSWorkspace.shared.frontmostApplication == frontAtStart
         }
-        s4.isTrue(gaveBack, found: "this program active, started from \(frontAtStart.localizedName ?? "an app")", expected: "that app active again")
+        s4.isTrue(gaveBack, found: "\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") in front, this program active: \(NSApp.isActive)",
+                  expected: "\(frontAtStart.localizedName ?? "the app of the start") in front again")
     }
     report.record("S4", "the scratch HUD draws its bar, holds no system-wide shortcut, and runs on the system's clock", s4)
     guard drawn else { endRun() }

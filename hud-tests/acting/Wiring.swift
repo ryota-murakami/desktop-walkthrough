@@ -50,8 +50,8 @@ final class ActingCheck {
     /// Every phase, in the order they run, in the two parts that `--part` runs on a HUD each: on GitHub's runners at the
     /// same time (issue 255). A new phase goes into one of the two. The second part starts from the fixture of main.swift,
     /// so its phases read nothing that a phase of the first part left.
-    private var parts: [[() -> Void]] {
-        [
+    private var parts: (first: [() -> Void], second: [() -> Void]) {
+        (
             [phaseAtRest, phaseTakingTheMac, phaseSettings, phaseTyping, phaseStopped, phaseBarSize, phasePixels, phaseGivingBack,
              phasePreparing, phaseStopMirrorFocus, phaseMirrorDraft, phaseInputBox, phaseLatePromptAnswer, phasePromptCard, phaseNotes, phaseTimingPage,
              // It reads the border's window, which the HUD makes when the agent first acts
@@ -62,8 +62,8 @@ final class ActingCheck {
              phaseLayout,
              phaseAnswers, phaseCaption, phaseDimming, phasePageCards, phaseEnterNext, phaseExplain, phaseBorderSample,
              // Last of all: it turns Liquid Glass on and off again
-             phaseLiquidGlass],
-        ]
+             phaseLiquidGlass]
+        )
     }
 
     /// Run the whole timeline, or one part of it.
@@ -71,9 +71,7 @@ final class ActingCheck {
     /// @param part - 1 or 2 with `--part`; nil for both parts on this one HUD, one after the other.
     /// @returns Why assertions were not made (N1), or nil when everything asked for was checked.
     func run(part: Int?) -> String? {
-        for (index, phases) in parts.enumerated() where part == nil || part == index + 1 {
-            for phase in phases { phase() }
-        }
+        for phase in (part == 2 ? [] : parts.first) + (part == 1 ? [] : parts.second) { phase() }
         guard wantsCaptures, !capturesAllowed else { return nil }
         return "N1, the window server gives this process no captures: allow Screen Recording for the terminal it runs in "
             + "(System Settings, Privacy & Security, Screen & System Audio Recording), then run the check again. "

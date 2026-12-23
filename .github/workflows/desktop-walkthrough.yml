@@ -145,7 +145,7 @@ jobs:
         run: scripts/hud-acting-check --no-screen --part "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
       - name: Check Navigation on all eight HUD surfaces
-        if: matrix.part == 2 && !cancelled()
+        if: matrix.part == 1 && !cancelled()
         run: scripts/hud-acting-check --phase navigation --no-screen
 
       # A failed acting check keeps its scratch folder and names it. What the HUD under test wrote to

@@ -159,7 +159,7 @@ sections_begin() {
       usage >&2
       exit 2
     fi
-    asked=$(sections_of_shard "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" <<< "$headings")
+    asked=$(sections_of_shard "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" <<< "$headings") || exit 1
     echo "$sections_name: shard $shard: $(grep -c '' <<< "$asked") of $count sections"
     run_sections "$asked"
     exit

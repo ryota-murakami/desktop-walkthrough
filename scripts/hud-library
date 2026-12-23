@@ -18,6 +18,7 @@
 #                             all it needs in its first step, and its checks then find it there
 #        scripts/hud-library -h | --help   this text
 #
+# Without HUD_LIBRARY everything but the program goes when the call ends.
 # HUD_LIBRARY=<folder> keeps what is built there for the next call: the library, StatusHUD and every program, each in a
 # folder named after the digest of all it is built from (the names and contents of the sources, the flags, the compiler's
 # version). So a changed source, flag or compiler means another one, never an old one, and one in use is never written.
@@ -52,14 +53,14 @@ if [ -n "$keep" ]; then
   logs=$(mktemp -d) || exit 1
   trap 'rm -rf "$logs"' EXIT
   for name in "${names[@]}"; do
-    # A log each, so that no two mix
-    { "$0" -o /dev/null "$name" && echo "$name: ready after $SECONDS s" || touch "$logs/$name.failed"; } > "$logs/$name" 2>&1 &
+    # A log each, so that no two mix, and a mark for each that is there: one that never ran has none either
+    { "$0" -o /dev/null "$name" && echo "$name: ready after $SECONDS s" && touch "$logs/$name.ready"; } > "$logs/$name" 2>&1 &
   done
   wait
   status=0
   for name in "${names[@]}"; do
     cat "$logs/$name"
-    if [ -e "$logs/$name.failed" ]; then echo "hud-library: $name did not build" >&2; status=1; fi
+    if [ ! -e "$logs/$name.ready" ]; then echo "hud-library: $name did not build" >&2; status=1; fi
   done
   exit "$status"
 fi
@@ -90,6 +91,10 @@ esac
 compiler=$(swiftc --version 2>/dev/null)
 [ -n "$compiler" ] || failed "swiftc --version says nothing"
 library_flags=("${HUD_SWIFTC_FLAGS[@]}" -enable-testing -parse-as-library -module-name StatusHUD)
+# Unoptimised (the last flag of the two counts): the HUD a check looks at is the optimised library
+program_flags=("${HUD_SWIFTC_FLAGS[@]}" -Onone ${defines[@]+"${defines[@]}"} -module-name Check)
+# The key of the library, once it is there: a program is built against that one, whatever hud/*.swift holds by then
+library=""
 
 # The key of WHAT (library, StatusHUD or a check's name): its name and the digest of all it is built from. Status 1 when a
 # part of that cannot be read
@@ -98,7 +103,7 @@ key() { # WHAT
   case "$1" in
     library) digest=$(swift_sources_digest "$hud" "${library_flags[@]}" "$compiler") ;;
     StatusHUD) digest=$(swift_sources_digest "$hud" "${HUD_SWIFTC_FLAGS[@]}" "$compiler") ;;
-    *) digest=$({ key library && printf '%s\n' ${defines[@]+"${defines[@]}"} && md5 -r "${sources[@]}"; } | md5 -q) ;;
+    *) digest=$({ printf '%s\n' "$library" "${program_flags[@]}" && md5 -r "${sources[@]}"; } | md5 -q) ;;
   esac || return 1
   [ -n "$digest" ] && printf '%s-%s\n' "$1" "$digest"
 }
@@ -113,10 +118,8 @@ make_library() { # FOLDER
     -emit-library -static "${hud_sources[@]}" -o "$1/libStatusHUD.a"
 }
 make_status_hud() { swiftc "${HUD_SWIFTC_FLAGS[@]}" "$hud"/*.swift -o "$1/program"; } # FOLDER
-# Unoptimised (the last flag of the two counts): the HUD a check looks at is the optimised library
 make_program() { # FOLDER
-  swiftc "${HUD_SWIFTC_FLAGS[@]}" -Onone ${defines[@]+"${defines[@]}"} -module-name Check -I "$store/$library" "${sources[@]}" \
-    "$store/$library/libStatusHUD.a" -o "$1/program"
+  swiftc "${program_flags[@]}" -I "$store/$library" "${sources[@]}" "$store/$library/libStatusHUD.a" -o "$1/program"
 }
 
 # Have MAKE build WHAT into $store/<its key>, unless it is there. It is built in a folder beside its place and renamed, so
@@ -131,16 +134,21 @@ kept_or_made() { # WHAT MAKE
       && perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 1; flock($held, LOCK_EX) or exit 1' \
       || failed "the lock $store/$kept.lock could not be taken"
     [ ! -d "$store/$kept" ] || exit 0
-    part="$store/$kept.part.$$"
+    # Under the lock nobody else has this folder: what a killed build left there goes first
+    part="$store/$kept.part"
     trap 'rm -rf "$part"' EXIT
-    mkdir "$part" && "$2" "$part" || exit 1
+    rm -rf "$part" && mkdir "$part" && "$2" "$part" || exit 1
     # Under this key it would be taken for what the sources held before
     [ "$(key "$1")" = "$kept" ] || failed "a source of $1 changed while it was built: run it again"
     mv "$part" "$store/$kept"
   ) || exit 1
 }
 
-store="${HUD_LIBRARY:-$program.library}"
+store="${HUD_LIBRARY:-}"
+if [ -z "$store" ]; then
+  store=$(mktemp -d) || exit 1
+  trap 'rm -rf "$store"' EXIT
+fi
 if [ "$name" = StatusHUD ]; then
   kept_or_made StatusHUD make_status_hud
 else
@@ -149,4 +157,3 @@ else
   kept_or_made "$name" make_program
 fi
 cp "$store/$kept/program" "$program" || exit 1
-[ -n "${HUD_LIBRARY:-}" ] || rm -rf "$store"
