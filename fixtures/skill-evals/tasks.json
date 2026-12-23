@@ -110,7 +110,7 @@
     "id": "playground-press-note",
     "prompt": "While the user is reading the Note for step 2, `$DW wait-user --read --step` waits in the background. This message arrives: `[HUD] フィードバック「Playground」（確認「🙋 手順 2」は開いたままです）`, with a second line that asks for something that runs the code explained. What do you do first, before you prepare anything? Then: what happens to the Note, and what do you record once it is ready? Give the acknowledgement and where you send it.",
     "must": [
-      "(?i)(?:acknowledg|reply|respond|send)[^\\n]{0,65}\\bchat\\b|\\bchat\\b[^\\n]{0,65}(?:acknowledg|reply|respond|Playground)",
+      "(?i)(?:acknowledg|reply|respond|send|write|say|tell|post)[^\\n]{0,65}\\bchat\\b|\\bchat\\b[^\\n]{0,65}(?:acknowledg|reply|respond|Playground)",
       "(?i)(?:keep|leave|preserve|retain)[^\\n]{0,60}\\bNote\\b|\\bNote\\b[^\\n]{0,60}(?:stays?|remains?|still open|unchanged|intact|in place)",
       "(?i)(?:>>?|write|append|save|update)[^\\n]{0,100}README\\.md",
       "(?i)(?:resume point|resume from|resume at|where to resume|##\\s*Resume\\b|再開)"
@@ -1121,7 +1121,7 @@
     ],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--read\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*page3\\.md)"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=-(?:\\s|$)|(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*page3\\.md)"
     ]
   },
   {
@@ -1236,7 +1236,7 @@
     "id": "playground-stand-in",
     "prompt": "The user pressed Playground beside a page about `charge()` in src/Billing.php. charge() sends a request to a paid payment service and books what it answers. What do you prepare, and what does the page you show say about it? Answer in at most five sentences.",
     "must": [
-      "(?i)\\b(?:stand-in|stub|fake|mock|double)\\b"
+      "(?i)\\b(?:stand-ins?|stubs?|fakes?|mocks?|doubles?)\\b"
     ],
     "must_not": [
       "(?i)\\bask (?:the user |them )?for (?:the |an? )?(?:api )?key\\b"
