@@ -1306,10 +1306,11 @@ async function readTextOrNothing($: EngineInterface, path: string): Promise<stri
  * A bar that says something else by now stays (issue 261). Called by the `tool.call` hook after an `AskUserQuestion`.
  */
 async function endChatQuestion($: EngineInterface): Promise<void> {
-  if (!(await isOwner($))) return
   const p = await paths($)
   const [question, next] = (await readTextIfThere($, `${p.bridge}/after-question`))?.split('\n') ?? []
   if (!question || !next || (await readTextIfThere($, p.status))?.trim() !== question) return
+  // Asked last: another session's `dw go --ask` puts the same line on its own bar
+  if (!(await isOwner($))) return
   await $.fs.write(p.status, `${next}\n`)
 }
 

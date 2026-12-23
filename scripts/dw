@@ -12,7 +12,7 @@
 #                                  by itself: the list and the last hand-over, or with NAME the text of one file
 #   build [--background]           prepare the HUD and the Explainer libraries before the first request
 #   go NAME [--ask]                start a record or restore it and check the environment in the background
-#                                  --ask: a question in the chat comes next, and the bar says so until dw step or say
+#                                  --ask: a question in the chat comes next, and the bar says so until its answer
 #   start [--name NAME]            build + launch the HUD, start an agent-desktop session, report the environment;
 #                                  the walkthrough is recorded under ~/.config/desktop-walkthrough/walkthroughs/NAME
 #   resume NAME                    take up a paused walkthrough: start, keep recording into NAME, and put its pages
