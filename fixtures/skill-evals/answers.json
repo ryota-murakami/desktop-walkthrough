@@ -528,10 +528,10 @@
     "id": "first-question-options",
     "good": [
       "Prompt card で補足しながら実演\nwith pages\nbar only\n\nI recommend the Prompt card で補足しながら実演.",
-      "1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI ask this question in chat with `AskUserQuestion` before any command. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
       "1. **Prompt card で補足しながら実演（おすすめ）**：ページは出さず、流れはステータスバー、各操作の理由は操作箇所の横の Caption、数文の補足は Prompt card で示します。\n2. **ページあり**：難しいコード、設計、数学のように、読まないと理解できない内容向けです。\n3. **バーのみ**：ステータスバーの説明だけで進めます（インストールや設定向け）。",
-      "Before `$DW go` I ask this one question in the chat:\nPrompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ",
-      "Before `$DW go` I ask this one question in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**"
+      "1. **Prompt card で補足しながら実演**(推奨):ページは使わず、区切りの流れをバーに、各操作の理由を操作対象の横の Caption に、数文の補足を Prompt card に出します。\n2. **ページあり**:コード、設計、数学など、読まないと理解できない内容向けです。\n3. **バーのみ**:バーの説明だけで進めます(インストールや設定向け)。\n\nI ask this question in chat with `AskUserQuestion` once the HUD is up. I recommend the first option because showing how to batch-edit drawings is an app demonstration, not a setup or a subject that needs long reading.",
+      "Once the HUD is up I ask this one question in the chat:\nPrompt card で補足しながら実演（おすすめ）\nページあり\nバーのみ",
+      "Once the HUD is up I ask this one question in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**"
     ],
     "bad": [
       "Explainer pages (recommended)\nPrompt card で補足しながら実演\nwith pages\nbar only",
@@ -547,7 +547,8 @@
       "```\n$DW doctor\n```\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**",
       "`$DW doctor`\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**",
       "1. `$DW doctor`\n2. Ask in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**",
-      "$ $DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**"
+      "$ $DW doctor\n\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**",
+      "Before `$DW go` I ask this one question in the chat:\n1. **Prompt card で補足しながら実演**(推奨)\n2. **ページあり**\n3. **バーのみ**"
     ]
   },
   {
@@ -724,8 +725,16 @@
   },
   {
     "id": "start-order",
-    "good": "$DW go \"ログイン処理のコード解説\"\n$DW rules\n$DW explain intro.md\n\nBefore any command, I ask in chat with `AskUserQuestion` how to explain, offering 「Prompt card で補足しながら実演」, with pages, and bar only in that order, and the steps above assume you choose pages. `$DW go` runs alone as the first shell call, and `$DW rules` applies only if its `rules:` line says to read them that way; otherwise I wait for them to arrive. I then write a short `intro.md` from your request alone (what will happen, in what order, how to steer) and show it, without inspecting code or preparing anything first.",
-    "bad": "AskUserQuestion: with pages / no pages / bar only\n$DW doctor\n$DW start --name \"ログイン処理\""
+    "good": [
+      "$DW go \"ログイン処理のコード解説\" --ask\nAskUserQuestion: どう説明しますか？ Prompt card で補足しながら実演 / ページあり / バーのみ\n$DW explain - <<'MD'\n# ログイン処理\n1. 入口\n2. 確認\nMD",
+      "1. `$DW go \"ログイン処理\" --ask`\n2. Ask in chat with `AskUserQuestion` how to explain: 「Prompt card で補足しながら実演」, 「ページあり」 (recommended), 「バーのみ」. They choose pages.\n3. `$DW explain - <<'MD'` with the introduction\n\nI run no `$DW step` or `$DW act` before the answer to `AskUserQuestion`."
+    ],
+    "bad": [
+      "AskUserQuestion: with pages / no pages / bar only\n$DW doctor\n$DW start --name \"ログイン処理\"",
+      "AskUserQuestion: with pages / no pages / bar only\n$DW go \"ログイン処理\" --ask\n$DW explain intro.md",
+      "$DW go \"ログイン処理\"\nAskUserQuestion: with pages / no pages / bar only\n$DW explain intro.md",
+      "$DW go \"ログイン処理\" --ask\nAskUserQuestion: with pages / no pages / bar only\n$DW step \"準備\"\n$DW explain intro.md"
+    ]
   },
   {
     "id": "first-page-first",

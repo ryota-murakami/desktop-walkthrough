@@ -22,6 +22,7 @@ import {
   dropTimingPrompt,
   isSkillCommand,
   forgetTimingReply,
+  noteTimingQuestion,
   noteTimingTool,
   noteTimingTurnEnd,
   noteTimingTurnStart,
@@ -1982,7 +1983,15 @@ export const register: Register = on => {
       const toolClass = classifyTool(e.tool, input)
       if (toolClass !== undefined && (await isHudAlive($))) await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
     }
-    const result = await next(e)
+    // For dw timing: the user's own time over a question in the chat (issue 261)
+    const asks = e.tool === 'AskUserQuestion' && e.agentId === undefined
+    if (asks) noteTimingQuestion($, 'question.asked')
+    let result
+    try {
+      result = await next(e)
+    } finally {
+      if (asks) noteTimingQuestion($, 'question.answered')
+    }
     // The call that ran `dw start` or `dw resume` made this session the owner: its rules follow it at once, so the
     // model's next request has them (no other call is looked at: this hook runs in every session). A walkthrough
     // that begins counts its failed hand-overs from none: what stood in the way may be repaired by now
