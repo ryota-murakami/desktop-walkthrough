@@ -256,7 +256,8 @@ extension HUD {
         rememberSent(ExplainRule.label, inboxText: text, inboxEnd: lineEnd, at: sentAt)
         appendJournal("💬 \(ExplainRule.label)「\(selection.inOneLine(60))」（解説 \(page)）")
         sounds.play("tick")
-        let request = ExplainRequest(id: id, label: selection.inOneLine(24), inboxEnd: lineEnd, at: sentAt)
+        let request = ExplainRequest(id: id, label: selection.inOneLine(24), page: page, newest: explainer.pages.map(\.n).max() ?? 0,
+                                     inboxEnd: lineEnd, at: sentAt)
         explainRequests.append(request)
         // Its refresh shows the request at the panel's foot
         notePending(ExplainRule.label, route: .message, at: sentAt)
@@ -273,7 +274,7 @@ extension HUD {
                 var request = request
                 let taken = BridgeAckRule.matches(ackData: ack?.data, ackMtime: ack?.mtime, since: request.at, through: request.inboxEnd)
                 let isOver = request.look(.init(now: Date(), isTaken: taken, isBusy: modBusy,
-                                                isAnswered: explainer.hasAnswer(to: request.id), isStopped: isStopped))
+                                                isAnswered: request.isAnswered(by: explainer.pages), isStopped: isStopped))
                 return isOver ? nil : request
             }
         }

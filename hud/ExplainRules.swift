@@ -235,6 +235,9 @@ struct ExplainRequest: Equatable {
     let id: String
     /// The selection in a few characters.
     let label: String
+    /// The page the selection is on, and the newest page there was at the press.
+    let page: Int
+    let newest: Int
     /// Where the message's line ends in the inbox.
     let inboxEnd: Int
     let at: Date
@@ -243,11 +246,19 @@ struct ExplainRequest: Equatable {
     private var sawBusy = false
     private var idleSince: Date?
 
-    init(id: String, label: String, inboxEnd: Int, at: Date) {
+    init(id: String, label: String, page: Int, newest: Int, inboxEnd: Int, at: Date) {
         self.id = id
         self.label = label
+        self.page = page
+        self.newest = newest
         self.inboxEnd = inboxEnd
         self.at = at
+    }
+
+    /// Whether the panel lists the page that answers it: one that names the selection, or a newer one about the same page
+    /// that names none (`dw explain --over 4`).
+    func isAnswered(by pages: [ExplainPage]) -> Bool {
+        pages.contains { $0.selection == id || ($0.selection.isEmpty && $0.over == page && $0.n > newest) }
     }
 
     /// What the button and the panel's foot say.

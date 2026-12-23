@@ -4331,9 +4331,9 @@ explain_progress() {
   local file="$EXPLAIN/progress.json" index="$EXPLAIN/index.json"
   [ -f "$file" ] || { echo "reading: nothing marked yet"; return 0; }
   [ -f "$index" ] || index=/dev/null
-  jq -r --slurpfile index "$index" '
+  jq -r --arg top "$(explain_on_screen top)" --slurpfile index "$index" '
     (($index[0].pages // []) | map({key: (.n | tostring), value: .title}) | from_entries) as $titles
-    | (($index[0].current // 0) | tostring) as $current
+    | (if $top != "" then $top else ($index[0].current // 0 | tostring) end) as $current
     | ((.pages // {}) | to_entries | sort_by(.key | tonumber)
         | map("page \(.key)\(if .key == $current then " (on screen)" else "" end) [\($titles[.key] // "")]: \(.value.read | length)/\(.value.total) blocks marked as read\(if .value.cleared then ", cleared" else "" end)")
         | .[]),
@@ -4342,7 +4342,7 @@ explain_progress() {
 }
 
 # The page the reader has before them (top) or the one under every stacked page (base), as the HUD writes it ("7 4");
-# nothing when no HUD said it. Called by cmd_explain and reading_brief
+# nothing when no HUD said it. Called by cmd_explain, explain_progress and reading_brief
 explain_on_screen() {
   local top="" base=""
   [ -f "$EXPLAIN/on-screen" ] && { IFS=' ' read -r top base || true; } 2>/dev/null < "$EXPLAIN/on-screen"
@@ -6360,7 +6360,7 @@ cmd_explain() {
   diagrams=$(jq -r '.diagrams // 0' <<< "$report"); errors=$(jq -r '(.errors // []) | length' <<< "$report")
   if [ "$errors" != 0 ]; then
     hidden_note "the page"
-    echo "explainer: page $n shown with $errors problem(s): fix the source, then dw explain <file> --replace"
+    echo "explainer: page $n shown with $errors problem(s): fix the source, then dw explain <file> --page $n"
     jq -r '(.errors // [])[] | "  - " + . | gsub("[[:cntrl:]]"; "")' <<< "$report"
     explain_code_print
     return 1

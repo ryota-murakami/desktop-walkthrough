@@ -36,7 +36,7 @@ extension ActingCheck {
             let n = entry["n"] as? Int ?? 0, path = "\(explainDir)/pages/00\(n).html"
             if !exists(path) {
                 let text = "割引を部分適用した関数。\n" + (1...200).map { "\($0) 行目" }.joined(separator: "\n")
-                let data: [String: Any] = ["n": n, "title": entry["title"] ?? "", "markdown": text]
+                let data: [String: Any] = ["n": n, "title": entry["title"] ?? "", "markdown": text, "buildId": "explain-\(n)"]
                 let json = (try? JSONSerialization.data(withJSONObject: data)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
                 try? template.replacingOccurrences(of: "<!--DW_DATA-->", with: json).write(toFile: path, atomically: true, encoding: .utf8)
             }
@@ -138,7 +138,8 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 239: the page comes over the one on screen, and closing it gives that page back as it was;
-        //   fails_when=the page under it is loaded again or scrolls away, the wait stays, or the way back names another page;
+        //   fails_when=the page under it is loaded again or scrolls away, the wait stays, the way back names another page, or
+        //   the report dw explain waits for does not come from a page of its own web view;
         //   no_claim=how it looks (the VM)
         report.test("W322", "the page that answers lies over the page, and closing it returns to the same place") { expect in
             // Arrange
@@ -150,6 +151,8 @@ extension ActingCheck {
             // Assert
             expect.equal(isDrawn(3), true, "page 3 drawn")
             expect.equal([hud.explainer.shown, hud.explainer.basePage], [3, 1], "page 3 over page 1")
+            expect.equal(reach(within: pageLimit) { exists("\(explainRenderedDir)/explain-3.json") }, true, "page 3 reported to dw explain")
+            expect.equal(try? String(contentsOfFile: explainOnScreenPath, encoding: .utf8), "3 1", "what dw reads of the pages on screen")
             expect.equal([back()?.title, wait], ["‹ 1. Cart の合計 に戻る", ""], "the way back, and no more waiting")
             expect.equal([header("次の解説")?.isEnabled, header("前の解説")?.isEnabled], [true, false], "paging goes from page 1")
             expect.equal(button(page)?.title, "Explain", "the selection can be asked about again")
@@ -167,6 +170,9 @@ extension ActingCheck {
             // Arrange
             let four: [[String: Any]] = twoPages + [["n": 3, "title": "部分適用とは", "over": 1], ["n": 4, "title": "関数とは", "over": 3]]
             hud.explainer.show(3)
+            expect.equal(isDrawn(3) && select(sheets.last), true, "something selected on page 3")
+            button(sheets.last)?.performClick(nil)
+            expect.equal(hud.sentInputs.last?.inboxText.contains("dw explain - --over 3.1 "), true, "asked about page 3")
             // Act
             publish(four, current: 4)
             expect.equal(isDrawn(4), true, "page 4 drawn")

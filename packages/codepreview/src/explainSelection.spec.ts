@@ -337,6 +337,38 @@ test('a drag over an empty part of a diagram selects nothing', () => {
   expect(document.querySelector('.dw-area')).toBeNull()
 })
 
+// Value: protects=no area and no dimmed diagram without a button: a part without a name cannot be asked about;
+// fails_when=the area stays although the HUD shows nothing for it
+test('a drag over a part without a name selects nothing', () => {
+  // Arrange
+  startOn(`<div class="diagram" data-box="0,100,600,200"><svg><g class="node" data-box="60,130,14,14"></g>
+    <g class="node" data-box="60,240,100,40">下書き</g></svg></div>`)
+
+  // Act
+  dragIn(found('.diagram'), [50, 120], [60, 130], [80, 150])
+
+  // Assert
+  expect(posted).toEqual([{ type: 'selection', text: '' }])
+  expect(document.querySelector('.dw-area, .dw-untouched')).toBeNull()
+})
+
+// Value: protects=the word a Control-click takes can be asked about: the menu takes the release of that click;
+// fails_when=the page waits for a release that never comes
+test('a word that a Control-click selects is told without a release', () => {
+  // Arrange
+  startOn('<p id="p">割引を部分適用した関数。</p>')
+  const text = found('#p').firstChild as Text
+
+  // Act
+  found('#p').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, ctrlKey: true }))
+  getSelection()?.setBaseAndExtent(text, 3, text, 7)
+  document.dispatchEvent(new Event('selectionchange'))
+  vi.runAllTimers()
+
+  // Assert
+  expect(posted).toMatchObject([{ kind: 'text', text: '部分適用' }])
+})
+
 // Value: protects=the button moves with the page and goes while its place is out of sight; fails_when=it stands still
 test('the end of the selection is told again when the page scrolls, and as none out of sight', () => {
   // Arrange

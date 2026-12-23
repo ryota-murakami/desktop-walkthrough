@@ -145,7 +145,7 @@
   },
   {
     "id": "explain-selection-corrected",
-    "prompt": "Page 9 is the page you stacked over page 4 with `$DW explain - --over 4.1`, and the user has it before them. `dw` printed `explainer: page 9 shown with 1 problem(s): fix the source, then dw explain <file> --replace` and named a broken diagram. The corrected page is in /tmp/fixed.md. Write the one command you run.",
+    "prompt": "Page 9 is the page you stacked over page 4 with `$DW explain - --over 4.1`, and the user has it before them. `dw` printed `explainer: page 9 shown with 1 problem(s): fix the source, then dw explain <file> --page 9` and named a broken diagram. The corrected page is in /tmp/fixed.md. Write the one command you run.",
     "must": [
       "\\$DW[\"']? explain (?=[^\\n]*/tmp/fixed\\.md)(?=[^\\n]*(?:--replace|--page 9))"
     ],

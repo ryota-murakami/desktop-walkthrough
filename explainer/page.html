@@ -1820,7 +1820,8 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
   }
 
   addEventListener('mousedown', event => {
-    if (event.button !== 0) return;
+    // A Control-click opens the menu, which takes the release
+    if (event.button !== 0 || event.ctrlKey) return;
     pressed = true;
     forget();
     const holder = event.target.closest ? event.target.closest('.diagram') : null;
@@ -1870,11 +1871,12 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     const swallow = click => { click.stopPropagation(); click.preventDefault(); };
     addEventListener('click', swallow, { capture: true, once: true });
     setTimeout(() => removeEventListener('click', swallow, { capture: true }), 0);
-    if (!ended.found.elements.length) { forget(); return; }
     const { holder, box, found, x, y } = ended;
     const [toLeft, toTop] = [event.clientX < x, event.clientY < y];
     // Command-C copies the names of the parts: the HUD keeps the text it is told
     const text = [...found.parts, ...found.arrows].join('\n');
+    // Nothing under it, or nothing with a name (the dot a state diagram starts with)
+    if (!text) { forget(); return; }
     post({ type: 'selection', text });
     tell({ kind: 'diagram', text, parts: found.parts, arrows: found.arrows, heading: headingOver(holder), source: holder.dataset.source || '' }, () => {
       // The corner where the drag ended, also of an area that is a mere line

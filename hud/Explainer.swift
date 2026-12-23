@@ -563,7 +563,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
     ]
-    private var pages: [ExplainPage] = []
+    private(set) var pages: [ExplainPage] = []
     private var answerPageKeys = [Int: String]()
     /// Number of the page on screen, the top one (0 = none).
     var shown: Int { top.page }
@@ -955,6 +955,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private func goBack(to count: Int) {
         guard stacked.indices.contains(count) else { return }
         unstack(to: count)
+        // The reader is back in this page: Command-C is its selection's again
+        selection.clicked(inside: true)
         if let page = pages.first(where: { $0.n == shown }), top.isOutdated(file: "\(explainDir)/\(page.file)") {
             // Corrected while it was covered
             setProgress(read: 0, total: 0, animated: false)
@@ -977,9 +979,6 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         for sheet in [base] + stacked { sheet.update(requests, isStopped: isStopped) }
         explainWait.show(ExplainRule.waitingLine(requests))
     }
-
-    /// Whether the panel lists the page that answers a selection.
-    func hasAnswer(to selection: String) -> Bool { pages.contains { $0.selection == selection } }
 
     private func updateHeader() {
         let onScreen = "\(shown) \(basePage)"

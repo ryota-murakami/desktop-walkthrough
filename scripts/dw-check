@@ -14822,7 +14822,7 @@ explain_code_cases_report() {
   # (2) the panel reports a problem with the page
   fresh_state
   DW_CHECK_RENDERED='{"page":1,"diagrams":0,"errors":["boom"]}' dw_in "$app" panel_renders cmd_explain "$cw/gone.md"
-  [ "$code" = 1 ] && [ "$out" = "$(printf '%s\n%s\n%s' "explainer: page 1 shown with 1 problem(s): fix the source, then dw explain <file> --replace" "  - boom" "$(gone_report 1)")" ] && result="${result}problem "
+  [ "$code" = 1 ] && [ "$out" = "$(printf '%s\n%s\n%s' "explainer: page 1 shown with 1 problem(s): fix the source, then dw explain <file> --page 1" "  - boom" "$(gone_report 1)")" ] && result="${result}problem "
   # (3) the panel does not confirm
   fresh_state
   dw_in "$app" cmd_explain "$cw/gone.md"
@@ -24951,14 +24951,16 @@ fi
 #   seam=what the HUD writes about the pages on screen, by hand; no_claim=that the HUD writes it (W322)
 # Arrange
 printf '{"pages":{"1":{"read":[0],"total":1},"2":{"read":[0,1],"total":4},"3":{"read":[],"total":2}}}' > "$over_home/explain/progress.json"
-printf '5 2' > "$over_home/explain/on-screen"
+printf '3 2' > "$over_home/explain/on-screen"
 # Act
 DW_HOME="$over_home" in_dw reading_brief
 over_brief="$out"
+DW_HOME="$over_home" in_dw cmd_explain --progress
+over_brief="$over_brief|$(grep -o 'page [0-9]* (on screen)' <<< "$out")"
 printf '0 0' > "$over_home/explain/on-screen"
 DW_HOME="$over_home" in_dw reading_brief
 # Assert
-if [[ "$over_brief" == "📖 page 2: 2/4 blocks marked as read"* ]] && [ -z "$out" ]; then
+if [[ "$over_brief" == "📖 page 2: 2/4 blocks marked as read"*"|page 3 (on screen)" ]] && [ -z "$out" ]; then
   pass "after 次へ dw says how much of the page under the stacked ones was read"
 else
   fail "reading brief under stacked pages: $over_brief | without a page on screen, the newest: $out"

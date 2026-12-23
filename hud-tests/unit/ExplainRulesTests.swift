@@ -18,7 +18,7 @@ private let start = Date(timeIntervalSince1970: 1_000_000)
 private func moment(_ seconds: TimeInterval, taken: Bool = false, busy: Bool? = false, answered: Bool = false, stopped: Bool = false) -> ExplainRequest.Look {
     ExplainRequest.Look(now: start.addingTimeInterval(seconds), isTaken: taken, isBusy: busy, isAnswered: answered, isStopped: stopped)
 }
-private func pressed(_ label: String = "部分適用") -> ExplainRequest { ExplainRequest(id: "4.1", label: label, inboxEnd: 120, at: start) }
+private func pressed(_ label: String = "部分適用") -> ExplainRequest { ExplainRequest(id: "4.1", label: label, page: 4, newest: 5, inboxEnd: 120, at: start) }
 
 func explainRuleTests(_ report: TestReport) {
     // Value: protects=issue 239: the agent gets the selected text with its page, heading and paragraph, and the command
@@ -136,6 +136,10 @@ func explainRuleTests(_ report: TestReport) {
         expect.equal(ExplainRule.waitingLine([pressed("関数"), request]), "「部分適用」ほか 1 件の説明を書いています…", "two at once")
         expect.equal(request.look(moment(20, taken: true, busy: true, answered: true)), true, "the page is there")
         expect.equal(ExplainRule.waitingLine([]), nil, "nothing to wait for")
+        /// Whether page 6 answers the press.
+        func answers(over: Int?, _ selection: String = "", n: Int = 6) -> Bool { request.isAnswered(by: [ExplainPage(n: n, title: "", over: over, selection: selection)]) }
+        expect.equal([answers(over: 4, "4.1"), answers(over: 4), answers(over: 4, "4.2"), answers(over: 3), answers(over: nil), answers(over: 4, n: 5)],
+                     [true, true, false, false, false, false], "which page is the answer")
     }
 
     // Value: protects=a wait that nothing ends does not stay: the turn that took the press ended without a page, or Stop;
