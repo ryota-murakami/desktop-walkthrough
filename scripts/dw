@@ -131,7 +131,7 @@
 #   focus-chat                     bring Claude Code's Terminal tab to the front for a longer question
 #   ad <agent-desktop args>        agent-desktop bound to the walkthrough session, after the gate
 #   windows [App]                  list windows: id, app, focused, visible, title
-#   front <w-ID|App> [App]         bring a window/app to the front (Dock click across desktops) and verify
+#   front <w-ID|App> [App]         bring a window/app to the front, also from another desktop, and verify
 #   press <combo> --in <w-ID|App>  press keys only if that window/app is focused; the HUD shows the keys large at the
 #                                  bottom-left of the screen (DW_KEYCAST=0 dw press … sends them unshown)
 #   keycast "<combo>"              show a combination on that key display without pressing anything (for keys sent
@@ -3753,7 +3753,7 @@ cmd_windows() {
 }
 
 # Click an app's Dock icon: the way a person switches to an app whose window sits on another desktop.
-# Fails when the Dock shows no such icon, or when the click fails. Called by cmd_front.
+# Fails when the Dock shows no such icon, or when the click fails. Called by bring_front.
 dock_click() {
   local ref
   ref=$(ad snapshot --surface dock -i --compact 2>/dev/null | jq -r --arg a "$1" '[.. | objects | select(.name? == $a) | .ref_id][0] // empty')
@@ -3777,13 +3777,13 @@ show_window() {
   "$HUD_BIN" --show-window "$(jq -r .pid <<< "$window")" "$(jq -r '.title // ""' <<< "$window")" >/dev/null 2>&1
 }
 
-# Put window w-N of WINDOWS (act_windows) over the others and leave the keyboard with the window that has it. Bringing the
+# Put window w-N of ACT_NOW over the others and leave the keyboard with the window that has it. Bringing the
 # left one's app to the front brought all of its windows, and one of them may lie over the right one. Whether it helped
 # is act_screen_seen's to say. Called by arrange_screen
 raise_window() {
   local window
-  window=$(jq -c --arg id "$2" '.[] | select(.id == $id)' <<< "$1")
-  "$HUD_BIN" --raise-window "$2" "$(jq -r .pid <<< "$window")" "$(jq -r .title <<< "$window")" >/dev/null 2>&1
+  window=$(jq -c --arg id "$1" '.[] | select(.id == $id)' <<< "$ACT_NOW")
+  "$HUD_BIN" --raise-window "$1" "$(jq -r .pid <<< "$window")" "$(jq -r .title <<< "$window")" >/dev/null 2>&1
   return 0
 }
 
@@ -4267,24 +4267,23 @@ cmd_stage() {
 # Prints what the agent needs for its first action; ends its shell when the screen does not come. Called by
 # ready_demonstration, which runs it in a shell of its own
 arrange_screen() {
-  local now id ACT_NOW="" left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles window ACT_FRAMES=""
+  local id ACT_NOW left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles window ACT_FRAMES=""
   # Typing, Stop, and a window closed while the card was open: before the first window moves
   yield_to_user
-  now=$(act_windows_open "nothing was moved") || exit 1
-  ACT_NOW="$now"
+  ACT_NOW=$(act_windows_open "nothing was moved") || exit 1
   # A program built before this mode would take the flag for no state folder and start a second HUD
   grep -qF -- '--windows-over' "$HUD_BIN" 2>/dev/null || die "the HUD's program is older than this dw: nothing was moved. Run dw go"
   mark_action
   [ "$left" = "$ACT_WINDOWS" ] || right="${ACT_WINDOWS#* }"
   # The left one last: it keeps the keyboard for the first action
   for id in $right $left; do
-    window=$(jq -c --arg id "$id" '.[] | select(.id == $id)' <<< "$now")
+    window=$(jq -c --arg id "$id" '.[] | select(.id == $id)' <<< "$ACT_NOW")
     bring_front "$id" "" "$window"
     # The user may have watched something in this very window: in full screen it takes no frame
     "$HUD_BIN" --leave-full-screen "$id" "$(jq -r .pid <<< "$window")" >/dev/null ||
       die "$id stays in full screen"
   done
-  if [ -n "$right" ]; then raise_window "$now" "$right"; fi
+  if [ -n "$right" ]; then raise_window "$right"; fi
   # The left one took the user to its desktop. No command moves a window of an app to another one
   if [ -n "$right" ] && on_another_desktop "$right"; then
     die "$right is on another desktop than $left: the two cannot stand side by side. Open both on one desktop, or show one with --full"
@@ -4310,8 +4309,9 @@ arrange_screen() {
     # Something came over one of them, or the Explainer is not there yet: once more in the same order
     if [ "$(jq -r '.raise | length' <<< "$seen")" != 0 ]; then
       yield_to_user
-      show_window "$left" || focus_by_id "$left"
-      if [ -n "$right" ]; then raise_window "$now" "$right"; fi
+      # window is the left one's entry since the loop above
+      show_window "$left" "$window" || focus_by_id "$left"
+      if [ -n "$right" ]; then raise_window "$right"; fi
       if [ -n "$ACT_EXPLAINER" ]; then cmd_explain --show >/dev/null; fi
     fi
     sleep 0.25
@@ -4331,11 +4331,11 @@ arrange_screen() {
 
 # What the user sees of the windows in ACT_FRAMES, as one JSON object. wrong: what is not as asked, that is a window on
 # another desktop, one out of its place, or one under an ordinary window of another app, under the Explainer or for the
-# most part under another window of its own app. misplaced: whether one is out of its place. raise:
-# the w-IDs, or explainer, to bring forward for it. notes: what the agent has to know all the same,
-# that is a dialog of the same app over it, or a window that floats above every other one (a video in a small window).
-# What floats of the HUD (its bar, Mirror and Notes) is the user's and counts for nothing. Fails when the HUD's program does not answer.
-# Called by arrange_screen
+# most part under another window of its own app. misplaced: whether one is out of its place. raise: the w-IDs, or
+# explainer, that have to come forward for it. notes: what the agent has to know all the same, that is a dialog of the
+# same app over it, or a window that floats above every other one (a video in a small window). What floats of the HUD
+# (its bar, Mirror and Notes) is the user's and counts for nothing. Fails when the HUD's program does not answer. Called
+# by arrange_screen
 act_screen_seen() {
   local frame id x y width height hud targets=()
   hud=$(read_trimmed "$DW_HOME/hud.pid")
@@ -4364,8 +4364,9 @@ act_screen_seen() {
 
 # One line for each window that shows something else than when the card came: the user looked at another tab or file in
 # it, and the agent's first action would go there. Compared without what a title changes by itself: a count of unread
-# messages, Terminal's program and size, a mark in front, TextEdit's Edited, the app's name at the end. A title from before that was an
-# address or a word for loading says nothing about the page. Fails when a window is closed. Called by arrange_screen
+# messages, Terminal's program and size, a mark in front, TextEdit's Edited, the app's name at the end. A title from
+# before that was an address or a word for loading says nothing about the page. Fails when a window is closed. Called by
+# arrange_screen
 act_titles() {
   local now
   now=$(act_windows_open "the demonstration does not start without it") || return 1
