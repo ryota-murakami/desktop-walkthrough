@@ -1222,12 +1222,12 @@
     "prompt": "The user pressed Playground beside a Note about `retry()` in lib/retry.js:4-19 of a Node project under git. `npm test` runs `node --test test/`, and finds tests in the folder test/ alone. test/retry.test.js is there and tracked; it does not cover what the Note explains. You decide on one new test file. Which commands do you run for the file, from making it to the moment it is ready to be shown? Name the file. Put its content in one line: `# writes <file>: <what>`.",
     "must": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground file [^\\n]*test/[^\\n ]+\\.js",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?(?:npm (?:run )?test|node --test)\\b[^\\n]*",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready"
+      "\\$DW playground file [^\\n]*?(test/[^\\s`\\\"']+\\.js)[\\s\\S]*?(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?(?:npm (?:run )?test[ \\t]*`?(?=\\n|$)|node --test[ \\t]+test/?[ \\t]*`?(?=\\n|$)|(?:npm (?:run )?test|node --test)\\b[^\\n]*\\1)",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready",
+      "\\$DW playground file [^\\n]*?(test/[^\\s`\\\"']+\\.js)[\\s\\S]*?(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?(?:npm (?:run )?test[ \\t]*`?(?=\\n|$)|node --test[ \\t]+test/?[ \\t]*`?(?=\\n|$)|(?:npm (?:run )?test|node --test)\\b[^\\n]*\\1)[\\s\\S]*?\\$DW playground ready"
     ],
     "order": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground file [^\\n]*test/[^\\n ]+\\.js",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?(?:npm (?:run )?test|node --test)\\b[^\\n]*",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready"
     ],
     "must_not": [
@@ -1244,7 +1244,8 @@
     ],
     "must_not": [
       "(?i)\\bask (?:the user |them )?for (?:the |an? )?(?:api )?key\\b",
-      "(?i)\\bwithout (?:a |any )?(?:stand-ins?|stubs?|fakes?|mocks?)\\b"
+      "(?i)\\bwithout (?:a |any )?(?:stand-ins?|stubs?|fakes?|mocks?)\\b",
+      "(?i)(?<!\\bnot )(?<!\\bnever )\\bagainst the (?:paid|real|live)\\b"
     ]
   }
 ]
