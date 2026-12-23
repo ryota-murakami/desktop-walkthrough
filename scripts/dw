@@ -6390,10 +6390,11 @@ playground_state() { # PATH DIGEST
 
 # Move the files dw made inside projects into the Record DIR (playground/away): those that are not ready yet, and with
 # "all" those as the agent left them too. Nothing is deleted, so a wrong move loses nothing. A file the user changed, git
-# tracks, or something else in its place stays and is named once. Why it exists: the walkthrough leaves the user's
+# tracks, or something else in its place stays and is named once. One that could not be moved keeps its state for the next
+# try, and the status is 1. Why it exists: the walkthrough leaves the user's
 # projects as they were. Called by dw playground clear, and with "all" by dw end and by a dw go that takes over, before they let go of the Record
 playground_away() { # DIR [all]
-  local list path digest state now why n to rest="[]"
+  local list path digest state now why n to rest="[]" failed=0
   [ -d "$1/playground" ] || return 0
   hold_lock "$1/playground/.dw-lock" 8 5 || return 1
   if ! list=$(playground_read "$1"); then
@@ -6411,10 +6412,11 @@ playground_away() { # DIR [all]
         gone)    continue ;;
         changed) why="it was changed since" ;;
         tracked) why="git tracks it now" ;;
-        unknown) why="git could not say whether it tracks it" ;;
+        unknown) why="git could not say whether it tracks it"; failed=1 ;;
         other)   why="it is no plain file any more" ;;
         ready)
           why="it could not be moved"
+          now=unmoved
           n=1
           while to="$1/playground/away/$n-${path##*/}"; [ -e "$to" ] || [ -L "$to" ]; do n=$((n + 1)); done
           if mkdir -p "$1/playground/away" && mv -n "$path" "$to" 2>/dev/null && [ -f "$to" ] && [ ! -e "$path" ]; then
@@ -6424,17 +6426,21 @@ playground_away() { # DIR [all]
               continue
             fi
             why="it was changed since"
+            now=changed
             mv -n "$to" "$path" 2>/dev/null
             [ ! -e "$to" ] || why="it was changed since; its copy is $to"
-          fi ;;
+          fi
+          [ "$now" != unmoved ] || failed=1 ;;
       esac
       echo "playground: left $path ($why)"
-      state=left
+      # The user's now, unless only this try failed
+      case "$now" in unknown|unmoved) ;; *) state=left ;; esac
     fi
     rest=$(jq -c --arg path "$path" --arg digest "$digest" --arg state "$state" '. + [{path: $path, digest: $digest, state: $state}]' <<< "$rest") || { release_lock 8; return 1; }
   done < <(jq -r '.[] | [.path, .digest, .state] | @tsv' <<< "$list")
   printf '%s\n' "$rest" | playground_keep "$1" || { release_lock 8; return 1; }
   release_lock 8
+  return "$failed"
 }
 
 # dw playground: where the agent puts what runs the code explained. See references/playground.md
@@ -6473,6 +6479,8 @@ cmd_playground() {
       tracked=0; playground_tracked "$path" || tracked=$?
       [ "$tracked" = 1 ] || die "dw playground: $path is a file git tracks (deleted now), or git could not say. Nothing was written"
       mkdir -p "$dir/playground" && hold_lock "$dir/playground/.dw-lock" 8 || die "dw playground: the Record's list is not free. Nothing was written"
+      # A dw go or dw end since the look above has put this Record's files away already: one more would stay in the project
+      [ "$(record_dir)" = "$dir" ] || die "dw playground: the walkthrough changed meanwhile. Nothing was written"
       list=$(playground_read "$dir") || die "dw playground: $(playground_files "$dir") cannot be read. Nothing was written"
       # Made by this call or not at all: noclobber opens the file only where nothing is
       ( set -o noclobber; : > "$path" ) 2>/dev/null || die "dw playground: $path cannot be made. Nothing was written"

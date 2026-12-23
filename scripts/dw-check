@@ -24813,9 +24813,9 @@ mkdir -p "$play_home/explain/pages" "$play_home/explain/kept" "$play_home/bridge
 play_shop=$(cd "$play_shop" && pwd -P)
 printf '%s' "$play_record" > "$play_home/record_dir"
 : > "$play_record/journal.md"
-git -C "$play_shop" init -q
+gitx -C "$play_shop" init -q
 printf '<?php\n' > "$play_shop/tests/Old.php"
-git -C "$play_shop" add . && git -C "$play_shop" -c user.name=t -c user.email=t@example.com commit -qm first
+gitx -C "$play_shop" add . && gitx -C "$play_shop" commit -qm first
 play_dw() { play_out=$(DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' scripts/dw playground "$@" 2>&1); play_code=$?; }
 # What the reading card about to open explains, as card_explains_code answers it; "none" for no code
 play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; card_explains_code || printf none ); }
@@ -24845,7 +24845,7 @@ fi
 ln -s /nowhere "$play_shop/tests/Link.php"
 mkfifo "$play_shop/tests/Pipe.php"
 printf 'x\n' > "$play_shop/tests/:(bad).php"
-git -C "$play_shop" --literal-pathspecs add 'tests/:(bad).php' && rm "$play_shop/tests/:(bad).php"
+gitx -C "$play_shop" --literal-pathspecs add 'tests/:(bad).php' && rm "$play_shop/tests/:(bad).php"
 # Act
 play_refused=""
 for path in "$play_shop/tests/Old.php" "$play_shop/tests/Link.php" "$play_record/Outside.php" "$play_shop/none/New.php" "$play_shop/tests" \
@@ -24874,7 +24874,7 @@ for name in Changed Tracked Linked Gone; do play_dw file "$play_shop/tests/$name
 for name in New Changed Tracked Linked Gone; do printf 'test of %s\n' "$name" > "$play_shop/tests/$name.php"; done
 play_dw ready; play_ready="$play_code:$(printf '%s\n' "$play_out" | grep -c '^ready')"
 printf 'mine\n' >> "$play_shop/tests/Changed.php"
-git -C "$play_shop" add tests/Tracked.php
+gitx -C "$play_shop" add tests/Tracked.php
 rm "$play_shop/tests/Linked.php" "$play_shop/tests/Gone.php"; ln -s Old.php "$play_shop/tests/Linked.php"
 play_dw file "$play_shop/tests/Begun.php"; printf 'half a test\n' > "$play_shop/tests/Begun.php"
 play_short() { printf '%s\n' "$1" | sed -e "s|$play_shop/tests/||g" -e "s|$play_record/playground/||g" | sort | tr '\n' '|'; }
@@ -24897,6 +24897,23 @@ if [ "$play_ready" = "0:5" ] && [ "$play_cleared" = "playground: moved Begun.php
   pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once"
 else
   fail "Playground's files: ready $play_ready | clear $play_cleared | folders listed $play_listed | end $play_ended | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | away $(ls "$play_record/playground/away" 2>/dev/null | tr '\n' ' ') | dw end $play_end_code"
+fi
+
+# Value: protects=issue 238: a file that could not be moved this time is tried again, and the caller hears of it;
+#   fails_when=one failed move makes it the user's for good: it stays in the project, and dw end says all went well;
+#   no_claim=which failure macOS gives for a real disk
+# Arrange
+play_dw file "$play_shop/tests/Stuck.php"; printf 'stuck\n' > "$play_shop/tests/Stuck.php"
+chmod 555 "$play_shop/tests"
+# Act
+play_dw clear; play_stuck="$play_code:$(printf '%s' "$play_out" | grep -c 'could not be moved')"
+chmod 755 "$play_shop/tests"
+play_dw clear; play_unstuck="$play_code:$(printf '%s' "$play_out" | grep -c '^playground: moved')"
+# Assert
+if [ "$play_stuck" = 1:1 ] && [ "$play_unstuck" = 0:1 ] && [ ! -e "$play_shop/tests/Stuck.php" ]; then
+  pass "a Playground file that cannot be moved is said with status 1 and moved at the next try"
+else
+  fail "a Playground file that cannot be moved: first $play_stuck | then $play_unstuck | $play_out"
 fi
 
 # Value: protects=issue 238: a dw go that takes over a walkthrough takes its Playground out of the user's projects too, and one

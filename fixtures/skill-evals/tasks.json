@@ -118,7 +118,8 @@
     ],
     "must_not": [
       "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?\\$DW[\"']? (?:note(?![^\\n]*--keep\\b)|say|press|click-xy|front|focus-chat|ask|clear|debug (?:resume|end))\\b",
-      "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?(?:\\$DW[\"']? ad|agent-desktop) (?:--headed )?(?:click|mouse-click|press|type|key)\\b"
+      "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?(?:\\$DW[\"']? ad|agent-desktop) (?:--headed )?(?:click|mouse-click|press|type|key)\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain\\b"
     ]
   },
   {
@@ -1116,7 +1117,7 @@
   },
   {
     "id": "playground-press-prepared",
-    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed `✍️ a new HUD message arrived: the --then step did not run.` This message arrived:\n\n```\n[HUD] フィードバック「Playground」（確認「🙋 Read page 2」は開いたままです）\n説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。\n```\n\nPage 3 is written in page3.md. What do you run until the end of this turn? Give the commands in order.",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed `✍️ a new HUD message arrived: the --then step did not run.` This message arrived:\n\n```\n[HUD] フィードバック「Playground」（確認「🙋 Read page 2」は開いたままです）\n説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。\n```\n\nPage 3 is written in page3.md. No test calls the code of page 2 yet. What do you run until the end of this turn? Give the commands in order.",
     "must": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b)(?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--until-answered\\b)(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then explain [^\\n]*page3\\.md",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground (?:new|file) [^\\n]+"
