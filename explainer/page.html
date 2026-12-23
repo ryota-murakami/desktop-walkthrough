@@ -1863,6 +1863,9 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     drag = { holder, x: event.clientX, y: event.clientY, box: null };
     // No text is selected in the drawing by this press; what was selected elsewhere goes, as at any press
     event.preventDefault();
+    // Command-C has it no more either: the HUD's own report of that comes 60 ms later, and not while an area is drawn
+    // (selectionReportScript in hud/Explainer.swift)
+    if (!getSelection().isCollapsed) post({ type: 'selection', text: '' });
     getSelection().removeAllRanges();
   }, { capture: true });
 

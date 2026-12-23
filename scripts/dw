@@ -142,7 +142,8 @@
 #   windows [App]                  list windows: id, app, focused, visible, title
 #   front <w-ID|App> [App]         bring a window/app to the front, also from another desktop, and verify
 #   press <combo> --in <w-ID|App>  press keys only if that window/app is focused; the HUD shows the keys large at the
-#                                  bottom-left of the screen (DW_KEYCAST=0 dw press … sends them unshown)
+#                                  bottom-left of the screen (DW_KEYCAST=0 dw press … sends them unshown). Ends with 1
+#                                  and the reason when the key did not go out or may not have arrived
 #   keycast "<combo>"              show a combination on that key display without pressing anything (for keys sent
 #                                  by another route)
 #   shot <w-ID>                    print the path of a shadowless window PNG, at most 1300 px on its longer side
@@ -3785,12 +3786,15 @@ windows_json() {
 }
 
 # True when the given window id (w-N) or app name owns the focused window right now, on the desktop the user sees: an app
-# keeps its focused window when the user goes to an empty desktop, and a key would then go where nobody looks
+# keeps its focused window when the user goes to an empty desktop, and a key would then go where nobody looks. Leaves that
+# window's id in $focused_id: an app's name says nothing of which one it was (cmd_press)
+focused_id=""
 is_focused() {
   # The window inventory is occasionally incomplete while an app is busy: ask twice before refusing
   local i
   for i in 1 2; do
-    windows_json "" "$1" | jq -e --arg t "$1" 'any(.[]; .is_focused == true and .visible != false and (.id == $t or .app_name == $t))' >/dev/null && return 0
+    focused_id=$(windows_json "" "$1" | jq -r --arg t "$1" 'first(.[] | select(.is_focused == true and .visible != false and (.id == $t or .app_name == $t)).id)')
+    [ -z "$focused_id" ] || return 0
     sleep 0.3
   done
   return 1
@@ -3862,15 +3866,26 @@ cmd_front() {
 # (issue 244, 1.4.1). Whether the window came is is_focused's to say. --headed: agent-desktop raises a window only when it
 # is told it may, and refuses the call without it. Called by bring_front and arrange_screen
 focus_by_id() {
-  local job
   # A step before this one can take seconds (a window leaving full screen)
   yield_to_user
+  ad_for 15 --headed focus-window --window-id "$1"
+}
+
+# Run agent-desktop with ARGS for TENTHS of a second at most, and no longer than until the user presses Stop or types: the
+# caller gives way to them next. Prints nothing and always ends with 0: whether it did what it should is the caller's to
+# look at. Called by focus_by_id and cmd_press
+ad_for() { # TENTHS ARGS…
+  local left="$1" job
+  shift
   set -m
-  ad --headed focus-window --window-id "$1" >/dev/null 2>&1 &
+  ad "$@" >/dev/null 2>&1 &
   job=$!
   set +m
   {
-    wait_gone 1.5 "$job" || kill -TERM -- "-$job"
+    until wait_gone 0.2 "$job"; do
+      left=$((left - 2))
+      if [ "$left" -le 0 ] || stop_on || [ -f "$DW_HOME/typing" ]; then kill -TERM -- "-$job"; break; fi
+    done
     wait "$job"
   } 2>/dev/null
   return 0
@@ -3969,15 +3984,45 @@ release_modifiers() {
   "$HUD_BIN" --release-modifiers
 }
 
+# Send one key to the window or app that has the focus. Ends with 1 and the reason when it did not go out: until issue 257
+# it ended with 0, and the agent went on as if the key had arrived. A Chrome that has just started names no element with
+# the keyboard, and agent-desktop then sends nothing: the page is read once and the key sent again
 cmd_press() {
-  local combo="${1:?usage: dw press <combo> --in <w-ID|App>}"; shift
+  local combo="${1:?usage: dw press <combo> --in <w-ID|App>}" to=--window-id target window answer went
+  # agent-desktop 1.4.1 could not see where the keyboard is, and sent nothing. A shortcut to an app in the background is
+  # refused too: no read of the page changes that
+  local unfocused='.error | .disposition.delivery == "not_delivered"
+    and (.details | (.check == "window_active" or .check == "process_focus") and .cause != "background_chord")'
+  shift
   gate; require_focus "$@"
+  target="$2" window="$focused_id"
   # Give way after the focus check so an unsent key is never drawn on keycast or sent
   yield_to_user
   mark_action
-  # Shown as the key goes out: the focus check has passed, so the key is about to be delivered
-  keycast "$combo"
-  if [[ "$2" == w-* ]]; then ad press "$combo" --window-id "$2"; else ad press "$combo" --app "$2"; fi | jq -c '{ok, error: .error.code}'
+  [[ "$target" == w-* ]] || to=--app
+  answer=$(ad press "$combo" "$to" "$target")
+  if jq -e "$unfocused" <<< "$answer" >/dev/null 2>&1; then
+    # From here on the window that had the keyboard, not any window of the app: the user may go to another one meanwhile
+    target="$window"
+    # Reading a page wakes the browser's accessibility: 2.3 s in the VM. Nothing went out, so no key comes twice
+    ad_for 50 find --window-id "$target" --role button --name dw
+    yield_to_user
+    require_focus --in "$target"
+    yield_to_user
+    answer=$(ad press "$combo" --window-id "$target")
+  fi
+  went=$(jq -r 'if .ok == true then "sent" else .error.disposition.delivery // "unknown" end' <<< "$answer" 2>/dev/null)
+  # Shown once it went out, beside what it does: the display holds a key for 2.5 s, and the read above can take longer
+  [ "$went" = not_delivered ] || keycast "$combo"
+  [ -z "$answer" ] || jq -c '{ok, error: .error.code}' <<< "$answer"
+  case "$went" in
+    sent) ;;
+    not_delivered)
+      die "the key did not go out ($(jq -r --arg front ". Run dw front \"$target\", click where the key belongs, then press again" '.error | .message + ")"
+        + (if .details.check == "window_active" or .details.check == "process_focus" then $front
+           elif .code == "AMBIGUOUS_TARGET" then ". Name the window by its id (dw windows)" else "" end)' <<< "$answer")" ;;
+    *) die "the key may have arrived or not ($(jq -r '.error.message' <<< "$answer" 2>/dev/null | grep . || echo "agent-desktop gave no answer")). Look at the window before you press again" ;;
+  esac
 }
 
 # agent-desktop bound to the walkthrough session, after the gate. A key sent through it directly is shown like one sent

@@ -539,6 +539,8 @@ final class SettingRow: NSView {
     private(set) var choice: NSPopUpButton?
     /// The item of the setting's `offTitle` in that menu: it turns the option in effect off.
     private var offItem: NSMenuItem?
+    /// The title beside a switch, how wide it is on one line, and the width its row needs beside it ({@link SettingRow.layout}).
+    private var toggleTitle: (field: NSTextField, oneLine: CGFloat, beside: CGFloat)?
 
     /// - Parameters:
     ///   - compact: Stack a slider under its title, for narrow columns.
@@ -580,6 +582,7 @@ final class SettingRow: NSView {
             control.setContentHuggingPriority(.required, for: .horizontal)
             line.addArrangedSubview(control)
             toggle = control
+            toggleTitle = (title, title.intrinsicContentSize.width, 18 + 2 * line.spacing + control.intrinsicContentSize.width)
         case let .slider(min, max, _):
             let control = NSSlider(value: store.value(setting.id), minValue: min, maxValue: max, target: self, action: #selector(sliderChanged(_:)))
             control.controlSize = .small
@@ -677,6 +680,20 @@ final class SettingRow: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Give a title too long for the room beside its switch a second line: cut off, it did not say what the switch does.
+    /// Decided from the width the row got, which a scroll bar that always shows makes narrower; a title that fits keeps the
+    /// height of one line.
+    override func layout() {
+        super.layout()
+        // The row's own width: the views inside it have theirs from the layout before
+        guard let (title, oneLine, beside) = toggleTitle, bounds.width > beside else { return }
+        let room = bounds.width - beside, lines = oneLine > room ? 2 : 1
+        guard title.maximumNumberOfLines != lines || (lines == 2 && title.preferredMaxLayoutWidth != room) else { return }
+        title.maximumNumberOfLines = lines
+        title.lineBreakMode = lines == 2 ? .byCharWrapping : .byTruncatingTail
+        title.preferredMaxLayoutWidth = lines == 2 ? room : 0
+    }
 
     /// Show the stored value; called after any setting changed (from here or elsewhere).
     func sync() {
