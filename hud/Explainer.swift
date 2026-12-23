@@ -42,6 +42,8 @@ let explainFramePath = "\(stateDir)/explain-frame"
 /// panel aside while the app is the thing to watch (hidden, or behind the app's window like any
 /// other window), and brings it back. Applied once, then removed.
 let explainVisibilityRequestPath = "\(explainDir)/visibility-request"
+/// There while {@link Explainer.isAside}, for `dw` (card_is_for_page).
+let explainAsidePath = "\(explainDir)/aside"
 
 /// Panel that never takes keyboard focus, and still comes forward when clicked.
 ///
@@ -552,7 +554,22 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private(set) var shown = 0
     /// `current` of the last index read: a change means `dw explain` added a page.
     private var announced = 0
+    /// How many pages came on screen: a new one, or one rewritten in place. Two readings that differ say that a page came
+    /// between them ({@link DimmingPage}).
+    private(set) var arrivals = 0
+    /// True while the agent has turned to an app since the page came: after `dw explain --back` or `--hide`, and from the
+    /// start of a demonstration ({@link HUD.applyActivity}). A new page and `--show` end it; what the user does with the
+    /// panel says nothing about the agent's next card. The file says it alone, for `dw` writes it too, with a Note that has a
+    /// place, and reads it: a reading card that comes meanwhile is not for the page (issue 243).
+    var isAside: Bool {
+        get { exists(explainAsidePath) }
+        set {
+            if newValue { try? Data().write(to: URL(fileURLWithPath: explainAsidePath)) } else { try? FileManager.default.removeItem(atPath: explainAsidePath) }
+        }
+    }
     private var indexStamp: Date?
+    /// When `dw explain --back` was last asked for; nil once a page came after it.
+    private var backAskedAt: TimeInterval?
     /// Last seen `.dw-cleared` stamp: detects `--clear` followed by a new page 1 between two ticks.
     private var clearedToken: String?
     /// True while a page load is in flight so queued `codeLink` messages from the replaced page are dropped.
@@ -731,14 +748,18 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // What `dw explain --hide / --show / --back` asked for
         var raise = false, lower = false
         if let request = try? String(contentsOfFile: explainVisibilityRequestPath, encoding: .utf8) {
-            try? FileManager.default.removeItem(atPath: explainVisibilityRequestPath)
             let action = ExplainerVisibilityRule.action(for: request, shown: shown) {
                 guard let page = pages.first(where: { $0.n == shown }) else { return nil }
                 return try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8)
             }
+            // Said before the request goes: dw reads the one, then the other
+            if let action { isAside = action != .show }
+            try? FileManager.default.removeItem(atPath: explainVisibilityRequestPath)
             switch action {
             case .hide: settings.set("explain.visible", 0)
-            case .back: lower = true
+            case .back:
+                lower = true
+                backAskedAt = ProcessInfo.processInfo.systemUptime
             case .show:
                 settings.set("explain.visible", 1)
                 raise = true
@@ -757,18 +778,30 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             if current != announced {
                 // A new page: show it in front, even if the reader had closed the panel or was on an older page
                 announced = current
+                arrivals += 1
                 if current > 0 { settings.set("explain.visible", 1) }
                 show(current)
+                // dw explain <file> --back asks first and lists its page a moment later: a tick between the two must not
+                // bring that page in front
+                if let backAskedAt, ProcessInfo.processInfo.systemUptime - backAskedAt < 3 { lower = true }
                 raise = true
             } else if shown == current {
                 // The page on screen was rewritten in place (`dw explain --replace`)
+                arrivals += 1
                 show(current)
             }
             updateHeader()
         }
         updateVisibility()
-        if raise { bringToFront() }
-        if lower { sendBehind() }
+        if raise {
+            isAside = false
+            bringToFront()
+        }
+        if lower {
+            isAside = true
+            sendBehind()
+        }
+        if raise { backAskedAt = nil }
         pointer.checkPresence()
     }
 
@@ -863,9 +896,25 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// In front of the other apps' windows on the desktop the user is looking at, without taking focus
     /// from them. A new page, `dw explain --show` and the book button call it: a panel left open on
-    /// another desktop comes here. Nothing else moves the panel between desktops.
+    /// another desktop comes here. Nothing else moves the panel between desktops: {@link HUD.bringPageForCard}
+    /// calls it only for a panel that is on this one.
     func bringToFront() {
         if panel.isVisible { panel.orderFrontOnActiveSpace() }
+    }
+
+    /// Hold the panel over the apps' windows while one of them comes to the front, and leave it in front of them.
+    ///
+    /// Why it exists: the HUD gives the keyboard back to an app by bringing it forward, and its window came over the page the
+    /// user had asked about (issue 243). One level over the ordinary windows, under the Mirror and the Note. Called by
+    /// {@link HUD.returnMirrorFocus}.
+    func stayInFront() {
+        guard panel.level == .normal else { return }
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self else { return }
+            self.applyLevel()
+            if self.panel.isVisible, self.panel.isOnActiveSpace { self.panel.orderFrontRegardless() }
+        }
     }
 
     /// True while the panel is open on a desktop other than the one the user is looking at.

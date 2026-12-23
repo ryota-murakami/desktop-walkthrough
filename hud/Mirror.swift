@@ -674,6 +674,8 @@ extension HUD {
         mirror.makeFirstResponder(nil)
         updateTypingFlag()
         if let app = mirrorPreviousApp, !app.isTerminated {
+            // The page the question was about stays before the user
+            if dimming.page.isExplained, explainer.isInSight { explainer.stayInFront() }
             // Cooperative activation (macOS 14+): yield to the app first, then ask it to come forward
             NSApp.yieldActivation(to: app)
             app.activate()
