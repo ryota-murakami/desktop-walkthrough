@@ -6,12 +6,16 @@ import WebKit
 
 /// Pages written by `dw explain`: `pages/NNN.html`, their list in `index.json`, the libraries in `vendor/`.
 let explainDir = "\(stateDir)/explain"
-/// `{"current": N, "pages": [{"n", "title", "step", "file"}]}`, rewritten by `dw explain` for every page.
+/// `{"current": N, "pages": [{"n", "title", "step", "file"}]}`, rewritten by `dw explain` for every page. A stacked
+/// page also has `over`, `asked` and `selection` ({@link ExplainPage}).
 let explainIndexPath = "\(explainDir)/index.json"
 /// Latest page render report: `{"page", "buildId"?, "diagrams", "errors"}` (kept for compatibility).
 let explainRenderedPath = "\(explainDir)/rendered.json"
 /// Per-build render reports (`<buildId>.json`) so parallel `dw explain` calls never erase or cross-consume confirmations.
 let explainRenderedDir = "\(explainDir)/rendered"
+/// The page the reader has before them and the one under every stacked page, `7 4`; `0 0` without a page. Written by the
+/// HUD, read by `dw`: a page corrected elsewhere is drawn when the reader opens it, and 次へ is about the second one.
+let explainOnScreenPath = "\(explainDir)/on-screen"
 /// Written by `dw explain --clear`: a changed value means every page was cleared between two ticks.
 let explainClearedPath = "\(explainDir)/.dw-cleared"
 
@@ -102,6 +106,9 @@ final class PagePointer: NSResponder {
     private weak var webView: WKWebView?
     /// True from the first report of the pointer over the page until the page was told that it is gone.
     private var isOver = false
+    /// Whether something of the HUD lies over the page at a point of its view (a stacked page, the Explain button): a
+    /// tracking area hears the pointer there all the same.
+    var isCovered: (NSPoint) -> Bool = { _ in false }
     /// The newest report, held while the page takes the one before: a fast pointer queues up none.
     private var waiting: String?
     private var isReporting = false
@@ -118,6 +125,10 @@ final class PagePointer: NSResponder {
     override func mouseMoved(with event: NSEvent) {
         guard let webView else { return }
         let place = webView.convert(event.locationInWindow, from: nil)
+        guard !isCovered(place) else {
+            if isOver { leave() }
+            return
+        }
         isOver = true
         report("\(place.x / webView.pageZoom), \(place.y / webView.pageZoom)")
     }
@@ -132,7 +143,8 @@ final class PagePointer: NSResponder {
         if !onTop { leave() }
     }
 
-    private func leave() {
+    /// The pointer is gone from the page. Also called when a stacked page comes to lie over it.
+    func leave() {
         isOver = false
         report("")
     }
@@ -193,6 +205,8 @@ private let selectionReportScript = """
     try { window.webkit.messageHandlers.dw.postMessage({ type: 'selection', text: cleanText() }); } catch (_) { /* no HUD */ }
   };
   document.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(report, 60); });
+  // The Explain button takes the same text (startExplainSelection in explainer/page.html)
+  window.dwSelectedText = cleanText;
 })();
 """
 
@@ -210,6 +224,9 @@ final class PageSelection {
     private weak var webView: WKWebView?
     /// The selected text as the page last reported it ("" = nothing is selected).
     private var text = ""
+    /// True for the names under a dragged area of a diagram: nothing is selected in the page itself, and its own Copy would
+    /// empty the pasteboard.
+    private var isArea = false
     /// False once the reader clicked anywhere else: the selection is still drawn, and Command-C
     /// belongs to the app they went to.
     private var isCurrent = false
@@ -238,6 +255,14 @@ final class PageSelection {
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// The pasteboard {@link PageSelection.copy} writes to. A property so preview checks can use a scratch pasteboard.
     var pasteboard: () -> NSPasteboard = { .general }
+    /// Asks the page for its own Copy, as its context menu does it: formatted text and plain text. False when it was not
+    /// asked: it writes NSPasteboard.general alone, which a check with a scratch pasteboard must leave as it is. A property
+    /// so that a check can stand in for the page.
+    var copyInPage: (WKWebView, NSPasteboard) -> Bool = { webView, board in
+        guard board === NSPasteboard.general else { return false }
+        NSApp.sendAction(#selector(NSText.copy(_:)), to: webView, from: nil)
+        return true
+    }
 
     /// Must be created before the web view loads its first page: the report script is added to pages loaded afterwards.
     init(panel: NSPanel, webView: WKWebView) {
@@ -259,10 +284,13 @@ final class PageSelection {
     }
 
     /// The page reported its selection. A late debounced report after a click elsewhere must not reclaim Command-C.
-    func update(text reported: String) {
+    ///
+    /// @param isArea - The text is what lies under a dragged area of a diagram.
+    func update(text reported: String, isArea: Bool = false) {
         let previous = text
         let wasCurrent = isCurrent
         text = reported
+        self.isArea = isArea
         isCurrent = selectionUpdateIsCurrent(reported: reported, previous: previous, wasCurrent: wasCurrent,
                                              clickedOutsideSinceInteraction: clickedOutsideSinceInteraction)
         onChange?()
@@ -338,20 +366,15 @@ final class PageSelection {
         guard !text.isEmpty, let webView else { return }
         let board = pasteboard()
         let plain = text
-        // A scratch pasteboard in checks must not call NSText.copy(_:), which writes NSPasteboard.general
-        if board !== NSPasteboard.general {
+        func write() {
             board.clearContents()
             board.setString(plain, forType: .string)
-            return
         }
         let before = board.changeCount
-        // The page's own Copy, as its context menu does it: formatted text and plain text
-        NSApp.sendAction(#selector(NSText.copy(_:)), to: webView, from: nil)
+        guard !isArea, copyInPage(webView, board) else { return write() }
         // The page copies in its own process and may refuse a view that has no focus: the text it reported is the fallback
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            guard board.changeCount == before else { return }
-            board.clearContents()
-            board.setString(plain, forType: .string)
+            if board.changeCount == before { write() }
         }
     }
 }
@@ -364,6 +387,8 @@ extension HUD {
     func startCopyShortcut() {
         copyHotKey.onPress = { [weak self] in self?.pageSelections.first { $0.canCopy }?.copy() }
         for selection in pageSelections { selection.onChange = { [weak self] in self?.updateCopyHotKey() } }
+        // A stacked page gets a selection of its own when it comes
+        explainer.onSelectionChange = { [weak self] in self?.updateCopyHotKey() }
         // A code preview is made when it is first needed: its selection reports through here
         codePreviews.onSelectionChange = { [weak self] in self?.updateCopyHotKey() }
         // Every click, in the HUD or in another app: only the surface under it keeps its selection for Command-C
@@ -506,16 +531,6 @@ final class ProgressLine: NSView {
     }
 }
 
-/// One entry of `index.json`.
-struct ExplainPage {
-    let n: Int
-    let title: String
-    /// Section name (`dw step`) that was current when the page was written.
-    let step: String
-    /// Path of the page relative to {@link explainDir}.
-    let file: String
-}
-
 /// The explainer: a page of Markdown, diagrams and code beside the app being demonstrated. It stacks
 /// with other windows like an ordinary one, unless the "explain.floating" setting keeps it on top.
 ///
@@ -527,17 +542,28 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Schemes a link in a page may open in another app (a browser, an IDE).
     private static let externalSchemes: Set<String> = ["http", "https", "phpstorm", "jetbrains", "vscode", "cursor"]
     private static let headerHeight: CGFloat = 36
+    /// Where a stacked page begins under the header: room for the way back.
+    private static let sheetTop: CGFloat = 40
 
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let root = NSView()
     private let grip = DragHandle()
     private let heading = NSTextField(labelWithString: "⠿ 解説")
-    let loading = NavigationLoad()
-    private var loadingNavigation: WKNavigation?
+    var loading: NavigationLoad { top.loading }
     private let pageLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private let zoomLabel = NSTextField(labelWithString: "")
-    private let webView: ReadingWebView
+    /// The page under every stacked one, always there; and the stacked pages, the top one last (see {@link PageSheet}).
+    private let base: PageSheet
+    private var stacked: [PageSheet] = []
+    /// What lies between a stacked page and the one under it: darkness, and the way back.
+    private let shade = NSView()
+    private let backButton = CapsuleButton(style: .secondary)
+    /// Says at the panel's foot that a page is being written ({@link ExplainWait}).
+    private let explainWait = ExplainWait()
+    /// The sheet the reader has before them.
+    private var top: PageSheet { stacked.last ?? base }
+    private var webView: ReadingWebView { top.webView }
     private lazy var listButton = IconButton(symbol: "list.bullet", label: "解説の一覧", pointSize: 12, target: self, action: #selector(listTapped))
     private lazy var prevButton = IconButton(symbol: "chevron.left", label: "前の解説", pointSize: 12, target: self, action: #selector(prevTapped))
     private lazy var nextButton = IconButton(symbol: "chevron.right", label: "次の解説", pointSize: 12, target: self, action: #selector(nextTapped))
@@ -548,10 +574,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),
         EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
     ]
-    private var pages: [ExplainPage] = []
+    private(set) var pages: [ExplainPage] = []
     private var answerPageKeys = [Int: String]()
-    /// Number of the page on screen (0 = none).
-    private(set) var shown = 0
+    /// Number of the page on screen, the top one (0 = none).
+    var shown: Int { top.page }
+    /// Number of the page under every stacked one: the page a reading card is about.
+    var basePage: Int { base.page }
     /// `current` of the last index read: a change means `dw explain` added a page.
     private var announced = 0
     /// How many pages came on screen: a new one, or one rewritten in place. Two readings that differ say that a page came
@@ -568,16 +596,19 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
     }
     private var indexStamp: Date?
+    /// What {@link explainOnScreenPath} says.
+    private var saidOnScreen = ""
     /// When `dw explain --back` was last asked for; nil once a page came after it.
     private var backAskedAt: TimeInterval?
     /// Last seen `.dw-cleared` stamp: detects `--clear` followed by a new page 1 between two ticks.
     private var clearedToken: String?
-    /// True while a page load is in flight so queued `codeLink` messages from the replaced page are dropped.
-    private var isLoadingPage = false
     /// The page's selection, for Command-C (see {@link PageSelection}).
-    private(set) lazy var selection = PageSelection(panel: panel, webView: webView)
-    /// Where the pointer is on the page, for its hover links (see {@link PagePointer}).
-    private(set) lazy var pointer = PagePointer(webView: webView)
+    var selection: PageSelection { top.selection }
+    /// The selection of a stacked page changed, or another page came to the top ({@link HUD.startCopyShortcut}).
+    var onSelectionChange: (() -> Void)?
+    /// The reader pressed the Explain button for a selection of a page. Returns nil when the press could not be sent. Set
+    /// by {@link HUD.startExplaining}.
+    var onExplain: ((ExplainSelection, Int) -> ExplainRequest?)?
     /// How much of the page is marked as read (see Reading.swift): the count in the header, the line under it.
     private let readChip = ReadChip()
     private let progressLine = ProgressLine()
@@ -592,7 +623,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var openInEditor: ((URL) -> Bool)?
     /// The page reported a change of its reading marks (`{type: "reading", …}`).
     var onReading: (([String: Any]) -> Void)?
-    /// A page finished loading: the number of the page on screen.
+    /// A page finished loading, or came back into sight: its number. A stacked page can cover it.
     var onPageLoaded: ((Int) -> Void)?
     /// The page said which code link is under the pointer: its `href` as the page wrote it, its
     /// box on screen, and any optional debugger-style `values` and `source` from the page, or nil
@@ -615,10 +646,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var suppressMoveSave = false
 
     override init() {
-        let config = WKWebViewConfiguration()
-        // Pages are local and self-contained: nothing is kept between launches
-        config.websiteDataStore = .nonPersistent()
-        webView = ReadingWebView(frame: .zero, configuration: config)
+        base = PageSheet(panel: panel)
         super.init()
     }
 
@@ -644,13 +672,15 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         root.layer?.borderColor = explainAccent.hudCG
         root.layer?.borderWidth = surfaceBorderWidth
 
-        webView.navigationDelegate = self
-        webView.configuration.userContentController.add(self, name: "dw")
-        // Before the first page loads: its script goes into the pages loaded after this
-        _ = selection
-        _ = pointer
-        // The page paints its own dark background; without this the view flashes white while loading
-        if webView.responds(to: Selector(("_setDrawsBackground:"))) { webView.setValue(false, forKey: "drawsBackground") }
+        wire(base)
+        shade.wantsLayer = true
+        shade.layer?.backgroundColor = NSColor(white: 0.02, alpha: 1).cgColor
+        shade.isHidden = true
+        backButton.target = self
+        backButton.action = #selector(backTapped)
+        backButton.cell?.lineBreakMode = .byTruncatingMiddle
+        backButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        backButton.isHidden = true
         applyZoom()
 
         // The surface's name carries the weight; page number and zoom are quiet facts beside it
@@ -670,7 +700,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // Invisible borders on every side and corner: drag any of them to resize
         for h in handles { h.onResize = { [weak self] r in self?.resize(to: r) } }
 
-        for v in [grip, webView, readChip, progressLine, listButton, prevButton, nextButton, zoomOut, zoomLabel, zoomIn, closeButton] as [NSView] {
+        for v in [grip, base, shade, backButton, explainWait, readChip, progressLine, listButton, prevButton, nextButton, zoomOut, zoomLabel, zoomIn, closeButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
@@ -716,10 +746,20 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             listButton.trailingAnchor.constraint(equalTo: prevButton.leadingAnchor, constant: -6),
 
             // Clear of the 6-point edge handles: the web view sets its own cursor and would fight theirs
-            webView.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2),
-            webView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
-            webView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
-            webView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
+            base.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2),
+            base.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
+            base.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
+            base.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -6),
+            shade.topAnchor.constraint(equalTo: grip.bottomAnchor, constant: 2),
+            shade.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            shade.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            shade.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            backButton.topAnchor.constraint(equalTo: base.topAnchor, constant: 6),
+            backButton.leadingAnchor.constraint(equalTo: base.leadingAnchor, constant: 8),
+            backButton.trailingAnchor.constraint(lessThanOrEqualTo: base.trailingAnchor, constant: -8),
+            explainWait.centerXAnchor.constraint(equalTo: base.centerXAnchor),
+            explainWait.bottomAnchor.constraint(equalTo: base.bottomAnchor, constant: -10),
+            explainWait.widthAnchor.constraint(lessThanOrEqualTo: base.widthAnchor, constant: -40),
         ])
         // 28 points square: the system's size for a control on the Mac; exact frame keeps every hover square uniform
         for button in [listButton, prevButton, nextButton, zoomOut, zoomIn, closeButton] {
@@ -729,7 +769,6 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
         // Under the header's buttons: a corner handle over the close button would resize on a click meant to close
         pinEdgeHandles(handles, to: root, below: listButton)
-        loading.install(over: webView)
         panel.contentView = root
         // Pages that were there before this launch (a new build, the agent restarted) are not news:
         // the newest one is loaded again, and the panel stays open or closed as the user left it
@@ -769,26 +808,35 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         let latestCleared = (try? String(contentsOfFile: explainClearedPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let latestCleared, !latestCleared.isEmpty, latestCleared != clearedToken {
             clearedToken = latestCleared
+            // The numbers begin again: no page from before stays under a new one, and the next page 2 is news
+            unstack(to: 0)
+            base.empty()
+            pages = []
+            announced = 0
+            indexStamp = nil
+            saidOnScreen = ""
             onCleared?()
         }
         let stamp = mtime(explainIndexPath)
         if stamp != indexStamp {
             indexStamp = stamp
+            let known = pages.map(\.n).max() ?? 0
             let current = readIndex()
             if current != announced {
                 // A new page: show it in front, even if the reader had closed the panel or was on an older page
+                let came = ExplainStackRule.arrivals(after: known, upTo: current, in: pages)
                 announced = current
                 arrivals += 1
                 if current > 0 { settings.set("explain.visible", 1) }
-                show(current)
+                for n in came { show(n) }
                 // dw explain <file> --back asks first and lists its page a moment later: a tick between the two must not
                 // bring that page in front
                 if let backAskedAt, ProcessInfo.processInfo.systemUptime - backAskedAt < 3 { lower = true }
                 raise = true
-            } else if shown == current {
-                // The page on screen was rewritten in place (`dw explain --replace`)
+            } else if let page = pages.first(where: { $0.n == shown }), top.isOutdated(file: "\(explainDir)/\(page.file)") {
+                // The page on screen was rewritten in place (`dw explain --replace` or `--page`)
                 arrivals += 1
-                show(current)
+                show(shown)
             }
             updateHeader()
         }
@@ -802,7 +850,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             sendBehind()
         }
         if raise { backAskedAt = nil }
-        pointer.checkPresence()
+        for sheet in [base] + stacked { sheet.pointer.checkPresence() }
     }
 
     /// Load `index.json` into {@link pages}.
@@ -816,10 +864,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             pages = []
             return 0
         }
-        pages = ((object["pages"] as? [[String: Any]]) ?? []).compactMap { entry in
-            guard let n = (entry["n"] as? NSNumber)?.intValue, let file = entry["file"] as? String else { return nil }
-            return ExplainPage(n: n, title: entry["title"] as? String ?? "", step: entry["step"] as? String ?? "", file: file)
-        }
+        pages = ((object["pages"] as? [[String: Any]]) ?? []).compactMap(ExplainPage.init)
         return (object["current"] as? NSNumber)?.intValue ?? 0
     }
 
@@ -842,41 +887,181 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// Put page `n` on screen; an unknown number (the pages were cleared) empties the panel.
+    ///
+    /// A page of its own takes the place of the page on screen and of all that is stacked over it. A stacked one goes over
+    /// what is on screen, whatever page that is: closed, it leaves the reader where they were, also when they had gone on
+    /// while it was written.
     func show(_ n: Int) {
-        selection.reset()
         // Until the new page says what is read on it
         setProgress(read: 0, total: 0, animated: false)
         guard let page = pages.first(where: { $0.n == n }) else {
-            shown = 0
-            isLoadingPage = false
-            loading.end()
-            loadingNavigation = nil
-            webView.loadHTMLString("", baseURL: nil)
+            unstack(to: 0)
+            base.empty()
             updateHeader()
             onChange?(true)
             return
         }
-        shown = n
-        isLoadingPage = true
-        // The hand-over is this load, not the render that follows it. The build id is in the file dw explain wrote
-        if timingLogIsOpen(), let html = try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8) {
-            timingPageHanded(TimingRule.buildId(inPage: html))
+        if !ExplainStackRule.isStacked(n, in: pages) {
+            unstack(to: 0)
+            load(page, in: base)
+        } else if let level = stacked.firstIndex(where: { $0.page == n }) {
+            // There already: corrected, or picked in the list
+            unstack(to: level + 1)
+            load(page, in: stacked[level])
+        } else {
+            // Nothing is on screen (a new launch, a resume): what it was written about comes first
+            let under = base.page > 0 ? [] : ExplainStackRule.chain(to: n, in: pages).dropLast()
+            for (level, source) in under.compactMap({ source in pages.first { $0.n == source } }).enumerated() {
+                load(source, in: level == 0 ? base : stack())
+            }
+            load(page, in: stack())
         }
-        // Read access to the whole folder: pages load the shared libraries from `vendor/`
-        loading.start()
-        loadingNavigation = webView.loadFileURL(URL(fileURLWithPath: "\(explainDir)/\(page.file)"), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
         updateHeader()
         onChange?(true)
     }
 
+    /// Give a page to a sheet's web view.
+    private func load(_ page: ExplainPage, in sheet: PageSheet) {
+        let path = "\(explainDir)/\(page.file)"
+        // The hand-over is this load, not the render that follows it. The build id is in the file dw explain wrote
+        if timingLogIsOpen(), let html = try? String(contentsOfFile: path, encoding: .utf8) {
+            timingPageHanded(TimingRule.buildId(inPage: html))
+        }
+        sheet.load(page.n, file: path)
+    }
+
+    // MARK: stacked pages
+
+    /// Make a sheet the panel's own: its messages, its loads, its selection and its button come here.
+    private func wire(_ sheet: PageSheet) {
+        sheet.webView.navigationDelegate = self
+        sheet.webView.configuration.userContentController.add(self, name: "dw")
+        sheet.selection.onChange = { [weak self] in self?.onSelectionChange?() }
+        sheet.pointer.isCovered = { [weak self, weak sheet] place in
+            guard let self, let sheet else { return false }
+            return sheet !== self.top || sheet.explainButtonCovers(place)
+        }
+        sheet.onExplain = { [weak self, weak sheet] selection in
+            guard let self, let sheet else { return nil }
+            return self.onExplain?(selection, sheet.page)
+        }
+    }
+
+    /// Lay a new, empty sheet over the page on screen.
+    private func stack() -> PageSheet {
+        let sheet = PageSheet(panel: panel)
+        wire(sheet)
+        top.pointer.leave()
+        sheet.translatesAutoresizingMaskIntoConstraints = false
+        // Under the panel's edge handles, over the darkness and the sheet before
+        root.addSubview(sheet, positioned: .above, relativeTo: stacked.last ?? shade)
+        sheet.webView.pageZoom = CGFloat(settings.value("explain.zoom"))
+        sheet.layer?.cornerRadius = surfaceCornerRadius
+        sheet.layer?.masksToBounds = true
+        sheet.layer?.backgroundColor = NSColor(rgba: AppearanceRule.explainerBackground).cgColor
+        sheet.layer?.borderColor = explainAccent.withAlphaComponent(0.6).hudCG
+        sheet.layer?.borderWidth = 1
+        let offset = sheet.topAnchor.constraint(equalTo: base.topAnchor, constant: Self.sheetTop + 14)
+        NSLayoutConstraint.activate([
+            offset, sheet.leadingAnchor.constraint(equalTo: base.leadingAnchor, constant: 8),
+            sheet.trailingAnchor.constraint(equalTo: base.trailingAnchor, constant: -8),
+            sheet.bottomAnchor.constraint(equalTo: base.bottomAnchor, constant: -4),
+        ])
+        stacked.append(sheet)
+        // Out of sight until its page is drawn: an empty sheet would black out the page being read for a moment
+        sheet.alphaValue = 0
+        sheet.lowered = offset
+        if shade.isHidden { shade.alphaValue = 0; backButton.alphaValue = 0 }
+        shade.isHidden = false
+        root.layoutSubtreeIfNeeded()
+        // A slow page shows itself with its loading hint
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak sheet] in sheet.map { self?.reveal($0) } }
+        return sheet
+    }
+
+    /// Bring a stacked page into sight, once: it comes up a little, so that the eye sees what lies over what.
+    private func reveal(_ sheet: PageSheet) {
+        guard let offset = sheet.lowered, stacked.contains(where: { $0 === sheet }) else { return }
+        sheet.lowered = nil
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            offset.animator().constant = Self.sheetTop
+            sheet.animator().alphaValue = 1
+            shade.animator().alphaValue = 1
+            backButton.animator().alphaValue = 1
+        }
+    }
+
+    /// Take stacked pages away until `count` are left.
+    private func unstack(to count: Int) {
+        while stacked.count > count {
+            let sheet = stacked.removeLast()
+            sheet.retire()
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.15
+                sheet.animator().alphaValue = 0
+                if stacked.isEmpty { shade.animator().alphaValue = 0 }
+            }, completionHandler: { [weak self] in
+                sheet.removeFromSuperview()
+                // Another one may have come meanwhile
+                if let self { self.shade.isHidden = self.stacked.isEmpty }
+            })
+        }
+    }
+
+    /// Close the top stacked page.
+    @objc private func backTapped() { goBack(to: stacked.count - 1) }
+
+    /// Close the stacked pages until `count` are left: the page that is on top then is as the reader left it.
+    private func goBack(to count: Int) {
+        guard stacked.indices.contains(count) else { return }
+        unstack(to: count)
+        // The reader is back in this page: Command-C is its selection's again
+        selection.clicked(inside: true)
+        if let page = pages.first(where: { $0.n == shown }), top.isOutdated(file: "\(explainDir)/\(page.file)") {
+            // Corrected while it was covered
+            setProgress(read: 0, total: 0, animated: false)
+            load(page, in: top)
+        } else {
+            // It says again what is read on it, for the header
+            onPageLoaded?(shown)
+        }
+        updateHeader()
+        onSelectionChange?()
+        onChange?(true)
+    }
+
+    /// Show what the presses on the Explain button wait for, on the button and at the panel's foot.
+    ///
+    /// Called by {@link HUD.updateExplaining} on every refresh and at a press.
+    ///
+    /// @param isStopped - Stop is on: a press would be dropped, so no button shows.
+    func update(_ requests: [ExplainRequest], isStopped: Bool) {
+        for sheet in [base] + stacked { sheet.update(requests, isStopped: isStopped) }
+        explainWait.show(ExplainRule.waitingLine(requests))
+    }
+
     private func updateHeader() {
+        let onScreen = "\(shown) \(basePage)"
+        if onScreen != saidOnScreen || !exists(explainOnScreenPath), (try? onScreen.write(toFile: explainOnScreenPath, atomically: true, encoding: .utf8)) != nil { saidOnScreen = onScreen }
         let position = pages.firstIndex { $0.n == shown }
         let page = position.map { pages[$0] }
         pageLabel.stringValue = position.map { "\($0 + 1)/\(pages.count)" } ?? ""
         titleLabel.stringValue = page.map { $0.step.isEmpty ? $0.title : "【\($0.step)】\($0.title)" } ?? ""
-        prevButton.isEnabled = (position ?? 0) > 0
-        nextButton.isEnabled = position.map { $0 < pages.count - 1 } ?? false
+        // Past the stacked pages, from the page they lie over
+        prevButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: -1, in: pages) != nil
+        nextButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: 1, in: pages) != nil
         listButton.isEnabled = !pages.isEmpty
+        backButton.isHidden = stacked.isEmpty
+        if !stacked.isEmpty {
+            let under = stacked.dropLast().last?.page ?? basePage
+            backButton.label = NavigationRule.backToPage("\(under). \(title(of: under))")
+            backButton.toolTip = title(of: under)
+        }
+        // The cross closes what is in front: the stacked page first
+        closeButton.toolTip = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
+        closeButton.setAccessibilityLabel(closeButton.toolTip)
     }
 
     /// Show the panel when it is switched on and has a page; conceal it while `dw click-xy` needs it out of the way.
@@ -991,7 +1176,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     func applyZoom() {
-        webView.pageZoom = CGFloat(settings.value("explain.zoom"))
+        for sheet in [base] + stacked { sheet.webView.pageZoom = CGFloat(settings.value("explain.zoom")) }
         zoomLabel.stringValue = percentText(settings.value("explain.zoom"))
     }
 
@@ -1001,28 +1186,35 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     @objc private func nextTapped() { step(by: 1) }
 
     private func step(by offset: Int) {
-        guard let position = pages.firstIndex(where: { $0.n == shown }), pages.indices.contains(position + offset) else { return }
-        show(pages[position + offset].n)
+        guard let next = ExplainStackRule.neighbour(of: basePage, by: offset, in: pages) else { return }
+        show(next)
     }
 
-    /// The list button: every page by number and title, the one on screen ticked.
+    /// The list button: every page by number and title, the one on screen ticked, a stacked one set in.
     @objc private func listTapped() {
         let menu = NSMenu()
         for page in pages {
-            let title = "\(page.n). " + (page.step.isEmpty ? "" : "【\(page.step)】") + page.title
+            let isStacked = ExplainStackRule.isStacked(page.n, in: pages)
+            let title = (isStacked ? "↳ " : "") + "\(page.n). " + (page.step.isEmpty ? "" : "【\(page.step)】") + page.title
             let item = NSMenuItem(title: title, action: #selector(pagePicked(_:)), keyEquivalent: "")
             item.target = self
             item.tag = page.n
+            item.indentationLevel = isStacked ? 1 : 0
             item.state = page.n == shown ? .on : .off
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: listButton.bounds.height + 4), in: listButton)
     }
 
-    @objc private func pagePicked(_ item: NSMenuItem) { show(item.tag) }
+    @objc private func pagePicked(_ item: NSMenuItem) {
+        // A page that lies under the one on screen is there already
+        if let level = ([base] + stacked).firstIndex(where: { $0.page == item.tag }), level < stacked.count { goBack(to: level) } else { show(item.tag) }
+    }
     @objc private func zoomInTapped() { settings.set("explain.zoom", settings.value("explain.zoom") + 0.1) }
     @objc private func zoomOutTapped() { settings.set("explain.zoom", settings.value("explain.zoom") - 0.1) }
-    @objc private func closeTapped() { settings.set("explain.visible", 0) }
+    @objc private func closeTapped() {
+        if stacked.isEmpty { settings.set("explain.visible", 0) } else { backTapped() }
+    }
 
     // MARK: frame
 
@@ -1143,7 +1335,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Messages from the page: its render report, the text of a code block's copy button, and what is
     /// selected (the panel never becomes key, so Command-C reaches the page through {@link PageSelection}).
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String,
+              let sheet = ([base] + stacked).first(where: { $0.webView === message.webView }) else { return }
         // On resume WebKit draws even a closed Explainer. Confirm every build below, but time only the page on screen.
         if type == "rendered", body["page"] as? Int == shown,
            panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace {
@@ -1166,12 +1359,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         case "selection":
-            selection.update(text: body["text"] as? String ?? "")
+            sheet.selection.update(text: body["text"] as? String ?? "", isArea: body["isArea"] as? Bool == true)
         case "reading":
             onReading?(body)
         case "codeLink":
-            // Drop queued messages from a replaced or loading page
-            guard !isLoadingPage, shown > 0 else { return }
+            // Drop queued messages from a replaced or loading page, and from one that is covered
+            guard sheet === top, !sheet.isLoading, shown > 0 else { return }
             if let senderURL = message.frameInfo.request.url, senderURL.isFileURL,
                let expectedFile = pages.first(where: { $0.n == shown })?.file,
                senderURL.lastPathComponent != URL(fileURLWithPath: expectedFile).lastPathComponent {
@@ -1181,6 +1374,11 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             let box = screenRect(pageRect: body["rect"])
             onCodeLink?(box == nil ? nil : body["href"] as? String, box ?? .zero,
                         box == nil ? nil : body["values"], box == nil ? nil : body["source"], body["pressed"] as? Bool == true)
+        case "explainSelection":
+            guard !sheet.isLoading, sheet.page > 0 else { return }
+            sheet.select(ExplainSelection(body), place: body["place"])
+        case "explainPlace":
+            sheet.moveExplainButton(to: body["place"])
         default:
             break
         }
@@ -1196,38 +1394,35 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         return webView.screenRect(ofPage: NSRect(x: v[0], y: v[1], width: v[2], height: v[3]))
     }
 
+    /// The sheet a load belongs to; nil for one that a newer load of its web view replaced.
+    private func sheet(loading navigation: WKNavigation?) -> PageSheet? {
+        ([base] + stacked).first { navigation != nil && $0.navigation === navigation }
+    }
+
     /// New document committed: the replaced page is gone, so messages from the new page may be accepted
     /// before `didFinish` fires (inline scripts run between `didCommit` and `didFinish`).
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        guard navigation === loadingNavigation else { return }
-        loading.end()
-        isLoadingPage = false
-    }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { sheet(loading: navigation)?.endLoading() }
 
     /// A page finished loading: the HUD gives it back what is kept for it (see Reading.swift).
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard navigation === loadingNavigation else { return }
-        loading.end()
-        isLoadingPage = false
-        if shown > 0 { onPageLoaded?(shown) }
+        guard let sheet = sheet(loading: navigation) else { return }
+        sheet.endLoading()
+        reveal(sheet)
+        if sheet.page > 0 { onPageLoaded?(sheet.page) }
     }
 
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        guard navigation === loadingNavigation else { return }
-        loading.end()
-        isLoadingPage = false
-    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { sheet(loading: navigation)?.endLoading() }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        guard navigation === loadingNavigation else { return }
-        loading.end()
-        isLoadingPage = false
+        sheet(loading: navigation)?.endLoading()
     }
 
     // MARK: reading marks
 
-    /// Run a script in the page on screen.
-    func evaluate(_ script: String) { webView.evaluateJavaScript(script) }
+    /// Run a script in the page on screen, or in page `n`, which a stacked one may cover.
+    func evaluate(_ script: String, page n: Int? = nil) {
+        ([base] + stacked).last { $0.page == n ?? shown }?.webView.evaluateJavaScript(script)
+    }
 
     /// Show how much of the page is read: the count in the header and the line under it. `total` 0 hides both.
     func setProgress(read: Int, total: Int, animated: Bool) {

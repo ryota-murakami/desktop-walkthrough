@@ -38,6 +38,7 @@ A page can hold text for one audience only, between two lines that hold nothing 
 
 ## What a Handout carries
 
+- **Pages**: the walkthrough's own, in order. A page stacked over another (`dw explain --over`) answers what the user did not know and stays out: `handout: left out, …` names each by its number. To hand one over too, show it as a page of its own first, while that record is being recorded (`$DW go "<record>"` takes an earlier one up): `$DW explain <record>/pages/NN-….md`.
 - **Images**: `![…](…)`, `<img>`, and inline SVG `<image>` are embedded from local files relative to the record's `pages/`, absolute paths, or local `file://` URLs. Limits: up to 20 MB each and 100 MB total; bytes must sniff as PNG, JPEG, GIF, WebP, AVIF, or SVG regardless of extension and decode cleanly in the finished file. `srcset` attributes are dropped.
 - **Disallowed assets**: videos, audio, CSS `url(…)` / `image-set(…)` / `@import`, inline SVG `<use>` or external/data `<feImage>` stop export with `HANDOUT_IMAGE`.
 - **Links & styles**: links to local files on this Mac emit a warning (colleagues cannot open them). Page `<style>` blocks are stripped so no page restyles another; inline `style` attributes stay.

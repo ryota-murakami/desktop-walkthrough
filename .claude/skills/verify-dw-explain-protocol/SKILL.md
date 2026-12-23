@@ -70,17 +70,17 @@ Read every result with the pstack `/statechart` skill. For a violation it shows 
 
 | Action in DwExplain.tla | Code |
 |---|---|
-| `TakeLock`, `LockBusy` | `hold_lock "$EXPLAIN/.dw-lock" 7`, which gives up after `DW_LOCK_WAIT` ("being changed by another dw: nothing changed"). A page or a `--clear` that gets the lock and finds the panel handed to another walkthrough, or one still starting (`panel_refused`), or a page whose `--record` was taken over or whose record is gone, gives up the same way: it lets the lock go and writes nothing |
-| `Number` | `n=$(jq -r '.current // 0' ...)`, then max + 1 for a new page. Under lock 7, `--page N` takes N or refuses the rewrite if the page is missing or its build no longer matches the expected Pause build |
+| `TakeLock`, `LockBusy` | `hold_lock "$EXPLAIN/.dw-lock" 7`, which gives up after `DW_LOCK_WAIT` ("being changed by another dw: nothing changed"). A page or a `--clear` that gets the lock and finds the panel handed to another walkthrough, or one still starting (`panel_refused`), or a page whose `--record` was taken over or whose record is gone, gives up the same way: it lets the lock go and writes nothing. So does a page that is to be stacked over one the panel does not list (`--over`, issue 239) |
+| `Number` | `n=$(jq -r '.current // 0' ...)`, then max + 1 for a new page, a stacked one too (`--over`: its index entry also names the page it lies over). Under lock 7, `--page N` takes N or refuses the rewrite if the page is missing or its build no longer matches the expected Pause build |
 | `CancelPrepared` | A prepared page gives way to typing, a message, a replacement card or Stop before the first page write. The computed number stays local, and lock 7 is released. |
 | `RmRendered` | Pre-#10 mutant only (`Variant = "shared-rendered"`): `rm -f "$EXPLAIN/rendered.json"` before explain_build |
 | `Build` | `explain_build`: unique `buildId` embedded in `pages/NNN.html`; pages gains N; `.current` becomes N, or the shown page for a `--page` rewrite |
 | `Record` | `record_page "$n" ...` |
 | `Unlock` | `release_lock 7` after record_page |
-| `CodeRead` | `explain_code_held` (time passes). A `--page` rewrite of a page the reader is not on returns 0 here and cleans its own report file |
+| `CodeRead` | `explain_code_held` (time passes). A rewrite of a page the reader does not have before them (`explain_on_screen`: the HUD's `on-screen` file, else `.current`) returns 0 here and cleans its own report file. The reader turns pages at any time, so the model lets a rewrite take either way |
 | `Confirmed`, `TimedOut` | The loop of 200 × 0.05 s matching `(page, buildId)` in `rendered/<buildId>.json` (or `rendered.json`), cleaning only its own report file, then exit 0, or exit 3 with "the panel did not confirm it rendered" |
 | `ClearRecord`, `ClearIndex`, `ClearRendered` | `--clear`: `record_clear`, the pages moved aside and the empty index renamed into place, then `rm -f rendered.json` (leaving per-build files in `rendered/` for in-flight waiters), `explain_code_clear` and `release_lock 7` |
-| `PanelLoads`, `PanelReports` | The panel loads any listed page; page.html posts `rendered` with `buildId`; Explainer.swift writes `rendered/<buildId>.json` and `rendered.json` |
+| `PanelLoads`, `PanelReports` | The panel loads any listed page. A stacked page and the page under it are in a web view each: both can be loaded at once, and closing the stacked one drops a report it has not sent, as a load that replaces another does in the model. page.html posts `rendered` with `buildId`; Explainer.swift writes `rendered/<buildId>.json` and `rendered.json` |
 
 `MC.tla` holds the scenario: two new pages (`a`, `b`), one `--page` rewrite (`r`, which also stands for `--replace`, since both rewrite the shown page) and one `--clear` (`z`). Each `.cfg` file is one check.
 

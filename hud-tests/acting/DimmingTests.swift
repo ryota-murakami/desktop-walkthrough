@@ -1,4 +1,4 @@
-// Acting checks of Dimming (W302 to W310, issue 236) and of a reading card for a page (W330 to W334, issue 243): the real HUD, with a list of windows of the check's own in place
+// Acting checks of Dimming (W302 to W310, issue 236) and of a reading card for a page (W330 to W334, issue 243; W326 with a stacked page, issue 239): the real HUD, with a list of windows of the check's own in place
 // of the window server's, so that a window of the desktop the check runs on changes nothing.
 import AppKit
 @testable import StatusHUD
@@ -576,6 +576,56 @@ extension ActingCheck {
             hud.answerAsk("ok"); hud.refresh()
             clock.now += 1.6
             expect.equal(dimmingShows(), false, "次へ with no page to come: Dimming 1.6 s later")
+        }
+
+        // Value: protects=issues 239 and 243 together: a page that explains a selection lies over the lit page in the same light,
+        //   and the light stays when it is closed; a reader who turned to an app is not put in the dark by it;
+        //   fails_when=the screen lights up as the stacked page comes or goes, the page stays behind an app, the page under it
+        //   is another one after closing, or the dark comes over the app in use; no_claim=the display's frames (the VM's film)
+        report.test("W326", "a page stacked over the lit one stays in the light, and closing it leaves the page under it lit") { expect in
+            /// List page `n` over page 5, as `dw explain --over 5` does.
+            func stack(_ n: Int) {
+                let own = (1...5).map { "{\"n\":\($0),\"title\":\"ページ \($0)\",\"file\":\"pages/00\($0).html\"}" }
+                let over = (6...n).map { "{\"n\":\($0),\"title\":\"選んだ所\",\"over\":5,\"file\":\"pages/00\($0).html\"}" }
+                try? "<!doctype html><meta charset=\"utf-8\"><body>選んだ所</body>".write(toFile: "\(explainDir)/pages/00\(n).html", atomically: true, encoding: .utf8)
+                try? "{\"current\":\(n),\"pages\":[\((own + over).joined(separator: ","))]}".write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            }
+            var seen: [Bool] = []
+            /// The screen is dark and the panel, where any page of it lies, is not.
+            func look() {
+                hud.refresh(); spin(0.07)
+                let isLit = !isDark(NSPoint(x: panel.frame.midX, y: panel.frame.midY))
+                seen.append(dimming.goal * dimming.opacity == 1 && isLit && isDark(inEditor))
+            }
+            // Arrange
+            explainPage(5)
+            pageCard("page-11")
+            let shown = dimmingShows()
+            // Act and assert
+            dimming.hear(in: panel); look()
+            stack(6); look()
+            expect.equal([explainer.shown, explainer.basePage], [6, 5], "page 6 over page 5")
+            clock.now += 40; look()
+            dimming.hear(in: panel)
+            views(IconButton.self, in: panel.contentView).first { $0.accessibilityLabel() == "重ねたページを閉じる" }?.performClick(nil); look()
+            expect.equal([explainer.shown, explainer.basePage], [5, 5], "page 6 closed")
+            clock.now += 40; look()
+            expect.equal([shown] + seen, [true, true, true, true, true, true], "lit: the card, a click in the page, page 6, 40 s later, page 6 closed, 40 s later")
+            // The reader turns to an app that lies over the page while the next one is written
+            dimming.hear(.leftMouseDown, at: inEditor)
+            dimming.hear(.leftMouseUp, at: inEditor)
+            coverPage()
+            let turned = dimmingShows()
+            stack(7); hud.refresh()
+            expect.equal([turned, pageComes(), dimmingShows()], [false, true, false], "after a click in the editor: Dimming, page 7 in front, Dimming with it")
+            // 次へ while a stacked page is open: the walkthrough's next page takes its place in the dark
+            pageCard("page-12")
+            _ = dimmingShows()
+            seen = []
+            hud.answerAsk("ok"); look()
+            explainPage(8); look()
+            clock.now += 40; look()
+            expect.equal(seen + [explainer.shown == 8, explainer.basePage == 8], [true, true, true, true, true], "lit: 次へ, page 8, 40 s later; page 8 alone")
         }
     }
 }
