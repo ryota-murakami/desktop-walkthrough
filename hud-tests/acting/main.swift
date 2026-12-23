@@ -147,12 +147,16 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
     s4.isTrue(uptimeBefore <= actingNow && actingNow <= uptimeAfter, found: "the HUD's clock reads \(actingNow)",
               expected: "the system's uptime in seconds, between \(uptimeBefore) and \(uptimeAfter)")
     // Started from the shell of the app in front (a terminal), this program is made active by macOS a moment after its
-    // start. No walkthrough's HUD is, and W332 reads who is active: that app gets its place back, as the HUD gives it back
+    // start, and W332 reads whether the HUD makes itself active: that app gets its place back first
     if reach(within: 1, { NSApp.isActive }), let frontAtStart {
         NSApp.yieldActivation(to: frontAtStart)
         frontAtStart.activate()
-        s4.isTrue(reach { !NSApp.isActive }, found: "macOS keeps this program active, started from \(frontAtStart.localizedName ?? "an app")",
-                  expected: "that app active again")
+        // That it did is an event of the window server, and a wait inside this timer takes none by itself
+        let gaveBack = reach {
+            while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+            return !NSApp.isActive
+        }
+        s4.isTrue(gaveBack, found: "this program active, started from \(frontAtStart.localizedName ?? "an app")", expected: "that app active again")
     }
     report.record("S4", "the scratch HUD draws its bar, holds no system-wide shortcut, and runs on the system's clock", s4)
     guard drawn else { endRun() }
