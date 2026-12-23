@@ -31,6 +31,7 @@ final class Dimming {
     private(set) var opacity = 0.0
     private var lastStep: TimeInterval?
     private var monitors: [Any] = []
+    var isListening: Bool { !monitors.isEmpty }
     /// Ordinary windows of other apps, front to back; nil when the window server gave no list. The acting check puts its
     /// own list here.
     var windows: () -> [DimmingWindow]? = Dimming.readWindows
@@ -212,19 +213,17 @@ extension HUD {
         let next = dimming.tracker.newest(of: DimmingRule.explanations(card: askInSight ? (askID, askAnchor) : nil,
                                                                        note: explainedNote(), on: screen.frame))
         // The windows are read only while they can change something
-        let isNew = next != dimming.tracker.explanation
+        var isKnown = true
         if next == nil {
             dimming.tracker.look(at: nil, windows: [])
-        } else if allowed, isNew || dimming.tracker.needsWindows {
-            if let windows = dimming.windows() {
-                dimming.tracker.look(at: next, windows: windows)
-            } else if isNew {
-                // No list this time: the place of the explanation before is lit no longer, and the next tick looks again
-                dimming.tracker.look(at: nil, windows: [])
-            }
+        } else if allowed, next != dimming.tracker.explanation || dimming.tracker.needsWindows {
+            // Without a list nobody knows what lies at the target: nothing is lit until the next one
+            if let windows = dimming.windows() { dimming.tracker.look(at: next, windows: windows) } else { isKnown = false }
         }
-        dimming.listen(allowed && dimming.tracker.needsWindows)
-        if allowed, dimming.tracker.shown?.intersects(screen.frame) == true { showDimming(on: screen) } else { dimming.hide() }
+        // Also with the HUD hidden, during Stop or with the setting off: who scrolls then has moved the target too. Not
+        // while the agent acts, whose clicks and scrolls say nothing about the user
+        dimming.listen(lastActivity != .performing && dimming.tracker.needsWindows)
+        if allowed, isKnown, dimming.tracker.shown?.intersects(screen.frame) == true { showDimming(on: screen) } else { dimming.hide() }
     }
 
     /// The open Note and its anchor, for {@link HUD.updateDimming}: once it is on screen, and for two seconds while the

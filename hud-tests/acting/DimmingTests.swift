@@ -150,6 +150,26 @@ extension ActingCheck {
             hud.refresh()
             spin(0.3)
             expect.equal([panel.isVisible, dimmingShows()], [false, false], "the Note without a height on screen, Dimming")
+            // The same Note comes while a card's target is lit, and the card goes: two seconds of patience, no more
+            dimCard("dim-before-blank", target: lines)
+            expect.equal(dimmingShows(), true, "the card's target")
+            dimming.noteUnseenSince = nil
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+            clock.now += 1.5
+            hud.refresh()
+            let patient = dimming.goal
+            clock.now += 0.6
+            hud.refresh()
+            expect.equal([patient, dimming.goal], [1, 0], "wanted 1.5 s and 2.1 s after the card went, with no Note to see")
+            // Without a window list nothing is known, and nothing is lit
+            dimCard("dim-listless", target: lines)
+            _ = dimmingShows()
+            dimming.windows = { nil }
+            let listless = dimmingShows()
+            dimming.windows = { [editor] }
+            expect.equal([listless, dimmingShows()], [false, true], "Dimming without a window list, with one again")
+            try? FileManager.default.removeItem(atPath: askPath)
             clearNotes()
             keepNote("dim-after", seq: 45, title: "この行の説明", height: 100, anchor: written(lines))
             _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
@@ -214,6 +234,13 @@ extension ActingCheck {
             look("hidden", { hud.toggleHidden() }, { hud.toggleHidden() })
             look("setting", { settings.set("explain.dimming", 0); hud.applySetting("explain.dimming") },
                  { settings.set("explain.dimming", 1); hud.applySetting("explain.dimming") })
+            // The user scrolls the code while the setting is off
+            settings.set("explain.dimming", 0)
+            _ = dimmingShows()
+            let listens = dimming.isListening
+            dimming.hear(.scrollWheel, at: beside)
+            settings.set("explain.dimming", 1)
+            expect.equal([listens, dimmingShows()], [true, false], "scrolls heard with the setting off, Dimming once it is on again")
             // Assert
             expect.equal(found, ["acting false true", "stop false true", "hidden false true", "setting false true"], "Dimming during, after")
         }
@@ -225,10 +252,12 @@ extension ActingCheck {
             settings.set("explain.dimmingDepth", 0.8)
             hud.applySetting("explain.dimmingDepth")
             let alpha = dimming.shape.fillColor?.alpha ?? 0
+            settings.set("explain.dimming", 0)
             let kept = SettingsStore(stateDir: stateDir)
+            settings.set("explain.dimming", 1)
             // Assert
             expect.near(Double(alpha), 0.8, within: 0.001, "the layer's darkness")
-            expect.equal([kept.value("explain.dimmingDepth"), kept.value("explain.dimming")], [0.8, 1], "read again from the file")
+            expect.equal([kept.value("explain.dimmingDepth"), kept.value("explain.dimming")], [0.8, 0], "read again from the file: 80 %, off")
             settings.set("explain.dimmingDepth", 0.55)
             hud.applySetting("explain.dimmingDepth")
         }

@@ -71,8 +71,8 @@ struct DimmingTracker {
     /// Explanations by id, in the order they came. One that is out of sight for a while (the HUD hidden, a card put away)
     /// keeps its turn.
     private var arrived: [String] = []
-    /// Where the target's window was when a mouse button went down.
-    private var pressed: NSRect?
+    /// What was explained when a mouse button went down, and where its window was.
+    private var pressed: (on: DimmingExplanation, frame: NSRect?)?
     /// The window the target lay in when the explanation began; nil when no app's window was there.
     private var window: DimmingWindow? { explanation.flatMap { homes[$0] ?? nil } }
 
@@ -107,7 +107,6 @@ struct DimmingTracker {
     /// @param next - What {@link DimmingTracker.newest} chose.
     /// @param windows - Ordinary windows of other apps, front to back.
     mutating func look(at next: DimmingExplanation?, windows: [DimmingWindow]) {
-        if next != explanation { pressed = nil }
         explanation = next
         covers = []
         guard let next else { place = nil; return }
@@ -140,14 +139,16 @@ struct DimmingTracker {
     }
 
     /// A mouse button went down in another app.
-    mutating func press(windows: [DimmingWindow]) { pressed = frame(in: windows) }
+    mutating func press(windows: [DimmingWindow]) { pressed = explanation.map { ($0, frame(in: windows)) } }
 
-    /// The button went up again: a click ends Dimming, a drag of the target's window does not.
+    /// The button went up again: a click ends Dimming, a drag of the target's window does not. A click that began on an
+    /// explanation ends no other: a new card may have come while the button was down.
     ///
     /// @returns True when it ended Dimming.
     mutating func release(windows: [DimmingWindow]) -> Bool {
         defer { pressed = nil }
-        if window != nil, let pressed, let now = frame(in: windows), now != pressed { return false }
+        guard let pressed, pressed.on == explanation else { return false }
+        if let before = pressed.frame, let now = frame(in: windows), now != before { return false }
         return end()
     }
 

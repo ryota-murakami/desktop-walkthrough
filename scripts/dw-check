@@ -24294,14 +24294,17 @@ fi
 #   fails_when=the place is dropped, written as text, or kept from the card before;
 #   seam=a HUD that is alive and answers nothing; no_claim=what the HUD does with it (U506, W302 on)
 # Arrange
-place_card() { # ARGS…: the anchor of the card that dw writes for them
-  rm -f "$card_home/ask.json" "$card_home/ask-waiter"
+place_card() { # ARGS…: the anchor of the card that dw writes for them, over the card before it
+  local card_pid earlier
+  rm -f "$card_home/ask-waiter"
+  earlier=$(jq -r .id "$card_home/ask.json" 2>/dev/null)
   DW_HOME="$card_home" DW_ASK_WAIT=2 scripts/dw "$@" > "$card_home/place.out" 2>&1 &
-  local card_pid=$!
-  for _ in $(seq 1 100); do [ -s "$card_home/ask.json" ] && break; sleep 0.02; done
+  card_pid=$!
+  for _ in $(seq 1 100); do [ "$(jq -r .id "$card_home/ask.json" 2>/dev/null)" != "$earlier" ] && break; sleep 0.02; done
   jq -c '.anchor' "$card_home/ask.json" 2>/dev/null
   kill "$card_pid" 2>/dev/null; wait "$card_pid" 2>/dev/null
 }
+rm -f "$card_home/ask.json"
 # Act
 placed_ask=$(place_card ask "この行を消しますか" --anchor 10,20.5,300,40)
 placed_read=$(place_card wait-user --read "この関数を読んでください" --anchor -5,0,30,40)
