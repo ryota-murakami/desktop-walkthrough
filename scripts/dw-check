@@ -4278,7 +4278,7 @@ playground_message_then_rearm() {
   then_step_words "$DW_HOME"
   ( DW_ASK_KIND=wait-user cmd_ask --read read --until-answered --then "${then_words[@]}" ); first=$?
   # The reader comes back by writing in the Mirror: the Prompt carries the reminder, and its mark is used up
-  printf '%s\n' '{"text":"戻りました\n↩ 12:00 から Playground に行っていました。","typed":"戻りました"}' >> "$BRIDGE/inbox.jsonl"
+  printf '%s\n' '{"text":"戻りました\n↩ 12:00 から Playground を使っていました。","typed":"戻りました"}' >> "$BRIDGE/inbox.jsonl"
   mv "$DW_HOME/ask-playground" "$DW_HOME/ask-playground-used"
   # Act: the agent answered, and arms the same step for the card that stayed open
   phase=second

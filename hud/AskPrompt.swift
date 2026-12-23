@@ -370,6 +370,7 @@ extension HUD {
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
             askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
             askAnchor = cocoaRect(obj["anchor"])
+            askCode = obj["code"] as? String
             // Also with the option off: it can be turned on while the card is open
             askOK.hasRoomForKeyHint = askIsReadingCard
             askNo.isHidden = askIsReadingCard && obj["no"] as? String == ""
@@ -899,7 +900,8 @@ extension HUD {
         // Capture send time before publishing so an immediate ack is not rejected as stale
         let sentAt = Date()
         // Not written: the button stays as it was, so the user can press it again, and the bar says why
-        let text = AskNotificationRule.feedbackMessage(question: askQuestion, label: label, readingCard: askIsReadingCard)
+        let text = AskNotificationRule.feedbackMessage(question: askQuestion, label: label, readingCard: askIsReadingCard,
+                                                       code: askCode, again: askPlaygroundSince != nil)
         guard let lineEnd = appendedLineEnd(inboxPath, ["text": text, "card": true]) else {
             noteNotSent(label)
             return

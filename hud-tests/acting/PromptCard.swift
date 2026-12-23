@@ -499,7 +499,7 @@ extension ActingCheck {
 
         // The reminder of a Playground press at a time, as the HUD sends it
         let reminder = { (since: String) in
-            "↩ \(since) から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。"
+            "↩ \(since) から Playground を使っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。"
         }
         let readingCard = { (id: String, page: Int) in
             "{\"buttons\":[\"読んでいます\",\"Playground\"],\"icon\":\"🙋\",\"id\":\"\(id)\",\"no\":\"中断\",\"ok\":\"次へ\",\"read\":true,\"text\":\"解説 \(page) を読んでください\"}"
@@ -523,7 +523,7 @@ extension ActingCheck {
             FileManager.default.createFile(atPath: "\(record)/journal.md", contents: Data())
             try? record.write(toFile: recordDirPath, atomically: true, encoding: .utf8)
             spin(NSEvent.doubleClickInterval + 0.1)
-            let opened = openCard(readingCard("w96-1", 7), id: "w96-1")
+            let opened = openCard(readingCard("w96-1", 7).replacingOccurrences(of: "{", with: "{\"code\":\"src/Cart.php:7-13\",", options: .anchored), id: "w96-1")
             let buttons = hud.askExtras.arrangedSubviews.compactMap { $0 as? CapsuleButton }
             let playground = buttons.count == 2 ? buttons[1] : nil
             let labelsBefore = buttons.map(\.label)
@@ -541,6 +541,7 @@ extension ActingCheck {
             let enabledAgain = reach(within: 6) { playground?.isEnabled == true }
             let titleAfterTimer = playground?.label ?? "(none)"
             playground?.performClick(nil)
+            let secondText = (inboxRecords().last?["text"] as? String) ?? "(none)"
             let markAfterSecond = (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8)) ?? "(none)"
             let journal = (try? String(contentsOfFile: "\(record)/journal.md", encoding: .utf8)) ?? ""
             // Act: a --button "Playground" on a card that is not a reading card
@@ -555,9 +556,9 @@ extension ActingCheck {
             // Assert
             expect.equal([opened, otherOpened], [true, true], "both cards came up with both answers enabled")
             expect.equal(labelsBefore, ["読んでいます", "Playground"], "the reading card's feedback buttons, in order, before any press")
-            expect.equal(playground?.toolTip, "自分のエディタで試してきます。Claude は何も触らずに待ちます。戻ったら「次へ」", "Playground's tooltip")
+            expect.equal(playground?.toolTip, "説明中のコードを動かす環境を Claude に用意してもらいます。続けるときは「次へ」", "Playground's tooltip")
             expect.equal(records.map { ($0["text"] as? String) ?? "" },
-                         ["[HUD] フィードバック「Playground」（確認「🙋 解説 7 を読んでください」は開いたままです）\n利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。"],
+                         ["[HUD] フィードバック「Playground」（確認「🙋 解説 7 を読んでください」は開いたままです）\n説明中のコード（`src/Cart.php:7-13`）を動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。"],
                          "inbox lines after the press on Playground")
             expect.equal(cardAfterPress, "w96-1 true true", "the card's id, the card on screen and ask.json there, after the press")
             expect.equal(markParts.first.map(String.init), "w96-1", "the card ask-playground names")
@@ -565,6 +566,7 @@ extension ActingCheck {
             expect.equal([titleAfterPress, titleAfterTimer], ["✓ Playground \(since)", "✓ Playground \(since)"], "the button's title after the press, and once its timer enabled it")
             expect.equal(enabledAgain, true, "the button enabled again within 6 s")
             expect.equal(markAfterSecond, mark, "ask-playground after a second press")
+            expect.equal(secondText.components(separatedBy: "\n").last, "もう一度押されました。用意がどこまで進んだかを伝えるか、用意したページをもう一度見せてください。新しく作る必要はありません。", "the last line of the second press")
             expect.equal(journal.components(separatedBy: "\n").filter { $0.hasSuffix("💬 フィードバック「Playground」") }.count, 2, "journal lines of the two presses")
             expect.equal(otherTexts, ["[HUD] フィードバック「Playground」（確認「🙋 設定を開いてください」は開いたままです）"], "inbox lines after a --button Playground on another card")
             expect.equal(otherMark, false, "ask-playground after a --button Playground on another card")
