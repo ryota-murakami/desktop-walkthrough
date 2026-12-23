@@ -5,6 +5,7 @@
 // W105, W115, W116, W184 and W185). W102 held the older message box that was hidden under the page; it went when one box took
 // the place of both. Real clicks and keys on the real box are hud-mirror-pointer-check's.
 import AppKit
+@testable import StatusHUD
 
 /// Whether the Mirror is the key window, as the check says it is.
 ///
@@ -52,7 +53,7 @@ extension ActingCheck {
         /// Its bounds, counted down from the top-left corner of the first display.
         let box: CGRect
         /// Whether it can take the bar's report away: a window of this process that is clear and click-through (the
-        /// border, the effects layer) cannot; any other window counts as one that can.
+        /// border, the effects layer) and the clear window of the Dock cannot; any other window counts as one that can.
         let hides: Bool
     }
 
@@ -75,7 +76,10 @@ extension ActingCheck {
             var line = "\(owner)@\(layer) \(Int(box.minX)),\(Int(box.minY)) \(Int(box.width))x\(Int(box.height))"
             // One of this process's windows: which kind, and whether it can hide anything
             guard let number = info[kCGWindowNumber as String] as? Int, let own = NSApp.window(withWindowNumber: number) else {
-                return WindowOverBar(line: line, box: box, hides: true)
+                // The Dock keeps a clear window over the whole screen for the first minutes after a hosted Mac has started
+                // (until 154, 164 and 221 s after it on three of five, issue 255): the window server reported a bar under
+                // it visible
+                return WindowOverBar(line: line, box: box, hides: !(owner == "Dock" && layer == 2006))
             }
             line += " \(type(of: own))\(own.isOpaque ? " opaque" : "")\(own.ignoresMouseEvents ? " click-through" : "")"
             return WindowOverBar(line: line, box: box, hides: own.isOpaque || !own.ignoresMouseEvents)

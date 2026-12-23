@@ -1,5 +1,5 @@
-// Entry point of the typing bench (issue 98), built and run by scripts/hud-typing-bench. Compiled with every
-// hud/*.swift but hud/main.swift, hud-tests/mirror-pointer/Driver.swift and hud-tests/typing-bench/*.swift.
+// Entry point of the typing bench (issue 98), built and run by scripts/hud-typing-bench. Compiled against every
+// hud/*.swift but hud/main.swift, with hud-tests/mirror-pointer/Driver.swift and hud-tests/typing-bench/*.swift.
 //
 // Usage: hud-typing-bench <scratch state folder> --box page|native [--keys N] [--updates N] [--rows N]
 //                         [--shape walkthrough|tables] [--typing plain|japanese] [--label TEXT]
@@ -31,6 +31,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 import WebKit
+@testable import StatusHUD
 
 let arguments = CommandLine.arguments
 let scratchFolder = arguments.count > 1 ? arguments[1] : ""

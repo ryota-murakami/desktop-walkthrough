@@ -163,6 +163,9 @@ export_record() {
 # may have been called by a path that is relative to the caller's folder
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 only=""
+# It takes no --shard: scripts/sections would read one from the environment
+# shellcheck disable=SC2034
+shard=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --only)

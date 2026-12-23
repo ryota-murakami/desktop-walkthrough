@@ -1,6 +1,7 @@
 // A page handed to the Explainer's web view leaves its timing mark then, and the render mark when the
 // page says it drew (issue 80). The check's own page posts that report; nothing is clicked.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// W179: the hand-over file is not later than the render mark, and neither file appears with no timing log.

@@ -7,7 +7,7 @@
 # clicks the committed page (packages/mirror/dist/index.html) as a hand does, posts a chord the way agent-desktop 1.4.0
 # posts it, runs StatusHUD --release-modifiers as dw does, presses Esc and Command-Z, leaves a draft, and drags the bar.
 # It moves the pointer, types into the scratch HUD and TextEdit, and holds Shift and Command for moments: it is not run
-# by scripts/check --screen. Run it only in CI (the job mirror-pointer, on macOS 26 and 27), in a macOS VM, or with
+# by scripts/check --screen. Run it only in CI (part 2 of the job hud on macOS 26, the job xcode-27 on macOS 27), in a macOS VM, or with
 # hands off a Mac nobody uses.
 # references/developing.md, "Checks for the acting UI", says what P5 to P14, P16 to P19, S0 to S4, N0 and N5 cover,
 # and "Checks for the code preview" what N2 and N4 do.
@@ -104,16 +104,11 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   setup_failed "S2 build: no scratch folder could be made, expected mktemp -d to give one"
 fi
 
-# S2: the check's program (the HUD with the check's entry point in place of hud/main.swift), and StatusHUD as dw
-# builds it, whose --release-modifiers the check runs as dw does
-sources=()
-for file in hud/*.swift; do
-  [ "$file" = hud/main.swift ] || sources+=("$file")
-done
+# S2: the check's program (the HUD as a library, and the check against it), and StatusHUD as dw builds it, whose
+# --release-modifiers the check runs as dw does (scripts/hud-library)
 mkdir -p "$scratch/bin"
-if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/support/Report.swift hud-tests/mirror-pointer/*.swift \
-  -o "$scratch/hud-mirror-pointer-check" 2> "$scratch/build.log" \
-  || ! swiftc -O -swift-version 5 hud/*.swift -o "$scratch/bin/StatusHUD" 2>> "$scratch/build.log"; then
+if ! scripts/hud-library -o "$scratch/hud-mirror-pointer-check" mirror-pointer 2> "$scratch/build.log" \
+  || ! scripts/hud-library -o "$scratch/bin/StatusHUD" StatusHUD 2>> "$scratch/build.log"; then
   echo "  ✗ S2 build: swiftc failed, expected the HUD, StatusHUD and the check to compile; the compiler's errors follow"
   cat "$scratch/build.log"
   echo "hud-mirror-pointer-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"

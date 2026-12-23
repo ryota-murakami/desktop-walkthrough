@@ -2,6 +2,7 @@
 // clicks and its answer to a request for a key given by the check. So nobody has to type, and the desktop this runs on
 // keeps its Enter. That the system hands the real keys over is tried in the VM.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// Open a card and wait until it can be pressed.

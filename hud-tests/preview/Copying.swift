@@ -4,6 +4,7 @@
 // pasteboard of the check's own in place of the clipboard (`CodePreviews.pasteboard`, set by `hold`),
 // and the cases read that one: the user's clipboard is never written.
 import AppKit
+@testable import StatusHUD
 
 /// Rows 289 to 307 of the fixture's Board.tsx as scripts/hud-preview-check writes them, joined as a press copies them.
 private let boardRows289To307 = [

@@ -1,8 +1,8 @@
 // The acting check's program, which scripts/hud-acting-check builds and becomes: the real HUD on a
 // scratch state folder, made to act through the files a session writes, and read from inside this
-// same process. Compiled with every hud/*.swift but hud/main.swift, whose place this file takes.
+// same process. Compiled against every hud/*.swift but hud/main.swift, whose place this file takes.
 //
-// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep]
+// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep] [--navigation | --part=1 | --part=2]
 //        hud-acting-check <scratch state folder> --first-launch   (started by the check itself: one first
 //                                                                 launch of the HUD, see FirstLaunch.swift)
 //        hud-acting-check <scratch state folder> --second-hud     (started by the check itself on a folder whose
@@ -13,6 +13,7 @@
 // Lines: S3, S4, the W assertions, the R assertions, then the last line (hud-tests/support/Report.swift).
 // Exit: 0 passed; 1 an assertion or a setup step failed; 3 not checked (N0, N1) and nothing failed.
 import AppKit
+@testable import StatusHUD
 
 let report = TestReport(script: "hud-acting-check")
 let arguments = CommandLine.arguments
@@ -123,6 +124,9 @@ try? "60".write(toFile: heightPath, atomically: true, encoding: .utf8)
 try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
 Session.busy(false)
 
+// The app in front before the HUD starts: S4 gives it its place back
+let frontAtStart = NSWorkspace.shared.frontmostApplication
+
 // The real HUD, started as hud/main.swift starts it, and kept for as long as the app runs
 let hud = startHUD()
 
@@ -142,6 +146,19 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
     let uptimeAfter = ProcessInfo.processInfo.systemUptime
     s4.isTrue(uptimeBefore <= actingNow && actingNow <= uptimeAfter, found: "the HUD's clock reads \(actingNow)",
               expected: "the system's uptime in seconds, between \(uptimeBefore) and \(uptimeAfter)")
+    // Started from the shell of the app in front (a terminal), this program is made active by macOS a moment after its
+    // start, and W332 reads whether the HUD makes itself active: that app gets its place back first
+    if reach(within: 1, { NSApp.isActive }), let frontAtStart {
+        NSApp.yieldActivation(to: frontAtStart)
+        frontAtStart.activate()
+        // That it did is an event of the window server, and a wait inside this timer takes none by itself
+        let gaveBack = reach {
+            while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+            return !NSApp.isActive && NSWorkspace.shared.frontmostApplication == frontAtStart
+        }
+        s4.isTrue(gaveBack, found: "\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") in front, this program active: \(NSApp.isActive)",
+                  expected: "\(frontAtStart.localizedName ?? "the app of the start") in front again")
+    }
     report.record("S4", "the scratch HUD draws its bar, holds no system-wide shortcut, and runs on the system's clock", s4)
     guard drawn else { endRun() }
 
@@ -160,6 +177,6 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
         check.phaseNavigation()
         endRun()
     }
-    endRun(notChecked: check.run())
+    endRun(notChecked: check.run(part: flags.contains("--part=1") ? 1 : flags.contains("--part=2") ? 2 : nil))
 }
 NSApplication.shared.run()

@@ -6,7 +6,7 @@
 # where, with which rows, when it goes, what a pin changes) could only be seen by reading a page
 # with the pointer. This script builds two fixture pages with dw's own explain_build, writes the
 # code their links point at as dw keeps it (explain/code/), builds every hud/*.swift but
-# hud/main.swift together with hud-tests/preview, with dw's own flags, and becomes that program:
+# hud/main.swift with dw's own flags and hud-tests/preview against it (scripts/hud-library), and becomes that program:
 # the real HUD, whose pointer and clock the check holds. The W assertions read the HUD's own objects
 # and the previews' own pages; they need no permission.
 # It shows a second status bar, an explainer panel and code previews for about a minute. It never
@@ -91,13 +91,8 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   setup_failed "S2 build: no scratch folder could be made, expected mktemp -d to give one"
 fi
 
-# S2: the HUD as dw builds it, with the check's own entry point in place of hud/main.swift
-sources=()
-for file in hud/*.swift; do
-  [ "$file" = hud/main.swift ] || sources+=("$file")
-done
-if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/support/*.swift hud-tests/preview/*.swift \
-  -o "$scratch/hud-preview-check" 2> "$scratch/build.log"; then
+# S2: the HUD with dw's own flags, as a library, and the check's program against it (scripts/hud-library)
+if ! scripts/hud-library -o "$scratch/hud-preview-check" preview 2> "$scratch/build.log"; then
   echo "  ✗ S2 build: swiftc failed, expected the HUD and the check to compile; the compiler's errors follow"
   cat "$scratch/build.log"
   echo "hud-preview-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"

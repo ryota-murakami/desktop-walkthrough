@@ -7,6 +7,7 @@
 // page and in a Note (W68). Read from the HUD's own objects and pages.
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 /// Run as the third form of the program: one plain window of another process over a frame, so that the
 /// Explainer counts as covered by an app's window (W54); then the process waits until it is ended.

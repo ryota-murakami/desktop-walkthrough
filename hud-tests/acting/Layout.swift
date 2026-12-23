@@ -4,6 +4,7 @@
 // scratch folders of their own (FirstLaunch.swift). The phase moves the bar to the top of the screen, so it runs last.
 import AppKit
 import QuartzCore
+@testable import StatusHUD
 
 /// The Layout menu needs a display update after the card opens and before the check clicks it.
 private final class LayoutMenuFrame: NSObject {

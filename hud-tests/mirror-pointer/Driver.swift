@@ -1,9 +1,10 @@
 // What the Mirror's pointer check uses to drive the real HUD and its real page with real clicks and keys (issue 77):
 // taking the app's events while it waits, the page's own answers, clicks and keys posted at the HID event tap, the
 // way a key with a modifier's flag alone is posted, another app in front, and pictures of the HUD's own windows.
-// Compiled with every hud/*.swift but hud/main.swift, hud-tests/support/Report.swift and hud-tests/mirror-pointer/*.swift.
+// Compiled against every hud/*.swift but hud/main.swift, with hud-tests/support/Report.swift and hud-tests/mirror-pointer/*.swift.
 import AppKit
 import Carbon.HIToolbox
+@testable import StatusHUD
 
 /// Let the app take and send its own events for a while, and run its timers.
 ///

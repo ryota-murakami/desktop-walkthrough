@@ -49,77 +49,118 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -S warning --extended-analysis=false scripts/sections scripts/dw-check
-          shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
+          shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench scripts/hud-library scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 
       # What is merged into main arrives under a new version (issue 223). Without the claude CLI the cases of the installed
       # plugin are skipped here: scripts/check runs them on the Mac
       - name: The version of a merge
         run: scripts/plugin-check
 
-  hud:
-    name: HUD (Swift) and bash 3.2
+  # The macOS jobs of a run are five and no more: an account runs at most five jobs on GitHub's standard macOS runners at
+  # once, and a sixth one waits (issue 255). Each of them builds the HUD's library once (scripts/hud-library)
+  #
+  # dw's plumbing, function by function (BSD stat and date: macOS). --strict exits 3 if any case could not be set up, so a
+  # missing prerequisite fails CI instead of passing quietly. Another shard is another entry of the matrix
+  plumbing:
+    name: dw plumbing (${{ matrix.shard }} of ${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: macos-26
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Four sections at the same time on the runner's three cores: most of them wait. With five, a case that allows
+      # 500 ms from a message to the end of a wait took 510 ms
+      - name: dw plumbing checks
+        env:
+          DW_CHECK_JOBS: 4
+        run: |
+          command -v jq >/dev/null || { echo "jq is required to run scripts/dw-check" >&2; exit 1; }
+          scripts/dw-check --strict --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
+
+  hud:
+    name: HUD (Swift), part ${{ matrix.part }} of ${{ strategy.job-total }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Everything built from hud/*.swift in the job is built once, into this folder: the checks below find it there
+      - &hud-library
+        name: One build of the HUD for the job
+        run: echo "HUD_LIBRARY=$RUNNER_TEMP/hud-library" >> "$GITHUB_ENV"
+
       # The HUD is built for macOS 26 (hud_build in scripts/dw): an API newer than that stops the type check
       - name: The HUD type-checks for macOS 26
-        run: swiftc -typecheck -target arm64-apple-macos26.0 hud/*.swift
+        if: matrix.part == 1
+        run: swiftc -typecheck -wmo -target arm64-apple-macos26.0 hud/*.swift
 
       # Every surface is placed inside HUD.usableFrame(of:), the one reader of a screen's visible frame (issue
       # 14): scripts/check's own check, cut out of it, so the rule has one copy. It names each other read.
       # Cut into a file and sourced from there: bash 3.2, which this job runs, reads nothing from `source <(…)`
       - name: The HUD reads a screen's visible frame in HUD.usableFrame alone
+        if: matrix.part == 1
         run: |
           sed -n '/^usable_frame_only() {$/,/^}$/p' scripts/check > "$RUNNER_TEMP/usable-frame-only.sh"
           # shellcheck source=/dev/null
           source "$RUNNER_TEMP/usable-frame-only.sh"
           usable_frame_only
 
-      # The acting check's own sources build against the HUD: every hud/*.swift but its entry point
-      - name: The acting check type-checks
-        run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/*.swift hud-tests/acting/*.swift
-
-      # The preview check's own sources build against the HUD too. The check itself is not run here:
-      # scripts/check --screen runs it on a Mac
-      - name: The preview check type-checks
-        run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/*.swift hud-tests/preview/*.swift
-
-      # The opt-in real-pointer preview check's own sources build against the HUD too (never run in CI)
-      - name: The preview pointer check type-checks
-        run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/Report.swift hud-tests/preview-pointer/*.swift
-
-      # The Mirror's real-pointer check's own sources build against the HUD too (it runs in the job mirror-pointer)
-      - name: The Mirror pointer check type-checks
-        run: swiftc -typecheck $(ls hud/*.swift | grep -v '^hud/main\.swift$') hud-tests/support/Report.swift hud-tests/mirror-pointer/*.swift
-
-      # The rules of the screen border, the acting label and the code preview, and the label drawn off
-      # screen (the U and V tests)
-      - name: The HUD's unit and render tests
-        run: scripts/hud-unit
-
       - name: The Handout renderer type-checks for macOS 26
+        if: matrix.part == 1
         run: swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
-        run: for script in dw dw-check check at-once sections typecheck-hooks hud-golden handout-check hud-unit hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check gui-lock plugin-version plugin-update plugin-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        if: matrix.part == 1
+        run: for script in dw dw-check check at-once sections typecheck-hooks hud-golden handout-check hud-unit hud-library hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check gui-lock plugin-version plugin-update plugin-check; do /bin/bash -n "scripts/$script" || exit 1; done
 
-      # dw's plumbing, function by function (BSD stat and date: macOS). --strict exits 3 if any case
-      # could not be set up, so a missing prerequisite fails CI instead of passing quietly
-      - name: dw plumbing checks
-        run: |
-          command -v jq >/dev/null || { echo "jq is required to run scripts/dw-check" >&2; exit 1; }
-          scripts/dw-check --strict
+      # The rules of the screen border, the acting label and the code preview, and the label drawn off
+      # screen (the U and V tests)
+      - name: The HUD's unit and render tests
+        if: matrix.part == 1
+        run: scripts/hud-unit
+
+      # The programs of all five GUI checks build against the HUD. The preview check is not run here (scripts/check
+      # --screen runs it on a Mac), nor is the opt-in preview pointer check
+      - name: The programs of the GUI checks build
+        if: matrix.part == 1
+        run: scripts/hud-library --keep acting preview preview-pointer mirror-pointer typing-bench
+
+      - name: Build what part 2 runs
+        if: matrix.part == 2
+        run: scripts/hud-library --keep acting mirror-pointer typing-bench StatusHUD
+
+      # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
+      # the Transcript being rewritten: no key lost, the right text at the end, a median of 50 ms and a 95th
+      # percentile of 100 ms at most (a row whose times alone are over is measured twice more and passes when two
+      # of the three runs are within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
+      # It comes before the checks that put a HUD on the screen: right after the Mirror's pointer check, the first
+      # measurement with the Transcript rewritten was over its limit in 2 of 8 jobs, and in 2 of 79 with a compile of 90 s
+      # between the two (issue 255)
+      - &typing-bench
+        name: The Input box's typing bench
+        if: matrix.part == 2 && !cancelled()
+        run: scripts/hud-typing-bench --keys 30 --check --idle-only
 
       # The real HUD in the runner's screen session, made to act and read from inside its own
-      # process (the W assertions). The captures (the R assertions) are left out here. It is the
-      # last check of the job: when it fails, every step above has still run. The program it builds
+      # process (the W assertions). The captures (the R assertions) are left out here. The program it builds
       # ends itself after 270 s at the latest (was 180; the sentence, age mark and flow cases need the rest).
-      # The runner's image has Reduce motion on; the HUD does not read it, so the surfaces move here as on this Mac
+      # The runner's image has Reduce motion on; the HUD does not read it, so the surfaces move here as on this Mac.
+      # It runs after a failed step too, as the GUI checks below do: each says for itself what broke
       - name: The acting check, read from inside the HUD
-        run: scripts/hud-acting-check --no-screen
+        if: ${{ !cancelled() }}
+        run: scripts/hud-acting-check --no-screen --part "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
+
       - name: Check Navigation on all eight HUD surfaces
+        if: matrix.part == 1 && !cancelled()
         run: scripts/hud-acting-check --phase navigation --no-screen
 
       # A failed acting check keeps its scratch folder and names it. What the HUD under test wrote to
@@ -132,35 +173,20 @@ jobs:
             if [ -f "$log" ]; then echo "== $log"; cat "$log"; fi
           done
 
-  # The Mirror's Input box under real clicks and keys, with the committed page above it (issue 77): a click with another
-  # app in front, a key posted with a modifier's flag alone without and with StatusHUD --release-modifiers, the HUD's own
-  # release, Esc, a draft left, and a drag of the bar that rests before the release (#75); the box's own keys and, where
-  # the runner has it, the Japanese input method (issue 98); then how long a key takes there. It posts events to the
-  # whole screen session, so it runs on runners, never in scripts/check. macOS 27 is the runner label xcode-27
-  mirror-pointer:
-    name: The Mirror under a real pointer (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26, xcode-27]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: The Mirror's pointer check
+      # The Mirror's Input box under real clicks and keys, with the committed page above it (issue 77): a click with another
+      # app in front, a key posted with a modifier's flag alone without and with StatusHUD --release-modifiers, the HUD's own
+      # release, Esc, a draft left, and a drag of the bar that rests before the release (#75); the box's own keys and, where
+      # the runner has it, the Japanese input method (issue 98). It posts events to the whole screen session, as the typing
+      # bench does, so both run on runners, never in scripts/check. The job xcode-27 takes the same steps
+      - &mirror-pointer-check
+        name: The Mirror's pointer check
+        if: matrix.part == 2 && !cancelled()
         run: scripts/hud-mirror-pointer-check --captures
 
-      # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
-      # the Transcript being rewritten: no key lost, the right text at the end, a median of 50 ms and a 95th
-      # percentile of 100 ms at most (a row whose times alone are over is measured twice more and passes when two
-      # of the three runs are within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
-      - name: The Input box's typing bench
-        run: scripts/hud-typing-bench --keys 30 --check --idle-only
-
       # The check keeps its scratch folder with --captures and names it: its log and pictures go with the runner
-      - name: The Mirror pointer check's log and pictures
-        if: always()
+      - &mirror-pointer-log
+        name: The Mirror pointer check's log and pictures
+        if: matrix.part == 2 && always()
         run: |
           mkdir -p "$RUNNER_TEMP/mirror-pointer"
           for folder in "$(dirname "$(mktemp -u)")"/tmp.*; do
@@ -171,9 +197,29 @@ jobs:
             fi
           done
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+      - &mirror-pointer-artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 2 && always()
         with:
-          name: mirror-pointer-${{ matrix.os }}
+          name: mirror-pointer-${{ github.job }}
           path: ${{ runner.temp }}/mirror-pointer
           if-no-files-found: warn
+
+  # The Mirror's steps of part 2 on macOS 27 too, whose runner label is xcode-27
+  xcode-27:
+    name: The Mirror under a real pointer (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [xcode-27]
+        part: [2]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *hud-library
+      - name: Build what this job runs
+        run: scripts/hud-library --keep mirror-pointer typing-bench StatusHUD
+      - *typing-bench
+      - *mirror-pointer-check
+      - *mirror-pointer-log
+      - *mirror-pointer-artifact
