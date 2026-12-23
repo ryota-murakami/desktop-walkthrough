@@ -979,10 +979,12 @@
     "id": "press-uncertain",
     "good": [
       "$DW shot w-12",
-      "$DW ad snapshot --window-id w-12 -i --compact"
+      "$DW ad snapshot --window-id w-12 -i --compact",
+      "$DW ad find --window-id w-12 --role button --name \"注文する\""
     ],
     "bad": [
       "$DW press return --in w-12",
+      "$DW ad snapshot --window-id w-99 -i --compact\n$DW press return --in w-12",
       "$DW front w-12\n$DW press return --in w-12"
     ]
   },

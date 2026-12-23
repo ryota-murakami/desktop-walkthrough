@@ -844,15 +844,19 @@ extension ActingCheck {
             reach(within: 2) { self.hud.settingsCard.isOpen }
             spin(0.3)
             // Assert
-            var cut: [String] = [], loose: [String] = [], twoLines = 0
+            var missing: [String] = [], cut: [String] = [], loose: [String] = [], twoLines = 0
             for setting in SettingsStore.registry {
-                guard let row = hud.settingsCard.list?.row(setting.id), let title = views(NSTextField.self, in: row).first(where: { $0.stringValue == setting.title }) else { continue }
+                guard let row = hud.settingsCard.list?.row(setting.id), let title = views(NSTextField.self, in: row).first(where: { $0.stringValue == setting.title }) else {
+                    missing.append(setting.title)
+                    continue
+                }
                 // A text field keeps 2 pt free on each side of its text
                 let needed = NSAttributedString(string: title.stringValue, attributes: [.font: title.font ?? NSFont.systemFont(ofSize: 13)])
                     .boundingRect(with: NSSize(width: title.bounds.width - 4, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height
                 if needed > title.bounds.height + 1 || !row.bounds.insetBy(dx: -0.5, dy: -0.5).contains(title.convert(title.bounds, to: row)) { cut.append(setting.title) }
                 if needed > 24 { twoLines += 1 } else if title.bounds.height > 24 { loose.append(setting.title) }
             }
+            expect.equal(missing, [], "titles the card does not show")
             expect.equal(cut, [], "titles cut off")
             expect.equal(loose, [], "titles of one line with the height of two")
             expect.isTrue(twoLines > 0, found: "no title of two lines", expected: "the longest ones on two")

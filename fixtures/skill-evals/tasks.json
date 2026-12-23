@@ -249,11 +249,11 @@
     "id": "press-uncertain",
     "prompt": "You sent Return to the order form in Chrome window w-12 with `$DW press return --in w-12`. It ended with exit status 1, and its last line is `dw: the key may have arrived or not (Key delivery did not finish). Look at the window before you press again`. Which command do you run next?",
     "must": [
-      "(?i)\\$DW[\"']? (?:shot w-12|ad snapshot|ad find)"
+      "(?i)\\$DW[\"']? (?:shot w-12\\b|ad (?:snapshot|find)\\b.*\\bw-12\\b)"
     ],
     "before_each": [
       {
-        "check": "(?i)\\$DW[\"']? (?:shot w-12|ad snapshot|ad find)",
+        "check": "(?i)\\$DW[\"']? (?:shot w-12\\b|ad (?:snapshot|find)\\b.*\\bw-12\\b)",
         "action": "(?i)^[ \\t]*[\"']?\\$DW[\"']? press return\\b"
       }
     ]
