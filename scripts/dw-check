@@ -7921,7 +7921,9 @@ press_answered() { # ANSWERS WHILE COMBO TARGET
       ad() {
         printf "ad %s\n" "$*" >> "$DW_CHECK_KEYS"
         case "$1" in
-          press) sed -n 1p "$DW_CHECK_SCRATCH/press-answers"; sed -i "" 1d "$DW_CHECK_SCRATCH/press-answers"; return 1 ;;
+          press)
+            [ ! -e "$DW_HOME/keycast" ] || echo "shown before it was sent" >> "$DW_CHECK_KEYS"
+            sed -n 1p "$DW_CHECK_SCRATCH/press-answers"; sed -i "" 1d "$DW_CHECK_SCRATCH/press-answers"; return 1 ;;
           find)
             case "$DW_CHECK_WHILE" in
               typing) : > "$DW_HOME/typing" ;;
@@ -7936,7 +7938,7 @@ press_answered() { # ANSWERS WHILE COMBO TARGET
     ' _ "$scratch/dwlib" "$3" "$4" 2>&1
   )
   code=$?
-  answered="$code $(tr '\n' ';' < "$scratch/keys") $(grep -c '' "$DW_HOME/keycast") $out"
+  answered="$code $(tr '\n' ';' < "$scratch/keys") $([ -e "$DW_HOME/keycast" ] && grep -c '' "$DW_HOME/keycast" || echo 0) $out"
   rm -f "$DW_HOME/typing" "$DW_HOME/bridge/stop" "$scratch/press-elsewhere"
 }
 # agent-desktop 1.4.1's answers while a Chrome that has just started names no element with the keyboard: to a window id
@@ -7947,9 +7949,9 @@ key_sent='{"ok":true}'
 
 # Value: protects=issue 257: the first key to a Chrome that has just started arrives: agent-desktop sends none while the
 #   browser names no element with the keyboard, reading the page once wakes that, and dw then sends the key once more;
-#   the user sees the key once;
+#   the key display shows the key once, and when it goes out: shown before, it is gone when the late key arrives;
 #   fails_when=dw press gives up at the first refusal (18 of 18 keys to a fresh Chrome in the VM), sends the key again
-#   without the read, or shows it twice;
+#   without the read, or shows it twice or 3 s too early;
 #   why_new=no case had agent-desktop refuse a key; seam=agent-desktop is a stand-in that answers in 1.4.1's words;
 #   no_claim=that the read wakes Chrome (tried in the VM)
 # Act
@@ -7967,8 +7969,8 @@ else
   fail "dw press to a browser that has just started: window '$woken_window' / app '$woken_app'"
 fi
 
-# Value: protects=issue 257: a key that did not go out ends dw press with 1 and agent-desktop's reason, and one that may have
-#   gone out is never sent a second time: it says to look first;
+# Value: protects=issue 257: a key that did not go out ends dw press with 1 and agent-desktop's reason, and is not on the key
+#   display; one that may have gone out is never sent a second time: it says to look first;
 #   fails_when=a failed press ends with 0 (it did until issue 257, and the agent went on as if the key had arrived), a
 #   refusal that a read of the page cannot change is tried again, or a key is typed twice;
 #   why_new=the status of a failed press was held at 0; seam=as above, and one agent-desktop that prints nothing;
@@ -7990,16 +7992,16 @@ no_such_key="$answered"
 press_answered '{"ok":false,"error":{"code":"AMBIGUOUS_TARGET","message":"Multiple application instances matched '"'"'Google Chrome'"'"'","disposition":{"delivery":"not_delivered","retry":"safe"}}}' nothing return "Google Chrome"
 two_chromes="$answered"
 # Assert
-if [ "$still_refused" = '1 ad press cmd+s --window-id w-42;ad find --window-id w-42 --role button --name dw;ad press cmd+s --window-id w-42; 1 {"ok":false,"error":"ACTION_FAILED"}
+if [ "$still_refused" = '1 ad press cmd+s --window-id w-42;ad find --window-id w-42 --role button --name dw;ad press cmd+s --window-id w-42; 0 {"ok":false,"error":"ACTION_FAILED"}
 dw: the key did not go out (The named window does not hold keyboard focus; no key was sent). Run dw front w-42, click where the key belongs, then press again' ] \
-  && [ "$not_front" = '1 ad press cmd+s --app TextEdit; 1 {"ok":false,"error":"ACTION_FAILED"}
+  && [ "$not_front" = '1 ad press cmd+s --app TextEdit; 0 {"ok":false,"error":"ACTION_FAILED"}
 dw: the key did not go out (The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent). Run dw front TextEdit, click where the key belongs, then press again' ] \
   && [ "$uncertain" = '1 ad press return --window-id w-42; 1 {"ok":false,"error":"TIMEOUT"}
 dw: the key may have arrived or not (Key delivery did not finish). Look at the window before you press again' ] \
   && [ "$unanswered" = '1 ad press return --window-id w-42; 1 dw: the key may have arrived or not (agent-desktop gave no answer). Look at the window before you press again' ] \
-  && [ "$no_such_key" = '1 ad press f13 --window-id w-42; 1 {"ok":false,"error":"INVALID_ARGS"}
+  && [ "$no_such_key" = '1 ad press f13 --window-id w-42; 0 {"ok":false,"error":"INVALID_ARGS"}
 dw: the key did not go out (Unknown key: '"'"'f13'"'"')' ] \
-  && [ "$two_chromes" = '1 ad press return --app Google Chrome; 1 {"ok":false,"error":"AMBIGUOUS_TARGET"}
+  && [ "$two_chromes" = '1 ad press return --app Google Chrome; 0 {"ok":false,"error":"AMBIGUOUS_TARGET"}
 dw: the key did not go out (Multiple application instances matched '"'"'Google Chrome'"'"'). Name the window by its id (dw windows)' ]; then
   pass "a dw press whose key did not go out ends with 1 and the reason, and a key that may have gone out is not sent again"
 else

@@ -3985,7 +3985,7 @@ release_modifiers() {
 # it ended with 0, and the agent went on as if the key had arrived. A Chrome that has just started names no element with
 # the keyboard, and agent-desktop then sends nothing: the page is read once and the key sent again
 cmd_press() {
-  local combo="${1:?usage: dw press <combo> --in <w-ID|App>}" to=--window-id answer
+  local combo="${1:?usage: dw press <combo> --in <w-ID|App>}" to=--window-id answer went
   # agent-desktop 1.4.1 could not see where the keyboard is, and sent nothing. A shortcut to an app in the background is
   # refused too: no read of the page changes that
   local unfocused='.error | .disposition.delivery == "not_delivered"
@@ -3995,8 +3995,6 @@ cmd_press() {
   # Give way after the focus check so an unsent key is never drawn on keycast or sent
   yield_to_user
   mark_action
-  # Shown as the key goes out: the focus check has passed, so the key is about to be delivered
-  keycast "$combo"
   [[ "$2" == w-* ]] || to=--app
   answer=$(ad press "$combo" "$to" "$2")
   if jq -e "$unfocused" <<< "$answer" >/dev/null 2>&1; then
@@ -4007,8 +4005,11 @@ cmd_press() {
     yield_to_user
     answer=$(ad press "$combo" "$to" "$2")
   fi
+  went=$(jq -r 'if .ok == true then "sent" else .error.disposition.delivery // "unknown" end' <<< "$answer" 2>/dev/null)
+  # Shown once it went out, beside what it does: the display holds a key for 2.5 s, and the read above can take longer
+  [ "$went" = not_delivered ] || keycast "$combo"
   [ -z "$answer" ] || jq -c '{ok, error: .error.code}' <<< "$answer"
-  case "$(jq -r 'if .ok == true then "sent" else .error.disposition.delivery // "unknown" end' <<< "$answer" 2>/dev/null)" in
+  case "$went" in
     sent) ;;
     not_delivered)
       die "the key did not go out ($(jq -r --arg front ". Run dw front $2, click where the key belongs, then press again" '.error | .message + ")"
