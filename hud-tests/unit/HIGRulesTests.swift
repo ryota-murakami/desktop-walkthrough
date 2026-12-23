@@ -973,11 +973,11 @@ func playgroundTests(_ report: TestReport) {
         let reading = AskNotificationRule.feedbackMessage(question: question, label: "読んでいます", readingCard: true, code: "src/Cart.php:7-13")
         let elsewhere = AskNotificationRule.feedbackMessage(question: "🙋 設定を開いてください", label: "Playground", readingCard: false)
         // Assert
-        expect.equal(playground, pressed + "説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。",
+        expect.equal(playground, pressed + "説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値を見せてください。利用者のファイルと branch は変えないでください（dw playground）。",
                      "message of Playground on a reading card")
-        expect.equal(named, pressed + "説明中のコード（`src/Cart.php:7-13`）を動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。",
+        expect.equal(named, pressed + "説明中のコード（`src/Cart.php:7-13`）を動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値を見せてください。利用者のファイルと branch は変えないでください（dw playground）。",
                      "the same, with the place of the code")
-        expect.equal(again, pressed + "もう一度押されました。用意がどこまで進んだかを伝えるか、用意したページをもう一度見せてください。新しく作る必要はありません。", "a further press on the card")
+        expect.equal(again, pressed + "もう一度押されました。用意がどこまで進んだかを伝えるか、用意したものをもう一度見せてください。新しく作る必要はありません。", "a further press on the card")
         expect.equal(reading, "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）", "message of 読んでいます on a reading card")
         expect.equal(elsewhere, "[HUD] フィードバック「Playground」（確認「🙋 設定を開いてください」は開いたままです）",
                      "message of a --button Playground on a card that is not a reading card")

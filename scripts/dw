@@ -102,7 +102,7 @@
 #                                  (it ends with 77 when its card is gone: another dw go, dw end or a newer card)
 #   playground new "<name>"        a new folder in the record for something that runs the code explained; prints it
 #   playground file <path>         make one new, empty file inside a project, for a runner that finds tests only there. Never
-#                                  over anything that is there. dw clears away what it made this way
+#                                  over anything that is there. dw moves it into the record at the end
 #   playground ready               take the files as they are now for the agent's: a later change is the user's
 #   playground list | clear        what was prepared | move the files that are not ready yet into the record (次へ came
 #                                  first). dw end moves the ready ones too, but for those the user changed
@@ -6325,8 +6325,8 @@ repo_path() {
 }
 
 # True when the page FILE, as the HUD shows it, holds code that can run: a code link, or a fenced block that names a
-# language. A diagram, the values beside a block, a recorded log and a command's output are none. A page of dw diff show has a block of
-# its own
+# language. A diagram, the values beside a block, a recorded log and a command's output are none. A page of dw diff show
+# has a block of its own
 markdown_has_code() { # FILE
   [ -f "$1" ] || return 1
   explain_filter hud "$1" /dev/null 2>/dev/null | awk '
@@ -6462,10 +6462,11 @@ playground_state() { # PATH DIGEST
 
 # Move the files dw made inside projects into the Record DIR (playground/away): those that are not ready yet, and with
 # "all" those as the agent left them too. Nothing is deleted, so a wrong move loses nothing. A file the user changed, git
-# tracks, or something else in its place stays and is named once. Why it exists: the walkthrough leaves the user's
-# projects as they were. Called by dw playground clear, and with "all" by dw end and by a dw go that takes over, before they let go of the Record
+# tracks, or something else in its place stays and is named once. One that could not be moved keeps its state for the next
+# try, and the status is 1. Why it exists: the walkthrough leaves the user's projects as they were. Called by dw playground
+# clear, and with "all" by dw end and by a dw go that takes over, before they let go of the Record
 playground_away() { # DIR [all]
-  local list path digest state now why n to rest="[]"
+  local list path digest state now why n to rest="[]" failed=0
   [ -d "$1/playground" ] || return 0
   hold_lock "$1/playground/.dw-lock" 8 5 || return 1
   if ! list=$(playground_read "$1"); then
@@ -6483,10 +6484,11 @@ playground_away() { # DIR [all]
         gone)    continue ;;
         changed) why="it was changed since" ;;
         tracked) why="git tracks it now" ;;
-        unknown) why="git could not say whether it tracks it" ;;
+        unknown) why="git could not say whether it tracks it"; failed=1 ;;
         other)   why="it is no plain file any more" ;;
         ready)
           why="it could not be moved"
+          now=unmoved
           n=1
           while to="$1/playground/away/$n-${path##*/}"; [ -e "$to" ] || [ -L "$to" ]; do n=$((n + 1)); done
           if mkdir -p "$1/playground/away" && mv -n "$path" "$to" 2>/dev/null && [ -f "$to" ] && [ ! -e "$path" ]; then
@@ -6496,17 +6498,21 @@ playground_away() { # DIR [all]
               continue
             fi
             why="it was changed since"
+            now=changed
             mv -n "$to" "$path" 2>/dev/null
             [ ! -e "$to" ] || why="it was changed since; its copy is $to"
-          fi ;;
+          fi
+          [ "$now" != unmoved ] || failed=1 ;;
       esac
       echo "playground: left $path ($why)"
-      state=left
+      # The user's now, unless only this try failed
+      case "$now" in unknown|unmoved) ;; *) state=left ;; esac
     fi
     rest=$(jq -c --arg path "$path" --arg digest "$digest" --arg state "$state" '. + [{path: $path, digest: $digest, state: $state}]' <<< "$rest") || { release_lock 8; return 1; }
   done < <(jq -r '.[] | [.path, .digest, .state] | @tsv' <<< "$list")
   printf '%s\n' "$rest" | playground_keep "$1" || { release_lock 8; return 1; }
   release_lock 8
+  return "$failed"
 }
 
 # dw playground: where the agent puts what runs the code explained. See references/playground.md
@@ -6545,6 +6551,8 @@ cmd_playground() {
       tracked=0; playground_tracked "$path" || tracked=$?
       [ "$tracked" = 1 ] || die "dw playground: $path is a file git tracks (deleted now), or git could not say. Nothing was written"
       mkdir -p "$dir/playground" && hold_lock "$dir/playground/.dw-lock" 8 || die "dw playground: the Record's list is not free. Nothing was written"
+      # A dw go or dw end since the look above has put this Record's files away already: one more would stay in the project
+      [ "$(record_dir)" = "$dir" ] || die "dw playground: the walkthrough changed meanwhile. Nothing was written"
       list=$(playground_read "$dir") || die "dw playground: $(playground_files "$dir") cannot be read. Nothing was written"
       # Made by this call or not at all: noclobber opens the file only where nothing is
       ( set -o noclobber; : > "$path" ) 2>/dev/null || die "dw playground: $path cannot be made. Nothing was written"
@@ -6990,6 +6998,12 @@ cmd_note() {
   # For the card beside it (card_explains_code): whether this Note is about code, and which
   if [ -n "$code" ]; then
     code_said="$(repo_path "$CODE_FILE"):$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
+  elif [ -n "${note_about:-}" ]; then
+    # A Pause is about the line it stands on, though its text is a sentence and a list of values (debug_show)
+    code_said="$note_about"
+  elif [[ "$step_place" =~ :[0-9]+(-[0-9]+)?$ ]]; then
+    # A step of a run is code, explained in the order it runs, also when its text only talks about it
+    code_said="$step_place"
   elif markdown_has_code "$md"; then
     code_said="-"
   fi
@@ -8459,7 +8473,7 @@ debug_hide_pause() {
 debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
   local n file line picture="" anchor="" place=() width="" left until status=0 part note_before note_now
-  local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build=""
+  local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build="" note_about=""
   # The page and the Note are dw's own text around the agent's meaning: the place of the Pause is plain inline code in both, and no
   # name in them is reported (explain_code_run)
   local dw_wrote_the_text=1
@@ -8495,6 +8509,8 @@ debug_show() {
     rm -rf "$scratch"; return 1
   fi
   n=$(jq -r '.n' <<< "$shown"); file=$(jq -r '.shownFile' <<< "$shown"); line=$(jq -r '.line' <<< "$shown")
+  # Read by cmd_note: the code the reading card beside this Pause's Note is about
+  note_about="$file:$line"
   if [ -n "${pause_expected:-}" ] &&
      ! pause_place "$name" "$file:$line" "$(jq -r '.file' <<< "$shown"):$line" "$pause_expected" "${pause_expected_full:-}"; then
     rm -rf "$scratch"; return 4
@@ -9948,9 +9964,9 @@ cmd_end() {
   end_demonstration
   # Into the record, while its name is still known
   timing_archive
-  # The panel's mark first, then the Record's pointer (cmd_explain reads them the other way round)
   # What Playground put into the user's projects goes into the Record, but for what they changed (issue 238)
   [ -z "$ended_record" ] || playground_away "$ended_record" all || cleanup_failed=1
+  # The panel's mark first, then the Record's pointer (cmd_explain reads them the other way round)
   rm -f "$EXPLAIN/.walkthrough" "$DW_HOME/record_dir"
   # The page of an ended dw explain goes into its Record now, or into explain/cleared/ when that Record is gone; one that
   # cannot is named with dw record, its mark stays, and the walkthrough ends all the same (status 1)

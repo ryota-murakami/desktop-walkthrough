@@ -1,4 +1,4 @@
-// Unit tests of hud/EnterNextRules.swift (U520 to U530): whom Enter belongs to while a reading card is open.
+// Unit tests of hud/EnterNextRules.swift (U520 to U531): whom Enter belongs to while a reading card is open.
 import Foundation
 
 private func moment(card: String? = "a", ready: Bool = true, keys: UInt32 = 100, idle: TimeInterval = 9, clicks: Int = 0, enterDown: Bool = false) -> EnterNextTracker.Look {
@@ -98,7 +98,7 @@ func enterNextRuleTests(_ report: TestReport) {
     }
 
     // Value: protects=a click in an app says that the user went there, and one on the card that they are back;
-    //   fails_when=either click is not counted; no_claim=which window a click lands on (Dimming.landsOnHUD)
+    //   fails_when=either click is not counted; no_claim=which window got a click (W315)
     report.test("U526", "a click in an app gives Enter to it, and a click on the card takes it back") { expect in
         // Arrange
         var tracker = waitingForEnter()
@@ -152,11 +152,26 @@ func enterNextRuleTests(_ report: TestReport) {
         expect.equal(tracker.takesEnter, false, "the card that comes 0.3 s after the letter")
     }
 
+    // Value: protects=a card whose answer could not be written is pressed again with Enter, as it is with a click;
+    //   fails_when=the Enter that failed counts as another key, or its repeats try again; no_claim=a failed write (W317)
+    report.test("U531", "a card that stays after its Enter takes the next one, once the first is let go") { expect in
+        // Arrange
+        var tracker = waitingForEnter()
+        _ = tracker.press(moment(keys: 101, idle: 0, enterDown: true))
+        // Act and assert
+        tracker.look(moment(keys: 101, idle: 0.5, enterDown: true))
+        expect.equal([tracker.takesEnter, tracker.belongsToCard], [true, false], "still down: taken, no ⏎")
+        expect.equal(tracker.press(moment(keys: 101, idle: 0.5, enterDown: true)), .ignore, "a repeat")
+        tracker.look(moment(keys: 101, idle: 1))
+        expect.equal(tracker.belongsToCard, true, "let go: ⏎ again")
+        expect.equal(tracker.press(moment(keys: 102, idle: 0, enterDown: true)), .answer, "the next Enter")
+    }
+
     // Value: protects=Enter is taken only with the option on, and never while the user writes, after Stop or while the
     //   agent acts; fails_when=one of the five is not asked; no_claim=that the HUD asks (the acting check)
-    report.test("U528", "Enter is never taken with the option off, the HUD hidden, Stop on, the agent acting or the Input box in use") { expect in
+    report.test("U528", "Enter is never taken with the option off, the HUD hidden, Stop on, the agent acting or the user typing into the HUD") { expect in
         func allowed(_ option: Bool = true, hidden: Bool = false, stopped: Bool = false, acting: Bool = false, writing: Bool = false) -> Bool {
-            EnterNextRule.isAllowed(optionOn: option, hudHidden: hidden, stopped: stopped, performing: acting, inputBoxHasKeyboard: writing)
+            EnterNextRule.isAllowed(optionOn: option, hudHidden: hidden, stopped: stopped, performing: acting, hudHasKeyboard: writing)
         }
         expect.equal(allowed(), true, "the option on, nothing else")
         expect.equal([allowed(false), allowed(hidden: true), allowed(stopped: true), allowed(acting: true), allowed(writing: true)],
