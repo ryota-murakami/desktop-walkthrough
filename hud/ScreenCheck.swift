@@ -1,6 +1,6 @@
 // The HUD program's windowless modes for `dw act` (issue 244): the way to a window on another desktop, the way out of
-// full screen, and what lies over the windows a demonstration needs. They start no HUD, open no window and touch no state folder:
-// {@link runEditorModeIfAsked} calls them before anything else, and they end the process.
+// full screen, and what lies over the windows a demonstration needs. They start no HUD, open no window and touch no
+// state folder: {@link runEditorModeIfAsked} calls them before anything else, and they end the process.
 import AppKit
 import ApplicationServices
 
@@ -69,8 +69,9 @@ private func windowsOnScreen() -> [ListedWindow] {
 }
 
 /// `StatusHUD --windows-over <w-ID> | <pid>:<x>,<y>,<width>,<height> …`: one line of JSON per window, in the order given:
-/// `{"id", "onScreen", "pid", "x", "y", "width", "height", "over": [{"id", "app", "pid", "layer", "share"}]}`. The second form
-/// names a window of the HUD, which no list of `dw` holds, by its process and frame. Points from the top-left corner.
+/// `{"id", "onScreen", "pid", "x", "y", "width", "height", "over": [{"id", "app", "pid", "layer", "share"}]}`. The
+/// second form names a window of the HUD, which no list of `dw` holds, by its process and frame. Points from the
+/// top-left corner.
 func printWindowsOver(_ targets: [String]) -> Int32 {
     // Without an application the window lookup answers 0. This process ends before main starts AppKit
     NSApplication.shared.setActivationPolicy(.prohibited)
@@ -113,7 +114,8 @@ func windowNumber(named target: String, among windows: [ListedWindow]) -> Int? {
 /// Where an app says one of its windows stands, from the top-left corner of the display.
 private func axFrame(_ window: AXUIElement) -> CGRect? {
     var origin = CGPoint.zero, extent = CGSize.zero
-    guard let position = axValue(window, kAXPositionAttribute), let size = axValue(window, kAXSizeAttribute), CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
+    guard let position = axValue(window, kAXPositionAttribute), let size = axValue(window, kAXSizeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
           AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
     return CGRect(origin: origin, size: extent)
 }
