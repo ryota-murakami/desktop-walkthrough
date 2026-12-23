@@ -24,7 +24,7 @@ final class EnterNext {
         buttonsSeen = buttonCount()
     }
     private var monitors: [Any] = []
-    /// When the system last refused the key: the HUD asks again a few seconds later, not at every look.
+    /// When the system last refused a key: the HUD asks again a few seconds later, not at every look.
     private var refusedAt: TimeInterval?
 
     // What the acting check answers for itself. The session's counts need no permission and hold the keys that programs
@@ -45,29 +45,30 @@ final class EnterNext {
         }
     }
 
-    /// Take the key from the other apps, or give it back. The keypad's Enter comes with the other one or not at all: the
-    /// ⏎ on the button speaks for both.
-    func take(_ wanted: Bool, now: TimeInterval) {
-        guard wanted else {
-            for key in keys where key.isEnabled { key.setEnabled(false) }
-            return
-        }
-        if !keys[0].isEnabled {
-            if let refusedAt, now - refusedAt < 5 { return }
-            keys[0].setEnabled(true)
-            refusedAt = keys[0].isEnabled ? nil : now
-            guard keys[0].isEnabled else { return }
-            keys[1].setEnabled(true)
-        }
+    /// Ask the system for one of the keys, or give it back; true when the HUD has it afterwards. The acting check answers
+    /// this one too: it may take no key from the desktop it runs on.
+    var register: (HotKey, Bool) -> Bool = { key, wanted in
+        key.setEnabled(wanted)
+        return key.isEnabled
     }
 
-    /// The HUD has the main Enter: ⏎ may show.
-    var hasKey: Bool { keys[0].isEnabled }
+    /// The HUD has both keys: ⏎ may show.
+    private(set) var hasKey = false
 
-    /// Hear clicks, with their places, while a reading card is open.
+    /// Take both keys from the other apps, or give them back. One that the system refuses gives the other back too: the ⏎
+    /// on the button speaks for both.
+    func take(_ wanted: Bool, now: TimeInterval) {
+        guard wanted != hasKey else { return }
+        if wanted, let refusedAt, now - refusedAt < 5 { return }
+        hasKey = wanted && keys.allSatisfy { register($0, true) }
+        if !hasKey { for key in keys { _ = register(key, false) } }
+        refusedAt = wanted && !hasKey ? now : nil
+    }
+
+    /// Hear clicks while a reading card is open.
     ///
-    /// @param heard - Called with the click's place on the screen and the HUD's window it went to; nil for another app's.
-    func listen(_ wanted: Bool, heard: @escaping (NSPoint, NSWindow?) -> Void) {
+    /// @param heard - Called with the click, and whether it came to the HUD; false for one the HUD is only told of.
+    func listen(_ wanted: Bool, heard: @escaping (NSEvent, Bool) -> Void) {
         if !wanted {
             monitors.forEach(NSEvent.removeMonitor)
             monitors = []
@@ -75,9 +76,9 @@ final class EnterNext {
         }
         guard monitors.isEmpty else { return }
         let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        let global = NSEvent.addGlobalMonitorForEvents(matching: buttons) { heard($0.window == nil ? $0.locationInWindow : NSEvent.mouseLocation, nil) }
+        let global = NSEvent.addGlobalMonitorForEvents(matching: buttons) { heard($0, false) }
         let local = NSEvent.addLocalMonitorForEvents(matching: buttons) { event in
-            if let window = event.window { heard(window.convertPoint(toScreen: event.locationInWindow), window) }
+            heard(event, true)
             return event
         }
         monitors = [global, local].compactMap { $0 }
@@ -95,7 +96,7 @@ extension HUD {
         // Turned off: nothing is held, and turning it on starts afresh
         if !isOn, enterNext.tracker.isBusy { enterNext.tracker = EnterNextTracker() }
         let wanted = isOn && askIsReadingCard && !askID.isEmpty
-        enterNext.listen(wanted) { [weak self] in self?.enterNextHearsClick(at: $0, in: $1) }
+        enterNext.listen(wanted) { [weak self] in self?.enterNextHearsClick($0, cameToHUD: $1) }
         if wanted { enterNext.follow(card: askID) }
         if wanted || enterNext.tracker.isBusy { enterNext.tracker.look(enterNextLook()) }
         enterNext.take(enterNext.tracker.takesEnter, now: actingClock())
@@ -119,7 +120,8 @@ extension HUD {
 
     private func enterNextLook() -> EnterNextTracker.Look {
         let allowed = EnterNextRule.isAllowed(optionOn: settings.isOn("ask.enterNext"), hudHidden: hudHidden, stopped: isStopOn(),
-                                              performing: lastActivity == .performing, inputBoxHasKeyboard: inputBox.surface.hasKeyboard)
+                                              performing: lastActivity == .performing,
+                                              hudHasKeyboard: inputBox.surface.hasKeyboard || isRecordingShortcut)
         return EnterNextTracker.Look(card: askIsReadingCard && !askID.isEmpty ? askID : nil,
                                      isReady: allowed && askInSight && askOK.isEnabled && !askIgnoresPress()
                                          && enterNext.buttonsSeen == enterNext.buttonCount(),
@@ -130,14 +132,17 @@ extension HUD {
     /// Sort one click: one in another app ends the card's turn, one on the card beside its buttons gives it back, and one
     /// elsewhere on the HUD, the Explainer included, changes nothing.
     ///
-    /// @param window - The HUD's window it went to. A press on the empty part of a card or a page comes without one: the
-    ///   window server takes it for a drag. It changes nothing: what lies at that place may as well be an app's menu.
-    func enterNextHearsClick(at point: NSPoint, in window: NSWindow?) {
-        if window === askPanel {
+    /// The number of the window that got it decides, not its place: an app's open menu can lie over the card.
+    ///
+    /// @param cameToHUD - False for a click in another app, and for a press on the empty part of a card or a page: the window
+    ///   server takes that one for a drag of the HUD's window. It changes nothing.
+    func enterNextHearsClick(_ event: NSEvent, cameToHUD: Bool) {
+        let window = NSApp.window(withWindowNumber: event.windowNumber)
+        if cameToHUD, window === askPanel {
             let root = askPanel.contentView
-            let hit = root?.hitTest(root?.superview?.convert(askPanel.convertPoint(fromScreen: point), from: nil) ?? .zero)
+            let hit = root?.hitTest(root?.superview?.convert(event.locationInWindow, from: nil) ?? .zero)
             if !(hit is NSButton) { enterNext.tracker.clickedCard(enterNextLook()) }
-        } else if window == nil, !dimming.landsOnHUD(point), !(explainer.isInSight && explainer.panel.frame.contains(point)) {
+        } else if !cameToHUD, window == nil {
             enterNext.clicks += 1
         }
         // This click's place is known
