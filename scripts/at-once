@@ -10,15 +10,17 @@
 #                               ended, in the order they end. LOG is the file with all it printed: two outputs never mix
 #   at_once_begin || exit 1     once, before the first command
 #   at_once NAME COMMAND…       start COMMAND (a program or a function); waits first while the limit is reached
-#   at_once_wait [COUNT [NAME]] return once at most COUNT commands run (0), the command NAME not counted
-# The commands read nothing (/dev/null). Those still running when the script ends, however it ends, are ended with it.
+#   at_once_wait [COUNT [NAME]] return once at most COUNT commands run (0), the command NAME not counted. It names the
+#                               commands that run whenever a minute passed and none ended
+# The commands read nothing (/dev/null). Those still running when the script ends (Ctrl-C and TERM too) are named with
+# their last lines and ended with it. KILL ends the script alone: the commands then run on to their own end.
 
-# How many commands may run at the same time: DW_CHECK_JOBS, else half the cores, at least 2 and at most 8. Cases wait
-# for locks and limits in real time, and a Mac with every core busy makes them late (issues 19 and 196)
+# How many commands may run at the same time: DW_CHECK_JOBS (1 to 99), else half the cores, at least 2 and at most 8.
+# Cases wait for locks and limits in real time, and a Mac with every core busy makes them late (issues 19 and 196)
 at_once_limit() {
   local cores
   case "${DW_CHECK_JOBS:-}" in
-    ''|*[!0-9]*|0*) ;;
+    ''|*[!0-9]*|0*|???*) ;;
     *) printf '%s' "$DW_CHECK_JOBS"; return 0 ;;
   esac
   cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || cores=2
@@ -33,6 +35,8 @@ at_once_begin() {
   at_once_names=()
   at_once_began=()
   at_once_pids=()
+  # When a line was last printed, in the script's $SECONDS
+  at_once_said=$SECONDS
   if ! at_once_dir=$(mktemp -d) || [ ! -d "$at_once_dir" ]; then
     echo "$(basename "$0"): could not make a folder for the logs" >&2
     return 1
@@ -61,34 +65,55 @@ at_once() { # NAME COMMAND…
 
 # Hand each command that has ended to at_once_ended, until at most COUNT run beside the command NAME
 at_once_wait() { # [COUNT [NAME]]
-  local limit="${1:-0}" beside="${2:-}" running n status
+  local limit="${1:-0}" beside="${2:-}" running names n status
   while :; do
     running=0
+    names=""
     n=0
     while [ "$n" -lt "$at_once_count" ]; do
       if [ -z "${at_once_pids[n]}" ]; then
         :
       elif kill -0 "${at_once_pids[n]}" 2>/dev/null; then
+        names="${names:+$names; }${at_once_names[n]}"
         [ "${at_once_names[n]}" = "$beside" ] || running=$((running + 1))
       else
         wait "${at_once_pids[n]}"
         status=$?
         at_once_pids[n]=""
         at_once_ended "${at_once_names[n]}" "$status" "$at_once_dir/$n.log" "$((SECONDS - at_once_began[n]))"
+        at_once_said=$SECONDS
       fi
       n=$((n + 1))
     done
     [ "$running" -gt "$limit" ] || return 0
+    # One that hangs is found by its name: its own lines come when it ends
+    if [ "$((SECONDS - at_once_said))" -ge 60 ]; then
+      echo "(still running: $names)"
+      at_once_said=$SECONDS
+    fi
     sleep 0.1
   done
 }
 
-# End what still runs, then the logs go
+# Name what still runs, with its last lines, and end it. The logs go first: a script that at_once started, and that ends
+# commands of its own here, may get KILL while it waits for them
 at_once_stop() {
+  # In a process of its own: whoever read the output may be gone, and the first line would then end the script here
+  ( at_once_unfinished )
+  rm -rf "$at_once_dir"
   # bash 3.2 takes an empty array for an unset variable
   if [ "$at_once_count" != 0 ]; then at_once_end_trees "${at_once_pids[@]}"; fi
   wait
-  rm -rf "$at_once_dir"
+}
+at_once_unfinished() {
+  local n=0
+  while [ "$n" -lt "$at_once_count" ]; do
+    if [ -n "${at_once_pids[n]}" ]; then
+      echo "== ${at_once_names[n]}: ended before it was done. Its last lines:"
+      tail -n 10 "$at_once_dir/$n.log"
+    fi
+    n=$((n + 1))
+  done
 }
 
 # End the commands with the process ids PID…, and all they started: TERM, then KILL for what still runs 5 s later. What
