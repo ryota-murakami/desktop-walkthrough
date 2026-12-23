@@ -40,6 +40,11 @@
 #                                  say what the text misses: code links with no preview or past the end of their file,
 #                                  and names of the repository left as plain inline code, each as the link to write
 #   explain <file.md> --page N     rewrite page N in place (a correction), without moving the reader
+#   explain <file.md|-> --over <page>[.<selection>]
+#                                  add the page stacked over the one on screen: it explains one thing of page <page>. The
+#                                  message of the Explain button names the selection (4.2), which then stands over the
+#                                  text. No Note goes; closing it brings the reader back to where they were. The Record
+#                                  keeps it, a Handout leaves it out
 #   explain <file.md> --back       add the page behind the app's window (the app stays the thing to look at)
 #   explain --back | --show        put the panel behind the app's window (the app is the thing to watch) / in front again
 #   explain --hide                 close the panel (the book button on the bar, a new page or --show reopens it)
@@ -399,12 +404,12 @@ timing_mark() {
 
 # Whether the arguments of dw explain ask for a page (a file, or - for standard input), not for the panel to be
 # shown, hidden, cleared or read; prints "back" for a page that goes behind the app's window, else "front". The
-# options that take values skip them as cmd_explain does: one after --title, --page and --record, two after --local
+# options that take values skip them as cmd_explain does: one after --title, --page, --record and --over, two after --local
 explain_page_place() {
   local place=front shows=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --title|--page|--record) shift; [ $# -eq 0 ] || shift ;;
+      --title|--page|--record|--over) shift; [ $# -eq 0 ] || shift ;;
       # A URL and a file, either of which may look like an option (a file named --back)
       --local) shift; [ $# -eq 0 ] || shift; [ $# -eq 0 ] || shift ;;
       --back) place=back; shift ;;
@@ -1070,6 +1075,16 @@ record_section() {
     "${3:-$1/pages/sections.tsv}" 2>/dev/null
 }
 
+# The page that page N of the record in DIR was stacked over (dw explain --over; sections.tsv column 4), a tab and what
+# of it was selected (column 5, "" when nothing was). Prints nothing for a page of its own, also for one whose source the
+# record does not hold any more. SECTIONS as for record_section. Called by record_handbook, explain_restore and
+# cmd_handout
+record_over() {
+  local over
+  over=$(awk -F '\t' -v n="$2" '$1 == n { if ($4 ~ /^[1-9][0-9]*$/ && $4 != n) print $4 "\t" $5; exit }' "${3:-$1/pages/sections.tsv}" 2>/dev/null)
+  [ -n "$over" ] && record_has_page "$1" "${over%%$'\t'*}" && printf '%s' "$over"
+}
+
 # The title of page N (file PAGE) of the record in DIR as AUDIENCE (hud, handout) reads it: the one
 # given with --title (sections.tsv column 3), else its first heading for that audience, else its file
 # name. READ is the copy of PAGE to read the heading from (dw handout reads each page once); PAGE by
@@ -1301,7 +1316,7 @@ record_has_page() {
 
 # Rebuild handbook.md: every recorded page in reading order, as written (`dw handout` makes the file to share)
 record_handbook() {
-  local dir="$1" n page
+  local dir="$1" n page over
   # Staged unreadable to others (umask 077) until replace_entry gives it handbook.md's own permissions
   ( umask 077
   {
@@ -1310,6 +1325,10 @@ record_handbook() {
     # The pages as written: both audiences' blocks stay in (a Handout is the file to share)
     while IFS=$'\t' read -r n page; do
       printf '\n\n---\n\n'
+      # A stacked page says little without what it explains
+      if over=$(record_over "$dir" "$n"); then
+        if [ -n "${over#*$'\t'}" ]; then printf '（解説 %s で選んだ「%s」の説明）\n\n' "${over%%$'\t'*}" "${over#*$'\t'}"; else printf '（解説 %s に重ねた説明）\n\n' "${over%%$'\t'*}"; fi
+      fi
       cat "$page"
     done < <(record_pages "$dir")
   } > "$dir/.handbook.md.$$" ) && replace_entry "$dir/.handbook.md.$$" "$dir/handbook.md" \
@@ -1476,7 +1495,7 @@ take_signals_again() {
 # it read under the explainer's lock, whatever the pointer to the running walkthrough's record says
 # by then; without it (or empty), that record is the one
 record_page() {
-  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals="" earlier_files journal_failed=0 odd
+  local n="$1" title="$2" md="$3" given="$4" quiet="${5:-}" dir nn slug old step over under page part sections rows aside i base number status mode="" earlier owner_only=0 left_behind=0 signals="" earlier_files journal_failed=0 odd
   dir="${6:-}"
   [ -n "$dir" ] || dir=$(record_dir)
   [ -n "$dir" ] || return 0
@@ -1550,9 +1569,13 @@ record_page() {
   # The new index is staged before the page changes: a page is never published without its row
   step=$(jq -j --argjson n "$n" '.pages[] | select(.n == $n) | .step // ""' "$EXPLAIN/index.json" 2>/dev/null | tr '\t\r\n' '   ')
   given=$(printf '%s' "$given" | tr '\t\r\n' '   ')
+  # A stacked page also gets the page it lies over and what was selected there ("4<TAB>text", record_over)
+  over=$(jq -j --argjson n "$n" '.pages[] | select(.n == $n and .over) | "\(.over)\n\(.asked // "")"' "$EXPLAIN/index.json" 2>/dev/null | tr '\t\r' '  ' | tr '\n' '\t')
+  under="${over%%$'\t'*}"
   if ! private_file "$sections.part.$$" || ! {
     cat "$rows"
-    if [ -n "$given" ]; then printf '%s\t%s\t%s\n' "$n" "$step" "$given"; else printf '%s\t%s\n' "$n" "$step"; fi
+    if [ -n "$over" ]; then printf '%s\t%s\t%s\t%s\n' "$n" "$step" "$given" "$over"
+    elif [ -n "$given" ]; then printf '%s\t%s\t%s\n' "$n" "$step" "$given"; else printf '%s\t%s\n' "$n" "$step"; fi
   } | sort -n > "$sections.part.$$" 2>/dev/null; then
     rm -f "$rows" "$sections.part.$$" 2>/dev/null
     release_lock 8
@@ -1650,7 +1673,7 @@ record_page() {
   fi
   for ((i = 0; i < ${#aside[@]}; i++)); do rm -f "$dir/pages/.$nn.aside.$$.$i"; done
   # In the journal of the record the page went into, written with the page: a Stop right after it loses no line
-  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」 → pages/$nn-${slug}.md" || journal_failed=1
+  [ "$quiet" = quiet ] || journal_to "$dir" "📖 解説 ${n}「${title}」${under:+（解説 $under に重ねた）} → pages/$nn-${slug}.md" || journal_failed=1
   take_signals_again "$signals"
   # Said when something of the earlier file was left behind, so once: the next save finds a file
   # that is its owner's alone already
@@ -2997,7 +3020,7 @@ prepared_step_check() {
         fi ;;
       # dw note takes them only with --code, which cmd_ask refuses for a prepared Note: they would end it at 次へ
       note:--in|note:--match) why="$1 goes with --code, which a prepared Note does not take" ;;
-      explain:--title|explain:--page|explain:--record|note:--title|note:--anchor|note:--width|\
+      explain:--title|explain:--page|explain:--record|explain:--over|note:--title|note:--anchor|note:--width|\
         note:--step|note:--replace|note:--place|note:--planned|note:--step-key|note:--step-expect)
         # The commands refuse an empty value too (${2:?…})
         if [ "$#" -lt 2 ] || [ -z "$2" ]; then
@@ -4322,7 +4345,9 @@ explain_progress() {
 reading_brief() {
   local current
   [ -f "$EXPLAIN/progress.json" ] && [ -f "$EXPLAIN/index.json" ] || return 0
-  current=$(jq -r '.current // 0' "$EXPLAIN/index.json")
+  # A stacked page answers a question on the way: the card was about the page it all began with
+  current=$(jq -r '(.pages // []) as $pages | def own($i): ([$pages[] | select(.n == $i and .over) | .over][0]) as $over | if $over and $over < $i then own($over) else $i end;
+    own(.current // 0)' "$EXPLAIN/index.json")
   jq -r --arg n "$current" '(.pages // {})[$n] // empty | select(.total > 0) | "📖 page \($n): \(.read | length)/\(.total) blocks marked as read (dw explain --progress shows every page)"' "$EXPLAIN/progress.json"
 }
 
@@ -4539,9 +4564,11 @@ explain_problems() {
 # written (exit 1), a page whose HTML cannot be written is not listed (exit 2), and an index that
 # cannot be updated is exit 3. When BUILD_ID (8th argument) is non-empty, it is embedded in the
 # page's JSON data so the panel reports back which build rendered; callers that omit it (the HUD
-# golden and Handout exports) keep the exact page data they always wrote.
+# golden and Handout exports) keep the exact page data they always wrote. OVER (9th argument) is the page this one is
+# stacked over, ASKED (10th) what the reader selected there and SELECTION (11th) the name of that selection (4.2): without
+# OVER a page keeps those its index entry has, so a page corrected or rebuilt stays stacked
 explain_build() {
-  local n="$1" title="$2" step="$3" md="$4" current="$5" audience="${6:-hud}" problems="${7:-/dev/null}" build_id="${8:-}" file data shown
+  local n="$1" title="$2" step="$3" md="$4" current="$5" audience="${6:-hud}" problems="${7:-/dev/null}" build_id="${8:-}" file data shown stack
   file=$(printf 'pages/%03d.html' "$n")
   mkdir -p "$EXPLAIN/pages"
   shown="$EXPLAIN/pages/.shown.$$"
@@ -4549,10 +4576,17 @@ explain_build() {
   # awk ends every line it prints: a source without a final line break keeps having none, so a page
   # without markers carries exactly the text it always did
   if [ -n "$(tail -c 1 "$md")" ]; then data=$(cat "$shown"); printf '%s' "$data" > "$shown"; fi
+  if [ -n "${9:-}" ]; then
+    stack=$(jq -cn --argjson over "$9" --arg asked "${10:-}" --arg selection "${11:-}" \
+      '{over: $over} + (if $asked != "" then {asked: $asked} else {} end) + (if $selection != "" then {selection: $selection} else {} end)')
+  else
+    stack=$(jq -c --argjson n "$n" '[.pages[] | select(.n == $n) | {over, asked, selection} | with_entries(select(.value != null))][0] // {}' "$EXPLAIN/index.json" 2>/dev/null)
+  fi
+  [ -n "$stack" ] || stack='{}'
   # The page carries its data as JSON inside a <script>: "<" is escaped so no text can end that element
   data="$EXPLAIN/pages/.data.$$"
-  jq -cn --rawfile markdown "$shown" --arg title "$title" --arg step "$step" --argjson n "$n" --arg audience "$audience" --arg buildId "$build_id" \
-    '{n: $n, title: $title, step: $step, markdown: $markdown} + (if $audience == "handout" then {mode: "handout"} else {} end) + (if $buildId != "" then {buildId: $buildId} else {} end)' \
+  jq -cn --rawfile markdown "$shown" --arg title "$title" --arg step "$step" --argjson n "$n" --arg audience "$audience" --arg buildId "$build_id" --argjson stack "$stack" \
+    '{n: $n, title: $title, step: $step, markdown: $markdown} + ($stack | {asked} | with_entries(select(.value != null))) + (if $audience == "handout" then {mode: "handout"} else {} end) + (if $buildId != "" then {buildId: $buildId} else {} end)' \
     | sed 's/</\\u003c/g' > "$data"
   rm -f "$shown"
   # The page is listed only once its HTML is in place: a build that cannot write it lists nothing
@@ -4573,8 +4607,8 @@ explain_build() {
     return 2
   fi
   rm -f "$data"
-  if ! { jq --argjson n "$n" --arg title "$title" --arg step "$step" --arg file "$file" --argjson current "$current" \
-    '.pages = ([.pages[] | select(.n != $n)] + [{n: $n, title: $title, step: $step, file: $file}] | sort_by(.n)) | .current = $current' \
+  if ! { jq --argjson n "$n" --arg title "$title" --arg step "$step" --arg file "$file" --argjson current "$current" --argjson stack "$stack" \
+    '.pages = ([.pages[] | select(.n != $n)] + [{n: $n, title: $title, step: $step, file: $file} + $stack] | sort_by(.n)) | .current = $current' \
     "$EXPLAIN/index.json" > "$EXPLAIN/index.json.part.$$" && mv "$EXPLAIN/index.json.part.$$" "$EXPLAIN/index.json"; }; then
     rm -f "$EXPLAIN/index.json.part.$$"
     return 3
@@ -5984,13 +6018,14 @@ cmd_explain() {
   # Whose panel the command began on: the dispatcher looked before any wait, a caller inside dw's own functions looks here
   local panel_began refused
   panel_began=$(panel_at_begin)
-  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate
+  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate over="" asked="" selection="" under
   while [ $# -gt 0 ]; do
     case "$1" in
       --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
       --title)   title="${2:?--title needs a value}"; shift 2 ;;
       --replace) replace=1; shift ;;
       --page)    page="${2:?--page needs a number}"; shift 2 ;;
+      --over)    over="${2:?--over needs a page, or a selection of it (4.2)}"; shift 2 ;;
       --record)  bound="${2:?--record needs a record name}"; shift 2 ;;
       --hide|--show|--back)
         # Step the panel aside while the app is the thing to watch (hidden, or behind the app's window
@@ -6061,6 +6096,8 @@ cmd_explain() {
         # to in-flight dw explain calls that already released lock 7 and remove their own file on exit
         # (cmd_start wipes $EXPLAIN/rendered between walkthroughs).
         rm -f "$EXPLAIN/rendered.json"
+        # What was selected on the pages that are gone: the next page 4 is another one
+        rm -rf "$EXPLAIN/selections"
         # Stamp the clear so the HUD closes pinned previews even if a new page 1 arrives before its next tick
         if plain_or_absent "$EXPLAIN/.dw-cleared" && private_file "$EXPLAIN/.dw-cleared.part.$$"; then
           printf '%s\n' "$(date +%s)-$$-$RANDOM" > "$EXPLAIN/.dw-cleared.part.$$" \
@@ -6089,6 +6126,17 @@ cmd_explain() {
     if [ "${#page}" -gt 9 ] || [ "$((10#$page))" -lt 1 ]; then die "--page needs a page number between 1 and 999999999: nothing changed"; fi
     page=$((10#$page))
   fi
+  # --over 4 stacks the page over page 4; --over 4.2, as the HUD's message says it, also names the second selection of that
+  # page the reader asked about: the HUD keeps its text in selections/4.2.json
+  if [ -n "$over" ]; then
+    [[ "$over" =~ ^[1-9][0-9]{0,8}(\.[1-9][0-9]{0,8})?$ ]] || die "--over needs a page number, or a selection as the HUD's message names it (4.2): nothing changed"
+    [ -z "$page" ] && [ "$replace" = 0 ] || die "--over adds a page: correct a stacked page with --page N alone, it stays where it is"
+    if [ "$over" != "${over%.*}" ]; then
+      selection="$over"; over="${over%.*}"
+      asked=$(read_plain "$EXPLAIN/selections/$selection.json" 2>/dev/null | jq -r --argjson n "$over" 'select(.page == $n) | .asked // "" | gsub("[[:cntrl:]]+"; " ") | .[0:200]' 2>/dev/null)
+      [ -n "$asked" ] || die "there is no selection $selection (its pages were cleared, or the number is another one): nothing changed. Use --over $over for the page alone"
+    fi
+  fi
   # --record NAME, as the retry dw prints when a record could not keep a page: the page belongs to
   # that record, so the command goes on only while it is still the one being recorded. Run after
   # another walkthrough took over, it would otherwise save that walkthrough's page of the same
@@ -6105,7 +6153,7 @@ cmd_explain() {
     [ "$request" = show ] && hidden_note "the panel"
     echo "explainer: $request"; return 0
   fi
-  [ -n "$src" ] || die "usage: dw explain <file.md|-> [--title \"<title>\"] [--local <GitHub-blob-URL> <file>] [--replace] [--back] [--page N [--record <name>]] | dw explain --back|--show|--hide|--clear"
+  [ -n "$src" ] || die "usage: dw explain <file.md|-> [--title \"<title>\"] [--local <GitHub-blob-URL> <file>] [--replace] [--back] [--over <page>[.<selection>]] [--page N [--record <name>]] | dw explain --back|--show|--hide|--clear"
   [ "$src" = /dev/stdin ] || [ -f "$src" ] || die "no such file: $src"
   [ -f "$SKILL_DIR/explainer/page.html" ] || die "page template missing: $SKILL_DIR/explainer/page.html"
   # The source is read once (standard input too) and its audience markers checked before anything
@@ -6184,6 +6232,14 @@ cmd_explain() {
     jq -e --argjson n "$page" '[.pages[].n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null || { rm -f "$staged"; die "there is no page $page"; }
     n="$page"
   fi
+  # Looked up under the lock: the pages could be cleared until then
+  if [ -n "$over" ] && ! jq -e --argjson n "$over" '[.pages[].n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null; then
+    release_lock 7
+    rm -f "$staged"
+    die "there is no page $over to stack a page over: nothing changed"
+  fi
+  # The page this one lies over: a stacked page that is rewritten stays where it is
+  under="${over:-$(jq -r --argjson n "$n" '.pages[] | select(.n == $n) | .over // empty' "$EXPLAIN/index.json")}"
   file=$(printf 'pages/%03d.html' "$n")
   md="$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
   # debug_show may retract a step list only from its own build. A correction or a new run can reuse N.
@@ -6204,6 +6260,8 @@ cmd_explain() {
   step=$(cat "$DW_HOME/step" 2>/dev/null)
   # A corrected page stays in the section it was written in
   [ -n "$page" ] && step=$(jq -r --argjson n "$page" '.pages[] | select(.n == $n) | .step' "$EXPLAIN/index.json")
+  # A stacked page belongs to the section of the page it explains
+  [ -z "$page" ] && [ -n "$under" ] && step=$(jq -r --argjson n "$under" '.pages[] | select(.n == $n) | .step // ""' "$EXPLAIN/index.json")
   # Each build gets its own id and report file ($EXPLAIN/rendered/<buildId>.json): never remove
   # rendered.json here, or another parallel dw explain call loses its confirmation (issue #10).
   build_id=$(/usr/bin/uuidgen 2>/dev/null || true)
@@ -6214,8 +6272,8 @@ cmd_explain() {
   DW_EXPLAIN_BUILD="$build_id"
   mark_narration
   # A note belongs to what the page before was about: a new page takes its place. A kept Note answers a
-  # question and stays (issue 78)
-  [ -n "$page" ] || note_clear_unkept
+  # question and stays (issue 78). So does every Note under a stacked page: the reader comes back to where they were
+  [ -n "$page$under" ] || note_clear_unkept
   # --back with a page: the request is in place before the page is listed, so the panel takes the new
   # page and steps behind the app in the same moment
   [ "$request" = back ] && printf 'back' > "$EXPLAIN/visibility-request"
@@ -6228,7 +6286,7 @@ cmd_explain() {
   # From here to the record's answer the page has its mark: ended in between, this command leaves the panel ahead
   # of the record, and the mark says which page to save (record_pending_page)
   [ -z "$running" ] || printf '%s\n%s\n%s\n' "$n" "$build_id" "$running" > "$EXPLAIN_PENDING"
-  explain_build "$n" "$title" "$step" "$md" "$(if [ -n "$page" ] && [ "$shown" != 0 ]; then printf '%s' "$shown"; else printf '%s' "$n"; fi)" hud /dev/null "$build_id"
+  explain_build "$n" "$title" "$step" "$md" "$(if [ -n "$page" ] && [ "$shown" != 0 ]; then printf '%s' "$shown"; else printf '%s' "$n"; fi)" hud /dev/null "$build_id" "$over" "$asked" "$selection"
   built=$?
   if [ "$built" != 0 ]; then
     rm -f "$EXPLAIN_PENDING"
@@ -6292,7 +6350,7 @@ cmd_explain() {
     return 1
   fi
   hidden_note "the page"
-  echo "explainer: page $n shown (${title}; diagrams: $diagrams)"
+  echo "explainer: page $n shown${under:+ over page $under} (${title}; diagrams: $diagrams)"
   explain_code_print
 }
 
@@ -9455,7 +9513,7 @@ cmd_start() {
     "$DW_HOME/ask-step-file"
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
-  rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
+  rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/selections" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json" "$EXPLAIN_PENDING"
   # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps. The
   # earlier Record goes with its panel, under this lock: a page of the new panel saved there would replace that Record's
@@ -9645,7 +9703,7 @@ ime_line() {
 # Put the pages of the record in DIR back into the explainer under their numbers, the newest one
 # current. Sets RESTORED_COUNT and RESTORED_LAST. Called by start (for resume) before the HUD launches.
 explain_restore() {
-  local dir="$1" page n title step problems stand_in sections restored=""
+  local dir="$1" page n title step problems stand_in sections restored="" over asked
   RESTORED_COUNT=0; RESTORED_LAST=0; RESTORED_BUILD=""
   explain_vendor
   mkdir -p "$EXPLAIN/pages"
@@ -9670,9 +9728,10 @@ explain_restore() {
     cp "$page" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")"
     title=$(record_title "$dir" "$n" "$page" hud "$page" "$sections")
     step=$(record_section "$dir" "$n" "$sections")
+    over=$(record_over "$dir" "$n" "$sections"); asked="${over#*$'\t'}"; over="${over%%$'\t'*}"
     : > "$problems"
     RESTORED_BUILD=$(/usr/bin/uuidgen)
-    if ! explain_build "$n" "$title" "$step" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")" "$n" hud "$problems" "$RESTORED_BUILD"; then
+    if ! explain_build "$n" "$title" "$step" "$EXPLAIN/$(printf 'pages/%03d.md' "$n")" "$n" hud "$problems" "$RESTORED_BUILD" "$over" "$asked"; then
       # Named by number: the file name comes from the page's title, which is not printed unchecked
       explain_problems "page $n" "$problems" >&2
       # The page keeps its number and its place in the index with a stand-in saying what is wrong:
@@ -9680,7 +9739,7 @@ explain_restore() {
       # Headed by its number: the title (a given one may hold a marker) stays the page's title only
       printf '# 解説 %s\n\nこのページは、目印（`<!-- hud-only -->` など）の対応が崩れているため表示できません。直したページを `dw explain <file> --page %s` で表示し直します。\n' \
         "$n" "$n" > "$stand_in"
-      if ! explain_build "$n" "$title" "$step" "$stand_in" "$n" hud /dev/null "$RESTORED_BUILD"; then
+      if ! explain_build "$n" "$title" "$step" "$stand_in" "$n" hud /dev/null "$RESTORED_BUILD" "$over" "$asked"; then
         # Not even the stand-in could be built: the number is listed all the same
         jq --argjson n "$n" --arg title "$title" --arg step "$step" --arg file "$(printf 'pages/%03d.html' "$n")" \
           '.pages = ([.pages[] | select(.n != $n)] + [{n: $n, title: $title, step: $step, file: $file}] | sort_by(.n)) | .current = $n' \
@@ -10150,7 +10209,7 @@ cmd_handout() (
   # function's scope, where a local would be unset (the folder holds copies of the pages)
   local name="" out="" dir listing attempt n page copy listed duplicate title section problems result status \
     pages diagrams count line vendor_name vendor_url vendor_sum shown_out file page_limit_ms \
-    canon_dir canon_out record_lock target_lock target_snapshot run_log log_published=0
+    canon_dir canon_out record_lock target_lock target_snapshot run_log log_published=0 stacked
   while [ $# -gt 0 ]; do
     case "$1" in
       --out) out="${2:?--out needs a path}"; shift 2 ;;
@@ -10315,8 +10374,10 @@ LIST
     done < "$tmp/manifest.tsv"
     release_lock 8
     : > "$tmp/pages.jsonl"; : > "$tmp/problems.tsv"
-    listed=0
+    listed=0; stacked=""
     while IFS=$'\t' read -r n page; do
+      # A stacked page answers what this reader did not know: no part of a file for people who did not watch
+      if [ -n "$(record_over "$dir" "$n" "$tmp/sections.tsv")" ]; then stacked="$stacked${stacked:+, }$n"; continue; fi
       listed=$((listed + 1))
       copy="$tmp/source/$(printf '%03d' "$n").md"
       problems="$tmp/problems-$n.tsv"
@@ -10408,6 +10469,7 @@ LIST
   pages=$(printf '%s' "$result" | jq -r '.pages')
   diagrams=$(printf '%s' "$result" | jq -r '.diagrams')
   count=$(grep -c . "$tmp/warnings.txt")
+  [ -z "$stacked" ] || echo "handout: left out, as each explains a selection of another page: page $stacked (dw explain <its Markdown> makes it a page of its own)"
   echo "handout: written $shown_out ($pages pages, $diagrams diagrams, $count warnings)"
   while IFS= read -r line; do echo "  warning: $line"; done < "$tmp/warnings.txt"
   exit 0
