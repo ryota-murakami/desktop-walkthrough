@@ -9,7 +9,7 @@
 # These cases run the functions. dw uses BSD stat and date, so scripts/check runs this file on macOS.
 #
 # The cases stand in sections (if section "<heading>"; then … fi). Each section runs in a process of its own with a
-# scratch folder of its own, several at the same time (scripts/at-once; DW_CHECK_JOBS=<n> says how many, 1 for one after
+# scratch folder of its own, several at the same time (scripts/sections; DW_CHECK_JOBS=<n> says how many, 1 for one after
 # another), and its lines are printed together when it ends (issue 234). So a section uses no file, variable or function
 # of another one: what several need stands above the first section. A section that takes more than about a minute holds
 # up the run: cut it in two.
@@ -46,43 +46,6 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-# Set for a section that the whole run started: the file its counts go to. No dw-check that a case starts gets it, and a
-# whole run takes none from its caller
-counts_file=""
-if [ -n "$only" ]; then counts_file="${DW_CHECK_COUNTS:-}"; fi
-unset DW_CHECK_COUNTS
-passes=0
-pass() { printf '  ✓ %s\n' "$1"; passes=$((passes + 1)); }
-failures=0
-fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
-# A case this machine cannot set up (an account in one group only): said, counted, and no failure unless --strict
-unchecked_cases=0
-unchecked() { printf '  - %s (not checked)\n' "$1"; unchecked_cases=$((unchecked_cases + 1)); }
-# Whether this process runs the section HEADING; prints the heading when it does
-section_ran=""
-section() { [ "$1" = "$only" ] && section_ran=1 && echo "== $1"; }
-# Print the final summary line and return the suite's exit status:
-# 1 when any case failed, 3 when --strict is set and any case was not checked, 0 otherwise.
-# A section of the whole run hands its counts over instead: that it did so says that it reached its end
-finish_dw_check() {
-  local not_checked=""
-  if [ -n "$counts_file" ]; then echo "$passes $failures $unchecked_cases" > "$counts_file"; [ "$failures" = 0 ]; return; fi
-  if [ "$unchecked_cases" != 0 ]; then not_checked=" ($unchecked_cases not checked)"; fi
-  if [ "$failures" != 0 ]; then
-    echo "dw-check: $failures case(s) failed$not_checked"
-    return 1
-  elif [ -n "$not_checked" ]; then
-    if [ "$strict" = 1 ]; then
-      echo "dw-check: not checked: $unchecked_cases case(s) could not be set up (--strict refuses not-checked cases)"
-      return 3
-    fi
-    echo "dw-check: every case this machine could set up passed ($passes, $unchecked_cases not checked)"
-    return 0
-  else
-    echo "dw-check: every case passed ($passes)"
-    return 0
-  fi
-}
 
 # == setup
 cd "$(dirname "$0")/.." || exit 1
@@ -92,81 +55,11 @@ export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
 # The same for the pid of that session's Claude Code, with which dw tells an owner that has let the walkthrough go
 unset CLAUDE_CODE_SESSION_ID CLAUDE_PID
 
-# The headings of the sections, one per line, as they stand in this file. Status 1, said why, when a section would be
-# missed or run twice: a line that starts one and is written another way, one heading twice, no section at all
-section_headings() {
-  local headings twice
-  headings=$(sed -n 's/^if section "\(.*\)"; then$/\1/p' scripts/dw-check) || return 1
-  if [ -z "$headings" ] || [ "$(grep -cE '^[[:space:]]*if section ' scripts/dw-check)" != "$(grep -c '' <<< "$headings")" ]; then
-    echo 'dw-check: every section begins with a line of its own: if section "<heading>"; then' >&2
-    return 1
-  fi
-  twice=$(sort <<< "$headings" | uniq -d)
-  if [ -n "$twice" ]; then echo "dw-check: two sections have one heading: $twice" >&2; return 1; fi
-  printf '%s\n' "$headings"
-}
-# Print a section's lines once it has ended, and add its counts to the run's. One that wrote no counts, or ended with
-# another status than 0 and no failed case, did not reach its end: it was killed, or a case ended it, and the cases after
-# that never ran
-# at_once_dir and at_once_count are set by scripts/at-once
-# shellcheck disable=SC2154
-at_once_ended() { # HEADING STATUS LOG SECONDS
-  local section_passes=0 section_failures=0 section_unchecked=0
-  cat "$3"
-  if ! read -r section_passes section_failures section_unchecked 2> /dev/null < "$3.counts" || { [ "$2" != 0 ] && [ "$section_failures" = 0 ]; }; then
-    echo "  ✗ the section \"$1\" stopped before its end (exit $2): the cases after its last line did not run" | tee -a "$3"
-    section_failures=$((section_failures + 1))
-  fi
-  printf '%s\t%s\n' "$4" "$1" >> "$at_once_dir/seconds"
-  # Each case once a section: the same line of two sections is a case that stands outside both
-  grep -E '^  (✓ .*|- .* \(not checked\))$' "$3" | sort -u >> "$at_once_dir/ran"
-  passes=$((passes + section_passes))
-  failures=$((failures + section_failures))
-  unchecked_cases=$((unchecked_cases + section_unchecked))
-  # Said again below the last section, where whoever looks at the end of the log finds it
-  if [ "$section_failures" != 0 ]; then
-    { echo "== $1"; grep '^  ✗ ' "$3" | cut -c 1-300; } >> "$at_once_dir/failed"
-  fi
-}
-# Run the sections HEADINGS (one per line), several at the same time, then print the failed cases again and the summary
-# shellcheck disable=SC2154
-run_sections() {
-  local heading status outside
-  at_once_begin || return 1
-  while IFS= read -r heading; do
-    at_once "$heading" env DW_CHECK_COUNTS="$at_once_dir/$at_once_count.log.counts" scripts/dw-check --only "$heading"
-  done <<< "$1"
-  at_once_wait
-  outside=$(sort "$at_once_dir/ran" | uniq -d)
-  if [ -n "$outside" ]; then
-    fail "a case ran in more than one section: it stands outside if section \"…\"; then … fi, or two cases print one line" | tee -a "$at_once_dir/failed"
-    failures=$((failures + 1))
-    printf '%s\n' "$outside" | cut -c 1-300 | tee -a "$at_once_dir/failed"
-  fi
-  echo "The longest sections: $(sort -rn "$at_once_dir/seconds" | head -n 3 | awk -F '\t' '{ printf "%s%s s %s", (NR > 1 ? "; " : ""), $1, $2 }')"
-  finish_dw_check > "$at_once_dir/summary"
-  status=$?
-  if [ -e "$at_once_dir/failed" ]; then echo "The failed cases (scripts/dw-check --only \"<heading>\" runs a section alone):"; cat "$at_once_dir/failed"; echo; fi
-  cat "$at_once_dir/summary"
-  return "$status"
-}
-# A section that the whole run started has its whole heading in $only already
-if [ -z "$counts_file" ]; then
-  headings=$(section_headings) || exit 1
-  asked=$(grep -Fx -- "$only" <<< "$headings") || asked=$(grep -F -- "$only" <<< "$headings")
-  if [ -z "$asked" ]; then
-    echo "dw-check: no section's heading holds \"$only\". The headings:" >&2
-    printf '%s\n' "$headings" >&2
-    exit 2
-  fi
-  if [ -z "$only" ] || [ "$(grep -c '' <<< "$asked")" != 1 ]; then
-    # shellcheck source=scripts/at-once
-    source scripts/at-once
-    run_sections "$asked"
-    exit
-  fi
-  only="$asked"
-fi
+# pass, fail and unchecked, and a whole run: every section at the same time. The process of one section goes on below
+sections_script=scripts/dw-check
+# shellcheck source=scripts/sections
+source scripts/sections
+sections_begin
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
@@ -176,17 +69,12 @@ fi
 # At the end: a stand-in named StatusHUD that a case ended early left running (gui_hud_pid and gui_stray_pid name only
 # stand-ins still running), the stand-ins of dw debug (debug_arrange, and every stand-in Chrome a case of it started),
 # then the scratch folder; pages a case made immutable (chflags uchg) are made removable
-# again first. A single section that a case ended early did not pass, whatever status that case gave (3 would say that no
-# case failed): the whole run says so for its sections (at_once_ended), and nobody else would for this one
-finished=""
+# again first
 end_check() {
   local status=$? pid
   for pid in ${gui_hud_pid:-} ${gui_stray_pid:-} ${debug_pids:-} $(cat "$scratch/debug/chrome/pids" 2>/dev/null); do kill "$pid" 2>/dev/null; done
   chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"
-  if [ -z "$finished$counts_file" ]; then
-    echo "  ✗ the section \"$only\" stopped before its end (exit $status): the cases after its last line did not run"
-    exit 1
-  fi
+  sections_cut_short "$status"
 }
 trap end_check EXIT
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config" DW_CHECK_SEEN="$scratch/seen-input.json"
@@ -18772,22 +18660,42 @@ fi
 
 # Value: protects=issue 76: dw note --code marks the lines first and shows the Note with their rectangle as its anchor
 #   and the lines in their own label (read back: linesChecked true; not read back: false, shown as 未確認);
-#   fails_when=the Note is shown without its code marked, or its row claims lines the IDE did not read back;
+#   fails_when=the Note is shown without its code marked, its row claims lines the IDE did not read back, or the reading
+#   card beside it is not told which code it is about (issue 238);
 #   seam=code_stand_ins and hud_shows_notes;
 #   no_claim=the row's drawing (U315 and the captures)
 # Act
 notes_fresh
 code_fresh
 in_dw code_stand_ins hud_shows_notes cmd_note "答え" --keep --title "この 3 行は何？" --code "$rule:3-5" --in w-21
-checked="$code:$(jq -c '[.anchor, .lines, .linesChecked]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
+checked="$code:$(jq -c '[.anchor, .lines, .linesChecked, .code]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
 code_fresh w-22 silent
 in_dw code_stand_ins hud_shows_notes cmd_note "説明" --code "$rule:4" --in w-22
 # Assert
-if [ "$checked" = '0:[[100,200,600,106],"L3-5",true]' ] && [ "$code" = 0 ] \
-  && [ "$(jq -c '[.lines, .linesChecked]' "$DW_HOME/explain/note.json")" = '["L4",false]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
+# (the project of the case is no git checkout, so the place is the whole path)
+rule_place="$(cd "${rule%/*}" && pwd -P)/Rule.php"
+if [ "$checked" = '0:[[100,200,600,106],"L3-5",true,"'"$rule_place"':3-5"]' ] && [ "$code" = 0 ] \
+  && [ "$(jq -c '[.lines, .linesChecked, .code]' "$DW_HOME/explain/note.json")" = '["L4",false,"'"$rule_place"':4"]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
   pass "dw note --code marks the lines first, anchors the Note to them and labels them, with whether the IDE read them back"
 else
   fail "dw note --code: kept $checked | plain $code:$out $(cat "$DW_HOME/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=issue 238: what dw note writes says whether the Note is about code: the place of a step, "-" for a text that
+#   holds code, nothing for sentences; fails_when=the reading card of a code run has no Playground, or that of a sentence has it;
+#   seam=hud_shows_notes; no_claim=what the card does with it (the section "Playground: something that runs the code explained")
+# Act
+notes_fresh
+about=""
+in_dw hud_shows_notes cmd_note "合計を \`total()\` が返します。" --step "合計" --place "Cart.php:7-13"; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note "ブラウザに戻ります。" --step "表示" --place "ブラウザ"; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note $'動かす例です。\n\n```php\necho 1;\n```'; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note "この画面で商品を選びます。"; about="$about$(jq -c .code "$DW_HOME/explain/note.json")"
+# Assert
+if [ "$about" = '"Cart.php:7-13" null "-" null' ]; then
+  pass "dw note says which code its Note is about: a step's place, a text with code, and none for sentences"
+else
+  fail "dw note and the code it is about (a step with a place, a step elsewhere, a code block, a sentence): $about | last $code:$out"
 fi
 rm -rf "$DW_HOME/explain" "$RECORDS/notes" "$DW_HOME/record_dir" "$DW_HOME/keycast" "$DW_HOME/typing"
 fi
@@ -21792,7 +21700,7 @@ pitfalls_held_by_lint() {
 
 # Value: protects=issue 84: scripts/check fails when a row of references/pitfalls.md does not name what holds it: an
 #   empty Held by cell, one still pending, a name that is no check (a test id no suite has, a sentence no case of
-#   scripts/dw-check passes with, a title no spec has, a question tasks.json does not ask), each said with its row; a
+#   scripts/dw-check or scripts/handout-check passes with, a title no spec has, a question tasks.json does not ask), each said with its row; a
 #   table whose every row names real checks of each kind (a sentence of a pass line with a variable among them), or
 #   says why none can, passes;
 #   fails_when=pitfalls_held_by passes an empty or pending cell, or looks a name up nowhere (every name passes), or
@@ -21812,7 +21720,7 @@ cat > "$scratch/pitfalls/held.md" <<'EOF'
 | What happened | Cause | Rule | Held by |
 | --- | --- | --- | --- |
 | A modifier stayed set | An event with the flag alone | `dw ad` releases it | U318; P14; dw-check: "dw ad releases the modifiers after an action that names them and after a batch, also when it failed, and not after another action" |
-| dw front took another window | A window on this desktop | `git show <c>:<p> \| cmp - <p>` | dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait |
+| dw front took another window | A window on this desktop | `git show <c>:<p> \| cmp - <p>` | dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait; handout-check: "a volume that stops answering mid-write: the run ends 6 s after dw, naming the folder that may remain" |
 | The bar showed Read for minutes | Every tool call replaced the line | a tool call leaves status.txt | spec: "a tool call leaves status.txt byte for byte and still writes tool-at" |
 | A label was cut | One line of 360 pt | Narration on the HUD | none: dw writes no label, so no check of dw can see it |
 EOF
@@ -21828,7 +21736,7 @@ cat > "$scratch/pitfalls/unknown.md" <<'EOF'
 
 | What happened | Cause | Rule | Held by |
 | --- | --- | --- | --- |
-| A row with a lost name | A case was renamed | Name the new one | U318; W99999; dw-check: "no case passes with this"; spec: "no test has this title"; skill-eval: no-such-question |
+| A row with a lost name | A case was renamed | Name the new one | U318; W99999; dw-check: "no case passes with this"; handout-check: "dw front brings a window on this desktop to the front"; spec: "no test has this title"; skill-eval: no-such-question |
 EOF
 cat > "$scratch/pitfalls/pending.md" <<'EOF'
 ## Pending
@@ -21850,6 +21758,7 @@ $held_hint
 exit 1" ] \
   && [ "$unknown_lint" = "$unknown_row: no case of hud-tests/ has the id W99999
 $unknown_row: no pass line of scripts/dw-check prints \"no case passes with this\"
+$unknown_row: no pass line of scripts/handout-check prints \"dw front brings a window on this desktop to the front\"
 $unknown_row: no test of hooks/ or packages/ has the title \"no test has this title\"
 $unknown_row: fixtures/skill-evals/tasks.json has no question no-such-question
 $held_hint
@@ -21864,15 +21773,16 @@ fi
 
 # Value: protects=issue 84: only a test that runs holds a row, and no table is passed over: a row that names a test
 #   which is skipped (test.skip) or commented out fails like a name no test has, a title with // in it is still
-#   found, a dw-check line that only writes a fixture (inside quotes, or in a heredoc's body) holds no row, and a
-#   table written without | at both ends of its rows is said (its rows are not read);
+#   found, a line of dw-check or handout-check that only writes a fixture (inside quotes, or in a heredoc's body) or is a
+#   comment holds no row, and a table written without | at both ends of its rows is said (its rows are not read);
 #   fails_when=a test is switched off and the row it held goes on passing, a sentence that no case passes with is
 #   taken from a fixture's text, or the rows of a table without outer pipes are never looked at;
 #   seam=pitfalls_held_by cut out of scripts/check and run in a scratch folder that has a spec, a dw-check and a
 #   tasks.json of the case's own; no_claim=a test switched off in another way (an early return, a describe.skip)
 # Arrange
 mkdir -p "$scratch/held-root/scripts" "$scratch/held-root/hooks" "$scratch/held-root/fixtures/skill-evals" "$scratch/held-root/references"
-# A pass in command position is a case; one inside quotes (a fixture's line) or a heredoc's body is not
+# A pass in command position is a case; one inside quotes (a fixture's line), a heredoc's body or a comment is not
+printf '%s\n' 'if true; then pass "a case of the Handout"; fi' '  # then pass "a retired case"' > "$scratch/held-root/scripts/handout-check"
 cat > "$scratch/held-root/scripts/dw-check" <<'EOF'
 pass "a real case"
 printf 'pass "a fixture line"\n' > elsewhere
@@ -21899,6 +21809,8 @@ cat > "$scratch/held-root/references/p.md" <<'EOF'
 | real | c | r | dw-check: "a real case" |
 | fixture | c | r | dw-check: "a fixture line" |
 | heredoc | c | r | dw-check: "a line of a heredoc" |
+| handout | c | r | handout-check: "a case of the Handout" |
+| retired | c | r | handout-check: "a retired case" |
 
 ## Without outer pipes
 
@@ -21913,6 +21825,7 @@ if [ "$switched_off" = 'references/p.md, "With pipes", the row "skipped": no tes
 references/p.md, "With pipes", the row "commented": no test of hooks/ or packages/ has the title "a test that is commented out"
 references/p.md, "With pipes", the row "fixture": no pass line of scripts/dw-check prints "a fixture line"
 references/p.md, "With pipes", the row "heredoc": no pass line of scripts/dw-check prints "a line of a heredoc"
+references/p.md, "With pipes", the row "retired": no pass line of scripts/handout-check prints "a retired case"
 references/p.md, "Without outer pipes": a table without | at both ends of its rows is not read: write its rows with them
 '"$held_hint"'
 exit 1' ]; then
@@ -21932,6 +21845,7 @@ fi
 #   no_claim=a backslash before a character other than a quote or a backslash
 # Arrange
 mkdir -p "$scratch/held-quotes/scripts" "$scratch/held-quotes/hooks" "$scratch/held-quotes/fixtures/skill-evals" "$scratch/held-quotes/references"
+: > "$scratch/held-quotes/scripts/handout-check"
 cat > "$scratch/held-quotes/scripts/dw-check" <<'EOF'
 pass "a case that says \"no\""
 EOF
@@ -22532,13 +22446,16 @@ status_hud_turn_ends
 #   and nothing failed, and keeps exit 1 when a case failed; default mode still exits 0 on not-checked cases;
 #   fails_when=--strict is ignored, exits 0 on a not-checked case, breaks default mode, or masks a failure with exit 3;
 #   why_new=on macOS developer accounts and CI every case runs, so the not-checked exit path never triggers in a normal run;
-#   seam=mini script spliced from scripts/dw-check's real head (up to "# == setup") and real tail (from "# == summary");
+#   seam=mini script spliced from scripts/dw-check's real head (up to "# == setup"), scripts/sections and dw-check's real
+#   tail (from "# == summary");
 #   no_claim=running all cases end-to-end inside a recursive dw-check invocation
 # Arrange
 strict_runner="$scratch/arguments/dw-check-strict-harness"
 sed '/^# == setup$/,$d' scripts/dw-check > "$strict_runner"
 cat >> "$strict_runner" <<'HARNESS'
 only="synthetic"
+sections_script=scripts/dw-check
+source scripts/sections
 section "synthetic"
 pass "synthetic pass"
 if [ "${DW_TEST_UNCHECKED:-0}" = 1 ]; then unchecked "synthetic skipped"; fi
@@ -22556,7 +22473,7 @@ strict_unchecked_code=$?
 strict_failed_out=$(DW_TEST_UNCHECKED=1 DW_TEST_FAIL=1 "$strict_runner" --strict 2>&1)
 strict_failed_code=$?
 # Assert
-if grep -q '^finish_dw_check$' "$strict_runner" \
+if grep -q '^sections_end$' "$strict_runner" \
   && [ "$strict_clean_code" = 0 ] \
   && [ "$(tail -n 1 <<< "$strict_clean_out")" = "dw-check: every case passed (1)" ] \
   && [ "$default_unchecked_code" = 0 ] \
@@ -23355,7 +23272,7 @@ mkdir -p "$many"
 many_check() { # NAME: makes $many/NAME/scripts/dw-check of the sections on standard input, which begin with @section here:
   # written as they are, they would be sections of this file
   mkdir -p "$many/$1/scripts"
-  cp scripts/at-once scripts/dw scripts/test-tools scripts/tools "$many/$1/scripts/"
+  cp scripts/sections scripts/at-once scripts/dw scripts/test-tools scripts/tools "$many/$1/scripts/"
   { sed '/^if section "/,$d' scripts/dw-check; sed 's/^@section /if section /'; sed -n '/^# == summary$/,$p' scripts/dw-check; } > "$many/$1/scripts/dw-check"
   chmod +x "$many/$1/scripts/dw-check"
 }
@@ -23634,6 +23551,158 @@ bad_step: 1 case(s) failed" ] \
   pass "scripts/check runs its steps at the same time, names each failed step with its failed cases in its last lines, and exits 3 when dw-check --strict does"
 else
   fail "scripts/check with steps of the case's own: a bad one $steps_bad: $(tail -n 5 "$steps/bad.out" | tr '\n' '|') | dw-check with 3 $steps_strict: $(tail -n 1 "$steps/strict.out") | all good $steps_good: $(tail -n 1 "$steps/good.out")"
+fi
+fi
+
+if section "scripts/handout-check: its sections (issue 240)"; then
+# A copy of scripts/handout-check with sections of the case's own: its head, its setup and its helpers as they are, two
+# sections, then its last line. It runs in a checkout of its own, whose scripts/dw is a stand-in that "builds" a renderer
+# stand-in: one that says its process id and goes on for a minute. What the caller asks of the real check is not for it
+unset DW_HANDOUT_CHECK_KEEP
+hc="$scratch/hc"
+mkdir -p "$hc/checkout/scripts" "$hc/tmp" "$hc/bin"
+printf '#!/bin/bash\necho "$$" >> "%s"\nexec sleep 61\n' "$hc/renderers" > "$hc/renderer"
+chmod +x "$hc/renderer"
+cat > "$hc/checkout/scripts/dw" <<EOS
+#!/bin/bash
+explain_vendor() { :; }
+handout_renderer() {
+  echo built >> "$hc/builds"
+  [ -z "\${HC_NO_BUILD:-}" ] || { echo "swiftc: no" >&2; return 1; }
+  [ -z "\${HC_LONG_BUILD:-}" ] || "$hc/renderer"
+  cp "$hc/renderer" "\$DW_HOME/bin/HandoutRenderer"
+}
+handout_current() { [ -x "\$DW_HOME/bin/HandoutRenderer" ]; }
+case "\${1:-}" in
+esac
+EOS
+cp scripts/sections scripts/at-once scripts/test-tools "$hc/checkout/scripts/"
+{
+  sed '/^if section "/,$d' scripts/handout-check
+  # Written as they are, these lines would be sections of this file
+  sed 's/^@section /if section /' <<SECTIONS
+@section "one"; then
+: > "$hc/meet.one"
+for _ in \$(seq 1 "\${HC_LOOKS:-200}"); do [ -e "$hc/meet.two" ] && break; sleep 0.05; done
+if [ -x "\$BIN" ] && { [ -n "\${HC_ALONE:-}" ] || [ -e "$hc/meet.two" ]; }; then pass "one ran beside two"; else fail "one never met two"; fi
+fi
+
+@section "two"; then
+: > "$hc/meet.two"
+for _ in \$(seq 1 200); do [ -e "$hc/meet.one" ] && break; sleep 0.05; done
+if [ -x "\$BIN" ] && [ -e "$hc/meet.one" ]; then pass "two ran beside one"; else fail "two never met one"; fi
+if [ -n "\${HC_WAITS:-}" ]; then mkdir -p "\$scratch/fat"; render_bounded_once 60 input dist; fi
+fi
+
+SECTIONS
+  sed -n '/^# == summary$/,$p' scripts/handout-check
+} > "$hc/checkout/scripts/handout-check"
+chmod +x "$hc/checkout/scripts/handout-check"
+hc_check() { within_seconds 60 "$hc/checkout/scripts/handout-check" "$@"; }
+# Whether this is a VM: no, unless a case says so (HC_VM=1). CI's runners are VMs
+mkdir -p "$hc/vm-or-not"
+printf '#!/bin/bash\ncase "$*" in *kern.hv_vmm_present*) echo "${HC_VM:-0}" ;; *) exec /usr/sbin/sysctl "$@" ;; esac\n' > "$hc/vm-or-not/sysctl"
+chmod +x "$hc/vm-or-not/sysctl"
+PATH="$hc/vm-or-not:$PATH"
+
+# Value: protects=issue 240: scripts/handout-check runs its sections at the same time and counts the cases of all; the
+#   renderer is built once for all of them, and by a section that runs alone (--only) for itself; a renderer that cannot
+#   be built ends the run with 1 before any section; an unknown argument ends it with 2; in a macOS VM the sections run
+#   one after another, also when DW_CHECK_JOBS asks for more;
+#   fails_when=the sections run one after another, each one builds the renderer again, one goes on without a renderer,
+#   a mistyped option runs every case, or several renderers at the same time hang the VM's WindowServer again;
+#   why_new=the cases of issue 234 hold what scripts/sections does for scripts/dw-check, which has nothing to build;
+#   seam=a copy of scripts/handout-check with sections of the case's own; no_claim=its real sections and WebKit
+# Act
+together=$(DW_CHECK_JOBS=2 hc_check 2>&1)
+together_code=$?
+together_builds=$(grep -c built "$hc/builds")
+alone=$(HC_ALONE=1 hc_check --only one 2>&1)
+alone_code=$?
+alone_builds=$(grep -c built "$hc/builds")
+unbuilt=$(HC_NO_BUILD=1 hc_check 2>&1)
+unbuilt_code=$?
+mistyped=$(hc_check --onyl one 2>&1)
+mistyped_code=$?
+no_text=$(hc_check --only 2>&1)
+no_text_code=$?
+hc_help=$(hc_check --help)
+hc_help_code=$?
+# The same run in a VM: the first section looks for the second one for a second, in vain
+rm -f "$hc"/meet.*
+in_vm=$(HC_VM=1 HC_LOOKS=20 DW_CHECK_JOBS=2 hc_check 2>&1 | grep -E '^  (✓|✗|- )' | LC_ALL=C sort -u | tr '\n' '|')
+# Assert
+if [ "$together_code:$(tail -n 1 <<< "$together")" = "0:handout-check: every case passed (2)" ] && [ "$together_builds" = 1 ] \
+  && [ "$(grep -c ' ran beside ' <<< "$together")" = 2 ] \
+  && [ "$alone_code:$(grep -v '^$' <<< "$alone" | tr '\n' '|')" = "0:== one|  ✓ one ran beside two|handout-check: every case passed (1)|" ] && [ "$alone_builds" = 2 ] \
+  && [ "$unbuilt_code" = 1 ] && grep -qx 'swiftc: no' <<< "$unbuilt" && ! grep -q '^== ' <<< "$unbuilt" \
+  && [ "$mistyped_code:$(head -n 1 <<< "$mistyped")" = "2:handout-check: unknown argument: --onyl (it takes --only and -h)" ] \
+  && [ "$no_text_code:$(head -n 1 <<< "$no_text")" = "2:handout-check: --only takes a part of a section's heading" ] \
+  && [ "$hc_help_code" = 0 ] && grep -q '^ *scripts/handout-check -h | --help  *this text$' <<< "$hc_help" \
+  && [ "$in_vm" = "  ✓ two ran beside one|  ✗ one never met two|" ]; then
+  pass "scripts/handout-check builds the renderer once, runs its sections at the same time, one after another in a VM, and counts them all; --only runs one, and an unknown argument none"
+else
+  fail "the sections of handout-check: exit $together_code with $together_builds build(s): $(tail -n 3 <<< "$together" | tr '\n' '|') | --only: exit $alone_code with $alone_builds build(s) in all: $(tail -n 3 <<< "$alone" | tr '\n' '|') | not built: $unbuilt_code: $(tail -n 2 <<< "$unbuilt" | tr '\n' '|') | mistyped: $mistyped_code: $(head -n 1 <<< "$mistyped") | no text: $no_text_code | --help: $hc_help_code | in a VM: $in_vm"
+fi
+
+# Value: protects=issue 240: a run of scripts/handout-check that is ended early leaves no renderer and no folder: a
+#   whole run ended with TERM, as a time limit ends it, one ended while it builds the renderer, one section ended with
+#   Ctrl-C or while it builds, and a run inside another one, as in scripts/check, which ends all processes at once;
+#   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C;
+#   the build runs on and makes the folder of the run again; or the TERM of the outer run reaches hdiutil and rm too, and
+#   a disk image stays mounted;
+#   seam=the same copy, a renderer stand-in that goes on for a minute, a stand-in for hdiutil; no_claim=WebKit's own
+#   processes, which end with the renderer they belong to, and a run ended with KILL
+# Arrange: the run's folders are made where the case can see them (macOS's mktemp does not read TMPDIR)
+printf '#!/bin/bash\nexec /usr/bin/mktemp -d "%s/XXXXXX"\n' "$hc/tmp" > "$hc/bin/mktemp"
+printf '#!/bin/bash\nsleep 1\necho "$1" >> "%s"\n' "$hc/detached" > "$hc/bin/hdiutil"
+chmod +x "$hc/bin/mktemp" "$hc/bin/hdiutil"
+# The same run inside another one, as in scripts/check
+cat > "$hc/outer" <<EOS
+source scripts/at-once
+at_once_ended() { :; }
+at_once_begin
+at_once "the inner run" "$hc/checkout/scripts/handout-check"
+at_once_wait
+EOS
+# End with SIGNAL the run COMMAND once its renderer runs: its status in $hc_ended, what is left of it in $hc_left (gone:
+# its renderer is), and the disk images it detached in $hc_images
+hc_end_early() { # SIGNAL COMMAND…
+  local signal="$1" run
+  shift
+  hc_renderer=""
+  rm -f "$hc/renderers" "$hc/detached"
+  # A process group of its own, as a terminal gives it, in which Ctrl-C reaches the script
+  PATH="$hc/bin:$PATH" HC_WAITS=1 perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' "$@" > "$hc/ended.out" 2>&1 &
+  run=$!
+  for _ in $(seq 1 400); do [ -s "$hc/renderers" ] && break; sleep 0.05; done
+  read -r hc_renderer < "$hc/renderers"
+  # Ctrl-C goes to the whole group, TERM to the script alone
+  if [ "$signal" = INT ]; then kill -INT "-$run"; else kill "-$signal" "$run"; fi
+  wait "$run" 2>/dev/null
+  hc_ended=$?
+  hc_left="$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
+  hc_images=$(grep -c detach "$hc/detached" 2>/dev/null)
+  if [ -n "$hc_renderer" ]; then kill -KILL "$hc_renderer" 2>/dev/null; fi
+}
+hc_script="$hc/checkout/scripts/handout-check"
+# Act
+hc_end_early TERM "$hc_script"
+whole="$hc_ended:$hc_left:$hc_images"
+HC_LONG_BUILD=1 hc_end_early TERM "$hc_script"
+building="$hc_ended:$hc_left"
+hc_end_early INT "$hc_script" --only two
+one="$([ "$hc_ended" != 0 ] && echo failed):$hc_left:$hc_images"
+HC_LONG_BUILD=1 hc_end_early TERM "$hc_script" --only two
+one_building="$([ "$hc_ended" != 0 ] && echo failed):$hc_left"
+hc_end_early TERM /bin/bash "$hc/outer"
+inner="$hc_ended:$hc_left:$hc_images"
+# Assert
+if [ "$whole" = "143:gone::1" ] && [ "$building" = "143:gone:" ] && [ "$one" = "failed:gone::1" ] && [ "$one_building" = "failed:gone:" ] \
+  && [ "$inner" = "143:gone::1" ]; then
+  pass "a run of scripts/handout-check that is ended early, by a time limit or Ctrl-C, leaves no renderer and no folder"
+else
+  fail "a run of handout-check ended early (status:renderer:folders left:images detached): the whole run with TERM $whole | the same while it builds $building | one section with Ctrl-C $one | one with TERM while it builds $one_building | the run inside another one $inner | $(tail -n 3 "$hc/ended.out" | tr '\n' '|')"
 fi
 fi
 
@@ -25209,12 +25278,12 @@ mkdir -p "$play_home/explain/pages" "$play_home/explain/kept" "$play_home/bridge
 play_shop=$(cd "$play_shop" && pwd -P)
 printf '%s' "$play_record" > "$play_home/record_dir"
 : > "$play_record/journal.md"
-git -C "$play_shop" init -q
+gitx -C "$play_shop" init -q
 printf '<?php\n' > "$play_shop/tests/Old.php"
-git -C "$play_shop" add . && git -C "$play_shop" -c user.name=t -c user.email=t@example.com commit -qm first
+gitx -C "$play_shop" add . && gitx -C "$play_shop" commit -qm first
 play_dw() { play_out=$(DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' scripts/dw playground "$@" 2>&1); play_code=$?; }
 # What the reading card about to open explains, as card_explains_code answers it; "none" for no code
-play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; NOTE_KEPT="$EXPLAIN/kept"; card_explains_code || printf none ); }
+play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; card_explains_code || printf none ); }
 
 # Value: protects=issue 238: something that runs the code gets a folder of its own in the Record, also for one name twice;
 #   fails_when=the second call writes into the folder of the first, or a call without a walkthrough makes one somewhere;
@@ -25241,7 +25310,7 @@ fi
 ln -s /nowhere "$play_shop/tests/Link.php"
 mkfifo "$play_shop/tests/Pipe.php"
 printf 'x\n' > "$play_shop/tests/:(bad).php"
-git -C "$play_shop" --literal-pathspecs add 'tests/:(bad).php' && rm "$play_shop/tests/:(bad).php"
+gitx -C "$play_shop" --literal-pathspecs add 'tests/:(bad).php' && rm "$play_shop/tests/:(bad).php"
 # Act
 play_refused=""
 for path in "$play_shop/tests/Old.php" "$play_shop/tests/Link.php" "$play_record/Outside.php" "$play_shop/none/New.php" "$play_shop/tests" \
@@ -25270,7 +25339,7 @@ for name in Changed Tracked Linked Gone; do play_dw file "$play_shop/tests/$name
 for name in New Changed Tracked Linked Gone; do printf 'test of %s\n' "$name" > "$play_shop/tests/$name.php"; done
 play_dw ready; play_ready="$play_code:$(printf '%s\n' "$play_out" | grep -c '^ready')"
 printf 'mine\n' >> "$play_shop/tests/Changed.php"
-git -C "$play_shop" add tests/Tracked.php
+gitx -C "$play_shop" add tests/Tracked.php
 rm "$play_shop/tests/Linked.php" "$play_shop/tests/Gone.php"; ln -s Old.php "$play_shop/tests/Linked.php"
 play_dw file "$play_shop/tests/Begun.php"; printf 'half a test\n' > "$play_shop/tests/Begun.php"
 play_short() { printf '%s\n' "$1" | sed -e "s|$play_shop/tests/||g" -e "s|$play_record/playground/||g" | sort | tr '\n' '|'; }
@@ -25289,10 +25358,48 @@ if [ "$play_ready" = "0:5" ] && [ "$play_cleared" = "playground: moved Begun.php
   && [ "$play_ended" = "playground: left Changed.php (it was changed since)|playground: left Linked.php (it is no plain file any more)|playground: left Tracked.php (git tracks it now)|playground: moved Later.php to away/1-Later.php|playground: moved New.php to away/1-New.php|" ] \
   && [ -z "$play_again" ] && [ "$(ls "$play_shop/tests" | tr '\n' ' ')" = "Changed.php Link.php Linked.php Old.php Tracked.php " ] \
   && [ "$(cat "$play_record/playground/away/1-Begun.php" "$play_record/playground/away/1-New.php" | tr '\n' ' ')" = "half a test test of New " ] \
-  && [ "$play_end_code" = 0 ]; then
-  pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once"
+  && [ "$play_end_code" = 0 ] && [ "$(grep -c 'Playground のファイルを記録へ移しました：.*/tests/.* → playground/away/1-' "$play_record/journal.md")" = 3 ]; then
+  pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once; the journal names each move"
 else
   fail "Playground's files: ready $play_ready | clear $play_cleared | folders listed $play_listed | end $play_ended | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | away $(ls "$play_record/playground/away" 2>/dev/null | tr '\n' ' ') | dw end $play_end_code"
+fi
+
+# Value: protects=issue 238: a file that could not be moved this time is tried again, and the caller hears of it;
+#   fails_when=one failed move makes it the user's for good: it stays in the project, and dw end says all went well;
+#   no_claim=which failure macOS gives for a real disk
+# Arrange
+play_dw file "$play_shop/tests/Stuck.php"; printf 'stuck\n' > "$play_shop/tests/Stuck.php"
+chmod 555 "$play_shop/tests"
+# Act
+play_dw clear; play_stuck="$play_code:$(printf '%s' "$play_out" | grep -c 'could not be moved')"
+chmod 755 "$play_shop/tests"
+play_dw clear; play_unstuck="$play_code:$(printf '%s' "$play_out" | grep -c '^playground: moved')"
+# Assert
+if [ "$play_stuck" = 1:1 ] && [ "$play_unstuck" = 0:1 ] && [ ! -e "$play_shop/tests/Stuck.php" ]; then
+  pass "a Playground file that cannot be moved is said with status 1 and moved at the next try"
+else
+  fail "a Playground file that cannot be moved: first $play_stuck | then $play_unstuck | $play_out"
+fi
+
+# Value: protects=issue 238: a dw go that takes over a walkthrough takes its Playground out of the user's projects too, and one
+#   that takes the same Record up again leaves it for the user who goes on with it;
+#   fails_when=only dw end puts the files away: they stay in the project for good, and nobody names them;
+#   seam=cmd_start with start_stand_ins (no HUD, no session); no_claim=a dw go whose HUD does not start
+# Arrange
+play_found() { find "$1" -name '*Taken.php' | wc -l | tr -d ' '; }
+play_dw file "$play_shop/tests/Taken.php"; printf 'taken\n' > "$play_shop/tests/Taken.php"; play_dw ready
+# Act
+DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "同じもの" --pages-of "$play_record"
+play_same="$code:$(play_found "$play_shop/tests")"
+printf '%s' "$play_record" > "$play_home/record_dir"
+DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "次のもの"
+play_next="$code:$(play_found "$play_shop/tests"):$(play_found "$play_record/playground/away"):$(printf '%s\n' "$out" | grep -c '^playground: moved')"
+printf '%s' "$play_record" > "$play_home/record_dir"; mkdir -p "$play_home/explain/pages" "$play_home/explain/kept"
+# Assert
+if [ "$play_same" = 0:1 ] && [ "$play_next" = 0:0:1:1 ]; then
+  pass "a dw go that takes over moves the earlier walkthrough's Playground files into its Record, and one that takes the same Record up leaves them"
+else
+  fail "Playground files when another walkthrough starts: the same Record $play_same | another $play_next | $out"
 fi
 
 # Value: protects=issue 238: a damaged list is never written over: the files it names stand in the user's projects, and two
@@ -25338,17 +25445,23 @@ play_page '[`total()`](https://github.com/acme/shop/blob/main/src/Cart.php#L7)\n
 play_page '```diff-page\n{}\n```\n'; play_seen="$play_seen$(play_card) "
 play_page '```mermaid\nA-->B\n```php\n```\n'; play_seen="$play_seen$(play_card) "
 play_page '文です。\n\n<!-- handout-only -->\n```php\necho 1;\n```\n<!-- /handout-only -->\n'; play_seen="$play_seen$(play_card) "
-play_page '```output\nhttps://github.com/acme/shop/blob/main/a.php\n```\n\n```text\r\nx\r\n```\r\n'; play_seen="$play_seen$(play_card) "
+play_page '```output\nhttps://github.com/acme/shop/blob/main/a.php\n```\n\n```text\r\nx\r\n```\r\n\n```record\nGET /\n```\n'; play_seen="$play_seen$(play_card) "
 # Notes, over a page with code
 play_page '```php\necho 1;\n```\n'
 play_note n1 5 "src/Cart.php:7-13" open; play_seen="$play_seen$(play_card) "
 play_note n2 6 "" open; play_seen="$play_seen$(play_card) "
-play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card)"
+play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card) "
+# An answer that stays, older than the page of sentences and then newer
+rm -f "$play_home/explain/note.json"; play_page '文です。\n'
+jq -n '{id: "k1", seq: 8, code: "src/Cart.php:7-13"}' > "$play_home/explain/kept/k1.json"; jq -n '{id: "k1", frame: [0, 0, 1, 1]}' > "$play_home/explain/kept/k1-shown.json"
+touch -t 203001010000 "$play_home/explain/pages/002.md"; play_seen="$play_seen$(play_card) "
+touch -t 203101010000 "$play_home/explain/kept/k1.json"; play_seen="$play_seen$(play_card)"
+rm -f "$play_home/explain/kept/k1.json" "$play_home/explain/kept/k1-shown.json"; play_page '```php\necho 1;\n```\n'
 # Assert
-if [ "$play_seen" = "none none - - - none none none src/Cart.php:7-13 none -" ]; then
+if [ "$play_seen" = "none none - - - none none none src/Cart.php:7-13 none - none src/Cart.php:7-13" ]; then
   pass "a reading card is about code beside a Note or a page with code, a code link or a Diff, and not beside sentences, diagrams, values or output"
 else
-  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, code of the Handout alone, a link in an output, a marked Note, a Note of sentences, a closed Note): $play_seen"
+  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, code of the Handout alone, a link in an output, a marked Note, a Note of sentences, a closed Note, a Note that stays from before the page, one from after it): $play_seen"
 fi
 
 # Value: protects=issue 238: the card carries Playground and the place of the code only then; --playground and
@@ -27913,6 +28026,7 @@ printf '{"browser":[0,33,725,694],"ide":[725,33,1003,1084],"note":{"anchor":[0,7
 # Act
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
 with_layout=$(jq -c '[.anchor, .width]' "$debug_home/explain/note.json")
+pause_about=$(jq -r '.code' "$debug_home/explain/note.json")
 rm -f "$debug_home/debug/layout.json"
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
 # Assert
@@ -27920,6 +28034,16 @@ if [ "$with_layout" = "[[0,735,1,1],703]" ] && [ "$(jq -c '.anchor' "$debug_home
   pass "dw debug show puts the Note at the place dw debug layout left for it, and nowhere in particular without a layout"
 else
   fail "dw debug show's Note place: with a layout $with_layout, without $(jq -c '[.anchor, .width]' "$debug_home/explain/note.json")"
+fi
+
+# Value: protects=issue 238: the Note of a Pause names the line it stands on, so that the reading card beside it has
+#   Playground and its message the place, though the Note's text holds no code;
+#   fails_when=debug_show keeps the place to itself: the card of a Pause has no Playground;
+#   seam=the Pause of the case above; no_claim=the card itself (the section "Playground: something that runs the code explained")
+if [ "$pause_about" = "a.ts:3" ]; then
+  pass "dw debug show tells the reading card which code the Pause is about"
+else
+  fail "dw debug show: the Note is about '$pause_about', expected a.ts:3"
 fi
 
 # Value: protects=issue 50, criterion 11: on a display of 1728 × 1117 pt (bar not in Default Layout: 33 pt, a Dock that
@@ -29259,8 +29383,4 @@ fi
 fi
 
 # == summary
-# The heading stands in this file, and yet no section took it: bash reads a \, a $ or a ` in it in another way
-[ -n "$section_ran" ] || fail "no section ran: write the heading \"$only\" without \\, \$ and \`"
-echo
-finished=1
-finish_dw_check
+sections_end

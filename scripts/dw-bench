@@ -344,7 +344,7 @@ press_next() {
 
 # What the HUD sends the session at a press of a reading card's Playground button (hud/HIGRules.swift,
 # AskNotificationRule.feedbackMessage and playgroundPressLine), for --press file
-PLAYGROUND_LINE='説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。'
+PLAYGROUND_LINE='説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値を見せてください。利用者のファイルと branch は変えないでください（dw playground）。'
 
 # Press Playground on the open reading card (--playground). click: a real click on the button, found as press_next finds
 # 次へ, then the HUD's mark for the card (ask-playground) within 2 s; file: what the HUD writes at that press, the

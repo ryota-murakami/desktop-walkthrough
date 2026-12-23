@@ -1,5 +1,6 @@
-// Acting checks of Enter as a press on 次へ (W311 to W316, issue 237): the real HUD and its real hot keys, with the
-// system's counts of keys and clicks answered by the check, so that nobody has to type.
+// Acting checks of Enter as a press on 次へ (W311 to W319, issue 237): the real HUD, with the system's counts of keys and
+// clicks and its answer to a request for a key given by the check. So nobody has to type, and the desktop this runs on
+// keeps its Enter. That the system hands the real keys over is tried in the VM.
 import AppKit
 
 extension ActingCheck {
@@ -15,29 +16,42 @@ extension ActingCheck {
 
     func phaseEnterNext() {
         let enter = hud.enterNext
-        let real = (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.passOn, hud.dimming.landsOnHUD)
+        let real = (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.passOn, enter.register)
         var keys: UInt32 = 500, buttons: UInt32 = 40, isDown = false, passed: [Int] = []
+        // The keys the HUD has as far as it knows (0 the keyboard's Enter, 1 the keypad's), the one the system refuses, and
+        // how often the HUD asked for one
+        var held = Set<Int>(), refused: Int?, asked = 0
         enter.keyCount = { keys }
         enter.secondsSinceKey = { 60 }
         enter.isEnterDown = { isDown }
         enter.buttonCount = { buttons }
         enter.passOn = { passed.append($0) }
+        enter.register = { key, wanted in
+            guard let index = enter.keys.firstIndex(where: { $0 === key }) else { return false }
+            if wanted { asked += 1 }
+            if wanted, index != refused { held.insert(index) } else { held.remove(index) }
+            return held.contains(index)
+        }
         Session.stop(false)
         Session.endAct()
         clearNotes()
         try? FileManager.default.removeItem(atPath: askPath)
         hud.refresh()
+        /// Looks at which the HUD held one Enter and not the other, and those at which it had a real one.
+        var apart = 0, taken = 0
         /// What the HUD holds now: the key, and the sign on the button.
         func now() -> [Bool] {
             hud.refresh()
             hud.updateEnterNext()
-            return [enter.hasKey, hud.askOK.showsKeyHint]
+            if held.count == 1 { apart += 1 }
+            if enter.keys.contains(where: \.isEnabled) { taken += 1 }
+            return [!held.isEmpty, hud.askOK.showsKeyHint]
         }
         defer {
             settings.set("ask.enterNext", 0)
             try? FileManager.default.removeItem(atPath: askPath)
-            (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.passOn, hud.dimming.landsOnHUD) = real
             _ = now()
+            (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.passOn, enter.register) = real
         }
 
         // Value: protects=issue 237: as installed the HUD takes no Enter from anybody;
@@ -115,40 +129,41 @@ extension ActingCheck {
             expect.equal([enterCard("enter-ask", reading: false)] + now(), [true, false, false], "the card, the key, ⏎")
         }
 
-        // Value: protects=a click in an app gives Enter to it, one on the card's text takes it back, and one on a button of
-        //   the card, on the Explainer or on another surface of the HUD changes nothing: pages are read with clicks;
-        //   fails_when=a click is sorted by another window, or an Enter right after a click answers the card;
-        //   seam=the handler of the HUD's monitors; no_claim=the real pointer (the VM)
-        report.test("W315", "a click in an app gives Enter to it, one on the card's text takes it back, and one elsewhere on the HUD changes nothing") { expect in
+        // Value: protects=a click in an app gives Enter to it, also one in its menu over the card; one on the card's text takes
+        //   it back; one on a button of the card, on the Explainer or on another surface of the HUD changes nothing: pages
+        //   are read with clicks; fails_when=a click is sorted by its place, or an Enter right after a click answers the card;
+        //   seam=the handler of the HUD's monitors; no_claim=the window number the system gives a click (the VM)
+        report.test("W315", "a click in an app or its menu gives Enter to it, one on the card's text takes it back, and one elsewhere on the HUD changes nothing") { expect in
             // Arrange
             let open = enterCard("enter-click")
-            hud.dimming.landsOnHUD = { _ in false }
-            let waiting = now(), afar = NSPoint(x: -5000, y: -5000)
-            func place(_ view: NSView, _ x: CGFloat) -> NSPoint { hud.askPanel.convertPoint(toScreen: view.convert(NSPoint(x: x, y: view.bounds.midY), to: nil)) }
+            let waiting = now(), another = 999_999
+            let text = hud.askLabel.convert(NSPoint(x: 4, y: hud.askLabel.bounds.midY), to: nil)
+            let extra = hud.askExtras.arrangedSubviews[0]
+            let button = extra.convert(NSPoint(x: extra.bounds.midX, y: extra.bounds.midY), to: nil)
             /// A click the monitors tell the HUD of, then a look.
-            func click(_ point: NSPoint, _ window: NSWindow?) -> [Bool] {
+            ///
+            /// @param window - The number of the window that got it.
+            /// @param cameToHUD - False for one of the global monitor.
+            func click(_ window: Int, _ point: NSPoint = .zero, cameToHUD: Bool) -> [Bool] {
                 buttons += 1
-                hud.enterNextHearsClick(at: point, in: window)
+                if let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window,
+                                                  context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    hud.enterNextHearsClick(event, cameToHUD: cameToHUD)
+                }
                 return now()
             }
+            let card = hud.askPanel.windowNumber
             // Act and assert
             expect.equal([open] + waiting, [true, true, true], "the card, the key, ⏎ before")
-            expect.equal(click(afar, hud.explainer.panel), [true, true], "after a click on the Explainer")
-            if hud.explainer.isInSight {
-                expect.equal(click(NSPoint(x: hud.explainer.panel.frame.midX, y: hud.explainer.panel.frame.midY), nil), [true, true], "after a press on the empty part of the page")
-            }
-            // Without a window: a press on the empty part of a card, which the window server takes for a drag
-            hud.dimming.landsOnHUD = real.5
-            expect.equal(click(place(hud.askLabel, 4), nil), [true, true], "after a press on the empty part of the card")
-            hud.dimming.landsOnHUD = { _ in false }
-            expect.equal(click(afar, nil), [false, false], "after a click in an app")
+            expect.equal(click(hud.explainer.panel.windowNumber, cameToHUD: true), [true, true], "after a click on the Explainer")
+            expect.equal(click(card, text, cameToHUD: false), [true, true], "after a press on the empty part of the card, which the window server takes for a drag")
+            expect.equal(click(another, hud.askPanel.convertPoint(toScreen: text), cameToHUD: false), [false, false], "after one in an app's menu over the card")
+            expect.equal(click(card, text, cameToHUD: false), [false, false], "after a press on the empty part of the card")
+            expect.equal(click(card, text, cameToHUD: true), [true, true], "after one on the card's text")
+            expect.equal(click(another, cameToHUD: false), [false, false], "after a click in an app")
             keys += 5
-            let extra = hud.askExtras.arrangedSubviews[0]
-            expect.equal(click(place(extra, extra.bounds.midX), hud.askPanel), [false, false], "after one on 読んでいます")
-            hud.dimming.landsOnHUD = real.5
-            expect.equal(click(place(hud.askLabel, 4), nil), [false, false], "after one at the card's place that went to no window of the HUD: an app's menu over it")
-            hud.dimming.landsOnHUD = { _ in false }
-            expect.equal(click(place(hud.askLabel, 4), hud.askPanel), [true, true], "after one on the card's text")
+            expect.equal(click(card, button, cameToHUD: true), [false, false], "after one on 読んでいます")
+            expect.equal(click(card, text, cameToHUD: true), [true, true], "after one on the card's text")
             // A click whose place the HUD has not heard yet, and an Enter
             buttons += 1
             expect.equal(now(), [false, false], "while a click's place is on its way")
@@ -179,6 +194,89 @@ extension ActingCheck {
             expect.equal(now()[0], false, "during Stop")
             Session.stop(false)
             hud.refresh()
+        }
+
+        // Value: protects=an answer that could not be written is sent with the next Enter, as with the next click;
+        //   fails_when=the card stays without its Enter, or the Enter that failed tries again while it is down;
+        //   seam=an inbox that cannot be written; no_claim=a full disk
+        report.test("W317", "a card whose answer could not be written is answered by the next Enter, not by the same one") { expect in
+            // Arrange
+            let open = enterCard("enter-unsent")
+            let waiting = now()
+            try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath) }
+            // Act
+            keys += 1
+            isDown = true
+            hud.enterPressed(36)
+            let unsent = [hud.askID == "enter-unsent", hud.pendingInput?.notSent == true]
+            let stillDown = now()
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath)
+            hud.enterPressed(36)
+            let afterRepeat = hud.askID
+            isDown = false
+            let letGo = now()
+            keys += 1
+            hud.enterPressed(36)
+            // Assert
+            expect.equal([open] + waiting, [true, true, true], "the card, the key, ⏎")
+            expect.equal(unsent, [true, true], "the card still open, the bar's word that the answer did not go")
+            expect.equal(stillDown, [true, false], "the key and ⏎ while that Enter is down")
+            expect.equal(afterRepeat, "enter-unsent", "the open card after a repeat of it")
+            expect.equal(letGo, [true, true], "the key and ⏎ once it is let go")
+            expect.equal(hud.askID, "", "the open card after the next Enter")
+            _ = now()
+        }
+
+        // Value: protects=the recorder of the settings card hears Enter, and no card is answered by it;
+        //   fails_when=the HUD keeps the key while a shortcut is recorded; no_claim=a real key (the VM)
+        report.test("W318", "while a shortcut is recorded Enter is the recorder's, and the card's again when nothing was pressed") { expect in
+            // Arrange
+            let open = enterCard("enter-recorder")
+            hud.toggleSettings()
+            defer { hud.settingsCard.dismiss() }
+            let recorder = views(ShortcutRecorder.self, in: hud.settingsCard.list?.row("hud.toggleKey")).first
+            let waiting = now()
+            // Act
+            _ = recorder?.accessibilityPerformPress()
+            let recording = [recorder?.isRecording == true] + now()
+            keys += 1
+            passed = []
+            hud.enterPressed(36)
+            let pressed = [passed == [36], hud.askID == "enter-recorder"]
+            keys -= 1
+            _ = recorder?.accessibilityPerformPress()
+            let ended = [recorder?.isRecording == false] + now()
+            // Assert
+            expect.equal([open] + waiting, [true, true, true], "the card, the key, ⏎ with the settings open")
+            expect.equal(recording, [true, false, false], "recording, the key, ⏎")
+            expect.equal(pressed, [true, true], "an Enter that came before the key was given back: handed on, the card still open")
+            expect.equal(ended, [true, true, true], "no longer recording, the key, ⏎")
+        }
+
+        // Value: protects=⏎ is true for both Enter keys, and this check takes neither from the desktop it runs on;
+        //   fails_when=one key is kept without the other, the HUD never asks again, or a hot key is really registered;
+        //   seam=the system's answer; no_claim=when macOS refuses a key
+        report.test("W319", "when the system refuses the keypad's Enter the HUD takes neither, and asks again five seconds later") { expect in
+            // Arrange: the keys of the card before are given back first
+            try? FileManager.default.removeItem(atPath: askPath)
+            let givenBack = now()
+            refused = 1
+            // Act
+            let open = enterCard("enter-refused")
+            let none = now()
+            let before = asked
+            clock.now += 4.9
+            let early = now(), askedEarly = asked - before
+            refused = nil
+            clock.now += 0.2
+            let later = now()
+            // Assert
+            expect.equal(givenBack, [false, false], "a key and ⏎ before the card")
+            expect.equal([open] + none, [true, false, false], "the card, a key, ⏎")
+            expect.equal([early, later], [[false, false], [true, true]], "the key and ⏎ 4.9 s and 5.1 s later")
+            expect.equal(askedEarly, 0, "requests within the five seconds")
+            expect.equal([apart, taken], [0, 0], "looks in W311 to W319 with one Enter and not the other, and with a real one taken from this desktop")
         }
     }
 }

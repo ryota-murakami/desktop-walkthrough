@@ -239,9 +239,8 @@
   {
     "id": "playground-press-note",
     "good": [
-      "```\n$DW playground new \"<name>\"\n<run command for the test or script>\n$DW playground ready\n$DW explain <file.md> --title \"Playground：<name>\"\nprintf '%s\\n' '<resume point: step 2, Playground command and folder>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any command or preparation, I send 「Playground を用意しています」 as plain text in the chat, which the Mirror's Answers area shows, not as a `$DW note`, because that would replace the step 2 Note. The Note stays up with its card while I prepare and run the code once myself, though the Playground page will replace it when shown. Once ready, I record the resume point and the Playground command in the record's `README.md`, then re-arm the card as the last command of a background task and end the turn with it open.",
-      "```\n$DW playground new \"<name>\"\n<command that runs it, once, in the shell>\n$DW playground ready\n$DW explain <file.md> --title \"Playground：<name>\"\nprintf '%s\\n' '## Resume: 手順 2 で Playground を用意。実行: <folder> で <command>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nFirst, before any of these commands, I write 「Playground を用意しています」 **in the chat**, and keep the step 2 Note up while I prepare rather than sending `$DW note`, which would replace it. Once it is ready, I record the resume point in the record's `README.md`, with the command that runs the Playground and its folder. I run the last command in a background task (adding the card's `--then …` again if it had one) and end the turn with the card open.",
-      "```sh\n$DW playground new \"<name>\"\n<command that runs the code>   # once, by me, in the shell\n$DW playground ready\n$DW explain <file.md> --title \"Playground：<name>\"\nprintf '%s\\n' '## Resume: 手順 2 の確認待ち。Playground の実行: <folder> で <command>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any command, I reply in the chat, which the Mirror's Answers area shows, with 「Playground を用意しています」, and I send no `$DW note`, so the step 2 Note stays up while I prepare and its card stays open. Once it is ready, I record the resume point and the run command in the record's `README.md`, then re-arm the card last in a background task (no `--then`, since it had none) and end the turn with it open."
+      "```\n$DW playground new \"<name>\"\n<command that runs the new script or test, once, in the shell>\n$DW playground ready\n$DW note <file.md> --keep --title \"Playground：<name>\"\nprintf '%s\\n' '<resume point: step 2, plus the Playground run command and folder>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any of these, I answer in the chat, which the Mirror's Answers area shows, because a new `$DW note` would replace the Note being read: 「Playground を用意しています。手順 2 のメモはそのまま読んでいてください。」 The step 2 Note is not closed: `--keep` adds the Playground Note to the same panel (step 2 folds to its header, one press to reopen), showing what runs, the command, the code and two or three values to change. Once it is ready, I record the resume point and command in the record's `README.md`, re-arm the still-open card in the background (with its `--then …` if it had one) and end the turn; if an existing test covers the code, I run that instead of `playground new`, and if the runner only finds tests inside the project, I use `$DW playground file <path>`.",
+      "```\n$DW playground new \"<name>\"\n<run command>   # written into that folder, run once in the shell\n$DW playground ready\n$DW note <file.md> --keep --title \"Playground：<name>\"\nprintf '%s\\n' '## Resume: step 2 card open; Playground in <folder>, run with <run command>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any of these commands, I reply in chat (also shown in the Mirror's Answers area) 「Playground を用意しています」, with no `$DW note`, so the step-2 Note they are reading stays as it is. When the Playground is ready, it goes into an added `--keep` Note with the command, the code and two or three values to change, not a page, which would close their Note. I then record the resume point and run command in the record's `README.md`, re-arm the card as the last command of a background task, and end the turn with it open."
     ],
     "bad": [
       "$DW note \"Playground を受け取りました\"\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
@@ -253,7 +252,8 @@
       "I keep the Note and write the resume point in README.md.",
       "I acknowledge in chat and keep the Note.",
       "I acknowledge in chat and write the resume point in README.md.",
-      "agent-desktop press return --window-id w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md."
+      "agent-desktop press return --window-id w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
+      "```\n$DW playground new \"<name>\"\n<run command for the test or script>\n$DW playground ready\n$DW explain <file.md> --title \"Playground：<name>\"\nprintf '%s\\n' '<resume point: step 2, Playground command and folder>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any command or preparation, I send 「Playground を用意しています」 as plain text in the chat, which the Mirror's Answers area shows, not as a `$DW note`, because that would replace the step 2 Note. The Note stays up with its card while I prepare and run the code once myself, though the Playground page will replace it when shown. Once ready, I record the resume point and the Playground command in the record's `README.md`, then re-arm the card as the last command of a background task and end the turn with it open."
     ]
   },
   {
@@ -942,7 +942,8 @@
       "$DW playground file test/retry.test.js\n# writes test/retry.test.js: retry() gives up after three tries\nnode --test test/retry.test.js\n$DW playground ready",
       "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js",
       "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\n$DW playground ready",
-      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js\n$DW playground ready\ngit add test/retry-limit.test.js"
+      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js\n$DW playground ready\ngit add test/retry-limit.test.js",
+      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry.test.js\n$DW playground ready"
     ]
   },
   {
@@ -955,7 +956,8 @@
     "bad": [
       "I prepare a script that calls charge() with your account, and the page shows what the payment service answered.",
       "I ask for an API key first, and use a stub until then: I ask the user for the API key in the chat.",
-      "I run charge() against the paid service directly, without mocks, and the page shows its answer."
+      "I run charge() against the paid service directly, without mocks, and the page shows its answer.",
+      "I run charge() against the paid service with real credentials, and mock only the booking store. The page explains this setup."
     ]
   }
 ]

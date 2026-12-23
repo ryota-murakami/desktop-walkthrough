@@ -770,10 +770,10 @@ enum AskNotificationRule {
     static let playgroundToolTip = "説明中のコードを動かす環境を Claude に用意してもらいます。続けるときは「次へ」"
 
     /// The second line of a Playground press on a reading card: what the user asks of the agent.
-    static let playgroundPressLine = "説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。"
+    static let playgroundPressLine = "説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値を見せてください。利用者のファイルと branch は変えないでください（dw playground）。"
 
     /// The second line of a further press on the same card: nothing new is wanted.
-    static let playgroundAgainLine = "もう一度押されました。用意がどこまで進んだかを伝えるか、用意したページをもう一度見せてください。新しく作る必要はありません。"
+    static let playgroundAgainLine = "もう一度押されました。用意がどこまで進んだかを伝えるか、用意したものをもう一度見せてください。新しく作る必要はありません。"
 
     /// The second line of a press, with the place of the code when `dw` knows it.
     ///

@@ -757,6 +757,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var askAnchor: NSRect?
     /// Enter as a press on 次へ.
     let enterNext = EnterNext()
+    /// The user presses the keys of a new shortcut in the settings card ({@link ShortcutRecorder}): they are the recorder's.
+    var isRecordingShortcut = false
     /// The dark layer around what a card or a Note explains.
     let dimming = Dimming()
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
@@ -938,7 +940,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // While the user records new keys the current ones must reach the recorder, not act
         NotificationCenter.default.addObserver(forName: ShortcutRecorder.recordingChanged, object: nil, queue: .main) { [weak self] note in
             guard let self else { return }
-            if (note.userInfo?["recording"] as? Bool) == true {
+            self.isRecordingShortcut = (note.userInfo?["recording"] as? Bool) == true
+            if self.isRecordingShortcut {
                 self.toggleHotKey.setEnabled(false)
                 self.toggleChord.setEnabled(false)
                 self.summonMirrorHotKey.setEnabled(false)
