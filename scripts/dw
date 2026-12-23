@@ -99,13 +99,19 @@
 #                                  the same on the reading card that is still open, after a message ended its wait (76)
 #   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
 #                                  (it ends with 77 when its card is gone: another dw go, dw end or a newer card)
+#   playground new "<name>"        a new folder in the record for something that runs the code explained; prints it
+#   playground file <path>         make one new, empty file inside a project, for a runner that finds tests only there. Never
+#                                  over anything that is there. dw clears away what it made this way
+#   playground ready               take the files as they are now for the agent's: a later change is the user's
+#   playground list | clear        what was prepared | remove the files that are as the agent left them (dw end does too)
 #   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
 #   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
 #                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
 #   wait-user --read "<what to read>"             the user reads: 次へ (exit 0), 質問 (focus the Mirror and keep waiting) and the
-#                                  feedback buttons 読んでいます and Playground (the user went to try things in their own
-#                                  editor: ask and touch nothing; the answer after it prints "↩ Playground since HH:MM",
-#                                  check the state first); a question comes from the mirror (76)
+#                                  feedback buttons 読んでいます and, while the Note or the page explains code, Playground
+#                                  (prepare something that runs that code: dw playground; the answer after it prints
+#                                  "↩ Playground since HH:MM", check the state first); a question comes from the mirror (76)
+#                                  --playground: the card itself explains code; --no-playground: no such button
 #   wait-user --read --step ["<text>"]            the reading card of the current step: it says
 #                                  ステップ 3/5「<name>」のメモを読んでください from the run (dw note --step)
 #     both take: --ok "<label>" --no "<label>"   rename the answers. Omit --no with --read
@@ -3229,7 +3235,7 @@ cmd_ask() {
   local next_step=() has_step="" step_source="" step_source_file="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" walkthrough_owner=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
-  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run anchor=""
+  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run anchor="" playground="" about=""
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
   # button whose press reaches the agent as a message while the question stays open
   while [ $# -gt 0 ]; do
@@ -3239,6 +3245,8 @@ cmd_ask() {
       --button) buttons="${buttons}${2:?--button needs a label}"$'\n'; shift 2 ;;
       --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
       --read)   reading=true; shift ;;
+      --playground)    playground=1; shift ;;
+      --no-playground) playground=0; shift ;;
       # For a wait that runs as a background task: no time limit of its own. It ends with the answer, a message
       # from the HUD, stop, or a HUD that stays gone, and wakes the agent only then
       --until-answered) endless=1; shift ;;
@@ -3299,13 +3307,19 @@ cmd_ask() {
     another_session_refused wait-user --then
     return 2
   fi
-  # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます and Playground (the user goes to try things in
-  # their own editor). Applied once every flag is read, so --ok wins and each --button comes after them,
-  # whatever their order
+  # The reading card (wait-user only): 次へ, 質問 in the HUD, then 読んでいます, and Playground while code is explained (the
+  # user wants something that runs it). Applied once every flag is read, so --ok wins and each --button comes after
+  # them, whatever their order
+  [ -z "$playground" ] || [ "$reading" = true ] || die "dw $kind: --playground and --no-playground go with --read, on a new card"
   if [ "$reading" = true ]; then
     [ "$kind" = wait-user ] || die "dw $kind takes no --read"
     [ -z "$no_given" ] || die "--no does not go with --read: a reading card has one answer, 次へ. Ask a question with 質問"
-    ok_label="次へ"; no_label=""; buttons="読んでいます"$'\n'"Playground"$'\n'"$buttons"
+    ok_label="次へ"; no_label=""
+    # "-": code, and dw does not know which
+    about=$(card_explains_code) || about=""
+    [ "$playground" != 0 ] || about=""
+    [ "$playground" != 1 ] || about="${about:--}"
+    buttons="読んでいます"$'\n'"${about:+Playground$'\n'}$buttons"
   fi
   ok_label="${ok_given:-$ok_label}"; no_label="${no_given:-$no_label}"
   if [ -n "$of_step" ]; then
@@ -3367,8 +3381,9 @@ cmd_ask() {
     if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
       --arg line "$line" \
       --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
-      --argjson anchor "${anchor:-null}" \
-      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons, line: $line, anchor: $anchor} + (if $reading then {read: true} else {} end)' \
+      --argjson anchor "${anchor:-null}" --arg code "${about#-}" \
+      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons, line: $line, anchor: $anchor}
+       + (if $reading then {read: true} else {} end) + (if $code == "" then {} else {code: $code} end)' \
       > "$DW_HOME/ask.json.$$"; then
       rm -f "$DW_HOME/ask.json.$$"
       die "the question could not be written to $DW_HOME/ask.json"
@@ -6279,6 +6294,150 @@ cmd_explain() {
   explain_code_print
 }
 
+# ---- Playground: something that runs the code explained (issue 238) --------------------------------
+
+# FILE as its project names it (src/Cart.php), or as it was given outside a git checkout
+repo_path() {
+  local prefix
+  prefix=$(git -C "$(dirname "$1")" rev-parse --show-prefix 2>/dev/null) || { printf '%s' "$1"; return 0; }
+  printf '%s%s' "$prefix" "$(basename "$1")"
+}
+
+# True when the Markdown text FILE holds code that can run: a code link, or a fenced block that names a language. A
+# diagram, the values beside a block, and a command's output are none. A page of dw diff show has a block of its own
+markdown_has_code() { # FILE
+  [ -f "$1" ] || return 1
+  grep -Eq 'https://github\.com/[^/[:space:]]+/[^/[:space:]]+/blob/' < "$1" && return 0
+  awk '
+    { line = $0; sub(/^[ \t>]*([-*+]|[0-9]+[.)])?[ \t>]*/, "", line) }
+    open != "" { if (index(line, open) == 1 && line ~ /^(```+|~~~+)[ \t]*$/) open = ""; next }
+    match(line, /^(```+|~~~+)/) {
+      open = substr(line, 1, RLENGTH); name = tolower(substr(line, RLENGTH + 1))
+      sub(/^[ \t]+/, "", name); sub(/[ \t{,].*$/, "", name)
+      if (name != "" && name !~ /^(mermaid|values|text|txt|plain|plaintext|output|console|log)$/) { found = 1; exit }
+    }
+    END { exit !found }' < "$1"
+}
+
+# What the reading card about to open explains, when it is code: "src/Cart.php:7-13" as dw note --code marked it, or "-"
+# for code dw cannot name. Status 1 when it is none. The Note shown last speaks for the card while it is on screen, else
+# the newest page of the Explainer does. Called by cmd_ask
+card_explains_code() {
+  local json newest="" page said
+  newest=$({ [ ! -f "$EXPLAIN/note.json" ] || echo "$EXPLAIN/note.json"; note_kept_files; } | while IFS= read -r json; do
+    # The HUD writes the frame of a Note on screen, and takes that file away when the user closes the Note
+    [ "$(jq -r '.id // empty' "${json%.json}-shown.json" 2>/dev/null)" = "$(jq -r '.id // "-"' "$json" 2>/dev/null)" ] || continue
+    printf '%s\t%s\n' "$(jq -r '.seq // 0' "$json")" "$json"
+  done | sort -n | tail -1 | cut -f 2-)
+  if [ -n "$newest" ]; then
+    said=$(jq -r '.code // empty' "$newest" 2>/dev/null)
+    [ -n "$said" ] || return 1
+    printf '%s' "$said"
+    return 0
+  fi
+  page=$(find "$EXPLAIN/pages" -maxdepth 1 -name '[0-9]*.md' 2>/dev/null | sort -t / -k "$(awk -F / '{ print NF + 1 }' <<< "$EXPLAIN/pages")" -n | tail -1)
+  [ -n "$page" ] && markdown_has_code "$page" || return 1
+  printf -- '-'
+}
+
+# The Record's list of the files dw made inside projects: [{path, digest, state}], digest the one of dw playground ready
+# (of the empty file until then). A file that clear left once has state "kept" and is not looked at again
+playground_files() { printf '%s/playground/files.json' "$1"; }
+playground_digest() { shasum -a 256 < "$1" 2>/dev/null | cut -d ' ' -f 1; }
+
+# Write the list of DIR from standard input
+playground_keep() { # DIR
+  local list
+  list=$(playground_files "$1")
+  mkdir -p "$1/playground" && cat > "$list.$$" && jq -e 'type == "array"' "$list.$$" > /dev/null 2>&1 && mv -f "$list.$$" "$list" && return 0
+  rm -f "$list.$$"
+  return 1
+}
+
+# How the noted file PATH is now, against DIGEST: ready (as the agent left it), changed, tracked, other (no plain file), gone
+playground_state() { # PATH DIGEST
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then echo other
+  elif [ ! -e "$1" ]; then echo gone
+  elif git -C "$(dirname "$1")" ls-files --error-unmatch -- "$(basename "$1")" > /dev/null 2>&1; then echo tracked
+  elif [ "$(playground_digest "$1")" = "$2" ]; then echo ready
+  else echo changed; fi
+}
+
+# Remove what dw made in projects and nobody changed, and name what stays. DIR is the Record's folder. Called by
+# dw playground clear and by dw end, before it lets go of the Record
+playground_clear() { # DIR
+  local list path digest state now why kept="[]"
+  list=$(playground_files "$1")
+  [ -s "$list" ] || return 0
+  while IFS=$'\t' read -r path digest state; do
+    [ -n "$path" ] || continue
+    if [ "$state" != kept ]; then
+      now=$(playground_state "$path" "$digest")
+      why="it could not be removed"
+      case "$now" in
+        gone)    continue ;;
+        ready)   if rm -f -- "$path"; then echo "playground: removed $path"; continue; fi ;;
+        changed) why="it was changed since" ;;
+        tracked) why="git tracks it now" ;;
+        other)   why="it is no plain file any more" ;;
+      esac
+      echo "playground: left $path ($why)"
+    fi
+    kept=$(jq -c --arg path "$path" --arg digest "$digest" '. + [{path: $path, digest: $digest, state: "kept"}]' <<< "$kept") || return 1
+  done < <(jq -r '.[] | [.path, .digest, .state] | @tsv' "$list" 2>/dev/null)
+  printf '%s\n' "$kept" | playground_keep "$1"
+}
+
+cmd_playground() {
+  local sub="${1:-}" dir name slug n folder list path parent digest state
+  local usage='usage: dw playground new "<name>" | file <path> | ready | list | clear'
+  [ "$#" -eq 0 ] || shift
+  case "$sub" in
+    new|file) [ "$#" -eq 1 ] && [ -n "$1" ] || die "$usage" ;;
+    ready|list|clear) [ "$#" -eq 0 ] || die "$usage" ;;
+    *) die "$usage" ;;
+  esac
+  dir=$(record_dir)
+  [ -n "$dir" ] && [ -d "$dir" ] || die "dw playground: no walkthrough runs. Fix: dw go first"
+  list=$(playground_files "$dir")
+  case "$sub" in
+    new)
+      name="$1"
+      slug=$(perl -CSDA -pe 's/[\/\x00-\x1f:]+/-/g; s/\s+/-/g; s/^[-.]+|-+$//g; $_ = substr($_, 0, 60)' <<< "$name" | tr -d '\n')
+      n=1
+      # mkdir says whether this call made it: two calls at once get two folders
+      until folder="$dir/playground/$n-${slug:-playground}"; mkdir -p "$dir/playground" && [ -z "$(find "$dir/playground" -maxdepth 1 -name "$n-*" 2>/dev/null)" ] && mkdir "$folder" 2>/dev/null; do
+        n=$((n + 1)); [ "$n" -le 999 ] || die "dw playground: no folder could be made in $dir/playground"
+      done
+      journal "🛝 Playground「${name}」 → playground/$n-${slug:-playground}"
+      printf '%s\n' "$folder" ;;
+    file)
+      parent=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || die "dw playground: the folder of $1 is not there. Nothing was written"
+      path="$parent/$(basename "$1")"
+      git -C "$parent" rev-parse --is-inside-work-tree 2>/dev/null | grep -qx true || die "dw playground: $path is in no git checkout: use dw playground new. Nothing was written"
+      # Made by this call or not at all: noclobber opens the file only where nothing is, a link to nowhere included
+      [ ! -L "$path" ] && ( set -o noclobber; : > "$path" ) 2>/dev/null || die "dw playground: $path is there already, or cannot be made. Nothing was written"
+      if ! { jq -c '.' "$list" 2>/dev/null || echo '[]'; } | jq -c --arg path "$path" --arg digest "$(playground_digest "$path")" '. + [{path: $path, digest: $digest, state: "made"}]' | playground_keep "$dir"; then
+        rm -f -- "$path"; die "dw playground: $path could not be noted in the Record, so it was removed again"
+      fi
+      journal "🛝 Playground のファイルを作りました：$path"
+      echo "playground: made $path (empty). Write into it, run it, then dw playground ready" ;;
+    ready)
+      [ -s "$list" ] || { echo "playground: no file inside a project"; return 0; }
+      jq -r '.[] | [.path, .digest, .state] | @tsv' "$list" | while IFS=$'\t' read -r path digest state; do
+        if [ "$state" != kept ] && [ -f "$path" ] && [ ! -L "$path" ]; then digest=$(playground_digest "$path"); fi
+        jq -cn --arg path "$path" --arg digest "$digest" --arg state "$state" '{path: $path, digest: $digest, state: $state}'
+      done | jq -cs '.' | playground_keep "$dir" || die "dw playground: the Record's list could not be written"
+      cmd_playground list ;;
+    list)
+      find "$dir/playground" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort
+      if [ -s "$list" ]; then
+        jq -r '.[] | [.path, .digest] | @tsv' "$list" | while IFS=$'\t' read -r path digest; do printf '%s\t%s\n' "$(playground_state "$path" "$digest")" "$path"; done
+      fi ;;
+    clear) playground_clear "$dir" ;;
+  esac
+}
+
 # Kept Notes (dw note --keep, issue 78): each one has files of its own in this folder, so dw and the HUD never
 # write the same file. dw writes <id>.json (id, title, width, anchor, seq; closed: the title of the oldest Note a
 # sixth one closed) and <id>.html (the page); the HUD writes <id>-shown.json (the frame it shows them at) and removes
@@ -6574,7 +6733,7 @@ note_options_refusal() {
 
 cmd_note() {
   local code_locals="" note_refusal=""
-  local src="" src_file="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
+  local code_said="" src="" src_file="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   local code="" code_in="" code_match="" lines=""
   local step="" step_first="" step_replace="" step_place="" step_planned="" step_ref="" step_expect="" run="" step_n="" steps="null"
   local signals=""
@@ -6681,6 +6840,12 @@ cmd_note() {
     steps=$(steps_page_data "$run" "$md") && [ -n "$steps" ] \
       || { echo "dw: what the Stepper shows could not be put together: the step was not added, and no Note is shown" >&2; release_lock 5; return 1; }
   fi
+  # For the card beside it (card_explains_code): whether this Note is about code, and which
+  if [ -n "$code" ]; then
+    code_said="$(repo_path "$CODE_FILE"):$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
+  elif markdown_has_code "$md"; then
+    code_said="-"
+  fi
   id="$(date +%s)-$$-$RANDOM"
   # One count for every Note, kept or not: the panel opens the newest one left after a close
   seq=$( { jq -r '.seq // 0' "$EXPLAIN/note.json" 2>/dev/null; note_kept_files | while IFS= read -r json; do jq -r '.seq // 0' "$json"; done; } \
@@ -6716,10 +6881,11 @@ cmd_note() {
   # The Note's file, made ready beside the page. step: the step this Note is (dw wait-user --read --step names the
   # step of the Note on screen)
   if ! jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" --argjson seq "$seq" --arg closed "$closed" \
-    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" --arg step "$step_n" \
+    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" --arg step "$step_n" --arg code "$code_said" \
     '{id: $id, title: $title, width: $width, seq: $seq, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}
      + (if $closed == "" then {} else {closed: $closed} end)
      + (if $lines == "" then {} else {lines: $lines, linesChecked: ($checked == "1")} end)
+     + (if $code == "" then {} else {code: $code} end)
      + (if $step == "" then {} else {step: ($step | tonumber)} end)' \
     > "$json.part"; then
     rm -f "$page.part" "$json.part"; release_lock 5
@@ -9630,6 +9796,8 @@ cmd_end() {
   # Into the record, while its name is still known
   timing_archive
   # The panel's mark first, then the Record's pointer (cmd_explain reads them the other way round)
+  # What Playground put into the user's projects goes with the walkthrough, but for what they changed (issue 238)
+  playground_clear "$(cat "$DW_HOME/record_dir" 2>/dev/null)" 2>/dev/null
   rm -f "$EXPLAIN/.walkthrough" "$DW_HOME/record_dir"
   # The page of an ended dw explain goes into its Record now, or into explain/cleared/ when that Record is gone; one that
   # cannot is named with dw record, its mark stays, and the walkthrough ends all the same (status 1)
@@ -10573,6 +10741,7 @@ case "${1:-}" in
   stage)    shift; cmd_stage "$@" ;;
   pause)    shift; cmd_pause "$@" ;;
   diff)     shift; cmd_diff "$@" ;;
+  playground) shift; cmd_playground "$@" ;;
   debug)    shift; cmd_debug "$@" ;;
   term)   shift; cmd_term "$@" ;;
   *)        dw_usage ;;

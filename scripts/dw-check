@@ -24804,6 +24804,142 @@ else
 fi
 fi
 
+if section "Playground: something that runs the code explained (issue 238)"; then
+play="$scratch/playground"
+play_home="$play/state"
+play_record="$play/record"
+play_shop="$play/shop"
+mkdir -p "$play_home/explain/pages" "$play_home/explain/kept" "$play_home/bridge" "$play_record" "$play_shop/tests"
+play_shop=$(cd "$play_shop" && pwd -P)
+printf '%s' "$play_record" > "$play_home/record_dir"
+: > "$play_record/journal.md"
+git -C "$play_shop" init -q
+printf '<?php\n' > "$play_shop/tests/Old.php"
+git -C "$play_shop" add . && git -C "$play_shop" -c user.name=t -c user.email=t@example.com commit -qm first
+play_dw() { play_out=$(DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' scripts/dw playground "$@" 2>&1); play_code=$?; }
+# What the reading card about to open explains, as card_explains_code answers it; "none" for no code
+play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; NOTE_KEPT="$EXPLAIN/kept"; card_explains_code || printf none ); }
+
+# Value: protects=issue 238: something that runs the code gets a folder of its own in the Record, also for one name twice;
+#   fails_when=the second call writes into the folder of the first, or a call without a walkthrough makes one somewhere;
+#   no_claim=what the agent puts into it (the VM)
+# Act
+play_dw new "total() を動かす"; play_first="$play_code:$play_out"
+play_dw new "total() を動かす"; play_second="$play_code:$play_out"
+mv "$play_home/record_dir" "$play_home/record_dir.away"
+play_dw new "どこにも作らない"; play_none="$play_code:$(printf '%s' "$play_out" | grep -c 'no walkthrough runs')"
+mv "$play_home/record_dir.away" "$play_home/record_dir"
+# Assert
+if [ "$play_first" = "0:$play_record/playground/1-total()-を動かす" ] && [ "$play_second" = "0:$play_record/playground/2-total()-を動かす" ] \
+  && [ -d "$play_record/playground/1-total()-を動かす" ] && [ -d "$play_record/playground/2-total()-を動かす" ] && [ "$play_none" = "1:1" ]; then
+  pass "dw playground new makes a folder of its own in the Record each time, and none without a walkthrough"
+else
+  fail "dw playground new: $play_first | $play_second | without a walkthrough $play_none"
+fi
+
+# Value: protects=issue 238: a file inside a project is made by dw where nothing was, so clearing up can never take one of the
+#   user's; fails_when=a file, a link or a tracked file that is there is written over or noted, or one outside a checkout
+#   or in a missing folder is made; no_claim=none beyond protects
+# Arrange
+ln -s /nowhere "$play_shop/tests/Link.php"
+# Act
+play_refused=""
+for path in "$play_shop/tests/Old.php" "$play_shop/tests/Link.php" "$play_record/Outside.php" "$play_shop/none/New.php" "$play_shop/tests"; do
+  play_dw file "$path"; play_refused="$play_refused$play_code:$(printf '%s' "$play_out" | grep -c 'Nothing was written') "
+done
+play_list_before=$(cat "$play_record/playground/files.json" 2>/dev/null)
+play_dw file "$play_shop/tests/New.php"
+# Assert
+if [ "$play_refused" = "1:1 1:1 1:1 1:1 1:1 " ] && [ -z "$play_list_before" ] && [ "$(cat "$play_shop/tests/Old.php")" = "<?php" ] \
+  && [ ! -e "$play_record/Outside.php" ] && [ "$play_code" = 0 ] && [ -f "$play_shop/tests/New.php" ] && [ ! -s "$play_shop/tests/New.php" ] \
+  && [ "$(jq -c 'map([.path, .state])' "$play_record/playground/files.json")" = "[[\"$play_shop/tests/New.php\",\"made\"]]" ]; then
+  pass "dw playground file makes one empty file where nothing is, and refuses a file, a link, a folder, a place outside a checkout and a missing folder"
+else
+  fail "dw playground file: refused $play_refused | noted before $play_list_before | made $play_code:$play_out | $(cat "$play_record/playground/files.json")"
+fi
+
+# Value: protects=issue 238: at the end the projects are as they were, but for what the user made their own;
+#   fails_when=a file the user changed, one git tracks by now or a link in its place is removed, an untouched one stays, or
+#   a later clear takes one that was left; no_claim=that dw end calls it (the next case)
+# Arrange
+for name in Changed Tracked Linked Gone; do play_dw file "$play_shop/tests/$name.php"; done
+for name in New Changed Tracked Linked Gone; do printf 'test of %s\n' "$name" > "$play_shop/tests/$name.php"; done
+play_dw ready; play_ready="$play_code:$(printf '%s\n' "$play_out" | grep -c '^ready')"
+printf 'mine\n' >> "$play_shop/tests/Changed.php"
+git -C "$play_shop" add tests/Tracked.php
+rm "$play_shop/tests/Linked.php" "$play_shop/tests/Gone.php"; ln -s Old.php "$play_shop/tests/Linked.php"
+# Act
+play_dw clear; play_cleared=$(printf '%s\n' "$play_out" | sed "s|$play_shop/tests/||" | sort | tr '\n' '|')
+printf 'test of Changed\n' > "$play_shop/tests/Changed.php"
+play_dw clear; play_again="$play_code:$play_out"
+play_dw list; play_listed=$(printf '%s\n' "$play_out" | grep -c 'playground/[12]-')
+# Assert
+if [ "$play_ready" = "0:5" ] && [ "$play_cleared" = "playground: left Changed.php (it was changed since)|playground: left Linked.php (it is no plain file any more)|playground: left Tracked.php (git tracks it now)|playground: removed New.php|" ] \
+  && [ "$play_again" = "0:" ] && [ "$(ls "$play_shop/tests" | tr '\n' ' ')" = "Changed.php Link.php Linked.php Old.php Tracked.php " ] && [ "$play_listed" = 2 ]; then
+  pass "dw playground clear removes what is as the agent left it, names what the user changed, git tracks or a link replaced, and leaves those alone from then on"
+else
+  fail "dw playground clear: ready $play_ready | cleared $play_cleared | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | folders listed $play_listed"
+fi
+
+# Value: protects=issue 238: Playground shows only while code is explained: a Note about marked lines (named to the agent), a
+#   text with code or a code link; not for sentences, a diagram, values or a command's output;
+#   fails_when=the text is not read, the page speaks although a Note is on screen, or a closed Note speaks;
+#   seam=dw's own files of a Note and a page, written by the case; no_claim=that the card follows it (the next case)
+# Arrange
+play_note() { # ID SEQ CODE [open]: a Note without --keep; CODE is empty for none
+  jq -n --arg id "$1" --argjson seq "$2" --arg code "$3" '{id: $id, seq: $seq} + (if $code == "" then {} else {code: $code} end)' > "$play_home/explain/note.json"
+  rm -f "$play_home/explain/note-shown.json"
+  [ -z "${4:-}" ] || jq -n --arg id "$1" '{id: $id, frame: [0, 0, 1, 1]}' > "$play_home/explain/note-shown.json"
+}
+play_page() { printf '%b' "$1" > "$play_home/explain/pages/002.md"; }
+printf '```php\necho 1;\n```\n' > "$play_home/explain/pages/001.md"
+play_seen=""
+# Act: pages, with no Note on screen
+play_page 'ただの文です。`total()` を呼びます。\n'; play_seen="$play_seen$(play_card) "
+play_page '```mermaid\nflowchart LR\n```\n\n```values\na = 1\n```\n\n```\n$ ls\n```\n\n```text\nx\n```\n'; play_seen="$play_seen$(play_card) "
+play_page '- 手順\n\n  ```php\n  echo 1;\n  ```\n'; play_seen="$play_seen$(play_card) "
+play_page '[`total()`](https://github.com/acme/shop/blob/main/src/Cart.php#L7)\n'; play_seen="$play_seen$(play_card) "
+play_page '```diff-page\n{}\n```\n'; play_seen="$play_seen$(play_card) "
+play_page '```mermaid\nA-->B\n```php\n```\n'; play_seen="$play_seen$(play_card) "
+# Notes, over a page with code
+play_page '```php\necho 1;\n```\n'
+play_note n1 5 "src/Cart.php:7-13" open; play_seen="$play_seen$(play_card) "
+play_note n2 6 "" open; play_seen="$play_seen$(play_card) "
+play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card)"
+# Assert
+if [ "$play_seen" = "none none - - - none src/Cart.php:7-13 none -" ]; then
+  pass "a reading card is about code beside a Note or a page with code, a code link or a Diff, and not beside sentences, diagrams, values or output"
+else
+  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, a marked Note, a Note of sentences, a closed Note): $play_seen"
+fi
+
+# Value: protects=issue 238: the card carries Playground and the place of the code only then; --playground and
+#   --no-playground decide otherwise; fails_when=every reading card has the button, or the HUD is not told which code;
+#   seam=a HUD that is alive and answers nothing; no_claim=the message of a press (U284)
+# Arrange
+printf '%s\n' "$$" > "$play_home/hud.pid"
+printf '%s\n' "$(date +%s)" > "$play_home/hud.alive"
+play_buttons() { # ARGS…: the feedback buttons and the code of the card dw writes for them
+  local pid
+  rm -f "$play_home/ask.json" "$play_home/ask-waiter"
+  DW_HOME="$play_home" DW_CONFIG="$play/config" DW_ASK_WAIT=2 scripts/dw wait-user --read "読んでください" "$@" > "$play/card.out" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 100); do [ -s "$play_home/ask.json" ] && break; sleep 0.02; done
+  jq -c '[(.buttons | map(select(. != "")) | join("+")), .code]' "$play_home/ask.json" 2>/dev/null
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+}
+# Act
+play_note n4 8 "src/Cart.php:7-13" open; play_marked=$(play_buttons); play_without=$(play_buttons --no-playground)
+play_note n5 9 "" open; play_plain=$(play_buttons); play_forced=$(play_buttons --playground --button "あとで")
+DW_HOME="$play_home" scripts/dw ask "x" --playground > "$play/card.out" 2>&1; play_ask="$?:$(grep -c 'go with --read' "$play/card.out")"
+# Assert
+if [ "$play_marked/$play_without/$play_plain/$play_forced/$play_ask" = '["読んでいます+Playground","src/Cart.php:7-13"]/["読んでいます",null]/["読んでいます",null]/["読んでいます+Playground+あとで",null]/1:1' ]; then
+  pass "Playground is on the reading card while code is explained, with the file and lines when dw knows them, and --playground and --no-playground decide otherwise"
+else
+  fail "the card beside a marked Note $play_marked, with --no-playground $play_without, beside sentences $play_plain, with --playground $play_forced, dw ask --playground $play_ask"
+fi
+fi
+
 if section "dw diff: a pull request's Diff beside the app that uses it (issue 228)"; then
 # Every case runs dw's own diff_open, diff_show and diff_progress on a pull request of acme/shop that a stand-in gh gives
 # from files, in GitHub's shapes (read from its API on 2026-12-22). No HUD runs: panel_renders confirms each page.
