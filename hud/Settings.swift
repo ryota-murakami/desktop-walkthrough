@@ -83,7 +83,7 @@ final class SettingsStore {
         Setting(id: "explain.codePreview", section: "explain", title: "コードリンクにポインターを置くとコードを表示",
                 symbol: "chevron.left.forwardslash.chevron.right", kind: .toggle, defaultValue: 1, short: "コード表示"),
         // While a card or a Note explains something on the screen (issue 236)
-        Setting(id: "explain.dimming", section: "explain", title: "説明中は、対象のほかを暗くする", symbol: "circle.dashed.inset.filled",
+        Setting(id: "explain.dimming", section: "explain", title: "カードやメモの説明中、ほかを暗くする", symbol: "circle.dashed.inset.filled",
                 kind: .toggle, defaultValue: 1, short: "説明中の暗さ"),
         Setting(id: "explain.dimmingDepth", section: "explain", title: "暗さ", symbol: "circle.lefthalf.filled",
                 kind: .slider(min: 0.2, max: 0.8, step: 0.05), defaultValue: 0.55, short: "暗さ"),

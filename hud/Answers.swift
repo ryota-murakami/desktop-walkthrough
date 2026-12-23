@@ -610,6 +610,7 @@ extension HUD {
         _ = updateMirrorPage()
         mirror.setConcealed(false)
         mirror.orderFrontOnActiveSpace()
+        dimming.useMirror()
     }
 
     /// One line under the card, even when several questions overlap.

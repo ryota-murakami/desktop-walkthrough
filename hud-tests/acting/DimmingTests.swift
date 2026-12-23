@@ -1,4 +1,4 @@
-// Acting checks of Dimming (W302 to W310, issue 236): the real HUD, with a list of windows of the check's own in place
+// Acting checks of Dimming (W302 to W310, issue 236) and of a reading card for a page (W330 to W334, issue 243): the real HUD, with a list of windows of the check's own in place
 // of the window server's, so that a window of the desktop the check runs on changes nothing.
 import AppKit
 
@@ -263,6 +263,316 @@ extension ActingCheck {
             expect.equal([kept.value("explain.dimmingDepth"), kept.value("explain.dimming")], [0.8, 0], "read again from the file: 80 %, off")
             settings.set("explain.dimmingDepth", 0.55)
             hud.applySetting("explain.dimmingDepth")
+        }
+    }
+
+    /// Add page `n` as `dw explain` does. A new number comes in front; the page is there with the next refresh.
+    private func explainPage(_ n: Int) {
+        try? FileManager.default.createDirectory(atPath: "\(explainDir)/pages", withIntermediateDirectories: true)
+        let pages = (1...n).map { "{\"n\":\($0),\"title\":\"ページ \($0)\",\"step\":\"\",\"file\":\"pages/00\($0).html\"}" }
+        for m in 1...n {
+            try? "<!doctype html><meta charset=\"utf-8\"><body style=\"color:#fff\">ページ \(m)</body>".write(toFile: "\(explainDir)/pages/00\(m).html", atomically: true, encoding: .utf8)
+        }
+        try? "{\"current\":\(n),\"pages\":[\(pages.joined(separator: ","))]}".write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+    }
+
+    /// Open a card as `dw wait-user --read` writes it for the page the agent showed last.
+    private func pageCard(_ id: String) {
+        let card: [String: Any] = ["id": id, "text": "ページを読んでください", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true, "page": true]
+        try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
+        hud.refresh()
+    }
+
+    func phasePageCards() {
+        guard let screen = NSScreen.main else { return }
+        let dimming = hud.dimming, explainer = hud.explainer, panel = hud.explainer.panel
+        let area = hud.usableFrame(of: screen)
+        let editor = DimmingWindow(number: 700_011, frame: NSRect(x: area.minX + 10, y: area.minY + 10, width: 300, height: 300))
+        let inEditor = NSPoint(x: editor.frame.midX, y: editor.frame.midY)
+        let real = (dimming.windows, dimming.landsOnHUD, hud.secondsSinceInput, explainer.overlappingWindows, panel.frame)
+        let realFrontApp = dimming.frontApp
+        var front: pid_t = 70_001
+        dimming.frontApp = { front }
+        dimming.windows = { [DimmingWindow(number: panel.windowNumber, frame: panel.frame, isExplainer: true), editor] }
+        dimming.landsOnHUD = { _ in false }
+        hud.secondsSinceInput = { 60 }
+        // An app's window over the Explainer: the check's own, as another app's is not the check's to open
+        let cover = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        cover.isReleasedWhenClosed = false
+        cover.collectionBehavior = stageCollectionBehavior
+        cover.orderFrontRegardless()
+        let coverNumber = cover.windowNumber
+        explainer.overlappingWindows = { mine, above in
+            let options: CGWindowListOption = above == nil ? [.optionOnScreenOnly] : [.optionOnScreenAboveWindow]
+            let list = CGWindowListCopyWindowInfo(options, above ?? kCGNullWindowID) as? [[String: Any]] ?? []
+            return list.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == coverNumber } ? [coverNumber] : []
+        }
+        Session.stop(false)
+        Session.endAct()
+        clearNotes()
+        try? FileManager.default.removeItem(atPath: askPath)
+        // No Answer of the checks before is on its way or unread
+        try? FileManager.default.removeItem(atPath: inboxPath)
+        try? FileManager.default.removeItem(atPath: mirrorLivePath)
+        try? "page-cards".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
+        settings.set("explain.visible", 1)
+        panel.setFrame(NSRect(x: area.maxX - 520, y: area.minY + 40, width: 500, height: 420), display: true)
+        cover.setFrame(panel.frame.insetBy(dx: -10, dy: -10), display: true)
+        cover.orderOut(nil)
+        // Page 1 counts as new only after an index without pages
+        try? "{\"current\":0,\"pages\":[]}".write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+        hud.refresh()
+        explainPage(1)
+        hud.refresh()
+        defer {
+            try? FileManager.default.removeItem(atPath: askPath)
+            cover.close()
+            (dimming.windows, dimming.landsOnHUD, hud.secondsSinceInput, explainer.overlappingWindows, _) = real
+            dimming.frontApp = realFrontApp
+            try? "{\"current\":0,\"pages\":[]}".write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            explainer.place(real.4)
+            _ = dimmingShows()
+        }
+        /// The Explainer comes to lie over the check's window: the window server tells a moment later.
+        func pageComes() -> Bool { reach(within: 1) { panel.isVisible && !explainer.isCovered } }
+        /// The user brings the app they watch over the Explainer.
+        func coverPage() { cover.orderFrontRegardless(); _ = reach { explainer.isCovered } }
+
+        // Value: protects=issue 243: a card for the page keeps the Explainer lit with nothing passed by the agent, the light
+        //   follows the panel between two refresh ticks, and the switch of issue 236 rules it at once;
+        //   fails_when="page" is not read, the light keeps the panel's old frame, a page is dark with the switch off, or the
+        //   switch waits for the next card; seam=the shape of the layer; no_claim=the colours on the display (the VM's captures)
+        report.test("W330", "a reading card for a page lights the Explainer and darkens the rest, as the switch of Dimming says") { expect in
+            // Act
+            pageCard("page-1")
+            let shows = dimmingShows()
+            // Assert
+            let frame = panel.frame
+            expect.equal(shows, true, "Dimming")
+            expect.equal([isDark(NSPoint(x: frame.midX, y: frame.midY)), isDark(NSPoint(x: frame.minX - 2, y: frame.midY)), isDark(inEditor)],
+                         [false, true, true], "dark: the page, 2 pt beside the panel, the editor")
+            expect.equal(isDark(NSPoint(x: frame.minX + 1, y: frame.minY + 1)), true, "dark: the corner outside the panel's rounding")
+            panel.setFrame(NSRect(x: frame.minX - 60, y: frame.minY + 20, width: 440, height: 380), display: true)
+            hud.followSurfacesWithDimming()
+            expect.equal([isDark(NSPoint(x: panel.frame.minX + 5, y: panel.frame.midY)), isDark(NSPoint(x: frame.maxX - 5, y: frame.midY))], [false, true],
+                         "dark after a move and a resize, before the next refresh: the new left edge, the old right edge")
+            // The Mirror over the page's upper part
+            let mirrorFrame = hud.mirror.frame, wasShown = settings.isOn("mirror.visible")
+            settings.set("mirror.visible", 1)
+            hud.mirror.setFrame(NSRect(x: panel.frame.minX - 50, y: panel.frame.midY + 40, width: 400, height: 260), display: true)
+            _ = dimmingShows()
+            expect.equal([hud.mirror.isVisible, isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)), isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY))],
+                         [true, true, false], "the Mirror on screen, dark: where it lies over the page, the page under it")
+            // 常に手前: both stand at one level, and the one clicked last is in front
+            settings.set("explain.floating", 1)
+            hud.applySetting("explain.floating")
+            let overlap = NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)
+            hud.mirror.orderFrontRegardless()
+            _ = dimmingShows()
+            let mirrorInFront = isDark(overlap)
+            panel.orderFrontRegardless()
+            _ = dimmingShows()
+            expect.equal([mirrorInFront, isDark(overlap)], [true, false], "dark where both lie, with 常に手前: the Mirror in front, the page in front")
+            settings.set("explain.floating", 0)
+            hud.applySetting("explain.floating")
+            dimming.hear(in: hud.mirror)
+            _ = dimmingShows()
+            // Beside the page, and over it
+            let inMirror = [NSPoint(x: panel.frame.minX - 40, y: panel.frame.midY + 60), NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)]
+            let inUse = inMirror.map { isDark($0) }
+            pageCard("page-1-next")
+            _ = dimmingShows()
+            expect.equal([hud.answers.preparing.isEmpty, hud.answers.unread.isEmpty] + inUse + inMirror.map { isDark($0) }, [true, true, false, false, true, true],
+                         "no Answer due; dark: the Mirror after a click in it, and with the next card")
+            hud.mirror.setFrame(mirrorFrame, display: true)
+            settings.set("mirror.visible", wasShown ? 1 : 0)
+            // The switch during the card, and a card that comes with it off
+            settings.set("explain.dimming", 0)
+            hud.applySetting("explain.dimming")
+            let goal = dimming.goal
+            finishFade()
+            expect.equal([goal, dimming.goal], [0, 0], "wanted right after the switch went off, and later")
+            pageCard("page-1-off")
+            expect.equal(dimmingShows(), false, "Dimming for a card that comes with the switch off")
+            settings.set("explain.dimming", 1)
+            hud.applySetting("explain.dimming")
+            expect.equal(dimming.goal, 1, "wanted right after the switch went on, with no refresh between")
+            settings.set("explain.dimmingDepth", 0.8)
+            hud.applySetting("explain.dimmingDepth")
+            expect.near(Double(dimming.shape.fillColor?.alpha ?? 0), 0.8, within: 0.001, "the layer's darkness")
+            settings.set("explain.dimmingDepth", 0.55)
+            hud.applySetting("explain.dimmingDepth")
+        }
+
+        // Value: protects=a user who reads the page clicks and scrolls in it without lighting the screen, and one who turns to
+        //   an app gets the light, also with ⌘Tab; fails_when=a click in the page sends the card behind it and takes Dimming
+        //   along, the switch to an app leaves its window dark, or a question written in the Mirror lights the screen when the
+        //   keyboard goes back; seam=the monitors' handler, the panel's own click, the app in front named by the check;
+        //   no_claim=real clicks and keys (the VM)
+        report.test("W331", "a click in the lit page keeps the screen dark, and turning to an app lights it") { expect in
+            // Arrange
+            let inPage = NSPoint(x: panel.frame.midX, y: panel.frame.maxY - 8)
+            let place = hud.askPanel.frame
+            pageCard("page-2")
+            hud.askPanel.setFrameOrigin(NSPoint(x: panel.frame.minX - 40, y: panel.frame.minY + 60))
+            _ = dimmingShows()
+            // Act and assert
+            panel.onMouseDown?()
+            dimming.hear(in: panel)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp, .scrollWheel] { dimming.hear(type, at: inPage) }
+            let shows = dimmingShows()
+            expect.equal([hud.askTucked, shows], [true, true], "the card behind the page, Dimming after a click and a scroll in it")
+            expect.equal(isDark(NSPoint(x: panel.frame.minX - 20, y: hud.askPanel.frame.midY)), false, "dark: the part of the card that shows beside the page")
+            dimming.hear(.leftMouseDown, at: inEditor)
+            dimming.hear(.leftMouseUp, at: inEditor)
+            let clicked = dimmingShows()
+            pageCard("page-3")
+            let next = dimmingShows()
+            hud.refresh()
+            front = getpid()
+            hud.refresh()
+            front = 70_001
+            let back = dimmingShows()
+            front = 70_002
+            hud.refresh()
+            expect.equal([clicked, next, back, dimmingShows()], [false, true, true, false],
+                         "Dimming after a click in the editor, with the next card, after a question in the Mirror, after ⌘Tab")
+            front = 70_001
+            // A card the user keeps at the edge of the screen: a strip of it shows while they read
+            hud.askPanel.setFrameOrigin(place.origin)
+            try? "\(screen.frame.maxX - 20),\(area.minY + 10)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
+            hud.askPlacedOrigin = nil
+            pageCard("page-parked")
+            hud.refresh()
+            expect.equal([hud.askParked, hud.askInSight, dimmingShows()], [true, false, true], "parked, shown in full, Dimming")
+            hud.resetAskPosition()
+        }
+
+        // Value: protects=the owner's problem in issue 243: the card came up alone over what the user watches, with its page
+        //   behind; and what the user does goes first: typing, a page they closed, an app they bring back;
+        //   fails_when=the page stays behind, comes with Dimming off no more, comes over text being typed, comes again for the
+        //   same card, opens a closed panel, goes behind the app a question was asked from, or activates the HUD;
+        //   seam=a window of the check's own as the app's; no_claim=another app's window and the text in it (the VM)
+        report.test("W332", "a reading card for a page brings the Explainer in front once, when the user's hands rest") { expect in
+            // Arrange
+            var idle = 0.3
+            hud.secondsSinceInput = { idle }
+            let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+            clock.now += 2
+            _ = dimmingShows()
+            pageCard("page-quick")
+            hud.answerAsk("ok")
+            expect.equal(dimmingShows(), false, "次へ within two seconds of a key, before the page was lit: dark after it")
+            pageCard("page-beside")
+            let darkWhileTyping = dimmingShows()
+            idle = 2.5
+            expect.equal([darkWhileTyping, dimmingShows()], [false, true], "a page in sight beside the app: dark while the user types there, 2.5 s after")
+            idle = 0.3
+            pageCard("page-beside-2")
+            expect.equal(dimmingShows(), true, "the next card while the page is lit waits for nothing")
+            coverPage()
+            // Act and assert
+            pageCard("page-4")
+            hud.refresh()
+            let typing = pageComes()
+            idle = 2.5
+            hud.refresh()
+            expect.equal([typing, pageComes()], [false, true], "in front while the user types, 2.5 s after the last key")
+            expect.equal([NSApp.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == inFront], [false, true], "the HUD active, the same app in front")
+            coverPage()
+            hud.refresh()
+            expect.equal(pageComes(), false, "covered again during the same card")
+            pageCard("page-5")
+            expect.equal(pageComes(), true, "the next card for the same page")
+            // The keyboard goes back to the app a question was asked from, and brings that app's window forward
+            hud.mirrorPreviousApp = NSWorkspace.shared.frontmostApplication
+            hud.returnMirrorFocus()
+            cover.orderFrontRegardless()
+            let held = pageComes()
+            _ = reach(within: 2) { panel.level == .normal }
+            expect.equal([held, pageComes(), panel.level == .normal], [true, true, true],
+                         "the page over the app that got the keyboard back, still there once it is an ordinary window again, ordinary")
+            // The user came back to the page's Space 1 s ago
+            coverPage()
+            hud.pageAwayAt = clock.now
+            clock.now += 1
+            pageCard("page-back")
+            let early = pageComes()
+            clock.now += 0.6
+            hud.refresh()
+            expect.equal([early, pageComes()], [false, true], "in front 1 s and 1.6 s after the Space came back")
+            settings.set("explain.dimming", 0)
+            coverPage()
+            pageCard("page-6")
+            expect.equal([pageComes(), dimmingShows()], [true, false], "with the switch of Dimming off: in front, dark")
+            settings.set("explain.dimming", 1)
+            settings.set("explain.visible", 0)
+            hud.refresh()
+            pageCard("page-7")
+            expect.equal([panel.isVisible, dimmingShows()], [false, false], "a page the user closed: on screen, dark")
+            settings.set("explain.visible", 1)
+            hud.refresh()
+            expect.equal(dimmingShows(), true, "opened again: dark")
+            hud.secondsSinceInput = { 60 }
+        }
+
+        // Value: protects=dw learns when the agent has turned to an app since the page came, so that a card about the app
+        //   does not bring the page over it; fails_when=--back, --hide or a demonstration leaves no file, a new page or --show
+        //   leaves it there, or what the user does with the panel takes it away; no_claim=what dw does with it (scripts/dw-check)
+        report.test("W333", "explain/aside says that the agent turned to an app, until the page is shown again") { expect in
+            // Arrange
+            try? FileManager.default.removeItem(atPath: askPath)
+            var found: [String] = []
+            func ask(_ request: String) { try? request.write(toFile: explainVisibilityRequestPath, atomically: true, encoding: .utf8); hud.refresh() }
+            func note(_ name: String) { found.append("\(name) \(exists(explainAsidePath))") }
+            // Act
+            hud.refresh(); note("page")
+            ask("back"); note("--back")
+            // The page of dw explain <file> --back is listed one refresh after the request
+            explainPage(2); hud.refresh(); note("its page")
+            ask("show"); note("--show")
+            ask("hide"); note("--hide")
+            hud.toggleExplainer(); hud.refresh(); panel.onMouseDown?(); note("the user opens and clicks it")
+            ask("show"); note("--show again")
+            Session.busy(true, turnId: "aside"); Session.act(turnId: "aside"); hud.refresh(); note("demonstration")
+            explainPage(3); hud.refresh(); note("a page during it")
+            Session.endAct(); Session.busy(false); hud.refresh(); note("after it")
+            // Assert
+            expect.equal(found, ["page false", "--back true", "its page true", "--show false", "--hide true", "the user opens and clicks it true",
+                                 "--show again false", "demonstration true",
+                                 "a page during it false", "after it false"], "explain/aside")
+        }
+
+        // Value: protects=no flash between two pages: 次へ, the next page and its card are one dark stretch;
+        //   fails_when=the light goes with the card that was answered, or the page that came waits for its card;
+        //   seam=the opacity on the check's clock; no_claim=the display's frames (the VM's video)
+        report.test("W334", "from 次へ to the card for the next page the screen stays dark") { expect in
+            // Arrange
+            pageCard("page-8")
+            let shown = dimmingShows()
+            var seen: [Double] = []
+            func look() { hud.refresh(); spin(0.07); seen.append(dimming.goal * dimming.opacity) }
+            // Act
+            hud.answerAsk("ok"); look()
+            clock.now += 1; look()
+            explainPage(4); look()
+            clock.now += 40; look()
+            pageCard("page-9"); look()
+            // Assert
+            expect.equal([shown] + seen.map { $0 == 1 }, [true, true, true, true, true, true], "dark: the card, 次へ, 1 s later, page 4, 40 s later, its card")
+            hud.answerAsk("ok"); look()
+            explainPage(4); look()
+            clock.now += 40; look()
+            expect.equal(seen.suffix(3).map { $0 == 1 }, [true, true, true], "dark: 次へ, page 4 rewritten in place, 40 s later")
+            Session.stop(true); hud.refresh(); Session.stop(false)
+            expect.equal(dimmingShows(), false, "Dimming after a Stop that was taken back, with no card")
+            pageCard("page-10")
+            _ = dimmingShows()
+            hud.answerAsk("ok"); hud.refresh()
+            clock.now += 1.6
+            expect.equal(dimmingShows(), false, "次へ with no page to come: Dimming 1.6 s later")
         }
     }
 }

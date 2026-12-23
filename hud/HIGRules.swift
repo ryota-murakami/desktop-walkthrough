@@ -1222,9 +1222,11 @@ enum AskStageRule {
     ///
     /// @param noteOpen - True while the Note panel is on screen (on any desktop).
     /// @param pageOpen - True while the Explainer is on screen (on any desktop).
-    /// @returns The Note before the page; nil while neither is open: the question then stands alone and
-    ///   appears where the user is looking.
-    static func stage(noteOpen: Bool, pageOpen: Bool) -> Stage? {
+    /// @param isForPage - True for a reading card that `dw` wrote for the page: an answer's Note can still be open then.
+    /// @returns The Note before the page, unless the card is for the page; nil while neither is open: the question then
+    ///   stands alone and appears where the user is looking.
+    static func stage(noteOpen: Bool, pageOpen: Bool, isForPage: Bool = false) -> Stage? {
+        if isForPage, pageOpen { return .page }
         if noteOpen { return .note }
         if pageOpen { return .page }
         return nil

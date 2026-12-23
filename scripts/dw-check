@@ -24553,6 +24553,145 @@ else
 fi
 fi
 
+if section "A card for the page, and a text that names no place (issue 243)"; then
+lit_home="$scratch/lit"
+mkdir -p "$lit_home/bridge" "$lit_home/explain/pages" "$lit_home/explain/kept"
+printf '%s\n' "$$" > "$lit_home/hud.pid"
+printf '%s\n' "$(date +%s)" > "$lit_home/hud.alive"
+# What the agent showed, as dw and the HUD leave it on file: "page" (dated 12:00), "aside" (the HUD: the agent turned to an
+# app), "back", "hide" and "show" (asked, and not read yet), "open" (a card that waits), "off" (the switch), "note" (FILE's fields, dated 12:05),
+# "older" (a kept Note of 11:00) and "kept" (one 5 ms after the page). Each word on its own
+lit_shows() {
+  rm -rf "$lit_home/explain/pages" "$lit_home/explain/kept" "$lit_home/explain/note"*.json "$lit_home/explain/aside" \
+    "$lit_home/explain/visibility-request" "$lit_home/settings.json" "$lit_home/ask.json" "$lit_home/ask-waiter"
+  mkdir -p "$lit_home/explain/pages" "$lit_home/explain/kept"
+  local word
+  for word in "$@"; do
+    case "$word" in
+      page) echo '# カートの合計' > "$lit_home/explain/pages/001.md"; touch -t 202612231200 "$lit_home/explain/pages/001.md" ;;
+      aside) : > "$lit_home/explain/aside" ;;
+      back|hide|show) printf '%s' "$word" > "$lit_home/explain/visibility-request" ;;
+      open) echo '{"id":"open","text":"前のカード","read":true}' > "$lit_home/ask.json" ;;
+      off) echo '{"explain.dimming": 0}' > "$lit_home/settings.json" ;;
+      note:*) printf '{"id":"n","seq":2,"code":"-",%s}' "${word#note:}" > "$lit_home/explain/note.json"
+        echo '{"id":"n"}' > "$lit_home/explain/note-shown.json"; touch -t 202612231205 "$lit_home/explain/note.json" ;;
+      older) echo '{"id":"k","seq":1,"anchor":[1,2,3,4]}' > "$lit_home/explain/kept/k.json"
+        echo '{"id":"k"}' > "$lit_home/explain/kept/k-shown.json"; touch -t 202612231100 "$lit_home/explain/kept/k.json" ;;
+      kept) echo '{"id":"k","seq":1,"anchor":[1,2,3,4]}' > "$lit_home/explain/kept/k.json"
+        echo '{"id":"k"}' > "$lit_home/explain/kept/k-shown.json"
+        perl -MTime::HiRes=stat,utime -e 'my $t = (stat $ARGV[0])[9] + 0.005; utime $t, $t, $ARGV[1]' \
+          "$lit_home/explain/pages/001.md" "$lit_home/explain/kept/k.json" ;;
+    esac
+  done
+}
+# The card dw writes for ARGS: whether it is for the page, its anchor, how many lines say that nothing is dark, and
+# whether they name dw explain --show
+lit_card() {
+  local pid page
+  rm -f "$lit_home/bridge/ask-started"
+  DW_HOME="$lit_home" CLAUDE_CODE_SESSION_ID=lit-session DW_ASK_WAIT=8 scripts/dw "$@" > "$lit_home/card.out" 2>&1 &
+  pid=$!
+  # dw notes for the Bridge that the wait began, once the card is out and the line is said
+  for _ in $(seq 1 300); do [ -s "$lit_home/bridge/ask-started" ] && break; sleep 0.02; done
+  [ -s "$lit_home/bridge/ask-started" ] || printf 'no wait began: %s ' "$(cat "$lit_home/card.out")"
+  page=$(jq -c '[.page, .anchor]' "$lit_home/ask.json" 2>/dev/null)
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  printf '%s %s %s' "$page" "$(grep -c 'nothing is dark around this card' "$lit_home/card.out")" "$(grep -c 'explain --show' "$lit_home/card.out")"
+}
+
+# Value: protects=issue 243: a reading card is for the page when the page is what the agent showed last, and only then: the
+#   HUD brings the Explainer over the user's app and darkens the rest for such a card; and the agent hears of a place it
+#   forgot, once, and of nothing else; fails_when=a card after a Note, dw explain --back or a demonstration brings the page
+#   over what it explains, an older kept Note holds the page back, a question counts, or the line comes beside a page, beside
+#   a Note with a place or with the switch off; seam=the files of a HUD that is alive and answers nothing;
+#   no_claim=what the HUD does with "page" (W330, W332), and who writes explain/aside (W333)
+lit_wrong=""
+while IFS='|' read -r shown words expected; do
+  # shellcheck disable=SC2086 # the words of the row
+  lit_shows $shown
+  # shellcheck disable=SC2086
+  got=$(lit_card $words)
+  [ "$got" = "$expected" ] || lit_wrong="$lit_wrong [$shown: dw $words gave $got, expected $expected]"
+done <<'ROWS'
+page|wait-user --read 読んでください|[true,null] 0 0
+page older|wait-user --read 読んでください|[true,null] 0 0
+page off|wait-user --read 読んでください|[true,null] 0 0
+page aside|wait-user --read 読んでください|[null,null] 1 1
+page back|wait-user --read 読んでください|[null,null] 1 1
+page hide|wait-user --read 読んでください|[null,null] 1 1
+page note:"anchor":[1,2,3,4]|wait-user --read 読んでください|[null,null] 0 0
+page aside show|wait-user --read 読んでください|[true,null] 0 0
+page note:"anchor":null|wait-user --read 読んでください|[null,null] 1 0
+page kept|wait-user --read 読んでください|[null,null] 0 0
+page note:"anchor":null,"noAnchor":true|wait-user --read 読んでください|[null,null] 0 0
+page aside open|wait-user --wait --read|[null,null] 0 0
+page|wait-user --read 読んでください --no-anchor|[null,null] 0 0
+page|wait-user --read 読んでください --anchor 1,2,3,4|[null,[1,2,3,4]] 0 0
+page|ask 続けますか|[null,null] 0 0
+page|wait-user ログインしてください|[null,null] 0 0
+older|wait-user --read 読んでください|[null,null] 0 0
+|wait-user --read 読んでください|[null,null] 1 0
+|wait-user --read 読んでください --no-anchor|[null,null] 0 0
+off|wait-user --read 読んでください|[null,null] 0 0
+ROWS
+if [ -z "$lit_wrong" ]; then
+  pass "a reading card is for the page when the page was shown last, and dw says in one line when nothing will be dark"
+else
+  fail "what a card without --anchor stands beside:$lit_wrong"
+fi
+
+# Value: protects=issue 243: dw note says the same of a Note without a place, keeps that it needs none for the card beside
+#   it, and stays silent beside a page; and a card after a Note with a place brings no page over that place, also once the
+#   user has closed the Note; fails_when=the line comes with --no-anchor, --anchor, beside a page or while a card
+#   for a page is open, or "noAnchor" is not on file; seam=dw's own cmd_note, the HUD's frame reported by hud_shows_notes;
+#   no_claim=the Note with --code, whose place dw reads itself
+# Arrange
+lit_note() { # ARGS…: status, lines that say nothing is dark, noAnchor on file, whether the next card is about an app
+  notes_fresh
+  [ -z "${lit_page:-}" ] || { mkdir -p "$DW_HOME/explain/pages"; echo '# ページ' > "$DW_HOME/explain/pages/001.md"; }
+  rm -f "$DW_HOME/ask.json"; [ -z "${lit_open:-}" ] || printf '{"id":"c","page":true}' > "$DW_HOME/ask.json"
+  in_dw hud_shows_notes cmd_note "$@"
+  printf '%s:%s:%s:%s ' "$code" "$(grep -c 'nothing is dark around this Note' <<< "$out")" "$(jq -r '.noAnchor' "$DW_HOME/explain/note.json")" \
+    "$([ -e "$DW_HOME/explain/aside" ] && echo aside || echo -)"
+}
+# Act
+lit_notes="$(lit_note 'この行です')$(lit_note 'この行です' --anchor 1,2,3,4)$(lit_note '用意しています' --no-anchor)$(lit_page=1 lit_note '用意しています')$(lit_open=1 lit_note '用意しています')"
+rm -f "$DW_HOME/ask.json"
+# Assert
+if [ "$lit_notes" = "0:1:null:- 0:0:null:aside 0:0:true:- 0:0:null:- 0:0:null:- " ]; then
+  pass "dw note says when it names no place: not with --anchor or --no-anchor, nor beside a page; one with a place turns the next card to the app"
+else
+  fail "dw note without a place, with --anchor, with --no-anchor, beside a page, beside a card for a page: $lit_notes"
+fi
+
+# Value: protects=issue 243: --no-anchor beside a place is a mistake the agent hears of before anything shows, also for a
+#   prepared Note; fails_when=one of the two wins silently, a question takes --no-anchor, or the open card is written over;
+#   no_claim=none beyond protects
+# Arrange
+lit_shows page
+printf '{"id":"open","text":"前のカード","read":true}\n' > "$lit_home/ask.json"
+lit_refused=""
+# Act
+while IFS='|' read -r words said; do
+  # shellcheck disable=SC2086
+  DW_HOME="$lit_home" DW_ASK_WAIT=1 scripts/dw $words > "$lit_home/refused.out" 2>&1; status=$?
+  [ "$status" != 0 ] && grep -q -- "$said" "$lit_home/refused.out" || lit_refused="$lit_refused [dw $words: $status $(cat "$lit_home/refused.out")]"
+done <<'ROWS'
+wait-user --read x --no-anchor --anchor 1,2,3,4|leave out --anchor, or leave out --no-anchor
+ask x --no-anchor|--no-anchor goes with --read
+wait-user --wait --no-anchor|--no-anchor goes with --read
+wait-user --wait --read --no-anchor|--no-anchor goes with --read
+note x --no-anchor --anchor 1,2,3,4|leave out --anchor and --code
+wait-user --read x --then note x --no-anchor --anchor 1,2,3,4|leave out --anchor and --code
+ROWS
+# Assert
+if [ -z "$lit_refused" ] && [ "$(jq -r .text "$lit_home/ask.json")" = "前のカード" ]; then
+  pass "--no-anchor with a place, or on a card that is not a new one to read, is refused, and the open card stays"
+else
+  fail "--no-anchor with a place:$lit_refused, the card: $(cat "$lit_home/ask.json")"
+fi
+fi
+
 if section "The real-pointer preview check's guards (hud-preview-pointer-check)"; then
 # Value: protects=scripts/hud-preview-pointer-check refuses immediately (S0, exit 1) while a live walkthrough
 #   HUD runs without building or moving the pointer, ignores a malformed hud.pid and reports S2 (or N2 away
