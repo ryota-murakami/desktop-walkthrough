@@ -151,25 +151,20 @@ final class Dimming {
         if ended { aim(0) }
     }
 
-    /// Whether a process is an app with a place in the Dock. Its windows are read by the user; a helper's full-screen
-    /// see-through window (the pointer Cua Driver draws) covers nothing.
-    private static var ordinaryApps: [pid_t: Bool] = [:]
-
     /// Ordinary windows of other apps on the active Space, front to back, in Cocoa's coordinates; nil when the window
-    /// server gives no list.
+    /// server gives no list. Of apps with a place in the Dock only: a helper's full-screen see-through window (the pointer
+    /// Cua Driver draws) covers nothing.
     static func readWindows() -> [DimmingWindow]? {
         guard let primary = NSScreen.main,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let apps = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
         let me = ProcessInfo.processInfo.processIdentifier
         return list.compactMap { info in
             guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owner != me,
+                  let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owner != me, apps.contains(owner),
                   let number = (info[kCGWindowNumber as String] as? NSNumber)?.intValue,
                   let dict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
-            let isOrdinary = ordinaryApps[owner] ?? (NSRunningApplication(processIdentifier: owner)?.activationPolicy == .regular)
-            ordinaryApps[owner] = isOrdinary
-            guard isOrdinary else { return nil }
             return DimmingWindow(number: number, frame: NSRect(x: bounds.minX, y: primary.frame.height - bounds.maxY,
                                                                width: bounds.width, height: bounds.height))
         }
@@ -211,11 +206,17 @@ extension HUD {
         }
         let next = dimming.tracker.newest(of: DimmingRule.explanations(card: askInSight ? (askID, askAnchor) : nil,
                                                                        note: explainedNote(), on: screen.frame))
-        // The windows are read only while they can change something. Without a list nothing is known: all stays as it is
+        // The windows are read only while they can change something
+        let isNew = next != dimming.tracker.explanation
         if next == nil {
             dimming.tracker.look(at: nil, windows: [])
-        } else if allowed, next != dimming.tracker.explanation || dimming.tracker.needsWindows, let windows = dimming.windows() {
-            dimming.tracker.look(at: next, windows: windows)
+        } else if allowed, isNew || dimming.tracker.needsWindows {
+            if let windows = dimming.windows() {
+                dimming.tracker.look(at: next, windows: windows)
+            } else if isNew {
+                // No list this time: the place of the explanation before is lit no longer, and the next tick looks again
+                dimming.tracker.look(at: nil, windows: [])
+            }
         }
         dimming.listen(allowed && dimming.tracker.needsWindows)
         if allowed, dimming.tracker.shown?.intersects(screen.frame) == true { showDimming(on: screen) } else { dimming.hide() }
@@ -236,9 +237,11 @@ extension HUD {
     }
 
     /// Follow the HUD's own surfaces between two refresh ticks: a Note being dragged, a Code preview that opens or goes.
-    /// Called by the fast timer; it does nothing unless Dimming shows.
+    /// Called by the fast timer; it does nothing unless Dimming shows on the Space the user looks at. Only the refresh tick,
+    /// which knows whether the explanation is on this Space, brings the layer to one.
     func followSurfacesWithDimming() {
-        guard dimming.goal == 1, dimming.tracker.shown != nil, let screen = NSScreen.main else { return }
+        guard dimming.goal == 1, let panel = dimming.panel, panel.isVisible, panel.isOnActiveSpace,
+              let screen = NSScreen.main else { return }
         showDimming(on: screen)
     }
 

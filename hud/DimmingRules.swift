@@ -91,9 +91,9 @@ struct DimmingTracker {
     /// @param present - What {@link DimmingRule.explanations} found.
     mutating func newest(of present: [DimmingExplanation]) -> DimmingExplanation? {
         arrived += present.map(\.id).filter { !arrived.contains($0) }
-        // A walkthrough shows hundreds of Notes and cards, one after the other
-        if arrived.count > 60 {
-            arrived.removeFirst(30)
+        // A long walkthrough shows hundreds of Notes and cards, and a kept Note can be opened again at its end
+        if arrived.count > 2000 {
+            arrived.removeFirst(1000)
             homes = homes.filter { arrived.contains($0.key.id) }
             ended.formIntersection(arrived)
         }
@@ -115,7 +115,7 @@ struct DimmingTracker {
         guard let window else {
             // Nothing of an app lay there (the desktop): the place cannot move, but a window can come over it
             place = front(at: next.target, in: windows) == nil ? next.target : nil
-            covers = windows.map(\.frame).filter { $0.intersects(next.target) }
+            covers = windows.map(\.frame).filter { $0.intersects(lit(next.target)) }
             return
         }
         guard let index = windows.firstIndex(where: { $0.number == window.number }), windows[index].frame.size == window.frame.size else {
@@ -126,8 +126,11 @@ struct DimmingTracker {
         let moved = next.target.offsetBy(dx: now.minX - window.frame.minX, dy: now.minY - window.frame.minY)
         // Another window came over its middle: the user reads that one
         place = front(at: moved, in: windows)?.number == window.number ? moved : nil
-        covers = windows[..<index].map(\.frame).filter { $0.intersects(moved) }
+        covers = windows[..<index].map(\.frame).filter { $0.intersects(lit(moved)) }
     }
+
+    /// The bright place of a target: a window right beside the target lies over its margin.
+    private func lit(_ target: NSRect) -> NSRect { target.insetBy(dx: -DimmingRule.margin, dy: -DimmingRule.margin) }
 
     /// The user opened this Note's folded row: it explains again, also when a click had ended it.
     mutating func begin(note id: String) {

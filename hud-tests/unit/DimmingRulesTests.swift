@@ -46,6 +46,8 @@ func dimmingRuleTests(_ report: TestReport) {
         expect.equal(tracker.newest(of: [card]), card, "the Note closed")
         expect.equal(tracker.newest(of: []), nil, "both gone")
         expect.equal(tracker.newest(of: [lines, card]), lines, "both back, as after hiding the HUD: the one that came last")
+        var fresh = DimmingTracker()
+        expect.equal(fresh.newest(of: [lines, card]), card, "both for the first time at once: the card")
         tracker.begin(note: "3")
         expect.equal(tracker.newest(of: [lines, card]), lines, "the Note's row opened again")
     }
@@ -87,6 +89,9 @@ func dimmingRuleTests(_ report: TestReport) {
         tracker.look(at: lines, windows: [palette, editor, browser])
         expect.equal(tracker.shown, lines.target, "its middle is in sight")
         expect.equal(tracker.covers, [palette.frame], "what lies over it: the palette, not the browser behind the editor")
+        let beside = DimmingWindow(number: 14, frame: NSRect(x: lines.target.maxX + 2, y: 300, width: 100, height: 300))
+        tracker.look(at: lines, windows: [beside, editor])
+        expect.equal(tracker.covers, [beside.frame], "a window 2 pt beside the target lies over its margin")
         let icon = DimmingExplanation(id: "card a", target: NSRect(x: 5, y: 5, width: 40, height: 40))
         tracker.look(at: icon, windows: [editor])
         tracker.look(at: icon, windows: [DimmingWindow(number: 13, frame: NSRect(x: 0, y: 0, width: 500, height: 500)), editor])
