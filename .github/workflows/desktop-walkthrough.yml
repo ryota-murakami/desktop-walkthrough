@@ -63,7 +63,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -S warning --extended-analysis=false scripts/sections scripts/dw-check
-          shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench scripts/hud-library scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
+          shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench scripts/hud-library scripts/gui-lock scripts/qa-vm scripts/plugin-version scripts/plugin-update scripts/plugin-check
 
       # What is merged into main arrives under a new version (issue 223). Without the claude CLI the cases of the installed
       # plugin are skipped here: scripts/check runs them on the Mac
@@ -134,7 +134,7 @@ jobs:
       # macOS ships bash 3.2: the scripts must parse there
       - name: The scripts parse under /bin/bash
         if: matrix.part == 1
-        run: for script in dw dw-check check at-once sections typecheck-hooks hud-golden handout-check hud-unit hud-library hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check gui-lock plugin-version plugin-update plugin-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        run: for script in dw dw-check check at-once sections typecheck-hooks hud-golden handout-check hud-unit hud-library hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check gui-lock qa-vm plugin-version plugin-update plugin-check; do /bin/bash -n "scripts/$script" || exit 1; done
 
       # The rules of the screen border, the acting label and the code preview, and the label drawn off
       # screen (the U and V tests)

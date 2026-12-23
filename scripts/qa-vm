@@ -1,0 +1,278 @@
+#!/bin/bash
+# qa-vm — the macOS VM for the checks that need a screen: made, used and cleaned up by one command (issue 263).
+#
+# Why it exists: a check that draws windows never runs on the user's screen. The VM it runs in was made by hand from
+# memory, and when it was deleted on 2026-12-24 more than 500 folders of old checks were in it.
+# Run on this Mac, by whoever needs a screen for a check. It uses the VM dw-ui-check alone and starts, stops and deletes
+# no other one. macOS runs two macOS VMs at a time at most.
+#
+# Usage: scripts/qa-vm up                              make the VM or wake it, and bring its display and tools up to date
+#        scripts/qa-vm run <commit> [--keep] -- <command> [<argument>...]
+#                                                     run the command in the VM, in a copy of that commit, and end with its
+#                                                     status. What it writes into out/ comes to this Mac (the last line says
+#                                                     where). The copy goes with the run; --keep leaves it in the VM.
+#                                                     Another run is waited for
+#        scripts/qa-vm status                          what the VM is, has and still holds. Changes and wakes nothing
+#        scripts/qa-vm down                            take every copy away and stop the VM
+#        scripts/qa-vm rm --yes                        delete the VM. Without --yes: say what goes
+#        scripts/qa-vm -h | --help                     this text
+# Exit: 0 done; 1 it could not be done, and the last lines say why; 2 usage, and rm without --yes; 3 up needs a hand: the
+#       last lines say which. run ends with the command's own status, or 125 when the command could not be run
+set -u
+name=dw-ui-check
+vm="local:$name"
+image=ghcr.io/trycua/macos:26
+cpus=6
+memory=12GB
+# The image has 1024x768, too low for the preview check (its W19 wants 20 rows in view)
+display=1728x1117
+# What the checks run in the VM beside what the image has (swiftc, jq, git, Google Chrome)
+node_version=22.24.0
+node_sha256=3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b
+pnpm_version=12.21.0
+agent_desktop_version=1.4.1
+
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+# How a run says that it did not come to its command
+failed=1
+die() { printf 'qa-vm: %s\n' "$1" >&2; exit "${2:-$failed}"; }
+misused() { echo "qa-vm: $1" >&2; usage >&2; exit 2; }
+# The lock's descriptor (hold_vm) stays out of cua: a daemon it starts would hold the lock for good
+vm_tool() { cua sb "$@" 9>&-; }
+
+# What Claude Code's user sees of a VM: running, stopped, or nothing when there is none of NAME
+state_of() { vm_tool ls --local --json --no-size | jq -r --arg name "$1" '.[] | select(.name == $name) | .state'; }
+
+# One qa-vm at a time works in the VM: two checks on one screen spoil each other. Called by every command but status
+hold_vm() {
+  mkdir -p "$HOME/.lume" && exec 9>> "$HOME/.lume/$name.lock" || die "the lock $HOME/.lume/$name.lock cannot be opened"
+  perl -MFcntl=:flock -e '
+    open(my $held, ">&=", 9) or exit 1;
+    flock($held, LOCK_EX | LOCK_NB) and exit 0;
+    print STDERR "qa-vm: another run is on in the VM: waiting for its end\n";
+    flock($held, LOCK_EX) or exit 1' || die "the lock $HOME/.lume/$name.lock cannot be held"
+}
+
+# macOS runs two macOS VMs at most: a third one does not start. The others are somebody's work, so their names are said
+# and nothing is stopped
+room_for_one() {
+  local others
+  others=$(vm_tool ls --local --json --no-size |
+    jq -r --arg name "$name" '[.[] | select(.runtime == "lume" and .state == "running" and .name != $name) | .name] | select(length > 1) | join(", ")')
+  [ -z "$others" ] || die "two macOS VMs run already ($others), and macOS runs no third one. Stop one that is not in use, then run this again"
+}
+
+# Run the part PART of the script below inside the VM, with the arguments after it. Its output comes as it is written
+guest() { vm_tool exec -i "$vm" -- /bin/bash -s -- "$@" < <(guest_script); }
+guest_script() {
+  cat << 'GUEST'
+set -u
+tools="$HOME/qa-tools"
+runs="$HOME/qa"
+export PATH="$tools/bin:$PATH"
+part="$1"
+shift
+
+# The ids of the processes that the run ID started and that are still there, a HUD that left its process group too: each
+# has the run's name in its environment. awk gets it in no word of its own that reads the same
+processes_of() { ps -axww -E -o pid=,command= | MARK="QA_VM_RUN=$1" awk '{ for (i = 2; i <= NF; i++) if ($i == ENVIRON["MARK"]) { print $1; next } }'; }
+
+# End what the run ID left behind and take its folder away
+clean() {
+  local signal pids
+  for signal in TERM KILL; do
+    pids=$(processes_of "$1")
+    [ -n "$pids" ] || break
+    # shellcheck disable=SC2086 # one word per process
+    kill "-$signal" $pids 2> /dev/null
+    sleep 1
+  done
+  rm -rf "${runs:?}/$1"
+}
+
+# The copies of runs that were cut off from this Mac: nothing runs in them any more, and nobody asked to keep them
+sweep() {
+  local folder
+  for folder in "$runs"/*/; do
+    [ -d "$folder" ] || continue
+    folder=$(basename "$folder")
+    if [ ! -e "$runs/$folder/.keep" ] && [ -z "$(processes_of "$folder")" ]; then rm -rf "${runs:?}/$folder"; fi
+  done
+}
+
+version_of() { "$tools/bin/$1" --version 2> /dev/null | sed -E 's/^(v|agent-desktop )//'; }
+granted() { agent-desktop permissions 2> /dev/null | jq -r --arg name "$1" '.data[$name].state // "unknown"'; }
+
+case "$part" in
+  setup)
+    display="$1" node="$2" node_sha256="$3" pnpm="$4" agent_desktop="$5"
+    for program in swiftc jq git "/Applications/Google Chrome.app"; do
+      command -v "$program" > /dev/null || [ -e "$program" ] || { echo "qa-vm: the image has no $program any more: take another image" >&2; exit 1; }
+    done
+    # Heard on this Mac, whoever sleeps beside it. The VM forgets it at a restart
+    osascript -e 'set volume output muted true'
+    [ "$(osascript -e 'output muted of (get volume settings)')" = true ] || { echo "qa-vm: the VM's sound could not be muted" >&2; exit 1; }
+    mkdir -p "$tools" ~/.config/desktop-walkthrough
+    # scripts/dw-bench runs its sessions only on a Mac with this mark
+    touch ~/.config/desktop-walkthrough/screen-checks-here
+    if [ ! -x "$tools/display" ]; then
+      cat > "$tools/display.swift" << 'SWIFT'
+import CoreGraphics
+let screen = CGMainDisplayID()
+let wanted = CommandLine.arguments.dropFirst().compactMap(Int.init)
+if wanted.count == 2, let modes = CGDisplayCopyAllDisplayModes(screen, nil) as? [CGDisplayMode],
+   let mode = modes.first(where: { $0.width == wanted[0] && $0.height == wanted[1] }) {
+  var change: CGDisplayConfigRef?
+  CGBeginDisplayConfiguration(&change)
+  CGConfigureDisplayWithDisplayMode(change, screen, mode, nil)
+  CGCompleteDisplayConfiguration(change, .permanently)
+}
+print("\(CGDisplayPixelsWide(screen))x\(CGDisplayPixelsHigh(screen))")
+SWIFT
+      swiftc "$tools/display.swift" -o "$tools/display" || exit 1
+    fi
+    if [ "$("$tools/display")" != "$display" ] && [ "$("$tools/display" "${display%x*}" "${display#*x}")" != "$display" ]; then
+      echo "qa-vm: the VM's display does not take $display" >&2
+      exit 1
+    fi
+    if [ "$(version_of node)" != "$node" ]; then
+      echo "installing Node $node"
+      curl -sSfL "https://nodejs.org/dist/v$node/node-v$node-darwin-arm64.tar.gz" -o "$tools/node.tgz" &&
+        echo "$node_sha256  $tools/node.tgz" | shasum -a 256 -c - > /dev/null &&
+        tar -xzf "$tools/node.tgz" --strip-components 1 -C "$tools" && rm "$tools/node.tgz" || { echo "qa-vm: Node $node could not be installed" >&2; exit 1; }
+    fi
+    missing=()
+    [ "$(version_of pnpm)" = "$pnpm" ] || missing+=("pnpm@$pnpm")
+    [ "$(version_of agent-desktop)" = "$agent_desktop" ] || missing+=("agent-desktop@$agent_desktop")
+    if [ "${#missing[@]}" -gt 0 ]; then
+      echo "installing ${missing[*]}"
+      npm install -g --silent "${missing[@]}" || { echo "qa-vm: ${missing[*]} could not be installed" >&2; exit 1; }
+    fi
+    sweep
+    # Both came with the image on 2026-12-24: every command runs under Cua Spacesd.app, which has them
+    for permission in accessibility screen_recording; do
+      [ "$(granted "$permission")" = granted ] || {
+        echo "qa-vm: agent-desktop has no permission for $permission in the VM. By hand: cua sb view $1, then System Settings -> Privacy & Security, turn Cua Spacesd on there, and run scripts/qa-vm up again" >&2
+        exit 3
+      }
+    done ;;
+  run)
+    id="$1" archive="$2"
+    shift 2
+    sweep
+    mkdir -p "$runs/$id/out" && tar -xzf "$archive" -C "$runs/$id" && rm "$archive" && cd "$runs/$id" || exit 125
+    export QA_VM_RUN="$id"
+    # Its standard input is this script otherwise
+    "$@" < /dev/null
+    exit $? ;;
+  out) cd "$runs/$1/out" && tar -cf - . ;;
+  keep) touch "$runs/$1/.keep" ;;
+  clean) clean "$1" ;;
+  empty) for folder in "$runs"/*/; do [ ! -d "$folder" ] || clean "$(basename "$folder")"; done; rm -rf "$runs" ;;
+  status)
+    echo "display:  $([ -x "$tools/display" ] && "$tools/display" || echo 'not set up')"
+    echo "sound:    $([ "$(osascript -e 'output muted of (get volume settings)')" = true ] && echo muted || echo ON)"
+    for program in node pnpm agent-desktop; do printf '%-9s %s\n' "$program:" "$(version_of "$program" | grep . || echo missing)"; done
+    echo "Claude:   $(command -v claude > /dev/null && claude auth status 2> /dev/null | jq -r 'if .loggedIn then "signed in" else "not signed in" end' || echo 'not signed in')"
+    echo "copies:   $(ls "$runs" 2> /dev/null | paste -sd ' ' - | grep . || echo none)" ;;
+esac
+GUEST
+}
+
+# Make the VM or wake it, and bring its display and tools up to date. The same result however often it runs
+bring_up() {
+  local config="$HOME/.lume/$name/config.json" part
+  case "$(state_of "$name")" in
+    running) ;;
+    "")
+      room_for_one
+      echo "making the VM $name from $image"
+      vm_tool create "$image" --on local --name "$name" --cpu "$cpus" --memory "$memory" > /dev/null || die "the VM could not be made (the reason is above)" ;;
+    *)
+      room_for_one
+      vm_tool resume "$vm" > /dev/null || die "the VM did not wake (the reason is above)" ;;
+  esac
+  # The VM reads its largest display from this file at its start alone
+  if [ "$(jq -r .display "$config")" != "$display" ]; then
+    vm_tool suspend "$vm" > /dev/null || die "the VM could not be stopped to get its display (the reason is above)"
+    part=$(jq --arg display "$display" '.display = $display' "$config") && printf '%s\n' "$part" > "$config" || die "$config could not be written"
+    vm_tool resume "$vm" > /dev/null || die "the VM did not wake (the reason is above)"
+  fi
+  guest setup "$display" "$node_version" "$node_sha256" "$pnpm_version" "$agent_desktop_version"
+}
+
+command="${1:-}"
+[ "$#" = 0 ] || shift
+case "$command" in
+  -h | --help) usage; exit 0 ;;
+  up | status | down) [ "$#" = 0 ] || misused "$command takes no argument: $1" ;;
+  rm) [ "$#" = 0 ] || [ "$*" = --yes ] || misused "rm takes --yes alone: $*" ;;
+  run)
+    commit="${1:-}" keep=""
+    [ "$#" = 0 ] || shift
+    if [ "${1:-}" = --keep ]; then keep=1; shift; fi
+    [ -n "$commit" ] && [ "${1:-}" = -- ] && [ "$#" -gt 1 ] || misused "run takes a commit, -- and a command"
+    shift ;;
+  "") misused "a command is missing" ;;
+  *) misused "unknown command: $command" ;;
+esac
+for program in cua jq perl git; do command -v "$program" > /dev/null || die "$program is not on this Mac's PATH"; done
+cd "$(dirname "$0")/.." || exit 1
+
+case "$command" in
+  up)
+    hold_vm
+    bring_up || exit $?
+    echo "$name is up: display $display, sound muted, Node $node_version, pnpm $pnpm_version, agent-desktop $agent_desktop_version" ;;
+  status)
+    state=$(state_of "$name")
+    echo "VM:       $name $([ -n "$state" ] && { [ "$state" = running ] && echo running || echo stopped; } || echo 'is not there: scripts/qa-vm up makes it')"
+    [ "$state" != running ] || guest status ;;
+  down)
+    hold_vm
+    [ "$(state_of "$name")" = running ] || { echo "$name does not run"; exit 0; }
+    guest empty && vm_tool suspend "$vm" > /dev/null || die "the VM could not be cleaned and stopped (the reason is above)"
+    echo "$name is empty and stopped" ;;
+  rm)
+    [ -n "$(state_of "$name")" ] || { echo "there is no VM $name"; exit 0; }
+    if [ "${1:-}" != --yes ]; then
+      echo "qa-vm: this deletes the VM $name with everything in it: its tools, its copies, and a Claude Code sign-in when somebody made one (scripts/qa-vm status shows them). To do it: scripts/qa-vm rm --yes" >&2
+      exit 2
+    fi
+    hold_vm
+    vm_tool rm "$vm" --force || die "the VM could not be deleted (the reason is above)" ;;
+  run)
+    failed=125
+    sha=$(git rev-parse --verify --quiet "$commit^{commit}") || die "there is no commit $commit"
+    # Beside the main checkout, which stays when a worktree goes
+    results="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/tmp/qa"
+    mkdir -p "$results" || die "$results could not be made"
+    hold_vm
+    bring_up || exit 125
+    number=1
+    until mkdir "$results/${sha:0:8}-$number" 2> /dev/null; do number=$((number + 1)); done
+    id="${sha:0:8}-$number" child="" stopped=""
+    archive="$results/$id/copy.tgz"
+    # The commit itself: nothing of the checkout that is not committed goes in
+    git archive --format=tar.gz "$sha" > "$archive" && vm_tool cp "$archive" "$vm:/tmp/$id.tgz" > /dev/null || die "the copy of $commit did not get into the VM"
+    rm "$archive"
+    began=$SECONDS
+    # In the background, so that a signal is taken at once. Its end on this side ends the command in the VM alone, and
+    # clean ends what it started
+    trap 'stopped=130; kill "$child" 2> /dev/null' INT
+    trap 'stopped=143; kill "$child" 2> /dev/null' TERM HUP
+    ( exec cua sb exec -i "$vm" -- /bin/bash -s -- run "$id" "/tmp/$id.tgz" "$@" < <(guest_script) 9>&- ) &
+    child=$!
+    wait "$child"
+    status=$?
+    # A signal ends the wait before the command is gone
+    wait "$child" 2> /dev/null
+    trap '' INT TERM HUP
+    status=${stopped:-$status}
+    guest out "$id" < /dev/null | tar -xf - -C "$results/$id" 2> /dev/null
+    if [ -n "$keep" ] && [ -z "$stopped" ]; then guest keep "$id"; else guest clean "$id"; fi ||
+      echo "qa-vm: the copy ~/qa/$id could not be taken out of the VM: the next run or up does it" >&2
+    printf 'commit: %s\ncommand: %s\nstatus: %s\nseconds: %s\n' "$sha" "$*" "$status" "$((SECONDS - began))" > "$results/$id/run.txt"
+    echo "qa-vm: status $status after $((SECONDS - began)) s, in $results/$id${keep:+ (the copy stays in the VM: ~/qa/$id)}" >&2
+    exit "$status" ;;
+esac

@@ -30447,5 +30447,161 @@ debug_ends
 fi
 fi
 
+# == scripts/qa-vm: the VM for the checks that need a screen
+if section "scripts/qa-vm: the VM for the checks that need a screen (issue 263)"; then
+
+# A Mac of the cases' own: a home, a repository whose one commit holds scripts/qa-vm and a file, and a cua that keeps the
+# VMs in a file, writes each call down and runs what it is given for the guest in a folder of this Mac. The guest's
+# programs are stand-ins: nothing here is muted, installed or put on a screen
+qa_home="$scratch/qa-home"
+qa_repo="$scratch/qa-repo"
+qa_guest="$scratch/qa-guest"
+mkdir -p "$qa_home/.lume/dw-ui-check" "$qa_repo/scripts" "$qa_guest/bin" "$qa_guest/home" "$scratch/qa-bin"
+cp scripts/qa-vm "$qa_repo/scripts/"
+echo committed > "$qa_repo/file"
+echo .claude/ > "$qa_repo/.gitignore"
+git -C "$qa_repo" init -q && git -C "$qa_repo" add -A && git -C "$qa_repo" -c user.name=x -c user.email=x@example.invalid commit -qm one
+cat > "$scratch/qa-bin/cua" << STANDIN
+#!/bin/bash
+vms="$scratch/qa-vms.json" config="$qa_home/.lume/dw-ui-check/config.json"
+echo "\$*" >> "$scratch/qa-calls"
+state() { jq --arg name "\${1#local:}" --arg state "\$2" 'map(if .name == \$name then .state = \$state else . end)' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms"; }
+shift
+case "\$1" in
+  ls) cat "\$vms" ;;
+  create)
+    jq '. + [{name: "dw-ui-check", runtime: "lume", state: "running"}]' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms"
+    echo '{"display": "1024x768"}' > "\$config" ;;
+  suspend) state "\$2" stopped ;;
+  resume) state "\$2" running ;;
+  rm) jq --arg name "\${2#local:}" 'map(select(.name != \$name))' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms" ;;
+  cp) cp "\$2" "\${3#local:dw-ui-check:}" ;;
+  exec) shift 4; exec env -i HOME="$qa_guest/home" PATH="$qa_guest/bin:/usr/bin:/bin" "\$@" ;;
+esac
+STANDIN
+printf '#!/bin/bash\necho true\n' > "$qa_guest/bin/osascript"
+printf '#!/bin/bash\nprintf "#!/bin/bash\\necho 1728x1117\\n" > "${!#}"; chmod +x "${!#}"\n' > "$qa_guest/bin/swiftc"
+printf '#!/bin/bash\nexit 0\n' > "$qa_guest/bin/shasum"
+# Node comes as an archive, the other two from npm
+mkdir -p "$scratch/qa-node/node/bin"
+printf '#!/bin/bash\necho v22.24.0\n' > "$scratch/qa-node/node/bin/node"
+cat > "$scratch/qa-node/node/bin/npm" << 'NPM'
+#!/bin/bash
+echo "$*" >> "$HOME/installed"
+bin=$(dirname "$0")
+printf '#!/bin/bash\necho 12.21.0\n' > "$bin/pnpm"
+printf '#!/bin/bash\n[ "$1" = permissions ] && echo "{\\"data\\":{\\"accessibility\\":{\\"state\\":\\"granted\\"},\\"screen_recording\\":{\\"state\\":\\"granted\\"}}}" || echo "agent-desktop 1.4.1"\n' > "$bin/agent-desktop"
+chmod +x "$bin"/*
+NPM
+chmod +x "$scratch/qa-node/node/bin/node" "$scratch/qa-node/node/bin/npm"
+tar -czf "$scratch/qa-node.tgz" -C "$scratch/qa-node" node
+printf '#!/bin/bash\ncp "%s" "${!#}"\n' "$scratch/qa-node.tgz" > "$qa_guest/bin/curl"
+# macOS has a jq of its own only from macOS 15 on
+ln -s "$(command -v jq)" "$qa_guest/bin/jq"
+chmod +x "$scratch/qa-bin/cua" "$qa_guest/bin"/{osascript,swiftc,shasum,curl}
+qa_vm() { HOME="$qa_home" PATH="$scratch/qa-bin:$PATH" "$qa_repo/scripts/qa-vm" "$@"; }
+# The VMs of this Mac, as name:state
+qa_vms() { local vm; for vm in "$@"; do jq -n --arg name "${vm%:*}" --arg state "${vm#*:}" '{name: $name, runtime: "lume", state: $state}'; done | jq -s . > "$scratch/qa-vms.json"; : > "$scratch/qa-calls"; }
+qa_copies() { ls "$qa_guest/home/qa" 2>/dev/null | paste -sd, -; }
+
+# Value: protects=issue 263: qa-vm up makes the VM with its display when there is none and wakes a stopped one; a second up
+#   installs nothing again; with two macOS VMs of others running it names them, ends with 1 and touches no VM;
+#   fails_when=the VM keeps its 1024x768 (the preview check fails there), each up installs for minutes, a VM of another
+#   project is stopped to make room, or cua's own late error is all the user gets;
+#   seam=cua and the guest's programs are stand-ins; no_claim=a real VM (run by hand, the times stand on the issue)
+# Act
+qa_vms others-one:running others-two:stopped
+qa_vm up > "$scratch/qa-up" 2>&1; made=$?
+made="$made $(jq -r .display "$qa_home/.lume/dw-ui-check/config.json") $(grep -oE '^sb (create|suspend|resume)' "$scratch/qa-calls" | cut -c4- | paste -sd, -) $(grep -c . "$qa_guest/home/installed")"
+qa_vm up > "$scratch/qa-up" 2>&1; again="$? $(grep -c . "$qa_guest/home/installed")"
+qa_vms dw-ui-check:stopped others-one:running
+qa_vm up > "$scratch/qa-up" 2>&1; woken="$? $(grep -oE '^sb (create|suspend|resume).*' "$scratch/qa-calls" | cut -c4- | paste -sd, -)"
+qa_vms dw-ui-check:stopped others-one:running others-two:running
+no_room=$(qa_vm up 2>&1); no_room_code=$?
+no_room_calls=$(grep -cvE '^sb ls ' "$scratch/qa-calls")
+# Assert
+if [ "$made" = "0 1728x1117 create,suspend,resume 1" ] && [ "$again" = "0 1" ] && [ "$woken" = "0 resume local:dw-ui-check" ] &&
+  [ "$no_room_code" = 1 ] && [ "$no_room_calls" = 0 ] && [[ "$no_room" == *"others-one, others-two"* ]]; then
+  pass "scripts/qa-vm up makes, sets up or wakes its VM, installs once, and beside two other VMs names them and touches none"
+else
+  fail "scripts/qa-vm up: made '$made', again '$again', woken '$woken', without room exit $no_room_code after $no_room_calls calls: $no_room ($(tail -n 2 "$scratch/qa-up"))"
+fi
+
+# Value: protects=issue 263: qa-vm run copies the commit it was given and nothing that is not committed, ends with the
+#   command's own status, brings out/ to this Mac and leaves no copy in the VM; --keep leaves one that the next run lets
+#   be; a copy that an earlier run could not take away goes with the next one; a commit that is not there ends with 125;
+#   fails_when=a failed check passes for a good one, an edit that nobody committed is tested, the evidence stays in the
+#   VM, or copies pile up there (more than 500 did);
+#   seam=as above; no_claim=what a check shows in the VM
+# Act
+qa_vms dw-ui-check:running
+echo edited > "$qa_repo/file"
+qa_vm run HEAD -- bash -c 'cp file out/file; mkdir out/deep; echo "$1" > out/deep/argument; exit 7' _ "two words" > "$scratch/qa-run" 2>&1; ran="$? copies '$(qa_copies)'"
+qa_results=$(sed -nE 's/^qa-vm: status 7 after [0-9]+ s, in //p' "$scratch/qa-run")
+brought="$(cat "$qa_results/file" "$qa_results/deep/argument" 2>/dev/null | paste -sd, -), $(grep -c 'status: 7' "$qa_results/run.txt" 2>/dev/null)"
+qa_vm run HEAD --keep -- true > /dev/null 2>&1; kept="$? $(qa_copies | sed "s/$(git -C "$qa_repo" rev-parse --short=8 HEAD)/sha/")"
+mkdir "$qa_guest/home/qa/cut-off"
+qa_vm run HEAD -- true > /dev/null 2>&1; swept="$? $(qa_copies | sed "s/$(git -C "$qa_repo" rev-parse --short=8 HEAD)/sha/")"
+qa_vm run no-such-commit -- true > /dev/null 2>&1; no_commit=$?
+qa_vm run HEAD true > /dev/null 2>&1; no_dashes=$?
+# Assert
+if [ "$ran" = "7 copies ''" ] && [ "$brought" = "committed,two words, 1" ] && [ "$kept" = "0 sha-2" ] && [ "$swept" = "0 sha-2" ] && [ "$no_commit" = 125 ] && [ "$no_dashes" = 2 ]; then
+  pass "scripts/qa-vm run ends with the command's status, tests the commit alone, brings out/ here and leaves a copy only with --keep"
+else
+  fail "scripts/qa-vm run: '$ran', brought '$brought', kept '$kept', after the next run '$swept', without a commit $no_commit, without -- $no_dashes: $(tail -n 3 "$scratch/qa-run")"
+fi
+
+# Value: protects=issue 263: a run that is stopped ends with the signal's status and leaves no copy in the VM; a second
+#   run waits for the first one's end and says so;
+#   fails_when=a check that somebody stopped fills the VM, or two checks draw on one screen;
+#   seam=as above; no_claim=that the command's processes end in the VM (they carry the run's name in their environment,
+#   which macOS shows of its own programs only without System Integrity Protection, as in the VM: tried there by hand)
+# Act
+# The script itself, not a function's shell around it, gets the signal
+HOME="$qa_home" PATH="$scratch/qa-bin:$PATH" "$qa_repo/scripts/qa-vm" run HEAD -- bash -c 'touch out/began; sleep 5' > "$scratch/qa-stop" 2>&1 &
+qa_run=$!
+until [ -n "$(find "$qa_guest/home/qa" -name began 2>/dev/null)" ] || ! kill -0 "$qa_run" 2>/dev/null; do sleep 0.05; done
+kill -TERM "$qa_run"
+wait "$qa_run"
+stopped="$? $(qa_copies | grep -v sha | tr -d '\n' | sed "s/$(git -C "$qa_repo" rev-parse --short=8 HEAD)/sha/")"
+rm -f "$scratch/qa-order"
+qa_vm run HEAD -- bash -c "sleep 1; echo first >> '$scratch/qa-order'" > /dev/null 2>&1 &
+qa_run=$!
+# Until the first one holds the VM
+for _ in $(seq 1 100); do
+  perl -MFcntl=:flock -e 'open(my $f, ">>", $ARGV[0]) or exit 1; exit(flock($f, LOCK_EX | LOCK_NB) ? 1 : 0)' "$qa_home/.lume/dw-ui-check.lock" && break
+  sleep 0.05
+done
+qa_second=$(qa_vm run HEAD -- bash -c "echo second >> '$scratch/qa-order'" 2>&1)
+wait "$qa_run"
+# Assert
+if [ "$stopped" = "143 sha-2" ] && [ "$(paste -sd, - < "$scratch/qa-order")" = first,second ] && [[ "$qa_second" == *"another run is on in the VM"* ]]; then
+  pass "a scripts/qa-vm run that is stopped leaves nothing in the VM, and a second one waits for the first"
+else
+  fail "scripts/qa-vm run: stopped '$stopped' ($(tail -n 2 "$scratch/qa-stop")), order '$(paste -sd, - < "$scratch/qa-order")', the second said '$qa_second'"
+fi
+
+# Value: protects=issue 263: status changes nothing and wakes no stopped VM; down takes every copy away, a kept one too, and
+#   stops this VM alone; rm deletes it only with --yes, and says before what goes;
+#   fails_when=a look at the VM starts it (its sound is on then), copies stay for good, another project's VM is stopped or
+#   deleted, or a tool, a sign-in and 150 GB go at one word;
+#   seam=as above; no_claim=what cua does with the VM's disk
+# Act
+qa_vms dw-ui-check:stopped others-one:running
+qa_vm status > "$scratch/qa-status" 2>&1; asleep="$? $(head -n 1 "$scratch/qa-status") $(grep -cvE '^sb ls ' "$scratch/qa-calls")"
+qa_vms dw-ui-check:running others-one:running
+qa_vm down > /dev/null 2>&1; down="$? '$(qa_copies)' $(grep -oE '^sb (suspend|rm).*' "$scratch/qa-calls" | paste -sd, -)"
+: > "$scratch/qa-calls"
+qa_vm rm > "$scratch/qa-rm" 2>&1; asked="$? $(grep -c ' rm ' "$scratch/qa-calls")"
+qa_vm rm --yes > /dev/null 2>&1; removed="$? $(grep -oE '^sb rm.*' "$scratch/qa-calls") $(jq -r 'map(.name) | join(",")' "$scratch/qa-vms.json")"
+# Assert
+if [ "$asleep" = "0 VM:       dw-ui-check stopped 0" ] && [ "$down" = "0 '' sb suspend local:dw-ui-check" ] && [ "$asked" = "2 0" ] &&
+  grep -q -- '--yes' "$scratch/qa-rm" && [ "$removed" = "0 sb rm local:dw-ui-check --force others-one" ]; then
+  pass "scripts/qa-vm status wakes nothing, down empties and stops its own VM alone, and rm deletes it only with --yes"
+else
+  fail "scripts/qa-vm: status '$asleep', down '$down', rm '$asked' $(cat "$scratch/qa-rm"), rm --yes '$removed'"
+fi
+fi
+
 # == summary
 sections_end
