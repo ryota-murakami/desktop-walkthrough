@@ -580,6 +580,11 @@ final class SettingRow: NSView {
             control.setContentHuggingPriority(.required, for: .horizontal)
             line.addArrangedSubview(control)
             toggle = control
+            // Beside a switch a title too long for the row takes a second line: cut off, it did not say what the switch does.
+            // The width is what the settings card leaves beside a scroll bar that always shows
+            title.lineBreakMode = .byCharWrapping
+            title.maximumNumberOfLines = 2
+            title.preferredMaxLayoutWidth = 222
         case let .slider(min, max, _):
             let control = NSSlider(value: store.value(setting.id), minValue: min, maxValue: max, target: self, action: #selector(sliderChanged(_:)))
             control.controlSize = .small
