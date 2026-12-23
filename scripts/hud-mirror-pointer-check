@@ -7,7 +7,7 @@
 # clicks the committed page (packages/mirror/dist/index.html) as a hand does, posts a chord the way agent-desktop 1.4.0
 # posts it, runs StatusHUD --release-modifiers as dw does, presses Esc and Command-Z, leaves a draft, and drags the bar.
 # It moves the pointer, types into the scratch HUD and TextEdit, and holds Shift and Command for moments: it is not run
-# by scripts/check --screen. Run it only in CI (the job mirror-pointer, on macOS 26 and 27), in a macOS VM, or with
+# by scripts/check --screen. Run it only in CI (part 2 of the job hud on macOS 26, the job xcode-27 on macOS 27), in a macOS VM, or with
 # hands off a Mac nobody uses.
 # references/developing.md, "Checks for the acting UI", says what P5 to P14, P16 to P19, S0 to S4, N0 and N5 cover,
 # and "Checks for the code preview" what N2 and N4 do.

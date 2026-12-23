@@ -202,11 +202,12 @@ jobs:
 
   # The Mirror's steps of part 2 on macOS 27 too, whose runner label is xcode-27
   xcode-27:
-    name: The Mirror under a real pointer (xcode-27)
+    name: The Mirror under a real pointer (${{ matrix.os }})
     strategy:
       matrix:
+        os: [xcode-27]
         part: [2]
-    runs-on: xcode-27
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
