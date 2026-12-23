@@ -79,9 +79,9 @@ at_once_wait() { # [COUNT [NAME]]
       else
         wait "${at_once_pids[n]}"
         status=$?
-        # What it left running in its process group (a program that was killed ends nothing itself). A function has no
-        # group of its own
-        kill -TERM "-${at_once_pids[n]}" 2>/dev/null
+        # What it left running in its process group goes at once, whatever it does with TERM: a program that was killed
+        # ends nothing itself. A function has no group of its own
+        kill -KILL "-${at_once_pids[n]}" 2>/dev/null
         at_once_pids[n]=""
         at_once_ended "${at_once_names[n]}" "$status" "$at_once_dir/$n.log" "$((SECONDS - at_once_began[n]))"
         at_once_said=$SECONDS
@@ -98,22 +98,29 @@ at_once_wait() { # [COUNT [NAME]]
   done
 }
 
-# Name what still runs, with its last lines, and end it. The logs go first: a script that at_once started, and that ends
-# commands of its own here, may get KILL while it waits for them
+# Name what still runs, with its last lines, and end it; what it still said then comes after that, for one that uses this
+# file too names its own commands there. Then the logs go
 at_once_stop() {
   # In a process of its own: whoever read the output may be gone, and the first line would then end the script here
-  ( at_once_unfinished )
-  rm -rf "$at_once_dir"
+  ( at_once_unfinished "ended before it was done. Its last lines:" )
   # bash 3.2 takes an empty array for an unset variable
   if [ "$at_once_count" != 0 ]; then at_once_end_trees "${at_once_pids[@]}"; fi
   wait
+  ( at_once_unfinished "its lines while it was ended:" )
+  rm -rf "$at_once_dir"
 }
-at_once_unfinished() {
-  local n=0
+# Print, under WHAT, the last ten lines of each command that did not end by itself; called again, the lines since then
+at_once_unfinished() { # WHAT
+  local n=0 log printed from
   while [ "$n" -lt "$at_once_count" ]; do
-    if [ -n "${at_once_pids[n]}" ]; then
-      echo "== ${at_once_names[n]}: ended before it was done. Its last lines:"
-      tail -n 10 "$at_once_dir/$n.log"
+    log="$at_once_dir/$n.log"
+    printed=$(cat "$log.printed" 2>/dev/null)
+    grep -c '' "$log" > "$log.printed"
+    if [ -n "${at_once_pids[n]}" ] && [ "$(cat "$log.printed")" != "$printed" ]; then
+      echo "== ${at_once_names[n]}: $1"
+      from=-10
+      if [ -n "$printed" ]; then from="+$((printed + 1))"; fi
+      tail -n "$from" "$log"
     fi
     n=$((n + 1))
   done

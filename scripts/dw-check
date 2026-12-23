@@ -119,7 +119,7 @@ at_once_ended() { # HEADING STATUS LOG SECONDS
   fi
   printf '%s\t%s\n' "$4" "$1" >> "$at_once_dir/seconds"
   # Each case once a section: the same line of two sections is a case that stands outside both
-  grep '^  ✓ ' "$3" | sort -u >> "$at_once_dir/passed"
+  grep -E '^  (✓ .*|- .* \(not checked\))$' "$3" | sort -u >> "$at_once_dir/ran"
   passes=$((passes + section_passes))
   failures=$((failures + section_failures))
   unchecked_cases=$((unchecked_cases + section_unchecked))
@@ -137,7 +137,7 @@ run_sections() {
     at_once "$heading" env DW_CHECK_COUNTS="$at_once_dir/$at_once_count.log.counts" scripts/dw-check --only "$heading"
   done <<< "$1"
   at_once_wait
-  outside=$(sort "$at_once_dir/passed" | uniq -d)
+  outside=$(sort "$at_once_dir/ran" | uniq -d)
   if [ -n "$outside" ]; then
     fail "a case ran in more than one section: it stands outside if section \"…\"; then … fi, or two cases print one line" | tee -a "$at_once_dir/failed"
     failures=$((failures + 1))
@@ -176,8 +176,8 @@ fi
 # At the end: a stand-in named StatusHUD that a case ended early left running (gui_hud_pid and gui_stray_pid name only
 # stand-ins still running), the stand-ins of dw debug (debug_arrange, and every stand-in Chrome a case of it started),
 # then the scratch folder; pages a case made immutable (chflags uchg) are made removable
-# again first. A single section that a case ended early did not pass, whatever status that case gave: the whole run says
-# so for its sections (at_once_ended), and nobody else would for this one
+# again first. A single section that a case ended early did not pass, whatever status that case gave (3 would say that no
+# case failed): the whole run says so for its sections (at_once_ended), and nobody else would for this one
 finished=""
 end_check() {
   local status=$? pid
@@ -185,7 +185,7 @@ end_check() {
   chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"
   if [ -z "$finished$counts_file" ]; then
     echo "  ✗ the section \"$only\" stopped before its end (exit $status): the cases after its last line did not run"
-    [ "$status" != 0 ] || exit 1
+    exit 1
   fi
 }
 trap end_check EXIT
@@ -23025,9 +23025,10 @@ fi
 
 @section "stops early"; then
 pass "before the end"
-sleep 63 > /dev/null 2>&1 &
+perl -e '$SIG{TERM} = "IGNORE"; sleep 63' > /dev/null 2>&1 &
 echo "$!" >> left.pids
-exit 0
+sleep 0.2
+exit "${MANY_EXIT:-0}"
 pass "never reached"
 fi
 
@@ -23046,6 +23047,7 @@ fi
 pass "inside two"
 fi
 pass "outside both"
+unchecked "outside both"
 
 SECTIONS
 many_check unchecked <<'SECTIONS'
@@ -23069,17 +23071,19 @@ DW_CHECK_COUNTS="$many/callers.counts" many_run broken
 broken_counts="$many_code:$(ls "$many/callers.counts" 2>/dev/null)"
 many_run broken --only "stops early"
 early_run="$many_code:$(printf '%s\n' "$many_out" | tail -n 1)"
+MANY_EXIT=3 many_run broken --only "stops early"
+early_run="$early_run $many_code"
 # Alone it runs in the script itself, which ends nothing but its own stand-ins
-while read -r left; do kill "$left" 2>/dev/null; done < "$many/broken/left.pids"
+while read -r left; do kill -KILL "$left" 2>/dev/null; done < "$many/broken/left.pids"
 many_run outside
-outside_run="$many_code:$(printf '%s\n' "$many_out" | sed -n '/^The failed cases/,$p' | grep -cE 'a case ran in more than one section|✓ outside both')"
+outside_run="$many_code:$(printf '%s\n' "$many_out" | sed -n '/^The failed cases/,$p' | grep -cE 'a case ran in more than one section|(✓|-) outside both')"
 many_run unchecked
 unchecked_run="$many_code:$(printf '%s\n' "$many_out" | tail -n 1)"
 many_run unchecked --strict
 # Assert
 if [ "$broken_run" = "1:  ✗ the section \"stops early\" stopped before its end (exit 0): the cases after its last line did not run|  ✗ this one is wrong|== fails|== stops early|dw-check: 2 case(s) failed|" ] \
-  && [ -z "$early_left" ] && [ "$broken_counts" = "1:" ] && [ "$early_run" = '1:  ✗ the section "stops early" stopped before its end (exit 0): the cases after its last line did not run' ] \
-  && [ "$outside_run" = "1:2" ] && [ "$unchecked_run" = "0:dw-check: every case this machine could set up passed (1, 1 not checked)" ] \
+  && [ -z "$early_left" ] && [ "$broken_counts" = "1:" ] && [ "$early_run" = '1:  ✗ the section "stops early" stopped before its end (exit 0): the cases after its last line did not run 1' ] \
+  && [ "$outside_run" = "1:3" ] && [ "$unchecked_run" = "0:dw-check: every case this machine could set up passed (1, 1 not checked)" ] \
   && [ "$many_code:$(printf '%s\n' "$many_out" | tail -n 1)" = "3:dw-check: not checked: 1 case(s) could not be set up (--strict refuses not-checked cases)" ]; then
   pass "scripts/dw-check names each failed case again at its end, and fails for a section that stops early and for a case outside the sections"
 else
@@ -23141,7 +23145,7 @@ pass "before it waits"
 perl -e 'setpgrp(0, 0); \$SIG{TERM} = "IGNORE"; sleep 61' &
 until [ "\$(ps -o pgid= -p "\$!" | tr -d ' ')" = "\$!" ]; do sleep 0.05; done
 sleep 0.2
-echo "\$! \$\$" > "$many/endless.pids"
+echo "\$! \$\$" >> "$many/endless.pids"
 wait
 fi
 
@@ -23150,6 +23154,14 @@ SECTIONS
 mkdir -p "$many/endless-tmp" "$many/endless-bin"
 printf '#!/bin/bash\necho made >> "%s"\nexec /usr/bin/mktemp -d "%s/XXXXXX"\n' "$many/endless.made" "$many/endless-tmp" > "$many/endless-bin/mktemp"
 chmod +x "$many/endless-bin/mktemp"
+# The same run inside another one, as in scripts/check
+cat > "$many/nested" <<EOS
+source scripts/at-once
+at_once_ended() { :; }
+at_once_begin
+at_once "the inner run" "$many/endless/scripts/dw-check"
+at_once_wait
+EOS
 cat > "$many/quiet" <<'EOS'
 source scripts/at-once
 at_once_ended() { echo "$1 ended"; }
@@ -23169,15 +23181,20 @@ kill -TERM "$endless_pid"
 wait "$endless_pid" 2>/dev/null
 endless_code=$?
 for _ in $(seq 1 100); do kill -0 "$endless_child" 2>/dev/null || kill -0 "$endless_section" 2>/dev/null || break; sleep 0.05; done
+/bin/bash "$many/nested" > "$many/nested.out" 2>&1 &
+nested_pid=$!
+for _ in $(seq 1 200); do [ "$(grep -c '' "$many/endless.pids")" = 2 ] && break; sleep 0.05; done
+kill -TERM "$nested_pid"
+wait "$nested_pid" 2>/dev/null
 # Assert
-if [ "$endless_code" = 143 ] && [ "$(tr '\n' '|' < "$many/endless.out")" = "== waits: ended before it was done. Its last lines:|== waits|  ✓ before it waits|" ] \
+if [ "$endless_code" = 143 ] && [ "$(tail -n 4 "$many/nested.out" | tr '\n' '|')" = "== the inner run: its lines while it was ended:|== waits: ended before it was done. Its last lines:|== waits|  ✓ before it waits|" ] && [ "$(tr '\n' '|' < "$many/endless.out")" = "== waits: ended before it was done. Its last lines:|== waits|  ✓ before it waits|" ] \
   && [ "$quiet" = "(still running: a slow step; a slower step)|a slow step ended|a slower step ended|" ] \
   && [ "$(grep -c made "$many/endless.made")" = 2 ] && [ -z "$(ls -A "$many/endless-tmp")" ] \
   && [ -n "$endless_child" ] && ! kill -0 "$endless_child" 2>/dev/null && ! kill -0 "$endless_section" 2>/dev/null; then
   pass "a whole run of scripts/dw-check that is ended names the section that ran and leaves none of its programs running"
 else
-  fail "a run of dw-check ended with TERM (exit $endless_code): the section's program $(kill -0 "$endless_child" 2>/dev/null && echo runs), the section $(kill -0 "$endless_section" 2>/dev/null && echo runs), its lines: $(tr '\n' '|' < "$many/endless.out"), folders left: $(ls -A "$many/endless-tmp") | a run that waits: $quiet"
-  kill "$endless_child" "$endless_section" 2>/dev/null
+  fail "a run of dw-check ended with TERM (exit $endless_code): the section's program $(kill -0 "$endless_child" 2>/dev/null && echo runs), the section $(kill -0 "$endless_section" 2>/dev/null && echo runs), its lines: $(tr '\n' '|' < "$many/endless.out"), folders left: $(ls -A "$many/endless-tmp") | a run that waits: $quiet | the run inside another: $(tr '\n' '|' < "$many/nested.out")"
+  kill -KILL "$endless_child" "$endless_section" 2>/dev/null
 fi
 
 # Value: protects=issue 234: scripts/check runs its steps at the same time and prints each one's lines together; its last
@@ -25132,7 +25149,7 @@ debug_pauses() {
 # Start the stand-in IDE, and make the Record of a walkthrough. Status 1, said in a line, when the cases cannot run
 debug_begins() {
   if ! (source "$scratch/dwlib" && debug_node > /dev/null 2>&1); then
-    unchecked "the cases of this section, which run dw debug (Node 22 or newer is not installed)"
+    unchecked "the cases of \"$only\", which run dw debug (Node 22 or newer is not installed)"
     return 1
   fi
   # Nothing of the developer's own dw debug setup reaches the stand-ins (the IDE's stand-in logs every header it is sent)
