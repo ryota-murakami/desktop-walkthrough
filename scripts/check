@@ -597,8 +597,10 @@ pitfalls_held_by() {
     for my $script ("dw-check", "handout-check") {
       open my $check, "<", "scripts/$script" or die "scripts/$script: $!\n";
       my $cases = <$check>;
-      # The body of a heredoc is text a case writes, not a case: it goes first (a here-string, <<<, is no heredoc)
+      # The body of a heredoc is text a case writes, not a case: it goes first (a here-string, <<<, is no heredoc), and
+      # the lines that are comments go after it
       $cases =~ s/(?<!<)<<(?!<)-?[ \t]*(["\x27]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$//gsm;
+      $cases =~ s/^[ \t]*#[^\n]*$//gm;
       # A pass in command position only: at the start of a line, or after then, else, do, ;, &&, || or the ) of a case
       # pattern. A pass inside quotes (a line a fixture is written with) is no case
       while ($cases =~ /(?:^|[;&|)]|\bthen|\belse|\bdo)[ \t]*pass "((?:[^"\\\n]|\\.)*)"/mg) {

@@ -21357,16 +21357,16 @@ fi
 
 # Value: protects=issue 84: only a test that runs holds a row, and no table is passed over: a row that names a test
 #   which is skipped (test.skip) or commented out fails like a name no test has, a title with // in it is still
-#   found, a dw-check line that only writes a fixture (inside quotes, or in a heredoc's body) holds no row, and a
-#   table written without | at both ends of its rows is said (its rows are not read);
+#   found, a line of dw-check or handout-check that only writes a fixture (inside quotes, or in a heredoc's body) or is a
+#   comment holds no row, and a table written without | at both ends of its rows is said (its rows are not read);
 #   fails_when=a test is switched off and the row it held goes on passing, a sentence that no case passes with is
 #   taken from a fixture's text, or the rows of a table without outer pipes are never looked at;
 #   seam=pitfalls_held_by cut out of scripts/check and run in a scratch folder that has a spec, a dw-check and a
 #   tasks.json of the case's own; no_claim=a test switched off in another way (an early return, a describe.skip)
 # Arrange
 mkdir -p "$scratch/held-root/scripts" "$scratch/held-root/hooks" "$scratch/held-root/fixtures/skill-evals" "$scratch/held-root/references"
-# A pass in command position is a case; one inside quotes (a fixture's line) or a heredoc's body is not
-: > "$scratch/held-root/scripts/handout-check"
+# A pass in command position is a case; one inside quotes (a fixture's line), a heredoc's body or a comment is not
+printf '%s\n' 'if true; then pass "a case of the Handout"; fi' '  # then pass "a retired case"' > "$scratch/held-root/scripts/handout-check"
 cat > "$scratch/held-root/scripts/dw-check" <<'EOF'
 pass "a real case"
 printf 'pass "a fixture line"\n' > elsewhere
@@ -21393,6 +21393,8 @@ cat > "$scratch/held-root/references/p.md" <<'EOF'
 | real | c | r | dw-check: "a real case" |
 | fixture | c | r | dw-check: "a fixture line" |
 | heredoc | c | r | dw-check: "a line of a heredoc" |
+| handout | c | r | handout-check: "a case of the Handout" |
+| retired | c | r | handout-check: "a retired case" |
 
 ## Without outer pipes
 
@@ -21407,6 +21409,7 @@ if [ "$switched_off" = 'references/p.md, "With pipes", the row "skipped": no tes
 references/p.md, "With pipes", the row "commented": no test of hooks/ or packages/ has the title "a test that is commented out"
 references/p.md, "With pipes", the row "fixture": no pass line of scripts/dw-check prints "a fixture line"
 references/p.md, "With pipes", the row "heredoc": no pass line of scripts/dw-check prints "a line of a heredoc"
+references/p.md, "With pipes", the row "retired": no pass line of scripts/handout-check prints "a retired case"
 references/p.md, "Without outer pipes": a table without | at both ends of its rows is not read: write its rows with them
 '"$held_hint"'
 exit 1' ]; then
