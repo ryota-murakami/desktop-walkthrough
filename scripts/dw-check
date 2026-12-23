@@ -7927,7 +7927,9 @@ press_answered() { # ANSWERS WHILE COMBO TARGET
               typing) : > "$DW_HOME/typing" ;;
               stop) echo on > "$BRIDGE/stop" ;;
               another) : > "$DW_CHECK_SCRATCH/press-elsewhere" ;;
-            esac ;;
+            esac
+            # A page that takes long to read: this line is reached only by a read nobody ended
+            if [ -n "${DW_CHECK_LONG_READ:-}" ]; then sleep 3; : > "$DW_CHECK_SCRATCH/press-read-whole"; fi ;;
         esac
       }
       cmd_press "$2" --in "$3"
@@ -8010,6 +8012,26 @@ if [ "$between" = "typing 75 1; stop 130 1; another 1 1; " ]; then
   pass "dw press sends no second key after the user typed, pressed Stop or went to another window meanwhile"
 else
   fail "dw press between its two tries (what happened, exit status, presses): $between"
+fi
+
+# Regression: ISSUE-001, Stop was heard only once the page had been read, 4 s after the click (issue 257)
+# Found by /qa on 2026-12-24, on the real HUD with a Chrome that had just started
+# Value: protects=Stop and typing end dw press while it has the page read, not after; fails_when=dw waits for agent-desktop to
+#   the end or to the limit; why_new=the case above reads a page in no time; seam=agent-desktop's stand-in reads for 3 s
+#   and then says so in a file, so no clock is read; no_claim=how fast Stop is on the real HUD
+# Act
+cut_short=""
+for meanwhile in typing stop; do
+  rm -f "$scratch/press-read-whole"
+  DW_CHECK_LONG_READ=1 press_answered "$no_window_focus
+$key_sent" "$meanwhile" escape w-42
+  cut_short="$cut_short$meanwhile ${answered%% *} $(grep -c '^ad press' "$scratch/keys") $([ -e "$scratch/press-read-whole" ] && echo whole || echo cut); "
+done
+# Assert
+if [ "$cut_short" = "typing 75 1 cut; stop 130 1 cut; " ]; then
+  pass "Stop and typing end dw press while it has the page read, not after it"
+else
+  fail "dw press while a page takes long to read (what happened, exit status, presses, the read): $cut_short"
 fi
 
 # Value (issue 77): protects=a dw ad action that names modifiers (mouse-click --modifiers shift, --modifiers=cmd) is

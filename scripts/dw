@@ -3865,20 +3865,24 @@ cmd_front() {
 focus_by_id() {
   # A step before this one can take seconds (a window leaving full screen)
   yield_to_user
-  ad_for 1.5 --headed focus-window --window-id "$1"
+  ad_for 15 --headed focus-window --window-id "$1"
 }
 
-# Run agent-desktop with ARGS for SECONDS at most. Prints nothing and always ends with 0: whether it did what it should is
-# the caller's to look at. Called by focus_by_id and cmd_press
-ad_for() { # SECONDS ARGS…
-  local limit="$1" job
+# Run agent-desktop with ARGS for TENTHS of a second at most, and no longer than until the user presses Stop or types: the
+# caller gives way to them next. Prints nothing and always ends with 0: whether it did what it should is the caller's to
+# look at. Called by focus_by_id and cmd_press
+ad_for() { # TENTHS ARGS…
+  local left="$1" job
   shift
   set -m
   ad "$@" >/dev/null 2>&1 &
   job=$!
   set +m
   {
-    wait_gone "$limit" "$job" || kill -TERM -- "-$job"
+    until wait_gone 0.2 "$job"; do
+      left=$((left - 2))
+      if [ "$left" -le 0 ] || stop_on || [ -f "$DW_HOME/typing" ]; then kill -TERM -- "-$job"; break; fi
+    done
     wait "$job"
   } 2>/dev/null
   return 0
@@ -3997,7 +4001,8 @@ cmd_press() {
   answer=$(ad press "$combo" "$to" "$2")
   if jq -e "$unfocused" <<< "$answer" >/dev/null 2>&1; then
     # Reading a page wakes the browser's accessibility: 2.3 s in the VM. Nothing went out, so no key comes twice
-    ad_for 5 find "$to" "$2" --role button --name dw
+    ad_for 50 find "$to" "$2" --role button --name dw
+    yield_to_user
     require_focus "$@"
     yield_to_user
     answer=$(ad press "$combo" "$to" "$2")
