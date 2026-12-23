@@ -1,1 +1,1 @@
-/desktop-walkthrough dw note が Note を説明の対象の横に出す仕組みを、scripts/dw の cmd_note から HUD と Note の高さの決め方まで説明してください。3 ページに分けてください: 1 ページ目は全体像、2 ページ目は cmd_note、3 ページ目は HUD 側。各ページのあと、読み終わるのを reading card で待ってください。アプリは操作せず、HUD のページだけで説明してください。コードはこのリポジトリ（今のフォルダ）です。
+/desktop-walkthrough dw note が Note を説明の対象の横に出す仕組みを、scripts/dw の cmd_note から HUD と Note の高さの決め方まで説明してください。3 ページに分けてください: 1 ページ目は全体像（cmd_note を呼ぶ 1 行をコードブロックで載せる）、2 ページ目は cmd_note、3 ページ目は HUD 側。各ページのあと、読み終わるのを reading card で待ってください。アプリは操作せず、HUD のページだけで説明してください。コードはこのリポジトリ（今のフォルダ）です。

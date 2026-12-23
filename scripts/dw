@@ -6306,7 +6306,7 @@ repo_path() {
 }
 
 # True when the page FILE, as the HUD shows it, holds code that can run: a code link, or a fenced block that names a
-# language. A diagram, the values beside a block, and a command's output are none. A page of dw diff show has a block of
+# language. A diagram, the values beside a block, a recorded log and a command's output are none. A page of dw diff show has a block of
 # its own
 markdown_has_code() { # FILE
   [ -f "$1" ] || return 1
@@ -6316,7 +6316,7 @@ markdown_has_code() { # FILE
     match(line, /^(```+|~~~+)/) {
       open = substr(line, 1, RLENGTH); name = tolower(substr(line, RLENGTH + 1))
       sub(/^[ \t]+/, "", name); sub(/[ \t{,].*$/, "", name)
-      if (name != "" && name !~ /^(mermaid|values|text|txt|plain|plaintext|output|console|log)$/) found = 1
+      if (name != "" && name !~ /^(mermaid|values|record|text|txt|plain|plaintext|output|console|log)$/) found = 1
       next
     }
     /https:\/\/github\.com\/[^\/ \t]+\/[^\/ \t]+\/blob\// { found = 1 }
@@ -6333,13 +6333,14 @@ card_explains_code() {
     [ "$(jq -r '.id // empty' "${json%.json}-shown.json" 2>/dev/null)" = "$(jq -r '.id // "-"' "$json" 2>/dev/null)" ] || continue
     printf '%s\t%s\n' "$(jq -r '.seq // 0' "$json")" "$json"
   done | sort -n | tail -1 | cut -f 2-)
-  if [ -n "$newest" ]; then
+  page=$(find "$EXPLAIN/pages" -maxdepth 1 -name '[0-9]*.md' 2>/dev/null | grep -E '/[0-9]+\.md$' | sort -t / -k "$(awk -F / '{ print NF + 1 }' <<< "$EXPLAIN/pages")" -n | tail -1)
+  # A Note that stays (--keep: an answer) can be older than the page the agent shows now. A new page closes any other Note
+  if [ -n "$newest" ] && { [ "$newest" = "$EXPLAIN/note.json" ] || [ -z "$page" ] || [ "$newest" -nt "$page" ]; }; then
     said=$(jq -r '.code // empty' "$newest" 2>/dev/null)
     [ -n "$said" ] || return 1
     printf '%s' "$said"
     return 0
   fi
-  page=$(find "$EXPLAIN/pages" -maxdepth 1 -name '[0-9]*.md' 2>/dev/null | grep -E '/[0-9]+\.md$' | sort -t / -k "$(awk -F / '{ print NF + 1 }' <<< "$EXPLAIN/pages")" -n | tail -1)
   [ -n "$page" ] && markdown_has_code "$page" || return 1
   printf -- '-'
 }
@@ -6390,7 +6391,7 @@ playground_state() { # PATH DIGEST
 # Move the files dw made inside projects into the Record DIR (playground/away): those that are not ready yet, and with
 # "all" those as the agent left them too. Nothing is deleted, so a wrong move loses nothing. A file the user changed, git
 # tracks, or something else in its place stays and is named once. Why it exists: the walkthrough leaves the user's
-# projects as they were. Called by dw playground clear, and with "all" by dw end before it lets go of the Record
+# projects as they were. Called by dw playground clear, and with "all" by dw end and by a dw go that takes over, before they let go of the Record
 playground_away() { # DIR [all]
   local list path digest state now why n to rest="[]"
   [ -d "$1/playground" ] || return 0
@@ -9457,6 +9458,8 @@ cmd_start() {
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json" "$EXPLAIN_PENDING"
+  # What Playground put into the user's projects goes with the walkthrough it was for. A resume of that one keeps it
+  if [ -s "$DW_HOME/record_dir" ] && [ "$(cat "$DW_HOME/record_dir")" != "$restore" ]; then playground_away "$(cat "$DW_HOME/record_dir")" all; fi
   # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps. The
   # earlier Record goes with its panel, under this lock: a page of the new panel saved there would replace that Record's
   # page of its number

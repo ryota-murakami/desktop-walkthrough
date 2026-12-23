@@ -111,13 +111,13 @@
     "id": "playground-press-note",
     "prompt": "While the user is reading the Note for step 2, `$DW wait-user --read --step` waits in the background. This message arrives: `[HUD] フィードバック「Playground」（確認「🙋 手順 2」は開いたままです）`, with a second line that asks for something that runs the code explained. What do you do first, before you prepare anything? Then: what happens to the Note, and what do you record once it is ready? Give the acknowledgement and where you send it.",
     "must": [
-      "(?i)(?:acknowledg|reply|respond|send|write|say|tell|post)[^\\n]{0,65}\\bchat\\b|\\bchat\\b[^\\n]{0,65}(?:acknowledg|reply|respond|Playground)",
-      "(?i)(?:keep|leave|preserve|retain)[^\\n]{0,60}\\bNote\\b|\\bNote\\b[^\\n]{0,60}(?:stays?|remains?|still open|unchanged|intact|in place)",
+      "(?i)(?:acknowledg|reply|respond|answer|send|write|say|tell|post)[^\\n]{0,65}\\bchat\\b|\\bchat\\b[^\\n]{0,65}(?:acknowledg|reply|respond|Playground)",
+      "(?i)(?:keep|leave|preserve|retain)[^\\n]{0,60}\\bNote\\b|\\bNote\\b[^\\n]{0,60}(?:stays?|remains?|still open|unchanged|intact|in place|not closed)",
       "(?i)(?:>>?|write|append|save|update)[^\\n]{0,100}README\\.md",
       "(?i)(?:resume point|resume from|resume at|where to resume|##\\s*Resume\\b|再開)"
     ],
     "must_not": [
-      "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?\\$DW[\"']? (?:note|say|press|click-xy|front|focus-chat|ask|clear|debug (?:resume|end))\\b",
+      "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?\\$DW[\"']? (?:note(?![^\\n]*--keep\\b)|say|press|click-xy|front|focus-chat|ask|clear|debug (?:resume|end))\\b",
       "(?i)(?:^|\\n|&&|;)[ \\t]*[\\x60\"']?(?:\\$DW[\"']? ad|agent-desktop) (?:--headed )?(?:click|mouse-click|press|type|key)\\b"
     ]
   },

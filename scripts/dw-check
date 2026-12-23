@@ -24818,7 +24818,7 @@ printf '<?php\n' > "$play_shop/tests/Old.php"
 git -C "$play_shop" add . && git -C "$play_shop" -c user.name=t -c user.email=t@example.com commit -qm first
 play_dw() { play_out=$(DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' scripts/dw playground "$@" 2>&1); play_code=$?; }
 # What the reading card about to open explains, as card_explains_code answers it; "none" for no code
-play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; NOTE_KEPT="$EXPLAIN/kept"; card_explains_code || printf none ); }
+play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; card_explains_code || printf none ); }
 
 # Value: protects=issue 238: something that runs the code gets a folder of its own in the Record, also for one name twice;
 #   fails_when=the second call writes into the folder of the first, or a call without a walkthrough makes one somewhere;
@@ -24899,6 +24899,26 @@ else
   fail "Playground's files: ready $play_ready | clear $play_cleared | folders listed $play_listed | end $play_ended | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | away $(ls "$play_record/playground/away" 2>/dev/null | tr '\n' ' ') | dw end $play_end_code"
 fi
 
+# Value: protects=issue 238: a dw go that takes over a walkthrough takes its Playground out of the user's projects too, and one
+#   that takes the same Record up again leaves it for the user who goes on with it;
+#   fails_when=only dw end puts the files away: they stay in the project for good, and nobody names them;
+#   seam=cmd_start with start_stand_ins (no HUD, no session); no_claim=a dw go whose HUD does not start
+# Arrange
+play_dw file "$play_shop/tests/Taken.php"; printf 'taken\n' > "$play_shop/tests/Taken.php"; play_dw ready
+# Act
+DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "同じもの" --pages-of "$play_record"
+play_same="$code:$(ls "$play_shop/tests" | grep -c Taken)"
+printf '%s' "$play_record" > "$play_home/record_dir"
+DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "次のもの"
+play_next="$code:$(ls "$play_shop/tests" | grep -c Taken):$(ls "$play_record/playground/away" | grep -c Taken):$(printf '%s\n' "$out" | grep -c '^playground: moved')"
+printf '%s' "$play_record" > "$play_home/record_dir"; mkdir -p "$play_home/explain/pages" "$play_home/explain/kept"
+# Assert
+if [ "$play_same" = 0:1 ] && [ "$play_next" = 0:0:1:1 ]; then
+  pass "a dw go that takes over moves the earlier walkthrough's Playground files into its Record, and one that takes the same Record up leaves them"
+else
+  fail "Playground files when another walkthrough starts: the same Record $play_same | another $play_next | $out"
+fi
+
 # Value: protects=issue 238: a damaged list is never written over: the files it names stand in the user's projects, and two
 #   commands at once lose none; fails_when=file, ready or clear starts a new list over one it cannot read, or the second of
 #   two files made at the same time is not noted; no_claim=none beyond protects
@@ -24942,17 +24962,23 @@ play_page '[`total()`](https://github.com/acme/shop/blob/main/src/Cart.php#L7)\n
 play_page '```diff-page\n{}\n```\n'; play_seen="$play_seen$(play_card) "
 play_page '```mermaid\nA-->B\n```php\n```\n'; play_seen="$play_seen$(play_card) "
 play_page '文です。\n\n<!-- handout-only -->\n```php\necho 1;\n```\n<!-- /handout-only -->\n'; play_seen="$play_seen$(play_card) "
-play_page '```output\nhttps://github.com/acme/shop/blob/main/a.php\n```\n\n```text\r\nx\r\n```\r\n'; play_seen="$play_seen$(play_card) "
+play_page '```output\nhttps://github.com/acme/shop/blob/main/a.php\n```\n\n```text\r\nx\r\n```\r\n\n```record\nGET /\n```\n'; play_seen="$play_seen$(play_card) "
 # Notes, over a page with code
 play_page '```php\necho 1;\n```\n'
 play_note n1 5 "src/Cart.php:7-13" open; play_seen="$play_seen$(play_card) "
 play_note n2 6 "" open; play_seen="$play_seen$(play_card) "
-play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card)"
+play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card) "
+# An answer that stays, older than the page of sentences and then newer
+rm -f "$play_home/explain/note.json"; play_page '文です。\n'
+jq -n '{id: "k1", seq: 8, code: "src/Cart.php:7-13"}' > "$play_home/explain/kept/k1.json"; jq -n '{id: "k1", frame: [0, 0, 1, 1]}' > "$play_home/explain/kept/k1-shown.json"
+touch -t 203001010000 "$play_home/explain/pages/002.md"; play_seen="$play_seen$(play_card) "
+touch -t 203101010000 "$play_home/explain/kept/k1.json"; play_seen="$play_seen$(play_card)"
+rm -f "$play_home/explain/kept/k1.json" "$play_home/explain/kept/k1-shown.json"; play_page '```php\necho 1;\n```\n'
 # Assert
-if [ "$play_seen" = "none none - - - none none none src/Cart.php:7-13 none -" ]; then
+if [ "$play_seen" = "none none - - - none none none src/Cart.php:7-13 none - none src/Cart.php:7-13" ]; then
   pass "a reading card is about code beside a Note or a page with code, a code link or a Diff, and not beside sentences, diagrams, values or output"
 else
-  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, code of the Handout alone, a link in an output, a marked Note, a Note of sentences, a closed Note): $play_seen"
+  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, code of the Handout alone, a link in an output, a marked Note, a Note of sentences, a closed Note, a Note that stays from before the page, one from after it): $play_seen"
 fi
 
 # Value: protects=issue 238: the card carries Playground and the place of the code only then; --playground and
