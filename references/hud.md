@@ -246,3 +246,5 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | stopped | 状態：停止中 | 停止を解除 |
 | hidden | 状態：&lt;activity> | HUD を表示 |
 <!-- /navigation -->
+
+<!-- a try of issue 269 -->
