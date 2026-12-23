@@ -305,9 +305,10 @@ extension HUD {
             dimming.page = DimmingPage()
             return nil
         }
-        guard let card = dimming.page.look(card: askID.isEmpty ? nil : askID, isForPage: askIsForPage, arrivals: explainer.arrivals,
-                                           stepRuns: preparedStepIsActing, now: actingClock()),
-              askID.isEmpty || (askPageCameFor == askID && askPanel.isVisible && askPanel.isOnActiveSpace),
+        // A card answered before its page came explained none: nothing goes dark after 次へ
+        guard let card = dimming.page.look(card: askID.isEmpty ? nil : askID, isForPage: askIsForPage && askPageCameFor == askID,
+                                           arrivals: explainer.arrivals, stepRuns: preparedStepIsActing, now: actingClock()),
+              askID.isEmpty || (askPanel.isVisible && askPanel.isOnActiveSpace),
               panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace else { return nil }
         return (card, panel.frame)
     }

@@ -462,6 +462,9 @@ extension ActingCheck {
             hud.refresh()
             clock.now += 2
             _ = dimmingShows()
+            pageCard("page-quick")
+            hud.answerAsk("ok")
+            expect.equal(dimmingShows(), false, "次へ within two seconds of a key, before the page was lit: dark after it")
             pageCard("page-beside")
             let darkWhileTyping = dimmingShows()
             idle = 2.5
