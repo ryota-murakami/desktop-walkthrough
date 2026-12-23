@@ -5,6 +5,10 @@
 # variable followed by a multibyte character, twice; the hooks module type-checked a different way
 # each time).
 #
+# Its steps run at the same time (scripts/at-once; DW_CHECK_JOBS=<n> says how many, and how many sections of
+# scripts/dw-check), and each one's lines are printed together when it ends (issue 234). The last lines name every step
+# that failed, with its failed cases.
+#
 # Usage: scripts/check              exit 0 when every check passed; a missing optional tool is reported and skipped
 #        scripts/check --screen     also run scripts/hud-acting-check and scripts/hud-preview-check: the real HUD
 #                                   on a scratch state folder, made to act and to show code previews (a second
@@ -36,13 +40,21 @@ for argument in "$@"; do
 done
 cd "$(dirname "$0")/.." || exit 1
 
-# Run one named check; remember its name when it fails
+# Start one named check beside those that run
 run() {
-  local name="$1"
-  shift
-  printf '== %s\n' "$name"
-  "$@" || failed="$failed
-  - $name"
+  at_once "$@"
+}
+# A check has ended: print its lines, and remember it when it failed, with the cases its lines name as failed
+at_once_ended() { # NAME STATUS LOG
+  printf '== %s\n' "$1"
+  cat "$3"
+  if [ "$2" = 3 ] && [ "$1" = "$dw_label" ]; then
+    # Nothing failed, and at least one case was not checked. That is neither a failure nor a pass
+    not_checked="${not_checked:+$not_checked and }scripts/dw-check (its last line says why)"
+  elif [ "$2" != 0 ]; then
+    failed="$failed
+  - $1$(grep '^ *✗ ' "$3" | cut -c 1-200 | awk '!seen[$0]++ { sub(/^ */, ""); printf "\n      %s", $0 }')"
+  fi
 }
 
 # The scripts parse under macOS /bin/bash 3.2
@@ -53,7 +65,7 @@ bash_syntax() {
     && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
     && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools \
     && /bin/bash -n scripts/gui-lock && /bin/bash -n scripts/plugin-version && /bin/bash -n scripts/plugin-update \
-    && /bin/bash -n scripts/plugin-check
+    && /bin/bash -n scripts/plugin-check && /bin/bash -n scripts/at-once
 }
 
 # The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
@@ -332,7 +344,7 @@ private_names() {
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
-  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
+  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/at-once scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
 }
 
 # The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
@@ -838,6 +850,27 @@ for (const base of ['explainer', 'packages/mirror/src']) {
 JS
 }
 
+# shellcheck source=scripts/at-once
+source scripts/at-once
+at_once_begin || exit 1
+not_checked=""
+dw_label="dw: narration, dw front, records, resume, markers and the checks before the renderer"
+# First and alone: the build writes packages/*/dist anew, which many of the checks below read
+if [ -d node_modules ] && command -v pnpm >/dev/null 2>&1; then
+  run "workspace: lint, formatting, types, tests, build" workspace
+  at_once_wait
+  run "committed builds match their sources (packages/*/dist)" committed_builds
+  at_once_wait
+else
+  echo "== workspace: skipped (run 'pnpm install' in this folder first)"
+fi
+# The longest check starts first, and goes on beside scripts/dw-check.
+# WebKit lays out only for the user logged in at the screen: elsewhere (CI, another user over ssh) the renderer cannot run
+if [ "$(uname)" = Darwin ] && [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && command -v jq >/dev/null 2>&1; then
+  run "dw handout: renderer cases and the HUD golden" scripts/handout-check
+else
+  echo "== dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
+fi
 # node reads the sources: without it the check is skipped and said so, as the other node checks are
 if command -v node >/dev/null 2>&1; then
   run "Navigation covers Status bar lines and web states" navigation_sources
@@ -851,7 +884,9 @@ run "only this Mac: dw go is the one start command the rule files name" one_star
 run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only
 run "this public repository: no name of the owner's other projects" private_names
 if command -v shellcheck >/dev/null 2>&1; then
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
+  # scripts/dw-check by itself: it alone takes more than a minute
+  run "shellcheck scripts/dw-check" shellcheck -S warning scripts/dw-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
@@ -919,42 +954,19 @@ fi
 run "plugin: a merge into main reaches the installed plugin" scripts/plugin-check
 run "SKILL.md: symlinked, no button for questions" skill_manual
 run "hooks types: tsc" scripts/typecheck-hooks
-if [ -d node_modules ] && command -v pnpm >/dev/null 2>&1; then
-  run "workspace: lint, formatting, types, tests, build" workspace
-  run "committed builds match their sources (packages/*/dist)" committed_builds
-else
-  echo "== workspace: skipped (run 'pnpm install' in this folder first)"
-fi
-not_checked=""
-# dw's plumbing, function by function (BSD stat and date: macOS)
+# dw's plumbing, function by function (BSD stat and date: macOS). Its cases wait for locks and limits in real time, so it
+# starts once the checks above have ended, all but the Handout's
+at_once_wait 1
 if [ "$(uname)" = Darwin ] && command -v jq >/dev/null 2>&1; then
-  dw_label="dw: narration, dw front, records, resume, markers and the checks before the renderer"
-  if [ "$strict" = 1 ]; then
-    printf '== %s\n' "$dw_label"
-    scripts/dw-check --strict
-    dw_status=$?
-    # Status 3: nothing failed, and at least one case was not checked. That is neither a failure nor a pass
-    if [ "$dw_status" = 3 ]; then
-      not_checked="${not_checked:+$not_checked and }scripts/dw-check (its last line says why)"
-    elif [ "$dw_status" != 0 ]; then
-      failed="$failed
-  - $dw_label"
-    fi
-  else
-    run "$dw_label" scripts/dw-check
-  fi
+  if [ "$strict" = 1 ]; then run "$dw_label" scripts/dw-check --strict; else run "$dw_label" scripts/dw-check; fi
+  echo "(scripts/dw-check runs, and the Handout's cases: their lines come when they end)"
 else
   echo "== dw plumbing cases: skipped (they need macOS and jq)"
   if [ "$strict" = 1 ]; then
-    not_checked="${not_checked:+$not_checked and }scripts/dw-check (needs macOS and jq)"
+    not_checked="scripts/dw-check (needs macOS and jq)"
   fi
 fi
-# WebKit lays out only for the user logged in at the screen: elsewhere (CI, another user over ssh) the renderer cannot run
-if [ "$(uname)" = Darwin ] && [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && command -v jq >/dev/null 2>&1; then
-  run "dw handout: renderer cases and the HUD golden" scripts/handout-check
-else
-  echo "== dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
-fi
+at_once_wait
 
 # The real HUD, made to act: only when asked, because it shows on the screen of whoever runs this
 if [ "$screen" = 1 ]; then

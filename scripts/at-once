@@ -1,0 +1,98 @@
+# shellcheck shell=bash
+# at-once — run commands at the same time, up to a limit, and hand over each one's output whole when it ends (issue 234).
+#
+# Why it exists: scripts/check --strict ran one check after another and took 23 minutes on this Mac, whose 16 cores
+# stood idle. scripts/check (its steps) and scripts/dw-check (its sections) source this file. macOS's bash 3.2 has no
+# `wait -n`, so at_once_wait looks at the commands that run, ten times a second.
+#
+# How a script uses it:
+#   at_once_ended() { …; }      defined by the script: called with NAME STATUS LOG for each command once it has ended, in
+#                               the order they end. LOG is the file with all it printed: two outputs never mix
+#   at_once_begin || exit 1     once, before the first command
+#   at_once NAME COMMAND…       start COMMAND (a program or a function); waits first while the limit is reached
+#   at_once_wait [COUNT]        return once at most COUNT commands run (0)
+# The commands read nothing (/dev/null). Those still running when the script ends, however it ends, are ended with it.
+
+# How many commands may run at the same time: DW_CHECK_JOBS, else half the cores, at least 2 and at most 8. Cases wait
+# for locks and limits in real time, and a Mac with every core busy makes them late (issues 19 and 196)
+at_once_limit() {
+  local cores
+  case "${DW_CHECK_JOBS:-}" in
+    ''|*[!0-9]*|0*) ;;
+    *) printf '%s' "$DW_CHECK_JOBS"; return 0 ;;
+  esac
+  cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null) || cores=2
+  if [ "$cores" -ge 16 ]; then printf 8; elif [ "$cores" -ge 4 ]; then printf '%s' "$((cores / 2))"; else printf 2; fi
+}
+
+# Make the folder of the logs, and end what still runs when the script ends. Status 1 when no folder can be made
+at_once_begin() {
+  at_once_jobs=$(at_once_limit)
+  # The commands by number, from 0: their names, and their process ids ("" once handed over)
+  at_once_count=0
+  at_once_names=()
+  at_once_pids=()
+  if ! at_once_dir=$(mktemp -d) || [ ! -d "$at_once_dir" ]; then
+    echo "$(basename "$0"): could not make a folder for the logs" >&2
+    return 1
+  fi
+  # Without the shell's own line for each command it ends
+  trap 'at_once_stop 2>/dev/null' EXIT
+}
+
+# Start COMMAND under NAME. A program gets a session of its own: at_once_stop ends it with all it started, and Ctrl-C
+# has its usual effect inside it (bash has a background command ignore it). A function runs in a subshell of the script
+at_once() { # NAME COMMAND…
+  local name="$1" log
+  shift
+  at_once_wait "$((at_once_jobs - 1))"
+  log="$at_once_dir/$at_once_count.log"
+  if [ "$(type -t "$1")" = file ]; then
+    perl -MPOSIX=setsid -e 'setsid(); $SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127' "$@" > "$log" 2>&1 < /dev/null &
+  else
+    ( "$@" ) > "$log" 2>&1 < /dev/null &
+  fi
+  at_once_names[at_once_count]="$name"
+  at_once_pids[at_once_count]=$!
+  at_once_count=$((at_once_count + 1))
+}
+
+# Hand each command that has ended to at_once_ended, until at most COUNT run
+at_once_wait() { # [COUNT]
+  local limit="${1:-0}" running n status
+  while :; do
+    running=0
+    n=0
+    while [ "$n" -lt "$at_once_count" ]; do
+      if [ -z "${at_once_pids[n]}" ]; then
+        :
+      elif kill -0 "${at_once_pids[n]}" 2>/dev/null; then
+        running=$((running + 1))
+      else
+        wait "${at_once_pids[n]}"
+        status=$?
+        at_once_pids[n]=""
+        at_once_ended "${at_once_names[n]}" "$status" "$at_once_dir/$n.log"
+      fi
+      n=$((n + 1))
+    done
+    [ "$running" -gt "$limit" ] || return 0
+    sleep 0.1
+  done
+}
+
+# End what still runs, then the logs go. A program goes with its session's processes, a function with its children. A
+# program that had not made its session yet, or was starting another process just then, leaves some: the second round
+at_once_stop() {
+  local round n pid
+  for round in 1 2; do
+    n=0
+    while [ "$n" -lt "$at_once_count" ]; do
+      pid="${at_once_pids[n]}"
+      if [ -n "$pid" ] && ! kill -TERM -- "-$pid" && [ "$round" = 1 ]; then pkill -TERM -P "$pid"; kill -TERM "$pid"; fi
+      n=$((n + 1))
+    done
+    wait
+  done
+  rm -rf "$at_once_dir"
+}
