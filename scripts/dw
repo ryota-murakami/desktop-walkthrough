@@ -6918,6 +6918,12 @@ cmd_note() {
   # For the card beside it (card_explains_code): whether this Note is about code, and which
   if [ -n "$code" ]; then
     code_said="$(repo_path "$CODE_FILE"):$CODE_FROM$([ "$CODE_TO" = "$CODE_FROM" ] || printf -- '-%s' "$CODE_TO")"
+  elif [ -n "${note_about:-}" ]; then
+    # A Pause is about the line it stands on, though its text is a sentence and a list of values (debug_show)
+    code_said="$note_about"
+  elif [[ "$step_place" =~ :[0-9]+(-[0-9]+)?$ ]]; then
+    # A step of a run is code, explained in the order it runs, also when its text only talks about it
+    code_said="$step_place"
   elif markdown_has_code "$md"; then
     code_said="-"
   fi
@@ -8385,7 +8391,7 @@ debug_hide_pause() {
 debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
   local n file line picture="" anchor="" width="" left until status=0 part note_before note_now
-  local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build=""
+  local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build="" note_about=""
   # The page and the Note are dw's own text around the agent's meaning: the place of the Pause is plain inline code in both, and no
   # name in them is reported (explain_code_run)
   local dw_wrote_the_text=1
@@ -8421,6 +8427,8 @@ debug_show() {
     rm -rf "$scratch"; return 1
   fi
   n=$(jq -r '.n' <<< "$shown"); file=$(jq -r '.shownFile' <<< "$shown"); line=$(jq -r '.line' <<< "$shown")
+  # Read by cmd_note: the code the reading card beside this Pause's Note is about
+  note_about="$file:$line"
   if [ -n "${pause_expected:-}" ] &&
      ! pause_place "$name" "$file:$line" "$(jq -r '.file' <<< "$shown"):$line" "$pause_expected" "${pause_expected_full:-}"; then
     rm -rf "$scratch"; return 4

@@ -18376,22 +18376,42 @@ fi
 
 # Value: protects=issue 76: dw note --code marks the lines first and shows the Note with their rectangle as its anchor
 #   and the lines in their own label (read back: linesChecked true; not read back: false, shown as 未確認);
-#   fails_when=the Note is shown without its code marked, or its row claims lines the IDE did not read back;
+#   fails_when=the Note is shown without its code marked, its row claims lines the IDE did not read back, or the reading
+#   card beside it is not told which code it is about (issue 238);
 #   seam=code_stand_ins and hud_shows_notes;
 #   no_claim=the row's drawing (U315 and the captures)
 # Act
 notes_fresh
 code_fresh
 in_dw code_stand_ins hud_shows_notes cmd_note "答え" --keep --title "この 3 行は何？" --code "$rule:3-5" --in w-21
-checked="$code:$(jq -c '[.anchor, .lines, .linesChecked]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
+checked="$code:$(jq -c '[.anchor, .lines, .linesChecked, .code]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
 code_fresh w-22 silent
 in_dw code_stand_ins hud_shows_notes cmd_note "説明" --code "$rule:4" --in w-22
 # Assert
-if [ "$checked" = '0:[[100,200,600,106],"L3-5",true]' ] && [ "$code" = 0 ] \
-  && [ "$(jq -c '[.lines, .linesChecked]' "$DW_HOME/explain/note.json")" = '["L4",false]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
+# (the project of the case is no git checkout, so the place is the whole path)
+rule_place="$(cd "${rule%/*}" && pwd -P)/Rule.php"
+if [ "$checked" = '0:[[100,200,600,106],"L3-5",true,"'"$rule_place"':3-5"]' ] && [ "$code" = 0 ] \
+  && [ "$(jq -c '[.lines, .linesChecked, .code]' "$DW_HOME/explain/note.json")" = '["L4",false,"'"$rule_place"':4"]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
   pass "dw note --code marks the lines first, anchors the Note to them and labels them, with whether the IDE read them back"
 else
   fail "dw note --code: kept $checked | plain $code:$out $(cat "$DW_HOME/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=issue 238: what dw note writes says whether the Note is about code: the place of a step, "-" for a text that
+#   holds code, nothing for sentences; fails_when=the reading card of a code run has no Playground, or that of a sentence has it;
+#   seam=hud_shows_notes; no_claim=what the card does with it (the section "Playground: something that runs the code explained")
+# Act
+notes_fresh
+about=""
+in_dw hud_shows_notes cmd_note "合計を \`total()\` が返します。" --step "合計" --place "Cart.php:7-13"; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note "ブラウザに戻ります。" --step "表示" --place "ブラウザ"; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note $'動かす例です。\n\n```php\necho 1;\n```'; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note "この画面で商品を選びます。"; about="$about$(jq -c .code "$DW_HOME/explain/note.json")"
+# Assert
+if [ "$about" = '"Cart.php:7-13" null "-" null' ]; then
+  pass "dw note says which code its Note is about: a step's place, a text with code, and none for sentences"
+else
+  fail "dw note and the code it is about (a step with a place, a step elsewhere, a code block, a sentence): $about | last $code:$out"
 fi
 rm -rf "$DW_HOME/explain" "$RECORDS/notes" "$DW_HOME/record_dir" "$DW_HOME/keycast" "$DW_HOME/typing"
 fi
@@ -27560,6 +27580,7 @@ printf '{"browser":[0,33,725,694],"ide":[725,33,1003,1084],"note":{"anchor":[0,7
 # Act
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
 with_layout=$(jq -c '[.anchor, .width]' "$debug_home/explain/note.json")
+pause_about=$(jq -r '.code' "$debug_home/explain/note.json")
 rm -f "$debug_home/debug/layout.json"
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
 # Assert
@@ -27567,6 +27588,16 @@ if [ "$with_layout" = "[[0,735,1,1],703]" ] && [ "$(jq -c '.anchor' "$debug_home
   pass "dw debug show puts the Note at the place dw debug layout left for it, and nowhere in particular without a layout"
 else
   fail "dw debug show's Note place: with a layout $with_layout, without $(jq -c '[.anchor, .width]' "$debug_home/explain/note.json")"
+fi
+
+# Value: protects=issue 238: the Note of a Pause names the line it stands on, so that the reading card beside it has
+#   Playground and its message the place, though the Note's text holds no code;
+#   fails_when=debug_show keeps the place to itself: the card of a Pause has no Playground;
+#   seam=the Pause of the case above; no_claim=the card itself (the section "Playground: something that runs the code explained")
+if [ "$pause_about" = "a.ts:3" ]; then
+  pass "dw debug show tells the reading card which code the Pause is about"
+else
+  fail "dw debug show: the Note is about '$pause_about', expected a.ts:3"
 fi
 
 # Value: protects=issue 50, criterion 11: on a display of 1728 × 1117 pt (bar not in Default Layout: 33 pt, a Dock that
