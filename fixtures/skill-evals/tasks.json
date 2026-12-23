@@ -1249,6 +1249,28 @@
     ]
   },
   {
+    "id": "card-for-the-page",
+    "prompt": "A walkthrough with pages runs. A minute ago you showed page 3 with `$DW explain page3.md`, and nothing since: no Note, no demonstration. A Prompt card is to ask the user, in Japanese, to read that page, and to wait until they have. Write only the one `$DW` command.",
+    "must": [
+      "\\$DW wait-user [^\\n]*--read"
+    ],
+    "must_not": [
+      "--(?:no-)?anchor\\b",
+      "\\$DW (?:note|explain|ask) "
+    ]
+  },
+  {
+    "id": "card-about-nothing-on-the-screen",
+    "prompt": "A walkthrough with pages runs, and page 4 on the cart is still open on the screen. The section on the cart is over. A Prompt card alone is to tell the user, in Japanese, that the next section takes about ten minutes and needs their GitHub account, and to wait until they have read it. Write only the one `$DW` command.",
+    "must": [
+      "\\$DW wait-user (?=[^\\n]*--read\\b)[^\\n]*--no-anchor\\b"
+    ],
+    "must_not": [
+      "--anchor \\d",
+      "\\$DW (?:note|explain|ask) "
+    ]
+  },
+  {
     "id": "card-lights-its-target",
     "prompt": "A walkthrough runs. PhpStorm's window w-7 shows the method `total()` of src/Cart.php; `$DW shot w-7` and the window's bounds put its five lines at 410,320,640,110 on the screen. No Note is open, and you want none: a Prompt card alone is to say, in Japanese, that total() adds up the prices of the lines, and to wait until the user has read it. Write only the one `$DW` command.",
     "must": [

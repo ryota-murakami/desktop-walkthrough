@@ -57,10 +57,11 @@
 #                                  add the Diff page of action n to the explainer: its files come out one by one (2 s each,
 #                                  or --pace), each with its diff. Ends when the last one is out. A file counts once
 #   diff progress                  how many files were shown, and which are left in which action
-#   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H] [--width N] [--keep]
+#   note "<markdown>"|<file.md>|- [--title "<title>"] [--anchor X,Y,W,H | --no-anchor] [--width N] [--keep]
 #                                  show a short explanation in a popup beside what it explains: the anchor is that
 #                                  thing's screen rectangle (points from the top-left corner, as element bounds and
-#                                  screenshots give them); the popup takes the side with room. The next note without
+#                                  screenshots give them); the popup takes the side with room. --no-anchor: the text is
+#                                  about nothing on the screen (else dw says that nothing is dark). The next note without
 #                                  --keep replaces it. --keep: an answer to a question, which stays until the user closes
 #                                  it (five at most: a sixth closes the oldest and says which). Prints the note's id,
 #                                  and then what the text misses, as explain does
@@ -125,7 +126,10 @@
 #     both take: --ok "<label>" --no "<label>"   rename the answers. Omit --no with --read
 #                --anchor X,Y,W,H                what the card explains on the screen (points from the top-left corner):
 #                                                the HUD keeps it and the card lit and the rest dark. Without it the
-#                                                place of the open note counts
+#                                                place of the open note counts. A card to read (--read) needs none when
+#                                                the page is what you showed last: the HUD brings the explainer in front
+#                                                and lights it (after --back or a demonstration: explain --show first)
+#                --no-anchor (with --read)       the text is about nothing on the screen: nothing is dark, no page comes
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
 #   focus-chat                     bring Claude Code's Terminal tab to the front for a longer question
@@ -3075,7 +3079,7 @@ finish_prepared_step() {
 prepared_step_check() {
   local fix="$1" source_fix="$2" kind="$3" words why="" note_refusal=""
   # A Note's options as the walk reads them, for dw note's own refusals (note_options_refusal)
-  local n_step="" n_keep="" n_first="" n_replace="" n_place="" n_planned="" n_key="" n_expect="" n_anchor="" n_width=""
+  local n_step="" n_keep="" n_first="" n_replace="" n_place="" n_planned="" n_key="" n_expect="" n_anchor="" n_width="" n_no_anchor=""
   shift 2
   words="$*"
   step_source=""
@@ -3115,6 +3119,7 @@ prepared_step_check() {
           shift
         fi ;;
       note:--keep) n_keep=1 ;;
+      note:--no-anchor) n_no_anchor=1 ;;
       note:--first) n_first=1 ;;
       explain:--replace|explain:--back) ;;
       note:--clear|note:--clear-code|note:--rebuild|note:--hide|note:--show|note:--then|note:--progress|explain:--clear|\
@@ -3128,7 +3133,7 @@ prepared_step_check() {
   # dw note's refusals of its options together, as cmd_note says them
   if [ -z "$why" ] && [ "$kind" = note ]; then
     note_options_refusal "$n_step" "$n_keep" "$n_first" "$n_replace" "$n_place" "$n_planned" "$n_key" "$n_expect" \
-      "$n_anchor" "$n_width" ""
+      "$n_anchor" "$n_width" "" "$n_no_anchor"
     why="$note_refusal"
   fi
   if [ -z "$why" ]; then
@@ -3338,7 +3343,7 @@ cmd_ask() {
   local next_step=() has_step="" step_source="" step_source_file="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" walkthrough_owner=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
-  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run anchor="" playground="" about=""
+  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run anchor="" no_anchor="" for_page=false placeless="" shown="" playground="" about=""
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
   # button whose press reaches the agent as a message while the question stays open
   while [ $# -gt 0 ]; do
@@ -3347,6 +3352,7 @@ cmd_ask() {
       --no)     no_given="${2:?--no needs a label}"; shift 2 ;;
       --button) buttons="${buttons}${2:?--button needs a label}"$'\n'; shift 2 ;;
       --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
+      --no-anchor) no_anchor=1; shift ;;
       --read)   reading=true; shift ;;
       --playground)    playground=1; shift ;;
       --no-playground) playground=0; shift ;;
@@ -3397,6 +3403,10 @@ cmd_ask() {
       && anchor=$(jq -cen --arg rect "$anchor" '$rect | split(",") | map(tonumber) | select(.[2] > 0 and .[3] > 0)') \
       || die "dw $kind: --anchor takes X,Y,W,H: screen points from the top-left corner, with a width and a height above 0"
   fi
+  if [ -n "$no_anchor" ]; then
+    [ "$reading" = true ] && [ "$text" != --wait ] || die "dw $kind: --no-anchor goes with --read, on a new card"
+    [ -z "$anchor" ] || die "dw $kind: --no-anchor says that the text is about nothing on the screen: leave out --anchor, or leave out --no-anchor"
+  fi
   # A prepared step belongs to a reading card: a new one (--read), or the one that is open (--wait). A message from
   # the HUD (読んでいます, Playground, a question) ends the wait and leaves the card: --wait arms the step on it again
   if [ -n "$has_step" ] && [ "$reading" != true ] && [ "$text" != --wait ]; then
@@ -3420,10 +3430,16 @@ cmd_ask() {
     ok_label="次へ"; no_label=""
     case $'\n'"$buttons" in *$'\nPlayground\n'*) die "dw $kind: Playground is a button of the reading card itself: --playground puts it on, --no-playground leaves it out" ;; esac
     # "-": code, and dw does not know which
-    about=$(card_explains_code) || about=""
+    shown=$(shown_last)
+    about=$(card_explains_code "$shown") || about=""
     [ "$playground" != 0 ] || about=""
     [ "$playground" != 1 ] || about="${about:--}"
     buttons="読んでいます"$'\n'"${about:+Playground$'\n'}$buttons"
+    # What the HUD lights around a card that names no place: the page, when the page is what the agent showed last, else
+    # the place of the Note on screen (issue 243). With neither nothing is dark, which is said once the card is out
+    if [ -z "$anchor$no_anchor" ] && [ "$text" != --wait ]; then
+      if card_is_for_page "$shown"; then for_page=true; elif ! note_names_place "$shown"; then placeless=1; fi
+    fi
   fi
   ok_label="${ok_given:-$ok_label}"; no_label="${no_given:-$no_label}"
   if [ -n "$of_step" ]; then
@@ -3485,9 +3501,10 @@ cmd_ask() {
     if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
       --arg line "$line" \
       --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
-      --argjson anchor "${anchor:-null}" --arg code "$([ "$about" = - ] || printf '%s' "$about")" \
+      --argjson anchor "${anchor:-null}" --argjson page "$for_page" --arg code "$([ "$about" = - ] || printf '%s' "$about")" \
       '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons, line: $line, anchor: $anchor}
-       + (if $reading then {read: true} else {} end) + (if $code == "" then {} else {code: $code} end)' \
+       + (if $reading then {read: true} else {} end) + (if $page then {page: true} else {} end)
+       + (if $code == "" then {} else {code: $code} end)' \
       > "$DW_HOME/ask.json.$$"; then
       rm -f "$DW_HOME/ask.json.$$"
       die "the question could not be written to $DW_HOME/ask.json"
@@ -3543,6 +3560,8 @@ cmd_ask() {
     journal "${icon} ${text}（${ok_label}／${no_label:-質問}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
   fi
   hidden_note "the question"
+  # Beside a page the agent put aside, showing it again is the other way
+  [ -z "$placeless" ] || no_place_note "this card" "--anchor X,Y,W,H$([ "${shown%.md}" = "$shown" ] || printf ', or run dw explain --show before a card for the page')"
   # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.
   # --wait does not rewrite the card's line: another dw may have opened its own card since
   if [ "$text" = "--wait" ]; then
@@ -6643,24 +6662,77 @@ markdown_has_code() { # FILE
 
 # What the reading card about to open explains, when it is code: "src/Cart.php:7-13" as dw note --code marked it, or "-"
 # for code dw cannot name. Status 1 when it is none. The card belongs to what the agent showed last: the newest Note while
-# it is on screen, else the newest page, also when the user has gone back to an earlier one. Called by cmd_ask
-card_explains_code() {
-  local json newest="" page said
-  newest=$({ [ ! -f "$EXPLAIN/note.json" ] || echo "$EXPLAIN/note.json"; note_kept_files; } | while IFS= read -r json; do
+# it is on screen, else the newest page, also when the user has gone back to an earlier one. Called by cmd_ask, which
+# asks shown_last once for this and the two below
+card_explains_code() { # [what shown_last said]
+  local shown="${1-$(shown_last)}" said
+  case "$shown" in
+    *.json)
+      said=$(jq -r '.code // empty' "$shown" 2>/dev/null)
+      [ -n "$said" ] || return 1
+      printf '%s' "$said"
+      return 0 ;;
+  esac
+  [ -n "$shown" ] && markdown_has_code "$shown" || return 1
+  printf -- '-'
+}
+
+# What the agent showed last, which is what a reading card that opens now is about: the file of the newest Note on screen
+# (.json), or the Markdown of the newest page (.md); empty for neither. Called by card_explains_code, card_is_for_page
+# and note_names_place, so that a card's buttons and its light never speak of two things
+shown_last() {
+  local json note page
+  note=$({ [ ! -f "$EXPLAIN/note.json" ] || echo "$EXPLAIN/note.json"; note_kept_files; } | while IFS= read -r json; do
     # The HUD writes the frame of a Note on screen, and takes that file away when the user closes the Note
     [ "$(jq -r '.id // empty' "${json%.json}-shown.json" 2>/dev/null)" = "$(jq -r '.id // "-"' "$json" 2>/dev/null)" ] || continue
     printf '%s\t%s\n' "$(jq -r '.seq // 0' "$json")" "$json"
   done | sort -n | tail -1 | cut -f 2-)
-  page=$(find "$EXPLAIN/pages" -maxdepth 1 -name '[0-9]*.md' 2>/dev/null | grep -E '/[0-9]+\.md$' | sort -t / -k "$(awk -F / '{ print NF + 1 }' <<< "$EXPLAIN/pages")" -n | tail -1)
-  # A Note that stays (--keep: an answer) can be older than the page the agent shows now. A new page closes any other Note
-  if [ -n "$newest" ] && { [ "$newest" = "$EXPLAIN/note.json" ] || [ -z "$page" ] || [ "$newest" -nt "$page" ]; }; then
-    said=$(jq -r '.code // empty' "$newest" 2>/dev/null)
-    [ -n "$said" ] || return 1
-    printf '%s' "$said"
-    return 0
+  page=$(newest_page)
+  # A Note that stays (--keep: an answer) can be older than the page the agent shows now. A new page closes any other Note.
+  # Not -nt: bash 3.2 compares whole seconds
+  if [ -n "$note" ] && { [ "$note" = "$EXPLAIN/note.json" ] || [ -z "$page" ] || [ "$(file_written_ms "$note")" -gt "$(file_written_ms "$page")" ]; }; then
+    printf '%s' "$note"
+  else
+    printf '%s' "$page"
   fi
-  [ -n "$page" ] && markdown_has_code "$page" || return 1
-  printf -- '-'
+}
+
+# The Markdown of the explainer's newest page, empty for none
+newest_page() {
+  find "$EXPLAIN/pages" -maxdepth 1 -name '[0-9]*.md' 2>/dev/null | grep -E '/[0-9]+\.md$' \
+    | sort -t / -k "$(awk -F / '{ print NF + 1 }' <<< "$EXPLAIN/pages")" -n | tail -1
+}
+
+# ---- What a card or a Note keeps lit when it names no place (issue 243) ------------------------------
+
+# True when a reading card opened now is for the explainer's page: the page is what the agent showed last, and the agent
+# has not turned to an app since. explain/aside says that it has (Explainer.isAside in the HUD): there from dw explain
+# --back or --hide, from the start of a demonstration and from a Note with a place, also once the user has closed it; gone
+# with a new page and dw explain --show. Called by cmd_ask and by cmd_note
+card_is_for_page() { # [what shown_last said]
+  local shown="${1-$(shown_last)}"
+  [ "${shown%.md}" != "$shown" ] || return 1
+  # What was asked of the panel a moment ago goes first: the HUD has not read it yet
+  case "$(read_trimmed "$EXPLAIN/visibility-request")" in
+    back|hide*) return 1 ;;
+    show) return 0 ;;
+  esac
+  [ ! -e "$EXPLAIN/aside" ]
+}
+
+# True when the Note the card stands beside names what it explains, or says that this is nothing on the screen: the card
+# has nothing to add
+note_names_place() { # [what shown_last said]
+  local shown="${1-$(shown_last)}"
+  [ "${shown%.json}" != "$shown" ] && jq -e '.anchor != null or .noAnchor == true' "$shown" > /dev/null 2>&1
+}
+
+# Say that the screen stays bright around WHAT ("this Note"), and HOW to give the place. No refusal: a place the agent
+# forgot went unseen in 13 of 156 cards. Silent with the user's switch off, when a place would change nothing.
+# Called by cmd_ask and cmd_note
+no_place_note() { # WHAT HOW
+  ! read_plain "$DW_HOME/settings.json" 2>/dev/null | jq -e '."explain.dimming" == 0' > /dev/null 2>&1 || return 0
+  echo "note: nothing is dark around $1: it names no place on the screen. Give the place with $2. --no-anchor: the text is about nothing on the screen." >&2
 }
 
 # The Record's list of the files dw made inside projects: [{path, digest, state}]. state: made (the agent still writes
@@ -7099,13 +7171,16 @@ note_page() {
 # What dw note refuses among its options before it reads anything, in note_refusal (empty: nothing): one rule for
 # cmd_note, with the values it read, and for prepared_step_check, with the values its walk read before a prepared
 # Note's card opens (issue 172). The arguments are the values of --step, --keep, --first, --replace, --place, --planned,
-# --step-key, --step-expect, --anchor, --width and --code, each empty when it was not given
+# --step-key, --step-expect, --anchor, --width, --code and --no-anchor, each empty when it was not given
 note_options_refusal() {
   local step="$1" keep="$2" first="$3" replace="$4" place="$5" planned="$6" key="$7" expect="$8" anchor="$9" width="${10}" code="${11}"
+  local no_anchor="${12}"
   note_refusal=""
   # The whole value: grep reads it line by line, and a value of two lines would pass on its first
   if [ -n "$anchor" ] && ! [[ "$anchor" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]]; then
     note_refusal="--anchor takes X,Y,W,H: screen points from the top-left corner"
+  elif [ -n "$no_anchor" ] && [ -n "$anchor$code" ]; then
+    note_refusal="--no-anchor says that the text is about nothing on the screen: leave out --anchor and --code, or leave out --no-anchor"
   elif [ -n "$width" ] && ! [[ "$width" =~ ^[0-9]{1,5}$ ]]; then
     note_refusal="--width takes a number of points"
   elif [ -n "$step" ]; then
@@ -7128,7 +7203,7 @@ note_options_refusal() {
 
 cmd_note() {
   local code_locals="" note_refusal=""
-  local code_said="" src="" src_file="" title="" anchor="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
+  local code_said="" src="" src_file="" title="" anchor="" no_anchor="" placeless="" width=460 keep="" clear="" clear_id="" md id i dir n slug seq page json shown closed="" oldest
   local code="" code_in="" code_match="" lines=""
   local step="" step_first="" step_replace="" step_place="" step_planned="" step_ref="" step_expect="" run="" step_n="" steps="null"
   local signals=""
@@ -7137,6 +7212,7 @@ cmd_note() {
       --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
       --title)  title="${2:?--title needs a value}"; shift 2 ;;
       --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
+      --no-anchor) no_anchor=1; shift ;;
       --width)  width="${2:?--width needs a number}"; shift 2 ;;
       --keep)   keep=1; shift ;;
       # --code marks the lines in the IDE first (dw code), and the Note takes their rectangle as its anchor
@@ -7167,13 +7243,13 @@ cmd_note() {
     release_lock 5
     return "$i"
   fi
-  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--local <GitHub-blob-URL> <file>] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>]] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
+  [ -n "$src" ] || die 'usage: dw note "<markdown>"|<file.md>|- [--title "<title>"] [--local <GitHub-blob-URL> <file>] [--anchor X,Y,W,H | --code <file>[:<from>[-<to>]] --in <w-ID> [--match <text file>] | --no-anchor] [--width N] [--keep | --step "<name>" [--place "<File:line>"] [--planned <file>] [--first] [--replace <n>]] | dw note --clear [<id>]'
   # A source that is a file now stays a file: removed while this dw waits for the Notes' lock (another dw note holds it,
   # or 次へ started this prepared Note just after its check), it shows no Note instead of its path (issue 172)
   [ "$src" = - ] || [ ! -f "$src" ] || src_file=1
   [ -f "$SKILL_DIR/explainer/note.html" ] || die "note template missing: $SKILL_DIR/explainer/note.html"
   note_options_refusal "$step" "$keep" "$step_first" "$step_replace" "$step_place" "$step_planned" "$step_ref" \
-    "$step_expect" "$anchor" "$width" "$code"
+    "$step_expect" "$anchor" "$width" "$code" "$no_anchor"
   [ -z "$note_refusal" ] || die "$note_refusal"
   # A step's name is its Note's title unless one is given
   [ -z "$step" ] || [ -n "$title" ] || title="$step"
@@ -7189,6 +7265,10 @@ cmd_note() {
   ensure_hud || exit 3; mark_narration
   explain_vendor
   mkdir -p "$EXPLAIN"
+  # Looked at before this Note is the newest: beside the page, or a card that is open for one, the page is what is lit
+  if [ -z "$anchor$code$no_anchor" ] && ! card_is_for_page && ! jq -e '.page == true' "$DW_HOME/ask.json" > /dev/null 2>&1; then
+    placeless=1
+  fi
   # One lock around the whole command, up to the frame the HUD reports: two dw note at once take turns, so neither
   # sends its keys into the file the other opened, nor waits in vain for a frame while the other's Note is shown
   hold_lock "$EXPLAIN/.note-lock" 5 || return 1
@@ -7282,11 +7362,12 @@ cmd_note() {
   # The Note's file, made ready beside the page. step: the step this Note is (dw wait-user --read --step names the
   # step of the Note on screen)
   if ! jq -n --arg id "$id" --arg title "$title" --argjson width "$width" --arg anchor "$anchor" --argjson seq "$seq" --arg closed "$closed" \
-    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" --arg step "$step_n" --arg code "$code_said" \
+    --arg lines "$lines" --arg checked "${CODE_CHECKED:-}" --arg step "$step_n" --arg code "$code_said" --arg noAnchor "$no_anchor" \
     '{id: $id, title: $title, width: $width, seq: $seq, anchor: (if $anchor == "" then null else ($anchor | split(",") | map(tonumber)) end)}
      + (if $closed == "" then {} else {closed: $closed} end)
      + (if $lines == "" then {} else {lines: $lines, linesChecked: ($checked == "1")} end)
      + (if $code == "" then {} else {code: $code} end)
+     + (if $noAnchor == "" then {} else {noAnchor: true} end)
      + (if $step == "" then {} else {step: ($step | tonumber)} end)' \
     > "$json.part"; then
     rm -f "$page.part" "$json.part"; release_lock 5
@@ -7328,6 +7409,8 @@ cmd_note() {
     release_lock 5
     die "the Note could not be put in place ($page): look at the folder's permissions$([ -z "$step" ] || printf '. The step was not added')"
   fi
+  # What it explains is in an app: a card that comes once the user has closed it is not for the page (card_is_for_page)
+  [ -z "$anchor" ] || : > "$EXPLAIN/aside"
   # The oldest of five kept Notes goes only once this Note is in place, signals still ignored: a Note that gave way at
   # the look above, was ended before its renames or could not be put in place closes no answer the user kept (issue 197)
   if [ -n "${oldest:-}" ]; then
@@ -7380,6 +7463,7 @@ cmd_note() {
   fi
   release_lock 5
   hidden_note "the note"
+  [ -z "$placeless" ] || no_place_note "this Note" "--anchor X,Y,W,H or --code"
   timing_mark dw.note "$([ -n "$keep" ] && echo keep || { [ -n "$step" ] && echo step || echo plain; })"
   echo "note: shown (${title:-untitled}) at $(jq -r '.frame | map(floor) | "x=\(.[0]) y=\(.[1]) \(.[2])x\(.[3])"' "$shown") (bottom-left origin) id=$id"
   if [ -n "$snapshot" ]; then
@@ -8716,7 +8800,7 @@ debug_hide_pause() {
 # nothing is written
 debug_show() {
   local name="" title="" meaning="" values="" shot="" no_shot="" no_page="" no_note="" scratch shown made
-  local n file line picture="" anchor="" width="" left until status=0 part note_before note_now
+  local n file line picture="" anchor="" place=() width="" left until status=0 part note_before note_now
   local no_step="" step_ref="" step_place="" run="" steps_file="" receipt="" page_n="" page_build="" note_about=""
   # The page and the Note are dw's own text around the agent's meaning: the place of the Pause is plain inline code in both, and no
   # name in them is reported (explain_code_run)
@@ -8830,14 +8914,16 @@ debug_show() {
       anchor=$(jq -r '.note.anchor | map(tostring) | join(",")' "$DEBUG_HOME/layout.json" 2>/dev/null)
       width=$(jq -r '.note.width' "$DEBUG_HOME/layout.json" 2>/dev/null)
     fi
+    # Without that strip dw names no place, and has nothing to tell the agent about it
+    if [ -n "$anchor" ]; then place=(--anchor "$anchor"); else place=(--no-anchor); fi
     ( yield_to_user ); part=$?
     case "$part" in 75|76|77|130) rm -rf "$scratch"; return "$part" ;; esac
     note_before=$(jq -r '.id // empty' "$EXPLAIN/note.json" 2>/dev/null)
     if [ -z "$no_step" ]; then
-      ( cmd_note "$scratch/note.md" --title "$title" ${anchor:+--anchor "$anchor"} ${width:+--width "$width"} \
+      ( cmd_note "$scratch/note.md" --title "$title" "${place[@]}" ${width:+--width "$width"} \
           --step "$title" --step-key "$step_ref" --place "$step_place" --step-expect "$(jq -r '.written' <<< "$run")" ); part=$?
     else
-      ( cmd_note "$scratch/note.md" --title "$title" ${anchor:+--anchor "$anchor"} ${width:+--width "$width"} ); part=$?
+      ( cmd_note "$scratch/note.md" --title "$title" "${place[@]}" ${width:+--width "$width"} ); part=$?
     fi
     case "$part" in 75|76|77|130) rm -rf "$scratch"; return "$part" ;; esac
     # The Note could not add the step its page lists: the page is shown again without the list, so that the
@@ -9799,7 +9885,7 @@ cmd_start() {
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
   rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
-    "$EXPLAIN/progress.json" "$EXPLAIN_PENDING"
+    "$EXPLAIN/progress.json" "$EXPLAIN_PENDING" "$EXPLAIN/aside"
   # What Playground put into the user's projects goes with the walkthrough it was for. A resume of that one keeps it
   if [ -s "$DW_HOME/record_dir" ] && [ "$(cat "$DW_HOME/record_dir")" != "$restore" ]; then playground_away "$(cat "$DW_HOME/record_dir")" all; fi
   # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps. The

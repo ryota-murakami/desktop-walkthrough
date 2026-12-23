@@ -1152,6 +1152,8 @@ extension HUD {
     func applyActivity(_ activity: Activity, modeLine: String?, announcedQuestion: Bool) {
         let changed = activity != lastActivity
         lastActivity = activity
+        // What the agent shows from here on is in an app, until the next page
+        if changed, activity == .performing { explainer.isAside = true }
         // Every tick: a screen that was connected or rearranged gets its border too
         updatePerformingBorder()
         updateDimming()
