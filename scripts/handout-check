@@ -8,13 +8,22 @@
 # whether the HUD still renders as before can only be seen through WebKit itself. WebKit lays out only
 # on screen: scripts/check runs this file in a logged-in macOS session and skips it elsewhere.
 #
-# Usage: scripts/handout-check   exit 0 when every case passed
-#        DW_HANDOUT_CHECK_KEEP=1 scripts/handout-check   keep the scratch folder to look at a failure
+# The cases stand in sections (if section "<heading>"; then … fi). Each section runs in a process of its own with a
+# scratch folder of its own, several at the same time (scripts/sections; DW_CHECK_JOBS=<n> says how many, 1 for one
+# after another), and its lines are printed together when it ends (issue 240). So a section uses no file, variable or
+# function of another one: what several need stands above the first section.
+#
+# Usage: scripts/handout-check [--only <text>]
+#          --only <text>   run the section whose heading is <text>, else those whose heading holds it: a
+#                          single one prints each line as it comes
+#        scripts/handout-check -h | --help  this text
+#        DW_HANDOUT_CHECK_KEEP=1 scripts/handout-check   keep the scratch folders to look at a failure
 #        DW_HANDOUT_PAGE_LIMIT_MS=90000 scripts/handout-check   override the per-page render limit (default 90000 ms)
+#
+# Exit: 0 every case passed
+#       1 at least one case failed, or setup failed
+#       2 an unknown argument, or no section whose heading holds the text of --only
 set -u
-failures=0
-pass() { printf '  ✓ %s\n' "$1"; }
-fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
 # Default per-page render limit for this check suite (90 s, 3x a real walkthrough's 30 s) so WebKit
 # renders survive concurrent Mac load without changing real walkthroughs' 30 s default.
 DEFAULT_CHECK_PAGE_LIMIT_MS=90000
@@ -150,6 +159,21 @@ export_record() {
 }
 
 # ---- handout-check run ----
+# The header comment above is the usage text. It is read before the folder changes below: the script
+# may have been called by a path that is relative to the caller's folder
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+only=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --only)
+      [ -n "${2:-}" ] || { echo "handout-check: --only takes a part of a section's heading" >&2; usage >&2; exit 2; }
+      only="$2"
+      shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "handout-check: unknown argument: $1 (it takes --only and -h)" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
 cd "$(dirname "$0")/.." || exit 1
 export DW_TOOLS="$PWD/scripts/test-tools"
 SKILL_DIR=$(pwd)
@@ -168,37 +192,61 @@ RENDER_WAIT_TICKS=$(( RENDER_DEADLINE_S * 20 ))
 EXPORT_DEADLINE_S=900
 [ "$EXPORT_DEADLINE_S" -ge "$RENDER_DEADLINE_S" ] || EXPORT_DEADLINE_S="$RENDER_DEADLINE_S"
 
+# What every section needs and what takes long to make, into FOLDER: dw's own functions (everything but its dispatch),
+# for the cases that call the renderer directly, and a state folder of dw with the explainer libraries and the renderer.
+# A whole run makes it once and each section takes a copy; a section that runs alone makes it for itself
+shared_setup() { # FOLDER
+  local folder="$1"
+  mkdir -p "$folder/state/explain/vendor" "$folder/state/bin" || return 1
+  sed '/^case "\${1:-}" in$/,$d' scripts/dw > "$folder/dwlib"
+  # The libraries: the user's verified copy when there is one (dw checks their digests), else dw fetches them
+  if [ -d "$HOME/.local/state/desktop-walkthrough/explain/vendor" ]; then
+    cp "$HOME/.local/state/desktop-walkthrough/explain/vendor/"* "$folder/state/explain/vendor/" 2>/dev/null
+  fi
+  # The renderer as dw builds it, with its flags and its digest (issue 192): every case below runs that one program,
+  # and the exports take it as built from this checkout and build nothing more
+  # shellcheck source=/dev/null
+  if ! ( export DW_HOME="$folder/state"; source "$folder/dwlib" && { explain_vendor; handout_renderer; } && handout_current ) 2> "$folder/build.log"; then
+    cat "$folder/build.log" "$folder/state/handout-build.log" 2>/dev/null
+    echo "handout-check: dw did not build the renderer, or does not take the one it built as current (handout_current)" >&2
+    return 1
+  fi
+}
+# pass and fail, and a whole run: every section at the same time. The process of one section goes on below
+sections_script=scripts/handout-check
+# shellcheck source=scripts/sections
+source scripts/sections
+sections_begin
+
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   echo "handout-check: could not make a scratch folder" >&2
   exit 1
 fi
-# The disk image the FAT case mounts is detached however the run ends
+# The disk image a FAT section mounts is detached however the section ends
 detach_fat() { if [ -d "$scratch/fat" ]; then hdiutil detach -quiet -force "$scratch/fat" 2>/dev/null; fi; return 0; }
-if [ -n "${DW_HANDOUT_CHECK_KEEP:-}" ]; then
-  trap 'detach_fat; echo "scratch kept: $scratch"' EXIT
-else
-  trap 'detach_fat; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
-fi
+# At the end: a renderer or an export still under way, when the section was cut short (Ctrl-C does not reach what runs in
+# the background), then the disk image, then the scratch folder
+end_check() {
+  local status=$?
+  # shellcheck disable=SC2046
+  at_once_end_trees $(jobs -p)
+  detach_fat
+  if [ -n "${DW_HANDOUT_CHECK_KEEP:-}" ]; then
+    echo "scratch kept: $scratch"
+  else
+    chmod -R u+w "$scratch" 2>/dev/null
+    rm -rf "$scratch"
+  fi
+  sections_cut_short "$status"
+}
+trap end_check EXIT
+if [ -n "$sections_shared" ]; then cp -Rp "$sections_shared/." "$scratch"; else shared_setup "$scratch"; fi || exit 1
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config"
 RECORDS="$DW_CONFIG/walkthroughs"
-mkdir -p "$DW_HOME/explain/vendor" "$DW_HOME/bin" "$RECORDS"
-# The libraries: the user's verified copy when there is one (dw checks their digests), else dw fetches them
-if [ -d "$HOME/.local/state/desktop-walkthrough/explain/vendor" ]; then
-  cp "$HOME/.local/state/desktop-walkthrough/explain/vendor/"* "$DW_HOME/explain/vendor/" 2>/dev/null
-fi
+mkdir -p "$RECORDS"
 BIN="$DW_HOME/bin/HandoutRenderer"
 DIST="$SKILL_DIR/packages/handout/dist"
-# dw's own functions (everything but its dispatch), for the cases that call the renderer directly
-sed '/^case "\${1:-}" in$/,$d' scripts/dw > "$scratch/dwlib"
-# The renderer as dw builds it, with its flags and its digest (issue 192): every case below runs that one program,
-# and the exports take it as built from this checkout and build nothing more
-# shellcheck source=/dev/null
-if ! ( source "$scratch/dwlib" && handout_renderer && handout_current ) 2> "$scratch/build.log"; then
-  cat "$scratch/build.log" "$DW_HOME/handout-build.log" 2>/dev/null
-  echo "handout-check: dw did not build the renderer, or does not take the one it built as current (handout_current)" >&2
-  exit 1
-fi
 
 # Fake credentials are assembled at run time so secret scanners do not flag this public file
 SIGNATURE=$(printf '0f3a%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
@@ -238,16 +286,19 @@ handout_input() {
   )
 }
 
-echo "== HUD golden: marker-free pages render as they did before the Handout work (eng D5)"
+# A FAT disk image of the section's own, mounted at $fat. Its section detaches it once its cases are done
+fat="$scratch/fat"
+fat_volume() {
+  mkdir -p "$fat"
+  hdiutil create -quiet -size 16m -fs MS-DOS -volname DWCHECK -layout NONE "$scratch/fat.dmg" \
+    && hdiutil attach -quiet -nobrowse -mountpoint "$fat" "$scratch/fat.dmg"
+}
+
+if section "HUD golden: marker-free pages render as they did before the Handout work (eng D5)"; then
 golden="$scratch/golden"
 mkdir -p "$golden/baseline/pages" "$golden/fresh/pages"
-# The libraries first, as dw fetches and verifies them: without them both sides would render the
-# same plain-Markdown fallback and match without testing anything
-(
-  # shellcheck source=/dev/null
-  source "$scratch/dwlib"
-  explain_vendor
-) > /dev/null 2>&1
+# The libraries as dw expects them: without them both sides would render the same plain-Markdown
+# fallback and match without testing anything
 vendor_missing=$(
   # shellcheck source=/dev/null
   source "$scratch/dwlib"
@@ -292,8 +343,9 @@ else
   fail "the HUD renders the fixture pages differently from the baseline (fixtures/hud-golden)"
   diff <(jq -c '{page, blocks, report}' "$golden/baseline.jsonl") <(jq -c '{page, blocks, report}' "$golden/fresh.jsonl") | head -10
 fi
+fi
 
-echo "== audience markers"
+if section "audience markers"; then
 new_record markers
 printf '\n<!-- hud-only -->\nHUD だけの段落\n<!-- /hud-only -->\n<!-- handout-only -->\n配布物だけの段落\n<!-- /handout-only -->\n' \
   >> "$RECORDS/markers/pages/01-書き出しの流れ.md"
@@ -320,8 +372,9 @@ elif jq -e '.content | contains("HUD だけの段落") and (contains("配布物�
 else
   fail "audience markers: $out"
 fi
+fi
 
-echo "== exports"
+if section "exports: a Record becomes one Handout"; then
 new_record golden
 started=$(date +%s)
 export_record golden
@@ -395,7 +448,9 @@ if [ "$code" = 1 ] && grep -q 'HANDOUT_EMPTY' <<< "$out" && [ ! -e "$RECORDS/emp
 else
   fail "empty: $out"
 fi
+fi
 
+if section "exports: markers, wording and secrets"; then
 new_record marker-error
 printf '\n<!-- hud-only -->\n閉じ忘れ\n' >> "$RECORDS/marker-error/pages/02-判定の仕組み.md"
 export_record marker-error
@@ -486,7 +541,9 @@ if [ "$code" = 1 ] && grep -q 'HANDOUT_MARKER' <<< "$out" && ! grep -q 'alice-42
 else
   fail "a page for two readers with a fence left open: exit $code: $out | handout: $([ -e "$RECORDS/open-fence/handout.html" ] && grep -c 'alice-42' "$RECORDS/open-fence/handout.html")"
 fi
+fi
 
+if section "exports: diagrams and pictures"; then
 new_record bad-diagram
 printf '\n```mermaid\nflowchart LR\n  A --> \n```\n' >> "$RECORDS/bad-diagram/pages/02-判定の仕組み.md"
 export_record bad-diagram
@@ -535,7 +592,9 @@ if [ "$code" = 0 ] && grep -q "src=\"data:image/png;base64,$PNG_BASE64\"" "$RECO
 else
   fail "file: image: $out"
 fi
+fi
 
+if section "exports: pictures that cannot be read"; then
 new_record fake-image
 printf '{"error":"the link expired"}' > "$RECORDS/fake-image/pages/shot.png"
 printf '\n![画面](shot.png)\n' >> "$RECORDS/fake-image/pages/01-書き出しの流れ.md"
@@ -576,7 +635,9 @@ if [ "$code" = 1 ] && grep -q 'HANDOUT_IMAGE page 1:16: the image piped.png coul
 else
   fail "piped image (exit $code after ${waited} s, $(load_average)): $out"
 fi
+fi
 
+if section "exports: an inline SVG"; then
 # An inline SVG part drawn with <use>: the page's sanitizer removes it, so the drawing would arrive
 # with that part gone; the export stops and says how to draw it
 new_record inline-use
@@ -638,7 +699,9 @@ if [ "$code" = 1 ] && grep -q 'HANDOUT_MARKER page 1: an audience marker reached
 else
   fail "marker inside a list item: $out"
 fi
+fi
 
+if section "exports: an SVG picture and what it carries"; then
 new_record svg-image
 printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="20" height="10" fill="#5ccc9e"/><text x="2" y="8">図</text></svg>\n' > "$RECORDS/svg-image/pages/figure.svg"
 printf '\n![図](figure.svg)\n' >> "$RECORDS/svg-image/pages/01-書き出しの流れ.md"
@@ -704,7 +767,9 @@ if [ "$code" = 1 ] && grep -q 'HANDOUT_SECRET page 1:16: the image lettered.svg 
 else
   fail "key in a WOFF2 font's compressed tables (exit $code): $(sed "s/$font_key/(the key)/g" <<< "$out")"
 fi
+fi
 
+if section "exports: drawings that share an id, a view, metadata, a video and links to this Mac"; then
 # A Handout is one document, and an id names a part of the whole document: two pages whose drawings
 # both call their gradient paint0 each keep their own, under a name of that page. A second drawing of
 # page 1 that paints with the first one's gradient (a page's drawings may share one) still finds it
@@ -781,7 +846,9 @@ if [ "$code" = 0 ] && grep -q 'warning: page 1: links to file:///Users/dw-check/
 else
   fail "file: link: $out"
 fi
+fi
 
+if section "exports: the permissions and the Finder tags of the earlier Handout"; then
 new_record private
 export_record private
 chmod 600 "$RECORDS/private/handout.html"
@@ -841,7 +908,9 @@ else
   fail "long Handout name (exit $code): $out"
 fi
 rm -f "$scratch/$long_name"
+fi
 
+if section "exports: the ACL of the folder and of the earlier Handout"; then
 # The ACL a folder hands down: a new Handout gets it, like any new file there; a replaced one keeps
 # the earlier Handout's (none here), whatever the folder hands down since
 mkdir -p "$scratch/acl-new" "$scratch/acl-replaced"
@@ -899,7 +968,9 @@ if [ "$code" = 0 ] && [ -n "$expected" ] && [ "$given" = "$expected" ]; then
 else
   fail "ACL kinds on a new Handout (exit $code): given [$given] / expected [$expected] / $out"
 fi
+fi
 
+if section "exports: srcset, scripts, files that are no Handout, a read-only journal"; then
 new_record srcset
 printf '%s' "$PNG_BASE64" | base64 -D > "$RECORDS/srcset/pages/shot@2x.png"
 # Only the 2x picture exists: the export reads the largest candidate, never the first
@@ -952,8 +1023,9 @@ if [ "$code" = 0 ] && grep -q '1 warnings)' <<< "$out" && grep -q 'journal.md co
 else
   fail "read-only journal: $out"
 fi
+fi
 
-echo "== explain --clear (eng D8)"
+if section "explain --clear (eng D8)"; then
 new_record cleared
 printf '%s' "$RECORDS/cleared" > "$DW_HOME/record_dir"
 clear_out=$(scripts/dw explain --clear 2>&1)
@@ -1000,8 +1072,9 @@ if [ "$clear_code" != 0 ] && grep -q "the panel's pages could not be kept aside"
 else
   fail "clear with cleared/ blocked: code $clear_code: $clear_out"
 fi
+fi
 
-echo "== what a Record holds that dw never wrote"
+if section "what a Record holds that dw never wrote"; then
 # A pages/ that is a link would export another folder's pages under this Record's name
 new_record linked-pages
 mv "$RECORDS/linked-pages/pages" "$scratch/other-pages"
@@ -1110,8 +1183,9 @@ if [ "$code" = 1 ] && grep -q 'HANDOUT_RECORD a page of clearing-left was being 
 else
   fail "clearing left: $out"
 fi
+fi
 
-echo "== the renderer"
+if section "the renderer: what it never writes over, and dw gone before it publishes"; then
 new_record direct
 printf 'someone else wrote this\n' > "$scratch/other.html"
 cp "$scratch/other.html" "$scratch/other.copy"
@@ -1190,7 +1264,10 @@ elif [ "$ended" = yes ] && jq -e '.diagnostics[0] | .code == "HANDOUT_RENDERER" 
 else
   fail "parent gone during the export (ended by itself: $ended): $result"
 fi
+fi
 
+if section "the renderer: dw gone, or the volume stalled, while the Handout is written"; then
+new_record direct
 # dw ends while the Handout is being written: the worker notices between two writes, removes its file
 # and its folder and reports dw's end; nothing is published, nothing is left beside the target. It is
 # written in a folder of the run's own, its owner's alone, never beside the target itself.
@@ -1251,16 +1328,16 @@ else
   fail "stalled write (file: ${left:-none}, ${took} s, ended by itself: $ended): $result"
 fi
 [ -n "$left" ] && rm -rf "${left%/*}"
+fi
 
+if section "a volume without exclusive renames (FAT): dw gone, or another program at the target"; then
 # A volume without exclusive renames (FAT, like some USB sticks and network shares): the Handout is
 # written at the target itself, after the copy in the run's folder could not be renamed there. dw ends
 # during that write: what was written stays as it is (neither the path nor what it holds is removed
 # there), and the run says what may remain, to be looked at before it is removed (another program may
 # have saved its own file there since). A disk image stands in for the volume
-fat="$scratch/fat"
-mkdir -p "$fat"
-if hdiutil create -quiet -size 16m -fs MS-DOS -volname DWCHECK -layout NONE "$scratch/fat.dmg" \
-  && hdiutil attach -quiet -nobrowse -mountpoint "$fat" "$scratch/fat.dmg"; then
+new_record direct
+if fat_volume; then
   handout_input "$RECORDS/direct" "$fat/handout.html" "$scratch/fat-explain" "$scratch/fat.json"
   sleep "$RENDER_DEADLINE_S" &
   parent=$!
@@ -1323,6 +1400,15 @@ if hdiutil create -quiet -size 16m -fs MS-DOS -volname DWCHECK -layout NONE "$sc
   else
     fail "save into the target mid-write on a FAT volume (ended by itself: $ended): $result"
   fi
+  hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat"
+else
+  fail "a volume without exclusive renames: setup: a FAT disk image could not be made and mounted"
+fi
+fi
+
+if section "a volume without exclusive renames (FAT): another program there and dw gone, or the volume stalled"; then
+new_record direct
+if fat_volume; then
   # dw ends after another program put its own file at the target: the run names no file for removal
   handout_input "$RECORDS/direct" "$fat/stopped.html" "$scratch/fat-stopped-explain" "$scratch/fat-stopped.json"
   sleep "$RENDER_DEADLINE_S" &
@@ -1371,6 +1457,15 @@ if hdiutil create -quiet -size 16m -fs MS-DOS -volname DWCHECK -layout NONE "$sc
   else
     fail "stalled write on a FAT volume (ended by itself: $ended): $result"
   fi
+  hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat"
+else
+  fail "a volume without exclusive renames: setup: a FAT disk image could not be made and mounted"
+fi
+fi
+
+if section "a volume without exclusive renames (FAT): the file read back"; then
+new_record direct
+if fat_volume; then
   # dw ends once the file is whole, while the run reads it back (limits.writePauseMs holds the worker
   # after that read too): the run reports no Handout, leaves the file its owner's alone and says so
   handout_input "$RECORDS/direct" "$fat/whole.html" "$scratch/fat-whole-explain" "$scratch/fat-whole.json"
@@ -1416,9 +1511,12 @@ if hdiutil create -quiet -size 16m -fs MS-DOS -volname DWCHECK -layout NONE "$sc
   fi
   hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat"
 else
-  fail "dw gone mid-write on a FAT volume: setup: a FAT disk image could not be made and mounted"
+  fail "a volume without exclusive renames: setup: a FAT disk image could not be made and mounted"
+fi
 fi
 
+if section "the earlier Handout: saved or touched while the new one is written"; then
+new_record direct
 # The earlier Handout changes while the new one is written (limits.writePauseMs holds the worker
 # after its first write). An extended attribute moves its change time alone: it is replaced as usual.
 # A same-size save that puts the modification time back is told by its content: it is kept beside
@@ -1467,7 +1565,10 @@ else
   fail "same-size save during the replace (kept: ${kept:-none}, ended by itself: $ended): $result"
 fi
 [ -n "$kept" ] && rm -rf "${kept%/*}"
+fi
 
+if section "another program at the target right after the Handout is put there"; then
+new_record direct
 # Another program puts its file at the target right after the Handout is swapped in there, while the
 # run still looks at the Handout it replaced (limits.writePauseMs holds the worker after the rename
 # too): that file stays, the earlier Handout stays in the run's folder, and nothing is called published
@@ -1553,7 +1654,10 @@ else
   fail "save into the target after the swap (kept: ${kept:-none}, ended by itself: $ended): $result"
 fi
 [ -n "$kept" ] && rm -rf "${kept%/*}"
+fi
 
+if section "the earlier Handout: saved, or the target replaced, just before it goes"; then
+new_record direct
 # Another program saves into the earlier Handout, through a descriptor it opened before the export,
 # after the run compared it and while it reads the new one a last time (limits.writePauseMs holds the
 # worker before the earlier Handout goes too): that save is kept beside, not deleted
@@ -1617,7 +1721,10 @@ else
   fail "target replaced before the earlier Handout goes (kept: ${kept:-none}, ended by itself: $ended): $result"
 fi
 [ -n "$kept" ] && rm -rf "${kept%/*}"
+fi
 
+if section "the earlier Handout: the target saved or touched just before it goes"; then
+new_record direct
 # Another program saves into the new Handout just before the earlier one would go (the same pause):
 # that save stays, and so does the earlier Handout, in the run's folder
 handout_input "$RECORDS/direct" "$scratch/resave.html" "$scratch/resave-explain" "$scratch/resave.json"
@@ -1677,7 +1784,10 @@ else
   fail "touch of the target before the earlier Handout goes (kept: ${kept:-none}, ended by itself: $ended): $result"
 fi
 [ -n "$kept" ] && rm -rf "${kept%/*}"
+fi
 
+if section "the renderer: its log, a web content process that ends, the folder of the earlier Handout"; then
+new_record direct
 # The log dw sends the renderer's standard error to is the renderer's own log: the renderer adds to that
 # file, never makes it anew, so a crash's own words (written to standard error) stay where dw points
 handout_input "$RECORDS/direct" "$scratch/logkeep.html" "$scratch/logkeep-explain" "$scratch/logkeep.json"
@@ -1752,7 +1862,10 @@ else
   fail "owned folder for the swapped-out Handout (kept: ${kept:-none}): $(ls -led "$holder" 2>&1) / $result"
 fi
 [ -n "$kept" ] && rm -rf "$holder"
+fi
 
+if section "the renderer: its limits and broken builds of the builder"; then
+new_record direct
 # Pages that report late or never: the renderer's limits (eng D3)
 limits="$scratch/limits"
 mkdir -p "$limits/pages"
@@ -1852,8 +1965,9 @@ elif jq -e '.diagnostics[0] | .code == "HANDOUT_VENDOR" and (.message | test("pu
 else
   fail "VENDOR: $result"
 fi
+fi
 
-echo "== debugger-style values (issue 16)"
+if section "debugger-style values (issue 16)"; then
 # Value: protects=issue 16, criterion 9: a Handout shows code-block values and their source label, removes the values fence, and ships .val CSS outside reading marks;
 #   fails_when=values chips or source label are stripped by DOMPurify, values block stays raw, or .val CSS is missing from the Handout;
 #   no_claim=clipboard write in a colleague's browser (controller copy stripping is verified by packages/handout/src/controller/controller.spec.ts)
@@ -1934,9 +2048,7 @@ if [ "$code" = 0 ] \
 else
   fail "values @ block in Handout: code=$code out=$out"
 fi
-
-if [ "$failures" -gt 0 ]; then
-  echo "✗ handout-check: $failures case(s) failed"
-  exit 1
 fi
-echo "✓ handout-check: every case passed"
+
+# == summary
+sections_end

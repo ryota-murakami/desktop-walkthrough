@@ -66,7 +66,7 @@ bash_syntax() {
     && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
     && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools \
     && /bin/bash -n scripts/gui-lock && /bin/bash -n scripts/plugin-version && /bin/bash -n scripts/plugin-update \
-    && /bin/bash -n scripts/plugin-check && /bin/bash -n scripts/at-once
+    && /bin/bash -n scripts/plugin-check && /bin/bash -n scripts/at-once && /bin/bash -n scripts/sections
 }
 
 # The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
@@ -345,7 +345,7 @@ private_names() {
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
-  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/at-once scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
+  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/at-once scripts/sections scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
 }
 
 # The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
@@ -887,7 +887,7 @@ run "this public repository: no name of the owner's other projects" private_name
 if command -v shellcheck >/dev/null 2>&1; then
   # scripts/dw-check by itself: it alone takes more than a minute
   run "shellcheck scripts/dw-check" shellcheck -S warning scripts/dw-check
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi

@@ -9,7 +9,7 @@
 # These cases run the functions. dw uses BSD stat and date, so scripts/check runs this file on macOS.
 #
 # The cases stand in sections (if section "<heading>"; then … fi). Each section runs in a process of its own with a
-# scratch folder of its own, several at the same time (scripts/at-once; DW_CHECK_JOBS=<n> says how many, 1 for one after
+# scratch folder of its own, several at the same time (scripts/sections; DW_CHECK_JOBS=<n> says how many, 1 for one after
 # another), and its lines are printed together when it ends (issue 234). So a section uses no file, variable or function
 # of another one: what several need stands above the first section. A section that takes more than about a minute holds
 # up the run: cut it in two.
@@ -46,43 +46,6 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-# Set for a section that the whole run started: the file its counts go to. No dw-check that a case starts gets it, and a
-# whole run takes none from its caller
-counts_file=""
-if [ -n "$only" ]; then counts_file="${DW_CHECK_COUNTS:-}"; fi
-unset DW_CHECK_COUNTS
-passes=0
-pass() { printf '  ✓ %s\n' "$1"; passes=$((passes + 1)); }
-failures=0
-fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
-# A case this machine cannot set up (an account in one group only): said, counted, and no failure unless --strict
-unchecked_cases=0
-unchecked() { printf '  - %s (not checked)\n' "$1"; unchecked_cases=$((unchecked_cases + 1)); }
-# Whether this process runs the section HEADING; prints the heading when it does
-section_ran=""
-section() { [ "$1" = "$only" ] && section_ran=1 && echo "== $1"; }
-# Print the final summary line and return the suite's exit status:
-# 1 when any case failed, 3 when --strict is set and any case was not checked, 0 otherwise.
-# A section of the whole run hands its counts over instead: that it did so says that it reached its end
-finish_dw_check() {
-  local not_checked=""
-  if [ -n "$counts_file" ]; then echo "$passes $failures $unchecked_cases" > "$counts_file"; [ "$failures" = 0 ]; return; fi
-  if [ "$unchecked_cases" != 0 ]; then not_checked=" ($unchecked_cases not checked)"; fi
-  if [ "$failures" != 0 ]; then
-    echo "dw-check: $failures case(s) failed$not_checked"
-    return 1
-  elif [ -n "$not_checked" ]; then
-    if [ "$strict" = 1 ]; then
-      echo "dw-check: not checked: $unchecked_cases case(s) could not be set up (--strict refuses not-checked cases)"
-      return 3
-    fi
-    echo "dw-check: every case this machine could set up passed ($passes, $unchecked_cases not checked)"
-    return 0
-  else
-    echo "dw-check: every case passed ($passes)"
-    return 0
-  fi
-}
 
 # == setup
 cd "$(dirname "$0")/.." || exit 1
@@ -92,81 +55,11 @@ export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
 # The same for the pid of that session's Claude Code, with which dw tells an owner that has let the walkthrough go
 unset CLAUDE_CODE_SESSION_ID CLAUDE_PID
 
-# The headings of the sections, one per line, as they stand in this file. Status 1, said why, when a section would be
-# missed or run twice: a line that starts one and is written another way, one heading twice, no section at all
-section_headings() {
-  local headings twice
-  headings=$(sed -n 's/^if section "\(.*\)"; then$/\1/p' scripts/dw-check) || return 1
-  if [ -z "$headings" ] || [ "$(grep -cE '^[[:space:]]*if section ' scripts/dw-check)" != "$(grep -c '' <<< "$headings")" ]; then
-    echo 'dw-check: every section begins with a line of its own: if section "<heading>"; then' >&2
-    return 1
-  fi
-  twice=$(sort <<< "$headings" | uniq -d)
-  if [ -n "$twice" ]; then echo "dw-check: two sections have one heading: $twice" >&2; return 1; fi
-  printf '%s\n' "$headings"
-}
-# Print a section's lines once it has ended, and add its counts to the run's. One that wrote no counts, or ended with
-# another status than 0 and no failed case, did not reach its end: it was killed, or a case ended it, and the cases after
-# that never ran
-# at_once_dir and at_once_count are set by scripts/at-once
-# shellcheck disable=SC2154
-at_once_ended() { # HEADING STATUS LOG SECONDS
-  local section_passes=0 section_failures=0 section_unchecked=0
-  cat "$3"
-  if ! read -r section_passes section_failures section_unchecked 2> /dev/null < "$3.counts" || { [ "$2" != 0 ] && [ "$section_failures" = 0 ]; }; then
-    echo "  ✗ the section \"$1\" stopped before its end (exit $2): the cases after its last line did not run" | tee -a "$3"
-    section_failures=$((section_failures + 1))
-  fi
-  printf '%s\t%s\n' "$4" "$1" >> "$at_once_dir/seconds"
-  # Each case once a section: the same line of two sections is a case that stands outside both
-  grep -E '^  (✓ .*|- .* \(not checked\))$' "$3" | sort -u >> "$at_once_dir/ran"
-  passes=$((passes + section_passes))
-  failures=$((failures + section_failures))
-  unchecked_cases=$((unchecked_cases + section_unchecked))
-  # Said again below the last section, where whoever looks at the end of the log finds it
-  if [ "$section_failures" != 0 ]; then
-    { echo "== $1"; grep '^  ✗ ' "$3" | cut -c 1-300; } >> "$at_once_dir/failed"
-  fi
-}
-# Run the sections HEADINGS (one per line), several at the same time, then print the failed cases again and the summary
-# shellcheck disable=SC2154
-run_sections() {
-  local heading status outside
-  at_once_begin || return 1
-  while IFS= read -r heading; do
-    at_once "$heading" env DW_CHECK_COUNTS="$at_once_dir/$at_once_count.log.counts" scripts/dw-check --only "$heading"
-  done <<< "$1"
-  at_once_wait
-  outside=$(sort "$at_once_dir/ran" | uniq -d)
-  if [ -n "$outside" ]; then
-    fail "a case ran in more than one section: it stands outside if section \"…\"; then … fi, or two cases print one line" | tee -a "$at_once_dir/failed"
-    failures=$((failures + 1))
-    printf '%s\n' "$outside" | cut -c 1-300 | tee -a "$at_once_dir/failed"
-  fi
-  echo "The longest sections: $(sort -rn "$at_once_dir/seconds" | head -n 3 | awk -F '\t' '{ printf "%s%s s %s", (NR > 1 ? "; " : ""), $1, $2 }')"
-  finish_dw_check > "$at_once_dir/summary"
-  status=$?
-  if [ -e "$at_once_dir/failed" ]; then echo "The failed cases (scripts/dw-check --only \"<heading>\" runs a section alone):"; cat "$at_once_dir/failed"; echo; fi
-  cat "$at_once_dir/summary"
-  return "$status"
-}
-# A section that the whole run started has its whole heading in $only already
-if [ -z "$counts_file" ]; then
-  headings=$(section_headings) || exit 1
-  asked=$(grep -Fx -- "$only" <<< "$headings") || asked=$(grep -F -- "$only" <<< "$headings")
-  if [ -z "$asked" ]; then
-    echo "dw-check: no section's heading holds \"$only\". The headings:" >&2
-    printf '%s\n' "$headings" >&2
-    exit 2
-  fi
-  if [ -z "$only" ] || [ "$(grep -c '' <<< "$asked")" != 1 ]; then
-    # shellcheck source=scripts/at-once
-    source scripts/at-once
-    run_sections "$asked"
-    exit
-  fi
-  only="$asked"
-fi
+# pass, fail and unchecked, and a whole run: every section at the same time. The process of one section goes on below
+sections_script=scripts/dw-check
+# shellcheck source=scripts/sections
+source scripts/sections
+sections_begin
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
@@ -176,17 +69,12 @@ fi
 # At the end: a stand-in named StatusHUD that a case ended early left running (gui_hud_pid and gui_stray_pid name only
 # stand-ins still running), the stand-ins of dw debug (debug_arrange, and every stand-in Chrome a case of it started),
 # then the scratch folder; pages a case made immutable (chflags uchg) are made removable
-# again first. A single section that a case ended early did not pass, whatever status that case gave (3 would say that no
-# case failed): the whole run says so for its sections (at_once_ended), and nobody else would for this one
-finished=""
+# again first
 end_check() {
   local status=$? pid
   for pid in ${gui_hud_pid:-} ${gui_stray_pid:-} ${debug_pids:-} $(cat "$scratch/debug/chrome/pids" 2>/dev/null); do kill "$pid" 2>/dev/null; done
   chflags -R nouchg "$scratch" 2>/dev/null; chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"
-  if [ -z "$finished$counts_file" ]; then
-    echo "  ✗ the section \"$only\" stopped before its end (exit $status): the cases after its last line did not run"
-    exit 1
-  fi
+  sections_cut_short "$status"
 }
 trap end_check EXIT
 export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config" DW_CHECK_SEEN="$scratch/seen-input.json"
@@ -22136,13 +22024,16 @@ status_hud_turn_ends
 #   and nothing failed, and keeps exit 1 when a case failed; default mode still exits 0 on not-checked cases;
 #   fails_when=--strict is ignored, exits 0 on a not-checked case, breaks default mode, or masks a failure with exit 3;
 #   why_new=on macOS developer accounts and CI every case runs, so the not-checked exit path never triggers in a normal run;
-#   seam=mini script spliced from scripts/dw-check's real head (up to "# == setup") and real tail (from "# == summary");
+#   seam=mini script spliced from scripts/dw-check's real head (up to "# == setup"), scripts/sections and dw-check's real
+#   tail (from "# == summary");
 #   no_claim=running all cases end-to-end inside a recursive dw-check invocation
 # Arrange
 strict_runner="$scratch/arguments/dw-check-strict-harness"
 sed '/^# == setup$/,$d' scripts/dw-check > "$strict_runner"
 cat >> "$strict_runner" <<'HARNESS'
 only="synthetic"
+sections_script=scripts/dw-check
+source scripts/sections
 section "synthetic"
 pass "synthetic pass"
 if [ "${DW_TEST_UNCHECKED:-0}" = 1 ]; then unchecked "synthetic skipped"; fi
@@ -22160,7 +22051,7 @@ strict_unchecked_code=$?
 strict_failed_out=$(DW_TEST_UNCHECKED=1 DW_TEST_FAIL=1 "$strict_runner" --strict 2>&1)
 strict_failed_code=$?
 # Assert
-if grep -q '^finish_dw_check$' "$strict_runner" \
+if grep -q '^sections_end$' "$strict_runner" \
   && [ "$strict_clean_code" = 0 ] \
   && [ "$(tail -n 1 <<< "$strict_clean_out")" = "dw-check: every case passed (1)" ] \
   && [ "$default_unchecked_code" = 0 ] \
@@ -22959,7 +22850,7 @@ mkdir -p "$many"
 many_check() { # NAME: makes $many/NAME/scripts/dw-check of the sections on standard input, which begin with @section here:
   # written as they are, they would be sections of this file
   mkdir -p "$many/$1/scripts"
-  cp scripts/at-once scripts/dw scripts/test-tools scripts/tools "$many/$1/scripts/"
+  cp scripts/sections scripts/at-once scripts/dw scripts/test-tools scripts/tools "$many/$1/scripts/"
   { sed '/^if section "/,$d' scripts/dw-check; sed 's/^@section /if section /'; sed -n '/^# == summary$/,$p' scripts/dw-check; } > "$many/$1/scripts/dw-check"
   chmod +x "$many/$1/scripts/dw-check"
 }
@@ -23238,6 +23129,124 @@ bad_step: 1 case(s) failed" ] \
   pass "scripts/check runs its steps at the same time, names each failed step with its failed cases in its last lines, and exits 3 when dw-check --strict does"
 else
   fail "scripts/check with steps of the case's own: a bad one $steps_bad: $(tail -n 5 "$steps/bad.out" | tr '\n' '|') | dw-check with 3 $steps_strict: $(tail -n 1 "$steps/strict.out") | all good $steps_good: $(tail -n 1 "$steps/good.out")"
+fi
+fi
+
+if section "scripts/handout-check: its sections (issue 240)"; then
+# A copy of scripts/handout-check with sections of the case's own: its head, its setup and its helpers as they are, two
+# sections, then its last line. It runs in a checkout of its own, whose scripts/dw is a stand-in that "builds" a renderer
+# stand-in: one that says its process id and goes on for a minute
+hc="$scratch/hc"
+mkdir -p "$hc/checkout/scripts" "$hc/tmp" "$hc/bin"
+printf '#!/bin/bash\necho "$$" >> "%s"\nexec sleep 61\n' "$hc/renderers" > "$hc/renderer"
+chmod +x "$hc/renderer"
+cat > "$hc/checkout/scripts/dw" <<EOS
+#!/bin/bash
+explain_vendor() { :; }
+handout_renderer() {
+  echo built >> "$hc/builds"
+  [ -z "\${HC_NO_BUILD:-}" ] || { echo "swiftc: no" >&2; return 1; }
+  cp "$hc/renderer" "\$DW_HOME/bin/HandoutRenderer"
+}
+handout_current() { [ -x "\$DW_HOME/bin/HandoutRenderer" ]; }
+case "\${1:-}" in
+esac
+EOS
+cp scripts/sections scripts/at-once scripts/test-tools "$hc/checkout/scripts/"
+{
+  sed '/^if section "/,$d' scripts/handout-check
+  # Written as they are, these lines would be sections of this file
+  sed 's/^@section /if section /' <<SECTIONS
+@section "one"; then
+: > "$hc/meet.one"
+for _ in \$(seq 1 200); do [ -e "$hc/meet.two" ] && break; sleep 0.05; done
+if [ -x "\$BIN" ] && { [ -n "\${HC_ALONE:-}" ] || [ -e "$hc/meet.two" ]; }; then pass "one ran beside two"; else fail "one never met two"; fi
+fi
+
+@section "two"; then
+: > "$hc/meet.two"
+for _ in \$(seq 1 200); do [ -e "$hc/meet.one" ] && break; sleep 0.05; done
+if [ -x "\$BIN" ] && [ -e "$hc/meet.one" ]; then pass "two ran beside one"; else fail "two never met one"; fi
+if [ -n "\${HC_WAITS:-}" ]; then render_bounded_once 60 input dist; fi
+fi
+
+SECTIONS
+  sed -n '/^# == summary$/,$p' scripts/handout-check
+} > "$hc/checkout/scripts/handout-check"
+chmod +x "$hc/checkout/scripts/handout-check"
+hc_check() { within_seconds 60 "$hc/checkout/scripts/handout-check" "$@"; }
+
+# Value: protects=issue 240: scripts/handout-check runs its sections at the same time and counts the cases of all; the
+#   renderer is built once for all of them, and by a section that runs alone (--only) for itself; a renderer that cannot
+#   be built ends the run with 1 before any section; an unknown argument ends it with 2;
+#   fails_when=the sections run one after another, each one builds the renderer again, one goes on
+#   without a renderer, or a mistyped option runs every case;
+#   why_new=the cases of issue 234 hold what scripts/sections does for scripts/dw-check, which has nothing to build;
+#   seam=a copy of scripts/handout-check with sections of the case's own; no_claim=its real sections and WebKit
+# Act
+together=$(DW_CHECK_JOBS=2 hc_check 2>&1)
+together_code=$?
+together_builds=$(grep -c built "$hc/builds")
+alone=$(HC_ALONE=1 hc_check --only one 2>&1)
+alone_code=$?
+alone_builds=$(grep -c built "$hc/builds")
+unbuilt=$(HC_NO_BUILD=1 hc_check 2>&1)
+unbuilt_code=$?
+mistyped=$(hc_check --onyl one 2>&1)
+mistyped_code=$?
+no_text=$(hc_check --only 2>&1)
+no_text_code=$?
+hc_help=$(hc_check --help)
+hc_help_code=$?
+# Assert
+if [ "$together_code:$(tail -n 1 <<< "$together")" = "0:handout-check: every case passed (2)" ] && [ "$together_builds" = 1 ] \
+  && [ "$(grep -c ' ran beside ' <<< "$together")" = 2 ] \
+  && [ "$alone_code:$(grep -v '^$' <<< "$alone" | tr '\n' '|')" = "0:== one|  ✓ one ran beside two|handout-check: every case passed (1)|" ] && [ "$alone_builds" = 2 ] \
+  && [ "$unbuilt_code" = 1 ] && grep -qx 'swiftc: no' <<< "$unbuilt" && ! grep -q '^== ' <<< "$unbuilt" \
+  && [ "$mistyped_code:$(head -n 1 <<< "$mistyped")" = "2:handout-check: unknown argument: --onyl (it takes --only and -h)" ] \
+  && [ "$no_text_code:$(head -n 1 <<< "$no_text")" = "2:handout-check: --only takes a part of a section's heading" ] \
+  && [ "$hc_help_code" = 0 ] && grep -q '^ *scripts/handout-check -h | --help  *this text$' <<< "$hc_help"; then
+  pass "scripts/handout-check builds the renderer once, runs its sections at the same time and counts them all; --only runs one, and an unknown argument none"
+else
+  fail "the sections of handout-check: exit $together_code with $together_builds build(s): $(tail -n 3 <<< "$together" | tr '\n' '|') | --only: exit $alone_code with $alone_builds build(s) in all: $(tail -n 3 <<< "$alone" | tr '\n' '|') | not built: $unbuilt_code: $(tail -n 2 <<< "$unbuilt" | tr '\n' '|') | mistyped: $mistyped_code: $(head -n 1 <<< "$mistyped") | no text: $no_text_code | --help: $hc_help_code"
+fi
+
+# Value: protects=issue 240: a run of scripts/handout-check that is ended early leaves no renderer and no folder: a
+#   whole run ended with TERM, as a time limit ends it, and one section ended with Ctrl-C;
+#   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C;
+#   seam=the same copy, a renderer stand-in that goes on for a minute; no_claim=WebKit's own processes, which end with
+#   the renderer they belong to, and a run ended with KILL
+# Arrange: the run's folders are made where the case can see them (macOS's mktemp does not read TMPDIR)
+printf '#!/bin/bash\nexec /usr/bin/mktemp -d "%s/XXXXXX"\n' "$hc/tmp" > "$hc/bin/mktemp"
+chmod +x "$hc/bin/mktemp"
+# End with SIGNAL a run with the arguments after it, once its renderer runs: its status in $hc_ended, its renderer's
+# process id in $hc_renderer
+hc_end_early() { # SIGNAL [ARGUMENT…]
+  local signal="$1" run
+  shift
+  rm -f "$hc/renderers"
+  # A process group of its own, as a terminal gives it, in which Ctrl-C reaches the script
+  PATH="$hc/bin:$PATH" HC_WAITS=1 perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' "$hc/checkout/scripts/handout-check" "$@" > "$hc/ended.out" 2>&1 &
+  run=$!
+  for _ in $(seq 1 400); do [ -s "$hc/renderers" ] && break; sleep 0.05; done
+  read -r hc_renderer < "$hc/renderers"
+  # Ctrl-C goes to the whole group, TERM to the script alone
+  if [ "$signal" = INT ]; then kill -INT "-$run"; else kill "-$signal" "$run"; fi
+  wait "$run" 2>/dev/null
+  hc_ended=$?
+}
+# Act
+hc_end_early TERM
+whole="$hc_ended:$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
+kill -KILL "$hc_renderer" 2>/dev/null
+hc_end_early INT --only two
+one="$([ "$hc_ended" != 0 ] && echo failed):$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
+kill -KILL "$hc_renderer" 2>/dev/null
+# Assert
+if [ "$whole" = "143:gone:" ] && [ "$one" = "failed:gone:" ]; then
+  pass "a run of scripts/handout-check that is ended early, by a time limit or Ctrl-C, leaves no renderer and no folder"
+else
+  fail "a run of handout-check ended early (status:renderer:folders left): the whole run with TERM $whole | one section with Ctrl-C $one | $(tail -n 3 "$hc/ended.out" | tr '\n' '|')"
 fi
 fi
 
@@ -28681,8 +28690,4 @@ fi
 fi
 
 # == summary
-# The heading stands in this file, and yet no section took it: bash reads a \, a $ or a ` in it in another way
-[ -n "$section_ran" ] || fail "no section ran: write the heading \"$only\" without \\, \$ and \`"
-echo
-finished=1
-finish_dw_check
+sections_end

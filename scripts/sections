@@ -1,0 +1,171 @@
+# shellcheck shell=bash
+# sections — the cases of a check in sections, each run in a process of its own, several at the same time (issues 234
+# and 240).
+#
+# Why it exists: scripts/dw-check took 14 minutes and scripts/handout-check 5 to 9, one case after another, on a Mac
+# whose 16 cores stood idle. Both source this file; the processes run through scripts/at-once.
+#
+# How a script uses it, from the repository's folder, with its options read (only: the text of --only, else empty;
+# strict: 1 for --strict):
+#   sections_script=scripts/<name>       its own file, before it sources this one
+#   shared_setup() { …; }                optional: puts into the folder it is given what every section needs and what
+#                                        takes long to make. A whole run calls it once; with another status than 0 the
+#                                        run ends with 1
+#   sections_begin                       a whole run, or an --only that names several sections, ends in here. The process
+#                                        of one section goes on, $only its whole heading and $sections_shared the folder
+#                                        that shared_setup filled ("" when the section runs alone and makes it itself)
+#   if section "<heading>"; then … fi    the cases: each says pass, fail or unchecked
+#   sections_end                         the last line: hands the counts over, or prints them; its status is the script's
+#   sections_cut_short STATUS            the last line of the script's EXIT trap: a section that ran alone and did not
+#                                        reach sections_end fails
+# A section uses no file, variable or function of another one: what several need stands above the first section.
+
+# shellcheck source=scripts/at-once
+source scripts/at-once
+passes=0
+pass() { printf '  ✓ %s\n' "$1"; passes=$((passes + 1)); }
+failures=0
+fail() { printf '  ✗ %s\n' "$1"; failures=$((failures + 1)); }
+# A case this machine cannot set up (an account in one group only): said, counted, and no failure unless --strict
+unchecked_cases=0
+unchecked() { printf '  - %s (not checked)\n' "$1"; unchecked_cases=$((unchecked_cases + 1)); }
+# Set for a section that the whole run started: the file its counts go to. No check that a case starts gets it, and a
+# whole run takes none from its caller
+counts_file=""
+if [ -n "${only:-}" ]; then counts_file="${DW_CHECK_COUNTS:-}"; fi
+unset DW_CHECK_COUNTS
+# The folder that the run's shared_setup filled, beside the logs of the run. The script reads it
+# shellcheck disable=SC2034
+if [ -n "$counts_file" ]; then sections_shared="${counts_file%/*}/shared"; else sections_shared=""; fi
+# Set by the script before it sources this file
+# shellcheck disable=SC2154
+sections_name="${sections_script##*/}"
+sections_finished=""
+# Whether this process runs the section HEADING; prints the heading when it does
+section_ran=""
+section() { [ "$1" = "$only" ] && section_ran=1 && echo "== $1"; }
+
+# Print the final summary line and return the check's exit status:
+# 1 when any case failed, 3 when --strict is set and any case was not checked, 0 otherwise.
+# A section of the whole run hands its counts over instead: that it did so says that it reached its end
+sections_summary() {
+  local not_checked=""
+  if [ -n "$counts_file" ]; then echo "$passes $failures $unchecked_cases" > "$counts_file"; [ "$failures" = 0 ]; return; fi
+  if [ "$unchecked_cases" != 0 ]; then not_checked=" ($unchecked_cases not checked)"; fi
+  if [ "$failures" != 0 ]; then
+    echo "$sections_name: $failures case(s) failed$not_checked"
+    return 1
+  elif [ -n "$not_checked" ]; then
+    if [ "${strict:-0}" = 1 ]; then
+      echo "$sections_name: not checked: $unchecked_cases case(s) could not be set up (--strict refuses not-checked cases)"
+      return 3
+    fi
+    echo "$sections_name: every case this machine could set up passed ($passes, $unchecked_cases not checked)"
+    return 0
+  else
+    echo "$sections_name: every case passed ($passes)"
+    return 0
+  fi
+}
+
+# The headings of the sections, one per line, as they stand in the script. Status 1, said why, when a section would be
+# missed or run twice: a line that starts one and is written another way, one heading twice, no section at all
+section_headings() {
+  local headings twice
+  headings=$(sed -n 's/^if section "\(.*\)"; then$/\1/p' "$sections_script") || return 1
+  if [ -z "$headings" ] || [ "$(grep -cE '^[[:space:]]*if section ' "$sections_script")" != "$(grep -c '' <<< "$headings")" ]; then
+    echo "$sections_name: every section begins with a line of its own: if section \"<heading>\"; then" >&2
+    return 1
+  fi
+  twice=$(sort <<< "$headings" | uniq -d)
+  if [ -n "$twice" ]; then echo "$sections_name: two sections have one heading: $twice" >&2; return 1; fi
+  printf '%s\n' "$headings"
+}
+
+# Print a section's lines once it has ended, and add its counts to the run's. One that wrote no counts, or ended with
+# another status than 0 and no failed case, did not reach its end: it was killed, or a case ended it, and the cases after
+# that never ran
+# at_once_dir and at_once_count are set by scripts/at-once
+# shellcheck disable=SC2154
+at_once_ended() { # HEADING STATUS LOG SECONDS
+  local section_passes=0 section_failures=0 section_unchecked=0
+  cat "$3"
+  if ! read -r section_passes section_failures section_unchecked 2> /dev/null < "$3.counts" || { [ "$2" != 0 ] && [ "$section_failures" = 0 ]; }; then
+    echo "  ✗ the section \"$1\" stopped before its end (exit $2): the cases after its last line did not run" | tee -a "$3"
+    section_failures=$((section_failures + 1))
+  fi
+  printf '%s\t%s\n' "$4" "$1" >> "$at_once_dir/seconds"
+  # Each case once a section: the same line of two sections is a case that stands outside both
+  grep -E '^  (✓ .*|- .* \(not checked\))$' "$3" | sort -u >> "$at_once_dir/ran"
+  passes=$((passes + section_passes))
+  failures=$((failures + section_failures))
+  unchecked_cases=$((unchecked_cases + section_unchecked))
+  # Said again below the last section, where whoever looks at the end of the log finds it
+  if [ "$section_failures" != 0 ]; then
+    { echo "== $1"; grep '^  ✗ ' "$3" | cut -c 1-300; } >> "$at_once_dir/failed"
+  fi
+}
+
+# Run the sections HEADINGS (one per line), several at the same time, then print the failed cases again and the summary
+# shellcheck disable=SC2154
+run_sections() {
+  local heading status outside
+  at_once_begin || return 1
+  if [ "$(type -t shared_setup)" = function ]; then
+    mkdir "$at_once_dir/shared" || return 1
+    shared_setup "$at_once_dir/shared" || return 1
+  fi
+  while IFS= read -r heading; do
+    at_once "$heading" env DW_CHECK_COUNTS="$at_once_dir/$at_once_count.log.counts" "$sections_script" --only "$heading"
+  done <<< "$1"
+  at_once_wait
+  outside=$(sort "$at_once_dir/ran" | uniq -d)
+  if [ -n "$outside" ]; then
+    fail "a case ran in more than one section: it stands outside if section \"…\"; then … fi, or two cases print one line" | tee -a "$at_once_dir/failed"
+    failures=$((failures + 1))
+    printf '%s\n' "$outside" | cut -c 1-300 | tee -a "$at_once_dir/failed"
+  fi
+  echo "The longest sections: $(sort -rn "$at_once_dir/seconds" | head -n 3 | awk -F '\t' '{ printf "%s%s s %s", (NR > 1 ? "; " : ""), $1, $2 }')"
+  sections_summary > "$at_once_dir/summary"
+  status=$?
+  if [ -e "$at_once_dir/failed" ]; then echo "The failed cases ($sections_script --only \"<heading>\" runs a section alone):"; cat "$at_once_dir/failed"; echo; fi
+  cat "$at_once_dir/summary"
+  return "$status"
+}
+
+# Run what --only asks for: every section, or several, in here, and end the script; one section is left to the caller
+sections_begin() {
+  local headings asked
+  # A section that the whole run started has its whole heading in $only already
+  [ -z "$counts_file" ] || return 0
+  headings=$(section_headings) || exit 1
+  asked=$(grep -Fx -- "$only" <<< "$headings") || asked=$(grep -F -- "$only" <<< "$headings")
+  if [ -z "$asked" ]; then
+    echo "$sections_name: no section's heading holds \"$only\". The headings:" >&2
+    printf '%s\n' "$headings" >&2
+    exit 2
+  fi
+  if [ -z "$only" ] || [ "$(grep -c '' <<< "$asked")" != 1 ]; then
+    run_sections "$asked"
+    exit
+  fi
+  only="$asked"
+}
+
+# The script's last line of code: say that the section reached its end, and end with the status of its cases
+sections_end() {
+  # The heading stands in the script, and yet no section took it: bash reads a \, a $ or a ` in it in another way
+  [ -n "$section_ran" ] || fail "no section ran: write the heading \"$only\" without \\, \$ and \`"
+  echo
+  sections_finished=1
+  sections_summary
+}
+
+# A single section that a case ended early did not pass, whatever status that case gave (3 would say that no case
+# failed): the whole run says so for its sections (at_once_ended), and nobody else would for this one
+sections_cut_short() { # STATUS
+  if [ -z "$sections_finished$counts_file" ]; then
+    echo "  ✗ the section \"$only\" stopped before its end (exit $1): the cases after its last line did not run"
+    exit 1
+  fi
+}
