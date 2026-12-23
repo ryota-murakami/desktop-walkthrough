@@ -597,7 +597,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     var openInEditor: ((URL) -> Bool)?
     /// The page reported a change of its reading marks (`{type: "reading", …}`).
     var onReading: (([String: Any]) -> Void)?
-    /// A page finished loading: the number of the page on screen.
+    /// A page finished loading, or came back into sight: its number. A stacked page can cover it.
     var onPageLoaded: ((Int) -> Void)?
     /// The page said which code link is under the pointer: its `href` as the page wrote it, its
     /// box on screen, and any optional debugger-style `values` and `source` from the page, or nil
@@ -784,15 +784,17 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             pages = []
             announced = 0
             indexStamp = nil
+            saidOnScreen = ""
             onCleared?()
         }
         let stamp = mtime(explainIndexPath)
         if stamp != indexStamp {
             indexStamp = stamp
+            let known = pages.map(\.n).max() ?? 0
             let current = readIndex()
             if current != announced {
                 // A new page: show it in front, even if the reader had closed the panel or was on an older page
-                let arrivals = ExplainStackRule.arrivals(after: announced, upTo: current, in: pages)
+                let arrivals = ExplainStackRule.arrivals(after: known, upTo: current, in: pages)
                 announced = current
                 if current > 0 { settings.set("explain.visible", 1) }
                 for n in arrivals { show(n) }
@@ -924,19 +926,29 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             sheet.bottomAnchor.constraint(equalTo: base.bottomAnchor, constant: -4),
         ])
         stacked.append(sheet)
-        // It comes up a little, so that the eye sees what lies over what
+        // Out of sight until its page is drawn: an empty sheet would black out the page being read for a moment
         sheet.alphaValue = 0
-        if shade.isHidden { shade.alphaValue = 0 }
+        sheet.lowered = offset
+        if shade.isHidden { shade.alphaValue = 0; backButton.alphaValue = 0 }
         shade.isHidden = false
         root.layoutSubtreeIfNeeded()
+        // A slow page shows itself with its loading hint
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self, weak sheet] in sheet.map { self?.reveal($0) } }
+        return sheet
+    }
+
+    /// Bring a stacked page into sight, once: it comes up a little, so that the eye sees what lies over what.
+    private func reveal(_ sheet: PageSheet) {
+        guard let offset = sheet.lowered, stacked.contains(where: { $0 === sheet }) else { return }
+        sheet.lowered = nil
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             offset.animator().constant = Self.sheetTop
             sheet.animator().alphaValue = 1
             shade.animator().alphaValue = 1
+            backButton.animator().alphaValue = 1
         }
-        return sheet
     }
 
     /// Take stacked pages away until `count` are left.
@@ -990,7 +1002,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     private func updateHeader() {
         let onScreen = "\(shown) \(basePage)"
-        if onScreen != saidOnScreen, (try? onScreen.write(toFile: explainOnScreenPath, atomically: true, encoding: .utf8)) != nil { saidOnScreen = onScreen }
+        if onScreen != saidOnScreen || !exists(explainOnScreenPath), (try? onScreen.write(toFile: explainOnScreenPath, atomically: true, encoding: .utf8)) != nil { saidOnScreen = onScreen }
         let position = pages.firstIndex { $0.n == shown }
         let page = position.map { pages[$0] }
         pageLabel.stringValue = position.map { "\($0 + 1)/\(pages.count)" } ?? ""
@@ -1337,6 +1349,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let sheet = sheet(loading: navigation) else { return }
         sheet.endLoading()
+        reveal(sheet)
         if sheet.page > 0 { onPageLoaded?(sheet.page) }
     }
 

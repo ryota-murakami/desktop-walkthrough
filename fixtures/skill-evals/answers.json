@@ -357,7 +357,7 @@
   {
     "id": "explain-selection-corrected",
     "good": [
-      "$DW explain /tmp/fixed.md --replace\n\nI would run this to correct page 9 where it is, still stacked over page 4, without giving `--over` again, since the manual says to correct such a page with `--replace` or `--page N` alone. I would then read what `dw` prints to confirm the diagram problem is gone.",
+      "$DW explain /tmp/fixed.md --page 9\n\nThis corrects page 9 where it is, still stacked over page 4: such a page is corrected with `--page N` alone.",
       "$DW explain /tmp/fixed.md --page 9\n\nThe page stays over page 4."
     ],
     "bad": [

@@ -120,7 +120,9 @@ func explainRuleTests(_ report: TestReport) {
         expect.equal(frame(590, 300), CGRect(x: 512, y: 328, width: 80, height: 28), "no room at the right: under the line")
         expect.equal(frame(200, 300, before: true), CGRect(x: 112, y: 296, width: 80, height: 28), "dragged backwards: to the left")
         expect.equal(frame(20, 300, before: true), CGRect(x: 8, y: 264, width: 80, height: 28), "no room at the left: over the line")
-        expect.equal(frame(590, 790), CGRect(x: 512, y: 764, width: 80, height: 28), "at the lower corner")
+        expect.equal(frame(590, 750), CGRect(x: 512, y: 714, width: 80, height: 28), "at the lower corner: over the line")
+        expect.equal(frame(20, 20, before: true), CGRect(x: 8, y: 48, width: 80, height: 28), "backwards at the upper corner: under the line")
+        expect.equal(frame(300, 795), CGRect(x: 308, y: 764, width: 80, height: 28), "a line half out of sight")
     }
 
     // Value: protects=the wait says 送信中 until the Bridge took the message, then that the page is being written, and ends
@@ -159,7 +161,7 @@ func explainRuleTests(_ report: TestReport) {
     }
 
     // Value: protects=前の解説 and 次の解説 go through the pages as the walkthrough showed them; fails_when=a stacked page
-    //   stands between two pages, or paging from one is lost
+    //   stands between two pages; no_claim=paging while a stacked page is on screen (W323)
     report.test("U548", "paging passes over stacked pages") { expect in
         expect.equal(ExplainStackRule.neighbour(of: 5, by: 1, in: stackedPages), 8, "after page 5")
         expect.equal(ExplainStackRule.neighbour(of: 8, by: -1, in: stackedPages), 5, "before page 8")

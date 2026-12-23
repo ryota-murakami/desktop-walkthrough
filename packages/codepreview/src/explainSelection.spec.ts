@@ -143,10 +143,18 @@ test('a text the reader selects is told with its heading, its paragraph and its 
   startOn(`<h1>Cart の合計</h1><h2>値の流れ</h2>
     <p>前の段落。</p><p id="p">割引を部分適用した関数 <a href="https://github.com/acme/shop/blob/main/a.ts#L1">f</a> を渡す。</p><h2>次</h2>`)
 
-  // Act
-  selectIn(found('#p'), '部分適用')
+  // Act: the browser says that the selection changed while the button is down
+  const text = found('#p').firstChild as Text
+  mouse('mousedown', 40, 60, found('#p'), 1)
+  getSelection()?.setBaseAndExtent(text, 3, text, 7)
+  document.dispatchEvent(new Event('selectionchange'))
+  vi.runAllTimers()
+  const whileHeld = [...posted]
+  mouse('mouseup', 120, 60, found('#p'))
+  vi.runAllTimers()
 
   // Assert
+  expect(whileHeld).toEqual([])
   expect(posted).toEqual([
     {
       type: 'explainSelection',
@@ -190,16 +198,35 @@ test('a text that goes over a link and a diagram brings the address and the sour
 // fails_when=the next block's heading, diagram or place comes with it; no_claim=where WebKit ends such a selection
 test('a selection that ends before the first letter of the next block leaves that block out', () => {
   // Arrange
-  startOn(`<p id="p">段落です。</p><div class="diagram" data-source="flowchart LR"><button class="rd-mark">印</button>
+  startOn(`<h2>この段落の見出し</h2><p id="p">段落です。</p><h2>次の見出し</h2>
+    <div class="diagram" data-source="flowchart LR"><button class="rd-mark">印</button>
     <svg><style>.node { fill: red }</style><g class="node"><text id="t">サーバー</text></g></svg></div>`)
+  // What ends in the paragraph is drawn at 60 px, what goes on into the diagram ends at 300
+  Range.prototype.getClientRects = function (this: Range) {
+    const isOwn = found('#p').contains(this.endContainer)
+    return [new DOMRect(40, isOwn ? 60 : 300, 80, 20)] as unknown as DOMRectList
+  }
 
   // Act
-  getSelection()?.setBaseAndExtent(found('#p').firstChild as Text, 0, found('#t').firstChild as Text, 0)
+  getSelection()?.setBaseAndExtent(
+    found('#p').firstChild as Text,
+    0,
+    found('h2:nth-of-type(2)').firstChild as Text,
+    0,
+  )
   document.dispatchEvent(new Event('selectionchange'))
   vi.runAllTimers()
 
   // Assert
-  expect(posted).toMatchObject([{ kind: 'text', around: '段落です。', source: '' }])
+  expect(posted).toMatchObject([
+    {
+      kind: 'text',
+      heading: 'この段落の見出し',
+      around: '段落です。',
+      source: '',
+      place: [120, 60, 20, false],
+    },
+  ])
 })
 
 // Value: protects=the last paragraph of a page can be asked about by a triple click, and a drag from above the title asks

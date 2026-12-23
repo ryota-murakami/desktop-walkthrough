@@ -27,6 +27,8 @@ final class PageSheet: NSView {
     private(set) var navigation: WKNavigation?
     /// True while a load is in flight: messages of the page it replaces are dropped.
     private(set) var isLoading = false
+    /// Holds a stacked page a little lower until it is shown; nil once it is ({@link Explainer.stack}).
+    var lowered: NSLayoutConstraint?
     /// Asks the agent about a selection; nil when the press could not be sent.
     var onExplain: ((ExplainSelection) -> ExplainRequest?)?
 
@@ -110,6 +112,7 @@ final class PageSheet: NSView {
 
     /// The sheet goes: nothing the page still says is heard.
     func retire() {
+        page = 0
         endLoading()
         selection.reset()
         webView.stopLoading()

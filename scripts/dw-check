@@ -24933,13 +24933,13 @@ unset DW_CHECK_RENDERED
 over_text=$(ack_page_data "$over_home/explain/pages/003.html" | jq -r .markdown)
 rm "$over_home/explain/pages/003.html"
 DW_HOME="$over_home" in_dw explain_rebuild; over_kept="$over_kept$code$(over_entry 3)"
-over_text="$over_text$(ack_page_data "$over_home/explain/pages/003.html" | jq -r .asked)"
+over_text="$over_text$(ack_page_data "$over_home/explain/pages/003.html" | jq -r '.asked + "|" + .title')|$(jq -r '.pages[] | select(.n == 3) | .title' "$over_home/explain/index.json")"
 DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md" --over 3; over_second=$(over_entry 4)
 over_note=$([ -f "$over_home/explain/note.json" ] && echo there)
 DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md"
 # Assert
 over_same='{"n":3,"step":"準備","over":2,"asked":"部分 適用</script>","selection":"2.2"}'
-if [ "$over_kept" = "0${over_same}0${over_same}0$over_same" ] && [ "$over_text" = $'# 部分適用\n\nもう一度直した本文部分 適用</script>' ] \
+if [ "$over_kept" = "0${over_same}0${over_same}0$over_same" ] && [ "$over_text" = $'# 部分適用\n\nもう一度直した本文部分 適用</script>|題|題' ] \
   && [ "$over_second" = '{"n":4,"step":"準備","over":3}' ] && [ "$over_note" = there ] \
   && [ ! -e "$over_home/explain/note.json" ] && [ "$(over_entry 5)" = '{"n":5,"step":"合計"}' ] \
   && [ "$(sed -n '3,5p' "$over_record/pages/sections.tsv")" = $'3\t準備\t題\t2\t部分 適用</script>\n4\t準備\t\t3\t\n5\t合計' ]; then

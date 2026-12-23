@@ -8,10 +8,8 @@ extension ActingCheck {
     private var pageLimit: TimeInterval { 20 }
     private var panel: NSWindow { hud.explainer.panel }
 
-    /// The sheets of the panel, the page under every stacked one first, without one that is fading out.
-    private var sheets: [PageSheet] {
-        views(PageSheet.self, in: panel.contentView).filter { $0.page > 0 && $0.page == hud.explainer.shown || $0.page == hud.explainer.basePage }
-    }
+    /// The sheets of the panel, the page under every stacked one first, without one that is fading out (its page is 0).
+    private var sheets: [PageSheet] { views(PageSheet.self, in: panel.contentView).filter { $0.page > 0 } }
 
     private func button(_ sheet: PageSheet?) -> NSButton? { views(CapsuleButton.self, in: sheet).first }
     private func back() -> NSButton? { views(CapsuleButton.self, in: panel.contentView).first { $0.title.hasPrefix("‹") && !$0.isHidden } }
@@ -71,10 +69,12 @@ extension ActingCheck {
         Session.busy(false)
         clearNotes()
         try? FileManager.default.removeItem(atPath: askPath)
-        for path in ["\(explainDir)/pages", explainIndexPath, explainSelectionsDir] { try? FileManager.default.removeItem(atPath: path) }
+        for path in ["\(explainDir)/pages", explainSelectionsDir] { try? FileManager.default.removeItem(atPath: path) }
+        // The cases before leave pages of their own: an index that names page 1 again would be no news to the panel
+        publish([], current: 0)
         defer {
             try? FileManager.default.removeItem(atPath: askPath)
-            try? #"{"current":0,"pages":[]}"#.write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+            publish([], current: 0)
             hud.explainRequests = []
             Session.stop(false)
             settings.set("explain.visible", 0)
@@ -157,12 +157,14 @@ extension ActingCheck {
             expect.equal(try? String(contentsOfFile: explainOnScreenPath, encoding: .utf8), "3 1", "what dw reads of the pages on screen")
             expect.equal([back()?.title, wait], ["‹ 1. Cart の合計 に戻る", ""], "the way back, and no more waiting")
             expect.equal([header("次の解説")?.isEnabled, header("前の解説")?.isEnabled], [true, false], "paging goes from page 1")
-            expect.equal([button(page)?.isHidden == false, said(page) == ""], [true, true], "the selection can be asked about again")
             expect.isTrue(hud.explainer.selection.panel === panel && sheets.count == 2, found: "\(sheets.count) sheets", expected: "two")
             back()?.performClick(nil)
             expect.equal(hud.explainer.shown, 1, "closed")
             expect.equal(ask(sheets.first, "[Math.round(scrollY), window.stillHere]"), "1234,7", "the page as it was, not loaded again")
             expect.equal(back() == nil, true, "nothing to go back to")
+            expect.equal(button(page)?.isHidden, true, "the selection is out of sight up there")
+            _ = ask(page, "scrollTo(0, 0)")
+            expect.equal(reach { self.button(page)?.isHidden == false }, true, "back in sight it can be asked about again")
         }
 
         // Value: protects=a stacked page can have one over itself, each closes alone, and the panel's cross closes what is in

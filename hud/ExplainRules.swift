@@ -62,7 +62,7 @@ enum ExplainStackRule {
     /// Why it exists: two answers can come between two looks of the HUD. Each lies over the page on screen, so that closing
     /// the last one shows the one before; a page of its own takes the place of all that came before it.
     ///
-    /// @param known - The page that was the newest at the look before.
+    /// @param known - The highest page the index listed at the look before.
     static func arrivals(after known: Int, upTo current: Int, in pages: [ExplainPage]) -> [Int] {
         let new = pages.map(\.n).filter { $0 > known && $0 <= current }
         guard new.last == current else { return [current] }
@@ -185,8 +185,8 @@ enum ExplainRule {
         return lines.joined(separator: "\n")
     }
 
-    /// Where the button stands: beside the end of the selection, on its line; under it (over it, when the drag went
-    /// backwards) without room there; always inside the page.
+    /// Where the button stands: beside the end of the selection, on its line; without room there under it (over it, when
+    /// the drag went backwards), or on the other side of it at the page's edge; always inside the page.
     ///
     /// @param size - The button's.
     /// @param end - The end of the selection: a box without width, from the top left of the page's view.
@@ -198,7 +198,9 @@ enum ExplainRule {
         var frame = CGRect(x: before ? end.minX - gap - size.width : end.maxX + gap, y: end.midY - size.height / 2, width: size.width, height: size.height)
         // No room on the line: the next one, or the one before
         if frame.maxX > room.maxX || frame.minX < room.minX {
-            frame.origin.y = before ? end.minY - gap - size.height : end.maxY + gap
+            let over = end.minY - gap - size.height, under = end.maxY + gap
+            let fits = before ? over >= room.minY : under + size.height <= room.maxY
+            frame.origin.y = before == fits ? over : under
         }
         frame.origin.x = max(room.minX, min(frame.minX, room.maxX - size.width))
         frame.origin.y = max(room.minY, min(frame.minY, room.maxY - size.height))
