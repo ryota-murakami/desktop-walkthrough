@@ -7719,15 +7719,15 @@ hud_program_there() {
 }
 
 # Take away the programs that started no HUD for 14 days, as long as Claude Code keeps an older version of this plugin.
-# launch_hud dates a program's folder. This checkout's and the one of the HUD that runs stay however old. Not while a
+# launch_hud and hud_build date a program's folder. This checkout's and the one of the HUD that runs stay however old. Not while a
 # launch holds build.lock: it may have found its program a moment ago. Called by cmd_build
 hud_programs_tidy() (
   hold_lock "$DW_HOME/build.lock" 5 0 2>/dev/null && hud_program || return 0
   running=$(hud_running_digest)
-  find "$DW_HOME/bin" -mindepth 1 -maxdepth 1 -type d -mtime +14 | while IFS= read -r folder; do
+  for folder in "$DW_HOME"/bin/*; do
     [[ "${folder##*/}" =~ ^[0-9a-f]{12}$ ]] || continue
     case "${folder##*/}" in "${HUD_DIGEST:0:12}" | "${running:0:12}") continue ;; esac
-    rm -rf "$folder"
+    if [ -n "$(find "$folder" -maxdepth 0 -type d -mtime +14)" ]; then rm -rf "$folder"; fi
   done
 )
 
@@ -7780,7 +7780,8 @@ hud_build() (
   folder="${HUD_BIN%/*}" log="${HUD_BIN%/*}/build.log" status=0
   # Before the wait for the lock, or another dw's build: the command prints nothing else until the build ends
   echo "dw: this version's HUD is not built yet: building it first (about 30 s)" >&2
-  mkdir -p "$folder" && hold_lock "$folder/build.lock" 4 120 || return 3
+  # Dated now: another version's hud_programs_tidy leaves a folder alone that a build which failed long ago left here
+  mkdir -p "$folder" && touch "$folder" && hold_lock "$folder/build.lock" 4 120 || return 3
   if program_current "$HUD_BIN" "$HUD_DIGEST"; then return 0; fi
   swift_build "$HUD_BIN" "$log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}" || status=$?
   case "$status" in
@@ -7817,10 +7818,11 @@ cmd_build() {
   explain_vendor
 }
 
-# The HUD's windowless modes share the binary used for a launch.
+# The HUD's windowless modes share the binary used for a launch. Its place is taken before the build: a source that
+# changes meanwhile would name another one, where nothing is
 hud_binary() {
-  hud_build || return 3
-  hud_program && printf '%s' "$HUD_BIN"
+  hud_current || hud_build || return 3
+  printf '%s' "$HUD_BIN"
 }
 
 # The lines of FILE that the pasted text in PASTE is, one "<from> <to>" per place it is found. Line ends and a

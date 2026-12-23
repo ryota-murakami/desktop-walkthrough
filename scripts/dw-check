@@ -940,6 +940,37 @@ else
   fail "a program newer than its digest, and a source changed during the build (exit $code): '$out', expected '3|built|none'"
 fi
 
+# Value: protects=issue 260: hud_binary (dw code, dw click-xy --expect) names the program it built, also when a source
+#   changed while the compiler ran; the folder of a build that failed long ago counts as in use from the build's start;
+#   fails_when=hud_binary takes the digest again after the build and names a folder where nothing is, with status 0, or
+#   another version's dw build takes the folder away under the compiler (hud_programs_tidy);
+#   why_new=build_digest_kept_honest calls hud_build, which names nothing; seam=a scratch checkout, a folder dated 20 days
+#   back, and a swiftc of the case's own that notes the folder's age and changes a source; no_claim=which version of a
+#   file the real compiler reads
+binary_of_an_edited_source() {
+  local folder program
+  SKILL_DIR="$1"
+  hud_program
+  folder="${HUD_BIN%/*}"
+  mkdir -p "$folder" && touch "$folder/build.lock" "$folder/build.log"
+  touch -t "$(date -v-20d +%Y%m%d%H%M)" "$folder"
+  swiftc() {
+    find "$folder" -maxdepth 0 -mtime +14 > "$DW_HOME/seen-old"
+    printf '// edited during the build\n' >> "$SKILL_DIR/hud/HUD.swift"
+    printf 'built' > "${!#}"; chmod +x "${!#}"
+  }
+  # Act
+  program=$(hud_binary 2>/dev/null)
+  printf '%s|%s|%s' "$?" "$(cat "$program")" "$(cat "$DW_HOME/seen-old")"
+}
+DW_HOME="$scratch/build-edited-binary" in_dw binary_of_an_edited_source "$(hud_checkout "$scratch/checkout-edited")"
+# Assert
+if [ "$code:$out" = "0:0|built|" ]; then
+  pass "a command that needs the HUD's program gets the one it built, also when a source changed during the build, and no other version's cleaning takes its folder"
+else
+  fail "the program of a command whose build ran beside an edit (exit $code): '$out', expected '0|built|'"
+fi
+
 # Value: protects=issue 178: a build whose digest cannot be written ends with status 3 and names the file;
 #   fails_when=hud_build ends with 0 and leaves no digest, so every later command builds again for about 30 s with no
 #   word of why;

@@ -88,8 +88,9 @@ changed_files() {
     (cd "$path" && git --git-dir="$clone/.git" --work-tree=. ls-files --others --exclude-per-directory=.gitignore -x .in_use -x .orphaned_at)
 }
 
-# Build the HUD of the version in FOLDER in the time that is left. The update is done by then: a build that is not is
-# said, and changes nothing of how the run ends
+# Build the HUD of the version in FOLDER in the time that is left, and fetch the libraries of its pages. The update is
+# done by then: what is not ready is said, and changes nothing of how the run ends. As the build behind a session start
+# (--ahead), it leaves the libraries alone once a walkthrough began meanwhile: they are its version's (issue 223)
 build_hud() {
   local left=$((limit - SECONDS)) status=124
   if hud_alive; then
@@ -97,13 +98,14 @@ build_hud() {
     return
   fi
   if [ "$left" -gt 0 ]; then
-    code_limited "$left" "$1/scripts/dw" build < /dev/null
+    code_limited "$left" "$1/scripts/dw" build --ahead < /dev/null
     status=$?
   fi
   case "$status" in
     0) echo "Its HUD is built." ;;
-    124) echo "plugin-update: its HUD was not built within the $limit s of this run: the next dw go builds it (about 30 s)" >&2 ;;
-    *) echo "plugin-update: its HUD could not be built (the reason is above): the next dw go tries again" >&2 ;;
+    3) echo "plugin-update: its HUD could not be built (the reason is above): the next dw go tries again" >&2 ;;
+    124) echo "plugin-update: the build did not end within the $limit s of this run: the next dw go does the rest" >&2 ;;
+    *) echo "plugin-update: the libraries of its pages are not ready (the reason is above): the next dw go fetches them" >&2 ;;
   esac
 }
 

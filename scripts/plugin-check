@@ -778,7 +778,7 @@ began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
 go_on "$new" newest newest-one
 if [ "$failing_code" = 0 ] && grep -qF "$new" "$scratch/update-failing.out" && grep -q "^error: bad source" <<< "$update_failing" &&
   grep -q "its HUD could not be built (the reason is above)" <<< "$update_failing" &&
-  [ "$slow_code" = 0 ] && grep -q "its HUD was not built within the 12 s of this run" <<< "$update_slow" &&
+  [ "$slow_code" = 0 ] && grep -q "the build did not end within the 12 s of this run" <<< "$update_slow" &&
   [ "$code" = 0 ] && grep -q "^Its HUD is built." <<< "$out" && [ -e "$new/hud/Newest.swift" ] &&
   [ "$began $went" = "0:newest 0 0 0 newest" ] && ! grep -q '^swiftc ' "$scratch/calls.log"; then
   pass "plugin-update builds the new version's HUD, so its first walkthrough waits for no build, and says a build that failed or ran out of time"
