@@ -24,7 +24,7 @@ SessionStart runs `scripts/dw build --background` to compile the HUD and fetch t
 - **Start**: run `/desktop-walkthrough:desktop-walkthrough` or ask the agent to demonstrate a workflow.
 - **Shortcuts**: `⌃⌥⌘S` stops the agent (opens Mirror and focuses Input box), `⌃⌥⌘M` summons Mirror, right `⌘+⌥` hides/restores HUD, `scripts/dw end` quits.
 - **Default Layout**: applied on first launch (pins Status bar under the menu bar and clears other surfaces); apply it again or turn it off (`解除（前の配置に戻す）`: the surfaces go back where they were before) in **Settings → Layout**, or reset the bar into it in **Settings → ステータスバー**.
-- **Acting cues & HUD settings**: while acting, a glowing blue Screen border, `Claude using Mac` plate (compact blue mark on narrow/notched bars), and VoiceOver handoffs signal control (`Claude preparing` shows between stretches without border or Stop); all options live in **Settings** (`~/.local/state/desktop-walkthrough/settings.json`).
+- **Acting cues & HUD settings**: while acting, a glowing blue Screen border, `Claude using Mac` plate (compact blue mark on narrow/notched bars), and VoiceOver handoffs signal control (`Claude preparing` shows between stretches without border or Stop); all options live in **Settings** (`~/.local/state/desktop-walkthrough/settings.json`), the strength of the border's light and of the Status bar's flash among them.
 
 ## Features
 
