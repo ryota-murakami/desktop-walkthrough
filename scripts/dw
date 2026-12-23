@@ -3761,10 +3761,9 @@ dock_click() {
 }
 
 # Bring the process of window w-N to the front with that window, chosen in the process's own Window menu, which also goes
-# to its desktop. Why not the Dock icon at once: the Dock knows an app by its name, and the user's Chrome beside the
-# demonstration's is a second process with the same name. Fails when the HUD's program has no such mode or the window is
-# in no list; a menu without the window is no failure: the process is in front, and bring_front goes on from there.
-# Called by bring_front
+# to its desktop and takes it out of the Dock. Why before anything else: it takes a tenth of a second, and the Dock knows
+# an app by its name alone: the user's Chrome beside the demonstration's is a second process with the same name. Fails
+# when the menu does not name the window: none has its title, or two have. Called by bring_front and arrange_screen
 show_window() {
   local window
   # A program built before this mode would take the flag for no state folder and start a second HUD
@@ -3772,7 +3771,6 @@ show_window() {
   window=$(windows_json | jq -ce --arg t "$1" 'first(.[] | select(.id == $t))') || return 1
   yield_to_user
   "$HUD_BIN" --show-window "$(jq -r .pid <<< "$window")" "$(jq -r '.title // ""' <<< "$window")" >/dev/null 2>&1
-  return 0
 }
 
 cmd_front() {
@@ -3783,6 +3781,23 @@ cmd_front() {
   echo "front: $FRONT"
 }
 
+# Ask agent-desktop to raise window w-N and give it the focus, for 1.5 s at most. It raises the window at once and then
+# looks for the focus: at a Chrome window it did so for its full 5 s though the window had it, and Stop had to wait
+# (issue 244, 1.4.1). Whether the window came is is_focused's to say. --headed: agent-desktop raises a window only when it
+# is told it may, and refuses the call without it. Called by bring_front and arrange_screen
+focus_by_id() {
+  local job
+  set -m
+  ad --headed focus-window --window-id "$1" >/dev/null 2>&1 &
+  job=$!
+  set +m
+  {
+    wait_gone 1.5 "$job" || kill -TERM -- "-$job"
+    wait "$job"
+  } 2>/dev/null
+  return 0
+}
+
 # Give window or app TARGET the focus, also from another desktop, from behind a full-screen app and out of the Dock, and
 # put "<w-ID> <app>" of the window in front into the caller's FRONT. Ends the command when it does not come. It keeps the
 # window's frame: dw front fits it afterwards, dw act places it. Called by cmd_front and arrange_screen
@@ -3791,18 +3806,21 @@ bring_front() {
   # Each step below that takes the focus gives way first: the user may have begun to type meanwhile
   if [[ "$target" == w-* ]]; then
     yield_to_user
-    # --headed: agent-desktop 1.4.0 raises a window only when it is told it may. Without it the call is
-    # refused, and the Dock click below brings the app forward with whichever of its windows was in front
-    ad --headed focus-window --window-id "$target" >/dev/null 2>&1
-    if is_focused "$target"; then front=1
-    else
-      # A window on another desktop is not reachable by id: go there through its own process first, else through the Dock
+    # Its own process first: from any desktop and out of the Dock, in a tenth of a second
+    if show_window "$target" && is_focused "$target"; then front=1; fi
+    if [ -z "$front" ]; then
+      yield_to_user
+      focus_by_id "$target"
+      if is_focused "$target"; then front=1; fi
+    fi
+    if [ -z "$front" ]; then
+      # A window on another desktop is not reachable by id: switch desktops through the Dock first
       [ -n "$app" ] || app=$(ad list-windows 2>/dev/null | jq -r --arg t "$target" '.data[]? | select(.id == $t) | .app_name')
-      show_window "$target" || [ -z "$app" ] || dock_click "$app"
+      [ -n "$app" ] && dock_click "$app"
       for i in 1 2 3 4 5 6 7 8; do
         sleep 0.4
         yield_to_user
-        ad --headed focus-window --window-id "$target" >/dev/null 2>&1
+        focus_by_id "$target"
         if is_focused "$target"; then front=1; break; fi
         # The app came with a window of another desktop (two windows with one title, or none in its Window menu). The
         # Dock icon of the app in front goes on to its next desktop
@@ -4277,15 +4295,16 @@ arrange_screen() {
     # again, so that it keeps the keyboard
     for id in $(jq -r --arg left "$left" 'if .raise == [] then empty else (.raise - [$left])[], $left end' <<< "$seen"); do
       yield_to_user
-      if [ "$id" = explainer ]; then cmd_explain --show >/dev/null; else ad --headed focus-window --window-id "$id" >/dev/null 2>&1; fi
+      if [ "$id" = explainer ]; then cmd_explain --show >/dev/null
+      else show_window "$id" || focus_by_id "$id"; fi
     done
     sleep 0.25
   done
   yield_to_user
   [ "$(jq -r '.wrong | length' <<< "$seen")" = 0 ] || die "$(jq -r '.wrong | join("; ")' <<< "$seen")"
-  shown="$left on the left, $right$([ -z "$ACT_EXPLAINER" ] || printf 'the Explainer') on the right"
-  [ "$ACT_SCREEN" = halves ] || shown="$left alone"
-  echo "demonstration started: $shown, in front, nothing over it. Run dw act --end after the last action"
+  shown="$left on the left, $right$([ -z "$ACT_EXPLAINER" ] || printf 'the Explainer') on the right,"
+  [ "$ACT_SCREEN" = halves ] || shown="$left alone,"
+  echo "demonstration started: $shown in front, nothing of another app over it. Run dw act --end after the last action"
   jq -r '.notes[]' <<< "$seen"
   # A window that closed since ends it here, as in the first look
   titles=$(act_titles) || exit 1

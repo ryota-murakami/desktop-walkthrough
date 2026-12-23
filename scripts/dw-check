@@ -8982,6 +8982,7 @@ if [ "$1" = --show-window ]; then
   jq -ce --argjson pid "$2" --arg title "$3" '[.[] | select(.pid == $pid and .title == $title)] | select(length == 1) | .[0]' windows.json > shown || exit 1
   jq -c --slurpfile w shown '$w[0] as $w | [.[] | select(.id == $w.id)] + [.[] | select(.id != $w.id)]
     | map(.visible = (.desk == $w.desk) | .is_focused = (.id == $w.id))' windows.json > shown.part && mv shown.part windows.json
+  [ ! -x on-move ] || ./on-move "$@"
   exit 0
 fi
 touch looked
