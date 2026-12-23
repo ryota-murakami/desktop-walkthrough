@@ -1,10 +1,24 @@
 name: desktop-walkthrough
 
+# A change of documents alone, the files this list leaves out, starts docs.yml and not this workflow (issue 269). The
+# last pattern that matches a file decides, and one file that counts starts every job. scripts/dw-check reads this list
 on:
   push:
     branches: [main]
+    paths: &code
+      - '**'
+      # The places of the documents. A .md anywhere else counts: under fixtures/ it is test data, under packages/ Prettier
+      # reads it, under hud/ and hooks/ the checks of the sources do
+      - '!*.md'
+      - '!references/*.md'
+      - '!docs/**.md'
+      - '!fixtures/skill-evals/**'
+      # Read by tests that need the HUD: W47 and U456
+      - 'CLAUDE.md'
+      - 'references/hud.md'
   pull_request:
     branches: [main]
+    paths: *code
 
 permissions:
   contents: read
