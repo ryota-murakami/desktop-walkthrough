@@ -22659,22 +22659,22 @@ fi
 
 if section "scripts/hud-library: one build of the HUD for the GUI checks (issue 255)"; then
 # A checkout of the case's own with two HUD sources, and a compiler that writes into a library what it was made of (its
-# version, the optimisation flag, the sources) and into a program what stands in the library it is linked against. So a
-# program tells which HUD it holds. $library_case/builds has a line for each library that was built
+# version, the optimisation flag, the sources) and into a program the check's own source and what stands in the library it
+# is linked against. So a program tells what it holds. $library_case/builds has a line for each library that was built
 library_case="$scratch/hud-library"
 mkdir -p "$library_case/bin" "$library_case/scripts" "$library_case/hud" "$library_case/hud-tests/support" "$library_case/hud-tests/acting"
 cp scripts/hud-library scripts/dw "$library_case/scripts/"
 printf 'first\n' > "$library_case/hud/HUD.swift"
 printf 'the entry point\n' > "$library_case/hud/main.swift"
 : > "$library_case/hud-tests/support/Report.swift"
-: > "$library_case/hud-tests/acting/main.swift"
+echo "check 1" > "$library_case/hud-tests/acting/main.swift"
 echo "compiler 1" > "$library_case/version"
 : > "$library_case/builds"
 cat > "$library_case/bin/swiftc" <<STANDIN
 #!/bin/bash
 # The case's stand-in for swiftc
 if [ "\$1" = --version ]; then cat "$library_case/version"; exit 0; fi
-out=""; level=""; sources=""; library=""
+out=""; level=""; sources=""; library=""; check=""
 while [ \$# -gt 0 ]; do
   case "\$1" in
     -o) out="\$2"; shift ;;
@@ -22682,10 +22682,11 @@ while [ \$# -gt 0 ]; do
     -O*) level="\$1" ;;
     *.a) library="\$1" ;;
     */hud/*.swift) sources="\$sources \${1##*/}=\$(cat "\$1")" ;;
+    */hud-tests/acting/main.swift) check=\$(cat "\$1") ;;
   esac
   shift
 done
-if [ -n "\$library" ]; then echo "\$level against: \$(cat "\$library")" > "\$out"; exit; fi
+if [ -n "\$library" ]; then echo "\$check \$level against: \$(cat "\$library")" > "\$out"; exit; fi
 echo build >> "$library_case/builds"
 [ ! -e "$library_case/slow" ] || sleep 1
 if [ -e "$library_case/broken" ]; then echo "HUD.swift:1:1: error: broken" >&2; exit 1; fi
@@ -22704,7 +22705,8 @@ library_build() { # PROGRAM
 # Value: protects=issue 255: a GUI check runs on the HUD of this checkout: a library kept in HUD_LIBRARY is used again while
 #   hud/*.swift, dw's flags and the compiler are the same, and another one is built when any of the three changed;
 #   fails_when=the digest leaves one of them out, so a check passes on the HUD of an earlier commit, or it never matches, so
-#   every check builds the HUD again; the HUD of a check is not built with dw's -O, or the check's own sources are;
+#   every check builds the HUD again; a program kept there is taken after the check's own source changed; the HUD of a
+#   check is not built with dw's -O, or the check's own sources are;
 #   seam=a checkout and a compiler of the case's own; no_claim=what the real compiler builds (CI's HUD jobs run it)
 # Act
 library_first=$(library_build first)
@@ -22715,15 +22717,19 @@ sed -i '' 's/^HUD_SWIFTC_FLAGS=(-O /HUD_SWIFTC_FLAGS=(-Osize /' "$library_case/s
 library_flag=$(library_build flag)
 echo "compiler 2" > "$library_case/version"
 library_compiler=$(library_build compiler)
+echo "check 2" > "$library_case/hud-tests/acting/main.swift"
+library_check=$(library_build check)
+echo "check 1" > "$library_case/hud-tests/acting/main.swift"
 # Assert
-if [ "$library_first" = "0 | -Onone against: compiler 1 -O HUD.swift=first | 1" ] \
-  && [ "$library_again" = "0 | -Onone against: compiler 1 -O HUD.swift=first | 1" ] \
-  && [ "$library_source" = "0 | -Onone against: compiler 1 -O HUD.swift=second | 2" ] \
-  && [[ "$library_flag" == "0 | -Onone against: compiler 1 -Osize HUD.swift=second | 3" ]] \
-  && [[ "$library_compiler" == "0 | -Onone against: compiler 2 -Osize HUD.swift=second | 4" ]]; then
-  pass "scripts/hud-library builds the HUD once for the checks that share HUD_LIBRARY, and again when a source, a flag or the compiler changed"
+if [ "$library_first" = "0 | check 1 -Onone against: compiler 1 -O HUD.swift=first | 1" ] \
+  && [ "$library_again" = "0 | check 1 -Onone against: compiler 1 -O HUD.swift=first | 1" ] \
+  && [ "$library_source" = "0 | check 1 -Onone against: compiler 1 -O HUD.swift=second | 2" ] \
+  && [[ "$library_flag" == "0 | check 1 -Onone against: compiler 1 -Osize HUD.swift=second | 3" ]] \
+  && [[ "$library_compiler" == "0 | check 1 -Onone against: compiler 2 -Osize HUD.swift=second | 4" ]] \
+  && [ "$library_check" = "0 | check 2 -Onone against: compiler 2 -Osize HUD.swift=second | 4" ]; then
+  pass "scripts/hud-library builds the HUD once for the checks that share HUD_LIBRARY, again when a source, a flag or the compiler changed, and the check's program again when its own source did"
 else
-  fail "hud-library: first '$library_first' / the same again '$library_again' / a changed source '$library_source' / another flag '$library_flag' / another compiler '$library_compiler'; $(cat "$library_case"/*.err | head -n 2)"
+  fail "hud-library: first '$library_first' / the same again '$library_again' / a changed source '$library_source' / another flag '$library_flag' / another compiler '$library_compiler' / another source of the check '$library_check'; $(cat "$library_case"/*.err | head -n 2)"
 fi
 
 # Value: protects=issue 255: a build of the HUD that fails ends the check's build with 1 and the compiler's error, with no
@@ -22738,7 +22744,7 @@ rm "$library_case/broken"
 library_mended=$(library_build mended)
 # Assert
 if [ "$library_broken" = "1 | no program | 5 | HUD.swift:1:1: error: broken" ] \
-  && [[ "$library_mended" == "0 | -Onone against: compiler 2 -Osize HUD.swift=third | 6" ]]; then
+  && [[ "$library_mended" == "0 | check 1 -Onone against: compiler 2 -Osize HUD.swift=third | 6" ]]; then
   pass "a HUD that does not compile ends scripts/hud-library with 1 and the compiler's error, never with a program on an older library, and the next call builds it"
 else
   fail "hud-library with a HUD that does not compile: '$library_broken' / once it compiles: '$library_mended'"
@@ -22756,7 +22762,7 @@ library_build right > "$library_case/right.said"
 wait "$library_left"
 library_both=$(sed 's/ | [0-9]*$//' "$library_case/left.said" "$library_case/right.said" | sort -u)
 # Assert
-if [[ "$library_both" == "0 | -Onone against: compiler 2 -Osize HUD.swift=fourth" ]] && [ "$(grep -c '' "$library_case/builds")" = 7 ]; then
+if [[ "$library_both" == "0 | check 1 -Onone against: compiler 2 -Osize HUD.swift=fourth" ]] && [ "$(grep -c '' "$library_case/builds")" = 7 ]; then
   pass "two builds that need one library of the HUD at the same time make it once"
 else
   fail "hud-library twice at the same time: '$library_both', libraries built $(grep -c '' "$library_case/builds"), wanted 7"

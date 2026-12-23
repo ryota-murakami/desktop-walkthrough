@@ -91,9 +91,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Every step below that builds a check's program uses the one library of the HUD in this folder
+      # Everything built from hud/*.swift in the job is built once, into this folder: the checks below find it there
       - &hud-library
-        name: One library of the HUD for the job
+        name: One build of the HUD for the job
         run: echo "HUD_LIBRARY=$RUNNER_TEMP/hud-library" >> "$GITHUB_ENV"
 
       # The HUD is built for macOS 26 (hud_build in scripts/dw): an API newer than that stops the type check
@@ -127,15 +127,15 @@ jobs:
         if: matrix.part == 1
         run: scripts/hud-unit
 
-      # The programs of all five GUI checks build against the HUD, scripts/check's own check too. The preview check is not
-      # run here (scripts/check --screen runs it on a Mac), nor is the opt-in preview pointer check
+      # The programs of all five GUI checks build against the HUD. The preview check is not run here (scripts/check
+      # --screen runs it on a Mac), nor is the opt-in preview pointer check
       - name: The programs of the GUI checks build
         if: matrix.part == 1
-        run: |
-          sed -n '/^gui_check_programs() {$/,/^}$/p' scripts/check > "$RUNNER_TEMP/gui-check-programs.sh"
-          # shellcheck source=/dev/null
-          source "$RUNNER_TEMP/gui-check-programs.sh"
-          gui_check_programs
+        run: scripts/hud-library --keep acting preview preview-pointer mirror-pointer typing-bench
+
+      - name: Build what part 2 runs
+        if: matrix.part == 2
+        run: scripts/hud-library --keep acting mirror-pointer typing-bench StatusHUD
 
       # The real HUD in the runner's screen session, made to act and read from inside its own
       # process (the W assertions). The captures (the R assertions) are left out here. The program it builds
@@ -212,6 +212,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *hud-library
+      - name: Build what this job runs
+        run: scripts/hud-library --keep mirror-pointer typing-bench StatusHUD
       - *mirror-pointer-check
       - *typing-bench
       - *mirror-pointer-log

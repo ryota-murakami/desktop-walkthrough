@@ -13,23 +13,25 @@
 #                             hud/*.swift in one program, and no library
 #          -o <program>       the file to write
 #          --tree <checkout>  the HUD of this checkout (default: the one of this script), with this script's flags
+#        scripts/hud-library --keep <name>...
+#                             build each of them at the same time into HUD_LIBRARY and write no file: a job of CI builds
+#                             all it needs in its first step, and its checks then find it there
 #        scripts/hud-library -h | --help   this text
 #
-# HUD_LIBRARY=<folder> keeps the library there for the next call; without it the library stands beside the program, in
-# <program>.library. In that folder a library has a folder of its own, named after the digest of what it is built from:
-# the names and contents of hud/*.swift, the flags, and the compiler's version. So a changed source, flag or compiler
-# means another library, never an old one, and a library in use is never written. Calls that need one library at the
-# same time wait for the first to build it.
+# HUD_LIBRARY=<folder> keeps what is built there for the next call: the library, StatusHUD and every program, each in a
+# folder named after the digest of all it is built from (the names and contents of the sources, the flags, the compiler's
+# version). So a changed source, flag or compiler means another one, never an old one, and one in use is never written.
+# Calls that need the same one at the same time build it once.
 #
 # Exit: 0 built; 1 the build failed (the compiler's errors are on standard error); 2 a wrong argument
-set -u
+set -uo pipefail
 
 # The header comment above is the usage text
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 wrong() { echo "hud-library: $1" >&2; usage >&2; exit 2; }
 failed() { echo "hud-library: $1" >&2; exit 1; }
 
-program=""; tree=""; name=""
+program=""; tree=""; keep=""; names=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o|--tree)
@@ -37,14 +39,33 @@ while [ "$#" -gt 0 ]; do
       if [ "$1" = -o ]; then program="$2"; else tree="$2"; fi
       shift 2 ;;
     -h|--help) usage; exit 0 ;;
-    acting|preview|preview-pointer|mirror-pointer|typing-bench|StatusHUD)
-      [ -z "$name" ] || wrong "one name at a time: $name, $1"
-      name="$1"; shift ;;
+    --keep) keep=1; shift ;;
+    acting|preview|preview-pointer|mirror-pointer|typing-bench|StatusHUD) names+=("$1"); shift ;;
     *) wrong "unknown argument: $1" ;;
   esac
 done
+[ "${#names[@]}" != 0 ] || wrong "no name: say what to build"
+
+if [ -n "$keep" ]; then
+  [ -z "$program$tree" ] || wrong "--keep takes names alone"
+  [ -n "${HUD_LIBRARY:-}" ] || wrong "--keep wants HUD_LIBRARY=<folder>, where it keeps what it builds"
+  logs=$(mktemp -d) || exit 1
+  trap 'rm -rf "$logs"' EXIT
+  for name in "${names[@]}"; do
+    # A log each, so that no two mix
+    { "$0" -o /dev/null "$name" && echo "$name: ready after $SECONDS s" || touch "$logs/$name.failed"; } > "$logs/$name" 2>&1 &
+  done
+  wait
+  status=0
+  for name in "${names[@]}"; do
+    cat "$logs/$name"
+    if [ -e "$logs/$name.failed" ]; then echo "hud-library: $name did not build" >&2; status=1; fi
+  done
+  exit "$status"
+fi
 [ -n "$program" ] || wrong "-o <program> is missing"
-[ -n "$name" ] || wrong "no name: say what to build"
+[ "${#names[@]}" = 1 ] || wrong "one name at a time without --keep: ${names[*]}"
+name="${names[0]}"
 
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 hud="${tree:-$here}/hud"
@@ -53,8 +74,6 @@ hud="${tree:-$here}/hud"
 eval "$(sed -n -e '/^HUD_SWIFTC_FLAGS=(.*)$/p' -e '/^swift_sources_digest() ($/,/^)$/p' "$here/scripts/dw")"
 [ -n "${HUD_SWIFTC_FLAGS[*]:-}" ] && [ "$(type -t swift_sources_digest)" = function ] \
   || failed "scripts/dw has no line HUD_SWIFTC_FLAGS=(…) or no swift_sources_digest"
-
-if [ "$name" = StatusHUD ]; then exec swiftc "${HUD_SWIFTC_FLAGS[@]}" "$hud"/*.swift -o "$program"; fi
 
 # The check's own sources, and the conditions they are compiled with (#if)
 tests="$here/hud-tests"
@@ -68,42 +87,66 @@ case "$name" in
     if [ -f "$hud/InputBox.swift" ]; then defines=(-D NATIVE_INPUT_BOX); fi ;;
 esac
 
+compiler=$(swiftc --version 2>/dev/null)
+[ -n "$compiler" ] || failed "swiftc --version says nothing"
 library_flags=("${HUD_SWIFTC_FLAGS[@]}" -enable-testing -parse-as-library -module-name StatusHUD)
-# What the library is built from, as one word; nothing when a part of it cannot be read
-library_digest() {
-  local compiler
-  compiler=$(swiftc --version 2>/dev/null) && [ -n "$compiler" ] && swift_sources_digest "$hud" "${library_flags[@]}" "$compiler"
-}
-digest=$(library_digest)
-[ -n "$digest" ] || failed "the digest of $hud/*.swift and of the compiler could not be taken"
-folder="${HUD_LIBRARY:-$program.library}"
-library="$folder/$digest"
 
-# Build the library in a folder beside its place and rename it into place, so that a library that is there is whole.
-# The caller holds the folder's lock
-build_library() {
+# The key of WHAT (library, StatusHUD or a check's name): its name and the digest of all it is built from. Status 1 when a
+# part of that cannot be read
+key() { # WHAT
+  local digest
+  case "$1" in
+    library) digest=$(swift_sources_digest "$hud" "${library_flags[@]}" "$compiler") ;;
+    StatusHUD) digest=$(swift_sources_digest "$hud" "${HUD_SWIFTC_FLAGS[@]}" "$compiler") ;;
+    *) digest=$({ key library && printf '%s\n' ${defines[@]+"${defines[@]}"} && md5 -r "${sources[@]}"; } | md5 -q) ;;
+  esac || return 1
+  [ -n "$digest" ] && printf '%s-%s\n' "$1" "$digest"
+}
+
+# Each writes what it builds into the folder FOLDER
+make_library() { # FOLDER
   local file hud_sources=()
   for file in "$hud"/*.swift; do
     [ "${file##*/}" = main.swift ] || hud_sources+=("$file")
   done
-  part="$folder/part.$$"
-  trap 'rm -rf "$part"' EXIT
-  mkdir "$part" || exit 1
-  swiftc "${library_flags[@]}" -emit-module -emit-module-path "$part/StatusHUD.swiftmodule" \
-    -emit-library -static "${hud_sources[@]}" -o "$part/libStatusHUD.a" || exit 1
-  [ "$(library_digest)" = "$digest" ] || failed "a source of $hud changed while the library was built: run it again"
-  mv "$part" "$library" || exit 1
+  swiftc "${library_flags[@]}" -emit-module -emit-module-path "$1/StatusHUD.swiftmodule" \
+    -emit-library -static "${hud_sources[@]}" -o "$1/libStatusHUD.a"
 }
-if [ ! -d "$library" ]; then
-  mkdir -p "$folder" || exit 1
-  # One build at a time in this folder: the kernel's lock on a file there, which ends with whoever holds it
-  exec 18>> "$folder/lock" || exit 1
-  perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 1; flock($held, LOCK_EX) or exit 1' \
-    || failed "the lock $folder/lock could not be taken"
-  [ -d "$library" ] || build_library
-  exec 18>&-
-fi
+make_status_hud() { swiftc "${HUD_SWIFTC_FLAGS[@]}" "$hud"/*.swift -o "$1/program"; } # FOLDER
+# Unoptimised (the last flag of the two counts): the HUD a check looks at is the optimised library
+make_program() { # FOLDER
+  swiftc "${HUD_SWIFTC_FLAGS[@]}" -Onone ${defines[@]+"${defines[@]}"} -module-name Check -I "$store/$library" "${sources[@]}" \
+    "$store/$library/libStatusHUD.a" -o "$1/program"
+}
 
-# The check's own sources, unoptimised (the last flag of the two counts): the HUD they look at is the optimised library
-exec swiftc "${HUD_SWIFTC_FLAGS[@]}" -Onone ${defines[@]+"${defines[@]}"} -module-name Check -I "$library" "${sources[@]}" \
-  "$library/libStatusHUD.a" -o "$program"
+# Have MAKE build WHAT into $store/<its key>, unless it is there. It is built in a folder beside its place and renamed, so
+# that what is there is whole; one call at a time builds a key (the kernel's lock on a file, which ends with its holder),
+# and the others wait and take it. Ends the script when it cannot be built. Leaves the key in $kept
+kept_or_made() { # WHAT MAKE
+  kept=$(key "$1") || failed "the digest of what $1 is built from could not be taken"
+  [ -d "$store/$kept" ] && return 0
+  mkdir -p "$store" || exit 1
+  (
+    exec 18>> "$store/$kept.lock" \
+      && perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 1; flock($held, LOCK_EX) or exit 1' \
+      || failed "the lock $store/$kept.lock could not be taken"
+    [ ! -d "$store/$kept" ] || exit 0
+    part="$store/$kept.part.$$"
+    trap 'rm -rf "$part"' EXIT
+    mkdir "$part" && "$2" "$part" || exit 1
+    # Under this key it would be taken for what the sources held before
+    [ "$(key "$1")" = "$kept" ] || failed "a source of $1 changed while it was built: run it again"
+    mv "$part" "$store/$kept"
+  ) || exit 1
+}
+
+store="${HUD_LIBRARY:-$program.library}"
+if [ "$name" = StatusHUD ]; then
+  kept_or_made StatusHUD make_status_hud
+else
+  kept_or_made library make_library
+  library="$kept"
+  kept_or_made "$name" make_program
+fi
+cp "$store/$kept/program" "$program" || exit 1
+[ -n "${HUD_LIBRARY:-}" ] || rm -rf "$store"
