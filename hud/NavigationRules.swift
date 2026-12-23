@@ -62,8 +62,8 @@ enum NavigationRule {
     static let closeExplainer = "解説を閉じる"
     /// The same button while a stacked page lies over another: it closes that one.
     static let closeStacked = "重ねたページを閉じる"
-    /// The button over a stacked page: back to the one under it.
-    static func backToPage(_ page: String) -> String { "‹ \(page) に戻る" }
+    /// The button over a stacked page: back to the one under it. A long title is cut, so that the button keeps its end.
+    static func backToPage(_ page: String) -> String { "‹ \(page.count > 28 ? page.prefix(27) + "…" : page) に戻る" }
     static let stopPending = "停止中…"
     static let resendStop = "停止を再送"
     static let stopping = "停止を送信中です。もう一度押すと再送します"

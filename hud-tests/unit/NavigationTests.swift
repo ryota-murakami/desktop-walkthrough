@@ -27,6 +27,7 @@ func navigationTests(_ report: TestReport) {
     // Value: protects=Explainer panel Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U449", "every Explainer panel state gives its place and next move") { expect in
         verify(.explainer, "none loading page last single allRead renderError renderErrorLast librariesMissing librariesMissingLast stacked selected explainSending explainWriting closed coveredByApp cleared celebrate", &expect)
+        expect.equal(NavigationRule.backToPage("1. Cart の合計を出すまでに total() が呼ぶ関数と値"), "‹ 1. Cart の合計を出すまでに total() が… に戻る", "the way back to a page with a long title")
         // The last page and the only page have no next page: their fallback states name the panel's close button,
         // which is enabled on every page (issue 177)
         let rows = NavigationRule.states(.explainer)

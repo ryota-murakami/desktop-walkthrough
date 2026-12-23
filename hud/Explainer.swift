@@ -652,7 +652,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         shade.isHidden = true
         backButton.target = self
         backButton.action = #selector(backTapped)
-        backButton.cell?.lineBreakMode = .byTruncatingTail
+        backButton.cell?.lineBreakMode = .byTruncatingMiddle
         backButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         backButton.isHidden = true
         applyZoom()
@@ -1003,6 +1003,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if !stacked.isEmpty {
             let under = stacked.dropLast().last?.page ?? basePage
             backButton.label = NavigationRule.backToPage("\(under). \(title(of: under))")
+            backButton.toolTip = title(of: under)
         }
         // The cross closes what is in front: the stacked page first
         closeButton.toolTip = stacked.isEmpty ? NavigationRule.closeExplainer : NavigationRule.closeStacked
