@@ -107,3 +107,5 @@ Each row is something that actually went wrong, why, the rule or helper that now
 **Terminal.app**
 - `dw term` works by window id through Terminal's scripting interface, so it does not depend on focus or the visible desktop. Other terminal apps need focus-verified paste instead.
 - Never send anything to the window that hosts the agent's chat (`dw go` prints its id).
+
+<!-- try 1 of issue 269 -->
