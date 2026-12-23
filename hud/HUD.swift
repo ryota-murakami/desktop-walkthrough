@@ -602,6 +602,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// gives a delivery up, its record names where the line ends, and this says which input that was
     /// ({@link HUD.noteFailedDeliveries}). Filled by {@link HUD.rememberSent}.
     var sentInputs: [SentInput] = []
+    /// The presses on the Explain button whose pages are not there yet ({@link HUD.updateExplaining}).
+    var explainRequests: [ExplainRequest] = []
     /// When `bridge/inbox-failed.json` was written, as it was read last: it is read again only once it changed.
     var failedRecordSeen: Date?
     /// A delivery the Bridge gave up, for the 6 s the bar says so: the input's words, and when it was noticed.
@@ -891,6 +893,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         codePreviews.announce = { [weak self] in self?.announce($0) }
         effects.attach()
         startReading()
+        startExplaining()
         settings.actions["explain.reset"] = { [weak self] in self?.explainer.resetFrame() }
         settings.actions["ask.reset"] = { [weak self] in self?.resetAskPosition() }
         settings.actions["mirror.reset"] = { [weak self] in self?.resetMirrorFrame() }
@@ -1374,6 +1377,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // The Prompt card follows the current Note or Explainer. Read its buttons and its line
         // together before choosing the sentence for this refresh of the Status bar.
         explainer.refresh()
+        updateExplaining()
         notePopup.refresh()
         codePreviews.refresh()
         answers.refresh(self)

@@ -205,6 +205,8 @@ extension HUD {
             pendingBar.removeAllAnimations()
             pendingBar.removeFromSuperlayer()
         }
+        // A press on the Explain button: no page comes for it
+        explainRequests.removeAll { $0.inboxEnd == input.inboxEnd }
         let restored = input.userText.map { inputBox.restoreUnsent($0, inboxEnd: input.inboxEnd) }
         let text = NavigationRule.failed(input.label, restored: restored)
         notDeliveredNotice = (text: text, at: Date())

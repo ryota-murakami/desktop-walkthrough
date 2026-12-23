@@ -139,6 +139,10 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | renderErrorLast | この図は描けませんでした。下は元の文です | xmark (解説を閉じる) |
 | librariesMissing | 表示の部品が足りないため、文のまま表示しています | chevron.right (次の解説) |
 | librariesMissingLast | 表示の部品が足りないため、文のまま表示しています | xmark (解説を閉じる) |
+| stacked | &lt;page>/&lt;total> &lt;title> | ‹ &lt;page below> に戻る |
+| selected | &lt;selection> | Explain |
+| explainSending | 「&lt;selection>」を送信中… | None — The agent proceeds without a press |
+| explainWriting | 「&lt;selection>」の説明を書いています… | None — The agent proceeds without a press |
 | closed | None — No content is on screen | book (解説パネルを表示／隠す) |
 | coveredByApp | None — No content is on screen | book (解説パネルを表示／隠す) |
 | cleared | None — No content is on screen | None — No content is on screen |
