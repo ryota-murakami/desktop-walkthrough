@@ -885,8 +885,9 @@ run "only this Mac: dw go is the one start command the rule files name" one_star
 run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only
 run "this public repository: no name of the owner's other projects" private_names
 if command -v shellcheck >/dev/null 2>&1; then
-  # scripts/dw-check by itself: it alone takes more than a minute
-  run "shellcheck scripts/dw-check" shellcheck -S warning scripts/dw-check
+  # scripts/dw-check by itself: it alone takes more than a minute. Named with scripts/sections, which it sources: shellcheck
+  # then knows what that file does with its variables
+  run "shellcheck scripts/dw-check" shellcheck -S warning scripts/sections scripts/dw-check
   run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"

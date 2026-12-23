@@ -229,8 +229,9 @@ detach_fat() { if [ -d "$scratch/fat" ]; then hdiutil detach -quiet -force "$scr
 # the background), then the disk image, then the scratch folder
 end_check() {
   local status=$?
+  # Without the shell's own line for each one it ends
   # shellcheck disable=SC2046
-  at_once_end_trees $(jobs -p)
+  { at_once_end_trees $(jobs -p); wait; } 2>/dev/null
   detach_fat
   if [ -n "${DW_HANDOUT_CHECK_KEEP:-}" ]; then
     echo "scratch kept: $scratch"
