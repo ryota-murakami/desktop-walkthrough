@@ -229,6 +229,8 @@ detach_fat() { if [ -d "$scratch/fat" ]; then hdiutil detach -quiet -force "$scr
 # the background), then the disk image, then the scratch folder
 end_check() {
   local status=$?
+  # What scripts/check ends with TERM, it ends all at once: the detach and the removal below go on to their end
+  trap '' TERM INT HUP
   # Without the shell's own line for each one it ends
   # shellcheck disable=SC2046
   { at_once_end_trees $(jobs -p); wait; } 2>/dev/null

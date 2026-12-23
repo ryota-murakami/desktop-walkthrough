@@ -6,7 +6,8 @@
 # each time).
 #
 # Its steps run at the same time (scripts/at-once; DW_CHECK_JOBS=<n> says how many, and how many sections of
-# scripts/dw-check), and each one's lines are printed together when it ends (issue 234). The last lines name every step
+# scripts/dw-check, half as many of scripts/handout-check), and each one's lines are printed together when it ends
+# (issue 234). The last lines name every step
 # that failed, with its failed cases.
 #
 # Usage: scripts/check              exit 0 when every check passed; a missing optional tool is reported and skipped
@@ -865,10 +866,11 @@ if [ -d node_modules ] && command -v pnpm >/dev/null 2>&1; then
 else
   echo "== workspace: skipped (run 'pnpm install' in this folder first)"
 fi
-# Its renderers wait more than they compute, so it starts first, and may go on beside scripts/dw-check.
+# It starts first, for it takes longer than the steps beside it, and may go on beside scripts/dw-check. With half the
+# sections at once: the run ends no sooner with more, and the other steps keep their cores.
 # WebKit lays out only for the user logged in at the screen: elsewhere (CI, another user over ssh) the renderer cannot run
 if [ "$(uname)" = Darwin ] && [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && command -v jq >/dev/null 2>&1; then
-  run "$handout_label" scripts/handout-check
+  run "$handout_label" env DW_CHECK_JOBS="$(((at_once_jobs + 1) / 2))" scripts/handout-check
 else
   echo "== dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
 fi

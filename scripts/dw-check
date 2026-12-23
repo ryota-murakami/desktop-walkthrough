@@ -23169,7 +23169,7 @@ fi
 : > "$hc/meet.two"
 for _ in \$(seq 1 200); do [ -e "$hc/meet.one" ] && break; sleep 0.05; done
 if [ -x "\$BIN" ] && [ -e "$hc/meet.one" ]; then pass "two ran beside one"; else fail "two never met one"; fi
-if [ -n "\${HC_WAITS:-}" ]; then render_bounded_once 60 input dist; fi
+if [ -n "\${HC_WAITS:-}" ]; then mkdir -p "\$scratch/fat"; render_bounded_once 60 input dist; fi
 fi
 
 SECTIONS
@@ -23214,24 +23214,34 @@ else
 fi
 
 # Value: protects=issue 240: a run of scripts/handout-check that is ended early leaves no renderer and no folder: a
-#   whole run ended with TERM, as a time limit ends it, one ended while it builds the renderer, and one section ended
-#   with Ctrl-C;
-#   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C; or
-#   the build runs on and makes the folder of the run again;
-#   seam=the same copy, a renderer stand-in that goes on for a minute; no_claim=WebKit's own processes, which end with
+#   whole run ended with TERM, as a time limit ends it, one ended while it builds the renderer, one section ended with
+#   Ctrl-C or while it builds, and a run inside another one, as in scripts/check, which ends all processes at once;
+#   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C;
+#   the build runs on and makes the folder of the run again; or the TERM of the outer run reaches hdiutil and rm too, and
+#   a disk image stays mounted;
+#   seam=the same copy, a renderer stand-in that goes on for a minute, a stand-in for hdiutil; no_claim=WebKit's own processes, which end with
 #   the renderer they belong to, and a run ended with KILL
 # Arrange: the run's folders are made where the case can see them (macOS's mktemp does not read TMPDIR)
 printf '#!/bin/bash\nexec /usr/bin/mktemp -d "%s/XXXXXX"\n' "$hc/tmp" > "$hc/bin/mktemp"
-chmod +x "$hc/bin/mktemp"
-# End with SIGNAL a run with the arguments after it, once its renderer runs: its status in $hc_ended, its renderer's
-# process id in $hc_renderer
-hc_end_early() { # SIGNAL [ARGUMENT…]
+printf '#!/bin/bash\nsleep 1\necho "$1" >> "%s"\n' "$hc/detached" > "$hc/bin/hdiutil"
+chmod +x "$hc/bin/mktemp" "$hc/bin/hdiutil"
+# The same run inside another one, as in scripts/check
+cat > "$hc/outer" <<EOS
+source scripts/at-once
+at_once_ended() { :; }
+at_once_begin
+at_once "the inner run" "$hc/checkout/scripts/handout-check"
+at_once_wait
+EOS
+# End with SIGNAL the run COMMAND once its renderer runs: its status in $hc_ended, what is left of it in $hc_left (gone:
+# its renderer is), and the disk images it detached in $hc_images
+hc_end_early() { # SIGNAL COMMAND…
   local signal="$1" run
   shift
   hc_renderer=""
-  rm -f "$hc/renderers"
+  rm -f "$hc/renderers" "$hc/detached"
   # A process group of its own, as a terminal gives it, in which Ctrl-C reaches the script
-  PATH="$hc/bin:$PATH" HC_WAITS=1 perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' "$hc/checkout/scripts/handout-check" "$@" > "$hc/ended.out" 2>&1 &
+  PATH="$hc/bin:$PATH" HC_WAITS=1 perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' "$@" > "$hc/ended.out" 2>&1 &
   run=$!
   for _ in $(seq 1 400); do [ -s "$hc/renderers" ] && break; sleep 0.05; done
   read -r hc_renderer < "$hc/renderers"
@@ -23239,22 +23249,28 @@ hc_end_early() { # SIGNAL [ARGUMENT…]
   if [ "$signal" = INT ]; then kill -INT "-$run"; else kill "-$signal" "$run"; fi
   wait "$run" 2>/dev/null
   hc_ended=$?
+  hc_left="$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
+  hc_images=$(grep -c detach "$hc/detached" 2>/dev/null)
+  if [ -n "$hc_renderer" ]; then kill -KILL "$hc_renderer" 2>/dev/null; fi
 }
+hc_script="$hc/checkout/scripts/handout-check"
 # Act
-hc_end_early TERM
-whole="$hc_ended:$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
-kill -KILL "$hc_renderer" 2>/dev/null
-HC_LONG_BUILD=1 hc_end_early TERM
-building="$hc_ended:$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
-kill -KILL "$hc_renderer" 2>/dev/null
-hc_end_early INT --only two
-one="$([ "$hc_ended" != 0 ] && echo failed):$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
-kill -KILL "$hc_renderer" 2>/dev/null
+hc_end_early TERM "$hc_script"
+whole="$hc_ended:$hc_left:$hc_images"
+HC_LONG_BUILD=1 hc_end_early TERM "$hc_script"
+building="$hc_ended:$hc_left"
+hc_end_early INT "$hc_script" --only two
+one="$([ "$hc_ended" != 0 ] && echo failed):$hc_left:$hc_images"
+HC_LONG_BUILD=1 hc_end_early TERM "$hc_script" --only two
+one_building="$([ "$hc_ended" != 0 ] && echo failed):$hc_left"
+hc_end_early TERM /bin/bash "$hc/outer"
+inner="$hc_ended:$hc_left:$hc_images"
 # Assert
-if [ "$whole" = "143:gone:" ] && [ "$building" = "143:gone:" ] && [ "$one" = "failed:gone:" ]; then
+if [ "$whole" = "143:gone::1" ] && [ "$building" = "143:gone:" ] && [ "$one" = "failed:gone::1" ] && [ "$one_building" = "failed:gone:" ] \
+  && [ "$inner" = "143:gone::1" ]; then
   pass "a run of scripts/handout-check that is ended early, by a time limit or Ctrl-C, leaves no renderer and no folder"
 else
-  fail "a run of handout-check ended early (status:renderer:folders left): the whole run with TERM $whole | the same while it builds $building | one section with Ctrl-C $one | $(tail -n 3 "$hc/ended.out" | tr '\n' '|')"
+  fail "a run of handout-check ended early (status:renderer:folders left:images detached): the whole run with TERM $whole | the same while it builds $building | one section with Ctrl-C $one | one with TERM while it builds $one_building | the run inside another one $inner | $(tail -n 3 "$hc/ended.out" | tr '\n' '|')"
 fi
 fi
 
