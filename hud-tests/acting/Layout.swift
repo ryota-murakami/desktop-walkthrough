@@ -829,6 +829,33 @@ extension ActingCheck {
             settings.perform("layout.name")
             reachLayout()
         }
+
+        // Value: protects=every title of the settings card can be read whole: a long one takes a second line, and the card
+        //   is as high as its rows; fails_when=a row cuts its title off again, and with it what the switch does (three did:
+        //   the code preview's, the notch's and the key display's), or a second line lies over the next row;
+        //   why_new=no case read the rows' titles; seam=the card opened by its toggle, its text fields measured with their
+        //   own font at the width they got; no_claim=a system font of another width
+        report.test("W358", "the settings card shows every setting's title whole, on a second line when it is long") { expect in
+            // Arrange & Act
+            hud.settingsCard.dismiss()
+            hud.settingsCard.toggle()
+            reach(within: 2) { self.hud.settingsCard.isOpen }
+            spin(0.3)
+            // Assert
+            var cut: [String] = [], twoLines = 0
+            for setting in SettingsStore.registry {
+                guard let row = hud.settingsCard.list?.row(setting.id), let title = views(NSTextField.self, in: row).first(where: { $0.stringValue == setting.title }) else { continue }
+                // A text field keeps 2 pt free on each side of its text
+                let needed = NSAttributedString(string: title.stringValue, attributes: [.font: title.font ?? NSFont.systemFont(ofSize: 13)])
+                    .boundingRect(with: NSSize(width: title.bounds.width - 4, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+                if needed > title.bounds.height + 1 || !row.bounds.insetBy(dx: -0.5, dy: -0.5).contains(title.convert(title.bounds, to: row)) { cut.append(setting.title) }
+                if needed > 24 { twoLines += 1 }
+            }
+            expect.equal(cut, [], "titles cut off")
+            expect.isTrue(twoLines > 0, found: "no title of two lines", expected: "the longest ones on two")
+            hud.settingsCard.toggle()
+            reach(within: 2) { !self.hud.settingsCard.isOpen }
+        }
     }
 
     private func clearSurfacesMirrorAndPromptCard() {

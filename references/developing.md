@@ -560,6 +560,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | W119 | a Prompt card's left part is its drag handle; a card moved there is kept in `ask-position`, stays where it was put, and the next question opens there | the line carries the value found and the value expected |
 | W120 | the Explainer is at the ordinary window level by default, at the floating level while `explain.floating` (常に手前) is on, and ordinary again once it is off | the same |
 | W121 | the settings card opens under a bar at the top of the screen and above a bar low on it, whole inside the usable frame | the same |
+| W358 | the settings card, open: every row shows its setting's title whole, and one too long for its line takes a second line inside its row | `SettingRow` in `hud/Controls.swift` |
 | W122 | after 次へ with no `dw` waiting the bar says `「次へ」を送信中…`, after `bridge/ack` that it arrived and the HUD waits, and its line goes at `bridge/tool-at` | the same |
 | W123 | the bar and the border windows join every desktop; the Explainer, the Note panel, the Prompt card, the Mirror, the Key display and the settings card do not, and come to the active desktop when ordered in (`.transient`) | the same |
 | W124 | a HUD started with a page in `explain/index.json` and `explain.visible` 0 leaves the Explainer closed; a page added while it runs opens it (a first launch, `add-page`) | the same |
