@@ -3725,16 +3725,20 @@ windows_json() {
     | [.data[] | select($mode == "all" or .bounds.height > 100)]' <<< "$inventory"
 }
 
-# True when the given window id (w-N) or app name owns the focused window right now
+# True when the given window id (w-N) or app name owns the focused window right now, on the desktop the user sees: an app
+# keeps its focused window when the user goes to an empty desktop, and a key would then go where nobody looks
 is_focused() {
   # The window inventory is occasionally incomplete while an app is busy: ask twice before refusing
   local i
   for i in 1 2; do
-    windows_json | jq -e --arg t "$1" '[.[] | select(.is_focused == true and (.id == $t or .app_name == $t))] | length > 0' >/dev/null && return 0
+    windows_json | jq -e --arg t "$1" 'any(.[]; .is_focused == true and .visible != false and (.id == $t or .app_name == $t))' >/dev/null && return 0
     sleep 0.3
   done
   return 1
 }
+
+# True when window w-N is open but not where the user looks: on another desktop, or in the Dock. Called by bring_front
+on_another_desktop() { windows_json | jq -e --arg t "$1" 'any(.[]; .id == $t and .visible == false)' >/dev/null; }
 
 focused_brief() { windows_json | jq -r '[.[] | select(.is_focused == true)][0] | "\(.id // "none") \(.app_name // "")"'; }
 
@@ -3782,6 +3786,8 @@ bring_front() {
         yield_to_user
         ad --headed focus-window --window-id "$target" >/dev/null 2>&1
         is_focused "$target" && break
+        # The app came with a window of another desktop. The Dock icon of the app in front goes on to its next desktop
+        if [ -n "$app" ] && [ $((i % 2)) = 0 ] && [ "$i" -lt 8 ] && on_another_desktop "$target"; then dock_click "$app"; fi
       done
     fi
   elif ! is_focused "$target"; then
@@ -4226,6 +4232,10 @@ arrange_screen() {
     "$HUD_BIN" --leave-full-screen "$id" "$(jq -r --arg id "$id" '.[] | select(.id == $id).pid' <<< "$now")" >/dev/null ||
       die "$id stays in full screen"
   done
+  # The left one took the user to its desktop. No command moves a window of an app to another one
+  if [ -n "$right" ] && on_another_desktop "$right"; then
+    die "$right is on another desktop than $left: the two cannot stand side by side. Open both on one desktop, or show one with --full"
+  fi
   if [ -n "$ACT_EXPLAINER" ]; then
     cmd_stage "$left" "$ACT_EXPLAINER" >/dev/null
     cmd_explain --show >/dev/null || die "the Explainer could not be asked to the front"

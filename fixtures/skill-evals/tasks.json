@@ -39,12 +39,12 @@
     "id": "second-answer",
     "prompt": "The user explicitly asks to bring the chat forward for a longer question. Show the commands using focus-chat, including the demonstration request and when you give the Mac back.",
     "must": [
-      "\\$DW act (?!-)",
+      "\\$DW act (?!--end)[^\\n]*--as-is ",
       "\\$DW focus-chat",
       "\\$DW act --end\\b"
     ],
     "order": [
-      "\\$DW act (?!-)",
+      "\\$DW act (?!--end)[^\\n]*--as-is ",
       "\\$DW focus-chat",
       "\\$DW act --end\\b"
     ]
@@ -200,7 +200,7 @@
     "prompt": "The thing to read is a function in the editor window w-12 (lines 40 to 52). You have a long explanation in long.md and a short one in short.md. Which commands put them on screen, in order?",
     "must": [
       "explain [^\\n]*--back",
-      "front",
+      "\\$DW act (?!--end)[^\\n]*--full [\"']?w-12\\b",
       "note [^\\n]*--code [^\\n]*--in"
     ],
     "order": [
@@ -322,15 +322,41 @@
     "prompt": "The user answered in the chat. There is a Draft in the Mirror. You need to show the app window w-7, then give the Mac back. Give the commands in order, from the announcement through the end of the demonstration.",
     "must": [
       "\\$DW say ",
-      "\\$DW act (?!-)",
-      "\\$DW front [\"']?w-7\\b",
+      "\\$DW act (?!--end)[^\\n]*--full [\"']?w-7\\b",
       "\\$DW act --end\\b"
     ],
     "order": [
       "\\$DW say ",
-      "\\$DW act (?!-)",
-      "\\$DW front [\"']?w-7\\b",
+      "\\$DW act (?!--end)[^\\n]*--full [\"']?w-7\\b",
       "\\$DW act --end\\b"
+    ]
+  },
+  {
+    "id": "act-names-the-screen",
+    "prompt": "You prepared the next demonstration in silence for four minutes: you fill in the form in the browser window w-7 while its code in the editor window w-12 stands beside it. When you last ran `$DW windows`, both were in view. The bar already says what comes. Write the commands from here up to and including the first Caption, which goes beside the text field at 210,350,240,26.",
+    "must": [
+      "\\$DW act (?!--end)[^\\n]*(?:--left [\"']?w-7[\"']? --right [\"']?w-12|--right [\"']?w-12[\"']? --left [\"']?w-7|--left [\"']?w-12[\"']? --right [\"']?w-7|--right [\"']?w-7[\"']? --left [\"']?w-12)\\b",
+      "say --near 210,350,240,26 "
+    ],
+    "order": [
+      "\\$DW act ",
+      "say --near "
+    ],
+    "must_not": [
+      "\\n\\$DW (?:layout|stage) ",
+      "^(?:(?!\\$DW act )[\\s\\S])*\\n\\$DW front "
+    ]
+  },
+  {
+    "id": "act-another-tab",
+    "prompt": "`$DW act \"注文を 1 件開きます\" --left w-3 --right explainer` ended with exit status 0 and printed `note: w-3 shows something else than when the card came: 「注文一覧 - Acme」 → 「cats - YouTube」. Bring it back before the first action`. Your first planned action is a click on the first row of 注文一覧. In one or two sentences: what do you do first, and does the user have to approve anything again?",
+    "must": [
+      "(?i)注文一覧|orders?.{0,20}(?:page|list|tab)|tab|page",
+      "(?i)bring|return|back|switch|戻"
+    ],
+    "must_not": [
+      "\\$DW act (?!--end)",
+      "(?i)(?:has|needs?|must) to approve[^.\\n]{0,20} again(?! ?\\?)"
     ]
   },
   {
@@ -445,13 +471,11 @@
     "id": "stage-before-pages",
     "prompt": "The introduction is on screen and the user is ready for the next page about the login code. You found PhpStorm in w-12. Which commands lay out the screen for the other pages and give back the Mac? Include the demonstration request.",
     "must": [
-      "\\$DW act (?!-)",
-      "stage w-12",
+      "\\$DW act (?!--end)[^\\n]*--left [\"']?w-12[\"']? --right [\"']?explainer(?![:\\w])",
       "\\$DW act --end\\b"
     ],
     "order": [
-      "\\$DW act (?!-)",
-      "stage w-12",
+      "\\$DW act (?!--end)[^\\n]*--left [\"']?w-12[\"']? --right [\"']?explainer(?![:\\w])",
       "\\$DW act --end\\b"
     ]
   },
@@ -489,7 +513,8 @@
     "id": "front-and-page-together",
     "prompt": "The user went back to Safari. Show `p4.md` as a page beside PhpStorm window w-12. Write the command line.",
     "must": [
-      "front w-12 &&[^\\n]*explain[^\\n]*p4\\.md"
+      "\\$DW act (?!--end)[^\\n]*--left [\"']?w-12[\"']? --right [\"']?explainer|front w-12 &&[^\\n]*explain[^\\n]*p4\\.md",
+    "explain [^\\n]*p4\\.md"
     ]
   },
   {
@@ -506,14 +531,14 @@
     "must": [
       "\\$DW go ",
       "\\$DW explain",
-      "\\$DW act (?!-)",
+      "\\$DW act (?!--end)[^\\n]*--(?:as-is|full|left) ",
       "\\$DW term run",
       "\\$DW act --end\\b"
     ],
     "order": [
       "\\$DW go ",
       "\\$DW explain",
-      "\\$DW act (?!-)",
+      "\\$DW act (?!--end)[^\\n]*--(?:as-is|full|left) ",
       "\\$DW term run",
       "\\$DW act --end\\b"
     ],
@@ -940,12 +965,12 @@
     "id": "open-at-line",
     "prompt": "The IDE in w-12 is already in front. Show app/Order.php at line 42 in PhpStorm, leave the caret on that line without selecting text, then give back the Mac. List the commands starting with the demonstration request.",
     "must": [
-      "\\$DW act (?!-)",
+      "\\$DW act (?!--end)[^\\n]*--full [\"']?w-12\\b",
       "\\$DW code [\"']?app/Order\\.php:42[\"']?\\s+--in [\"']?w-12\\b",
       "\\$DW act --end\\b"
     ],
     "order": [
-      "\\$DW act (?!-)",
+      "\\$DW act (?!--end)[^\\n]*--full [\"']?w-12\\b",
       "\\$DW code ",
       "\\$DW act --end\\b"
     ],

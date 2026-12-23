@@ -1146,6 +1146,34 @@ function matchesCommand(
   return visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command, outer.comments)))
 }
 
+/** What `dw act` takes to name the screen a demonstration starts from: one of the values, in this order of options. */
+const ACT_SCREENS: ReadonlySet<string> = new Set(['--left --right', '--full', '--as-is'])
+
+/**
+ * Whether `dw act` opens its Prompt card for these arguments, as act_arguments of scripts/dw reads them: one text for
+ * the card and one screen. `--end` only dismisses the demonstration, and a call with no screen is refused before a card.
+ * Called by {@link waitsForUser}.
+ *
+ * @param args - The words after `act`.
+ */
+function actOpensACard(args: readonly string[]): boolean {
+  const options = new Set<string>()
+  let text = ''
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index]
+    if (word === '--left' || word === '--right' || word === '--full' || word === '--as-is') {
+      // Each option takes the next word as its value, whatever it looks like
+      index += 1
+      if (!args[index]) return false
+      options.add(word)
+    } else {
+      if (!word || word.startsWith('--') || text) return false
+      text = word
+    }
+  }
+  return text !== '' && ACT_SCREENS.has(['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '))
+}
+
 /**
  * Identify a foreground Prompt card for the Status bar and the current Answer.
  * classifyTool calls this only for foreground Bash calls. The shell can still start a background job.
@@ -1156,8 +1184,7 @@ export function waitsForUser(command: string): boolean {
     (cmd) => {
       if (!isDwExecutable(cmd)) return false
       if (cmd.firstArg === 'ask' || cmd.firstArg === 'wait-user') return true
-      // cmd_act takes exactly one nonempty description. --end only dismisses the demonstration.
-      return cmd.firstArg === 'act' && cmd.words.length === 2 && !!cmd.words[1] && cmd.words[1] !== '--end'
+      return cmd.firstArg === 'act' && actOpensACard(cmd.words.slice(1))
     },
     undefined,
     'foreground',
