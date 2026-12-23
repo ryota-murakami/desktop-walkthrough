@@ -11,10 +11,10 @@ enum EnterNextRule {
     ///
     /// Why it exists: a plain Enter taken from another app is a line break lost or an answer nobody gave.
     ///
-    /// @param inputBoxHasKeyboard - The user writes a Prompt: Enter sends it.
-    /// @returns False with the option off, the HUD hidden, Stop on, the agent acting, or the Input box in use.
-    static func isAllowed(optionOn: Bool, hudHidden: Bool, stopped: Bool, performing: Bool, inputBoxHasKeyboard: Bool) -> Bool {
-        optionOn && !hudHidden && !stopped && !performing && !inputBoxHasKeyboard
+    /// @param hudHasKeyboard - The user writes a Prompt, which Enter sends, or presses the keys of a new shortcut.
+    /// @returns False with the option off, the HUD hidden, Stop on, the agent acting, or the user typing into the HUD.
+    static func isAllowed(optionOn: Bool, hudHidden: Bool, stopped: Bool, performing: Bool, hudHasKeyboard: Bool) -> Bool {
+        optionOn && !hudHidden && !stopped && !performing && !hudHasKeyboard
     }
 }
 
@@ -98,6 +98,8 @@ struct EnterNextTracker {
         }
         isHeld = true
         answeredAt = now.keys
+        // A card whose answer could not be written stays: once this Enter is let go, the next one is the card's too
+        keys = now.keys
         belongsToCard = false
         return .answer
     }
