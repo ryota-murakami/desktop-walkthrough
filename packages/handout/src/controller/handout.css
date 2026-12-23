@@ -1,4 +1,4 @@
-/* The Handout's own look: the Explainer panel of the HUD, as a page in a browser. page.html's CSS
+/* The Handout's own look: the Explainer of the HUD, as a page in a browser. page.html's CSS
    comes first (text, code, tables, diagrams); these rules add the panel around the pages and win over
    page.html's `body` rules by being more specific (`body.handout`). */
 /* The page's text, code, tables and hover links for a reader who asked the system for more contrast or

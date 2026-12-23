@@ -21,7 +21,7 @@ extension PreviewCheck {
         return value as? String ?? ""
     }
 
-    /// Hand a mouse event directly to the explainer's web view at a point in the explainer panel's coordinates.
+    /// Hand a mouse event directly to the explainer's web view at a point in the Explainer's coordinates.
     private func sendToExplainer(_ type: NSEvent.EventType, at place: NSPoint) {
         guard let web = views(WKWebView.self, in: explainer.panel.contentView).first,
               let event = NSEvent.mouseEvent(with: type, location: place, modifierFlags: [],

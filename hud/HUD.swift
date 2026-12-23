@@ -728,7 +728,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
     // Explainer (dw explain): long-form pages, see Explainer.swift
     let explainer = Explainer()
-    // Note popup (dw note): a short explanation beside what it explains, see Note.swift
+    // Note (dw note): a short explanation beside what it explains, see Note.swift
     let notePopup = NotePopup()
     // Code previews: the code a link on an explainer page points at, beside the explainer, see CodePreview.swift
     let codePreviews = CodePreviews()

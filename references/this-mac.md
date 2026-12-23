@@ -10,7 +10,7 @@ The skill is used on one machine by one person, so what was learned about that m
 - Terminal.app opens `fish`. `dw term` installs its exit-status hook for it.
 - The chat can run inside herdr (a terminal multiplexer) in a Terminal.app tab. The agent's tty is then herdr's, so `dw focus-chat` finds no tab with it and answers `the chat is not in Terminal.app`: say in the chat that a reply is wanted there, and keep everything a button can answer on the HUD.
 - The Bash tool runs `zsh`: `local path=…` empties `PATH` inside a function (`path` is tied to it). Write helper scripts for `/bin/bash` and run them as files. `set -- $var` does not split (`SH_WORD_SPLIT` is off), and every expansion passed to `dw say` is quoted.
-- `agent-desktop list-windows` does not list the HUD's own panels (bar, mirror, explainer, prompt). Look at them with `screencapture -x -R x,y,w,h file.png`; their frames are in the state folder (`hud-position`, `explain-frame`, `ask-position`, bottom-left origin).
+- `agent-desktop list-windows` does not list the HUD's own panels (Status bar, Mirror, Explainer, Prompt card). Look at them with `screencapture -x -R x,y,w,h file.png`; their frames are in the state folder (`hud-position`, `explain-frame`, `ask-position`, bottom-left origin).
 
 ## PhpStorm (2026.3)
 
@@ -85,8 +85,8 @@ The skill is used on one machine by one person, so what was learned about that m
 
 ## How the user arranges a walkthrough
 
-- With pages: PhpStorm maximized, the explainer panel over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window. A walkthrough that chose no pages does not `$DW stage` and has no explainer panel.
-- When the user chose pages and code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a note popup beside the selection (the bar is too short for it). The long page stays behind and comes forward with the book button. When they chose no pages, the note is the explanation and there is no page.
+- With pages: PhpStorm maximized, the Explainer over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window. A walkthrough that chose no pages does not `$DW stage` and has no Explainer.
+- When the user chose pages and code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a Note beside the selection (the bar is too short for it). The long page stays behind and comes forward with the book button. When they chose no pages, the note is the explanation and there is no page.
 - The bar must say what is going on: the stop button only while the walkthrough acts, a state label otherwise. With the blue border around the screen the user keeps their hands off; without it they check mail or chat, also in the middle of a walkthrough.
 - Other apps are used between demonstrations, including Slack and the chat.
 - The status bar directly under the menu bar, across the whole screen and about as high as the menu bar (Default Layout). The prompt card parked at the left edge.

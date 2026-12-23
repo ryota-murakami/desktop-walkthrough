@@ -17,9 +17,9 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 | Surface | It says | You drive it with |
 | --- | --- | --- |
 | Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; the bar shows what they said last, and a stretch of other work needs a `$DW say` of its own |
-| Explainer panel | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` |
+| Explainer | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` |
 | Caption | an orange frame with one sentence beside the target, no buttons | `$DW say --near X,Y,W,H` |
-| Note popup | a few sentences beside the thing they explain | `$DW note` |
+| Note | a few sentences beside the thing they explain | `$DW note` |
 | Prompt card | a question or text to read, with actions and feedback buttons | `$DW ask`, `$DW wait-user` |
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
 | Mirror | the conversation, Answers area and Input box | nothing: the bridge fills it |
@@ -27,7 +27,7 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 - **Whose turn.** During a demonstration the bar shows `Claude using Mac` or the compact mark, a blue border and 停止. You drive the Mac and the user watches. At every other time the Mac is the user's. Read, prepare, answer on the HUD and use background CLIs, APIs and MCP tools. Leave the pointer, keyboard focus, frontmost app and Space alone.
 - **Spaces.** Every surface but the bar and the screen border stays on the Space where it opened: chain `$DW front <window> &&` with `$DW explain` / `$DW note` so they land on the app's Space.
 - **Reading marks.** The user marks blocks and notes as read. Read `$DW explain --progress` (and `wait-user`'s `📖 page N: x/y` line) before asking what was read; never require marks to proceed.
-- **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD stays hidden and keeps running, and `dw` notes when output is out of sight: leave it hidden and mention urgent prompts in chat.
+- **The user's controls.** Stop, the mirror, closing and hiding belong to the user. A user-closed HUD stays closed (say in chat); a hidden HUD stays hidden and keeps running, and `dw` notes when output is out of sight: leave it hidden and mention an urgent Prompt card in chat.
 
 ## Start
 

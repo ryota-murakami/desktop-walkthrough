@@ -1054,10 +1054,10 @@ enum AppearanceRule {
         reduceTransparency ? 1.0 : wanted
     }
 
-    /// Opaque background of the Explainer panel.
+    /// Opaque background of the Explainer.
     static let explainerBackground = RGBAColor.white(0.07)
 
-    /// Opaque background of the Note popup.
+    /// Opaque background of the Note.
     static let noteBackground = RGBAColor.white(0.09)
 
     /// Background of the Settings card.
@@ -1075,10 +1075,10 @@ enum AppearanceRule {
         .white(0.07, alpha: surfaceAlpha(opacity, reduceTransparency: reduceTransparency))
     }
 
-    /// Accent colour of the Explainer panel.
+    /// Accent colour of the Explainer.
     static let explainAccent = RGBAColor(red: 0.36, green: 0.80, blue: 0.62, alpha: 1)
 
-    /// Heading colour of the Note popup (the system's yellow is legible on its dark surface).
+    /// Heading colour of the Note (the system's yellow is legible on its dark surface).
     static let noteHeadingColor = RGBAColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)
 }
 
