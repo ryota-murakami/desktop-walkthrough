@@ -1,0 +1,332 @@
+// What the Explainer's page tells the HUD about a selection to explain (issue 239)
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, test, vi, type MockInstance } from 'vitest'
+
+import { mountExplainerPage, unmountExplainerPage } from './explainerPage'
+import { loadExplainSelection } from './explainSelection'
+
+/** What the HUD hears from the page, in order. */
+let posted: Record<string, unknown>[]
+let addListener: MockInstance<typeof window.addEventListener>
+let addDocumentListener: MockInstance<typeof document.addEventListener>
+
+/** A flowchart as mermaid draws it, with boxes and lines where a spec can drag: ② Cart → ③ Rule, ② Cart → ④ Log. */
+const FLOWCHART = `
+  <div class="diagram" data-source="flowchart LR; B --> C" data-box="0,100,600,200"><svg>
+    <g class="cluster" data-box="10,110,580,180"><g class="cluster-label" data-box="250,112,60,16"><text>サーバー</text></g></g>
+    <path data-edge="true" data-id="L_B_C_0" data-line="160,150,400,150"></path>
+    <path data-edge="true" data-id="L_B_D_0" data-line="110,170,110,240"></path>
+    <g class="edgeLabels"><g class="edgeLabel" data-box="250,142,60,16"><g class="label" data-id="L_B_C_0">check()</g></g></g>
+    <g class="node" data-box="60,130,100,40">② Cart</g>
+    <g class="node" data-box="400,130,100,40">③ Rule</g>
+    <g class="node" data-box="60,240,100,40"><foreignObject><div>④ Log<br>file</div></foreignObject></g>
+  </svg></div>`
+
+/** A sequence diagram: 利用者 sends POST /orders to サーバー. */
+const SEQUENCE = `
+  <div class="diagram" data-source="sequenceDiagram" data-box="0,100,600,200"><svg>
+    <g data-et="participant" data-id="U"><text class="actor" data-box="40,110,80,30">利用者</text></g>
+    <g data-et="participant" data-id="S"><text class="actor" data-box="340,110,80,30">サーバー</text></g>
+    <text class="messageText" data-box="150,180,120,16">POST /orders</text>
+    <line data-et="message" data-from="U" data-to="S" data-line="80,205,380,205"></line>
+    <text class="noteText" data-box="340,230,80,16">在庫を確認</text>
+  </svg></div>`
+
+beforeEach(() => {
+  posted = []
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame'] })
+  addListener = vi.spyOn(window, 'addEventListener')
+  addDocumentListener = vi.spyOn(document, 'addEventListener')
+  // jsdom lays nothing out: an element is where its data-box says, a line where its data-line does
+  const numbers = (text: string | null) =>
+    (text ?? '0,0,0,0').split(',').map(Number) as [number, number, number, number]
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    // The dragged area is where its style puts it in its diagram
+    if (this instanceof HTMLElement && this.className === 'dw-area') {
+      const own = (this.parentElement as Element).getBoundingClientRect()
+      const [x, y, w, h] = [this.style.left, this.style.top, this.style.width, this.style.height].map(
+        parseFloat,
+      )
+      return new DOMRect(own.left + (x ?? 0), own.top + (y ?? 0), w, h)
+    }
+    const [left, top, width, height] = numbers(this.getAttribute('data-box'))
+    return new DOMRect(left, top, width, height)
+  }
+  Object.assign(SVGElement.prototype, {
+    getScreenCTM: () => null,
+    getTotalLength(this: Element) {
+      const [x1, y1, x2, y2] = numbers(this.getAttribute('data-line'))
+      return Math.hypot(x2 - x1, y2 - y1)
+    },
+    getPointAtLength(this: SVGPathElement, at: number) {
+      const [x1, y1, x2, y2] = numbers(this.getAttribute('data-line'))
+      const part = at / this.getTotalLength()
+      const point = { x: x1 + (x2 - x1) * part, y: y1 + (y2 - y1) * part }
+      return { ...point, matrixTransform: () => point }
+    },
+  })
+  vi.stubGlobal(
+    'DOMRect',
+    class {
+      right: number
+      bottom: number
+      constructor(
+        public left: number,
+        public top: number,
+        public width: number,
+        public height: number,
+      ) {
+        this.right = left + width
+        this.bottom = top + height
+      }
+    },
+  )
+  Range.prototype.getClientRects = () => [new DOMRect(40, 60, 80, 20)] as unknown as DOMRectList
+})
+
+afterEach(() => {
+  for (const [type, listener, options] of addListener.mock.calls) removeEventListener(type, listener, options)
+  for (const [type, listener, options] of addDocumentListener.mock.calls)
+    document.removeEventListener(type, listener, options)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  getSelection()?.removeAllRanges()
+  document.body.innerHTML = ''
+})
+
+/** Draw a page and start the script on it. */
+function startOn(html: string) {
+  document.body.innerHTML = `<main id="content">${html}</main>`
+  const content = document.getElementById('content') as HTMLElement
+  const onArea = vi.fn<() => void>()
+  loadExplainSelection().startExplainSelection((message) => posted.push(message as Record<string, unknown>), {
+    content,
+    selectedText: () => String(getSelection()),
+    onArea,
+  })
+  return { content, onArea }
+}
+
+const mouse = (type: string, x: number, y: number, target: Element, buttons = 0) =>
+  target.dispatchEvent(
+    new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons }),
+  )
+
+/** Press in an element, move over the points and let go at the last one; the browser's click follows. */
+function dragIn(target: Element, ...points: [number, number][]) {
+  const [first = [0, 0], ...rest] = points
+  const last = rest[rest.length - 1] ?? first
+  mouse('mousedown', first[0], first[1], target, 1)
+  for (const [x, y] of rest) mouse('mousemove', x, y, target, 1)
+  mouse('mouseup', last[0], last[1], target)
+  mouse('click', last[0], last[1], target)
+  vi.runAllTimers()
+}
+
+/** Select a word of an element's text as a drag over it does. */
+function selectIn(element: Element, word: string) {
+  const text = [...element.childNodes].find((node) => node.textContent?.includes(word)) as Text
+  mouse('mousedown', 40, 60, element, 1)
+  const at = text.data.indexOf(word)
+  getSelection()?.setBaseAndExtent(text, at, text, at + word.length)
+  mouse('mouseup', 120, 60, element)
+  vi.runAllTimers()
+}
+
+const found = (query: string) => document.querySelector(query) as Element
+
+// Value: protects=issue 239: a selected text reaches the HUD once, with the heading, the paragraph and the links it is in;
+// fails_when=it is told while the button is down, twice, or without one of them; no_claim=the HUD's button
+test('a text the reader selects is told with its heading, its paragraph and its links', () => {
+  // Arrange
+  startOn(`<h1>Cart の合計</h1><h2>値の流れ</h2>
+    <p>前の段落。</p><p id="p">割引を部分適用した関数 <a href="https://github.com/acme/shop/blob/main/a.ts#L1">f</a> を渡す。</p><h2>次</h2>`)
+
+  // Act
+  selectIn(found('#p'), '部分適用')
+
+  // Assert
+  expect(posted).toEqual([
+    {
+      type: 'explainSelection',
+      kind: 'text',
+      text: '部分適用',
+      heading: '値の流れ',
+      around: '割引を部分適用した関数 f を渡す。',
+      links: [],
+      source: '',
+      place: [120, 60, 20, false],
+    },
+  ])
+})
+
+// Value: protects=a selection over a link and a diagram carries the link's address and the diagram's source;
+// fails_when=either is left out; no_claim=none beyond protects
+test('a text that goes over a link and a diagram brings the address and the source', () => {
+  // Arrange
+  startOn(
+    `<p id="p">関数 <a href="https://example.org/f">f</a> と <a href="#here">g</a></p>${FLOWCHART}<p id="q">図のあと</p>`,
+  )
+  const [from, to] = [found('#p').firstChild as Text, found('#q').firstChild as Text]
+
+  // Act
+  getSelection()?.setBaseAndExtent(from, 0, to, 2)
+  document.dispatchEvent(new Event('selectionchange'))
+  vi.runAllTimers()
+
+  // Assert
+  expect(posted).toMatchObject([
+    {
+      kind: 'text',
+      links: ['https://example.org/f'],
+      source: 'flowchart LR; B --> C',
+      around: '関数 f と g\n…\n図のあと',
+    },
+  ])
+})
+
+// Value: protects=the button goes with the selection; fails_when=the HUD is not told, or is told again at every click
+test('the HUD hears once that the selection is gone', () => {
+  // Arrange
+  startOn('<p id="p">割引を部分適用した関数。</p>')
+  selectIn(found('#p'), '部分適用')
+  posted = []
+
+  // Act
+  getSelection()?.removeAllRanges()
+  dragIn(found('#p'), [10, 10])
+  dragIn(found('#p'), [10, 10])
+
+  // Assert
+  expect(posted).toEqual([{ type: 'explainSelection', kind: null }])
+})
+
+// Value: protects=issue 239: a drag in a diagram selects the nodes and arrows it touches, with how they belong together,
+// and dims the others; fails_when=a neighbour comes along, a group counts for what is in it, or an arrow between two
+// selected nodes is missing; no_claim=mermaid's real drawing (the headless and the VM runs)
+test('a drag over two nodes of a diagram selects them and the arrow between them', () => {
+  // Arrange
+  const { onArea } = startOn(`<h2>値の流れ</h2>${FLOWCHART}`)
+
+  // Act: over the lower halves of the two nodes, past the arrow and its label
+  dragIn(found('.diagram'), [120, 160], [300, 165], [420, 168])
+
+  // Assert
+  expect(posted).toEqual([
+    { type: 'selection', text: '② Cart\n③ Rule\n② Cart →「check()」→ ③ Rule' },
+    {
+      type: 'explainSelection',
+      kind: 'diagram',
+      text: '② Cart\n③ Rule\n② Cart →「check()」→ ③ Rule',
+      parts: ['② Cart', '③ Rule'],
+      arrows: ['② Cart →「check()」→ ③ Rule'],
+      heading: '値の流れ',
+      source: 'flowchart LR; B --> C',
+      place: [420, 160, 8, false],
+    },
+  ])
+  expect(onArea).toHaveBeenCalledTimes(1)
+  expect([...document.querySelectorAll('.dw-untouched')].map((part) => part.textContent)).toContain(
+    '④ Logfile',
+  )
+  expect(found('.node').classList.contains('dw-untouched')).toBe(false)
+})
+
+// Value: protects=an arrow alone can be asked about; fails_when=only boxes count, or its ends are not named
+test('a drag over an arrow alone selects the arrow with its two ends', () => {
+  // Arrange
+  startOn(FLOWCHART)
+
+  // Act
+  dragIn(found('.diagram'), [100, 190], [105, 200], [125, 215])
+
+  // Assert
+  expect(posted.at(-1)).toMatchObject({ kind: 'diagram', parts: [], arrows: ['② Cart → ④ Log file'] })
+})
+
+// Value: protects=sequence diagrams, whose messages mermaid draws as loose texts and lines; fails_when=a message is
+// told without who sends it to whom, or a note under the drag is left out
+test('a drag over a message of a sequence diagram names who sends it to whom', () => {
+  // Arrange
+  startOn(SEQUENCE)
+
+  // Act
+  dragIn(found('.diagram'), [200, 185], [300, 220], [360, 236])
+
+  // Assert
+  expect(posted.at(-1)).toMatchObject({
+    parts: ['在庫を確認'],
+    arrows: ['利用者 →「POST /orders」→ サーバー'],
+  })
+})
+
+// Value: protects=a click still changes the diagram's size, and a drag does not; fails_when=the drag's own click reaches
+// the diagram, or a click is swallowed after it
+test('a click in a diagram stays a click, and the click that ends a drag does not', () => {
+  // Arrange
+  startOn(FLOWCHART)
+  const clicked = vi.fn<() => void>()
+  found('.diagram').addEventListener('click', clicked)
+
+  // Act and assert
+  dragIn(found('.diagram'), [120, 160], [122, 161])
+  expect([clicked.mock.calls.length, posted.length]).toEqual([1, 0])
+  dragIn(found('.diagram'), [120, 160], [300, 165])
+  expect(clicked).toHaveBeenCalledTimes(1)
+  dragIn(found('.diagram'), [120, 160])
+  expect(clicked).toHaveBeenCalledTimes(2)
+  expect(posted.at(-1)).toEqual({ type: 'explainSelection', kind: null })
+  expect(document.querySelector('.dw-area, .dw-untouched')).toBeNull()
+})
+
+// Value: protects=a drag over nothing asks nothing; fails_when=the area stays, or an empty selection shows the button
+test('a drag over an empty part of a diagram selects nothing', () => {
+  // Arrange
+  startOn(FLOWCHART)
+
+  // Act
+  dragIn(found('.diagram'), [300, 190], [350, 220])
+
+  // Assert
+  expect(posted).toEqual([])
+  expect(document.querySelector('.dw-area')).toBeNull()
+})
+
+// Value: protects=the button moves with the page and goes while its place is out of sight; fails_when=it stands still
+test('the end of the selection is told again when the page scrolls, and as none out of sight', () => {
+  // Arrange
+  startOn('<p id="p">割引を部分適用した関数。</p>')
+  selectIn(found('#p'), '部分適用')
+  posted = []
+
+  // Act
+  Range.prototype.getClientRects = () => [new DOMRect(40, 20, 80, 20)] as unknown as DOMRectList
+  dispatchEvent(new Event('scroll'))
+  dispatchEvent(new Event('scroll'))
+  vi.runAllTimers()
+  Range.prototype.getClientRects = () => [new DOMRect(40, -30, 80, 20)] as unknown as DOMRectList
+  dispatchEvent(new Event('scroll'))
+  vi.runAllTimers()
+
+  // Assert
+  expect(posted).toEqual([
+    { type: 'explainPlace', place: [120, 20, 20, false] },
+    { type: 'explainPlace', place: null },
+  ])
+})
+
+// Value: protects=a stacked page says first what it explains, as text; fails_when=the words are missing, become HTML, or
+// stand on a page of its own; no_claim=its look
+test('a stacked page begins with what was selected', () => {
+  // Arrange, act
+  vi.useRealTimers()
+  mountExplainerPage('<h1>x</h1>', { over: 4, asked: 'Array<T> の <b>T</b>' })
+  const stacked = document.getElementById('asked')?.textContent
+  mountExplainerPage('<h1>x</h1>')
+  const own = document.getElementById('asked')
+  unmountExplainerPage()
+
+  // Assert
+  expect([stacked, own]).toEqual(['選んだ所：Array<T> の <b>T</b>', null])
+})

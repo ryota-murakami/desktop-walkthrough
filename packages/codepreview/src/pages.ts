@@ -50,6 +50,12 @@ export const CODE_LINKS_BEGIN = '<!-- hud: code links begin -->'
 /** Comment in page.html after that script. */
 export const CODE_LINKS_END = '<!-- hud: code links end -->'
 
+/** Comment in page.html before the script of the selection to explain. */
+export const EXPLAIN_BEGIN = '<!-- hud: explain begin -->'
+
+/** Comment in page.html after that script. */
+export const EXPLAIN_END = '<!-- hud: explain end -->'
+
 /**
  * The script of a page between two markers, the way packages/handout/hoverLinks.ts takes page.html's.
  *
