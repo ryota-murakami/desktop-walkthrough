@@ -8497,7 +8497,8 @@ place_window() {
       fi
       return 0
     fi
-    [ "$attempt" = 3 ] || sleep 0.3
+    # In its place and only too short: the screen's lower edge held it before the move. It can grow at once
+    [ "$attempt" = 3 ] || [[ "$frame" == *" at $x,$y" ]] || sleep 0.3
   done
   if [ -z "$frame" ]; then
     echo "dw: cannot read the frame of $id" >&2
