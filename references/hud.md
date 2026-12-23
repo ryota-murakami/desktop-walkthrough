@@ -48,6 +48,8 @@ Only the status bar and screen border show on every Space; other surfaces stay o
 
 The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `Claude using Mac` beside 停止 and a blue border surrounds the screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
 
+The user can make the border's light stronger with `光の強さ` (settings → ステータスバー, 1 to 5, 1 as installed). While they move it or `枠の線の太さ`, and 2 seconds after, the border shows as a sample. You do not have the Mac then: the bar shows no `Claude using Mac` and no 停止.
+
 The user has the Mac while the agent narrates or prepares. During a step started by 次へ (`dw wait-user --read … --then …`), 停止 stays available until the step ends. The step leaves focus alone. `Claude preparing` means other work or thinking after a step in this turn. The other badges read 待機中 (waiting), スキル更新中 (editing this skill), 考え中 (thinking) and その他作業中 (other tool).
 
 ## A draft in the Mirror

@@ -269,6 +269,16 @@
     ]
   },
   {
+    "id": "border-light-setting",
+    "prompt": "The user writes: `実演中に画面の端を囲む青い光を、もっと強くしたい`. Then: `設定を動かしたら、実演していないのに青い枠が出た。今 Mac を使ってる？` Answer both, one line each.",
+    "must": [
+      "光の強さ",
+      "ステータスバー",
+      "(?i)(sample|preview|見本|プレビュー|設定を動かし|スライダー)",
+      "(?i)(not using|do not have|don't have|使っていません|使っていない|操作していません|操作していない)"
+    ]
+  },
+  {
     "id": "diagram",
     "prompt": "You write a page with a sequence diagram of the login flow. What must stand under the diagram, as far as it exists?",
     "must": [
