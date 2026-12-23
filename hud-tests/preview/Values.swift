@@ -4,6 +4,7 @@
 // row numbers under sideways scroll, and selection exclusion of .val and hidden 値：.
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 extension PreviewCheck {
     /// Evaluate a JS expression in the explainer's web view and wait for a string answer (within 3 s).

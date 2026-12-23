@@ -1,5 +1,5 @@
 // Entry point of the Mirror's pointer check (issue 77), built and run by scripts/hud-mirror-pointer-check. Compiled
-// with every hud/*.swift but hud/main.swift, hud-tests/support/Report.swift and hud-tests/mirror-pointer/*.swift.
+// against every hud/*.swift but hud/main.swift, with hud-tests/support/Report.swift and hud-tests/mirror-pointer/*.swift.
 //
 // Usage: hud-mirror-pointer-check <scratch state folder> [--captures] [--keep]
 //   The folder is always the first argument: the HUD takes its state folder from it. HUD_MIRROR_POINTER_CHECK_RUN
@@ -9,6 +9,7 @@
 // Exit: 0 passed; 1 a case or a setup step failed; 3 not checked (N0, N4) and nothing failed.
 import AppKit
 import ApplicationServices
+@testable import StatusHUD
 
 let report = TestReport(script: "hud-mirror-pointer-check")
 let arguments = CommandLine.arguments

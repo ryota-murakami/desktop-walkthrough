@@ -8,6 +8,7 @@
 // (`{type: "size"}`). With HUD_ACTING_NOTE_CAPTURES set to a folder, it also captures the
 // panel there (one Note, three with the second open, a long title with lines), in Dark Mode.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     // MARK: the Note panel

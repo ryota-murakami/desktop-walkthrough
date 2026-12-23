@@ -1,6 +1,6 @@
 // The preview check's program, which scripts/hud-preview-check builds and becomes: the real HUD on a
 // scratch state folder with two fixture pages, the pointer and the clock of its code previews held
-// by the check, and read from inside this same process. Compiled with every hud/*.swift but
+// by the check, and read from inside this same process. Compiled against every hud/*.swift but
 // hud/main.swift, whose place this file takes.
 //
 // Usage: hud-preview-check <scratch state folder> [--captures] [--keep]
@@ -12,6 +12,7 @@
 // Lines: S3, S4, the W assertions, then the last line (hud-tests/support/Report.swift).
 // Exit: 0 passed; 1 an assertion or a setup step failed; 3 not checked (N0) and nothing failed.
 import AppKit
+@testable import StatusHUD
 
 let report = TestReport(script: "hud-preview-check")
 let arguments = CommandLine.arguments

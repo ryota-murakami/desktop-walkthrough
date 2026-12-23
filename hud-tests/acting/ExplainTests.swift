@@ -2,6 +2,7 @@
 // of explainer/page.html, whose selection the check makes by script. Real drags and presses are tried in the VM.
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// How long a page may take to be drawn: a hosted Mac draws one in up to ten seconds.
@@ -58,7 +59,7 @@ extension ActingCheck {
         (() => { const text = document.querySelector('#content pre').firstChild, at = text.data.indexOf('部分適用');
           dispatchEvent(new MouseEvent('mousedown')); getSelection().\(on ? "setBaseAndExtent(text, at, text, at + 4)" : "removeAllRanges()"); dispatchEvent(new MouseEvent('mouseup')); })()
         """)
-        return reach { self.button(sheet)?.isHidden == !on }
+        return reach(within: pageLimit) { self.button(sheet)?.isHidden == !on }
     }
 
     private var twoPages: [[String: Any]] { [["n": 1, "title": "Cart の合計"], ["n": 2, "title": "送信"]] }
@@ -164,7 +165,7 @@ extension ActingCheck {
             expect.equal(back() == nil, true, "nothing to go back to")
             expect.equal(button(page)?.isHidden, true, "the selection is out of sight up there")
             _ = ask(page, "scrollTo(0, 0)")
-            expect.equal(reach { self.button(page)?.isHidden == false }, true, "back in sight it can be asked about again")
+            expect.equal(reach(within: pageLimit) { self.button(page)?.isHidden == false }, true, "back in sight it can be asked about again")
         }
 
         // Value: protects=a stacked page can have one over itself, each closes alone, and the panel's cross closes what is in
@@ -230,8 +231,9 @@ extension ActingCheck {
         }
 
         // Value: protects=Command-C on a dragged area of a diagram gives the names under it: the page has nothing selected, and
-        //   WebKit's own Copy then empties the pasteboard; fails_when=the page is asked to copy, or the area counts as an
-        //   ordinary selection; and a drag past the diagram's lower edge gives the diagram no scroll bar;
+        //   WebKit's own Copy then empties the pasteboard; fails_when=the page is asked to copy, the area counts as an
+        //   ordinary selection, or the late report that the text selected before is gone takes the area's names too (issue
+        //   255); and a drag past the diagram's lower edge gives the diagram no scroll bar;
         //   seam=a diagram and a drag made by script in the real page, a scratch pasteboard, a stand-in for WebKit's Copy that
         //   does what it was seen to do in the VM; no_claim=the real key and the user's pasteboard (the VM)
         report.test("W327", "Command-C on a dragged area of a diagram copies the names under it") { expect in
@@ -253,9 +255,11 @@ extension ActingCheck {
               at('mousedown', r.left + 5, r.top + 5, 1); at('mousemove', r.left + 150, r.bottom + 200, 1);
               const during = d.scrollHeight - d.clientHeight; at('mouseup', r.left + 150, r.bottom + 200, 0); return [before, during] })()
             """)
-            let shown = reach { self.button(page)?.isHidden == false }
-            page?.selection.copy()
+            let shown = reach(within: pageLimit) { self.button(page)?.isHidden == false }
+            // The press took away the text W325 left selected, and the page says so 60 ms later: after this drag's names
             spin(0.3)
+            page?.selection.copy()
+            reach(within: 1) { board.string(forType: .string) == "在庫" }
             // Assert
             expect.equal([shown, bars == "0,0"], [true, true], "Explain beside the area; what the diagram can scroll before and during the drag: \(bars)")
             expect.equal(board.string(forType: .string), "在庫", "the pasteboard")

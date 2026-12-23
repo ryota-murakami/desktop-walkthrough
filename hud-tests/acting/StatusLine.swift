@@ -7,6 +7,7 @@
 // the hole the label kept, and W301 gives the notch and the cover to the HUD.
 import AppKit
 import QuartzCore
+@testable import StatusHUD
 
 extension ActingCheck {
     /// The bytes of `status.txt` and the second they were written, so a card that rewrites the file shows.

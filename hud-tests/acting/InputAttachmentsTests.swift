@@ -1,5 +1,6 @@
 // The Input box reads a private pasteboard so this check never changes the system clipboard.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// Exercise the real text view, undo manager and attachment files at the end of phaseInputBox.

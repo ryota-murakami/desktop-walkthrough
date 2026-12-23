@@ -2,6 +2,7 @@
 // on this Mac and the matched line, and says on the Status bar when the launcher fails (issue 173). The editor is a
 // stand-in the check makes and starts: an app with Devin Desktop's bundle id, whose launcher writes down what it got.
 import AppKit
+@testable import StatusHUD
 
 extension PreviewCheck {
     /// The stand-in editor: an app bundle in the scratch folder with the bundle id of Devin Desktop (an editor the VM and

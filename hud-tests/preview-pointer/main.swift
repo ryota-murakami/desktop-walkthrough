@@ -12,6 +12,7 @@
 //      seams, runs P1 to P4, P15 and P20 to P22, and restores the clipboard, pointer position and screen before exiting.
 import AppKit
 import ApplicationServices
+@testable import StatusHUD
 
 let arguments = CommandLine.arguments
 let scratchFolder = arguments.count > 1 ? arguments[1] : ""

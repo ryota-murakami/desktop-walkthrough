@@ -5,6 +5,7 @@
 // W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124, W287 and the second half of W39 read those reports and the files the HUD
 // left in the folder.
 import AppKit
+@testable import StatusHUD
 
 /// What one first launch reported: the HUD's own objects a moment after it started.
 struct FirstLaunchReport {

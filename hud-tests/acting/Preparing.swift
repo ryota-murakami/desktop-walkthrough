@@ -1,6 +1,7 @@
 // Phase I of the acting check: the preparing label between two stretches of a walkthrough (W29 to
 // W33, W57 to W59, W64 to W66, and R7 in Captures.swift), read from the HUD's own objects. The display follows dw act and dw act --end.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     // MARK: I, preparing

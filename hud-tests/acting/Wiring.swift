@@ -4,6 +4,7 @@
 // The check holds the HUD's clock and its voice: every amount of time below is a step of that
 // clock, taken by the HUD's own fast timer and drawn by the view's own draw path.
 import AppKit
+@testable import StatusHUD
 
 /// One run of the acting check: the HUD under test and what the check has learnt about it so far.
 ///
@@ -35,8 +36,8 @@ final class ActingCheck {
     /// W10 and W11 are read in two phases each; their line is printed when the second is done.
     var narrowBar = Expectation()
     var handoffSpoken = Expectation()
-    /// True once the window server allowed captures (R0 passed its preflight).
-    var capturesAllowed = false
+    /// True when captures were asked for and the window server gives this process any (N1 when it does not).
+    private(set) lazy var capturesAllowed = wantsCaptures && CGPreflightScreenCaptureAccess()
 
     init(hud: HUD, report: TestReport, scratch: String, wantsCaptures: Bool) {
         self.hud = hud
@@ -46,41 +47,35 @@ final class ActingCheck {
         home = hud.panel.frame
     }
 
-    /// Run the whole timeline.
+    /// Every phase, in the order they run, in the two parts that `--part` runs on a HUD each: on GitHub's runners at the
+    /// same time (issue 255). A new phase goes into one of the two. The second part starts from the fixture of main.swift,
+    /// so its phases read nothing that a phase of the first part left.
+    private var parts: (first: [() -> Void], second: [() -> Void]) {
+        (
+            [phaseAtRest, phaseTakingTheMac, phaseSettings, phaseTyping, phaseStopped, phaseBarSize, phasePixels, phaseGivingBack,
+             phasePreparing, phaseStopMirrorFocus, phaseMirrorDraft, phaseInputBox, phaseLatePromptAnswer, phasePromptCard, phaseNotes, phaseTimingPage,
+             // It reads the border's window, which the HUD makes when the agent first acts
+             phaseSurfaces,
+             // Before the layouts: they move the bar, and these cases read it where the fixture put it
+             phaseStatusLine],
+            [// It moves the bar to the top of the screen
+             phaseLayout,
+             phaseAnswers, phaseCaption, phaseDimming, phasePageCards, phaseEnterNext, phaseExplain, phaseBorderSample,
+             // Last of all: it turns Liquid Glass on and off again
+             phaseLiquidGlass]
+        )
+    }
+
+    /// Run the whole timeline, or one part of it.
     ///
+    /// @param part - 1 or 2 with `--part`; nil for both parts on this one HUD, one after the other.
     /// @returns Why assertions were not made (N1), or nil when everything asked for was checked.
-    func run() -> String? {
-        phaseAtRest()
-        phaseTakingTheMac()
-        phaseSettings()
-        phaseTyping()
-        phaseStopped()
-        phaseBarSize()
-        let notChecked = phasePixels()
-        phaseGivingBack()
-        phasePreparing()
-        phaseStopMirrorFocus()
-        phaseMirrorDraft()
-        phaseInputBox()
-        phaseLatePromptAnswer()
-        phasePromptCard()
-        phaseNotes()
-        phaseTimingPage()
-        phaseSurfaces()
-        // Before the layouts: they move the bar, and these cases read it where the fixture put it
-        phaseStatusLine()
-        // Last: it moves the bar to the top of the screen
-        phaseLayout()
-        phaseAnswers()
-        phaseCaption()
-        phaseDimming()
-        phasePageCards()
-        phaseEnterNext()
-        phaseExplain()
-        phaseBorderSample()
-        // Last of all: it turns Liquid Glass on and off again
-        phaseLiquidGlass()
-        return notChecked
+    func run(part: Int?) -> String? {
+        for phase in (part == 2 ? [] : parts.first) + (part == 1 ? [] : parts.second) { phase() }
+        guard wantsCaptures, !capturesAllowed else { return nil }
+        return "N1, the window server gives this process no captures: allow Screen Recording for the terminal it runs in "
+            + "(System Settings, Privacy & Security, Screen & System Audio Recording), then run the check again. "
+            + "W was checked, R was not"
     }
 
     // MARK: readings

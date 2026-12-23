@@ -5,6 +5,7 @@
 // mouse-down precedes. The real pointer's clicks are cases of scripts/hud-preview-pointer-check.
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 /// What the HUD did for one click: the editors it started, and the links that the page, a Note and a preview's header opened.
 struct ClickResult: Equatable {

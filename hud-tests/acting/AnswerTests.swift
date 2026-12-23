@@ -2,6 +2,7 @@
 import AppKit
 import Carbon.HIToolbox
 import WebKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// Exercise the Input box's keyDown path in the Answers checks without posting a system key.

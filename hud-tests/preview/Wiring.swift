@@ -6,6 +6,7 @@
 import AppKit
 import Carbon.HIToolbox
 import WebKit
+@testable import StatusHUD
 
 /// One run of the preview check: the HUD under test, the pointer and the clock the check holds for it.
 ///

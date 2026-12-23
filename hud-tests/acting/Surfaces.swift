@@ -4,6 +4,7 @@
 // window (W128). Read from the HUD's own windows and views. It runs after the Notes and before the layouts,
 // which move the bar.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     // MARK: the surfaces' windows

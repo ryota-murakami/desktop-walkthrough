@@ -10,6 +10,7 @@
 // a browser is held back: it records what it was asked for (holdBackLinksAndEditors).
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 /// One start of an editor that the check held back: which editor, the file it was given and the line.
 ///

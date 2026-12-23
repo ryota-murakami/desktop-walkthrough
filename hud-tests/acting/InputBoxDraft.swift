@@ -4,6 +4,7 @@
 // it there, and the box's keys are pressed through `InputBox.press`, which is what the text view calls for a real
 // key. Real keys, a real input method and real clicks are hud-mirror-pointer-check's (P5 to P18).
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     // MARK: L, the Input box and its Draft
