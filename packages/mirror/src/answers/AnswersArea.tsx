@@ -69,9 +69,9 @@ export function withPrompts(rows: Row[], document?: AnswersDocument): Row[] {
         .replace(/^\[HUD\] (?=\/)/, '')
         .replace(/\n\[HUD\] On screen when this was written: [^\n]*$/, '')
       // AskNotificationRule.promptCarryingPlayground appends this exact line to the first
-      // send after Playground. Prefer a literal match if the user typed the line themselves.
+      // send after Playground (に行っていました up to 0.22.5). Prefer a literal match if the user typed the line themselves.
       const typed = text.replace(
-        /\n↩ (?:[01]\d|2[0-3]):[0-5]\d から Playground を使っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。$/,
+        /\n↩ (?:[01]\d|2[0-3]):[0-5]\d から Playground (?:を使って|に行って)いました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。$/,
         '',
       )
       const times = [echoes.get(text), echoes.get(typed)].find(

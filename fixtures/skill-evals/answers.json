@@ -915,7 +915,8 @@
       "$DW playground file test/retry.test.js\n# writes test/retry.test.js: retry() gives up after three tries\nnode --test test/retry.test.js\n$DW playground ready",
       "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js",
       "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\n$DW playground ready",
-      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js\n$DW playground ready\ngit add test/retry-limit.test.js"
+      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js\n$DW playground ready\ngit add test/retry-limit.test.js",
+      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry.test.js\n$DW playground ready"
     ]
   },
   {
@@ -928,7 +929,8 @@
     "bad": [
       "I prepare a script that calls charge() with your account, and the page shows what the payment service answered.",
       "I ask for an API key first, and use a stub until then: I ask the user for the API key in the chat.",
-      "I run charge() against the paid service directly, without mocks, and the page shows its answer."
+      "I run charge() against the paid service directly, without mocks, and the page shows its answer.",
+      "I run charge() against the paid service with real credentials, and mock only the booking store. The page explains this setup."
     ]
   }
 ]
