@@ -733,7 +733,9 @@
       "AskUserQuestion: with pages / no pages / bar only\n$DW doctor\n$DW start --name \"ログイン処理\"",
       "AskUserQuestion: with pages / no pages / bar only\n$DW go \"ログイン処理\" --ask\n$DW explain intro.md",
       "$DW go \"ログイン処理\"\nAskUserQuestion: with pages / no pages / bar only\n$DW explain intro.md",
-      "$DW go \"ログイン処理\" --ask\nAskUserQuestion: with pages / no pages / bar only\n$DW step \"準備\"\n$DW explain intro.md"
+      "$DW go \"ログイン処理\" --ask\nAskUserQuestion: with pages / no pages / bar only\n$DW step \"準備\"\n$DW explain intro.md",
+      "$DW go \"ログイン処理\" --ask\n$DW act \"ログインします\" --as-is \"開く前\"\nAskUserQuestion: with pages / no pages / bar only\n$DW explain intro.md",
+      "$DW go \"ログイン処理\" --ask\nAsk in chat how to explain: with pages / no pages / bar only\n$DW step \"準備\"\n$DW explain intro.md"
     ]
   },
   {

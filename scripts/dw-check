@@ -1396,8 +1396,9 @@ for mode in new resumed; do
 done
 
 # Value: protects=issue 261: dw go --ask puts the HUD up with a bar that sends the user to the question in the chat; the
-#   next dw step puts its section there; without --ask, and for a Record that is resumed (it has its answer), the bar
-#   says what it said before; another word after the name starts nothing;
+#   next dw step puts its section there, and the line that takes its place after the answer is left for the Bridge. A
+#   Record whose question the user closed asks again; without --ask, and for a Record that was begun, the bar says what
+#   it said before; another word after the name, or --ask without a name, starts nothing;
 #   fails_when=the HUD waits behind the question again or says nothing of it, the line stays after the answer, every start
 #   sends the user to a question that never comes, or --ask becomes a part of the Record's name;
 #   seam=cmd_go with start_stand_ins, no check of the tool paths and no build; no_claim=when the agent asks (skill-eval:
@@ -1407,7 +1408,10 @@ go_before_a_question() {
   hud_build() { :; }
   go_checks() { :; }
   cmd_go asked --ask > /dev/null || return 1
-  printf '%s|' "$(cat "$DW_HOME/status.txt")"
+  printf '%s|%s|' "$(cat "$DW_HOME/status.txt")" "$(tr '\n' '/' < "$BRIDGE/after-question")"
+  # The user closed the question: the Record has no answer yet
+  cmd_go asked --ask > /dev/null || return 1
+  printf '%s|' "$(cut -c1-1 "$DW_HOME/status.txt")"
   cmd_step "調べる" > /dev/null 2>&1
   printf '%s|' "$(cat "$DW_HOME/status.txt")"
   cmd_go asked --ask > /dev/null || return 1
@@ -1415,11 +1419,13 @@ go_before_a_question() {
   cmd_go plain > /dev/null || return 1
   printf '%s|' "$(cat "$DW_HOME/status.txt")"
   cmd_go other --what > /dev/null 2>&1
+  printf '%s ' "$?"
+  cmd_go --ask > /dev/null 2>&1
   printf '%s %s' "$?" "$(ls "$RECORDS" | tr '\n' ' ')"
 }
 DW_HOME="$scratch/go-asks" DW_CONFIG="$scratch/go-asks-config" in_dw start_stand_ins go_before_a_question
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "💬 チャットで質問しています。ターミナルで答えてください|【調べる】 調べる|準備中…|準備中…|2 asked plain " ]; then
+if [ "$code" = 0 ] && [ "$out" = "💬 チャットで質問しています。ターミナルで答えてください|💬 チャットで質問しています。ターミナルで答えてください/準備中…/|💬|【調べる】 調べる|準備中…|準備中…|2 2 asked plain " ]; then
   pass "dw go --ask starts a Record with a bar that sends the user to the question in the chat, until the next dw step"
 else
   fail "the bar of dw go --ask, of the dw step after it, of a resumed Record, of a plain dw go, and an unknown word (exit $code): '$out'"
@@ -17314,13 +17320,17 @@ question_log "$question_folder" "$((T + 4000))" question.asked ""
 only_asked=$(source "$scratch/dwlib"; timing_lines "$question_folder" | timing_measure | grep first-page)
 question_log "$question_folder" "$((T + 13000))" question.answered ""
 only_answered=$(source "$scratch/dwlib"; timing_lines "$question_folder" | timing_measure | grep first-page)
+# One line in a turn, the other in the next
+question_log "$question_folder" "$((T + 4000))" question.asked "" "$((T + 4500))" turn.end "" "$((T + 5000))" tool.start waiting "$((T + 13000))" question.answered ""
+two_turns=$(source "$scratch/dwlib"; timing_lines "$question_folder" | timing_measure | grep first-page)
 # Assert
 if [ "$both" = "hud	2000	1000	1000	0	0	1000	1000	0 first-page	7000	3000	4000	0	0	3000	4000	9000 " ] &&
   [ "$question_row" = "  1     7.0 s     7.0 s     3.0 s     4.0 s     0.0 s     0.0 s     9.0 s   20 s  ok  /desktop-walkthrough → the first page or Note" ] &&
-  [ "$only_asked" = "first-page	16000	12000	4000	0	0	12000	4000	0" ] && [ "$only_answered" = "$only_asked" ]; then
+  [ "$only_asked" = "first-page	16000	12000	4000	0	0	12000	4000	0" ] && [ "$only_answered" = "$only_asked" ] &&
+  [ "$two_turns" = "first-page	16000	11500	4500	0	0	11500	4500	0" ]; then
   pass "dw timing takes the user's time over a question in the chat out of the wait and shows it beside it, and nothing for a question without both lines"
 else
-  fail "dw timing with a question in the chat: '$both' | its row '$question_row' | asked alone '$only_asked' | answered alone '$only_answered'"
+  fail "dw timing with a question in the chat: '$both' | its row '$question_row' | asked alone '$only_asked' | answered alone '$only_answered' | in two turns '$two_turns'"
 fi
 
 # Value: protects=what ends "次へ → the next Note or page" and "the first page", and what never does: a kept answer
@@ -17977,8 +17987,8 @@ printf '%s\t%s\t%s\n' 1 dw.page front 2 dw.note plain 3 dw.page "front problem" 
 # Run 3 failed before its page: the log is an earlier bench's
 printf '%s\t%s\t%s\n' 1 dw.page "front problem" > "$bench_table_dir/run-3-timing/dw.tsv"
 sed -n '/^  RUNS="$runs" MODEL=/,/^  . < "$out\/bench.tsv"$/p' scripts/dw-bench > "$bench_table_dir/table"
-# <run> <row> <total> <commands> <outside> <dw> <webkit> <tools> <model>: the after-Playground 次へ of each run comes first
-printf '%s\t%s\t%s\t0\t%s\t%s\t0\t0\t0\n' \
+# <run> <row> <total> <commands> <outside> <dw> <webkit> <tools> <model> <answering>: the after-Playground 次へ of each run comes first
+printf '%s\t%s\t%s\t0\t%s\t%s\t0\t0\t0\t0\n' \
   run-1 hud 1000 1000 1000 run-1 first-page 900 900 900 run-1 next-prepared 540 540 540 run-1 next-prepared 360 360 360 \
   run-1 question 800 800 800 run-2 hud 1000 1000 1000 run-2 first-page 900 900 900 run-2 next-prepared 420 420 420 \
   run-2 next-prepared 700 700 700 run-2 question 800 800 800 > "$bench_table_dir/bench.tsv"
@@ -17989,6 +17999,31 @@ bench_table() {
   # shellcheck source=/dev/null
   source "$bench_table_dir/table"
 }
+# Value: protects=both tables of dw-bench, with and without a session, take the lines that dw timing prints as they are;
+#   fails_when=dw timing gets another field (issue 261 added one) and the bench calls every measurement of a run
+#   unreadable; why_new=the cases above write the lines by hand; seam=dw's own timing_measure on the log of the case
+#   above with a question in the chat, and the two tables cut out of the bench; no_claim=a real run
+sed -n '/^  RUNS="$runs" PRESS="$press" PAUSE=/,/^  . < "$out\/bench.tsv"$/p' scripts/dw-bench > "$bench_table_dir/plain-table"
+mkdir -p "$bench_table_dir/measured"
+{ printf '%s\t%s\t%s\n' 1797340000000 prompt skill 1797340004000 question.asked "" 1797340013000 question.answered "" > "$bench_table_dir/measured/turn-d1ad5422-1-1.tsv"
+  printf '%s\t%s\t%s\n' 1797340002000 hud.shown "" > "$bench_table_dir/measured/hud.tsv"
+  printf '%s\t%s\t%s\n' 1797340016000 dw.page front > "$bench_table_dir/measured/dw.tsv"
+  printf 'd1ad5422' > "$bench_table_dir/measured/walkthrough"; }
+(source "$scratch/dwlib"; timing_lines "$bench_table_dir/measured" | timing_measure) | sed 's/^/run-1\t/' > "$bench_table_dir/measured/bench.tsv"
+bench_reads() {
+  # Read by the table sourced below
+  # shellcheck disable=SC2034
+  local runs=1 reported=opus effort=max press=click pause=0 playground=0 out="$bench_table_dir/measured"
+  # shellcheck source=/dev/null
+  source "$bench_table_dir/$1"
+}
+bench_reads_both="$(bench_reads table 2>&1; bench_reads plain-table 2>&1)"
+if [ "$(grep -c 'samples: 2.00$' <<< "$bench_reads_both")" = 2 ] && [ "$(grep -c 'samples: 7.00$' <<< "$bench_reads_both")" = 2 ] &&
+  ! grep -q 'no measurement' <<< "$bench_reads_both"; then
+  pass "both tables of dw-bench take the lines dw timing prints"
+else
+  fail "the tables of dw-bench on lines of dw timing: '$bench_reads_both'"
+fi
 bench_table_after=$(bench_table 1); bench_table_after_code=$?
 bench_table_plain=$(bench_table 0); bench_table_plain_code=$?
 if [ "$bench_table_after_code" = 0 ] && [ "$bench_table_plain_code" = 0 ] &&

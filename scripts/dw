@@ -599,6 +599,8 @@ timing_measure() {
       elsif ($lines[$i][1] eq "question.answered" && defined $asked_at) {
         @turns_to{$asked_at, $i} = (1, 0); undef $asked_at;
       }
+      # A turn ends with its question: a later turn cannot hold the other line
+      elsif ($lines[$i][1] eq "turn.end") { undef $asked_at }
     }
     my ($last, $depth, $dw_depth, $webkit, $answering) = (undef, 0, 0, 0, 0);
     # What every millisecond so far went into: a tool call ran; the four stages; the user over a question
@@ -2211,7 +2213,6 @@ show_caption() {
 }
 
 # Write narration separately from the short-lived answer to a card. Navigation tables cover each template.
-CHAT_QUESTION="💬 チャットで質問しています。ターミナルで答えてください"
 write_status() {
   local tmp="" path="$DW_HOME/status.txt"
   # The HUD reads text and mtime from one descriptor. Replace the whole file for every template.
@@ -2223,6 +2224,19 @@ write_status() {
     return 1
   fi
 }
+
+# Send the user to the question in the chat that comes next. bridge/after-question holds this line of the bar and the one
+# that follows it: once the user has answered, the Bridge puts the second in the place of the first (endChatQuestion in
+# hooks/register.ts), as the agent can take many seconds to its next command. dw step and dw say write over both. Called
+# by cmd_start for dw go --ask, and by cmd_focus_chat (issue 261)
+show_chat_question() {
+  local line="💬 チャットで質問しています。ターミナルで答えてください"
+  write_status chatQuestion "$line" && mkdir -p "$BRIDGE" && printf '%s\n%s\n' "$line" "準備中…" > "$BRIDGE/after-question"
+}
+
+# Whether anything happened in the Record at DIR after it was made: its journal holds more than its head and the lines of
+# a resume. The user can close the first question, and the Record that dw go made for it has no answer. Called by cmd_start
+record_begun() { grep -qvE '^(# 記録：.*|開始 .*|## 再開 .*|.*⏯ 再開：.*)?$' "$1/journal.md" 2>/dev/null; }
 
 cmd_say() {
   # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
@@ -3733,7 +3747,7 @@ cmd_focus_chat() {
   if [ -n "$tty" ] && [ "$tty" != "??" ]; then
     yield_to_user
     rm -f "$DW_HOME/ask.json"
-    write_status chatQuestion "$CHAT_QUESTION"
+    show_chat_question
     id=$(osascript - "/dev/$tty" <<'OSA' 2>/dev/null
 on run argv
   tell application "Terminal"
@@ -9880,7 +9894,7 @@ record_kept_pages() {
 cmd_go() {
   local name="${1:-}" go=1 go_began_ms go_asks=""
   if [ "$#" = 2 ] && [ "$2" = --ask ]; then go_asks=1; shift; fi
-  if [ "$#" != 1 ] || record_name_refused "$name"; then
+  if [ "$#" != 1 ] || [[ "$name" == --* ]] || record_name_refused "$name"; then
     echo "usage: dw go <record name> [--ask] (one folder under $RECORDS)" >&2; return 2
   fi
   if record_folder_taken "$name" go; then return 1; fi
@@ -10060,9 +10074,9 @@ cmd_start() {
   fi
   timing_begin "$began_ms" "$sid" "$watch_gen"
   # dw go --ask (issue 261): the HUD is up before the agent asks how to explain, and the bar sends the user to the
-  # chat. A resumed Record has its answer already
-  if [ "${go_asks:-}" = 1 ] && [ -z "$restore" ]; then
-    write_status chatQuestion "$CHAT_QUESTION"
+  # chat. A Record that was begun has its answer already
+  if [ "${go_asks:-}" = 1 ] && { [ -z "$restore" ] || ! record_begun "$restore"; }; then
+    show_chat_question
   else
     write_status starting "準備中…"
   fi

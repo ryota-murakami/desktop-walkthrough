@@ -775,7 +775,7 @@ while [ "$i" -le "$runs" ] && [ "$failed" = 0 ]; do
       echo "  ✗ run $i failed: $(tail -n 3 "$out/run-$i.log" | tr '\n' ' ')"; failed=1
       if [ -s "$scratch/measurement" ]; then
         echo "  run $i incomplete (excluded from percentiles)"
-        awk -F'\t' 'NF == 8 {
+        awk -F'\t' 'NF == 9 {
           printf "    %s %.2f s   model %.2f s  other tools %.2f s  WebKit %.2f s  dw + HUD %.2f s\n", $1, $2/1000, $8/1000, $7/1000, $6/1000, $5/1000
         }' "$scratch/measurement"
       fi
@@ -806,9 +806,9 @@ if [ "$session" = 1 ]; then
     my (%sample, %warm, @wrong, $dw_max);
     while (my $line = <STDIN>) {
       chomp $line; my @field = split /\t/, $line, -1;
-      my ($run, $row, $total, $commands, $outside, $dw, $webkit, $tools, $model) = @field;
-      my $unreadable = grep { !defined $_ || !/\A[0-9]{1,9}\z/ } ($total, $commands, $outside, $dw, $webkit, $tools, $model);
-      if (@field != 9 || $unreadable) { push @wrong, "a line that is no measurement: $line"; next }
+      my ($run, $row, $total, $commands, $outside, $dw, $webkit, $tools, $model, $answering) = @field;
+      my $unreadable = grep { !defined $_ || !/\A[0-9]{1,9}\z/ } ($total, $commands, $outside, $dw, $webkit, $tools, $model, $answering);
+      if (@field != 10 || $unreadable) { push @wrong, "a line that is no measurement: $line"; next }
       if ($commands + $outside != $total) { push @wrong, "$run $row: $commands + $outside is not $total"; next }
       if ($dw + $webkit + $tools + $model != $total) { push @wrong, "$run $row: the stages are not $total"; next }
       if ($run eq "warm-up") { $warm{$row} = [$total, $commands, $outside, $dw, $webkit, $tools, $model]; next }
@@ -899,9 +899,9 @@ else
     my (%sample, %warm, @wrong);
     while (my $line = <STDIN>) {
       chomp $line; my @field = split /\t/, $line, -1;
-      my ($run, $row, $total, $commands, $outside, $dw, $webkit, $tools, $model) = @field;
-      my $unreadable = grep { !defined $_ || !/\A[0-9]{1,9}\z/ } ($total, $commands, $outside, $dw, $webkit, $tools, $model);
-      if (@field != 9 || $unreadable) { push @wrong, "a line that is no measurement: $line"; next }
+      my ($run, $row, $total, $commands, $outside, $dw, $webkit, $tools, $model, $answering) = @field;
+      my $unreadable = grep { !defined $_ || !/\A[0-9]{1,9}\z/ } ($total, $commands, $outside, $dw, $webkit, $tools, $model, $answering);
+      if (@field != 10 || $unreadable) { push @wrong, "a line that is no measurement: $line"; next }
       if ($commands + $outside != $total) { push @wrong, "$run $row: $commands + $outside is not $total"; next }
       if ($dw + $webkit + $tools + $model != $total) { push @wrong, "$run $row: the stages are not $total"; next }
       next unless exists $limit{$row};

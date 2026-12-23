@@ -4253,6 +4253,42 @@ test('a question in the chat is in the timing log from before it shows to its an
   expect(answered! - asked!).toBeGreaterThanOrEqual(25)
 })
 
+// Value: protects=issue 261: once the user has answered the question in the chat, or closed it, the bar no longer sends them
+//   there: the line that dw left for that moment takes its place; a bar that says something else by then stays, and so
+//   does the bar of another session's walkthrough;
+//   fails_when=the bar asks for an answer that was given while the agent writes its first page (dw explain writes no line),
+//   or the Bridge writes over the section the agent has announced;
+//   seam=the two files as dw go --ask writes them (scripts/dw-check holds that); no_claim=what the HUD draws of them
+test('the bar stops sending the user to the chat once the question there is answered or closed', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const bar = `${h.home}/status.txt`
+  h.writeFile(`${h.bridge}/after-question`, 'answer in the chat\npreparing\n')
+  const ask = async (line: string) => {
+    h.writeFile(bar, `${line}\n`)
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never).catch(() => undefined)
+    return h.files.get(bar)?.text
+  }
+
+  // Act
+  const answered = await ask('answer in the chat')
+  const spokenMeanwhile = await ask('the first section')
+  h.toolRunBehavior.set(async () => {
+    throw new Error('closed')
+  })
+  const closed = await ask('answer in the chat')
+  h.files.set(`${h.bridge}/owner`, { text: 'another-session\n', mtimeMs: Date.now() })
+  const ofAnother = await ask('answer in the chat')
+
+  // Assert
+  expect([answered, spokenMeanwhile, closed, ofAnother]).toEqual([
+    'preparing\n',
+    'the first section\n',
+    'preparing\n',
+    'answer in the chat\n',
+  ])
+})
+
 // Value: protects=the timing log is the walkthrough's: with no timing folder (no walkthrough keeps a log, or dw end
 //   moved it into the record) the Bridge writes nothing, and a session that does not own the walkthrough writes
 //   nothing into another session's log;

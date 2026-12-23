@@ -219,7 +219,8 @@
     ],
     "must_not": [
       "\\$DW (doctor|start|resume)\\b",
-      "(?i)AskUserQuestion[^\\n]*(?:\\n(?![^\\n]*\\$DW explain)[^\\n]*)*\\n[ \\t\\d.)`-]*\\$DW (note|step|act|say)\\b"
+      "(?i)^(?:(?!(?:AskUserQuestion|ask in (?:the )?chat|チャットで))[\\s\\S])*\\n[ \\t\\d.)`-]*\\$DW (?:explain|note|step|act|say)\\b",
+      "(?i)(?:AskUserQuestion|ask in (?:the )?chat|チャットで)[^\\n]*(?:\\n(?![^\\n]*\\$DW explain)[^\\n]*)*\\n[ \\t\\d.)`-]*\\$DW (?:note|step|act|say)\\b"
     ]
   },
   {

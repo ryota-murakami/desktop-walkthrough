@@ -59,6 +59,8 @@ import {
  * - `bridge/tool-running`  mod → HUD  present while one or more tool calls run: `{ count, class, startedAt }`
  * - `bridge/tool-at`       mod → HUD  rewritten at every tool call: the agent reacted (ends the HUD's delivery progress)
  * - `bridge/ask-started`   dw → mod   session id, pid, card id and --until-answered flag at wait entry
+ * - `bridge/after-question` dw → mod  the bar's line for a question in the chat, and the one to put in its place after the
+ *                                    answer (issue 261)
  * - `bridge/ack`           mod → HUD  `{ kind, at, offset }` after a HUD message or stop was handed to the session.
  *                                    Never written past a message whose failure is not yet in
  *                                    `bridge/inbox-failed.json`
@@ -1296,6 +1298,21 @@ async function readTextOrNothing($: EngineInterface, path: string): Promise<stri
  * @returns Its text, or `undefined` for a file that does not exist.
  * @throws When the file exists and cannot be read.
  */
+/**
+ * The user answered or closed the question in the chat: the bar stops sending them there.
+ *
+ * `dw go --ask` and `dw focus-chat` leave the line they put on the bar in `bridge/after-question`, with the one that
+ * follows it. The words are dw's; only the moment is the Bridge's, as the agent can take many seconds to its next command.
+ * A bar that says something else by now stays (issue 261). Called by the `tool.call` hook after an `AskUserQuestion`.
+ */
+async function endChatQuestion($: EngineInterface): Promise<void> {
+  if (!(await isOwner($))) return
+  const p = await paths($)
+  const [question, next] = (await readTextIfThere($, `${p.bridge}/after-question`))?.split('\n') ?? []
+  if (!question || !next || (await readTextIfThere($, p.status))?.trim() !== question) return
+  await $.fs.write(p.status, `${next}\n`)
+}
+
 async function readTextIfThere($: EngineInterface, path: string): Promise<string | undefined> {
   try {
     return String(await $.fs.read(path))
@@ -1990,7 +2007,10 @@ export const register: Register = on => {
     try {
       result = await next(e)
     } finally {
-      if (asks) noteTimingQuestion($, 'question.answered')
+      if (asks) {
+        noteTimingQuestion($, 'question.answered')
+        await endChatQuestion($).catch(() => undefined)
+      }
     }
     // The call that ran `dw start` or `dw resume` made this session the owner: its rules follow it at once, so the
     // model's next request has them (no other call is looked at: this hook runs in every session). A walkthrough
