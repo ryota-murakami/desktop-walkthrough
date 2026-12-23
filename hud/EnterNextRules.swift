@@ -27,9 +27,9 @@ struct EnterNextTracker {
     enum Press: Equatable {
         /// It answers the card.
         case answer
-        /// Another key came with it: it was meant for the app in front.
+        /// It was meant for the app in front: another key or a click came before it, or the card has just gone.
         case passOn
-        /// No card waits for it.
+        /// The Enter that answered a card, still down.
         case ignore
     }
 
@@ -53,7 +53,7 @@ struct EnterNextTracker {
     private var clicks = 0
     /// The user was typing when the card came.
     private var wasTyping = false
-    /// The count of keys after the Enter that answered a card: that one is no typing.
+    /// The count of keys with the Enter that answered a card: that one is no typing.
     private var answeredAt: UInt32?
     /// An Enter answered a card and is still down: its repeats must reach no app and no other card.
     private(set) var isHeld = false
@@ -62,16 +62,12 @@ struct EnterNextTracker {
 
     /// The HUD takes the key: for a card, or until an Enter that answered one is let go.
     var takesEnter: Bool { belongsToCard || isHeld }
+    /// There is something to follow: a card, or an Enter that is down.
+    var isBusy: Bool { card != nil || isHeld }
 
     /// Take in one moment. Called by the HUD's fast timer.
     mutating func look(_ now: Look) {
-        if isHeld {
-            // A card that comes meanwhile is looked at once the key is up
-            guard !now.isEnterDown else { return }
-            isHeld = false
-            answeredAt = now.keys
-            card = nil
-        }
+        if !now.isEnterDown { isHeld = false }
         if now.card != card {
             card = now.card
             keys = now.keys
@@ -80,7 +76,7 @@ struct EnterNextTracker {
         }
         // The one new key may be the Enter itself, on its way to the HUD
         let onlyEnter = now.keys == keys &+ 1 && now.isEnterDown
-        belongsToCard = card != nil && now.isReady && !wasTyping && now.clicks == clicks && (now.keys == keys || onlyEnter)
+        belongsToCard = !isHeld && card != nil && now.isReady && !wasTyping && now.clicks == clicks && (now.keys == keys || onlyEnter)
     }
 
     /// The user clicked the card outside its buttons: Enter is the card's again.
@@ -93,14 +89,15 @@ struct EnterNextTracker {
 
     /// An Enter reached the HUD.
     ///
-    /// Decided by the count of keys, not by the last look: another key can come between that look and the Enter.
+    /// Decided by the counts, not by the last look: another key or a click can come between that look and the Enter.
     mutating func press(_ now: Look) -> Press {
-        guard !isHeld, let card, card == now.card else { return .ignore }
-        guard now.isReady, !wasTyping, now.clicks == clicks, now.keys &- keys <= 1 else {
+        guard !isHeld else { return .ignore }
+        guard let card, card == now.card, now.isReady, !wasTyping, now.clicks == clicks, now.keys &- keys <= 1 else {
             belongsToCard = false
             return .passOn
         }
         isHeld = true
+        answeredAt = now.keys
         belongsToCard = false
         return .answer
     }

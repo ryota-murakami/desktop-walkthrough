@@ -15,15 +15,13 @@ extension ActingCheck {
 
     func phaseEnterNext() {
         let enter = hud.enterNext
-        let real = (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.pointer, enter.passOn, hud.dimming.landsOnHUD)
-        var keys: UInt32 = 500, buttons: UInt32 = 40, isDown = false, passed = 0
-        var pointer = NSPoint(x: -5000, y: -5000)
+        let real = (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.passOn, hud.dimming.landsOnHUD)
+        var keys: UInt32 = 500, buttons: UInt32 = 40, isDown = false, passed: [Int] = []
         enter.keyCount = { keys }
         enter.secondsSinceKey = { 60 }
         enter.isEnterDown = { isDown }
         enter.buttonCount = { buttons }
-        enter.pointer = { pointer }
-        enter.passOn = { passed += 1 }
+        enter.passOn = { passed.append($0) }
         Session.stop(false)
         Session.endAct()
         clearNotes()
@@ -38,7 +36,7 @@ extension ActingCheck {
         defer {
             settings.set("ask.enterNext", 0)
             try? FileManager.default.removeItem(atPath: askPath)
-            (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.pointer, enter.passOn, hud.dimming.landsOnHUD) = real
+            (enter.keyCount, enter.secondsSinceKey, enter.isEnterDown, enter.buttonCount, enter.passOn, hud.dimming.landsOnHUD) = real
             _ = now()
         }
 
@@ -50,6 +48,7 @@ extension ActingCheck {
             // Assert
             expect.equal(settings.isOn("ask.enterNext"), false, "the option as installed")
             expect.equal([open] + now(), [true, false, false], "the card, the key, ⏎")
+            expect.equal(enter.buttonsSeen == nil, true, "nothing asked of the system")
             try? FileManager.default.removeItem(atPath: askPath)
         }
 
@@ -69,19 +68,25 @@ extension ActingCheck {
                 if let earlier { try? earlier.write(toFile: recordDirPath, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(atPath: recordDirPath) }
                 try? FileManager.default.removeItem(atPath: record)
             }
+            func laidOut() -> [CGFloat] { _ = hud.layoutAsk(); return [hud.askOK.intrinsicContentSize.width, hud.askOK.frame.minX, hud.askOK.frame.width] }
+            let sign = hud.askOK.subviews.first { ($0 as? NSTextField)?.stringValue == "⏎" }
             hud.askOK.showsKeyHint = false
-            let bare = hud.askOK.frame
+            let bare = laidOut(), hiddenFirst = sign?.isHidden
             // Act
-            let waiting = now(), signed = hud.askOK.frame
+            let waiting = now(), signed = laidOut()
+            hud.askOK.layoutSubtreeIfNeeded()
+            let seen = [sign?.isHidden == false, sign.map { hud.askOK.bounds.contains($0.frame) } ?? false, hud.askOK.accessibilityHelp() != nil,
+                        hud.askOK.superview.map { root in hud.askOK.hitTest(root.convert(NSPoint(x: sign?.frame.midX ?? 0, y: sign?.frame.midY ?? 0), from: hud.askOK)) === hud.askOK } ?? false]
             keys += 1
             isDown = true
-            hud.enterPressed()
+            hud.enterPressed(36)
             let held = now()
             isDown = false
             let after = now()
             // Assert
             expect.equal([open] + waiting, [true, true, true], "the card, the key, ⏎")
-            expect.equal(signed, bare, "the button's frame with and without ⏎")
+            expect.equal(signed, bare, "the button's width, place and drawn width with and without ⏎")
+            expect.equal([hiddenFirst == true] + seen, [true, true, true, true, true], "⏎ hidden at first; then to be seen, inside the button, said to VoiceOver, a click on it the button's")
             expect.equal([hud.askOK.label, hud.askID], ["次へ", ""], "the button's name, the open card after Enter")
             expect.equal([held, after], [[true, false], [false, false]], "the key and ⏎ while Enter is down, once it is let go")
             let journal = (try? String(contentsOfFile: journalFile, encoding: .utf8)) ?? ""
@@ -96,11 +101,11 @@ extension ActingCheck {
             let waiting = now()
             // Act
             keys += 2
-            hud.enterPressed()
-            let handedOn = passed
+            hud.enterPressed(76)
             // Assert
             expect.equal([open] + waiting, [true, true, true], "the card, the key, ⏎ before")
-            expect.equal([handedOn == 1, hud.askID == "enter-typed"], [true, true], "handed on once, the card still open")
+            expect.equal(passed, [76], "handed on once, as the keypad's Enter it was")
+            expect.equal(hud.askID, "enter-typed", "the card still open")
             expect.equal(now(), [false, false], "the key, ⏎ after")
             expect.equal([enterCard("enter-next-one")] + now(), [true, true, true], "the next card, the key, ⏎")
         }
@@ -111,24 +116,35 @@ extension ActingCheck {
         }
 
         // Value: protects=a click in an app gives Enter to it, one on the card's text takes it back, and one on a button of
-        //   the card changes nothing; fails_when=a click is sorted by another window; no_claim=the real pointer (the VM)
-        report.test("W315", "a click in an app gives Enter to it, and a click on the card's text takes it back") { expect in
+        //   the card, on the Explainer or on another surface of the HUD changes nothing: pages are read with clicks;
+        //   fails_when=a click is sorted by another window, or an Enter right after a click answers the card;
+        //   seam=the handler of the HUD's monitors; no_claim=the real pointer (the VM)
+        report.test("W315", "a click in an app gives Enter to it, one on the card's text takes it back, and one elsewhere on the HUD changes nothing") { expect in
             // Arrange
             let open = enterCard("enter-click")
             hud.dimming.landsOnHUD = { _ in false }
-            let waiting = now()
-            // Act
-            buttons += 1
-            let away = now()
-            keys += 5
-            pointer = hud.askPanel.convertPoint(toScreen: hud.askLabel.convert(NSPoint(x: 4, y: hud.askLabel.bounds.midY), to: nil))
-            buttons += 1
-            _ = now()
-            let back = now()
-            // Assert
+            let waiting = now(), afar = NSPoint(x: -5000, y: -5000)
+            func place(_ view: NSView, _ x: CGFloat) -> NSPoint { hud.askPanel.convertPoint(toScreen: view.convert(NSPoint(x: x, y: view.bounds.midY), to: nil)) }
+            /// A click the monitors tell the HUD of, then a look.
+            func click(_ point: NSPoint, _ window: NSWindow?) -> [Bool] {
+                buttons += 1
+                hud.enterNextHearsClick(at: point, in: window)
+                return now()
+            }
+            // Act and assert
             expect.equal([open] + waiting, [true, true, true], "the card, the key, ⏎ before")
-            expect.equal([away, back], [[false, false], [true, true]], "the key, ⏎ after a click in an app, after one on the card")
-            pointer = NSPoint(x: -5000, y: -5000)
+            expect.equal(click(afar, hud.explainer.panel), [true, true], "after a click on the Explainer")
+            expect.equal(click(afar, nil), [false, false], "after a click in an app")
+            keys += 5
+            let extra = hud.askExtras.arrangedSubviews[0]
+            expect.equal(click(place(extra, extra.bounds.midX), hud.askPanel), [false, false], "after one on 読んでいます")
+            expect.equal(click(place(hud.askLabel, 4), hud.askPanel), [true, true], "after one on the card's text")
+            // A click whose place the HUD has not heard yet, and an Enter
+            buttons += 1
+            keys += 1
+            passed = []
+            hud.enterPressed(36)
+            expect.equal([passed == [36], hud.askID == "enter-click"], [true, true], "handed on, the card still open")
         }
 
         // Value: protects=no app loses its Enter to a card nobody can press;

@@ -879,7 +879,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
-        for key in enterNext.keys { key.onPress = { [weak self] in self?.enterPressed() } }
+        for (key, code) in zip(enterNext.keys, [kVK_Return, kVK_ANSI_KeypadEnter]) { key.onPress = { [weak self] in self?.enterPressed(code) } }
         dimming.clock = { [unowned self] in self.actingClock() }
         dimming.otherSurface = explainer.panel
         notePopup.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }

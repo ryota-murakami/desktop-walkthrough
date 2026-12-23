@@ -1,4 +1,4 @@
-// Unit tests of hud/EnterNextRules.swift (U520 to U528): whom Enter belongs to while a reading card is open.
+// Unit tests of hud/EnterNextRules.swift (U520 to U530): whom Enter belongs to while a reading card is open.
 import Foundation
 
 private func moment(card: String? = "a", ready: Bool = true, keys: UInt32 = 100, idle: TimeInterval = 9, clicks: Int = 0, enterDown: Bool = false) -> EnterNextTracker.Look {
@@ -123,7 +123,33 @@ func enterNextRuleTests(_ report: TestReport) {
         expect.equal(tracker.takesEnter, true, "back in sight")
         tracker.look(moment(card: nil))
         expect.equal(tracker.takesEnter, false, "no card")
-        expect.equal(tracker.press(moment(card: nil, keys: 101, enterDown: true)), .ignore, "an Enter on its way when the card went")
+        expect.equal(tracker.press(moment(card: nil, keys: 101, enterDown: true)), .passOn, "an Enter on its way when the card went")
+        expect.equal(tracker.isBusy, false, "nothing left to follow")
+    }
+
+    // Value: protects=an Enter right after a click in an app, or on its way when another card took this one's place, reaches
+    //   the app; fails_when=the press is judged by the last look, or a card nobody saw yet is answered;
+    //   no_claim=that the HUD hears the click in time (W315)
+    report.test("U529", "an Enter right after a click in an app, or for a card that has just changed, is passed on") { expect in
+        // Arrange
+        var clicked = waitingForEnter(), replaced = waitingForEnter()
+        // Act and assert
+        expect.equal(clicked.press(moment(keys: 101, idle: 0, clicks: 1, enterDown: true)), .passOn, "a click since the last look")
+        expect.equal(replaced.press(moment(card: "b", keys: 101, idle: 0, enterDown: true)), .passOn, "another card since the last look")
+    }
+
+    // Value: protects=who types while the Enter that answered a card is still down keeps the next Enter;
+    //   fails_when=the count of keys is taken when Enter is let go, with the typed letter in it; no_claim=none beyond protects
+    report.test("U530", "a letter typed while Enter is held leaves the next card's Enter to the app") { expect in
+        // Arrange
+        var tracker = waitingForEnter()
+        _ = tracker.press(moment(keys: 101, idle: 0, enterDown: true))
+        // Act
+        tracker.look(moment(card: nil, keys: 102, idle: 0.1, enterDown: true))
+        tracker.look(moment(card: nil, keys: 102, idle: 0.2))
+        tracker.look(moment(card: "b", keys: 102, idle: 0.3))
+        // Assert
+        expect.equal(tracker.takesEnter, false, "the card that comes 0.3 s after the letter")
     }
 
     // Value: protects=Enter is taken only with the option on, and never while the user writes, after Stop or while the
