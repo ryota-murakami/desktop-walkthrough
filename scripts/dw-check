@@ -22405,7 +22405,6 @@ else
   fail "-h: check exit $check_help_code, $(head -n 1 "$scratch/arguments/check-help.out") / $(head -n 1 "$scratch/arguments/check-help.err"); dw-check exit $dw_check_help_code, $(head -n 1 "$scratch/arguments/dw-check-help.out") / $(head -n 1 "$scratch/arguments/dw-check-help.err"); hud-unit exit $unit_help_code, $(head -n 1 "$scratch/arguments/unit-help.out") / $(head -n 1 "$scratch/arguments/unit-help.err"); hud-acting-check exit $acting_help_code, $(head -n 1 "$scratch/arguments/acting-help.out") / $(head -n 1 "$scratch/arguments/acting-help.err"); hud-preview-check exit $preview_help_code, $(head -n 1 "$scratch/arguments/preview-help.out") / $(head -n 1 "$scratch/arguments/preview-help.err"); hud-preview-pointer-check --help exit $preview_pointer_help_code / -h exit $preview_pointer_h_code, $(head -n 1 "$scratch/arguments/preview-pointer-help.out") / $(head -n 1 "$scratch/arguments/preview-pointer-help.err")"
 fi
 
-# Written for the review before issue 98's pull request.
 # Value: protects=issue 255: CI's two jobs run the two parts of the acting check: a --part that is none of them, or one
 #   beside --phase, ends with 2 before anything is built, and every phase of hud-tests/acting stands once in the two parts;
 #   fails_when=a matrix of another size (--part 1/3) runs a part and leaves the rest out unseen, or a new phase stands in no
@@ -22417,8 +22416,8 @@ for asked in "--part 3/2" "--part 0/2" "--part 1/3" "--part 1" "--part" "--part 
   "$scratch/arguments/scripts/hud-acting-check" $asked > "$scratch/arguments/part.out" 2> "$scratch/arguments/part.err"
   part_refused="$part_refused$? $(wc -c < "$scratch/arguments/part.out" | tr -d ' ')$(grep -c '^hud-acting-check: --part ' "$scratch/arguments/part.err") "
 done
-phases_written=$(cat hud-tests/acting/*.swift | sed -n 's/^ *\(private \)\{0,1\}func \(phase[A-Za-z]*\)(.*/\2/p' | grep -v '^phaseNavigation$' | sort)
-phases_run=$(sed -n '/private var parts: /,/^    }$/p' hud-tests/acting/Wiring.swift | sed 's://.*::' | grep -oE 'phase[A-Z][A-Za-z]*' | sort)
+phases_written=$(cat hud-tests/acting/*.swift | grep -oE 'func phase[A-Za-z0-9]+\(' | sed 's/func //; s/(//' | grep -v '^phaseNavigation$' | sort)
+phases_run=$(sed -n '/private var parts: /,/^    }$/p' hud-tests/acting/Wiring.swift | sed 's://.*::' | grep -oE 'phase[A-Z][A-Za-z0-9]*' | sort)
 # Assert
 if [ "$part_refused" = "2 01 2 01 2 01 2 01 2 01 2 01 2 01 " ] && [ -n "$phases_written" ] && [ "$phases_written" = "$phases_run" ]; then
   pass "hud-acting-check refuses a --part that is not 1/2 or 2/2 and one beside --phase, and each phase stands in one of the two parts"
@@ -22426,6 +22425,7 @@ else
   fail "hud-acting-check --part: refused (exit, bytes on standard output, lines that name it) '$part_refused'; phases in one list only or twice: $(diff <(printf '%s\n' "$phases_written") <(printf '%s\n' "$phases_run") | grep '^[<>]' | tr '\n' ' ')"
 fi
 
+# Written for the review before issue 98's pull request.
 # Value: protects=an option of scripts/hud-typing-bench that takes a value and comes without one stops the bench
 #   with exit 2 and the option's name on standard error; a relative --tree names a folder of the caller's;
 #   fails_when=the option's `shift 2` shifts nothing and the script reads the same word for ever: a CI job with a
@@ -22682,10 +22682,11 @@ while [ \$# -gt 0 ]; do
     -O*) level="\$1" ;;
     *.a) library="\$1" ;;
     */hud/*.swift) sources="\$sources \${1##*/}=\$(cat "\$1")" ;;
-    */hud-tests/acting/main.swift) check=\$(cat "\$1") ;;
+    */hud-tests/acting/main.swift|*/hud-tests/preview/main.swift) check=\$(cat "\$1") ;;
   esac
   shift
 done
+if [ "\$check" = "does not compile" ]; then echo "main.swift:1:1: error: a check that is broken" >&2; exit 1; fi
 if [ -n "\$library" ]; then echo "\$check \$level against: \$(cat "\$library")" > "\$out"; exit; fi
 echo build >> "$library_case/builds"
 [ ! -e "$library_case/slow" ] || sleep 1
@@ -22754,6 +22755,30 @@ if [ "$library_broken" = "1 | no program | 5 | HUD.swift:1:1: error: broken" ] &
   pass "a HUD that does not compile ends scripts/hud-library with 1 and the compiler's error, never with a program on an older library, and the next call builds it, also after a build that was killed"
 else
   fail "hud-library with a HUD that does not compile: '$library_broken' / killed: '$library_killed' / then: '$library_mended'"
+fi
+
+# Value: protects=issue 255: --keep, with which CI builds what a job runs, ends with 1 when one of the programs does not
+#   build, names it with the compiler's error, and still builds the others;
+#   fails_when=the exit status of a build in the background is lost: CI runs the preview checks' programs nowhere, so one
+#   that no longer compiles would be green; seam=the same, with two checks; no_claim=how long it takes
+# Act
+echo "check 1" > "$library_case/hud-tests/acting/main.swift"
+mkdir -p "$library_case/hud-tests/preview"
+echo "does not compile" > "$library_case/hud-tests/preview/main.swift"
+library_keep() { PATH="$library_case/bin:$PATH" HUD_LIBRARY="$library_case/kept" "$library_case/scripts/hud-library" --keep "$@" 2>&1 | sed 's/ after [0-9]* s$//'; printf 'exit %s\n' "${PIPESTATUS[0]}"; }
+library_kept=$(library_keep acting preview)
+echo "check 1" > "$library_case/hud-tests/preview/main.swift"
+library_kept_all=$(library_keep acting preview)
+# Assert
+if [ "$library_kept" = "acting: ready
+main.swift:1:1: error: a check that is broken
+hud-library: preview did not build
+exit 1" ] && [ "$library_kept_all" = "acting: ready
+preview: ready
+exit 0" ]; then
+  pass "scripts/hud-library --keep ends with 1 and names the program that does not build, and with 0 when all do"
+else
+  fail "hud-library --keep with a check that does not compile: '$library_kept' / once it does: '$library_kept_all'"
 fi
 
 # Value: protects=issue 255: two checks that need one library at the same time build it once, and both get it whole;

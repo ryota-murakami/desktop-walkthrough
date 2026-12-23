@@ -15,7 +15,7 @@
 #          --tree <checkout>  the HUD of this checkout (default: the one of this script), with this script's flags
 #        scripts/hud-library --keep <name>...
 #                             build each of them at the same time into HUD_LIBRARY and write no file: a job of CI builds
-#                             all it needs in its first step, and its checks then find it there
+#                             all it needs in one step, and its checks then find it there
 #        scripts/hud-library -h | --help   this text
 #
 # Without HUD_LIBRARY everything but the program goes when the call ends.

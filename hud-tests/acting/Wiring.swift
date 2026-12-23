@@ -55,10 +55,10 @@ final class ActingCheck {
             [phaseAtRest, phaseTakingTheMac, phaseSettings, phaseTyping, phaseStopped, phaseBarSize, phasePixels, phaseGivingBack,
              phasePreparing, phaseStopMirrorFocus, phaseMirrorDraft, phaseInputBox, phaseLatePromptAnswer, phasePromptCard, phaseNotes, phaseTimingPage,
              // It reads the border's window, which the HUD makes when the agent first acts
-             phaseSurfaces],
-            [// Before the layouts: they move the bar, and these cases read it where the fixture put it
-             phaseStatusLine,
-             // It moves the bar to the top of the screen
+             phaseSurfaces,
+             // Before the layouts: they move the bar, and these cases read it where the fixture put it
+             phaseStatusLine],
+            [// It moves the bar to the top of the screen
              phaseLayout,
              phaseAnswers, phaseCaption, phaseDimming, phasePageCards, phaseEnterNext, phaseExplain, phaseBorderSample,
              // Last of all: it turns Liquid Glass on and off again
