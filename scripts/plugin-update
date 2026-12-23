@@ -7,11 +7,13 @@
 # Run after every merge, from any checkout; auto-update does the same later, in a session of the user.
 #
 # It changes nothing but Claude Code's copy: no checkout, no open session (one keeps its version until /reload-plugins).
+# Then it builds the HUD of the version that arrived, in a folder of its own, so that the next dw go starts at once
+# instead of building for about 30 s (issue 260). No build beside a HUD that runs: it would slow the walkthrough down.
 #
 # Usage: scripts/plugin-update
 #        scripts/plugin-update -h | --help   this text
 #        DW_PLUGIN_WAIT=<seconds>            how long the run takes at most (default 300): it waits for main's new version
-# Exit: 0 Claude Code has what main holds; 1 it has not, and the last lines say why; 2 usage
+# Exit: 0 Claude Code has what main holds, and the last lines say whether its HUD is built; 1 it has not, and the last lines say why; 2 usage
 set -u
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 die() { printf 'plugin-update: %s\n' "$1" >&2; exit 1; }
@@ -28,9 +30,14 @@ fi
 plugin=desktop-walkthrough
 id="$plugin@$plugin"
 
-# dw's own time limit: it ends a command with everything the command started, 124 then
-eval "$(sed -n '/^code_limited() {$/,/^}$/p' "$(dirname "$0")/dw")"
-declare -F code_limited > /dev/null || die "code_limited is not in $(dirname "$0")/dw"
+# dw's own time limit, which ends a command with everything the command started, 124 then, and its look for a HUD that
+# runs, in dw's state folder
+DW_HOME="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
+for name in code_limited hud_alive; do
+  body=$(sed -n '/^'"$name"'() {$/,/^}$/p' "$(dirname "$0")/dw")
+  eval "$body"
+  declare -F "$name" > /dev/null || die "$name is not in $(dirname "$0")/dw"
+done
 
 # What the run waits for, once it knows
 waiting=""
@@ -81,6 +88,25 @@ changed_files() {
     (cd "$path" && git --git-dir="$clone/.git" --work-tree=. ls-files --others --exclude-per-directory=.gitignore -x .in_use -x .orphaned_at)
 }
 
+# Build the HUD of the version in FOLDER in the time that is left. The update is done by then: a build that is not is
+# said, and changes nothing of how the run ends
+build_hud() {
+  local left=$((limit - SECONDS)) status=124
+  if hud_alive; then
+    echo "Its HUD is not built, as a walkthrough's HUD is running: the next dw go builds it (about 30 s)."
+    return
+  fi
+  if [ "$left" -gt 0 ]; then
+    code_limited "$left" "$1/scripts/dw" build < /dev/null
+    status=$?
+  fi
+  case "$status" in
+    0) echo "Its HUD is built." ;;
+    124) echo "plugin-update: its HUD was not built within the $limit s of this run: the next dw go builds it (about 30 s)" >&2 ;;
+    *) echo "plugin-update: its HUD could not be built (the reason is above): the next dw go tries again" >&2 ;;
+  esac
+}
+
 said=0
 while :; do
   # A step of its own: claude plugin update passes over a refresh that failed, or was made less than 30 s ago
@@ -99,6 +125,7 @@ while :; do
     if [ "$compared" = 0 ] && [ -z "$changed" ]; then
       printf '%s %s is installed: %s\n(%s at %s)\nA new session runs it. An open one keeps its version until /reload-plugins.\n' \
         "$plugin" "$(jq -r .version "$path/.claude-plugin/plugin.json")" "$path" "$branch" "${now#* }"
+      build_hud "$path"
       exit 0
     fi
     # Installed from the commit main is at, and still not the same: no newer version is on its way

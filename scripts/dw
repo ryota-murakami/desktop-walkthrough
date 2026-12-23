@@ -202,12 +202,13 @@ ssh() { "$SSH_BIN" "$@"; }
 
 DW_HOME="${DW_HOME:-$HOME/.local/state/desktop-walkthrough}"
 BRIDGE="$DW_HOME/bridge"
+# The HUD's program and the digest file beside it (issue 178). Each version of the HUD's sources has a folder of its own,
+# bin/<first 12 characters of the digest>/, which hud_program puts here before a use: Claude Code keeps an older version
+# of this plugin for 14 days, and two sessions of two versions built over each other's program in turn, about 30 s each
+# (issue 260). Until hud_program ran, this is the one place the versions before that share
 HUD_BIN="$DW_HOME/bin/StatusHUD"
-# The digest of the swiftc flags and the hud/*.swift the program was built from: hud_build writes it, hud_current reads
-# it (issue 178)
 HUD_SOURCES="$HUD_BIN.sources"
-# The program a session start builds for the next start that needs it, with its digest in HUD_AHEAD.sources (issue 223)
-HUD_AHEAD="$HUD_BIN.ahead"
+HUD_DIGEST=""
 # swiftc's flags for the program. They count in its digest, so a dw with another target or flag builds it again
 HUD_SWIFTC_FLAGS=(-O -wmo -num-threads 4 -target arm64-apple-macos26.0 -swift-version 5)
 # Explainer pages (pages/NNN.html + .md, index.json) and the libraries that render them (vendor/)
@@ -947,20 +948,17 @@ note_owner() {
 # the HUD anew and copies the page with it (launch_hud). With no HUD running the page is copied. The look and the copy
 # are made under build.lock, not waited for: a launch holds it from its look at the program to the new HUD's first
 # heartbeat and puts its own page in place, so a look made before a launch never copies after it (issue 209); held, the
-# next command looks again. In a subshell, so the caller's descriptors stay as they are. hud.sources is read only as a
-# regular file that is no link: a pipe there would hold the command (issue 210). Called by ensure_hud
+# next command looks again. In a subshell, so the caller's descriptors stay as they are. Called by ensure_hud
 sync_mirror_page() {
   local built="$SKILL_DIR/packages/mirror/dist/index.html" shown="$DW_HOME/mirror/index.html"
   [ -f "$built" ] && [ -d "$DW_HOME/mirror" ] || return 0
   cmp -s "$built" "$shown" && return 0
   # The rest only when the page differs: the usual call costs one comparison, as before
   (
-    pid="" digest=""
     hold_lock "$DW_HOME/build.lock" 5 0 2>/dev/null || exit 0
     if hud_alive; then
-      [ -f "$DW_HOME/hud.sources" ] && [ ! -L "$DW_HOME/hud.sources" ] || exit 0
-      { IFS=' ' read -r pid digest < "$DW_HOME/hud.sources"; } 2>/dev/null
-      [ -n "$digest" ] && [ "$pid" = "$(read_trimmed "$DW_HOME/hud.pid")" ] && [ "$digest" = "$(hud_sources_digest)" ] || exit 0
+      digest=$(hud_running_digest)
+      [ -n "$digest" ] && [ "$digest" = "$(hud_sources_digest)" ] || exit 0
     fi
     cp "$built" "$shown" 2>/dev/null
   )
@@ -2547,6 +2545,7 @@ act_windows_open() {
 # state folder and start a second HUD. /reload-plugins brings a new dw and leaves the program until dw go. WHAT: what did
 # not happen for it. Called by cmd_act before the card and by arrange_screen
 act_program_ready() {
+  hud_program_there
   grep -qF -- '--windows-over' "$HUD_BIN" 2>/dev/null || die "dw act: the HUD's program is older than this dw: $1. Run dw go"
 }
 
@@ -3828,6 +3827,7 @@ dock_click() {
 # saves reading another. Called by bring_front and arrange_screen
 show_window() {
   local window="${2:-}"
+  hud_program_there
   # A program built before this mode would take the flag for no state folder and start a second HUD
   grep -qF -- '--show-window' "$HUD_BIN" 2>/dev/null || return 1
   [ -n "$window" ] || window=$(windows_json | jq -ce --arg t "$1" 'first(.[] | select(.id == $t))') || return 1
@@ -3973,6 +3973,7 @@ cmd_keycast() {
 # Called by cmd_ad after an action that names modifiers. Returns 1 when nothing could be released or a modifier stayed
 # set, said on standard error (by the program itself in the second case); 0 otherwise.
 release_modifiers() {
+  hud_program_there
   # A program built before the flag existed takes any argument that starts with -- as no state folder and starts a
   # second HUD on the real one: it is never run with it
   if ! grep -qF -- '--release-modifiers' "$HUD_BIN" 2>/dev/null; then
@@ -7653,7 +7654,7 @@ code_title_shows() {
 # not. The glob runs under LC_ALL=C: a UTF-8 locale sorts main.swift among the M names and C after every capital, which
 # gave two digests for one tree. The flags are joined by a space whatever IFS the caller has. Prints nothing, and fails,
 # when DIR or one of its files cannot be read: md5 -r goes on past such a file and prints the others' lines alone.
-# Called by hud_sources_digest, program_current and swift_build (issues 178, 192)
+# Called by hud_sources_digest, handout_current and swift_build (issues 178, 192)
 swift_sources_digest() (
   LC_ALL=C
   IFS=' '
@@ -7663,52 +7664,71 @@ swift_sources_digest() (
     printf '%s\n%s\n' "$*" "$sums" | md5 -q
 )
 
-# The digest of this checkout's hud/*.swift and the HUD's flags, as hud_build writes it. Called by sync_mirror_page (and
-# scripts/dw-check)
+# The digest of this checkout's hud/*.swift and the HUD's flags, as hud_build writes it. Called by hud_program and
+# sync_mirror_page (and scripts/dw-check)
 hud_sources_digest() { swift_sources_digest "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
 
-# Whether PROGRAM was built from DIR's *.swift with the flags after DIR. Sessions and checkouts on this Mac share one
-# program, and a file time cannot tell two checkouts' sources apart (issue 178): the program must be a file that runs
-# (a folder passes -x too, issue 210), its digest file PROGRAM.sources must be there and no older than it (a dw from
-# before issue 178, or issue 192 for the renderer, builds over the program and leaves the digest), and the digest must
-# be the one of DIR and the flags. Called by hud_current and handout_current
+# Whether PROGRAM was built from the sources and flags of DIGEST (swift_sources_digest). A file time cannot tell two
+# checkouts' sources apart (issue 178): the program must be a file that runs (a folder passes -x too, issue 210), its
+# digest file PROGRAM.sources must be there and no older than it (a dw from before issue 178, or issue 192 for the
+# renderer, builds over the program and leaves the digest), and hold DIGEST. Called by hud_current, hud_build and
+# handout_current
 program_current() {
-  local program="$1" kept="" digest
-  shift
+  local program="$1" digest="$2" kept=""
   [ -f "$program" ] && [ -x "$program" ] && [ -f "$program.sources" ] && [ ! "$program" -nt "$program.sources" ] || return 1
   { IFS= read -r kept < "$program.sources"; } 2>/dev/null
-  digest=$(swift_sources_digest "$@")
   [ -n "$digest" ] && [ "$digest" = "$kept" ]
 }
 
-# Whether the HUD's program was built from this checkout's hud/*.swift. Called by hud_build, before and after it takes
-# the build's lock, and by dw build
-hud_current() { program_current "$HUD_BIN" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
+# Put the place of the program for this checkout's hud/*.swift, as they are now, in HUD_BIN, HUD_SOURCES and HUD_DIGEST.
+# Status 1 when the digest cannot be taken; the paths stay as they were then. Called by hud_current and hud_programs_tidy
+hud_program() {
+  HUD_DIGEST=$(hud_sources_digest)
+  [ -n "$HUD_DIGEST" ] || return 1
+  HUD_BIN="$DW_HOME/bin/${HUD_DIGEST:0:12}/StatusHUD"
+  HUD_SOURCES="$HUD_BIN.sources"
+}
 
-# Whether a session start left this checkout's program for the next start. Called by hud_build_ahead, hud_take_ahead,
-# hud_build_said and cmd_build
-hud_ahead_current() { program_current "$HUD_AHEAD" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"; }
+# Whether this checkout's program is built. Sets HUD_BIN to its place either way (hud_program). Called by hud_build,
+# launch_hud, hud_program_there and dw build
+hud_current() { hud_program && program_current "$HUD_BIN" "$HUD_DIGEST"; }
 
-# Build this checkout's program for the next start, into a file of its own (HUD_AHEAD) under a lock of its own: the build
-# takes about 30 s, and a walkthrough can begin meanwhile, of another version too. Its start finds build.lock free and
-# the program in place as it was (issues 209, 223). build.lock is held only to wait for a start that builds now, which
-# makes this very program or another; ahead.lock is taken before it is let go, so a start that comes next waits for this
-# build and takes it (hud_take_ahead). Another session start's build is not waited for. Called by cmd_build
-hud_build_ahead() (
-  hold_lock "$DW_HOME/build.lock" 5 120 || return 3
-  hold_lock "$DW_HOME/ahead.lock" 4 0 2>/dev/null || return 0
-  release_lock 5
-  if hud_current || hud_ahead_current; then return 0; fi
-  swift_build "$HUD_AHEAD" "$DW_HOME/hud-build-ahead.log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}"
-)
+# The digest of the program of the HUD that runs, from the line launch_hud wrote for it in hud.sources. Prints nothing
+# when none runs, or the line is another HUD's. Read only as a regular file that is no link: a pipe there would hold the
+# command (issue 210). Called by sync_mirror_page, hud_program_there and hud_programs_tidy
+hud_running_digest() {
+  local pid="" digest=""
+  hud_alive && [ -f "$DW_HOME/hud.sources" ] && [ ! -L "$DW_HOME/hud.sources" ] || return 0
+  { IFS=' ' read -r pid digest < "$DW_HOME/hud.sources"; } 2>/dev/null
+  if [ "$pid" = "$(read_trimmed "$DW_HOME/hud.pid")" ]; then printf '%s' "$digest"; fi
+}
 
-# Put the program a session start built for this checkout in place of the one that is there. Status 1 when there is none,
-# or a program of another checkout: the caller builds its own. A build that still runs is waited for, 120 s at most. The
-# digests go and come as in swift_build. Called by hud_build_held, under build.lock
-hud_take_ahead() (
-  hold_lock "$DW_HOME/ahead.lock" 4 120 2>/dev/null || return 1
-  hud_ahead_current && plain_or_absent "$HUD_BIN" || return 1
-  { rm -f "$HUD_SOURCES" && mv -f "$HUD_AHEAD" "$HUD_BIN" && mv -f "$HUD_AHEAD.sources" "$HUD_SOURCES"; } 2>/dev/null
+# Put a program that is there now in HUD_BIN: this checkout's, else the one of the HUD that runs. For the callers that
+# build nothing, as they work in the middle of a demonstration: /reload-plugins brings a new dw there and leaves the HUD
+# and its program until dw go. A dw from before issue 260 started its HUD from the place all versions shared. With none,
+# HUD_BIN stays this checkout's place, and the caller says what is missing. Called by act_program_ready, show_window and
+# release_modifiers
+hud_program_there() {
+  local digest program
+  if hud_current; then return 0; fi
+  digest=$(hud_running_digest)
+  [ -n "$digest" ] || return 0
+  for program in "$DW_HOME/bin/${digest:0:12}/StatusHUD" "$DW_HOME/bin/StatusHUD"; do
+    if program_current "$program" "$digest"; then HUD_BIN="$program"; return 0; fi
+  done
+}
+
+# Take away the programs that started no HUD for 14 days, as long as Claude Code keeps an older version of this plugin.
+# launch_hud dates a program's folder. This checkout's and the one of the HUD that runs stay however old. Not while a
+# launch holds build.lock: it may have found its program a moment ago. Called by cmd_build
+hud_programs_tidy() (
+  hold_lock "$DW_HOME/build.lock" 5 0 2>/dev/null && hud_program || return 0
+  running=$(hud_running_digest)
+  find "$DW_HOME/bin" -mindepth 1 -maxdepth 1 -type d -mtime +14 | while IFS= read -r folder; do
+    [[ "${folder##*/}" =~ ^[0-9a-f]{12}$ ]] || continue
+    case "${folder##*/}" in "${HUD_DIGEST:0:12}" | "${running:0:12}") continue ;; esac
+    rm -rf "$folder"
+  done
 )
 
 # Build PROGRAM from DIR's *.swift with the flags after DIR, beside its digest (PROGRAM.sources), swiftc's output in LOG.
@@ -7719,7 +7739,7 @@ hud_take_ahead() (
 # digest could not be taken before the build; 3: swiftc failed, or the program could not be put in place; 4: the digest
 # could not be taken after the build; 5: the digest could not be written; 6: PROGRAM's path holds something other than
 # a plain file (a folder there would take the program inside it, issue 210), and its digest goes. LOG says why for each.
-# Called by hud_build_held, hud_build_ahead and handout_renderer under their build locks (issues 178, 192)
+# Called by hud_build and handout_renderer under their build locks (issues 178, 192)
 swift_build() (
   local program="$1" log="$2" dir="$3" part="$1.part.$$" digest after
   shift 3
@@ -7747,34 +7767,21 @@ swift_build() (
   { printf '%s\n' "$digest" > "$program.sources"; } 2>>"$log" || return 5
 )
 
-# A launch and a dw build can race. Recheck after the other compiler finishes; swift_build replaces the
-# program in one rename, so the previous HUD survives an interrupted build. A digest that cannot be taken, before or
-# after the compiler, or written ends the build with 3
+# Build this checkout's program when it is not there, and say why when that fails (status 3). The lock and the log stand
+# beside the program: the build of another version, which a session start leaves in the background for about 30 s, holds
+# up no launch of this one (issues 209, 223), and a second dw that wants this program waits and takes what the first one
+# built. Called by hud_binary, cmd_build, cmd_go, cmd_start and launch_hud
 hud_build() (
-  hud_current && return 0
-  hud_build_said
-  hold_lock "$DW_HOME/build.lock" 5 120 || return 3
-  hud_current && return 0
-  hud_build_held
-)
-
-# What a build of the HUD's program says before it waits for build.lock (or another dw's build): the command prints
-# nothing else until the build ends. Nothing when a session start has built it already. Called by hud_build and launch_hud
-hud_build_said() {
-  if hud_ahead_current; then return 0; fi
-  if [ -x "$HUD_BIN" ]; then
-    echo "dw: the HUD's program does not match its source: building it first (about 30 s)" >&2
-  else
-    echo "dw: the HUD's program is missing: building it first (about 30 s)" >&2
+  if hud_current; then return 0; fi
+  if [ -z "$HUD_DIGEST" ]; then
+    printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
+    return 3
   fi
-}
-
-# Put this checkout's program in place: the one a session start built for it, else one built here from its hud/*.swift.
-# Say why when that fails (status 3). The caller holds build.lock. Called by hud_build, and by launch_hud when another
-# checkout's program took the place of this one after hud_build (issue 209)
-hud_build_held() {
-  local log="$DW_HOME/hud-build.log" status=0
-  if hud_take_ahead; then return 0; fi
+  folder="${HUD_BIN%/*}" log="${HUD_BIN%/*}/build.log" status=0
+  # Before the wait for the lock, or another dw's build: the command prints nothing else until the build ends
+  echo "dw: this version's HUD is not built yet: building it first (about 30 s)" >&2
+  mkdir -p "$folder" && hold_lock "$folder/build.lock" 4 120 || return 3
+  if program_current "$HUD_BIN" "$HUD_DIGEST"; then return 0; fi
   swift_build "$HUD_BIN" "$log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}" || status=$?
   case "$status" in
     0) return 0 ;;
@@ -7787,37 +7794,33 @@ hud_build_held() {
     *) printf 'dw: the HUD was built, but %s could not be written: every command would build it again\nFix: make that path a writable file, then run dw build again.\n' "$HUD_SOURCES" >&2 ;;
   esac
   return 3
-}
+)
 
 # Start before the first request. Never leave a child's pipes connected to the hook. While a HUD runs, nothing is
 # prepared: the libraries are the ones of the walkthrough on screen, which can be an older version's (issue 223), and a
-# build of 30 s would slow it down. The next session start without a HUD prepares both, and so does dw go. With --ahead,
-# the build that --background leaves behind, the program goes into a file of its own for the next start
-# (hud_build_ahead), and a HUD that comes on screen meanwhile keeps its libraries (BUILD_AHEAD, read by explain_vendor)
+# build of 30 s would slow it down. The next session start without a HUD prepares both, and so do dw go and
+# scripts/plugin-update. With --ahead, the build that --background leaves behind, a HUD that comes on screen meanwhile
+# keeps its libraries (BUILD_AHEAD, read by explain_vendor)
 cmd_build() {
   local BUILD_AHEAD=""
-  if [ "$#" = 1 ] && [ "$1" = --background ]; then
-    if hud_alive; then return 0; fi
-    if { hud_current || hud_ahead_current; } && vendor_present; then return 0; fi
-    nohup "$SKILL_DIR/scripts/dw" build --ahead </dev/null >"$DW_HOME/build.log" 2>&1 &
-    return 0
-  fi
-  if [ "$#" = 1 ] && [ "$1" = --ahead ]; then
-    BUILD_AHEAD=1
-    hud_build_ahead || return 3
-  elif [ "$#" = 0 ]; then
-    hud_build || return 3
-  else
-    echo "usage: dw build [--background]" >&2
-    return 2
-  fi
+  case "$*" in
+    "") ;;
+    --background)
+      if hud_alive || { hud_current && vendor_present; }; then return 0; fi
+      nohup "$SKILL_DIR/scripts/dw" build --ahead </dev/null >"$DW_HOME/build.log" 2>&1 &
+      return 0 ;;
+    --ahead) BUILD_AHEAD=1 ;;
+    *) echo "usage: dw build [--background]" >&2; return 2 ;;
+  esac
+  hud_build || return 3
+  hud_programs_tidy
   explain_vendor
 }
 
 # The HUD's windowless modes share the binary used for a launch.
 hud_binary() {
   hud_build || return 3
-  printf '%s' "$HUD_BIN"
+  hud_program && printf '%s' "$HUD_BIN"
 }
 
 # The lines of FILE that the pasted text in PASTE is, one "<from> <to>" per place it is found. Line ends and a
@@ -8033,7 +8036,7 @@ code_open() {
 # and CODE_CHECKED says whether the editor answered. After the first key code_abandoned handles errors.
 code_mark() {
   local hud i n answer state want rect first second gave tries status
-  hud=$(hud_binary) || die "the HUD's program could not be built (see $DW_HOME/hud-build.log): dw code reads the selection back with it"
+  hud=$(hud_binary) || die "the HUD's program could not be built: dw code reads the selection back with it"
   code_open
   want=$(mktemp "${TMPDIR:-/tmp}/dw-code-lines.XXXXXX") || die "no scratch file could be made (mktemp failed: is the disk full?)"
   code_lines_text "$CODE_FILE" "$CODE_FROM" "$CODE_TO" > "$want"
@@ -9475,16 +9478,15 @@ hud_sources_for() {
   rm -f "$part" "$DW_HOME/hud.sources"
 }
 
-# Build the HUD when its program was not built from this checkout's hud/*.swift, then start it detached (owner pid and
-# chat window come from files), with the Mirror's page of this checkout. It holds build.lock, under which swift_build
-# replaces a program (issue 209), from its look at the program to the new HUD's first heartbeat: no other checkout's dw
-# puts its own program in place in between, and one put there before is built again from this checkout's sources
-# first. So the page a HUD starts with is the one made for its program, and hud.sources names that HUD and its
-# program's digest (hud_sources_for, issue 192). A HUD alive by the time the lock is had was launched by another command
-# meanwhile. For ensure_hud it ends the launch with 0, its page and heartbeat untouched. For a start ("own"), which quit
-# the HUD before it, that HUD came from another session's command, started with that session's chat window and owner
-# pid: it is quit, and the start launches its own. Called by cmd_start (with "own") and ensure_hud, neither of which
-# holds fd 5 then
+# Build the HUD when this checkout's program is not there, then start it detached (owner pid and chat window come from
+# files), with the Mirror's page of this checkout. It holds build.lock from its look at the program to the new HUD's
+# first heartbeat: another version's dw launches no HUD and copies no page in between (issue 209), and no program is
+# taken away (hud_programs_tidy). So the page a HUD starts with is the one made for its program, and hud.sources names
+# that HUD and its program's digest (hud_sources_for, issue 192). A HUD alive by the time the lock is had was launched by
+# another command meanwhile. For ensure_hud it ends the launch with 0, its page and heartbeat untouched. For a start
+# ("own"), which quit the HUD before it, that HUD came from another session's command, started with that session's chat
+# window and owner pid: it is quit, and the start launches its own. Called by cmd_start (with "own") and ensure_hud,
+# neither of which holds fd 5 then
 launch_hud() {
   local digest="" launched waited=0 other
   # The dispatcher made it for every command: a process only for a caller that did not run through it
@@ -9504,12 +9506,9 @@ launch_hud() {
   # Under the lock too: two checkouts' launches never render the sounds into one folder, or put a digest beside sounds
   # that the other one rendered
   prepare_assets
-  # The one look at the program, under the lock: built here when it is not this checkout's (missing, of other sources,
-  # or another checkout's dw put its own in place)
-  if ! hud_current; then
-    hud_build_said
-    hud_build_held || { release_lock 5; return 3; }
-  fi
+  if ! hud_current && ! hud_build; then release_lock 5; return 3; fi
+  # In use today, for hud_programs_tidy
+  touch "${HUD_BIN%/*}"
   # The digest beside the program, which hud_build or the build above wrote: none when a source changed while it was
   # built, and then no hud.sources (no newer page reaches a HUD whose sources no digest names)
   { IFS= read -r digest < "$HUD_SOURCES"; } 2>/dev/null
@@ -10668,7 +10667,7 @@ handout_publish_log() {
 # Whether the renderer was built from this checkout's handout/*.swift and HANDOUT_SWIFTC_FLAGS (program_current), as the
 # HUD's program is: a renderer of another checkout, or one a dw from before issue 192 left without a digest, is not.
 # Called by handout_renderer
-handout_current() { program_current "$HANDOUT_BIN" "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}"; }
+handout_current() { program_current "$HANDOUT_BIN" "$(swift_sources_digest "$SKILL_DIR/handout" "${HANDOUT_SWIFTC_FLAGS[@]}")"; }
 
 # Build the renderer when it is missing or does not match its source, with the HUD's program's rules (swift_build, issue
 # 192). Serialized via a build lock so concurrent first-run exports do not run parallel swiftc builds or clobber the
