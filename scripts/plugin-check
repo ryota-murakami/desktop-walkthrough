@@ -583,7 +583,9 @@ begin() {
 }
 begin "$old" older during-the-update
 started=$?
-cp "$state/bin/StatusHUD.sources" "$scratch/hud-before" 2>/dev/null
+# The digest of the program of the HUD that runs, as dw names it
+running_hud() { cut -d' ' -f2 "$state/hud.sources" 2>/dev/null; }
+old_hud=$(running_hud)
 
 # A pull request that changes the manual and the HUD is merged on GitHub
 git -C "$other" checkout -q -b newer && printf '\nNEW-MANUAL-WORD\n' >> "$other/SKILL.md" &&
@@ -604,12 +606,15 @@ fi
 
 # Value: protects=issue 223: a merge reaches Claude Code's folder with no git pull: plugin-update, started before the
 #   version is raised, waits for it, ends with 0 and names the new folder, which holds what main holds; the older
-#   version's folder stays, and so does the checkout;
-#   fails_when=it ends before the new version is there, passes the older copy off as new, or changes the checkout;
+#   version's folder stays, and so does the checkout. The walkthrough above runs meanwhile, so the run builds no HUD and
+#   says so (issue 260);
+#   fails_when=it ends before the new version is there, passes the older copy off as new, changes the checkout, or
+#   compiles for 30 s beside the walkthrough;
 #   seam=the workflow's script runs by hand in a clone; no_claim=GitHub's queue
 # Its refs too: the uncommitted SKILL.md stops a git pull after the fetch
 checkout_state() { git -C "$checkout" rev-parse HEAD; git -C "$checkout" for-each-ref; git -C "$checkout" status --porcelain; }
 checkout_before=$(checkout_state)
+: > "$scratch/calls.log"
 in_home scripts/plugin-update > "$scratch/update.out" 2>&1 &
 updater=$!
 wait_until 60 grep -q "waiting" "$scratch/update.out"
@@ -620,8 +625,9 @@ wait "$updater"
 code=$?
 updater=""
 if [ "$code" = 0 ] && [ "$new" != "$old" ] && grep -qF "$new" "$scratch/update.out" && [ -d "$old" ] &&
-  [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] && holds_main "$new" && [ "$(checkout_state)" = "$checkout_before" ]; then
-  pass "plugin-update waits for the raised version and brings it into Claude Code's folder, with no git pull"
+  [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] && holds_main "$new" && [ "$(checkout_state)" = "$checkout_before" ] &&
+  grep -q "^No HUD is built beside a walkthrough that runs: the next dw go builds" "$scratch/update.out" && ! grep -q '^swiftc ' "$scratch/calls.log"; then
+  pass "plugin-update waits for the raised version and brings it into Claude Code's folder, with no git pull and no build beside a walkthrough"
 else
   fail "plugin-update during the raise (exit $code) from $old_version to $new_version: $(cat "$scratch/update.out"); entries: $(rows)"
 fi
@@ -633,7 +639,7 @@ fi
 #   the case beside the checkout holds; seam=stand-ins for the HUD, swiftc and curl; no_claim=a real HUD
 session during-the-walkthrough "$home/project"
 if [ "$started" = 0 ] && [ "$loaded" = "$new" ] && ! grep -qE '^(swiftc|curl) ' <<< "$calls" &&
-  cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" && kill -0 "$(cat "$state/hud.pid" 2>/dev/null)" 2>/dev/null; then
+  [ "$(running_hud)" = "$old_hud" ] && [ -x "$state/bin/${old_hud:0:12}/StatusHUD" ] && kill -0 "$(cat "$state/hud.pid" 2>/dev/null)" 2>/dev/null; then
   pass "a session of the new version prepares nothing under a walkthrough of the older one"
 else
   fail "a new session during the walkthrough (its start: $started, $(tail -n 2 "$scratch/walk-go.out" | tr '\n' ' ')): loaded '$loaded', calls '$(cut -c1-160 <<< "$calls")'"
@@ -669,25 +675,30 @@ fi
 
 # Value: protects=issues 209, 223: a walkthrough of the new version that begins while one of the older version runs takes
 #   the state folder over with its own HUD and its own Mirror page, and ends normally; so does one of the older version
-#   after it; fails_when=a version shows the other's program or page, or its walkthrough cannot begin or end;
+#   after it; the newer version's HUD is built once, the older one's never again (issue 260);
+#   fails_when=a version shows the other's program or page, its walkthrough cannot begin or end, or each change of the
+#   version builds a HUD for about 30 s;
 #   why_new=scripts/dw-check has two checkouts whose functions it calls, and here are two installed versions with whole
 #   commands; seam=as above; no_claim=a real HUD
+: > "$scratch/calls.log"
 begin "$old" older older-again
 begin "$new" newer newer-one
 began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
 cmp -s "$new/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
-! cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
+new_hud=$(running_hud)
+[ "$new_hud" != "$old_hud" ] || began="$began, not its own HUD"
 go_on "$new" newer newer-one
 newer="$began $went"
 begin "$old" older older-last
 began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
 cmp -s "$old/packages/mirror/dist/index.html" "$state/mirror/index.html" || began="$began, not its own page"
-cmp -s "$scratch/hud-before" "$state/bin/StatusHUD.sources" || began="$began, not its own HUD"
+[ "$(running_hud)" = "$old_hud" ] || began="$began, not its own HUD"
 go_on "$old" older older-last
-if [ "$newer" = "0:newer 0 0 0 newer" ] && [ "$began $went" = "0:older 0 0 0 older" ]; then
-  pass "walkthroughs of two versions follow each other, each with its own HUD and Mirror page"
+builds=$(grep -c '^swiftc ' "$scratch/calls.log")
+if [ "$newer" = "0:newer 0 0 0 newer" ] && [ "$began $went" = "0:older 0 0 0 older" ] && [ "$builds" = 1 ]; then
+  pass "walkthroughs of two versions follow each other, each with its own HUD, built once, and Mirror page"
 else
-  fail "walkthroughs of two versions: the newer '$newer', the older after it '$began $went': $(tail -qn 4 "$scratch"/walk-*.out | tr '\n' ' ')"
+  fail "walkthroughs of two versions: the newer '$newer', the older after it '$began $went', $builds builds: $(tail -qn 4 "$scratch"/walk-*.out | tr '\n' ' ')"
 fi
 
 # Value: protects=issue 223: after the update a new session runs the new version, all of it: the manual, dw, and the
@@ -740,6 +751,39 @@ if [ "$code" = 0 ] && grep -qF "$new" <<< "$out"; then
   pass "plugin-update takes a copy that sessions and a walkthrough ran for what main holds"
 else
   fail "plugin-update on a copy that ran (exit $code): $out"
+fi
+
+# Value: protects=issue 260: with no walkthrough on screen plugin-update ends with the new version's HUD built, and the
+#   first dw go of that version compiles nothing. A build that fails, or does not end within DW_PLUGIN_WAIT, is said with
+#   its reason on standard error and the run still ends with 0: Claude Code has what main holds;
+#   fails_when=the first walkthrough after an update waits about 30 s for a build again, a HUD that was not built passes
+#   for built, or a merge counts as not delivered for a compiler's error;
+#   why_new=in the cases above a walkthrough runs, or the HUD is the one that was built already;
+#   seam=a merge that changes the HUD, and three stand-ins for swiftc: one that fails, one that waits 40 s, and the one
+#   that makes the HUD's stand-in; no_claim=what the real compiler builds, and how long it takes
+merge_hud() { merge_file hud/Newest.swift '// The newest HUD' && plugin_version --push; }
+mkdir -p "$scratch/bad-swiftc" "$scratch/slow-swiftc" "$scratch/good-swiftc"
+printf '#!/bin/bash\necho "error: bad source" >&2\nexit 1\n' > "$scratch/bad-swiftc/swiftc"
+printf '#!/bin/bash\nsleep 40\n' > "$scratch/slow-swiftc/swiftc"
+chmod +x "$scratch/bad-swiftc/swiftc" "$scratch/slow-swiftc/swiftc"
+ln -s "$scratch/walk-bin/swiftc" "$scratch/good-swiftc/swiftc"
+merge_hud
+update_failing=$(in_home PATH="$scratch/bad-swiftc:$scratch/bin:$PATH" DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1 > "$scratch/update-failing.out"); failing_code=$?
+update_slow=$(in_home PATH="$scratch/slow-swiftc:$scratch/bin:$PATH" DW_PLUGIN_WAIT=12 scripts/plugin-update 2>&1 > /dev/null); slow_code=$?
+out=$(in_home PATH="$scratch/good-swiftc:$scratch/bin:$PATH" DW_PLUGIN_WAIT=60 scripts/plugin-update 2>&1); code=$?
+new="$cache/$(main_version)"
+: > "$scratch/calls.log"
+begin "$new" newest newest-one
+began="$?:$(cat "$state/bridge/owner" 2>/dev/null)"
+go_on "$new" newest newest-one
+if [ "$failing_code" = 0 ] && grep -qF "$new" "$scratch/update-failing.out" && grep -q "^error: bad source" <<< "$update_failing" &&
+  grep -q "its HUD could not be built (the reason is above)" <<< "$update_failing" &&
+  [ "$slow_code" = 0 ] && grep -q "the build did not end within the 12 s of this run" <<< "$update_slow" &&
+  [ "$code" = 0 ] && grep -q "^Its HUD is built." <<< "$out" && [ -e "$new/hud/Newest.swift" ] &&
+  [ "$began $went" = "0:newest 0 0 0 newest" ] && ! grep -q '^swiftc ' "$scratch/calls.log"; then
+  pass "plugin-update builds the new version's HUD, so its first walkthrough waits for no build, and says a build that failed or ran out of time"
+else
+  fail "the HUD of a new version: a failing build (exit $failing_code) '$update_failing'; a slow one (exit $slow_code) '$update_slow'; a good one (exit $code) '$out'; its first walkthrough '$began $went', calls '$(grep '^swiftc ' "$scratch/calls.log" | cut -c1-120)'"
 fi
 
 # Value: protects=issue 223: a merge that lands between plugin-update's refresh and its look at GitHub is brought too;

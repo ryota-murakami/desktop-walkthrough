@@ -392,6 +392,14 @@ hud_checkout() {
   printf '%s' "$1"
 }
 
+# Put PROGRAM, a stand-in, where dw keeps the HUD of this checkout's sources in the state folder HOME, with the digest
+# hud_build writes beside it: dw takes it for that HUD and builds nothing (issues 178, 260). Sets placed to its path
+place_hud() {
+  in_dw hud_sources_digest
+  placed="$2/bin/${out:0:12}/StatusHUD"
+  mkdir -p "${placed%/*}" && cp "$1" "$placed" && chmod +x "$placed" && printf '%s\n' "$out" > "$placed.sources"
+}
+
 # A skill folder of its own under folder DIR for the Mirror's page: its built page with the text PAGE and one source of
 # the HUD with the text SOURCE, both dated STAMP (touch -t). Prints DIR
 page_checkout() {
@@ -662,6 +670,7 @@ build_race() {
   $2 >/dev/null & second=$!
   wait "$first" && wait "$second" || return 1
   # Assert
+  hud_program
   [ "$(cat "$DW_HOME/builds")" = compile ] && [ "$(cat "$HUD_BIN")" = complete ] || return 1
   touch "$DW_HOME/broken"
   printf 'another checkout\n' > "$HUD_SOURCES"
@@ -678,21 +687,22 @@ else
   fail "concurrent dw build or compiler error$race_failures"
 fi
 
-# Value: protects=issue 223: the build that a session start leaves behind never replaces the HUD's program, and no library
-#   once a HUD runs: they can be an older version's, and its next dw code would build its own program again, about 30 s.
-#   Without a HUD the build replaces the libraries, and a build that a command of the walkthrough itself needs replaces
-#   the program under its own HUD as before;
-#   fails_when=the build puts its program in place, the HUD is looked for only before the build (it takes about 30 s, and
-#   a walkthrough can begin meanwhile) or before a library's download, or no build works while a HUD runs;
+# Value: protects=issues 223, 260: no build replaces the HUD's program of another version, and the build that a session
+#   start leaves behind replaces no library once a HUD runs: they can be an older version's, and its next dw code would
+#   build its own program again, about 30 s. Without a HUD that build replaces the libraries, and so does a build that a
+#   command of the walkthrough itself needs;
+#   fails_when=two versions share a program's place, the HUD is looked for only before the build (it takes about 30 s,
+#   and a walkthrough can begin meanwhile) or before a library's download, or no build works while a HUD runs;
 #   why_new=scripts/plugin-check starts its session with the HUD there already;
 #   seam=dw's own cmd_build and explain_vendor; nohup runs the build in this shell, so that the case can wait for it; a
 #   swiftc and a curl of the case's own, during one of which the HUD's stand-in (a sleep) writes hud.pid;
 #   no_claim=what a start then does with the program that was built (the case beside issue 209's), and a HUD that starts
 #   between the last look and a library's rename
-# The build that "$@" (a dw function) makes over another version's program and library, with the HUD's stand-in coming up
-# during the program WHILE (swiftc, curl or none). Prints what is in place after it: the program, its digest, the library
+# The build that "$@" (a dw function) makes beside another version's program and over its library, with the HUD's
+# stand-in coming up during the program WHILE (swiftc, curl or none). Prints what is there after it: the other version's
+# program, this one's, the library
 build_behind_a_start() {
-  local while_running="$1"
+  local while_running="$1" other="$DW_HOME/bin/0123456789ab/StatusHUD"
   shift
   eval "$(sed -n '/^explain_vendor() ($/,/^)$/p' "$scratch/dwlib")"
   # Read by dw's explain_vendor: the digest of "newer"
@@ -703,13 +713,14 @@ build_behind_a_start() {
   swiftc() { printf newer > "${!#}"; chmod +x "${!#}"; hud_comes_during swiftc; }
   curl() { printf newer > "${!#}"; hud_comes_during curl; }
   # Arrange
-  mkdir -p "$DW_HOME/bin" "$EXPLAIN/vendor"
-  printf older | tee "$HUD_BIN" "$HUD_SOURCES" "$EXPLAIN/vendor/a.js" > /dev/null
-  chmod +x "$HUD_BIN"
+  mkdir -p "${other%/*}" "$EXPLAIN/vendor"
+  printf older | tee "$other" "$other.sources" "$EXPLAIN/vendor/a.js" > /dev/null
+  chmod +x "$other"
   # Act
   "$@" 2> /dev/null
   wait
-  printf '%s %s %s' "$(cat "$HUD_BIN")" "$(grep -qx older "$HUD_SOURCES" && echo older || echo newer)" "$(cat "$EXPLAIN/vendor/a.js")"
+  hud_program
+  printf '%s %s %s' "$(cat "$other")" "$(cat "$HUD_BIN")" "$(cat "$EXPLAIN/vendor/a.js")"
 }
 /bin/sleep 60 &
 hud_stand_in=$!
@@ -723,27 +734,23 @@ DW_HOME="$scratch/ahead-4" in_dw build_behind_a_start swiftc cmd_build
 own_build="$out"
 kill "$hud_stand_in" 2>/dev/null
 wait "$hud_stand_in" 2>/dev/null
-# Assert: the program, its digest, the library
-if [ "$hud_during_build" = "older older older" ] && [ "$hud_during_download" = "older older older" ] &&
-  [ "$no_hud" = "older older newer" ] && [ "$own_build" = "newer newer newer" ]; then
-  pass "the build behind a session start replaces no program, and no library once a HUD runs, and a walkthrough's own build does"
+# Assert
+if [ "$hud_during_build" = "older newer older" ] && [ "$hud_during_download" = "older newer older" ] &&
+  [ "$no_hud" = "older newer newer" ] && [ "$own_build" = "older newer newer" ]; then
+  pass "no build replaces another version's program, and the one behind a session start replaces no library once a HUD runs"
 else
-  fail "a build behind a session start: a HUD that came during the build '$hud_during_build', during a download '$hud_during_download', no HUD '$no_hud', the walkthrough's own build '$own_build'"
+  fail "a build beside another version's program: a HUD that came during the build '$hud_during_build', during a download '$hud_during_download', no HUD '$no_hud', the walkthrough's own build '$own_build'"
 fi
 
 # Written by the coverage audit of /gstack-ship.
-# Value: protects=issue 223: a session start that finds a library missing and this checkout's program current, in place
-#   or built ahead by an earlier session start, downloads the library and compiles nothing;
-#   fails_when=hud_build_ahead no longer looks at the program in place or at the one built ahead, so each such session
-#   start compiles for about 30 s more beside the user's work;
-#   why_new=the rows above all start from another version's program, so a build is due in each;
+# Value: protects=issue 223: a session start that finds a library missing and this checkout's program built downloads the
+#   library and compiles nothing;
+#   fails_when=the build of a session start no longer looks for the program first, so each such session start compiles
+#   for about 30 s beside the user's work;
+#   why_new=the rows above all start without this version's program, so a build is due in each;
 #   seam=dw's own cmd_build and explain_vendor; nohup runs the build in this shell; a swiftc and a curl of the case's own;
 #   no_claim=how often a library goes missing
-# The build a session start leaves behind when the library is missing and the program WHERE (bin or ahead) is current.
-# Prints the compiles (none, or one line each) and the library after it
 build_with_a_current_program() {
-  local program="$HUD_BIN"
-  [ "$1" = bin ] || program="$HUD_AHEAD"
   eval "$(sed -n '/^explain_vendor() ($/,/^)$/p' "$scratch/dwlib")"
   # Read by dw's explain_vendor: the digest of "newer"
   # shellcheck disable=SC2034
@@ -751,71 +758,59 @@ build_with_a_current_program() {
   nohup() { shift 2; cmd_build "$@"; }
   swiftc() { echo compiled >> "$DW_HOME/compiles"; printf newer > "${!#}"; chmod +x "${!#}"; }
   curl() { printf newer > "${!#}"; }
-  # Arrange: no library, and this checkout's program with its digest
-  mkdir -p "$DW_HOME/bin" "$EXPLAIN/vendor"
-  printf current > "$program"
-  chmod +x "$program"
-  hud_sources_digest > "$program.sources"
+  mkdir -p "$EXPLAIN/vendor"
   # Act
   cmd_build --background 2> /dev/null
   wait
   printf '%s %s' "$(cat "$DW_HOME/compiles" 2> /dev/null || echo 'no compile')" "$(cat "$EXPLAIN/vendor/a.js" 2> /dev/null)"
 }
-DW_HOME="$scratch/current-in-place" in_dw build_with_a_current_program bin
-current_in_place="$out"
-DW_HOME="$scratch/current-ahead" in_dw build_with_a_current_program ahead
-current_ahead="$out"
+# Arrange: no library, and this checkout's program
+printf current > "$scratch/current-program"
+place_hud "$scratch/current-program" "$scratch/current-in-place"
+DW_HOME="$scratch/current-in-place" in_dw build_with_a_current_program
 # Assert
-if [ "$current_in_place" = "no compile newer" ] && [ "$current_ahead" = "no compile newer" ]; then
-  pass "a session start that finds a library missing and the program current, in place or built ahead, downloads it and compiles nothing"
+if [ "$out" = "no compile newer" ]; then
+  pass "a session start that finds a library missing and this version's program built downloads the library and compiles nothing"
 else
-  fail "a session start with a library missing: the program current in place '$current_in_place', built ahead '$current_ahead' (expected 'no compile newer')"
+  fail "a session start with a library missing and the program built: '$out' (expected 'no compile newer')"
 fi
 
 # Value: protects=issue 80: a HUD that dw go, a relaunch or dw build builds in front of the user is announced first:
-#   one line on standard error says the program is missing, or does not match its source, before the build's wait of
-#   about 30 s, also when the wait is for another dw's build;
+#   one line on standard error says that this version's is not built, before the build's wait of about 30 s, also when
+#   the wait is for another dw's build of it;
 #   fails_when=the build runs with no line before it, the line comes after the compiler or after the wait for the
 #   build's lock (a dw that waits up to 120 s on another dw's build would say nothing until it ends), the line goes to
-#   standard output (hud=$(hud_binary) would hold it with the path), a current program is announced too (every dw
-#   command would print it), or a session start's build is: one of this checkout's sources is used without a word or a
-#   compiler, one of another checkout's never (issue 223);
+#   standard output (hud=$(hud_binary) would hold it with the path), or a current program is announced too (every dw
+#   command would print it);
 #   seam=hud_build's standard error appended to a file that a swiftc of the case's own appends to as well, so the file
 #   holds both in order, and its standard output in a file of its own; hold_like_another_dw holds the build's lock, with
 #   DW_LOCK_WAIT=0 so the wait gives up at once; no_claim=how long the real build takes
 build_announced() {
   swiftc() { echo "swiftc ran" >> "$DW_HOME/stderr"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
-  # Arrange: what a session start of another checkout built
-  mkdir -p "$DW_HOME/bin"
-  printf 'theirs' > "$HUD_AHEAD"
-  chmod +x "$HUD_AHEAD"
-  printf 'another checkout\n' > "$HUD_AHEAD.sources"
-  # Act: no program yet, then one built from another checkout's sources, then a current one, then another checkout's again
-  # with this one's built by a session start
-  {
-    hud_build && printf 'another checkout\n' > "$HUD_SOURCES" && hud_build && hud_build &&
-      printf 'another checkout\n' > "$HUD_SOURCES" && hud_build_ahead && hud_build
-  } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
+  hud_program
+  # Act: no program yet, then one whose digest is of other sources, then a current one
+  { hud_build && printf 'another checkout\n' > "$HUD_SOURCES" && hud_build && hud_build; } 2>> "$DW_HOME/stderr" > "$DW_HOME/stdout"
 }
 announced="$scratch/build-announced"
 DW_HOME="$announced" in_dw build_announced
 announced_code=$code
 # The same with no program while another dw holds the build's lock
+in_dw hud_sources_digest
 announced_locked="$scratch/build-announced-locked"
-mkdir -p "$announced_locked"
-holder=$(hold_like_another_dw "$announced_locked/build.lock")
+announced_folder="$announced_locked/bin/${out:0:12}"
+mkdir -p "$announced_folder"
+holder=$(hold_like_another_dw "$announced_folder/build.lock")
 DW_LOCK_WAIT=0 DW_HOME="$announced_locked" in_dw build_announced
 kill "$holder" 2>/dev/null || true
 # Assert
-if [ "$announced_code" = 0 ] && [ "$(cat "$announced/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
+if [ "$announced_code" = 0 ] && [ "$(cat "$announced/stderr")" = "dw: this version's HUD is not built yet: building it first (about 30 s)
 swiftc ran
-dw: the HUD's program does not match its source: building it first (about 30 s)
-swiftc ran
+dw: this version's HUD is not built yet: building it first (about 30 s)
 swiftc ran" ] && [ ! -s "$announced/stdout" ] \
-  && [ "$code" = 3 ] && [ "$(cat "$announced_locked/stderr")" = "dw: the HUD's program is missing: building it first (about 30 s)
-dw: $announced_locked is being changed by another dw: nothing changed; run the command again" ] \
+  && [ "$code" = 3 ] && [ "$(cat "$announced_locked/stderr")" = "dw: this version's HUD is not built yet: building it first (about 30 s)
+dw: $announced_folder is being changed by another dw: nothing changed; run the command again" ] \
   && [ ! -s "$announced_locked/stdout" ]; then
-  pass "a HUD that is missing or does not match its source is built after one line on standard error that says so, also while another dw holds the build, and a current one, or one a session start built, is not announced"
+  pass "a HUD that is not built for this version is built after one line on standard error that says so, also while another dw holds the build, and a current one is not announced"
 else
   fail "the line before a HUD build (exit $announced_code, then $code with the lock held): standard error '$(cat "$announced/stderr")' / standard output '$(cat "$announced/stdout")' / with the lock held '$(cat "$announced_locked/stderr")' / '$(cat "$announced_locked/stdout")'"
 fi
@@ -863,12 +858,13 @@ else
   fail "the targets of dw's builds (exit $code): $out; swiftc was asked for: $(tr '\n' ',' < "$scratch/build-target/targets" 2>/dev/null)"
 fi
 
-# Value: protects=issue 178: a HUD program built from one checkout's hud/*.swift is built again by another checkout
-#   whose sources differ, though every file of the other is older than the program; the same sources build once, also
-#   when the next dw runs under another locale;
+# Value: protects=issues 178, 260: checkouts whose hud/*.swift differ have a program each, though every file of one is
+#   older than the other's program, and each is built once however the checkouts take turns; the same sources build once,
+#   also when the next dw runs under another locale;
 #   fails_when=dw takes the program for current by file times (in the Cua VM on 2026-12-19, 34 checks of a new dw passed
 #   against the old HUD), or the digest of the sources follows the locale's order (a UTF-8 locale sorts main.swift among
-#   the M names, C after every capital) and every command builds again;
+#   the M names, C after every capital) and every command builds again, or two versions build over each other's program
+#   (on 2026-12-24 this Mac held 13 versions of this plugin with 10 different HUDs);
 #   why_new=the build cases above make a program stale by its age; seam=SKILL_DIR set to two scratch checkouts, and a
 #   swiftc of the case's own that writes which checkout it built from; no_claim=what the real Swift compiler builds
 # Value (coverage audit of /gstack-ship, the same sources elsewhere): protects=issue 178: a checkout whose hud/*.swift
@@ -893,7 +889,11 @@ build_per_checkout() {
   # The same sources in another folder, every file newer than the program
   SKILL_DIR="$3"
   ( LC_ALL=C; hud_build ) 2>/dev/null || return 1
-  printf '%s|%s' "$(tr '\n' ' ' < "$DW_HOME/builds")" "$(cat "$HUD_BIN")"
+  # Checkout A again, then the program each one has
+  SKILL_DIR="$1"
+  ( LC_ALL=C; hud_build ) 2>/dev/null || return 1
+  printf '%s' "$(tr '\n' ' ' < "$DW_HOME/builds")"
+  for SKILL_DIR in "$@"; do hud_program && printf '|%s' "$(cat "$HUD_BIN")"; done
 }
 checkout_a=$(hud_checkout "$scratch/checkout-a")
 checkout_b=$(hud_checkout "$scratch/checkout-b")
@@ -904,10 +904,10 @@ checkout_b_copy="$scratch/checkout-b-copy"
 mkdir -p "$checkout_b_copy" && cp -R "$checkout_b/hud" "$checkout_b_copy/" && touch -t 203701010000 "$checkout_b_copy"/hud/*.swift
 DW_HOME="$scratch/build-per-checkout" in_dw build_per_checkout "$checkout_a" "$checkout_b" "$checkout_b_copy"
 # Assert
-if [ "$code" = 0 ] && [ "$out" = "checkout-a checkout-b |built from $checkout_b" ]; then
-  pass "dw builds the HUD again for a checkout whose hud/*.swift differ from the ones its program was built from, though every file is older than the program, and builds the same sources once in any locale"
+if [ "$code" = 0 ] && [ "$out" = "checkout-a checkout-b |built from $checkout_a|built from $checkout_b|built from $checkout_b" ]; then
+  pass "checkouts whose hud/*.swift differ have a HUD each, built once however they take turns, and the same sources share one in any locale or folder"
 else
-  fail "the HUD's program across two checkouts (exit $code): '$out', expected 'checkout-a checkout-b |built from $checkout_b'"
+  fail "the HUD's programs of two checkouts that take turns (exit $code): '$out'"
 fi
 
 # Value: protects=issue 178: a program newer than its digest is built again (a dw from before issue 178 built over it
@@ -919,7 +919,7 @@ fi
 build_digest_kept_honest() {
   swiftc() { echo compile >> "$DW_HOME/builds"; printf 'built' > "${!#}"; chmod +x "${!#}"; }
   SKILL_DIR="$1"
-  hud_build 2>/dev/null || return 1
+  hud_build 2>/dev/null && hud_program || return 1
   # Arrange: an older dw builds over the program: a newer program beside the digest of the build before
   printf 'from an older dw' > "$HUD_BIN"
   touch -t 203701010000 "$HUD_BIN"
@@ -940,6 +940,40 @@ else
   fail "a program newer than its digest, and a source changed during the build (exit $code): '$out', expected '3|built|none'"
 fi
 
+# Value: protects=issue 260: hud_binary (dw code, dw click-xy --expect) names the program it built, also when a source
+#   changed while the compiler ran; the folder of a build that failed long ago counts as in use from the build's start;
+#   fails_when=hud_binary takes the digest again after the build and names a folder where nothing is, with status 0, or
+#   another version's dw build takes the folder away under the compiler (hud_programs_tidy);
+#   why_new=build_digest_kept_honest calls hud_build, which names nothing; seam=a scratch checkout, a folder dated 20 days
+#   back, and a swiftc of the case's own that notes the folder's age and changes a source; no_claim=which version of a
+#   file the real compiler reads
+binary_of_an_edited_source() {
+  local folder program
+  SKILL_DIR="$1"
+  hud_program
+  folder="${HUD_BIN%/*}"
+  mkdir -p "$folder" && touch "$folder/build.lock" "$folder/build.log"
+  touch -t "$(date -v-20d +%Y%m%d%H%M)" "$folder"
+  # Another dw's cleaning is on while the build dates the folder: the build waits for it
+  eval "lock_as_dw() $(declare -f hold_lock | tail -n +2)"
+  hold_lock() { [ "$1" != "$DW_HOME/bin/.tidy-lock" ] || touch "$DW_HOME/waits-for-cleaning"; lock_as_dw "$@"; }
+  swiftc() {
+    { [ -e "$DW_HOME/waits-for-cleaning" ] || echo 'no lock'; find "$folder" -maxdepth 0 -mtime +14; } > "$DW_HOME/seen-old"
+    printf '// edited during the build\n' >> "$SKILL_DIR/hud/HUD.swift"
+    printf 'built' > "${!#}"; chmod +x "${!#}"
+  }
+  # Act
+  program=$(hud_binary 2>/dev/null)
+  printf '%s|%s|%s' "$?" "$(cat "$program")" "$(cat "$DW_HOME/seen-old")"
+}
+DW_HOME="$scratch/build-edited-binary" in_dw binary_of_an_edited_source "$(hud_checkout "$scratch/checkout-edited")"
+# Assert
+if [ "$code:$out" = "0:0|built|" ]; then
+  pass "a command that needs the HUD's program gets the one it built, also when a source changed during the build, and no other version's cleaning takes its folder"
+else
+  fail "the program of a command whose build ran beside an edit (exit $code): '$out', expected '0|built|'"
+fi
+
 # Value: protects=issue 178: a build whose digest cannot be written ends with status 3 and names the file;
 #   fails_when=hud_build ends with 0 and leaves no digest, so every later command builds again for about 30 s with no
 #   word of why;
@@ -947,13 +981,13 @@ fi
 #   no_claim=why a real file could not be written
 build_digest_not_written() {
   swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }
-  mkdir -p "$HUD_BIN.sources"
+  hud_program && mkdir -p "$HUD_BIN.sources"
   hud_build
 }
 DW_HOME="$scratch/build-digest-folder" in_dw build_digest_not_written
 # Assert
-if [ "$code" = 3 ] && [[ "$out" == *"$scratch/build-digest-folder/bin/StatusHUD.sources"* ]] \
-  && [ "$(cat "$scratch/build-digest-folder/bin/StatusHUD" 2>/dev/null)" = built ]; then
+if [ "$code" = 3 ] && [[ "$out" == *"$scratch/build-digest-folder/bin/"*"/StatusHUD.sources"* ]] \
+  && [ "$(cat "$scratch"/build-digest-folder/bin/*/StatusHUD 2>/dev/null)" = built ]; then
   pass "a HUD build whose digest cannot be written ends with 3 and names the file"
 else
   fail "a HUD build with a folder where its digest goes (exit $code): $out"
@@ -992,15 +1026,12 @@ digest_unreadable="$code:$out"
 chmod 644 "$unreadable_checkout/hud/HUD.swift"
 DW_HOME="$scratch/build-digest-no-md5" in_dw build_digest_not_taken no-md5
 # Assert
-if [ "$digest_no_hud" = "0:dw: the HUD's program is missing: building it first (about 30 s)
-dw: the digest of $scratch/checkout-without-hud/hud/*.swift could not be taken (md5)
+if [ "$digest_no_hud" = "0:dw: the digest of $scratch/checkout-without-hud/hud/*.swift could not be taken (md5)
 Fix: check that the folder can be read, then run dw build again.
-3|no compiler|bin: " ] && [ "$digest_unreadable" = "0:dw: the HUD's program is missing: building it first (about 30 s)
-md5: HUD.swift: Permission denied
+3|no compiler|bin: " ] && [ "$digest_unreadable" = "0:md5: HUD.swift: Permission denied
 dw: the digest of $unreadable_checkout/hud/*.swift could not be taken (md5)
 Fix: check that the folder can be read, then run dw build again.
-3|no compiler|bin: " ] && [ "$code:$out" = "0:dw: the HUD's program is missing: building it first (about 30 s)
-dw: the digest of $DW_SKILL_DIR/hud/*.swift could not be taken (md5)
+3|no compiler|bin: " ] && [ "$code:$out" = "0:dw: the digest of $DW_SKILL_DIR/hud/*.swift could not be taken (md5)
 Fix: check that the folder can be read, then run dw build again.
 3|no compiler|bin: " ]; then
   pass "a HUD build whose digest cannot be taken, with no hud/ folder, no md5 or a source it cannot read, ends with 3, names the folder and runs no compiler"
@@ -1018,17 +1049,18 @@ build_digest_gone_after() {
   local built
   swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; mv "$SKILL_DIR/hud" "$SKILL_DIR/hud-gone"; }
   SKILL_DIR="$1"
+  hud_program
   # Act
   hud_build
   built=$?
-  printf '%s|bin: %s' "$built" "$(files_but_lock "$DW_HOME/bin" | tr '\n' ' ')"
+  printf '%s|%s|%s' "$built" "$(cat "$HUD_BIN")" "$([ -e "$HUD_SOURCES" ] && echo digest || echo 'no digest')"
 }
 DW_HOME="$scratch/build-digest-gone" in_dw build_digest_gone_after "$(hud_checkout "$scratch/checkout-gone")"
 # Assert
-if [ "$code:$out" = "0:dw: the HUD's program is missing: building it first (about 30 s)
+if [ "$code:$out" = "0:dw: this version's HUD is not built yet: building it first (about 30 s)
 dw: the HUD was built, but the digest of $scratch/checkout-gone/hud/*.swift could not be taken again (md5)
 Fix: check that the folder can be read, then run dw build again.
-3|bin: StatusHUD " ]; then
+3|built|no digest" ]; then
   pass "a HUD build whose digest cannot be taken after the compiler ends with 3, says the HUD was built, names the folder and leaves the program without a digest"
 else
   fail "a HUD build whose hud/ goes while the compiler runs: '$code:$out'"
@@ -1229,26 +1261,109 @@ else
   fail "a folder at the renderer's path (exit $code): '$out'"
 fi
 
-# Value: protects=issues 210, 223: a folder at bin/StatusHUD takes no program inside it, also when a session start built
-#   one: dw build ends with 3 and names the folder, and the program that was built stays for the next start;
-#   fails_when=hud_take_ahead renames that program into the folder and ends with 0, so the launch starts a folder;
-#   why_new=the case above has no program of a session start; seam=a swiftc of the case's own; no_claim=who made the folder
+# Value: protects=issue 210: a folder at the place of the HUD's program takes no program inside it: dw build ends with 3
+#   and names the folder;
+#   fails_when=the build renames its program into the folder and ends with 0, so the launch starts a folder;
+#   why_new=the case above looks at the Handout renderer; seam=a swiftc of the case's own; no_claim=who made the folder
 hud_at_a_folder() {
   swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }
-  mkdir -p "$HUD_BIN"
-  hud_build_ahead
+  hud_program && mkdir -p "$HUD_BIN"
   # Act
   hud_build
-  printf 'build %s|%s|%s' "$?" "$(ls -A "$HUD_BIN")" "$(cat "$HUD_AHEAD")"
+  printf 'build %s|%s|%s' "$?" "$(ls -A "$HUD_BIN")" "$HUD_BIN"
 }
 DW_HOME="$scratch/hud-folder" in_dw hud_at_a_folder
+hud_folder="${out##*|}"
 # Assert
-if [ "$out" = "dw: $scratch/hud-folder/bin/StatusHUD is not a plain file
+if [ -d "$hud_folder" ] && [ "$out" = "dw: this version's HUD is not built yet: building it first (about 30 s)
+dw: $hud_folder is not a plain file
 Fix: remove it, then run dw build again.
-build 3||built" ]; then
-  pass "a folder at the HUD's path takes no program that a session start built: the build names it and ends with 3"
+build 3||$hud_folder" ]; then
+  pass "a folder at the HUD's path takes no program: the build names it and ends with 3"
 else
   fail "a folder at the HUD's path (exit $code): '$out'"
+fi
+
+# Value: protects=issue 260: dw build takes away the programs that started no HUD for 14 days, and leaves the ones that
+#   did, this version's and the one of the HUD that runs however old, and what is no program's folder; it takes away
+#   none while a launch holds its lock; a launch dates its program's folder;
+#   fails_when=the programs of old versions stay for good (2.3 MB each), one is gone that a session of the last 14 days
+#   uses, the HUD on screen loses its program, or a folder that is not dw's goes;
+#   seam=dw's own cmd_build on folders dated by touch; a stand-in for the HUD that runs (this shell's id, named in
+#   hud.pid and hud.sources); hold_like_another_dw as the launch;
+#   no_claim=how long a version is really used
+tidy_programs() {
+  local days name
+  explain_vendor() { :; }
+  swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }
+  hud_build 2>/dev/null; hud_program
+  # Arrange: a program of each age, one of the HUD that runs, and a folder with another name
+  mkdir -p "$DW_HOME/bin"/{aaaaaaaaaa13,aaaaaaaaaa15,bbbbbbbbbbbb,not-a-program}
+  echo "$$" > "$DW_HOME/hud.pid"
+  printf '%s bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' "$$" > "$DW_HOME/hud.sources"
+  for name in "aaaaaaaaaa13 13" "aaaaaaaaaa15 15" "bbbbbbbbbbbb 40" "not-a-program 40" "${HUD_DIGEST:0:12} 40"; do
+    days=${name#* }
+    touch -t "$(date -v-"$days"d +%Y%m%d%H%M)" "$DW_HOME/bin/${name% *}"
+  done
+  # Act
+  cmd_build
+  find "$DW_HOME/bin" -mindepth 1 -maxdepth 1 -type d | while IFS= read -r name; do
+    if [ "$name" = "${HUD_BIN%/*}" ]; then echo own; else echo "${name##*/}"; fi
+  done | sort | tr '\n' ' '
+}
+tidy_home="$scratch/tidy-programs"
+DW_HOME="$tidy_home" in_dw tidy_programs
+tidied="$code|$out"
+tidy_home="$scratch/tidy-during-a-launch"
+mkdir -p "$tidy_home"
+holder=$(hold_like_another_dw "$tidy_home/build.lock")
+DW_HOME="$tidy_home" in_dw tidy_programs
+kill "$holder" 2>/dev/null || true
+# Assert
+if [ "$tidied" = "0|aaaaaaaaaa13 bbbbbbbbbbbb not-a-program own " ] &&
+  [ "$code|$out" = "0|aaaaaaaaaa13 aaaaaaaaaa15 bbbbbbbbbbbb not-a-program own " ]; then
+  pass "dw build takes away the HUDs that no launch used for 14 days, and never this version's, the running one's or any while a HUD is launched"
+else
+  fail "the HUDs left after a dw build: '$tidied'; while a launch holds its lock: '$code|$out'"
+fi
+
+# Value: protects=issue 260: dw act, a window brought forward and the release of modifiers run a program that is there:
+#   this version's when it is built, else the one of the HUD that runs. /reload-plugins in the middle of a walkthrough
+#   brings a dw whose own HUD is not built (scripts/plugin-update builds none while a HUD runs);
+#   fails_when=after /reload-plugins dw act refuses every demonstration until dw go, or a held modifier stays set;
+#   seam=dw's own hud_program_there beside a stand-in for the HUD that runs from the place of another version, from the
+#   one the versions before issue 260 share, and with no line in hud.sources (a source changed while it was built);
+#   no_claim=what an older program can do (act_program_ready asks it)
+program_there() {
+  local row place hud
+  for row in own running before-260 gone; do
+    rm -rf "${DW_HOME:?}"/{bin,hud.pid}
+    HUD_BIN="$DW_HOME/bin/StatusHUD"
+    case "$row" in before-260) place="$DW_HOME/bin" ;; *) place="$DW_HOME/bin/aaaaaaaaaaaa" ;; esac
+    mkdir -p "$place"
+    printf '#!/bin/bash\ntouch "$1/up"\nfor _ in {1..100}; do /bin/sleep 0.1; done\n' > "$place/StatusHUD"
+    chmod +x "$place/StatusHUD"
+    # This version's is built too
+    if [ "$row" = own ]; then swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }; hud_build 2>/dev/null; fi
+    # Its own program by the time it is looked at, or ended: a signal in the moment of its start can be lost
+    rm -f "$DW_HOME/up"
+    "$place/StatusHUD" "$DW_HOME" & hud=$!
+    until [ -e "$DW_HOME/up" ]; do /bin/sleep 0.01; done
+    echo "$hud" > "$DW_HOME/hud.pid"
+    if [ "$row" = gone ]; then kill "$hud"; wait "$hud" 2>/dev/null; fi
+    # Act
+    hud_program_there
+    program="${HUD_BIN#"$DW_HOME/bin/"}"
+    printf '%s: %s|' "$row" "${program/"${HUD_DIGEST:0:12}"/own}"
+    kill "$hud" 2>/dev/null; wait "$hud" 2>/dev/null
+  done
+}
+DW_HOME="$scratch/program-there" in_dw program_there
+# Assert
+if [ "$out" = "own: own/StatusHUD|running: aaaaaaaaaaaa/StatusHUD|before-260: StatusHUD|gone: own/StatusHUD|" ]; then
+  pass "a command that builds nothing runs this version's HUD program when it is built, else the one of the HUD on screen"
+else
+  fail "the program of a command that builds nothing: '$out'"
 fi
 
 # Value: protects=issue 80: a build failure cannot start or resume a Record;
@@ -1272,6 +1387,7 @@ start_with_failed_build() {
   swiftc() { echo 'error: bad source' >&2; return 1; }
   # Stale: the digest beside the program is another checkout's
   prepare_assets() { printf 'another checkout\n' > "$HUD_SOURCES"; }
+  hud_program && mkdir -p "${HUD_BIN%/*}"
   printf '%s\n' '#!/bin/bash' 'touch "$1/launched"' > "$HUD_BIN"
   chmod +x "$HUD_BIN"
   if [ "$1" = changed ]; then hud_sources_digest > "$HUD_SOURCES"; else prepare_assets; fi
@@ -1299,7 +1415,7 @@ for build_case in start resume go changed; do
     [ "$(cat "$build_home/bridge/owner")" = previous ] && [ ! -e "$build_home/session-calls" ]
   fi
   session_status=$?
-  if [ "$session_status" = 0 ] && [ "$code" = 3 ] && [[ "$out" == *'error: bad source'*hud-build.log*Fix:* ]] && [[ "$out" != *hud.log* ]] &&
+  if [ "$session_status" = 0 ] && [ "$code" = 3 ] && [[ "$out" == *'error: bad source'*build.log*Fix:* ]] && [[ "$out" != *hud.log* ]] &&
      [ ! -e "$build_home/launched" ] && [ ! -e "$build_home/record_dir" ] && [ ! -d "$build_home/config/walkthroughs/new" ] &&
      [ "$(cat "$build_home/config/walkthroughs/saved/journal.md")" = saved ]; then
     pass "$build_case: a HUD compiler error exits 3 without opening a Record"
@@ -1349,12 +1465,14 @@ else
 fi
 
 # Exercise a real build lock refusal without waiting 120 seconds.
+in_dw hud_sources_digest
 build_home="$scratch/build-locked"
-mkdir -p "$build_home"
-holder=$(hold_like_another_dw "$build_home/build.lock")
+build_folder="$build_home/bin/${out:0:12}"
+mkdir -p "$build_folder"
+holder=$(hold_like_another_dw "$build_folder/build.lock")
 DW_LOCK_WAIT=0 DW_HOME="$build_home" DW_CONFIG="$build_home/config" in_dw start_with_failed_build start
 kill "$holder" 2>/dev/null || true
-if [ "$code" = 3 ] && [[ "$out" == *"being changed by another dw"* ]] && [ ! -e "$build_home/hud-build.log" ] &&
+if [ "$code" = 3 ] && [[ "$out" == *"being changed by another dw"* ]] && [ ! -e "$build_folder/build.log" ] &&
    [ "$(cat "$build_home/bridge/owner")" = previous ] && [ ! -e "$build_home/session-calls" ]; then
   pass "dw start exits 3 on build.lock contention and keeps the current walkthrough"
 else
@@ -6555,7 +6673,7 @@ relaunch_with_failed_build() {
   need() { :; }
   swiftc() { echo 'error: bad source' >&2; return 1; }
   prepare_assets() { printf 'another checkout\n' > "$HUD_SOURCES"; }
-  mkdir -p "$(dirname "$HUD_BIN")"
+  hud_program && mkdir -p "${HUD_BIN%/*}"
   printf '%s\n' '#!/bin/bash' 'touch "$1/launched"' > "$HUD_BIN"
   chmod +x "$HUD_BIN"
   case "$1" in
@@ -7868,6 +7986,7 @@ press_with_stand_ins() {
     DW_CHECK_KEYS="$scratch/keys" bash -c '
       source "$1"; shift
       HUD_BIN="$1"; shift
+      hud_program_there() { :; }
       hud_alive() { return 0; }
       is_focused() { return 0; }
       gate() { :; }; note_owner() { :; }; ensure_hud() { :; }
@@ -9021,7 +9140,7 @@ esac
 [ ! -x on-move ] || ./on-move "$@"
 echo '{"ok":true}'
 STANDIN
-cat > "$screen_home/bin/StatusHUD" <<'STANDIN'
+cat > "$screen_home/stand-in-hud" <<'STANDIN'
 #!/bin/bash
 # --windows-over, --leave-full-screen, --raise-window and --show-window, answered from windows.json. A window lies over another when it comes before it
 # there and their frames meet
@@ -9064,7 +9183,9 @@ for target in "$@"; do
   esac
 done
 STANDIN
-chmod +x "$screen_home/bin/agent-desktop" "$screen_home/bin/StatusHUD"
+chmod +x "$screen_home/bin/agent-desktop"
+place_hud "$screen_home/stand-in-hud" "$screen_home"
+screen_program="$placed"
 # The user's screen while they wait: a full-screen video of another app is alone on this desktop
 screen_windows() {
   jq -n '[{id: "w-9", app_name: "Video", pid: 9, title: "a film", desk: 2, visible: true, is_focused: true, bounds: {x: 0, y: 0, width: 1728, height: 1117}},
@@ -9139,9 +9260,9 @@ CALLS
 # A HUD's program from before dw act's modes, as after /reload-plugins
 screen_windows
 cp "$screen_home/bridge/request" "$screen_home/bridge/demonstration"
-mv "$screen_home/bin/StatusHUD" "$screen_home/bin/kept"; echo '#!/bin/bash' > "$screen_home/bin/StatusHUD"
+mv "$screen_program" "$screen_home/kept"; echo '#!/bin/bash' > "$screen_program"
 out=$(screen_dw act "注文を見せます" --full w-1 2>&1); code=$?
-mv "$screen_home/bin/kept" "$screen_home/bin/StatusHUD"
+mv "$screen_home/kept" "$screen_program"
 if [ "$code" = 1 ] && [[ "$out" == *"older than this dw: no card was shown. Run dw go"* ]] && [ ! -e "$screen_home/ask.json" ]; then refused_calls=$((refused_calls + 1))
 else fail "dw act with an older HUD's program (exit $code): $out"; fi
 # Asked once more, a window that one list left out is there
@@ -17980,18 +18101,18 @@ rm -rf "$bench_records"
 #   why_new=the digest cases call hud_build and hud_current and never the bench's copy; seam=the bench's own
 #   copy_hud_program, cut out of scripts/dw-bench, on scratch state folders with a stand-in program, then dw's own
 #   hud_current on the bench's folder; no_claim=a build that runs while the bench copies
-# Arrange: the machine's state folder three times: a program with this checkout's digest, with none, with another's
+# Arrange: the machine's state folder four times: a program with this checkout's digest, with none, one of another
+# checkout in its own place, and one in this checkout's place with a digest that is not its
 bench_copy="$scratch/bench-copy"
 mkdir -p "$bench_copy"
 sed -n '/^copy_hud_program() {$/,/^}$/p' scripts/dw-bench > "$bench_copy/copy"
 bench_taken=""
-for machine in this none other; do
-  mkdir -p "$bench_copy/$machine/bin"
-  printf '#!/bin/bash\n' > "$bench_copy/$machine/bin/StatusHUD"
-  chmod +x "$bench_copy/$machine/bin/StatusHUD"
+for machine in this none other foreign; do
+  place_hud /bin/echo "$bench_copy/$machine"
   case "$machine" in
-    this) in_dw hud_sources_digest; printf '%s\n' "$out" > "$bench_copy/$machine/bin/StatusHUD.sources" ;;
-    other) printf 'another checkout\n' > "$bench_copy/$machine/bin/StatusHUD.sources" ;;
+    none) rm "$placed.sources" ;;
+    other) mv "${placed%/*}" "$bench_copy/$machine/bin/0123456789ab" ;;
+    foreign) printf 'another checkout\n' > "$placed.sources" ;;
   esac
   # Act: the bench's copy into a state folder of its own, then what the bench's dw decides there
   (
@@ -18004,7 +18125,7 @@ for machine in this none other; do
   bench_taken="$bench_taken$machine: $([ "$code" = 0 ] && echo taken || echo 'built again')|"
 done
 # Assert
-if [ "$bench_taken" = "this: taken|none: built again|other: built again|" ]; then
+if [ "$bench_taken" = "this: taken|none: built again|other: built again|foreign: built again|" ]; then
   pass "scripts/dw-bench takes the machine's HUD program when its digest is this checkout's, and builds again when the digest is missing or another checkout's"
 else
   fail "the bench's copy of the HUD program: $bench_taken"
@@ -19527,13 +19648,6 @@ for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
 EOF
 chmod +x "$scratch/slow-hud"
 
-# A stand-in for the HUD's program, at PATH, taken for built from this checkout's sources: its digest beside it, as
-# hud_build writes it, so launch_hud builds nothing over it (issue 178)
-built_from_these_sources() {
-  in_dw hud_sources_digest
-  printf '%s\n' "$out" > "$1.sources"
-}
-
 # A launch case that starts a build has lost its stand-in: the real compiler would build the HUD, and launch_hud would
 # start it on this Mac's screen. The build fails at once instead, and the case with it
 no_build() { swiftc() { echo "dw-check: a launch case started a build of the HUD" >&2; return 1; }; }
@@ -19555,10 +19669,10 @@ with_real_sleep() {
 #   is unset first;
 #   no_claim=the HUD's own command (U490 holds CursorOverlayRule) and the real overlay
 # Arrange
-mkdir -p "$DW_HOME/bin" "$scratch/env-hud-bin"
+mkdir -p "$scratch/env-hud-bin"
 printf '#!/bin/bash\nexit 0\n' > "$scratch/env-hud-bin/agent-desktop"
 chmod +x "$scratch/env-hud-bin/agent-desktop"
-cat > "$DW_HOME/bin/StatusHUD" <<'EOF'
+cat > "$scratch/env-hud" <<'EOF'
 #!/bin/bash
 printf '%s\n' "${AGENT_DESKTOP_BIN+set:}${AGENT_DESKTOP_BIN-}" > "$1/hud-env"
 printf '%s\n' "$$" > "$1/hud.pid"
@@ -19566,8 +19680,7 @@ printf '{"name": "Default Layout", "pid": %s, "primary": true, "top": 48}\n' "$$
 printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
 for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
 EOF
-chmod +x "$DW_HOME/bin/StatusHUD"
-built_from_these_sources "$DW_HOME/bin/StatusHUD"
+place_hud "$scratch/env-hud" "$DW_HOME"
 rm -f "$DW_HOME/quit" "$DW_HOME/hud.alive" "$DW_HOME/hud-env"
 unset AGENT_DESKTOP_BIN
 # Act
@@ -19591,12 +19704,10 @@ rm -rf "${DW_HOME:?}/bin" "$DW_HOME/quit" "$DW_HOME/hud.pid" "$DW_HOME/hud.alive
 #   fails_when=launch_hud returns after a fixed 1.2 s, accepts another HUD's hud.alive, keeps stale place.json,
 #   or rebuilds the real HUD over the stand-in;
 #   why_new=issue 22 caught another HUD's hud.alive ending the wait and the stand-in losing to hud/*.swift;
-#   seam=HUD_BIN is the stand-in script above with this checkout's digest (built_from_these_sources); with_real_sleep
+#   seam=HUD_BIN is the stand-in script above with this checkout's digest (place_hud); with_real_sleep
 #   gives real sleep and fails any build;
 #   no_claim=the real HUD's order of writes (hud-acting-check W37)
-mkdir -p "$DW_HOME/bin"
-cp "$scratch/slow-hud" "$DW_HOME/bin/StatusHUD"
-built_from_these_sources "$DW_HOME/bin/StatusHUD"
+place_hud "$scratch/slow-hud" "$DW_HOME"
 printf 'from an earlier HUD\n' > "$DW_HOME/hud.alive"
 printf '{"bar":[10,10,500]}\n' > "$DW_HOME/place.json"
 rm -f "$DW_HOME/quit"
@@ -19654,9 +19765,8 @@ quit_stand_in_hud() {
 #   step runs), quick-hud as the program with this checkout's digest; the HUD's process group read with ps;
 #   no_claim=the real HUD's start, and the step's own end (the prepared step's cases)
 group_home="$scratch/relaunch-group"
-mkdir -p "$group_home/bin" "$group_home/bridge"
-cp "$scratch/quick-hud" "$group_home/bin/StatusHUD"
-DW_HOME="$group_home" built_from_these_sources "$group_home/bin/StatusHUD"
+mkdir -p "$group_home/bridge"
+place_hud "$scratch/quick-hud" "$group_home"
 printf 'sess-group' > "$group_home/bridge/owner"
 cat > "$scratch/relaunch-in-group" <<EOF
 source "$scratch/dwlib"
@@ -19692,16 +19802,15 @@ fi
 #   cmd_start makes after it quit A's HUD and before its launch, runs dw's ensure_hud as a command of session A does;
 #   no_claim=the real HUD's start, and how often a command of A falls in that window
 adopt_home="$scratch/launch-adopt"
-mkdir -p "$adopt_home/bin" "$adopt_home/bridge"
-cat > "$adopt_home/bin/StatusHUD" <<'EOF'
+mkdir -p "$adopt_home/bridge"
+cat > "$scratch/adopt-hud" <<'EOF'
 #!/bin/bash
 printf '%s %s %s\n' "$$" "${DW_CLAUDE_WINDOW:-none}" "${DW_OWNER_PID:-none}" >> "$1/started"
 printf '%s\n' "$$" > "$1/hud.pid"
 printf '%s %s\n' "$(date +%s)" "$$" > "$1/hud.alive"
 for _ in $(seq 1 100); do [ -e "$1/quit" ] && exit 0; sleep 0.2; done
 EOF
-chmod +x "$adopt_home/bin/StatusHUD"
-built_from_these_sources "$adopt_home/bin/StatusHUD"
+place_hud "$scratch/adopt-hud" "$adopt_home"
 adopted_hud() {
   eval "$(sed -n '/^ensure_hud() {$/,/^}$/p' "$scratch/dwlib" | sed '1s/^ensure_hud/dw_ensure_hud/')"
   need() { :; }
@@ -19759,9 +19868,10 @@ launch_built_without_digest() {
 #   program, which sync_mirror_page compares with its own checkout's; a program without a digest (a source changed
 #   while it was built) leaves no hud.sources, and no line an earlier HUD left either;
 #   fails_when=launch_hud writes no hud.sources (no running HUD gets a newer Mirror's page), names another pid or
-#   another digest, or leaves the line of an earlier HUD beside a HUD whose program has no digest;
+#   another digest, leaves the line of an earlier HUD beside a HUD whose program has no digest, or leaves the date of
+#   the program's folder (dw build then takes away a program that is used every day, issue 260);
 #   why_new=the launch cases above look at the heartbeat, hud.pid and layout.json; seam=quick-hud as HUD_BIN with this
-#   checkout's digest (built_from_these_sources) under with_real_sleep, then built by a swiftc of the case's own from a
+#   checkout's digest (place_hud) under with_real_sleep, then built by a swiftc of the case's own from a
 #   scratch checkout (hud_checkout) whose source it changes; no_claim=the real HUD's start (hud-acting-check)
 # Value (pre-landing review of /gstack-ship, a second HUD turned away): protects=issue 192: a launch whose HUD ends
 #   before its first heartbeat, as a second HUD does that the running HUD's claim of the state folder turns away, leaves
@@ -19772,54 +19882,53 @@ launch_built_without_digest() {
 # (A program another checkout's dw puts in place at the launch, and a page another checkout's command copies while the new
 # HUD starts, cannot happen under build.lock: the case of issue 209 after this one holds both)
 launch_sources_home="$scratch/launch-sources"
-mkdir -p "$launch_sources_home/bin"
-cp "$scratch/quick-hud" "$launch_sources_home/bin/StatusHUD"
-built_from_these_sources "$launch_sources_home/bin/StatusHUD"
+place_hud "$scratch/quick-hud" "$launch_sources_home"
+launch_digest=$(cat "$placed.sources")
+# Dated 20 days back, so that the launch's own date shows (issue 260)
+touch -t "$(date -v-20d +%Y%m%d%H%M)" "${placed%/*}"
 printf '1 from an earlier HUD\n' > "$launch_sources_home/hud.sources"
 # Act
 DW_HOME="$launch_sources_home" in_dw with_real_sleep launch_hud
-with_digest="$code|$(cat "$launch_sources_home/hud.sources" 2>/dev/null)"
-expected_with_digest="0|$(cat "$launch_sources_home/hud.pid" 2>/dev/null) $(cat "$launch_sources_home/bin/StatusHUD.sources")"
+with_digest="$code|$(cat "$launch_sources_home/hud.sources" 2>/dev/null)|$(find "${placed%/*}" -maxdepth 0 -mtime -1 | grep -c .)"
+expected_with_digest="0|$(cat "$launch_sources_home/hud.pid" 2>/dev/null) $launch_digest|1"
 quit_stand_in_hud "$launch_sources_home"
 # Arrange: no program yet, a checkout whose source changes during the build, and an earlier HUD's line
 launch_no_digest_home="$scratch/launch-no-digest"
 mkdir -p "$launch_no_digest_home"
-printf '4242 %s\n' "$(cat "$launch_sources_home/bin/StatusHUD.sources")" > "$launch_no_digest_home/hud.sources"
+printf '4242 %s\n' "$launch_digest" > "$launch_no_digest_home/hud.sources"
 # Act
 DW_HOME="$launch_no_digest_home" in_dw launch_built_without_digest "$(hud_checkout "$scratch/launch-checkout")"
-without_digest="$code|$([ -e "$launch_no_digest_home/bin/StatusHUD.sources" ] && echo digest || echo 'no digest')"
+without_digest="$code|$(find "$launch_no_digest_home/bin" -name StatusHUD.sources | grep -q . && echo digest || echo 'no digest')"
 without_digest="$without_digest|$(cat "$launch_no_digest_home/hud.sources" 2>/dev/null || echo 'no hud.sources')"
 without_digest="$without_digest|$([ -s "$launch_no_digest_home/hud.pid" ] && echo started || echo 'not started')"
 quit_stand_in_hud "$launch_no_digest_home"
 # Arrange: a HUD runs as pid 4242 (hud.pid and hud.sources name it), and a second launch's program is turned away at
 # once: it ends without writing hud.pid
 launch_turned_home="$scratch/launch-turned-away"
-mkdir -p "$launch_turned_home/bin"
-printf '#!/bin/bash\nexit 1\n' > "$launch_turned_home/bin/StatusHUD"
-chmod +x "$launch_turned_home/bin/StatusHUD"
-built_from_these_sources "$launch_turned_home/bin/StatusHUD"
+printf '#!/bin/bash\nexit 1\n' > "$scratch/turned-hud"
+place_hud "$scratch/turned-hud" "$launch_turned_home"
 printf '4242\n' > "$launch_turned_home/hud.pid"
-printf '4242 %s\n' "$(cat "$launch_turned_home/bin/StatusHUD.sources")" > "$launch_turned_home/hud.sources"
+printf '4242 %s\n' "$launch_digest" > "$launch_turned_home/hud.sources"
 # Act
 DW_HOME="$launch_turned_home" in_dw with_real_sleep launch_hud
 turned_away="$code|$(cat "$launch_turned_home/hud.sources" 2>/dev/null)"
-expected_turned_away="1|4242 $(cat "$launch_turned_home/bin/StatusHUD.sources")"
+expected_turned_away="1|4242 $launch_digest"
 # Assert
 if [ "$with_digest" = "$expected_with_digest" ] && [ "$without_digest" = "0|no digest|no hud.sources|started" ] \
   && [ "$turned_away" = "$expected_turned_away" ]; then
-  pass "launch_hud keeps the pid of the HUD it started and its program's digest in hud.sources, none for a program without a digest, and the line of the HUD that runs when the new one is turned away before its first heartbeat"
+  pass "launch_hud keeps the pid of the HUD it started and its program's digest in hud.sources and dates the program's folder, none for a program without a digest, and the line of the HUD that runs when the new one is turned away before its first heartbeat"
 else
   fail "hud.sources after a launch: with a digest '$with_digest', expected '$expected_with_digest' | without a digest '$without_digest', expected '0|no digest|no hud.sources|started' | turned away '$turned_away', expected '$expected_turned_away' ($out)"
 fi
 
 # Value: protects=issue 209: the Mirror's page a HUD starts with is the one made for its program: a command of checkout
 #   B that looked while no HUD ran and copies its page after checkout A's HUD started leaves A's page in place; a
-#   program of checkout B put in place between A's hud_build and its launch is built again from A's sources before it
-#   starts, with A's page, and hud.sources names it; a second launch while the first HUD runs starts nothing and
+#   program that a dw of checkout B from before issue 260 puts at the shared place right before A's launch is not the one
+#   that starts, and hud.sources names A's; a second launch while the first HUD runs starts nothing and
 #   changes neither its page nor its heartbeat; each launch puts its other pages and its sounds in place under that lock,
 #   and the second launch puts none;
 #   fails_when=sync_mirror_page copies without the lock a launch holds (B's page reaches A's HUD), launch_hud starts
-#   whatever program is in place after hud_build (B's program with A's page), a launch starts a HUD while one runs, or
+#   the program at the shared place (B's program with A's page), a launch starts a HUD while one runs, or
 #   prepare_assets runs outside the lock (two checkouts render their sounds into one folder, and a digest lands beside
 #   the other one's sounds for good);
 #   seam=two scratch checkouts (page_checkout) with their pages and one Swift source each; stand-in programs that note
@@ -19842,9 +19951,7 @@ mirror_page_race() {
   eval "lock_as_dw() $(declare -f hold_lock | tail -n +2)"
   hold_lock() { [ "$1" != "$DW_HOME/build.lock" ] || [ "$3" = 0 ] || touch "$DW_HOME/launch-waits"; lock_as_dw "$@"; }
   mkdir -p "$DW_HOME/bin" "$DW_HOME/mirror"
-  mirror_lock_program A > "$DW_HOME/bin/StatusHUD"
-  chmod +x "$DW_HOME/bin/StatusHUD"
-  SKILL_DIR="$1" hud_sources_digest > "$DW_HOME/bin/StatusHUD.sources"
+  ( SKILL_DIR="$1"; hud_build 2> /dev/null )
   # Act: B's dw looks while no HUD runs and waits in its copy; A launches meanwhile; B's copy goes on once A's launch
   # is done, or waits for the lock B's look holds
   (
@@ -19861,8 +19968,8 @@ mirror_page_race() {
   printf '%s|%s|%s\n' "$(cat "$DW_HOME/mirror/index.html")" "$(tr '\n' ' ' < "$DW_HOME/started")" \
     "$( [ "$(cut -d' ' -f1 "$DW_HOME/hud.sources" 2>/dev/null)" = "$(cat "$DW_HOME/hud.pid")" ] && echo 'names the HUD' || echo 'names another')"
   quit_stand_in_hud "$DW_HOME"
-  # Arrange: B's program and digest put in place right before A's launch takes build.lock (a look at the program made
-  # before then, as hud_build's in dw go, is out of date by then)
+  # Arrange: B's program and digest put at the place the versions before issue 260 share, right before A's launch takes
+  # build.lock
   rm -f "$DW_HOME/started" "$DW_HOME/hud.sources" "$DW_HOME/quit" "$DW_HOME/mirror/index.html"
   hold_lock() {
     if [ "$1" = "$DW_HOME/build.lock" ] && [ "${3:-}" != 0 ] && [ ! -e "$DW_HOME/b-put-in-place" ]; then
@@ -19888,17 +19995,17 @@ DW_HOME="$scratch/mirror-lock" in_dw mirror_page_race "$mirror_a" "$mirror_b"
 if [ "$code" = 0 ] && [ "$out" = "the page of A|A the page of A |names the HUD
 launch 0|A the page of A |A's digest
 launch 0|1|held held " ]; then
-  pass "a HUD starts with the Mirror's page of its own checkout: another checkout's late copy waits for the launch, another checkout's program put in place after the build is built again, its other pages and sounds are put in place under the same lock, and a second launch starts nothing"
+  pass "a HUD starts with the Mirror's page of its own checkout: another checkout's late copy waits for the launch, another checkout's program at the shared place is not started, its other pages and sounds are put in place under the same lock, and a second launch starts nothing"
 else
   fail "the Mirror's page across checkouts at a launch (exit $code): '$out'"
 fi
 
 # Value: protects=issues 209, 223: a session of a newer version starts with no HUD on screen, and its background build
-#   (about 30 s) goes on while walkthroughs start: dw go of the older version, whose program is in place, starts at once
-#   and keeps its program; dw go of the newer version uses what that build made, whether it comes during the build or
+#   (about 30 s) goes on while walkthroughs start: dw go of the older version, whose program is there, starts at once
+#   and runs its program; dw go of the newer version uses what that build made, whether it comes during the build or
 #   after it, and with the older version's HUD on screen; the compiler runs once in all;
-#   fails_when=the build holds the lock a launch takes (the older start waits up to 30 s), puts its program in place under
-#   that start (which builds its own again, 30 s more), or throws its result away for the HUD on screen (the newer start
+#   fails_when=the build holds the lock a launch takes (the older start waits up to 30 s), replaces the older version's
+#   program (which that start builds again, 30 s more), or throws its result away for the HUD on screen (the newer start
 #   builds it a second time);
 #   why_new=the case of issue 223 behind dw build has a HUD's pid and no start, the ones of issue 209 no build of a
 #   session start; seam=dw's own cmd_build, hud_build and launch_hud, the two steps with which cmd_go comes to its HUD,
@@ -19925,18 +20032,18 @@ starts_beside_a_build() {
   }
   go_from() { ( SKILL_DIR="$scratch/versions/$1"; hud_build && launch_hud own ) >> "$DW_HOME/go.err" 2>&1 || echo "dw go of the $1 version failed" >> "$DW_HOME/started"; }
   until_there() { for _ in $(seq 1 200); do [ -e "$DW_HOME/$1" ] && break; command sleep 0.05; done; }
-  # Arrange: the older version's program is in place, and a session of the newer one starts
-  mkdir -p "$DW_HOME/bin" "$DW_HOME/mirror"
-  mirror_lock_program older > "$HUD_BIN"
-  chmod +x "$HUD_BIN"
-  SKILL_DIR="$scratch/versions/older" hud_sources_digest > "$HUD_SOURCES"
+  # Arrange: the older version's program is there, and a session of the newer one starts
+  mkdir -p "$DW_HOME/mirror"
+  touch "$DW_HOME/may-end"
+  ( SKILL_DIR="$scratch/versions/older"; hud_build 2> /dev/null )
+  rm "$DW_HOME/may-end" "$DW_HOME/compiled"
   ( SKILL_DIR="$scratch/versions/newer"; cmd_build --background )
   until_there compiled
   # Act: dw go of the older version, then of the newer one, during the build or after it
   go_from older
   printf '%s|' "$([ -e "$DW_HOME/build-ended" ] && echo 'waited for the build' || echo 'at once')"
   if [ "$during" = during ]; then ( command sleep 0.5; touch "$DW_HOME/may-end" ) & else touch "$DW_HOME/may-end"; until_there build-ended; fi
-  printf '%s|' "$([ "$(cat "$HUD_SOURCES")" = "$(SKILL_DIR="$scratch/versions/older" hud_sources_digest)" ] && echo 'its own program' || echo 'another program')"
+  printf '%s|' "$([ "$(hud_running_digest)" = "$(SKILL_DIR="$scratch/versions/older" hud_sources_digest)" ] && echo 'its own program' || echo 'another program')"
   go_from newer
   until_there build-ended
   printf '%s|compiled %s' "$(cut -d' ' -f1 "$DW_HOME/started" | tr '\n' ' ')" "$(tr '\n' ' ' < "$DW_HOME/compiled")"
@@ -20001,9 +20108,7 @@ chmod +x "$scratch/dying-hud"
 #   why_new=the case above starts a HUD that lives and beats; launch_hud waited a fixed 1.2 s before;
 #   seam=HUD_BIN is the stand-in script above with this checkout's digest; with_real_sleep gives real sleep;
 #   no_claim=why a real HUD ends
-mkdir -p "$DW_HOME/bin"
-cp "$scratch/dying-hud" "$DW_HOME/bin/StatusHUD"
-built_from_these_sources "$DW_HOME/bin/StatusHUD"
+place_hud "$scratch/dying-hud" "$DW_HOME"
 rm -f "$DW_HOME/hud.alive" "$DW_HOME/hud.pid" "$DW_HOME/quit"
 launch_began=$(date +%s)
 # Act
@@ -20040,9 +20145,7 @@ with_counted_sleep() {
 #   fails_when=launch_hud falls back to hud_alive after 50 ticks, or cmd_start ignores launch_hud's exit status;
 #   why_new=issue 22 (and CodeRabbit on #23) caught launch_hud returning 0 and cmd_start printing running;
 #   seam=HUD_BIN is hanging-hud with this checkout's digest; with_counted_sleep counts the 0.05 s ticks
-mkdir -p "$DW_HOME/bin"
-cp "$scratch/hanging-hud" "$DW_HOME/bin/StatusHUD"
-built_from_these_sources "$DW_HOME/bin/StatusHUD"
+place_hud "$scratch/hanging-hud" "$DW_HOME"
 rm -f "$DW_HOME/hud.alive" "$DW_HOME/hud.pid" "$DW_HOME/quit"
 : > "$scratch/launch-sleeps"
 # Act 1: launch_hud directly
@@ -23336,7 +23439,7 @@ dw-bench: not run: a walkthrough's HUD runs (pid $$): end it first (scripts/dw e
   fi
 fi
 
-# Value: protects=issue 205: dw-bench's HUD ($DW_HOME/bin/StatusHUD, a process named StatusHUD) holds the bench's lock
+# Value: protects=issue 205: dw-bench's HUD (a process named StatusHUD) holds the bench's lock
 #   with it, and a GUI check started then stops for the lock as beside any holder (the lock's wait at 0 s):
 #   hud-preview-pointer-check and hud-mirror-pointer-check with 3 and N5, hud-typing-bench with 3 ("not measured") and
 #   dw-bench with 2 ("not run"), each naming dw-bench; a StatusHUD process that holds no lock (as a HUD a killed check
