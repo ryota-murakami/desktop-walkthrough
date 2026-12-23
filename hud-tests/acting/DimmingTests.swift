@@ -392,11 +392,13 @@ extension ActingCheck {
             let goal = dimming.goal
             finishFade()
             expect.equal([goal, dimming.goal], [0, 0], "wanted right after the switch went off, and later")
+            let sliderWhileOff = slider("explain.dimmingDepth")?.isEnabled
             pageCard("page-1-off")
             expect.equal(dimmingShows(), false, "Dimming for a card that comes with the switch off")
             settings.set("explain.dimming", 1)
             hud.applySetting("explain.dimming")
             expect.equal(dimming.goal, 1, "wanted right after the switch went on, with no refresh between")
+            expect.equal([sliderWhileOff, slider("explain.dimmingDepth")?.isEnabled], [false, true], "the slider of 暗さ: with the switch off, on again")
             settings.set("explain.dimmingDepth", 0.8)
             hud.applySetting("explain.dimmingDepth")
             expect.near(Double(dimming.shape.fillColor?.alpha ?? 0), 0.8, within: 0.001, "the layer's darkness")
