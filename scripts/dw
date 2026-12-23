@@ -3763,22 +3763,27 @@ dock_click() {
 # Bring the process of window w-N to the front with that window, chosen in the process's own Window menu, which also goes
 # to its desktop and takes it out of the Dock. Why before anything else: it takes a tenth of a second, and the Dock knows
 # an app by its name alone: the user's Chrome beside the demonstration's is a second process with the same name. Fails
-# when the menu does not name the window: none has its title, or two have. Called by bring_front and arrange_screen
+# when the menu does not name the window: none has its title, or two have. WINDOW: its entry of a list just read, which
+# saves reading another. Called by bring_front and arrange_screen
 show_window() {
-  local window
+  local window="${2:-}"
   # A program built before this mode would take the flag for no state folder and start a second HUD
   grep -qF -- '--show-window' "$HUD_BIN" 2>/dev/null || return 1
-  window=$(windows_json | jq -ce --arg t "$1" 'first(.[] | select(.id == $t))') || return 1
+  [ -n "$window" ] || window=$(windows_json | jq -ce --arg t "$1" 'first(.[] | select(.id == $t))') || return 1
   yield_to_user
   "$HUD_BIN" --show-window "$(jq -r .pid <<< "$window")" "$(jq -r '.title // ""' <<< "$window")" >/dev/null 2>&1
 }
 
 cmd_front() {
-  local target="${1:?usage: dw front <w-ID|App> [App]}" FRONT=""
+  local target="${1:?usage: dw front <w-ID|App> [App]}" focused
   gate; mark_action
-  bring_front "$@"
+  bring_front "$target" "${2:-}"
+  # Query the focused window BEFORE the final yield so a user who types or stops during focused_brief
+  # still gets 75 or 130 instead of a misleading 0
+  focused=$(focused_brief)
+  yield_to_user
   fit_window "$target" focused
-  echo "front: $FRONT"
+  echo "front: $focused"
 }
 
 # Ask agent-desktop to raise window w-N and give it the focus, for 1.5 s at most. It raises the window at once and then
@@ -3798,16 +3803,16 @@ focus_by_id() {
   return 0
 }
 
-# Give window or app TARGET the focus, also from another desktop, from behind a full-screen app and out of the Dock, and
-# put "<w-ID> <app>" of the window in front into the caller's FRONT. Ends the command when it does not come. It keeps the
-# window's frame: dw front fits it afterwards, dw act places it. Called by cmd_front and arrange_screen
+# Give window or app TARGET the focus, also from another desktop, from behind a full-screen app and out of the Dock. Ends
+# the command when it does not come. It keeps the window's frame: dw front fits it afterwards, dw act places it. APP: the
+# name in the Dock, looked up when it is empty. WINDOW: as for show_window. Called by cmd_front and arrange_screen
 bring_front() {
-  local target="$1" app="${2:-}" i front="" focused=""
+  local target="$1" app="${2:-}" window="${3:-}" i front="" focused=""
   # Each step below that takes the focus gives way first: the user may have begun to type meanwhile
   if [[ "$target" == w-* ]]; then
     yield_to_user
     # Its own process first: from any desktop and out of the Dock, in a tenth of a second
-    if show_window "$target" && is_focused "$target"; then front=1; fi
+    if show_window "$target" "$window" && is_focused "$target"; then front=1; fi
     if [ -z "$front" ]; then
       yield_to_user
       focus_by_id "$target"
@@ -3838,14 +3843,10 @@ bring_front() {
     }
     for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; yield_to_user; if is_focused "$target"; then front=1; break; fi; done
   fi
-  # Query the focused window BEFORE the final yield so a user who types or stops during focused_brief
-  # still gets 75 or 130 instead of a misleading 0 or 1
-  focused=$(focused_brief)
+  # Before the final yield, as in cmd_front
+  [ -n "$front" ] || focused=$(focused_brief)
   yield_to_user
   [ -n "$front" ] || die "could not bring $target to the front (focused: $focused)"
-  # Read by cmd_front
-  # shellcheck disable=SC2034
-  FRONT="$focused"
 }
 
 # Parse the trailing "--in <target>" shared by press and click-xy, and verify focus
@@ -4253,7 +4254,7 @@ cmd_stage() {
 # Prints what the agent needs for its first action; ends its shell when the screen does not come. Called by
 # ready_demonstration, which runs it in a shell of its own
 arrange_screen() {
-  local now id left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles ACT_FRAMES="" FRONT=""
+  local now id left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles window ACT_FRAMES=""
   # Typing, Stop, and a window closed while the card was open: before the first window moves
   yield_to_user
   now=$(act_windows_open "nothing was moved") || exit 1
@@ -4263,10 +4264,10 @@ arrange_screen() {
   [ "$left" = "$ACT_WINDOWS" ] || right="${ACT_WINDOWS#* }"
   # The left one last: it keeps the keyboard for the first action
   for id in $right $left; do
-    bring_front "$id"
-    yield_to_user
+    window=$(jq -c --arg id "$id" '.[] | select(.id == $id)' <<< "$now")
+    bring_front "$id" "" "$window"
     # The user may have watched something in this very window: in full screen it takes no frame
-    "$HUD_BIN" --leave-full-screen "$id" "$(jq -r --arg id "$id" '.[] | select(.id == $id).pid' <<< "$now")" >/dev/null ||
+    "$HUD_BIN" --leave-full-screen "$id" "$(jq -r .pid <<< "$window")" >/dev/null ||
       die "$id stays in full screen"
   done
   # The left one took the user to its desktop. No command moves a window of an app to another one
