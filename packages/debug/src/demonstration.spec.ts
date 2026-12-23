@@ -42,6 +42,8 @@ function approve(id: string): void {
   const request = `${process.pid}/walkthrough/turn/0/act-${id}`
   fs.writeFileSync(path.join(bridge, 'demonstration'), request)
   fs.writeFileSync(path.join(bridge, 'demonstration-shown'), request)
+  // dw act arranged the screen: the other commands may act
+  fs.writeFileSync(path.join(bridge, 'demonstration-ready'), request)
 }
 
 beforeEach(async () => {

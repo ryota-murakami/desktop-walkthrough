@@ -19,7 +19,7 @@ A Walkthrough of one pull request: the agent uses the app, and beside it the use
 _Avoid_: PR tour, diff review (nobody approves a file in it)
 
 **Demonstration**:
-The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act` and ends with `dw act --end`, an interruption, a wait or the end of the turn.
+The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act`, which then brings the windows it names to the front before the agent acts, and ends with `dw act --end`, an interruption, a wait or the end of the turn.
 
 **Prepared step**:
 A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the reading card that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card. On a card the user took to Playground a page still starts; a Note or a Pause waits until the agent has checked the setup.

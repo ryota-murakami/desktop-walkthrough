@@ -7,7 +7,7 @@ For when the user asks about the HUD, when something on it is missing or out of 
 | Surface | It says | You drive it with | The user can |
 | --- | --- | --- | --- |
 | Status bar | what you are doing right now, in one line | The Prompt card's question takes priority over narration. Otherwise the latest `$DW step` or `$DW say` shows for 120 seconds, then the section flow replaces it if present. Without a flow the sentence stays with its age mark | drag it, resize it, put it under the menu bar with Default Layout (settings → Layout) and take it out again with `解除（前の配置に戻す）` in the same menu |
-| End of the bar and screen border | whose turn the Mac is (see below) | `$DW act "<what to show>"` and `$DW act --end` | press stop |
+| End of the bar and screen border | whose turn the Mac is (see below) | `$DW act "<what to show>"` with the screen it needs (see below), and `$DW act --end` | press stop |
 | Explainer panel | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` | page back, zoom, copy selection (Command-C), mark blocks read, raise via book button; select a text, or drag over a part of a diagram, and press Explain beside it |
 | Stacked page (an Explainer page) | what the user selected on a page, explained: it lies over the page they read and begins with 選んだ所. Until it comes, the button and the panel's foot say `送信中…`, then `説明を書いています…` | `$DW explain - --over <page>.<selection>`, as the message names it | close it with `‹ … に戻る` or the panel's cross and be where they were; select something on it and press Explain again; open it again from the list (`↳`) |
 | Diff page (an Explainer page) | one action of a Diff Walkthrough: how many of the pull request's files were shown, what the action does, its files, and the diff of one of them, up to 400 lines. The files come out by the clock; a page opened later shows its end | `$DW diff show <n>` | press a file that is out to see its diff again (the count goes on), open the file by its path, open the Diff on GitHub |
@@ -51,7 +51,11 @@ Only the status bar and screen border show on every Space; other surfaces stay o
 
 ## Whose turn the Mac is
 
-The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `Claude using Mac` beside 停止 and a blue border surrounds the screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start. `dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
+The user gives one demonstration to the agent with 実演を始める on the Prompt card of `dw act`. The bar shows `Claude using Mac` beside 停止 and a blue border surrounds the screen. A compact blue mark stands in on a narrow bar or under the notch. If the HUD cannot show the controls and the border, the demonstration cannot start.
+
+`dw act` names the screen the first action needs: `--left <w-ID> --right <w-ID>`, `--left <w-ID> --right explainer` (`explainer:25` for a width in percent, else 50), `--full <w-ID>`, or `--as-is "<reason>"`. It shows no card for a window that is not open. After the press, once the border shows, it brings the named windows to the front from behind another app, another desktop, a full screen of their own or the Dock, places them between the bar and the Dock and asks macOS which window takes a click all over each of them. Commands that act are refused until then. When a window does not come, keeps another size, or stays under another app's window, the demonstration ends with status 1 and the reason. Two windows on two desktops cannot stand side by side. The HUD's own surfaces over a window (the Mirror, a Note, an Explainer set to 常に手前) are the user's and are not told. The left window has the keyboard. A `note:` line names what else floats over a window all the same, and a window whose title is another one than when the card came. The windows stay there when the demonstration ends. Outside a demonstration `dw` brings no app to the front.
+
+`dw act --end`, a wait, hiding the HUD, Stop, a new message, typing, a turn change or 30 seconds without an action gives the Mac back. 解除 clears Stop only.
 
 The user can make the border's light stronger with `光の強さ` (settings → ステータスバー, 1 to 5, 1 as installed). Outside a demonstration the border shows as a sample while they move it or `枠の線の太さ`, and 2 seconds after. You do not have the Mac then: the bar shows no `Claude using Mac` and no 停止.
 
@@ -77,11 +81,11 @@ Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the op
 
 ## Layouts
 
-In Default Layout the bar stays under the menu bar. During a demonstration, `$DW stage` and `$DW layout` place windows between the bar and the Dock.
+In Default Layout the bar stays under the menu bar. `$DW act` places the windows it names between the bar and the Dock when a demonstration starts, and `$DW stage` and `$DW layout` place them anew during one.
 
 During a demonstration, `$DW front`, `$DW term open`, `$DW term run`, `$DW code`, `$DW note --code` and `$DW debug attach` fit the window they show between the bar and the Dock on that display. Windows already clear of both edges keep their frames. 解除 stops this adjustment and leaves app windows where they are.
 
-The user turns Default Layout off with settings → Layout → `解除（前の配置に戻す）`: the bar, the Explainer, the Mirror and a Prompt card they placed go back where they were before the layout was applied, the bar says `Default Layout を解除しました（設定 → Layout）`, and `$DW stage` and `$DW layout` use the whole screen again. Surfaces without a saved frame move to their defaults at the same time. If the bar says `前の配置に戻せませんでした`, fix the named file and choose 解除 again. The menu keeps it enabled until the retry succeeds.
+The user turns Default Layout off with settings → Layout → `解除（前の配置に戻す）`: the bar, the Explainer, the Mirror and a Prompt card they placed go back where they were before the layout was applied, the bar says `Default Layout を解除しました（設定 → Layout）`, and `$DW act`, `$DW stage` and `$DW layout` use the whole screen again. Surfaces without a saved frame move to their defaults at the same time. If the bar says `前の配置に戻せませんでした`, fix the named file and choose 解除 again. The menu keeps it enabled until the retry succeeds.
 
 <!-- navigation: generated -->
 ## Navigation

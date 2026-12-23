@@ -306,8 +306,10 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
   const waiting = [
     'dw ask "Ready & willing?"',
     'command "$DW" "wait-user" --read "Read"',
-    'true && bash scripts/dw act "Show the file"',
-    "bash -c 'dw act \"Open the editor\"'",
+    'true && bash scripts/dw act "Show the file" --full w-12',
+    'dw act --left w-12 --right explainer "Show the file"',
+    'dw act "Close the window" --as-is "--end of the chapter"',
+    "bash -c 'dw act \"Open the editor\" --as-is \"the editor is closed\"'",
     'dw ask later & dw wait-user now',
     'dw ask now; echo ready &',
     'dw ask "Ready?" 2>&1',
@@ -317,13 +319,17 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
     "dw note --title 'try dw wait-user' note.md",
     'printf "%s" "dw act" "Open the editor"',
     'dw act "--end"',
-    'dw act ""',
-    'dw act too many words',
+    'dw act "" --full w-12',
+    'dw act too many words --full w-12',
+    'dw act "Show the file"',
+    'dw act "Show the file" --left w-12',
+    'dw act "Show the file" --full w-12 --as-is "both"',
+    'dw act "Show the file" --full',
     'bash scripts/dw say "Use dw act next"',
     'dw say done # dw ask later',
     'dw ask later & echo ready',
     'dw ask later && echo ready &',
-    'bash -c "dw act demo" &',
+    'bash -c "dw act demo --full w-12" &',
     "bash -c 'dw ask later &'",
     'echo "$(dw ask later)" &',
     'true && dw wait-user later | cat &',
@@ -351,11 +357,11 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "echo 'dw ask Ready' | bash",
     "echo 'dw ask Ready' | # continue\n\n  bash",
     "cat <<'EOF' |\ndw ask Ready\nEOF\nbash -s",
-    "cat <<'EOF' | sh\ndw act 'Open file'\nEOF",
+    "cat <<'EOF' | sh\ndw act 'Open file' --full w-12\nEOF",
     "bash <<< 'scripts/dw ask Ready'",
     "env bash -s 0<<<'scripts/dw wait-user Ready'",
     "bash <<'EOF' <<< 'scripts/dw ask Ready'\necho done\nEOF",
-    "<<<'dw act Demo' bash",
+    "<<<'dw act Demo --full w-12' bash",
     "printf '%s\\n' 'scripts/dw ask Ready' | bash",
     'printf "%s\\n" "echo now" "dw ask Ready" | sh',
     "printf '%s' 'scripts/dw ' 'ask Ready' | bash",
@@ -422,7 +428,7 @@ test('background conditionals and here-document substitutions leave the Answer o
     'cat <<EOF\n$(dw ask Ready)\nEOF',
     'cat <<EOF\n$(dw ask Ready)\nEOF\necho done &',
     'dw ask Ready &>file',
-    'dw act Demo&>>file',
+    'dw act Demo --full w-12&>>file',
     'dw ask Ready; if true; then echo x; fi &',
   ]
   const working = [
@@ -6686,7 +6692,7 @@ test('the Answer includes replies through narration and background waits and end
   await $.tool.run({ tool: 'Bash', command: 'dw ask Later', run_in_background: true } as never)
   await $.tool.run({ tool: 'Bash', command: 'dw wait-user Later &' } as never)
   await askModel($, 'run', 1, ['hooks/commands.ts'])
-  await $.tool.run({ tool: 'Bash', command: '"$DW" act "Show the file"' } as never)
+  await $.tool.run({ tool: 'Bash', command: '"$DW" act "Show the file" --full w-12' } as never)
   await askModel($, 'run', 2, ['After approval'])
   await h.clock.advance(200)
 

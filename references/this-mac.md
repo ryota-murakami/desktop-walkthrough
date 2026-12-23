@@ -70,7 +70,7 @@ The skill is used on one machine by one person, so what was learned about that m
 
 - Send no request to another port of the IDE: a POST to its embedded browser's port ended that browser until the IDE was restarted.
 - A dialog "Another Browser Process Is Already Running" stops the start of a page session, and the IDE's MCP server answers nothing until it is closed: a Chrome the IDE opened earlier is still there. `dw debug attach` and `dw debug end` close that Chrome themselves; when the dialog shows all the same, close it and that Chrome.
-- The "Confirm Command Execution" dialog shows on PhpStorm's own desktop, and is in the accessibility tree only while PhpStorm is on the current desktop and not hidden: `dw front <its window>` before `attach`, so the user sees it. It is the user's to answer.
+- The "Confirm Command Execution" dialog shows on PhpStorm's own desktop, and is in the accessibility tree only while PhpStorm is on the current desktop and not hidden: `dw act "…" --full <its window>` before `attach`, so the user sees it. It is the user's to answer.
 - `screencapture -x -o -l <n>` pictures the window whose agent-desktop id is `w-<n>`, whatever lies over it (the id is the window's CGWindowID); for an id that is no window it writes no file.
 - For a project in a running PhpStorm, use File → Open in a demonstration.
 - Right after a move, PhpStorm drops a resize: a second resize takes.
