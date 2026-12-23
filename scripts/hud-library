@@ -7,13 +7,12 @@
 # builds the HUD with (HUD_SWIFTC_FLAGS in scripts/dw). A check's sources say `@testable import StatusHUD` and compile
 # in a few seconds, unoptimised. Those checks and scripts/dw-check call it.
 #
-# Usage: scripts/hud-library -o <program> [--tree <checkout>] [-D <name>]... <source>...
-#          -o <program>       the program to build from the sources. hud/main.swift is no part of it: one of the
-#                             sources is its main.swift
+# Usage: scripts/hud-library -o <program> [--tree <checkout>] <name>
+#          <name>             what to build: acting, preview, preview-pointer, mirror-pointer or typing-bench, the program
+#                             of that check (hud-tests/<name>); or StatusHUD, the HUD itself as dw builds it: all of
+#                             hud/*.swift in one program, and no library
+#          -o <program>       the file to write
 #          --tree <checkout>  the HUD of this checkout (default: the one of this script), with this script's flags
-#          -D <name>          a condition the sources are compiled with (#if <name>)
-#        scripts/hud-library -o <program> --whole
-#                             StatusHUD itself as dw builds it: all of hud/*.swift in one program, and no library
 #        scripts/hud-library -h | --help   this text
 #
 # HUD_LIBRARY=<folder> keeps the library there for the next call; without it the library stands beside the program, in
@@ -30,29 +29,22 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 wrong() { echo "hud-library: $1" >&2; usage >&2; exit 2; }
 failed() { echo "hud-library: $1" >&2; exit 1; }
 
-program=""; tree=""; whole=""; defines=(); sources=()
+program=""; tree=""; name=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -o|--tree|-D)
+    -o|--tree)
       [ "$#" -ge 2 ] || wrong "$1 takes a value"
-      case "$1" in
-        -o) program="$2" ;;
-        --tree) tree="$2" ;;
-        -D) defines+=(-D "$2") ;;
-      esac
+      if [ "$1" = -o ]; then program="$2"; else tree="$2"; fi
       shift 2 ;;
-    --whole) whole=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    -*) wrong "unknown argument: $1" ;;
-    *) sources+=("$1"); shift ;;
+    acting|preview|preview-pointer|mirror-pointer|typing-bench|StatusHUD)
+      [ -z "$name" ] || wrong "one name at a time: $name, $1"
+      name="$1"; shift ;;
+    *) wrong "unknown argument: $1" ;;
   esac
 done
 [ -n "$program" ] || wrong "-o <program> is missing"
-if [ -n "$whole" ]; then
-  [ "${#sources[@]}" = 0 ] || wrong "--whole builds hud/*.swift and takes no source"
-else
-  [ "${#sources[@]}" != 0 ] || wrong "no source: name the check's *.swift files"
-fi
+[ -n "$name" ] || wrong "no name: say what to build"
 
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 hud="${tree:-$here}/hud"
@@ -62,7 +54,19 @@ eval "$(sed -n -e '/^HUD_SWIFTC_FLAGS=(.*)$/p' -e '/^swift_sources_digest() ($/,
 [ -n "${HUD_SWIFTC_FLAGS[*]:-}" ] && [ "$(type -t swift_sources_digest)" = function ] \
   || failed "scripts/dw has no line HUD_SWIFTC_FLAGS=(…) or no swift_sources_digest"
 
-if [ -n "$whole" ]; then exec swiftc "${HUD_SWIFTC_FLAGS[@]}" "$hud"/*.swift -o "$program"; fi
+if [ "$name" = StatusHUD ]; then exec swiftc "${HUD_SWIFTC_FLAGS[@]}" "$hud"/*.swift -o "$program"; fi
+
+# The check's own sources, and the conditions they are compiled with (#if)
+tests="$here/hud-tests"
+defines=()
+case "$name" in
+  acting|preview) sources=("$tests"/support/*.swift "$tests/$name"/*.swift) ;;
+  preview-pointer|mirror-pointer) sources=("$tests/support/Report.swift" "$tests/$name"/*.swift) ;;
+  typing-bench)
+    sources=("$tests/mirror-pointer/Driver.swift" "$tests/$name"/*.swift)
+    # A HUD from before issue 98 has no Input box of its own (--tree)
+    if [ -f "$hud/InputBox.swift" ]; then defines=(-D NATIVE_INPUT_BOX); fi ;;
+esac
 
 library_flags=("${HUD_SWIFTC_FLAGS[@]}" -enable-testing -parse-as-library -module-name StatusHUD)
 # What the library is built from, as one word; nothing when a part of it cannot be read
@@ -100,6 +104,6 @@ if [ ! -d "$library" ]; then
   exec 18>&-
 fi
 
-# The check's own sources, unoptimised: the HUD they look at is the optimised library
-exec swiftc "${HUD_SWIFTC_FLAGS[@]/#-O/-Onone}" ${defines[@]+"${defines[@]}"} -module-name Check -I "$library" "${sources[@]}" \
+# The check's own sources, unoptimised (the last flag of the two counts): the HUD they look at is the optimised library
+exec swiftc "${HUD_SWIFTC_FLAGS[@]}" -Onone ${defines[@]+"${defines[@]}"} -module-name Check -I "$library" "${sources[@]}" \
   "$library/libStatusHUD.a" -o "$program"

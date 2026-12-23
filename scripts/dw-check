@@ -14,17 +14,19 @@
 # of another one: what several need stands above the first section. A section that takes more than about a minute holds
 # up the run: cut it in two.
 #
-# Usage: scripts/dw-check [--strict] [--only <text>]
+# Usage: scripts/dw-check [--strict] [--only <text> | --shard <K>/<N>]
 #          --strict        exit 3 when any case was not checked and no case failed (by default a case this
 #                          machine cannot set up is said to be not checked, counted in the last line, and
 #                          does not fail the run)
 #          --only <text>   run the section whose heading is <text>, else those whose heading holds it: a
 #                          single one prints each line as it comes
+#          --shard <K>/<N> run the sections of the Kth of N shards: the Kth section and each Nth one after it. CI runs
+#                          the N shards on a Mac each
 #        scripts/dw-check -h | --help  this text
 #
 # Exit: 0 every case passed (or, without --strict, no case failed)
 #       1 at least one case failed, or setup failed
-#       2 an unknown argument, or no section whose heading holds the text of --only
+#       2 an unknown argument, no section whose heading holds the text of --only, or a --shard that is none
 #       3 with --strict, at least one case was not checked and no case failed
 set -u
 # The header comment above is the usage text. It is read before the folder changes below: the script
@@ -32,6 +34,7 @@ set -u
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 strict=0
 only=""
+shard=""
 # Every argument is read before anything runs: a mistyped one after --strict stops the run too
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -40,9 +43,15 @@ while [ "$#" -gt 0 ]; do
       [ -n "${2:-}" ] || { echo "dw-check: --only takes a part of a section's heading" >&2; usage >&2; exit 2; }
       only="$2"
       shift ;;
+    --shard)
+      [ -n "${2:-}" ] || { echo "dw-check: --shard takes K/N, the Kth of N shards" >&2; usage >&2; exit 2; }
+      # scripts/sections reads it
+      # shellcheck disable=SC2034
+      shard="$2"
+      shift ;;
     -h|--help) usage; exit 0 ;;
     # A usage error names what it did not understand, on standard error, before the usage text
-    *) echo "dw-check: unknown argument: $1 (it takes --strict, --only and -h)" >&2; usage >&2; exit 2 ;;
+    *) echo "dw-check: unknown argument: $1 (it takes --strict, --only, --shard and -h)" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
@@ -60,6 +69,9 @@ sections_script=scripts/dw-check
 # shellcheck source=scripts/sections
 source scripts/sections
 sections_begin
+# The sections of a whole run that build a GUI check's program build the HUD's library once, in the folder of the run
+# (scripts/hud-library); a section that runs alone builds its own
+if [ -n "$sections_shared" ]; then export HUD_LIBRARY="${HUD_LIBRARY:-$sections_shared/hud-library}"; fi
 
 # Every path below is made under it: without one the run stops before anything is written
 if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
@@ -14277,7 +14289,8 @@ explain_code_cases_search() {
   fresh_state
   dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
   said=""
-  for form in "0.5 20 grep-hangs" "0.5 20 config-hangs" "60 1 grep-hangs"; do
+  # The limits leave a busy runner the time to start the stand-in, which answers after 20 s all the same
+  for form in "3 60 grep-hangs" "3 60 config-hangs" "60 3 grep-hangs"; do
     read -r wait budget form <<< "$form"
     : > "$cw/found"
     DW_CODE_NAMES_WAIT="$wait" DW_CODE_BUDGET="$budget" DW_CODE_GIT_WAIT=60 DW_CHECK_GIT_MODE="$form" dw_in "$ws/app" hud_shows_notes cmd_note "$cw/rows.md"
@@ -21818,11 +21831,11 @@ preview_pointer_code=$?
 if [ "$check_code" = 2 ] && [ ! -s "$scratch/arguments/check.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/check.err")" = "check: unknown argument: --screne (it takes --screen, --strict and -h)" ] \
   && [ "$dw_check_code" = 2 ] && [ ! -s "$scratch/arguments/dw-check.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/dw-check.err")" = "dw-check: unknown argument: --screne (it takes --strict, --only and -h)" ] \
+  && [ "$(head -n 1 "$scratch/arguments/dw-check.err")" = "dw-check: unknown argument: --screne (it takes --strict, --only, --shard and -h)" ] \
   && [ "$unit_code" = 2 ] && [ ! -s "$scratch/arguments/unit.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/unit.err")" = "hud-unit: unknown argument: --screne (it takes --write-navigation; -h prints this text)" ] \
   && [ "$acting_code" = 2 ] && [ ! -s "$scratch/arguments/acting.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --phase navigation, --no-screen, --keep and -h)" ] \
+  && [ "$(head -n 1 "$scratch/arguments/acting.err")" = "hud-acting-check: unknown argument: --screne (it takes --phase navigation, --part, --no-screen, --keep and -h)" ] \
   && [ "$preview_code" = 2 ] && [ ! -s "$scratch/arguments/preview.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/preview.err")" = "hud-preview-check: unknown argument: --screne (it takes --captures, --keep and -h)" ] \
   && [ "$preview_pointer_code" = 2 ] && [ ! -s "$scratch/arguments/preview-pointer.out" ] \
@@ -21854,7 +21867,7 @@ if [ "$check_later_code" = 2 ] && [ ! -s "$scratch/arguments/check-later.out" ] 
   && [ "$check_strict_later_code" = 2 ] && [ ! -s "$scratch/arguments/check-strict-later.out" ] \
   && [ "$(head -n 1 "$scratch/arguments/check-strict-later.err")" = "check: unknown argument: --screne (it takes --screen, --strict and -h)" ] \
   && [ "$dw_check_later_code" = 2 ] && [ ! -s "$scratch/arguments/dw-check-later.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/dw-check-later.err")" = "dw-check: unknown argument: --screne (it takes --strict, --only and -h)" ]; then
+  && [ "$(head -n 1 "$scratch/arguments/dw-check-later.err")" = "dw-check: unknown argument: --screne (it takes --strict, --only, --shard and -h)" ]; then
   pass "a mistyped option after --screen or --strict stops scripts/check and scripts/dw-check with exit 2 before anything runs"
 else
   fail "a mistyped option after valid flag: check --screen exit $check_later_code, $(head -n 1 "$scratch/arguments/check-later.err"); check --strict exit $check_strict_later_code, $(head -n 1 "$scratch/arguments/check-strict-later.err"); dw-check --strict exit $dw_check_later_code, $(head -n 1 "$scratch/arguments/dw-check-later.err")"
@@ -21912,6 +21925,26 @@ else
 fi
 
 # Written for the review before issue 98's pull request.
+# Value: protects=issue 255: CI's two jobs run the two parts of the acting check: a --part that is none of them, or one
+#   beside --phase, ends with 2 before anything is built, and every phase of hud-tests/acting stands once in the two parts;
+#   fails_when=a matrix of another size (--part 1/3) runs a part and leaves the rest out unseen, or a new phase stands in no
+#   part, so that its cases never run anywhere; seam=none; no_claim=that a part passes on a HUD of its own (CI runs both)
+# Act
+part_refused=""
+for asked in "--part 3/2" "--part 0/2" "--part 1/3" "--part 1" "--part" "--part 1/2 --phase navigation" "--phase navigation --part 2/2"; do
+  # shellcheck disable=SC2086
+  "$scratch/arguments/scripts/hud-acting-check" $asked > "$scratch/arguments/part.out" 2> "$scratch/arguments/part.err"
+  part_refused="$part_refused$? $(wc -c < "$scratch/arguments/part.out" | tr -d ' ')$(grep -c '^hud-acting-check: --part ' "$scratch/arguments/part.err") "
+done
+phases_written=$(cat hud-tests/acting/*.swift | sed -n 's/^ *\(private \)\{0,1\}func \(phase[A-Za-z]*\)(.*/\2/p' | grep -v '^phaseNavigation$' | sort)
+phases_run=$(sed -n '/private var parts: /,/^    }$/p' hud-tests/acting/Wiring.swift | sed 's://.*::' | grep -oE 'phase[A-Z][A-Za-z]*' | sort)
+# Assert
+if [ "$part_refused" = "2 01 2 01 2 01 2 01 2 01 2 01 2 01 " ] && [ -n "$phases_written" ] && [ "$phases_written" = "$phases_run" ]; then
+  pass "hud-acting-check refuses a --part that is not 1/2 or 2/2 and one beside --phase, and each phase stands in one of the two parts"
+else
+  fail "hud-acting-check --part: refused (exit, bytes on standard output, lines that name it) '$part_refused'; phases in one list only or twice: $(diff <(printf '%s\n' "$phases_written") <(printf '%s\n' "$phases_run") | grep '^[<>]' | tr '\n' ' ')"
+fi
+
 # Value: protects=an option of scripts/hud-typing-bench that takes a value and comes without one stops the bench
 #   with exit 2 and the option's name on standard error; a relative --tree names a folder of the caller's;
 #   fails_when=the option's `shift 2` shifts nothing and the script reads the same word for ever: a CI job with a
@@ -21970,7 +22003,8 @@ fi
 mkdir -p "$scratch/bench-gate/bin"
 cat > "$scratch/bench-gate/bin/swiftc" <<'STANDIN'
 #!/bin/bash
-# The check's stand-in for swiftc: writes the stand-in program to the path after -o
+# The check's stand-in for swiftc: writes the stand-in program to the path after -o, or says its version
+if [ "$1" = --version ]; then echo "a stand-in for swiftc"; exit 0; fi
 out=""
 while [ $# -gt 0 ]; do
   if [ "$1" = -o ]; then out="$2"; fi
@@ -21998,7 +22032,7 @@ chmod +x "$scratch/bench-gate/bin/swiftc"
 bench_gate() {
   printf '%s\n' "$@" > "$scratch/bench-gate/rows"
   rm -f "$scratch/bench-gate/rows.count"
-  PATH="$scratch/bench-gate/bin:$PATH" BENCH_GATE_ROWS="$scratch/bench-gate/rows" DW_HOME="$scratch/bench-gate/no-hud" \
+  PATH="$scratch/bench-gate/bin:$PATH" HUD_LIBRARY="" BENCH_GATE_ROWS="$scratch/bench-gate/rows" DW_HOME="$scratch/bench-gate/no-hud" \
     scripts/hud-typing-bench --keys 30 --check --idle-only 2> "$scratch/bench-gate/err" | grep -v '^hud-typing-bench: tree '
   echo "exit ${PIPESTATUS[0]}, rows run $(cat "$scratch/bench-gate/rows.count" 2>/dev/null || echo 0)"
 }
@@ -22142,6 +22176,112 @@ else
 fi
 fi
 
+if section "scripts/hud-library: one build of the HUD for the GUI checks (issue 255)"; then
+# A checkout of the case's own with two HUD sources, and a compiler that writes into a library what it was made of (its
+# version, the optimisation flag, the sources) and into a program what stands in the library it is linked against. So a
+# program tells which HUD it holds. $library_case/builds has a line for each library that was built
+library_case="$scratch/hud-library"
+mkdir -p "$library_case/bin" "$library_case/scripts" "$library_case/hud" "$library_case/hud-tests/support" "$library_case/hud-tests/acting"
+cp scripts/hud-library scripts/dw "$library_case/scripts/"
+printf 'first\n' > "$library_case/hud/HUD.swift"
+printf 'the entry point\n' > "$library_case/hud/main.swift"
+: > "$library_case/hud-tests/support/Report.swift"
+: > "$library_case/hud-tests/acting/main.swift"
+echo "compiler 1" > "$library_case/version"
+: > "$library_case/builds"
+cat > "$library_case/bin/swiftc" <<STANDIN
+#!/bin/bash
+# The case's stand-in for swiftc
+if [ "\$1" = --version ]; then cat "$library_case/version"; exit 0; fi
+out=""; level=""; sources=""; library=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -o) out="\$2"; shift ;;
+    -emit-module-path) echo module > "\$2"; shift ;;
+    -O*) level="\$1" ;;
+    *.a) library="\$1" ;;
+    */hud/*.swift) sources="\$sources \${1##*/}=\$(cat "\$1")" ;;
+  esac
+  shift
+done
+if [ -n "\$library" ]; then echo "\$level against: \$(cat "\$library")" > "\$out"; exit; fi
+echo build >> "$library_case/builds"
+[ ! -e "$library_case/slow" ] || sleep 1
+if [ -e "$library_case/broken" ]; then echo "HUD.swift:1:1: error: broken" >&2; exit 1; fi
+echo "\$(cat "$library_case/version") \$level\$sources" > "\$out"
+STANDIN
+chmod +x "$library_case/bin/swiftc"
+# Build the acting check's program with the library kept in $library_case/kept; prints the exit status, what the program
+# holds, and how many libraries were built so far
+library_build() { # PROGRAM
+  local status
+  rm -f "$library_case/$1"
+  PATH="$library_case/bin:$PATH" HUD_LIBRARY="$library_case/kept" "$library_case/scripts/hud-library" -o "$library_case/$1" acting 2> "$library_case/$1.err"
+  status=$?
+  printf '%s | %s | %s' "$status" "$(cat "$library_case/$1" 2> /dev/null || echo 'no program')" "$(grep -c '' "$library_case/builds")"
+}
+# Value: protects=issue 255: a GUI check runs on the HUD of this checkout: a library kept in HUD_LIBRARY is used again while
+#   hud/*.swift, dw's flags and the compiler are the same, and another one is built when any of the three changed;
+#   fails_when=the digest leaves one of them out, so a check passes on the HUD of an earlier commit, or it never matches, so
+#   every check builds the HUD again; the HUD of a check is not built with dw's -O, or the check's own sources are;
+#   seam=a checkout and a compiler of the case's own; no_claim=what the real compiler builds (CI's HUD jobs run it)
+# Act
+library_first=$(library_build first)
+library_again=$(library_build again)
+printf 'second\n' > "$library_case/hud/HUD.swift"
+library_source=$(library_build source)
+sed -i '' 's/^HUD_SWIFTC_FLAGS=(-O /HUD_SWIFTC_FLAGS=(-Osize /' "$library_case/scripts/dw"
+library_flag=$(library_build flag)
+echo "compiler 2" > "$library_case/version"
+library_compiler=$(library_build compiler)
+# Assert
+if [ "$library_first" = "0 | -Onone against: compiler 1 -O HUD.swift=first | 1" ] \
+  && [ "$library_again" = "0 | -Onone against: compiler 1 -O HUD.swift=first | 1" ] \
+  && [ "$library_source" = "0 | -Onone against: compiler 1 -O HUD.swift=second | 2" ] \
+  && [[ "$library_flag" == "0 | -Onone against: compiler 1 -Osize HUD.swift=second | 3" ]] \
+  && [[ "$library_compiler" == "0 | -Onone against: compiler 2 -Osize HUD.swift=second | 4" ]]; then
+  pass "scripts/hud-library builds the HUD once for the checks that share HUD_LIBRARY, and again when a source, a flag or the compiler changed"
+else
+  fail "hud-library: first '$library_first' / the same again '$library_again' / a changed source '$library_source' / another flag '$library_flag' / another compiler '$library_compiler'; $(cat "$library_case"/*.err | head -n 2)"
+fi
+
+# Value: protects=issue 255: a build of the HUD that fails ends the check's build with 1 and the compiler's error, with no
+#   program from the library of an earlier source, and leaves nothing that the next call takes for a library;
+#   fails_when=the call goes on with a library that is there, or half of one stays under the name of the new source;
+#   seam=the checkout and the compiler above; no_claim=the lines each check prints then ("A check whose build fails")
+# Act
+printf 'third\n' > "$library_case/hud/HUD.swift"
+: > "$library_case/broken"
+library_broken="$(library_build broken-build) | $(cat "$library_case/broken-build.err")"
+rm "$library_case/broken"
+library_mended=$(library_build mended)
+# Assert
+if [ "$library_broken" = "1 | no program | 5 | HUD.swift:1:1: error: broken" ] \
+  && [[ "$library_mended" == "0 | -Onone against: compiler 2 -Osize HUD.swift=third | 6" ]]; then
+  pass "a HUD that does not compile ends scripts/hud-library with 1 and the compiler's error, never with a program on an older library, and the next call builds it"
+else
+  fail "hud-library with a HUD that does not compile: '$library_broken' / once it compiles: '$library_mended'"
+fi
+
+# Value: protects=issue 255: two checks that need one library at the same time build it once, and both get it whole;
+#   fails_when=the lock goes: both build into the folder, and one reads what the other is writing;
+#   seam=the same, with a compiler that takes 1 s for a library; no_claim=two real builds
+# Act
+printf 'fourth\n' > "$library_case/hud/HUD.swift"
+: > "$library_case/slow"
+library_build left > "$library_case/left.said" &
+library_left=$!
+library_build right > "$library_case/right.said"
+wait "$library_left"
+library_both=$(sed 's/ | [0-9]*$//' "$library_case/left.said" "$library_case/right.said" | sort -u)
+# Assert
+if [[ "$library_both" == "0 | -Onone against: compiler 2 -Osize HUD.swift=fourth" ]] && [ "$(grep -c '' "$library_case/builds")" = 7 ]; then
+  pass "two builds that need one library of the HUD at the same time make it once"
+else
+  fail "hud-library twice at the same time: '$library_both', libraries built $(grep -c '' "$library_case/builds"), wanted 7"
+fi
+fi
+
 if section "A check whose build fails"; then
 # Written by the coverage audit of /gstack-ship.
 # Value: protects=a hud-unit, hud-acting-check or hud-preview-check build that fails says so first in its S2 line,
@@ -22159,12 +22299,14 @@ else
   # Arrange: copies of the three scripts beside a hud folder whose rules are not Swift
   broken="$scratch/broken-build"
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
-  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/gui-lock "$broken/scripts/"
+  cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-library scripts/dw scripts/gui-lock "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
   for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud/ExplainRules.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
+  # The run's library is not theirs to wait for
+  HUD_LIBRARY=""
   # Act
   "$broken/scripts/hud-unit" > "$broken/unit.out" 2>&1
   unit_build_code=$?
@@ -22202,18 +22344,21 @@ fi
 
 if section "GUI checks: one at a time on a desktop (issue 205)"; then
 status_hud_turn
-# The stand-ins of these cases: a swiftc first on PATH that writes a line for each call and leaves a program that
-# says it runs, waits for the file "end" while the file "hold" is there, and removes the check's scratch folder; an
+# The stand-ins of these cases: a swiftc first on PATH that writes a line for each call (what it was asked for: its
+# version, a library or a program) and leaves a program that says it runs, waits for the file "end" while the file "hold" is there, and removes the check's scratch folder; an
 # agent-desktop for dw-bench's own guard. The lock is a file of the case's own (DW_GUI_LOCK_FILE), so no GUI check
 # of this desktop takes part
 gui_case="$scratch/gui-lock"
 mkdir -p "$gui_case/bin" "$gui_case/state"
+# What the stand-in swiftc leaves is no library for another section
+HUD_LIBRARY=""
 cat > "$gui_case/bin/swiftc" <<STANDIN
 #!/bin/bash
-echo swiftc >> "$gui_case/swiftc-calls"
+if [ "\$1" = --version ]; then echo version >> "$gui_case/swiftc-calls"; echo "a stand-in for swiftc"; exit 0; fi
 out=""
 while [ \$# -gt 0 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
 [ -n "\$out" ] || exit 1
+if [ "\$out" != "\${out%.a}" ]; then echo library >> "$gui_case/swiftc-calls"; else echo program >> "$gui_case/swiftc-calls"; fi
 cat > "\$out" <<'PROGRAM'
 #!/bin/bash
 trap 'rm -rf "\$1"' EXIT
@@ -22345,7 +22490,7 @@ else
   gui_wait_gone "$gui_quick_pid"
   # Assert: each run's first line is its own refusal (a waiting line or N5 would come first) and its status that
   # refusal's; nothing was built
-  if [ "$(cat "$gui_case/quick.out")" = "hud-acting-check: unknown argument: --no-such-option (it takes --phase navigation, --no-screen, --keep and -h) | exit 2
+  if [ "$(cat "$gui_case/quick.out")" = "hud-acting-check: unknown argument: --no-such-option (it takes --phase navigation, --part, --no-screen, --keep and -h) | exit 2
 hud-preview-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
 hud-preview-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
 hud-mirror-pointer-check: unknown argument: --no-such-option (it takes --captures, --keep and -h) | exit 2
@@ -22465,7 +22610,7 @@ gui_wait_gone "$gui_killed_pid"
 rm -f "$gui_case/swiftc-calls"
 # Act
 gui_after_kill=$(gui_run hud-acting-check --no-screen)
-gui_after_kill_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+gui_after_kill_calls=$(grep -c '^program$' "$gui_case/swiftc-calls" 2> /dev/null)
 # Arrange: a holder that ends when the case says, and a run that waits up to 30 s for it
 gui_waited_pid=$(gui_holder hud-preview-check "$gui_until_end")
 gui_wait_for "$gui_case/ready"
@@ -22481,7 +22626,7 @@ gui_calls_while_waiting=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr
 : > "$gui_case/end"
 wait "$gui_waiting_run"
 gui_waited_out=$(cat "$gui_case/waiting.out")
-gui_waited_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+gui_waited_calls=$(grep -c '^program$' "$gui_case/swiftc-calls" 2> /dev/null)
 gui_wait_gone "$gui_waited_pid"
 # Arrange: an acting check whose program (the stand-in's) runs until the case says end
 rm -f "$gui_case/swiftc-calls" "$gui_case/running" "$gui_case/end"
@@ -22496,7 +22641,7 @@ wait "$gui_exec_run"
 gui_exec_out=$(cat "$gui_case/exec.out")
 rm -f "$gui_case/hold"
 gui_after_exec=$(gui_run hud-acting-check --no-screen)
-gui_after_exec_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
+gui_after_exec_calls=$(grep -c '^program$' "$gui_case/swiftc-calls" 2> /dev/null)
 # Arrange: a run killed with SIGKILL while a process it started still runs. That process says it runs (the file
 # "child") before the kill: a kill after "ready" alone could come before the holder started it
 rm -f "$gui_case/swiftc-calls" "$gui_case/child"
@@ -22509,8 +22654,8 @@ gui_beside_child=$(gui_run hud-acting-check --no-screen)
 gui_child_gone=$(DW_GUI_LOCK_FILE="$gui_case/gui.lock" DW_GUI_LOCK_WAIT=20 /bin/bash -c \
   'cd "$1" && source scripts/gui-lock && gui_lock lock-check 2> /dev/null && echo free' _ "$DW_SKILL_DIR")
 gui_after_child=$(gui_run hud-acting-check --no-screen)
-gui_after_child_calls=$(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')
-# Assert: a run that took the lock built (one call of the stand-in swiftc), and its program ran and ended (exit 0)
+gui_after_child_calls=$(grep -c '^program$' "$gui_case/swiftc-calls" 2> /dev/null)
+# Assert: a run that took the lock built its program (once), and the program ran and ended (exit 0)
 gui_started="hud-acting-check: shows a second status bar for about four minutes, the screen border for part of that time, and towards the end thirty-four short launches of a HUD of its own; the Mac stays usable"
 if [ "$gui_after_kill_calls" = 1 ] && [ "$gui_after_kill" = "$gui_started
 exit 0" ] \
@@ -22722,14 +22867,10 @@ if section "The acting check's program on a folder that is not its own"; then
 if ! command -v swiftc >/dev/null 2>&1; then
   unchecked "the acting check's program refuses a folder that is not its own (swiftc is not installed)"
 else
-  # Arrange: the program as the script builds it (unoptimised: the guards run before any HUD exists)
+  # Arrange: the program as the script builds it
   refused="$scratch/refused"
   mkdir -p "$refused/no-marker" "$refused/other-run" "$refused/live" "$refused/orig"
-  program_sources=()
-  for file in hud/*.swift; do
-    [ "$file" = hud/main.swift ] || program_sources+=("$file")
-  done
-  if ! swiftc -swift-version 5 "${program_sources[@]}" hud-tests/support/*.swift hud-tests/acting/*.swift -o "$refused/program" 2> "$refused/build.log"; then
+  if ! scripts/hud-library -o "$refused/program" acting 2> "$refused/build.log"; then
     fail "the acting check's program did not build: $(head -n 3 "$refused/build.log" | tr '\n' ' ')"
   else
     # Three folders: no marker, another run's marker, and this run's marker + full quiet settings + live pid
@@ -22789,14 +22930,10 @@ if section "The preview check's program on a folder that is not its own"; then
 if ! command -v swiftc >/dev/null 2>&1; then
   unchecked "the preview check's program refuses a folder that is not its own (swiftc is not installed)"
 else
-  # Arrange: the program as the script builds it (unoptimised: the guards run before any HUD exists)
+  # Arrange: the program as the script builds it
   refused="$scratch/refused-preview"
   mkdir -p "$refused/no-marker" "$refused/live"
-  program_sources=()
-  for file in hud/*.swift; do
-    [ "$file" = hud/main.swift ] || program_sources+=("$file")
-  done
-  if ! swiftc -swift-version 5 "${program_sources[@]}" hud-tests/support/*.swift hud-tests/preview/*.swift -o "$refused/program" 2> "$refused/build.log"; then
+  if ! scripts/hud-library -o "$refused/program" preview 2> "$refused/build.log"; then
     fail "the preview check's program did not build: $(head -n 3 "$refused/build.log" | tr '\n' ' ')"
   else
     # One folder holds somebody's file and no marker; the other holds this run's marker, quiet settings and
@@ -23005,6 +23142,55 @@ if [ "$broken_run" = "1:  ✗ the section \"stops early\" stopped before its end
   pass "scripts/dw-check names each failed case again at its end, and fails for a section that stops early and for a case outside the sections"
 else
   fail "a whole run of dw-check with a failure: $broken_run | what it left running: $early_left | with DW_CHECK_COUNTS of the caller: $broken_counts | the section that stops early alone: $early_run | with a case outside the sections: $outside_run | with one not checked: $unchecked_run | the same with --strict: $many_code:$(printf '%s\n' "$many_out" | tail -n 1)"
+fi
+
+# Value: protects=issue 255: the shards 1/N to N/N, which CI runs on a Mac each, are together the whole check: every section
+#   runs in one of them, and in one only; a failed case fails the shard it is in;
+#   fails_when=a section is in no shard, so its cases run nowhere and CI is green, or in two; or a shard hides a failure;
+#   seam=a copy of scripts/dw-check with seven sections of the case's own; no_claim=how long the real shards take
+# Arrange
+many_check shards < <(for n in 1 2 3 4 5 6 7; do printf '@section "s%s"; then\nif [ "${MANY_FAILS:-}" = %s ]; then fail "in %s"; else pass "in %s"; fi\nfi\n\n' "$n" "$n" "$n" "$n"; done)
+# Act
+shards_ran=""
+for n in 1 2 3 4 5; do
+  shard_headings=""
+  for ((k = 1; k <= n; k++)); do
+    many_run shards --shard "$k/$n"
+    shard_headings="$shard_headings$(printf '%s\n' "$many_out" | sed -n 's/^== //p')"$'\n'
+    [ "$many_code" = 0 ] || shard_headings="${shard_headings}exit $many_code of $k/$n"$'\n'
+  done
+  shards_ran="$shards_ran$n:$(printf '%s' "$shard_headings" | sort | tr '\n' ' ')|"
+done
+many_run shards --shard 2/3
+shard_said=$(printf '%s\n' "$many_out" | sed -n '1p;$p')
+MANY_FAILS=5 many_run shards --shard 1/2
+shard_failed=$many_code
+MANY_FAILS=5 many_run shards --shard 2/2
+# Assert
+if [ "$shards_ran" = "1:s1 s2 s3 s4 s5 s6 s7 |2:s1 s2 s3 s4 s5 s6 s7 |3:s1 s2 s3 s4 s5 s6 s7 |4:s1 s2 s3 s4 s5 s6 s7 |5:s1 s2 s3 s4 s5 s6 s7 |" ] \
+  && [ "$shard_said" = "dw-check: shard 2/3: 2 of 7 sections
+dw-check: every case passed (2)" ] && [ "$shard_failed $many_code" = "1 0" ]; then
+  pass "scripts/dw-check --shard 1/N to N/N run every section once between them, for N from 1 to 5, and a failed case fails its shard alone"
+else
+  fail "the shards of dw-check: the sections of N shards: $shards_ran | what 2/3 says: $shard_said | with a failure in 1/2: exit $shard_failed for it, $many_code for 2/2"
+fi
+
+# Value: protects=issue 255: a --shard that is none (0/2, 3/2, a word, more shards than sections) or that stands beside
+#   --only ends with 2, says why, and runs no section;
+#   fails_when=such a shard runs nothing and ends with 0, or runs every section, and CI is green;
+#   seam=the copy above; no_claim=none beyond protects
+# Act
+shard_refused=""
+for asked in "--shard 0/2" "--shard 3/2" "--shard x" "--shard 1/8" "--shard 1/2/2" "--shard" "--shard 1/2 --only s1" "--only s1 --shard 1/2"; do
+  # shellcheck disable=SC2086
+  many_run shards $asked
+  shard_refused="$shard_refused$many_code $(grep -c '^dw-check: --shard ' <<< "$many_out")$(grep -c '^== ' <<< "$many_out") "
+done
+# Assert
+if [ "$shard_refused" = "2 10 2 10 2 10 2 10 2 10 2 10 2 10 2 10 " ]; then
+  pass "scripts/dw-check --shard ends with 2 and runs nothing for a shard there is not and beside --only"
+else
+  fail "dw-check --shard with a wrong value or --only (exit, lines that name it, sections run): $shard_refused"
 fi
 
 # Value: protects=issue 234: scripts/dw-check --only runs the section with that heading, else the sections whose heading
@@ -24724,12 +24910,12 @@ if ! command -v swiftc >/dev/null 2>&1; then
 else
   ptr_broken="$ptr_dir/broken"
   mkdir -p "$ptr_broken/scripts" "$ptr_broken/hud" "$ptr_broken/hud-tests/support" "$ptr_broken/hud-tests/preview-pointer"
-  cp scripts/hud-preview-pointer-check scripts/gui-lock "$ptr_broken/scripts/"
+  cp scripts/hud-preview-pointer-check scripts/hud-library scripts/dw scripts/gui-lock "$ptr_broken/scripts/"
   printf 'this is not Swift\n' > "$ptr_broken/hud/ActingRules.swift"
   : > "$ptr_broken/hud-tests/support/Report.swift"
   : > "$ptr_broken/hud-tests/preview-pointer/main.swift"
   printf 'not-a-pid\n' > "$ptr_dir/stale-state/hud.pid"
-  DW_HOME="$ptr_dir/stale-state" "$ptr_broken/scripts/hud-preview-pointer-check" > "$ptr_broken/build.out" 2>&1
+  HUD_LIBRARY="" DW_HOME="$ptr_dir/stale-state" "$ptr_broken/scripts/hud-preview-pointer-check" > "$ptr_broken/build.out" 2>&1
   ptr_build_code=$?
   ptr_build_ok=wrong
   if [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ]; then
@@ -24756,12 +24942,7 @@ else
   ptr_refused="$ptr_dir/refused"
   mkdir -p "$ptr_refused/no-marker" "$ptr_refused/live-scratch" "$ptr_refused/live-walkthrough" \
     "$ptr_refused/walkthrough-state" "$ptr_refused/unsafe-settings" "$ptr_refused/empty-walkthrough"
-  ptr_sources=()
-  for file in hud/*.swift; do
-    [ "$file" = hud/main.swift ] || ptr_sources+=("$file")
-  done
-  if ! swiftc -swift-version 5 "${ptr_sources[@]}" hud-tests/support/Report.swift hud-tests/preview-pointer/*.swift \
-    -o "$ptr_refused/program" 2> "$ptr_refused/build.log"; then
+  if ! scripts/hud-library -o "$ptr_refused/program" preview-pointer 2> "$ptr_refused/build.log"; then
     fail "hud-preview-pointer-check program did not build: $(head -n 3 "$ptr_refused/build.log" | tr '\n' ' ')"
   else
     printf 'somebody else wrote this\n' > "$ptr_refused/no-marker/note.txt"

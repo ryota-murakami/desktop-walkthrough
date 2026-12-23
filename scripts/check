@@ -64,7 +64,7 @@ bash_syntax() {
   /bin/bash -n scripts/dw && /bin/bash -n scripts/check && /bin/bash -n scripts/typecheck-hooks && /bin/bash -n scripts/hud-golden \
     && /bin/bash -n scripts/handout-check && /bin/bash -n scripts/dw-check && /bin/bash -n scripts/hud-unit \
     && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check \
-    && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
+    && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/hud-library && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
     && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools \
     && /bin/bash -n scripts/gui-lock && /bin/bash -n scripts/plugin-version && /bin/bash -n scripts/plugin-update \
     && /bin/bash -n scripts/plugin-check && /bin/bash -n scripts/at-once && /bin/bash -n scripts/sections
@@ -349,41 +349,17 @@ multibyte_after_variable() {
   perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/at-once scripts/sections scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
 }
 
-# The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
-# change under hud/ cannot break them unseen, though the check itself runs only with --screen
-acting_check_types() {
-  local sources=() file
-  for file in hud/*.swift; do
-    [ "$file" = hud/main.swift ] || sources+=("$file")
+# The program of every GUI check builds against the HUD: a change under hud/ cannot break one unseen, though the checks
+# themselves run only with --screen, in CI (the Mirror's pointer check, the typing bench) or by hand (the preview
+# pointer check). CI's job of the HUD runs this function too
+gui_check_programs() {
+  local folder name status=0
+  folder=$(mktemp -d) || return 1
+  for name in acting preview preview-pointer mirror-pointer typing-bench; do
+    HUD_LIBRARY="${HUD_LIBRARY:-$folder/library}" scripts/hud-library -o "$folder/$name" "$name" || { echo "the program of $name did not build"; status=1; }
   done
-  swiftc -typecheck "${sources[@]}" hud-tests/support/*.swift hud-tests/acting/*.swift
-}
-
-# The same for the preview check, which runs only with --screen too
-preview_check_types() {
-  local sources=() file
-  for file in hud/*.swift; do
-    [ "$file" = hud/main.swift ] || sources+=("$file")
-  done
-  swiftc -typecheck "${sources[@]}" hud-tests/support/*.swift hud-tests/preview/*.swift
-}
-
-# The same for the opt-in real-pointer preview check (never run by --screen)
-preview_pointer_check_types() {
-  local sources=() file
-  for file in hud/*.swift; do
-    [ "$file" = hud/main.swift ] || sources+=("$file")
-  done
-  swiftc -typecheck "${sources[@]}" hud-tests/support/Report.swift hud-tests/preview-pointer/*.swift
-}
-
-# The same for the Mirror's real-pointer check (issue 77), which runs in CI only
-mirror_pointer_check_types() {
-  local sources=() file
-  for file in hud/*.swift; do
-    [ "$file" = hud/main.swift ] || sources+=("$file")
-  done
-  swiftc -typecheck "${sources[@]}" hud-tests/support/Report.swift hud-tests/mirror-pointer/*.swift
+  rm -rf "$folder"
+  return "$status"
 }
 
 # Every surface of the HUD is placed and clamped inside HUD.usableFrame(of:), which keeps it clear of the
@@ -859,6 +835,8 @@ JS
 # shellcheck source=scripts/at-once
 source scripts/at-once
 at_once_begin || exit 1
+# The steps that build a GUI check's program share one library of the HUD (scripts/hud-library)
+export HUD_LIBRARY="${HUD_LIBRARY:-$at_once_dir/hud-library}"
 not_checked=""
 dw_label="dw: narration, dw front, records, resume, markers and the checks before the renderer"
 # First and alone: the build writes packages/*/dist anew, which many of the checks below read
@@ -894,17 +872,14 @@ if command -v shellcheck >/dev/null 2>&1; then
   # scripts/dw-check by itself: it alone takes more than a minute. Named with scripts/sections, which it sources: shellcheck
   # then knows what that file does with its variables
   run "shellcheck scripts/dw-check" shellcheck -S warning scripts/sections scripts/dw-check
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/hud-library scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
 run "bash 3.2: brace a variable followed by a multibyte character" multibyte_after_variable
-run "HUD: swiftc -typecheck for macOS 26" swiftc -typecheck -target arm64-apple-macos26.0 hud/*.swift
+run "HUD: swiftc -typecheck for macOS 26" swiftc -typecheck -wmo -target arm64-apple-macos26.0 hud/*.swift
 run "HUD: surfaces keep to HUD.usableFrame, which is the one reader of a screen's visible frame" usable_frame_only
-run "HUD acting check: swiftc -typecheck" acting_check_types
-run "HUD preview check: swiftc -typecheck" preview_check_types
-run "HUD preview pointer check: swiftc -typecheck" preview_pointer_check_types
-run "HUD Mirror pointer check: swiftc -typecheck" mirror_pointer_check_types
+run "HUD: the programs of the GUI checks build" gui_check_programs
 # The bench's hand (it clicks 次へ on the real HUD): it must build, though the bench itself runs only in the VM
 run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/press.swift
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)

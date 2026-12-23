@@ -119,13 +119,8 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   setup_failed "S2 build: no scratch folder could be made, expected mktemp -d to give one"
 fi
 
-# S2: the HUD as dw builds it, with the pointer check's entry point in place of hud/main.swift
-sources=()
-for file in hud/*.swift; do
-  [ "$file" = hud/main.swift ] || sources+=("$file")
-done
-if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/support/Report.swift hud-tests/preview-pointer/*.swift \
-  -o "$scratch/hud-preview-pointer-check" 2> "$scratch/build.log"; then
+# S2: the HUD with dw's own flags, as a library, and the check's program against it (scripts/hud-library)
+if ! scripts/hud-library -o "$scratch/hud-preview-pointer-check" preview-pointer 2> "$scratch/build.log"; then
   echo "  ✗ S2 build: swiftc failed, expected the HUD and the check to compile; the compiler's errors follow"
   cat "$scratch/build.log"
   echo "hud-preview-pointer-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"

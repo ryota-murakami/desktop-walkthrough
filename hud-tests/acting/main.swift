@@ -1,8 +1,8 @@
 // The acting check's program, which scripts/hud-acting-check builds and becomes: the real HUD on a
 // scratch state folder, made to act through the files a session writes, and read from inside this
-// same process. Compiled with every hud/*.swift but hud/main.swift, whose place this file takes.
+// same process. Compiled against every hud/*.swift but hud/main.swift, whose place this file takes.
 //
-// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep]
+// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep] [--navigation | --part=1 | --part=2]
 //        hud-acting-check <scratch state folder> --first-launch   (started by the check itself: one first
 //                                                                 launch of the HUD, see FirstLaunch.swift)
 //        hud-acting-check <scratch state folder> --second-hud     (started by the check itself on a folder whose
@@ -161,6 +161,6 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
         check.phaseNavigation()
         endRun()
     }
-    endRun(notChecked: check.run())
+    endRun(notChecked: check.run(part: flags.contains("--part=1") ? 1 : flags.contains("--part=2") ? 2 : nil))
 }
 NSApplication.shared.run()

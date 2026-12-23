@@ -1,6 +1,6 @@
 // The preview check's program, which scripts/hud-preview-check builds and becomes: the real HUD on a
 // scratch state folder with two fixture pages, the pointer and the clock of its code previews held
-// by the check, and read from inside this same process. Compiled with every hud/*.swift but
+// by the check, and read from inside this same process. Compiled against every hud/*.swift but
 // hud/main.swift, whose place this file takes.
 //
 // Usage: hud-preview-check <scratch state folder> [--captures] [--keep]

@@ -20,19 +20,15 @@ private let pixelTests: [(id: String, name: String)] = [
 extension ActingCheck {
     // MARK: G, pixels
 
-    /// R0 to R4 and R6, while the agent acts.
-    ///
-    /// @returns The reason when captures were asked for and the window server refuses them (N1); nil otherwise.
-    func phasePixels() -> String? {
-        guard wantsCaptures else { return nil }
+    /// R0 to R4 and R6, while the agent acts; every R "not checked" when the window server refuses the captures (N1,
+    /// whose reason {@link ActingCheck.run} gives).
+    func phasePixels() {
+        guard wantsCaptures else { return }
         // N1: the one named condition for "not checked". A capture that fails for another reason is a failure of R0
-        guard CGPreflightScreenCaptureAccess() else {
+        guard capturesAllowed else {
             for test in pixelTests { report.notChecked(test.id, test.name) }
-            return "N1, the window server gives this process no captures: allow Screen Recording for the terminal it runs in "
-                + "(System Settings, Privacy & Security, Screen & System Audio Recording), then run the check again. "
-                + "W was checked, R was not"
+            return
         }
-        capturesAllowed = true
 
         // R0. Arrange: a window of the check's own, in a colour nothing else on the HUD has
         var r0 = Expectation()
@@ -127,7 +123,6 @@ extension ActingCheck {
         }
         report.record(pixelTests[4].id, pixelTests[4].name, r4)
         report.record(pixelTests[5].id, pixelTests[5].name, r6)
-        return nil
     }
 
     /// R5, after the agent gave the Mac back.

@@ -1,5 +1,5 @@
 // W43 of the preview check: with the Status bar in Default Layout (issue 14) a code preview keeps its
-// header out from under the bar. Compiled with every hud/*.swift but hud/main.swift.
+// header out from under the bar. Compiled against every hud/*.swift but hud/main.swift.
 import AppKit
 @testable import StatusHUD
 

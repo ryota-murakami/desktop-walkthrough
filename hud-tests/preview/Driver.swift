@@ -1,6 +1,6 @@
 // What the preview check uses to drive the HUD under test: letting the HUD's own timers run, the
 // links of the fixture pages, the clock the check holds, and how the run ends when the process is
-// stopped from outside. Compiled with every hud/*.swift but hud/main.swift.
+// stopped from outside. Compiled against every hud/*.swift but hud/main.swift.
 import AppKit
 @testable import StatusHUD
 

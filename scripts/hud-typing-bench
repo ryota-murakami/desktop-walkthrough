@@ -95,8 +95,7 @@ tree="${tree:-$here}"
   || { echo "hud-typing-bench: $tree has no hud/ or no packages/mirror/dist/index.html" >&2; exit 1; }
 # A tree with the HUD's own Input box: the program reads that box, and the page under it has none
 own_box=""
-defines=()
-if [ -f "$tree/hud/InputBox.swift" ]; then own_box=1; defines=(-D NATIVE_INPUT_BOX); fi
+if [ -f "$tree/hud/InputBox.swift" ]; then own_box=1; fi
 if [ "$box" = auto ]; then box=$([ -n "$own_box" ] && echo native || echo page); fi
 cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
 load="${load:-$((cores * 4))}"
@@ -134,13 +133,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The bench's program: the HUD of the tree with the bench's entry point in place of hud/main.swift
-sources=()
-for file in "$tree"/hud/*.swift; do
-  [ "$(basename "$file")" = main.swift ] || sources+=("$file")
-done
-if ! swiftc -O -swift-version 5 ${defines[@]+"${defines[@]}"} "${sources[@]}" hud-tests/mirror-pointer/Driver.swift hud-tests/typing-bench/*.swift \
-  -o "$work/hud-typing-bench" 2> "$work/build.log"; then
+# The bench's program: the HUD of the tree as a library, and the bench against it (scripts/hud-library)
+if ! scripts/hud-library -o "$work/hud-typing-bench" --tree "$tree" typing-bench 2> "$work/build.log"; then
   echo "hud-typing-bench: the build failed; the compiler's errors follow" >&2
   cat "$work/build.log" >&2
   exit 1

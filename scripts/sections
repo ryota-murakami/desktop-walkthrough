@@ -6,7 +6,7 @@
 # whose 16 cores stood idle. Both source this file; the processes run through scripts/at-once.
 #
 # How a script uses it, from the repository's folder, with its options read (only: the text of --only, else empty;
-# strict: 1 for --strict):
+# strict: 1 for --strict; shard: the K/N of --shard, else empty or not set) and its usage printed by a function usage:
 #   sections_script=scripts/<name>       its own file, before it sources this one
 #   shared_setup() { …; }                optional: puts into the folder it is given what every section needs and what
 #                                        takes long to make. A whole run calls it once; with another status than 0 the
@@ -85,6 +85,10 @@ section_headings() {
   printf '%s\n' "$headings"
 }
 
+# The headings of shard K of N, of the headings on standard input: the Kth and each Nth one after it. So every heading is
+# in one of the N shards, and in one only
+sections_of_shard() { awk -v k="$1" -v n="$2" '(NR - 1) % n == k - 1'; } # K N
+
 # Print a section's lines once it has ended, and add its counts to the run's. One that wrote no counts, or ended with
 # another status than 0 and no failed case, did not reach its end: it was killed, or a case ended it, and the cases after
 # that never ran
@@ -140,12 +144,26 @@ run_sections() {
   return "$status"
 }
 
-# Run what --only asks for: every section, or several, in here, and end the script; one section is left to the caller
+# Run what --only or --shard asks for: every section, or several, in here, and end the script; one section of --only is
+# left to the caller
 sections_begin() {
-  local headings asked
+  local headings asked count
   # A section that the whole run started has its whole heading in $only already
   [ -z "$counts_file" ] || return 0
   headings=$(section_headings) || exit 1
+  if [ -n "${shard:-}" ]; then
+    count=$(grep -c '' <<< "$headings")
+    if [ -n "$only" ]; then echo "$sections_name: --shard takes its part of all sections: it goes without --only" >&2; usage >&2; exit 2; fi
+    if ! [[ "$shard" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ] || [ "${BASH_REMATCH[2]}" -gt "$count" ]; then
+      echo "$sections_name: --shard takes K/N, the Kth of N shards, with N at most $count (the sections there are), not \"$shard\"" >&2
+      usage >&2
+      exit 2
+    fi
+    asked=$(sections_of_shard "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" <<< "$headings")
+    echo "$sections_name: shard $shard: $(grep -c '' <<< "$asked") of $count sections"
+    run_sections "$asked"
+    exit
+  fi
   asked=$(grep -Fx -- "$only" <<< "$headings") || asked=$(grep -F -- "$only" <<< "$headings")
   if [ -z "$asked" ]; then
     echo "$sections_name: no section's heading holds \"$only\". The headings:" >&2

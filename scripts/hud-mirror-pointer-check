@@ -104,16 +104,11 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   setup_failed "S2 build: no scratch folder could be made, expected mktemp -d to give one"
 fi
 
-# S2: the check's program (the HUD with the check's entry point in place of hud/main.swift), and StatusHUD as dw
-# builds it, whose --release-modifiers the check runs as dw does
-sources=()
-for file in hud/*.swift; do
-  [ "$file" = hud/main.swift ] || sources+=("$file")
-done
+# S2: the check's program (the HUD as a library, and the check against it), and StatusHUD as dw builds it, whose
+# --release-modifiers the check runs as dw does (scripts/hud-library)
 mkdir -p "$scratch/bin"
-if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/support/Report.swift hud-tests/mirror-pointer/*.swift \
-  -o "$scratch/hud-mirror-pointer-check" 2> "$scratch/build.log" \
-  || ! swiftc -O -swift-version 5 hud/*.swift -o "$scratch/bin/StatusHUD" 2>> "$scratch/build.log"; then
+if ! scripts/hud-library -o "$scratch/hud-mirror-pointer-check" mirror-pointer 2> "$scratch/build.log" \
+  || ! scripts/hud-library -o "$scratch/bin/StatusHUD" StatusHUD 2>> "$scratch/build.log"; then
   echo "  ✗ S2 build: swiftc failed, expected the HUD, StatusHUD and the check to compile; the compiler's errors follow"
   cat "$scratch/build.log"
   echo "hud-mirror-pointer-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"
