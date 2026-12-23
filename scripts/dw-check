@@ -24913,8 +24913,8 @@ if [ "$play_ready" = "0:5" ] && [ "$play_cleared" = "playground: moved Begun.php
   && [ "$play_ended" = "playground: left Changed.php (it was changed since)|playground: left Linked.php (it is no plain file any more)|playground: left Tracked.php (git tracks it now)|playground: moved Later.php to away/1-Later.php|playground: moved New.php to away/1-New.php|" ] \
   && [ -z "$play_again" ] && [ "$(ls "$play_shop/tests" | tr '\n' ' ')" = "Changed.php Link.php Linked.php Old.php Tracked.php " ] \
   && [ "$(cat "$play_record/playground/away/1-Begun.php" "$play_record/playground/away/1-New.php" | tr '\n' ' ')" = "half a test test of New " ] \
-  && [ "$play_end_code" = 0 ]; then
-  pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once"
+  && [ "$play_end_code" = 0 ] && [ "$(grep -c 'Playground のファイルを記録へ移しました：.*/tests/.* → playground/away/1-' "$play_record/journal.md")" = 3 ]; then
+  pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once; the journal names each move"
 else
   fail "Playground's files: ready $play_ready | clear $play_cleared | folders listed $play_listed | end $play_ended | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | away $(ls "$play_record/playground/away" 2>/dev/null | tr '\n' ' ') | dw end $play_end_code"
 fi

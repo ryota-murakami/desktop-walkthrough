@@ -2642,7 +2642,7 @@ take_ask_answer() {
 
 # After the answer to card ID, the line that reminds the agent of a Playground press on that card, used up once
 # printed. The HUD writes ask-playground ("<card id> <epoch>") at the first press of a reading card's Playground
-# button: the user went to try things in their own editor, and what the walkthrough set up may be gone.
+# button: they had something prepared that runs the code explained, and what the walkthrough set up may be changed or gone.
 # PLAYGROUND_SINCE keeps the press's time once the line is printed: take_ask_answer then holds a prepared Note or Pause
 playground_reminder() {
   local mark_id="" since=""
@@ -6423,6 +6423,8 @@ playground_away() { # DIR [all]
             # An edit saved between the look and the move came along: it goes back
             if [ "$state" = made ] || [ "$(playground_digest "$to")" = "$digest" ]; then
               echo "playground: moved $path to $to"
+              # The README's resume point may name the old place: whoever takes the Record up finds the new one here
+              journal_to "$1" "🛝 Playground のファイルを記録へ移しました：$path → playground/away/${to##*/}"
               continue
             fi
             why="it was changed since"
