@@ -72,10 +72,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Four sections at the same time on the runner's three cores: most of them wait
+      # Five sections at the same time on the runner's three cores: most of them wait
       - name: dw plumbing checks
         env:
-          DW_CHECK_JOBS: 4
+          DW_CHECK_JOBS: 5
         run: |
           command -v jq >/dev/null || { echo "jq is required to run scripts/dw-check" >&2; exit 1; }
           scripts/dw-check --strict --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
