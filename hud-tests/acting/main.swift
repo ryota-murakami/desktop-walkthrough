@@ -124,6 +124,9 @@ try? "60".write(toFile: heightPath, atomically: true, encoding: .utf8)
 try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
 Session.busy(false)
 
+// The app in front before the HUD starts: S4 gives it its place back
+let frontAtStart = NSWorkspace.shared.frontmostApplication
+
 // The real HUD, started as hud/main.swift starts it, and kept for as long as the app runs
 let hud = startHUD()
 
@@ -143,6 +146,14 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
     let uptimeAfter = ProcessInfo.processInfo.systemUptime
     s4.isTrue(uptimeBefore <= actingNow && actingNow <= uptimeAfter, found: "the HUD's clock reads \(actingNow)",
               expected: "the system's uptime in seconds, between \(uptimeBefore) and \(uptimeAfter)")
+    // Started from the shell of the app in front (a terminal), this program is made active by macOS a moment after its
+    // start. No walkthrough's HUD is, and W332 reads who is active: that app gets its place back, as the HUD gives it back
+    if reach(within: 1, { NSApp.isActive }), let frontAtStart {
+        NSApp.yieldActivation(to: frontAtStart)
+        frontAtStart.activate()
+        s4.isTrue(reach { !NSApp.isActive }, found: "macOS keeps this program active, started from \(frontAtStart.localizedName ?? "an app")",
+                  expected: "that app active again")
+    }
     report.record("S4", "the scratch HUD draws its bar, holds no system-wide shortcut, and runs on the system's clock", s4)
     guard drawn else { endRun() }
 
