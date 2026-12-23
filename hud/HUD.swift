@@ -760,6 +760,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// The card whose page the HUD has brought in front, or found there: once a card ({@link HUD.bringPageForCard}). The
     /// page is lit from then on.
     var askPageCameFor = ""
+    /// When the Explainer was last seen on another Space than the user's, on the acting UI's clock.
+    var pageAwayAt = -TimeInterval.infinity
     /// Seconds since the user last pressed a key, clicked, dragged or scrolled, in any app; 0 while a button is held. The
     /// acting check answers for itself.
     var secondsSinceInput: () -> TimeInterval = {

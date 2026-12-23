@@ -458,6 +458,15 @@ extension ActingCheck {
             expect.equal(pageComes(), false, "covered again during the same card")
             pageCard("page-5")
             expect.equal(pageComes(), true, "the next card for the same page")
+            // The user came back to the page's Space 1 s ago
+            coverPage()
+            hud.pageAwayAt = clock.now
+            clock.now += 1
+            pageCard("page-back")
+            let early = pageComes()
+            clock.now += 0.6
+            hud.refresh()
+            expect.equal([early, pageComes()], [false, true], "in front 1 s and 1.6 s after the Space came back")
             settings.set("explain.dimming", 0)
             coverPage()
             pageCard("page-6")

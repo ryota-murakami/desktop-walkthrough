@@ -413,8 +413,10 @@ extension HUD {
     /// pages the screen is dark already, and nothing waits. A page they closed stays closed, and one they cover again for
     /// the same card stays behind. Called by {@link HUD.refresh} right after {@link HUD.updateAsk}.
     func bringPageForCard() {
+        if explainer.panel.isOnAnotherSpace { pageAwayAt = actingClock() }
+        // A Space that comes back brings its app in front at its end, over a page that was raised meanwhile (seen in the VM)
         guard askIsForPage, !askID.isEmpty, askPageCameFor != askID, !askPutAway, !hudHidden, !explainer.isAside,
-              explainer.panel.isVisible, explainer.panel.isOnActiveSpace else { return }
+              explainer.panel.isVisible, actingClock() - pageAwayAt >= 1.5 else { return }
         let isCovered = explainer.isCovered
         guard secondsSinceInput() >= 2 || (!isCovered && dimming.showsPage) else { return }
         if isCovered { explainer.bringToFront() }
