@@ -312,6 +312,9 @@ extension ActingCheck {
         panel.setFrame(NSRect(x: area.maxX - 520, y: area.minY + 40, width: 500, height: 420), display: true)
         cover.setFrame(panel.frame.insetBy(dx: -10, dy: -10), display: true)
         cover.orderOut(nil)
+        // Page 1 counts as new only after an index without pages
+        try? "{\"current\":0,\"pages\":[]}".write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
+        hud.refresh()
         explainPage(1)
         hud.refresh()
         defer {
@@ -322,8 +325,8 @@ extension ActingCheck {
             explainer.place(real.4)
             _ = dimmingShows()
         }
-        /// The Explainer lies over the check's window.
-        func pageIsInFront() -> Bool { panel.isVisible && !explainer.isCovered }
+        /// The Explainer comes to lie over the check's window: the window server tells a moment later.
+        func pageComes() -> Bool { reach(within: 1) { panel.isVisible && !explainer.isCovered } }
         /// The user brings the app they watch over the Explainer.
         func coverPage() { cover.orderFrontRegardless(); _ = reach { explainer.isCovered } }
 
@@ -405,20 +408,20 @@ extension ActingCheck {
             // Act and assert
             pageCard("page-4")
             hud.refresh()
-            let typing = pageIsInFront()
+            let typing = pageComes()
             idle = 2.5
             hud.refresh()
-            expect.equal([typing, pageIsInFront()], [false, true], "in front while the user types, 2.5 s after the last key")
+            expect.equal([typing, pageComes()], [false, true], "in front while the user types, 2.5 s after the last key")
             expect.equal([NSApp.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == front], [false, true], "the HUD active, the same app in front")
             coverPage()
             hud.refresh()
-            expect.equal(pageIsInFront(), false, "covered again during the same card")
+            expect.equal(pageComes(), false, "covered again during the same card")
             pageCard("page-5")
-            expect.equal(pageIsInFront(), true, "the next card for the same page")
+            expect.equal(pageComes(), true, "the next card for the same page")
             settings.set("explain.dimming", 0)
             coverPage()
             pageCard("page-6")
-            expect.equal([pageIsInFront(), dimmingShows()], [true, false], "with the switch of Dimming off: in front, dark")
+            expect.equal([pageComes(), dimmingShows()], [true, false], "with the switch of Dimming off: in front, dark")
             settings.set("explain.dimming", 1)
             settings.set("explain.visible", 0)
             hud.refresh()
