@@ -1913,6 +1913,7 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
   document.getElementById('section').textContent = data.step || '';
   // A stacked page: what it explains stands first
   if (data.asked) {
+    document.getElementById('section').textContent = '';
     const asked = document.createElement('div');
     asked.id = 'asked';
     asked.textContent = `選んだ所：${data.asked}`;

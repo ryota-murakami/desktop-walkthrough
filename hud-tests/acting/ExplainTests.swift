@@ -16,7 +16,9 @@ extension ActingCheck {
     private func button(_ sheet: PageSheet?) -> NSButton? { views(CapsuleButton.self, in: sheet).first }
     private func back() -> NSButton? { views(CapsuleButton.self, in: panel.contentView).first { $0.title.hasPrefix("‹") && !$0.isHidden } }
     private func header(_ name: String) -> NSButton? { views(IconButton.self, in: panel.contentView).first { $0.accessibilityLabel() == name } }
-    private var wait: String { views(ExplainWait.self, in: panel.contentView).first?.words ?? "none" }
+    /// What the panel's foot says, and what stands in the place of the pressed button.
+    private var wait: String { views(ExplainWait.self, in: panel.contentView).first { !($0.superview is PageSheet) }?.words ?? "none" }
+    private func said(_ sheet: PageSheet?) -> String { views(ExplainWait.self, in: sheet).first?.words ?? "none" }
 
     /// The answer of page `sheet` to a script.
     private func ask(_ sheet: PageSheet?, _ script: String) -> String {
@@ -128,13 +130,13 @@ extension ActingCheck {
             expect.equal(Array(text.prefix(3)), ["[HUD] Explain「部分適用」（ページ 1「Cart の合計」）", "選んだ所だけを説明する 1 ページを書き、dw explain - --over 1.1 で上に重ねて出してください。",
                                                  "確認「🙋 ページ 1 を読んでください」は開いたままです。"], "the message")
             expect.equal(try? String(contentsOfFile: "\(explainSelectionsDir)/1.1.json", encoding: .utf8), #"{"asked":"部分適用","page":1}"#, "what dw reads")
-            expect.equal([button(page)?.title, wait], ["送信中…", "「部分適用」を送信中…"], "at once")
-            expect.equal(button(page)?.isEnabled, false, "no second press")
+            expect.equal([said(page), wait], ["送信中…", "「部分適用」を送信中…"], "at once")
+            expect.equal(button(page)?.isHidden, true, "no second press")
             expect.equal([hud.askID == "explain-1", exists(askPath)], [true, true], "the card stays")
             Session.busy(true)
             Session.ack("inbox")
             hud.refresh()
-            expect.equal([button(page)?.title, wait], ["説明を書いています…", "「部分適用」の説明を書いています…"], "once the session has it")
+            expect.equal([said(page), wait], ["説明を書いています…", "「部分適用」の説明を書いています…"], "once the session has it")
         }
 
         // Value: protects=issue 239: the page comes over the one on screen, and closing it gives that page back as it was;
@@ -155,7 +157,7 @@ extension ActingCheck {
             expect.equal(try? String(contentsOfFile: explainOnScreenPath, encoding: .utf8), "3 1", "what dw reads of the pages on screen")
             expect.equal([back()?.title, wait], ["‹ 1. Cart の合計 に戻る", ""], "the way back, and no more waiting")
             expect.equal([header("次の解説")?.isEnabled, header("前の解説")?.isEnabled], [true, false], "paging goes from page 1")
-            expect.equal(button(page)?.title, "Explain", "the selection can be asked about again")
+            expect.equal([button(page)?.isHidden == false, said(page) == ""], [true, true], "the selection can be asked about again")
             expect.isTrue(hud.explainer.selection.panel === panel && sheets.count == 2, found: "\(sheets.count) sheets", expected: "two")
             back()?.performClick(nil)
             expect.equal(hud.explainer.shown, 1, "closed")
@@ -221,7 +223,7 @@ extension ActingCheck {
             reach { self.wait == "" }
             // Assert
             expect.equal([waiting, wait], ["「部分適用」を送信中…", ""], "before and after")
-            expect.equal([button(page)?.title == "Explain", button(page)?.isEnabled ?? false], [true, true], "the button")
+            expect.equal([button(page)?.isHidden == false, said(page) == ""], [true, true], "the button")
             try? FileManager.default.removeItem(atPath: bridgeInboxFailedPath)
         }
     }

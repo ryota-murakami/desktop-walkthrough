@@ -31,11 +31,14 @@ final class PageSheet: NSView {
     var onExplain: ((ExplainSelection) -> ExplainRequest?)?
 
     private let explainButton = CapsuleButton(style: .primary)
+    /// In the button's place once it was pressed: how far the press is.
+    private let explainWait = ExplainWait()
     private var chosen: ExplainSelection?
     /// The end of the selection, from the top left of the view; nil while it is out of sight.
     private var end: (box: NSRect, before: Bool)?
-    /// The name of the press for this selection, while its page is being written.
+    /// The name of the press for this selection, while its page is being written, and what is said of it.
     private var asked: String?
+    private var words: String?
     private var isStopped = false
     /// When the file of the page was written that is drawn.
     private var written: Date?
@@ -59,8 +62,10 @@ final class PageSheet: NSView {
         explainButton.target = self
         explainButton.action = #selector(explainTapped)
         explainButton.toolTip = "選んだ所の説明を、このページの上に重ねて出します"
+        explainButton.label = ExplainRule.label
         explainButton.isHidden = true
         addSubview(explainButton)
+        addSubview(explainWait)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -117,7 +122,7 @@ final class PageSheet: NSView {
     func select(_ chosen: ExplainSelection?, place: Any?) {
         self.chosen = chosen
         asked = nil
-        updateLabel(nil)
+        words = nil
         moveExplainButton(to: place)
     }
 
@@ -142,38 +147,36 @@ final class PageSheet: NSView {
         let request = requests.first { $0.id == asked }
         // Answered, or given up: the same selection can be asked about again
         if request == nil { asked = nil }
-        updateLabel(request)
+        words = request?.words
         placeButton()
     }
 
     /// True while the button lies over a point of the view: the page under it hears no pointer there.
     func explainButtonCovers(_ point: NSPoint) -> Bool { !explainButton.isHidden && explainButton.frame.contains(point) }
 
-    private func updateLabel(_ request: ExplainRequest?) {
-        let words = request?.words ?? ExplainRule.label
-        guard explainButton.label != words || explainButton.isEnabled != (request == nil) else { return }
-        explainButton.label = words
-        explainButton.isEnabled = request == nil
-    }
-
+    /// The button, or the words that took its place, at the end of the selection.
     private func placeButton() {
-        explainButton.isHidden = chosen == nil || end == nil || isStopped
-        guard let end, !explainButton.isHidden else { return }
-        explainButton.frame = ExplainRule.buttonFrame(size: explainButton.intrinsicContentSize, end: end.box, before: end.before, in: bounds)
+        let isShown = chosen != nil && end != nil && !isStopped
+        explainButton.isHidden = !isShown || words != nil
+        explainWait.show(isShown ? words : nil)
+        guard let end, isShown else { return }
+        let view: NSView = words == nil ? explainButton : explainWait
+        let size = words == nil ? explainButton.intrinsicContentSize : explainWait.fittingSize
+        view.frame = ExplainRule.buttonFrame(size: size, end: end.box, before: end.before, in: bounds)
     }
 
     @objc private func explainTapped() {
         guard let chosen, asked == nil, let request = onExplain?(chosen) else { return }
         asked = request.id
-        updateLabel(request)
+        words = request.words
         placeButton()
     }
 }
 
-/// The line at the Explainer's foot while a page is being written: a spinner and what it is about.
+/// Says that a page is being written, with a spinner: in the place of the pressed button, and at the Explainer's foot.
 ///
-/// Why it exists: the reader reads on while they wait, and the button with the same words leaves the screen with the
-/// selection. Owned by {@link Explainer}, which shows what {@link ExplainRule.waitingLine} says.
+/// Why it exists: the reader sees at once that the press counts, and the line at the foot stays while they read on and the
+/// selection leaves the screen. Owned by {@link PageSheet} and by {@link Explainer}.
 final class ExplainWait: NSView {
     private let spinner = NSProgressIndicator()
     private let label = NSTextField(labelWithString: "")

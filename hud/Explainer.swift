@@ -648,7 +648,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
         wire(base)
         shade.wantsLayer = true
-        shade.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+        shade.layer?.backgroundColor = NSColor(white: 0.02, alpha: 1).cgColor
         shade.isHidden = true
         backButton.target = self
         backButton.action = #selector(backTapped)
@@ -926,12 +926,15 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         stacked.append(sheet)
         // It comes up a little, so that the eye sees what lies over what
         sheet.alphaValue = 0
+        if shade.isHidden { shade.alphaValue = 0 }
+        shade.isHidden = false
         root.layoutSubtreeIfNeeded()
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             offset.animator().constant = Self.sheetTop
             sheet.animator().alphaValue = 1
+            shade.animator().alphaValue = 1
         }
         return sheet
     }
@@ -944,7 +947,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.15
                 sheet.animator().alphaValue = 0
-            }, completionHandler: { sheet.removeFromSuperview() })
+                if stacked.isEmpty { shade.animator().alphaValue = 0 }
+            }, completionHandler: { [weak self] in
+                sheet.removeFromSuperview()
+                // Another one may have come meanwhile
+                if let self { self.shade.isHidden = self.stacked.isEmpty }
+            })
         }
     }
 
@@ -991,7 +999,6 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         prevButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: -1, in: pages) != nil
         nextButton.isEnabled = ExplainStackRule.neighbour(of: basePage, by: 1, in: pages) != nil
         listButton.isEnabled = !pages.isEmpty
-        shade.isHidden = stacked.isEmpty
         backButton.isHidden = stacked.isEmpty
         if !stacked.isEmpty {
             let under = stacked.dropLast().last?.page ?? basePage
