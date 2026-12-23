@@ -689,7 +689,10 @@ final class SettingRow: NSView {
         // "Reduce transparency" makes every surface opaque and leaves the border its line alone: the sliders of what is
         // see-through then do nothing. Neither does the slider of something whose switch is off
         let seeThrough = setting.id.hasSuffix(".opacity") || setting.id == "border.glowStrength"
-        slider?.isEnabled = !(DisplayOptions.reduceTransparency && seeThrough) && setting.requires.map(store.isOn) != false
+        let usable = !(DisplayOptions.reduceTransparency && seeThrough) && setting.requires.map(store.isOn) != false
+        slider?.isEnabled = usable
+        // AppKit draws a small slider that is off almost like one that is on: as pale as a switch that cannot be used
+        for view in [slider, valueLabel] as [NSView?] { view?.alphaValue = usable ? 1 : 0.45 }
         valueLabel?.stringValue = sliderValueText(store.value(setting.id), of: setting)
         recorder?.shortcut = Shortcut(packed: store.value(setting.id))
         syncChoice()

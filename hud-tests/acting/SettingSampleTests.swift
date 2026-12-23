@@ -159,16 +159,18 @@ extension ActingCheck {
         report.test("W354", "Stop, hiding the HUD and the border's switch end the sample and let none begin, and the switch turns its two sliders off") { expect in
             func look(_ name: String, _ on: () -> Void, _ off: () -> Void) {
                 moveSlider("border.width", to: 3)
-                let before = hud.borderTarget
+                finishFade()
+                let before = hud.borderOpacity
                 on()
                 let ended = reach { self.hud.borderTarget == 0 }
                 moveSlider("border.width", to: 4)
                 let during = hud.borderTarget
                 off()
                 spin(0.4)
-                expect.equal([before, during, hud.borderTarget], [1, 0, 0], "\(name): border wanted before, for a move during it, after")
-                expect.equal(ended, true, "\(name): the sample ended")
                 finishFade()
+                expect.equal([before, during, hud.borderTarget], [1, 0, 0], "\(name): the border's opacity before, border wanted for a move during it, after")
+                expect.equal(ended, true, "\(name): the sample ended")
+                expect.equal(bordersOnScreen, 0, "\(name): border windows on screen once it ended")
                 settings.set("border.width", 2)
                 clock.now += 3
                 spin(0.1)
@@ -180,6 +182,8 @@ extension ActingCheck {
             look("switched off", {
                 settings.set("border.performing", 0)
                 expect.equal(sliders.map { slider($0)?.isEnabled }, [false, false], "the sliders with the switch off")
+                expect.isTrue(sliders.allSatisfy { (slider($0)?.alphaValue ?? 1) < 0.5 }, found: "\(sliders.map { slider($0)?.alphaValue ?? -1 })",
+                              expected: "both paler than half with the switch off")
             }, { settings.set("border.performing", 1) })
             expect.equal(sliders.map { slider($0)?.isEnabled }, [true, !reduceTransparency], "the width's and the light's slider with the switch on")
         }
@@ -211,8 +215,10 @@ extension ActingCheck {
             let image = borderImage(), centre = hud.performingBorder?.contentView?.layer?.contentsCenter ?? .zero
             expect.equal(layerAnimations, [], "what the layer animates on its way from 2 to 5 (an image under another's stretching)")
             expect.equal(image?.width ?? 0, side * scale, "pixels of the image's side")
-            expect.near(Double(centre.minX) * Double(side), Double(side / 2), within: 1e-6, "points of the image left of what is stretched")
-            expect.near(Double(centre.width) * Double(side), 1, within: 1e-6, "points of the image that are stretched")
+            for (name, start, length) in [("across", centre.minX, centre.width), ("down", centre.minY, centre.height)] {
+                expect.near(Double(start) * Double(side), Double(side / 2), within: 1e-6, "points of the image before what is stretched, \(name)")
+                expect.near(Double(length) * Double(side), 1, within: 1e-6, "points of the image that are stretched, \(name)")
+            }
             expect.equal(Int(image?.pixel(middle, middle).alpha ?? 255), 0, "opacity of the stretched point")
             let light = Int(image?.pixel(middle, 32 * scale).alpha ?? 0)
             expect.isTrue(reduceTransparency ? light == 0 : light > 90, found: "opacity 32 pt in: \(light)", expected: "over 90, or 0 with Reduce transparency")

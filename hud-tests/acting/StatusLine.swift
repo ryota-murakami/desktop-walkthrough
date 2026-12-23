@@ -770,6 +770,9 @@ extension ActingCheck {
             expect.equal(flashMatches(first, NSColor.labelColor.withAlphaComponent(0.42)), true, "white at 0.42 for the first value, 1.5")
             expect.equal([second != nil, third != nil], [false, false], "a flash 0.1 s and 0.2 s later")
             expect.equal(flashMatches(last, NSColor.labelColor.withAlphaComponent(0.84)), true, "white at 0.84 for the value it stopped at, half a second after the first")
+            // Closer than the colours above are compared: 2.9 would be 0.812
+            let alpha = last?.fromValue.map { srgbParts($0 as! CGColor).last ?? 0 } ?? 0
+            expect.near(Double(alpha), 0.84, within: 0.01, "opacity of the last flash")
             expect.equal([rest != nil, off != nil], [false, false], "a flash while the slider rests, with bar.flash off")
             expect.equal([usable, slider("bar.flashStrength")?.isEnabled], [false, true], "the slider can be moved with bar.flash off, on")
             expect.equal(hud.label.stringValue, sentence, "the sentence")
