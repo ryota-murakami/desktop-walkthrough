@@ -2,6 +2,7 @@
 // of explainer/page.html, whose selection the check makes by script. Real drags and presses are tried in the VM.
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// How long a page may take to be drawn: a hosted Mac draws one in up to ten seconds.
