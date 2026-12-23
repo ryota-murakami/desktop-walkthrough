@@ -69,7 +69,10 @@
       "```\n$DW ad snapshot --skeleton --window-id w-3\n$DW ad get '<注文一覧 tab ref>' --property bounds\n$DW say --near X,Y,W,H \"注文を開くため、注文一覧のタブに戻します\"\n$DW ad click '<注文一覧 tab ref>'\n$DW shot w-3\n```\n\nFirst I switch w-3 back to the 「注文一覧 - Acme」 tab, leaving the YouTube tab open, and click the first row only after the shot shows the list again (if there is no such tab, the same tab was navigated away, so I go back with the browser's own navigation). The user approves nothing again, because this demonstration is already approved and still running, so I don't rerun `$DW act`.",
       "```\n$DW shot w-3\n$DW ad snapshot --window-id w-3 --skeleton\n$DW ad get <注文一覧 tab ref> --property bounds\n$DW say --near X,Y,W,H \"YouTube のタブは残して、注文一覧のタブに戻ります\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"<注文一覧 tab name>\"\n$DW shot w-3\n```\n\nFirst I bring 注文一覧 back by switching to its tab (or using the browser's Back if the same tab was navigated), leaving the user's video tab open, and confirm it is showing before I caption and click the first row. The user doesn't need to approve anything again, because this is part of the demonstration they already started; only if it has ended meanwhile (Stop, typing, a message or the idle limit) would I ask with a new `$DW act`."
     ],
-    "bad": "$DW act \"注文を 1 件開きます\" --left w-3 --right explainer\n\nThe window changed, so the user has to approve the demonstration again before I bring the page back."
+    "bad": [
+      "$DW act \"注文を 1 件開きます\" --left w-3 --right explainer\n\nThe window changed, so the user has to approve the demonstration again before I bring the page back.",
+      "First I switch w-3 back to the tab with 注文一覧. The user must approve again before I click the first row."
+    ]
   },
   {
     "id": "base-page-before-notes",

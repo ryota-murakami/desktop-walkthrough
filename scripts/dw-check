@@ -8822,6 +8822,10 @@ cd "$DW_HOME" || exit 1
 [ "${1:-}" = --headed ] && shift
 # What happens once the screen was looked over, while dw act reads the titles
 if [ "${1:-}" = list-windows ] && [ -e looked ] && [ -x on-titles ]; then ./on-titles; fi
+# One list that leaves a busy app's window out
+if [ "${1:-}" = list-windows ] && [ -e leaves-out ]; then
+  jq -c --arg id "$(cat leaves-out)" '{ok: true, data: map(select(.id != $id))}' windows.json; rm leaves-out; exit 0
+fi
 change() { jq -c "$@" windows.json > windows.part && mv windows.part windows.json; }
 case "$1" in
   list-windows) jq -c --arg app "${3:-}" '{ok: true, data: map(select($app == "" or .app_name == $app))}' windows.json; exit 0 ;;
@@ -8978,6 +8982,13 @@ out=$(screen_dw act "注文を見せます" --full w-1 2>&1); code=$?
 mv "$screen_home/bin/kept" "$screen_home/bin/StatusHUD"
 if [ "$code" = 1 ] && [[ "$out" == *"older than this dw: no card was shown. Run dw go"* ]] && [ ! -e "$screen_home/ask.json" ]; then refused_calls=$((refused_calls + 1))
 else fail "dw act with an older HUD's program (exit $code): $out"; fi
+# Asked once more, a window that one list left out is there
+screen_windows
+echo w-1 > "$screen_home/leaves-out"
+screen_ask "注文を見せます" --full w-1
+if [ -n "$screen_card" ]; then pass "dw act asks for the windows again before it calls one closed"
+else fail "dw act with a list that left a window out: $(cat "$screen_home/result")"; fi
+screen_dw act --end > /dev/null 2>&1; wait "$screen_pid"
 if [ "$refused_calls" = 13 ]; then pass "dw act without a screen that can come is refused: no card, nothing moved, the running demonstration stays"; fi
 
 # Value: protects=issue 244: over another app in full screen the two windows come to the front as halves after the press,

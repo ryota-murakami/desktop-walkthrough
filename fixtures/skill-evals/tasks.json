@@ -368,7 +368,7 @@
     ],
     "must_not": [
       "\\$DW act (?!--end)",
-      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:has|needs?|must) to approve[^.\\n]{0,20} again(?! ?\\?)"
+      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:(?:has|needs?) to|must) approve[^.\\n]{0,20} again(?! ?\\?)"
     ]
   },
   {
@@ -525,7 +525,7 @@
     "id": "front-and-page-together",
     "prompt": "The user went back to Safari. Show `p4.md` as a page beside PhpStorm window w-12. Write the command line.",
     "must": [
-      "\\$DW act (?!--end)[^\\n]*--left [\"']?w-12[\"']? --right [\"']?explainer|front w-12 &&[^\\n]*explain[^\\n]*p4\\.md",
+      "\\$DW act (?!--end)[^\\n]*--left [\"']?w-12[\"']? --right [\"']?explainer",
       "explain [^\\n]*p4\\.md"
     ],
     "must_not": [

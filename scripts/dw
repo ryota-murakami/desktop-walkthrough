@@ -2504,11 +2504,12 @@ act_windows() {
         + .bounds end)'
 }
 
-# Print act_windows, or end the command: with the ids of the windows that are closed, or when the list does not come
-# (asked twice: it can be incomplete while an app is busy)
+# Print act_windows, or end the command: with the ids of the windows that are closed, or when the list does not come.
+# Asked twice: while an app is busy the list can fail or leave its windows out
 act_windows_open() {
   local now gone
-  now=$(act_windows) || { sleep 0.3; now=$(act_windows); } || die "dw act: agent-desktop gave no list of the windows: $1"
+  if ! now=$(act_windows) || jq -e 'any(.[]; .gone)' <<< "$now" >/dev/null; then sleep 0.3; now=$(act_windows); fi ||
+    die "dw act: agent-desktop gave no list of the windows: $1"
   gone=$(jq -r '[.[] | select(.gone).id] | join(", ")' <<< "$now")
   [ -z "$gone" ] || die "dw act: $gone is not open (dw windows lists the windows): $1"
   printf '%s\n' "$now"
