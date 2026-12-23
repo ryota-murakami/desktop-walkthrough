@@ -2,6 +2,7 @@ import type { AnswersDocument } from '@dw/protocol'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import higRules from '../../../../hud/HIGRules.swift?raw'
 import { App } from '../App'
 import { receiveAnswers, receiveTranscript, resetStore } from '../store'
 import { withPrompts } from './AnswersArea'
@@ -329,8 +330,10 @@ test('each local send replaces just its own plugin echo, even when the words rep
 test('a Playground reminder on an idle submit replaces one matching plugin echo per send', () => {
   // Arrange
   const row = { kind: 'prompt', origin: 'plugin', from: 'desktop-walkthrough' }
-  const sent =
-    '[HUD] /tmp/example.png\n↩ 14:05 から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。'
+  // The sentence as the HUD writes it: one that changes there and not here would show every such Prompt twice
+  const reminder = /"↩ \\\(since\) (から Playground [^"]+)"/.exec(higRules)?.[1]
+  expect(reminder).toContain('確かめ直してください。')
+  const sent = `[HUD] /tmp/example.png\n↩ 14:05 ${reminder}`
   receiveTranscript({
     v: 1,
     sessionId: 's',
@@ -343,10 +346,16 @@ test('a Playground reminder on an idle submit replaces one matching plugin echo 
       {
         ...row,
         id: 'ordinary',
-        text: '[HUD] /tmp/example.png\n↩ 14:05 から Playground に行っていました。',
+        text: '[HUD] /tmp/example.png\n↩ 14:05 から Playground を使っていました。',
         firstSeen: 20,
       },
-      { ...row, id: 'second', text: sent.replace('14:05', '14:07'), firstSeen: 21 },
+      // As a HUD of 0.22.5 or before wrote it, in a conversation that is read again after an update
+      {
+        ...row,
+        id: 'second',
+        text: sent.replace('14:05', '14:07').replace('を使って', 'に行って'),
+        firstSeen: 21,
+      },
     ],
   })
   const { container } = render(<App />)

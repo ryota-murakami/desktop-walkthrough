@@ -18264,22 +18264,42 @@ fi
 
 # Value: protects=issue 76: dw note --code marks the lines first and shows the Note with their rectangle as its anchor
 #   and the lines in their own label (read back: linesChecked true; not read back: false, shown as 未確認);
-#   fails_when=the Note is shown without its code marked, or its row claims lines the IDE did not read back;
+#   fails_when=the Note is shown without its code marked, its row claims lines the IDE did not read back, or the reading
+#   card beside it is not told which code it is about (issue 238);
 #   seam=code_stand_ins and hud_shows_notes;
 #   no_claim=the row's drawing (U315 and the captures)
 # Act
 notes_fresh
 code_fresh
 in_dw code_stand_ins hud_shows_notes cmd_note "答え" --keep --title "この 3 行は何？" --code "$rule:3-5" --in w-21
-checked="$code:$(jq -c '[.anchor, .lines, .linesChecked]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
+checked="$code:$(jq -c '[.anchor, .lines, .linesChecked, .code]' "$DW_HOME"/explain/kept/*[0-9].json 2>&1)"
 code_fresh w-22 silent
 in_dw code_stand_ins hud_shows_notes cmd_note "説明" --code "$rule:4" --in w-22
 # Assert
-if [ "$checked" = '0:[[100,200,600,106],"L3-5",true]' ] && [ "$code" = 0 ] \
-  && [ "$(jq -c '[.lines, .linesChecked]' "$DW_HOME/explain/note.json")" = '["L4",false]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
+# (the project of the case is no git checkout, so the place is the whole path)
+rule_place="$(cd "${rule%/*}" && pwd -P)/Rule.php"
+if [ "$checked" = '0:[[100,200,600,106],"L3-5",true,"'"$rule_place"':3-5"]' ] && [ "$code" = 0 ] \
+  && [ "$(jq -c '[.lines, .linesChecked, .code]' "$DW_HOME/explain/note.json")" = '["L4",false,"'"$rule_place"':4"]' ] && grep -q '^marked: .*L4 at .*(not read back)$' <<< "$out"; then
   pass "dw note --code marks the lines first, anchors the Note to them and labels them, with whether the IDE read them back"
 else
   fail "dw note --code: kept $checked | plain $code:$out $(cat "$DW_HOME/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=issue 238: what dw note writes says whether the Note is about code: the place of a step, "-" for a text that
+#   holds code, nothing for sentences; fails_when=the reading card of a code run has no Playground, or that of a sentence has it;
+#   seam=hud_shows_notes; no_claim=what the card does with it (the section "Playground: something that runs the code explained")
+# Act
+notes_fresh
+about=""
+in_dw hud_shows_notes cmd_note "合計を \`total()\` が返します。" --step "合計" --place "Cart.php:7-13"; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note "ブラウザに戻ります。" --step "表示" --place "ブラウザ"; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note $'動かす例です。\n\n```php\necho 1;\n```'; about="$about$(jq -c .code "$DW_HOME/explain/note.json") "
+in_dw hud_shows_notes cmd_note "この画面で商品を選びます。"; about="$about$(jq -c .code "$DW_HOME/explain/note.json")"
+# Assert
+if [ "$about" = '"Cart.php:7-13" null "-" null' ]; then
+  pass "dw note says which code its Note is about: a step's place, a text with code, and none for sentences"
+else
+  fail "dw note and the code it is about (a step with a place, a step elsewhere, a code block, a sentence): $about | last $code:$out"
 fi
 rm -rf "$DW_HOME/explain" "$RECORDS/notes" "$DW_HOME/record_dir" "$DW_HOME/keycast" "$DW_HOME/typing"
 fi
@@ -25071,12 +25091,12 @@ mkdir -p "$play_home/explain/pages" "$play_home/explain/kept" "$play_home/bridge
 play_shop=$(cd "$play_shop" && pwd -P)
 printf '%s' "$play_record" > "$play_home/record_dir"
 : > "$play_record/journal.md"
-git -C "$play_shop" init -q
+gitx -C "$play_shop" init -q
 printf '<?php\n' > "$play_shop/tests/Old.php"
-git -C "$play_shop" add . && git -C "$play_shop" -c user.name=t -c user.email=t@example.com commit -qm first
+gitx -C "$play_shop" add . && gitx -C "$play_shop" commit -qm first
 play_dw() { play_out=$(DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' scripts/dw playground "$@" 2>&1); play_code=$?; }
 # What the reading card about to open explains, as card_explains_code answers it; "none" for no code
-play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; NOTE_KEPT="$EXPLAIN/kept"; card_explains_code || printf none ); }
+play_card() { ( DW_HOME="$play_home"; source "$scratch/dwlib"; EXPLAIN="$play_home/explain"; card_explains_code || printf none ); }
 
 # Value: protects=issue 238: something that runs the code gets a folder of its own in the Record, also for one name twice;
 #   fails_when=the second call writes into the folder of the first, or a call without a walkthrough makes one somewhere;
@@ -25103,7 +25123,7 @@ fi
 ln -s /nowhere "$play_shop/tests/Link.php"
 mkfifo "$play_shop/tests/Pipe.php"
 printf 'x\n' > "$play_shop/tests/:(bad).php"
-git -C "$play_shop" --literal-pathspecs add 'tests/:(bad).php' && rm "$play_shop/tests/:(bad).php"
+gitx -C "$play_shop" --literal-pathspecs add 'tests/:(bad).php' && rm "$play_shop/tests/:(bad).php"
 # Act
 play_refused=""
 for path in "$play_shop/tests/Old.php" "$play_shop/tests/Link.php" "$play_record/Outside.php" "$play_shop/none/New.php" "$play_shop/tests" \
@@ -25132,7 +25152,7 @@ for name in Changed Tracked Linked Gone; do play_dw file "$play_shop/tests/$name
 for name in New Changed Tracked Linked Gone; do printf 'test of %s\n' "$name" > "$play_shop/tests/$name.php"; done
 play_dw ready; play_ready="$play_code:$(printf '%s\n' "$play_out" | grep -c '^ready')"
 printf 'mine\n' >> "$play_shop/tests/Changed.php"
-git -C "$play_shop" add tests/Tracked.php
+gitx -C "$play_shop" add tests/Tracked.php
 rm "$play_shop/tests/Linked.php" "$play_shop/tests/Gone.php"; ln -s Old.php "$play_shop/tests/Linked.php"
 play_dw file "$play_shop/tests/Begun.php"; printf 'half a test\n' > "$play_shop/tests/Begun.php"
 play_short() { printf '%s\n' "$1" | sed -e "s|$play_shop/tests/||g" -e "s|$play_record/playground/||g" | sort | tr '\n' '|'; }
@@ -25151,10 +25171,48 @@ if [ "$play_ready" = "0:5" ] && [ "$play_cleared" = "playground: moved Begun.php
   && [ "$play_ended" = "playground: left Changed.php (it was changed since)|playground: left Linked.php (it is no plain file any more)|playground: left Tracked.php (git tracks it now)|playground: moved Later.php to away/1-Later.php|playground: moved New.php to away/1-New.php|" ] \
   && [ -z "$play_again" ] && [ "$(ls "$play_shop/tests" | tr '\n' ' ')" = "Changed.php Link.php Linked.php Old.php Tracked.php " ] \
   && [ "$(cat "$play_record/playground/away/1-Begun.php" "$play_record/playground/away/1-New.php" | tr '\n' ' ')" = "half a test test of New " ] \
-  && [ "$play_end_code" = 0 ]; then
-  pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once"
+  && [ "$play_end_code" = 0 ] && [ "$(grep -c 'Playground のファイルを記録へ移しました：.*/tests/.* → playground/away/1-' "$play_record/journal.md")" = 3 ]; then
+  pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once; the journal names each move"
 else
   fail "Playground's files: ready $play_ready | clear $play_cleared | folders listed $play_listed | end $play_ended | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | away $(ls "$play_record/playground/away" 2>/dev/null | tr '\n' ' ') | dw end $play_end_code"
+fi
+
+# Value: protects=issue 238: a file that could not be moved this time is tried again, and the caller hears of it;
+#   fails_when=one failed move makes it the user's for good: it stays in the project, and dw end says all went well;
+#   no_claim=which failure macOS gives for a real disk
+# Arrange
+play_dw file "$play_shop/tests/Stuck.php"; printf 'stuck\n' > "$play_shop/tests/Stuck.php"
+chmod 555 "$play_shop/tests"
+# Act
+play_dw clear; play_stuck="$play_code:$(printf '%s' "$play_out" | grep -c 'could not be moved')"
+chmod 755 "$play_shop/tests"
+play_dw clear; play_unstuck="$play_code:$(printf '%s' "$play_out" | grep -c '^playground: moved')"
+# Assert
+if [ "$play_stuck" = 1:1 ] && [ "$play_unstuck" = 0:1 ] && [ ! -e "$play_shop/tests/Stuck.php" ]; then
+  pass "a Playground file that cannot be moved is said with status 1 and moved at the next try"
+else
+  fail "a Playground file that cannot be moved: first $play_stuck | then $play_unstuck | $play_out"
+fi
+
+# Value: protects=issue 238: a dw go that takes over a walkthrough takes its Playground out of the user's projects too, and one
+#   that takes the same Record up again leaves it for the user who goes on with it;
+#   fails_when=only dw end puts the files away: they stay in the project for good, and nobody names them;
+#   seam=cmd_start with start_stand_ins (no HUD, no session); no_claim=a dw go whose HUD does not start
+# Arrange
+play_found() { find "$1" -name '*Taken.php' | wc -l | tr -d ' '; }
+play_dw file "$play_shop/tests/Taken.php"; printf 'taken\n' > "$play_shop/tests/Taken.php"; play_dw ready
+# Act
+DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "同じもの" --pages-of "$play_record"
+play_same="$code:$(play_found "$play_shop/tests")"
+printf '%s' "$play_record" > "$play_home/record_dir"
+DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "次のもの"
+play_next="$code:$(play_found "$play_shop/tests"):$(play_found "$play_record/playground/away"):$(printf '%s\n' "$out" | grep -c '^playground: moved')"
+printf '%s' "$play_record" > "$play_home/record_dir"; mkdir -p "$play_home/explain/pages" "$play_home/explain/kept"
+# Assert
+if [ "$play_same" = 0:1 ] && [ "$play_next" = 0:0:1:1 ]; then
+  pass "a dw go that takes over moves the earlier walkthrough's Playground files into its Record, and one that takes the same Record up leaves them"
+else
+  fail "Playground files when another walkthrough starts: the same Record $play_same | another $play_next | $out"
 fi
 
 # Value: protects=issue 238: a damaged list is never written over: the files it names stand in the user's projects, and two
@@ -25200,17 +25258,23 @@ play_page '[`total()`](https://github.com/acme/shop/blob/main/src/Cart.php#L7)\n
 play_page '```diff-page\n{}\n```\n'; play_seen="$play_seen$(play_card) "
 play_page '```mermaid\nA-->B\n```php\n```\n'; play_seen="$play_seen$(play_card) "
 play_page '文です。\n\n<!-- handout-only -->\n```php\necho 1;\n```\n<!-- /handout-only -->\n'; play_seen="$play_seen$(play_card) "
-play_page '```output\nhttps://github.com/acme/shop/blob/main/a.php\n```\n\n```text\r\nx\r\n```\r\n'; play_seen="$play_seen$(play_card) "
+play_page '```output\nhttps://github.com/acme/shop/blob/main/a.php\n```\n\n```text\r\nx\r\n```\r\n\n```record\nGET /\n```\n'; play_seen="$play_seen$(play_card) "
 # Notes, over a page with code
 play_page '```php\necho 1;\n```\n'
 play_note n1 5 "src/Cart.php:7-13" open; play_seen="$play_seen$(play_card) "
 play_note n2 6 "" open; play_seen="$play_seen$(play_card) "
-play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card)"
+play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card) "
+# An answer that stays, older than the page of sentences and then newer
+rm -f "$play_home/explain/note.json"; play_page '文です。\n'
+jq -n '{id: "k1", seq: 8, code: "src/Cart.php:7-13"}' > "$play_home/explain/kept/k1.json"; jq -n '{id: "k1", frame: [0, 0, 1, 1]}' > "$play_home/explain/kept/k1-shown.json"
+touch -t 203001010000 "$play_home/explain/pages/002.md"; play_seen="$play_seen$(play_card) "
+touch -t 203101010000 "$play_home/explain/kept/k1.json"; play_seen="$play_seen$(play_card)"
+rm -f "$play_home/explain/kept/k1.json" "$play_home/explain/kept/k1-shown.json"; play_page '```php\necho 1;\n```\n'
 # Assert
-if [ "$play_seen" = "none none - - - none none none src/Cart.php:7-13 none -" ]; then
+if [ "$play_seen" = "none none - - - none none none src/Cart.php:7-13 none - none src/Cart.php:7-13" ]; then
   pass "a reading card is about code beside a Note or a page with code, a code link or a Diff, and not beside sentences, diagrams, values or output"
 else
-  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, code of the Handout alone, a link in an output, a marked Note, a Note of sentences, a closed Note): $play_seen"
+  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, code of the Handout alone, a link in an output, a marked Note, a Note of sentences, a closed Note, a Note that stays from before the page, one from after it): $play_seen"
 fi
 
 # Value: protects=issue 238: the card carries Playground and the place of the code only then; --playground and
@@ -27774,6 +27838,7 @@ printf '{"browser":[0,33,725,694],"ide":[725,33,1003,1084],"note":{"anchor":[0,7
 # Act
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
 with_layout=$(jq -c '[.anchor, .width]' "$debug_home/explain/note.json")
+pause_about=$(jq -r '.code' "$debug_home/explain/note.json")
 rm -f "$debug_home/debug/layout.json"
 debug_dw show s --title "送信" --meaning "$debug_dir/m.md" --no-shot --no-page
 # Assert
@@ -27781,6 +27846,16 @@ if [ "$with_layout" = "[[0,735,1,1],703]" ] && [ "$(jq -c '.anchor' "$debug_home
   pass "dw debug show puts the Note at the place dw debug layout left for it, and nowhere in particular without a layout"
 else
   fail "dw debug show's Note place: with a layout $with_layout, without $(jq -c '[.anchor, .width]' "$debug_home/explain/note.json")"
+fi
+
+# Value: protects=issue 238: the Note of a Pause names the line it stands on, so that the reading card beside it has
+#   Playground and its message the place, though the Note's text holds no code;
+#   fails_when=debug_show keeps the place to itself: the card of a Pause has no Playground;
+#   seam=the Pause of the case above; no_claim=the card itself (the section "Playground: something that runs the code explained")
+if [ "$pause_about" = "a.ts:3" ]; then
+  pass "dw debug show tells the reading card which code the Pause is about"
+else
+  fail "dw debug show: the Note is about '$pause_about', expected a.ts:3"
 fi
 
 # Value: protects=issue 50, criterion 11: on a display of 1728 × 1117 pt (bar not in Default Layout: 33 pt, a Dock that
