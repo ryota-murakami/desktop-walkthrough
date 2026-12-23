@@ -751,6 +751,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When Playground was first pressed on the open card: its button reads `✓ Playground HH:MM` until the
     /// card closes (issue 74). Read from `ask-playground` when a card arrives; nil while there was no press.
     var askPlaygroundSince: Date?
+    /// The place of what the open card explains (`dw ask --anchor`), nil when it names none.
+    var askAnchor: NSRect?
+    /// The dark layer around what a card or a Note explains.
+    let dimming = Dimming()
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
     let askGrip = AskGrip()
     let askGripMark = NSTextField(labelWithString: "⠿")
@@ -873,6 +877,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
+        dimming.clock = { [unowned self] in self.actingClock() }
+        dimming.otherSurface = explainer.panel
+        notePopup.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }
         codePreviews.attach(to: explainer)
         codePreviews.attach(to: notePopup)
         // What a copy button of a code preview did is said the way the bar says its changes
@@ -951,6 +958,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateCopyHotKey()
             self?.updateKeyCast()
             self?.stepBorderFade()
+            self?.followSurfacesWithDimming()
+            self?.dimming.step()
             self?.updateActingLabel()
             self?.flushPendingGiveBack()
             self?.codePreviews.tick()
@@ -990,6 +999,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "explain.visible": explainer.updateVisibility()
         case "explain.floating": explainer.applyLevel()
         case "border.performing", "border.width": updatePerformingBorder()
+        case "explain.dimming", "explain.dimmingDepth": updateDimming()
         case "bar.shimmer": applyActingLabelLook()
         case "explain.zoom":
             explainer.applyZoom()

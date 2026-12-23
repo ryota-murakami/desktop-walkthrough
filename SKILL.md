@@ -97,6 +97,8 @@ For a user who wants to know which screen, button and callback uses each file of
 
 Reading takes longer than acting, and the user answers where they are looking: on the HUD.
 
+A card about something on the screen (code in the editor, a button, a cell) names its place with `--anchor X,Y,W,H`: the HUD keeps it lit and the rest dark. Beside a Note with an anchor, or for a page, leave it out.
+
 | You need | Command | Answers |
 | --- | --- | --- |
 | The user to read | `$DW wait-user --read "<what to read: four lines at most>"` | 次へ, 質問, 読んでいます and Playground |

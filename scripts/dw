@@ -109,6 +109,9 @@
 #   wait-user --read --step ["<text>"]            the reading card of the current step: it says
 #                                  ステップ 3/5「<name>」のメモを読んでください from the run (dw note --step)
 #     both take: --ok "<label>" --no "<label>"   rename the answers. Omit --no with --read
+#                --anchor X,Y,W,H                what the card explains on the screen (points from the top-left corner):
+#                                                the HUD keeps it and the card lit and the rest dark. Without it the
+#                                                place of the open note counts
 #                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
 #                                                 the question stays open (e.g. --button "読んでいます")
 #   focus-chat                     bring Claude Code's Terminal tab to the front for a longer question
@@ -3226,7 +3229,7 @@ cmd_ask() {
   local next_step=() has_step="" step_source="" step_source_file="" prepared_pid="" prepared_input=/dev/null DW_WAIT_OWNER="" DW_WAIT_GENERATION="" DW_INBOX_BASE="" walkthrough_owner=""
   local text="" id card waited=0 gone=0 lost=0 limit="${DW_ASK_WAIT:-90}" buttons="" reading=false ok_given="" no_given="" endless="" line=""
   local ok_label="${DW_ASK_OK:-続ける}" no_label="${DW_ASK_NO:-キャンセル}" icon="${DW_ASK_ICON:-❓}" kind="${DW_ASK_KIND:-ask}"
-  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run
+  local inbox_size cur_inbox start_ms ack_start_ms ack_waited ack_raw last_ack_raw ack_confirmed of_step="" of_n="" run anchor=""
   # Labels are the agent's to choose: --ok / --no rename the two answers, each --button adds a feedback
   # button whose press reaches the agent as a message while the question stays open
   while [ $# -gt 0 ]; do
@@ -3234,6 +3237,7 @@ cmd_ask() {
       --ok)     ok_given="${2:?--ok needs a label}"; shift 2 ;;
       --no)     no_given="${2:?--no needs a label}"; shift 2 ;;
       --button) buttons="${buttons}${2:?--button needs a label}"$'\n'; shift 2 ;;
+      --anchor) anchor="${2:?--anchor needs X,Y,W,H}"; shift 2 ;;
       --read)   reading=true; shift ;;
       # For a wait that runs as a background task: no time limit of its own. It ends with the answer, a message
       # from the HUD, stop, or a HUD that stays gone, and wakes the agent only then
@@ -3274,6 +3278,14 @@ cmd_ask() {
       *)        text="${text:+$text }$1"; shift ;;
     esac
   done
+  # What the card explains: the HUD keeps that place and the card lit, and the rest dark (issue 236). Refused before a
+  # card is written; the card that is open keeps its own place
+  if [ -n "$anchor" ]; then
+    [ "$text" != --wait ] || die "dw $kind: --anchor goes with a new card, not with --wait"
+    [[ "$anchor" =~ ^-?[0-9]+(\.[0-9]+)?(,-?[0-9]+(\.[0-9]+)?){3}$ ]] \
+      && anchor=$(jq -cen --arg rect "$anchor" '$rect | split(",") | map(tonumber) | select(.[2] > 0 and .[3] > 0)') \
+      || die "dw $kind: --anchor takes X,Y,W,H: screen points from the top-left corner, with a width and a height above 0"
+  fi
   # A prepared step belongs to a reading card: a new one (--read), or the one that is open (--wait). A message from
   # the HUD (読んでいます, Playground, a question) ends the wait and leaves the card: --wait arms the step on it again
   if [ -n "$has_step" ] && [ "$reading" != true ] && [ "$text" != --wait ]; then
@@ -3355,7 +3367,8 @@ cmd_ask() {
     if ! jq -n --arg id "$id" --arg text "$text" --arg ok "$ok_label" --arg no "$no_label" --arg icon "$icon" \
       --arg line "$line" \
       --argjson buttons "$(printf '%s' "$buttons" | jq -R . | jq -s .)" --argjson reading "$reading" \
-      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons, line: $line} + (if $reading then {read: true} else {} end)' \
+      --argjson anchor "${anchor:-null}" \
+      '{id: $id, text: $text, ok: $ok, no: $no, icon: $icon, buttons: $buttons, line: $line, anchor: $anchor} + (if $reading then {read: true} else {} end)' \
       > "$DW_HOME/ask.json.$$"; then
       rm -f "$DW_HOME/ask.json.$$"
       die "the question could not be written to $DW_HOME/ask.json"
