@@ -94,7 +94,7 @@ The keys the agent sends, drawn large in a corner of the screen for a few second
 _Avoid_: keycast (that is the command and the file), key logger (it never reads the user's keyboard)
 
 **Screen border**:
-The glowing line around the screen while the agent operates the Mac.
+The glowing line around the screen while the agent operates the Mac. Without the Acting label and the Stop button it is a sample: the user is moving a slider of its settings.
 _Avoid_: frame, green line
 
 **Acting label**:

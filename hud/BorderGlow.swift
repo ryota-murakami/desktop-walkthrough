@@ -1,6 +1,7 @@
 // Shape, colour, lineWidth and fade of the screen border as plain functions: the outline's distance
-// field, the fall-off of the glow, the bounded lineWidth, the stretchable image Border.swift hands
-// to a layer, and one step of the fade. Foundation only: scripts/hud-unit compiles this file without
+// field, the fall-off of the glow and what its strength adds, the bounded lineWidth, the stretchable
+// image Border.swift hands to a layer, one step of the fade, and how long the border stays as a sample
+// while a slider of its settings moves. Foundation only: scripts/hud-unit compiles this file without
 // the rest of the HUD.
 import Foundation
 
@@ -26,11 +27,8 @@ enum BorderGlow {
     static let reach = 48.0
     /// The widest line the image is built for, in points: the top of the setting `border.width`.
     static let widestLine = 8.0
-    /// Points of the image that are never stretched, on every side: more than the widest line
-    /// with the reach, and more than the corner radius.
-    static let cap = 64.0
-    /// Side of the stretchable image in points: a cap on each side and one point between them.
-    static let side = 129.0
+    /// The strongest glow, the top of the setting `border.glowStrength`. Its bottom, 1, is the measured glow alone.
+    static let strongest = 5.0
     /// Seconds the border takes to fade in or out.
     static let fade = 0.2
     /// Width of the dark keyline inside the border when the glow is off (Reduce transparency), in
@@ -75,6 +73,38 @@ enum BorderGlow {
         return 0.29 * exp(-inside / 1.6) + 0.13 * exp(-inside * inside / 512)
     }
 
+    /// Opacity the setting `border.glowStrength` adds to the glow, at a distance from one edge of the screen.
+    ///
+    /// Why it exists: the owner wanted a stronger light than the reference's (issue 246). It is brighter and reaches
+    /// further in, and it is soft right up to the line: the measured glow is steep there, and multiplying it made the
+    /// line look wider.
+    ///
+    /// @param distance - Points from the edge, inside the screen.
+    /// @param strength - 1 (adds nothing) to {@link BorderGlow.strongest}; a value outside counts as the nearer end.
+    /// @returns The opacity laid over the measured glow, 0 to 0.6.
+    static func addedLight(distance: Double, strength: Double) -> Double {
+        let steps = min(strongest, max(1, strength)) - 1
+        let spread = 1 + steps * 0.35
+        return 0.15 * steps * exp(-distance * distance / (512 * spread * spread))
+    }
+
+    /// Points of the image that are never stretched, on every side.
+    ///
+    /// More than the widest line with the measured glow (64), and as far as the added light can be seen: past it the
+    /// one stretched point, which covers the whole screen, stays clear.
+    ///
+    /// @param strength - The strength the image is for.
+    /// @returns 64 at 1, 138 at 5.
+    static func cap(strength: Double) -> Double {
+        var cap = 64.0
+        // Half of the smallest step a byte can show rounds to nothing, and in the stretched point two edges add up
+        while 2 * addedLight(distance: cap, strength: strength) * 255 >= 0.5 { cap += 1 }
+        return cap
+    }
+
+    /// Side of the stretchable image in points: a cap on each side and one point between them.
+    static func side(strength: Double) -> Double { 2 * cap(strength: strength) + 1 }
+
     /// Width of the line on one screen, in points.
     ///
     /// Why it exists: the width is the user's choice (the setting `border.width`, two points unless
@@ -101,22 +131,29 @@ enum BorderGlow {
 
     /// The stretchable image of the border.
     ///
-    /// Called by {@link HUD.updatePerformingBorder} when a screen's scale, the line's width or the
-    /// glow differs from what its image was built for.
+    /// Called by {@link HUD.updatePerformingBorder} when a screen's scale, the line's width, the glow or its
+    /// strength differs from what its image was built for.
     ///
     /// @param scale - Pixels per point of the screen the image is for.
     /// @param lineWidth - Width of the opaque line, in points.
     /// @param glow - False with "Reduce transparency".
-    /// @returns Premultiplied RGBA bytes in sRGB, `side · scale` pixels square, rows from the top.
+    /// @param strength - The setting `border.glowStrength`; without the glow it changes nothing but the image's size.
+    /// @returns Premultiplied RGBA bytes in sRGB, `side(strength:) · scale` pixels square, rows from the top.
     ///
     /// @example
     /// ```swift
     /// let bytes = BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true)  // 258 × 258 × 4 bytes
     /// ```
-    static func pixels(scale: Int, lineWidth: Double, glow: Bool) -> [UInt8] {
+    static func pixels(scale: Int, lineWidth: Double, glow: Bool, strength: Double = 1) -> [UInt8] {
         let scale = max(1, scale)
+        let side = side(strength: strength)
         let count = Int(side) * scale
         let pixelHalf = 0.5 / Double(scale)
+        // The added light of each column from its nearer side; the rows have the same
+        let added = (0..<count).map { index -> Double in
+            let place = (Double(index) + 0.5) / Double(scale)
+            return addedLight(distance: min(place, side - place), strength: strength)
+        }
         var bytes = [UInt8](repeating: 0, count: count * count * 4)
         for row in 0..<count {
             for column in 0..<count {
@@ -137,8 +174,11 @@ enum BorderGlow {
                 if glow {
                     // Fraction past the line contributes the glow sampled at that sub-interval's midpoint
                     let glowFrac = afterLineLen * Double(scale)
-                    let glowAlpha = glowFrac > 0 ? alpha(depth: (afterLineLo + hi) / 2, lineWidth: lineWidth, glow: true) : 0
-                    blueOpacity = lineFrac + glowFrac * glowAlpha
+                    let measured = glowFrac > 0 ? alpha(depth: (afterLineLo + hi) / 2, lineWidth: lineWidth, glow: true) : 0
+                    // Two edges light a corner together, which rounds the light there. Laid over the measured glow it
+                    // never reaches the line's full opacity, and at a strength of 1 it is exactly 0
+                    let light = added[column] + (1 - added[column]) * added[row]
+                    blueOpacity = lineFrac + glowFrac * (measured + (1 - measured) * light)
                     totalOpacity = blueOpacity
                 } else {
                     // Without the glow (Reduce transparency), a 1 pt dark inner
@@ -195,5 +235,41 @@ enum BorderGlow {
         let next = current < target ? min(target, current + step) : max(target, current - step)
         // A hair short of the target is the target: four steps of a quarter must end the fade
         return abs(next - target) < 1e-9 ? target : next
+    }
+}
+
+/// The border shown as a sample while a slider of its settings moves.
+///
+/// Why it exists: the border shows only while the agent has the Mac, so its width and its light could not be seen
+/// while they were chosen (issue 246). It shows from the first change, stays for as long as the slider is held and 2 s
+/// after. Kept by {@link HUD}; {@link ActingRule.allowsBorderSample} says when there is none.
+enum BorderSample: Equatable {
+    case none
+    /// The primary button is down on the slider.
+    case held
+    /// The slider was let go, or a key moved it: gone at this value of the acting clock.
+    case until(TimeInterval)
+
+    /// Seconds the sample stays after the slider was let go.
+    static let lingers = 2.0
+
+    /// Start or go on, because a slider's value changed.
+    ///
+    /// @param now - The acting clock.
+    /// @param buttonDown - The primary button is held. A key or an assistive tool moves the slider without it.
+    static func moved(at now: TimeInterval, buttonDown: Bool) -> BorderSample {
+        buttonDown ? .held : .until(now + lingers)
+    }
+
+    /// The sample one tick later.
+    ///
+    /// @param now - The acting clock.
+    /// @param buttonDown - The primary button is held. Once it was let go, a later press elsewhere holds nothing.
+    func stepped(at now: TimeInterval, buttonDown: Bool) -> BorderSample {
+        switch self {
+        case .held where !buttonDown: return .until(now + Self.lingers)
+        case let .until(end) where now >= end: return .none
+        default: return self
+        }
     }
 }

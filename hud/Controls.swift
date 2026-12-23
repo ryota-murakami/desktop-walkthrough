@@ -603,7 +603,8 @@ final class SettingRow: NSView {
                 control.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
                 body = column
             } else {
-                control.widthAnchor.constraint(equalToConstant: 128).isActive = true
+                // Room for a title of eight characters beside a scroll bar that always shows
+                control.widthAnchor.constraint(equalToConstant: 116).isActive = true
                 line.addArrangedSubview(control)
                 line.addArrangedSubview(value)
             }
@@ -685,8 +686,13 @@ final class SettingRow: NSView {
             toggle?.toolTip = DisplayOptions.reduceTransparency ? "「透明度を下げる」がオンのため利用できません" : nil
         }
         if let slider, abs(slider.doubleValue - store.value(setting.id)) > 0.0001 { slider.doubleValue = store.value(setting.id) }
-        // "Reduce transparency" makes every surface opaque: the see-through sliders then do nothing
-        slider?.isEnabled = !(DisplayOptions.reduceTransparency && setting.id.hasSuffix(".opacity"))
+        // "Reduce transparency" makes every surface opaque and leaves the border its line alone: the sliders of what is
+        // see-through then do nothing. Neither does the slider of something whose switch is off
+        let seeThrough = setting.id.hasSuffix(".opacity") || setting.id == "border.glowStrength"
+        let usable = !(DisplayOptions.reduceTransparency && seeThrough) && setting.requires.map(store.isOn) != false
+        slider?.isEnabled = usable
+        // AppKit draws a small slider that is off almost like one that is on: as pale as a switch that cannot be used
+        for view in [slider, valueLabel] as [NSView?] { view?.alphaValue = usable ? 1 : 0.45 }
         valueLabel?.stringValue = sliderValueText(store.value(setting.id), of: setting)
         recorder?.shortcut = Shortcut(packed: store.value(setting.id))
         syncChoice()
@@ -708,7 +714,10 @@ final class SettingRow: NSView {
     }
 
     @objc private func switchChanged(_ sender: HUDSwitch) { store.set(setting.id, sender.isOn ? 1 : 0) }
-    @objc private func sliderChanged(_ sender: NSSlider) { store.set(setting.id, sender.doubleValue) }
+    @objc private func sliderChanged(_ sender: NSSlider) {
+        store.set(setting.id, sender.doubleValue)
+        store.perform(setting.id)
+    }
     @objc private func actionPressed(_ sender: NSButton) { store.perform(setting.id) }
 
     /// An option was chosen in the pull-down's menu: its index is stored and the setting's action
