@@ -23167,7 +23167,7 @@ cp scripts/sections scripts/at-once scripts/test-tools "$hc/checkout/scripts/"
   sed 's/^@section /if section /' <<SECTIONS
 @section "one"; then
 : > "$hc/meet.one"
-for _ in \$(seq 1 200); do [ -e "$hc/meet.two" ] && break; sleep 0.05; done
+for _ in \$(seq 1 "\${HC_LOOKS:-200}"); do [ -e "$hc/meet.two" ] && break; sleep 0.05; done
 if [ -x "\$BIN" ] && { [ -n "\${HC_ALONE:-}" ] || [ -e "$hc/meet.two" ]; }; then pass "one ran beside two"; else fail "one never met two"; fi
 fi
 
@@ -23183,12 +23183,18 @@ SECTIONS
 } > "$hc/checkout/scripts/handout-check"
 chmod +x "$hc/checkout/scripts/handout-check"
 hc_check() { within_seconds 60 "$hc/checkout/scripts/handout-check" "$@"; }
+# Whether this is a VM: no, unless a case says so (HC_VM=1). CI's runners are VMs
+mkdir -p "$hc/vm-or-not"
+printf '#!/bin/bash\ncase "$*" in *kern.hv_vmm_present*) echo "${HC_VM:-0}" ;; *) exec /usr/sbin/sysctl "$@" ;; esac\n' > "$hc/vm-or-not/sysctl"
+chmod +x "$hc/vm-or-not/sysctl"
+PATH="$hc/vm-or-not:$PATH"
 
 # Value: protects=issue 240: scripts/handout-check runs its sections at the same time and counts the cases of all; the
 #   renderer is built once for all of them, and by a section that runs alone (--only) for itself; a renderer that cannot
-#   be built ends the run with 1 before any section; an unknown argument ends it with 2;
-#   fails_when=the sections run one after another, each one builds the renderer again, one goes on without a renderer, or
-#   a mistyped option runs every case;
+#   be built ends the run with 1 before any section; an unknown argument ends it with 2; in a macOS VM the sections run
+#   one after another, also when DW_CHECK_JOBS asks for more;
+#   fails_when=the sections run one after another, each one builds the renderer again, one goes on without a renderer,
+#   a mistyped option runs every case, or several renderers at the same time hang the VM's WindowServer again;
 #   why_new=the cases of issue 234 hold what scripts/sections does for scripts/dw-check, which has nothing to build;
 #   seam=a copy of scripts/handout-check with sections of the case's own; no_claim=its real sections and WebKit
 # Act
@@ -23206,6 +23212,9 @@ no_text=$(hc_check --only 2>&1)
 no_text_code=$?
 hc_help=$(hc_check --help)
 hc_help_code=$?
+# The same run in a VM: the first section looks for the second one for a second, in vain
+rm -f "$hc"/meet.*
+in_vm=$(HC_VM=1 HC_LOOKS=20 DW_CHECK_JOBS=2 hc_check 2>&1 | grep -E '^  (✓|✗|- )' | LC_ALL=C sort -u | tr '\n' '|')
 # Assert
 if [ "$together_code:$(tail -n 1 <<< "$together")" = "0:handout-check: every case passed (2)" ] && [ "$together_builds" = 1 ] \
   && [ "$(grep -c ' ran beside ' <<< "$together")" = 2 ] \
@@ -23213,10 +23222,11 @@ if [ "$together_code:$(tail -n 1 <<< "$together")" = "0:handout-check: every cas
   && [ "$unbuilt_code" = 1 ] && grep -qx 'swiftc: no' <<< "$unbuilt" && ! grep -q '^== ' <<< "$unbuilt" \
   && [ "$mistyped_code:$(head -n 1 <<< "$mistyped")" = "2:handout-check: unknown argument: --onyl (it takes --only and -h)" ] \
   && [ "$no_text_code:$(head -n 1 <<< "$no_text")" = "2:handout-check: --only takes a part of a section's heading" ] \
-  && [ "$hc_help_code" = 0 ] && grep -q '^ *scripts/handout-check -h | --help  *this text$' <<< "$hc_help"; then
-  pass "scripts/handout-check builds the renderer once, runs its sections at the same time and counts them all; --only runs one, and an unknown argument none"
+  && [ "$hc_help_code" = 0 ] && grep -q '^ *scripts/handout-check -h | --help  *this text$' <<< "$hc_help" \
+  && [ "$in_vm" = "  ✓ two ran beside one|  ✗ one never met two|" ]; then
+  pass "scripts/handout-check builds the renderer once, runs its sections at the same time, one after another in a VM, and counts them all; --only runs one, and an unknown argument none"
 else
-  fail "the sections of handout-check: exit $together_code with $together_builds build(s): $(tail -n 3 <<< "$together" | tr '\n' '|') | --only: exit $alone_code with $alone_builds build(s) in all: $(tail -n 3 <<< "$alone" | tr '\n' '|') | not built: $unbuilt_code: $(tail -n 2 <<< "$unbuilt" | tr '\n' '|') | mistyped: $mistyped_code: $(head -n 1 <<< "$mistyped") | no text: $no_text_code | --help: $hc_help_code"
+  fail "the sections of handout-check: exit $together_code with $together_builds build(s): $(tail -n 3 <<< "$together" | tr '\n' '|') | --only: exit $alone_code with $alone_builds build(s) in all: $(tail -n 3 <<< "$alone" | tr '\n' '|') | not built: $unbuilt_code: $(tail -n 2 <<< "$unbuilt" | tr '\n' '|') | mistyped: $mistyped_code: $(head -n 1 <<< "$mistyped") | no text: $no_text_code | --help: $hc_help_code | in a VM: $in_vm"
 fi
 
 # Value: protects=issue 240: a run of scripts/handout-check that is ended early leaves no renderer and no folder: a

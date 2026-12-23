@@ -10,7 +10,7 @@
 #
 # The cases stand in sections (if section "<heading>"; then … fi). Each section runs in a process of its own with a
 # scratch folder of its own, several at the same time (scripts/sections; DW_CHECK_JOBS=<n> says how many, 1 for one
-# after another), and its lines are printed together when it ends (issue 240). So a section uses no file, variable or
+# after another, as always in a macOS VM), and its lines are printed together when it ends (issue 240). So a section uses no file, variable or
 # function of another one: what several need stands above the first section.
 #
 # Usage: scripts/handout-check [--only <text>]
@@ -212,6 +212,9 @@ shared_setup() { # FOLDER
     return 1
   fi
 }
+# In a macOS VM one section runs after another, whatever the caller asks for: with four at the same time the VM's
+# WindowServer hung after 66 cases, until the VM restarted (references/developing.md, "Things that bit")
+if [ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" = 1 ]; then export DW_CHECK_JOBS=1; fi
 # pass and fail, and a whole run: every section at the same time. The process of one section goes on below
 sections_script=scripts/handout-check
 # shellcheck source=scripts/sections
