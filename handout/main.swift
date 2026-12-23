@@ -103,6 +103,25 @@ func exitAfterWindDown(closing window: NSWindow, code: Int32) -> Never {
     while true { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
 }
 
+/// A web view of the renderer, for a window that nobody sees.
+///
+/// Why it exists: two things of the Mac around the renderer stopped a page for good, until its time limit ended the run
+/// (issue 240). Another window over the renderer's: WebKit takes a covered page for hidden and draws no frame of it, and
+/// the measurement of a page with diagrams waits for two. So WebKit does not look at what covers this view. And macOS
+/// refusing WebKit's request to keep its Networking process awake, right after that process started: WebKit then stops
+/// all storage that is kept on disk, and the finished Handout's first look at `localStorage` never returned. So nothing
+/// is kept on disk, and each run starts with an empty storage, as the colleague's browser does.
+/// Called for each view of `Renderer` and `HUDRenderer`.
+func concealedWebView(frame: NSRect, configuration: WKWebViewConfiguration) -> WKWebView {
+    configuration.websiteDataStore = .nonPersistent()
+    let view = WKWebView(frame: frame, configuration: configuration)
+    // WebKit's own switch, in no public header. A WebKit without it looks at what covers the window again
+    if view.responds(to: Selector(("_setWindowOcclusionDetectionEnabled:"))) {
+        view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
+    }
+    return view
+}
+
 /// A failure result with one diagnostic.
 func failure(code: String, message: String, page: Int? = nil, log: String) -> [String: Any] {
     var diagnostic: [String: Any] = ["code": code, "message": message]
@@ -1326,6 +1345,9 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
     let writePauseMs: Int
     /// Test only (input.json limits.digestLimitBytes): the largest earlier Handout whose content is read.
     let digestLimit: Int
+    /// Test only (input.json limits.windowOffScreen): the window stands where no display is, so macOS reports it as not
+    /// visible, as it does for one that another app's window covers.
+    let windowOffScreen: Bool
     /// Test only (input.json limits.endPageProcessAt): the page whose web content process is ended as
     /// the page starts to load, standing in for one that crashes while it renders.
     let endPageProcessAt: Int?
@@ -1364,7 +1386,8 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
 
     init(input: [String: Any], explainDir: URL, distDir: URL, out: String, logPath: String,
          pageLimitMs: Int, runLimitMs: Int, parentCheckMs: Int, writePauseMs: Int = 0,
-         digestLimit: Int = digestLimitBytes, endPageProcessAt: Int? = nil, builtPages: [Int: String]) {
+         digestLimit: Int = digestLimitBytes, windowOffScreen: Bool = false, endPageProcessAt: Int? = nil,
+         builtPages: [Int: String]) {
         self.input = input
         self.explainDir = explainDir
         self.distDir = distDir
@@ -1375,6 +1398,7 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
         self.parentCheckMs = parentCheckMs
         self.writePauseMs = writePauseMs
         self.digestLimit = digestLimit
+        self.windowOffScreen = windowOffScreen
         self.endPageProcessAt = endPageProcessAt
         self.builtPages = builtPages
         self.initialSnapshot = TargetSnapshot.fromJSON(input["targetSnapshot"])
@@ -1386,10 +1410,10 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
         window.ignoresMouseEvents = true
         // The builder's channel: its view alone may ask for files (eng C2a)
         let builderConfiguration = WKWebViewConfiguration()
-        builderView = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: builderConfiguration)
+        builderView = concealedWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: builderConfiguration)
         // The page view: the render report's channel, and DOMPurify before any page script (eng D6)
         let pageConfiguration = WKWebViewConfiguration()
-        pageView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 1000), configuration: pageConfiguration)
+        pageView = concealedWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 1000), configuration: pageConfiguration)
         super.init()
         // Opened on the log's own queue, before any line is queued there. Added to, never made anew: dw
         // empties it before the run and sends the renderer's standard error to the same file, so a
@@ -1412,6 +1436,7 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
         content.addSubview(builderView)
         content.addSubview(pageView)
         window.contentView = content
+        if windowOffScreen { window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000)) }
         window.orderFrontRegardless()
     }
 
@@ -1727,8 +1752,8 @@ final class Renderer: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWi
                     file = copy
                 }
                 self.verifyCopy = file
-                // A plain view, as the colleague's browser: no channel, nothing injected
-                let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 1000), configuration: WKWebViewConfiguration())
+                // A plain view, as the colleague's browser: no channel, nothing injected, an empty storage
+                let view = concealedWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 1000), configuration: WKWebViewConfiguration())
                 view.navigationDelegate = self
                 self.window.contentView?.addSubview(view)
                 self.verifyView = view
@@ -1856,7 +1881,7 @@ final class HUDRenderer: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         let configuration = WKWebViewConfiguration()
-        pageView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 1000), configuration: configuration)
+        pageView = concealedWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 1000), configuration: configuration)
         super.init()
         configuration.userContentController.add(self, name: "dw")
         pageView.navigationDelegate = self
@@ -1952,6 +1977,7 @@ let renderer = Renderer(input: input, explainDir: URL(fileURLWithPath: explainPa
                         parentCheckMs: (limits["parentMs"] as? Int) ?? defaultParentCheckMs,
                         writePauseMs: (limits["writePauseMs"] as? Int) ?? 0,
                         digestLimit: (limits["digestLimitBytes"] as? Int) ?? digestLimitBytes,
+                        windowOffScreen: (limits["windowOffScreen"] as? Bool) ?? false,
                         endPageProcessAt: limits["endPageProcessAt"] as? Int, builtPages: builtPages)
 renderer.start()
 withExtendedLifetime(renderer) { app.run() }

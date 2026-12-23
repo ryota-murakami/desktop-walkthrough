@@ -1266,6 +1266,46 @@ else
 fi
 fi
 
+if section "the renderer: its window covered, and its storage"; then
+new_record direct
+# Value: protects=issue 240: an export ends while another app's window covers the renderer's, as happens when the user
+#   brings one to the front: the page with diagrams is measured and the Handout published;
+#   fails_when=WebKit takes the covered page for hidden: it draws no frame, the measurement waits for one until the
+#   page's time limit, and the export fails (four of eleven runs of scripts/check --strict waited 90 s for it);
+#   why_new=no case had the renderer's window out of sight;
+#   seam=the real renderer with its window where no display is (limits.windowOffScreen, test only), which macOS reports
+#   as not visible like a covered one; no_claim=a locked screen
+handout_input "$RECORDS/direct" "$scratch/unseen.html" "$scratch/unseen-explain" "$scratch/unseen.json" 20000
+jq '.limits.windowOffScreen = true' "$scratch/unseen.json" > "$scratch/unseen-off.json"
+render_bounded_once "$RENDER_DEADLINE_S" "$scratch/unseen-off.json" "$DIST"
+if timed_out "a covered window"; then :
+elif jq -e '.ok == true and .pages == 3 and .diagrams == 2' <<< "$result" >/dev/null && grep -q 'name="dw-handout"' "$scratch/unseen.html"; then
+  pass "an export ends while another window covers the renderer's: its diagrams are measured and the Handout is published"
+else
+  fail "a covered window: $result"
+fi
+
+# Value: protects=issue 240: an export keeps nothing of the web on this Mac's disk, neither from its pages nor from the
+#   finished Handout it opens;
+#   fails_when=a web view of the renderer uses WebKit's store on disk: renderers at the same time then share it, and
+#   where macOS refuses WebKit an assertion for its Networking process (one of 64 exports, four at the same time) that
+#   store is stopped and the finished Handout's first look at localStorage waits until the page's time limit;
+#   seam=the real renderer with a home folder of the case's own (CFFIXED_USER_HOME); no_claim=the refused assertion
+#   itself, which only macOS makes
+mkdir -p "$scratch/home"
+handout_input "$RECORDS/direct" "$scratch/stored.html" "$scratch/stored-explain" "$scratch/stored.json"
+export CFFIXED_USER_HOME="$scratch/home"
+render_bounded "$RENDER_DEADLINE_S" "$scratch/stored.json" "$DIST"
+unset CFFIXED_USER_HOME
+stored=$(find "$scratch/home" -path '*/WebsiteData/*' -type f 2>/dev/null | head -n 3 | tr '\n' ' ')
+if timed_out "what an export stores"; then :
+elif jq -e '.ok == true' <<< "$result" >/dev/null && [ -z "$stored" ]; then
+  pass "an export leaves no website data on disk: the finished Handout is checked with an empty storage of the run's own"
+else
+  fail "what an export stores: ${stored:-nothing}, $result"
+fi
+fi
+
 if section "the renderer: dw gone, or the volume stalled, while the Handout is written"; then
 new_record direct
 # dw ends while the Handout is being written: the worker notices between two writes, removes its file
