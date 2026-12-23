@@ -11,9 +11,18 @@ final class EnterNext {
     let keys = [HotKey(id: 5, keyCode: kVK_Return, modifiers: 0), HotKey(id: 6, keyCode: kVK_ANSI_KeypadEnter, modifiers: 0)]
     /// Clicks that went to other apps, since the HUD began to count.
     var clicks = 0
-    /// Mouse buttons pressed since login, up to the last click whose place the HUD knows. A higher count is a click
-    /// whose place is still on its way: until then Enter is nobody's but the app's.
+    /// Mouse buttons pressed since login, up to the last click whose place the HUD knows, or up to the open card. A
+    /// higher count is a click whose place is still on its way: until then Enter is nobody's but the app's.
     var buttonsSeen: UInt32?
+    /// The reading card the counts are for.
+    private(set) var card = ""
+
+    /// A new card counts afresh: a click the system never told the HUD of must not take Enter from every later card.
+    func follow(card id: String) {
+        guard card != id else { return }
+        card = id
+        buttonsSeen = buttonCount()
+    }
     private var monitors: [Any] = []
     /// When the system last refused the key: the HUD asks again a few seconds later, not at every look.
     private var refusedAt: TimeInterval?
@@ -65,7 +74,6 @@ final class EnterNext {
             return
         }
         guard monitors.isEmpty else { return }
-        buttonsSeen = buttonCount()
         let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         let global = NSEvent.addGlobalMonitorForEvents(matching: buttons) { heard($0.window == nil ? $0.locationInWindow : NSEvent.mouseLocation, nil) }
         let local = NSEvent.addLocalMonitorForEvents(matching: buttons) { event in
@@ -88,6 +96,7 @@ extension HUD {
         if !isOn, enterNext.tracker.isBusy { enterNext.tracker = EnterNextTracker() }
         let wanted = isOn && askIsReadingCard && !askID.isEmpty
         enterNext.listen(wanted) { [weak self] in self?.enterNextHearsClick(at: $0, in: $1) }
+        if wanted { enterNext.follow(card: askID) }
         if wanted || enterNext.tracker.isBusy { enterNext.tracker.look(enterNextLook()) }
         enterNext.take(enterNext.tracker.takesEnter, now: actingClock())
         askOK.showsKeyHint = enterNext.tracker.belongsToCard && enterNext.hasKey

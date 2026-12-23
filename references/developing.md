@@ -170,7 +170,7 @@ This section and the next two are the index of the cases, and their tables of id
 | W312 | with the option on Enter answers the reading card; `⏎` changes neither the button's frame nor its name, and stays out of the journal; the key is held until Enter is let go | the same |
 | W313 | after another key Enter is the app's, and one that came with it is handed on; the next card takes Enter again | the same |
 | W314 | a card that is not for reading takes no Enter | the same |
-| W315 | a click in an app gives Enter to it, a click on the card's text takes it back, and one on 読んでいます or the Explainer changes nothing; an Enter right after a click is handed on | the same |
+| W315 | a click in an app gives Enter to it, a click on the card's text takes it back, and one on 読んでいます or the Explainer changes nothing; an Enter right after a click is handed on, and a click whose place never comes ends no later card's turn | the same |
 | W316 | Enter is given back during Stop, with the HUD hidden and once the card has gone | the same |
 | W225 | Navigation in the Status bar | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W226 | Navigation in the Explainer panel | Read the live controls in `scripts/hud-acting-check --phase navigation`. |

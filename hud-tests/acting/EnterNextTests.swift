@@ -156,6 +156,7 @@ extension ActingCheck {
             passed = []
             hud.enterPressed(36)
             expect.equal([passed == [36], hud.askID == "enter-click"], [true, true], "handed on, the card still open")
+            expect.equal([enterCard("enter-after-click")] + now(), [true, true, true], "the next card, the key, ⏎, though that click's place never came")
         }
 
         // Value: protects=no app loses its Enter to a card nobody can press;
