@@ -1772,6 +1772,15 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     return whole.slice(at, at + AROUND_LIMIT);
   }
 
+  /** True for what a folded <details> hides: all in it but its summary. The reader does not see it, nor does Command-C copy it. */
+  function isFolded(element) {
+    for (let fold = element.closest('details:not([open])'); fold; fold = fold.parentElement.closest('details:not([open])')) {
+      const summary = [...fold.children].find(child => child.localName === 'summary');
+      if (!summary || !summary.contains(element)) return true;
+    }
+    return false;
+  }
+
   /**
    * What a selection holds of the page's content, from its first letter to its last.
    *
@@ -1786,7 +1795,7 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (!range.intersectsNode(node) || node.parentElement.closest(NOT_THE_TEXT)) continue;
+      if (!range.intersectsNode(node) || node.parentElement.closest(NOT_THE_TEXT) || isFolded(node.parentElement)) continue;
       const from = node === range.startContainer ? range.startOffset : 0;
       const until = node === range.endContainer ? range.endOffset : node.length;
       pieces.push({ node, from, until, text: node.data.slice(from, until), block: blockOf(node) });
@@ -1820,7 +1829,7 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     const { range } = cut;
     const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
     const before = anchorNode === focusNode ? focusOffset < anchorOffset : Boolean(anchorNode.compareDocumentPosition(focusNode) & Node.DOCUMENT_POSITION_PRECEDING);
-    const inside = query => [...content.querySelectorAll(query)].filter(element => range.intersectsNode(element));
+    const inside = query => [...content.querySelectorAll(query)].filter(element => range.intersectsNode(element) && !isFolded(element));
     tell({
       kind: 'text', text, heading: headingOver(range.startContainer), around: around(range, text),
       links: inside('a[href]').map(link => link.getAttribute('href')).filter(href => /^https?:/.test(href)),

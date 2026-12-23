@@ -273,6 +273,31 @@ test('a selection that reaches out of the content asks about what it holds of th
   ])
 })
 
+// Value: protects=the agent is asked about what the reader sees; fails_when=the words, a link or a diagram inside a folded
+// <details> come along, or its summary is missing; no_claim=a drag that stays inside the content (WebKit's own text)
+test('a selection over a folded part leaves out what it hides', () => {
+  // Arrange
+  const { content } = startOn(`<p id="p">最初の段落です。</p>
+    <details><summary>たたんだ所の見出し</summary><p>隠れた文と <a href="https://example.org/f">f</a></p>${FLOWCHART}</details>
+    <details open><summary>開いた所</summary><p>見えている文。</p></details><p id="q">最後の段落です。</p>`)
+  const frame = document.createElement('div')
+  content.after(frame)
+
+  // Act
+  getSelection()?.setBaseAndExtent(found('#p').firstChild as Text, 0, frame, 0)
+  document.dispatchEvent(new Event('selectionchange'))
+  vi.runAllTimers()
+
+  // Assert
+  expect(posted).toMatchObject([
+    {
+      text: '最初の段落です。\nたたんだ所の見出し\n開いた所\n見えている文。\n最後の段落です。',
+      links: [],
+      source: '',
+    },
+  ])
+})
+
 // Value: protects=the button goes with the selection; fails_when=the HUD is not told, or is told again at every click
 test('the HUD hears once that the selection is gone', () => {
   // Arrange
