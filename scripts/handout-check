@@ -1278,7 +1278,7 @@ new_record direct
 # Value: protects=issue 240: an export ends while another app's window covers the renderer's, as happens when the user
 #   brings one to the front: the page with diagrams is measured and the Handout published;
 #   fails_when=WebKit takes the covered page for hidden: it draws no frame, the measurement waits for one until the
-#   page's time limit, and the export fails (four of eleven runs of scripts/check --strict waited 90 s for it);
+#   page's time limit, and the export fails (four of eleven runs of scripts/check --strict waited 90 s so);
 #   why_new=no case had the renderer's window out of sight;
 #   seam=the real renderer with its window where no display is (limits.windowOffScreen, test only), which macOS reports
 #   as not visible like a covered one; no_claim=a locked screen
