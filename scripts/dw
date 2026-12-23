@@ -2495,12 +2495,13 @@ act_arguments() {
 }
 
 # The windows dw act names as they are now: a JSON array in the order of ACT_WINDOWS of {id, app, pid, title, visible,
-# x, y, width, height}, with {id, gone: true} for one no app has any more. Fails when agent-desktop has no whole list.
+# focused, x, y, width, height}, with {id, gone: true} for one no app has any more. Fails when agent-desktop has no whole list.
 # Called by cmd_act before the card and by arrange_screen after the press
 act_windows() {
   windows_json | jq -ce --arg ids "$ACT_WINDOWS" '. as $all | $ids | split(" ") | map(. as $id | [$all[] | select(.id == $id)]
     | if length != 1 then {id: $id, gone: true}
-      else .[0] | {id, app: .app_name, pid, title: (.title // ""), visible: (.visible == true)} + .bounds end)'
+      else .[0] | {id, app: .app_name, pid, title: (.title // ""), visible: (.visible == true), focused: (.is_focused == true)}
+        + .bounds end)'
 }
 
 # Print act_windows, or end the command: with the ids of the windows that are closed, or when the list does not come
@@ -2511,6 +2512,13 @@ act_windows_open() {
   gone=$(jq -r '[.[] | select(.gone).id] | join(", ")' <<< "$now")
   [ -z "$gone" ] || die "dw act: $gone is not open (dw windows lists the windows): $1"
   printf '%s\n' "$now"
+}
+
+# End the command when the HUD's program has no modes for dw act: a program built before them would take the flag for no
+# state folder and start a second HUD. /reload-plugins brings a new dw and leaves the program until dw go. WHAT: what did
+# not happen for it. Called by cmd_act before the card and by arrange_screen
+act_program_ready() {
+  grep -qF -- '--windows-over' "$HUD_BIN" 2>/dev/null || die "dw act: the HUD's program is older than this dw: $1. Run dw go"
 }
 
 # Ask before every demonstration: a parked pointer cannot tell us the front app is free.
@@ -2533,7 +2541,10 @@ cmd_act() {
     stop_gate
   fi
   DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Run dw go first, then check the current turn"
-  if [ "$ACT_SCREEN" != as-is ]; then ACT_BEFORE=$(act_windows_open "no card was shown") || exit 1; fi
+  if [ "$ACT_SCREEN" != as-is ]; then
+    act_program_ready "no card was shown"
+    ACT_BEFORE=$(act_windows_open "no card was shown") || exit 1
+  fi
   if [ -n "$ACT_EXPLAINER" ] && ! jq -e '.current > 0' "$EXPLAIN/index.json" >/dev/null 2>&1; then
     die "dw act: the Explainer has no page to show on the right, no card was shown. Run dw explain <file.md> first"
   fi
@@ -3782,6 +3793,7 @@ show_window() {
 # helped is act_screen_seen's to say. Called by arrange_screen
 raise_right() {
   local window left="$2"
+  yield_to_user
   window=$(jq -c --arg id "$1" '.[] | select(.id == $id)' <<< "$ACT_NOW")
   "$HUD_BIN" --raise-window "$1" "$(jq -r .pid <<< "$window")" "$(jq -r .title <<< "$window")" >/dev/null 2>&1
   # A window of the app in front takes the keyboard with it. In one process the left one then comes over it alone
@@ -3808,6 +3820,8 @@ cmd_front() {
 # is told it may, and refuses the call without it. Called by bring_front and arrange_screen
 focus_by_id() {
   local job
+  # A step before this one can take seconds (a window leaving full screen)
+  yield_to_user
   set -m
   ad --headed focus-window --window-id "$1" >/dev/null 2>&1 &
   job=$!
@@ -4270,12 +4284,11 @@ cmd_stage() {
 # Prints what the agent needs for its first action; ends its shell when the screen does not come. Called by
 # ready_demonstration, which runs it in a shell of its own
 arrange_screen() {
-  local id ACT_NOW left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles window ACT_FRAMES=""
+  local id ACT_NOW left="${ACT_WINDOWS%% *}" right="" try seen="" last="" lost="" shown titles window ACT_FRAMES=""
   # Typing, Stop, and a window closed while the card was open: before the first window moves
   yield_to_user
   ACT_NOW=$(act_windows_open "nothing was moved") || exit 1
-  # A program built before this mode would take the flag for no state folder and start a second HUD
-  grep -qF -- '--windows-over' "$HUD_BIN" 2>/dev/null || die "the HUD's program is older than this dw: nothing was moved. Run dw go"
+  act_program_ready "nothing was moved"
   mark_action
   [ "$left" = "$ACT_WINDOWS" ] || right="${ACT_WINDOWS#* }"
   # The left one last: it keeps the keyboard for the first action
@@ -4307,11 +4320,18 @@ arrange_screen() {
       fi
     fi
     yield_to_user
+    lost=""
     seen=$(act_screen_seen) || die "the HUD's program could not say what lies over the windows"
     # Another window of the same app gets one try: what stays over it then is its own dialog, and a note
-    [ "$(jq -r --argjson try "$try" 'if $try == 0 then .wrong + .raise else .wrong end | length' <<< "$seen")" != 0 ] || break
-    # Something came over one of them, or the Explainer is not there yet: once more in the same order
-    if [ "$(jq -r '.raise | length' <<< "$seen")" != 0 ]; then
+    if [ "$(jq -r --argjson try "$try" 'if $try == 0 then .wrong + .raise else .wrong end | length' <<< "$seen")" = 0 ]; then
+      # The last look, which the titles are read from too: each window is still there, in view, and the left one has the keyboard
+      last=$(act_windows_open "the demonstration does not start without it") || exit 1
+      lost=$(jq -r '[(.[] | select(.visible | not) | "\(.id) went out of view"), (.[0] | select(.focused | not) | "\(.id) did not keep the keyboard")]
+        | join("; ")' <<< "$last")
+      [ -n "$lost" ] || break
+    fi
+    # Something came over one of them, took the keyboard, or the Explainer is not there yet: once more in the same order
+    if [ -n "$lost" ] || [ "$(jq -r '.raise | length' <<< "$seen")" != 0 ]; then
       yield_to_user
       show_window "$left" "$window" || focus_by_id "$left"
       if [ -n "$right" ]; then raise_right "$right" "$window"; fi
@@ -4321,14 +4341,18 @@ arrange_screen() {
   done
   yield_to_user
   [ "$(jq -r '.wrong | length' <<< "$seen")" = 0 ] || die "$(jq -r '.wrong | join("; ")' <<< "$seen")"
+  [ -z "$lost" ] || die "$lost"
   shown="$left on the left, $right$([ -z "$ACT_EXPLAINER" ] || printf 'the Explainer') on the right,"
   [ "$ACT_SCREEN" = halves ] || shown="$left alone,"
   echo "demonstration started: $shown in front, nothing of another app over it. Run dw act --end after the last action"
   jq -r '.notes[]' <<< "$seen"
-  # A window that closed since ends it here, as in the first look
-  titles=$(act_titles) || exit 1
+  titles=$(act_titles "$last")
   # A page that loads shows its address first, an unread mark blinks: only what still differs at a second look counts
-  if [ -n "$titles" ]; then sleep 0.5; titles=$(act_titles) || exit 1; fi
+  if [ -n "$titles" ]; then
+    sleep 0.5
+    last=$(act_windows_open "the demonstration does not start without it") || exit 1
+    titles=$(act_titles "$last")
+  fi
   [ -z "$titles" ] || printf '%s\n' "$titles"
 }
 
@@ -4351,8 +4375,10 @@ act_screen_seen() {
     | [$frames | split(";")[] | split(" ") | select(length == 5) | {id: .[0], at: (.[1:] | map(tonumber))}] | to_entries
     | map(.value as $asked | $seen[.key] as $window | $asked.at as [$x, $y, $width, $height]
       | (if $asked.id == "explainer" then "the Explainer" else $asked.id end) as $name
+      # Its own dialogs may cover less than half of it, all of them together
+      | ([$window.over[]? | select(.pid == $window.pid and .layer == 0).share] | add // 0) as $dialogs
       | [$window.over[]? | select(.pid != $hud or .layer == 0)
-          | . + {own: (.pid == $window.pid and .share < 50), name: (if .pid == $hud then "the Explainer" else "\(.app) \(.id)" end)}] as $over
+          | . + {own: (.pid == $window.pid and $dialogs < 50), name: (if .pid == $hud then "the Explainer" else "\(.app) \(.id)" end)}] as $over
       | [$over[] | select(.layer == 0 and (.own | not)).name] as $under
       | ($window.onScreen == true and (($window.x - $x | fabs) > 2 or ($window.y - $y | fabs) > 2
           or ($window.width - $width | fabs) > 12 or ($window.height - $height | fabs) > 24)) as $misplaced
@@ -4369,20 +4395,18 @@ act_screen_seen() {
 # One line for each window that shows something else than when the card came: the user looked at another tab or file in
 # it, and the agent's first action would go there. Compared without what a title changes by itself: a count of unread
 # messages, Terminal's program and size, a mark in front, TextEdit's Edited, the app's name at the end. A title from
-# before that was an address or a word for loading says nothing about the page. Fails when a window is closed. Called by
+# before that was an address or a word for loading says nothing about the page. NOW: act_windows of this moment. Called by
 # arrange_screen
 act_titles() {
-  local now
-  now=$(act_windows_open "the demonstration does not start without it") || return 1
-  jq -nr --argjson before "$ACT_BEFORE" --argjson now "$now" '
+  jq -nr --argjson before "$ACT_BEFORE" --argjson now "$1" '
     # One that is empty has no first part
     def before($end): (. / $end | .[0]) // "";
     # Terminal names the running program after the folder: it ends and changes while the card is open
     def plain($app): before(" - \($app)") | before(" — \($app)") | before(" — Edited") | (if $app == "Terminal" then before(" — ") else . end)
-      | gsub("[(][0-9][0-9,.]*[+]?[)]"; "") | gsub("[0-9]+ ?[×✕] ?[0-9]+"; "")
+      | gsub("(?<a>^|\\s)[(][0-9][0-9,.]*[+]?[)](?=\\s|$)"; .a) | gsub("[0-9]+ ?[×✕] ?[0-9]+"; "")
       | gsub("[0-9]+[+]? (new|unread) (item|message|notification)s?|(新着|未読) ?[0-9]+ ?件"; ""; "i")
       # A mark in front (unsaved, a spinner), and a dash or a bar that stands alone once the count beside it is gone
-      | gsub("^[^\\p{L}\\p{N}]+"; "") | gsub("(^|\\s)[-–—|·•●*!✱]+(?=\\s|$)"; " ") | gsub("\\s+"; " ")
+      | gsub("^([^\\p{L}\\p{N}]+\\s+|[•●*✱]+)"; "") | gsub("(^|\\s)[-–—|·•●*!✱]+(?=\\s|$)"; " ") | gsub("\\s+"; " ")
       | ascii_downcase | ltrimstr(" ") | rtrimstr(" ");
     def loading: test("^(loading|untitled|読み込み中|無題)?[.…]*$");
     def address: test("^([a-z]+://\\S+|(localhost|[\\w-]+([.][\\w-]+)+)(:[0-9]+)?/\\S*|(localhost|[0-9]+([.][0-9]+){3})(:[0-9]+)?)$"; "i");

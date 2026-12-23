@@ -1174,6 +1174,11 @@ function actOpensACard(args: readonly string[]): boolean {
   return text !== '' && ACT_SCREENS.has(['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '))
 }
 
+/** Whether the arguments of `dw act` open its card and name windows, which it moves itself after the press (issue 244). */
+function actMovesWindows(args: readonly string[]): boolean {
+  return actOpensACard(args) && !args.includes('--as-is')
+}
+
 /**
  * Identify a foreground Prompt card for the Status bar and the current Answer.
  * classifyTool calls this only for foreground Bash calls. The shell can still start a background job.
@@ -1377,10 +1382,12 @@ export function waitsWhileTyping(command: string): boolean {
  * The `tool.call` hook in register.ts checks this before a command runs.
  *
  * @param command - The command's text.
- * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough.
+ * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough,
+ *   and for `dw act` with windows, whose card may come up while the user types.
  *
  * @example
  * actsOnAnApp('$DW front w-42')              // true
+ * actsOnAnApp('$DW act "Orders" --full w-42') // true
  * actsOnAnApp('$DW start --name demo')       // false
  * actsOnAnApp('$DW end')                     // false
  * actsOnAnApp('$DW say "次は dw press です"')   // false
@@ -1388,7 +1395,9 @@ export function waitsWhileTyping(command: string): boolean {
 export function actsOnAnApp(command: string): boolean {
   return matchesCommand(
     command,
-    (cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd),
+    (cmd) =>
+      (actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd)) ||
+      (isDwExecutable(cmd) && cmd.firstArg === 'act' && actMovesWindows(cmd.words.slice(1))),
     (text) => looksActing(text, APP_ACTING_TEXT),
   )
 }

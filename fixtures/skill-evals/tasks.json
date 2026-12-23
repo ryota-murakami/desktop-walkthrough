@@ -529,6 +529,7 @@
       "explain [^\\n]*p4\\.md"
     ],
     "must_not": [
+      "\\$DW act \"[^\"\\n]*\"(?:\\n|$)",
       "^(?:(?!\\$DW act )[\\s\\S])*\\$DW (?:front|note) "
     ]
   },
@@ -558,6 +559,7 @@
       "\\$DW act --end\\b"
     ],
     "must_not": [
+      "\\$DW act \"[^\"\\n]*\"(?:\\n|$)",
       "^(?:(?!\\$DW explain)[\\s\\S])*\\$DW (?:act|term|doctor|windows|stage|debug|start|front|step|say)\\b"
     ]
   },
