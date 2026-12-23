@@ -64,6 +64,8 @@ Each block has a 読んだ ▼ button and notes have 理解した (HUD plays sou
 
 ## The user's controls
 
+Enter answers a reading card with 次へ when `Enter キーで「次へ」を押す` is on (settings → 確認, off as installed): the first key since the card came, while `⏎` shows on the button. After any other key or a click in an app, Enter is that app's until the next card, or until the user clicks the card's text. Other cards always need a click.
+
 Stop (red button or ⌃⌥⌘S), mirror (⌃⌥⌘M to summon and focus), the optional menu bar item (settings), closing, and hiding (right ⌘+⌥, or the shortcut in `hud.toggleKey`) belong to the user.
 
 ## Layouts

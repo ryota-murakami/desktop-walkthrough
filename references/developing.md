@@ -18,6 +18,7 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 | `hud/LayoutRules.swift` | the rules of the layouts as plain functions: Default Layout's frame for the Status bar (under the menu bar, across the screen, 24 to 44 pt high), a surface moved out from under the bar's strip (`LayoutRule.cleared`), the area left to the other surfaces (`LayoutRule.usable`), when the bar is in the layout, where turning the layout off puts each surface (`LayoutRule.offPlan`), and the height of the bar's controls (`barControlHeight`) |
 | `hud/Bar.swift` | the status bar, its click-through, and the session state (`currentActivity`) |
 | `hud/Border.swift`, `hud/BorderGlow.swift` | the glowing blue border around the screen while the walkthrough acts, and its fade: one click-through window on this Mac's display (`NSScreen.main`) that stretches one small image; the line's width, the image's pixels and the fade's steps are plain functions |
+| `hud/EnterNext.swift`, `hud/EnterNextRules.swift` | Enter as a press on 次へ (issue 237, `ask.enterNext`, off as installed): two hot keys, registered only while the next Enter is the reading card's, the `⏎` on the button, and the rule for whose Enter it is, from the system's counts of keys and clicks |
 | `hud/Dimming.swift`, `hud/DimmingRules.swift` | the dark layer around what a Prompt card or a Note explains (issue 236): one click-through window, under the bar and the card and over everything else, whose shape leaves out the target and the HUD's own surfaces; and the rules as plain functions: what is explained, where the target is once its window has moved, and which click or scroll ends it |
 | `hud/ActingLabel.swift`, `hud/ActingRules.swift` | the acting label (`Claude using Mac` on its plate beside the stop button) and the rules of the acting UI as plain functions: the label's timing, when the border and the label show, what VoiceOver hears, the widths at the end of the bar |
 | `hud-tests/`, `scripts/hud-unit`, `scripts/hud-acting-check`, `scripts/hud-preview-check`, `scripts/hud-preview-pointer-check`, `scripts/hud-mirror-pointer-check`, `scripts/hud-typing-bench` | the checks of the acting UI and of the code preview (see "Checks for the acting UI" and "Checks for the code preview" below): `support/` what they share (the report's lines, pixels, the primary button held through `NSEvent.pressedMouseButtons`), `unit/` the plain functions of both and of the layouts, and the label drawn off screen, `acting/` the real HUD made to act, choosing Default Layout and turning it off, and started once more as a first launch (`FirstLaunch.swift`), `preview/` the real HUD with a held pointer on the code links of `fixtures/code-preview/`, `preview-pointer/` the opt-in real-pointer (`CGEvent`) check over an inert fullscreen backdrop, `mirror-pointer/` the Mirror's Input box under real clicks and keys (run in CI), `typing-bench/` the program of `scripts/hud-typing-bench`: real keys into the Input box of the real HUD, each timed (run in CI) |
@@ -165,6 +166,12 @@ This section and the next two are the index of the cases, and their tables of id
 | W308 | Dimming goes while the agent acts, during Stop, with the HUD hidden and with the setting off, and comes back after each | the same |
 | W309 | the darkness follows `explain.dimmingDepth` at once, and both settings are in `settings.json` | the same |
 | W310 | Dimming goes for a Note whose page never says a height, leaves a window over a part of the target dark, and follows a Note being dragged before the next refresh | the same |
+| W311 | as installed (`ask.enterNext` off) a reading card takes no Enter | the real hot keys, with the counts of keys and clicks answered by the check; real key presses are tried in the VM |
+| W312 | with the option on Enter answers the reading card; `⏎` changes neither the button's frame nor its name, and stays out of the journal; the key is held until Enter is let go | the same |
+| W313 | after another key Enter is the app's, and one that came with it is handed on; the next card takes Enter again | the same |
+| W314 | a card that is not for reading takes no Enter | the same |
+| W315 | a click in an app gives Enter to it, and a click on the card's text takes it back | the same |
+| W316 | Enter is given back during Stop, with the HUD hidden and once the card has gone | the same |
 | W225 | Navigation in the Status bar | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W226 | Navigation in the Explainer panel | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W227 | Navigation in the Note | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
@@ -475,6 +482,15 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U517 | an explanation that comes back after its window moved lights its target where it is now | the same |
 | U518 | a window over a part of the target is told apart, and one over a target on the desktop ends its light | the same |
 | U519 | a scroll over the target's window counts while that target is covered | the same |
+| U520 | the first Enter after a reading card came answers it, once | `hud/EnterNextRules.swift` |
+| U521 | after any other key Enter belongs to the app until the next card | the same |
+| U522 | an Enter that came with another key is passed on and does not answer the card | the same |
+| U523 | a card that comes within two seconds of a key leaves Enter to the app | the same |
+| U524 | the next card takes Enter right after an Enter that answered the one before | the same |
+| U525 | a held Enter answers one card and stays with the HUD until it is let go | the same |
+| U526 | a click in an app gives Enter to it, and a click on the card takes it back | the same |
+| U527 | without a card in sight Enter is the app's | the same |
+| U528 | Enter is never taken with the option off, the HUD hidden, Stop on, the agent acting or the Input box in use | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |
 | U329 | Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together as one, and the modifiers of a key press as none (`ShortcutCaptureRule`) | the same |
