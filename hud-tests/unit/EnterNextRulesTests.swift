@@ -98,7 +98,7 @@ func enterNextRuleTests(_ report: TestReport) {
     }
 
     // Value: protects=a click in an app says that the user went there, and one on the card that they are back;
-    //   fails_when=either click is not counted; no_claim=which window a click lands on (Dimming.landsOnHUD)
+    //   fails_when=either click is not counted; no_claim=which window got a click (W315)
     report.test("U526", "a click in an app gives Enter to it, and a click on the card takes it back") { expect in
         // Arrange
         var tracker = waitingForEnter()
