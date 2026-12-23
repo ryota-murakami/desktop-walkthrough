@@ -7671,7 +7671,7 @@ hud_sources_digest() { swift_sources_digest "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS
 # Whether PROGRAM was built from the sources and flags of DIGEST (swift_sources_digest). A file time cannot tell two
 # checkouts' sources apart (issue 178): the program must be a file that runs (a folder passes -x too, issue 210), its
 # digest file PROGRAM.sources must be there and no older than it (a dw from before issue 178, or issue 192 for the
-# renderer, builds over the program and leaves the digest), and hold DIGEST. Called by hud_current, hud_build and
+# renderer, builds over the program and leaves the digest), and hold DIGEST. Called by hud_current, hud_build_there and
 # handout_current
 program_current() {
   local program="$1" digest="$2" kept=""
@@ -7690,12 +7690,12 @@ hud_program() {
 }
 
 # Whether this checkout's program is built. Sets HUD_BIN to its place either way (hud_program). Called by hud_build,
-# launch_hud, hud_program_there and dw build
+# hud_binary, launch_hud, hud_program_there and dw build
 hud_current() { hud_program && program_current "$HUD_BIN" "$HUD_DIGEST"; }
 
 # The digest of the program of the HUD that runs, from the line launch_hud wrote for it in hud.sources. Prints nothing
 # when none runs, or the line is another HUD's. Read only as a regular file that is no link: a pipe there would hold the
-# command (issue 210). Called by sync_mirror_page, hud_program_there and hud_programs_tidy
+# command (issue 210). Called by sync_mirror_page and hud_programs_tidy
 hud_running_digest() {
   local pid="" digest=""
   hud_alive && [ -f "$DW_HOME/hud.sources" ] && [ ! -L "$DW_HOME/hud.sources" ] || return 0
@@ -7703,26 +7703,27 @@ hud_running_digest() {
   if [ "$pid" = "$(read_trimmed "$DW_HOME/hud.pid")" ]; then printf '%s' "$digest"; fi
 }
 
-# Put a program that is there now in HUD_BIN: this checkout's, else the one of the HUD that runs. For the callers that
-# build nothing, as they work in the middle of a demonstration: /reload-plugins brings a new dw there and leaves the HUD
-# and its program until dw go. A dw from before issue 260 started its HUD from the place all versions shared. With none,
-# HUD_BIN stays this checkout's place, and the caller says what is missing. Called by act_program_ready, show_window and
-# release_modifiers
+# Put a program that is there now in HUD_BIN: this checkout's, else the one the HUD on screen runs, wherever it lies. For
+# the callers that build nothing, as they work in the middle of a demonstration: /reload-plugins brings a new dw there and
+# leaves the HUD and its program until dw go. With none, HUD_BIN stays this checkout's place, and the caller says what is
+# missing. Called by act_program_ready, show_window and release_modifiers
 hud_program_there() {
-  local digest program
-  if hud_current; then return 0; fi
-  digest=$(hud_running_digest)
-  [ -n "$digest" ] || return 0
-  for program in "$DW_HOME/bin/${digest:0:12}/StatusHUD" "$DW_HOME/bin/StatusHUD"; do
-    if program_current "$program" "$digest"; then HUD_BIN="$program"; return 0; fi
-  done
+  local command program
+  if hud_current || ! hud_alive; then return 0; fi
+  # The process itself says it: hud.sources has no line for a HUD whose source changed while it was built
+  command=$(ps -o command= -p "$(read_trimmed "$DW_HOME/hud.pid")" 2>/dev/null)
+  case "$command" in *"$DW_HOME/bin/"*StatusHUD*) ;; *) return 0 ;; esac
+  program="${command#*"$DW_HOME/bin/"}"
+  program="$DW_HOME/bin/${program%%StatusHUD*}StatusHUD"
+  if [ -x "$program" ]; then HUD_BIN="$program"; fi
 }
 
 # Take away the programs that started no HUD for 14 days, as long as Claude Code keeps an older version of this plugin.
-# launch_hud and hud_build date a program's folder. This checkout's and the one of the HUD that runs stay however old. Not while a
-# launch holds build.lock: it may have found its program a moment ago. Called by cmd_build
+# launch_hud and hud_build_there date a program's folder. This checkout's and the one of the HUD that runs stay however old. Not while a
+# launch holds build.lock, which may have found its program a moment ago, or while a build dates its folder (.tidy-lock).
+# Called by cmd_build
 hud_programs_tidy() (
-  hold_lock "$DW_HOME/build.lock" 5 0 2>/dev/null && hud_program || return 0
+  hold_lock "$DW_HOME/build.lock" 5 0 2>/dev/null && hold_lock "$DW_HOME/bin/.tidy-lock" 3 0 2>/dev/null && hud_program || return 0
   running=$(hud_running_digest)
   for folder in "$DW_HOME"/bin/*; do
     [[ "${folder##*/}" =~ ^[0-9a-f]{12}$ ]] || continue
@@ -7739,7 +7740,7 @@ hud_programs_tidy() (
 # digest could not be taken before the build; 3: swiftc failed, or the program could not be put in place; 4: the digest
 # could not be taken after the build; 5: the digest could not be written; 6: PROGRAM's path holds something other than
 # a plain file (a folder there would take the program inside it, issue 210), and its digest goes. LOG says why for each.
-# Called by hud_build and handout_renderer under their build locks (issues 178, 192)
+# Called by hud_build_there and handout_renderer under their build locks (issues 178, 192)
 swift_build() (
   local program="$1" log="$2" dir="$3" part="$1.part.$$" digest after
   shift 3
@@ -7770,9 +7771,13 @@ swift_build() (
 # Build this checkout's program when it is not there, and say why when that fails (status 3). The lock and the log stand
 # beside the program: the build of another version, which a session start leaves in the background for about 30 s, holds
 # up no launch of this one (issues 209, 223), and a second dw that wants this program waits and takes what the first one
-# built. Called by hud_binary, cmd_build, cmd_go, cmd_start and launch_hud
-hud_build() (
-  if hud_current; then return 0; fi
+# built. Called by cmd_build, cmd_go and cmd_start
+hud_build() ( hud_current || hud_build_there )
+
+# The build itself, into the place that hud_current has just named. Its callers use HUD_BIN afterwards: a source that
+# changes meanwhile names another place, where nothing is, so nobody looks again. Called by hud_build, hud_binary and
+# launch_hud
+hud_build_there() (
   if [ -z "$HUD_DIGEST" ]; then
     printf 'dw: the digest of %s/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n' "$SKILL_DIR" >&2
     return 3
@@ -7780,8 +7785,11 @@ hud_build() (
   folder="${HUD_BIN%/*}" log="${HUD_BIN%/*}/build.log" status=0
   # Before the wait for the lock, or another dw's build: the command prints nothing else until the build ends
   echo "dw: this version's HUD is not built yet: building it first (about 30 s)" >&2
-  # Dated now: another version's hud_programs_tidy leaves a folder alone that a build which failed long ago left here
-  mkdir -p "$folder" && touch "$folder" && hold_lock "$folder/build.lock" 4 120 || return 3
+  # Dated under the lock of hud_programs_tidy: another version's cleaning then leaves this folder alone, also one that a
+  # build which failed long ago left here
+  mkdir -p "$DW_HOME/bin"
+  ( hold_lock "$DW_HOME/bin/.tidy-lock" 3 && mkdir -p "$folder" && touch "$folder" ) || return 3
+  hold_lock "$folder/build.lock" 4 120 || return 3
   if program_current "$HUD_BIN" "$HUD_DIGEST"; then return 0; fi
   swift_build "$HUD_BIN" "$log" "$SKILL_DIR/hud" "${HUD_SWIFTC_FLAGS[@]}" || status=$?
   case "$status" in
@@ -7818,10 +7826,9 @@ cmd_build() {
   explain_vendor
 }
 
-# The HUD's windowless modes share the binary used for a launch. Its place is taken before the build: a source that
-# changes meanwhile would name another one, where nothing is
+# The HUD's windowless modes share the binary used for a launch.
 hud_binary() {
-  hud_current || hud_build || return 3
+  hud_current || hud_build_there || return 3
   printf '%s' "$HUD_BIN"
 }
 
@@ -9508,7 +9515,7 @@ launch_hud() {
   # Under the lock too: two checkouts' launches never render the sounds into one folder, or put a digest beside sounds
   # that the other one rendered
   prepare_assets
-  if ! hud_current && ! hud_build; then release_lock 5; return 3; fi
+  if ! hud_current && ! hud_build_there; then release_lock 5; return 3; fi
   # In use today, for hud_programs_tidy
   touch "${HUD_BIN%/*}"
   # The digest beside the program, which hud_build or the build above wrote: none when a source changed while it was

@@ -954,8 +954,11 @@ binary_of_an_edited_source() {
   folder="${HUD_BIN%/*}"
   mkdir -p "$folder" && touch "$folder/build.lock" "$folder/build.log"
   touch -t "$(date -v-20d +%Y%m%d%H%M)" "$folder"
+  # Another dw's cleaning is on while the build dates the folder: the build waits for it
+  eval "lock_as_dw() $(declare -f hold_lock | tail -n +2)"
+  hold_lock() { [ "$1" != "$DW_HOME/bin/.tidy-lock" ] || touch "$DW_HOME/waits-for-cleaning"; lock_as_dw "$@"; }
   swiftc() {
-    find "$folder" -maxdepth 0 -mtime +14 > "$DW_HOME/seen-old"
+    { [ -e "$DW_HOME/waits-for-cleaning" ] || echo 'no lock'; find "$folder" -maxdepth 0 -mtime +14; } > "$DW_HOME/seen-old"
     printf '// edited during the build\n' >> "$SKILL_DIR/hud/HUD.swift"
     printf 'built' > "${!#}"; chmod +x "${!#}"
   }
@@ -1304,7 +1307,7 @@ tidy_programs() {
   done
   # Act
   cmd_build
-  find "$DW_HOME/bin" -mindepth 1 -maxdepth 1 | while IFS= read -r name; do
+  find "$DW_HOME/bin" -mindepth 1 -maxdepth 1 -type d | while IFS= read -r name; do
     if [ "$name" = "${HUD_BIN%/*}" ]; then echo own; else echo "${name##*/}"; fi
   done | sort | tr '\n' ' '
 }
@@ -1327,37 +1330,38 @@ fi
 # Value: protects=issue 260: dw act, a window brought forward and the release of modifiers run a program that is there:
 #   this version's when it is built, else the one of the HUD that runs. /reload-plugins in the middle of a walkthrough
 #   brings a dw whose own HUD is not built (scripts/plugin-update builds none while a HUD runs);
-#   fails_when=after /reload-plugins dw act refuses every demonstration until dw go, or a held modifier stays set, or a
-#   program is taken that is not the running HUD's;
-#   seam=dw's own hud_program_there on state folders with programs of three digests; this shell's id as the HUD's;
+#   fails_when=after /reload-plugins dw act refuses every demonstration until dw go, or a held modifier stays set;
+#   seam=dw's own hud_program_there beside a stand-in for the HUD that runs from the place of another version, from the
+#   one the versions before issue 260 share, and with no line in hud.sources (a source changed while it was built);
 #   no_claim=what an older program can do (act_program_ready asks it)
 program_there() {
-  local row running="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  # A program at PATH with the digest DIGEST
-  program_at() { mkdir -p "${1%/*}" && printf 'program' > "$1" && chmod +x "$1" && printf '%s\n' "$2" > "$1.sources"; }
-  for row in "$@"; do
-    rm -rf "${DW_HOME:?}"/{bin,hud.pid,hud.sources}
+  local row place hud
+  for row in own running before-260 gone; do
+    rm -rf "${DW_HOME:?}"/{bin,hud.pid}
     HUD_BIN="$DW_HOME/bin/StatusHUD"
-    case "$row" in
-      # The HUD of another version runs, and this version's is built too
-      own) program_at "$DW_HOME/bin/${running:0:12}/StatusHUD" "$running"; hud_program; program_at "$HUD_BIN" "$HUD_DIGEST" ;;
-      running | gone) program_at "$DW_HOME/bin/${running:0:12}/StatusHUD" "$running" ;;
-      before-260) program_at "$DW_HOME/bin/StatusHUD" "$running" ;;
-      # A later dw from before issue 260 built over the program of the HUD that runs
-      built-over) program_at "$DW_HOME/bin/StatusHUD" cccccccccccccccccccccccccccccccc ;;
-    esac
-    echo "$$" > "$DW_HOME/hud.pid"
-    printf '%s %s\n' "$([ "$row" = gone ] && echo 1 || echo "$$")" "$running" > "$DW_HOME/hud.sources"
+    case "$row" in before-260) place="$DW_HOME/bin" ;; *) place="$DW_HOME/bin/aaaaaaaaaaaa" ;; esac
+    mkdir -p "$place"
+    printf '#!/bin/bash\ntouch "$1/up"\nfor _ in {1..100}; do /bin/sleep 0.1; done\n' > "$place/StatusHUD"
+    chmod +x "$place/StatusHUD"
+    # This version's is built too
+    if [ "$row" = own ]; then swiftc() { printf 'built' > "${!#}"; chmod +x "${!#}"; }; hud_build 2>/dev/null; fi
+    # Its own program by the time it is looked at, or ended: a signal in the moment of its start can be lost
+    rm -f "$DW_HOME/up"
+    "$place/StatusHUD" "$DW_HOME" & hud=$!
+    until [ -e "$DW_HOME/up" ]; do /bin/sleep 0.01; done
+    echo "$hud" > "$DW_HOME/hud.pid"
+    if [ "$row" = gone ]; then kill "$hud"; wait "$hud" 2>/dev/null; fi
     # Act
     hud_program_there
-    local taken="${HUD_BIN#"$DW_HOME/bin/"}"
-    printf '%s: %s|' "$row" "${taken/"${HUD_DIGEST:0:12}"/own}"
+    program="${HUD_BIN#"$DW_HOME/bin/"}"
+    printf '%s: %s|' "$row" "${program/"${HUD_DIGEST:0:12}"/own}"
+    kill "$hud" 2>/dev/null; wait "$hud" 2>/dev/null
   done
 }
-DW_HOME="$scratch/program-there" in_dw program_there own running before-260 built-over gone
+DW_HOME="$scratch/program-there" in_dw program_there
 # Assert
-if [ "$out" = "own: own/StatusHUD|running: aaaaaaaaaaaa/StatusHUD|before-260: StatusHUD|built-over: own/StatusHUD|gone: own/StatusHUD|" ]; then
-  pass "a command that builds nothing runs this version's HUD program when it is built, else the one of the HUD that runs"
+if [ "$out" = "own: own/StatusHUD|running: aaaaaaaaaaaa/StatusHUD|before-260: StatusHUD|gone: own/StatusHUD|" ]; then
+  pass "a command that builds nothing runs this version's HUD program when it is built, else the one of the HUD on screen"
 else
   fail "the program of a command that builds nothing: '$out'"
 fi
@@ -18097,16 +18101,18 @@ rm -rf "$bench_records"
 #   why_new=the digest cases call hud_build and hud_current and never the bench's copy; seam=the bench's own
 #   copy_hud_program, cut out of scripts/dw-bench, on scratch state folders with a stand-in program, then dw's own
 #   hud_current on the bench's folder; no_claim=a build that runs while the bench copies
-# Arrange: the machine's state folder three times: a program with this checkout's digest, with none, with another's
+# Arrange: the machine's state folder four times: a program with this checkout's digest, with none, one of another
+# checkout in its own place, and one in this checkout's place with a digest that is not its
 bench_copy="$scratch/bench-copy"
 mkdir -p "$bench_copy"
 sed -n '/^copy_hud_program() {$/,/^}$/p' scripts/dw-bench > "$bench_copy/copy"
 bench_taken=""
-for machine in this none other; do
+for machine in this none other foreign; do
   place_hud /bin/echo "$bench_copy/$machine"
   case "$machine" in
     none) rm "$placed.sources" ;;
     other) mv "${placed%/*}" "$bench_copy/$machine/bin/0123456789ab" ;;
+    foreign) printf 'another checkout\n' > "$placed.sources" ;;
   esac
   # Act: the bench's copy into a state folder of its own, then what the bench's dw decides there
   (
@@ -18119,7 +18125,7 @@ for machine in this none other; do
   bench_taken="$bench_taken$machine: $([ "$code" = 0 ] && echo taken || echo 'built again')|"
 done
 # Assert
-if [ "$bench_taken" = "this: taken|none: built again|other: built again|" ]; then
+if [ "$bench_taken" = "this: taken|none: built again|other: built again|foreign: built again|" ]; then
   pass "scripts/dw-bench takes the machine's HUD program when its digest is this checkout's, and builds again when the digest is missing or another checkout's"
 else
   fail "the bench's copy of the HUD program: $bench_taken"
