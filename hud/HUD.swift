@@ -529,6 +529,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var borderTarget = 0.0
     /// Opacity the border has now; {@link HUD.stepBorderFade} moves it toward the target.
     var borderOpacity = 0.0
+    /// The border shown while a slider of its settings moves (set by {@link HUD.sampleBorder}).
+    var borderSample = BorderSample.none
+    /// The flashes shown while the slider of `bar.flashStrength` moves ({@link HUD.stepFlashSample}).
+    var flashSample = FlashSample()
     /// Value of {@link HUD.actingClock} at the fade's previous step.
     var borderFadeTick: TimeInterval?
     /// Whether the HUD was hidden at the border's previous update: hiding and showing skip the fade.
@@ -919,6 +923,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // while the bar is in it
         settings.actions["layout.name"] = { [weak self] in self?.chooseLayout() }
         settings.actions["layout.name.off"] = { [weak self] in self?.turnOffLayout() }
+        for id in ["border.width", "border.glowStrength"] { settings.actions[id] = { [weak self] in self?.sampleBorder() } }
         settings.retryOff["layout.name"] = { [weak self] in self?.layoutRestorePending == true }
         settings.current["layout.name"] = { [weak self] in self?.isInDefaultLayout == true ? 0 : nil }
         NotificationCenter.default.addObserver(forName: SettingsStore.changed, object: settings, queue: .main) { [weak self] note in
@@ -983,6 +988,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateCopyHotKey()
             self?.updateKeyCast()
             self?.stepBorderFade()
+            self?.stepFlashSample()
             self?.updateEnterNext()
             self?.followSurfacesWithDimming()
             self?.dimming.step()
@@ -990,6 +996,11 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.flushPendingGiveBack()
             self?.codePreviews.tick()
         }
+        // While a slider is held AppKit runs the run loop in its event tracking mode, where the timers above stand still
+        RunLoop.main.add(Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
+            self?.stepBorderFade()
+            self?.stepFlashSample()
+        }, forMode: .eventTracking)
         // Update Status bar click-through on every pointer move as well; the 0.03 s timer stays for
         // non-pointer changes (bar moves, resizes, buttons showing or hiding under a still pointer)
         startBarPointerMonitor()
@@ -1024,7 +1035,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         switch id {
         case "explain.visible": explainer.updateVisibility()
         case "explain.floating": explainer.applyLevel()
-        case "border.performing", "border.width": updatePerformingBorder()
+        case "border.performing", "border.width", "border.glowStrength": updatePerformingBorder()
+        case "bar.flashStrength":
+            flashSample.isDue = true
+            stepFlashSample()
         case "explain.dimming", "explain.dimmingDepth": updateDimming()
         case "bar.shimmer": applyActingLabelLook()
         case "explain.zoom":

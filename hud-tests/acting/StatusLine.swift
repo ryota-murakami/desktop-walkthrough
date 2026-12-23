@@ -249,7 +249,7 @@ extension ActingCheck {
         }
     }
 
-    /// W180 to W183, W186 to W188, W190, W191, W240, W285 and W286 cover the Status bar, Stop and Prompt card.
+    /// W180 to W183, W350, W351, W186 to W188, W190, W191, W240, W285 and W286 cover the Status bar, Stop and Prompt card.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -705,6 +705,77 @@ extension ActingCheck {
             expect.equal(flashMatches(stop.flash, NSColor.systemRed.withAlphaComponent(0.45)), true, "Stop's flash is red")
             expect.near(stop.flash?.duration ?? -1, 0.3, within: 0.01, "Stop flash duration")
             expect.equal(resumed, true, "the bar left Stop's line")
+        }
+
+        // Value: protects=issue 247: the slider makes a sentence's flash stronger at the next sentence, and Stop's red flash
+        //   stays as it is;
+        //   fails_when=the bar flashes at a fixed opacity, or the strength reaches the mode's flash;
+        //   seam=the animation on the bar; no_claim=the brightness on the display (measured in the VM's recordings)
+        report.test("W350", "a new sentence flashes at the chosen strength, and Stop flashes red as strong as ever") { expect in
+            // Arrange
+            defer {
+                settings.set("bar.flashStrength", 1)
+                if isStopOn() { Session.stop(false) }
+                reach { !self.hud.label.stringValue.hasPrefix("停止しました") }
+            }
+            // Act and assert
+            for (strength, opacity) in [(1.0, 0.28), (2, 0.56), (3, 0.84)] {
+                settings.set("bar.flashStrength", strength)
+                writeStatus("強さ \(strength)")
+                let flash = refreshEffects().flash
+                expect.equal(flashMatches(flash, NSColor.labelColor.withAlphaComponent(opacity)), true, "white at \(opacity) for a strength of \(strength)")
+                expect.near(flash?.duration ?? -1, 0.3, within: 0.01, "seconds of the flash at \(strength)")
+            }
+            Session.stop(true)
+            let stop = refreshEffects().flash
+            expect.equal(flashMatches(stop, NSColor.systemRed.withAlphaComponent(0.45)), true, "Stop's flash is red at 0.45 with the strength at 3")
+        }
+
+        // Value: protects=the user sees the strength they choose, one flash at a time, without waiting for a sentence, and
+        //   sees nothing with the flash switched off;
+        //   fails_when=the slider flashes nothing, flashes at every step of a drag, leaves the value it stops at unshown,
+        //   changes the sentence, or can be moved with bar.flash off;
+        //   seam=the slider's own action and the check's clock; no_claim=a real drag (the VM)
+        report.test("W351", "moving the flash's slider flashes the bar at that strength, twice a second at most, and not at all with the flash off") { expect in
+            // Arrange
+            defer {
+                settings.set("bar.flash", 1)
+                settings.set("bar.flashStrength", 1)
+            }
+            clock.now += 1
+            let sentence = hud.label.stringValue
+            /// The flash the HUD's own timer or the slider gave the bar since the last look, on the check's clock.
+            func flashed(after seconds: Double = 0, _ act: () -> Void = {}) -> CABasicAnimation? {
+                clearChangeEffects()
+                clock.now += seconds
+                act()
+                var flash: CABasicAnimation?
+                reach(within: 0.15) {
+                    flash = self.hud.box.layer?.animation(forKey: "flash") as? CABasicAnimation
+                    return flash != nil
+                }
+                return flash
+            }
+            // Act: a drag over three values, a rest, and the switch off
+            let first = flashed { moveSlider("bar.flashStrength", to: 1.5) }
+            let second = flashed(after: 0.1) { moveSlider("bar.flashStrength", to: 2) }
+            let third = flashed(after: 0.1) { moveSlider("bar.flashStrength", to: 3) }
+            let last = flashed(after: 0.31)
+            let rest = flashed(after: 1)
+            settings.set("bar.flash", 0)
+            let usable = slider("bar.flashStrength")?.isEnabled
+            let off = flashed(after: 1) { settings.set("bar.flashStrength", 2) }
+            settings.set("bar.flash", 1)
+            // Assert
+            expect.equal(flashMatches(first, NSColor.labelColor.withAlphaComponent(0.42)), true, "white at 0.42 for the first value, 1.5")
+            expect.equal([second != nil, third != nil], [false, false], "a flash 0.1 s and 0.2 s later")
+            expect.equal(flashMatches(last, NSColor.labelColor.withAlphaComponent(0.84)), true, "white at 0.84 for the value it stopped at, half a second after the first")
+            // Closer than the colours above are compared: 2.9 would be 0.812
+            let alpha = last?.fromValue.map { srgbParts($0 as! CGColor).last ?? 0 } ?? 0
+            expect.near(Double(alpha), 0.84, within: 0.01, "opacity of the last flash")
+            expect.equal([rest != nil, off != nil], [false, false], "a flash while the slider rests, with bar.flash off")
+            expect.equal([usable, slider("bar.flashStrength")?.isEnabled], [false, true], "the slider can be moved with bar.flash off, on")
+            expect.equal(hud.label.stringValue, sentence, "the sentence")
         }
 
         // Value: protects=issue 131, the section's flow stays, and issue 132, an old sentence gives way: once the
