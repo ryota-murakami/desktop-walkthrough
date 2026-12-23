@@ -113,7 +113,7 @@ _On screen_: 確認, カード
 _Avoid_: dialog, prompt (alone: that word is the user's message, below)
 
 **Reading card**:
-The Prompt card that waits until the user has read a page, a Note or the sentences on the card itself (`dw wait-user --read`). It offers 次へ, 質問 and 読んでいます, and Playground when the text explains code.
+The Prompt card that waits until the user has read a page, a Note or the sentences on the card itself (`dw wait-user --read`). It offers 次へ, 質問 and 読んでいます, and Playground when that page or Note explains code.
 _On screen_: カード
 
 **Delivery line**:
@@ -154,7 +154,7 @@ The Acting label reads `Claude preparing` between two stretches of a walkthrough
 _Avoid_: spinner, loading
 
 **Stop button**:
-The red button at the end of the Status bar while the agent operates the Mac or a Prepared step runs. A press stops the agent; the button then reads 解除 and lets it go on.
+The red button at the end of the Status bar while the agent operates the Mac or a Prepared step runs. A press stops the agent; the button then reads 解除, and a press on that takes the stop away. The stopped work goes on when the user sends a Prompt, not by itself.
 _On screen_: 停止, 解除
 
 **State badge**:
