@@ -55,10 +55,10 @@ read_entry() {
 }
 read_entry
 [ "$(jq -r '.enabled // false' <<< "$entry")" = true ] ||
-  die "Claude Code has no enabled $id. Fix: run the commands of README.md, Install"
+  die "Claude Code has no enabled $id. Fix: follow README.md, Install"
 folder=$(jq -r '.readFromFolder // empty' <<< "$entry")
 [ -z "$folder" ] ||
-  die "Claude Code reads the plugin from $folder, so no version arrives. Fix: claude plugin marketplace remove $plugin, then the commands of README.md, Install"
+  die "Claude Code reads the plugin from $folder, so no version arrives. Fix: claude plugin marketplace remove $plugin, then follow README.md, Install"
 
 step claude plugin marketplace list --json || die "Claude Code could not list its marketplaces (its reason is above)"
 marketplace=$(jq -c --arg name "$plugin" 'first(.[] | select(.name == $name)) // {}' <<< "$out")
