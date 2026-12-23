@@ -22757,6 +22757,36 @@ else
   fail "hud-library with a HUD that does not compile: '$library_broken' / killed: '$library_killed' / then: '$library_mended'"
 fi
 
+# Value: protects=issue 255: --tree, with which the typing bench measures another version, takes the HUD of that checkout with
+#   the check of this one; what hud-library cannot build (a name there is not, --keep with no folder to keep in, two names
+#   for one file) ends with 2, says why, and builds nothing;
+#   fails_when=the bench measures this checkout under the other one's name, or a typo in the workflow builds nothing and the
+#   job goes on; seam=the same, with a second checkout; no_claim=that an older HUD builds
+# Act
+mkdir -p "$library_case/other/hud"
+printf 'of the other checkout\n' > "$library_case/other/hud/HUD.swift"
+PATH="$library_case/bin:$PATH" HUD_LIBRARY="" "$library_case/scripts/hud-library" -o "$library_case/of-tree" --tree "$library_case/other" acting 2> /dev/null
+library_tree="$? | $(cat "$library_case/of-tree")"
+library_refused=""
+for asked in "--keep actng" "--keep acting" "-o $library_case/two acting preview" "-o $library_case/none" "acting"; do
+  # shellcheck disable=SC2086
+  library_said=$(PATH="$library_case/bin:$PATH" HUD_LIBRARY="" "$library_case/scripts/hud-library" $asked 2>&1 > /dev/null)
+  library_refused="$library_refused$? $(head -n 1 <<< "$library_said")
+"
+done
+# Assert
+if [ "$library_tree" = "0 | check 1 -Onone against: compiler 2 -Osize HUD.swift=of the other checkout" ] \
+  && [ "$library_refused" = "2 hud-library: unknown argument: actng
+2 hud-library: --keep wants HUD_LIBRARY=<folder>, where it keeps what it builds
+2 hud-library: one name at a time without --keep: acting preview
+2 hud-library: no name: say what to build
+2 hud-library: -o <program> is missing
+" ] && [ ! -e "$library_case/two" ]; then
+  pass "scripts/hud-library --tree builds a check on the HUD of another checkout, and what it cannot build ends with 2 and says why"
+else
+  fail "hud-library --tree: '$library_tree' / what it cannot build: '$library_refused'"
+fi
+
 # Value: protects=issue 255: --keep, with which CI builds what a job runs, ends with 1 when one of the programs does not
 #   build, names it with the compiler's error, and still builds the others;
 #   fails_when=the exit status of a build in the background is lost: CI runs the preview checks' programs nowhere, so one
@@ -22786,6 +22816,7 @@ fi
 #   seam=the same, with a compiler that takes 1 s for a library; no_claim=two real builds
 # Act
 printf 'fourth\n' > "$library_case/hud/HUD.swift"
+: > "$library_case/builds"
 : > "$library_case/slow"
 { library_build left; echo; } > "$library_case/left.said" &
 library_left=$!
@@ -22794,10 +22825,10 @@ wait "$library_left"
 library_both=$(sed 's/ | [0-9]*$//' "$library_case/left.said" "$library_case/right.said")
 # Assert
 if [ "$library_both" = "0 | check 1 -Onone against: compiler 2 -Osize HUD.swift=fourth
-0 | check 1 -Onone against: compiler 2 -Osize HUD.swift=fourth" ] && [ "$(grep -c '' "$library_case/builds")" = 8 ]; then
+0 | check 1 -Onone against: compiler 2 -Osize HUD.swift=fourth" ] && [ "$(grep -c '' "$library_case/builds")" = 1 ]; then
   pass "two builds that need one library of the HUD at the same time make it once"
 else
-  fail "hud-library twice at the same time: '$library_both', libraries built $(grep -c '' "$library_case/builds"), wanted 8"
+  fail "hud-library twice at the same time: '$library_both', libraries built $(grep -c '' "$library_case/builds"), wanted 1"
 fi
 fi
 
