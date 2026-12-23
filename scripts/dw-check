@@ -24904,13 +24904,14 @@ fi
 #   fails_when=only dw end puts the files away: they stay in the project for good, and nobody names them;
 #   seam=cmd_start with start_stand_ins (no HUD, no session); no_claim=a dw go whose HUD does not start
 # Arrange
+play_found() { find "$1" -name '*Taken.php' | wc -l | tr -d ' '; }
 play_dw file "$play_shop/tests/Taken.php"; printf 'taken\n' > "$play_shop/tests/Taken.php"; play_dw ready
 # Act
 DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "同じもの" --pages-of "$play_record"
-play_same="$code:$(ls "$play_shop/tests" | grep -c Taken)"
+play_same="$code:$(play_found "$play_shop/tests")"
 printf '%s' "$play_record" > "$play_home/record_dir"
 DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' in_dw start_stand_ins cmd_start --name "次のもの"
-play_next="$code:$(ls "$play_shop/tests" | grep -c Taken):$(ls "$play_record/playground/away" | grep -c Taken):$(printf '%s\n' "$out" | grep -c '^playground: moved')"
+play_next="$code:$(play_found "$play_shop/tests"):$(play_found "$play_record/playground/away"):$(printf '%s\n' "$out" | grep -c '^playground: moved')"
 printf '%s' "$play_record" > "$play_home/record_dir"; mkdir -p "$play_home/explain/pages" "$play_home/explain/kept"
 # Assert
 if [ "$play_same" = 0:1 ] && [ "$play_next" = 0:0:1:1 ]; then
