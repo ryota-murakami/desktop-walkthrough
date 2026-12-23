@@ -2374,12 +2374,13 @@ write_section() {
 # One press covers this HUD, walkthrough, turn and inbox only. Both act and each later dispatch
 # check them. A Bridge can queue another turn without a single idle refresh in between.
 demonstration_context() {
-  local gen pid turn=none
+  local gen="" pid="" owner="" turn=none
   hud_alive || return 1
-  [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" = "$(session_id)" ] || return 1
-  pid=$(read_trimmed "$DW_HOME/hud.pid")
-  gen=$(read_trimmed "$BRIDGE/watch.gen")
-  [ -n "$pid" ] && [ -n "$gen" ] || return 1
+  [ -f "$BRIDGE/owner" ] && [ -f "$BRIDGE/watch.gen" ] || return 1
+  # Read by the shell alone, as this is asked before each key and each window that moves
+  { IFS= read -r owner < "$BRIDGE/owner"; IFS= read -r pid < "$DW_HOME/hud.pid"; IFS= read -r gen < "$BRIDGE/watch.gen"; } 2>/dev/null
+  owner=${owner%$'\r'} pid=${pid%$'\r'} gen=${gen%$'\r'}
+  [ "$owner" = "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "$pid" ] && [ -n "$gen" ] || return 1
   if [ -e "$BRIDGE/state.json" ]; then
     turn=$(jq -er --arg sid "$(session_id)" 'select(.busy and (.sessionId // $sid) == $sid) | .turnId // "busy"' "$BRIDGE/state.json" 2>/dev/null) || return 1
   fi
@@ -2389,18 +2390,17 @@ demonstration_context() {
 # A living process can still be stuck. Check the HUD's fresh acknowledgment and the same request
 # again before a key or click, including after slow focus and Accessibility calls.
 demonstration_shown() {
-  local context stamp request now
+  local context ages written="" shown=""
   [ -n "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on || return 1
   context=$(demonstration_context) || return 1
   [ "${DW_DEMONSTRATION%/*}" = "$context" ] || return 1
-  # Check the request itself before a caller can renew it between two HUD refreshes.
-  request=$(file_written_ms "$BRIDGE/demonstration") || return 1
-  stamp=$(file_written_ms "$BRIDGE/demonstration-shown") || return 1
-  [ -n "$request" ] && [ -n "$stamp" ] || return 1
-  now=$(now_ms) || return 1
-  [ "$request" -le "$now" ] && [ "$((now - request))" -lt 30000 ] &&
-    [ "$stamp" -le "$now" ] && [ "$((now - stamp))" -le 2000 ] && [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$DW_DEMONSTRATION" ] &&
-    [ "$(read_trimmed "$BRIDGE/demonstration")" = "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on
+  # Check the request itself before a caller can renew it between two HUD refreshes. Both ages in ms from one process:
+  # dw act asks this about 25 times while it places windows, and three of them took most of that time (issue 244)
+  ages=$(perl -MTime::HiRes=stat,time -e 'my @m = map { -f $_ && !-l $_ or exit 1; (stat $_)[9] } @ARGV; my $now = time;
+    printf "%.0f %.0f", map { ($now - $_) * 1000 } @m' "$BRIDGE/demonstration" "$BRIDGE/demonstration-shown" 2>/dev/null) || return 1
+  [ "${ages% *}" -ge 0 ] && [ "${ages% *}" -lt 30000 ] && [ "${ages#* }" -ge 0 ] && [ "${ages#* }" -le 2000 ] || return 1
+  { IFS= read -r shown < "$BRIDGE/demonstration-shown"; IFS= read -r written < "$BRIDGE/demonstration"; } 2>/dev/null
+  [ "${shown%$'\r'}" = "$DW_DEMONSTRATION" ] && [ "${written%$'\r'}" = "$DW_DEMONSTRATION" ] && [ ! -e "$DW_HOME/typing" ] && ! stop_on
 }
 
 # Called under .ask-lock by dw act --end and the original waiter's EXIT trap. Another dw may
