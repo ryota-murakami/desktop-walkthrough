@@ -20,11 +20,11 @@ What is merged into `main` arrives under a new version. Merges that land close t
 
 ## Change it while you use it
 
-A small change, such as a line of a guide in `references/`, reaches the session you are in:
+A small change, such as a line of a guide that [scripts/rules](scripts/rules) lists, reaches the session you are in:
 
 1. Merge it into `main`. The workflow `plugin-version` raises the version.
 2. Run `scripts/plugin-update`. It waits for that version and ends once Claude Code has it.
-3. Type `/reload-plugins` in the session. In a walkthrough, the plugin hands Claude the rules of the new version.
+3. Type `/reload-plugins` in the session. In a walkthrough, the plugin hands Claude the new version's rules when the next turn starts, or before its next action on an app.
 
 A change to the HUD itself shows at the next `dw go`.
 
