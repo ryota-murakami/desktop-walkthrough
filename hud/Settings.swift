@@ -132,6 +132,9 @@ final class SettingsStore {
                 kind: .toggle, defaultValue: 1, short: "サウンド"),
         Setting(id: "ask.notify", section: "ask", title: "見えない確認を通知で届ける", symbol: "bell.badge",
                 kind: .toggle, defaultValue: 1, short: "確認の通知"),
+        // Off until the user wants it: Enter is then taken from the app in front while a card to read is open (issue 237)
+        Setting(id: "ask.enterNext", section: "ask", title: "Enter キーで「次へ」を押す", symbol: "return",
+                kind: .toggle, defaultValue: 0, short: "Enter で次へ"),
         Setting(id: "ask.reset", section: "ask", title: "位置（ドラッグで移動できます）", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "確認を初期位置へ"),
         Setting(id: "stop.hotkey", section: "general", title: "停止のショートカット \(ShortcutConflictRule.stopDisplay)", symbol: "keyboard",

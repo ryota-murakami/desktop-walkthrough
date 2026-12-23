@@ -753,6 +753,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var askPlaygroundSince: Date?
     /// The place of what the open card explains (`dw ask --anchor`), nil when it names none.
     var askAnchor: NSRect?
+    /// Enter as a press on 次へ.
+    let enterNext = EnterNext()
     /// The dark layer around what a card or a Note explains.
     let dimming = Dimming()
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
@@ -877,6 +879,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
+        for key in enterNext.keys { key.onPress = { [weak self] in self?.enterPressed() } }
         dimming.clock = { [unowned self] in self.actingClock() }
         dimming.otherSurface = explainer.panel
         notePopup.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }
@@ -958,6 +961,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateCopyHotKey()
             self?.updateKeyCast()
             self?.stepBorderFade()
+            self?.updateEnterNext()
             self?.followSurfacesWithDimming()
             self?.dimming.step()
             self?.updateActingLabel()
