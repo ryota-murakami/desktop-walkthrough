@@ -14,6 +14,8 @@ struct BorderImageKey: Equatable {
     let lineWidth: Double
     /// False with "Reduce transparency": the line alone.
     let glow: Bool
+    /// The setting `border.glowStrength`.
+    let strength: Double
 }
 
 extension HUD {
@@ -31,8 +33,12 @@ extension HUD {
     /// {@link HUD.applySetting} and {@link HUD.applyDisplayOptions}.
     /// It only sets what is wanted; {@link HUD.stepBorderFade} moves the opacity there.
     func updatePerformingBorder() {
-        let wanted = ActingRule.showsBorder(performing: lastActivity == .performing, typing: lastMode == "typing",
-                                            hudHidden: hudHidden, settingOn: settings.isOn("border.performing"))
+        let settingOn = settings.isOn("border.performing")
+        // Asked only while there is one: preparedStepIsActing reads a file
+        if borderSample != .none, !ActingRule.allowsBorderSample(activity: lastActivity, preparedStep: preparedStepIsActing(),
+                                                                 hudHidden: hudHidden, settingOn: settingOn) { borderSample = .none }
+        let wanted = borderSample != .none
+            || ActingRule.showsBorder(performing: lastActivity == .performing, typing: lastMode == "typing", hudHidden: hudHidden, settingOn: settingOn)
         let nextTarget = wanted ? 1.0 : 0.0
         // Anchor the fade clock when a fade begins or reverses so a main-thread stall before the
         // change is never charged to the new fade's first tick
@@ -55,10 +61,22 @@ extension HUD {
         if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
         applyBorderImage(to: window, on: screen)
         window.alphaValue = CGFloat(borderOpacity)
-        if !window.isVisible { window.orderFrontRegardless() }
+        // Behind the HUD's own windows of its level: a strong light would colour an open settings card. It stays in front
+        // of the menu bar and its icons (the window list in the VM)
+        if !window.isVisible { window.order(.below, relativeTo: 0) }
     }
 
-    /// Move the border's opacity one step toward what is wanted.
+    /// Show the border as it now looks, because a slider of its settings moved ({@link BorderSample}).
+    ///
+    /// The settings card calls it for every move, also one of less than a step: a slider pressed again keeps the sample.
+    /// While the agent acts nothing happens here, and the border itself takes the new look ({@link HUD.applySetting}).
+    /// Only the border shows: the acting label, 停止 and its shortcut follow the session's state alone.
+    func sampleBorder() {
+        borderSample = .moved(at: actingClock(), buttonDown: NSEvent.pressedMouseButtons & 1 == 1)
+        updatePerformingBorder()
+    }
+
+    /// Move the border's opacity one step toward what is wanted, and let a sample end.
     ///
     /// Why it exists: the border fades in and out over 0.2 s, and the fade is plain state stepped by
     /// a timer, not an animation of the window server: a change of mind turns it around from where
@@ -66,6 +84,12 @@ extension HUD {
     /// {@link HUD.actingClock}.
     func stepBorderFade() {
         let now = actingClock()
+        let sample = borderSample.stepped(at: now, buttonDown: NSEvent.pressedMouseButtons & 1 == 1)
+        // A demonstration approved since the last refresh is about to take the border over: no fade out before it does
+        if sample != borderSample, sample != .none || !exists(demonstrationPath) {
+            borderSample = sample
+            updatePerformingBorder()
+        }
         let passed = now - (borderFadeTick ?? now)
         borderFadeTick = now
         guard borderOpacity != borderTarget else { return }
@@ -83,19 +107,28 @@ extension HUD {
     /// @param window - The click-through panel that surrounds the display.
     /// @param screen - The screen the window surrounds.
     private func applyBorderImage(to window: NSPanel, on screen: NSScreen) {
+        let glow = BorderGlow.glows(reduceTransparency: DisplayOptions.reduceTransparency)
         let key = BorderImageKey(scale: max(1, Int(screen.backingScaleFactor.rounded(.up))),
                                  lineWidth: Double(performingBorderWidth(on: screen)),
-                                 glow: BorderGlow.glows(reduceTransparency: DisplayOptions.reduceTransparency))
+                                 glow: glow, strength: glow ? settings.value("border.glowStrength") : 1)
         guard performingBorderImage != key, let layer = window.contentView?.layer else { return }
-        let side = Int(BorderGlow.side) * key.scale
-        let bytes = Data(BorderGlow.pixels(scale: key.scale, lineWidth: key.lineWidth, glow: key.glow))
+        let points = BorderGlow.side(strength: key.strength), side = Int(points) * key.scale
+        let bytes = Data(BorderGlow.pixels(scale: key.scale, lineWidth: key.lineWidth, glow: key.glow, strength: key.strength))
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: bytes as CFData),
               let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
                                   space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
+        // At once: a hosted layer animates each change by itself, and an image stretched by the caps of another
+        // colours the middle of the screen on the way
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layer.contents = image
         // A hosted layer's scale is ours to keep: it says how many of the image's pixels are one point
         layer.contentsScale = CGFloat(key.scale)
+        // The image's corners and edges keep their size, and only the one point in its middle grows
+        let cap = CGFloat((points - 1) / 2 / points)
+        layer.contentsCenter = CGRect(x: cap, y: cap, width: CGFloat(1 / points), height: CGFloat(1 / points))
+        CATransaction.commit()
         performingBorderImage = key
     }
 
@@ -124,12 +157,9 @@ extension HUD {
         window.hidesOnDeactivate = false
         let outline = NSView()
         // A layer of its own, given before wantsLayer: AppKit may replace the contents of a layer it
-        // manages. One small image is stretched over the screen: its corners and edges keep their
-        // size, and only the one point in its middle grows
+        // manages. One small image is stretched over the screen (applyBorderImage)
         let layer = CALayer()
         layer.contentsGravity = .resize
-        let cap = CGFloat(BorderGlow.cap / BorderGlow.side)
-        layer.contentsCenter = CGRect(x: cap, y: cap, width: CGFloat(1 / BorderGlow.side), height: CGFloat(1 / BorderGlow.side))
         outline.layer = layer
         outline.wantsLayer = true
         window.contentView = outline

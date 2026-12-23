@@ -1322,19 +1322,33 @@ extension HUD {
         if let glass = barGlass, barUsesGlass {
             updateBarGlassView(glass, cornerRadius: barCornerRadius, tintColor: barGlassTintColor(stopped: isStopOn()))
         }
-        // A sentence flashes in a neutral colour. A mode flashes in the mode's colour, and wins when both changed.
-        let flashColor: NSColor
-        switch BarChangeEffectRule.flashColor(modeChanged: modeChanged) {
-        case .mode: flashColor = modeColor.withAlphaComponent(0.45)
-        case .sentence: flashColor = NSColor.labelColor.withAlphaComponent(0.28)
-        }
         for case let .flash(seconds) in animations {
-            let flash = CABasicAnimation(keyPath: "backgroundColor")
-            flash.fromValue = flashColor.hudCG
-            flash.toValue = base.cgColor
-            flash.duration = seconds
-            flash.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            layer.add(flash, forKey: "flash")
+            let color = BarChangeEffectRule.flashColor(modeChanged: modeChanged)
+            flashBar(color, modeColor: modeColor, base: base, seconds: seconds)
+            flashSample.hasFlashed(color, at: actingClock())
+        }
+    }
+
+    /// Flash the bar's tint once: a mode in the mode's colour, a sentence in a neutral one.
+    ///
+    /// Called for a change of the line ({@link HUD.playChangeEffect}) and for a sample ({@link HUD.stepFlashSample}).
+    private func flashBar(_ color: BarFlashColor, modeColor: NSColor, base: NSColor, seconds: Double) {
+        let opacity = BarChangeEffectRule.flashOpacity(color, strength: settings.value("bar.flashStrength"))
+        let flash = CABasicAnimation(keyPath: "backgroundColor")
+        flash.fromValue = (color == .mode ? modeColor : NSColor.labelColor).withAlphaComponent(CGFloat(opacity)).hudCG
+        flash.toValue = base.cgColor
+        flash.duration = seconds
+        flash.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        box.layer?.add(flash, forKey: "flash")
+    }
+
+    /// Flash the bar as a changed sentence does, when the slider of `bar.flashStrength` moved ({@link FlashSample}).
+    /// The line itself does not change. Called when the setting changes and by the fast timer.
+    func stepFlashSample() {
+        guard flashSample.take(at: actingClock()) else { return }
+        let animations = BarChangeEffectRule.animations(modeChanged: false, sentenceChanged: true, flashSettingOn: settings.isOn("bar.flash"))
+        for case let .flash(seconds) in animations {
+            flashBar(.sentence, modeColor: .labelColor, base: barColor(stopped: isStopOn()), seconds: seconds)
         }
     }
 

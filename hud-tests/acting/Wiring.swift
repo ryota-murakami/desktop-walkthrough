@@ -75,6 +75,7 @@ final class ActingCheck {
         phaseCaption()
         phaseDimming()
         phaseEnterNext()
+        phaseBorderSample()
         // Last of all: it turns Liquid Glass on and off again
         phaseLiquidGlass()
         return notChecked

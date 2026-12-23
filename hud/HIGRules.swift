@@ -1316,6 +1316,56 @@ enum BarChangeEffectRule {
     static func flashColor(modeChanged: Bool) -> BarFlashColor {
         modeChanged ? .mode : .sentence
     }
+
+    /// Top of the setting `bar.flashStrength`; its bottom is 1.
+    static let strongestFlash = 3.0
+
+    /// Opacity a flash starts at.
+    ///
+    /// The setting is for a sentence alone: the coloured flash says that the mode changed (Stop, the user typing), and
+    /// it looks the same at every strength (issue 247).
+    ///
+    /// @param color - Which flash it is.
+    /// @param strength - The setting `bar.flashStrength`, 1 to {@link BarChangeEffectRule.strongestFlash}.
+    /// @returns 0.45 for a mode, 0.28 to 0.84 for a sentence.
+    static func flashOpacity(_ color: BarFlashColor, strength: Double) -> Double {
+        switch color {
+        case .mode: return 0.45
+        case .sentence: return 0.28 * min(strongestFlash, max(1, strength))
+        }
+    }
+}
+
+/// When the bar flashes as a sample while the slider of `bar.flashStrength` moves.
+///
+/// Why it exists: a drag passes twenty values in a second, and a flash for each would be one long flicker in which no
+/// strength can be seen. The first value flashes at once, then one at most every half second, and the value the slider
+/// stops at always does. Kept by {@link HUD}, asked by {@link HUD.stepFlashSample}.
+struct FlashSample: Equatable {
+    /// Seconds from one sample to the next: the flash's 0.3 and a rest to tell two apart.
+    static let interval = 0.5
+    /// The slider moved since the last sample.
+    var isDue = false
+    private var lastAt: TimeInterval?
+
+    /// True when the bar is to flash now.
+    ///
+    /// @param now - The acting clock.
+    mutating func take(at now: TimeInterval) -> Bool {
+        guard isDue, now - (lastAt ?? -.infinity) >= Self.interval else { return false }
+        hasFlashed(.sentence, at: now)
+        return true
+    }
+
+    /// The bar has just flashed, for a sample or for a changed line: the next sample keeps its distance.
+    ///
+    /// @param color - A sentence's flash has shown the strength, so no sample waits any more. After a mode's one still
+    ///   does: it would hide Stop's red now, and comes when that is over.
+    /// @param now - The acting clock.
+    mutating func hasFlashed(_ color: BarFlashColor, at now: TimeInterval) {
+        if color == .sentence { isDue = false }
+        lastAt = now
+    }
 }
 
 /// The sentence the Status bar shows, and the age mark beside a sentence from `status.txt`.
