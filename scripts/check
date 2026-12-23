@@ -44,6 +44,7 @@ cd "$(dirname "$0")/.." || exit 1
 run() {
   at_once "$@"
 }
+handout_label="dw handout: renderer cases and the HUD golden"
 # A check has ended: print its lines, and remember it when it failed, with the cases its lines name as failed
 at_once_ended() { # NAME STATUS LOG
   printf '== %s\n' "$1"
@@ -867,7 +868,7 @@ fi
 # The longest check starts first, and goes on beside scripts/dw-check.
 # WebKit lays out only for the user logged in at the screen: elsewhere (CI, another user over ssh) the renderer cannot run
 if [ "$(uname)" = Darwin ] && [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && command -v jq >/dev/null 2>&1; then
-  run "dw handout: renderer cases and the HUD golden" scripts/handout-check
+  run "$handout_label" scripts/handout-check
 else
   echo "== dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
 fi
@@ -956,7 +957,7 @@ run "SKILL.md: symlinked, no button for questions" skill_manual
 run "hooks types: tsc" scripts/typecheck-hooks
 # dw's plumbing, function by function (BSD stat and date: macOS). Its cases wait for locks and limits in real time, so it
 # starts once the checks above have ended, all but the Handout's
-at_once_wait 1
+at_once_wait 0 "$handout_label"
 if [ "$(uname)" = Darwin ] && command -v jq >/dev/null 2>&1; then
   if [ "$strict" = 1 ]; then run "$dw_label" scripts/dw-check --strict; else run "$dw_label" scripts/dw-check; fi
   echo "(scripts/dw-check runs, and the Handout's cases: their lines come when they end)"

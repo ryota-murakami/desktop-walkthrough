@@ -58,17 +58,18 @@ Claude Code runs a copy of this repository, `~/.claude/plugins/cache/desktop-wal
 | `packages/debug`, `fixtures/debug/` | `dw debug`'s IDE side as one committed Node ESM bundle (`dist/debug.mjs`): the `DebuggerBackend` seam with its `jetbrains` backend (PhpStorm's Debugger MCP Toolset over MCP), state files, values, Pause page and Note Markdown; and the stand-in IDE and Chrome its tests and `scripts/dw-check` run against |
 | `hud/` | macOS AppKit `StatusHUD` sources (`HUD`, `Bar`, `Border*`, `Acting*`, `LayoutRules`, `HIGRules`, `Mirror*`, `MirrorFocusRules`, `Answers`, `InputBox`, `InputBoxRules`, `InputAttachments`, `Explainer`, `CodePreview*`, `Caption`, `Navigation*`, `AskPrompt`, `AskNotification`, `MenuBarItem`, `Note`, `NoteRules`, `ModifierRelease`, `EditorState`, `KeyCast`, `Reading`, `Sound`, `Effects`, `Settings*`, `Controls`, `Appearance`, `PopupFrame`, `Pending`) |
 | `handout/main.swift`, `explainer/*.html`, `sounds/synth.py` | Offscreen WebKit `HandoutRenderer`, Explainer/Code preview/Note/Effects HTML templates, procedural WAV sound generator |
-| `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check`, `scripts/skill-eval.mjs`, `scripts/dw-bench`, `scripts/gui-lock` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`), verification runners, the lock that lets one GUI check at a time use a desktop, and the questions that check the manual (`fixtures/skill-evals/tasks.json`) |
+| `scripts/dw`, `scripts/check`, `scripts/dw-check`, `scripts/hud-*`, `scripts/handout-check`, `scripts/skill-eval.mjs`, `scripts/dw-bench`, `scripts/gui-lock` | Helper CLI (`cmd_debug`: the gate, the screen and the HUD side of `dw debug`), verification runners, the lock that lets one GUI check at a time use a desktop, `scripts/at-once` (the steps of `scripts/check` and the sections of `scripts/dw-check` at the same time), and the questions that check the manual (`fixtures/skill-evals/tasks.json`) |
 | `scripts/plugin-version`, `scripts/plugin-update`, `scripts/plugin-check`, `.github/workflows/plugin-version.yml` | A merge's way to the installed plugin: the version raised on `main`, the copy brought up to it, and the check of both |
 | `hud-tests/`, `fixtures/` | Swift unit (`unit/`), acting (`acting/`), preview (`preview/`), real-pointer (`preview-pointer/`, `mirror-pointer/`), golden (`fixtures/hud-golden/`), and link (`fixtures/code-links/links.tsv`) test suites, and the program of `scripts/hud-typing-bench` (`typing-bench/`) |
 
 ## Commands
 
 ```sh
-scripts/check                                      # Static + unit + hooks + workspace checks (add --strict for dw-check --strict)
+scripts/check                                      # Static + unit + hooks + workspace checks, several at the same time (add --strict for dw-check --strict; DW_CHECK_JOBS=<n> for how many)
 scripts/hud-unit                                   # Swift rule + offscreen render unit tests (no screen required)
 scripts/hud-unit --write-navigation                # Regenerate the Navigation tables of references/hud.md (U456 fails while they differ)
-scripts/dw-check --strict                          # Plumbing tests with stand-ins (0 unchecked required)
+scripts/dw-check --strict                          # Plumbing tests with stand-ins (0 unchecked required), its sections at the same time
+scripts/dw-check --only "<part of a heading>"      # Some of its sections, as they run
 pnpm --filter @dw/debug test                       # dw debug's backends, values and Markdown against the stand-in IDE, bridge and Chrome
 scripts/handout-check                              # Headless WebKit Handout + HUD golden checks
 pnpm verify                                        # oxlint + prettier check + turbo typecheck/test/build
@@ -95,6 +96,7 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 - **`*Rules.swift` sync**: any new `hud/*Rules.swift` added to `scripts/hud-unit` must also be added to both `*Rules.swift` lists in `scripts/dw-check`.
 - **The HUD builds for macOS 26 and draws for this Mac**: `hud_build` and the Handout renderer's build pass `-target arm64-apple-macos26.0`, and `scripts/check` and CI type-check `hud/*.swift` and `handout/*.swift` for it. Use macOS 26 APIs such as `NSGlassEffectView` directly. Draw for Dark Mode with Reduce motion and Increase contrast off; only `packages/handout` follows its readers' settings. The step "only this Mac: macOS 26 and Dark Mode only" of `scripts/check` fails on `#available(`, `#unavailable(`, `isOperatingSystemAtLeast` or a lookup of `NSGlassEffectView` by name, and on a read of Light Mode (with `NSApp.appearance = nil` and a `color-scheme` that names light, in CSS or a `<meta>`), Reduce motion or Increase contrast, comments included.
 - **TLA+ explain protocol**: changes to `scripts/dw` (`cmd_explain`, `explain_build`, `record_page`, `record_clear`, `hold_lock`, `release_lock`), `explainer/page.html` (`type: 'rendered'`), or `hud/Explainer.swift` (`case "rendered":`) must pass `.claude/skills/verify-dw-explain-protocol/check.sh` with `0 STALE`.
+- **Sections of `scripts/dw-check`**: every case stands in a section (`if section "<heading>"; then … fi`), and a section uses no file, variable or function of another one: they run at the same time ("The sections of dw-check" in [references/developing.md](references/developing.md)).
 - **Unique test IDs**: keep `U`/`V` IDs unique in `hud-tests/unit/` and `W` IDs unique per suite in `hud-tests/acting/` and `hud-tests/preview/`.
 
 ## Default Layout
