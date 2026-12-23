@@ -79,7 +79,14 @@
 #                                  section. The step's place is the lines of --code, else --place. --planned (first step
 #                                  only): a file with every step's name, one a line, so the count has a total and the
 #                                  steps to come show. --replace <n>: rewrite step n. Never type a count into a title
-#   act "<what to show>"           ask once on the Prompt card, then wait for the HUD to show who has the Mac
+#   act "<what to show>" --left <w-ID> --right <w-ID>|explainer[:PERCENT]
+#   act "<what to show>" --full <w-ID>
+#   act "<what to show>" --as-is "<reason>"
+#                                  ask once on the Prompt card, wait for the HUD to show who has the Mac, then bring the
+#                                  named windows to the front by themselves, place them (halves, or one window wide) and
+#                                  check that nothing covers them. No other command acts before that. Ends with 1 and the
+#                                  reason when they do not come. Nothing moves before the press. PERCENT: the Explainer's
+#                                  width (50). --as-is: move nothing (the demonstration opens the app, only closes a window)
 #   act --end                      give the Mac back (also at a wait, Stop or turn end)
 #   code <file>:<line> --in <w-ID> open the file at that line without selecting text
 #   code <file>:<from>-<to> --in <w-ID> | code <file> --match <text file> --in <w-ID>
@@ -751,6 +758,12 @@ DW_GATE_INBOX_SIZE=""
 # Only the dispatcher sets these. A command cannot inherit a demonstration from the shell.
 DW_DEMONSTRATION=""
 DW_ACT_CONTEXT=""
+# The arguments of dw act as act_arguments read them: the card's text, the screen (halves, full or as-is), the w-IDs
+# (the left one first), the Explainer's width in percent when it takes the right side, why nothing is arranged, and the
+# windows as the card found them
+ACT_TEXT="" ACT_SCREEN="" ACT_WINDOWS="" ACT_EXPLAINER="" ACT_AS_IS="" ACT_BEFORE=""
+# How every message tells the agent to ask for a demonstration
+ACT_FORM='dw act "<what to show>" --left <w-ID> --right <w-ID>|explainer (one window: --full <w-ID>, nothing to arrange: --as-is "<reason>")'
 # The stop check alone, for a command that only shows something on the HUD: a line on the bar, a page, a Note. Such
 # a command takes no keyboard and moves nothing, so a message the user is typing does not make it wait, and it
 # never ends without showing what it was given (issue 96: an answer's page waited 100 s at the typing check and was
@@ -806,7 +819,7 @@ yield_to_user() {
   fi
   if [ -n "$DW_DEMONSTRATION" ]; then
     if ! demonstration_shown; then
-      echo 'dw: the demonstration ended. Run dw act "<what to show>" for a new one' >&2
+      echo "dw: the demonstration ended. For a new one run $ACT_FORM" >&2
       exit 75
     fi
     # The same command may perform several actions. Never recreate a withdrawn request.
@@ -2404,7 +2417,7 @@ end_demonstration() {
     withdraw_demonstration_card "${pending##*.}" || die "cannot withdraw the demonstration request"
     release_lock 4
   done
-  rm -f "$BRIDGE/demonstration" "$BRIDGE/caption.json" "$BRIDGE/caption-shown" || die "cannot end the demonstration"
+  rm -f "$BRIDGE/demonstration" "$BRIDGE/demonstration-ready" "$BRIDGE/caption.json" "$BRIDGE/caption-shown" || die "cannot end the demonstration"
 }
 
 # Called only by the live waiter taking an affirmative answer. Wait through the border fade before
@@ -2415,26 +2428,93 @@ begin_demonstration() {
   # The HUD can check the 30 s limit as soon as mv publishes the request. Never recreate a withdrawn one.
   [ "$(demonstration_context)" = "$DW_ACT_CONTEXT" ] &&
     touch -c "$pending" && mv "$pending" "$BRIDGE/demonstration" 2>/dev/null ||
-    die 'the demonstration is no longer current. Run dw act "<what to show>" for a new one'
+    die "the demonstration is no longer current. For a new one run $ACT_FORM"
   DW_DEMONSTRATION="$request"
   for ((i = 0; i < 50; i++)); do
     stop_gate
     [ "$(read_trimmed "$BRIDGE/demonstration")" = "$request" ] || break
-    if [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$request" ] && demonstration_shown; then
-      echo "demonstration started. Run dw act --end after the last action"
-      return 0
-    fi
+    if [ "$(read_trimmed "$BRIDGE/demonstration-shown")" = "$request" ] && demonstration_shown; then return 0; fi
     sleep 0.1
   done
   if [ "$(read_trimmed "$BRIDGE/demonstration")" = "$request" ]; then end_demonstration; fi
   die "the HUD did not confirm the demonstration. Check the bar, the screen border setting and the Input box"
 }
 
+# Once the HUD shows the demonstration: arrange the screen dw act named, then write demonstration-ready, which
+# check_demonstration waits for before any other command acts. A screen that does not come ends the demonstration, the
+# reason said by what refused it. Arranged in a shell of its own: Stop (130), typing (75) and a refusal (1) end the
+# shell they happen in, and each of them has to end the demonstration too. Called by take_ask_answer
+ready_demonstration() {
+  local status=0
+  if [ "$ACT_SCREEN" = as-is ]; then
+    echo "demonstration started, the screen as it is (${ACT_AS_IS}). Run dw act --end after the last action"
+  else
+    ( arrange_screen ) || status=$?
+  fi
+  if [ "$status" = 0 ]; then printf '%s\n' "$DW_DEMONSTRATION" > "$BRIDGE/demonstration-ready" || status=1; fi
+  [ "$status" != 0 ] || return 0
+  end_demonstration
+  [ "$status" != 1 ] || echo "The demonstration ended before the first action. Correct what the line above names, then ask again: $ACT_FORM" >&2
+  exit "$status"
+}
+
+# Read the arguments of dw act into ACT_TEXT, ACT_SCREEN, ACT_WINDOWS, ACT_EXPLAINER and ACT_AS_IS.
+# Why the screen is asked for: the user watches a video or reads mail until the card comes, so whatever the agent saw
+# before is gone, and a demonstration began over another app (issue 244). A call that names no screen ends with 1 here,
+# before a card is shown and before an earlier demonstration ends. Called by cmd_act
+act_arguments() {
+  local left="" right="" full="" id
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --left|--right|--full|--as-is)
+        [ -n "${2:-}" ] || die "dw act: $1 needs a value. Usage: $ACT_FORM"
+        case "$1" in --left) left="$2" ;; --right) right="$2" ;; --full) full="$2" ;; *) ACT_AS_IS="$2" ;; esac
+        shift 2 ;;
+      --*) die "dw act: no such option: $1. Usage: $ACT_FORM, or dw act --end" ;;
+      *)
+        [ -n "$1" ] && [ -z "$ACT_TEXT" ] || die "dw act takes one text for the card. Usage: $ACT_FORM, or dw act --end"
+        ACT_TEXT="$1"; shift ;;
+    esac
+  done
+  [ -n "$ACT_TEXT" ] || die "usage: $ACT_FORM, or dw act --end"
+  case "${left:+left }${right:+right }${full:+full }${ACT_AS_IS:+as-is}" in
+    "left right ") ACT_SCREEN=halves ;;
+    "full ") ACT_SCREEN=full ;;
+    as-is) ACT_SCREEN=as-is ;;
+    "") die "dw act: name the screen the demonstration starts from, no card was shown. Usage: $ACT_FORM" ;;
+    *) die "dw act takes --left with --right, or --full, or --as-is. Usage: $ACT_FORM" ;;
+  esac
+  if [[ "$right" =~ ^explainer(:([1-9][0-9]))?$ ]]; then ACT_EXPLAINER="${BASH_REMATCH[2]:-50}"; right=""; fi
+  [ "$left" != "$right" ] || [ -z "$left" ] || die "dw act: --left and --right name the same window"
+  ACT_WINDOWS="$left$full${right:+ $right}"
+  for id in $ACT_WINDOWS; do
+    [[ "$id" =~ ^w-[0-9]+$ ]] || die "dw act: $id is no window id (dw windows lists them). Usage: $ACT_FORM"
+  done
+}
+
+# The windows dw act names as they are now: a JSON array in the order of ACT_WINDOWS of {id, app, pid, title, visible,
+# x, y, width, height}, with {id, gone: true} for one no app has any more. Fails when agent-desktop has no whole list.
+# Called by cmd_act before the card and by arrange_screen after the press
+act_windows() {
+  windows_json | jq -ce --arg ids "$ACT_WINDOWS" '. as $all | $ids | split(" ") | map(. as $id | [$all[] | select(.id == $id)]
+    | if length != 1 then {id: $id, gone: true}
+      else .[0] | {id, app: .app_name, pid, title: (.title // ""), visible: (.visible == true)} + .bounds end)'
+}
+
+# Print act_windows, or end the command: with the ids of the windows that are closed, or when the list does not come
+# (asked twice: it can be incomplete while an app is busy)
+act_windows_open() {
+  local now gone
+  now=$(act_windows) || { sleep 0.3; now=$(act_windows); } || die "dw act: agent-desktop gave no list of the windows: $1"
+  gone=$(jq -r '[.[] | select(.gone).id] | join(", ")' <<< "$now")
+  [ -z "$gone" ] || die "dw act: $gone is not open (dw windows lists the windows): $1"
+  printf '%s\n' "$now"
+}
+
 # Ask before every demonstration: a parked pointer cannot tell us the front app is free.
 cmd_act() {
   local i
-  [ "$#" = 1 ] && [ -n "$1" ] || die 'usage: dw act "<what to show>" | dw act --end'
-  if [ "$1" = --end ]; then
+  if [ "$#" = 1 ] && [ "$1" = --end ]; then
     end_demonstration
     # The HUD removes its acknowledgment when the display goes away.
     for ((i = 0; i < 30; i++)); do
@@ -2443,6 +2523,7 @@ cmd_act() {
     done
     die "the demonstration ended but the HUD has not confirmed it"
   fi
+  act_arguments "$@"
   stop_gate
   # Restore the owner's crashed HUD so cleanup can ask for approval. An explicit quit still wins.
   if ! hud_alive && [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" = "$(session_id)" ]; then
@@ -2450,8 +2531,12 @@ cmd_act() {
     stop_gate
   fi
   DW_ACT_CONTEXT=$(demonstration_context) || die "dw act needs a running HUD in the current walkthrough. Run dw go first, then check the current turn"
+  if [ "$ACT_SCREEN" != as-is ]; then ACT_BEFORE=$(act_windows_open "no card was shown") || exit 1; fi
+  if [ -n "$ACT_EXPLAINER" ] && ! jq -e '.current > 0' "$EXPLAIN/index.json" >/dev/null 2>&1; then
+    die "dw act: the Explainer has no page to show on the right, no card was shown. Run dw explain <file.md> first"
+  fi
   end_demonstration
-  cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$1"
+  cmd_ask --ok "実演を始める" --no "今はしない" "実演中は Mac を操作します。$ACT_TEXT"
 }
 
 # Both the dispatcher and a new reading card check whether this Note would use the keyboard.
@@ -2478,7 +2563,7 @@ approval_needs_start() {
 # A failed Debug browser close leaves the records but dw end removes the HUD.
 # Both shutdown and a later retry explain where to collect the next approval.
 debug_close_retry() {
-  echo 'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます". After approval, retry the command.'
+  echo 'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ". After approval, retry the command.'
 }
 
 # Decide from the actual argv. Even a semantic click can focus an app. Only known background reads
@@ -2566,10 +2651,13 @@ check_demonstration() {
   # Only the current owner can ask this HUD to approve a window close.
   if { [ "$closing_browser" = 1 ] || [ "$1" = clear ]; } &&
     [ -f "$BRIDGE/owner" ] && [ "$(read_trimmed "$BRIDGE/owner")" != "$(session_id)" ]; then
-    die 'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act and retry after approval.'
+    die 'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act … --as-is "<reason>" and retry after approval.'
   fi
   DW_DEMONSTRATION=$(read_trimmed "$BRIDGE/demonstration")
-  demonstration_shown || die 'outside a demonstration. Run dw act "<what to show>" first'
+  demonstration_shown || die "outside a demonstration. First run $ACT_FORM"
+  # The press alone moves nothing for the agent: dw act arranges the screen first, then names its request here
+  [ "$(read_trimmed "$BRIDGE/demonstration-ready")" = "$DW_DEMONSTRATION" ] ||
+    die "dw act still arranges the screen: wait until it ends. If it has ended, run dw act again"
   touch -c "$BRIDGE/demonstration"
 }
 
@@ -2583,7 +2671,7 @@ take_ask_answer() {
   # An explicit end wakes the waiter even if the user never pressed either button.
   if [ -n "$DW_ACT_CONTEXT" ] && [ ! -f "$BRIDGE/demonstration-pending.$id" ]; then
     timing_user_back
-    die 'the demonstration is no longer current. Run dw act "<what to show>" for a new one'
+    die "the demonstration is no longer current. For a new one run $ACT_FORM"
   fi
   [ -f "$DW_HOME/ask-answer.$id" ] || return 1
   mv -f "$DW_HOME/ask-answer.$id" "$taken" 2>/dev/null || return 1
@@ -2608,7 +2696,7 @@ take_ask_answer() {
     [ "$kind" = wait-user ] && reading_brief
     # The wait is over: what follows (the answer's own work) is dw again
     timing_user_back
-    if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; fi
+    if [ -n "$DW_ACT_CONTEXT" ]; then begin_demonstration "$id"; ready_demonstration; fi
     if [ -n "${has_step:-}" ]; then
       # Also when a message carried the reminder before this wait, and the step was armed again (issue 185)
       if [ -n "${PLAYGROUND_SINCE:-}" ] || playground_used "$id"; then after_playground=1; fi
@@ -3537,7 +3625,7 @@ cmd_ask() {
         else
           echo "✉️ a HUD message was queued. Check whether it arrived in the session before continuing." >&2
         fi
-        echo 'The demonstration request ended. Run dw act "<what to show>" for a new one.' >&2
+        echo "The demonstration request ended. For a new one run $ACT_FORM" >&2
       elif [ "$ack_confirmed" = 1 ]; then
         echo "✉️ the user sent a message from the HUD while the question was open: read it and answer it first. The question stays on the HUD: run 'dw $kind --wait' afterwards to wait for it again" >&2
       else
@@ -3574,7 +3662,7 @@ cmd_ask() {
       release_ask_waiter
       take_ask_answer "$id" "$kind" "$ok_label" "$no_label" "$reading" || true
       if [ -n "$DW_ACT_CONTEXT" ]; then
-        echo "⏳ no answer after ${limit}s. The demonstration request ended." 'Run dw act "<what to show>" for a new one.' >&2
+        echo "⏳ no answer after ${limit}s. The demonstration request ended. For a new one run $ACT_FORM" >&2
       else
         echo "⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw $kind --wait' to keep waiting, or end the turn" >&2
       fi
@@ -3667,8 +3755,18 @@ dock_click() {
 }
 
 cmd_front() {
-  local target="${1:?usage: dw front <w-ID|App> [App]}" app="${2:-}" i front="" focused=""
+  local target="${1:?usage: dw front <w-ID|App> [App]}" FRONT=""
   gate; mark_action
+  bring_front "$@"
+  fit_window "$target" focused
+  echo "front: $FRONT"
+}
+
+# Give window or app TARGET the focus, also from another desktop, from behind a full-screen app and out of the Dock, and
+# put "<w-ID> <app>" of the window in front into the caller's FRONT. Ends the command when it does not come. It keeps the
+# window's frame: dw front fits it afterwards, dw act places it. Called by cmd_front and arrange_screen
+bring_front() {
+  local target="$1" app="${2:-}" i front="" focused=""
   # Each step below that takes the focus gives way first: the user may have begun to type meanwhile
   if [[ "$target" == w-* ]]; then
     yield_to_user
@@ -3702,8 +3800,9 @@ cmd_front() {
   focused=$(focused_brief)
   yield_to_user
   [ -n "$front" ] || die "could not bring $target to the front (focused: $focused)"
-  fit_window "$target" focused
-  echo "front: $focused"
+  # Read by cmd_front
+  # shellcheck disable=SC2034
+  FRONT="$focused"
 }
 
 # Parse the trailing "--in <target>" shared by press and click-xy, and verify focus
@@ -4020,8 +4119,16 @@ layout_in_other_display() {
 }
 
 cmd_layout() {
-  local left="${1:?usage: dw layout <left w-ID> <right w-ID>}" right="${2:?usage: dw layout <left w-ID> <right w-ID>}" displays w h top
+  local left="${1:?usage: dw layout <left w-ID> <right w-ID>}" right="${2:?usage: dw layout <left w-ID> <right w-ID>}"
   gate
+  tile_windows "$left" "$right"
+  echo "layout: $left | $right (${TILE_WIDTH}pt each)"
+}
+
+# Place the windows named side by side, each as wide as its share of the primary display (one window: all of it), and
+# leave that width in TILE_WIDTH. Ends the command when one does not take its place. Called by cmd_layout and arrange_screen
+tile_windows() {
+  local displays w h top id x=0
   displays=$(ad list-displays 2>/dev/null)
   w=$(printf '%s' "$displays" | jq -r '[.data[] | select(.is_primary)][0].bounds.width | floor')
   h=$(printf '%s' "$displays" | jq -r '[.data[] | select(.is_primary)][0].bounds.height | floor')
@@ -4032,12 +4139,11 @@ cmd_layout() {
   read -r top bottom _ <<< "$edges"
   yield_to_user
   mark_action
-  local half=$((w / 2)) id x
-  for pair in "$left:0" "$right:$half"; do
-    id=${pair%%:*}; x=${pair##*:}
-    place_window "$id" "$x $top $half $((${bottom:-$h} - top))" "$edges" || exit 1
+  TILE_WIDTH=$((w / $#))
+  for id in "$@"; do
+    place_window "$id" "$x $top $TILE_WIDTH $((${bottom:-$h} - top))" "$edges" || exit 1
+    x=$((x + TILE_WIDTH))
   done
-  echo "layout: $left | $right (${half}pt each)"
 }
 
 # The room, in points, a Dock that stays on screen at the bottom takes from the windows dw places: its
@@ -4095,7 +4201,113 @@ cmd_stage() {
     die "Default Layout changed while placing $win"
   fi
   mv "$DW_HOME/place.json.part" "$DW_HOME/place.json" || die "cannot publish the Explainer placement"
+  ACT_FRAMES="${ACT_FRAMES:-}explainer $aw $top $ew $((h - top - dock));"
   echo "stage: $win ${aw}pt wide on the left | explainer ${ew}pt on the right | $bar_note"
+}
+
+# Bring the windows dw act named to the front, place them and check that the user sees them: the whole of each, nothing
+# of another app over it. The windows come first and are placed then, as another desktop's window takes no frame.
+# Prints what the agent needs for its first action; ends its shell when the screen does not come. Called by
+# ready_demonstration, which runs it in a shell of its own
+arrange_screen() {
+  local now id left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles ACT_FRAMES="" FRONT=""
+  # Typing, Stop, and a window closed while the card was open: before the first window moves
+  yield_to_user
+  now=$(act_windows_open "nothing was moved") || exit 1
+  # A program built before this mode would take the flag for no state folder and start a second HUD
+  grep -qF -- '--windows-over' "$HUD_BIN" 2>/dev/null || die "the HUD's program is older than this dw: nothing was moved. Run dw go"
+  mark_action
+  [ "$left" = "$ACT_WINDOWS" ] || right="${ACT_WINDOWS#* }"
+  # The left one last: it keeps the keyboard for the first action
+  for id in $right $left; do
+    bring_front "$id"
+    yield_to_user
+    # The user may have watched something in this very window: in full screen it takes no frame
+    "$HUD_BIN" --leave-full-screen "$id" "$(jq -r --arg id "$id" '.[] | select(.id == $id).pid' <<< "$now")" >/dev/null ||
+      die "$id stays in full screen"
+  done
+  if [ -n "$ACT_EXPLAINER" ]; then
+    cmd_stage "$left" "$ACT_EXPLAINER" >/dev/null
+    cmd_explain --show >/dev/null || die "the Explainer could not be asked to the front"
+  else
+    # Two w-IDs, or one: split on purpose
+    # shellcheck disable=SC2086
+    tile_windows $ACT_WINDOWS
+  fi
+  for ((try = 0; try < 8; try++)); do
+    yield_to_user
+    seen=$(act_screen_seen) || die "the HUD's program could not say what lies over the windows"
+    # Another window of the same app gets one try: what stays over it then is its own dialog, and a note
+    [ "$(jq -r --argjson try "$try" 'if $try == 0 then .wrong + .raise else .wrong end | length' <<< "$seen")" != 0 ] || break
+    # Activating one app can bring all its windows forward, one of them over the other half
+    for id in $(jq -r '.raise[]' <<< "$seen"); do
+      yield_to_user
+      if [ "$id" = explainer ]; then cmd_explain --show >/dev/null; else ad --headed focus-window --window-id "$id" >/dev/null 2>&1; fi
+    done
+    sleep 0.25
+  done
+  yield_to_user
+  [ "$(jq -r '.wrong | length' <<< "$seen")" = 0 ] || die "$(jq -r '.wrong | join("; ")' <<< "$seen")"
+  shown="$left on the left, $right$([ -z "$ACT_EXPLAINER" ] || printf 'the Explainer') on the right"
+  [ "$ACT_SCREEN" = halves ] || shown="$left alone"
+  echo "demonstration started: $shown, in front, nothing over it. Run dw act --end after the last action"
+  jq -r '.notes[]' <<< "$seen"
+  titles=$(act_titles)
+  # A page that loads shows its address first, an unread mark blinks: only what still differs at a second look counts
+  if [ -n "$titles" ]; then sleep 0.5; titles=$(act_titles); fi
+  [ -z "$titles" ] || printf '%s\n' "$titles"
+}
+
+# What the user sees of the windows in ACT_FRAMES, as one JSON object. wrong: what is not as asked, that is a window on
+# another desktop, one out of its place, or one under an ordinary window of another app or under the Explainer. raise:
+# the w-IDs, or explainer, to bring forward for it, the left one last. notes: what the agent has to know all the same,
+# that is another window of the same app over it, or one that floats above every other window (a video in a small
+# window). The HUD's own bar, Mirror and Notes count for nothing. Fails when the HUD's program does not answer.
+# Called by arrange_screen
+act_screen_seen() {
+  local frame id x y width height hud targets=()
+  hud=$(read_trimmed "$DW_HOME/hud.pid")
+  while IFS=' ' read -r -d ';' id x y width height; do
+    if [ "$id" = explainer ]; then id="$hud:$x,$y,$width,$height"; fi
+    targets+=("$id")
+  done <<< "$ACT_FRAMES"
+  frame=$("$HUD_BIN" --windows-over "${targets[@]}") || return 1
+  jq -cs --arg frames "$ACT_FRAMES" --argjson hud "${hud:-0}" '. as $seen
+    | [$frames | split(";")[] | split(" ") | select(length == 5) | {id: .[0], at: (.[1:] | map(tonumber))}] | to_entries
+    | map(.value as $asked | $seen[.key] as $window | $asked.at as [$x, $y, $width, $height]
+      | (if $asked.id == "explainer" then "the Explainer" else $asked.id end) as $name
+      | [$window.over[]? | select(.pid != $hud or .layer == 0)
+          | . + {own: (.pid == $window.pid), name: (if .pid == $hud then "the Explainer" else "\(.app) \(.id)" end)}] as $over
+      | [$over[] | select(.layer == 0 and (.own | not)).name] as $under
+      | {id: $asked.id, raise: ($window.onScreen != true or any($over[]; .layer == 0)),
+         wrong: (if $window.onScreen != true then "\($name) did not come to its place on this desktop"
+           elif ($window.x - $x | fabs) > 2 or ($window.y - $y | fabs) > 2 or ($window.width - $width | fabs) > 12
+             or ($window.height - $height | fabs) > 24
+           then "\($name) is \($window.width | floor)x\($window.height | floor) at \($window.x | floor),\($window.y | floor), not \($width)x\($height) at \($x),\($y): the app did not take that place and size"
+           elif $under != [] then "\($under | join(", ")) lies over \($name)" else null end),
+         notes: [$over[] | select(.own or .layer > 0) | "note: \(.name) lies over \(.share)% of \($name) and stays there"]})
+    | {wrong: map(.wrong | values), raise: (map(select(.raise).id) | reverse), notes: map(.notes[])}' <<< "$frame"
+}
+
+# One line for each window that shows something else than when the card came: the user looked at another tab or file in
+# it, and the agent's first action would go there. Compared without what a title changes by itself: a count of unread
+# messages, Terminal's size in characters, a mark in front, the app's name at the end. A title from before that was an
+# address or a word for loading says nothing about the page. Called by arrange_screen
+act_titles() {
+  local now
+  now=$(act_windows) || return 0
+  jq -nr --argjson before "$ACT_BEFORE" --argjson now "$now" '
+    # One that is empty has no first part
+    def before($end): (. / $end | .[0]) // "";
+    def plain($app): before(" - \($app)") | before(" — \($app)")
+      | gsub("[(\\[][0-9][0-9,.]*[+]?[)\\]]"; "") | gsub("[0-9]+ ?[×x✕] ?[0-9]+"; "")
+      | gsub("[0-9]+[+]? (new|unread) (item|message|notification)s?|(新着|未読) ?[0-9]+ ?件"; ""; "i") | gsub("[\\p{P}\\p{S}\\s]+"; " ")
+      | ascii_downcase | ltrimstr(" ") | rtrimstr(" ");
+    def loading: test("^(|loading|untitled|読み込み中|無題)$") ;
+    def address: test("^([a-z]+://\\S+|(localhost|[\\w-]+([.][\\w-]+)+)(:[0-9]+)?/\\S*|localhost(:[0-9]+)?|[\\w.-]+:[0-9]{2,5})$"; "i");
+    range($before | length) | $before[.] as $b | $now[.] as $n | select($n.gone != true)
+    | select(($b.title | plain($b.app)) as $old | ($old | loading | not) and ($b.title | address | not) and $old != ($n.title | plain($n.app)))
+    | "note: \($b.id) shows something else than when the card came: 「\($b.title)」 → 「\($n.title)」. Bring it back before the first action" | gsub("[\n\r]+"; " ")'
 }
 
 # ---- Terminal.app: addressed, non-blocking commands ------------------------------------------------
@@ -4133,7 +4345,7 @@ cmd_term_close() {
     return 0
   fi
   # The window may have reappeared since preflight found only a stale record.
-  [ -n "$DW_DEMONSTRATION" ] || die 'outside a demonstration. Run dw act "<what to show>" first'
+  [ -n "$DW_DEMONSTRATION" ] || die "outside a demonstration. First run $ACT_FORM"
   yield_to_user
   osascript -e "tell application \"Terminal\" to close window id $(term_id)" >/dev/null 2>&1
   rm -rf "$(term_dir)"; echo "closed terminal '$term_name'"
@@ -8153,6 +8365,8 @@ place_window() {
     move_hint="$fit_hint"
   fi
   read -r x y width height <<< "$2"
+  # What dw act compares the screen with once every window has its place
+  ACT_FRAMES="${ACT_FRAMES:-}$id $2;"
   # fit_window prefers the old lower edge but allows a minimum height down to the Dock.
   # Explicit placement must stay within the requested frame (the Debug browser has a Note below).
   limit="${fit_bottom:-$((y + height))}"
@@ -10731,7 +10945,7 @@ if [ "${1:-}" = --check-demonstration ]; then
   DW_DEMONSTRATION="${DW_DEBUG_DEMONSTRATION:-}"
   if [ -z "$DW_DEMONSTRATION" ]; then
     stop_gate
-    echo 'dw: outside a demonstration. Run dw act "<what to show>" first' >&2
+    echo "dw: outside a demonstration. First run $ACT_FORM" >&2
     exit 75
   fi
   yield_to_user

@@ -1,5 +1,6 @@
 // The HUD program's windowless modes for `dw click-xy` and `dw code`: what an IDE's window says about its
-// editors through accessibility, and the rectangle of a selection read from a capture of the window.
+// editors through accessibility, and the rectangle of a selection read from a capture of the window. The modes of
+// `dw act` are in ScreenCheck.swift.
 // They start no HUD, open no window and touch no state folder: hud/main.swift calls
 // {@link runEditorModeIfAsked} before anything else, and it ends the process when it ran a mode.
 import AppKit
@@ -23,6 +24,8 @@ import ApplicationServices
 /// - `StatusHUD --selection-band <png> <x> <y> <width>`: `X,Y,W,H` of the selection's blue band in a
 ///   capture of a window whose top-left corner is at x, y and which is `width` points wide
 ///   ({@link SelectionBandRule}). Exit 0, or 1 when no band is found.
+/// - `StatusHUD --windows-over …` and `StatusHUD --leave-full-screen <w-ID> <pid>`: {@link printWindowsOver} and
+///   {@link leaveFullScreen}, for `dw act`.
 ///
 /// Why it exists: `dw code` must prove that the lines it selected are the ones the agent named, and that
 /// the keyboard left the editor, without a build of its own: the HUD's program has AppKit and runs with
@@ -64,6 +67,13 @@ func runEditorModeIfAsked() {
     case "--selection-band":
         guard arguments.count == 6, let x = Double(arguments[3]), let y = Double(arguments[4]), let width = Double(arguments[5]) else { editorModeUsage() }
         exit(printSelectionBand(png: arguments[2], origin: CGPoint(x: x, y: y), windowWidth: width))
+    case "--windows-over":
+        guard arguments.count > 2 else { editorModeUsage() }
+        exit(printWindowsOver(Array(arguments.dropFirst(2))))
+    case "--leave-full-screen":
+        guard arguments.count == 4, arguments[2].hasPrefix("w-"), let window = Int(arguments[2].dropFirst(2)), window > 0,
+              let pid = pid_t(arguments[3]), pid > 0 else { editorModeUsage() }
+        exit(leaveFullScreen(window: window, pid: pid))
     default:
         return
     }
@@ -90,7 +100,7 @@ func clickTargetName(_ read: (String) -> String?) -> String? {
 }
 
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width> | StatusHUD --windows-over <w-ID>|<pid>:<x>,<y>,<width>,<height> ... | StatusHUD --leave-full-screen <w-ID> <pid>\n".data(using: .utf8)!)
     exit(64)
 }
 
