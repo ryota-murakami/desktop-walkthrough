@@ -1670,11 +1670,11 @@ function isUnder(element, line, area) {
  * @param parts - What {@link diagramParts} read.
  * @param area - `{ left, top, right, bottom }` in the window.
  * @returns `parts`: the labels under it; `arrows`: each arrow under it, and each between two nodes under it, in words;
- *   `elements`: what of the drawing that is.
+ *   `elements`: what of the drawing that is; `boxes`: the nodes and texts among it.
  *
  * @example
  * // a drag over ② Cart and ③ Rule
- * // { parts: ['② Cart', '③ Rule'], arrows: ['② Cart →「check()」→ ③ Rule'], elements: […] }
+ * // { parts: ['② Cart', '③ Rule'], arrows: ['② Cart →「check()」→ ③ Rule'], elements: […], boxes: […] }
  */
 function partsUnder({ nodes, arrows, texts }, area) {
   const touched = part => part.elements.some(element => isUnder(element, part.line, area));
@@ -1688,6 +1688,7 @@ function partsUnder({ nodes, arrows, texts }, area) {
     parts: unique([...chosen, ...words].map(({ label }) => label).filter(Boolean)),
     arrows: unique(between.map(({ label, from, to }) => `${name(from)} →${label ? `「${label}」→` : ''} ${name(to)}`)),
     elements: [...chosen, ...between, ...words].flatMap(({ elements }) => elements),
+    boxes: [...chosen, ...words].flatMap(({ elements }) => elements).filter(element => isUnder(element, null, area)),
   };
 }
 
@@ -1879,10 +1880,12 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     if (!text) { forget(); return; }
     post({ type: 'selection', text });
     tell({ kind: 'diagram', text, parts: found.parts, arrows: found.arrows, heading: headingOver(holder), source: holder.dataset.source || '' }, () => {
-      // The corner where the drag ended, also of an area that is a mere line
+      // The corner the drag ended at, of the area and of what is selected: the button covers none of it
       const own = box.getBoundingClientRect();
-      const [endX, endY] = [toLeft ? own.left : own.right, toTop ? own.top : own.bottom];
-      return own.bottom > 0 && own.top < innerHeight && own.right > 0 && own.left < innerWidth ? [endX, endY - 10, 20, toLeft] : null;
+      const all = [own, ...found.boxes.map(element => element.getBoundingClientRect())];
+      const endX = toLeft ? Math.min(...all.map(({ left }) => left)) : Math.max(...all.map(({ right }) => right));
+      const top = toTop ? Math.min(...all.map(rect => rect.top)) : Math.max(...all.map(({ bottom }) => bottom)) - 20;
+      return own.bottom > 0 && own.top < innerHeight && own.right > 0 && own.left < innerWidth ? [endX, top, 20, toLeft] : null;
     });
   }, { capture: true });
 

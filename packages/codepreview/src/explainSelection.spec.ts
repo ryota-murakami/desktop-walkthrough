@@ -239,7 +239,7 @@ test('a drag over two nodes of a diagram selects them and the arrow between them
       arrows: ['② Cart →「check()」→ ③ Rule'],
       heading: '値の流れ',
       source: 'flowchart LR; B --> C',
-      place: [420, 158, 20, false],
+      place: [500, 150, 20, false],
     },
   ])
   expect(onArea).toHaveBeenCalledTimes(1)
@@ -274,14 +274,14 @@ test('a straight line drawn backwards over an arrow selects it and ends where it
   // Assert
   expect(posted.at(-1)).toMatchObject({
     arrows: ['② Cart →「check()」→ ③ Rule'],
-    place: [201, 118, 20, false],
+    place: [201, 128, 20, false],
   })
 
   // Act: from ③ Rule back to ② Cart
   dragIn(found('.diagram'), [420, 168], [300, 160], [120, 150])
 
   // Assert
-  expect(posted.at(-1)).toMatchObject({ parts: ['② Cart', '③ Rule'], place: [120, 140, 20, true] })
+  expect(posted.at(-1)).toMatchObject({ parts: ['② Cart', '③ Rule'], place: [60, 130, 20, true] })
 })
 
 // Value: protects=sequence diagrams, whose messages mermaid draws as loose texts and lines; fails_when=a message is
