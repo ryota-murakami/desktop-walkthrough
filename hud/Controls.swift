@@ -277,11 +277,29 @@ final class CapsuleButton: NSButton {
         }
     }
 
+    /// Room for a key's sign beside the words, so that the button keeps its size when the sign comes and goes.
+    var hasRoomForKeyHint = false { didSet { if oldValue != hasRoomForKeyHint { invalidateIntrinsicContentSize() } } }
+    /// Show ⏎ beside the words: Enter presses this button now. A mark of its own, not a part of {@link CapsuleButton.label},
+    /// which goes into the journal and to the agent. Set by {@link HUD.updateEnterNext}.
+    var showsKeyHint = false {
+        didSet {
+            guard oldValue != showsKeyHint else { return }
+            keyHint.isHidden = !showsKeyHint
+            setAccessibilityHelp(showsKeyHint ? "Enter キーでも押せます" : nil)
+        }
+    }
+    private let keyHint = KeyHintLabel(labelWithString: "⏎")
+
     init(style: Style) {
         self.style = style
         super.init(frame: .zero)
         isBordered = false
         wantsLayer = true
+        keyHint.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        keyHint.textColor = NSColor.white.withAlphaComponent(0.85)
+        keyHint.isHidden = true
+        keyHint.setAccessibilityElement(false)
+        addSubview(keyHint)
         updateLook()
     }
 
@@ -290,14 +308,17 @@ final class CapsuleButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isEnabled: Bool { didSet { updateLook() } }
 
-    /// As wide as its words plus the capsule's rounded ends.
+    /// As wide as its words plus the capsule's rounded ends, or plus the same room on both sides for a key's sign: the
+    /// words stay in the middle.
     override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(attributedTitle.size().width) + 28, height: Self.height)
+        NSSize(width: ceil(attributedTitle.size().width) + (hasRoomForKeyHint ? 56 : 28), height: Self.height)
     }
 
     override func layout() {
         super.layout()
         layer?.cornerRadius = bounds.height / 2
+        let size = keyHint.intrinsicContentSize
+        keyHint.frame = NSRect(x: bounds.maxX - size.width - 9, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
     }
 
     override func updateTrackingAreas() {
@@ -335,6 +356,11 @@ final class CapsuleButton: NSButton {
         // A card parked at the screen edge cannot be answered, and a feedback button rests after a press
         alphaValue = isEnabled ? 1 : 0.45
     }
+}
+
+/// The sign of a key on a button. A click on it is a click on the button.
+private final class KeyHintLabel: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// Button cell that raises the leading SF Symbol by 1 pt so `stop.fill` and `arrow.uturn.backward`

@@ -753,6 +753,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var askPlaygroundSince: Date?
     /// The place of what the open card explains (`dw ask --anchor`), nil when it names none.
     var askAnchor: NSRect?
+    /// Enter as a press on 次へ.
+    let enterNext = EnterNext()
+    /// The user presses the keys of a new shortcut in the settings card ({@link ShortcutRecorder}): they are the recorder's.
+    var isRecordingShortcut = false
     /// The dark layer around what a card or a Note explains.
     let dimming = Dimming()
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
@@ -877,6 +881,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // A click in the explainer puts it over the prompt card too
         explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
+        for (key, code) in zip(enterNext.keys, [kVK_Return, kVK_ANSI_KeypadEnter]) { key.onPress = { [weak self] in self?.enterPressed(code) } }
         dimming.clock = { [unowned self] in self.actingClock() }
         dimming.otherSurface = explainer.panel
         notePopup.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }
@@ -933,7 +938,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // While the user records new keys the current ones must reach the recorder, not act
         NotificationCenter.default.addObserver(forName: ShortcutRecorder.recordingChanged, object: nil, queue: .main) { [weak self] note in
             guard let self else { return }
-            if (note.userInfo?["recording"] as? Bool) == true {
+            self.isRecordingShortcut = (note.userInfo?["recording"] as? Bool) == true
+            if self.isRecordingShortcut {
                 self.toggleHotKey.setEnabled(false)
                 self.toggleChord.setEnabled(false)
                 self.summonMirrorHotKey.setEnabled(false)
@@ -958,6 +964,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateCopyHotKey()
             self?.updateKeyCast()
             self?.stepBorderFade()
+            self?.updateEnterNext()
             self?.followSurfacesWithDimming()
             self?.dimming.step()
             self?.updateActingLabel()

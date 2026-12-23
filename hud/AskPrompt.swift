@@ -370,6 +370,8 @@ extension HUD {
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
             askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
             askAnchor = cocoaRect(obj["anchor"])
+            // Also with the option off: it can be turned on while the card is open
+            askOK.hasRoomForKeyHint = askIsReadingCard
             askNo.isHidden = askIsReadingCard && obj["no"] as? String == ""
             let icon = (obj["icon"] as? String) ?? "❓"
             askIconText = icon
@@ -949,8 +951,7 @@ extension HUD {
         // Taken before any write, so that an ack of the press is never older than the press
         let pressedAt = Date()
         // The card that took a pressed card's place: the rest of a double click is not its answer
-        guard !AskNotificationRule.ignoresPress(at: pressedAt, afterPressOnReplacedCardAt: askReplacedCardPressedAt,
-                                                doubleClickInterval: NSEvent.doubleClickInterval) else { return }
+        guard !askIgnoresPress(at: pressedAt) else { return }
         guard answer != "no" || !askNo.isHidden else { return }
         let cardID = askID
         let label = answer == "ok" ? askOK.attributedTitle.string : askNo.title
@@ -1125,5 +1126,11 @@ extension HUD {
     }
 
     @objc func askOKTapped() { answerAsk("ok") }
+    /// True right after a press on a card that this one replaced: a press now is the rest of that double click. Asked by
+    /// {@link HUD.answerAsk} and by {@link HUD.updateEnterNext}, which shows no ⏎ meanwhile.
+    func askIgnoresPress(at now: Date = Date()) -> Bool {
+        AskNotificationRule.ignoresPress(at: now, afterPressOnReplacedCardAt: askReplacedCardPressedAt,
+                                         doubleClickInterval: NSEvent.doubleClickInterval)
+    }
     @objc func askNoTapped() { answerAsk("no") }
 }
