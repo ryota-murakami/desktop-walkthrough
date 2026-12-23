@@ -899,6 +899,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         for (key, code) in zip(enterNext.keys, [kVK_Return, kVK_ANSI_KeypadEnter]) { key.onPress = { [weak self] in self?.enterPressed(code) } }
         dimming.clock = { [unowned self] in self.actingClock() }
         dimming.explainer = explainer.panel
+        dimming.mirror = mirror
         notePopup.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }
         codePreviews.attach(to: explainer)
         codePreviews.attach(to: notePopup)

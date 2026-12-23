@@ -6388,9 +6388,9 @@ newest_page() {
 # ---- What a card or a Note keeps lit when it names no place (issue 243) ------------------------------
 
 # True when a reading card opened now is for the explainer's page: the page is what the agent showed last, and the agent
-# has not turned to an app since. The HUD keeps explain/aside for that (Explainer.isAside): there from dw explain --back
-# or --hide and from the start of a demonstration, gone with a new page and dw explain --show. Called by cmd_ask and by
-# cmd_note
+# has not turned to an app since. explain/aside says that it has (Explainer.isAside in the HUD): there from dw explain
+# --back or --hide, from the start of a demonstration and from a Note with a place, also once the user has closed it; gone
+# with a new page and dw explain --show. Called by cmd_ask and by cmd_note
 card_is_for_page() { # [what shown_last said]
   local shown="${1-$(shown_last)}"
   [ "${shown%.md}" != "$shown" ] || return 1
@@ -7091,6 +7091,8 @@ cmd_note() {
     release_lock 5
     die "the Note could not be put in place ($page): look at the folder's permissions$([ -z "$step" ] || printf '. The step was not added')"
   fi
+  # What it explains is in an app: a card that comes once the user has closed it is not for the page (card_is_for_page)
+  [ -z "$anchor" ] || : > "$EXPLAIN/aside"
   # The oldest of five kept Notes goes only once this Note is in place, signals still ignored: a Note that gave way at
   # the look above, was ended before its renames or could not be put in place closes no answer the user kept (issue 197)
   if [ -n "${oldest:-}" ]; then

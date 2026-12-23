@@ -559,12 +559,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private(set) var arrivals = 0
     /// True while the agent has turned to an app since the page came: after `dw explain --back` or `--hide`, and from the
     /// start of a demonstration ({@link HUD.applyActivity}). A new page and `--show` end it; what the user does with the
-    /// panel says nothing about the agent's next card. `dw` reads the file: a reading card that comes meanwhile is not for
-    /// the page (issue 243).
-    var isAside = exists(explainAsidePath) {
-        didSet {
-            guard isAside != oldValue else { return }
-            if isAside { try? Data().write(to: URL(fileURLWithPath: explainAsidePath)) } else { try? FileManager.default.removeItem(atPath: explainAsidePath) }
+    /// panel says nothing about the agent's next card. The file says it alone, for `dw` writes it too, with a Note that has a
+    /// place, and reads it: a reading card that comes meanwhile is not for the page (issue 243).
+    var isAside: Bool {
+        get { exists(explainAsidePath) }
+        set {
+            if newValue { try? Data().write(to: URL(fileURLWithPath: explainAsidePath)) } else { try? FileManager.default.removeItem(atPath: explainAsidePath) }
         }
     }
     private var indexStamp: Date?
@@ -900,6 +900,21 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// calls it only for a panel that is on this one.
     func bringToFront() {
         if panel.isVisible { panel.orderFrontOnActiveSpace() }
+    }
+
+    /// Hold the panel over the apps' windows while one of them comes to the front, and leave it in front of them.
+    ///
+    /// Why it exists: the HUD gives the keyboard back to an app by bringing it forward, and its window came over the page the
+    /// user had asked about (issue 243). One level over the ordinary windows, under the Mirror and the Note. Called by
+    /// {@link HUD.returnMirrorFocus}.
+    func stayInFront() {
+        guard panel.level == .normal else { return }
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue + 1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self else { return }
+            self.applyLevel()
+            if self.panel.isVisible, self.panel.isOnActiveSpace { self.panel.orderFrontRegardless() }
+        }
     }
 
     /// True while the panel is open on a desktop other than the one the user is looking at.

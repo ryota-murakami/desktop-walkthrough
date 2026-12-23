@@ -359,6 +359,13 @@ extension ActingCheck {
             _ = dimmingShows()
             expect.equal([hud.mirror.isVisible, isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)), isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY))],
                          [true, true, false], "the Mirror on screen, dark: where it lies over the page, the page under it")
+            dimming.hear(in: hud.mirror)
+            _ = dimmingShows()
+            let inUse = isDark(NSPoint(x: panel.frame.minX - 40, y: panel.frame.midY + 60))
+            pageCard("page-1-next")
+            _ = dimmingShows()
+            expect.equal([inUse, isDark(NSPoint(x: panel.frame.minX - 40, y: panel.frame.midY + 60))], [false, true],
+                         "dark: the Mirror after a click in it, and with the next card")
             hud.mirror.setFrame(mirrorFrame, display: true)
             settings.set("mirror.visible", wasShown ? 1 : 0)
             // The switch during the card, and a card that comes with it off
@@ -426,7 +433,7 @@ extension ActingCheck {
         // Value: protects=the owner's problem in issue 243: the card came up alone over what the user watches, with its page
         //   behind; and what the user does goes first: typing, a page they closed, an app they bring back;
         //   fails_when=the page stays behind, comes with Dimming off no more, comes over text being typed, comes again for the
-        //   same card, opens a closed panel, or activates the HUD;
+        //   same card, opens a closed panel, goes behind the app a question was asked from, or activates the HUD;
         //   seam=a window of the check's own as the app's; no_claim=another app's window and the text in it (the VM)
         report.test("W332", "a reading card for a page brings the Explainer in front once, when the user's hands rest") { expect in
             // Arrange
@@ -458,6 +465,14 @@ extension ActingCheck {
             expect.equal(pageComes(), false, "covered again during the same card")
             pageCard("page-5")
             expect.equal(pageComes(), true, "the next card for the same page")
+            // The keyboard goes back to the app a question was asked from, and brings that app's window forward
+            hud.mirrorPreviousApp = NSWorkspace.shared.frontmostApplication
+            hud.returnMirrorFocus()
+            cover.orderFrontRegardless()
+            let held = pageComes()
+            _ = reach(within: 2) { panel.level == .normal }
+            expect.equal([held, pageComes(), panel.level == .normal], [true, true, true],
+                         "the page over the app that got the keyboard back, still there once it is an ordinary window again, ordinary")
             // The user came back to the page's Space 1 s ago
             coverPage()
             hud.pageAwayAt = clock.now

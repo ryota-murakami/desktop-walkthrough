@@ -57,6 +57,12 @@ final class Dimming {
     private var sawAnotherApp = false
     /// The app in front now. The acting check answers for itself.
     var frontApp: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    /// The Mirror, and the explanation during which the user wrote, clicked or scrolled in it, or opened an Answer.
+    weak var mirror: NSWindow?
+    private var mirrorUsedFor: String?
+    /// The user works with the Mirror while this is explained: it stays lit until the next explanation.
+    var isMirrorInUse: Bool { mirrorUsedFor != nil && mirrorUsedFor == tracker.explanation?.id }
+    func useMirror() { mirrorUsedFor = tracker.explanation?.id }
     /// The Explainer. Its clicks and scrolls mean that the user reads something else, unless its page is explained.
     weak var explainer: NSWindow?
 
@@ -154,8 +160,9 @@ final class Dimming {
     }
 
     /// Take one click or scroll that went to a window of the HUD: in the Explainer the user reads something else, unless
-    /// its page is what is explained.
+    /// its page is what is explained. The Mirror lights up.
     func hear(in window: NSWindow?) {
+        if let mirror, window === mirror { useMirror() }
         if let explainer, window === explainer, tracker.explanation?.isPage != true { userEnded(tracker.end()) }
     }
 
@@ -289,9 +296,9 @@ extension HUD {
     /// reading behind a card that a click in the page sent back ({@link HUD.tuckAsk}) or that waits as a strip at the edge.
     private func explainedPage() -> (id: String, anchor: NSRect?)? {
         let panel = explainer.panel
-        // The agent turned to an app, the user stopped it, or closed the page once the card was answered: the next card
-        // starts afresh
-        if explainer.isAside || isStopOn() || (askID.isEmpty && !panel.isVisible) {
+        // The user stopped the agent, or the card was answered and the agent turned to an app or the user closed the page:
+        // the next card starts afresh
+        if isStopOn() || (askID.isEmpty && (explainer.isAside || !panel.isVisible)) {
             dimming.page = DimmingPage()
             return nil
         }
@@ -319,12 +326,14 @@ extension HUD {
         own.append(notePopup.panel)
         // Behind the page it lies under the dark layer: what shows of it stays readable
         if isPage, askTucked { own.append(askPanel) }
-        // The user writes a question about the target
-        if inputBox.surface.hasKeyboard { own.append(mirror) }
+        // The user writes a question about the target, waits for its Answer or reads in the Mirror
+        if inputBox.surface.hasKeyboard { dimming.useMirror() }
+        let mirrorIsLit = dimming.isMirrorInUse || !answers.preparing.isEmpty || !answers.unread.isEmpty
+        if mirrorIsLit { own.append(mirror) }
         let places = own.filter { $0.isVisible && $0.alphaValue > 0 && $0.isOnActiveSpace }.map(\.frame)
         var covers = dimming.tracker.covers
-        // The Mirror floats over the page where both stand at the right: dark as a whole, not cut in two by the page's light
-        if isPage, mirror.isVisible, mirror.alphaValue > 0, mirror.isOnActiveSpace { covers.append(mirror.frame) }
+        // The Mirror floats over the page where both stand at the right: else dark as a whole, not cut in two by the page's light
+        if isPage, !mirrorIsLit, mirror.isVisible, mirror.alphaValue > 0, mirror.isOnActiveSpace { covers.append(mirror.frame) }
         dimming.show([isPage ? explainer.panel.frame : shown] + places, under: covers, isPage: isPage,
                      depth: settings.value("explain.dimmingDepth"), on: screen)
     }

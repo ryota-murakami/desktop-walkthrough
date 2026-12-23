@@ -72,6 +72,8 @@ struct DimmingPage {
     /// How many pages had come while that card was open.
     private var arrivals = 0
     private var goneSince: TimeInterval?
+    /// A card for a page is open, or the page that followed one is read.
+    var isExplained: Bool { !card.isEmpty }
 
     /// @param open - The open Prompt card's id, nil for none.
     /// @param isForPage - Whether `dw` wrote that this card is for the page.

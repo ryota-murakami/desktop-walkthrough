@@ -24640,23 +24640,25 @@ else
 fi
 
 # Value: protects=issue 243: dw note says the same of a Note without a place, keeps that it needs none for the card beside
-#   it, and stays silent beside a page; fails_when=the line comes with --no-anchor, --anchor, beside a page or while a card
+#   it, and stays silent beside a page; and a card after a Note with a place brings no page over that place, also once the
+#   user has closed the Note; fails_when=the line comes with --no-anchor, --anchor, beside a page or while a card
 #   for a page is open, or "noAnchor" is not on file; seam=dw's own cmd_note, the HUD's frame reported by hud_shows_notes;
 #   no_claim=the Note with --code, whose place dw reads itself
 # Arrange
-lit_note() { # ARGS…: lines that say nothing is dark, and noAnchor on file
+lit_note() { # ARGS…: status, lines that say nothing is dark, noAnchor on file, whether the next card is about an app
   notes_fresh
   [ -z "${lit_page:-}" ] || { mkdir -p "$DW_HOME/explain/pages"; echo '# ページ' > "$DW_HOME/explain/pages/001.md"; }
   rm -f "$DW_HOME/ask.json"; [ -z "${lit_open:-}" ] || printf '{"id":"c","page":true}' > "$DW_HOME/ask.json"
   in_dw hud_shows_notes cmd_note "$@"
-  printf '%s:%s:%s ' "$code" "$(grep -c 'nothing is dark around this Note' <<< "$out")" "$(jq -r '.noAnchor' "$DW_HOME/explain/note.json")"
+  printf '%s:%s:%s:%s ' "$code" "$(grep -c 'nothing is dark around this Note' <<< "$out")" "$(jq -r '.noAnchor' "$DW_HOME/explain/note.json")" \
+    "$([ -e "$DW_HOME/explain/aside" ] && echo aside || echo -)"
 }
 # Act
 lit_notes="$(lit_note 'この行です')$(lit_note 'この行です' --anchor 1,2,3,4)$(lit_note '用意しています' --no-anchor)$(lit_page=1 lit_note '用意しています')$(lit_open=1 lit_note '用意しています')"
 rm -f "$DW_HOME/ask.json"
 # Assert
-if [ "$lit_notes" = "0:1:null 0:0:null 0:0:true 0:0:null 0:0:null " ]; then
-  pass "dw note says when it names no place: not with --anchor or --no-anchor, nor beside a page"
+if [ "$lit_notes" = "0:1:null:- 0:0:null:aside 0:0:true:- 0:0:null:- 0:0:null:- " ]; then
+  pass "dw note says when it names no place: not with --anchor or --no-anchor, nor beside a page; one with a place turns the next card to the app"
 else
   fail "dw note without a place, with --anchor, with --no-anchor, beside a page, beside a card for a page: $lit_notes"
 fi
