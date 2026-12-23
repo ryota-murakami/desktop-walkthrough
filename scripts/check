@@ -20,6 +20,10 @@
 #                                   that is not a pass
 #        scripts/check --strict     pass --strict to scripts/dw-check: exit 3 when everything else passed and
 #                                   any dw-check case could not be set up ("not checked")
+#        scripts/check --docs       only the checks of the documents (the steps started with run_docs): the rule files,
+#                                   the tables that name their checks, the manual's questions. A few seconds, on Linux
+#                                   too, with no Swift compiler, screen, claude or node_modules: CI runs it for a change
+#                                   of Markdown alone (.github/workflows/docs.yml). Not with --screen or --strict
 #        scripts/check -h | --help  this text
 set -u
 failed=""
@@ -29,21 +33,36 @@ failed=""
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 screen=0
 strict=0
+docs=0
 # Every argument is read before anything runs: a mistyped one after --screen or --strict stops the run too
 for argument in "$@"; do
   case "$argument" in
     --screen) screen=1 ;;
     --strict) strict=1 ;;
+    --docs) docs=1 ;;
     -h|--help) usage; exit 0 ;;
     # A usage error names what it did not understand, on standard error, before the usage text
-    *) echo "check: unknown argument: $argument (it takes --screen, --strict and -h)" >&2; usage >&2; exit 2 ;;
+    *) echo "check: unknown argument: $argument (it takes --screen, --strict, --docs and -h)" >&2; usage >&2; exit 2 ;;
   esac
 done
+if [ "$docs" = 1 ] && [ "$screen$strict" != 00 ]; then
+  echo "check: --docs runs the checks of the documents alone: leave --screen and --strict out" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.." || exit 1
 
-# Start one named check beside those that run
+# Start one named check beside those that run. With --docs it starts none: those are run_docs's
 run() {
+  [ "$docs" = 1 ] || at_once "$@"
+}
+# Start a named check of the documents, with --docs and without. It needs no more than bash, perl, awk and node, so that
+# it runs on CI's Linux too
+run_docs() {
   at_once "$@"
+}
+# Say why a check is left out. With --docs nothing is said of the checks that are not the documents'
+left_out() {
+  [ "$docs" = 1 ] || echo "== $1"
 }
 handout_label="dw handout: renderer cases and the HUD golden"
 # A check has ended: print its lines, and remember it when it failed, with the cases its lines name as failed
@@ -833,7 +852,7 @@ if [ -d node_modules ] && command -v pnpm >/dev/null 2>&1; then
   run "committed builds match their sources (packages/*/dist)" committed_builds
   at_once_wait
 else
-  echo "== workspace: skipped (run 'pnpm install' in this folder first)"
+  left_out "workspace: skipped (run 'pnpm install' in this folder first)"
 fi
 # It starts first, for it takes longer than the steps beside it, and may go on beside scripts/dw-check. With half the
 # sections at once: the run ends no sooner with more, and the other steps keep their cores.
@@ -841,27 +860,27 @@ fi
 if [ "$(uname)" = Darwin ] && [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && command -v jq >/dev/null 2>&1; then
   run "$handout_label" env DW_CHECK_JOBS="$(((at_once_jobs + 1) / 2))" scripts/handout-check
 else
-  echo "== dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
+  left_out "dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
 fi
 # node reads the sources: without it the check is skipped and said so, as the other node checks are
 if command -v node >/dev/null 2>&1; then
   run "Navigation covers Status bar lines and web states" navigation_sources
 else
-  echo "== Navigation covers Status bar lines and web states: skipped (node is not installed)"
+  left_out "Navigation covers Status bar lines and web states: skipped (node is not installed)"
 fi
 run "bash syntax (/bin/bash 3.2)" bash_syntax
 run "only this Mac: use the fixed paths in scripts/tools" fixed_tools
 run "only this Mac: one display" one_display
-run "only this Mac: dw go is the one start command the rule files name" one_start_command
+run_docs "only this Mac: dw go is the one start command the rule files name" one_start_command
 run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only
-run "this public repository: no name of the owner's other projects" private_names
+run_docs "this public repository: no name of the owner's other projects" private_names
 if command -v shellcheck >/dev/null 2>&1; then
   # scripts/dw-check by itself: it alone takes more than a minute. Named with scripts/sections, which it sources: shellcheck
   # then knows what that file does with its variables
   run "shellcheck scripts/dw-check" shellcheck -S warning scripts/sections scripts/dw-check
   run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/hud-library scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
-  echo "== shellcheck: skipped (brew install shellcheck)"
+  left_out "shellcheck: skipped (brew install shellcheck)"
 fi
 run "bash 3.2: brace a variable followed by a multibyte character" multibyte_after_variable
 run "HUD: swiftc -typecheck for macOS 26" swiftc -typecheck -wmo -target arm64-apple-macos26.0 hud/*.swift
@@ -873,7 +892,7 @@ run "HUD: the programs of the GUI checks build" scripts/hud-library --keep actin
 run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/press.swift
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
-run "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
+run_docs "HUD test cases: references/developing.md names every one, and none that is gone" indexed_cases
 run "masks: only the Handout's builder and a Pause's Handout form import the masker" masks_only_for_a_handout
 # Value: protects=issue 223: a fact an agent writes down in a walkthrough is there in the next one: the plugin runs from
 #   a copy that the next version replaces, so no rule file of the plugin has the agent write into the plugin's folder
@@ -891,49 +910,50 @@ facts_outlive_an_update() {
   done < scripts/rules
   [ "$hit" = 0 ] || { echo "the next version replaces the plugin's folder: send the agent to ~/.config/desktop-walkthrough/notes.md"; return 1; }
 }
-run "rules: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the agent to no file" rules_reach_the_agent
-run "rules: what a walkthrough learns goes into a file the next version keeps" facts_outlive_an_update
-run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
+run_docs "rules: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the agent to no file" rules_reach_the_agent
+run_docs "rules: what a walkthrough learns goes into a file the next version keeps" facts_outlive_an_update
+run_docs "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md
 # The rows the plugin holds by itself (issue 101): no rule of a walkthrough, and held by their checks all the same
-run "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md
+run_docs "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md
 # A question for a headless agent is asked by hand only: its patterns are held here, with no model, against a
 # written good answer and the mistake of the incident it is for (fixtures/skill-evals/answers.json)
 if command -v node >/dev/null 2>&1; then
-  run "skill-evals: each question a past incident is held by passes its good answer and fails the mistake" \
+  run_docs "skill-evals: each question a past incident is held by passes its good answer and fails the mistake" \
     node scripts/skill-eval.mjs answers --require-for references/pitfalls.md
 else
+  # A check of the documents: said with --docs too
   echo "== skill-evals: skipped (node is not installed)"
 fi
 run "Handout renderer: swiftc -typecheck for macOS 26" swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
-run "Handout: codes, references/handout.md table and marker agree" handout_contract
+run_docs "Handout: codes, references/handout.md table and marker agree" handout_contract
 if command -v python3 >/dev/null 2>&1; then
   run "sounds: synth.py parses" python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' sounds/synth.py
   if command -v node >/dev/null 2>&1; then
     run "page templates: inline scripts parse" page_scripts
   else
-    echo "== page templates: skipped (node is not installed)"
+    left_out "page templates: skipped (node is not installed)"
   fi
 else
-  echo "== sounds and page templates: skipped (python3 is not installed)"
+  left_out "sounds and page templates: skipped (python3 is not installed)"
 fi
 if command -v claude >/dev/null 2>&1; then
   run "plugin: claude plugin validate" validate_plugin
   run "hooks tests: claude plugin test" claude plugin test .
 else
-  echo "== claude CLI not found: plugin validate and tests skipped"
+  left_out "claude CLI not found: plugin validate and tests skipped"
 fi
 # From a merge to what a session loads, in scratch folders (issue 223)
 run "plugin: a merge into main reaches the installed plugin" scripts/plugin-check
-run "SKILL.md: symlinked, no button for questions" skill_manual
+run_docs "SKILL.md: symlinked, no button for questions" skill_manual
 run "hooks types: tsc" scripts/typecheck-hooks
 # dw's plumbing, function by function (BSD stat and date: macOS). Its cases wait for locks and limits in real time, so it
 # starts once the checks above have ended, all but the Handout's
 at_once_wait 0 "$handout_label"
 if [ "$(uname)" = Darwin ] && command -v jq >/dev/null 2>&1; then
   if [ "$strict" = 1 ]; then run "$dw_label" scripts/dw-check --strict; else run "$dw_label" scripts/dw-check; fi
-  echo "(scripts/dw-check runs, and the Handout's cases: their lines come when they end)"
+  [ "$docs" = 1 ] || echo "(scripts/dw-check runs, and the Handout's cases: their lines come when they end)"
 else
-  echo "== dw plumbing cases: skipped (they need macOS and jq)"
+  left_out "dw plumbing cases: skipped (they need macOS and jq)"
   if [ "$strict" = 1 ]; then
     not_checked="scripts/dw-check (needs macOS and jq)"
   fi
@@ -971,7 +991,7 @@ if [ "$screen" = 1 ]; then
   - HUD: the preview check"
   fi
 else
-  echo "== HUD acting check and HUD preview check: not run (scripts/check --screen runs both; a second status bar, the screen border, the Explainer and code previews show for about three minutes)"
+  left_out "HUD acting check and HUD preview check: not run (scripts/check --screen runs both; a second status bar, the screen border, the Explainer and code previews show for about three minutes)"
 fi
 
 if [ -n "$failed" ]; then

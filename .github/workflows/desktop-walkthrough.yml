@@ -1,10 +1,22 @@
 name: desktop-walkthrough
 
+# A change of Markdown alone starts docs.yml and not this workflow (issue 269). The last pattern that matches a file
+# decides, and one file that counts starts every job. scripts/dw-check reads this list
 on:
   push:
     branches: [main]
+    paths: &code
+      - '**'
+      - '!**.md'
+      # Test data, but for the manual's questions, which docs.yml checks
+      - 'fixtures/**'
+      - '!fixtures/skill-evals/**'
+      # Read by tests that need the HUD: W47 and U456
+      - 'CLAUDE.md'
+      - 'references/hud.md'
   pull_request:
     branches: [main]
+    paths: *code
 
 permissions:
   contents: read
