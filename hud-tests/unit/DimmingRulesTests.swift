@@ -1,4 +1,4 @@
-// Unit tests of hud/DimmingRules.swift (U506 to U519): what is explained, and when its bright place moves or goes.
+// Unit tests of hud/DimmingRules.swift (U506 to U519, U560 to U565): what is explained, and when its bright place moves or goes.
 import Foundation
 
 private let editor = DimmingWindow(number: 7, frame: NSRect(x: 100, y: 100, width: 800, height: 600))
@@ -233,5 +233,110 @@ func dimmingRuleTests(_ report: TestReport) {
         tracker.look(at: corrected, windows: [editor])
         // Assert
         expect.equal(tracker.shown, corrected.target, "the new lines")
+    }
+
+    // Value: protects=issue 243: a page that is read is lit where the Explainer is, and nothing lights an app's window for it;
+    //   fails_when=the page's place is not taken in, or its light keeps the frame the Explainer had when the card came;
+    //   no_claim=which card is for the page (scripts/dw-check, "shown last")
+    report.test("U560", "the page a card is for is lit where the Explainer is, also after it was moved or resized") { expect in
+        // Arrange
+        let frame = NSRect(x: 1000, y: 0, width: 700, height: 1000), resized = NSRect(x: 900, y: 40, width: 800, height: 900)
+        func explainer(_ frame: NSRect) -> DimmingWindow { DimmingWindow(number: 5, frame: frame, isExplainer: true) }
+        func page(_ frame: NSRect) -> [DimmingExplanation] { DimmingRule.explanations(card: ("a", nil), note: nil, page: ("a", frame), on: display) }
+        var tracker = DimmingTracker()
+        // Act and assert
+        tracker.look(at: tracker.newest(of: page(frame)), windows: [explainer(frame), editor])
+        expect.equal([tracker.shown, tracker.explanation?.target], [frame, frame], "the Explainer's frame")
+        expect.equal(tracker.explanation?.isPage, true, "a page")
+        tracker.look(at: tracker.newest(of: page(resized)), windows: [explainer(resized), editor])
+        expect.equal(tracker.shown, resized, "moved and resized: a window of an app would have lost its light")
+    }
+
+    // Value: protects=only a page the user can see is lit, and a window over a part of it stays dark;
+    //   fails_when=another app's window over the Explainer is lit as if it were the page; or a window behind it counts;
+    //   no_claim=what brings the page in front (W332)
+    report.test("U561", "a page is dark-less while an app covers its middle, and a window over its edge stays dark") { expect in
+        // Arrange
+        let page = DimmingExplanation(id: "page a", target: NSRect(x: 1000, y: 0, width: 700, height: 1000), isPage: true)
+        let explainer = DimmingWindow(number: 5, frame: page.target, isExplainer: true)
+        let video = DimmingWindow(number: 21, frame: NSRect(x: 800, y: 300, width: 900, height: 600))
+        let palette = DimmingWindow(number: 22, frame: NSRect(x: 950, y: 900, width: 200, height: 150))
+        var tracker = DimmingTracker()
+        // Act and assert
+        tracker.look(at: page, windows: [video, explainer, editor])
+        expect.equal(tracker.shown, nil, "a video over its middle")
+        tracker.look(at: page, windows: [palette, explainer, video])
+        expect.equal(tracker.shown, page.target, "in front again")
+        expect.equal(tracker.covers, [palette.frame], "over its edge: the palette; the video is behind it")
+    }
+
+    // Value: protects=the reader clicks and scrolls in the lit page and it stays lit, and a click or a scroll in an app lights
+    //   the screen; fails_when=the press the window server takes for a drag of the page counts as one in an app, or reading an
+    //   editor beside the page leaves it dark; no_claim=real clicks (the VM)
+    report.test("U562", "clicks and scrolls in the lit page are reading, and one in an app beside it ends Dimming") { expect in
+        // Arrange
+        let page = DimmingExplanation(id: "page a", target: NSRect(x: 1000, y: 0, width: 700, height: 1000), isPage: true)
+        let windows = [DimmingWindow(number: 5, frame: page.target, isExplainer: true), editor]
+        let inPage = NSPoint(x: 1200, y: 500), inEditor = NSPoint(x: 150, y: 150)
+        var tracker = DimmingTracker()
+        tracker.look(at: page, windows: windows)
+        // Act and assert
+        expect.equal([tracker.isInPage(inPage, windows: windows), tracker.isInPage(inEditor, windows: windows)], [true, false], "in the page, in the editor")
+        var scrolled = tracker
+        expect.equal([scrolled.scroll(at: inEditor, windows: windows), scrolled.shown == nil], [true, true], "a scroll in the editor")
+        tracker.press(windows: windows)
+        expect.equal([tracker.release(windows: windows), tracker.shown == nil], [true, true], "a click in the editor")
+        tracker.look(at: lines, windows: windows)
+        expect.equal(tracker.isInPage(inPage, windows: windows), false, "in the Explainer, while a Note explains lines of the editor")
+    }
+
+    // Value: protects=the Explainer counts for a page alone: a Note's or a card's target in an app is lit as before;
+    //   fails_when=the Explainer in the list of windows becomes the home of a target, or takes its light away;
+    //   no_claim=none beyond protects
+    report.test("U563", "the Explainer in front of an app changes nothing for a target in that app") { expect in
+        // Arrange
+        let explainer = DimmingWindow(number: 5, frame: NSRect(x: 0, y: 0, width: 1728, height: 1117), isExplainer: true)
+        var tracker = DimmingTracker()
+        // Act
+        tracker.look(at: lines, windows: [explainer, editor])
+        // Assert
+        expect.equal(tracker.shown, lines.target, "the lines")
+        expect.equal(tracker.covers, [], "over them")
+    }
+
+    // Value: protects=between two pages the screen does not light up: the page stays lit from its card's 次へ to the next
+    //   card, for as long as the agent writes; fails_when=the light goes with the card, or stays with no page to come;
+    //   seam=times and page numbers given by the test; no_claim=how it looks (the VM's video)
+    report.test("U564", "a page stays lit after 次へ while the next page takes its place, and goes when none comes") { expect in
+        // Arrange
+        var page = DimmingPage(), steps = false
+        func look(_ card: String?, newest: Int, _ now: TimeInterval) -> String? { page.look(card: card, isForPage: true, newest: newest, stepRuns: { steps }, now: now) }
+        // Act and assert
+        expect.equal([look("a", newest: 1, 0), look(nil, newest: 1, 10), look(nil, newest: 1, 11.4)], ["a", "a", "a"], "open, 次へ, 1.4 s later")
+        steps = true
+        expect.equal(look(nil, newest: 1, 14), "a", "its step still runs 4 s later")
+        steps = false
+        expect.equal([look(nil, newest: 1, 15), look(nil, newest: 2, 15.4), look(nil, newest: 2, 75)], ["a", "a 2", "a 2"], "the step ended, page 2 came, a minute later")
+        expect.equal(look("b", newest: 2, 76), "b", "the card for page 2")
+        expect.equal([look(nil, newest: 2, 80), look(nil, newest: 2, 81.6), look(nil, newest: 3, 90)], ["b", nil, nil], "次へ with no page to come: gone after 1.5 s, also when a page comes later")
+    }
+
+    // Value: protects=a card about something else ends the page's turn, and a page that came after an answer's Note is lit
+    //   although that Note stays open; fails_when=a question about an app keeps the page lit behind it, or the older Note keeps
+    //   its light over the page the user reads now; no_claim=none beyond protects
+    report.test("U565", "a card that is not for the page ends the page's light, and a new page goes before an older Note") { expect in
+        // Arrange
+        var page = DimmingPage(), tracker = DimmingTracker()
+        let place = NSRect(x: 1000, y: 0, width: 700, height: 1000)
+        func newest(_ id: String?) -> String? {
+            tracker.newest(of: DimmingRule.explanations(card: nil, note: ("3", lines.target), page: id.map { ($0, place) }, on: display))?.id
+        }
+        // Act and assert
+        let read = page.look(card: "a", isForPage: true, newest: 1, stepRuns: { false }, now: 0)
+        _ = tracker.newest(of: DimmingRule.explanations(card: nil, note: nil, page: read.map { ($0, place) }, on: display))
+        expect.equal(newest(read), "note 3", "an answer's Note while page 1 is read")
+        expect.equal(newest(page.look(card: nil, isForPage: false, newest: 2, stepRuns: { false }, now: 5)), "page a 2", "page 2, the Note still open")
+        expect.equal(page.look(card: "question", isForPage: false, newest: 2, stepRuns: { false }, now: 6), nil, "a question")
+        expect.equal(page.look(card: nil, isForPage: false, newest: 2, stepRuns: { false }, now: 7), nil, "the question answered")
     }
 }

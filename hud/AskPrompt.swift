@@ -316,6 +316,7 @@ extension HUD {
             if askPanel.isVisible { askPanel.orderOut(nil) }
             askID = ""; askStamp = nil; askBarLine = nil
             askIsReadingCard = false
+            askIsForPage = false
             askAnchor = nil
             askPlaygroundSince = nil
             askSummoned = false
@@ -369,6 +370,7 @@ extension HUD {
             askNo.label = AskNotificationRule.resolvedLabel(obj["no"] as? String, fallback: AskNotificationRule.defaultNoLabel)
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
             askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
+            askIsForPage = askIsReadingCard && obj["page"] as? Bool == true
             askAnchor = cocoaRect(obj["anchor"])
             askCode = obj["code"] as? String
             // Also with the option off: it can be turned on while the card is open
@@ -400,6 +402,23 @@ extension HUD {
         updateCardAnswer()
         updateAskPlacement()
         return announced
+    }
+
+    /// Bring the Explainer in front for a reading card that is for its page, once a card.
+    ///
+    /// Why it exists: while the agent prepares the user turns to something else, and then the card alone showed up over
+    /// that, with the page it asks to read behind (issue 243). No app moves, and the keyboard, the pointer and the Space
+    /// stay the user's. It waits while the page is on another desktop, while the HUD is hidden, and until the user's hands
+    /// have rested for two seconds: a page over the text they write would come too soon. A page they closed stays closed,
+    /// and one they cover again for the same card stays behind. Called by {@link HUD.refresh} right after {@link HUD.updateAsk}.
+    func bringPageForCard() {
+        guard askIsForPage, !askID.isEmpty, askPageCameFor != askID, !askPutAway, !hudHidden, !explainer.isAside,
+              explainer.panel.isVisible, explainer.panel.isOnActiveSpace else { return }
+        if explainer.isCovered {
+            guard secondsSinceInput() >= 2 else { return }
+            explainer.bringToFront()
+        }
+        askPageCameFor = askID
     }
 
     /// Follow the current page and desktop on each updateAsk call, even when the question has not changed.
@@ -1014,6 +1033,7 @@ extension HUD {
         askPanel.orderOut(nil)
         askID = ""
         askIsReadingCard = false
+        askIsForPage = false
         askAnchor = nil
         askPlaygroundSince = nil
         askParked = false

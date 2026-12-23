@@ -42,6 +42,8 @@ let explainFramePath = "\(stateDir)/explain-frame"
 /// panel aside while the app is the thing to watch (hidden, or behind the app's window like any
 /// other window), and brings it back. Applied once, then removed.
 let explainVisibilityRequestPath = "\(explainDir)/visibility-request"
+/// There while {@link Explainer.isAside}, for `dw` (card_is_for_page).
+let explainAsidePath = "\(explainDir)/aside"
 
 /// Panel that never takes keyboard focus, and still comes forward when clicked.
 ///
@@ -378,6 +380,7 @@ extension HUD {
     /// pointer decides again. Called by {@link HUD.copyActivationWatcher}; the preview check calls it
     /// itself (W36).
     func anotherAppActivated() {
+        dimming.anotherAppActivated()
         for selection in pageSelections { selection.anotherAppActivated() }
     }
 
@@ -551,7 +554,16 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Number of the page on screen (0 = none).
     private(set) var shown = 0
     /// `current` of the last index read: a change means `dw explain` added a page.
-    private var announced = 0
+    private(set) var announced = 0
+    /// True while the agent has turned to an app since the page came: after `dw explain --back` or `--hide`, and from the
+    /// start of a demonstration ({@link HUD.applyActivity}). A new page, `--show`, and the user's press on the book button
+    /// or the page end it. `dw` reads the file: a reading card that comes meanwhile is not for the page (issue 243).
+    var isAside = exists(explainAsidePath) {
+        didSet {
+            guard isAside != oldValue else { return }
+            if isAside { try? Data().write(to: URL(fileURLWithPath: explainAsidePath)) } else { try? FileManager.default.removeItem(atPath: explainAsidePath) }
+        }
+    }
     private var indexStamp: Date?
     /// Last seen `.dw-cleared` stamp: detects `--clear` followed by a new page 1 between two ticks.
     private var clearedToken: String?
@@ -737,7 +749,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                 return try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8)
             }
             switch action {
-            case .hide: settings.set("explain.visible", 0)
+            case .hide:
+                settings.set("explain.visible", 0)
+                isAside = true
             case .back: lower = true
             case .show:
                 settings.set("explain.visible", 1)
@@ -767,8 +781,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             updateHeader()
         }
         updateVisibility()
-        if raise { bringToFront() }
-        if lower { sendBehind() }
+        if raise {
+            isAside = false
+            bringToFront()
+        }
+        if lower {
+            isAside = true
+            sendBehind()
+        }
         pointer.checkPresence()
     }
 
@@ -863,7 +883,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// In front of the other apps' windows on the desktop the user is looking at, without taking focus
     /// from them. A new page, `dw explain --show` and the book button call it: a panel left open on
-    /// another desktop comes here. Nothing else moves the panel between desktops.
+    /// another desktop comes here. Nothing else moves the panel between desktops: {@link HUD.bringPageForCard}
+    /// calls it only for a panel that is on this one.
     func bringToFront() {
         if panel.isVisible { panel.orderFrontOnActiveSpace() }
     }

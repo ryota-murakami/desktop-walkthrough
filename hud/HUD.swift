@@ -137,7 +137,7 @@ let layoutLastKeptMark = "\(layoutLastDir)/.kept"
 let layoutRestorePendingPath = "\(stateDir)/layout-restore-pending"
 /// The frame files a layout moves, in the order `layout-before/` and `layout-last/` keep them.
 let layoutFrameFiles = [positionPath, widthPath, heightPath, explainFramePath, mirrorFramePath, askPositionPath]
-/// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read"]} here; the answer goes to askAnswerPath ("<id> ok|no").
+/// `dw ask` / `dw wait-user` write {"id","text"[,"ok","no","icon","buttons","read","anchor","page"]} here; the answer goes to askAnswerPath ("<id> ok|no").
 /// `dw` writes it under a name of its own and renames it into place, so it is never seen half written.
 let askPath = "\(stateDir)/ask.json"
 /// Where a press holds the card it took from `ask.json` by rename, for the length of that one call:
@@ -755,6 +755,15 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var askCode: String?
     /// The place of what the open card explains (`dw ask --anchor`), nil when it names none.
     var askAnchor: NSRect?
+    /// True while the open reading card is for the Explainer's page (`"page": true` in ask.json).
+    var askIsForPage = false
+    /// The card whose page the HUD has brought in front, or found there: once a card ({@link HUD.bringPageForCard}).
+    var askPageCameFor = ""
+    /// Seconds since the user last pressed a key, clicked, dragged or scrolled, in any app. The acting check answers for itself.
+    var secondsSinceInput: () -> TimeInterval = {
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]
+            .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+    }
     /// Enter as a press on 次へ.
     let enterNext = EnterNext()
     /// The dark layer around what a card or a Note explains.
@@ -879,11 +888,14 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         keyCast.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         if !loadBeforeMirror { explainer.attach() }
         // A click in the explainer puts it over the prompt card too
-        explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
+        explainer.panel.onMouseDown = { [weak self] in
+            self?.explainer.isAside = false
+            self?.tuckAsk()
+        }
         notePopup.attach()
         for (key, code) in zip(enterNext.keys, [kVK_Return, kVK_ANSI_KeypadEnter]) { key.onPress = { [weak self] in self?.enterPressed(code) } }
         dimming.clock = { [unowned self] in self.actingClock() }
-        dimming.otherSurface = explainer.panel
+        dimming.explainer = explainer.panel
         notePopup.onReopen = { [weak self] in self?.dimming.tracker.begin(note: $0) }
         codePreviews.attach(to: explainer)
         codePreviews.attach(to: notePopup)
@@ -1379,6 +1391,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         answers.refresh(self)
         updateAnswerButtons()
         let announcedQuestion = updateAsk()
+        bringPageForCard()
         let status = readStatus()
         let raw = status.flatMap { String(data: $0.data, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let flowText = (try? String(contentsOfFile: flowPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -17,6 +17,8 @@ func cocoaRect(_ value: Any?) -> NSRect? {
 /// The dark layer and what it follows. Held by the HUD as {@link HUD.dimming}.
 final class Dimming {
     var tracker = DimmingTracker()
+    /// Which page of the Explainer is explained.
+    var page = DimmingPage()
     /// The click-through window with the dark layer. Created on first use.
     private(set) var panel: NSPanel?
     let shape = CAShapeLayer()
@@ -24,6 +26,7 @@ final class Dimming {
     private(set) var bright: [NSRect] = []
     /// What the shape was made for: the places above, what covers the target, and the display.
     private var drawn: [NSRect] = []
+    private var drawnForPage = false
     /// When the open Note went out of sight, on the acting UI's clock ({@link HUD.explainedNote}).
     var noteUnseenSince: TimeInterval?
     /// 1 while Dimming is wanted, 0 otherwise; {@link Dimming.step} moves the opacity there.
@@ -32,9 +35,9 @@ final class Dimming {
     private var lastStep: TimeInterval?
     private var monitors: [Any] = []
     var isListening: Bool { !monitors.isEmpty }
-    /// Ordinary windows of other apps, front to back; nil when the window server gave no list. The acting check puts its
-    /// own list here.
-    var windows: () -> [DimmingWindow]? = Dimming.readWindows
+    /// Ordinary windows of other apps and the Explainer's, front to back; nil when the window server gave no list. The
+    /// acting check puts its own list here.
+    lazy var windows: () -> [DimmingWindow]? = { [weak self] in Dimming.readWindows(explainer: self?.explainer) }
     /// The acting UI's clock ({@link HUD.actingClock}), which the acting check steps by hand.
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Whether a click at a point of the screen lands on a surface of the HUD that floats over the apps. The Explainer is
@@ -46,8 +49,8 @@ final class Dimming {
                 && $0.isOnActiveSpace && $0.frame.contains(point)
         }
     }
-    /// The panel whose clicks and scrolls mean that the user reads something else (the Explainer).
-    weak var otherSurface: NSWindow?
+    /// The Explainer. Its clicks and scrolls mean that the user reads something else, unless its page is explained.
+    weak var explainer: NSWindow?
 
     /// Darken all but these places.
     ///
@@ -55,8 +58,9 @@ final class Dimming {
     ///
     /// @param places - What stays bright, the target first.
     /// @param covers - Windows over a part of the target: they stay dark.
+    /// @param isPage - Whether the target is the Explainer, whose outline the light follows.
     /// @param depth - How dark the rest is, 0 to 1.
-    func show(_ places: [NSRect], under covers: [NSRect], depth: Double, on screen: NSScreen) {
+    func show(_ places: [NSRect], under covers: [NSRect], isPage: Bool, depth: Double, on screen: NSScreen) {
         aim(1)
         let panel = self.panel ?? makePanel()
         self.panel = panel
@@ -65,11 +69,12 @@ final class Dimming {
         CATransaction.setDisableActions(true)
         shape.fillColor = CGColor(gray: 0, alpha: CGFloat(depth))
         // The display counts too: a new resolution needs a new shape around the same places
-        if drawn != places + covers + [screen.frame] {
+        if drawn != places + covers + [screen.frame] || drawnForPage != isPage {
             drawn = places + covers + [screen.frame]
+            drawnForPage = isPage
             bright = places
             shape.frame = CGRect(origin: .zero, size: screen.frame.size)
-            shape.path = Dimming.path(around: places, under: covers, on: screen.frame)
+            shape.path = Dimming.path(around: places, under: covers, isPage: isPage, on: screen.frame)
         }
         CATransaction.commit()
         panel.alphaValue = CGFloat(opacity)
@@ -97,12 +102,14 @@ final class Dimming {
     }
 
     /// The dark shape: the whole screen without the union of the bright places, so that where two overlap is bright too.
-    static func path(around places: [NSRect], under covers: [NSRect], on screen: NSRect) -> CGPath {
+    static func path(around places: [NSRect], under covers: [NSRect], isPage: Bool, on screen: NSRect) -> CGPath {
         var clear = CGMutablePath() as CGPath
         for (index, place) in places.enumerated() {
-            let rect = (index == 0 ? place.insetBy(dx: -DimmingRule.margin, dy: -DimmingRule.margin) : place)
+            // A surface of the HUD, the Explainer too, has an outline of its own; a thing in an app gets a little room
+            let hasRoom = index == 0 && !isPage
+            let rect = (hasRoom ? place.insetBy(dx: -DimmingRule.margin, dy: -DimmingRule.margin) : place)
                 .offsetBy(dx: -screen.minX, dy: -screen.minY)
-            let radius = min(index == 0 ? 6 : surfaceCornerRadius, rect.width / 2, rect.height / 2)
+            let radius = min(hasRoom ? 6 : surfaceCornerRadius, rect.width / 2, rect.height / 2)
             clear = clear.union(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             // The target comes first: only what lies over it is taken out, not the HUD's own surfaces
             if index == 0 {
@@ -132,7 +139,10 @@ final class Dimming {
             self?.hear(event.type, at: event.window == nil ? event.locationInWindow : NSEvent.mouseLocation)
         }
         let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .scrollWheel]) { [weak self] event in
-            if let self, let other = self.otherSurface, event.window === other { self.userEnded(self.tracker.end()) }
+            // In the lit page the user reads
+            if let self, let explainer = self.explainer, event.window === explainer, self.tracker.explanation?.isPage != true {
+                self.userEnded(self.tracker.end())
+            }
             return event
         }
         monitors = [global, local].compactMap { $0 }
@@ -141,9 +151,9 @@ final class Dimming {
     /// Take one mouse event that went to another app.
     ///
     /// A press on the empty part of a card or a Note comes here too: the window server takes it for a drag of the window
-    /// and never hands it to the HUD. The user has not turned to another app then.
+    /// and never hands it to the HUD. The user has not turned to another app then. The same goes for the header of a lit page.
     func hear(_ type: NSEvent.EventType, at point: NSPoint) {
-        guard !landsOnHUD(point), let windows = windows() else { return }
+        guard !landsOnHUD(point), let windows = windows(), !tracker.isInPage(point, windows: windows) else { return }
         switch type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown: tracker.press(windows: windows)
         case .leftMouseUp, .rightMouseUp, .otherMouseUp: userEnded(tracker.release(windows: windows))
@@ -152,27 +162,36 @@ final class Dimming {
         }
     }
 
+    /// Another app came to the front, without a click too (⌘Tab): the user turned to it from the page. Only once the
+    /// screen is fully dark: a user who comes back to the page's Space gets that Space's app in front at the same moment.
+    /// Called by {@link HUD.anotherAppActivated}.
+    func anotherAppActivated() {
+        if tracker.explanation?.isPage == true, opacity == 1 { userEnded(tracker.end()) }
+    }
+
     /// Fade out at once, without waiting for the next refresh tick.
     private func userEnded(_ ended: Bool) {
         if ended { aim(0) }
     }
 
-    /// Ordinary windows of other apps on the active Space, front to back, in Cocoa's coordinates; nil when the window
-    /// server gives no list. Of apps with a place in the Dock only: a helper's full-screen see-through window (the pointer
-    /// Cua Driver draws) covers nothing.
-    static func readWindows() -> [DimmingWindow]? {
+    /// Ordinary windows of other apps and the Explainer's on the active Space, front to back, in Cocoa's coordinates; nil
+    /// when the window server gives no list. Of apps with a place in the Dock only: a helper's full-screen see-through
+    /// window (the pointer Cua Driver draws) covers nothing.
+    static func readWindows(explainer: NSWindow?) -> [DimmingWindow]? {
         guard let primary = NSScreen.main,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         let apps = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
         let me = ProcessInfo.processInfo.processIdentifier
         return list.compactMap { info in
-            guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owner != me, apps.contains(owner),
-                  let number = (info[kCGWindowNumber as String] as? NSNumber)?.intValue,
+            guard let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let number = (info[kCGWindowNumber as String] as? NSNumber)?.intValue else { return nil }
+            // The Explainer at whatever level it is: 常に手前 puts it over every window here
+            let isExplainer = owner == me && number == explainer?.windowNumber
+            guard isExplainer || ((info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 && owner != me && apps.contains(owner)),
                   let dict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
             return DimmingWindow(number: number, frame: NSRect(x: bounds.minX, y: primary.frame.height - bounds.maxY,
-                                                               width: bounds.width, height: bounds.height))
+                                                               width: bounds.width, height: bounds.height), isExplainer: isExplainer)
         }
     }
 
@@ -211,7 +230,7 @@ extension HUD {
             return
         }
         let next = dimming.tracker.newest(of: DimmingRule.explanations(card: askInSight ? (askID, askAnchor) : nil,
-                                                                       note: explainedNote(), on: screen.frame))
+                                                                       note: explainedNote(), page: explainedPage(), on: screen.frame))
         // The windows are read only while they can change something
         var isKnown = true
         if next == nil {
@@ -240,7 +259,24 @@ extension HUD {
         return notePopup.explained
     }
 
-    /// Follow the HUD's own surfaces between two refresh ticks: a Note being dragged, a Code preview that opens or goes.
+    /// The page that is explained and the Explainer's frame, for {@link HUD.updateDimming}: while its card is open, and
+    /// while the next page takes its place ({@link DimmingPage}). A click in the page sends the card behind it
+    /// ({@link HUD.tuckAsk}): the user goes on reading then.
+    private func explainedPage() -> (id: String, anchor: NSRect?)? {
+        let panel = explainer.panel
+        // The agent turned to an app, or the user closed the page once the card was answered: the next page starts afresh
+        if explainer.isAside || (askID.isEmpty && !panel.isVisible) {
+            dimming.page = DimmingPage()
+            return nil
+        }
+        guard let card = dimming.page.look(card: askID.isEmpty ? nil : askID, isForPage: askIsForPage, newest: explainer.announced,
+                                           stepRuns: preparedStepIsActing, now: actingClock()),
+              askID.isEmpty || askInSight || askTucked, panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace else { return nil }
+        return (card, panel.frame)
+    }
+
+    /// Follow the HUD's own surfaces between two refresh ticks: a Note being dragged, a Code preview that opens or goes, the
+    /// Explainer moved or resized while its page is lit.
     /// Called by the fast timer; it does nothing unless Dimming shows on the Space the user looks at. Only the refresh tick,
     /// which knows whether the explanation is on this Space, brings the layer to one.
     func followSurfacesWithDimming() {
@@ -250,12 +286,16 @@ extension HUD {
     }
 
     private func showDimming(on screen: NSScreen) {
-        guard let target = dimming.tracker.shown else { return }
+        guard let shown = dimming.tracker.shown else { return }
+        let isPage = dimming.tracker.explanation?.isPage == true
         var own = codePreviews.panelsOnScreen
         own.append(notePopup.panel)
+        // Behind the page it lies under the dark layer: what shows of it stays readable
+        if isPage, askTucked { own.append(askPanel) }
         // The user writes a question about the target
         if inputBox.surface.hasKeyboard { own.append(mirror) }
         let places = own.filter { $0.isVisible && $0.alphaValue > 0 && $0.isOnActiveSpace }.map(\.frame)
-        dimming.show([target] + places, under: dimming.tracker.covers, depth: settings.value("explain.dimmingDepth"), on: screen)
+        dimming.show([isPage ? explainer.panel.frame : shown] + places, under: dimming.tracker.covers, isPage: isPage,
+                     depth: settings.value("explain.dimmingDepth"), on: screen)
     }
 }
