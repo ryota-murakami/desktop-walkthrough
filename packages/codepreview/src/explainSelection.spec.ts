@@ -202,6 +202,36 @@ test('a selection that ends before the first letter of the next block leaves tha
   expect(posted).toMatchObject([{ kind: 'text', around: '段落です。', source: '' }])
 })
 
+// Value: protects=the last paragraph of a page can be asked about by a triple click, and a drag from above the title asks
+// about the page's own words; fails_when=a selection that touches something outside the content is thrown away, or brings
+// the section's name along
+test('a selection that reaches out of the content asks about what it holds of the content', () => {
+  // Arrange
+  const { content } = startOn(
+    '<h1>Cart の合計</h1>\n<p id="p">最初の <b>段落</b> <i>です</i>。</p>\n<p id="q">最後の段落です。</p>',
+  )
+  const section = document.createElement('div')
+  section.textContent = '値の流れ'
+  content.before(section)
+  const frame = document.createElement('div')
+  document.body.append(frame)
+
+  // Act: what a triple click on the last paragraph selects
+  getSelection()?.setBaseAndExtent(found('#q').firstChild as Text, 0, frame, 0)
+  document.dispatchEvent(new Event('selectionchange'))
+  vi.runAllTimers()
+  // Act: from the first paragraph back to the page's corner
+  getSelection()?.setBaseAndExtent(found('#p').lastChild as Text, 1, section.firstChild as Text, 0)
+  document.dispatchEvent(new Event('selectionchange'))
+  vi.runAllTimers()
+
+  // Assert
+  expect(posted).toMatchObject([
+    { kind: 'text', text: '最後の段落です。', around: '最後の段落です。' },
+    { kind: 'text', text: 'Cart の合計\n最初の 段落 です。' },
+  ])
+})
+
 // Value: protects=the button goes with the selection; fails_when=the HUD is not told, or is told again at every click
 test('the HUD hears once that the selection is gone', () => {
   // Arrange

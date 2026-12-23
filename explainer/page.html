@@ -1755,9 +1755,11 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     return over;
   }
 
+  /** The paragraph, row, code or heading a node stands in; null outside of every one. */
+  const blockOf = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('li, p, tr, pre, blockquote, h1, h2, h3, h4, summary');
+
   /** The text around a selection: the paragraph, row or code it is in, and the last one too when it goes over several. */
   function around(range, text) {
-    const blockOf = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('li, p, tr, pre, blockquote, h1, h2, h3, h4, summary');
     const blocks = [...new Set([blockOf(range.startContainer), blockOf(range.endContainer)])].filter(block => block && content.contains(block));
     const whole = blocks.map(block => (block.matches('tr') ? [...block.cells].map(labelOf).join(' | ') : drawnText(block).trim())).join('\n…\n');
     // The stretch of a long one that holds the selection
@@ -1766,38 +1768,51 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
   }
 
   /**
-   * A selection from its first letter to its last: a triple click also takes the start of the next block along, and
-   * with it that block's mark, heading and diagram. Null when it holds no letter.
+   * What a selection holds of the page's content, from its first letter to its last.
+   *
+   * Why it exists: a triple click also takes the start of the next block along, and with it that block's mark, heading and
+   * diagram; behind the last block that is something of the reading marks. A drag from above the title takes the
+   * section's name.
+   *
+   * @returns `range`, and `text`: its text, a line for each block; null when it holds no letter.
    */
   function fromLetterToLetter(range) {
-    const letters = [];
-    const above = range.commonAncestorContainer;
-    const walker = document.createTreeWalker(above.nodeType === Node.TEXT_NODE ? above.parentNode : above, NodeFilter.SHOW_TEXT);
+    const pieces = [];
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
       if (!range.intersectsNode(node) || node.parentElement.closest(NOT_THE_TEXT)) continue;
       const from = node === range.startContainer ? range.startOffset : 0;
       const until = node === range.endContainer ? range.endOffset : node.length;
-      if (node.data.slice(from, until).trim()) letters.push({ node, from, until });
+      pieces.push({ node, from, until, text: node.data.slice(from, until), block: blockOf(node) });
     }
-    if (!letters.length) return null;
-    const trimmed = document.createRange();
-    trimmed.setStart(letters[0].node, letters[0].from);
-    trimmed.setEnd(letters[letters.length - 1].node, letters[letters.length - 1].until);
-    return trimmed;
+    const isLetter = ({ text }) => text.trim() !== '';
+    const first = pieces.findIndex(isLetter);
+    if (first < 0) return null;
+    const kept = pieces.slice(first, pieces.length - [...pieces].reverse().findIndex(isLetter));
+    const last = kept[kept.length - 1];
+    const cut = document.createRange();
+    cut.setStart(kept[0].node, kept[0].from);
+    cut.setEnd(last.node, last.until);
+    // The line breaks between two blocks of the source are no text of either
+    const words = kept.filter(piece => piece.block || isLetter(piece));
+    return { range: cut, text: words.map((piece, i) => (i > 0 && piece.block !== words[i - 1].block ? '\n' : '') + piece.text).join('') };
   }
 
   /** Say which text is selected, once no button is down. */
   function readText() {
     const selection = getSelection();
     if (pressed || drag) return;
-    const text = selection.rangeCount && !selection.isCollapsed ? selectedText().trim() : '';
-    const range = text && content.contains(selection.getRangeAt(0).commonAncestorContainer) ? fromLetterToLetter(selection.getRangeAt(0)) : null;
-    if (!range) {
+    const whole = selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+    const cut = whole && fromLetterToLetter(whole);
+    // Inside the content the text is the one Command-C copies
+    const text = cut && ((content.contains(whole.commonAncestorContainer) && selectedText().trim()) || cut.text.trim());
+    if (!cut) {
       // An area in a diagram is a selection of its own: no text goes with it
       if (!content.querySelector('.dw-area')) forget();
       return;
     }
+    const { range } = cut;
     const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
     const before = anchorNode === focusNode ? focusOffset < anchorOffset : Boolean(anchorNode.compareDocumentPosition(focusNode) & Node.DOCUMENT_POSITION_PRECEDING);
     const inside = query => [...content.querySelectorAll(query)].filter(element => range.intersectsNode(element));
