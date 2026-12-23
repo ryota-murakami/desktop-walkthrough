@@ -113,11 +113,11 @@ _On screen_: 確認, カード
 _Avoid_: dialog, prompt (alone: that word is the user's message, below)
 
 **Reading card**:
-The Prompt card that waits until the user has read a page or a Note (`dw wait-user --read`). It offers 次へ, 質問, 読んでいます and, while the text explains code, Playground.
+The Prompt card that waits until the user has read a page, a Note or the sentences on the card itself (`dw wait-user --read`). It offers 次へ, 質問 and 読んでいます, and Playground when the text explains code.
 _On screen_: カード
 
 **Delivery line**:
-The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt.
+The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt from the Input box.
 _On screen_: 送信中…, 届きました
 
 **Mirror**:
@@ -127,7 +127,6 @@ _Avoid_: copy, clone, chat window
 
 **Key display**:
 The keys the agent sends, drawn large in a corner of the screen for a few seconds.
-_On screen_: キー表示
 _Avoid_: keycast (that is the command and the file), key logger (it never reads the user's keyboard)
 
 **Settings card**:
@@ -146,13 +145,20 @@ _On screen_: 枠 (its glow: 光)
 _Avoid_: frame, green line
 
 **Acting label**:
-The words on the Status bar, beside the stop button, that say the agent is operating the Mac.
+The words on the Status bar, beside the Stop button, that say the agent is operating the Mac.
 _On screen_: ラベル
 _Avoid_: spinner, shimmer (that is how it is drawn)
 
 **Preparing label**:
 The Acting label reads `Claude preparing` between two stretches of a walkthrough, followed by the Stop shortcut while it is on (`（⌃⌥⌘S で停止）`). The user has the Mac while Claude prepares the next step. The Screen border and Stop button are hidden.
 _Avoid_: spinner, loading
+
+**Stop button**:
+The red button at the end of the Status bar while the agent operates the Mac or a Prepared step runs. A press stops the agent; the button then reads 解除 and lets it go on.
+_On screen_: 停止, 解除
+
+**State badge**:
+The icon and words that stand in the Stop button's place the rest of the time and say what the Session does: 考え中, 待機中 and the like.
 
 **Navigation**:
 What a surface shows, in each of its states, about where the user is (its Place) and what they can do next (its Next move). `references/hud.md` lists them in one table for each of eight surfaces.
@@ -164,7 +170,7 @@ One debugger session of an IDE that `dw debug attach` started, on one program (a
 
 **Pause**:
 One halt of a Debug session at a breakpoint, shown at once on three surfaces: the IDE at the paused line, the browser as it looks at that moment, and a Note that says what the line does with the values it holds.
-_Avoid_: stop (that is the stop button), scene, tour stop
+_Avoid_: stop (that is the Stop button), scene, tour stop
 
 **Debug browser**:
 The Chrome window the debugged page is in: the one PhpStorm opens itself for its page session, on a profile of the IDE's and with a debugging port.

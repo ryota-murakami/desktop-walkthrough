@@ -10,7 +10,7 @@ The skill is used on one machine by one person, so what was learned about that m
 - Terminal.app opens `fish`. `dw term` installs its exit-status hook for it.
 - The chat can run inside herdr (a terminal multiplexer) in a Terminal.app tab. The agent's tty is then herdr's, so `dw focus-chat` finds no tab with it and answers `the chat is not in Terminal.app`: say in the chat that a reply is wanted there, and keep everything a button can answer on the HUD.
 - The Bash tool runs `zsh`: `local path=…` empties `PATH` inside a function (`path` is tied to it). Write helper scripts for `/bin/bash` and run them as files. `set -- $var` does not split (`SH_WORD_SPLIT` is off), and every expansion passed to `dw say` is quoted.
-- `agent-desktop list-windows` does not list the HUD's own panels (bar, mirror, explainer, prompt). Look at them with `screencapture -x -R x,y,w,h file.png`; their frames are in the state folder (`hud-position`, `explain-frame`, `ask-position`, bottom-left origin).
+- `agent-desktop list-windows` does not list the HUD's own panels (Status bar, Mirror, Explainer, Prompt card). Look at them with `screencapture -x -R x,y,w,h file.png`; their frames are in the state folder (`hud-position`, `explain-frame`, `ask-position`, bottom-left origin).
 
 ## PhpStorm (2026.3)
 
