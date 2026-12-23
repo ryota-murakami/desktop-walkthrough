@@ -936,10 +936,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
     }
 
-    /// Close the top stacked page: the one under it is as the reader left it.
-    @objc private func backTapped() {
-        guard !stacked.isEmpty else { return }
-        unstack(to: stacked.count - 1)
+    /// Close the top stacked page.
+    @objc private func backTapped() { goBack(to: stacked.count - 1) }
+
+    /// Close the stacked pages until `count` are left: the page that is on top then is as the reader left it.
+    private func goBack(to count: Int) {
+        guard stacked.indices.contains(count) else { return }
+        unstack(to: count)
         if let page = pages.first(where: { $0.n == shown }), top.isOutdated(file: "\(explainDir)/\(page.file)") {
             // Corrected while it was covered
             setProgress(read: 0, total: 0, animated: false)
@@ -1112,7 +1115,10 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: listButton.bounds.height + 4), in: listButton)
     }
 
-    @objc private func pagePicked(_ item: NSMenuItem) { show(item.tag) }
+    @objc private func pagePicked(_ item: NSMenuItem) {
+        // A page that lies under the one on screen is there already
+        if let level = ([base] + stacked).firstIndex(where: { $0.page == item.tag }), level < stacked.count { goBack(to: level) } else { show(item.tag) }
+    }
     @objc private func zoomInTapped() { settings.set("explain.zoom", settings.value("explain.zoom") + 0.1) }
     @objc private func zoomOutTapped() { settings.set("explain.zoom", settings.value("explain.zoom") - 0.1) }
     @objc private func closeTapped() {
