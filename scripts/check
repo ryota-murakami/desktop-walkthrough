@@ -353,10 +353,15 @@ multibyte_after_variable() {
 # themselves run only with --screen, in CI (the Mirror's pointer check, the typing bench) or by hand (the preview
 # pointer check). CI's job of the HUD runs this function too
 gui_check_programs() {
-  local folder name status=0
+  local folder name status=0 names="acting preview preview-pointer mirror-pointer typing-bench"
   folder=$(mktemp -d) || return 1
-  for name in acting preview preview-pointer mirror-pointer typing-bench; do
-    HUD_LIBRARY="${HUD_LIBRARY:-$folder/library}" scripts/hud-library -o "$folder/$name" "$name" || { echo "the program of $name did not build"; status=1; }
+  # At the same time: the first one builds the library, and the others wait for it. A log each, so that no two mix
+  for name in $names; do
+    { HUD_LIBRARY="${HUD_LIBRARY:-$folder/library}" scripts/hud-library -o "$folder/$name" "$name" || touch "$folder/$name.failed"; } > "$folder/$name.log" 2>&1 &
+  done
+  wait
+  for name in $names; do
+    if [ -e "$folder/$name.failed" ]; then cat "$folder/$name.log"; echo "the program of $name did not build"; status=1; fi
   done
   rm -rf "$folder"
   return "$status"
