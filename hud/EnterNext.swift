@@ -11,7 +11,8 @@ final class EnterNext {
     let keys = [HotKey(id: 5, keyCode: kVK_Return, modifiers: 0), HotKey(id: 6, keyCode: kVK_ANSI_KeypadEnter, modifiers: 0)]
     /// Clicks that went to other apps, since the HUD began to count.
     var clicks = 0
-    /// Mouse buttons pressed since login, at the last look.
+    /// Mouse buttons pressed since login, up to the last click whose place the HUD knows. A higher count is a click
+    /// whose place is still on its way: until then Enter is nobody's but the app's.
     var buttonsSeen: UInt32?
     private var monitors: [Any] = []
     /// When the system last refused the key: the HUD asks again a few seconds later, not at every look.
@@ -64,6 +65,7 @@ final class EnterNext {
             return
         }
         guard monitors.isEmpty else { return }
+        buttonsSeen = buttonCount()
         let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         let global = NSEvent.addGlobalMonitorForEvents(matching: buttons) { heard($0.window == nil ? $0.locationInWindow : NSEvent.mouseLocation, nil) }
         let local = NSEvent.addLocalMonitorForEvents(matching: buttons) { event in
@@ -86,10 +88,7 @@ extension HUD {
         if !isOn, enterNext.tracker.isBusy { enterNext.tracker = EnterNextTracker() }
         let wanted = isOn && askIsReadingCard && !askID.isEmpty
         enterNext.listen(wanted) { [weak self] in self?.enterNextHearsClick(at: $0, in: $1) }
-        if wanted || enterNext.tracker.isBusy {
-            enterNext.buttonsSeen = enterNext.buttonCount()
-            enterNext.tracker.look(enterNextLook())
-        }
+        if wanted || enterNext.tracker.isBusy { enterNext.tracker.look(enterNextLook()) }
         enterNext.take(enterNext.tracker.takesEnter, now: actingClock())
         askOK.showsKeyHint = enterNext.tracker.belongsToCard && enterNext.hasKey
     }
@@ -98,8 +97,6 @@ extension HUD {
     ///
     /// @param keyCode - Which Enter: the app in front gets the same one.
     func enterPressed(_ keyCode: Int) {
-        // A click since the last look whose place is not known yet counts as one in an app
-        if let seen = enterNext.buttonsSeen, seen != enterNext.buttonCount() { enterNext.clicks += 1 }
         switch enterNext.tracker.press(enterNextLook()) {
         case .answer: askOKTapped()
         case .passOn:
@@ -115,7 +112,8 @@ extension HUD {
         let allowed = EnterNextRule.isAllowed(optionOn: settings.isOn("ask.enterNext"), hudHidden: hudHidden, stopped: isStopOn(),
                                               performing: lastActivity == .performing, inputBoxHasKeyboard: inputBox.surface.hasKeyboard)
         return EnterNextTracker.Look(card: askIsReadingCard && !askID.isEmpty ? askID : nil,
-                                     isReady: allowed && askInSight && askOK.isEnabled && !askIgnoresPress(),
+                                     isReady: allowed && askInSight && askOK.isEnabled && !askIgnoresPress()
+                                         && enterNext.buttonsSeen == enterNext.buttonCount(),
                                      keys: enterNext.keyCount(), idle: enterNext.secondsSinceKey(), clicks: enterNext.clicks,
                                      isEnterDown: enterNext.isEnterDown())
     }
@@ -124,10 +122,9 @@ extension HUD {
     /// elsewhere on the HUD, the Explainer included, changes nothing.
     ///
     /// @param window - The HUD's window it went to. A press on the empty part of a card or a page comes without one: the
-    ///   window server takes it for a drag.
+    ///   window server takes it for a drag. It changes nothing: what lies at that place may as well be an app's menu.
     func enterNextHearsClick(at point: NSPoint, in window: NSWindow?) {
-        let onCard = window === askPanel || (window == nil && askPanel.isVisible && !askTucked && askPanel.frame.contains(point))
-        if onCard {
+        if window === askPanel {
             let root = askPanel.contentView
             let hit = root?.hitTest(root?.superview?.convert(askPanel.convertPoint(fromScreen: point), from: nil) ?? .zero)
             if !(hit is NSButton) { enterNext.tracker.clickedCard(enterNextLook()) }

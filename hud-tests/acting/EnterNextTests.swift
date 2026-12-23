@@ -134,13 +134,24 @@ extension ActingCheck {
             // Act and assert
             expect.equal([open] + waiting, [true, true, true], "the card, the key, ⏎ before")
             expect.equal(click(afar, hud.explainer.panel), [true, true], "after a click on the Explainer")
+            if hud.explainer.isInSight {
+                expect.equal(click(NSPoint(x: hud.explainer.panel.frame.midX, y: hud.explainer.panel.frame.midY), nil), [true, true], "after a press on the empty part of the page")
+            }
+            // Without a window: a press on the empty part of a card, which the window server takes for a drag
+            hud.dimming.landsOnHUD = real.5
+            expect.equal(click(place(hud.askLabel, 4), nil), [true, true], "after a press on the empty part of the card")
+            hud.dimming.landsOnHUD = { _ in false }
             expect.equal(click(afar, nil), [false, false], "after a click in an app")
             keys += 5
             let extra = hud.askExtras.arrangedSubviews[0]
             expect.equal(click(place(extra, extra.bounds.midX), hud.askPanel), [false, false], "after one on 読んでいます")
+            hud.dimming.landsOnHUD = real.5
+            expect.equal(click(place(hud.askLabel, 4), nil), [false, false], "after one at the card's place that went to no window of the HUD: an app's menu over it")
+            hud.dimming.landsOnHUD = { _ in false }
             expect.equal(click(place(hud.askLabel, 4), hud.askPanel), [true, true], "after one on the card's text")
             // A click whose place the HUD has not heard yet, and an Enter
             buttons += 1
+            expect.equal(now(), [false, false], "while a click's place is on its way")
             keys += 1
             passed = []
             hud.enterPressed(36)

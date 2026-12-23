@@ -370,7 +370,8 @@ extension HUD {
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
             askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
             askAnchor = cocoaRect(obj["anchor"])
-            askOK.hasRoomForKeyHint = askIsReadingCard && settings.isOn("ask.enterNext")
+            // Also with the option off: it can be turned on while the card is open
+            askOK.hasRoomForKeyHint = askIsReadingCard
             askNo.isHidden = askIsReadingCard && obj["no"] as? String == ""
             let icon = (obj["icon"] as? String) ?? "❓"
             askIconText = icon
