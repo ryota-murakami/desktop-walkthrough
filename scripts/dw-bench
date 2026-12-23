@@ -127,14 +127,17 @@ mkdir -p "$DW_HOME" "$DW_CONFIG"
 [ "$session" = 0 ] || printf '%s\n' '{"mirror.visible":1}' > "$DW_HOME/settings.json"
 # The HUD's program and the pages' libraries are the machine's own when they are there: a run then measures the
 # walkthrough, not a build or a download (the warm-up run makes what is missing).
-# The HUD's program under the state folder FOLDER, copied into the bench's state folder with its digest when both are
-# there. The bench's dw takes the program only when its digest is this checkout's (issue 178). The digest is copied
-# first: a build that runs meanwhile then leaves no digest, or a program newer than it, and the bench's dw builds again.
-# Called once, right below, and by a case of scripts/dw-check
+# The HUD's programs under the state folder FOLDER, one folder per version of its sources (issue 260), copied into the
+# bench's state folder with their digests: the bench's dw takes the one of this checkout (issue 178). A digest is copied
+# before its program: a build that runs meanwhile then leaves no digest, or a program newer than it, and the bench's dw
+# builds again. Called once, right below, and by a case of scripts/dw-check
 copy_hud_program() {
-  [ -x "$1/bin/StatusHUD" ] && [ -f "$1/bin/StatusHUD.sources" ] || return 0
-  mkdir -p "$DW_HOME/bin" && cp -p "$1/bin/StatusHUD.sources" "$DW_HOME/bin/StatusHUD.sources" \
-    && cp -p "$1/bin/StatusHUD" "$DW_HOME/bin/StatusHUD"
+  local program folder
+  for program in "$1"/bin/*/StatusHUD; do
+    [ -x "$program" ] && [ -f "$program.sources" ] || continue
+    folder="$DW_HOME/bin/$(basename "${program%/*}")"
+    mkdir -p "$folder" && cp -p "$program.sources" "$folder/" && cp -p "$program" "$folder/"
+  done
 }
 state_of_machine="${HOME:-}/.local/state/desktop-walkthrough"
 copy_hud_program "$state_of_machine"
@@ -260,7 +263,7 @@ fi
 
 # The ids of the bench's own HUDs: the processes of the HUD's program in the bench's state folder, whether or not
 # one has written hud.pid yet. One a line; nothing when none runs
-bench_huds() { pgrep -f "^$DW_HOME/bin/StatusHUD" 2> /dev/null; }
+bench_huds() { pgrep -f "^$DW_HOME/bin/[0-9a-f]+/StatusHUD" 2> /dev/null; }
 # End the bench's walkthrough and its HUD, and see every HUD of the bench gone. Status 1 when dw end failed (what
 # it would have closed may still be open) or a HUD still runs after 5 s; what went wrong is said on standard error
 end_hud() {
