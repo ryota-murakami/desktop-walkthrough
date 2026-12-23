@@ -831,8 +831,10 @@ extension ActingCheck {
         }
 
         // Value: protects=every title of the settings card can be read whole: a long one takes a second line, and the card
-        //   is as high as its rows; fails_when=a row cuts its title off again, and with it what the switch does (three did:
-        //   the code preview's, the notch's and the key display's), a second line lies over the next row, or a title that fits stands beside its switch with the height of two lines;
+        //   is as high as its rows;
+        //   fails_when=a row cuts its title off again, and with it what the switch does (three did: the code preview's, the
+        //   notch's and the key display's), a second line lies over the next row, or a title that fits stands beside its
+        //   switch with the height of two lines;
         //   why_new=no case read the rows' titles; seam=the card opened by its toggle, its text fields measured with their
         //   own font at the width they got; no_claim=a system font of another width
         report.test("W358", "the settings card shows every setting's title whole, on a second line when it is long") { expect in
