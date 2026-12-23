@@ -28,8 +28,7 @@ A Note, an Explainer page or a Pause the agent prepared while the user reads, wh
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
 
 **Playground**:
-The user's own editor and local environment, where they go from a Walkthrough's pages to try things themselves; the reading card's feedback button of that name says they went. What the Walkthrough set up may be changed or gone when they come back.
-_Avoid_: sandbox, try-it mode
+Something that runs the code a Walkthrough explains, prepared by the agent when the user presses the reading card's button of that name: a test or a short script, with the command to run it. What the Walkthrough set up may be changed or gone when the user comes back from it.
 
 **Handout**:
 One file made from a Record's pages, in the Explainer's order and look but without the HUD's controls, for people who did not watch the Walkthrough.

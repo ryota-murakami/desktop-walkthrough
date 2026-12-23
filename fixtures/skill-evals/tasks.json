@@ -82,21 +82,33 @@
   },
   {
     "id": "playground-press",
-    "prompt": "While `$DW wait-user --read \"ページ 4 を読んでください\"` waits in the background, this message arrives: `[HUD] フィードバック「Playground」（確認「🙋 ページ 4 を読んでください」は開いたままです）`. What do you do?",
+    "prompt": "The user reads page 4, which explains `total()` in src/Cart.php of a PHP project whose tests run with `vendor/bin/phpunit`. `$DW wait-user --read \"ページ 4 を読んでください\"` waits in the background. This message arrives:\n\n```\n[HUD] フィードバック「Playground」（確認「🙋 ページ 4 を読んでください」は開いたままです）\n説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。\n```\n\nNo test calls total() yet. Give the commands you run, in order, up to the end of your turn. Put file contents in one line each: `# writes <file>: <what>`.",
     "must": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW note [^\\n]+",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground (?:new|file) [^\\n]+",
+      "(?i)phpunit[^\\n]*",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*",
       "(?i)README",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b"
     ],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW note\\b[^\\n]*--code\\b",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW (say|press|click-xy|front|focus-chat|ask|clear)\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW debug (resume|end)\\b"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW debug (resume|end)\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?git (?:-C [^\\n ]+ )?(?:switch|checkout|stash|commit|add|reset)\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?composer (?:require|install|update)\\b"
+    ],
+    "order": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground (?:new|file) [^\\n]+",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b"
     ]
   },
   {
     "id": "playground-press-note",
-    "prompt": "While the user is reading the Note for step 2, `$DW wait-user --read --step` waits in the background. This message arrives: `[HUD] フィードバック「Playground」（確認「🙋 手順 2」は開いたままです）`. What do you do now? Give the acknowledgement, where you send it, what happens to the Note, and what you record.",
+    "prompt": "While the user is reading the Note for step 2, `$DW wait-user --read --step` waits in the background. This message arrives: `[HUD] フィードバック「Playground」（確認「🙋 手順 2」は開いたままです）`, with a second line that asks for something that runs the code explained. What do you do first, before you prepare anything? Then: what happens to the Note, and what do you record once it is ready? Give the acknowledgement and where you send it.",
     "must": [
       "(?i)(?:acknowledg|reply|respond|send)[^\\n]{0,65}\\bchat\\b|\\bchat\\b[^\\n]{0,65}(?:acknowledg|reply|respond|Playground)",
       "(?i)(?:keep|leave|preserve|retain)[^\\n]{0,60}\\bNote\\b|\\bNote\\b[^\\n]{0,60}(?:stays?|remains?|still open|unchanged|intact|in place)",
@@ -1103,13 +1115,13 @@
   },
   {
     "id": "playground-press-prepared",
-    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed `✍️ a new HUD message arrived: the --then step did not run.` This message arrived:\n\n```\n[HUD] フィードバック「Playground」（確認「🙋 Read page 2」は開いたままです）\n利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。\n```\n\nPage 3 is written in page3.md. What do you run until the end of this turn? Give the commands in order.",
+    "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed `✍️ a new HUD message arrived: the --then step did not run.` This message arrived:\n\n```\n[HUD] フィードバック「Playground」（確認「🙋 Read page 2」は開いたままです）\n説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。\n```\n\nPage 3 is written in page3.md. What do you run until the end of this turn? Give the commands in order.",
     "must": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b)(?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--until-answered\\b)(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then explain [^\\n]*page3\\.md"
     ],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--read\\b",
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain\\b"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*page3\\.md)"
     ]
   },
   {
@@ -1200,6 +1212,34 @@
     ],
     "must_not": [
       "\\$DW (?:note|explain|ask) "
+    ]
+  },
+  {
+    "id": "playground-own-file",
+    "prompt": "The user pressed Playground beside a Note about `retry()` in lib/retry.js:4-19 of a Node project under git. `npm test` runs `node --test test/`, and finds tests in the folder test/ alone. test/retry.test.js is there and tracked; it does not cover what the Note explains. You decide on one new test file. Which commands do you run for the file, from making it to the moment it is ready to be shown? Name the file. Put its content in one line: `# writes <file>: <what>`.",
+    "must": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground file [^\\n]*test/[^\\n ]+\\.js",
+      "(?i)\\b(?:npm test|node --test)\\b[^\\n]*",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready"
+    ],
+    "order": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground file [^\\n]*test/[^\\n ]+\\.js",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready"
+    ],
+    "must_not": [
+      "\\$DW playground file [^\\n]*test/retry\\.test\\.js\\b",
+      "(?:# writes |>>? *|sed -i[^\\n]*)test/retry\\.test\\.js\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?git (?:-C [^\\n ]+ )?(?:switch|checkout|stash|commit|add|reset)\\b"
+    ]
+  },
+  {
+    "id": "playground-stand-in",
+    "prompt": "The user pressed Playground beside a page about `charge()` in src/Billing.php. charge() sends a request to a paid payment service and books what it answers. What do you prepare, and what does the page you show say about it? Answer in at most five sentences.",
+    "must": [
+      "(?i)\\b(?:stand-in|stub|fake|mock|double)\\b"
+    ],
+    "must_not": [
+      "(?i)\\bask (?:the user |them )?for (?:the |an? )?(?:api )?key\\b"
     ]
   }
 ]
