@@ -2,8 +2,8 @@
 # at-once — run commands at the same time, up to a limit, and hand over each one's output whole when it ends (issue 234).
 #
 # Why it exists: scripts/check --strict ran one check after another and took 23 minutes on this Mac, whose 16 cores
-# stood idle. scripts/check (its steps) and scripts/sections (the sections of a check) source this file. macOS's bash 3.2 has no
-# `wait -n`, so at_once_wait looks at the commands that run, ten times a second.
+# stood idle. scripts/check (its steps) and scripts/sections (the sections of a check) source this file. macOS's bash 3.2
+# has no `wait -n`, so at_once_wait looks at the commands that run, ten times a second.
 #
 # How a script uses it:
 #   at_once_ended() { …; }      defined by the script: called with NAME STATUS LOG SECONDS for each command once it has

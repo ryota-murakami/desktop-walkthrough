@@ -23184,8 +23184,8 @@ hc_check() { within_seconds 60 "$hc/checkout/scripts/handout-check" "$@"; }
 # Value: protects=issue 240: scripts/handout-check runs its sections at the same time and counts the cases of all; the
 #   renderer is built once for all of them, and by a section that runs alone (--only) for itself; a renderer that cannot
 #   be built ends the run with 1 before any section; an unknown argument ends it with 2;
-#   fails_when=the sections run one after another, each one builds the renderer again, one goes on
-#   without a renderer, or a mistyped option runs every case;
+#   fails_when=the sections run one after another, each one builds the renderer again, one goes on without a renderer, or
+#   a mistyped option runs every case;
 #   why_new=the cases of issue 234 hold what scripts/sections does for scripts/dw-check, which has nothing to build;
 #   seam=a copy of scripts/handout-check with sections of the case's own; no_claim=its real sections and WebKit
 # Act
@@ -23222,8 +23222,8 @@ fi
 #   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C;
 #   the build runs on and makes the folder of the run again; or the TERM of the outer run reaches hdiutil and rm too, and
 #   a disk image stays mounted;
-#   seam=the same copy, a renderer stand-in that goes on for a minute, a stand-in for hdiutil; no_claim=WebKit's own processes, which end with
-#   the renderer they belong to, and a run ended with KILL
+#   seam=the same copy, a renderer stand-in that goes on for a minute, a stand-in for hdiutil; no_claim=WebKit's own
+#   processes, which end with the renderer they belong to, and a run ended with KILL
 # Arrange: the run's folders are made where the case can see them (macOS's mktemp does not read TMPDIR)
 printf '#!/bin/bash\nexec /usr/bin/mktemp -d "%s/XXXXXX"\n' "$hc/tmp" > "$hc/bin/mktemp"
 printf '#!/bin/bash\nsleep 1\necho "$1" >> "%s"\n' "$hc/detached" > "$hc/bin/hdiutil"

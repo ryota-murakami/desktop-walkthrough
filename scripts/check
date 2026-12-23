@@ -571,8 +571,8 @@ indexed_cases() {
 # a test id of the HUD's suites (U123, W17, P8, S3), read as indexed_cases reads them (a string id that opens a
 # report.test or report.record call, or a tuple that opens a line, in hud-tests/*/*.swift without comments); a case of
 # scripts/dw-check or scripts/handout-check by the sentence it passes with (dw-check: "…", handout-check: "…"; $name,
-# ${…} and $(…) in a pass line stand for any text); a test of hooks/ or packages/ by its title (spec: "…"); a question of fixtures/skill-evals/tasks.json by its
-# id (skill-eval: <id>). Or the cell is "none: <why no check can hold it>". "\|" is a pipe inside a cell, and \" a quote inside a sentence or a title. Prints each
+# ${…} and $(…) in a pass line stand for any text); a test of hooks/ or packages/ by its title (spec: "…"); a question
+# of fixtures/skill-evals/tasks.json by its id (skill-eval: <id>). Or the cell is "none: <why no check can hold it>". "\|" is a pipe inside a cell, and \" a quote inside a sentence or a title. Prints each
 # row whose cell is empty, pending or names what does not exist, and each table without the column. Run by this
 # script on references/pitfalls.md; scripts/dw-check cuts it out with sed and runs it on tables of its own
 pitfalls_held_by() {
