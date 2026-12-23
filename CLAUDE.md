@@ -109,6 +109,20 @@ cd ~/.local/state/desktop-walkthrough && test -e layout-before/.kept && sh -c 'f
 
 (`scripts/dw-check` and `hud-tests/acting/FirstLaunch.swift` `W47` extract and execute this block directly.)
 
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues of `ryota-murakami/desktop-walkthrough`, through `gh`; pull requests are no request surface. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
+
 ## Reference Pointers
 
 - **Terminology (canonical names)**: read [GLOSSARY.md](GLOSSARY.md) before naming HUD surfaces, states, or commands.
