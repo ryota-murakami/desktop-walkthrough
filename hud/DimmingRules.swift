@@ -1,6 +1,7 @@
 // Dimming: while a card or a Note explains something on the screen, all but that thing and the surfaces that
-// explain it is dark (issue 236). The thing explained can be the Explainer's page (issue 243). This file decides what is explained, what stays bright and when Dimming goes;
-// Dimming.swift draws it. Plain values: scripts/hud-unit compiles this file without the rest of the HUD.
+// explain it is dark (issue 236). The thing explained can be the Explainer's page (issue 243). This file decides what is
+// explained, what stays bright and when Dimming goes; Dimming.swift draws it. Plain values: scripts/hud-unit compiles this
+// file without the rest of the HUD.
 import Foundation
 
 /// What a card or a Note explains, and where it is.
