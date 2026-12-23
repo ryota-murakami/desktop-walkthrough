@@ -6363,7 +6363,7 @@ card_explains_code() { # [what shown_last said]
 # (.json), or the Markdown of the newest page (.md); empty for neither. Called by card_explains_code, card_is_for_page
 # and note_names_place, so that a card's buttons and its light never speak of two things
 shown_last() {
-  local json note page noted=0
+  local json note page
   note=$({ [ ! -f "$EXPLAIN/note.json" ] || echo "$EXPLAIN/note.json"; note_kept_files; } | while IFS= read -r json; do
     # The HUD writes the frame of a Note on screen, and takes that file away when the user closes the Note
     [ "$(jq -r '.id // empty' "${json%.json}-shown.json" 2>/dev/null)" = "$(jq -r '.id // "-"' "$json" 2>/dev/null)" ] || continue
@@ -6372,8 +6372,7 @@ shown_last() {
   page=$(newest_page)
   # A Note that stays (--keep: an answer) can be older than the page the agent shows now. A new page closes any other Note.
   # Not -nt: bash 3.2 compares whole seconds
-  [ -z "$note" ] || [ -z "$page" ] || noted=$(( $(file_written_ms "$note") - $(file_written_ms "$page") ))
-  if [ -n "$note" ] && { [ "$note" = "$EXPLAIN/note.json" ] || [ -z "$page" ] || [ "$noted" -gt 0 ]; }; then
+  if [ -n "$note" ] && { [ "$note" = "$EXPLAIN/note.json" ] || [ -z "$page" ] || [ "$(file_written_ms "$note")" -gt "$(file_written_ms "$page")" ]; }; then
     printf '%s' "$note"
   else
     printf '%s' "$page"
