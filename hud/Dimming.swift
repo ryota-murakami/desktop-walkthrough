@@ -84,7 +84,7 @@ final class Dimming {
         for (index, place) in places.enumerated() {
             let rect = (index == 0 ? place.insetBy(dx: -DimmingRule.margin, dy: -DimmingRule.margin) : place)
                 .offsetBy(dx: -screen.minX, dy: -screen.minY)
-            let radius = min(index == 0 ? DimmingRule.margin : surfaceCornerRadius, rect.width / 2, rect.height / 2)
+            let radius = min(index == 0 ? 6 : surfaceCornerRadius, rect.width / 2, rect.height / 2)
             clear = clear.union(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
         }
         return CGPath(rect: CGRect(origin: .zero, size: screen.size), transform: nil).subtracting(clear)
@@ -170,7 +170,7 @@ extension HUD {
     /// Called by {@link HUD.applyActivity} on every refresh tick and by {@link HUD.applySetting}.
     func updateDimming() {
         guard let screen = NSScreen.main else { return }
-        let next = DimmingRule.explanation(card: askInSight ? (askID, askAnchor) : nil, note: notePopup.explained)
+        let next = dimming.tracker.newest(of: DimmingRule.explanations(card: askInSight ? (askID, askAnchor) : nil, note: notePopup.explained))
         let allowed = DimmingRule.isAllowed(settingOn: settings.isOn("explain.dimming"), hudHidden: hudHidden,
                                             performing: lastActivity == .performing, stopped: isStopOn())
         // The windows are read only while they can change something

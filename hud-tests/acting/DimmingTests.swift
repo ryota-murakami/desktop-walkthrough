@@ -64,8 +64,8 @@ extension ActingCheck {
             // Assert
             expect.equal(shows, true, "Dimming")
             expect.equal([isDark(middle), isDark(beside)], [false, true], "dark: the target, 60 pt under it")
-            expect.equal(isDark(NSPoint(x: lines.minX - 6, y: lines.midY)), false, "6 pt beside the target")
-            expect.equal(isDark(NSPoint(x: lines.minX - 10, y: lines.midY)), true, "10 pt beside the target")
+            expect.equal(isDark(NSPoint(x: lines.minX - 3, y: lines.midY)), false, "3 pt beside the target")
+            expect.equal(isDark(NSPoint(x: lines.minX - 6, y: lines.midY)), true, "6 pt beside the target")
             expect.equal(dimming.panel?.frame, screen.frame, "the whole display")
             expect.equal(dimming.panel?.ignoresMouseEvents, true, "clicks go through")
             let level = dimming.panel?.level.rawValue ?? 0
@@ -83,12 +83,16 @@ extension ActingCheck {
             expect.equal(dimming.panel?.isVisible ?? false, false, "its window on screen")
         }
 
-        // Value: protects=beside a Note the card speaks about the Note's target; a target of the card's own goes first, and
-        //   the Note itself stays lit; fails_when=the card hides the Note's target, or the Note is darkened;
-        //   no_claim=which of two Notes is open (W106)
-        report.test("W304", "the Note's target is lit beside a card, the card's own goes first, and the Note stays lit") { expect in
+        // Value: protects=a Note that comes while a card waits is lit, a card opened after it with a place of its own takes
+        //   over, and the Note itself stays lit; fails_when=the card that waits keeps the Note's target dark (also one
+        //   whose Dimming a click had ended), or the Note is darkened; no_claim=which of two Notes is open (W106)
+        report.test("W304", "of a card and a Note the one that came last has its target lit, and the Note stays lit") { expect in
             // Arrange
             let other = NSRect(x: lines.minX, y: lines.minY - 150, width: 100, height: 30)
+            dimCard("dim-waits", target: other)
+            _ = dimmingShows()
+            dimming.hear(.leftMouseDown, at: beside)
+            dimming.hear(.leftMouseUp, at: beside)
             keepNote("dim-n", seq: 41, title: "この行の説明", height: 100, anchor: written(lines))
             let open = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
             // Act and assert

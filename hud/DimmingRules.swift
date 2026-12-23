@@ -20,23 +20,24 @@ struct DimmingWindow: Equatable {
 enum DimmingRule {
     /// Seconds Dimming takes to come and to go.
     static let fade = 0.2
-    /// Points the bright place reaches beyond the target on each side, and the radius of its corners.
-    static let margin: CGFloat = 8
+    /// Points the bright place reaches beyond the target on each side: less than a line of code, so that no line beside
+    /// the target is lit by half.
+    static let margin: CGFloat = 4
 
-    /// Choose what is explained now.
+    /// What a card and a Note on screen explain.
     ///
     /// Why it exists: a card can explain something of its own, or stand beside the Note that does. With neither
     /// the HUD does not guess, and nothing is dark. Asked by {@link HUD.updateDimming} on every refresh tick.
     ///
     /// @param card - The open Prompt card's id and its `anchor`; nil while no card is in sight.
     /// @param note - The open Note's id and its anchor; nil while no Note is on screen.
-    /// @returns The card's target when it has one, else the Note's; nil when neither has a place with a size.
-    static func explanation(card: (id: String, anchor: NSRect?)?, note: (id: String, anchor: NSRect?)?) -> DimmingExplanation? {
-        for (kind, surface) in [("card", card), ("note", note)] {
-            guard let surface, let anchor = surface.anchor, anchor.width > 0, anchor.height > 0 else { continue }
+    /// @returns Those with a place that has a size, the Note before the card: {@link DimmingTracker.look} takes the one
+    ///   that came last.
+    static func explanations(card: (id: String, anchor: NSRect?)?, note: (id: String, anchor: NSRect?)?) -> [DimmingExplanation] {
+        [("note", note), ("card", card)].compactMap { kind, surface in
+            guard let surface, let anchor = surface.anchor, anchor.width > 0, anchor.height > 0 else { return nil }
             return DimmingExplanation(id: "\(kind) \(surface.id)", target: anchor)
         }
-        return nil
     }
 
     /// Whether anything may be dark at all.
@@ -62,6 +63,8 @@ struct DimmingTracker {
     private(set) var place: NSRect?
     /// Explanations the user ended by looking at something else.
     private var ended: Set<String> = []
+    /// The explanations on screen by id, in the order they came.
+    private var arrived: [String] = []
     /// Where the target's window was when a mouse button went down.
     private var pressed: NSRect?
 
@@ -74,11 +77,21 @@ struct DimmingTracker {
     /// True while the windows on screen say something about Dimming: the HUD reads their list for that only.
     var needsWindows: Bool { explanation.map { !ended.contains($0.id) } ?? false }
 
+    /// The explanation that came last: what the user reads now. A card that waits while the agent answers a question with
+    /// a Note must not keep that Note dark-less, and one the user ended is not followed by the older one beside it.
+    ///
+    /// @param present - What {@link DimmingRule.explanations} found.
+    mutating func newest(of present: [DimmingExplanation]) -> DimmingExplanation? {
+        let ids = present.map(\.id)
+        arrived = arrived.filter(ids.contains) + ids.filter { !arrived.contains($0) }
+        return present.first { $0.id == arrived.last }
+    }
+
     /// Take in what is explained now and the windows on screen.
     ///
     /// Called by {@link HUD.updateDimming} on every refresh tick.
     ///
-    /// @param next - What {@link DimmingRule.explanation} chose.
+    /// @param next - What {@link DimmingTracker.newest} chose.
     /// @param windows - Ordinary windows of other apps, front to back.
     mutating func look(at next: DimmingExplanation?, windows: [DimmingWindow]) {
         if next != explanation {
@@ -99,7 +112,10 @@ struct DimmingTracker {
     }
 
     /// The user opened this Note's folded row: it explains again, also when a click had ended it.
-    mutating func begin(note id: String) { ended.remove("note \(id)") }
+    mutating func begin(note id: String) {
+        ended.remove("note \(id)")
+        arrived.removeAll { $0 == "note \(id)" }
+    }
 
     /// A mouse button went down in another app.
     mutating func press(windows: [DimmingWindow]) { pressed = frame(in: windows) }

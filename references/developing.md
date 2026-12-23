@@ -156,9 +156,9 @@ This section and the next two are the index of the cases, and their tables of id
 | W189 | A queued turn ends a demonstration without an idle refresh | Check dw act and the HUD acknowledgment. |
 | W207 | An empty Input box takes the keyboard and gives it back between refreshes. The demonstration ends as soon as the box takes the keyboard. | Check `typing`, `bridge/demonstration` and `bridge/demonstration-shown`. |
 | W214 | A Caption moves beside each target, never takes input and clears at handoff | Check the orange panel, the selected display and both receipts. |
-| W302 | a card with `anchor` lights it with 8 pt around it and darkens the rest of the display; the layer lies under the card and the bar, over the Note, and takes no click | the check gives the HUD a list of windows of its own, and reads the shape and the window of the layer. The colours on the display are looked at in the VM |
+| W302 | a card with `anchor` lights it with 4 pt around it and darkens the rest of the display; the layer lies under the card and the bar, over the Note, and takes no click | the check gives the HUD a list of windows of its own, and reads the shape and the window of the layer. The colours on the display are looked at in the VM |
 | W303 | a card without a place, and no Note beside it, darkens nothing | the same |
-| W304 | the Note's target is lit beside a card, the card's own goes first, and the Note stays lit | the same |
+| W304 | a Note that comes while a card waits has its target lit, also when a click had ended the card's Dimming; a card opened after it with a place of its own takes over; the Note stays lit | the same |
 | W305 | between one Note and the next the screen does not light up | the same |
 | W306 | the lit place moves with the window, goes when it is covered and comes back | the same |
 | W307 | a click in an app lights the screen until the next explanation | the same |
@@ -460,7 +460,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U463 | a failed Layout restore takes priority over Answer progress, an ordinary notice waits | the same |
 | U371 | for a line that crosses the notch, a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
 | U505 | with the bar under the menu bar, clear of the notch, that window makes no hole while `bar.plainOutsideNotch` is on and its hole while it is off; a line that crosses the notch keeps the hole and a display without a notch has none, on or off (`NotchBandRule.hole`, issue 227) | the same |
-| U506 | a card's own target is lit before the open Note's, and without a place, or with one that has no size, nothing is dark | `hud/DimmingRules.swift` |
+| U506 | a card and a Note explain what they give a place for, and without a place, or with one that has no size, nothing is dark | `hud/DimmingRules.swift` |
 | U507 | nothing is dark while the agent acts, after Stop, with the HUD hidden or with `explain.dimming` off | the same |
 | U508 | the lit place moves with the window its target is in | the same |
 | U509 | Dimming goes while the target's window is resized, gone or covered at the target's middle, and comes back with it | the same |
@@ -470,6 +470,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U513 | a scroll over the target's window ends Dimming, and one over another window does not | the same |
 | U514 | a Note the user is done with stays without Dimming, also after a card with a target of its own, until its row is opened again | the same |
 | U515 | the same Note with another place lights that place | the same |
+| U516 | of a card and a Note the one that came last is lit, and the other once it has gone; a Note whose row is opened again counts as the last | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |
 | U329 | Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together as one, and the modifiers of a key press as none (`ShortcutCaptureRule`) | the same |

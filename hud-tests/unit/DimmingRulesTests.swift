@@ -1,4 +1,4 @@
-// Unit tests of hud/DimmingRules.swift (U506 to U515): what is explained, and when its bright place moves or goes.
+// Unit tests of hud/DimmingRules.swift (U506 to U516): what is explained, and when its bright place moves or goes.
 import Foundation
 
 private let editor = DimmingWindow(number: 7, frame: NSRect(x: 100, y: 100, width: 800, height: 600))
@@ -14,18 +14,37 @@ private func explainingLines() -> DimmingTracker {
 
 func dimmingRuleTests(_ report: TestReport) {
     // Value: protects=the bright place is what the card or the Note explains (issue 236);
-    //   fails_when=a card without a place of its own hides the Note's target, the Note's wins over the card's, or a
-    //   place without a size darkens the whole screen; no_claim=where the anchors come from (scripts/dw-check)
-    report.test("U506", "a card's own target is lit before the open Note's, and without a place nothing is dark") { expect in
+    //   fails_when=a card without a place of its own hides the Note's target, or a place without a size darkens the whole
+    //   screen; no_claim=where the anchors come from (scripts/dw-check)
+    report.test("U506", "a card and a Note explain what they give a place for, and without a place nothing is dark") { expect in
         // Arrange
         let place = NSRect(x: 10, y: 20, width: 30, height: 40)
         let other = NSRect(x: 50, y: 60, width: 70, height: 80)
         // Act and assert
-        expect.equal(DimmingRule.explanation(card: ("a", place), note: ("3", other)), DimmingExplanation(id: "card a", target: place), "both have a place")
-        expect.equal(DimmingRule.explanation(card: ("a", nil), note: ("3", other)), DimmingExplanation(id: "note 3", target: other), "the card has none")
-        expect.equal(DimmingRule.explanation(card: nil, note: ("3", other)), DimmingExplanation(id: "note 3", target: other), "no card")
-        expect.equal(DimmingRule.explanation(card: ("a", nil), note: ("3", nil)), nil, "neither has a place")
-        expect.equal(DimmingRule.explanation(card: ("a", NSRect(x: 1, y: 1, width: 0, height: 9)), note: nil), nil, "a place without a width")
+        let card = DimmingExplanation(id: "card a", target: place), note = DimmingExplanation(id: "note 3", target: other)
+        expect.equal(DimmingRule.explanations(card: ("a", place), note: ("3", other)), [note, card], "both have a place")
+        expect.equal(DimmingRule.explanations(card: ("a", nil), note: ("3", other)), [note], "the card has none")
+        expect.equal(DimmingRule.explanations(card: nil, note: ("3", other)), [note], "no card")
+        expect.equal(DimmingRule.explanations(card: ("a", nil), note: ("3", nil)), [], "neither has a place")
+        expect.equal(DimmingRule.explanations(card: ("a", NSRect(x: 1, y: 1, width: 0, height: 9)), note: nil), [], "a place without a width")
+    }
+
+    // Value: protects=the explanation that came last is the one lit: a Note that answers a question while its card waits,
+    //   and a card opened beside a Note;
+    //   fails_when=the card always goes first (found in the VM: a card whose Dimming a click had ended kept every later
+    //   Note without it), or the older one lights up once the user ended the newer; no_claim=none beyond protects
+    report.test("U516", "of a card and a Note the one that came last is lit, and the other once it has gone") { expect in
+        // Arrange
+        var tracker = DimmingTracker()
+        let card = DimmingExplanation(id: "card a", target: NSRect(x: 1, y: 2, width: 3, height: 4))
+        // Act and assert
+        expect.equal(tracker.newest(of: [card]), card, "the card alone")
+        expect.equal(tracker.newest(of: [lines, card]), lines, "a Note while the card waits")
+        expect.equal(tracker.newest(of: [card]), card, "the Note closed")
+        expect.equal(tracker.newest(of: []), nil, "both gone")
+        expect.equal(tracker.newest(of: [lines, card]), card, "both at once: the card")
+        tracker.begin(note: "3")
+        expect.equal(tracker.newest(of: [lines, card]), lines, "the Note's row opened again")
     }
 
     // Value: protects=the screen is never dark while the agent works on it, after Stop, with the HUD hidden or the

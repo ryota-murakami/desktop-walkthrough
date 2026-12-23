@@ -26,7 +26,7 @@ After approval, read the element's current bounds in screen points from the top 
 
 ## Dimming
 
-A Note or a Prompt card that knows its place on the screen keeps that place lit and the rest dark, so that the user need not look for it. Give the place each time: `--anchor X,Y,W,H` in screen points from the top left, or `$DW note --code`. The card's own place goes before the open Note's; a card beside a Note needs none. Without a place nothing is dark.
+A Note or a Prompt card that knows its place on the screen keeps that place lit and the rest dark, so that the user need not look for it. Give the place each time: `--anchor X,Y,W,H` in screen points from the top left, or `$DW note --code`. Of a card and a Note with a place each, the one that came last is lit; a card beside a Note needs none. Without a place nothing is dark.
 
 The lit place follows its window. It goes while that window is resized, covered, minimized or on another Space, while you act, during Stop and while the HUD is hidden. A scroll with the keys inside the window is not noticed: after one, show the Note again. `$DW shot` captures the window without the dark layer.
 
