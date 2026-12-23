@@ -59,7 +59,7 @@ extension ActingCheck {
         (() => { const text = document.querySelector('#content pre').firstChild, at = text.data.indexOf('部分適用');
           dispatchEvent(new MouseEvent('mousedown')); getSelection().\(on ? "setBaseAndExtent(text, at, text, at + 4)" : "removeAllRanges()"); dispatchEvent(new MouseEvent('mouseup')); })()
         """)
-        return reach { self.button(sheet)?.isHidden == !on }
+        return reach(within: pageLimit) { self.button(sheet)?.isHidden == !on }
     }
 
     private var twoPages: [[String: Any]] { [["n": 1, "title": "Cart の合計"], ["n": 2, "title": "送信"]] }
@@ -165,7 +165,7 @@ extension ActingCheck {
             expect.equal(back() == nil, true, "nothing to go back to")
             expect.equal(button(page)?.isHidden, true, "the selection is out of sight up there")
             _ = ask(page, "scrollTo(0, 0)")
-            expect.equal(reach { self.button(page)?.isHidden == false }, true, "back in sight it can be asked about again")
+            expect.equal(reach(within: pageLimit) { self.button(page)?.isHidden == false }, true, "back in sight it can be asked about again")
         }
 
         // Value: protects=a stacked page can have one over itself, each closes alone, and the panel's cross closes what is in
@@ -254,9 +254,10 @@ extension ActingCheck {
               at('mousedown', r.left + 5, r.top + 5, 1); at('mousemove', r.left + 150, r.bottom + 200, 1);
               const during = d.scrollHeight - d.clientHeight; at('mouseup', r.left + 150, r.bottom + 200, 0); return [before, during] })()
             """)
-            let shown = reach { self.button(page)?.isHidden == false }
+            let shown = reach(within: pageLimit) { self.button(page)?.isHidden == false }
             page?.selection.copy()
-            spin(0.3)
+            // The page answers in its own time
+            reach(within: pageLimit) { board.string(forType: .string) == "在庫" }
             // Assert
             expect.equal([shown, bars == "0,0"], [true, true], "Explain beside the area; what the diagram can scroll before and during the drag: \(bars)")
             expect.equal(board.string(forType: .string), "在庫", "the pasteboard")

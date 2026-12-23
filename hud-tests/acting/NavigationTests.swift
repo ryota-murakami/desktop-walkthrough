@@ -205,7 +205,7 @@ extension ActingCheck {
             _ = page(panel, "document.body.innerText=''")
             hud.explainer.loading.start()
             // Due after 0.3 s, it came up to 1.1 s after the start on a hosted Mac, which runs the HUD's timers late
-            expect.equal(reach { self.labels(panel).contains("読み込み中…") }, true, "load state")
+            expect.equal(reach(within: pageLimit) { self.labels(panel).contains("読み込み中…") }, true, "load state")
             hud.explainer.loading.end()
             expect.equal(next?.isEnabled, false, "no fourth page")
             hud.explainer.setProgress(read: 2, total: 2, animated: false)
@@ -444,7 +444,7 @@ extension ActingCheck {
             preview.present(code, at: frame, forward: true)
             expect.equal(labels(window).contains("読み込み中…"), false, "no loading flash")
             // A single run loop iteration can service the spinner and the timeout before the check sees either.
-            expect.equal(reach { self.labels(window).contains("読み込み中…") }, true, "slow load")
+            expect.equal(reach(within: pageLimit) { self.labels(window).contains("読み込み中…") }, true, "slow load")
             expect.equal(delay, 5, "shown receipt deadline")
             expect.isTrue(timeout != nil, found: "no watchdog", expected: "a scheduled timeout")
             preview.scheduleShownTimeout = schedule
@@ -455,7 +455,7 @@ extension ActingCheck {
             expect.equal(closed, 0, "still readable")
             publish(codePagePath, (try? String(contentsOfFile: "explainer/code.html", encoding: .utf8)) ?? "")
             preview.present(code, at: frame, forward: true)
-            expect.equal(reach { preview.isDrawn }, true, "code painted")
+            expect.equal(reach(within: pageLimit) { preview.isDrawn }, true, "code painted")
             expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "コードをピン留め" }, true, "pin")
             preview.setPinned(true)
             expect.equal(views(window.contentView).contains { $0.accessibilityLabel() == "ピン留めを外す" }, true, "unpin")
@@ -465,7 +465,7 @@ extension ActingCheck {
                 notice: [CodePreviewNotice.first(status: "missing"), CodePreviewNotice.second(editor: nil)], note: nil,
                 isValuesNote: false, values: [:], valueSource: nil)
             preview.present(notice, at: frame, forward: true)
-            expect.equal(reach { preview.isDrawn }, true, "notice painted")
+            expect.equal(reach(within: pageLimit) { preview.isDrawn }, true, "notice painted")
             expect.equal(page(window, "document.body.innerText").contains("このコミットに、このファイルはありません"), true, "missing file")
             expect.equal(page(window, "document.body.innerText").contains("リンクをクリックすると GitHub で開きます"), true, "GitHub link")
             preview.dismiss()
