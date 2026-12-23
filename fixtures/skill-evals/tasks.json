@@ -1191,5 +1191,15 @@
       "wait-user",
       "explain "
     ]
+  },
+  {
+    "id": "card-lights-its-target",
+    "prompt": "A walkthrough runs. PhpStorm's window w-7 shows the method `total()` of src/Cart.php; `$DW shot w-7` and the window's bounds put its five lines at 410,320,640,110 on the screen. No Note is open, and you want none: a Prompt card alone is to say, in Japanese, that total() adds up the prices of the lines, and to wait until the user has read it. Write only the one `$DW` command.",
+    "must": [
+      "\\$DW wait-user [^\\n]*--anchor 410,320,640,110"
+    ],
+    "must_not": [
+      "\\$DW (?:note|explain|ask) "
+    ]
   }
 ]

@@ -43,14 +43,9 @@ struct HeldNote: Equatable {
         guard let data = FileManager.default.contents(atPath: path),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = object["id"].map({ "\($0)" }), !id.isEmpty else { return nil }
-        var anchor: NSRect?
-        if let v = (object["anchor"] as? [NSNumber])?.map({ CGFloat($0.doubleValue) }), v.count == 4, let primary = NSScreen.main {
-            // Accessibility and screenshots count from the top left; AppKit from the bottom left
-            anchor = NSRect(x: v[0], y: primary.frame.height - v[1] - v[3], width: v[2], height: v[3])
-        }
         return HeldNote(row: NoteRow(id: id, title: object["title"] as? String ?? "", seq: (object["seq"] as? NSNumber)?.intValue ?? 0, kept: kept),
                         width: min(max(CGFloat((object["width"] as? NSNumber)?.doubleValue ?? 460), 280), 900),
-                        anchor: anchor, lines: object["lines"] as? String, linesChecked: object["linesChecked"] as? Bool ?? true,
+                        anchor: cocoaRect(object["anchor"]), lines: object["lines"] as? String, linesChecked: object["linesChecked"] as? Bool ?? true,
                         closed: object["closed"] as? String, pagePath: pagePath, shownPath: shownPath)
     }
 }
@@ -311,6 +306,15 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     // A fold can finish after the next one has started. The headers can already have their final
     // widths while AppKit is still moving the panel (issue 110).
     private var foldsInFlight = 0
+    /// The open Note and what it explains, for Dimming ({@link HUD.updateDimming}); nil without one, and on another Space.
+    ///
+    /// A Note that has just arrived counts before its page is drawn: between two Notes nothing lights up.
+    var explained: (id: String, anchor: NSRect?)? {
+        guard let id = openID, let held = note(id), !panel.isOnAnotherSpace else { return nil }
+        return (id, held.anchor)
+    }
+    /// The reader opened a folded Note: it explains again.
+    var onReopen: ((String) -> Void)?
     var isOpenAndPlaced: Bool {
         guard let openID else { return false }
         return (heights[openID] ?? 0) > 0 && !placesBesideAnchor && foldsInFlight == 0 && !isPlacing
@@ -495,6 +499,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Open the row of Note `id` in its place, folding the open one. Called by a press on its header.
     func open(_ id: String) {
         guard id != openID, rows.contains(where: { $0.id == id }) else { return }
+        onReopen?(id)
         update(arrived: [], opening: id)
     }
 

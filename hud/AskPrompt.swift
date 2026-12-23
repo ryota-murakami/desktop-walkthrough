@@ -316,6 +316,7 @@ extension HUD {
             if askPanel.isVisible { askPanel.orderOut(nil) }
             askID = ""; askStamp = nil; askBarLine = nil
             askIsReadingCard = false
+            askAnchor = nil
             askPlaygroundSince = nil
             askSummoned = false
             askPutAway = false
@@ -368,6 +369,7 @@ extension HUD {
             askNo.label = AskNotificationRule.resolvedLabel(obj["no"] as? String, fallback: AskNotificationRule.defaultNoLabel)
             // dw writes "read" only for a reading card: any other card reads false, whatever came before it
             askIsReadingCard = AskNotificationRule.isReadingCard(read: obj["read"])
+            askAnchor = cocoaRect(obj["anchor"])
             askNo.isHidden = askIsReadingCard && obj["no"] as? String == ""
             let icon = (obj["icon"] as? String) ?? "❓"
             askIconText = icon
@@ -1009,6 +1011,7 @@ extension HUD {
         askPanel.orderOut(nil)
         askID = ""
         askIsReadingCard = false
+        askAnchor = nil
         askPlaygroundSince = nil
         askParked = false
         askPinnedOpen = false

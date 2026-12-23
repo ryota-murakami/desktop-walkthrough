@@ -1,0 +1,186 @@
+// Acting checks of Dimming (W302 to W309, issue 236): the real HUD, with a list of windows of the check's own in place
+// of the window server's, so that a window of the desktop the check runs on changes nothing.
+import AppKit
+
+extension ActingCheck {
+    /// `rect` as `dw` writes it: from the top-left corner of the display.
+    private func written(_ rect: NSRect) -> [Double] {
+        let height = NSScreen.main?.frame.height ?? 0
+        return [rect.minX, height - rect.maxY, rect.width, rect.height].map { Double($0) }
+    }
+
+    /// Open a card as `dw ask --anchor` does; without `target` the card names no place.
+    private func dimCard(_ id: String, target: NSRect?) {
+        var card: [String: Any] = ["id": id, "text": "この行を読んでください", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true]
+        if let target { card["anchor"] = written(target) }
+        try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
+        hud.refresh()
+    }
+
+    /// True when a point of the screen is under the dark shape.
+    private func isDark(_ point: NSPoint) -> Bool {
+        guard let screen = NSScreen.main, let path = hud.dimming.shape.path else { return false }
+        return path.contains(CGPoint(x: point.x - screen.frame.minX, y: point.y - screen.frame.minY), using: .evenOdd)
+    }
+
+    /// Dimming as the user sees it: shown at full strength, or gone.
+    private func dimmingShows() -> Bool {
+        hud.refresh()
+        finishFade()
+        reach(within: 1) { self.hud.dimming.opacity == self.hud.dimming.goal }
+        return hud.dimming.panel?.isVisible == true && hud.dimming.opacity == 1
+    }
+
+    func phaseDimming() {
+        guard let screen = NSScreen.main else { return }
+        let dimming = hud.dimming
+        let area = hud.usableFrame(of: screen)
+        let editor = DimmingWindow(number: 700_001, frame: NSRect(x: area.minX + 40, y: area.minY + 40, width: 600, height: 400))
+        let lines = NSRect(x: editor.frame.minX + 60, y: editor.frame.midY, width: 240, height: 40)
+        let middle = NSPoint(x: lines.midX, y: lines.midY)
+        let beside = NSPoint(x: lines.midX, y: lines.minY - 60)
+        let realWindows = dimming.windows
+        dimming.windows = { [editor] }
+        Session.stop(false)
+        Session.endAct()
+        clearNotes()
+        try? FileManager.default.removeItem(atPath: askPath)
+        hud.refresh()
+        defer {
+            try? FileManager.default.removeItem(atPath: askPath)
+            clearNotes()
+            dimming.windows = realWindows
+            _ = dimmingShows()
+        }
+
+        // Value: protects=issue 236: a card that names its place keeps that place lit and darkens the rest, over every app
+        //   and under the card and the bar, and takes no click;
+        //   fails_when=the card's anchor is not read, the layer lies over the card, or it swallows clicks;
+        //   seam=the shape and the window's own properties; no_claim=the colours on the display (the VM's captures)
+        report.test("W302", "a card with a place lights it and darkens the rest, below the card and without taking clicks") { expect in
+            // Act
+            dimCard("dim-1", target: lines)
+            let shows = dimmingShows()
+            // Assert
+            expect.equal(shows, true, "Dimming")
+            expect.equal([isDark(middle), isDark(beside)], [false, true], "dark: the target, 60 pt under it")
+            expect.equal(isDark(NSPoint(x: lines.minX - 6, y: lines.midY)), false, "6 pt beside the target")
+            expect.equal(isDark(NSPoint(x: lines.minX - 10, y: lines.midY)), true, "10 pt beside the target")
+            expect.equal(dimming.panel?.frame, screen.frame, "the whole display")
+            expect.equal(dimming.panel?.ignoresMouseEvents, true, "clicks go through")
+            let level = dimming.panel?.level.rawValue ?? 0
+            expect.isTrue(level < hud.askPanel.level.rawValue && level < hud.panel.level.rawValue && level > hud.notePopup.panel.level.rawValue,
+                          found: "level \(level)", expected: "over the Note (\(hud.notePopup.panel.level.rawValue)), under the card and the bar")
+        }
+
+        // Value: protects=an explanation without a place darkens nothing;
+        //   fails_when=the HUD guesses a target, or keeps the one of the card before; no_claim=none beyond protects
+        report.test("W303", "a card without a place, and no Note beside it, darkens nothing") { expect in
+            // Act
+            dimCard("dim-2", target: nil)
+            // Assert
+            expect.equal(dimmingShows(), false, "Dimming")
+            expect.equal(dimming.panel?.isVisible ?? false, false, "its window on screen")
+        }
+
+        // Value: protects=beside a Note the card speaks about the Note's target; a target of the card's own goes first, and
+        //   the Note itself stays lit; fails_when=the card hides the Note's target, or the Note is darkened;
+        //   no_claim=which of two Notes is open (W106)
+        report.test("W304", "the Note's target is lit beside a card, the card's own goes first, and the Note stays lit") { expect in
+            // Arrange
+            let other = NSRect(x: lines.minX, y: lines.minY - 150, width: 100, height: 30)
+            keepNote("dim-n", seq: 41, title: "この行の説明", height: 100, anchor: written(lines))
+            let open = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+            // Act and assert
+            expect.equal([open, dimmingShows()], [true, true], "the Note open, Dimming")
+            let note = hud.notePopup.panel.frame
+            expect.equal([isDark(middle), isDark(NSPoint(x: note.midX, y: note.midY))], [false, false], "dark: the lines, the Note")
+            dimCard("dim-3", target: other)
+            _ = dimmingShows()
+            expect.equal([isDark(middle), isDark(NSPoint(x: other.midX, y: other.midY))], [true, false], "dark with the card's own: the Note's lines, the card's")
+            try? FileManager.default.removeItem(atPath: askPath)
+            _ = dimmingShows()
+            expect.equal([isDark(middle), isDark(NSPoint(x: other.midX, y: other.midY))], [false, true], "dark once the card is gone: the Note's lines, the card's")
+        }
+
+        // Value: protects=while a Note is replaced by the next one the screen stays dark: no flash between two steps;
+        //   fails_when=Dimming waits for the page of the new Note; no_claim=how it looks (the VM's video)
+        report.test("W305", "between one Note and the next the screen does not light up") { expect in
+            // Arrange
+            let shown = dimmingShows()
+            // Act: the next Note has arrived, and its page is not drawn yet
+            keepNote("dim-n2", seq: 42, title: "次の行の説明", height: 100, anchor: written(lines))
+            hud.refresh()
+            // Assert
+            expect.equal([shown, dimming.goal == 1, dimming.opacity == 1], [true, true, true], "before, wanted now, at full strength now")
+            _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+        }
+
+        // Value: protects=the lit place follows the window, and never lies over something else;
+        //   fails_when=the window list is read once; no_claim=the real window server (the VM)
+        report.test("W306", "the lit place moves with the window, goes when it is covered and comes back") { expect in
+            // Arrange
+            let moved = DimmingWindow(number: editor.number, frame: editor.frame.offsetBy(dx: 50, dy: 20))
+            // Act and assert
+            dimming.windows = { [moved] }
+            _ = dimmingShows()
+            expect.equal([isDark(NSPoint(x: lines.minX + 2, y: middle.y + 20)), isDark(NSPoint(x: lines.maxX + 40, y: middle.y + 20))], [true, false],
+                         "dark after a move of 50, 20: the old left edge, the new right edge")
+            dimming.windows = { [DimmingWindow(number: 700_002, frame: editor.frame), editor] }
+            expect.equal(dimmingShows(), false, "covered by another window")
+            dimming.windows = { [editor] }
+            expect.equal(dimmingShows(), true, "in front again")
+        }
+
+        // Value: protects=a click or a scroll in an app lights the screen at once and for good;
+        //   fails_when=the next refresh darkens it again; seam=the monitor's handler; no_claim=a real click (the pointer check)
+        report.test("W307", "a click in an app lights the screen until the next explanation") { expect in
+            // Act
+            dimming.hear(.leftMouseDown, at: beside)
+            dimming.hear(.leftMouseUp, at: beside)
+            let after = dimmingShows()
+            dimCard("dim-4", target: lines)
+            // Assert
+            expect.equal([after, dimmingShows()], [false, true], "Dimming after the click, with the next card")
+        }
+
+        // Value: protects=the screen is lit while the agent works on it, during Stop, with the HUD hidden and the setting
+        //   off, and dark again after each; fails_when=one of them is not asked on the tick; no_claim=none beyond protects
+        report.test("W308", "Dimming goes while the agent acts, during Stop, with the HUD hidden and with the setting off") { expect in
+            // Arrange
+            keepNote("dim-n3", seq: 43, title: "この行の説明", height: 100, anchor: written(lines))
+            _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+            try? FileManager.default.removeItem(atPath: askPath)
+            var found: [String] = []
+            func look(_ name: String, _ on: () -> Void, _ off: () -> Void) {
+                on()
+                let during = dimmingShows()
+                off()
+                found.append("\(name) \(during) \(dimmingShows())")
+            }
+            // Act
+            look("acting", { Session.busy(true, turnId: "dim"); Session.act(turnId: "dim") }, { Session.endAct(); Session.busy(false) })
+            look("stop", { Session.stop(true) }, { Session.stop(false) })
+            look("hidden", { hud.toggleHidden() }, { hud.toggleHidden() })
+            look("setting", { settings.set("explain.dimming", 0); hud.applySetting("explain.dimming") },
+                 { settings.set("explain.dimming", 1); hud.applySetting("explain.dimming") })
+            // Assert
+            expect.equal(found, ["acting false true", "stop false true", "hidden false true", "setting false true"], "Dimming during, after")
+        }
+
+        // Value: protects=both settings outlive the HUD, and the slider changes the darkness at once;
+        //   fails_when=a setting is read once, or not stored; no_claim=the settings card's controls (W tests of the card)
+        report.test("W309", "the darkness follows its slider at once, and both settings are kept") { expect in
+            // Act
+            settings.set("explain.dimmingDepth", 0.8)
+            hud.applySetting("explain.dimmingDepth")
+            let alpha = dimming.shape.fillColor?.alpha ?? 0
+            let kept = SettingsStore(stateDir: stateDir)
+            // Assert
+            expect.near(Double(alpha), 0.8, within: 0.001, "the layer's darkness")
+            expect.equal([kept.value("explain.dimmingDepth"), kept.value("explain.dimming")], [0.8, 1], "read again from the file")
+            settings.set("explain.dimmingDepth", 0.55)
+            hud.applySetting("explain.dimmingDepth")
+        }
+    }
+}

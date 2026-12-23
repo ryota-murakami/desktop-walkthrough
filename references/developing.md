@@ -18,6 +18,7 @@ Judge a change by that. The HUD is with the user all day, over any app, like a p
 | `hud/LayoutRules.swift` | the rules of the layouts as plain functions: Default Layout's frame for the Status bar (under the menu bar, across the screen, 24 to 44 pt high), a surface moved out from under the bar's strip (`LayoutRule.cleared`), the area left to the other surfaces (`LayoutRule.usable`), when the bar is in the layout, where turning the layout off puts each surface (`LayoutRule.offPlan`), and the height of the bar's controls (`barControlHeight`) |
 | `hud/Bar.swift` | the status bar, its click-through, and the session state (`currentActivity`) |
 | `hud/Border.swift`, `hud/BorderGlow.swift` | the glowing blue border around the screen while the walkthrough acts, and its fade: one click-through window on this Mac's display (`NSScreen.main`) that stretches one small image; the line's width, the image's pixels and the fade's steps are plain functions |
+| `hud/Dimming.swift`, `hud/DimmingRules.swift` | the dark layer around what a Prompt card or a Note explains (issue 236): one click-through window, under the bar and the card and over everything else, whose shape leaves out the target and the HUD's own surfaces; and the rules as plain functions: what is explained, where the target is once its window has moved, and which click or scroll ends it |
 | `hud/ActingLabel.swift`, `hud/ActingRules.swift` | the acting label (`Claude using Mac` on its plate beside the stop button) and the rules of the acting UI as plain functions: the label's timing, when the border and the label show, what VoiceOver hears, the widths at the end of the bar |
 | `hud-tests/`, `scripts/hud-unit`, `scripts/hud-acting-check`, `scripts/hud-preview-check`, `scripts/hud-preview-pointer-check`, `scripts/hud-mirror-pointer-check`, `scripts/hud-typing-bench` | the checks of the acting UI and of the code preview (see "Checks for the acting UI" and "Checks for the code preview" below): `support/` what they share (the report's lines, pixels, the primary button held through `NSEvent.pressedMouseButtons`), `unit/` the plain functions of both and of the layouts, and the label drawn off screen, `acting/` the real HUD made to act, choosing Default Layout and turning it off, and started once more as a first launch (`FirstLaunch.swift`), `preview/` the real HUD with a held pointer on the code links of `fixtures/code-preview/`, `preview-pointer/` the opt-in real-pointer (`CGEvent`) check over an inert fullscreen backdrop, `mirror-pointer/` the Mirror's Input box under real clicks and keys (run in CI), `typing-bench/` the program of `scripts/hud-typing-bench`: real keys into the Input box of the real HUD, each timed (run in CI) |
 | `scripts/gui-lock` | one GUI check at a time on a desktop session (issue 205): the lock that `scripts/hud-acting-check`, `scripts/hud-preview-check`, `scripts/hud-preview-pointer-check`, `scripts/hud-mirror-pointer-check`, `scripts/hud-typing-bench` and `scripts/dw-bench` take before they build (`flock` on `DW_GUI_LOCK_FILE`, `/tmp/desktop-walkthrough-gui-<uid>.lock`, held on fd 19 by the run, the program a check execs into and each process the run's shell starts; a process that a check's Swift program starts with Foundation's `Process` or `NSWorkspace` holds none); a run waits up to `DW_GUI_LOCK_WAIT` seconds (600) for it, then stops as not checked (N5; `scripts/hud-typing-bench` says not measured and `scripts/dw-bench` not run), naming the run that holds it |
@@ -155,6 +156,14 @@ This section and the next two are the index of the cases, and their tables of id
 | W189 | A queued turn ends a demonstration without an idle refresh | Check dw act and the HUD acknowledgment. |
 | W207 | An empty Input box takes the keyboard and gives it back between refreshes. The demonstration ends as soon as the box takes the keyboard. | Check `typing`, `bridge/demonstration` and `bridge/demonstration-shown`. |
 | W214 | A Caption moves beside each target, never takes input and clears at handoff | Check the orange panel, the selected display and both receipts. |
+| W302 | a card with `anchor` lights it with 8 pt around it and darkens the rest of the display; the layer lies under the card and the bar, over the Note, and takes no click | the check gives the HUD a list of windows of its own, and reads the shape and the window of the layer. The colours on the display are looked at in the VM |
+| W303 | a card without a place, and no Note beside it, darkens nothing | the same |
+| W304 | the Note's target is lit beside a card, the card's own goes first, and the Note stays lit | the same |
+| W305 | between one Note and the next the screen does not light up | the same |
+| W306 | the lit place moves with the window, goes when it is covered and comes back | the same |
+| W307 | a click in an app lights the screen until the next explanation | the same |
+| W308 | Dimming goes while the agent acts, during Stop, with the HUD hidden and with the setting off, and comes back after each | the same |
+| W309 | the darkness follows `explain.dimmingDepth` at once, and both settings are in `settings.json` | the same |
 | W225 | Navigation in the Status bar | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W226 | Navigation in the Explainer panel | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
 | W227 | Navigation in the Note | Read the live controls in `scripts/hud-acting-check --phase navigation`. |
@@ -451,6 +460,16 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U463 | a failed Layout restore takes priority over Answer progress, an ordinary notice waits | the same |
 | U371 | for a line that crosses the notch, a window in front of the bar that hangs from the notch widens the status line's hole, and one behind the bar, beside the notch, as wide as the screen, or one that leaves the line under 160 pt does not (`NotchBandRule`) | the same |
 | U505 | with the bar under the menu bar, clear of the notch, that window makes no hole while `bar.plainOutsideNotch` is on and its hole while it is off; a line that crosses the notch keeps the hole and a display without a notch has none, on or off (`NotchBandRule.hole`, issue 227) | the same |
+| U506 | a card's own target is lit before the open Note's, and without a place, or with one that has no size, nothing is dark | `hud/DimmingRules.swift` |
+| U507 | nothing is dark while the agent acts, after Stop, with the HUD hidden or with `explain.dimming` off | the same |
+| U508 | the lit place moves with the window its target is in | the same |
+| U509 | Dimming goes while the target's window is resized, gone or covered at the target's middle, and comes back with it | the same |
+| U510 | a target with no window under it stays lit where it is | the same |
+| U511 | a click in an app ends Dimming; the same explanation stays without it, and the next one has it | the same |
+| U512 | dragging the target's window does not end Dimming | the same |
+| U513 | a scroll over the target's window ends Dimming, and one over another window does not | the same |
+| U514 | a Note the user is done with stays without Dimming, also after a card with a target of its own, until its row is opened again | the same |
+| U515 | the same Note with another place lights that place | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |
 | U329 | Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together as one, and the modifiers of a key press as none (`ShortcutCaptureRule`) | the same |

@@ -942,6 +942,8 @@ final class CodePreviews {
     private var linkFromNote = false
     /// Every panel made so far, in use or spare: five at most.
     private(set) var panels: [CodePreviewPanel] = []
+    /// The previews' windows, shown or spare, for Dimming ({@link HUD.updateDimming}).
+    var panelsOnScreen: [NSPanel] { panels.map(\.panel) }
     /// The preview that follows the pointer.
     private(set) var unpinned: CodePreviewPanel?
     /// The pinned previews, the one pinned first at the front.

@@ -1154,6 +1154,7 @@ extension HUD {
         lastActivity = activity
         // Every tick: a screen that was connected or rearranged gets its border too
         updatePerformingBorder()
+        updateDimming()
         updateActingLabelVisibility()
         // One line for VoiceOver per refresh: silent while the HUD is hidden (never cuts off
         // "HUD を隠しました"), and a standalone give-back is held briefly so an arriving question

@@ -22244,7 +22244,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/gui-lock "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/DimmingRules.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -22763,7 +22763,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/DimmingRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -24287,6 +24287,52 @@ if [ "$slow_empty_seen" = no ] && [ "$slow_text" = "書いている途中のカ�
   pass "while dw writes a card, ask.json is never an empty file: it is written to a name of its own and renamed"
 else
   fail "ask.json while dw writes it: empty seen=$slow_empty_seen text=$slow_text err=$(cat "$card_home/slow.err")"
+
+# Value: protects=issue 236: a card says where the thing it explains is, for the HUD to light: dw ask and dw wait-user
+#   --read --anchor write the four numbers into ask.json, and a card without the option holds null;
+#   fails_when=the place is dropped, written as text, or kept from the card before;
+#   seam=a HUD that is alive and answers nothing; no_claim=what the HUD does with it (U506, W302 on)
+# Arrange
+place_card() { # ARGS…: the anchor of the card that dw writes for them
+  rm -f "$card_home/ask.json" "$card_home/ask-waiter"
+  DW_HOME="$card_home" DW_ASK_WAIT=2 scripts/dw "$@" > "$card_home/place.out" 2>&1 &
+  local card_pid=$!
+  for _ in $(seq 1 100); do [ -s "$card_home/ask.json" ] && break; sleep 0.02; done
+  jq -c '.anchor' "$card_home/ask.json" 2>/dev/null
+  kill "$card_pid" 2>/dev/null; wait "$card_pid" 2>/dev/null
+}
+# Act
+placed_ask=$(place_card ask "この行を消しますか" --anchor 10,20.5,300,40)
+placed_read=$(place_card wait-user --read "この関数を読んでください" --anchor -5,0,30,40)
+placed_none=$(place_card ask "続けますか")
+# Assert
+if [ "$placed_ask/$placed_read/$placed_none" = "[10,20.5,300,40]/[-5,0,30,40]/null" ]; then
+  pass "dw ask and dw wait-user --read hand the HUD the place of what the card explains (--anchor), and none without it"
+else
+  fail "the place of a card: ask $placed_ask, a reading card $placed_read, without --anchor $placed_none: $(cat "$card_home/place.out")"
+fi
+
+# Value: protects=issue 236: a place that is none is refused before a card shows, and the card that is open keeps its own;
+#   fails_when=three numbers, a width or height of 0 or a word reach ask.json (the HUD would light a wrong place or
+#   nothing), or --wait takes a place that nothing reads;
+#   seam=an ask.json of an earlier card; no_claim=none beyond protects
+# Arrange
+rm -f "$card_home/ask-waiter"
+printf '{"id":"open","text":"前のカード"}\n' > "$card_home/ask.json"
+refused=""
+# Act
+for bad in 1,2,3 1,2,0,4 1,2,3,-4 left; do
+  DW_HOME="$card_home" DW_ASK_WAIT=1 scripts/dw ask "x" --anchor "$bad" > "$card_home/bad.out" 2>&1
+  refused="$refused$?:$(grep -c 'takes X,Y,W,H' "$card_home/bad.out") "
+done
+DW_HOME="$card_home" DW_ASK_WAIT=1 scripts/dw ask --wait --anchor 1,2,3,4 > "$card_home/bad.out" 2>&1
+refused="$refused$?:$(grep -c 'not with --wait' "$card_home/bad.out")"
+# Assert
+if [ "$refused" = "1:1 1:1 1:1 1:1 1:1" ] && [ "$(jq -r .text "$card_home/ask.json")" = "前のカード" ]; then
+  pass "dw ask refuses an --anchor that is no place, and one with --wait, and leaves the open card as it was"
+else
+  fail "an --anchor that is no place: $refused, the card: $(cat "$card_home/ask.json"), the last answer: $(cat "$card_home/bad.out")"
+fi
 fi
 
 # Value: protects=issue 71: dw ask --wait that finds no ask.json looks again 50 ms later, so a card the HUD holds for

@@ -47,6 +47,10 @@ _Avoid_: toolbar
 **Caption**:
 One sentence in an orange frame beside a Demonstration target. A Caption takes no clicks or keys.
 
+**Dimming**:
+The dark layer over the screen while a Prompt card or a Note explains something. Only the thing explained and the HUD's surfaces stay lit.
+_Avoid_: spotlight, overlay
+
 **Explainer**:
 The panel of numbered pages that carry the reasoning.
 
