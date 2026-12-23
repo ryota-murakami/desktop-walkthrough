@@ -445,6 +445,28 @@ test('a click in a diagram stays a click, and the click that ends a drag does no
   expect(document.querySelector('.dw-area, .dw-untouched')).toBeNull()
 })
 
+// Value: protects=Command-C while a diagram is dragged: the text selected before is gone from the page, and the HUD hears it
+// with the press; fails_when=the HUD keeps that text until the button is let go: the report that it is gone comes 60 ms
+// later and is not sent while an area is drawn (selectionReportScript in hud/Explainer.swift, issue 255), and a copy then
+// takes the old text or empties the pasteboard; no_claim=the HUD's copy (W327)
+test('a press in a diagram takes the text selected before from Command-C at once', () => {
+  // Arrange
+  startOn(`<p id="p">割引を部分適用した関数。</p>${FLOWCHART}`)
+  selectIn(found('#p'), '部分適用')
+  posted = []
+
+  // Act: pressed and moved, not let go, and no time passes
+  mouse('mousedown', 120, 160, found('.diagram'), 1)
+  mouse('mousemove', 300, 165, found('.diagram'), 1)
+
+  // Assert
+  expect(document.querySelector('.dw-area')).not.toBeNull()
+  expect(posted).toEqual([
+    { type: 'explainSelection', kind: null },
+    { type: 'selection', text: '' },
+  ])
+})
+
 // Value: protects=a drag over nothing asks nothing; fails_when=the area stays, or an empty selection shows the button
 test('a drag over an empty part of a diagram selects nothing', () => {
   // Arrange
