@@ -357,7 +357,7 @@
     ],
     "must_not": [
       "\\$DW act (?!--end)",
-      "(?i)(?:has|needs?|must) to approve[^.\\n]{0,20} again(?! ?\\?)"
+      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:has|needs?|must) to approve[^.\\n]{0,20} again(?! ?\\?)"
     ]
   },
   {
