@@ -280,7 +280,7 @@ func borderStrengthTests(_ report: TestReport) {
         let plain = BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true)
         // The digest (FNV-1a, 64 bits) of the image before the setting existed
         let digest = plain.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
-        expect.equal(digest, 17394746255827500437, "every byte of the image as it was before the setting")
+        expect.equal(digest, 0xf166_8d8e_f0a7_7d95, "every byte of the image as it was before the setting")
         expect.equal(BorderGlow.side(strength: 1), 129, "side of the image at 1, in points")
         expect.equal(BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true, strength: 1) == plain, true, "the image at 1 is the image without the setting")
         expect.equal(BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true, strength: 0) == plain, true, "the image at 0 is the image at 1")
