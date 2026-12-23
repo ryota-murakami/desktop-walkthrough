@@ -1558,7 +1558,7 @@ function startCodeLinks(post, valuesByAddress) {
 
 /** How far the pointer moves in a diagram before a press is a drag: less is the click that changes its size. */
 const DIAGRAM_DRAG_PX = 5;
-/** How close together the points of an arrow are that a drag is held against. */
+/** How close together on screen the points of an arrow are that a drag is held against. */
 const ARROW_STEP_PX = 4;
 /** The most text of the block around a selection the HUD is told. */
 const AROUND_LIMIT = 1200;
@@ -1583,8 +1583,9 @@ const labelOf = element => drawnText(element).replace(/\s+/g, ' ').trim();
  * Called by {@link startExplainSelection} at a press in a diagram.
  *
  * @param svg - The drawn diagram.
- * @returns `nodes` and `texts` (`{ label, elements }`) and `arrows` (`{ label, elements, line, from, to }`,
- *   where `from` and `to` are entries of `nodes`).
+ * @returns `nodes` and `texts` (`{ label, elements }`) and `arrows` (`{ label, elements, line, points, from, to }`,
+ *   where `from` and `to` are entries of `nodes` and `points` is where the line runs, read once: a diagram with ninety
+ *   arrows took half a second for that at every move); `corner` is where the drawing began then.
  */
 function diagramParts(svg) {
   const nodes = [...svg.querySelectorAll('g.node, g.cluster')].map(group => ({
@@ -1610,13 +1611,14 @@ function diagramParts(svg) {
   const arrows = [...svg.querySelectorAll('path[data-edge]')].map(line => {
     const text = labels.get(line.getAttribute('data-id'));
     const drawn = text && labelOf(text) ? [text] : [];
-    return { label: drawn.length ? labelOf(text) : '', elements: [...drawn, line], line, ...endsOf(line, nodes) };
+    const points = pointsOf(line);
+    return { label: drawn.length ? labelOf(text) : '', elements: [...drawn, line], line, points, ...endsOf(points, nodes) };
   });
   for (const line of svg.querySelectorAll('[data-et="message"]')) {
     // Drawn as the lines of its text, then the line itself
     const words = [];
     for (let before = line.previousElementSibling; before && before.matches('text.messageText'); before = before.previousElementSibling) words.unshift(before);
-    arrows.push({ label: words.map(labelOf).join(' '), elements: [...words, line], line,
+    arrows.push({ label: words.map(labelOf).join(' '), elements: [...words, line], line, points: pointsOf(line),
       from: participants.get(line.getAttribute('data-from')), to: participants.get(line.getAttribute('data-to')) });
   }
 
@@ -1624,20 +1626,22 @@ function diagramParts(svg) {
   const texts = [...svg.querySelectorAll('text, foreignObject')]
     .filter(text => !text.matches('.sequenceNumber') && !known.some(element => element.contains(text)))
     .map(text => ({ label: labelOf(text), elements: [text] })).filter(({ label }) => label);
-  return { nodes, arrows, texts };
+  return { nodes, arrows, texts, corner: cornerOf(svg) };
 }
+
+const cornerOf = svg => { const { left, top } = svg.getBoundingClientRect(); return { left, top }; };
 
 /** The points an arrow runs through on screen, a few px apart. */
 function pointsOf(line) {
   const length = line.getTotalLength();
   const place = line.getScreenCTM();
-  const steps = Math.max(1, Math.ceil(length / ARROW_STEP_PX));
+  // A large diagram is drawn small: its lines are longer in their own units than on screen
+  const steps = Math.max(1, Math.ceil((length * (place ? Math.hypot(place.a, place.b) : 1)) / ARROW_STEP_PX));
   return Array.from({ length: steps + 1 }, (_, i) => line.getPointAtLength((length * i) / steps).matrixTransform(place));
 }
 
 /** The nodes an arrow goes from and to: those whose border its two ends are nearest to. Its id names them in some diagrams only. */
-function endsOf(line, nodes) {
-  const points = pointsOf(line);
+function endsOf(points, nodes) {
   const nearest = point => {
     let found;
     let least = Infinity;
@@ -1653,13 +1657,8 @@ function endsOf(line, nodes) {
   return { from: nearest(points[0]), to: nearest(points[points.length - 1]) };
 }
 
-/** Whether something drawn lies under an area of the window: a text or a box by its bounds, a line by its points. */
-function isUnder(element, line, area) {
-  if (element === line) {
-    // Between two of its points a narrow area would slip through
-    const near = ARROW_STEP_PX;
-    return pointsOf(line).some(({ x, y }) => x >= area.left - near && x <= area.right + near && y >= area.top - near && y <= area.bottom + near);
-  }
+/** Whether a text or a box lies under an area of the window. */
+function isUnder(element, area) {
   const box = element.getBoundingClientRect();
   return box.left <= area.right && box.right >= area.left && box.top <= area.bottom && box.bottom >= area.top;
 }
@@ -1669,6 +1668,7 @@ function isUnder(element, line, area) {
  *
  * @param parts - What {@link diagramParts} read.
  * @param area - `{ left, top, right, bottom }` in the window.
+ * @param corner - Where the drawing begins now: the page may have scrolled since the parts were read.
  * @returns `parts`: the labels under it; `arrows`: each arrow under it, and each between two nodes under it, in words;
  *   `elements`: what of the drawing that is; `boxes`: the nodes and texts among it.
  *
@@ -1676,8 +1676,13 @@ function isUnder(element, line, area) {
  * // a drag over ② Cart and ③ Rule
  * // { parts: ['② Cart', '③ Rule'], arrows: ['② Cart →「check()」→ ③ Rule'], elements: […], boxes: […] }
  */
-function partsUnder({ nodes, arrows, texts }, area) {
-  const touched = part => part.elements.some(element => isUnder(element, part.line, area));
+function partsUnder({ nodes, arrows, texts, corner: before }, area, corner) {
+  // Between two points of a line a narrow area would slip through
+  const near = ARROW_STEP_PX;
+  const [right, down] = [corner.left - before.left, corner.top - before.top];
+  const crosses = ({ points = [] }) => points.some(({ x, y }) => x + right >= area.left - near && x + right <= area.right + near
+    && y + down >= area.top - near && y + down <= area.bottom + near);
+  const touched = part => crosses(part) || part.elements.some(element => element !== part.line && isUnder(element, area));
   const chosen = nodes.filter(touched);
   const between = arrows.filter(arrow => touched(arrow) || (chosen.includes(arrow.from) && chosen.includes(arrow.to)));
   const words = texts.filter(touched);
@@ -1688,7 +1693,7 @@ function partsUnder({ nodes, arrows, texts }, area) {
     parts: unique([...chosen, ...words].map(({ label }) => label).filter(Boolean)),
     arrows: unique(between.map(({ label, from, to }) => `${name(from)} →${label ? `「${label}」→` : ''} ${name(to)}`)),
     elements: [...chosen, ...between, ...words].flatMap(({ elements }) => elements),
-    boxes: [...chosen, ...words].flatMap(({ elements }) => elements).filter(element => isUnder(element, null, area)),
+    boxes: [...chosen, ...words].flatMap(({ elements }) => elements).filter(element => isUnder(element, area)),
   };
 }
 
@@ -1869,7 +1874,7 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     box.style.top = `${area.top - own.top - holder.clientTop}px`;
     box.style.width = `${area.right - area.left}px`;
     box.style.height = `${area.bottom - area.top}px`;
-    drag.found = partsUnder(parts, area);
+    drag.found = partsUnder(parts, area, cornerOf(holder.querySelector('svg')));
     const lit = new Set(drag.found.elements);
     for (const element of [...parts.nodes, ...parts.arrows, ...parts.texts].flatMap(part => part.elements)) {
       element.classList.toggle('dw-untouched', lit.size > 0 && !lit.has(element));
@@ -1904,6 +1909,8 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     });
   }, { capture: true });
 
+  // A selected text dragged to another app: the system takes the release of that press
+  addEventListener('dragend', () => { pressed = false; timer = setTimeout(readText, 0); }, { capture: true });
   // Without a button: a double click that took a word, or the page's own menu
   document.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(readText, 60); });
 

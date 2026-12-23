@@ -314,6 +314,31 @@ test('a straight line drawn backwards over an arrow selects it and ends where it
   expect(posted.at(-1)).toMatchObject({ parts: ['② Cart', '③ Rule'], place: [60, 130, 20, true] })
 })
 
+// Value: protects=a drag over a large diagram keeps up with the pointer (it took 0.6 s a move with ninety arrows), and is
+// right after the page scrolled under it; fails_when=the arrows are read again at every move, or are looked for where
+// they were when the drag began; no_claim=how long real diagrams take
+test('a drag reads the arrows once and finds them after a scroll', () => {
+  // Arrange
+  startOn(FLOWCHART)
+  const line = found('path[data-id="L_B_D_0"]')
+  const read = vi.spyOn(SVGElement.prototype as SVGPathElement, 'getPointAtLength')
+  const holder = found('.diagram')
+  mouse('mousedown', 300, 190, holder, 1)
+  mouse('mousemove', 310, 200, holder, 1)
+  const once = read.mock.calls.length
+
+  // Act: the drawing moves 100 px to the right, and the drag goes over the place the arrow has now
+  found('svg').setAttribute('data-box', '100,0,0,0')
+  mouse('mousemove', 205, 210, holder, 1)
+  mouse('mouseup', 205, 210, holder)
+  vi.runAllTimers()
+
+  // Assert
+  expect(line.classList.contains('dw-untouched')).toBe(false)
+  expect(posted.at(-1)).toMatchObject({ arrows: ['② Cart → ④ Log file'] })
+  expect([once > 0, read.mock.calls.length - once]).toEqual([true, 0])
+})
+
 // Value: protects=sequence diagrams, whose messages mermaid draws as loose texts and lines; fails_when=a message is
 // told without who sends it to whom, or a note under the drag is left out
 test('a drag over a message of a sequence diagram names who sends it to whom', () => {
@@ -380,6 +405,23 @@ test('a drag over a part without a name selects nothing', () => {
   // Assert
   expect(posted).toEqual([{ type: 'selection', text: '' }])
   expect(document.querySelector('.dw-area, .dw-untouched')).toBeNull()
+})
+
+// Value: protects=a selection dragged to another app can still be asked about; fails_when=the page waits for a release
+// that the system took
+test('a text that was dragged away and is still selected is told again', () => {
+  // Arrange
+  startOn('<p id="p">割引を部分適用した関数。</p>')
+  selectIn(found('#p'), '部分適用')
+  posted = []
+
+  // Act
+  mouse('mousedown', 60, 70, found('#p'), 1)
+  dispatchEvent(new Event('dragend'))
+  vi.runAllTimers()
+
+  // Assert
+  expect(posted).toMatchObject([{ kind: null }, { kind: 'text', text: '部分適用' }])
 })
 
 // Value: protects=the word a Control-click takes can be asked about: the menu takes the release of that click;
