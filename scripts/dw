@@ -4239,15 +4239,20 @@ arrange_screen() {
   if [ -n "$right" ] && on_another_desktop "$right"; then
     die "$right is on another desktop than $left: the two cannot stand side by side. Open both on one desktop, or show one with --full"
   fi
-  if [ -n "$ACT_EXPLAINER" ]; then
-    cmd_stage "$left" "$ACT_EXPLAINER" >/dev/null
-    cmd_explain --show >/dev/null || die "the Explainer could not be asked to the front"
-  else
-    # Two w-IDs, or one: split on purpose
-    # shellcheck disable=SC2086
-    tile_windows $ACT_WINDOWS
-  fi
   for ((try = 0; try < 8; try++)); do
+    # Placed once more when a window has another size: with the bar out of Default Layout nothing looked at it yet, and
+    # PhpStorm drops a resize right after a move
+    if [ "$try" = 0 ] || { [ "$try" -le 2 ] && [ "$(jq -r .misplaced <<< "$seen")" = true ]; }; then
+      ACT_FRAMES=""
+      if [ -n "$ACT_EXPLAINER" ]; then
+        cmd_stage "$left" "$ACT_EXPLAINER" >/dev/null
+        cmd_explain --show >/dev/null || die "the Explainer could not be asked to the front"
+      else
+        # Two w-IDs, or one: split on purpose
+        # shellcheck disable=SC2086
+        tile_windows $ACT_WINDOWS
+      fi
+    fi
     yield_to_user
     seen=$(act_screen_seen) || die "the HUD's program could not say what lies over the windows"
     # Another window of the same app gets one try: what stays over it then is its own dialog, and a note
@@ -4275,7 +4280,7 @@ arrange_screen() {
 
 # What the user sees of the windows in ACT_FRAMES, as one JSON object. wrong: what is not as asked, that is a window on
 # another desktop, one out of its place, or one under an ordinary window of another app, under the Explainer or for the
-# most part under another window of its own app. raise:
+# most part under another window of its own app. misplaced: whether one is out of its place. raise:
 # the w-IDs, or explainer, to bring forward for it. notes: what the agent has to know all the same,
 # that is a dialog of the same app over it, or a window that floats above every other one (a video in a small window).
 # What floats of the HUD (its bar, Mirror and Notes) is the user's and counts for nothing. Fails when the HUD's program does not answer.
@@ -4295,19 +4300,20 @@ act_screen_seen() {
       | [$window.over[]? | select(.pid != $hud or .layer == 0)
           | . + {own: (.pid == $window.pid and .share < 50), name: (if .pid == $hud then "the Explainer" else "\(.app) \(.id)" end)}] as $over
       | [$over[] | select(.layer == 0 and (.own | not)).name] as $under
-      | {id: $asked.id, raise: ($window.onScreen != true or any($over[]; .layer == 0)),
+      | ($window.onScreen == true and (($window.x - $x | fabs) > 2 or ($window.y - $y | fabs) > 2
+          or ($window.width - $width | fabs) > 12 or ($window.height - $height | fabs) > 24)) as $misplaced
+      | {id: $asked.id, misplaced: $misplaced, raise: ($window.onScreen != true or any($over[]; .layer == 0)),
          wrong: (if $window.onScreen != true then "\($name) did not come to its place on this desktop"
-           elif ($window.x - $x | fabs) > 2 or ($window.y - $y | fabs) > 2 or ($window.width - $width | fabs) > 12
-             or ($window.height - $height | fabs) > 24
+           elif $misplaced
            then "\($name) is \($window.width | floor)x\($window.height | floor) at \($window.x | floor),\($window.y | floor), not \($width)x\($height) at \($x),\($y): the app did not take that place and size"
            elif $under != [] then "\($under | join(", ")) lies over \($name)" else null end),
          notes: [$over[] | select(.own or .layer > 0) | "note: \(.name) lies over \(.share)% of \($name) and stays there"]})
-    | {wrong: map(.wrong | values), raise: map(select(.raise).id), notes: map(.notes[])}' <<< "$frame"
+    | {wrong: map(.wrong | values), misplaced: any(.[]; .misplaced), raise: map(select(.raise).id), notes: map(.notes[])}' <<< "$frame"
 }
 
 # One line for each window that shows something else than when the card came: the user looked at another tab or file in
 # it, and the agent's first action would go there. Compared without what a title changes by itself: a count of unread
-# messages, Terminal's size in characters, a mark in front, the app's name at the end. A title from before that was an
+# messages, Terminal's program and size, a mark in front, the app's name at the end. A title from before that was an
 # address or a word for loading says nothing about the page. Fails when a window is closed. Called by arrange_screen
 act_titles() {
   local now
@@ -4315,7 +4321,8 @@ act_titles() {
   jq -nr --argjson before "$ACT_BEFORE" --argjson now "$now" '
     # One that is empty has no first part
     def before($end): (. / $end | .[0]) // "";
-    def plain($app): before(" - \($app)") | before(" — \($app)")
+    # Terminal names the running program after the folder: it ends and changes while the card is open
+    def plain($app): before(" - \($app)") | before(" — \($app)") | (if $app == "Terminal" then before(" — ") else . end)
       | gsub("[(][0-9][0-9,.]*[+]?[)]"; "") | gsub("[0-9]+ ?[×✕] ?[0-9]+"; "")
       | gsub("[0-9]+[+]? (new|unread) (item|message|notification)s?|(新着|未読) ?[0-9]+ ?件"; ""; "i")
       # A mark in front, and a dash or a bar that stands alone once the count beside it is gone

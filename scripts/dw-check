@@ -8968,8 +8968,9 @@ for target in "$@"; do
     w-*) jq -c --arg id "$target" 'def meet($a; $b): $a.x < $b.x + $b.width and $b.x < $a.x + $a.width;
       (map(.id) | index($id)) as $at | .[$at] as $w | {id: $id, onScreen: $w.visible, pid: $w.pid} + $w.bounds
       + {over: [.[:$at][] | select(.visible and meet(.bounds; $w.bounds)) | {id, app: .app_name, pid, layer: (.layer // 0), share: (.share // 40)}]}' windows.json ;;
-    # The Explainer is in sight once the HUD was asked for the frame and for the panel
-    *) if [ "$(cat explain/visibility-request 2>/dev/null)" = show ] && [ -f place.json ]; then
+    # The Explainer is in sight once the HUD was asked for the panel, at the frame it was asked for (from the bottom left)
+    *) if [ "$(cat explain/visibility-request 2>/dev/null)" = show ] && jq -e --arg id "$target" \
+         '(.explain | [.[0], 1117 - .[1] - .[3], .[2], .[3]] | join(",")) == ($id | split(":")[1])' place.json > /dev/null 2>&1; then
          jq -cn --arg id "$target" '($id | split(":")[1] | split(",") | map(tonumber)) as [$x, $y, $w, $h]
            | {id: $id, onScreen: true, pid: ($id | split(":")[0] | tonumber), x: $x, y: $y, width: $w, height: $h, over: []}'
        else jq -cn --arg id "$target" '{id: $id, onScreen: false}'; fi ;;
@@ -9165,6 +9166,21 @@ for trouble in closed wide covered hidden late; do
   else fail "dw act, $trouble (exit $code): $(tr '\n' ';' < "$screen_home/moves" 2>/dev/null) / $out"; fi
 done
 
+# Value: protects=issue 244: with the Status bar out of Default Layout a window that drops its first resize gets another;
+#   fails_when=dw act looks eight times at a window it asked once, and ends the demonstration; why_new=dw layout never
+#   looked there; seam=the first resize is dropped, as PhpStorm drops one right after a move; no_claim=how often it does
+screen_windows
+mv "$screen_home/layout.json" "$screen_home/layout.kept"
+screen_ask "注文を見せます" --full w-1
+printf '#!/bin/bash\n[ "$1" = resize-window ] && [ ! -e dropped ] || exit 0\ntouch dropped\njq -c '"'"'map(if .id == "w-1" then .bounds.width = 900 else . end)'"'"' windows.json > drop && mv drop windows.json\n' > "$screen_home/on-move"; chmod +x "$screen_home/on-move"
+# Act
+screen_press
+rm -f "$screen_home/on-move" "$screen_home/dropped"; mv "$screen_home/layout.kept" "$screen_home/layout.json"
+# Assert
+if [ "$code" = 0 ] && [ "$(screen_now | cut -d ';' -f 1)" = "w-1 0,33 1728x1084" ]; then
+  pass "dw act places a window again that dropped its first resize, also with the Status bar out of Default Layout"
+else fail "dw act on a window that drops a resize (exit $code): $(screen_now) / $out"; fi
+
 # Value: protects=issue 244: Stop and typing while the windows move end dw act there, with their own status;
 #   fails_when=dw act goes on to the next window, or ends with 1 as for a window that refused; why_new=dw act moved
 #   nothing; seam=the stop and typing files, as the HUD writes them; no_claim=the button
@@ -9241,7 +9257,8 @@ told|PhpStorm|acme – Order.php|acme – Cart.php
 quiet|Google Chrome|(3) Inbox - me - Google Chrome|(1,204) Inbox - me - Google Chrome
 quiet|Google Chrome|localhost:3000/orders|Orders | Acme
 quiet|Google Chrome||Orders
-quiet|Terminal|acme — -zsh — 80×24|acme — -zsh — 212×61
+quiet|Terminal|acme — pnpm — 80×24|acme — -zsh — 212×61
+told|Terminal|acme — -zsh — 80×24|shop — -zsh — 80×24
 quiet|Code|● Order.php|Order.php
 quiet|Slack|general - Acme - Slack|* general - Acme - 3 new items - Slack
 TITLES
@@ -22593,7 +22610,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/gui-lock "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -23112,7 +23129,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/DimmingRules.swift hud/EnterNextRules.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation

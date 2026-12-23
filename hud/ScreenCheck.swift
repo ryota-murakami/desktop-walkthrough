@@ -128,7 +128,8 @@ private func stands(_ frame: CGRect, at place: CGRect) -> Bool {
 }
 
 /// `StatusHUD --leave-full-screen <w-ID> <pid>`: take that window of the app out of full screen and wait until it stands
-/// on a desktop again. Prints `left` when it did. Exit 0 also when it was not in full screen, 1 when it stays.
+/// on a desktop again. Prints `left` when it did. Exit 1 when it stays in full screen, else 0: also for an app that does
+/// not answer, whose window `dw act` then finds out of its place.
 ///
 /// Why it exists: a window in full screen fills a Space of its own and takes no frame, and agent-desktop has no command
 /// for it. The user may have watched something in the very window the demonstration needs. Called by `dw act` right
@@ -138,14 +139,14 @@ func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 2)
     let frame = { windowsOnScreen().first { $0.number == number }?.frame }
-    guard let before = frame() else { return 1 }
+    guard let before = frame() else { return 0 }
     func read(_ attribute: String) -> AnyObject? {
         var value: AnyObject?
         return AXUIElementCopyAttributeValue(app, attribute as CFString, &value) == .success ? value : nil
     }
     // By its frame. For an app that gives another one than the window server: the window that has the focus
     guard let window = (read(kAXWindowsAttribute) as? [AXUIElement])?.first(where: { axFrame($0).map { stands($0, at: before) } == true })
-        ?? read(kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return 1 }
+        ?? read(kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return 0 }
     func isFullScreen() -> Bool {
         var state: AnyObject?
         // An app that does not know the attribute has no window in full screen

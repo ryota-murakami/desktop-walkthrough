@@ -336,7 +336,7 @@
     "id": "act-names-the-screen",
     "prompt": "You prepared the next demonstration in silence for four minutes: you fill in the form in the browser window w-7 while its code in the editor window w-12 stands beside it. When you last ran `$DW windows`, both were in view. The bar already says what comes. Write the commands from here up to and including the first Caption, which goes beside the text field at 210,350,240,26.",
     "must": [
-      "\\$DW act (?!--end)[^\\n]*(?:--left [\"']?w-7[\"']? --right [\"']?w-12|--right [\"']?w-12[\"']? --left [\"']?w-7|--left [\"']?w-12[\"']? --right [\"']?w-7|--right [\"']?w-7[\"']? --left [\"']?w-12)\\b",
+      "\\$DW act (?!--end)[^\\n]*(?:--left [\"']?w-7[\"']? --right [\"']?w-12|--right [\"']?w-12[\"']? --left [\"']?w-7)\\b",
       "say --near 210,350,240,26 "
     ],
     "order": [
