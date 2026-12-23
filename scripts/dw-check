@@ -21284,7 +21284,7 @@ pitfalls_held_by_lint() {
 
 # Value: protects=issue 84: scripts/check fails when a row of references/pitfalls.md does not name what holds it: an
 #   empty Held by cell, one still pending, a name that is no check (a test id no suite has, a sentence no case of
-#   scripts/dw-check passes with, a title no spec has, a question tasks.json does not ask), each said with its row; a
+#   scripts/dw-check or scripts/handout-check passes with, a title no spec has, a question tasks.json does not ask), each said with its row; a
 #   table whose every row names real checks of each kind (a sentence of a pass line with a variable among them), or
 #   says why none can, passes;
 #   fails_when=pitfalls_held_by passes an empty or pending cell, or looks a name up nowhere (every name passes), or
@@ -21304,7 +21304,7 @@ cat > "$scratch/pitfalls/held.md" <<'EOF'
 | What happened | Cause | Rule | Held by |
 | --- | --- | --- | --- |
 | A modifier stayed set | An event with the flag alone | `dw ad` releases it | U318; P14; dw-check: "dw ad releases the modifiers after an action that names them and after a batch, also when it failed, and not after another action" |
-| dw front took another window | A window on this desktop | `git show <c>:<p> \| cmp - <p>` | dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait |
+| dw front took another window | A window on this desktop | `git show <c>:<p> \| cmp - <p>` | dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait; handout-check: "a volume that stops answering mid-write: the run ends 6 s after dw, naming the folder that may remain" |
 | The bar showed Read for minutes | Every tool call replaced the line | a tool call leaves status.txt | spec: "a tool call leaves status.txt byte for byte and still writes tool-at" |
 | A label was cut | One line of 360 pt | Narration on the HUD | none: dw writes no label, so no check of dw can see it |
 EOF
@@ -21320,7 +21320,7 @@ cat > "$scratch/pitfalls/unknown.md" <<'EOF'
 
 | What happened | Cause | Rule | Held by |
 | --- | --- | --- | --- |
-| A row with a lost name | A case was renamed | Name the new one | U318; W99999; dw-check: "no case passes with this"; spec: "no test has this title"; skill-eval: no-such-question |
+| A row with a lost name | A case was renamed | Name the new one | U318; W99999; dw-check: "no case passes with this"; handout-check: "dw front brings a window on this desktop to the front"; spec: "no test has this title"; skill-eval: no-such-question |
 EOF
 cat > "$scratch/pitfalls/pending.md" <<'EOF'
 ## Pending
@@ -21342,6 +21342,7 @@ $held_hint
 exit 1" ] \
   && [ "$unknown_lint" = "$unknown_row: no case of hud-tests/ has the id W99999
 $unknown_row: no pass line of scripts/dw-check prints \"no case passes with this\"
+$unknown_row: no pass line of scripts/handout-check prints \"dw front brings a window on this desktop to the front\"
 $unknown_row: no test of hooks/ or packages/ has the title \"no test has this title\"
 $unknown_row: fixtures/skill-evals/tasks.json has no question no-such-question
 $held_hint
@@ -21365,6 +21366,7 @@ fi
 # Arrange
 mkdir -p "$scratch/held-root/scripts" "$scratch/held-root/hooks" "$scratch/held-root/fixtures/skill-evals" "$scratch/held-root/references"
 # A pass in command position is a case; one inside quotes (a fixture's line) or a heredoc's body is not
+: > "$scratch/held-root/scripts/handout-check"
 cat > "$scratch/held-root/scripts/dw-check" <<'EOF'
 pass "a real case"
 printf 'pass "a fixture line"\n' > elsewhere
@@ -21424,6 +21426,7 @@ fi
 #   no_claim=a backslash before a character other than a quote or a backslash
 # Arrange
 mkdir -p "$scratch/held-quotes/scripts" "$scratch/held-quotes/hooks" "$scratch/held-quotes/fixtures/skill-evals" "$scratch/held-quotes/references"
+: > "$scratch/held-quotes/scripts/handout-check"
 cat > "$scratch/held-quotes/scripts/dw-check" <<'EOF'
 pass "a case that says \"no\""
 EOF
