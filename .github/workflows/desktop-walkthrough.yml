@@ -162,11 +162,11 @@ jobs:
       # app in front, a key posted with a modifier's flag alone without and with StatusHUD --release-modifiers, the HUD's own
       # release, Esc, a draft left, and a drag of the bar that rests before the release (#75); the box's own keys and, where
       # the runner has it, the Japanese input method (issue 98); then how long a key takes there. It posts events to the
-      # whole screen session, so it runs on runners, never in scripts/check. The job xcode-27 takes the same steps: it has
-      # no matrix, so matrix.part is no 1 there either. They run after a failed step too
+      # whole screen session, so it runs on runners, never in scripts/check. The job xcode-27 takes the same steps. They run
+      # after a failed step too
       - &mirror-pointer-check
         name: The Mirror's pointer check
-        if: matrix.part != 1 && !cancelled()
+        if: matrix.part == 2 && !cancelled()
         run: scripts/hud-mirror-pointer-check --captures
 
       # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
@@ -175,13 +175,13 @@ jobs:
       # of the three runs are within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
       - &typing-bench
         name: The Input box's typing bench
-        if: matrix.part != 1 && !cancelled()
+        if: matrix.part == 2 && !cancelled()
         run: scripts/hud-typing-bench --keys 30 --check --idle-only
 
       # The check keeps its scratch folder with --captures and names it: its log and pictures go with the runner
       - &mirror-pointer-log
         name: The Mirror pointer check's log and pictures
-        if: matrix.part != 1 && always()
+        if: matrix.part == 2 && always()
         run: |
           mkdir -p "$RUNNER_TEMP/mirror-pointer"
           for folder in "$(dirname "$(mktemp -u)")"/tmp.*; do
@@ -194,15 +194,18 @@ jobs:
 
       - &mirror-pointer-artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.part != 1 && always()
+        if: matrix.part == 2 && always()
         with:
           name: mirror-pointer-${{ github.job }}
           path: ${{ runner.temp }}/mirror-pointer
           if-no-files-found: warn
 
-  # The same on macOS 27, whose runner label is xcode-27
+  # The Mirror's steps of part 2 on macOS 27 too, whose runner label is xcode-27
   xcode-27:
     name: The Mirror under a real pointer (xcode-27)
+    strategy:
+      matrix:
+        part: [2]
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
