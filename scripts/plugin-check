@@ -369,53 +369,6 @@ else
   fail "plugin-version without an answer$endless; with DW_PLUGIN_WAIT=5m (exit $code), main at $(main_version): $out"
 fi
 
-# == README.md's Install: the line that turns auto-update on
-
-install=$(awk '/^## Install/ { section = 1; next } section && /^## / { exit } section && /^```sh/ { block = 1; next } block && /^```/ { exit } block' README.md)
-settings="$scratch/settings-home/.claude/settings.json"
-# Run that line in SHELL with a settings file that holds TEXT (none without TEXT). Prints whether it ended with 0, what
-# auto-update is then, whether the file is as before, and whether a file was left behind. The file that was there has a
-# second name: written into in place, it would be half written for a moment, and an interrupt would leave it so
-settings_line() {
-  local before="$scratch/settings-home/before" witness="$scratch/settings-home/witness" ended=0
-  rm -rf "$scratch/settings-home" && mkdir -p "${settings%/*}"
-  if [ "$#" = 2 ]; then
-    printf '%s\n' "$2" > "$settings" && chmod 600 "$settings" && cp "$settings" "$before" && ln "$settings" "$witness"
-  fi
-  env -i PATH="$PATH" HOME="$scratch/settings-home" TERM=dumb "$1" -c "$(tail -n 1 <<< "$install")" > /dev/null 2>&1 || ended=1
-  printf '%s %s %s %s' "$ended" "$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$settings" 2>/dev/null)" \
-    "$(cmp -s "$settings" "$before" && echo same || echo changed)" "$(ls "${settings%/*}" | paste -sd, -)"
-  [ "$#" = 1 ] || cmp -s "$witness" "$before" || printf ' written in place'
-}
-
-# Value: protects=issue 223: the last line of README.md's Install turns auto-update on in the shell Terminal opens (fish)
-#   and in zsh and bash, and ends with 0 only then; the settings file is replaced whole or not at all;
-#   fails_when=it ends with 0 when jq cannot read the file, there is none, or GitHub's marketplace is not in it (its
-#   install failed, over one that reads a folder for example), so nothing arrives without a word; the file is written in place, loses its other settings or a file
-#   is left beside it; or a shell of the three cannot run it;
-#   why_new=the Install below runs both commands in bash, where each works; seam=settings files of the case's own in a
-#   scratch home; no_claim=what Claude Code does with the setting, and a shell that is not on this machine
-registered='{"model": "haiku", "extraKnownMarketplaces": {"desktop-walkthrough": {"source": {"source": "git"}}}}'
-line_failures=""
-for shell in bash zsh fish; do
-  command -v "$shell" >/dev/null 2>&1 || continue
-  turned_on=$(settings_line "$shell" "$registered")
-  kept="$(jq -r .model "$settings" 2>/dev/null) $(perl -e 'printf "%o", (stat shift)[2] & 07777' "$settings")"
-  unreadable=$(settings_line "$shell" "// a comment
-$registered")
-  not_installed=$(settings_line "$shell" '{"model": "haiku"}')
-  reads_a_folder=$(settings_line "$shell" '{"extraKnownMarketplaces": {"desktop-walkthrough": {"source": {"source": "directory"}}}}')
-  no_file=$(settings_line "$shell")
-  [ "$turned_on" = "0 true changed settings.json" ] && [ "$kept" = "haiku 600" ] && [ "$unreadable" = "1  same settings.json" ] &&
-    [ "$not_installed" = "1 null same settings.json" ] && [ "$reads_a_folder" = "$not_installed" ] && [ "$no_file" = "1  changed " ] ||
-    line_failures="$line_failures / $shell: turned on '$turned_on' and kept '$kept', a file jq cannot read '$unreadable', no marketplace '$not_installed', one that reads a folder '$reads_a_folder', no file '$no_file'"
-done
-if [ -z "$line_failures" ]; then
-  pass "README.md's settings line turns auto-update on, or fails and leaves the settings as they were"
-else
-  fail "README.md's settings line$line_failures"
-fi
-
 # == the installed plugin
 
 # The last line and the exit status of the run
@@ -548,18 +501,25 @@ holds_main() {
     diff -r --exclude=.in_use --exclude=.orphaned_at "$scratch/main" "$1" > /dev/null
 }
 
-# Value: protects=issue 223: the commands of README.md's Install put the plugin into Claude Code's own folder: one
-#   enabled entry, read from no checkout, with auto-update on, and the folder holds what main holds;
-#   fails_when=the commands register a folder (readFromFolder), leave two enabled entries or none, or leave auto-update
-#   off; seam=a bare repository behind GitHub's URL; no_claim=GitHub's answer over HTTPS (a run on the issue)
+# Value: protects=issue 223: the command of README.md's Install puts the plugin into Claude Code's own folder: one
+#   enabled entry, read from no checkout, and the folder holds what main holds. Auto-update is off then, as README.md
+#   says before it sends the reader to /plugin;
+#   fails_when=the command registers a folder (readFromFolder), leaves two enabled entries or none, or Claude Code turns
+#   auto-update on by itself, so that README.md asks for a step nobody needs;
+#   seam=a bare repository behind GitHub's URL; no_claim=GitHub's answer over HTTPS (a run on the issue), and the
+#   Marketplaces tab of /plugin
+install=$(awk '/^## Install/ { section = 1; next } section && /^## / { exit } section && /^```sh/ { block = 1; next } block && /^```/ { exit } block' README.md)
 in_home bash -c "$install" > "$scratch/install.out" 2>&1
 entry=$(rows | jq -r '"\(.id) \(.enabled) \(.installPath) \(.readFromFolder)"')
 auto=$(jq -r '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate' "$home/.claude/settings.json" 2>/dev/null)
-if [ "$entry" = "desktop-walkthrough@desktop-walkthrough true $old null" ] && [ "$auto" = true ] && holds_main "$old"; then
-  pass "README.md's Install puts one enabled copy into Claude Code's folder, read from no checkout, with auto-update on"
+if [ "$entry" = "desktop-walkthrough@desktop-walkthrough true $old null" ] && [ "$auto" != true ] && holds_main "$old"; then
+  pass "README.md's Install puts one enabled copy into Claude Code's folder, read from no checkout, and leaves auto-update off"
 else
   fail "README.md's Install: auto-update '$auto', entries '$entry': $(tail -n 3 "$scratch/install.out" | tr '\n' ' ')"
 fi
+# What the Marketplaces tab of /plugin writes: a case below checks that a Fix keeps it
+jq '.extraKnownMarketplaces["desktop-walkthrough"].autoUpdate = true' "$home/.claude/settings.json" > "$scratch/auto.json" &&
+  cp "$scratch/auto.json" "$home/.claude/settings.json"
 
 # Value: protects=issue 223: another branch and an uncommitted edit in the checkout change nothing in a new session,
 #   also in one that starts inside the checkout: the skill, dw and the SessionStart hook are the installed version's;

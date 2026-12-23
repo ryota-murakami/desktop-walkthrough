@@ -6,16 +6,27 @@ Narrated macOS desktop walkthrough plugin for Claude Code that operates real app
 
 ## Install
 
-In Terminal, install the plugin from GitHub and turn on auto-update for its marketplace. If Claude Code reads the plugin from a folder now (`claude plugin list --json` prints `readFromFolder`), run `claude plugin marketplace remove desktop-walkthrough` first.
+In Terminal, install the plugin from GitHub. If Claude Code reads the plugin from a folder now (`claude plugin list --json` prints `readFromFolder`), run `claude plugin marketplace remove desktop-walkthrough` first.
 
 ```sh
 claude plugin install desktop-walkthrough --marketplace https://github.com/ryota-murakami/desktop-walkthrough.git
-bash -c 's=~/.claude/settings.json; m=".extraKnownMarketplaces[\"desktop-walkthrough\"]"; cp -p "$s" "$s.new" && jq -e "select($m.source.source == \"git\") | $m.autoUpdate = true" "$s" > "$s.new" && mv "$s.new" "$s" || { rm -f "$s.new"; echo "auto-update was not turned on" >&2; exit 1; }'
 ```
+
+Then turn on auto-update, which is off for a marketplace like this one: in a Claude Code session run `/plugin`, open the **Marketplaces** tab, select `desktop-walkthrough` and turn auto-update on.
 
 A new session runs the copy in `~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/<version>/`. An open one loads it at `/reload-plugins`. Run `/desktop-walkthrough:desktop-walkthrough` with the task.
 
 What is merged into `main` arrives under a new version. Merges that land close together can share one. `scripts/plugin-update` brings it at once, and auto-update within ten minutes of a session's first message. To try a branch or go back to an earlier version, see [The Installed Plugin](CLAUDE.md#the-installed-plugin).
+
+## Change it while you use it
+
+A small change, such as a line of a guide in `references/`, reaches the session you are in:
+
+1. Merge it into `main`. The workflow `plugin-version` raises the version.
+2. Run `scripts/plugin-update`. It waits for that version and ends once Claude Code has it.
+3. Type `/reload-plugins` in the session. In a walkthrough, the plugin hands Claude the rules of the new version.
+
+A change to the HUD itself shows at the next `dw go`.
 
 ## Usage
 
