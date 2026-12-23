@@ -88,7 +88,7 @@ final class SettingsStore {
         Setting(id: "explain.dimming", section: "explain", title: "カードやメモの説明中、ほかを暗くする", symbol: "circle.dashed.inset.filled",
                 kind: .toggle, defaultValue: 1, short: "説明中の暗さ"),
         Setting(id: "explain.dimmingDepth", section: "explain", title: "暗さ", symbol: "circle.lefthalf.filled",
-                kind: .slider(min: 0.2, max: 0.8, step: 0.05), defaultValue: 0.55, short: "暗さ"),
+                kind: .slider(min: 0.2, max: 0.8, step: 0.05), defaultValue: 0.55, short: "暗さ", requires: "explain.dimming"),
         Setting(id: "explain.reset", section: "explain", title: "位置とサイズ", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "解説を初期位置へ"),
         Setting(id: "reading.marks", section: "reading", title: "読んだ印と、読んでいる場所の枠", symbol: "checkmark.circle",
