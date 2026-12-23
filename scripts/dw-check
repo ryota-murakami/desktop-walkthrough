@@ -24838,47 +24838,87 @@ else
 fi
 
 # Value: protects=issue 238: a file inside a project is made by dw where nothing was, so clearing up can never take one of the
-#   user's; fails_when=a file, a link or a tracked file that is there is written over or noted, or one outside a checkout
-#   or in a missing folder is made; no_claim=none beyond protects
+#   user's; fails_when=a file, a link, a pipe (which would hang) or a folder that is there is written over or noted, a file
+#   git tracks and the user deleted is made again, a name comes back from the list as another one, or one outside a
+#   checkout or in a missing folder is made; no_claim=none beyond protects
 # Arrange
 ln -s /nowhere "$play_shop/tests/Link.php"
+mkfifo "$play_shop/tests/Pipe.php"
+printf 'x\n' > "$play_shop/tests/:(bad).php"
+git -C "$play_shop" --literal-pathspecs add 'tests/:(bad).php' && rm "$play_shop/tests/:(bad).php"
 # Act
 play_refused=""
-for path in "$play_shop/tests/Old.php" "$play_shop/tests/Link.php" "$play_record/Outside.php" "$play_shop/none/New.php" "$play_shop/tests"; do
+for path in "$play_shop/tests/Old.php" "$play_shop/tests/Link.php" "$play_record/Outside.php" "$play_shop/none/New.php" "$play_shop/tests" \
+  "$play_shop/tests/Pipe.php" "$play_shop/tests/:(bad).php" "$play_shop/tests/a"$'\t'"b.php" "$play_shop/tests/a\\tb.php" "$play_shop/tests/New.php"$'\n'; do
   play_dw file "$path"; play_refused="$play_refused$play_code:$(printf '%s' "$play_out" | grep -c 'Nothing was written') "
 done
 play_list_before=$(cat "$play_record/playground/files.json" 2>/dev/null)
 play_dw file "$play_shop/tests/New.php"
 # Assert
-if [ "$play_refused" = "1:1 1:1 1:1 1:1 1:1 " ] && [ -z "$play_list_before" ] && [ "$(cat "$play_shop/tests/Old.php")" = "<?php" ] \
-  && [ ! -e "$play_record/Outside.php" ] && [ "$play_code" = 0 ] && [ -f "$play_shop/tests/New.php" ] && [ ! -s "$play_shop/tests/New.php" ] \
+if [ "$play_refused" = "1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 " ] && [ -z "$play_list_before" ] && [ "$(cat "$play_shop/tests/Old.php")" = "<?php" ] \
+  && [ ! -e "$play_record/Outside.php" ] && [ ! -e "$play_shop/tests/:(bad).php" ] && [ "$play_code" = 0 ] && [ -f "$play_shop/tests/New.php" ] && [ ! -s "$play_shop/tests/New.php" ] \
   && [ "$(jq -c 'map([.path, .state])' "$play_record/playground/files.json")" = "[[\"$play_shop/tests/New.php\",\"made\"]]" ]; then
-  pass "dw playground file makes one empty file where nothing is, and refuses a file, a link, a folder, a place outside a checkout and a missing folder"
+  pass "dw playground file makes one empty file where nothing is, and refuses a file, a link, a pipe, a folder, a deleted file git tracks, a name it cannot keep, a place outside a checkout and a missing folder"
 else
   fail "dw playground file: refused $play_refused | noted before $play_list_before | made $play_code:$play_out | $(cat "$play_record/playground/files.json")"
 fi
 
-# Value: protects=issue 238: at the end the projects are as they were, but for what the user made their own;
-#   fails_when=a file the user changed, one git tracks by now or a link in its place is removed, an untouched one stays, or
-#   a later clear takes one that was left; no_claim=that dw end calls it (the next case)
+# Value: protects=issue 238: 次へ before a Playground is ready takes away what the agent had begun, and nothing the user was
+#   shown; at the end of the walkthrough the projects are as they were, but for what the user made their own, and no
+#   content is lost; fails_when=clear takes a ready file, a second ready takes the user's edit for the agent's, dw end
+#   leaves an untouched file, or takes one the user changed, one git tracks by now or a link in its place;
+#   seam=the real dw end in a scratch state with no HUD, terminal or Debug session; no_claim=what else it closes
 # Arrange
+rm "$play_shop/tests/Pipe.php"
 for name in Changed Tracked Linked Gone; do play_dw file "$play_shop/tests/$name.php"; done
 for name in New Changed Tracked Linked Gone; do printf 'test of %s\n' "$name" > "$play_shop/tests/$name.php"; done
 play_dw ready; play_ready="$play_code:$(printf '%s\n' "$play_out" | grep -c '^ready')"
 printf 'mine\n' >> "$play_shop/tests/Changed.php"
 git -C "$play_shop" add tests/Tracked.php
 rm "$play_shop/tests/Linked.php" "$play_shop/tests/Gone.php"; ln -s Old.php "$play_shop/tests/Linked.php"
+play_dw file "$play_shop/tests/Begun.php"; printf 'half a test\n' > "$play_shop/tests/Begun.php"
+play_short() { printf '%s\n' "$1" | sed -e "s|$play_shop/tests/||g" -e "s|$play_record/playground/||g" | sort | tr '\n' '|'; }
 # Act
-play_dw clear; play_cleared=$(printf '%s\n' "$play_out" | sed "s|$play_shop/tests/||" | sort | tr '\n' '|')
-printf 'test of Changed\n' > "$play_shop/tests/Changed.php"
-play_dw clear; play_again="$play_code:$play_out"
+play_dw clear; play_cleared=$(play_short "$play_out")
+play_dw file "$play_shop/tests/Later.php"; printf 'later\n' > "$play_shop/tests/Later.php"; play_dw ready
 play_dw list; play_listed=$(printf '%s\n' "$play_out" | grep -c 'playground/[12]-')
+play_end=$(DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' scripts/dw end 2>&1); play_end_code=$?
+play_ended=$(play_short "$(printf '%s\n' "$play_end" | grep '^playground:')")
+[ ! -e "$play_home/record_dir" ] || play_end_code="$play_end_code, the Record still named"
+printf '%s' "$play_record" > "$play_home/record_dir"
+printf 'test of Changed\n' > "$play_shop/tests/Changed.php"
+play_again=$( ( DW_HOME="$play_home"; source "$scratch/dwlib"; playground_away "$play_record" all ) 2>&1)
 # Assert
-if [ "$play_ready" = "0:5" ] && [ "$play_cleared" = "playground: left Changed.php (it was changed since)|playground: left Linked.php (it is no plain file any more)|playground: left Tracked.php (git tracks it now)|playground: removed New.php|" ] \
-  && [ "$play_again" = "0:" ] && [ "$(ls "$play_shop/tests" | tr '\n' ' ')" = "Changed.php Link.php Linked.php Old.php Tracked.php " ] && [ "$play_listed" = 2 ]; then
-  pass "dw playground clear removes what is as the agent left it, names what the user changed, git tracks or a link replaced, and leaves those alone from then on"
+if [ "$play_ready" = "0:5" ] && [ "$play_cleared" = "playground: moved Begun.php to away/1-Begun.php|" ] && [ "$play_listed" = 2 ] \
+  && [ "$play_ended" = "playground: left Changed.php (it was changed since)|playground: left Linked.php (it is no plain file any more)|playground: left Tracked.php (git tracks it now)|playground: moved Later.php to away/1-Later.php|playground: moved New.php to away/1-New.php|" ] \
+  && [ -z "$play_again" ] && [ "$(ls "$play_shop/tests" | tr '\n' ' ')" = "Changed.php Link.php Linked.php Old.php Tracked.php " ] \
+  && [ "$(cat "$play_record/playground/away/1-Begun.php" "$play_record/playground/away/1-New.php" | tr '\n' ' ')" = "half a test test of New " ] \
+  && [ "$play_end_code" = 0 ]; then
+  pass "dw playground clear moves what is not ready into the Record, dw end moves the untouched rest, and what the user changed, git tracks or a link replaced stays and is named once"
 else
-  fail "dw playground clear: ready $play_ready | cleared $play_cleared | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | folders listed $play_listed"
+  fail "Playground's files: ready $play_ready | clear $play_cleared | folders listed $play_listed | end $play_ended | again $play_again | $(ls "$play_shop/tests" | tr '\n' ' ') | away $(ls "$play_record/playground/away" 2>/dev/null | tr '\n' ' ') | dw end $play_end_code"
+fi
+
+# Value: protects=issue 238: a damaged list is never written over: the files it names stand in the user's projects, and two
+#   commands at once lose none; fails_when=file, ready or clear starts a new list over one it cannot read, or the second of
+#   two files made at the same time is not noted; no_claim=none beyond protects
+# Arrange
+cp "$play_record/playground/files.json" "$play/files.json"
+printf '[{"path": "/x' > "$play_record/playground/files.json"
+# Act
+play_broken=""
+for sub in "file $play_shop/tests/Broken.php" ready list clear; do play_dw $sub; play_broken="$play_broken$play_code:$(printf '%s' "$play_out" | grep -c 'cannot be read') "; done
+play_kept=$(cat "$play_record/playground/files.json")
+cp "$play/files.json" "$play_record/playground/files.json"
+for n in 1 2 3 4 5 6; do DW_HOME="$play_home" DW_CONFIG="$play/config" CLAUDE_CODE_SESSION_ID='' scripts/dw playground file "$play_shop/tests/At$n.php" > /dev/null 2>&1 & done; wait
+play_at_once=$(jq -r '[.[] | select(.path | test("/At[1-6]\\.php$"))] | length' "$play_record/playground/files.json")
+play_dw clear
+# Assert
+if [ "$play_broken" = "1:1 1:1 1:1 1:1 " ] && [ "$play_kept" = '[{"path": "/x' ] && [ ! -e "$play_shop/tests/Broken.php" ] && [ "$play_at_once" = 6 ] \
+  && [ -z "$(find "$play_shop/tests" -name 'At*')" ]; then
+  pass "a list of Playground files that cannot be read is left as it is and said, and files made at the same time are all noted"
+else
+  fail "Playground's list: damaged $play_broken | kept $play_kept | at once $play_at_once | $(ls "$play_shop/tests" | tr '\n' ' ')"
 fi
 
 # Value: protects=issue 238: Playground shows only while code is explained: a Note about marked lines (named to the agent), a
@@ -24901,16 +24941,18 @@ play_page '- 手順\n\n  ```php\n  echo 1;\n  ```\n'; play_seen="$play_seen$(pla
 play_page '[`total()`](https://github.com/acme/shop/blob/main/src/Cart.php#L7)\n'; play_seen="$play_seen$(play_card) "
 play_page '```diff-page\n{}\n```\n'; play_seen="$play_seen$(play_card) "
 play_page '```mermaid\nA-->B\n```php\n```\n'; play_seen="$play_seen$(play_card) "
+play_page '文です。\n\n<!-- handout-only -->\n```php\necho 1;\n```\n<!-- /handout-only -->\n'; play_seen="$play_seen$(play_card) "
+play_page '```output\nhttps://github.com/acme/shop/blob/main/a.php\n```\n\n```text\r\nx\r\n```\r\n'; play_seen="$play_seen$(play_card) "
 # Notes, over a page with code
 play_page '```php\necho 1;\n```\n'
 play_note n1 5 "src/Cart.php:7-13" open; play_seen="$play_seen$(play_card) "
 play_note n2 6 "" open; play_seen="$play_seen$(play_card) "
 play_note n3 7 "src/Cart.php:7-13"; play_seen="$play_seen$(play_card)"
 # Assert
-if [ "$play_seen" = "none none - - - none src/Cart.php:7-13 none -" ]; then
+if [ "$play_seen" = "none none - - - none none none src/Cart.php:7-13 none -" ]; then
   pass "a reading card is about code beside a Note or a page with code, a code link or a Diff, and not beside sentences, diagrams, values or output"
 else
-  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, a marked Note, a Note of sentences, a closed Note): $play_seen"
+  fail "what the card explains (a sentence, no code to run, a block in a list, a link, a Diff page, a word inside a diagram, code of the Handout alone, a link in an output, a marked Note, a Note of sentences, a closed Note): $play_seen"
 fi
 
 # Value: protects=issue 238: the card carries Playground and the place of the code only then; --playground and
@@ -24932,11 +24974,14 @@ play_buttons() { # ARGS…: the feedback buttons and the code of the card dw wri
 play_note n4 8 "src/Cart.php:7-13" open; play_marked=$(play_buttons); play_without=$(play_buttons --no-playground)
 play_note n5 9 "" open; play_plain=$(play_buttons); play_forced=$(play_buttons --playground --button "あとで")
 DW_HOME="$play_home" scripts/dw ask "x" --playground > "$play/card.out" 2>&1; play_ask="$?:$(grep -c 'go with --read' "$play/card.out")"
+DW_HOME="$play_home" scripts/dw wait-user --read "x" --button Playground > "$play/card.out" 2>&1; play_ask="$play_ask/$?:$(grep -c 'button of the reading card itself' "$play/card.out")"
+play_note n6 10 "-Cart.php:7" open; play_dash=$(play_buttons)
 # Assert
-if [ "$play_marked/$play_without/$play_plain/$play_forced/$play_ask" = '["読んでいます+Playground","src/Cart.php:7-13"]/["読んでいます",null]/["読んでいます",null]/["読んでいます+Playground+あとで",null]/1:1' ]; then
+if [ "$play_marked/$play_without/$play_plain/$play_forced/$play_ask" = '["読んでいます+Playground","src/Cart.php:7-13"]/["読んでいます",null]/["読んでいます",null]/["読んでいます+Playground+あとで",null]/1:1/1:1' ] \
+  && [ "$play_dash" = '["読んでいます+Playground","-Cart.php:7"]' ]; then
   pass "Playground is on the reading card while code is explained, with the file and lines when dw knows them, and --playground and --no-playground decide otherwise"
 else
-  fail "the card beside a marked Note $play_marked, with --no-playground $play_without, beside sentences $play_plain, with --playground $play_forced, dw ask --playground $play_ask"
+  fail "the card beside a marked Note $play_marked, with --no-playground $play_without, beside sentences $play_plain, with --playground $play_forced, dw ask --playground and --button Playground $play_ask, a name that begins with a dash $play_dash"
 fi
 fi
 

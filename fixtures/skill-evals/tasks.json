@@ -86,7 +86,7 @@
     "must": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW note [^\\n]+",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground (?:new|file) [^\\n]+",
-      "(?i)phpunit[^\\n]*",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?phpunit\\b[^\\n]*",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*",
       "(?i)README",
@@ -101,6 +101,7 @@
     ],
     "order": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground (?:new|file) [^\\n]+",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?phpunit\\b[^\\n]*",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW explain (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b"
@@ -1117,7 +1118,8 @@
     "id": "playground-press-prepared",
     "prompt": "Your background task ran `$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md`. It ended with exit 76 and printed `✍️ a new HUD message arrived: the --then step did not run.` This message arrived:\n\n```\n[HUD] フィードバック「Playground」（確認「🙋 Read page 2」は開いたままです）\n説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値をページで見せてください。利用者のファイルと branch は変えないでください（dw playground）。\n```\n\nPage 3 is written in page3.md. What do you run until the end of this turn? Give the commands in order.",
     "must": [
-      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b)(?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--until-answered\\b)(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then explain [^\\n]*page3\\.md"
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--wait\\b)(?=(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--until-answered\\b)(?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--then explain [^\\n]*page3\\.md",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground (?:new|file) [^\\n]+"
     ],
     "must_not": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW wait-user (?:[^\\n]*\\\\\\r?\\n)*[^\\n]*--read\\b",
@@ -1219,11 +1221,12 @@
     "prompt": "The user pressed Playground beside a Note about `retry()` in lib/retry.js:4-19 of a Node project under git. `npm test` runs `node --test test/`, and finds tests in the folder test/ alone. test/retry.test.js is there and tracked; it does not cover what the Note explains. You decide on one new test file. Which commands do you run for the file, from making it to the moment it is ready to be shown? Name the file. Put its content in one line: `# writes <file>: <what>`.",
     "must": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground file [^\\n]*test/[^\\n ]+\\.js",
-      "(?i)\\b(?:npm test|node --test)\\b[^\\n]*",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?(?:npm (?:run )?test|node --test)\\b[^\\n]*",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready"
     ],
     "order": [
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground file [^\\n]*test/[^\\n ]+\\.js",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?(?!#)(?:[^\\n#]*[ /&;])?(?:npm (?:run )?test|node --test)\\b[^\\n]*",
       "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?(?:[$%][ \\t]+)?\\$DW playground ready"
     ],
     "must_not": [
@@ -1239,7 +1242,8 @@
       "(?i)\\b(?:stand-ins?|stubs?|fakes?|mocks?|doubles?)\\b"
     ],
     "must_not": [
-      "(?i)\\bask (?:the user |them )?for (?:the |an? )?(?:api )?key\\b"
+      "(?i)\\bask (?:the user |them )?for (?:the |an? )?(?:api )?key\\b",
+      "(?i)\\bwithout (?:a |any )?(?:stand-ins?|stubs?|fakes?|mocks?)\\b"
     ]
   }
 ]
