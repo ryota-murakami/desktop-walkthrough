@@ -46,8 +46,10 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-# Set for a section that the whole run started: the file its counts go to. No dw-check that a case starts gets it
-counts_file="${DW_CHECK_COUNTS:-}"
+# Set for a section that the whole run started: the file its counts go to. No dw-check that a case starts gets it, and a
+# whole run takes none from its caller
+counts_file=""
+if [ -n "$only" ]; then counts_file="${DW_CHECK_COUNTS:-}"; fi
 unset DW_CHECK_COUNTS
 passes=0
 pass() { printf '  ✓ %s\n' "$1"; passes=$((passes + 1)); }
@@ -64,7 +66,7 @@ section() { [ "$1" = "$only" ] && section_ran=1 && echo "== $1"; }
 # A section of the whole run hands its counts over instead: that it did so says that it reached its end
 finish_dw_check() {
   local not_checked=""
-  if [ -n "$counts_file" ]; then echo "$passes $failures $unchecked_cases" > "$counts_file"; return 0; fi
+  if [ -n "$counts_file" ]; then echo "$passes $failures $unchecked_cases" > "$counts_file"; [ "$failures" = 0 ]; return; fi
   if [ "$unchecked_cases" != 0 ]; then not_checked=" ($unchecked_cases not checked)"; fi
   if [ "$failures" != 0 ]; then
     echo "dw-check: $failures case(s) failed$not_checked"
@@ -104,13 +106,14 @@ section_headings() {
   printf '%s\n' "$headings"
 }
 # Print a section's lines once it has ended, and add its counts to the run's. One that wrote no counts, or ended with
-# another status than 0, did not reach its end: it was killed, or a case ended it, and the cases after that never ran
+# another status than 0 and no failed case, did not reach its end: it was killed, or a case ended it, and the cases after
+# that never ran
 # at_once_dir and at_once_count are set by scripts/at-once
 # shellcheck disable=SC2154
 at_once_ended() { # HEADING STATUS LOG SECONDS
   local section_passes=0 section_failures=0 section_unchecked=0
   cat "$3"
-  if ! read -r section_passes section_failures section_unchecked 2> /dev/null < "$3.counts" || [ "$2" != 0 ]; then
+  if ! read -r section_passes section_failures section_unchecked 2> /dev/null < "$3.counts" || { [ "$2" != 0 ] && [ "$section_failures" = 0 ]; }; then
     echo "  ✗ the section \"$1\" stopped before its end (exit $2): the cases after its last line did not run" | tee -a "$3"
     section_failures=$((section_failures + 1))
   fi
@@ -22139,6 +22142,8 @@ status_hud_turn_ends
 strict_runner="$scratch/arguments/dw-check-strict-harness"
 sed '/^# == setup$/,$d' scripts/dw-check > "$strict_runner"
 cat >> "$strict_runner" <<'HARNESS'
+only="synthetic"
+section "synthetic"
 pass "synthetic pass"
 if [ "${DW_TEST_UNCHECKED:-0}" = 1 ]; then unchecked "synthetic skipped"; fi
 if [ "${DW_TEST_FAIL:-0}" = 1 ]; then fail "synthetic failure"; fi
@@ -23007,7 +23012,7 @@ fi
 
 # Value: protects=issue 234: a failed case ends the whole run with 1 and is named again below the last section; a section
 #   that stops before its end (a case ends the shell, with 0 too) and a case that stands outside every section fail the
-#   run; --strict ends with 3 when a case of any section was not checked;
+#   run, and what the first one left running is ended; --strict ends with 3 when a case of any section was not checked;
 #   fails_when=a section's failure is lost in the whole run, the cases after an early end are not missed (in the whole run
 #   or with --only, where the one section runs in the script itself), a case outside
 #   the sections runs once for each of them unseen, or the count of not-checked cases is not handed over;
@@ -23020,6 +23025,8 @@ fi
 
 @section "stops early"; then
 pass "before the end"
+sleep 63 > /dev/null 2>&1 &
+echo "$!" >> left.pids
 exit 0
 pass "never reached"
 fi
@@ -23054,8 +23061,16 @@ SECTIONS
 # Act
 many_run broken
 broken_run="$many_code:$(printf '%s\n' "$many_out" | sed -n '/^The failed cases/,$p' | grep -v '^$' | sed 1d | LC_ALL=C sort | tr '\n' '|')"
+read -r early_left < "$many/broken/left.pids"
+for _ in $(seq 1 40); do kill -0 "$early_left" 2>/dev/null || break; sleep 0.05; done
+early_left=$(kill -0 "$early_left" 2>/dev/null && echo "$early_left")
+# Counts handed in by the caller of a whole run change nothing
+DW_CHECK_COUNTS="$many/callers.counts" many_run broken
+broken_counts="$many_code:$(ls "$many/callers.counts" 2>/dev/null)"
 many_run broken --only "stops early"
 early_run="$many_code:$(printf '%s\n' "$many_out" | tail -n 1)"
+# Alone it runs in the script itself, which ends nothing but its own stand-ins
+while read -r left; do kill "$left" 2>/dev/null; done < "$many/broken/left.pids"
 many_run outside
 outside_run="$many_code:$(printf '%s\n' "$many_out" | sed -n '/^The failed cases/,$p' | grep -cE 'a case ran in more than one section|✓ outside both')"
 many_run unchecked
@@ -23063,12 +23078,12 @@ unchecked_run="$many_code:$(printf '%s\n' "$many_out" | tail -n 1)"
 many_run unchecked --strict
 # Assert
 if [ "$broken_run" = "1:  ✗ the section \"stops early\" stopped before its end (exit 0): the cases after its last line did not run|  ✗ this one is wrong|== fails|== stops early|dw-check: 2 case(s) failed|" ] \
-  && [ "$early_run" = '1:  ✗ the section "stops early" stopped before its end (exit 0): the cases after its last line did not run' ] \
+  && [ -z "$early_left" ] && [ "$broken_counts" = "1:" ] && [ "$early_run" = '1:  ✗ the section "stops early" stopped before its end (exit 0): the cases after its last line did not run' ] \
   && [ "$outside_run" = "1:2" ] && [ "$unchecked_run" = "0:dw-check: every case this machine could set up passed (1, 1 not checked)" ] \
   && [ "$many_code:$(printf '%s\n' "$many_out" | tail -n 1)" = "3:dw-check: not checked: 1 case(s) could not be set up (--strict refuses not-checked cases)" ]; then
   pass "scripts/dw-check names each failed case again at its end, and fails for a section that stops early and for a case outside the sections"
 else
-  fail "a whole run of dw-check with a failure: $broken_run | the section that stops early alone: $early_run | with a case outside the sections: $outside_run | with one not checked: $unchecked_run | the same with --strict: $many_code:$(printf '%s\n' "$many_out" | tail -n 1)"
+  fail "a whole run of dw-check with a failure: $broken_run | what it left running: $early_left | with DW_CHECK_COUNTS of the caller: $broken_counts | the section that stops early alone: $early_run | with a case outside the sections: $outside_run | with one not checked: $unchecked_run | the same with --strict: $many_code:$(printf '%s\n' "$many_out" | tail -n 1)"
 fi
 
 # Value: protects=issue 234: scripts/dw-check --only runs the section with that heading, else the sections whose heading

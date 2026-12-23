@@ -79,6 +79,9 @@ at_once_wait() { # [COUNT [NAME]]
       else
         wait "${at_once_pids[n]}"
         status=$?
+        # What it left running in its process group (a program that was killed ends nothing itself). A function has no
+        # group of its own
+        kill -TERM "-${at_once_pids[n]}" 2>/dev/null
         at_once_pids[n]=""
         at_once_ended "${at_once_names[n]}" "$status" "$at_once_dir/$n.log" "$((SECONDS - at_once_began[n]))"
         at_once_said=$SECONDS
