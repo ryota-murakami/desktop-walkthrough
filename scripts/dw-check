@@ -8865,10 +8865,11 @@ if [ "$1" = --leave-full-screen ]; then
   jq -c --arg id "$2" 'map(if .id == $id then del(.fills) else . end)' windows.json > left.part && mv left.part windows.json
   exit 0
 fi
-# Over every window but the one in front
+# Over every window but the one in front. A window of the app in front comes over that one too, and takes the keyboard
 if [ "$1" = --raise-window ]; then
   echo "$*" >> moves
-  jq -c --arg id "$2" '.[:1] + [.[1:][] | select(.id == $id)] + [.[1:][] | select(.id != $id)]' windows.json > raised.part && mv raised.part windows.json
+  jq -c --arg id "$2" '.[0] as $front | (.[] | select(.id == $id)) as $w | [.[] | select(.id != $id)] as $rest
+    | if $w.pid == $front.pid then [$w] + $rest | map(.is_focused = (.id == $id)) else $rest[:1] + [$w] + $rest[1:] end' windows.json > raised.part && mv raised.part windows.json
   exit 0
 fi
 if [ "$1" = --show-window ]; then
@@ -9041,6 +9042,15 @@ screen_press
 if [ "$code" = 0 ] && [ "$(screen_now)" = "w-1 0,60 864x1040;w-2 864,60 864x1040;w-3 500,100 900x700;" ] && [ "$(jq -r '.[] | select(.is_focused).id' "$screen_home/windows.json")" = w-1 ]; then
   pass "another window of the left window's app goes behind the right window, and the left one keeps the keyboard"
 else fail "dw act beside a second window of the left app (exit $code): $(screen_now) / $out"; fi
+# Both are windows of one process, which has a third one
+screen_windows
+jq -c 'map(if .id == "w-2" then .app_name = "Shop" | .pid = 11 else . end) + [{id: "w-3", app_name: "Shop", pid: 11, title: "Second", desk: 1, visible: false, is_focused: false, bounds: {x: 500, y: 100, width: 900, height: 700}}]' \
+  "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "注文を見せます" --left w-1 --right w-2
+screen_press
+if [ "$code" = 0 ] && [ "$(screen_now)" = "w-1 0,60 864x1040;w-2 864,60 864x1040;w-3 500,100 900x700;" ] && [ "$(jq -r '.[] | select(.is_focused).id' "$screen_home/windows.json")" = w-1 ]; then
+  pass "of two windows of one process the left one has the keyboard too"
+else fail "dw act on two windows of one process (exit $code): $(screen_now), keyboard $(jq -r '.[] | select(.is_focused).id' "$screen_home/windows.json") / $out"; fi
 
 # Value: protects=issue 244: one window over the whole width, and the screen left alone when the agent says why;
 #   fails_when=--full keeps the window's size, or --as-is asks for the windows or moves one; why_new=both are new;
@@ -9073,6 +9083,24 @@ done
 if [ "$explainer_said" = "0 w-1 0,60 864x1040 [864,17,864,1040] show;0 w-1 0,60 1296x1040 [1296,17,432,1040] show;" ] && [[ "$out" == *"the Explainer on the right"* ]]; then
   pass "dw act --right explainer puts the Explainer beside the window and in front, half the screen or the percent given"
 else fail "dw act with the Explainer: $explainer_said / $out"; fi
+
+# Value: protects=issue 244: the agent hears of what floats over its window and of the app's own dialog, and of nothing
+#   that is the user's HUD or a tooltip, while the Explainer or another app over it is wrong; fails_when=a video in a small
+#   window ends the demonstration or goes unsaid, or the bar, the Mirror or a tooltip is told at each start; why_new=every
+#   window over another one was another app's; seam=the answer of the HUD's program; no_claim=what macOS calls floating
+screen_seen() {
+  echo 500 > "$DW_HOME/hud.pid"; HUD_BIN="$scratch/seen-hud"; ACT_FRAMES="w-1 0 60 864 1040;"
+  printf '#!/bin/bash\necho '"'"'{"id":"w-1","onScreen":true,"pid":11,"x":0,"y":60,"width":864,"height":1040,"over":[%s]}'"'"'\n' "$1" > "$HUD_BIN"; chmod +x "$HUD_BIN"
+  act_screen_seen | jq -c '[.wrong, .notes]'
+}
+over() { printf '{"id":"w-%s","app":"%s","pid":%s,"layer":%s,"share":%s}' "$@"; }
+in_dw screen_seen "$(over 5 Player 80 3 12),$(over 6 Shop 11 0 30),$(over 7 Shop 11 0 1),$(over 8 StatusHUD 500 25 40),$(over 9 StatusHUD 500 3 50)"; told=$out
+in_dw screen_seen "$(over 8 StatusHUD 500 0 40),$(over 4 Video 80 0 3)"
+# Assert
+if [ "$told" = '[[],["note: Player w-5 lies over 12% of w-1 and stays there","note: Shop w-6 lies over 30% of w-1 and stays there"]]' ] \
+  && [ "$out" = '[["the Explainer, Video w-4 lies over w-1"],[]]' ]; then
+  pass "dw act tells a floating window and the app's own dialog as a note, leaves out the HUD and a tooltip, and refuses the Explainer or another app over the window"
+else fail "what lies over a window of dw act: $told / $out"; fi
 
 # Value: protects=issue 244: a screen that does not come ends the demonstration with its reason, and nothing acts after
 #   it; fails_when=dw act goes on beside a window that closed while the card was open, one that keeps another size, or an

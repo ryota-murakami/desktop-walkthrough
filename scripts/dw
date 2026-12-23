@@ -3777,14 +3777,17 @@ show_window() {
   "$HUD_BIN" --show-window "$(jq -r .pid <<< "$window")" "$(jq -r '.title // ""' <<< "$window")" >/dev/null 2>&1
 }
 
-# Put window w-N of ACT_NOW over the others and leave the keyboard with the window that has it. Bringing the
-# left one's app to the front brought all of its windows, and one of them may lie over the right one. Whether it helped
-# is act_screen_seen's to say. Called by arrange_screen
-raise_window() {
-  local window
+# Put window RIGHT of ACT_NOW over every other one but LEFT, which keeps the keyboard. Bringing the left one's app to the
+# front brought all of its windows, and one of them may lie over the right one. LEFT: its entry of ACT_NOW. Whether it
+# helped is act_screen_seen's to say. Called by arrange_screen
+raise_right() {
+  local window left="$2"
   window=$(jq -c --arg id "$1" '.[] | select(.id == $id)' <<< "$ACT_NOW")
   "$HUD_BIN" --raise-window "$1" "$(jq -r .pid <<< "$window")" "$(jq -r .title <<< "$window")" >/dev/null 2>&1
-  return 0
+  # A window of the app in front takes the keyboard with it. In one process the left one then comes over it alone
+  if [ "$(jq -r .pid <<< "$window")" = "$(jq -r .pid <<< "$left")" ]; then
+    show_window "$(jq -r .id <<< "$left")" "$left" || focus_by_id "$(jq -r .id <<< "$left")"
+  fi
 }
 
 cmd_front() {
@@ -4283,7 +4286,8 @@ arrange_screen() {
     "$HUD_BIN" --leave-full-screen "$id" "$(jq -r .pid <<< "$window")" >/dev/null ||
       die "$id stays in full screen"
   done
-  if [ -n "$right" ]; then raise_window "$right"; fi
+  # window is the left one's entry since the loop
+  if [ -n "$right" ]; then raise_right "$right" "$window"; fi
   # The left one took the user to its desktop. No command moves a window of an app to another one
   if [ -n "$right" ] && on_another_desktop "$right"; then
     die "$right is on another desktop than $left: the two cannot stand side by side. Open both on one desktop, or show one with --full"
@@ -4309,9 +4313,8 @@ arrange_screen() {
     # Something came over one of them, or the Explainer is not there yet: once more in the same order
     if [ "$(jq -r '.raise | length' <<< "$seen")" != 0 ]; then
       yield_to_user
-      # window is the left one's entry since the loop above
       show_window "$left" "$window" || focus_by_id "$left"
-      if [ -n "$right" ]; then raise_window "$right"; fi
+      if [ -n "$right" ]; then raise_right "$right" "$window"; fi
       if [ -n "$ACT_EXPLAINER" ]; then cmd_explain --show >/dev/null; fi
     fi
     sleep 0.25
@@ -4358,7 +4361,8 @@ act_screen_seen() {
            elif $misplaced
            then "\($name) is \($window.width | floor)x\($window.height | floor) at \($window.x | floor),\($window.y | floor), not \($width)x\($height) at \($x),\($y): the app did not take that place and size"
            elif $under != [] then "\($under | join(", ")) lies over \($name)" else null end),
-         notes: [$over[] | select(.own or .layer > 0) | "note: \(.name) lies over \(.share)% of \($name) and stays there"]})
+         # A tooltip or the address a page shows at its foot is no news
+         notes: [$over[] | select((.own and .share >= 5) or .layer > 0) | "note: \(.name) lies over \(.share)% of \($name) and stays there"]})
     | {wrong: map(.wrong | values), misplaced: any(.[]; .misplaced), raise: map(select(.raise).id), notes: map(.notes[])}' <<< "$frame"
 }
 
