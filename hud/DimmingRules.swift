@@ -68,26 +68,26 @@ struct DimmingPage {
     static let patience = 1.5
     /// The last card that was for a page; empty for none.
     private var card = ""
-    /// The Explainer's newest page while that card was open.
-    private var newest = 0
+    /// How many pages had come while that card was open.
+    private var arrivals = 0
     private var goneSince: TimeInterval?
 
     /// @param open - The open Prompt card's id, nil for none.
     /// @param isForPage - Whether `dw` wrote that this card is for the page.
-    /// @param newest - Number of the Explainer's newest page.
+    /// @param arrivals - How many pages have come so far ({@link Explainer.arrivals}).
     /// @param stepRuns - Whether the step 次へ started still runs. Asked only once the card is gone.
-    /// @returns The page that is explained: its card's id, with the page's number once it came after that card. A page that
+    /// @returns The page that is explained: its card's id, with the count of pages once one came after that card. A page that
     ///   came is a new explanation, also over an answer's Note that is still open. Nil for none.
-    mutating func look(card open: String?, isForPage: Bool, newest: Int, stepRuns: () -> Bool, now: TimeInterval) -> String? {
+    mutating func look(card open: String?, isForPage: Bool, arrivals: Int, stepRuns: () -> Bool, now: TimeInterval) -> String? {
         if let open {
-            (card, self.newest, goneSince) = (isForPage ? open : "", newest, nil)
-        } else if !card.isEmpty, newest == self.newest {
+            (card, self.arrivals, goneSince) = (isForPage ? open : "", arrivals, nil)
+        } else if !card.isEmpty, arrivals == self.arrivals {
             // No page yet in the place of the one that was read
             if goneSince == nil || stepRuns() { goneSince = now }
             if let goneSince, now - goneSince >= Self.patience { card = "" }
         }
         if card.isEmpty { return nil }
-        return newest == self.newest ? card : "\(card) \(newest)"
+        return arrivals == self.arrivals ? card : "\(card) \(arrivals)"
     }
 }
 

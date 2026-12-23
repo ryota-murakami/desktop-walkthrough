@@ -384,6 +384,7 @@ extension ActingCheck {
             _ = dimmingShows()
             // Act and assert
             panel.onMouseDown?()
+            dimming.hear(in: panel)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp, .scrollWheel] { dimming.hear(type, at: inPage) }
             let shows = dimmingShows()
             expect.equal([hud.askTucked, shows], [true, true], "the card behind the page, Dimming after a click and a scroll in it")
@@ -486,10 +487,17 @@ extension ActingCheck {
             pageCard("page-9"); look()
             // Assert
             expect.equal([shown] + seen.map { $0 == 1 }, [true, true, true, true, true, true], "dark: the card, 次へ, 1 s later, page 3, 40 s later, its card")
+            hud.answerAsk("ok"); look()
+            explainPage(3); look()
+            clock.now += 40; look()
+            expect.equal(seen.suffix(3).map { $0 == 1 }, [true, true, true], "dark: 次へ, page 3 rewritten in place, 40 s later")
+            Session.stop(true); hud.refresh(); Session.stop(false)
+            expect.equal(dimmingShows(), false, "Dimming after a Stop that was taken back, with no card")
+            pageCard("page-10")
+            _ = dimmingShows()
             hud.answerAsk("ok"); hud.refresh()
             clock.now += 1.6
             expect.equal(dimmingShows(), false, "次へ with no page to come: Dimming 1.6 s later")
-            try? FileManager.default.removeItem(atPath: "\(stateDir)/ask-answer.page-9")
         }
     }
 }

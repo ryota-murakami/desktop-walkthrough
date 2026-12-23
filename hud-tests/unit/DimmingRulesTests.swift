@@ -1,4 +1,4 @@
-// Unit tests of hud/DimmingRules.swift (U506 to U519, U560 to U565): what is explained, and when its bright place moves or goes.
+// Unit tests of hud/DimmingRules.swift (U506 to U519, U560 to U566): what is explained, and when its bright place moves or goes.
 import Foundation
 
 private let editor = DimmingWindow(number: 7, frame: NSRect(x: 100, y: 100, width: 800, height: 600))
@@ -306,19 +306,19 @@ func dimmingRuleTests(_ report: TestReport) {
 
     // Value: protects=between two pages the screen does not light up: the page stays lit from its card's 次へ to the next
     //   card, for as long as the agent writes; fails_when=the light goes with the card, or stays with no page to come;
-    //   seam=times and page numbers given by the test; no_claim=how it looks (the VM's video)
+    //   seam=times and the count of pages given by the test; no_claim=how it looks (the VM's video)
     report.test("U564", "a page stays lit after 次へ while the next page takes its place, and goes when none comes") { expect in
         // Arrange
         var page = DimmingPage(), steps = false
-        func look(_ card: String?, newest: Int, _ now: TimeInterval) -> String? { page.look(card: card, isForPage: true, newest: newest, stepRuns: { steps }, now: now) }
+        func look(_ card: String?, came: Int, _ now: TimeInterval) -> String? { page.look(card: card, isForPage: true, arrivals: came, stepRuns: { steps }, now: now) }
         // Act and assert
-        expect.equal([look("a", newest: 1, 0), look(nil, newest: 1, 10), look(nil, newest: 1, 11.4)], ["a", "a", "a"], "open, 次へ, 1.4 s later")
+        expect.equal([look("a", came: 1, 0), look(nil, came: 1, 10), look(nil, came: 1, 11.4)], ["a", "a", "a"], "open, 次へ, 1.4 s later")
         steps = true
-        expect.equal(look(nil, newest: 1, 14), "a", "its step still runs 4 s later")
+        expect.equal(look(nil, came: 1, 14), "a", "its step still runs 4 s later")
         steps = false
-        expect.equal([look(nil, newest: 1, 15), look(nil, newest: 2, 15.4), look(nil, newest: 2, 75)], ["a", "a 2", "a 2"], "the step ended, page 2 came, a minute later")
-        expect.equal(look("b", newest: 2, 76), "b", "the card for page 2")
-        expect.equal([look(nil, newest: 2, 80), look(nil, newest: 2, 81.6), look(nil, newest: 3, 90)], ["b", nil, nil], "次へ with no page to come: gone after 1.5 s, also when a page comes later")
+        expect.equal([look(nil, came: 1, 15), look(nil, came: 2, 15.4), look(nil, came: 2, 75)], ["a", "a 2", "a 2"], "the step ended, page 2 came, a minute later")
+        expect.equal(look("b", came: 2, 76), "b", "the card for page 2")
+        expect.equal([look(nil, came: 2, 80), look(nil, came: 2, 81.6), look(nil, came: 3, 90)], ["b", nil, nil], "次へ with no page to come: gone after 1.5 s, also when a page comes later")
     }
 
     // Value: protects=a card about something else ends the page's turn, and a page that came after an answer's Note is lit
@@ -332,11 +332,18 @@ func dimmingRuleTests(_ report: TestReport) {
             tracker.newest(of: DimmingRule.explanations(card: nil, note: ("3", lines.target), page: id.map { ($0, place) }, on: display))?.id
         }
         // Act and assert
-        let read = page.look(card: "a", isForPage: true, newest: 1, stepRuns: { false }, now: 0)
+        let read = page.look(card: "a", isForPage: true, arrivals: 1, stepRuns: { false }, now: 0)
         _ = tracker.newest(of: DimmingRule.explanations(card: nil, note: nil, page: read.map { ($0, place) }, on: display))
         expect.equal(newest(read), "note 3", "an answer's Note while page 1 is read")
-        expect.equal(newest(page.look(card: nil, isForPage: false, newest: 2, stepRuns: { false }, now: 5)), "page a 2", "page 2, the Note still open")
-        expect.equal(page.look(card: "question", isForPage: false, newest: 2, stepRuns: { false }, now: 6), nil, "a question")
-        expect.equal(page.look(card: nil, isForPage: false, newest: 2, stepRuns: { false }, now: 7), nil, "the question answered")
+        expect.equal(newest(page.look(card: nil, isForPage: false, arrivals: 2, stepRuns: { false }, now: 5)), "page a 2", "page 2, the Note still open")
+        expect.equal(page.look(card: "question", isForPage: false, arrivals: 2, stepRuns: { false }, now: 6), nil, "a question")
+        expect.equal(page.look(card: nil, isForPage: false, arrivals: 2, stepRuns: { false }, now: 7), nil, "the question answered")
+    }
+    // Value: protects=a card for the page waits on the page's Space and shows there, also while an answer's Note stays open on
+    //   another one; fails_when=the Note takes the card along: the page comes in front with no card beside it, and nothing is
+    //   dark; no_claim=the Spaces themselves
+    report.test("U566", "a card for the page goes with the page, also while a Note is open") { expect in
+        expect.equal(AskStageRule.stage(noteOpen: true, pageOpen: true, isForPage: true), .page, "a Note and a page open")
+        expect.equal(AskStageRule.stage(noteOpen: true, pageOpen: false, isForPage: true), .note, "the page closed by the user")
     }
 }

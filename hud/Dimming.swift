@@ -143,13 +143,16 @@ final class Dimming {
             self?.hear(event.type, at: event.window == nil ? event.locationInWindow : NSEvent.mouseLocation)
         }
         let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .scrollWheel]) { [weak self] event in
-            // In the lit page the user reads
-            if let self, let explainer = self.explainer, event.window === explainer, self.tracker.explanation?.isPage != true {
-                self.userEnded(self.tracker.end())
-            }
+            self?.hear(in: event.window)
             return event
         }
         monitors = [global, local].compactMap { $0 }
+    }
+
+    /// Take one click or scroll that went to a window of the HUD: in the Explainer the user reads something else, unless
+    /// its page is what is explained.
+    func hear(in window: NSWindow?) {
+        if let explainer, window === explainer, tracker.explanation?.isPage != true { userEnded(tracker.end()) }
     }
 
     /// Take one mouse event that went to another app.
@@ -273,12 +276,13 @@ extension HUD {
     /// ({@link HUD.tuckAsk}): the user goes on reading then.
     private func explainedPage() -> (id: String, anchor: NSRect?)? {
         let panel = explainer.panel
-        // The agent turned to an app, or the user closed the page once the card was answered: the next page starts afresh
-        if explainer.isAside || (askID.isEmpty && !panel.isVisible) {
+        // The agent turned to an app, the user stopped it, or closed the page once the card was answered: the next card
+        // starts afresh
+        if explainer.isAside || isStopOn() || (askID.isEmpty && !panel.isVisible) {
             dimming.page = DimmingPage()
             return nil
         }
-        guard let card = dimming.page.look(card: askID.isEmpty ? nil : askID, isForPage: askIsForPage, newest: explainer.announced,
+        guard let card = dimming.page.look(card: askID.isEmpty ? nil : askID, isForPage: askIsForPage, arrivals: explainer.arrivals,
                                            stepRuns: preparedStepIsActing, now: actingClock()),
               askID.isEmpty || askInSight || askTucked, panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace else { return nil }
         return (card, panel.frame)

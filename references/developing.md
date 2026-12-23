@@ -170,7 +170,7 @@ This section and the next two are the index of the cases, and their tables of id
 | W331 | a click and a scroll in the lit page keep the screen dark, also when the click sent the card behind the page; a click in an app and ⌘Tab light it until the next card, and the keyboard that comes back from the Mirror does not | the same |
 | W332 | a reading card for a page brings the Explainer in front of the window over it, once a card, also with `explain.dimming` off; not while the user types, not a second time for the same card, and never a page the user closed; the HUD is not activated | a window of the check's own stands for the app's; another app in front is tried in the VM |
 | W333 | `explain/aside` is there from `--back`, `--hide` and the start of a demonstration, and gone with a new page and `--show`; the book button and a click in the page leave it | the same |
-| W334 | from 次へ to the card for the next page the screen stays dark; with no page to come it lights up after 1.5 s | the opacity on the check's clock; the frames are looked at in the VM |
+| W334 | from 次へ to the card for the next page the screen stays dark, for a new page and for one rewritten in place; with no page to come it lights up after 1.5 s, and after Stop it stays lit | the opacity on the check's clock; the frames are looked at in the VM |
 | W311 | as installed (`ask.enterNext` off) a reading card takes no Enter | the real hot keys, with the counts of keys and clicks answered by the check; real key presses are tried in the VM |
 | W312 | with the option on Enter answers the reading card; `⏎` changes neither the button's frame nor its name, and stays out of the journal; the key is held until Enter is let go | the same |
 | W313 | after another key Enter is the app's, and one that came with it is handed on; the next card takes Enter again | the same |
@@ -497,6 +497,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U563 | the Explainer in front of an app changes nothing for a target in that app | the same |
 | U564 | a page stays lit after 次へ while its step runs and the next page takes its place, until the next card, and goes when no page comes (`DimmingPage`) | the same |
 | U565 | a card that is not for the page ends the page's light, and a new page goes before a Note that is older | the same |
+| U566 | a card for the page goes with the page, also while a Note is open (`AskStageRule.stage`) | `hud/HIGRules.swift` |
 | U520 | the first Enter after a reading card came answers it, once | `hud/EnterNextRules.swift` |
 | U521 | after any other key Enter belongs to the app until the next card | the same |
 | U522 | an Enter that came with another key is passed on and does not answer the card | the same |

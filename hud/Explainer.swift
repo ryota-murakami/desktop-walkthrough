@@ -553,7 +553,10 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Number of the page on screen (0 = none).
     private(set) var shown = 0
     /// `current` of the last index read: a change means `dw explain` added a page.
-    private(set) var announced = 0
+    private var announced = 0
+    /// How many pages came on screen: a new one, or one rewritten in place. Two readings that differ say that a page came
+    /// between them ({@link DimmingPage}).
+    private(set) var arrivals = 0
     /// True while the agent has turned to an app since the page came: after `dw explain --back` or `--hide`, and from the
     /// start of a demonstration ({@link HUD.applyActivity}). A new page and `--show` end it; what the user does with the
     /// panel says nothing about the agent's next card. `dw` reads the file: a reading card that comes meanwhile is not for
@@ -771,11 +774,13 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             if current != announced {
                 // A new page: show it in front, even if the reader had closed the panel or was on an older page
                 announced = current
+                arrivals += 1
                 if current > 0 { settings.set("explain.visible", 1) }
                 show(current)
                 raise = true
             } else if shown == current {
                 // The page on screen was rewritten in place (`dw explain --replace`)
+                arrivals += 1
                 show(current)
             }
             updateHeader()

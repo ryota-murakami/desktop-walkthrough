@@ -24490,8 +24490,8 @@ mkdir -p "$lit_home/bridge" "$lit_home/explain/pages" "$lit_home/explain/kept"
 printf '%s\n' "$$" > "$lit_home/hud.pid"
 printf '%s\n' "$(date +%s)" > "$lit_home/hud.alive"
 # What the agent showed, as dw and the HUD leave it on file: "page" (dated 12:00), "aside" (the HUD: the agent turned to an
-# app), "back" and "hide" (asked, and not read yet), "off" (the switch), "note" (FILE's fields, dated 12:05) and "older"
-# (a kept Note of 11:00). Each word on its own
+# app), "back", "hide" and "show" (asked, and not read yet), "off" (the switch), "note" (FILE's fields, dated 12:05),
+# "older" (a kept Note of 11:00) and "kept" (one 5 ms after the page). Each word on its own
 lit_shows() {
   rm -rf "$lit_home/explain/pages" "$lit_home/explain/kept" "$lit_home/explain/note"*.json "$lit_home/explain/aside" \
     "$lit_home/explain/visibility-request" "$lit_home/settings.json" "$lit_home/ask.json" "$lit_home/ask-waiter"
@@ -24501,12 +24501,16 @@ lit_shows() {
     case "$word" in
       page) echo '# カートの合計' > "$lit_home/explain/pages/001.md"; touch -t 202612231200 "$lit_home/explain/pages/001.md" ;;
       aside) : > "$lit_home/explain/aside" ;;
-      back|hide) printf '%s' "$word" > "$lit_home/explain/visibility-request" ;;
+      back|hide|show) printf '%s' "$word" > "$lit_home/explain/visibility-request" ;;
       off) echo '{"explain.dimming": 0}' > "$lit_home/settings.json" ;;
       note:*) printf '{"id":"n","seq":2,"code":"-",%s}' "${word#note:}" > "$lit_home/explain/note.json"
         echo '{"id":"n"}' > "$lit_home/explain/note-shown.json"; touch -t 202612231205 "$lit_home/explain/note.json" ;;
       older) echo '{"id":"k","seq":1,"anchor":[1,2,3,4]}' > "$lit_home/explain/kept/k.json"
         echo '{"id":"k"}' > "$lit_home/explain/kept/k-shown.json"; touch -t 202612231100 "$lit_home/explain/kept/k.json" ;;
+      kept) echo '{"id":"k","seq":1,"anchor":[1,2,3,4]}' > "$lit_home/explain/kept/k.json"
+        echo '{"id":"k"}' > "$lit_home/explain/kept/k-shown.json"
+        perl -MTime::HiRes=stat,utime -e 'my $t = (stat $ARGV[0])[9] + 0.005; utime $t, $t, $ARGV[1]' \
+          "$lit_home/explain/pages/001.md" "$lit_home/explain/kept/k.json" ;;
     esac
   done
 }
@@ -24545,7 +24549,9 @@ page aside|wait-user --read 読んでください|[null,null] 1 1
 page back|wait-user --read 読んでください|[null,null] 1 1
 page hide|wait-user --read 読んでください|[null,null] 1 1
 page note:"anchor":[1,2,3,4]|wait-user --read 読んでください|[null,null] 0 0
-page note:"anchor":null|wait-user --read 読んでください|[null,null] 1 1
+page aside show|wait-user --read 読んでください|[true,null] 0 0
+page note:"anchor":null|wait-user --read 読んでください|[null,null] 1 0
+page kept|wait-user --read 読んでください|[null,null] 0 0
 page note:"anchor":null,"noAnchor":true|wait-user --read 読んでください|[null,null] 0 0
 page|wait-user --read 読んでください --no-anchor|[null,null] 0 0
 page|wait-user --read 読んでください --anchor 1,2,3,4|[null,[1,2,3,4]] 0 0
@@ -24600,6 +24606,7 @@ done <<'ROWS'
 wait-user --read x --no-anchor --anchor 1,2,3,4|leave out --anchor, or leave out --no-anchor
 ask x --no-anchor|--no-anchor goes with --read
 wait-user --wait --no-anchor|--no-anchor goes with --read
+wait-user --wait --read --no-anchor|--no-anchor goes with --read
 note x --no-anchor --anchor 1,2,3,4|leave out --anchor and --code
 wait-user --read x --then note x --no-anchor --anchor 1,2,3,4|leave out --anchor and --code
 ROWS

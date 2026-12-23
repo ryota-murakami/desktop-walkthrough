@@ -3302,7 +3302,7 @@ cmd_ask() {
       || die "dw $kind: --anchor takes X,Y,W,H: screen points from the top-left corner, with a width and a height above 0"
   fi
   if [ -n "$no_anchor" ]; then
-    [ "$reading" = true ] || die "dw $kind: --no-anchor goes with --read, on a new card"
+    [ "$reading" = true ] && [ "$text" != --wait ] || die "dw $kind: --no-anchor goes with --read, on a new card"
     [ -z "$anchor" ] || die "dw $kind: --no-anchor says that the text is about nothing on the screen: leave out --anchor, or leave out --no-anchor"
   fi
   # A prepared step belongs to a reading card: a new one (--read), or the one that is open (--wait). A message from
@@ -3458,7 +3458,8 @@ cmd_ask() {
     journal "${icon} ${text}（${ok_label}／${no_label:-質問}$(printf '%s' "$buttons" | sed 's/^/／/' | tr -d '\n')）"
   fi
   hidden_note "the question"
-  [ -z "$placeless" ] || no_place_note "this card" "--anchor X,Y,W,H$([ -z "$(newest_page)" ] || printf ', or run dw explain --show before a card for the page')"
+  # Beside a page the agent put aside, showing it again is the other way
+  [ -z "$placeless" ] || no_place_note "this card" "--anchor X,Y,W,H$([ "${shown%.md}" = "$shown" ] || printf ', or run dw explain --show before a card for the page')"
   # Tell the HUD who waits for which card; once this process is gone, a click is delivered as a chat message.
   # --wait does not rewrite the card's line: another dw may have opened its own card since
   if [ "$text" = "--wait" ]; then
@@ -6362,15 +6363,17 @@ card_explains_code() { # [what shown_last said]
 # (.json), or the Markdown of the newest page (.md); empty for neither. Called by card_explains_code, card_is_for_page
 # and note_names_place, so that a card's buttons and its light never speak of two things
 shown_last() {
-  local json note page
+  local json note page noted=0
   note=$({ [ ! -f "$EXPLAIN/note.json" ] || echo "$EXPLAIN/note.json"; note_kept_files; } | while IFS= read -r json; do
     # The HUD writes the frame of a Note on screen, and takes that file away when the user closes the Note
     [ "$(jq -r '.id // empty' "${json%.json}-shown.json" 2>/dev/null)" = "$(jq -r '.id // "-"' "$json" 2>/dev/null)" ] || continue
     printf '%s\t%s\n' "$(jq -r '.seq // 0' "$json")" "$json"
   done | sort -n | tail -1 | cut -f 2-)
   page=$(newest_page)
-  # A Note that stays (--keep: an answer) can be older than the page the agent shows now. A new page closes any other Note
-  if [ -n "$note" ] && { [ "$note" = "$EXPLAIN/note.json" ] || [ -z "$page" ] || [ "$note" -nt "$page" ]; }; then
+  # A Note that stays (--keep: an answer) can be older than the page the agent shows now. A new page closes any other Note.
+  # Not -nt: bash 3.2 compares whole seconds
+  [ -z "$note" ] || [ -z "$page" ] || noted=$(( $(file_written_ms "$note") - $(file_written_ms "$page") ))
+  if [ -n "$note" ] && { [ "$note" = "$EXPLAIN/note.json" ] || [ -z "$page" ] || [ "$noted" -gt 0 ]; }; then
     printf '%s' "$note"
   else
     printf '%s' "$page"
@@ -6391,10 +6394,13 @@ newest_page() {
 # cmd_note
 card_is_for_page() { # [what shown_last said]
   local shown="${1-$(shown_last)}"
-  [ "${shown%.md}" != "$shown" ] && [ ! -e "$EXPLAIN/aside" ] || return 1
-  # What was asked of the panel a moment ago, and the HUD has not read yet
-  case "$(read_trimmed "$EXPLAIN/visibility-request")" in back|hide*) return 1 ;; esac
-  return 0
+  [ "${shown%.md}" != "$shown" ] || return 1
+  # What was asked of the panel a moment ago goes first: the HUD has not read it yet
+  case "$(read_trimmed "$EXPLAIN/visibility-request")" in
+    back|hide*) return 1 ;;
+    show) return 0 ;;
+  esac
+  [ ! -e "$EXPLAIN/aside" ]
 }
 
 # True when the Note the card stands beside names what it explains, or says that this is nothing on the screen: the card
