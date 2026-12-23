@@ -9089,7 +9089,10 @@ else fail "dw act with the Explainer: $explainer_said / $out"; fi
 #   window ends the demonstration or goes unsaid, or the bar, the Mirror or a tooltip is told at each start; why_new=every
 #   window over another one was another app's; seam=the answer of the HUD's program; no_claim=what macOS calls floating
 screen_seen() {
-  echo 500 > "$DW_HOME/hud.pid"; HUD_BIN="$scratch/seen-hud"; ACT_FRAMES="w-1 0 60 864 1040;"
+  # Read by act_screen_seen
+  # shellcheck disable=SC2034
+  ACT_FRAMES="w-1 0 60 864 1040;"
+  echo 500 > "$DW_HOME/hud.pid"; HUD_BIN="$scratch/seen-hud"
   printf '#!/bin/bash\necho '"'"'{"id":"w-1","onScreen":true,"pid":11,"x":0,"y":60,"width":864,"height":1040,"over":[%s]}'"'"'\n' "$1" > "$HUD_BIN"; chmod +x "$HUD_BIN"
   act_screen_seen | jq -c '[.wrong, .notes]'
 }
