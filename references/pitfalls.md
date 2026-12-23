@@ -113,3 +113,5 @@ Each row is something that actually went wrong, why, the rule or helper that now
 <!-- try 2 of issue 269 -->
 
 <!-- try 3 of issue 269 -->
+
+Run `dw start` to begin.
