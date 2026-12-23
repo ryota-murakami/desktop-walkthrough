@@ -8824,7 +8824,7 @@ cd "$DW_HOME" || exit 1
 if [ "${1:-}" = list-windows ] && [ -e looked ] && [ -x on-titles ]; then ./on-titles; fi
 change() { jq -c "$@" windows.json > windows.part && mv windows.part windows.json; }
 case "$1" in
-  list-windows) jq -c '{ok: true, data: .}' windows.json; exit 0 ;;
+  list-windows) jq -c --arg app "${3:-}" '{ok: true, data: map(select($app == "" or .app_name == $app))}' windows.json; exit 0 ;;
   list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1728,"height":1117}}]}'; exit 0 ;;
   snapshot) jq -c '{data: ([.[].app_name] | unique | map({name: ., ref_id: ("@" + .)}))}' windows.json; exit 0 ;;
 esac

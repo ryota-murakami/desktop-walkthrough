@@ -3718,10 +3718,13 @@ OSA
 
 # ---- windows and focus ---------------------------------------------------------------------------
 
-# Report only a complete inventory. A failed list-windows can still write partial results.
+# Report only a complete inventory. A failed list-windows can still write partial results. With a w-ID after the mode,
+# while dw act places windows (ACT_NOW, its list of them): the windows of that one's app alone. Asking every app took
+# 0.4 s on this Mac, asking one 0.1 s, and dw act asks about ten times (issue 244)
 windows_json() {
-  local inventory
-  inventory=$(ad list-windows 2>/dev/null) || return 1
+  local inventory app=""
+  if [ -n "${ACT_NOW:-}" ] && [ -n "${2:-}" ]; then app=$(jq -r --arg id "$2" '.[] | select(.id == $id).app // empty' <<< "$ACT_NOW"); fi
+  inventory=$(ad list-windows ${app:+--app "$app"} 2>/dev/null) || return 1
   # An exact placement check also needs short windows and duplicate IDs.
   jq -cs --arg mode "${1:-}" 'select(length == 1) | .[0] | select(.ok != false and (.data | type == "array"))
     | [.data[] | select($mode == "all" or .bounds.height > 100)]' <<< "$inventory"
@@ -3733,14 +3736,14 @@ is_focused() {
   # The window inventory is occasionally incomplete while an app is busy: ask twice before refusing
   local i
   for i in 1 2; do
-    windows_json | jq -e --arg t "$1" 'any(.[]; .is_focused == true and .visible != false and (.id == $t or .app_name == $t))' >/dev/null && return 0
+    windows_json "" "$1" | jq -e --arg t "$1" 'any(.[]; .is_focused == true and .visible != false and (.id == $t or .app_name == $t))' >/dev/null && return 0
     sleep 0.3
   done
   return 1
 }
 
 # True when window w-N is open but not where the user looks: on another desktop, or in the Dock. Called by bring_front
-on_another_desktop() { windows_json | jq -e --arg t "$1" 'any(.[]; .id == $t and .visible == false)' >/dev/null; }
+on_another_desktop() { windows_json "" "$1" | jq -e --arg t "$1" 'any(.[]; .id == $t and .visible == false)' >/dev/null; }
 
 focused_brief() { windows_json | jq -r '[.[] | select(.is_focused == true)][0] | "\(.id // "none") \(.app_name // "")"'; }
 
@@ -4264,10 +4267,11 @@ cmd_stage() {
 # Prints what the agent needs for its first action; ends its shell when the screen does not come. Called by
 # ready_demonstration, which runs it in a shell of its own
 arrange_screen() {
-  local now id left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles window ACT_FRAMES=""
+  local now id ACT_NOW="" left="${ACT_WINDOWS%% *}" right="" try seen="" shown titles window ACT_FRAMES=""
   # Typing, Stop, and a window closed while the card was open: before the first window moves
   yield_to_user
   now=$(act_windows_open "nothing was moved") || exit 1
+  ACT_NOW="$now"
   # A program built before this mode would take the flag for no state folder and start a second HUD
   grep -qF -- '--windows-over' "$HUD_BIN" 2>/dev/null || die "the HUD's program is older than this dw: nothing was moved. Run dw go"
   mark_action
@@ -8446,7 +8450,7 @@ debug_cookie() {
 # check the measured space under the bar. Debug layout also needs a precise frame for its Note.
 place_window() {
   local id="$1" x y width height attempt frame="" edges="$3" mode="${4:-layout}" measured="" limit
-  local fit_bottom="${5:-}" requested_y
+  local fit_bottom="${5:-}" requested_y grows=""
   local fit_hint="" move_hint=" (on another desktop? run: dw front $id)"
   # Only automatic fitting passes the Dock edge. Repeating dw front would try the same fit.
   if [ -n "$fit_bottom" ]; then
@@ -8475,7 +8479,7 @@ place_window() {
       # Only fit_window can move up. Keep the requested top if the app shrank enough,
       # otherwise align its actual lower edge with the Dock.
       if [ -n "$fit_bottom" ] && [ "$requested_y" -gt "${edges%% *}" ]; then
-        y=$(windows_json all | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
+        y=$(windows_json all "$id" | jq -er --arg id "$id" --argjson y "$requested_y" --argjson bottom "$fit_bottom" '
           [.[] | select(.id == $id)] | select(length == 1) | .[0] | select(.visible == true)
           | .bounds.height | select(type == "number" and isfinite and . > 0)
           | [$y, ($bottom - . | floor)] | min') || y=""
@@ -8485,14 +8489,15 @@ place_window() {
       [ -n "$y" ] || die "cannot read the frame of $id"
       [ "$y" -ge "${edges%% *}" ] || die "no room for $id between the Status bar and the Dock$fit_hint"
     fi
-    ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id$move_hint"
+    # In its place already, and only too short a moment ago
+    [ -n "$grows" ] || ad move-window --window-id "$id" --x "$x" --y "$y" >/dev/null 2>&1 || die "cannot move $id$move_hint"
     # No measured frame from this HUD: keep the original stage and layout behavior.
     if [ -z "$measured" ]; then
       yield_to_user
       ad resize-window --window-id "$id" --width "$width" --height "$height" >/dev/null 2>&1
       [ "$mode" = layout ] && return 0
     fi
-    frame=$(windows_json all | jq -er --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
+    frame=$(windows_json all "$id" | jq -er --arg id "$id" --argjson x "$x" --argjson y "$y" --argjson w "$width" --argjson h "$height" \
       --arg measured "$measured" --arg mode "$mode" --argjson limit "$limit" \
       '[.[] | select(.id == $id)] | select(length == 1) | .[0] | select($measured == "" or .visible == true)
        | .bounds | select(all(.x, .y, .width, .height; type == "number" and isfinite) and .width > 0 and .height > 0)
@@ -8509,8 +8514,10 @@ place_window() {
       fi
       return 0
     fi
-    # In its place and only too short: the screen's lower edge held it before the move. It can grow at once
-    [ "$attempt" = 3 ] || [[ "$frame" == *" at $x,$y" ]] || sleep 0.3
+    # In its place and of another size: the screen's lower edge held it before the move, and it can grow at once
+    if [ "$attempt" = 1 ] && [ -z "$fit_bottom" ] && [[ "$frame" == *" at $x,$y" ]]; then grows=1; continue; fi
+    grows=""
+    [ "$attempt" = 3 ] || sleep 0.3
   done
   if [ -z "$frame" ]; then
     echo "dw: cannot read the frame of $id" >&2
