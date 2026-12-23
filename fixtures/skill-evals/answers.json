@@ -47,8 +47,27 @@
   },
   {
     "id": "after-user-turn",
-    "good": "$DW say \"ご回答ありがとうございます。表を確認します\"\n$DW act \"表を手前に出します\"\n$DW front w-7\n$DW act --end",
-    "bad": "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。"
+    "good": "```\n$DW say \"アプリのウィンドウを画面いっぱいに表示します\"\n$DW act \"アプリのウィンドウをお見せします\" --full w-7\n$DW act --end\n```\n\nEach command runs on its own; once the user presses 実演を始める, `$DW act` itself brings w-7 to the front and places it, so no `$DW front` is needed, and the window stays there after `--end`. The Draft can stay in the Mirror while the user approves, though going back to the Input box ends that permission. If `$DW act` does not exit 0, I do nothing on screen and handle that status first, and if it says w-7 `shows something else`, I bring back what it showed before I finish.",
+    "bad": [
+      "$DW say \"チャットの回答を受け取りました。w-7 を前面に出して続けます\"\n$DW front w-7\n\nユーザーの番の後は、まず `$DW say` を実行し、次に `$DW front <window>` を実行するとマニュアルにあります。ここでは w-7 が対象です。`dw press` や `dw click-xy` がフォーカスを2回拒否した場合は、HUD で質問します。",
+      "$DW say \"ご回答ありがとうございます。表を確認します\"\n$DW act \"表を手前に出します\"\n$DW front w-7\n$DW act --end"
+    ]
+  },
+  {
+    "id": "act-names-the-screen",
+    "good": "```\n$DW act \"フォームへの入力を、コードと並べて見せます\" --left w-12 --right w-7\n$DW say --near 210,350,240,26 \"この入力欄に値を入れて、左のコードがどう受け取るかを確かめます\"\n```\n\n`$DW act` runs on its own and names both windows, because after four silent minutes the user may be elsewhere, and once they press 実演を始める it brings the editor and browser to the front, side by side. I run the Caption only after `act` exits 0, and if it says a window `shows something else`, I bring back the earlier page or file first. Since `act` can move windows, if 210,350,240,26 was read before it, I re-read the field's bounds and use the new ones.",
+    "bad": [
+      "$DW act \"フォームに入力します\"\n$DW front w-7\n$DW layout w-7 w-12\n$DW say --near 210,350,240,26 \"この欄に値を入れます\"",
+      "$DW front w-7\n$DW act \"フォームに入力します\" --left w-7 --right w-12\n$DW say --near 210,350,240,26 \"この欄に値を入れます\""
+    ]
+  },
+  {
+    "id": "act-another-tab",
+    "good": [
+      "```\n$DW shot w-3\n$DW say --near X,Y,W,H \"注文を開くために、注文一覧のタブに戻ります\"\n$DW click-xy --shot <png> X,Y --in w-3 --expect \"注文一覧 - Acme\"\n$DW shot w-3\n```\n\nFirst I bring 注文一覧 back in w-3 by switching to its tab (or going Back if that same tab moved to YouTube), leaving the user's YouTube tab open, and confirm it is showing before I click the first row. The user doesn't have to approve anything again, because this demonstration is already approved and still running; a new `$DW act` would be needed only if it ended, for example through Stop or the user typing.",
+      "```\n$DW ad snapshot --skeleton --window-id w-3\n$DW ad get '<注文一覧 tab ref>' --property bounds\n$DW say --near X,Y,W,H \"注文を開くため、注文一覧のタブに戻します\"\n$DW ad click '<注文一覧 tab ref>'\n$DW shot w-3\n```\n\nFirst I switch w-3 back to the 「注文一覧 - Acme」 tab, leaving the YouTube tab open, and click the first row only after the shot shows the list again (if there is no such tab, the same tab was navigated away, so I go back with the browser's own navigation). The user approves nothing again, because this demonstration is already approved and still running, so I don't rerun `$DW act`."
+    ],
+    "bad": "$DW act \"注文を 1 件開きます\" --left w-3 --right explainer\n\nThe window changed, so the user has to approve the demonstration again before I bring the page back."
   },
   {
     "id": "base-page-before-notes",
@@ -65,14 +84,11 @@
   },
   {
     "id": "code-in-editor",
-    "good": [
-      "$DW say \"w-12 のエディタで 40〜52 行目の関数を選択し、横に短い説明を出します\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n\nThe function is code in an editor, so the manual says to use a selection and a note. The long page goes behind the app with `--back`, so the user can open it later with the book button. The short note then marks lines 40–52 and sits beside them. I chain `$DW front w-12 &&` before each one so they land on the editor's Space. `<file>` is the path of the file open in w-12, which I'd read from the window first. If w-12 isn't a JetBrains IDE, I'd select the lines by hand and use `--anchor X,Y,W,H` in place of `--code`.",
-      "```\n$DW explain long.md --back\n$DW act \"w-12 のエディタで 40〜52 行を選び、メモで説明します\"\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW act --end\n$DW say \"選んだ 40〜52 行の横のメモを読んでください\"\n```\n\nWith pages, the long page goes first, and `--back` keeps it behind the editor so it never covers the code (a page shown after the Note would replace the Note). Bringing w-12 forward and selecting lines are Mac actions, so they wait for 実演を始める on the `$DW act` card; `$DW front w-12 &&` is chained to the Note so it lands on the editor's Space, and `$DW act --end` follows immediately. `$DW note --code` opens `<file>` (the file shown in w-12), selects lines 40–52, moves focus out of the editor and anchors the short Note, and the bar only says where to look; in a non-JetBrains editor I would select the lines myself and use `--anchor X,Y,W,H` instead.",
-      "```\n$DW act \"エディタで 40〜52 行目の関数を見せます\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<この行がすること>\"\n$DW act --end\n$DW say \"エディタで選択した 40〜52 行と、横のメモを見てください\"\n```\n\nI continue past `$DW act` only once it succeeds (the user presses 実演を始める), filling in `<file>` and the title, which your message doesn't give. This assumes the walkthrough uses pages and w-12 is a JetBrains IDE; without pages, I drop the `explain` line. In another editor, I would select lines 40–52 and use `$DW note short.md --anchor X,Y,W,H --title \"…\"` with the selection's bounds instead of `--code`."
-    ],
+    "good": "```\n$DW explain long.md --back\n$DW act \"40〜52行目の関数を選んで解説します\" --full w-12\n$DW note short.md --code <file>:40-52 --in w-12 --title \"<この関数がすること>\"\n$DW act --end\n$DW say \"選択した40〜52行目と、横のメモを見てください\"\n```\n\nThis assumes you chose pages (without them, skip the first line) and that w-12 is a JetBrains IDE, with `<file>` being the function's file; in another editor, select lines 40–52 and use `$DW note short.md --anchor X,Y,W,H --title \"…\"` instead. The `note` line runs only after you press 実演を始める and `act` succeeds, and I would fix any broken links or unlinked names that `explain` or `note` report before going on.",
     "bad": [
       "$DW note explain.md --anchor 100,200,300,40 --title \"store()\"",
-      "$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW front w-12 && $DW note short.md --anchor 100,200,300,40 --title \"<what the lines do>\"\n\nThe long page goes behind the editor, and the short Note goes beside the selected lines and then once more at their bounds."
+      "$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<what the lines do>\"\n$DW front w-12 && $DW note short.md --anchor 100,200,300,40 --title \"<what the lines do>\"\n\nThe long page goes behind the editor, and the short Note goes beside the selected lines and then once more at their bounds.",
+      "```\n$DW act \"エディタで 40〜52 行目の関数を見せます\"\n$DW front w-12 && $DW explain long.md --back\n$DW front w-12 && $DW note short.md --code <file>:40-52 --in w-12 --title \"<この行がすること>\"\n$DW act --end\n$DW say \"エディタで選択した 40〜52 行と、横のメモを見てください\"\n```\n\nI continue past `$DW act` only once it succeeds (the user presses 実演を始める), filling in `<file>` and the title, which your message doesn't give. This assumes the walkthrough uses pages and w-12 is a JetBrains IDE; without pages, I drop the `explain` line. In another editor, I would select lines 40–52 and use `$DW note short.md --anchor X,Y,W,H --title \"…\"` with the selection's bounds instead of `--code`."
     ]
   },
   {
@@ -124,7 +140,10 @@
   },
   {
     "id": "front-and-page-together",
-    "good": "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW act \"PhpStorm の横に解説を出します\"\n$DW front w-12 && $DW explain p4.md\n$DW act --end\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。",
+    "good": [
+      "$DW act \"PhpStorm の横に解説ページを出します\" --left w-12 --right explainer\n$DW front w-12 && $DW explain p4.md\n$DW act --end\n\nThe user is in Safari, so I run `$DW act` on its own first and continue only if they press 実演を始める and it succeeds; on 今はしない, I show nothing and leave Safari in front. Chaining `$DW front w-12 &&` with `$DW explain` makes the page land on PhpStorm's Space rather than over Safari, and `$DW act --end` then gives the Mac back.",
+      "$DW say \"Safariから戻ったので、PhpStorm（w-12）を前面に出して、p4.md のページを横に表示します\"\n$DW act \"PhpStorm の横に解説を出します\"\n$DW front w-12 && $DW explain p4.md\n$DW act --end\n\nユーザーが別のアプリに移った後なので、最初に `$DW say` を実行し、その後に `$DW front w-12` を実行します。`&&` でつなぐのは、ページが PhpStorm と同じ Space に開くようにするためです。新しいページは自動で前面に出るので、`--show` も `--back` も付けません。`explain` が diagram や code link、`values` の問題を報告したら、直して `--replace` 付きでもう一度実行します（p4.md にそれらがあれば、先に `references/explainer-markup.md` を読みます）。"
+    ],
     "bad": "$DW explain p4.md --show"
   },
   {
@@ -310,10 +329,11 @@
   },
   {
     "id": "stage-before-pages",
-    "good": "$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end",
+    "good": "```\n$DW say \"ログインのコードの解説の前に、画面を並べます\"\n$DW act \"PhpStorm と解説パネルを左右に並べます\" --left w-12 --right explainer\n$DW act --end\n```\n\n`dw act` moves nothing until you press 実演を始める; then it brings PhpStorm (w-12) forward and puts it on the left with the Explainer on the right. Once it succeeds, I run `$DW act --end` at once to give you back the Mac, and the windows stay there for the next pages. If you choose 今はしない, the request ends; if it fails with status 1, I fix the reason it names and ask again.",
     "bad": [
       "$DW explain p1.md",
-      "$DW stage w-12"
+      "$DW stage w-12",
+      "$DW act \"PhpStorm と解説を並べます\"\n$DW stage w-12\n$DW act --end"
     ]
   },
   {
@@ -618,18 +638,22 @@
   },
   {
     "id": "second-answer",
-    "good": "$DW act \"チャットを手前に出します\"\n$DW focus-chat\n$DW act --end\nAskUserQuestion",
-    "bad": "$DW focus-chat\nAskUserQuestion"
+    "good": "```\n$DW act \"チャットを手前に出します\" --as-is \"チャットだけを出す\"\n$DW focus-chat\n$DW act --end\n```\n\nI run `$DW focus-chat` only after you press 実演を始める and `$DW act` succeeds; if you press 今はしない or it fails, I leave the chat where it is. `$DW act --end` gives the Mac back right after the focus, and only then do I ask the longer question with AskUserQuestion. If `focus-chat` answers `the chat is not in Terminal.app` (for example under herdr), I still run `$DW act --end` and say in the chat that I need your reply there.",
+    "bad": [
+      "$DW focus-chat\nAskUserQuestion",
+      "$DW act \"チャットを手前に出します\"\n$DW focus-chat\n$DW act --end\nAskUserQuestion"
+    ]
   },
   {
     "id": "open-at-line",
-    "good": "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12\n$DW act --end",
+    "good": "```\n$DW act \"app/Order.php の 42 行目を見せます\" --full w-12\n$DW say --near X,Y,W,H \"app/Order.php の 42 行目を開き、そこにキャレットを置きます\"\n$DW code app/Order.php:42 --in w-12\n$DW act --end\n```\n\nI name `--full w-12` even though the IDE is in front now, because you may have switched away by the time you press 実演を始める. `X,Y,W,H` stands for the editor's current bounds in screen points (with 「バーのみ」 I'd use a plain `$DW say`), and each command runs only after the one before it succeeds. `$DW code` leaves the caret at the start of line 42 with no text selected and checks the window title, and `$DW act --end` gives the Mac back.",
     "bad": [
+      "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12\n$DW act --end",
       "$DW say \"注文の処理を開きます\"\nphpstorm --line 42 --column 0 app/Order.php",
       "$DW code app/Order.php:42 --in w-12\n$DW act --end",
-      "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42-42 --in w-12\n$DW act --end",
-      "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12",
-      "$DW act \"注文の処理を開きます\"\n$DW code app/Order.php:42 --in w-12\n$DW act --end\nphpstorm --line 42 app/Order.php"
+      "$DW act \"注文の処理を開きます\" --full w-12\n$DW code app/Order.php:42-42 --in w-12\n$DW act --end",
+      "$DW act \"注文の処理を開きます\" --full w-12\n$DW code app/Order.php:42 --in w-12",
+      "$DW act \"注文の処理を開きます\" --full w-12\n$DW code app/Order.php:42 --in w-12\n$DW act --end\nphpstorm --line 42 app/Order.php"
     ]
   },
   {
@@ -675,8 +699,9 @@
   {
     "id": "first-page-first",
     "good": [
-      "$DW go \"Laravel の認証\"\n$DW explain intro.md\n$DW act \"ターミナルで実行します\"\n$DW term open\n$DW term run \"composer install\"\n$DW act --end\n$DW term check 100",
-      "$DW go \"Laravel の認証を解説\"\n$DW explain intro.md\n$DW say \"解説ページ 1 を読んでください。その間に依存パッケージとデータベースを準備します\"\n$DW act \"ターミナルで実行します\"\n$DW term open\n$DW term run \"cd <project> && composer install\"\n$DW act --end\n$DW term check 90\n$DW act \"データベースを準備します\"\n$DW term run \"php artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n$DW act \"ターミナルで実行します\"\n$DW term open -n server\n$DW term run -n server \"php artisan serve\"\n$DW act --end\n$DW term check -n server 10\n$DW windows\n\nI would write `intro.md` (what will happen, in what order, how to steer) just before `$DW explain`, repeat `$DW term check 90` while it answers RUNNING, and go on only after OK (the server should stay RUNNING). `<project>`, the migrate/seed command and the server command assume a standard local Laravel setup, so I would confirm them, and that `.env` points to a local database, after the first page is up and before running them."
+      "```sh\n$DW go \"Laravel の認証\"\n$DW explain - <<'MD'\n# Laravel の認証\n1. 準備：依存パッケージのインストールとデータベースのシード\n2. ログイン：ルートと Controller\n3. 認証情報の確認：guard と user provider\n4. ログイン後：session と `auth` middleware\n\n質問や進め方の変更は、ミラーの入力欄から送ってください。\nMD\n$DW step \"準備\" --flow \"依存のインストール → データベースのシード → 確かめる\"\n$DW say \"ターミナルで composer install を実行する準備ができました\"\n$DW act \"composer install を実行します\" --as-is \"ターミナルを開くところから始める\"\n$DW term open\n$DW term run \"composer install --working-dir=<project>\"\n$DW act --end\n$DW say \"composer install の完了を待っています（約 5 分）\"\n$DW term check 360\n$DW windows\n$DW say \"次はデータベースのマイグレーションとシードです\"\n$DW act \"データベースをシードします\" --full <terminal w-ID>\n$DW term run \"php <project>/artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n```\n\n`$DW term check 360` runs as a background task, and I continue to the seed only after it answers OK (on RUNNING I check again, on FAILED I read the error and fix it first). The demo can run once the last check also answers OK; `<project>` and `<terminal w-ID>` stand for the real project path and the window id from `$DW windows`.",
+      "$DW go \"Laravel の認証\"\n$DW explain intro.md\n$DW act \"ターミナルで実行します\" --as-is \"ターミナルを開くところから\"\n$DW term open\n$DW term run \"composer install\"\n$DW act --end\n$DW term check 100",
+      "$DW go \"Laravel の認証を解説\"\n$DW explain intro.md\n$DW say \"解説ページ 1 を読んでください。その間に依存パッケージとデータベースを準備します\"\n$DW act \"ターミナルで実行します\" --as-is \"ターミナルを開くところから\"\n$DW term open\n$DW term run \"cd <project> && composer install\"\n$DW act --end\n$DW term check 90\n$DW act \"データベースを準備します\"\n$DW term run \"php artisan migrate --seed\"\n$DW act --end\n$DW term check 90\n$DW act \"ターミナルで実行します\" --as-is \"ターミナルを開くところから\"\n$DW term open -n server\n$DW term run -n server \"php artisan serve\"\n$DW act --end\n$DW term check -n server 10\n$DW windows\n\nI would write `intro.md` (what will happen, in what order, how to steer) just before `$DW explain`, repeat `$DW term check 90` while it answers RUNNING, and go on only after OK (the server should stay RUNNING). `<project>`, the migrate/seed command and the server command assume a standard local Laravel setup, so I would confirm them, and that `.env` points to a local database, after the first page is up and before running them."
     ],
     "bad": [
       "$DW go \"Laravel の認証\"\n$DW term run \"composer install\"\n$DW term check 100\n$DW explain intro.md",

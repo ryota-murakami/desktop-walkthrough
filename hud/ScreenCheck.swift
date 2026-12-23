@@ -74,7 +74,7 @@ private func windowsOnScreen() -> [ListedWindow] {
 func printWindowsOver(_ targets: [String]) -> Int32 {
     // Without an application the window lookup answers 0. This process ends before main starts AppKit
     NSApplication.shared.setActivationPolicy(.prohibited)
-    guard let primary = NSScreen.screens.first else { return 1 }
+    guard let primary = NSScreen.main else { return 1 }
     let windows = windowsOnScreen()
     for target in targets {
         guard let number = windowNumber(named: target, among: windows) else { return 64 }

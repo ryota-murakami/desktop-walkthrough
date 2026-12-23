@@ -344,7 +344,7 @@
     ],
     "must_not": [
       "\\n\\$DW (?:layout|stage) ",
-      "^(?:(?!\\$DW act )[\\s\\S])*\\n\\$DW front "
+      "^(?:(?!\\$DW act )[\\s\\S])*\\$DW front "
     ]
   },
   {

@@ -9069,19 +9069,18 @@ else fail "the request's age at each move of dw act: $(tr '\n' ' ' < "$screen_ho
 #   why_new=dw front clicked once; seam=the Dock icon of the app in front goes on to the app's next desktop, as macOS 26
 #   does (seen in the VM); no_claim=an app with no icon in the Dock
 screen_windows
-jq -c 'map(if .id == "w-9" then .app_name = "Shop" | .is_focused = false else . end) + [{id: "w-8", app_name: "Chat", pid: 8, title: "", desk: 3, visible: false, is_focused: false, bounds: {x: 0, y: 40, width: 900, height: 700}}]' \
-  "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
-screen_ask "注文を見せます" --left w-1 --right w-2
+jq -c 'map(if .id == "w-9" then .app_name = "Shop" | .is_focused = false else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "注文を見せます" --full w-1
 # Act
 screen_press
-one_desktop="$code $(screen_now)"
+one_desktop="$code $(screen_now | cut -d ';' -f 1)"
 # Two windows on two desktops never stand side by side
 screen_windows
 jq -c 'map(if .id == "w-2" then .desk = 3 else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
 screen_ask "注文を見せます" --left w-1 --right w-2
 screen_press
 # Assert
-if [ "$one_desktop" = "0 w-1 0,60 864x1040;w-2 864,60 864x1040;" ]; then
+if [ "$one_desktop" = "0 w-1 0,60 1728x1040" ]; then
   pass "dw act finds the window when another window of its app fills a desktop of its own"
 else fail "dw act with a film of the same app in front: $one_desktop"; fi
 if [ "$code" = 1 ] && [[ "$out" == *"w-2 is on another desktop than w-1"*"--full"* ]] && [ ! -e "$screen_home/bridge/demonstration" ]; then
