@@ -196,7 +196,7 @@ HUD_SOURCES="$HUD_BIN.sources"
 # The program a session start builds for the next start that needs it, with its digest in HUD_AHEAD.sources (issue 223)
 HUD_AHEAD="$HUD_BIN.ahead"
 # swiftc's flags for the program. They count in its digest, so a dw with another target or flag builds it again
-HUD_SWIFTC_FLAGS=(-O -target arm64-apple-macos26.0 -swift-version 5)
+HUD_SWIFTC_FLAGS=(-O -wmo -num-threads 4 -target arm64-apple-macos26.0 -swift-version 5)
 # Explainer pages (pages/NNN.html + .md, index.json) and the libraries that render them (vendor/)
 EXPLAIN="$DW_HOME/explain"
 # Records: one folder per walkthrough under the skill's own config folder. A record outlives the

@@ -31,6 +31,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 import WebKit
+@testable import StatusHUD
 
 let arguments = CommandLine.arguments
 let scratchFolder = arguments.count > 1 ? arguments[1] : ""

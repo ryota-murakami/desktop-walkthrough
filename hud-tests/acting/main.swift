@@ -13,6 +13,7 @@
 // Lines: S3, S4, the W assertions, the R assertions, then the last line (hud-tests/support/Report.swift).
 // Exit: 0 passed; 1 an assertion or a setup step failed; 3 not checked (N0, N1) and nothing failed.
 import AppKit
+@testable import StatusHUD
 
 let report = TestReport(script: "hud-acting-check")
 let arguments = CommandLine.arguments

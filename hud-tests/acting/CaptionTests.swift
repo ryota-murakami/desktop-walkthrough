@@ -1,5 +1,6 @@
 // The same demonstration and file exchange as dw say --near, on the scratch HUD.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// Check the panel with two screen targets after the other acting checks have finished.

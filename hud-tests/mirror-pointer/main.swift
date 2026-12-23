@@ -9,6 +9,7 @@
 // Exit: 0 passed; 1 a case or a setup step failed; 3 not checked (N0, N4) and nothing failed.
 import AppKit
 import ApplicationServices
+@testable import StatusHUD
 
 let report = TestReport(script: "hud-mirror-pointer-check")
 let arguments = CommandLine.arguments

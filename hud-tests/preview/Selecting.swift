@@ -8,6 +8,7 @@
 // Such events do not prove that the window server delivers a release outside the panel to the page.
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 extension PreviewCheck {
     // MARK: mouse events handed to a preview's page

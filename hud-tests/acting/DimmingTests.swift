@@ -1,6 +1,7 @@
 // Acting checks of Dimming (W302 to W310, issue 236) and of a reading card for a page (W330 to W334, issue 243): the real HUD, with a list of windows of the check's own in place
 // of the window server's, so that a window of the desktop the check runs on changes nothing.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// `rect` as `dw` writes it: from the top-left corner of the display.

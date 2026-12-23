@@ -4,6 +4,7 @@
 // Compiled with every hud/*.swift but hud/main.swift, hud-tests/support/Report.swift and hud-tests/mirror-pointer/*.swift.
 import AppKit
 import Carbon.HIToolbox
+@testable import StatusHUD
 
 /// Let the app take and send its own events for a while, and run its timers.
 ///

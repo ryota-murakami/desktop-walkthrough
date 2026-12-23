@@ -6,6 +6,7 @@
 // reaches the inbox and leaves the new card in place (W90, issue 68), and a press on the card `ask.json`
 // still holds removes it (W91). Read from the HUD's own files. It runs before the layouts, which move the bar.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     // MARK: a Prompt card answered with no dw waiting

@@ -2,6 +2,7 @@
 // guarded window captures, and full clipboard save/restore for the real-pointer preview check (issue #17).
 import AppKit
 import Carbon.HIToolbox
+@testable import StatusHUD
 
 /// Let the HUD's timers, AppKit events and WebKit IPC run for a while on the main run loop, and take and send the
 /// app's own events.

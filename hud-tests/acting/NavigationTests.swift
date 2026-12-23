@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// Run eight independent checks under the usual acting time limit.

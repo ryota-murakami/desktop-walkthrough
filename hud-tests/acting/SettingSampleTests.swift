@@ -2,6 +2,7 @@
 // width or its light is chosen, on the real HUD with the check's clock. The flash's own cases (W350, W351) stand with the
 // Status bar's sentence in StatusLine.swift.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// The slider of a setting in the settings card.

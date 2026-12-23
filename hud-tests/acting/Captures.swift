@@ -3,6 +3,7 @@
 // screen behind it or over it. Left out with `--no-screen`; "not checked" (N1) when the window
 // server gives this process no captures.
 import AppKit
+@testable import StatusHUD
 
 /// The R assertions and what each shows, in the order they are printed.
 private let pixelTests: [(id: String, name: String)] = [

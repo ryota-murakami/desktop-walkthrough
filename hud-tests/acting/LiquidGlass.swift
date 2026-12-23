@@ -2,6 +2,7 @@
 // (issue 186). Read from the HUD's own views; with captures allowed, from a capture of the bar's window too. The bar
 // takes the glass only with Reduce transparency off; with it on (as on GitHub's hosted Macs) it keeps its material.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     /// W300: Liquid Glass on, Stop on and off under it, then Liquid Glass off again.

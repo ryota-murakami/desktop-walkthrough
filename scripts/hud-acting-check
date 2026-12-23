@@ -4,7 +4,7 @@
 # Why it exists: the screen border and the acting label ("Claude using Mac") show only while a
 # walkthrough acts, and whether the state files really reach them, in every state and form, could
 # only be seen by running a walkthrough and looking. This script builds every hud/*.swift but
-# hud/main.swift together with hud-tests/acting, with dw's own flags, and becomes that program: the
+# hud/main.swift with dw's own flags and hud-tests/acting against it (scripts/hud-library), and becomes that program: the
 # real HUD, driven through the files a session writes, with its clock and its voice held by the
 # check. The W assertions read the HUD's own objects (no permission needed); the R assertions look
 # at captures of the HUD's own windows, taken by window number, so nothing else of the screen is in
@@ -82,13 +82,8 @@ if ! scratch=$(mktemp -d) || [ ! -d "$scratch" ]; then
   exit 1
 fi
 
-# S2: the HUD as dw builds it, with the check's own entry point in place of hud/main.swift
-sources=()
-for file in hud/*.swift; do
-  [ "$file" = hud/main.swift ] || sources+=("$file")
-done
-if ! swiftc -O -swift-version 5 "${sources[@]}" hud-tests/support/*.swift hud-tests/acting/*.swift \
-  -o "$scratch/hud-acting-check" 2> "$scratch/build.log"; then
+# S2: the HUD with dw's own flags, as a library, and the check's program against it (scripts/hud-library)
+if ! scripts/hud-library -o "$scratch/hud-acting-check" hud-tests/support/*.swift hud-tests/acting/*.swift 2> "$scratch/build.log"; then
   echo "  ✗ S2 build: swiftc failed, expected the HUD and the check to compile; the compiler's errors follow"
   cat "$scratch/build.log"
   echo "hud-acting-check: 1 of 1 failed in $(($(date +%s) - HUD_CHECK_STARTED)).0 s"

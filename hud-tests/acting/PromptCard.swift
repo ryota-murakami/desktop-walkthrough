@@ -9,6 +9,7 @@
 // files and views. It runs after the late answers
 // (LatePromptAnswer.swift) and before the layouts, which move the bar.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     // MARK: the Prompt card's files

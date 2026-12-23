@@ -7,6 +7,7 @@
 // its own after the timeout, when the parent process exits, or on SIGTERM/SIGINT. It outlives the check, so it also lets
 // the mouse button go when the check ended with it down.
 import AppKit
+@testable import StatusHUD
 
 /// Let the primary button go when the check ended inside a click or a drag of its own.
 ///

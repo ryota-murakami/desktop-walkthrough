@@ -9,6 +9,7 @@
 // on (P18). There is no P15 here: that id is hud-preview-pointer-check's (issue 84).
 import AppKit
 import Carbon.HIToolbox
+@testable import StatusHUD
 
 /// The text a case leaves in the Input box: one line of code, as in the report of issue 77 (28 characters).
 private let draftText = "'required_without:order_ids'"

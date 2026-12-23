@@ -4,6 +4,7 @@
 // The check holds the HUD's clock and its voice: every amount of time below is a step of that
 // clock, taken by the HUD's own fast timer and drawn by the view's own draw path.
 import AppKit
+@testable import StatusHUD
 
 /// One run of the acting check: the HUD under test and what the check has learnt about it so far.
 ///

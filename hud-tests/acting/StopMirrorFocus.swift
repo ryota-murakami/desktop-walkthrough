@@ -5,6 +5,7 @@
 // Mirror's page was ready; they went when the Input box became the HUD's own (issue 98): it takes the keyboard
 // at once.
 import AppKit
+@testable import StatusHUD
 
 extension ActingCheck {
     // MARK: J, Stop opens Mirror and focuses Input box

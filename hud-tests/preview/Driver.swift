@@ -2,6 +2,7 @@
 // links of the fixture pages, the clock the check holds, and how the run ends when the process is
 // stopped from outside. Compiled with every hud/*.swift but hud/main.swift.
 import AppKit
+@testable import StatusHUD
 
 /// Let the HUD's own timers, layout and drawing run for a while.
 ///

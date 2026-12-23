@@ -5,6 +5,7 @@
 // W105, W115, W116, W184 and W185). W102 held the older message box that was hidden under the page; it went when one box took
 // the place of both. Real clicks and keys on the real box are hud-mirror-pointer-check's.
 import AppKit
+@testable import StatusHUD
 
 /// Whether the Mirror is the key window, as the check says it is.
 ///

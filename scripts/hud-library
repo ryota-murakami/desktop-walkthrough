@@ -1,0 +1,105 @@
+#!/bin/bash
+# hud-library — build the program of a GUI check: the HUD as a library, and the check's own sources against it.
+#
+# Why it exists: five checks (the acting, preview, preview pointer and Mirror pointer checks and the typing bench) each
+# compiled the whole HUD again with their own sources, 90 to 190 s a time on GitHub's runner (issue 255). This script
+# compiles every hud/*.swift but hud/main.swift once, as the module StatusHUD (a static library), with the flags dw
+# builds the HUD with (HUD_SWIFTC_FLAGS in scripts/dw). A check's sources say `@testable import StatusHUD` and compile
+# in a few seconds, unoptimised. Those checks and scripts/dw-check call it.
+#
+# Usage: scripts/hud-library -o <program> [--tree <checkout>] [-D <name>]... <source>...
+#          -o <program>       the program to build from the sources. hud/main.swift is no part of it: one of the
+#                             sources is its main.swift
+#          --tree <checkout>  the HUD of this checkout (default: the one of this script), with this script's flags
+#          -D <name>          a condition the sources are compiled with (#if <name>)
+#        scripts/hud-library -o <program> --whole
+#                             StatusHUD itself as dw builds it: all of hud/*.swift in one program, and no library
+#        scripts/hud-library -h | --help   this text
+#
+# HUD_LIBRARY=<folder> keeps the library there for the next call; without it the library stands beside the program, in
+# <program>.library. In that folder a library has a folder of its own, named after the digest of what it is built from:
+# the names and contents of hud/*.swift, the flags, and the compiler's version. So a changed source, flag or compiler
+# means another library, never an old one, and a library in use is never written. Calls that need one library at the
+# same time wait for the first to build it.
+#
+# Exit: 0 built; 1 the build failed (the compiler's errors are on standard error); 2 a wrong argument
+set -u
+
+# The header comment above is the usage text
+usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
+wrong() { echo "hud-library: $1" >&2; usage >&2; exit 2; }
+failed() { echo "hud-library: $1" >&2; exit 1; }
+
+program=""; tree=""; whole=""; defines=(); sources=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o|--tree|-D)
+      [ "$#" -ge 2 ] || wrong "$1 takes a value"
+      case "$1" in
+        -o) program="$2" ;;
+        --tree) tree="$2" ;;
+        -D) defines+=(-D "$2") ;;
+      esac
+      shift 2 ;;
+    --whole) whole=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) wrong "unknown argument: $1" ;;
+    *) sources+=("$1"); shift ;;
+  esac
+done
+[ -n "$program" ] || wrong "-o <program> is missing"
+if [ -n "$whole" ]; then
+  [ "${#sources[@]}" = 0 ] || wrong "--whole builds hud/*.swift and takes no source"
+else
+  [ "${#sources[@]}" != 0 ] || wrong "no source: name the check's *.swift files"
+fi
+
+here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+hud="${tree:-$here}/hud"
+# dw's own flags and its digest of a folder's sources, cut out of scripts/dw: dw as a whole makes its state folder when
+# it is sourced
+eval "$(sed -n -e '/^HUD_SWIFTC_FLAGS=(.*)$/p' -e '/^swift_sources_digest() ($/,/^)$/p' "$here/scripts/dw")"
+[ -n "${HUD_SWIFTC_FLAGS[*]:-}" ] && [ "$(type -t swift_sources_digest)" = function ] \
+  || failed "scripts/dw has no line HUD_SWIFTC_FLAGS=(…) or no swift_sources_digest"
+
+if [ -n "$whole" ]; then exec swiftc "${HUD_SWIFTC_FLAGS[@]}" "$hud"/*.swift -o "$program"; fi
+
+library_flags=("${HUD_SWIFTC_FLAGS[@]}" -enable-testing -parse-as-library -module-name StatusHUD)
+# What the library is built from, as one word; nothing when a part of it cannot be read
+library_digest() {
+  local compiler
+  compiler=$(swiftc --version 2>/dev/null) && [ -n "$compiler" ] && swift_sources_digest "$hud" "${library_flags[@]}" "$compiler"
+}
+digest=$(library_digest)
+[ -n "$digest" ] || failed "the digest of $hud/*.swift and of the compiler could not be taken"
+folder="${HUD_LIBRARY:-$program.library}"
+library="$folder/$digest"
+
+# Build the library in a folder beside its place and rename it into place, so that a library that is there is whole.
+# The caller holds the folder's lock
+build_library() {
+  local file hud_sources=()
+  for file in "$hud"/*.swift; do
+    [ "${file##*/}" = main.swift ] || hud_sources+=("$file")
+  done
+  part="$folder/part.$$"
+  trap 'rm -rf "$part"' EXIT
+  mkdir "$part" || exit 1
+  swiftc "${library_flags[@]}" -emit-module -emit-module-path "$part/StatusHUD.swiftmodule" \
+    -emit-library -static "${hud_sources[@]}" -o "$part/libStatusHUD.a" || exit 1
+  [ "$(library_digest)" = "$digest" ] || failed "a source of $hud changed while the library was built: run it again"
+  mv "$part" "$library" || exit 1
+}
+if [ ! -d "$library" ]; then
+  mkdir -p "$folder" || exit 1
+  # One build at a time in this folder: the kernel's lock on a file there, which ends with whoever holds it
+  exec 18>> "$folder/lock" || exit 1
+  perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 1; flock($held, LOCK_EX) or exit 1' \
+    || failed "the lock $folder/lock could not be taken"
+  [ -d "$library" ] || build_library
+  exec 18>&-
+fi
+
+# The check's own sources, unoptimised: the HUD they look at is the optimised library
+exec swiftc "${HUD_SWIFTC_FLAGS[@]/#-O/-Onone}" ${defines[@]+"${defines[@]}"} -module-name Check -I "$library" "${sources[@]}" \
+  "$library/libStatusHUD.a" -o "$program"
