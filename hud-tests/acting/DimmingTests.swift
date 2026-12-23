@@ -248,6 +248,9 @@ extension ActingCheck {
         // Value: protects=both settings outlive the HUD, and the slider changes the darkness at once;
         //   fails_when=a setting is read once, or not stored; no_claim=the settings card's controls (W tests of the card)
         report.test("W309", "the darkness follows its slider at once, and both settings are kept") { expect in
+            // Arrange
+            dimCard("dim-depth", target: lines)
+            expect.equal(dimmingShows(), true, "Dimming")
             // Act
             settings.set("explain.dimmingDepth", 0.8)
             hud.applySetting("explain.dimmingDepth")
