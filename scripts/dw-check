@@ -20520,7 +20520,7 @@ printf '%s\n' 'When a fact fails, correct this file.' >> "$scratch/facts-lost/re
 facts_clean=$(facts_lint "$scratch/facts-clean")
 facts_lost=$(facts_lint "$scratch/facts-lost")
 facts_here=$(facts_lint .)
-facts_runs=$(grep -cFx 'run "rules: what a walkthrough learns goes into a file the next version keeps" facts_outlive_an_update' scripts/check)
+facts_runs=$(grep -cFx 'run_docs "rules: what a walkthrough learns goes into a file the next version keeps" facts_outlive_an_update' scripts/check)
 # Assert
 if [ "$facts_clean" = "exit 0" ] && [ "$facts_here" = "exit 0" ] && [ "$facts_runs" = 1 ] \
   && [ "$facts_lost" = 'SKILL.md:3: Add it (e.g. a keymap) to `references/this-mac.md`.
@@ -21028,7 +21028,7 @@ names_log_fails=$(PATH="$scratch/names-git:$PATH" NAMES_FAIL=log names_lint "$na
 names_here=$(names_lint . "$scratch/names-absent.txt")
 chmod 644 "$scratch/names-locked.txt"
 # The lines of scripts/check that run the step: the function cut out above runs whether scripts/check calls it or not
-names_runs=$(grep -cFx "run \"this public repository: no name of the owner's other projects\" private_names" scripts/check)
+names_runs=$(grep -cFx "run_docs \"this public repository: no name of the owner's other projects\" private_names" scripts/check)
 # Assert
 names_rule="This repository is public: take out each name $scratch/names.txt lists (examples use acme/shop)"
 if [ "$(printf '%s\n' "$names_commits" | grep -c .)" = 5 ] \
@@ -22133,8 +22133,8 @@ fi
 held_pitfalls=$(pitfalls_held_by_lint references/pitfalls.md)
 held_incidents=$(pitfalls_held_by_lint references/incidents.md)
 # Each file's run is counted by itself: two runs on one file are not a run on each
-held_runs_pitfalls=$(grep -cFx 'run "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md' scripts/check)
-held_runs_incidents=$(grep -cFx 'run "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md' scripts/check)
+held_runs_pitfalls=$(grep -cFx 'run_docs "references/pitfalls.md: every row names the check that holds it" pitfalls_held_by references/pitfalls.md' scripts/check)
+held_runs_incidents=$(grep -cFx 'run_docs "references/incidents.md: every row names the check that holds it" pitfalls_held_by references/incidents.md' scripts/check)
 # Assert
 if [ "$held_pitfalls" = "exit 0" ] && [ "$held_incidents" = "exit 0" ] && [ "$held_runs_pitfalls" = 1 ] && [ "$held_runs_incidents" = 1 ]; then
   pass "every row of references/pitfalls.md and of references/incidents.md names a check that exists, and scripts/check runs the step on both"
@@ -23766,11 +23766,11 @@ if section "scripts/check --screen exit 3 handling"; then
 # Value: protects=scripts/check --screen exits 3 and prints "- not checked:" when hud-acting-check (its Navigation
 #   phase too) or hud-preview-check exits 3, and still exits 1 when either fails;
 #   fails_when=exit 3 is swallowed as pass (0) or treated as failure (1) instead of "not checked";
-#   no_claim=real screen checks (stubbed with tiny stand-ins; run() is stubbed to avoid recursive suite runs)
+#   no_claim=real screen checks (stubbed with tiny stand-ins; run() and run_docs() are stubbed to avoid recursive suite runs)
 check3="$scratch/check-exit3"
 mkdir -p "$check3/scripts"
-# Copy scripts/check with only run() stubbed so all static steps are skipped while --screen runs verbatim
-awk '/^run\(\) \{$/ { print "run() { :; }"; skip = 1; next } skip && /^\}$/ { skip = 0; next } !skip { print }' scripts/check > "$check3/scripts/check"
+# Copy scripts/check with only run() and run_docs() stubbed so all static steps are skipped while --screen runs verbatim
+awk '/^run(_docs)?\(\) \{$/ { sub(/ \{$/, " { :; }"); print; skip = 1; next } skip && /^\}$/ { skip = 0; next } !skip { print }' scripts/check > "$check3/scripts/check"
 chmod +x "$check3/scripts/check"
 printf '#!/bin/bash\necho "$*" >> "%s/acting-calls"\nexit 3\n' "$check3" > "$check3/scripts/hud-acting-check"
 printf '#!/bin/bash\nexit 0\n' > "$check3/scripts/hud-preview-check"
