@@ -278,6 +278,9 @@ func borderStrengthTests(_ report: TestReport) {
     //   no_claim=the measured glow itself (U11 to U16)
     report.test("U580", "at a strength of 1 the border's light is the measured one, and no value is weaker") { expect in
         let plain = BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true)
+        // The digest (FNV-1a, 64 bits) of the image before the setting existed
+        let digest = plain.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        expect.equal(digest, 17394746255827500437, "every byte of the image as it was before the setting")
         expect.equal(BorderGlow.side(strength: 1), 129, "side of the image at 1, in points")
         expect.equal(BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true, strength: 1) == plain, true, "the image at 1 is the image without the setting")
         expect.equal(BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true, strength: 0) == plain, true, "the image at 0 is the image at 1")
@@ -326,11 +329,13 @@ func borderStrengthTests(_ report: TestReport) {
         expect.equal(released.stepped(at: 42.9, buttonDown: true), .until(43), "1.9 s after, with the button down again elsewhere")
         expect.equal(released.stepped(at: 43, buttonDown: true), .none, "2 s after")
         expect.equal(BorderSample.moved(at: 10, buttonDown: false), .until(12), "moved by a key")
-        // Whose border it is: never beside a demonstration or a Stop, and not with the HUD hidden or the switch off
+        // Whose border it is: never beside a demonstration or 停止, and not with the HUD hidden or the switch off
         let states: [Activity?] = [nil, .waiting, .thinking, .other, .skill, .preparing, .performing, .stopped]
-        expect.equal(states.map { ActingRule.allowsBorderSample(activity: $0, hudHidden: false, settingOn: true) },
+        expect.equal(states.map { ActingRule.allowsBorderSample(activity: $0, preparedStep: false, hudHidden: false, settingOn: true) },
                      [true, true, true, true, true, true, false, false], "allowed in each state")
-        expect.equal([ActingRule.allowsBorderSample(activity: .waiting, hudHidden: true, settingOn: true),
-                      ActingRule.allowsBorderSample(activity: .waiting, hudHidden: false, settingOn: false)], [false, false], "HUD hidden, switch off")
+        expect.equal([ActingRule.allowsBorderSample(activity: .waiting, preparedStep: true, hudHidden: false, settingOn: true),
+                      ActingRule.allowsBorderSample(activity: .waiting, preparedStep: false, hudHidden: true, settingOn: true),
+                      ActingRule.allowsBorderSample(activity: .waiting, preparedStep: false, hudHidden: false, settingOn: false)],
+                     [false, false, false], "a prepared step runs, HUD hidden, switch off")
     }
 }

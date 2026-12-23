@@ -1353,9 +1353,18 @@ struct FlashSample: Equatable {
     /// @param now - The acting clock.
     mutating func take(at now: TimeInterval) -> Bool {
         guard isDue, now - (lastAt ?? -.infinity) >= Self.interval else { return false }
+        hasFlashed(at: now)
+        return true
+    }
+
+    /// The bar has just flashed: nothing waits any more, and the next sample keeps its distance.
+    ///
+    /// Also for a flash of a changed line: a sample on top would hide Stop's red, and a sentence has shown the strength.
+    ///
+    /// @param now - The acting clock.
+    mutating func hasFlashed(at now: TimeInterval) {
         isDue = false
         lastAt = now
-        return true
     }
 }
 

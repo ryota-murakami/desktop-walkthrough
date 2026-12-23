@@ -47,7 +47,7 @@ extension ActingCheck {
         //   fails_when=the border does not come, goes under a pointer that rests on the slider, stays for good, or the plate,
         //   停止 or VoiceOver come with it;
         //   seam=the slider's own action with the primary button held through NSEvent.pressedMouseButtons, and the check's
-        //   clock; no_claim=a real drag (the VM)
+        //   clock, and a child process for a prepared step; no_claim=a real drag (the VM)
         report.test("W352", "moving a slider of the border shows the border until 2 seconds after it is let go, with no acting label and no 停止") { expect in
             for (id, value) in [("border.width", 4.0), ("border.glowStrength", 3.0)] {
                 // Arrange
@@ -87,6 +87,20 @@ extension ActingCheck {
             reach(within: 1) { self.hud.borderTarget == 0 }
             expect.equal([byKey, hud.borderTarget], [1, 0], "border wanted after a key moved the slider, 2.1 s later")
             finishFade()
+            // A step begun with 次へ runs: 停止 is on the bar, and the border beside it would be a demonstration's
+            let step = Process()
+            step.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            step.arguments = ["30"]
+            defer {
+                if step.isRunning { step.terminate() }
+                try? FileManager.default.removeItem(atPath: "\(bridgeDir)/acting")
+                reach { self.hud.stopButton.isHidden }
+            }
+            try? step.run()
+            try? "\(step.processIdentifier)\n".write(toFile: "\(bridgeDir)/acting", atomically: true, encoding: .utf8)
+            let stops = reach { !self.hud.stopButton.isHidden }
+            moveSlider("border.glowStrength", to: 2)
+            expect.equal([stops, hud.borderTarget == 0], [true, true], "停止 on the bar for a prepared step, no border wanted when a slider moves")
         }
 
         // Value: protects=who has the Mac is never in doubt: a demonstration that begins under a sample keeps the border
@@ -95,17 +109,22 @@ extension ActingCheck {
         //   seam=the demonstration's files as dw act writes them; no_claim=dw act itself (the VM)
         report.test("W353", "a demonstration that begins during the sample keeps the border without a blink, and its end takes the border away") { expect in
             // Arrange
-            moveSlider("border.glowStrength", to: 2)
+            moveSlider("border.glowStrength", to: 2.5)
             finishFade()
-            // Act: the agent takes the Mac within the sample's two seconds, and the slider moves once more
+            // Act: the agent takes the Mac as the sample's two seconds end, between two refreshes, and the slider moves once more
             var least = hud.borderOpacity
             Session.busy(true, turnId: "sample")
             Session.act(turnId: "sample")
+            for _ in 0..<5 {
+                clock.now += 0.3
+                hud.stepBorderFade()
+                least = min(least, hud.borderOpacity)
+            }
             let took = reach {
                 least = min(least, self.hud.borderOpacity)
                 return self.hud.lastActivity == .performing && !self.hud.stopButton.isHidden
             }
-            moveSlider("border.glowStrength", to: 2.5)
+            moveSlider("border.glowStrength", to: 2)
             clock.now += 3
             spin(0.2)
             let whileActing = (hud.borderTarget, hud.borderSample)
@@ -161,9 +180,12 @@ extension ActingCheck {
             hud.toggleSettings()
             defer { hud.settingsCard.dismiss() }
             guard let card = hud.settingsCard.list?.window else { expect.isTrue(false, found: "no card", expected: "the settings card"); return }
-            // Act
-            moveSlider("border.glowStrength", to: 5)
+            // Act: a border already on the screen gets the strongest light
+            moveSlider("border.glowStrength", to: 3)
             finishFade()
+            spin(0.2)
+            moveSlider("border.glowStrength", to: 5)
+            let layerAnimations = hud.performingBorder?.contentView?.layer?.animationKeys() ?? []
             spin(0.2)
             // Assert
             let order = windowsFrontToBack()
@@ -173,6 +195,7 @@ extension ActingCheck {
             let scale = max(1, Int((NSScreen.main?.backingScaleFactor ?? 1).rounded(.up)))
             let side = reduceTransparency ? 129 : 277, middle = side / 2 * scale
             let image = borderImage(), centre = hud.performingBorder?.contentView?.layer?.contentsCenter ?? .zero
+            expect.equal(layerAnimations, [], "what the layer animates on its way from 3 to 5 (an image under another's stretching)")
             expect.equal(image?.width ?? 0, side * scale, "pixels of the image's side")
             expect.near(Double(centre.minX) * Double(side), Double(side / 2), within: 1e-6, "points of the image left of what is stretched")
             expect.near(Double(centre.width) * Double(side), 1, within: 1e-6, "points of the image that are stretched")
@@ -185,10 +208,10 @@ extension ActingCheck {
         }
 
         // Value: protects=a real drag shows the border under the pointer: AppKit holds the run loop in its event tracking
-        //   mode while a slider is held, where the HUD's timers stand still;
-        //   fails_when=the border fades in only once the slider is let go;
+        //   mode while a slider is held, where the HUD's other timers stand still. The flash's last value is shown then too;
+        //   fails_when=the border fades in, or the value the pointer rests on flashes, only once the slider is let go;
         //   seam=the run loop in that mode, as NSSlider runs it; no_claim=the pointer (the VM's drag)
-        report.test("W356", "the border fades in while the slider is still held") { expect in
+        report.test("W356", "the border fades in, and the value the pointer rests on flashes, while the slider is still held") { expect in
             // Arrange
             holdButton(true)
             moveSlider("border.width", to: 3)
@@ -201,6 +224,19 @@ extension ActingCheck {
             }
             // Assert
             expect.equal([start, hud.borderOpacity], [0, 1], "opacity when the slider moved, while it is held")
+            // Act: two values of the flash's slider, a tenth of a second apart, and then a rest
+            clock.now += 1
+            settings.set("bar.flashStrength", 2)
+            clock.now += 0.1
+            settings.set("bar.flashStrength", 3)
+            hud.box.layer?.removeAnimation(forKey: "flash")
+            clock.now += 0.5
+            let end = Date().addingTimeInterval(2)
+            while hud.box.layer?.animation(forKey: "flash") == nil, Date() < end {
+                RunLoop.current.run(mode: .eventTracking, before: Date().addingTimeInterval(0.04))
+            }
+            expect.equal(hud.box.layer?.animation(forKey: "flash") != nil, true, "a flash for the value the pointer rests on")
+            settings.set("bar.flashStrength", 1)
             holdButton(false)
             spin(0.1)
             clock.now += 3

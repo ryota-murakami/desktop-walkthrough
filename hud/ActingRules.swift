@@ -531,10 +531,11 @@ enum ActingRule {
     /// seen) or beside a Stop, and it goes with the HUD.
     ///
     /// @param activity - The session's state; nil before the first refresh.
+    /// @param preparedStep - A step begun with 次へ runs: 停止 shows on the bar though the state is none of the two.
     /// @param hudHidden - The user has hidden the HUD with its shortcut.
     /// @param settingOn - The value of the setting `border.performing`.
-    static func allowsBorderSample(activity: Activity?, hudHidden: Bool, settingOn: Bool) -> Bool {
-        activity != .performing && activity != .stopped && !hudHidden && settingOn
+    static func allowsBorderSample(activity: Activity?, preparedStep: Bool, hudHidden: Bool, settingOn: Bool) -> Bool {
+        activity != .performing && activity != .stopped && !preparedStep && !hudHidden && settingOn
     }
 
     /// True when the plate and its label show on the bar.

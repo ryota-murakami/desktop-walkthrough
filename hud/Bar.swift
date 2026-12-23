@@ -1324,6 +1324,7 @@ extension HUD {
         }
         for case let .flash(seconds) in animations {
             flashBar(BarChangeEffectRule.flashColor(modeChanged: modeChanged), modeColor: modeColor, base: base, seconds: seconds)
+            flashSample.hasFlashed(at: actingClock())
         }
     }
 

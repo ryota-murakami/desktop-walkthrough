@@ -34,7 +34,9 @@ extension HUD {
     /// It only sets what is wanted; {@link HUD.stepBorderFade} moves the opacity there.
     func updatePerformingBorder() {
         let settingOn = settings.isOn("border.performing")
-        if !ActingRule.allowsBorderSample(activity: lastActivity, hudHidden: hudHidden, settingOn: settingOn) { borderSample = .none }
+        // Asked only while there is one: preparedStepIsActing reads a file
+        if borderSample != .none, !ActingRule.allowsBorderSample(activity: lastActivity, preparedStep: preparedStepIsActing(),
+                                                                 hudHidden: hudHidden, settingOn: settingOn) { borderSample = .none }
         let wanted = borderSample != .none
             || ActingRule.showsBorder(performing: lastActivity == .performing, typing: lastMode == "typing", hudHidden: hudHidden, settingOn: settingOn)
         let nextTarget = wanted ? 1.0 : 0.0
@@ -84,7 +86,8 @@ extension HUD {
     func stepBorderFade() {
         let now = actingClock()
         let sample = borderSample.stepped(at: now, buttonDown: NSEvent.pressedMouseButtons & 1 == 1)
-        if sample != borderSample {
+        // A demonstration approved since the last refresh is about to take the border over: no fade out before it does
+        if sample != borderSample, sample != .none || !exists(demonstrationPath) {
             borderSample = sample
             updatePerformingBorder()
         }

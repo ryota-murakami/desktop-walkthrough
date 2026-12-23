@@ -744,21 +744,23 @@ extension ActingCheck {
             }
             clock.now += 1
             let sentence = hud.label.stringValue
-            /// The flash the bar got since the last look, on the check's clock.
+            /// The flash the HUD's own timer or the slider gave the bar since the last look, on the check's clock.
             func flashed(after seconds: Double = 0, _ act: () -> Void = {}) -> CABasicAnimation? {
-                CATransaction.begin()
-                defer { CATransaction.commit() }
                 clearChangeEffects()
                 clock.now += seconds
                 act()
-                hud.stepFlashSample()
-                return hud.box.layer?.animation(forKey: "flash") as? CABasicAnimation
+                var flash: CABasicAnimation?
+                reach(within: 0.15) {
+                    flash = self.hud.box.layer?.animation(forKey: "flash") as? CABasicAnimation
+                    return flash != nil
+                }
+                return flash
             }
             // Act: a drag over three values, a rest, and the switch off
             let first = flashed { moveSlider("bar.flashStrength", to: 1.5) }
             let second = flashed(after: 0.1) { moveSlider("bar.flashStrength", to: 2) }
             let third = flashed(after: 0.1) { moveSlider("bar.flashStrength", to: 3) }
-            let last = flashed(after: 0.3)
+            let last = flashed(after: 0.31)
             let rest = flashed(after: 1)
             settings.set("bar.flash", 0)
             let usable = slider("bar.flashStrength")?.isEnabled
@@ -767,7 +769,7 @@ extension ActingCheck {
             // Assert
             expect.equal(flashMatches(first, NSColor.labelColor.withAlphaComponent(0.42)), true, "white at 0.42 for the first value, 1.5")
             expect.equal([second != nil, third != nil], [false, false], "a flash 0.1 s and 0.2 s later")
-            expect.equal(flashMatches(last, NSColor.labelColor.withAlphaComponent(0.84)), true, "white at 0.84 for the value it stopped at, 0.5 s after the first")
+            expect.equal(flashMatches(last, NSColor.labelColor.withAlphaComponent(0.84)), true, "white at 0.84 for the value it stopped at, half a second after the first")
             expect.equal([rest != nil, off != nil], [false, false], "a flash while the slider rests, with bar.flash off")
             expect.equal([usable, slider("bar.flashStrength")?.isEnabled], [false, true], "the slider can be moved with bar.flash off, on")
             expect.equal(hud.label.stringValue, sentence, "the sentence")

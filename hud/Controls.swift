@@ -603,7 +603,8 @@ final class SettingRow: NSView {
                 control.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
                 body = column
             } else {
-                control.widthAnchor.constraint(equalToConstant: 128).isActive = true
+                // Room for a title of eight characters beside a scroll bar that always shows
+                control.widthAnchor.constraint(equalToConstant: 116).isActive = true
                 line.addArrangedSubview(control)
                 line.addArrangedSubview(value)
             }
