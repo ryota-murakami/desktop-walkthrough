@@ -101,7 +101,7 @@
 #                                  (it ends with 77 when its card is gone: another dw go, dw end or a newer card)
 #   playground new "<name>"        a new folder in the record for something that runs the code explained; prints it
 #   playground file <path>         make one new, empty file inside a project, for a runner that finds tests only there. Never
-#                                  over anything that is there. dw clears away what it made this way
+#                                  over anything that is there. dw moves it into the record at the end
 #   playground ready               take the files as they are now for the agent's: a later change is the user's
 #   playground list | clear        what was prepared | move the files that are not ready yet into the record (次へ came
 #                                  first). dw end moves the ready ones too, but for those the user changed
@@ -6306,8 +6306,8 @@ repo_path() {
 }
 
 # True when the page FILE, as the HUD shows it, holds code that can run: a code link, or a fenced block that names a
-# language. A diagram, the values beside a block, a recorded log and a command's output are none. A page of dw diff show has a block of
-# its own
+# language. A diagram, the values beside a block, a recorded log and a command's output are none. A page of dw diff show
+# has a block of its own
 markdown_has_code() { # FILE
   [ -f "$1" ] || return 1
   explain_filter hud "$1" /dev/null 2>/dev/null | awk '
@@ -6391,8 +6391,8 @@ playground_state() { # PATH DIGEST
 # Move the files dw made inside projects into the Record DIR (playground/away): those that are not ready yet, and with
 # "all" those as the agent left them too. Nothing is deleted, so a wrong move loses nothing. A file the user changed, git
 # tracks, or something else in its place stays and is named once. One that could not be moved keeps its state for the next
-# try, and the status is 1. Why it exists: the walkthrough leaves the user's
-# projects as they were. Called by dw playground clear, and with "all" by dw end and by a dw go that takes over, before they let go of the Record
+# try, and the status is 1. Why it exists: the walkthrough leaves the user's projects as they were. Called by dw playground
+# clear, and with "all" by dw end and by a dw go that takes over, before they let go of the Record
 playground_away() { # DIR [all]
   local list path digest state now why n to rest="[]" failed=0
   [ -d "$1/playground" ] || return 0
@@ -9880,9 +9880,9 @@ cmd_end() {
   end_demonstration
   # Into the record, while its name is still known
   timing_archive
-  # The panel's mark first, then the Record's pointer (cmd_explain reads them the other way round)
   # What Playground put into the user's projects goes into the Record, but for what they changed (issue 238)
   [ -z "$ended_record" ] || playground_away "$ended_record" all || cleanup_failed=1
+  # The panel's mark first, then the Record's pointer (cmd_explain reads them the other way round)
   rm -f "$EXPLAIN/.walkthrough" "$DW_HOME/record_dir"
   # The page of an ended dw explain goes into its Record now, or into explain/cleared/ when that Record is gone; one that
   # cannot is named with dw record, its mark stays, and the walkthrough ends all the same (status 1)
