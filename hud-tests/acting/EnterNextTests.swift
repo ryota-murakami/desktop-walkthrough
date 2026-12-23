@@ -27,10 +27,13 @@ extension ActingCheck {
         clearNotes()
         try? FileManager.default.removeItem(atPath: askPath)
         hud.refresh()
+        /// Looks at which the HUD held one Enter and not the other.
+        var apart = 0
         /// What the HUD holds now: the key, and the sign on the button.
         func now() -> [Bool] {
             hud.refresh()
             hud.updateEnterNext()
+            if enter.keys[0].isEnabled != enter.keys[1].isEnabled { apart += 1 }
             return [enter.hasKey, hud.askOK.showsKeyHint]
         }
         defer {
@@ -177,6 +180,7 @@ extension ActingCheck {
             expect.equal([enterCard("enter-stop")] + now(), [true, true, true], "another card, the key, ⏎")
             Session.stop(true)
             expect.equal(now()[0], false, "during Stop")
+            expect.equal(apart, 0, "looks in W311 to W316 at which the keyboard's Enter and the keypad's were not taken or given back together")
             Session.stop(false)
             hud.refresh()
         }
