@@ -41,6 +41,9 @@ if [ -n "$counts_file" ]; then sections_shared="${counts_file%/*}/shared"; else 
 # shellcheck disable=SC2154
 sections_name="${sections_script##*/}"
 sections_finished=""
+# The name under which a whole run starts shared_setup, and its exit status
+sections_setup="what every section needs"
+sections_setup_status=""
 # Whether this process runs the section HEADING; prints the heading when it does
 section_ran=""
 section() { [ "$1" = "$only" ] && section_ran=1 && echo "== $1"; }
@@ -90,6 +93,7 @@ section_headings() {
 at_once_ended() { # HEADING STATUS LOG SECONDS
   local section_passes=0 section_failures=0 section_unchecked=0
   cat "$3"
+  if [ "$1" = "$sections_setup" ]; then sections_setup_status="$2"; return 0; fi
   if ! read -r section_passes section_failures section_unchecked 2> /dev/null < "$3.counts" || { [ "$2" != 0 ] && [ "$section_failures" = 0 ]; }; then
     echo "  ✗ the section \"$1\" stopped before its end (exit $2): the cases after its last line did not run" | tee -a "$3"
     section_failures=$((section_failures + 1))
@@ -113,7 +117,10 @@ run_sections() {
   at_once_begin || return 1
   if [ "$(type -t shared_setup)" = function ]; then
     mkdir "$at_once_dir/shared" || return 1
-    shared_setup "$at_once_dir/shared" || return 1
+    # Alone, and through at_once all the same: a run that is ended early then ends it too
+    at_once "$sections_setup" shared_setup "$at_once_dir/shared"
+    at_once_wait
+    [ "$sections_setup_status" = 0 ] || return 1
   fi
   while IFS= read -r heading; do
     at_once "$heading" env DW_CHECK_COUNTS="$at_once_dir/$at_once_count.log.counts" "$sections_script" --only "$heading"

@@ -93,7 +93,7 @@ render_bounded_once() { # SECONDS ARGS...
   if wait_bounded $! "$seconds"; then harness_timeout=no; else harness_timeout=yes; fi
   result=$(cat "$scratch/bounded.out")
 }
-# Run the renderer with ARGS under a deadline of SECONDS, retrying once alone if a page hit the
+# Run the renderer with ARGS under a deadline of SECONDS, retrying once if a page hit the
 # per-page render limit under load (before publication, so retrying has no side effects on target).
 render_bounded() { # SECONDS ARGS...
   local seconds="$1"
@@ -148,7 +148,7 @@ export_record_once() {
     out="harness timeout: dw handout still ran after $EXPORT_DEADLINE_S s and was ended ($(load_average)). $(cat "$scratch/export.out")"
   fi
 }
-# Run dw handout with ARGS, retrying once alone if the renderer hit its per-page limit under load
+# Run dw handout with ARGS, retrying once if the renderer hit its per-page limit under load
 # (before publication, so retrying has no side effects on the target Handout or journal).
 export_record() {
   export_record_once "$@"
@@ -288,11 +288,15 @@ handout_input() {
 }
 
 # A FAT disk image of the section's own, mounted at $fat. Its section detaches it once its cases are done
+# (fat_volume_goes): one that stays mounted fails it
 fat="$scratch/fat"
 fat_volume() {
   mkdir -p "$fat"
   hdiutil create -quiet -size 16m -fs MS-DOS -volname DWCHECK -layout NONE "$scratch/fat.dmg" \
     && hdiutil attach -quiet -nobrowse -mountpoint "$fat" "$scratch/fat.dmg"
+}
+fat_volume_goes() {
+  hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat" || fail "a volume without exclusive renames: its disk image stays mounted at $fat"
 }
 
 if section "HUD golden: marker-free pages render as they did before the Handout work (eng D5)"; then
@@ -1298,8 +1302,10 @@ handout_input "$RECORDS/direct" "$scratch/stored.html" "$scratch/stored-explain"
 export CFFIXED_USER_HOME="$scratch/home"
 render_bounded "$RENDER_DEADLINE_S" "$scratch/stored.json" "$DIST"
 unset CFFIXED_USER_HOME
-stored=$(find "$scratch/home" -path '*/WebsiteData/*' -type f 2>/dev/null | head -n 3 | tr '\n' ' ')
+stored=$(find "$scratch/home" -path '*/WebsiteData/*' -type f 2>&1 | head -n 3 | tr '\n' ' ')
 if timed_out "what an export stores"; then :
+elif [ ! -d "$scratch/home/Library/WebKit/HandoutRenderer" ]; then
+  fail "what an export stores: setup: WebKit did not take the case's home folder for its own"
 elif jq -e '.ok == true' <<< "$result" >/dev/null && [ -z "$stored" ]; then
   pass "an export leaves no website data on disk: the finished Handout is checked with an empty storage of the run's own"
 else
@@ -1441,7 +1447,7 @@ if fat_volume; then
   else
     fail "save into the target mid-write on a FAT volume (ended by itself: $ended): $result"
   fi
-  hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat"
+  fat_volume_goes
 else
   fail "a volume without exclusive renames: setup: a FAT disk image could not be made and mounted"
 fi
@@ -1498,7 +1504,7 @@ if fat_volume; then
   else
     fail "stalled write on a FAT volume (ended by itself: $ended): $result"
   fi
-  hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat"
+  fat_volume_goes
 else
   fail "a volume without exclusive renames: setup: a FAT disk image could not be made and mounted"
 fi
@@ -1550,7 +1556,7 @@ if fat_volume; then
     cat "$scratch/fat-reread.err" >&2
     fail "save into the target after the read back on a FAT volume (ended by itself: $ended): $result"
   fi
-  hdiutil detach -quiet "$fat" || hdiutil detach -quiet -force "$fat"
+  fat_volume_goes
 else
   fail "a volume without exclusive renames: setup: a FAT disk image could not be made and mounted"
 fi

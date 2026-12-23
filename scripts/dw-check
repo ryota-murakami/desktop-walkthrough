@@ -23135,7 +23135,8 @@ fi
 if section "scripts/handout-check: its sections (issue 240)"; then
 # A copy of scripts/handout-check with sections of the case's own: its head, its setup and its helpers as they are, two
 # sections, then its last line. It runs in a checkout of its own, whose scripts/dw is a stand-in that "builds" a renderer
-# stand-in: one that says its process id and goes on for a minute
+# stand-in: one that says its process id and goes on for a minute. What the caller asks of the real check is not for it
+unset DW_HANDOUT_CHECK_KEEP
 hc="$scratch/hc"
 mkdir -p "$hc/checkout/scripts" "$hc/tmp" "$hc/bin"
 printf '#!/bin/bash\necho "$$" >> "%s"\nexec sleep 61\n' "$hc/renderers" > "$hc/renderer"
@@ -23146,6 +23147,7 @@ explain_vendor() { :; }
 handout_renderer() {
   echo built >> "$hc/builds"
   [ -z "\${HC_NO_BUILD:-}" ] || { echo "swiftc: no" >&2; return 1; }
+  [ -z "\${HC_LONG_BUILD:-}" ] || "$hc/renderer"
   cp "$hc/renderer" "\$DW_HOME/bin/HandoutRenderer"
 }
 handout_current() { [ -x "\$DW_HOME/bin/HandoutRenderer" ]; }
@@ -23212,8 +23214,10 @@ else
 fi
 
 # Value: protects=issue 240: a run of scripts/handout-check that is ended early leaves no renderer and no folder: a
-#   whole run ended with TERM, as a time limit ends it, and one section ended with Ctrl-C;
-#   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C;
+#   whole run ended with TERM, as a time limit ends it, one ended while it builds the renderer, and one section ended
+#   with Ctrl-C;
+#   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C; or
+#   the build runs on and makes the folder of the run again;
 #   seam=the same copy, a renderer stand-in that goes on for a minute; no_claim=WebKit's own processes, which end with
 #   the renderer they belong to, and a run ended with KILL
 # Arrange: the run's folders are made where the case can see them (macOS's mktemp does not read TMPDIR)
@@ -23224,6 +23228,7 @@ chmod +x "$hc/bin/mktemp"
 hc_end_early() { # SIGNAL [ARGUMENT…]
   local signal="$1" run
   shift
+  hc_renderer=""
   rm -f "$hc/renderers"
   # A process group of its own, as a terminal gives it, in which Ctrl-C reaches the script
   PATH="$hc/bin:$PATH" HC_WAITS=1 perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' "$hc/checkout/scripts/handout-check" "$@" > "$hc/ended.out" 2>&1 &
@@ -23239,14 +23244,17 @@ hc_end_early() { # SIGNAL [ARGUMENT…]
 hc_end_early TERM
 whole="$hc_ended:$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
 kill -KILL "$hc_renderer" 2>/dev/null
+HC_LONG_BUILD=1 hc_end_early TERM
+building="$hc_ended:$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
+kill -KILL "$hc_renderer" 2>/dev/null
 hc_end_early INT --only two
 one="$([ "$hc_ended" != 0 ] && echo failed):$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
 kill -KILL "$hc_renderer" 2>/dev/null
 # Assert
-if [ "$whole" = "143:gone:" ] && [ "$one" = "failed:gone:" ]; then
+if [ "$whole" = "143:gone:" ] && [ "$building" = "143:gone:" ] && [ "$one" = "failed:gone:" ]; then
   pass "a run of scripts/handout-check that is ended early, by a time limit or Ctrl-C, leaves no renderer and no folder"
 else
-  fail "a run of handout-check ended early (status:renderer:folders left): the whole run with TERM $whole | one section with Ctrl-C $one | $(tail -n 3 "$hc/ended.out" | tr '\n' '|')"
+  fail "a run of handout-check ended early (status:renderer:folders left): the whole run with TERM $whole | the same while it builds $building | one section with Ctrl-C $one | $(tail -n 3 "$hc/ended.out" | tr '\n' '|')"
 fi
 fi
 
