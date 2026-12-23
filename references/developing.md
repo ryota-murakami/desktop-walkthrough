@@ -161,7 +161,7 @@ This section and the next two are the index of the cases, and their tables of id
 | W304 | a Note that comes while a card waits has its target lit, also when a click had ended the card's Dimming; a card opened after it with a place of its own takes over; the Note stays lit | the same |
 | W305 | between one Note and the next the screen does not light up | the same |
 | W306 | the lit place moves with the window, goes when it is covered and comes back | the same |
-| W307 | a click in an app lights the screen until the next explanation | the same |
+| W307 | a click in an app lights the screen until the next explanation; a press on the card, its empty part too, does not | the same |
 | W308 | Dimming goes while the agent acts, during Stop, with the HUD hidden and with the setting off, and comes back after each | the same |
 | W309 | the darkness follows `explain.dimmingDepth` at once, and both settings are in `settings.json` | the same |
 | W225 | Navigation in the Status bar | Read the live controls in `scripts/hud-acting-check --phase navigation`. |

@@ -31,6 +31,10 @@ final class Dimming {
     var windows: () -> [DimmingWindow] = Dimming.readWindows
     /// The acting UI's clock ({@link HUD.actingClock}), which the acting check steps by hand.
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// Whether a click at a point of the screen lands on a window of the HUD. The acting check answers for itself.
+    var landsOnHUD: (NSPoint) -> Bool = { point in
+        NSApp.window(withWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)) != nil
+    }
     /// The panel whose clicks and scrolls mean that the user reads something else (the Explainer).
     weak var otherSurface: NSWindow?
 
@@ -112,7 +116,11 @@ final class Dimming {
     }
 
     /// Take one mouse event that went to another app.
+    ///
+    /// A press on the empty part of a card or a Note comes here too: the window server takes it for a drag of the window
+    /// and never hands it to the HUD. The user has not turned to another app then.
     func hear(_ type: NSEvent.EventType, at point: NSPoint = NSEvent.mouseLocation) {
+        guard !landsOnHUD(point) else { return }
         switch type {
         case .leftMouseDown, .rightMouseDown: tracker.press(windows: windows())
         case .leftMouseUp, .rightMouseUp: userEnded(tracker.release(windows: windows()))

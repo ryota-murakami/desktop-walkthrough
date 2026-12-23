@@ -39,8 +39,9 @@ extension ActingCheck {
         let lines = NSRect(x: editor.frame.minX + 60, y: editor.frame.midY, width: 240, height: 40)
         let middle = NSPoint(x: lines.midX, y: lines.midY)
         let beside = NSPoint(x: lines.midX, y: lines.minY - 60)
-        let realWindows = dimming.windows
+        let realWindows = dimming.windows, realLanding = dimming.landsOnHUD
         dimming.windows = { [editor] }
+        dimming.landsOnHUD = { _ in false }
         Session.stop(false)
         Session.endAct()
         clearNotes()
@@ -50,6 +51,7 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: askPath)
             clearNotes()
             dimming.windows = realWindows
+            dimming.landsOnHUD = realLanding
             _ = dimmingShows()
         }
 
@@ -137,14 +139,25 @@ extension ActingCheck {
         }
 
         // Value: protects=a click or a scroll in an app lights the screen at once and for good;
-        //   fails_when=the next refresh darkens it again; seam=the monitor's handler; no_claim=a real click (the pointer check)
-        report.test("W307", "a click in an app lights the screen until the next explanation") { expect in
-            // Act
+        //   fails_when=the next refresh darkens it again, or a press on the card's own empty part counts as one (found in the
+        //   VM: the window server takes it for a drag and tells the HUD of it as of another app's click);
+        //   seam=the monitor's handler, and the real answer to what lies at a point of the card; no_claim=a real click (the VM)
+        report.test("W307", "a click in an app lights the screen until the next explanation, and a press on the card does not") { expect in
+            // Arrange
+            dimCard("dim-pressed", target: lines)
+            let card = NSPoint(x: hud.askPanel.frame.midX, y: hud.askPanel.frame.minY + 6)
+            _ = dimmingShows()
+            // Act and assert
+            expect.equal([realLanding(card), realLanding(beside)], [true, false], "on the HUD: the card's lower edge, the editor's lines")
+            dimming.landsOnHUD = realLanding
+            dimming.hear(.leftMouseDown, at: card)
+            dimming.hear(.leftMouseUp, at: card)
+            dimming.landsOnHUD = { _ in false }
+            expect.equal(dimmingShows(), true, "Dimming after a press on the card")
             dimming.hear(.leftMouseDown, at: beside)
             dimming.hear(.leftMouseUp, at: beside)
             let after = dimmingShows()
             dimCard("dim-4", target: lines)
-            // Assert
             expect.equal([after, dimmingShows()], [false, true], "Dimming after the click, with the next card")
         }
 
