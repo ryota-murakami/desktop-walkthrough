@@ -43,6 +43,11 @@ func dimmingRuleTests(_ report: TestReport) {
         // Act and assert
         expect.equal(tracker.newest(of: [card]), card, "the card alone")
         expect.equal(tracker.newest(of: [lines, card]), lines, "a Note while the card waits")
+        tracker.look(at: lines, windows: [editor])
+        tracker.end()
+        let afterEnd = tracker.newest(of: [lines, card])
+        tracker.look(at: afterEnd, windows: [editor])
+        expect.equal([afterEnd == lines, tracker.shown == nil], [true, true], "the user ended the Note's: still the Note's turn, and nothing lit")
         expect.equal(tracker.newest(of: [card]), card, "the Note closed")
         expect.equal(tracker.newest(of: []), nil, "both gone")
         expect.equal(tracker.newest(of: [lines, card]), lines, "both back, as after hiding the HUD: the one that came last")
@@ -168,6 +173,11 @@ func dimmingRuleTests(_ report: TestReport) {
         let next = DimmingExplanation(id: "note 4", target: lines.target)
         tracker.look(at: next, windows: [editor])
         expect.equal(tracker.shown, lines.target, "the next Note")
+        // A card comes while the button is down
+        tracker.press(windows: [editor])
+        let card = DimmingExplanation(id: "card b", target: lines.target)
+        tracker.look(at: card, windows: [editor])
+        expect.equal([tracker.release(windows: [editor]), tracker.shown == lines.target], [false, true], "the click that began before the card came, the card's light")
     }
 
     // Value: protects=dragging the target's window aside keeps it lit;
