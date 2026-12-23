@@ -202,7 +202,11 @@ private let selectionReportScript = """
     return out;
   };
   const report = () => {
-    try { window.webkit.messageHandlers.dw.postMessage({ type: 'selection', text: cleanText() }); } catch (_) { /* no HUD */ }
+    const text = cleanText();
+    // A dragged area of a diagram is a selection of its own (startExplainSelection in explainer/page.html): that the text
+    // selected before its press is gone is said late, and would take the area's names from Command-C
+    if (!text && document.querySelector('.dw-area')) return;
+    try { window.webkit.messageHandlers.dw.postMessage({ type: 'selection', text }); } catch (_) { /* no HUD */ }
   };
   document.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(report, 60); });
   // The Explain button takes the same text (startExplainSelection in explainer/page.html)

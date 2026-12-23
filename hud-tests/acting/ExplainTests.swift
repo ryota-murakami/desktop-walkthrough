@@ -231,8 +231,9 @@ extension ActingCheck {
         }
 
         // Value: protects=Command-C on a dragged area of a diagram gives the names under it: the page has nothing selected, and
-        //   WebKit's own Copy then empties the pasteboard; fails_when=the page is asked to copy, or the area counts as an
-        //   ordinary selection; and a drag past the diagram's lower edge gives the diagram no scroll bar;
+        //   WebKit's own Copy then empties the pasteboard; fails_when=the page is asked to copy, the area counts as an
+        //   ordinary selection, or the late report that the text selected before is gone takes the area's names too (issue
+        //   255); and a drag past the diagram's lower edge gives the diagram no scroll bar;
         //   seam=a diagram and a drag made by script in the real page, a scratch pasteboard, a stand-in for WebKit's Copy that
         //   does what it was seen to do in the VM; no_claim=the real key and the user's pasteboard (the VM)
         report.test("W327", "Command-C on a dragged area of a diagram copies the names under it") { expect in
@@ -255,9 +256,10 @@ extension ActingCheck {
               const during = d.scrollHeight - d.clientHeight; at('mouseup', r.left + 150, r.bottom + 200, 0); return [before, during] })()
             """)
             let shown = reach(within: pageLimit) { self.button(page)?.isHidden == false }
+            // The press took away the text W325 left selected, and the page says so 60 ms later: after this drag's names
+            spin(0.3)
             page?.selection.copy()
-            // The page answers in its own time
-            reach(within: pageLimit) { board.string(forType: .string) == "在庫" }
+            reach(within: 1) { board.string(forType: .string) == "在庫" }
             // Assert
             expect.equal([shown, bars == "0,0"], [true, true], "Explain beside the area; what the diagram can scroll before and during the drag: \(bars)")
             expect.equal(board.string(forType: .string), "在庫", "the pasteboard")
