@@ -539,6 +539,8 @@ final class SettingRow: NSView {
     private(set) var choice: NSPopUpButton?
     /// The item of the setting's `offTitle` in that menu: it turns the option in effect off.
     private var offItem: NSMenuItem?
+    /// The title beside a switch, and how wide it is on one line ({@link SettingRow.layout}).
+    private var toggleTitle: (field: NSTextField, oneLine: CGFloat)?
 
     /// - Parameters:
     ///   - compact: Stack a slider under its title, for narrow columns.
@@ -580,15 +582,7 @@ final class SettingRow: NSView {
             control.setContentHuggingPriority(.required, for: .horizontal)
             line.addArrangedSubview(control)
             toggle = control
-            // A title too long for the room beside the switch takes a second line: cut off, it did not say what the switch
-            // does. That room is what the settings card leaves beside a scroll bar that always shows. A title that fits
-            // keeps its one line: a text field that may wrap asks for the height of two just before it has to
-            let room: CGFloat = 222
-            if title.intrinsicContentSize.width > room {
-                title.lineBreakMode = .byCharWrapping
-                title.maximumNumberOfLines = 2
-                title.preferredMaxLayoutWidth = room
-            }
+            toggleTitle = (title, title.intrinsicContentSize.width)
         case let .slider(min, max, _):
             let control = NSSlider(value: store.value(setting.id), minValue: min, maxValue: max, target: self, action: #selector(sliderChanged(_:)))
             control.controlSize = .small
@@ -686,6 +680,20 @@ final class SettingRow: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Give a title too long for the room beside its switch a second line: cut off, it did not say what the switch does.
+    /// Decided from the width the row got, which a scroll bar that always shows makes narrower; a title that fits keeps the
+    /// height of one line.
+    override func layout() {
+        super.layout()
+        guard let (title, oneLine) = toggleTitle else { return }
+        let lines = oneLine > title.frame.width ? 2 : 1, room = lines == 2 ? title.frame.width : 0
+        guard title.maximumNumberOfLines != lines || title.preferredMaxLayoutWidth != room else { return }
+        title.maximumNumberOfLines = lines
+        title.lineBreakMode = lines == 2 ? .byCharWrapping : .byTruncatingTail
+        title.preferredMaxLayoutWidth = room
+        super.layout()
+    }
 
     /// Show the stored value; called after any setting changed (from here or elsewhere).
     func sync() {
