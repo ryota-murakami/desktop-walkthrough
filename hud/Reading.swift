@@ -137,7 +137,7 @@ extension HUD {
                                     "enabled": settings.isOn("reading.marks"), "dim": settings.isOn("reading.dim")]
         guard let data = try? JSONSerialization.data(withJSONObject: state), let json = String(data: data, encoding: .utf8) else { return }
         if !settings.isOn("reading.marks") { explainer.setProgress(read: 0, total: 0, animated: false) }
-        explainer.evaluate("window.dwReading && dwReading.restore(\(json))")
+        explainer.evaluate("window.dwReading && dwReading.restore(\(json))", page: page)
     }
 
     /// Give the note that was just loaded its "understood" state and whether the button shows at all.
@@ -257,7 +257,8 @@ extension HUD {
         guard askIconText == "🙋" else { return }
         let pageInFront = explainer.shown > 0 && explainer.panel.isVisible && explainer.panel.isOnActiveSpace && !explainer.isCovered
         if pageInFront, let screen = explainer.panel.screen ?? NSScreen.main {
-            let page = explainer.shown
+            // The card was about the page, not about one stacked over it
+            let page = explainer.basePage
             var stats: [String] = []
             if settings.isOn("reading.marks"), let progress = reading.pages[page], progress.total > 0 {
                 stats.append("✓ 読んだまとまり \(progress.read.count)/\(progress.total)")
@@ -297,7 +298,7 @@ extension HUD {
     /// The main answer glows while the page in front is read to its end and a hand-over question
     /// waits: the next move is there. Called on every refresh tick by {@link HUD.updateAsk}.
     func updateAskBreathing() {
-        let page = explainer.shown
+        let page = explainer.basePage
         let ready = !askID.isEmpty && askIconText == "🙋" && settings.isOn("reading.marks")
             && (reading.pages[page]?.isComplete ?? false)
             && explainer.panel.isVisible && explainer.panel.isOnActiveSpace && !explainer.isCovered

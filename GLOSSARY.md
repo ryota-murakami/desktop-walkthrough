@@ -53,6 +53,14 @@ _Avoid_: spotlight, overlay
 **Explainer**:
 The panel of numbered pages that carry the reasoning.
 
+**Explain button**:
+Explain, beside what the reader selected on an Explainer page: a text, or the nodes and arrows of a diagram under a dragged area. A press asks the agent for a Stacked page about just that.
+_Avoid_: 質問 (the Question button is on a reading card)
+
+**Stacked page**:
+An Explainer page about one thing of another page (`dw explain --over`), laid over the page on screen. Closing it shows that page as the reader left it. Paging passes over it, the Record keeps it with what it explains, and a Handout leaves it out.
+_Avoid_: popup, modal, Note (a Note stands beside its target)
+
 **Diff page**:
 The Explainer page of one action in a Diff Walkthrough: what the action does, the files it uses, the diff of one of them and how many of the pull request's files the user has seen so far.
 _Avoid_: diff panel (the Explainer is the panel), diff viewer

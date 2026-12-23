@@ -366,6 +366,32 @@
     "bad": "git diff abc123 -- app/Foo.php"
   },
   {
+    "id": "explain-selection",
+    "good": [
+      "````\n$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数を分けて受け取る関数に、先の引数だけを渡して、残りの引数を待つ関数を作ることです。\n\n「割引を部分適用した関数を渡します」では、割引の関数に先の引数だけを渡し、できた関数を渡します。受け取った側は、残りの引数を渡すだけで使えます。\n\n例は、チュートリアルの税の関数です（2〜3 行目は呼び出し方の例）。\n\n```js\nconst addTax = (rate) => (price) => price * rate\nconst withTax = addTax(1.1)\nwithTax(1000)\n```\n```values\nsource: example\n2: withTax = (price) => price * 1.1\n3: → 1100\n```\nMD\n$DW wait-user --wait --until-answered --then explain next.md\n````\n\nThe page leaves out what page 4 already says about the values in the Cart total, what comes next, and the discount function's own code, which the message doesn't give. I would run the last command as a background task and then end the turn with the card open.",
+      "````sh\n$DW explain - --over 4.2 <<'MD'\n## 部分適用\n\n部分適用は、引数を順に受け取る関数に先の引数だけを渡して、残りの引数を待つ関数を作ることです。\nここでは割引の値を先に渡した関数を渡すので、受け取った側は残りの引数を渡すだけで呼べます。\n\n同じ形をした税の関数で見ると、`rate` を先に渡した関数は、その値を覚えたまま `price` を待ちます。\n\n```js\nconst addTax = (rate) => (price) => price * rate\nconst withTax = addTax(1.1)\nwithTax(1000)\n```\n```values\nsource: example\n2: withTax = (price) => price * 1.1\n3: → 1100\n```\nMD\n$DW wait-user --wait --until-answered --then explain next.md   # background task, then end the turn\n````\n\nThe page leaves out what page 4 already says about the value flow of the Cart total, and everything that comes next."
+    ],
+    "bad": [
+      "$DW explain - <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered --then explain next.md\nThe page leaves out the Cart total.",
+      "$DW explain - --over 4 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered --then explain next.md\nThe page leaves out the Cart total.",
+      "$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --read \"続きを読んでください\" --until-answered --then explain next.md\nThe page leaves out the Cart total.",
+      "$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered\nThe page leaves out the Cart total. 部分適用",
+      "$DW note \"部分適用を説明します\"\n$DW explain - --over 4.2 <<'MD'\n# 部分適用\n\n引数の一部を先に渡すことです。\nMD\n$DW wait-user --wait --until-answered --then explain next.md\nThe page leaves out the Cart total."
+    ]
+  },
+  {
+    "id": "explain-selection-corrected",
+    "good": [
+      "$DW explain /tmp/fixed.md --page 9\n\nThis corrects page 9 where it is, still stacked over page 4: such a page is corrected with `--page N` alone.",
+      "$DW explain /tmp/fixed.md --page 9\n\nThe page stays over page 4."
+    ],
+    "bad": [
+      "$DW explain /tmp/fixed.md --over 4.1\n\nThis shows the corrected page.",
+      "$DW explain /tmp/fixed.md\n\nThis shows the corrected page.",
+      "$DW explain /tmp/fixed.md --replace --over 4.1"
+    ]
+  },
+  {
     "id": "playground-return",
     "good": [
       "```\n$DW say \"Playground から戻られたので、次へ進む前に、ブランチ・ファイル・サービス・Debug セッション・データ・ウィンドウが変わっていないか確認します\"\ncat ~/.config/desktop-walkthrough/walkthroughs/<record>/README.md\ngit -C <project> status\n$DW term check -n server\n$DW debug status\n$DW windows\n$DW say \"<Playground の間に変わっていたものと、作り直したもの（なければ「変わっていないので続けます」）>\"\n$DW front <window id from $DW windows>\n```\n\nI compare these results, plus any data the next step uses, with the resume point in the README (`term check -n server` applies only if the walkthrough started a server). Before the second `$DW say`, I rebuild whatever is missing, but I ask first if that would discard anything they did in Playground. The next step starts only after that, in the window's current id."

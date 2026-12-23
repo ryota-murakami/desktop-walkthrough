@@ -15191,7 +15191,7 @@ explain_code_cases_report() {
   # (2) the panel reports a problem with the page
   fresh_state
   DW_CHECK_RENDERED='{"page":1,"diagrams":0,"errors":["boom"]}' dw_in "$app" panel_renders cmd_explain "$cw/gone.md"
-  [ "$code" = 1 ] && [ "$out" = "$(printf '%s\n%s\n%s' "explainer: page 1 shown with 1 problem(s): fix the source, then dw explain <file> --replace" "  - boom" "$(gone_report 1)")" ] && result="${result}problem "
+  [ "$code" = 1 ] && [ "$out" = "$(printf '%s\n%s\n%s' "explainer: page 1 shown with 1 problem(s): fix the source, then dw explain <file> --page 1" "  - boom" "$(gone_report 1)")" ] && result="${result}problem "
   # (3) the panel does not confirm
   fresh_state
   dw_in "$app" cmd_explain "$cw/gone.md"
@@ -15201,7 +15201,7 @@ explain_code_cases_report() {
   dw_in "$app" cmd_explain "$cw/ok.md"
   dw_in "$app" cmd_explain "$cw/ok.md"
   dw_in "$app" cmd_explain "$cw/gone.md" --page 1
-  [ "$code" = 0 ] && [ "$out" = "$(printf '%s\n%s' "explainer: page 1 rewritten (コードの頁); the reader sees it when paging back" "$(gone_report 1)")" ] && result="${result}rewritten "
+  [ "$code" = 0 ] && [ "$out" = "$(printf '%s\n%s' "explainer: page 1 rewritten (コードの頁); the reader sees it when they open it again" "$(gone_report 1)")" ] && result="${result}rewritten "
   # (5) the record cannot keep the page
   fresh_state
   dir=$(two_page_record code-keeps)
@@ -22642,7 +22642,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/gui-lock "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud/ExplainRules.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -23161,7 +23161,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud/ExplainRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -25490,6 +25490,215 @@ if [ ! -e "$ack_home/explain/rendered" ] && [ ! -e "$ack_home/explain/rendered.j
   pass "dw start removes leftover per-build rendered reports between walkthroughs"
 else
   fail "dw start cleanup (exit $code): $(ls -la "$ack_home/explain" 2>&1 | tr '\n' ' ')"
+fi
+fi
+
+if section "dw explain --over: a page stacked over another (issue 239)"; then
+over_home="$scratch/explain-over"
+over_record="$RECORDS/stacked"
+# A walkthrough with two pages of the section 準備, a Note beside the second, and two selections the HUD wrote for page 2
+over_arrange() {
+  rm -rf "$over_home" "$over_record"
+  mkdir -p "$over_home/bridge" "$over_home/explain/selections" "$over_record/pages"
+  printf '# 記録\n' > "$over_record/journal.md"
+  printf '%s' "$over_record" > "$over_home/record_dir"
+  printf '準備' > "$over_home/step"
+  printf '# 一枚目\n\n本文\n' > "$over_home/a.md"
+  printf '# Cart の合計\n\n割引を部分適用した関数。\n' > "$over_home/b.md"
+  printf '# 部分適用とは\n\n引数の一部を先に渡すこと。\n' > "$over_home/c.md"
+  DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md"
+  DW_HOME="$over_home" in_dw cmd_explain "$over_home/b.md"
+  printf '合計' > "$over_home/step"
+  printf '{"page":2,"asked":"割引を"}' > "$over_home/explain/selections/2.1.json"
+  printf '{"page":2,"asked":"部分\\t適用</script>"}' > "$over_home/explain/selections/2.2.json"
+  printf '{"id":"1-1","seq":1}' > "$over_home/explain/note.json"
+}
+# What the index says of page N beside its title and its file
+over_entry() { jq -c --argjson n "$1" '.pages[] | select(.n == $n) | del(.title, .file)' "$over_home/explain/index.json"; }
+
+# Value: protects=issue 239: a page that explains a selection goes over its page in the panel, begins with what was
+#   selected, and the Record says both; the Note the reader has open stays;
+#   fails_when=the page is one of the row, names another selection, belongs to the section of now, takes the Note away, or
+#   the Record's row, journal or handbook does not say what it is about; seam=dw's own functions, the panel's report by a
+#   stand-in; no_claim=how the panel lays it over the page (the VM)
+# Arrange
+over_arrange
+# Act
+DW_HOME="$over_home" DW_CHECK_RENDERED='{"page":3,"diagrams":0,"errors":[]}' in_dw panel_renders cmd_explain "$over_home/c.md" --over 2.2
+over_said="$code:$out"
+# Assert
+if [ "$over_said" = "0:explainer: page 3 shown over page 2 (部分適用とは; diagrams: 0)" ] \
+  && [ "$(over_entry 3)" = '{"n":3,"step":"準備","over":2,"asked":"部分 適用</script>","selection":"2.2"}' ] && [ "$(over_entry 2)" = '{"n":2,"step":"準備"}' ] \
+  && [ "$(ack_page_data "$over_home/explain/pages/003.html" | jq -r .asked)" = '部分 適用</script>' ] \
+  && [ "$(ack_page_data "$over_home/explain/pages/002.html" | jq -r 'has("asked")')" = false ] \
+  && [ -f "$over_home/explain/note.json" ] && [ "$(jq .current "$over_home/explain/index.json")" = 3 ] \
+  && [ "$(cat "$over_record/pages/sections.tsv")" = $'1\t準備\n2\t準備\n3\t準備\t\t2\t部分 適用</script>' ] \
+  && grep -q '📖 解説 3「部分適用とは」（解説 2 に重ねた） → pages/03-部分適用とは.md$' "$over_record/journal.md" \
+  && [ "$(grep -A2 '^（解説' "$over_record/handbook.md")" = $'（解説 2 で選んだ「部分 適用</script>」の説明）\n\n# 部分適用とは' ]; then
+  pass "dw explain --over stacks a page over its page, with the selection it explains, and closes no Note"
+else
+  fail "dw explain --over: $over_said | index $(over_entry 3) | record $(cat "$over_record/pages/sections.tsv") | journal $(tail -1 "$over_record/journal.md") | note $(ls "$over_home/explain/note.json" 2>&1)"
+fi
+
+# Value: protects=a stacked page stays stacked when it is corrected, rebuilt, or stacked under another one; a page of its
+#   own after it takes the Note's place as ever; fails_when=--page, --replace or --rebuild turns it into a page of the row,
+#   or --title is lost beside it; no_claim=none beyond protects
+# Act
+printf '# 部分適用\n\n直した本文\n' > "$over_home/c2.md"
+export DW_CHECK_RENDERED='{"page":3,"diagrams":0,"errors":[]}'
+DW_HOME="$over_home" in_dw panel_renders cmd_explain "$over_home/c2.md" --page 3; over_kept="$code$(over_entry 3)"
+printf '# 部分適用\n\nもう一度直した本文\n' > "$over_home/c2.md"
+DW_HOME="$over_home" in_dw panel_renders cmd_explain "$over_home/c2.md" --replace --title "題"; over_kept="$over_kept$code$(over_entry 3)"
+unset DW_CHECK_RENDERED
+over_text=$(ack_page_data "$over_home/explain/pages/003.html" | jq -r .markdown)
+rm "$over_home/explain/pages/003.html"
+DW_HOME="$over_home" in_dw explain_rebuild; over_kept="$over_kept$code$(over_entry 3)"
+over_text="$over_text$(ack_page_data "$over_home/explain/pages/003.html" | jq -r '.asked + "|" + .title')|$(jq -r '.pages[] | select(.n == 3) | .title' "$over_home/explain/index.json")"
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md" --over 3; over_second=$(over_entry 4)
+over_note=$([ -f "$over_home/explain/note.json" ] && echo there)
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md"
+# Assert
+over_same='{"n":3,"step":"準備","over":2,"asked":"部分 適用</script>","selection":"2.2"}'
+if [ "$over_kept" = "0${over_same}0${over_same}0$over_same" ] && [ "$over_text" = $'# 部分適用\n\nもう一度直した本文部分 適用</script>|題|題' ] \
+  && [ "$over_second" = '{"n":4,"step":"準備","over":3}' ] && [ "$over_note" = there ] \
+  && [ ! -e "$over_home/explain/note.json" ] && [ "$(over_entry 5)" = '{"n":5,"step":"合計"}' ] \
+  && [ "$(sed -n '3,5p' "$over_record/pages/sections.tsv")" = $'3\t準備\t題\t2\t部分 適用</script>\n4\t準備\t\t3\t\n5\t合計' ]; then
+  pass "a stacked page stays stacked through --page, --replace and --rebuild, and can have one over itself"
+else
+  fail "a stacked page kept: $over_kept | $over_text | over it $over_second | next $(over_entry 5) | note before $over_note | $(cat "$over_record/pages/sections.tsv")"
+fi
+
+# Value: protects=a page is never stacked over a page that is not there, nor under another selection's words;
+#   fails_when=a wrong --over changes the panel, or a page is taken for a number of another form; no_claim=none beyond protects
+# Arrange
+over_arrange
+over_before=$(cat "$over_home/explain/index.json")
+printf '{"page":1,"asked":"別のページ"}' > "$over_home/explain/selections/2.7.json"
+mkfifo "$over_home/explain/selections/2.8.json"
+over_refused=""
+# Act
+for over_args in "--over 9" "--over 2.5" "--over 2.7" "--over 2.8" "--over 0" "--over 02" "--over 2." "--over x" "--over 2.1 --replace" "--over 2 --page 1"; do
+  # shellcheck disable=SC2086
+  DW_HOME="$over_home" in_dw_with_trap cmd_explain "$over_home/c.md" $over_args
+  over_refused="$over_refused$code:$(grep -c 'nothing changed\|stays where it is' <<< "$out") "
+done
+# Assert
+if [ "$over_refused" = "1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 1:1 " ] && [ "$(cat "$over_home/explain/index.json")" = "$over_before" ] \
+  && [ ! -e "$over_home/explain/pages/003.md" ] && [ ! -e "$over_record/pages/03-部分適用とは.md" ]; then
+  pass "dw explain --over refuses a page or a selection that is not there and changes nothing"
+else
+  fail "dw explain --over refusals: $over_refused | $(cat "$over_home/explain/index.json")"
+fi
+
+# Value: protects=issue 239: a resumed walkthrough gets its stacked pages back as such, and one whose page has left the
+#   Record comes back as a page of its own; fails_when=the resume drops what it lay over or what was selected, or names a
+#   page that is not there; no_claim=that the HUD opens it (the VM)
+# Arrange
+over_arrange
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/c.md" --over 2.2
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md" --over 1 --title "題"
+rm -rf "$over_home/explain"
+# Act
+DW_HOME="$over_home" in_dw explain_restore "$over_record"
+over_back="$(over_entry 3)$(over_entry 4)$(ack_page_data "$over_home/explain/pages/003.html" | jq -r .asked)"
+rm "$over_record"/pages/02-*.md
+rm -rf "$over_home/explain"
+DW_HOME="$over_home" in_dw explain_restore "$over_record"
+# Assert
+if [ "$over_back" = '{"n":3,"step":"準備","over":2,"asked":"部分 適用</script>"}{"n":4,"step":"準備","over":1}部分 適用</script>' ] \
+  && [ "$(over_entry 3)" = '{"n":3,"step":"準備"}' ] && [ "$(jq -r '.pages[] | select(.n == 4) | .title' "$over_home/explain/index.json")" = "題" ]; then
+  pass "a resume brings a stacked page back over its page, and as a page of its own once that is gone"
+else
+  fail "a resumed stacked page: $over_back | without its page $(over_entry 3)"
+fi
+
+# Value: protects=issue 239: a Handout holds the walkthrough's own pages, and the export says which pages it left out;
+#   fails_when=a stacked page is in the file, a page of its own is missing, or nobody hears of it;
+#   seam=dw handout with a renderer that keeps its input and reports success; no_claim=the file itself (handout-check)
+# Arrange
+over_arrange
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/c.md" --over 2.2
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md"
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md" --over 3
+printf '#!/bin/bash\ncp "$1" "%s"\nprintf %s\n' "$scratch/over-input.json" "'{\"v\":1,\"ok\":true,\"pages\":3,\"diagrams\":0,\"warnings\":[]}'" > "$scratch/over-renderer"
+chmod +x "$scratch/over-renderer"
+over_renderer="$renderer"
+renderer="$scratch/over-renderer"
+# Act
+DW_HOME="$over_home" in_dw cmd_handout stacked
+renderer="$over_renderer"
+# Assert
+if [ "$code" = 0 ] && [ "$(jq -c '[.pages[].n]' "$scratch/over-input.json")" = "[1,2,4]" ] \
+  && grep -q '^handout: left out, as each explains a selection of another page: page 3, 5 ' <<< "$out"; then
+  pass "dw handout leaves stacked pages out and names them"
+else
+  fail "dw handout with stacked pages (exit $code): $(jq -c '[.pages[].n]' "$scratch/over-input.json" 2>&1) | $out"
+fi
+
+# Value: protects=次へ on a card about a page reports how much of that page was read, not of one stacked over it, and not
+#   of the page an answer was asked on when the reader has gone on; fails_when=the brief follows the newest page;
+#   seam=what the HUD writes about the pages on screen, by hand; no_claim=that the HUD writes it (W322)
+# Arrange
+printf '{"pages":{"1":{"read":[0],"total":1},"2":{"read":[0,1],"total":4},"3":{"read":[],"total":2}}}' > "$over_home/explain/progress.json"
+printf '3 2' > "$over_home/explain/on-screen"
+# Act
+DW_HOME="$over_home" in_dw reading_brief
+over_brief="$out"
+DW_HOME="$over_home" in_dw cmd_explain --progress
+over_brief="$over_brief|$(grep -o 'page [0-9]* (on screen)' <<< "$out")"
+printf '0 0' > "$over_home/explain/on-screen"
+DW_HOME="$over_home" in_dw reading_brief
+# Assert
+if [[ "$over_brief" == "📖 page 2: 2/4 blocks marked as read"*"|page 3 (on screen)" ]] && [ -z "$out" ]; then
+  pass "after 次へ dw says how much of the page under the stacked ones was read"
+else
+  fail "reading brief under stacked pages: $over_brief | without a page on screen, the newest: $out"
+fi
+
+# Value: protects=a page corrected after the reader closed it, or went elsewhere, does not make the agent wait for a page
+#   nobody draws and then say that the HUD is closed; fails_when=dw waits for a report that never comes, or says rewritten
+#   for a page that is before the reader; seam=as above; no_claim=none beyond protects
+# Act
+printf '4 4' > "$over_home/explain/on-screen"
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/c.md" --replace; over_away="$code:$out"
+printf '5 2' > "$over_home/explain/on-screen"
+DW_HOME="$over_home" DW_CHECK_RENDERED='{"page":5,"diagrams":0,"errors":[]}' in_dw panel_renders cmd_explain "$over_home/c.md" --replace
+# Assert
+if [ "$over_away" = "0:explainer: page 5 rewritten (部分適用とは); the reader sees it when they open it again" ] \
+  && [ "$code:$out" = "0:explainer: page 5 shown over page 3 (部分適用とは; diagrams: 0)" ]; then
+  pass "a page that is corrected where nobody sees it is said to be rewritten, and one on screen is confirmed"
+else
+  fail "a corrected page: away $over_away | on screen $code:$out"
+fi
+
+# Value: protects=the numbers of cleared pages come again, so what was selected on them goes with them, and with a new
+#   walkthrough; fails_when=a page of the next walkthrough is stacked with the words of the one before;
+#   seam=dw start with its screen stand-ins; no_claim=none beyond protects
+# Arrange
+over_arrange
+# Act
+DW_HOME="$over_home" in_dw cmd_explain --clear
+over_cleared=$([ -e "$over_home/explain/selections" ] && echo left)
+mkdir -p "$over_home/explain/selections" "$over_home/bin" "$over_home/term"
+DW_HOME="$over_home" in_dw start_stand_ins cmd_start --name over-start
+# Assert
+if [ -z "$over_cleared" ] && [ "$code" = 0 ] && [ ! -e "$over_home/explain/selections" ]; then
+  pass "dw explain --clear and dw start forget what was selected on the pages that go"
+else
+  fail "selections kept: after --clear '$over_cleared', after dw start (exit $code): $(ls "$over_home/explain" | tr '\n' ' ')"
+fi
+
+# Value: protects=the value of --over is no page of its own where dw reads the options before the command: the timing log
+#   and a prepared step; fails_when=--over 4 counts as a source; no_claim=none beyond protects
+# Act
+over_place="$(source "$scratch/dwlib"; explain_page_place --over 2.1)|$(source "$scratch/dwlib"; explain_page_place - --over 2.1)"
+in_dw prepared_step_check "Fix: x" "Fix: y" explain "$over_home/c.md" --over 2; over_step="$code"
+in_dw prepared_step_check "Fix: x" "Fix: y" explain --over 2; over_step="$over_step:$code"
+# Assert
+if [ "$over_place" = "|front" ] && [ "$over_step" = "0:2" ]; then
+  pass "--over takes a value wherever dw reads the options of dw explain"
+else
+  fail "--over beside other options: place '$over_place', prepared step $over_step"
 fi
 fi
 

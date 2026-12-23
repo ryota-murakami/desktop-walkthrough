@@ -19,9 +19,13 @@ export type MountedExplainerPage = {
  * answers only when the spec calls {@link MountedExplainerPage.finishDiagrams}. highlight.js is left out.
  *
  * @param html - What marked makes of the page's Markdown. It needs a `pre > code.language-mermaid`.
+ * @param data - More of the page's data, as `dw` writes it: `asked` for a stacked page.
  * @returns What the page posted, and the end of its diagrams.
  */
-export function mountExplainerPage(html: string): MountedExplainerPage {
+export function mountExplainerPage(
+  html: string,
+  data: { over?: number; asked?: string } = {},
+): MountedExplainerPage {
   unmountExplainerPage()
   const page = readText(EXPLAINER_PAGE)
   document.body.innerHTML = bodyWithoutScripts(page)
@@ -29,7 +33,7 @@ export function mountExplainerPage(html: string): MountedExplainerPage {
   const holder = document.createElement('script')
   holder.id = 'dw-data'
   holder.type = 'application/json'
-  holder.textContent = JSON.stringify({ n: 1, title: 'x', step: '', markdown: 'x', buildId: 'b' })
+  holder.textContent = JSON.stringify({ n: 1, title: 'x', step: '', markdown: 'x', buildId: 'b', ...data })
   document.body.append(holder)
 
   const posted: unknown[] = []

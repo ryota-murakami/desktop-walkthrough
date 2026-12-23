@@ -60,6 +60,10 @@ enum NavigationRule {
     static let openNote = "メモを開く"
     /// The Explainer panel's close button: the next move on its last and only page, which have no next page.
     static let closeExplainer = "解説を閉じる"
+    /// The same button while a stacked page lies over another: it closes that one.
+    static let closeStacked = "重ねたページを閉じる"
+    /// The button over a stacked page: back to the one under it. A long title is cut, so that the button keeps its end.
+    static func backToPage(_ page: String) -> String { "‹ \(page.count > 28 ? page.prefix(27) + "…" : page) に戻る" }
     static let stopPending = "停止中…"
     static let resendStop = "停止を再送"
     static let stopping = "停止を送信中です。もう一度押すと再送します"
@@ -166,6 +170,10 @@ enum NavigationRule {
                 .init("renderErrorLast", .words("この図は描けませんでした。下は元の文です"), closePanel),
                 .init("librariesMissing", .words("表示の部品が足りないため、文のまま表示しています"), nextPage),
                 .init("librariesMissingLast", .words("表示の部品が足りないため、文のまま表示しています"), closePanel),
+                .init("stacked", .words("<page>/<total> <title>"), .words(backToPage("<page below>"))),
+                .init("selected", .words("<selection>"), .words("Explain")),
+                .init("explainSending", .words("「<selection>」を送信中…"), wait),
+                .init("explainWriting", .words("「<selection>」の説明を書いています…"), wait),
                 .init("closed", hidden, .control("book", "解説パネルを表示／隠す")),
                 .init("coveredByApp", hidden, .control("book", "解説パネルを表示／隠す")),
                 .init("cleared", hidden, hidden),

@@ -227,6 +227,16 @@
   #rd-rail i.read { background: var(--accent); }
   #rd-rail i.cur { transform: scale(2.2); background: #fff; box-shadow: 0 0 6px var(--accent); }
   .rd-ring { position: absolute; border-radius: 50%; box-sizing: border-box; border: 2px solid var(--accent); pointer-events: none; transform: translate(-50%, -50%); }
+  /* No part of a Handout either (issue 239): the parts of a diagram under a drag, and what a stacked page explains */
+  .diagram.dw-dragged { position: relative; }
+  .dw-area { position: absolute; box-sizing: border-box; border: 1.5px dashed var(--accent); border-radius: 6px; background: rgba(92, 204, 158, .1); pointer-events: none; }
+  .dw-untouched { opacity: .3; }
+  body.rd-on .rd-block:has(.dw-area) { opacity: 1; }
+  #asked {
+    margin: 0 0 14px; padding: 7px 12px; border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0;
+    background: rgba(92, 204, 158, .1); color: #cfe9dd; font-size: .9em; line-height: 1.6;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  }
   /* handout: reading marks end */
   /* Hover links (the script below): all but the text under the pointer and what it names steps back.
      Opacity alone changes, so nothing moves */
@@ -1537,6 +1547,399 @@ function startCodeLinks(post, valuesByAddress) {
 }
 </script>
 <!-- hud: code links end -->
+<!-- hud: explain begin -->
+<script>
+// ---- a selection to explain (issue 239) ----
+// Why it exists: a word or a part of a diagram the reader does not know meant writing a question and
+// coming back to the page. This script says what they selected and where it ends; the HUD draws the
+// Explain button there, and asks the agent when it is pressed. The button is the HUD's own because a page
+// can run any script: what this one says is data, and only a press the HUD saw reaches the Session.
+// Not started in a Handout. packages/codepreview loads it from between its two markers for its tests.
+
+/** How far the pointer moves in a diagram before a press is a drag: less is the click that changes its size. */
+const DIAGRAM_DRAG_PX = 5;
+/** How close together on screen the points of an arrow are that a drag is held against. */
+const ARROW_STEP_PX = 4;
+/** The most text of the block around a selection the HUD is told. */
+const AROUND_LIMIT = 1200;
+/** What is no text of the page: values, line numbers, buttons, and the style mermaid draws into its diagrams. */
+const NOT_THE_TEXT = '.val, .val-source, .num, .copy, .rd-mark, button, style, script';
+
+/** A drawn label, or a block of the page, as one text: a line break in a label is a space. */
+function drawnText(element) {
+  const copy = element.cloneNode(true);
+  copy.querySelectorAll(NOT_THE_TEXT).forEach(node => node.remove());
+  copy.querySelectorAll('br').forEach(node => node.replaceWith(' '));
+  return copy.textContent;
+}
+const labelOf = element => drawnText(element).replace(/\s+/g, ' ').trim();
+
+/**
+ * What a drawn diagram is made of, for a drag over it.
+ *
+ * Why it exists: a text selection inside an SVG takes the letters of neighbours along and says nothing of how
+ * the parts belong together. Read from what mermaid drew, so every kind of diagram it draws with nodes and
+ * edges is covered (flowchart, state, class, ER), and sequence diagrams; of any other kind the texts.
+ * Called by {@link startExplainSelection} at a press in a diagram.
+ *
+ * @param svg - The drawn diagram.
+ * @returns `nodes` and `texts` (`{ label, elements }`) and `arrows` (`{ label, elements, line, points, from, to }`,
+ *   where `from` and `to` are entries of `nodes` and `points` is where the line runs, read once: a diagram with ninety
+ *   arrows took half a second for that at every move); `corner` is where the drawing began then.
+ */
+function diagramParts(svg) {
+  const nodes = [...svg.querySelectorAll('g.node, g.cluster')].map(group => ({
+    label: labelOf(group),
+    // A group stands around its nodes: a drag over one of them is not over the group, one over its name is
+    elements: [group.matches('.cluster') ? group.querySelector('.cluster-label') || group : group],
+    border: group,
+  }));
+  // A participant is a box at the head and one at the foot
+  const participants = new Map();
+  for (const text of svg.querySelectorAll('text.actor')) {
+    const label = labelOf(text);
+    const box = text.parentElement.localName === 'g' ? text.parentElement : text;
+    const known = nodes.find(node => node.participant && node.label === label);
+    const node = known || { label, elements: [], participant: true };
+    if (!known) nodes.push(node);
+    node.elements.push(box);
+    const id = box.getAttribute('data-id');
+    if (id) participants.set(id, node);
+  }
+
+  const labels = new Map([...svg.querySelectorAll('g.edgeLabel')].map(group => [group.querySelector('[data-id]')?.getAttribute('data-id'), group]));
+  const arrows = [...svg.querySelectorAll('path[data-edge]')].map(line => {
+    const text = labels.get(line.getAttribute('data-id'));
+    const drawn = text && labelOf(text) ? [text] : [];
+    const points = pointsOf(line);
+    return { label: drawn.length ? labelOf(text) : '', elements: [...drawn, line], line, points, ...endsOf(points, nodes) };
+  });
+  for (const line of svg.querySelectorAll('[data-et="message"]')) {
+    // Drawn as the lines of its text, then the line itself
+    const words = [];
+    for (let before = line.previousElementSibling; before && before.matches('text.messageText'); before = before.previousElementSibling) words.unshift(before);
+    arrows.push({ label: words.map(labelOf).join(' '), elements: [...words, line], line, points: pointsOf(line),
+      from: participants.get(line.getAttribute('data-from')), to: participants.get(line.getAttribute('data-to')) });
+  }
+
+  const known = [...nodes, ...arrows].flatMap(part => part.border ? [part.border] : part.elements);
+  const texts = [...svg.querySelectorAll('text, foreignObject')]
+    .filter(text => !text.matches('.sequenceNumber') && !known.some(element => element.contains(text)))
+    .map(text => ({ label: labelOf(text), elements: [text] })).filter(({ label }) => label);
+  return { nodes, arrows, texts, corner: cornerOf(svg) };
+}
+
+const cornerOf = svg => { const { left, top } = svg.getBoundingClientRect(); return { left, top }; };
+
+/** The points an arrow runs through on screen, a few px apart. */
+function pointsOf(line) {
+  const length = line.getTotalLength();
+  const place = line.getScreenCTM();
+  // A large diagram is drawn small: its lines are longer in their own units than on screen
+  const steps = Math.max(1, Math.ceil((length * (place ? Math.hypot(place.a, place.b) : 1)) / ARROW_STEP_PX));
+  return Array.from({ length: steps + 1 }, (_, i) => line.getPointAtLength((length * i) / steps).matrixTransform(place));
+}
+
+/** The nodes an arrow goes from and to: those whose border its two ends are nearest to. Its id names them in some diagrams only. */
+function endsOf(points, nodes) {
+  const nearest = point => {
+    let found;
+    let least = Infinity;
+    for (const node of nodes) {
+      const box = node.border.getBoundingClientRect();
+      const outside = Math.hypot(Math.max(box.left - point.x, 0, point.x - box.right), Math.max(box.top - point.y, 0, point.y - box.bottom));
+      const inside = Math.min(point.x - box.left, box.right - point.x, point.y - box.top, box.bottom - point.y);
+      const distance = outside || inside;
+      if (distance < least) { least = distance; found = node; }
+    }
+    return found;
+  };
+  return { from: nearest(points[0]), to: nearest(points[points.length - 1]) };
+}
+
+/** Whether a text or a box lies under an area of the window. */
+function isUnder(element, area) {
+  const box = element.getBoundingClientRect();
+  return box.left <= area.right && box.right >= area.left && box.top <= area.bottom && box.bottom >= area.top;
+}
+
+/**
+ * The parts of a diagram under an area, and how they belong together.
+ *
+ * @param parts - What {@link diagramParts} read.
+ * @param area - `{ left, top, right, bottom }` in the window.
+ * @param corner - Where the drawing begins now: the page may have scrolled since the parts were read.
+ * @returns `parts`: the labels under it; `arrows`: each arrow under it, and each between two nodes under it, in words;
+ *   `elements`: what of the drawing that is; `boxes`: the nodes and texts among it.
+ *
+ * @example
+ * // a drag over ② Cart and ③ Rule
+ * // { parts: ['② Cart', '③ Rule'], arrows: ['② Cart →「check()」→ ③ Rule'], elements: […], boxes: […] }
+ */
+function partsUnder({ nodes, arrows, texts, corner: before }, area, corner) {
+  // Between two points of a line a narrow area would slip through
+  const near = ARROW_STEP_PX;
+  const [right, down] = [corner.left - before.left, corner.top - before.top];
+  const crosses = ({ points = [] }) => points.some(({ x, y }) => x + right >= area.left - near && x + right <= area.right + near
+    && y + down >= area.top - near && y + down <= area.bottom + near);
+  const touched = part => crosses(part) || part.elements.some(element => element !== part.line && isUnder(element, area));
+  const chosen = nodes.filter(touched);
+  const between = arrows.filter(arrow => touched(arrow) || (chosen.includes(arrow.from) && chosen.includes(arrow.to)));
+  const words = texts.filter(touched);
+  // The dot a state diagram starts and ends with has no name
+  const name = node => (node && node.label) || '●';
+  const unique = list => [...new Set(list)];
+  return {
+    parts: unique([...chosen, ...words].map(({ label }) => label).filter(Boolean)),
+    arrows: unique(between.map(({ label, from, to }) => `${name(from)} →${label ? `「${label}」→` : ''} ${name(to)}`)),
+    elements: [...chosen, ...between, ...words].flatMap(({ elements }) => elements),
+    boxes: [...chosen, ...words].flatMap(({ elements }) => elements).filter(element => isUnder(element, area)),
+  };
+}
+
+/**
+ * Tell the HUD what the reader selected on the page, for the Explain button, and where that is.
+ *
+ * Why it exists: see the comment at the top of this script. A text is selected as ever. A drag in a diagram draws an
+ * area, and what it touches is selected: a click there still changes the diagram's size. Called once by the page's
+ * main script in the HUD.
+ *
+ * @param post - Sends a message to the HUD: `{type: 'explainSelection', kind, text, heading, around, …, place}` once the
+ *   button is let go with something selected; `{type: 'explainSelection', kind: null}` when that is gone; and
+ *   `{type: 'explainPlace', place}` when the page moved. `place` is `[x, top, height, before]` of the selection's end
+ *   in the window (`before` when the drag went backwards), or null while it is out of sight.
+ * @param options.content - The page's content.
+ * @param options.selectedText - The selected text as a copy has it.
+ * @param options.onArea - Called when a drag in a diagram starts.
+ *
+ * @example
+ * startExplainSelection(post, { content, selectedText: () => String(getSelection()), onArea: () => hoverLinks.clear() });
+ */
+function startExplainSelection(post, { content, selectedText, onArea = () => {} }) {
+  /** Gives the place of what the HUD was told, or null while nothing is selected. */
+  let placeOf = null;
+  /** The selection the HUD was told, as sent: a double click is read twice and told once. */
+  let told = '';
+  /** The press in a diagram that is a drag, or may become one. */
+  let drag = null;
+  let pressed = false;
+  let timer = 0;
+
+  const isOnPage = box => box.width > 0 && box.height > 0 && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+
+  function tell(selection, place) {
+    placeOf = place;
+    const message = { type: 'explainSelection', ...selection, place: place() };
+    const now = JSON.stringify(message);
+    if (now !== told) post(message);
+    told = now;
+  }
+
+  /** Nothing is selected any more: the area goes too, and the diagram looks as before. */
+  function forget() {
+    clearTimeout(timer);
+    for (const area of content.querySelectorAll('.dw-area')) {
+      area.remove();
+      // Command-C had its names (below)
+      post({ type: 'selection', text: '' });
+    }
+    for (const part of content.querySelectorAll('.dw-untouched')) part.classList.remove('dw-untouched');
+    if (!placeOf) return;
+    placeOf = null;
+    told = '';
+    post({ type: 'explainSelection', kind: null });
+  }
+
+  /** The heading a part of the page stands under; none for the page's own title. */
+  function headingOver(node) {
+    let over = '';
+    for (const heading of content.querySelectorAll('h2, h3, h4')) {
+      if (!heading.contains(node) && !(heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+      over = labelOf(heading);
+    }
+    return over;
+  }
+
+  /** The paragraph, row, code or heading a node stands in; null outside of every one. */
+  const blockOf = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement).closest('li, p, tr, pre, blockquote, h1, h2, h3, h4, summary');
+
+  /** The text around a selection: the paragraph, row or code it is in, and the last one too when it goes over several. */
+  function around(range, text) {
+    const blocks = [...new Set([blockOf(range.startContainer), blockOf(range.endContainer)])].filter(block => block && content.contains(block));
+    const whole = blocks.map(block => (block.matches('tr') ? [...block.cells].map(labelOf).join(' | ') : drawnText(block).trim())).join('\n…\n');
+    // The stretch of a long one that holds the selection
+    const at = Math.max(0, whole.indexOf(text.slice(0, 40)) - AROUND_LIMIT / 2);
+    return whole.slice(at, at + AROUND_LIMIT);
+  }
+
+  /** True for what a folded <details> hides: all in it but its summary. The reader does not see it, nor does Command-C copy it. */
+  function isFolded(element) {
+    for (let fold = element.closest('details:not([open])'); fold; fold = fold.parentElement.closest('details:not([open])')) {
+      const summary = [...fold.children].find(child => child.localName === 'summary');
+      if (!summary || !summary.contains(element)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * What a selection holds of the page's content, from its first letter to its last.
+   *
+   * Why it exists: a triple click also takes the start of the next block along, and with it that block's mark, heading and
+   * diagram; behind the last block that is something of the reading marks. A drag from above the title takes the
+   * section's name.
+   *
+   * @returns `range`, and `text`: its text, a line for each block; null when it holds no letter.
+   */
+  function fromLetterToLetter(range) {
+    const pieces = [];
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!range.intersectsNode(node) || node.parentElement.closest(NOT_THE_TEXT) || isFolded(node.parentElement)) continue;
+      const from = node === range.startContainer ? range.startOffset : 0;
+      const until = node === range.endContainer ? range.endOffset : node.length;
+      pieces.push({ node, from, until, text: node.data.slice(from, until), block: blockOf(node) });
+    }
+    const isLetter = ({ text }) => text.trim() !== '';
+    const first = pieces.findIndex(isLetter);
+    if (first < 0) return null;
+    const kept = pieces.slice(first, pieces.length - [...pieces].reverse().findIndex(isLetter));
+    const last = kept[kept.length - 1];
+    const cut = document.createRange();
+    cut.setStart(kept[0].node, kept[0].from);
+    cut.setEnd(last.node, last.until);
+    // The line breaks between two blocks of the source are no text of either
+    const words = kept.filter(piece => piece.block || isLetter(piece));
+    return { range: cut, text: words.map((piece, i) => (i > 0 && piece.block !== words[i - 1].block ? '\n' : '') + piece.text).join('') };
+  }
+
+  /** Say which text is selected, once no button is down. */
+  function readText() {
+    const selection = getSelection();
+    if (pressed || drag) return;
+    const whole = selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+    const cut = whole && fromLetterToLetter(whole);
+    // Inside the content the text is the one Command-C copies
+    const text = cut && ((content.contains(whole.commonAncestorContainer) && selectedText().trim()) || cut.text.trim());
+    if (!cut) {
+      // An area in a diagram is a selection of its own: no text goes with it
+      if (!content.querySelector('.dw-area')) forget();
+      return;
+    }
+    const { range } = cut;
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+    const before = anchorNode === focusNode ? focusOffset < anchorOffset : Boolean(anchorNode.compareDocumentPosition(focusNode) & Node.DOCUMENT_POSITION_PRECEDING);
+    const inside = query => [...content.querySelectorAll(query)].filter(element => range.intersectsNode(element) && !isFolded(element));
+    tell({
+      kind: 'text', text, heading: headingOver(range.startContainer), around: around(range, text),
+      links: inside('a[href]').map(link => link.getAttribute('href')).filter(href => /^https?:/.test(href)),
+      source: inside('.diagram').map(diagram => diagram.dataset.source || '').join('\n\n'),
+    }, () => {
+      const seen = [...range.getClientRects()].filter(isOnPage);
+      const last = before ? seen[0] : seen[seen.length - 1];
+      return last ? [before ? last.left : last.right, last.top, last.height, before] : null;
+    });
+  }
+
+  /** The dragged area in the window, inside its diagram. */
+  function areaOf({ holder, x, y }, to) {
+    const own = holder.getBoundingClientRect();
+    const [left, top] = [own.left + holder.clientLeft, own.top + holder.clientTop];
+    // Not over its border or a scroll bar: the diagram would get one more scroll bar for the area
+    const right = Math.min(left + holder.clientWidth, own.right - holder.clientLeft);
+    const bottom = Math.min(top + holder.clientHeight, own.bottom - holder.clientTop);
+    const within = (value, from, until) => Math.min(Math.max(value, from), until);
+    const [fromX, fromY, atX, atY] = [within(x, left, right), within(y, top, bottom), within(to.clientX, left, right), within(to.clientY, top, bottom)];
+    return { left: Math.min(fromX, atX), top: Math.min(fromY, atY), right: Math.max(fromX, atX), bottom: Math.max(fromY, atY) };
+  }
+
+  addEventListener('mousedown', event => {
+    // A Control-click opens the menu, which takes the release
+    if (event.button !== 0 || event.ctrlKey) return;
+    pressed = true;
+    forget();
+    const holder = event.target.closest ? event.target.closest('.diagram') : null;
+    if (!holder || !holder.querySelector('svg') || !content.contains(holder)) return;
+    drag = { holder, x: event.clientX, y: event.clientY, box: null };
+    // No text is selected in the drawing by this press; what was selected elsewhere goes, as at any press
+    event.preventDefault();
+    getSelection().removeAllRanges();
+  }, { capture: true });
+
+  addEventListener('mousemove', event => {
+    if (!drag) return;
+    // Let go where the page heard nothing of it
+    if (!(event.buttons & 1)) { drag = null; pressed = false; forget(); return; }
+    if (!drag.box) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < DIAGRAM_DRAG_PX) return;
+      onArea();
+      drag.parts = diagramParts(drag.holder.querySelector('svg'));
+      drag.box = document.createElement('div');
+      drag.box.className = 'dw-area';
+      drag.holder.classList.add('dw-dragged');
+      drag.holder.append(drag.box);
+    }
+    const { holder, box, parts } = drag;
+    const area = areaOf(drag, event);
+    const own = holder.getBoundingClientRect();
+    // Inside the diagram, so that it moves with what it lies over
+    box.style.left = `${area.left - own.left - holder.clientLeft + holder.scrollLeft}px`;
+    box.style.top = `${area.top - own.top - holder.clientTop}px`;
+    box.style.width = `${area.right - area.left}px`;
+    box.style.height = `${area.bottom - area.top}px`;
+    drag.found = partsUnder(parts, area, cornerOf(holder.querySelector('svg')));
+    const lit = new Set(drag.found.elements);
+    for (const element of [...parts.nodes, ...parts.arrows, ...parts.texts].flatMap(part => part.elements)) {
+      element.classList.toggle('dw-untouched', lit.size > 0 && !lit.has(element));
+    }
+  }, { capture: true });
+
+  addEventListener('mouseup', event => {
+    if (event.button !== 0) return;
+    pressed = false;
+    const ended = drag;
+    drag = null;
+    // After the press's own events: a click on a selection ends that selection only then
+    if (!ended || !ended.box) { timer = setTimeout(readText, 0); return; }
+    // The click that follows this drag is none: it would change the diagram's size
+    const swallow = click => { click.stopPropagation(); click.preventDefault(); };
+    addEventListener('click', swallow, { capture: true, once: true });
+    setTimeout(() => removeEventListener('click', swallow, { capture: true }), 0);
+    const { holder, box, found, x, y } = ended;
+    const [toLeft, toTop] = [event.clientX < x, event.clientY < y];
+    // Command-C copies the names of the parts: the HUD keeps the text it is told, as the page itself has nothing to copy
+    const text = [...found.parts, ...found.arrows].join('\n');
+    // Nothing under it, or nothing with a name (the dot a state diagram starts with)
+    if (!text) { forget(); return; }
+    post({ type: 'selection', text, isArea: true });
+    tell({ kind: 'diagram', text, parts: found.parts, arrows: found.arrows, heading: headingOver(holder), source: holder.dataset.source || '' }, () => {
+      // The corner the drag ended at, of the area and of what is selected: the button covers none of it
+      const own = box.getBoundingClientRect();
+      const all = [own, ...found.boxes.map(element => element.getBoundingClientRect())];
+      const endX = toLeft ? Math.min(...all.map(({ left }) => left)) : Math.max(...all.map(({ right }) => right));
+      const top = toTop ? Math.min(...all.map(rect => rect.top)) : Math.max(...all.map(({ bottom }) => bottom)) - 20;
+      return own.bottom > 0 && own.top < innerHeight && own.right > 0 && own.left < innerWidth ? [endX, top, 20, toLeft] : null;
+    });
+  }, { capture: true });
+
+  // A selected text dragged to another app: the system takes the release of that press
+  addEventListener('dragend', () => { pressed = false; timer = setTimeout(readText, 0); }, { capture: true });
+  // Without a button: a double click that took a word, or the page's own menu
+  document.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(readText, 60); });
+
+  let frame = 0;
+  const follow = () => {
+    if (!placeOf || frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (placeOf) post({ type: 'explainPlace', place: placeOf() });
+    });
+  };
+  addEventListener('scroll', follow, { capture: true, passive: true });
+  addEventListener('resize', follow);
+}
+</script>
+<!-- hud: explain end -->
 <script>
 (async () => {
   const data = JSON.parse(document.getElementById('dw-data').textContent);
@@ -1546,6 +1949,14 @@ function startCodeLinks(post, valuesByAddress) {
   const content = document.getElementById('content');
   document.title = data.title;
   document.getElementById('section').textContent = data.step || '';
+  // A stacked page: what it explains stands first
+  if (data.asked) {
+    document.getElementById('section').textContent = '';
+    const asked = document.createElement('div');
+    asked.id = 'asked';
+    asked.textContent = `選んだ所：${data.asked}`;
+    content.before(asked);
+  }
   // Built for `dw handout` (data.mode): rendered for the Handout's builder, never shown in the HUD.
   // Author HTML passes DOMPurify before it is inserted, so no page script runs during an export
   // (one could forge this page's report); reading marks and copy buttons stay out; diagram ids carry
@@ -1921,6 +2332,8 @@ function startCodeLinks(post, valuesByAddress) {
     // The same pointer tells the HUD which code link it is on (the code preview)
     window.dwPointer = (x, y) => { hoverLinks.at(x, y); codeLinks.at(x, y); };
     window.dwRecheckCodeLink = () => { codeLinks.recheck(); };
+    // dwSelectedText is the HUD's (hud/Explainer.swift): the text as Command-C copies it
+    startExplainSelection(post, { content, selectedText: () => (window.dwSelectedText || (() => String(getSelection())))(), onArea: () => hoverLinks.clear() });
   }
   const report = { type: 'rendered', page: data.n, ...(typeof data.buildId === 'string' && data.buildId ? { buildId: data.buildId } : {}), diagrams: diagrams.length, errors };
   // The Handout's builder requires every library: one that did not load leaves plain text behind
