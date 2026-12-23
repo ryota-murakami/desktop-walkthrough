@@ -6,7 +6,8 @@
 # each time).
 #
 # Its steps run at the same time (scripts/at-once; DW_CHECK_JOBS=<n> says how many, and how many sections of
-# scripts/dw-check), and each one's lines are printed together when it ends (issue 234). The last lines name every step
+# scripts/dw-check, half as many of scripts/handout-check), and each one's lines are printed together when it ends
+# (issue 234). The last lines name every step
 # that failed, with its failed cases.
 #
 # Usage: scripts/check              exit 0 when every check passed; a missing optional tool is reported and skipped
@@ -66,7 +67,7 @@ bash_syntax() {
     && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
     && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools \
     && /bin/bash -n scripts/gui-lock && /bin/bash -n scripts/plugin-version && /bin/bash -n scripts/plugin-update \
-    && /bin/bash -n scripts/plugin-check && /bin/bash -n scripts/at-once
+    && /bin/bash -n scripts/plugin-check && /bin/bash -n scripts/at-once && /bin/bash -n scripts/sections
 }
 
 # The CLI and its benchmark use the same tools even when a GUI app strips the shell PATH.
@@ -345,7 +346,7 @@ private_names() {
 
 # bash 3.2 reads "$name（" as a longer variable name and stops with "unbound variable": brace it
 multibyte_after_variable() {
-  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/at-once scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
+  perl -ne 'if (!/^\s*#/ && /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/) { print "$ARGV:$.: $_"; $hit = 1 } close ARGV if eof; END { exit($hit ? 1 : 0) }' scripts/dw scripts/check scripts/at-once scripts/sections scripts/hud-golden scripts/handout-check scripts/dw-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench
 }
 
 # The acting check's own sources build against the HUD (every hud/*.swift but its entry point): a
@@ -569,9 +570,9 @@ indexed_cases() {
 # check that fails when the incident comes back, or why no check can (issue 84). A cell holds checks separated by "; ":
 # a test id of the HUD's suites (U123, W17, P8, S3), read as indexed_cases reads them (a string id that opens a
 # report.test or report.record call, or a tuple that opens a line, in hud-tests/*/*.swift without comments); a case of
-# scripts/dw-check by the sentence it passes with (dw-check: "…"; $name, ${…} and $(…) in a pass line stand for any
-# text); a test of hooks/ or packages/ by its title (spec: "…"); a question of fixtures/skill-evals/tasks.json by its
-# id (skill-eval: <id>). Or the cell is "none: <why no check can hold it>". "\|" is a pipe inside a cell, and \" a quote inside a sentence or a title. Prints each
+# scripts/dw-check or scripts/handout-check by the sentence it passes with (dw-check: "…", handout-check: "…"; $name,
+# ${…} and $(…) in a pass line stand for any text); a test of hooks/ or packages/ by its title (spec: "…"); a question
+# of fixtures/skill-evals/tasks.json by its id (skill-eval: <id>). Or the cell is "none: <why no check can hold it>". "\|" is a pipe inside a cell, and \" a quote inside a sentence or a title. Prints each
 # row whose cell is empty, pending or names what does not exist, and each table without the column. Run by this
 # script on references/pitfalls.md; scripts/dw-check cuts it out with sed and runs it on tables of its own
 pitfalls_held_by() {
@@ -591,19 +592,23 @@ pitfalls_held_by() {
       $ids{$1} = 1 while $code =~ /\breport\.(?:test|record)\(\s*"([A-Z]\d+)"\s*,/g;
       $ids{$1} = 1 while $code =~ /^[ \t]*\(\s*"([A-Z]\d+)"\s*,/mg;
     }
-    # The sentences scripts/dw-check passes with, each a pattern: a variable or a command in it stands for any text
-    my @sentences;
-    open my $check, "<", "scripts/dw-check" or die "scripts/dw-check: $!\n";
-    my $dw_check = <$check>;
-    # The body of a heredoc is text a case writes, not a case: it goes first (a here-string, <<<, is no heredoc)
-    $dw_check =~ s/(?<!<)<<(?!<)-?[ \t]*(["\x27]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$//gsm;
-    # A pass in command position only: at the start of a line, or after then, else, do, ;, &&, || or the ) of a case pattern.
-    # A pass inside quotes (a line a fixture is written with) is no case
-    while ($dw_check =~ /(?:^|[;&|)]|\bthen|\belse|\bdo)[ \t]*pass "((?:[^"\\\n]|\\.)*)"/mg) {
-      my $pattern = join "", map {
-        /^\$/ ? ".+" : quotemeta(s/\\(["\\\$\x60])/$1/gr)
-      } split /(\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*)/, $1;
-      push @sentences, qr/^$pattern$/;
+    # The sentences the two scripts pass with, each a pattern: a variable or a command in it stands for any text
+    my %sentences;
+    for my $script ("dw-check", "handout-check") {
+      open my $check, "<", "scripts/$script" or die "scripts/$script: $!\n";
+      my $cases = <$check>;
+      # The body of a heredoc is text a case writes, not a case: it goes first (a here-string, <<<, is no heredoc), and
+      # the lines that are comments go after it
+      $cases =~ s/(?<!<)<<(?!<)-?[ \t]*(["\x27]?)(\w+)\1[^\n]*\n.*?^[ \t]*\2[ \t]*$//gsm;
+      $cases =~ s/^[ \t]*#[^\n]*$//gm;
+      # A pass in command position only: at the start of a line, or after then, else, do, ;, &&, || or the ) of a case
+      # pattern. A pass inside quotes (a line a fixture is written with) is no case
+      while ($cases =~ /(?:^|[;&|)]|\bthen|\belse|\bdo)[ \t]*pass "((?:[^"\\\n]|\\.)*)"/mg) {
+        my $pattern = join "", map {
+          /^\$/ ? ".+" : quotemeta(s/\\(["\\\$\x60])/$1/gr)
+        } split /(\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*)/, $1;
+        push @{ $sentences{$script} }, qr/^$pattern$/;
+      }
     }
     # The titles of the tests of hooks/ and packages/ (it or test, quoted with any of the three quotes)
     my %titles;
@@ -655,14 +660,14 @@ pitfalls_held_by() {
       # Check by check, from the start of the cell
       my $rest = $cell =~ s/\\\|/|/gr;
       while (length $rest) {
-        if ($rest =~ s/^dw-check: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
-          # A quote or a backslash inside the reference is written with a backslash: read as dw-check prints the sentence.
+        if ($rest =~ s/^(dw-check|handout-check): "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
+          # A quote or a backslash inside the reference is written with a backslash: read as the script prints the sentence.
           # The capture is copied first: the group of the substitution sets $1 again while it reads, and perl 5.34
           # (/usr/bin/perl) then lost the first letter of the name (issue 117)
-          my $written = $1;
+          my ($script, $written) = ($1, $2);
           my $sentence = $written =~ s/\\(.)/$1/gr;
-          next if grep { $sentence =~ $_ } @sentences;
-          print "$what: no pass line of scripts/dw-check prints \"$sentence\"\n";
+          next if grep { $sentence =~ $_ } @{ $sentences{$script} };
+          print "$what: no pass line of scripts/$script prints \"$sentence\"\n";
         } elsif ($rest =~ s/^spec: "((?:[^"\\]|\\.)*)"\s*(?:;\s*|$)//) {
           # The same for a title: the titles are kept as the test runner prints them
           my $written = $1;
@@ -676,7 +681,7 @@ pitfalls_held_by() {
           next if $ids{$1};
           print "$what: no case of hud-tests/ has the id $1\n";
         } else {
-          print "$what: \"$rest\" names no check: a test id, dw-check: \"<pass sentence>\", spec: \"<test title>\", skill-eval: <id>, or none: <why>\n";
+          print "$what: \"$rest\" names no check: a test id, dw-check: or handout-check: \"<pass sentence>\", spec: \"<test title>\", skill-eval: <id>, or none: <why>\n";
           $rest = "";
         }
         $hit = 1;
@@ -865,10 +870,11 @@ if [ -d node_modules ] && command -v pnpm >/dev/null 2>&1; then
 else
   echo "== workspace: skipped (run 'pnpm install' in this folder first)"
 fi
-# The longest check starts first, and goes on beside scripts/dw-check.
+# It starts first, for it takes longer than the steps beside it, and may go on beside scripts/dw-check. With half the
+# sections at once: the run ends no sooner with more, and the other steps keep their cores.
 # WebKit lays out only for the user logged in at the screen: elsewhere (CI, another user over ssh) the renderer cannot run
 if [ "$(uname)" = Darwin ] && [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && command -v jq >/dev/null 2>&1; then
-  run "$handout_label" scripts/handout-check
+  run "$handout_label" env DW_CHECK_JOBS="$(((at_once_jobs + 1) / 2))" scripts/handout-check
 else
   echo "== dw handout renderer cases and HUD golden: skipped (they need a logged-in macOS session and jq)"
 fi
@@ -885,9 +891,10 @@ run "only this Mac: dw go is the one start command the rule files name" one_star
 run "only this Mac: macOS 26 and Dark Mode only" macos26_dark_mode_only
 run "this public repository: no name of the owner's other projects" private_names
 if command -v shellcheck >/dev/null 2>&1; then
-  # scripts/dw-check by itself: it alone takes more than a minute
-  run "shellcheck scripts/dw-check" shellcheck -S warning scripts/dw-check
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
+  # scripts/dw-check by itself: it alone takes more than a minute. Named with scripts/sections, which it sources: shellcheck
+  # then knows what that file does with its variables
+  run "shellcheck scripts/dw-check" shellcheck -S warning scripts/sections scripts/dw-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
   echo "== shellcheck: skipped (brew install shellcheck)"
 fi
