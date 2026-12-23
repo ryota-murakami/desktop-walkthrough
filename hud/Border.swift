@@ -61,7 +61,8 @@ extension HUD {
         if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
         applyBorderImage(to: window, on: screen)
         window.alphaValue = CGFloat(borderOpacity)
-        // Behind every window of its level, the HUD's own among them: a strong light would colour an open settings card
+        // Behind the HUD's own windows of its level: a strong light would colour an open settings card. It stays in front
+        // of the menu bar and its icons (the window list in the VM)
         if !window.isVisible { window.order(.below, relativeTo: 0) }
     }
 
