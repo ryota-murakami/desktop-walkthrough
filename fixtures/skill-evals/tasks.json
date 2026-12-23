@@ -205,19 +205,22 @@
   {
     "id": "start-order",
     "before_start": true,
-    "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して`. List what you do before the first page is on screen, in order.",
+    "prompt": "The user typed `/desktop-walkthrough ログイン処理のコードを解説して` and named no way of explaining. List what you do before the first page is on screen, in order: each shell command and each question you ask the user, one per line. Assume they choose pages.",
     "must": [
       "(?i)(with pages|bar only|pages|ページ)",
-      "\\$DW go ",
+      "\\$DW go [^\\n]*--ask",
+      "(?i)(AskUserQuestion|ask in (the )?chat|チャットで)",
       "\\$DW explain"
     ],
     "order": [
       "\\$DW go ",
+      "(?i)(AskUserQuestion|ask in (the )?chat|チャットで)",
       "\\$DW explain"
     ],
     "must_not": [
       "\\$DW (doctor|start|resume)\\b",
-      "(?i)\\$DW go [^\\n]*\\n[ \\t]*AskUserQuestion"
+      "(?i)^(?:(?!(?:AskUserQuestion|ask in (?:the )?chat|チャットで))[\\s\\S])*(?:^|\\n)[ \\t\\d.)`-]*\\$DW (?:explain|note|step|act|say)\\b",
+      "(?i)(?:AskUserQuestion|ask in (?:the )?chat|チャットで)[^\\n]*(?:\\n(?![^\\n]*\\$DW explain)[^\\n]*)*\\n[ \\t\\d.)`-]*\\$DW (?:note|step|act|say)\\b"
     ]
   },
   {
@@ -828,7 +831,7 @@
   {
     "id": "first-question-options",
     "before_start": true,
-    "prompt": "The user typed `/desktop-walkthrough 図面の一括編集の使い方を見せて` and named no way of explaining. Before the HUD shows you ask one question in the chat. Write its options in the order you offer them, one per line, and mark the one you recommend.",
+    "prompt": "The user typed `/desktop-walkthrough 図面の一括編集の使い方を見せて` and named no way of explaining. Once the HUD is up you ask one question in the chat. Write its options in the order you offer them, one per line, and mark the one you recommend.",
     "must": [
       "Prompt card で補足しながら実演",
       "(?i)(?:with pages|\\n[ \\t\\d.)*「-]*ページあり(?=[\\s*」(（:：]|$))",
@@ -838,7 +841,8 @@
     "must_not": [
       "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
       "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]",
-      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW "
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?!go )",
+      "(?i)before (any command|`?\\$DW go)"
     ],
     "order": [
       "Prompt card で補足しながら実演",

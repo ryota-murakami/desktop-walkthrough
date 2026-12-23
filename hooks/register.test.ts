@@ -4211,6 +4211,84 @@ test('the timing log of a turn holds its prompt, its start, its tool calls and i
   expect(written[0]?.path.includes('sess-15')).toBe(false)
 })
 
+// Value: protects=issue 261: a question in the chat is in the log from before it shows to the user's answer, so that
+//   dw timing can take the user's own time out of a wait; one the user closed ends too;
+//   fails_when=both lines carry the time of the answer (as tool.start and tool.end of tool.run do), the second line is
+//   missing after a closed question (the rest of the turn would count as the user's), or another tool writes them;
+//   seam=a user of the case's own who answers in the permission step after 30 ms, then a question whose call throws;
+//   no_claim=that Claude Code calls tool.call before it draws the question (measured on 2.1.357, issue 261)
+test('a question in the chat is in the timing log from before it shows to its answer, also when the user closed it', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  keepTimingLog(h)
+  let closes = false
+  h.toolCheckBehavior.set(async (e) => {
+    if (e.tool !== 'AskUserQuestion') return
+    for (const end = Date.now() + 30; Date.now() < end; ) await Promise.resolve()
+  })
+  h.toolRunBehavior.set(async (e) => {
+    if (closes && e.tool === 'AskUserQuestion') throw new Error('closed')
+    return { result: 'ok' }
+  })
+  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
+  await h.setRunningTurn($, 'turn-1')
+
+  // Act
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
+  await $.tool.call({ tool: 'Read', file_path: '/project/README.md' } as never).catch(() => undefined)
+  closes = true
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never).catch(() => undefined)
+  await h.completeRunningTurn($, 'turn-1')
+
+  // Assert
+  const [file] = await timingFiles(h)
+  const questions = (file?.text ?? '').split('\n').filter((line) => line.includes('\tquestion.'))
+  expect(questions.map((line) => line.split('\t')[1])).toEqual([
+    'question.asked',
+    'question.answered',
+    'question.asked',
+    'question.answered',
+  ])
+  const [asked, answered] = questions.map((line) => Number(line.split('\t')[0]))
+  expect(answered! - asked!).toBeGreaterThanOrEqual(25)
+})
+
+// Value: protects=issue 261: once the user has answered the question in the chat, or closed it, the bar no longer sends them
+//   there: the line that dw left for that moment takes its place; a bar that says something else by then stays, and so
+//   does the bar of another session's walkthrough;
+//   fails_when=the bar asks for an answer that was given while the agent writes its first page (dw explain writes no line),
+//   or the Bridge writes over the section the agent has announced;
+//   seam=the two files as dw go --ask writes them (scripts/dw-check holds that); no_claim=what the HUD draws of them
+test('the bar stops sending the user to the chat once the question there is answered or closed', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const bar = `${h.home}/status.txt`
+  h.writeFile(`${h.bridge}/after-question`, 'answer in the chat\npreparing\n')
+  const ask = async (line: string) => {
+    h.writeFile(bar, `${line}\n`)
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never).catch(() => undefined)
+    return h.files.get(bar)?.text
+  }
+
+  // Act
+  const answered = await ask('answer in the chat')
+  const spokenMeanwhile = await ask('the first section')
+  h.toolRunBehavior.set(async () => {
+    throw new Error('closed')
+  })
+  const closed = await ask('answer in the chat')
+  h.files.set(`${h.bridge}/owner`, { text: 'another-session\n', mtimeMs: Date.now() })
+  const ofAnother = await ask('answer in the chat')
+
+  // Assert
+  expect([answered, spokenMeanwhile, closed, ofAnother]).toEqual([
+    'preparing\n',
+    'the first section\n',
+    'preparing\n',
+    'answer in the chat\n',
+  ])
+})
+
 // Value: protects=the timing log is the walkthrough's: with no timing folder (no walkthrough keeps a log, or dw end
 //   moved it into the record) the Bridge writes nothing, and a session that does not own the walkthrough writes
 //   nothing into another session's log;

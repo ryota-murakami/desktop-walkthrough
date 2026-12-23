@@ -32,7 +32,15 @@ import type { EngineInterface } from 'claude-code'
  */
 
 /** What the Bridge writes into the timing log. */
-type TimingEvent = 'prompt' | 'turn.start' | 'turn.end' | 'tool.start' | 'tool.end' | 'reply.first'
+type TimingEvent =
+  | 'prompt'
+  | 'turn.start'
+  | 'turn.end'
+  | 'tool.start'
+  | 'tool.end'
+  | 'question.asked'
+  | 'question.answered'
+  | 'reply.first'
 
 /**
  * The detail of an event: `skill` on the prompt that ran `/desktop-walkthrough`; for a tool call
@@ -300,6 +308,19 @@ export function noteTimingTurnEnd($: EngineInterface) {
  */
 export function noteTimingTool($: EngineInterface, event: 'tool.start' | 'tool.end', toolClass: string | undefined) {
   keep($, timingLine(Date.now(), event, timingToolDetail(toolClass)))
+}
+
+/**
+ * A question of the agent is on its way to the chat, or is over (the user answered or closed it).
+ *
+ * `dw timing` takes the time between the two out of a wait: the user thought, and nobody kept them waiting
+ * (issue 261). Called by register.ts's `tool.call` hook around the main loop's `AskUserQuestion`: its
+ * `tool.run` comes after the answer, and never for a question that was closed.
+ *
+ * @param event - `question.asked` before the question shows, `question.answered` once the call returned or threw.
+ */
+export function noteTimingQuestion($: EngineInterface, event: 'question.asked' | 'question.answered') {
+  keep($, timingLine(Date.now(), event))
 }
 
 /**
