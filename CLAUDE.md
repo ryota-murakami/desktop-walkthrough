@@ -140,3 +140,5 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/
 - **Mirror architecture & Claude Code TUI reference**: read [docs/adr/0001-the-mirror-redraws-the-conversation.md](docs/adr/0001-the-mirror-redraws-the-conversation.md), [docs/adr/0002-the-input-box-is-native.md](docs/adr/0002-the-input-box-is-native.md) (why the Input box is the HUD's own) and `docs/claude-code-tui/` (`messages.md`, `spinner-and-prompt.md`, `tools.md`).
 - **TLA+ explain protocol checker**: read [.claude/skills/verify-dw-explain-protocol/SKILL.md](.claude/skills/verify-dw-explain-protocol/SKILL.md).
 - **Operating manual**: [SKILL.md](SKILL.md).
+
+<!-- a try of issue 269 -->
