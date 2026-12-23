@@ -306,9 +306,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     // A fold can finish after the next one has started. The headers can already have their final
     // widths while AppKit is still moving the panel (issue 110).
     private var foldsInFlight = 0
-    /// The open Note and what it explains, for Dimming ({@link HUD.updateDimming}); nil without one, and on another Space.
-    ///
-    /// A Note that has just arrived counts before its page is drawn: between two Notes nothing lights up.
+    /// The open Note and what it explains, for Dimming ({@link HUD.explainedNote}); nil without one, and on another Space.
+    /// A Note that has just arrived counts before its page is drawn.
     var explained: (id: String, anchor: NSRect?)? {
         guard let id = openID, let held = note(id), !panel.isOnAnotherSpace else { return nil }
         return (id, held.anchor)

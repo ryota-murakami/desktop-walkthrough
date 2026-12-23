@@ -1,4 +1,4 @@
-// Acting checks of Dimming (W302 to W309, issue 236): the real HUD, with a list of windows of the check's own in place
+// Acting checks of Dimming (W302 to W310, issue 236): the real HUD, with a list of windows of the check's own in place
 // of the window server's, so that a window of the desktop the check runs on changes nothing.
 import AppKit
 
@@ -119,6 +119,35 @@ extension ActingCheck {
             hud.refresh()
             // Assert
             expect.equal([shown, dimming.goal == 1, dimming.opacity == 1], [true, true, true], "before, wanted now, at full strength now")
+            _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
+        }
+
+        // Value: protects=the screen does not stay dark for a Note nobody sees, nothing of another window is lit, the HUD's
+        //   own surfaces are followed between two refresh ticks, and a covered target is still listened for;
+        //   fails_when=a Note whose page says no height keeps the screen dark; a window over a part of the target is lit; a
+        //   Note that is dragged leaves its light behind; seam=a page without a height, a window list of the check's own;
+        //   no_claim=how it looks while dragged (the VM)
+        report.test("W310", "Dimming goes for a Note that never shows, leaves a covering window dark, and follows the Note") { expect in
+            // Arrange
+            let palette = NSRect(x: lines.maxX - 60, y: lines.minY - 20, width: 200, height: 90)
+            // Act and assert
+            dimming.windows = { [DimmingWindow(number: 700_003, frame: palette), editor] }
+            _ = dimmingShows()
+            expect.equal([isDark(middle), isDark(NSPoint(x: lines.maxX - 30, y: lines.midY))], [false, true], "dark: the target, the part under the palette")
+            dimming.windows = { [editor] }
+            _ = dimmingShows()
+            let panel = hud.notePopup.panel, frame = panel.frame
+            panel.setFrameOrigin(NSPoint(x: frame.minX + 30, y: frame.minY - 200))
+            hud.followSurfacesWithDimming()
+            expect.equal(isDark(NSPoint(x: panel.frame.midX, y: panel.frame.minY + 10)), false, "the Note where it was dragged, before the next refresh")
+            clearNotes()
+            _ = dimmingShows()
+            keepNote("dim-blank", seq: 44, title: "高さのないメモ", anchor: written(lines), page: "<!doctype html><title>blank</title>")
+            hud.refresh()
+            spin(0.3)
+            expect.equal([panel.isVisible, dimmingShows()], [false, false], "the Note without a height on screen, Dimming")
+            clearNotes()
+            keepNote("dim-after", seq: 45, title: "この行の説明", height: 100, anchor: written(lines))
             _ = reach { self.hud.refresh(); return self.hud.notePopup.isOpenAndPlaced }
         }
 

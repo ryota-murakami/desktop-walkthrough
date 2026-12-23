@@ -1,8 +1,9 @@
-// Unit tests of hud/DimmingRules.swift (U506 to U516): what is explained, and when its bright place moves or goes.
+// Unit tests of hud/DimmingRules.swift (U506 to U519): what is explained, and when its bright place moves or goes.
 import Foundation
 
 private let editor = DimmingWindow(number: 7, frame: NSRect(x: 100, y: 100, width: 800, height: 600))
 private let browser = DimmingWindow(number: 9, frame: NSRect(x: 300, y: 200, width: 700, height: 500))
+private let display = NSRect(x: 0, y: 0, width: 1728, height: 1117)
 private let lines = DimmingExplanation(id: "note 3", target: NSRect(x: 200, y: 400, width: 300, height: 60))
 
 /// A tracker that took in the lines of the editor.
@@ -22,11 +23,13 @@ func dimmingRuleTests(_ report: TestReport) {
         let other = NSRect(x: 50, y: 60, width: 70, height: 80)
         // Act and assert
         let card = DimmingExplanation(id: "card a", target: place), note = DimmingExplanation(id: "note 3", target: other)
-        expect.equal(DimmingRule.explanations(card: ("a", place), note: ("3", other)), [note, card], "both have a place")
-        expect.equal(DimmingRule.explanations(card: ("a", nil), note: ("3", other)), [note], "the card has none")
-        expect.equal(DimmingRule.explanations(card: nil, note: ("3", other)), [note], "no card")
-        expect.equal(DimmingRule.explanations(card: ("a", nil), note: ("3", nil)), [], "neither has a place")
-        expect.equal(DimmingRule.explanations(card: ("a", NSRect(x: 1, y: 1, width: 0, height: 9)), note: nil), [], "a place without a width")
+        expect.equal(DimmingRule.explanations(card: ("a", place), note: ("3", other), on: display), [note, card], "both have a place")
+        expect.equal(DimmingRule.explanations(card: ("a", nil), note: ("3", other), on: display), [note], "the card has none")
+        expect.equal(DimmingRule.explanations(card: nil, note: ("3", other), on: display), [note], "no card")
+        expect.equal(DimmingRule.explanations(card: ("a", nil), note: ("3", nil), on: display), [], "neither has a place")
+        expect.equal(DimmingRule.explanations(card: ("a", NSRect(x: 1, y: 1, width: 0, height: 9)), note: nil, on: display), [], "a place without a width")
+        expect.equal(DimmingRule.explanations(card: nil, note: ("3", NSRect(x: 0, y: 381, width: 1, height: 1)), on: display), [], "the point where dw debug show puts its Note")
+        expect.equal(DimmingRule.explanations(card: ("a", NSRect(x: 99_999, y: 1, width: 100, height: 40)), note: nil, on: display), [], "a place outside the display")
     }
 
     // Value: protects=the explanation that came last is the one lit: a Note that answers a question while its card waits,
@@ -42,7 +45,7 @@ func dimmingRuleTests(_ report: TestReport) {
         expect.equal(tracker.newest(of: [lines, card]), lines, "a Note while the card waits")
         expect.equal(tracker.newest(of: [card]), card, "the Note closed")
         expect.equal(tracker.newest(of: []), nil, "both gone")
-        expect.equal(tracker.newest(of: [lines, card]), card, "both at once: the card")
+        expect.equal(tracker.newest(of: [lines, card]), lines, "both back, as after hiding the HUD: the one that came last")
         tracker.begin(note: "3")
         expect.equal(tracker.newest(of: [lines, card]), lines, "the Note's row opened again")
     }
@@ -55,6 +58,52 @@ func dimmingRuleTests(_ report: TestReport) {
         expect.equal(DimmingRule.isAllowed(settingOn: true, hudHidden: true, performing: false, stopped: false), false, "HUD hidden")
         expect.equal(DimmingRule.isAllowed(settingOn: true, hudHidden: false, performing: true, stopped: false), false, "the agent acts")
         expect.equal(DimmingRule.isAllowed(settingOn: true, hudHidden: false, performing: false, stopped: true), false, "Stop is on")
+    }
+
+    // Value: protects=an explanation that comes back finds its target where its window is by then: the HUD hidden and shown,
+    //   a card put away, another card's target in between;
+    //   fails_when=the window is looked up again at the place dw measured before it moved: other code is lit, or the desktop;
+    //   no_claim=none beyond protects
+    report.test("U517", "an explanation that comes back after its window moved lights its target where it is now") { expect in
+        // Arrange
+        var tracker = explainingLines()
+        let moved = DimmingWindow(number: 7, frame: NSRect(x: 150, y: 100, width: 800, height: 600))
+        tracker.look(at: lines, windows: [moved])
+        // Act
+        tracker.look(at: nil, windows: [])
+        let away = tracker.shown
+        tracker.look(at: lines, windows: [moved, browser])
+        // Assert
+        expect.equal([away, tracker.shown], [nil, NSRect(x: 250, y: 400, width: 300, height: 60)], "lit while it is away, once it is back")
+    }
+
+    // Value: protects=a window that lies over a part of the target stays dark, and one over a target on the desktop takes
+    //   Dimming away; fails_when=a stretch of another window is lit as if it were explained; no_claim=the shape (W310)
+    report.test("U518", "a window over a part of the target is told apart, and one over a desktop target ends its light") { expect in
+        // Arrange
+        var tracker = explainingLines()
+        let palette = DimmingWindow(number: 12, frame: NSRect(x: 420, y: 380, width: 200, height: 300))
+        // Act and assert
+        tracker.look(at: lines, windows: [palette, editor, browser])
+        expect.equal(tracker.shown, lines.target, "its middle is in sight")
+        expect.equal(tracker.covers, [palette.frame], "what lies over it: the palette, not the browser behind the editor")
+        let icon = DimmingExplanation(id: "card a", target: NSRect(x: 5, y: 5, width: 40, height: 40))
+        tracker.look(at: icon, windows: [editor])
+        tracker.look(at: icon, windows: [DimmingWindow(number: 13, frame: NSRect(x: 0, y: 0, width: 500, height: 500)), editor])
+        expect.equal(tracker.shown, nil, "a window came over the icon")
+    }
+
+    // Value: protects=a scroll while another window covers the target ends Dimming, for the target has moved all the same;
+    //   fails_when=only a lit target is watched: once uncovered, other lines are lit; no_claim=that the HUD listens then (W310)
+    report.test("U519", "a scroll over the target's window counts while that target is covered") { expect in
+        // Arrange
+        var tracker = explainingLines()
+        tracker.look(at: lines, windows: [browser, editor])
+        // Act
+        let ended = tracker.scroll(at: NSPoint(x: 150, y: 150), windows: [browser, editor])
+        tracker.look(at: lines, windows: [editor])
+        // Assert
+        expect.equal([ended, tracker.shown == nil], [true, true], "ended, and dark-less once uncovered")
     }
 
     // Value: protects=the bright place stays on the target when its window moves;

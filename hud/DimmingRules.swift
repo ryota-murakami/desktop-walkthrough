@@ -4,7 +4,7 @@
 import Foundation
 
 /// What a card or a Note explains, and where it is.
-struct DimmingExplanation: Equatable {
+struct DimmingExplanation: Hashable {
     /// `card <id>` or `note <id>`: a new id is a new explanation.
     let id: String
     /// The thing explained, in Cocoa screen coordinates.
@@ -12,7 +12,7 @@ struct DimmingExplanation: Equatable {
 }
 
 /// An ordinary window of another app, in Cocoa screen coordinates.
-struct DimmingWindow: Equatable {
+struct DimmingWindow: Hashable {
     let number: Int
     let frame: NSRect
 }
@@ -31,11 +31,13 @@ enum DimmingRule {
     ///
     /// @param card - The open Prompt card's id and its `anchor`; nil while no card is in sight.
     /// @param note - The open Note's id and its anchor; nil while no Note is on screen.
-    /// @returns Those with a place that has a size, the Note before the card: {@link DimmingTracker.look} takes the one
-    ///   that came last.
-    static func explanations(card: (id: String, anchor: NSRect?)?, note: (id: String, anchor: NSRect?)?) -> [DimmingExplanation] {
+    /// @param screen - The display. A place outside it cannot be lit, and one of a single point only says where a Note
+    ///   goes (`dw debug show` puts its Note into the corner of its layout that way).
+    /// @returns Those with a place to light, the Note before the card: {@link DimmingTracker.newest} takes the one that
+    ///   came last.
+    static func explanations(card: (id: String, anchor: NSRect?)?, note: (id: String, anchor: NSRect?)?, on screen: NSRect) -> [DimmingExplanation] {
         [("note", note), ("card", card)].compactMap { kind, surface in
-            guard let surface, let anchor = surface.anchor, anchor.width > 0, anchor.height > 0 else { return nil }
+            guard let surface, let anchor = surface.anchor, anchor.width > 1, anchor.height > 1, anchor.intersects(screen) else { return nil }
             return DimmingExplanation(id: "\(kind) \(surface.id)", target: anchor)
         }
     }
@@ -57,16 +59,22 @@ enum DimmingRule {
 /// so Dimming goes when the HUD cannot tell where the target is. Held by {@link HUD.dimming}.
 struct DimmingTracker {
     private(set) var explanation: DimmingExplanation?
-    /// The window the target lay in when the explanation began; nil when no app's window was there.
-    private(set) var window: DimmingWindow?
     /// Where the target is now; nil while it cannot be told.
     private(set) var place: NSRect?
+    /// What lies over a part of the target: windows in front of the target's own. They stay dark.
+    private(set) var covers: [NSRect] = []
+    /// The window each target lay in when its explanation began (none for the desktop). Kept while another explanation
+    /// or none is shown: the window may have moved by the time the first one is back.
+    private var homes: [DimmingExplanation: DimmingWindow?] = [:]
     /// Explanations the user ended by looking at something else.
     private var ended: Set<String> = []
-    /// The explanations on screen by id, in the order they came.
+    /// Explanations by id, in the order they came. One that is out of sight for a while (the HUD hidden, a card put away)
+    /// keeps its turn.
     private var arrived: [String] = []
     /// Where the target's window was when a mouse button went down.
     private var pressed: NSRect?
+    /// The window the target lay in when the explanation began; nil when no app's window was there.
+    private var window: DimmingWindow? { explanation.flatMap { homes[$0] ?? nil } }
 
     /// The bright place to show: nil when nothing is explained, the user ended it, or the target cannot be found.
     var shown: NSRect? {
@@ -82,9 +90,14 @@ struct DimmingTracker {
     ///
     /// @param present - What {@link DimmingRule.explanations} found.
     mutating func newest(of present: [DimmingExplanation]) -> DimmingExplanation? {
-        let ids = present.map(\.id)
-        arrived = arrived.filter(ids.contains) + ids.filter { !arrived.contains($0) }
-        return present.first { $0.id == arrived.last }
+        arrived += present.map(\.id).filter { !arrived.contains($0) }
+        // A walkthrough shows hundreds of Notes and cards, one after the other
+        if arrived.count > 60 {
+            arrived.removeFirst(30)
+            homes = homes.filter { arrived.contains($0.key.id) }
+            ended.formIntersection(arrived)
+        }
+        return present.max { (arrived.firstIndex(of: $0.id) ?? 0) < (arrived.firstIndex(of: $1.id) ?? 0) }
     }
 
     /// Take in what is explained now and the windows on screen.
@@ -94,26 +107,32 @@ struct DimmingTracker {
     /// @param next - What {@link DimmingTracker.newest} chose.
     /// @param windows - Ordinary windows of other apps, front to back.
     mutating func look(at next: DimmingExplanation?, windows: [DimmingWindow]) {
-        if next != explanation {
-            explanation = next
-            pressed = nil
-            window = next.flatMap { front(at: $0.target, in: windows) }
+        if next != explanation { pressed = nil }
+        explanation = next
+        covers = []
+        guard let next else { place = nil; return }
+        if homes[next] == nil { homes[next] = .some(front(at: next.target, in: windows)) }
+        guard let window else {
+            // Nothing of an app lay there (the desktop): the place cannot move, but a window can come over it
+            place = front(at: next.target, in: windows) == nil ? next.target : nil
+            covers = windows.map(\.frame).filter { $0.intersects(next.target) }
+            return
         }
-        guard let explanation else { place = nil; return }
-        // Nothing of an app lies there (the desktop): the place cannot move
-        guard let window else { place = explanation.target; return }
-        guard let now = windows.first(where: { $0.number == window.number }), now.frame.size == window.frame.size else {
+        guard let index = windows.firstIndex(where: { $0.number == window.number }), windows[index].frame.size == window.frame.size else {
             place = nil
             return
         }
-        let moved = explanation.target.offsetBy(dx: now.frame.minX - window.frame.minX, dy: now.frame.minY - window.frame.minY)
-        // Another window came over it: the user reads that one
+        let now = windows[index].frame
+        let moved = next.target.offsetBy(dx: now.minX - window.frame.minX, dy: now.minY - window.frame.minY)
+        // Another window came over its middle: the user reads that one
         place = front(at: moved, in: windows)?.number == window.number ? moved : nil
+        covers = windows[..<index].map(\.frame).filter { $0.intersects(moved) }
     }
 
     /// The user opened this Note's folded row: it explains again, also when a click had ended it.
     mutating func begin(note id: String) {
         ended.remove("note \(id)")
+        // It counts as the last to come
         arrived.removeAll { $0 == "note \(id)" }
     }
 

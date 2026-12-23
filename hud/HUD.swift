@@ -958,6 +958,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateCopyHotKey()
             self?.updateKeyCast()
             self?.stepBorderFade()
+            self?.followSurfacesWithDimming()
             self?.dimming.step()
             self?.updateActingLabel()
             self?.flushPendingGiveBack()

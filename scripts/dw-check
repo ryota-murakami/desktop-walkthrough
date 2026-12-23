@@ -24287,6 +24287,7 @@ if [ "$slow_empty_seen" = no ] && [ "$slow_text" = "書いている途中のカ�
   pass "while dw writes a card, ask.json is never an empty file: it is written to a name of its own and renamed"
 else
   fail "ask.json while dw writes it: empty seen=$slow_empty_seen text=$slow_text err=$(cat "$card_home/slow.err")"
+fi
 
 # Value: protects=issue 236: a card says where the thing it explains is, for the HUD to light: dw ask and dw wait-user
 #   --read --anchor write the four numbers into ask.json, and a card without the option holds null;
@@ -24332,7 +24333,6 @@ if [ "$refused" = "1:1 1:1 1:1 1:1 1:1" ] && [ "$(jq -r .text "$card_home/ask.js
   pass "dw ask refuses an --anchor that is no place, and one with --wait, and leaves the open card as it was"
 else
   fail "an --anchor that is no place: $refused, the card: $(cat "$card_home/ask.json"), the last answer: $(cat "$card_home/bad.out")"
-fi
 fi
 
 # Value: protects=issue 71: dw ask --wait that finds no ask.json looks again 50 ms later, so a card the HUD holds for
