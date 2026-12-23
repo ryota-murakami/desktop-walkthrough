@@ -1681,8 +1681,8 @@ DW_CHECK_BRIDGE_AT='' DW_CHECK_SID=sess-go CLAUDE_CODE_SESSION_ID='' DW_HOME="$s
   DW_CONFIG="$scratch/go-bridge-no-session-config" in_dw start_stand_ins bridge_after go_in_a_session no-session none
 bridge_no_session="$code|$(grep '^rules:' <<< "$out")|$(cat "$scratch/go-bridge-no-session/waits" 2>/dev/null)"
 # Assert
-go_rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos"
-if [ "$bridge_late" = "0|rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call|within 2 s" ] \
+go_rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, playground, agent-desktop, agent-desktop-macos"
+if [ "$bridge_late" = "0|rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call|within 2 s" ] \
   && [ "$bridge_none" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|2 s" ] \
   && [ "$bridge_no_session" = "0|rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: $go_rules_names|" ]; then
   pass "dw go waits up to 2 s for the Bridge when neither state.json nor mod.log names the session, takes a Bridge that answers within them for connected, and waits for none with no session id"
@@ -17811,11 +17811,11 @@ CLAUDE_CODE_SESSION_ID=sess-rules in_dw start_stand_ins cmd_start --name rules-s
 rules_no_bridge="$code:$(printf '%s\n' "$out" | grep '^rules:')"
 in_dw start_stand_ins cmd_end
 # Assert
-rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos"
-if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
-  && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (11 files): the plugin handed them to you" ] \
+rules_names="skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, playground, agent-desktop, agent-desktop-macos"
+if [ "$rules_coming" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
+  && [ "$rules_held" = "0:rules:    in your conversation since 03:04 (12 files): the plugin handed them to you" ] \
   && [ "$rules_record_kept" = '{"session":"sess-rules","state":"in force","at":1797476642664,"why":"start","files":[],"missing":[],"root":"/p/desktop-walkthrough/0.21.2"}' ] \
-  && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call" ] \
+  && [ "$rules_waiting" = "0:rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call" ] \
   && [ "$rules_reloaded" = "$rules_waiting" ] && [ "$rules_older_dw" = "$rules_waiting" ] \
   && [ "$rules_newer_dw" = "$rules_held" ] && [ "$rules_one_version" = "$rules_held" ] \
   && [ "$rules_no_folder" = "$rules_waiting" ] && [ "$rules_no_folders" = "$rules_held" ] \
@@ -17870,7 +17870,7 @@ rules_handed="$(printf '%s\n' "$out" | tail -n 1)"
 TZ=UTC HOME="$scratch/rules-home" CLAUDE_CODE_SESSION_ID=sess-other in_dw cmd_rules
 rules_handed_elsewhere="$(printf '%s\n' "$out" | tail -n 1)"
 # Assert
-if [ "$rules_on_claude" = "0:skill this-mac notes pitfalls hud explainer-markup records handout debug agent-desktop! agent-desktop-macos! :last hand-over: none yet" ] \
+if [ "$rules_on_claude" = "0:skill this-mac notes pitfalls hud explainer-markup records handout debug playground agent-desktop! agent-desktop-macos! :last hand-over: none yet" ] \
   && [ "$rules_one" = "0:# Notes" ] \
   && [ "$rules_one_no_sigpipe" = "0:0" ] \
   && [ "$rules_unknown" = "2:dw: rules: no rule file is named 'nope' (dw rules lists them)" ] \
@@ -17907,7 +17907,7 @@ doctor_outside="$code:$out"
 HOME="$scratch/rules-home-full" CLAUDE_CODE_SESSION_ID=sess-rules in_dw with_skill_dir "$scratch/rules-tree" doctor_rules
 doctor_own="$code:$out"
 # Assert
-if [ "$doctor_all" = "0:✓ rule files (11 of scripts/rules: the plugin hands them to the agent)" ] \
+if [ "$doctor_all" = "0:✓ rule files (12 of scripts/rules: the plugin hands them to the agent)" ] \
   && [ "$doctor_outside" = "0:• rule file 'agent-desktop' is missing: $scratch/rules-home/.claude/skills/agent-desktop/SKILL.md (the agent is told so when the rules are handed over)
 • rule file 'agent-desktop-macos' is missing: $scratch/rules-home/.claude/skills/agent-desktop-macos/SKILL.md (the agent is told so when the rules are handed over)" ] \
   && [ "$doctor_own" = "1:✗ rule file 'gone' is missing: $scratch/rules-tree/references/gone.md" ]; then
@@ -23949,7 +23949,7 @@ for _ in $(seq 1 50); do [ -f "$read_home/ask-waiter" ] && [ -f "$read_home/ask.
 open_card=$(jq -c '[.text, .ok, .no, .buttons, .read]' "$read_home/ask.json" 2>/dev/null)
 answer_card "$read_home" ok
 wait "$open_pid"; open_rc=$?
-if [ "$open_card" = '["ページ 3 を読んでください","次へ","",["読んでいます","Playground"],true]' ] && [ "$open_rc" = 0 ]; then
+if [ "$open_card" = '["ページ 3 を読んでください","次へ","",["読んでいます"],true]' ] && [ "$open_rc" = 0 ]; then
   pass "dw wait-user --read opens the reading card: 次へ alone and the feedback buttons 読んでいます and Playground"
 else
   fail "reading card: ask.json=$open_card rc=$open_rc out=$(cat "$read_home/open.out") err=$(cat "$read_home/open.err")"
@@ -24046,8 +24046,8 @@ read_card_with() {
 }
 flags_ok_after=$(read_card_with --read "X" --ok "読みました" --button "あとで")
 flags_ok_before=$(read_card_with --ok "読みました" --button "あとで" --read "X")
-if [ "$flags_ok_after" = '["X","読みました","",["読んでいます","Playground","あとで"],true]' ] \
-  && [ "$flags_ok_before" = '["X","読みました","",["読んでいます","Playground","あとで"],true]' ]; then
+if [ "$flags_ok_after" = '["X","読みました","",["読んでいます","あとで"],true]' ] \
+  && [ "$flags_ok_before" = '["X","読みました","",["読んでいます","あとで"],true]' ]; then
   pass "--ok and --button beside --read, before it and after it, rename the answers and add a button"
 else
   fail "flags beside --read: ok after=$flags_ok_after ok before=$flags_ok_before"
@@ -24108,10 +24108,10 @@ step_card_unplanned=$(read_card_with --read --step)
 DW_HOME="$read_home" in_dw hud_shows_notes cmd_note "一つ目を直した" --step "First（直した）" --replace 1
 step_card_rewritten=$(read_card_with --read --step)
 # Assert
-if [ "$step_card" = '["ステップ 3/5「RuleC」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ] \
-  && [ "$step_card_words" = '["ステップ 3/5「RuleC」のメモを読んでください 読み終えたら 次へ","次へ","",["読んでいます","Playground"],true]' ] \
-  && [ "$step_card_unplanned" = '["ステップ 2「Second」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ] \
-  && [ "$step_card_rewritten" = '["ステップ 1「First（直した）」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ]; then
+if [ "$step_card" = '["ステップ 3/5「RuleC」のメモを読んでください","次へ","",["読んでいます"],true]' ] \
+  && [ "$step_card_words" = '["ステップ 3/5「RuleC」のメモを読んでください 読み終えたら 次へ","次へ","",["読んでいます"],true]' ] \
+  && [ "$step_card_unplanned" = '["ステップ 2「Second」のメモを読んでください","次へ","",["読んでいます"],true]' ] \
+  && [ "$step_card_rewritten" = '["ステップ 1「First（直した）」のメモを読んでください","次へ","",["読んでいます"],true]' ]; then
   pass "dw wait-user --read --step names the step of the Note on screen and its count from the run, with the total only for a planned run"
 else
   fail "the reading card of a step: planned $step_card | with words $step_card_words | unplanned $step_card_unplanned | rewritten $step_card_rewritten | $(cat "$read_home/flags.err" 2>&1)"
@@ -24145,7 +24145,7 @@ new_section=$(card_refused --read --step)
 CARD_REASON='--step goes with --read'
 no_read=$(card_refused --step "手順")
 # Assert
-if [ "$after_aside" = "1:1:none" ] && [ "$shown_again" = '["ステップ 3「Third」のメモを読んでください","次へ","",["読んでいます","Playground"],true]' ] \
+if [ "$after_aside" = "1:1:none" ] && [ "$shown_again" = '["ステップ 3「Third」のメモを読んでください","次へ","",["読んでいます"],true]' ] \
   && [ "$after_close" = "1:1:none" ] && [ "$new_section" = "1:1:none" ] && [ "$no_read" = "1:1:none" ]; then
   pass "dw wait-user --read --step opens no card while an aside shows, after the Note was closed, or in a new section, and --step needs --read"
 else
