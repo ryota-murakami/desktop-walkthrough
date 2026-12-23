@@ -2446,14 +2446,16 @@ begin_demonstration() {
 # shell they happen in, and each of them has to end the demonstration too. Called by take_ask_answer
 ready_demonstration() {
   local status=0
-  if [ "$ACT_SCREEN" = as-is ]; then
-    echo "demonstration started, the screen as it is (${ACT_AS_IS}). Run dw act --end after the last action"
-  else
-    ( arrange_screen ) || status=$?
-  fi
-  if [ "$status" = 0 ]; then printf '%s\n' "$DW_DEMONSTRATION" > "$BRIDGE/demonstration-ready" || status=1; fi
+  (
+    if [ "$ACT_SCREEN" != as-is ]; then arrange_screen
+    else echo "demonstration started, the screen as it is (${ACT_AS_IS}). Run dw act --end after the last action"; fi
+    # Reading the titles took time: nothing may act for a user who stopped or types since
+    yield_to_user
+    printf '%s\n' "$DW_DEMONSTRATION" > "$BRIDGE/demonstration-ready"
+  ) || status=$?
   [ "$status" != 0 ] || return 0
-  end_demonstration
+  # Another dw act may have withdrawn this request and asked anew: its card and its demonstration stay
+  if [ "$(read_trimmed "$BRIDGE/demonstration")" = "$DW_DEMONSTRATION" ]; then end_demonstration; fi
   [ "$status" != 1 ] || echo "The demonstration ended before the first action. Correct what the line above names, then ask again: $ACT_FORM" >&2
   exit "$status"
 }
@@ -2486,10 +2488,10 @@ act_arguments() {
   esac
   if [[ "$right" =~ ^explainer(:([1-9][0-9]))?$ ]]; then ACT_EXPLAINER="${BASH_REMATCH[2]:-50}"; right=""; fi
   [ "$left" != "$right" ] || [ -z "$left" ] || die "dw act: --left and --right name the same window"
-  ACT_WINDOWS="$left$full${right:+ $right}"
-  for id in $ACT_WINDOWS; do
-    [[ "$id" =~ ^w-[0-9]+$ ]] || die "dw act: $id is no window id (dw windows lists them). Usage: $ACT_FORM"
+  for id in "$left" "$right" "$full"; do
+    [ -z "$id" ] || [[ "$id" =~ ^w-[0-9]+$ ]] || die "dw act: $id is no window id (dw windows lists them). Usage: $ACT_FORM"
   done
+  ACT_WINDOWS="$left$full${right:+ $right}"
 }
 
 # The windows dw act names as they are now: a JSON array in the order of ACT_WINDOWS of {id, app, pid, title, visible,
@@ -3777,7 +3779,8 @@ bring_front() {
     # --headed: agent-desktop 1.4.0 raises a window only when it is told it may. Without it the call is
     # refused, and the Dock click below brings the app forward with whichever of its windows was in front
     ad --headed focus-window --window-id "$target" >/dev/null 2>&1
-    if ! is_focused "$target"; then
+    if is_focused "$target"; then front=1
+    else
       # A window on another desktop is not reachable by id: switch desktops through the Dock first
       [ -n "$app" ] || app=$(ad list-windows 2>/dev/null | jq -r --arg t "$target" '.data[]? | select(.id == $t) | .app_name')
       [ -n "$app" ] && dock_click "$app"
@@ -3785,12 +3788,13 @@ bring_front() {
         sleep 0.4
         yield_to_user
         ad --headed focus-window --window-id "$target" >/dev/null 2>&1
-        is_focused "$target" && break
+        if is_focused "$target"; then front=1; break; fi
         # The app came with a window of another desktop. The Dock icon of the app in front goes on to its next desktop
         if [ -n "$app" ] && [ $((i % 2)) = 0 ] && [ "$i" -lt 8 ] && on_another_desktop "$target"; then dock_click "$app"; fi
       done
     fi
-  elif ! is_focused "$target"; then
+  elif is_focused "$target"; then front=1
+  else
     # Start the process without stealing focus first, look again, then activate with a short timeout
     dock_click "$target" || {
       yield_to_user
@@ -3798,11 +3802,10 @@ bring_front() {
       yield_to_user
       ad --headed launch "$target" --activate --timeout 1000 >/dev/null 2>&1
     }
-    for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; yield_to_user; is_focused "$target" && break; done
+    for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; yield_to_user; if is_focused "$target"; then front=1; break; fi; done
   fi
   # Query the focused window BEFORE the final yield so a user who types or stops during focused_brief
   # still gets 75 or 130 instead of a misleading 0 or 1
-  is_focused "$target" && front=1
   focused=$(focused_brief)
   yield_to_user
   [ -n "$front" ] || die "could not bring $target to the front (focused: $focused)"
@@ -4249,8 +4252,9 @@ arrange_screen() {
     seen=$(act_screen_seen) || die "the HUD's program could not say what lies over the windows"
     # Another window of the same app gets one try: what stays over it then is its own dialog, and a note
     [ "$(jq -r --argjson try "$try" 'if $try == 0 then .wrong + .raise else .wrong end | length' <<< "$seen")" != 0 ] || break
-    # Activating one app can bring all its windows forward, one of them over the other half
-    for id in $(jq -r '.raise[]' <<< "$seen"); do
+    # Activating one app can bring all its windows forward, one of them over the other half. The left one comes last
+    # again, so that it keeps the keyboard
+    for id in $(jq -r --arg left "$left" 'if .raise == [] then empty else (.raise - [$left])[], $left end' <<< "$seen"); do
       yield_to_user
       if [ "$id" = explainer ]; then cmd_explain --show >/dev/null; else ad --headed focus-window --window-id "$id" >/dev/null 2>&1; fi
     done
@@ -4262,17 +4266,19 @@ arrange_screen() {
   [ "$ACT_SCREEN" = halves ] || shown="$left alone"
   echo "demonstration started: $shown, in front, nothing over it. Run dw act --end after the last action"
   jq -r '.notes[]' <<< "$seen"
-  titles=$(act_titles)
+  # A window that closed since ends it here, as in the first look
+  titles=$(act_titles) || exit 1
   # A page that loads shows its address first, an unread mark blinks: only what still differs at a second look counts
-  if [ -n "$titles" ]; then sleep 0.5; titles=$(act_titles); fi
+  if [ -n "$titles" ]; then sleep 0.5; titles=$(act_titles) || exit 1; fi
   [ -z "$titles" ] || printf '%s\n' "$titles"
 }
 
 # What the user sees of the windows in ACT_FRAMES, as one JSON object. wrong: what is not as asked, that is a window on
-# another desktop, one out of its place, or one under an ordinary window of another app or under the Explainer. raise:
-# the w-IDs, or explainer, to bring forward for it, the left one last. notes: what the agent has to know all the same,
-# that is another window of the same app over it, or one that floats above every other window (a video in a small
-# window). The HUD's own bar, Mirror and Notes count for nothing. Fails when the HUD's program does not answer.
+# another desktop, one out of its place, or one under an ordinary window of another app, under the Explainer or for the
+# most part under another window of its own app. raise:
+# the w-IDs, or explainer, to bring forward for it. notes: what the agent has to know all the same,
+# that is a dialog of the same app over it, or a window that floats above every other one (a video in a small window).
+# What floats of the HUD (its bar, Mirror and Notes) is the user's and counts for nothing. Fails when the HUD's program does not answer.
 # Called by arrange_screen
 act_screen_seen() {
   local frame id x y width height hud targets=()
@@ -4287,7 +4293,7 @@ act_screen_seen() {
     | map(.value as $asked | $seen[.key] as $window | $asked.at as [$x, $y, $width, $height]
       | (if $asked.id == "explainer" then "the Explainer" else $asked.id end) as $name
       | [$window.over[]? | select(.pid != $hud or .layer == 0)
-          | . + {own: (.pid == $window.pid), name: (if .pid == $hud then "the Explainer" else "\(.app) \(.id)" end)}] as $over
+          | . + {own: (.pid == $window.pid and .share < 50), name: (if .pid == $hud then "the Explainer" else "\(.app) \(.id)" end)}] as $over
       | [$over[] | select(.layer == 0 and (.own | not)).name] as $under
       | {id: $asked.id, raise: ($window.onScreen != true or any($over[]; .layer == 0)),
          wrong: (if $window.onScreen != true then "\($name) did not come to its place on this desktop"
@@ -4296,25 +4302,27 @@ act_screen_seen() {
            then "\($name) is \($window.width | floor)x\($window.height | floor) at \($window.x | floor),\($window.y | floor), not \($width)x\($height) at \($x),\($y): the app did not take that place and size"
            elif $under != [] then "\($under | join(", ")) lies over \($name)" else null end),
          notes: [$over[] | select(.own or .layer > 0) | "note: \(.name) lies over \(.share)% of \($name) and stays there"]})
-    | {wrong: map(.wrong | values), raise: (map(select(.raise).id) | reverse), notes: map(.notes[])}' <<< "$frame"
+    | {wrong: map(.wrong | values), raise: map(select(.raise).id), notes: map(.notes[])}' <<< "$frame"
 }
 
 # One line for each window that shows something else than when the card came: the user looked at another tab or file in
 # it, and the agent's first action would go there. Compared without what a title changes by itself: a count of unread
 # messages, Terminal's size in characters, a mark in front, the app's name at the end. A title from before that was an
-# address or a word for loading says nothing about the page. Called by arrange_screen
+# address or a word for loading says nothing about the page. Fails when a window is closed. Called by arrange_screen
 act_titles() {
   local now
-  now=$(act_windows) || return 0
+  now=$(act_windows_open "the demonstration does not start without it") || return 1
   jq -nr --argjson before "$ACT_BEFORE" --argjson now "$now" '
     # One that is empty has no first part
     def before($end): (. / $end | .[0]) // "";
     def plain($app): before(" - \($app)") | before(" — \($app)")
-      | gsub("[(\\[][0-9][0-9,.]*[+]?[)\\]]"; "") | gsub("[0-9]+ ?[×x✕] ?[0-9]+"; "")
-      | gsub("[0-9]+[+]? (new|unread) (item|message|notification)s?|(新着|未読) ?[0-9]+ ?件"; ""; "i") | gsub("[\\p{P}\\p{S}\\s]+"; " ")
+      | gsub("[(][0-9][0-9,.]*[+]?[)]"; "") | gsub("[0-9]+ ?[×✕] ?[0-9]+"; "")
+      | gsub("[0-9]+[+]? (new|unread) (item|message|notification)s?|(新着|未読) ?[0-9]+ ?件"; ""; "i")
+      # A mark in front, and a dash or a bar that stands alone once the count beside it is gone
+      | gsub("^[•●*!✱]+"; "") | gsub("(^|\\s)[-–—|·•●*!✱]+(?=\\s|$)"; " ") | gsub("\\s+"; " ")
       | ascii_downcase | ltrimstr(" ") | rtrimstr(" ");
-    def loading: test("^(|loading|untitled|読み込み中|無題)$") ;
-    def address: test("^([a-z]+://\\S+|(localhost|[\\w-]+([.][\\w-]+)+)(:[0-9]+)?/\\S*|localhost(:[0-9]+)?|[\\w.-]+:[0-9]{2,5})$"; "i");
+    def loading: test("^(loading|untitled|読み込み中|無題)?[.…]*$");
+    def address: test("^([a-z]+://\\S+|(localhost|[\\w-]+([.][\\w-]+)+)(:[0-9]+)?/\\S*|(localhost|[0-9]+([.][0-9]+){3})(:[0-9]+)?)$"; "i");
     range($before | length) | $before[.] as $b | $now[.] as $n | select($n.gone != true)
     | select(($b.title | plain($b.app)) as $old | ($old | loading | not) and ($b.title | address | not) and $old != ($n.title | plain($n.app)))
     | "note: \($b.id) shows something else than when the card came: 「\($b.title)」 → 「\($n.title)」. Bring it back before the first action" | gsub("[\n\r]+"; " ")'

@@ -20,13 +20,13 @@ struct CoveringWindow: Equatable {
     var share: Int
 }
 
-/// The places in a window where {@link coveringWindows} asks what is there: the middles of 12 × 12 equal parts, so
-/// that no place lies on an edge or in a rounded corner.
+/// The places in a window where {@link coveringWindows} asks what is there: 12 × 12 of them over the whole window, the
+/// outer ones 8 pt inside its edges, so that a window that lies over an edge alone is found too.
 func placesToLook(in frame: CGRect) -> [CGPoint] {
-    let parts = 12
-    return (0..<parts * parts).map { index in
-        CGPoint(x: frame.minX + frame.width * (CGFloat(index % parts) + 0.5) / CGFloat(parts),
-                y: frame.minY + frame.height * (CGFloat(index / parts) + 0.5) / CGFloat(parts))
+    let count = 12, inside = frame.insetBy(dx: min(8, frame.width / 2), dy: min(8, frame.height / 2))
+    return (0..<count * count).map { index in
+        CGPoint(x: inside.minX + inside.width * CGFloat(index % count) / CGFloat(count - 1),
+                y: inside.minY + inside.height * CGFloat(index / count) / CGFloat(count - 1))
     }
 }
 
@@ -106,24 +106,42 @@ func windowNumber(named target: String, among windows: [ListedWindow]) -> Int? {
     guard parts.count == 2, let pid = pid_t(parts[0]) else { return nil }
     let frame = parts[1].split(separator: ",").compactMap { Double($0) }
     guard frame.count == 4 else { return nil }
-    return windows.first {
-        $0.pid == pid && abs($0.frame.minX - frame[0]) <= 2 && abs($0.frame.minY - frame[1]) <= 2
-            && abs($0.frame.width - frame[2]) <= 2 && abs($0.frame.height - frame[3]) <= 2
-    }?.number ?? 0
+    let place = CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
+    return windows.first { $0.pid == pid && stands($0.frame, at: place) }?.number ?? 0
 }
 
-/// `StatusHUD --leave-full-screen <w-ID> <pid>`: take the focused window of that app out of full screen and wait until it
-/// stands on a desktop again. Prints `left` when it did. Exit 0 also when it was not in full screen, 1 when it stays.
+/// Where an app says one of its windows stands, from the top-left corner of the display.
+private func axFrame(_ window: AXUIElement) -> CGRect? {
+    var position: AnyObject?, size: AnyObject?
+    var origin = CGPoint.zero, extent = CGSize.zero
+    guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
+          AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
+          let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
+          AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
+    return CGRect(origin: origin, size: extent)
+}
+
+/// Whether two frames are the same place within 2 pt.
+private func stands(_ frame: CGRect, at place: CGRect) -> Bool {
+    abs(frame.minX - place.minX) <= 2 && abs(frame.minY - place.minY) <= 2
+        && abs(frame.width - place.width) <= 2 && abs(frame.height - place.height) <= 2
+}
+
+/// `StatusHUD --leave-full-screen <w-ID> <pid>`: take that window of the app out of full screen and wait until it stands
+/// on a desktop again. Prints `left` when it did. Exit 0 also when it was not in full screen, 1 when it stays.
 ///
 /// Why it exists: a window in full screen fills a Space of its own and takes no frame, and agent-desktop has no command
 /// for it. The user may have watched something in the very window the demonstration needs. Called by `dw act` right
-/// after it brought the window to the front, so the focused window is the one meant.
+/// after it brought the window to the front. Accessibility knows no window numbers: the window is the one of the app
+/// that stands where the window server has the number, as of two in full screen only one is on screen.
 func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 2)
+    let frame = { windowsOnScreen().first { $0.number == number }?.frame }
+    guard let before = frame() else { return 1 }
     var value: AnyObject?
-    guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success, let value else { return 1 }
-    let window = value as! AXUIElement
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+          let window = (value as? [AXUIElement])?.first(where: { axFrame($0).map { stands($0, at: before) } == true }) else { return 1 }
     func isFullScreen() -> Bool {
         var state: AnyObject?
         // An app that does not know the attribute has no window in full screen
@@ -131,8 +149,6 @@ func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
         return (state as? Bool) == true
     }
     guard isFullScreen() else { return 0 }
-    let frame = { windowsOnScreen().first { $0.number == number }?.frame }
-    let before = frame()
     guard AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse) == .success else { return 1 }
     // The Space slides away while the window shrinks: a frame that stands still for 0.3 s and is another one than before
     var last: CGRect?, still = 0

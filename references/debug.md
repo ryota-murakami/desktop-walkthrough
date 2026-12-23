@@ -16,7 +16,7 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 
 1. `dw say` what you are about to do in the browser. Show it in a demonstration.
 2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again; without it, the user is typing or sent a message: do what its line says (`dw gate` waits for them), read any message, then wait again. Exit 130: stop pressed.
-3. `dw act "<what paused>" --full <the IDE window of the paused session>` brings the IDE to the front (`--left <browser w-ID> --right <ide w-ID>` for both); then `dw act --end`.
+3. `dw act "<what paused>" --as-is "dw debug layout の並びのまま"`, then `dw front <the IDE window of the paused session>`; end it once the IDE is in front. Any other screen in `dw act` takes the free strip that `dw debug layout` keeps for the Note.
 4. Show the Pause as the user chose at the start.
    - **「Prompt card で補足しながら実演」** (no pages) — `dw debug show <name> --title "<what runs here>" --meaning <file.md> --no-page` keeps the Note and skips the Explainer page.
    - **「ページあり」** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` adds the page.

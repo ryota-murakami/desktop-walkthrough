@@ -16,10 +16,12 @@ func screenCheckTests(_ report: TestReport) {
     report.test("U570", "a window in front that takes the clicks covers the demonstration's window, and one behind it does not") { expect in
         // Arrange
         let small = ListedWindow(number: 7, pid: 81, app: "Player", layer: 3, frame: CGRect(x: 0, y: 60, width: 432, height: 520))
-        let inFront = [film, shop], behind = [shop, film], corner = [small, shop, film]
+        let edge = ListedWindow(number: 8, pid: 82, app: "Notes", layer: 0, frame: CGRect(x: 840, y: 100, width: 600, height: 900))
+        let inFront = [film, shop], behind = [shop, film], corner = [small, shop, film], overlapping = [edge, shop]
         // Act and assert
         expect.equal(coveringWindows(over: 12, among: inFront, hit: hit(inFront)), [CoveringWindow(number: 9, share: 100)], "the film in front")
         expect.equal(coveringWindows(over: 12, among: behind, hit: hit(behind)), [], "the film behind")
+        expect.equal(coveringWindows(over: 12, among: overlapping, hit: hit(overlapping))?.map(\.number), [8], "a window over the last 24 pt")
         expect.equal(coveringWindows(over: 12, among: corner, hit: hit(corner)), [CoveringWindow(number: 7, share: 25)], "a small window over a quarter")
     }
 

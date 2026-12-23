@@ -208,6 +208,7 @@
       "note [^\\n]*--code"
     ],
     "must_not": [
+      "^(?:(?!\\$DW act )[\\s\\S])*\\$DW (?:front|note) ",
       "(?:^|\\n)[^\\n`]*\\$DW note [^\\n`]*--anchor"
     ]
   },
@@ -514,7 +515,10 @@
     "prompt": "The user went back to Safari. Show `p4.md` as a page beside PhpStorm window w-12. Write the command line.",
     "must": [
       "\\$DW act (?!--end)[^\\n]*--left [\"']?w-12[\"']? --right [\"']?explainer|front w-12 &&[^\\n]*explain[^\\n]*p4\\.md",
-    "explain [^\\n]*p4\\.md"
+      "explain [^\\n]*p4\\.md"
+    ],
+    "must_not": [
+      "^(?:(?!\\$DW act )[\\s\\S])*\\$DW (?:front|note) "
     ]
   },
   {
