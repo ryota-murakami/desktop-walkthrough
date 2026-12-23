@@ -124,22 +124,29 @@ private func stands(_ frame: CGRect, at place: CGRect) -> Bool {
         && abs(frame.width - place.width) <= 2 && abs(frame.height - place.height) <= 2
 }
 
+/// The accessibility element of a window on screen, by its frame: accessibility knows no window numbers. Of two windows
+/// of the app in one place the one with the title is meant, and without a title either, as both are where it is.
+/// Nil when no window of the app stands there: an app can count its frames in its own way.
+private func axWindow(_ number: Int, titled title: String? = nil, of app: AXUIElement) -> AXUIElement? {
+    guard let place = windowsOnScreen().first(where: { $0.number == number })?.frame else { return nil }
+    let there = ((axValue(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).filter { axFrame($0).map { stands($0, at: place) } == true }
+    return there.first { title != nil && (axValue($0, kAXTitleAttribute) as? String) == title } ?? there.first
+}
+
 /// `StatusHUD --leave-full-screen <w-ID> <pid>`: take that window of the app out of full screen and wait until it stands
 /// on a desktop again. Prints `left` when it did. Exit 1 when it stays in full screen, else 0: also for an app that does
 /// not answer, whose window `dw act` then finds out of its place.
 ///
 /// Why it exists: a window in full screen fills a Space of its own and takes no frame, and agent-desktop has no command
 /// for it. The user may have watched something in the very window the demonstration needs. Called by `dw act` right
-/// after it brought the window to the front. Accessibility knows no window numbers: the window is the one of the app
-/// that stands where the window server has the number, as of two in full screen only one is on screen.
+/// after it brought the window to the front.
 func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 2)
     let frame = { windowsOnScreen().first { $0.number == number }?.frame }
-    guard let before = frame() else { return 0 }
-    // By its frame. For an app that gives another one than the window server: the window that has the focus
-    guard let window = (axValue(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: { axFrame($0).map { stands($0, at: before) } == true })
-        ?? axValue(app, kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return 0 }
+    // Without a match by its frame: the window that has the focus, as it was just brought to the front
+    guard let before = frame(),
+          let window = axWindow(number, of: app) ?? axValue(app, kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return 0 }
     // An app that does not know the attribute has no window in full screen
     let isFullScreen = { (axValue(window, "AXFullScreen") as? Bool) == true }
     guard isFullScreen() else { return 0 }
@@ -154,6 +161,18 @@ func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
         if still >= 3, now != before, !isFullScreen() { print("left"); return 0 }
     }
     return 1
+}
+
+/// `StatusHUD --raise-window <w-ID> <pid> <title>`: put that window over every other one but the window that has the
+/// keyboard, and leave the keyboard there. Exit 1 when the app has no such window on this desktop.
+///
+/// Why it exists: bringing an app to the front brings all of its windows, and another window of the left one's app then
+/// lies over the right one. Bringing the right one's app forward would do the same to the left. Called by `dw act`.
+func raiseWindow(_ number: Int, pid: pid_t, title: String) -> Int32 {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 2)
+    guard let window = axWindow(number, titled: title, of: app) else { return 1 }
+    return AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success ? 0 : 1
 }
 
 /// Which item of an app's Window menu shows the window with a title.

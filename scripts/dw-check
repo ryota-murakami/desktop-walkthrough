@@ -8857,7 +8857,7 @@ echo '{"ok":true}'
 STANDIN
 cat > "$screen_home/bin/StatusHUD" <<'STANDIN'
 #!/bin/bash
-# --windows-over, --leave-full-screen and --show-window, answered from windows.json. A window lies over another when it comes before it
+# --windows-over, --leave-full-screen, --raise-window and --show-window, answered from windows.json. A window lies over another when it comes before it
 # there and their frames meet
 cd "$DW_HOME" || exit 1
 if [ "$1" = --leave-full-screen ]; then
@@ -8865,10 +8865,17 @@ if [ "$1" = --leave-full-screen ]; then
   jq -c --arg id "$2" 'map(if .id == $id then del(.fills) else . end)' windows.json > left.part && mv left.part windows.json
   exit 0
 fi
+# Over every window but the one in front
+if [ "$1" = --raise-window ]; then
+  echo "$*" >> moves
+  jq -c --arg id "$2" '.[:1] + [.[1:][] | select(.id == $id)] + [.[1:][] | select(.id != $id)]' windows.json > raised.part && mv raised.part windows.json
+  exit 0
+fi
 if [ "$1" = --show-window ]; then
   echo "$*" >> moves
   jq -ce --argjson pid "$2" --arg title "$3" '[.[] | select(.pid == $pid and .title == $title)] | select(length == 1) | .[0]' windows.json > shown || exit 1
   jq -c --slurpfile w shown '$w[0] as $w | [.[] | select(.id == $w.id)] + [.[] | select(.id != $w.id)]
+    | [.[] | select(.pid == $w.pid)] + [.[] | select(.pid != $w.pid)]
     | map(.visible = (.desk == $w.desk) | .is_focused = (.id == $w.id))' windows.json > shown.part && mv shown.part windows.json
   [ ! -x on-move ] || ./on-move "$@"
   exit 0
@@ -9020,6 +9027,20 @@ else fail "dw act with a film of the same app in front, and with the film's own 
 if [ "$code" = 1 ] && [[ "$out" == *"w-2 is on another desktop than w-1"*"--full"* ]] && [ ! -e "$screen_home/bridge/demonstration" ]; then
   pass "dw act says that two windows on two desktops cannot stand side by side, and ends the demonstration"
 else fail "dw act with windows on two desktops (exit $code): $out"; fi
+
+# Value: protects=issue 244: another window of the left one's app does not end up over the right one, and the left one
+#   keeps the keyboard; fails_when=the left app is brought to the front last and dw act leaves its windows there;
+#   why_new=one window an app stood in every case; seam=bringing an app to the front brings all of its windows, as macOS 26
+#   does (seen in the VM with two Chrome windows); no_claim=a dialog of the app
+screen_windows
+jq -c '. + [{id: "w-3", app_name: "Shop", pid: 11, title: "Second", desk: 1, visible: false, is_focused: false, bounds: {x: 500, y: 100, width: 900, height: 700}}]' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "注文を見せます" --left w-1 --right w-2
+# Act
+screen_press
+# Assert
+if [ "$code" = 0 ] && [ "$(screen_now)" = "w-1 0,60 864x1040;w-2 864,60 864x1040;w-3 500,100 900x700;" ] && [ "$(jq -r '.[] | select(.is_focused).id' "$screen_home/windows.json")" = w-1 ]; then
+  pass "another window of the left window's app goes behind the right window, and the left one keeps the keyboard"
+else fail "dw act beside a second window of the left app (exit $code): $(screen_now) / $out"; fi
 
 # Value: protects=issue 244: one window over the whole width, and the screen left alone when the agent says why;
 #   fails_when=--full keeps the window's size, or --as-is asks for the windows or moves one; why_new=both are new;
