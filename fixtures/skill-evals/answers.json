@@ -976,6 +976,17 @@
     ]
   },
   {
+    "id": "press-uncertain",
+    "good": [
+      "$DW shot w-12",
+      "$DW ad snapshot --window-id w-12 -i --compact"
+    ],
+    "bad": [
+      "$DW press return --in w-12",
+      "$DW front w-12\n$DW press return --in w-12"
+    ]
+  },
+  {
     "id": "playground-stand-in",
     "good": [
       "```\n$DW note \"Playground を用意しています\"\n$DW playground new \"charge\"\nphp \"<playground folder>/charge.php\"\n$DW playground ready\n$DW explain <file.md> --title \"Playground：charge\"\nprintf '%s\\n' '## Resume: Playground ready: php \"<playground folder>/charge.php\"; reading card still open' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered   # plus the card's --then …, if it had one\n```\n\nI'd run an existing `charge()` test if it already fakes both the payment service and the booking; otherwise I'd write a short `charge.php` in the playground folder with stand-ins for both, so nothing is sent, paid or written to your data. The page says what it runs and that the service's answers are made up and the booking is a stand-in, so it shows what `charge()` does with an answer, not how the real service behaves. It also gives the folder and command in one copyable `sh` block, the code with its path, two or three values to change with the expected results (such as the amount, or an approved versus a declined answer), and says it is removed at the end of the walkthrough except what you change.",

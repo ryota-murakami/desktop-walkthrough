@@ -7885,25 +7885,131 @@ press_with_stand_ins() {
 }
 
 # Value (issue 77): protects=dw press and dw ad press send the key and start no other program: agent-desktop's press
-#   leaves no modifier set, so a release after it would only cost a process for every key; a failed press keeps its
-#   answer and its status as before;
+#   leaves no modifier set, so a release after it would only cost a process for every key; a press keeps its answer;
 #   fails_when=a release runs after presses again (dw code sends one key a line), or the press's answer changes;
 #   why_new=a release ran after every chord until the measurement of 2026-12-15; seam=the HUD's program and
 #   agent-desktop are stand-ins; no_claim=what agent-desktop posts (measured in CI, references/developing.md)
 # Act
 press_with_stand_ins "$scratch/release-hud" cmd_press shift+down --in TextEdit
 pressed="$code $keys_sent $out"
-DW_CHECK_AD_ANSWER='{"ok":false,"error":{"code":"ELEMENT_NOT_FOUND"}}' DW_CHECK_AD_STATUS=1 press_with_stand_ins "$scratch/release-hud" cmd_press cmd+c --in w-42
-failed_press="$code $keys_sent $out"
+press_with_stand_ins "$scratch/release-hud" cmd_press cmd+c --in w-42
+window_press="$code $keys_sent $out"
 DW_CHECK_AD_STATUS=3 press_with_stand_ins "$scratch/release-hud" cmd_ad press cmd+shift+z --app TextEdit
 ad_press="$code $keys_sent"
 # Assert
 if [ "$pressed" = '0 ad press shift+down --app TextEdit; {"ok":true,"error":null}' ] \
-  && [ "$failed_press" = '0 ad press cmd+c --window-id w-42; {"ok":false,"error":"ELEMENT_NOT_FOUND"}' ] \
+  && [ "$window_press" = '0 ad press cmd+c --window-id w-42; {"ok":true,"error":null}' ] \
   && [ "$ad_press" = "3 ad press cmd+shift+z --app TextEdit;" ]; then
-  pass "dw press and dw ad press send the key and start no other program, and keep the press's answer and status"
+  pass "dw press and dw ad press send the key and start no other program, and keep the press's answer"
 else
-  fail "dw press and dw ad press: $pressed | $failed_press | $ad_press"
+  fail "dw press and dw ad press: $pressed | $window_press | $ad_press"
+fi
+
+# Runs dw press COMBO --in TARGET with agent-desktop answering each press with the next line of ANSWERS. WHILE is what
+# happens while dw has the page read between two presses: typing, stop, another (window takes the focus) or nothing.
+# Leaves "<exit status> <calls of agent-desktop> <keys shown> <what it printed>" in $answered
+press_answered() { # ANSWERS WHILE COMBO TARGET
+  rm -f "$scratch/keys" "$DW_HOME/typing" "$DW_HOME/bridge/stop" "$DW_HOME/keycast" "$scratch/press-elsewhere"
+  printf '%s\n' "$1" > "$scratch/press-answers"
+  out=$(
+    DW_CHECK_KEYS="$scratch/keys" DW_CHECK_WHILE="$2" DW_CHECK_SCRATCH="$scratch" bash -c '
+      source "$1"
+      hud_alive() { return 0; }
+      gate() { :; }; note_owner() { :; }; ensure_hud() { :; }
+      is_focused() { [ ! -e "$DW_CHECK_SCRATCH/press-elsewhere" ]; }
+      focused_brief() { echo "w-9 TextEdit"; }
+      ad() {
+        printf "ad %s\n" "$*" >> "$DW_CHECK_KEYS"
+        case "$1" in
+          press) sed -n 1p "$DW_CHECK_SCRATCH/press-answers"; sed -i "" 1d "$DW_CHECK_SCRATCH/press-answers"; return 1 ;;
+          find)
+            case "$DW_CHECK_WHILE" in
+              typing) : > "$DW_HOME/typing" ;;
+              stop) echo on > "$BRIDGE/stop" ;;
+              another) : > "$DW_CHECK_SCRATCH/press-elsewhere" ;;
+            esac ;;
+        esac
+      }
+      cmd_press "$2" --in "$3"
+    ' _ "$scratch/dwlib" "$3" "$4" 2>&1
+  )
+  code=$?
+  answered="$code $(tr '\n' ';' < "$scratch/keys") $(grep -c '' "$DW_HOME/keycast") $out"
+  rm -f "$DW_HOME/typing" "$DW_HOME/bridge/stop" "$scratch/press-elsewhere"
+}
+# agent-desktop 1.4.1's answers while a Chrome that has just started names no element with the keyboard: to a window id
+# and to an app's name. Then a key that went out
+no_window_focus='{"ok":false,"error":{"code":"ACTION_FAILED","message":"The named window does not hold keyboard focus; no key was sent","details":{"check":"window_active","cause":"exact_window_focus_unconfirmed"},"disposition":{"delivery":"not_delivered","retry":"safe"}}}'
+no_app_focus='{"ok":false,"error":{"code":"ACTION_FAILED","message":"Application has no verified focused element for keyboard delivery","details":{"check":"process_focus"},"disposition":{"delivery":"not_delivered","retry":"safe"}}}'
+key_sent='{"ok":true}'
+
+# Value: protects=issue 257: the first key to a Chrome that has just started arrives: agent-desktop sends none while the
+#   browser names no element with the keyboard, reading the page once wakes that, and dw then sends the key once more;
+#   the user sees the key once;
+#   fails_when=dw press gives up at the first refusal (18 of 18 keys to a fresh Chrome in the VM), sends the key again
+#   without the read, or shows it twice;
+#   why_new=no case had agent-desktop refuse a key; seam=agent-desktop is a stand-in that answers in 1.4.1's words;
+#   no_claim=that the read wakes Chrome (tried in the VM)
+# Act
+press_answered "$no_window_focus
+$key_sent" nothing escape w-42
+woken_window="$answered"
+press_answered "$no_app_focus
+$key_sent" nothing return "Google Chrome"
+woken_app="$answered"
+# Assert
+if [ "$woken_window" = '0 ad press escape --window-id w-42;ad find --window-id w-42 --role button --name dw;ad press escape --window-id w-42; 1 {"ok":true,"error":null}' ] \
+  && [ "$woken_app" = '0 ad press return --app Google Chrome;ad find --app Google Chrome --role button --name dw;ad press return --app Google Chrome; 1 {"ok":true,"error":null}' ]; then
+  pass "dw press reads the page once and sends the key again when the browser had no element with the keyboard yet"
+else
+  fail "dw press to a browser that has just started: window '$woken_window' / app '$woken_app'"
+fi
+
+# Value: protects=issue 257: a key that did not go out ends dw press with 1 and agent-desktop's reason, and one that may have
+#   gone out is never sent a second time: it says to look first;
+#   fails_when=a failed press ends with 0 (it did until issue 257, and the agent went on as if the key had arrived), a
+#   refusal that a read of the page cannot change is tried again, or a key is typed twice;
+#   why_new=the status of a failed press was held at 0; seam=as above, and one agent-desktop that prints nothing;
+#   no_claim=which failures agent-desktop calls uncertain
+# Act
+press_answered "$no_window_focus
+$no_window_focus" nothing cmd+s w-42
+still_refused="$answered"
+press_answered '{"ok":false,"error":{"code":"ACTION_FAILED","message":"The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent","details":{"check":"process_focus","cause":"background_chord"},"disposition":{"delivery":"not_delivered","retry":"safe"}}}' nothing cmd+s TextEdit
+not_front="$answered"
+press_answered '{"ok":false,"error":{"code":"TIMEOUT","message":"Key delivery did not finish","disposition":{"delivery":"delivery_uncertain","retry":"unsafe"}}}' nothing return w-42
+uncertain="$answered"
+press_answered "" nothing return w-42
+unanswered="$answered"
+# Assert
+if [ "$still_refused" = '1 ad press cmd+s --window-id w-42;ad find --window-id w-42 --role button --name dw;ad press cmd+s --window-id w-42; 1 {"ok":false,"error":"ACTION_FAILED"}
+dw: the key did not go out (The named window does not hold keyboard focus; no key was sent). Run dw front w-42, click where the key belongs, then press again' ] \
+  && [ "$not_front" = '1 ad press cmd+s --app TextEdit; 1 {"ok":false,"error":"ACTION_FAILED"}
+dw: the key did not go out (The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent). Run dw front TextEdit, click where the key belongs, then press again' ] \
+  && [ "$uncertain" = '1 ad press return --window-id w-42; 1 {"ok":false,"error":"TIMEOUT"}
+dw: the key may have arrived or not (Key delivery did not finish). Look at the window before you press again' ] \
+  && [ "$unanswered" = '1 ad press return --window-id w-42; 1 dw: the key may have arrived or not (agent-desktop gave no answer). Look at the window before you press again' ]; then
+  pass "a dw press whose key did not go out ends with 1 and the reason, and a key that may have gone out is not sent again"
+else
+  fail "dw press without a key sent: refused twice '$still_refused' / not in front '$not_front' / uncertain '$uncertain' / no answer '$unanswered'"
+fi
+
+# Value: protects=issue 257: between the two presses the user comes first: typing (75), Stop (130) and another window that took
+#   the focus (1) end dw press, and the key is not sent;
+#   fails_when=the second press trusts the look at the focus from before the read, which takes seconds, and types into the
+#   window the user went to; why_new=dw press sent one key before; seam=as above; no_claim=how long the read takes
+# Act
+between=""
+for meanwhile in typing stop another; do
+  press_answered "$no_window_focus
+$key_sent" "$meanwhile" escape w-42
+  between="$between$meanwhile ${answered%% *} $(grep -c '^ad press' "$scratch/keys"); "
+done
+# Assert
+if [ "$between" = "typing 75 1; stop 130 1; another 1 1; " ]; then
+  pass "dw press sends no second key after the user typed, pressed Stop or went to another window meanwhile"
+else
+  fail "dw press between its two tries (what happened, exit status, presses): $between"
 fi
 
 # Value (issue 77): protects=a dw ad action that names modifiers (mouse-click --modifiers shift, --modifiers=cmd) is
