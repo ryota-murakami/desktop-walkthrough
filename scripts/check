@@ -22,8 +22,9 @@
 #                                   any dw-check case could not be set up ("not checked")
 #        scripts/check --docs       only the checks of the documents (the steps started with run_docs): the rule files,
 #                                   the tables that name their checks, the manual's questions. A few seconds, on Linux
-#                                   too, with no Swift compiler, screen, claude or node_modules: CI runs it for a change
-#                                   of Markdown alone (.github/workflows/docs.yml). Not with --screen or --strict
+#                                   too: it needs node (without it the run fails), and no Swift compiler, screen, claude
+#                                   or node_modules. CI runs it for every change with a document in it
+#                                   (.github/workflows/docs.yml). Not with --screen or --strict
 #        scripts/check -h | --help  this text
 set -u
 failed=""

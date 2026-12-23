@@ -1,7 +1,7 @@
 name: desktop-walkthrough
 
-# A change of Markdown alone starts docs.yml and not this workflow (issue 269). The last pattern that matches a file
-# decides, and one file that counts starts every job. scripts/dw-check reads this list
+# A change of documents alone, the files this list leaves out, starts docs.yml and not this workflow (issue 269). The
+# last pattern that matches a file decides, and one file that counts starts every job. scripts/dw-check reads this list
 on:
   push:
     branches: [main]

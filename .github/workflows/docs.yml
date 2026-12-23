@@ -1,8 +1,8 @@
 name: docs
 
 # The checks of the documents, on Linux in under a minute (issue 269): the rule files of a walkthrough, the tables that
-# name the check that holds each incident, the index of the HUD's cases and the manual's questions. A change of Markdown
-# alone runs only this; desktop-walkthrough.yml leaves such a change out
+# name the check that holds each incident, the index of the HUD's cases and the manual's questions. A change of
+# documents alone runs only this: the paths of desktop-walkthrough.yml name which files those are
 on:
   push:
     branches: [main]
