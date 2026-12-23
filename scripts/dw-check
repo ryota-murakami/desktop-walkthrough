@@ -7084,6 +7084,20 @@ for target in TextEdit w-42; do
   done
 done
 
+# Value: protects=issue 244: a window that has the focus on a desktop the user has left is not in front: a key sent
+#   there would go where nobody looks; fails_when=the focus alone decides; why_new=every window here was in view;
+#   seam=agent-desktop's list as it was in the VM on an empty desktop; no_claim=which desktop is shown
+focus_out_of_view() {
+  ad() { echo '{"data":[{"id":"w-42","app_name":"TextEdit","is_focused":true,"visible":'"$in_view"',"bounds":{"height":500}}]}'; }
+  is_focused w-42
+}
+# Act
+in_view=false; in_dw focus_out_of_view; unseen=$code
+in_view=true; in_dw focus_out_of_view
+# Assert
+if [ "$unseen" = 1 ] && [ "$code" = 0 ]; then pass "a focused window on a desktop the user has left does not count as in front"
+else fail "is_focused: out of view $unseen, in view $code: $out"; fi
+
 # Arrange: the user begins to type during dw front's first call
 # Value (review of /gstack-ship): protects=the agent is told why dw front ended, and what to do before it goes on;
 # fails_when=the line goes, or sends the agent on without the user's message; why_new=the cases above look at the
@@ -7441,7 +7455,7 @@ act_after_crash() {
   sync_mirror_page() { :; }
   launch_hud() { : > "$DW_HOME/relaunched"; }
   cmd_ask() { : > "$DW_HOME/asked"; }
-  cmd_act "Close the walkthrough terminal"
+  cmd_act "Close the walkthrough terminal" --as-is "it only closes"
 }
 CLAUDE_CODE_SESSION_ID=demo DW_HOME="$act_home" in_dw act_after_crash
 if [ "$code" = 0 ] && [ -e "$act_home/relaunched" ] && [ -e "$act_home/asked" ] && [ ! -e "$act_home/bridge/demonstration" ]; then
@@ -7491,7 +7505,7 @@ act_answer() {
   printf '%s %s' "$id" "$1" > "$act_home/answer"
   mv "$act_home/answer" "$act_home/ask-answer.$id"
 }
-act_dw act "show the grid" > "$act_home/result" 2>&1 &
+act_dw act "show the grid" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_answer no
 wait "$act_pid"; code=$?
@@ -7504,7 +7518,7 @@ fi
 # Value: protects=issue 93, a timed-out approval cannot be resumed like an ordinary question;
 #   fails_when=dw recommends ask --wait or keeps the expired approval on the HUD
 # Arrange and act
-DW_ASK_WAIT=0 act_dw act "time out" > "$act_home/result" 2>&1
+DW_ASK_WAIT=0 act_dw act "time out" --as-is "nothing to arrange" > "$act_home/result" 2>&1
 code=$?
 # Assert
 if [ "$code" = 75 ] && [ ! -e "$act_home/ask.json" ] && [ ! -e "$act_home/ask-waiter" ] &&
@@ -7520,7 +7534,7 @@ rm -f "$act_home/ask.json"
 #   fails_when=Stop leaves a usable request or an unanswered Prompt card behind
 #   seam=the real dw act with the test process as the HUD; no_claim=a physical press
 # Arrange
-act_dw act "stop before approval" > "$act_home/result" 2>&1 &
+act_dw act "stop before approval" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_id=$(act_card_id)
 # Act
@@ -7537,7 +7551,7 @@ fi
 rm -f "$act_home/bridge/stop"
 
 # Arrange
-act_dw act "read the message first" > "$act_home/result" 2>&1 &
+act_dw act "read the message first" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_id=$(act_card_id)
 # Act
@@ -7555,7 +7569,7 @@ fi
 rm -f "$act_home/ask.json" "$act_home/bridge/ack" "$act_home/bridge/inbox.jsonl"
 
 # An explicit end withdraws the card and wakes its waiter without waiting for a press.
-act_dw act "a canceled demonstration" > "$act_home/result" 2>&1 &
+act_dw act "a canceled demonstration" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_id=$(act_card_id)
 act_dw act --end > "$act_home/end"
@@ -7571,7 +7585,7 @@ fi
 rm -f "$act_home/ask.json"
 
 # A click already in flight cannot undo an explicit end or clear the next question.
-act_dw act "a replaced demonstration" > "$act_home/result" 2>&1 &
+act_dw act "a replaced demonstration" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_id=$(act_card_id)
 echo '{"id":"replacement"}' > "$act_home/ask.json"
@@ -7595,7 +7609,7 @@ rm -f "$act_home/ask.json" "$act_home/ask-waiter" "$act_home/ask-answer.$act_id"
 #   no_claim=what the HUD draws meanwhile
 # Arrange
 touch "$act_home/typing"
-act_dw act "approve with a Draft in the box" > "$act_home/result" 2>&1 &
+act_dw act "approve with a Draft in the box" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 # Act
 act_answer ok
@@ -7615,7 +7629,7 @@ act_dw act --end > /dev/null 2>&1
 #   why_new=Stop was pressed only before the approval; seam=the real dw act with the test process as the HUD;
 #   no_claim=a physical press
 # Arrange
-act_dw act "stop after approval" > "$act_home/result" 2>&1 &
+act_dw act "stop after approval" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_answer ok
 for ((i = 0; i < 100; i++)); do
@@ -7633,7 +7647,7 @@ else
 fi
 rm -f "$act_home/bridge/stop" "$act_home/bridge/demonstration-shown"
 act_dw act --end > /dev/null 2>&1
-act_dw act "show the grid" > "$act_home/result" 2>&1 &
+act_dw act "show the grid" --as-is "nothing to arrange" > "$act_home/result" 2>&1 &
 act_pid=$!
 act_answer ok
 for ((i = 0; i < 100; i++)); do [ ! -e "$act_home/bridge/demonstration" ] || break; sleep 0.05; done
@@ -8741,6 +8755,7 @@ interrupt_last_close() {
   echo test > "$BRIDGE/watch.gen"
   echo "$(demonstration_context)/approved" > "$BRIDGE/demonstration"
   cp "$BRIDGE/demonstration" "$BRIDGE/demonstration-shown"
+  cp "$BRIDGE/demonstration" "$BRIDGE/demonstration-ready"
   check_demonstration "$1" || return $?
   "cmd_$1"; result=$?
   # Another command can take the Bridge lock even before this one exits.
@@ -8787,6 +8802,472 @@ if [ -z "$dw_lines" ] && [ "$fixture_lines" = '3: term_exists() { pgrep -xq Term
 else
   fail "pgrep -x without -a: in scripts/dw '$dw_lines' | in the case's own file '$fixture_lines'"
 fi
+fi
+
+if section "dw act: the screen is arranged after the press, before any action (issue 244)"; then
+# The real dw act, with the test process as the HUD's, a stand-in agent-desktop over one file of windows (front to back)
+# and a stand-in for the HUD's program. The stand-ins write each call that changes the screen to $screen_home/moves
+screen_home="$scratch/act-screen"
+mkdir -p "$screen_home/bridge" "$screen_home/bin" "$screen_home/explain"
+printf '%s\n' "$$" > "$screen_home/hud.pid"
+echo test > "$screen_home/bridge/watch.gen"
+echo demo > "$screen_home/bridge/owner"
+echo '{"busy":true,"turnId":"one","sessionId":"demo"}' > "$screen_home/bridge/state.json"
+echo "{\"pid\": $$, \"primary\": true, \"top\": 60, \"bottom\": 1100, \"screen\": [0, 0, 1728, 1117]}" > "$screen_home/layout.json"
+cat > "$screen_home/bin/agent-desktop" <<'STANDIN'
+#!/bin/bash
+# windows.json: [{id, app_name, pid, title, desk, visible, is_focused, bounds, takes?}], front to back. visible: its desk
+# is the one the user sees. takes: the least width the app allows. fills: it is in full screen and takes no frame
+cd "$DW_HOME" || exit 1
+[ "${1:-}" = --headed ] && shift
+# What happens once the screen was looked over, while dw act reads the titles
+if [ "${1:-}" = list-windows ] && [ -e looked ] && [ -x on-titles ]; then ./on-titles; fi
+# One list that leaves a busy app's window out
+if [ "${1:-}" = list-windows ] && [ -e leaves-out ]; then
+  jq -c --arg id "$(cat leaves-out)" '{ok: true, data: map(select(.id != $id))}' windows.json; rm leaves-out; exit 0
+fi
+change() { jq -c "$@" windows.json > windows.part && mv windows.part windows.json; }
+case "$1" in
+  list-windows) jq -c --arg app "${3:-}" '{ok: true, data: map(select($app == "" or .app_name == $app))}' windows.json; exit 0 ;;
+  list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1728,"height":1117}}]}'; exit 0 ;;
+  snapshot) jq -c '{data: ([.[].app_name] | unique | map({name: ., ref_id: ("@" + .)}))}' windows.json; exit 0 ;;
+esac
+echo "$*" >> moves
+# How long the demonstration's request went without a renewal, then as if 25 s had passed
+[ ! -f bridge/demonstration ] || echo "$(( $(date +%s) - $(stat -f %m bridge/demonstration) ))" >> request-ages
+touch -c -t "$(date -v-25S +%Y%m%d%H%M.%S)" bridge/demonstration
+case "$1" in
+  # A window of another desktop is out of reach by its id. The first Dock icon with an app's name is its first process:
+  # it goes to the desktop of that one's first window, or on to its next desktop when it is in front, and brings all of its
+  # windows there forward
+  focus-window)
+    [ "$(jq -r --arg id "$3" '.[] | select(.id == $id).visible' windows.json)" = true ] || exit 1
+    change --arg id "$3" '([.[] | select(.id == $id)] + [.[] | select(.id != $id)]) | map(.is_focused = (.id == $id))' ;;
+  click)
+    # @e2 is an element of a window, which changes no window
+    [ "$2" = @e2 ] || change --arg app "${2#@}" '([.[] | select(.app_name == $app).pid] | min) as $pid
+      | (first(.[] | select(.is_focused and .visible and .pid == $pid)).desk // 0) as $here
+      | (first(.[] | select(.pid == $pid and .desk != $here)).desk // $here) as $desk | (map(.pid == $pid and .desk == $desk) | index(true)) as $front
+      | (.[$front].id) as $id | ([.[] | select(.pid == $pid)] + [.[] | select(.pid != $pid)])
+      | map(.visible = (.desk == $desk) | .is_focused = (.id == $id))' ;;
+  resize-window|move-window) if [ "$(jq -r --arg id "$3" '.[] | select(.id == $id).fills' windows.json)" = true ]; then exit 1; fi ;;
+esac
+case "$1" in
+  resize-window) change --arg id "$3" --argjson w "$5" --argjson h "$7" 'map(if .id == $id then .bounds.width = ([$w, .takes // 0] | max) | .bounds.height = $h else . end)' ;;
+  move-window) change --arg id "$3" --argjson x "$5" --argjson y "$7" 'map(if .id == $id then .bounds.x = $x | .bounds.y = $y else . end)' ;;
+esac
+[ ! -x on-move ] || ./on-move "$@"
+echo '{"ok":true}'
+STANDIN
+cat > "$screen_home/bin/StatusHUD" <<'STANDIN'
+#!/bin/bash
+# --windows-over, --leave-full-screen, --raise-window and --show-window, answered from windows.json. A window lies over another when it comes before it
+# there and their frames meet
+cd "$DW_HOME" || exit 1
+if [ "$1" = --leave-full-screen ]; then
+  echo "$*" >> moves
+  jq -c --arg id "$2" 'map(if .id == $id then del(.fills) else . end)' windows.json > left.part && mv left.part windows.json
+  [ ! -x on-move ] || ./on-move "$@"
+  exit 0
+fi
+# Over every window but the one in front. A window of the app in front comes over that one too, and takes the keyboard
+if [ "$1" = --raise-window ]; then
+  echo "$*" >> moves
+  jq -c --arg id "$2" '.[0] as $front | (.[] | select(.id == $id)) as $w | [.[] | select(.id != $id)] as $rest
+    | if $w.pid == $front.pid then [$w] + $rest | map(.is_focused = (.id == $id)) else $rest[:1] + [$w] + $rest[1:] end' windows.json > raised.part && mv raised.part windows.json
+  exit 0
+fi
+if [ "$1" = --show-window ]; then
+  echo "$*" >> moves
+  jq -ce --argjson pid "$2" --arg title "$3" '[.[] | select(.pid == $pid and .title == $title)] | select(length == 1) | .[0]' windows.json > shown || exit 1
+  jq -c --slurpfile w shown '$w[0] as $w | [.[] | select(.id == $w.id)] + [.[] | select(.id != $w.id)]
+    | [.[] | select(.pid == $w.pid)] + [.[] | select(.pid != $w.pid)]
+    | map(.visible = (.desk == $w.desk) | .is_focused = (.id == $w.id))' windows.json > shown.part && mv shown.part windows.json
+  [ ! -x on-move ] || ./on-move "$@"
+  exit 0
+fi
+touch looked
+shift
+for target in "$@"; do
+  case "$target" in
+    w-*) jq -c --arg id "$target" 'def meet($a; $b): $a.x < $b.x + $b.width and $b.x < $a.x + $a.width;
+      (map(.id) | index($id)) as $at | .[$at] as $w | {id: $id, onScreen: $w.visible, pid: $w.pid} + $w.bounds
+      + {over: [.[:$at][] | select(.visible and meet(.bounds; $w.bounds)) | {id, app: .app_name, pid, layer: (.layer // 0), share: (.share // 40)}]}' windows.json ;;
+    # The Explainer is in sight once the HUD was asked for the panel, at the frame it was asked for (from the bottom left)
+    *) if [ "$(cat explain/visibility-request 2>/dev/null)" = show ] && jq -e --arg id "$target" \
+         '(.explain | [.[0], 1117 - .[1] - .[3], .[2], .[3]] | join(",")) == ($id | split(":")[1])' place.json > /dev/null 2>&1; then
+         jq -cn --arg id "$target" '($id | split(":")[1] | split(",") | map(tonumber)) as [$x, $y, $w, $h]
+           | {id: $id, onScreen: true, pid: ($id | split(":")[0] | tonumber), x: $x, y: $y, width: $w, height: $h, over: []}'
+       else jq -cn --arg id "$target" '{id: $id, onScreen: false}'; fi ;;
+  esac
+done
+STANDIN
+chmod +x "$screen_home/bin/agent-desktop" "$screen_home/bin/StatusHUD"
+# The user's screen while they wait: a full-screen video of another app is alone on this desktop
+screen_windows() {
+  jq -n '[{id: "w-9", app_name: "Video", pid: 9, title: "a film", desk: 2, visible: true, is_focused: true, bounds: {x: 0, y: 0, width: 1728, height: 1117}},
+    {id: "w-1", app_name: "Shop", pid: 11, title: "Acme Shop", desk: 1, visible: false, is_focused: false, bounds: {x: 200, y: 100, width: 900, height: 700}},
+    {id: "w-2", app_name: "Editor", pid: 12, title: "Order.php", desk: 1, visible: false, is_focused: false, bounds: {x: 300, y: 90, width: 900, height: 700}}]' > "$screen_home/windows.json"
+  rm -f "$screen_home/looked" "$screen_home/on-titles" "$screen_home/moves" "$screen_home/request-ages" "$screen_home/on-move" "$screen_home/place.json" "$screen_home/explain/visibility-request" \
+    "$screen_home/ask.json" "$screen_home/bridge/stop" "$screen_home/bridge"/demonstration*
+}
+screen_dw() {
+  PATH="$screen_home/bin:$PATH" DW_HOME="$screen_home" CLAUDE_CODE_SESSION_ID=demo DW_ASK_WAIT=10 scripts/dw "$@"
+}
+# The HUD shows whatever demonstration there is, and takes its sign away with it
+(
+  while kill -0 "$$" 2>/dev/null; do
+    if [ -f "$screen_home/bridge/demonstration" ]; then
+      cp "$screen_home/bridge/demonstration" "$screen_home/bridge/shown.part" 2>/dev/null && mv "$screen_home/bridge/shown.part" "$screen_home/bridge/demonstration-shown"
+    else rm -f "$screen_home/bridge/demonstration-shown"; fi
+    sleep 0.1
+  done
+) &
+screen_hud=$!
+# dw act with the arguments given, in the background, up to its card: the card's id in $screen_card, dw act's pid in
+# $screen_pid. Then screen_press answers the card and waits for dw act: its status in $code, what it said in $out
+screen_ask() {
+  local i
+  screen_dw act "$@" > "$screen_home/result" 2>&1 &
+  screen_pid=$!
+  screen_card=""
+  for ((i = 0; i < 200; i++)); do
+    screen_card=$(jq -r '.id' "$screen_home/ask.json" 2>/dev/null)
+    if [ -n "$screen_card" ] || ! kill -0 "$screen_pid" 2>/dev/null; then break; fi
+    sleep 0.05
+  done
+}
+screen_press() {
+  rm -f "$screen_home/ask.json"
+  printf '%s ok' "$screen_card" > "$screen_home/answer" && mv "$screen_home/answer" "$screen_home/ask-answer.$screen_card"
+  wait "$screen_pid"; code=$?
+  out=$(cat "$screen_home/result")
+}
+# "<id> <x>,<y> <width>x<height>" of each window on this desktop, front to back, each ended by ";"
+screen_now() { jq -r '[.[] | select(.visible) | "\(.id) \(.bounds.x),\(.bounds.y) \(.bounds.width)x\(.bounds.height);"] | join("")' "$screen_home/windows.json"; }
+
+# Value: protects=issue 244: a demonstration cannot be asked for without the screen it starts from, and what can never
+#   come is said before the user reads a card; fails_when=dw act shows its card for one of these calls, or ends the
+#   demonstration that runs; why_new=dw act took a text alone; seam=agent-desktop's list of windows; no_claim=the words
+echo running > "$screen_home/bridge/request"
+refused_calls=0
+while IFS='|' read -r wanted given; do
+  screen_windows
+  cp "$screen_home/bridge/request" "$screen_home/bridge/demonstration"
+  # Act: the words of the call as a shell reads them
+  out=$(eval "screen_dw act $given" 2>&1); code=$?
+  # Assert
+  if [ "$code" = 1 ] && [[ "$out" == *"$wanted"* ]] && [ ! -e "$screen_home/ask.json" ] && [ ! -e "$screen_home/moves" ] && [ -e "$screen_home/bridge/demonstration" ]; then
+    refused_calls=$((refused_calls + 1))
+  else fail "dw act $given (exit $code): $out"; fi
+done <<'CALLS'
+name the screen|"注文を見せます"
+takes --left with --right|"注文を見せます" --left w-1
+takes --left with --right|"注文を見せます" --full w-1 --as-is "both"
+needs a value|"注文を見せます" --full
+name the same window|"注文を見せます" --left w-1 --right w-1
+is no window id|"注文を見せます" --full Shop
+is no window id|"注文を見せます" --full "w-1 w-2"
+no such option|"注文を見せます" --top w-1
+usage: dw act|--full w-1
+takes one text|注文を 見せます --full w-1
+w-77 is not open|"注文を見せます" --left w-1 --right w-77
+the Explainer has no page|"注文を見せます" --left w-1 --right explainer
+CALLS
+# A HUD's program from before dw act's modes, as after /reload-plugins
+screen_windows
+cp "$screen_home/bridge/request" "$screen_home/bridge/demonstration"
+mv "$screen_home/bin/StatusHUD" "$screen_home/bin/kept"; echo '#!/bin/bash' > "$screen_home/bin/StatusHUD"
+out=$(screen_dw act "注文を見せます" --full w-1 2>&1); code=$?
+mv "$screen_home/bin/kept" "$screen_home/bin/StatusHUD"
+if [ "$code" = 1 ] && [[ "$out" == *"older than this dw: no card was shown. Run dw go"* ]] && [ ! -e "$screen_home/ask.json" ]; then refused_calls=$((refused_calls + 1))
+else fail "dw act with an older HUD's program (exit $code): $out"; fi
+# Asked once more, a window that one list left out is there
+screen_windows
+echo w-1 > "$screen_home/leaves-out"
+screen_ask "注文を見せます" --full w-1
+if [ -n "$screen_card" ]; then pass "dw act asks for the windows again before it calls one closed"
+else fail "dw act with a list that left a window out: $(cat "$screen_home/result")"; fi
+screen_dw act --end > /dev/null 2>&1; wait "$screen_pid"
+if [ "$refused_calls" = 13 ]; then pass "dw act without a screen that can come is refused: no card, nothing moved, the running demonstration stays"; fi
+
+# Value: protects=issue 244: over another app in full screen the two windows come to the front as halves after the press,
+#   nothing moves before it, no other command acts until they stand there, and the request outlives a slow
+#   placement; fails_when=dw act moves a window while the card is open, returns before the last one stands, lets a click
+#   through meanwhile, or leaves the request 30 s without a renewal; why_new=dw act arranged nothing;
+#   seam=stand-ins for agent-desktop and the HUD; no_claim=a real desktop (the VM run of the pull request)
+screen_windows
+screen_ask "注文を見せます" --left w-1 --right w-2
+before=$(cat "$screen_home/moves" 2>/dev/null)
+# In the middle of the placement: a click of another call
+printf '#!/bin/bash\n[ "$1" = move-window ] || exit 0\n[ -e "$DW_HOME/early" ] || "%s/scripts/dw" ad click @e2 > "$DW_HOME/early" 2>&1\n' "$PWD" > "$screen_home/on-move"; chmod +x "$screen_home/on-move"
+# Act
+screen_press
+rm -f "$screen_home/on-move"
+# Assert
+if [ "$code" = 0 ] && [ -n "$screen_card" ] && [ -z "$before" ] && [ "$(screen_now)" = "w-1 0,60 864x1040;w-2 864,60 864x1040;" ] \
+  && [[ "$out" == *"demonstration started: w-1 on the left, w-2 on the right"* ]]; then
+  pass "after the press dw act brings the two windows from behind a full-screen app and puts them side by side, and moves nothing before it"
+else fail "dw act on two halves (exit $code): before the press '$before' / $(screen_now) / $out"; fi
+if grep -q 'dw act still arranges the screen' "$screen_home/early" && ! grep -q '^click @e2' "$screen_home/moves" && screen_dw ad click @e2 > /dev/null; then
+  pass "a click waits until the screen is arranged, and goes through after it"
+else fail "a click while dw act arranges: $(cat "$screen_home/early") / $(tr '\n' ';' < "$screen_home/moves")"; fi
+if [ "$(sed 1d "$screen_home/request-ages" | sort -n | tail -n 1)" -lt 10 ]; then
+  pass "dw act renews the request between its moves, so a slow placement does not run into the 30 s limit"
+else fail "the request's age at each move of dw act: $(tr '\n' ' ' < "$screen_home/request-ages")"; fi
+
+# Value: protects=issue 244: the window is found when the user watches something in another window of the same app, on a
+#   desktop of its own, or in a second process of that app, as the user's Chrome beside the demonstration's;
+#   fails_when=dw act clicks the app's Dock icon once and stays on the film's desktop, or goes by the app's name alone and
+#   brings the user's process; why_new=dw front clicked the first icon of that name, once; seam=the Dock icon of the app
+#   in front goes on to the app's next desktop, as macOS 26 does (seen in the VM); no_claim=an app with no Window menu
+one_desktop=""
+for film in '.pid = 11 | .title = "Acme Shop"' '.'; do
+  screen_windows
+  jq -c "map(if .id == \"w-9\" then .app_name = \"Shop\" | .is_focused = false | $film else . end)" "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+  screen_ask "注文を見せます" --full w-1
+  # Act
+  screen_press
+  one_desktop="$one_desktop$code $(screen_now | cut -d ';' -f 1) / "
+done
+# The film's own window is one of the two, and the other one is in the Dock: on this desktop, and seen by nobody
+screen_windows
+jq -c 'map(if .id == "w-9" then .fills = true elif .id == "w-1" then .desk = 2 else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "映像を見せます" --left w-9 --right w-1
+screen_press
+one_desktop="$one_desktop$code $(screen_now)"
+# Two windows on two desktops never stand side by side
+screen_windows
+jq -c 'map(if .id == "w-2" then .desk = 3 else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "注文を見せます" --left w-1 --right w-2
+screen_press
+# Assert
+if [ "$one_desktop" = "0 w-1 0,60 1728x1040 / 0 w-1 0,60 1728x1040 / 0 w-9 0,60 864x1040;w-1 864,60 864x1040;" ]; then
+  pass "dw act finds the window when another window or process of its app fills a desktop of its own, and takes a window it names out of full screen"
+else fail "dw act with a film of the same app in front, and with the film's own window: $one_desktop"; fi
+if [ "$code" = 1 ] && [[ "$out" == *"w-2 is on another desktop than w-1"*"--full"* ]] && [ ! -e "$screen_home/bridge/demonstration" ]; then
+  pass "dw act says that two windows on two desktops cannot stand side by side, and ends the demonstration"
+else fail "dw act with windows on two desktops (exit $code): $out"; fi
+
+# Value: protects=issue 244: another window of the left one's app does not end up over the right one, and the left one
+#   keeps the keyboard; fails_when=the left app is brought to the front last and dw act leaves its windows there;
+#   why_new=one window an app stood in every case; seam=bringing an app to the front brings all of its windows, as macOS 26
+#   does (seen in the VM with two Chrome windows); no_claim=a dialog of the app
+screen_windows
+jq -c '. + [{id: "w-3", app_name: "Shop", pid: 11, title: "Second", desk: 1, visible: false, is_focused: false, bounds: {x: 500, y: 100, width: 900, height: 700}}]' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "注文を見せます" --left w-1 --right w-2
+# Act
+screen_press
+# Assert
+if [ "$code" = 0 ] && [ "$(screen_now)" = "w-1 0,60 864x1040;w-2 864,60 864x1040;w-3 500,100 900x700;" ] && [ "$(jq -r '.[] | select(.is_focused).id' "$screen_home/windows.json")" = w-1 ]; then
+  pass "another window of the left window's app goes behind the right window, and the left one keeps the keyboard"
+else fail "dw act beside a second window of the left app (exit $code): $(screen_now) / $out"; fi
+# Both are windows of one process, which has a third one
+screen_windows
+jq -c 'map(if .id == "w-2" then .app_name = "Shop" | .pid = 11 else . end) + [{id: "w-3", app_name: "Shop", pid: 11, title: "Second", desk: 1, visible: false, is_focused: false, bounds: {x: 500, y: 100, width: 900, height: 700}}]' \
+  "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "注文を見せます" --left w-1 --right w-2
+screen_press
+if [ "$code" = 0 ] && [ "$(screen_now)" = "w-1 0,60 864x1040;w-2 864,60 864x1040;w-3 500,100 900x700;" ] && [ "$(jq -r '.[] | select(.is_focused).id' "$screen_home/windows.json")" = w-1 ]; then
+  pass "of two windows of one process the left one has the keyboard too"
+else fail "dw act on two windows of one process (exit $code): $(screen_now), keyboard $(jq -r '.[] | select(.is_focused).id' "$screen_home/windows.json") / $out"; fi
+
+# Value: protects=issue 244: one window over the whole width, and the screen left alone when the agent says why;
+#   fails_when=--full keeps the window's size, or --as-is asks for the windows or moves one; why_new=both are new;
+#   seam=as above; no_claim=a real desktop
+screen_windows
+screen_ask "一覧を見せます" --full w-2
+screen_press
+full_said="$code|$(screen_now)|$out"
+screen_windows
+screen_ask "アプリを開くところから見せます" --as-is "アプリはまだ開いていない"
+screen_press
+# Assert
+if [[ "$full_said" == "0|w-2 0,60 1728x1040;"*"w-2 alone"* ]] && [ "$code" = 0 ] && [[ "$out" == *"the screen as it is (アプリはまだ開いていない)"* ]] \
+  && [ ! -e "$screen_home/moves" ] && screen_dw ad click @e2 > /dev/null; then
+  pass "dw act --full gives one window the whole width, and --as-is moves nothing"
+else fail "dw act --full: $full_said / --as-is (exit $code): $(cat "$screen_home/moves" 2>/dev/null) / $out"; fi
+
+# Value: protects=issue 244: the Explainer takes the right half in front, or the width a Diff Walkthrough gives it;
+#   fails_when=the panel is only placed and stays behind the app, or the percent is lost; why_new=dw act knew no
+#   Explainer; seam=the HUD's stand-in shows the panel once it was asked for both; no_claim=the HUD moving it
+echo '{"current":1,"pages":[{"n":1}]}' > "$screen_home/explain/index.json"
+explainer_said=""
+for given in explainer explainer:25; do
+  screen_windows
+  screen_ask "一覧を見せます" --left w-1 --right "$given"
+  screen_press
+  explainer_said="$explainer_said$code $(screen_now | cut -d ';' -f 1) $(jq -c .explain "$screen_home/place.json") $(cat "$screen_home/explain/visibility-request");"
+done
+# Assert
+if [ "$explainer_said" = "0 w-1 0,60 864x1040 [864,17,864,1040] show;0 w-1 0,60 1296x1040 [1296,17,432,1040] show;" ] && [[ "$out" == *"the Explainer on the right"* ]]; then
+  pass "dw act --right explainer puts the Explainer beside the window and in front, half the screen or the percent given"
+else fail "dw act with the Explainer: $explainer_said / $out"; fi
+
+# Value: protects=issue 244: the agent hears of what floats over its window and of the app's own dialog, and of nothing
+#   that is the user's HUD or a tooltip, while the Explainer or another app over it is wrong; fails_when=a video in a small
+#   window ends the demonstration or goes unsaid, or the bar, the Mirror or a tooltip is told at each start; why_new=every
+#   window over another one was another app's; seam=the answer of the HUD's program; no_claim=what macOS calls floating
+screen_seen() {
+  # Read by act_screen_seen
+  # shellcheck disable=SC2034
+  ACT_FRAMES="w-1 0 60 864 1040;"
+  echo 500 > "$DW_HOME/hud.pid"; HUD_BIN="$scratch/seen-hud"
+  printf '#!/bin/bash\necho '"'"'{"id":"w-1","onScreen":true,"pid":11,"x":0,"y":60,"width":864,"height":1040,"over":[%s]}'"'"'\n' "$1" > "$HUD_BIN"; chmod +x "$HUD_BIN"
+  act_screen_seen | jq -c '[.wrong, .notes]'
+}
+over() { printf '{"id":"w-%s","app":"%s","pid":%s,"layer":%s,"share":%s}' "$@"; }
+in_dw screen_seen "$(over 5 Player 80 3 12),$(over 6 Shop 11 0 30),$(over 7 Shop 11 0 1),$(over 8 StatusHUD 500 25 40),$(over 9 StatusHUD 500 3 50)"; told=$out
+in_dw screen_seen "$(over 6 Shop 11 0 42),$(over 7 Shop 11 0 42)"; dialogs=$out
+in_dw screen_seen "$(over 8 StatusHUD 500 0 40),$(over 4 Video 80 0 3)"
+# Assert
+if [ "$told" = '[[],["note: Player w-5 lies over 12% of w-1 and stays there","note: Shop w-6 lies over 30% of w-1 and stays there"]]' ] \
+  && [ "$dialogs" = '[["Shop w-6, Shop w-7 lies over w-1"],[]]' ] && [ "$out" = '[["the Explainer, Video w-4 lies over w-1"],[]]' ]; then
+  pass "dw act tells a floating window and the app's own dialog as a note, leaves out the HUD and a tooltip, and refuses the Explainer or another app over the window"
+else fail "what lies over a window of dw act: $told / $dialogs / $out"; fi
+
+# Value: protects=issue 244: a screen that does not come ends the demonstration with its reason, and nothing acts after
+#   it; fails_when=dw act goes on beside a window that closed while the card was open, one that keeps another size, or an
+#   app that comes back over it; why_new=dw act checked nothing; seam=as above; no_claim=which apps do that
+for trouble in closed wide covered hidden late away keyboard; do
+  screen_windows
+  case "$trouble" in
+    wide) jq -c 'map(if .id == "w-2" then .takes = 1100 else . end)' "$screen_home/windows.json" > "$screen_home/part"; mv "$screen_home/part" "$screen_home/windows.json"
+      wanted="w-2 is 1100x1040" ;;
+    covered) printf '#!/bin/bash\ncd "$DW_HOME" && jq -c '"'"'([.[] | select(.id == "w-9") | .visible = true] + [.[] | select(.id != "w-9")])'"'"' windows.json > cover && mv cover windows.json\n' > "$screen_home/on-move"
+      chmod +x "$screen_home/on-move"; wanted="Video w-9 lies over w-1" ;;
+    # Another window of its own app that comes back over most of it is no dialog
+    hidden) printf '#!/bin/bash\ncd "$DW_HOME" && jq -c '"'"'([.[] | select(.id == "w-9") | .visible = true | .pid = 11 | .share = 90] + [.[] | select(.id != "w-9")])'"'"' windows.json > cover && mv cover windows.json\n' > "$screen_home/on-move"
+      chmod +x "$screen_home/on-move"; wanted="Video w-9 lies over w-1" ;;
+    # It closes after the screen was looked over
+    late) printf '#!/bin/bash\njq -c '"'"'map(select(.id != "w-2"))'"'"' windows.json > gone && mv gone windows.json\n' > "$screen_home/on-titles"; chmod +x "$screen_home/on-titles"; wanted="w-2 is not open" ;;
+    # The user goes to another desktop, or another app takes the keyboard, after the windows were looked over
+    away) printf '#!/bin/bash\njq -c '"'"'map(.visible = false)'"'"' windows.json > gone && mv gone windows.json\n' > "$screen_home/on-titles"; chmod +x "$screen_home/on-titles"; wanted="w-1 went out of view" ;;
+    keyboard) printf '#!/bin/bash\njq -c '"'"'map(.is_focused = (.id == "w-2"))'"'"' windows.json > gone && mv gone windows.json\n' > "$screen_home/on-titles"; chmod +x "$screen_home/on-titles"; wanted="w-1 did not keep the keyboard" ;;
+    closed) wanted="w-2 is not open" ;;
+  esac
+  screen_ask "注文を見せます" --left w-1 --right w-2
+  if [ "$trouble" = closed ]; then jq -c 'map(select(.id != "w-2"))' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"; fi
+  # Act
+  screen_press
+  rm -f "$screen_home/on-move"
+  # Assert
+  if [ "$code" = 1 ] && [[ "$out" == *"$wanted"* && "$out" == *"ended before the first action"* ]] && [ ! -e "$screen_home/bridge/demonstration" ] \
+    && [ ! -e "$screen_home/bridge/demonstration-ready" ] && { [ "$trouble" != closed ] || [ ! -e "$screen_home/moves" ]; }; then
+    pass "dw act ends the demonstration and says why when the screen does not come ($trouble: $wanted)"
+  else fail "dw act, $trouble (exit $code): $(tr '\n' ';' < "$screen_home/moves" 2>/dev/null) / $out"; fi
+done
+
+# Value: protects=issue 244: with the Status bar out of Default Layout a window that drops its first resize gets another;
+#   fails_when=dw act looks eight times at a window it asked once, and ends the demonstration; why_new=dw layout never
+#   looked there; seam=the first resize is dropped, as PhpStorm drops one right after a move; no_claim=how often it does
+screen_windows
+mv "$screen_home/layout.json" "$screen_home/layout.kept"
+screen_ask "注文を見せます" --full w-1
+printf '#!/bin/bash\n[ "$1" = resize-window ] && [ ! -e dropped ] || exit 0\ntouch dropped\njq -c '"'"'map(if .id == "w-1" then .bounds.width = 900 else . end)'"'"' windows.json > drop && mv drop windows.json\n' > "$screen_home/on-move"; chmod +x "$screen_home/on-move"
+# Act
+screen_press
+rm -f "$screen_home/on-move" "$screen_home/dropped"; mv "$screen_home/layout.kept" "$screen_home/layout.json"
+# Assert
+if [ "$code" = 0 ] && [ "$(screen_now | cut -d ';' -f 1)" = "w-1 0,33 1728x1084" ]; then
+  pass "dw act places a window again that dropped its first resize, also with the Status bar out of Default Layout"
+else fail "dw act on a window that drops a resize (exit $code): $(screen_now) / $out"; fi
+
+# Value: protects=issue 244: Stop and typing while the windows move end dw act there, with their own status;
+#   fails_when=dw act goes on to the next window, or ends with 1 as for a window that refused; why_new=dw act moved
+#   nothing; seam=the stop and typing files, as the HUD writes them; no_claim=the button
+interrupted=""
+# Stop while a window leaves full screen: no other window is raised after it
+screen_windows
+jq -c 'map(if .id == "w-9" then .fills = true elif .id == "w-1" then .desk = 2 else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+screen_ask "映像を見せます" --left w-9 --right w-1
+printf '#!/bin/bash\n[ "$1" != --leave-full-screen ] || [ "$2" != w-9 ] || echo on > bridge/stop\n' > "$screen_home/on-move"; chmod +x "$screen_home/on-move"
+screen_press
+rm -f "$screen_home/on-move" "$screen_home/bridge/stop"
+interrupted="$code $(tail -n 1 "$screen_home/moves" | cut -d ' ' -f 1);"
+for user in "stop 130" "typing 75"; do
+  screen_windows
+  screen_ask "注文を見せます" --left w-1 --right w-2
+  if [ "${user% *}" = stop ]; then flag=bridge/stop; else flag=typing; fi
+  printf '#!/bin/bash\n[ "$1" != move-window ] || echo on > "$DW_HOME/%s"\n' "$flag" > "$screen_home/on-move"; chmod +x "$screen_home/on-move"
+  # Act
+  screen_press
+  rm -f "$screen_home/on-move" "$screen_home/$flag"
+  interrupted="$interrupted$code $(grep -c '^move-window' "$screen_home/moves") $([ -e "$screen_home/bridge/demonstration" ] && echo runs || echo ended);"
+done
+# Stop once every window stands, while the titles are read
+screen_windows
+screen_ask "注文を見せます" --left w-1 --right w-2
+printf '#!/bin/bash\necho on > bridge/stop\n' > "$screen_home/on-titles"; chmod +x "$screen_home/on-titles"
+screen_press
+interrupted="$interrupted$code $([ -e "$screen_home/bridge/demonstration-ready" ] && echo ready || echo ended);"
+rm -f "$screen_home/bridge/stop"
+# Assert
+if [ "$interrupted" = "130 --leave-full-screen;130 1 ended;75 1 ended;130 ended;" ]; then
+  pass "Stop (130) and typing (75) end dw act at the window it was moving, and the demonstration with it"
+else fail "dw act interrupted while it arranges: $interrupted / $out"; fi
+
+# Value: protects=issue 244: a dw act that gives up takes only its own demonstration away; fails_when=the first dw act,
+#   whose request a second one withdrew while it placed a window, removes the card or the demonstration of the second;
+#   why_new=dw act ended at the press; seam=the second call runs inside the first one's move; no_claim=why two ran
+screen_windows
+screen_ask "注文を見せます" --left w-1 --right w-2
+printf '#!/bin/bash\n[ "$1" = move-window ] && [ ! -e second ] || exit 0\ntouch second\nrm -f bridge/demonstration\necho another/act-2 > bridge/demonstration-pending.act-2\necho '"'"'{"id":"act-2"}'"'"' > ask.json\n' > "$screen_home/on-move"; chmod +x "$screen_home/on-move"
+# Act
+screen_press
+rm -f "$screen_home/on-move" "$screen_home/second"
+# Assert
+if [ "$code" = 75 ] && [ -e "$screen_home/bridge/demonstration-pending.act-2" ] && [ "$(jq -r .id "$screen_home/ask.json")" = act-2 ]; then
+  pass "a dw act whose request another one replaced leaves the card of that one alone"
+else fail "dw act replaced while it arranges (exit $code): $(ls "$screen_home/bridge") / $out"; fi
+rm -f "$screen_home/bridge/demonstration-pending.act-2"
+
+# Value: protects=issue 244: the agent hears that a window shows another page than when the card came, and hears nothing
+#   of a title that changes by itself; fails_when=another tab goes unsaid, or a count of unread mail, Terminal's size,
+#   an unsaved mark, or an address that became a title is told as another page at each start; why_new=dw act read no
+#   title; seam=the titles as agent-desktop gives them; no_claim=two pages with the same title
+screen_windows
+screen_ask "注文を見せます" --full w-1
+jq -c 'map(if .id == "w-1" then .title = "cats - YouTube" else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+# Act
+screen_press
+# Assert
+if [ "$code" = 0 ] && [ "$(tail -n 1 <<< "$out")" = "note: w-1 shows something else than when the card came: 「Acme Shop」 → 「cats - YouTube」. Bring it back before the first action" ]; then
+  pass "dw act names the title from before and the one now when a window shows something else"
+else fail "dw act on a window with another tab (exit $code): $out"; fi
+screen_titles() {
+  local app="$1" old="$2" title_now="$3"
+  # Read by act_titles
+  # shellcheck disable=SC2034
+  ACT_BEFORE=$(jq -nc --arg app "$app" --arg title "$old" '[{id: "w-1", app: $app, title: $title}]')
+  act_titles "$(jq -nc --arg app "$app" --arg title "$title_now" '[{id: "w-1", app: $app, title: $title}]')"
+}
+titles_wrong=""
+while IFS='|' read -r wanted app old new; do
+  in_dw screen_titles "$app" "$old" "$new"
+  told=quiet; [ -z "$out" ] || told=told
+  [ "$code:$told" = "0:$wanted" ] || titles_wrong="$titles_wrong ${app} «${old}» → «${new}»: ${code} ${out} /"
+done <<'TITLES'
+told|Google Chrome|Order #41 - Acme|Order #42 - Acme
+told|Google Chrome|Order [41]|Order [42]
+told|Code|Order.php:42|Cart.php:17
+told|Code|main.C++|main.C#
+told|TextEdit|Order (1).txt|Order (2).txt
+told|Code|.env|env
+told|PhpStorm|acme – Order.php|acme – Cart.php
+quiet|Google Chrome|(3) Inbox - me - Google Chrome|(1,204) Inbox - me - Google Chrome
+quiet|Google Chrome|localhost:3000/orders|Orders | Acme
+quiet|Google Chrome||Orders
+quiet|Terminal|acme — pnpm — 80×24|acme — -zsh — 212×61
+told|Terminal|acme — -zsh — 80×24|shop — -zsh — 80×24
+quiet|Code|● Order.php|Order.php
+quiet|Ghostty|✳ Fix the cart|⠂ Fix the cart
+quiet|TextEdit|a.txt|a.txt — Edited
+quiet|Slack|general - Acme - Slack|* general - Acme - 3 new items - Slack
+TITLES
+if [ -z "$titles_wrong" ]; then pass "dw act tells another order or file by the title, and says nothing of a count, a size, an unsaved mark or a page that loaded"
+else fail "titles of dw act:$titles_wrong"; fi
+kill "$screen_hud" 2>/dev/null; wait "$screen_hud" 2>/dev/null
 fi
 
 if section "records: a page an ended dw explain left"; then
@@ -22161,7 +22642,7 @@ else
   mkdir -p "$broken/scripts" "$broken/hud" "$broken/hud-tests/support" "$broken/hud-tests/unit" "$broken/hud-tests/acting" "$broken/hud-tests/preview"
   cp scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/gui-lock "$broken/scripts/"
   printf 'this is not Swift\n' > "$broken/hud/ActingRules.swift"
-  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud/ExplainRules.swift hud-tests/support/Report.swift \
+  for empty in hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud/ExplainRules.swift hud-tests/support/Report.swift \
     hud-tests/unit/main.swift hud-tests/acting/main.swift hud-tests/preview/main.swift; do
     : > "$broken/$empty"
   done
@@ -22680,7 +23161,7 @@ else
   failing="$scratch/failing-unit"
   mkdir -p "$failing/scripts" "$failing/hud" "$failing/hud-tests/support" "$failing/hud-tests/unit"
   cp scripts/hud-unit "$failing/scripts/"
-  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud/ExplainRules.swift "$failing/hud/"
+  cp hud/ActingRules.swift hud/BorderGlow.swift hud/ActingLabel.swift hud/PopupFrame.swift hud/CodePreviewRules.swift hud/LayoutRules.swift hud/MirrorFocusRules.swift hud/InputBoxRules.swift hud/ModifierRelease.swift hud/HIGRules.swift hud/NavigationRules.swift hud/NoteRules.swift hud/EditorState.swift hud/ScreenCheck.swift hud/DimmingRules.swift hud/EnterNextRules.swift hud/ExplainRules.swift "$failing/hud/"
   cp hud-tests/support/*.swift "$failing/hud-tests/support/"
   cat > "$failing/hud-tests/unit/main.swift" <<'SWIFT'
 import Foundation
@@ -25627,6 +26108,7 @@ diff_in_demonstration() {
   demonstration_shown() { :; }
   eval "confirm_page() $(declare -f sleep | sed 1d)"
   sleep() { confirm_page; touch -t 202601010000 "$BRIDGE/demonstration"; }
+  cp "$BRIDGE/demonstration" "$BRIDGE/demonstration-ready"
   check_demonstration diff show 1 || return
   echo "part of: ${DW_DEMONSTRATION:-none}"
   diff_show 1 --pace 0.5
@@ -25637,7 +26119,7 @@ diff_dw check_demonstration diff show 1; diff_said="$code:$out"
 printf 'request-1' > "$diff_home/bridge/demonstration"; touch -t 202601010000 "$diff_home/bridge/demonstration"
 diff_dw diff_in_demonstration
 diff_age=$(( $(date +%s) - $(stat -f %m "$diff_home/bridge/demonstration") ))
-rm -f "$diff_home/bridge/demonstration"
+rm -f "$diff_home/bridge/demonstration" "$diff_home/bridge/demonstration-ready"
 # Assert
 if [ "$diff_said" = 0: ] && [ "$code" = 0 ] && [[ "$out" == *"part of: request-1"* ]] && [ "$diff_age" -lt 10 ]; then
   pass "dw diff show keeps the demonstration it is part of, and needs none"

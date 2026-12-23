@@ -2,7 +2,7 @@
 
 `dw debug` drives PhpStorm's own debugger and shows each Pause in the IDE, the browser and a Note; with pages, `show` adds an Explainer page and closes the panel if it shows that Pause. `dw doctor` says whether the IDE's debugger answers.
 
-Opening and placing the Debug browser, bringing the IDE forward and ending a session that closes a Debug browser are demonstrations: `dw act "<what to show>"` first, `dw act --end` after the last GUI action.
+Opening and placing the Debug browser, bringing the IDE forward and ending a session that closes a Debug browser are demonstrations: `dw act "<what to show>"` first, with the screen it needs (`--full <ide w-ID>` before `attach`, `--as-is "閉じるだけ"` before an end that closes the browser), `dw act --end` after the last GUI action.
 
 For a prepared Pause, `dw pause <session> --at <file>:<line> --title "<title>" --meaning <file>` resumes that session, waits for any watched session to pause (`--first` only waits) and shows it as `dw debug show` does (`--no-page`: a Note alone), leaving focus alone. If two watched projects hold the file, give `--at` its full path. Exit 4: another line (nothing shown) or a cut Note (it stays). Exit 3: still running after 60 s; check the request, then wait again with `--first`.
 
@@ -16,7 +16,7 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 
 1. `dw say` what you are about to do in the browser. Show it in a demonstration.
 2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again; without it, the user is typing or sent a message: do what its line says (`dw gate` waits for them), read any message, then wait again. Exit 130: stop pressed.
-3. In a demonstration, `dw front <the IDE window of the paused session>`; end it once the IDE is in front.
+3. `dw act "<what paused>" --as-is "dw debug layout の並びのまま"`, then `dw front <the IDE window of the paused session>`; end it once the IDE is in front. Any other screen in `dw act` takes the free strip that `dw debug layout` keeps for the Note.
 4. Show the Pause as the user chose at the start.
    - **「Prompt card で補足しながら実演」** (no pages) — `dw debug show <name> --title "<what runs here>" --meaning <file.md> --no-page` keeps the Note and skips the Explainer page.
    - **「ページあり」** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` adds the page.
@@ -27,7 +27,7 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 
 `dw debug status` lists the sessions; `dw debug wait <name>` waits for one. `dw debug end` and `dw end` end every session, so no program stays paused, and remove dw's breakpoints, its state in `~/.local/state/desktop-walkthrough/debug/` and `.idea/runConfigurations/dw_debug_page.xml` if unchanged. The Debug browser's profile and login stay. `dw end` names a session that cannot end and exits 1.
 
-If the user ends the walkthrough but keeps the Debug browser, run `dw end --keep-debug` (the browser, IDE sessions and records stay) and tell them about any paused program in `dw debug status`, to resume it in the IDE. Close the browser later only in a requested walkthrough, with approval (`dw act`) before `dw debug end`.
+If the user ends the walkthrough but keeps the Debug browser, run `dw end --keep-debug` (the browser, IDE sessions and records stay) and tell them about any paused program in `dw debug status`, to resume it in the IDE. Close the browser later only in a requested walkthrough, with approval (`dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ"`) before `dw debug end`.
 
 ## Preparing a session
 
@@ -36,7 +36,7 @@ Open the project in the IDE first (File → Open, in a demonstration). Name each
 ### JavaScript in the browser
 
 ```bash
-$DW front <ide w-ID>                            # the IDE asks the user in a dialog: it should be in front
+$DW act "<what starts>" --full <ide w-ID>       # the IDE asks the user in a dialog: it should be in front
 $DW debug attach fe --ide phpstorm --project <dir> --config @chrome --url http://localhost:3000/ \
   --break src/CartForm.tsx:31 --break src/CartForm.tsx:40
 $DW debug layout <browser w-ID> <ide w-ID>      # the browser's w-ID is in attach's last line

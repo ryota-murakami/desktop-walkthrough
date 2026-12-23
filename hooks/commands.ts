@@ -1146,6 +1146,39 @@ function matchesCommand(
   return visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command, outer.comments)))
 }
 
+/** What `dw act` takes to name the screen a demonstration starts from: one of the values, in this order of options. */
+const ACT_SCREENS: ReadonlySet<string> = new Set(['--left --right', '--full', '--as-is'])
+
+/**
+ * Whether `dw act` opens its Prompt card for these arguments, as act_arguments of scripts/dw reads them: one text for
+ * the card and one screen. `--end` only dismisses the demonstration, and a call with no screen is refused before a card.
+ * Called by {@link waitsForUser}.
+ *
+ * @param args - The words after `act`.
+ */
+function actOpensACard(args: readonly string[]): boolean {
+  const options = new Set<string>()
+  let text = ''
+  for (let index = 0; index < args.length; index++) {
+    const word = args[index]
+    if (word === '--left' || word === '--right' || word === '--full' || word === '--as-is') {
+      // Each option takes the next word as its value, whatever it looks like
+      index += 1
+      if (!args[index]) return false
+      options.add(word)
+    } else {
+      if (!word || word.startsWith('--') || text) return false
+      text = word
+    }
+  }
+  return text !== '' && ACT_SCREENS.has(['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '))
+}
+
+/** Whether the arguments of `dw act` open its card and name windows, which it moves itself after the press (issue 244). */
+function actMovesWindows(args: readonly string[]): boolean {
+  return actOpensACard(args) && !args.includes('--as-is')
+}
+
 /**
  * Identify a foreground Prompt card for the Status bar and the current Answer.
  * classifyTool calls this only for foreground Bash calls. The shell can still start a background job.
@@ -1156,8 +1189,7 @@ export function waitsForUser(command: string): boolean {
     (cmd) => {
       if (!isDwExecutable(cmd)) return false
       if (cmd.firstArg === 'ask' || cmd.firstArg === 'wait-user') return true
-      // cmd_act takes exactly one nonempty description. --end only dismisses the demonstration.
-      return cmd.firstArg === 'act' && cmd.words.length === 2 && !!cmd.words[1] && cmd.words[1] !== '--end'
+      return cmd.firstArg === 'act' && actOpensACard(cmd.words.slice(1))
     },
     undefined,
     'foreground',
@@ -1350,10 +1382,12 @@ export function waitsWhileTyping(command: string): boolean {
  * The `tool.call` hook in register.ts checks this before a command runs.
  *
  * @param command - The command's text.
- * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough.
+ * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough,
+ *   and for `dw act` with windows, whose card may come up while the user types.
  *
  * @example
  * actsOnAnApp('$DW front w-42')              // true
+ * actsOnAnApp('$DW act "Orders" --full w-42') // true
  * actsOnAnApp('$DW start --name demo')       // false
  * actsOnAnApp('$DW end')                     // false
  * actsOnAnApp('$DW say "次は dw press です"')   // false
@@ -1361,7 +1395,9 @@ export function waitsWhileTyping(command: string): boolean {
 export function actsOnAnApp(command: string): boolean {
   return matchesCommand(
     command,
-    (cmd) => actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd),
+    (cmd) =>
+      (actsOnAnotherApp(cmd) && !beginsOrEndsAWalkthrough(cmd)) ||
+      (isDwExecutable(cmd) && cmd.firstArg === 'act' && actMovesWindows(cmd.words.slice(1))),
     (text) => looksActing(text, APP_ACTING_TEXT),
   )
 }
