@@ -1562,8 +1562,8 @@ const DIAGRAM_DRAG_PX = 5;
 const ARROW_STEP_PX = 4;
 /** The most text of the block around a selection the HUD is told. */
 const AROUND_LIMIT = 1200;
-/** What a page shows and no text of it says: values, line numbers, buttons. */
-const NOT_THE_TEXT = '.val, .val-source, .num, .copy, .rd-mark, button';
+/** What is no text of the page: values, line numbers, buttons, and the style mermaid draws into its diagrams. */
+const NOT_THE_TEXT = '.val, .val-source, .num, .copy, .rd-mark, button, style, script';
 
 /** A drawn label, or a block of the page, as one text: a line break in a label is a space. */
 function drawnText(element) {
@@ -1756,13 +1756,35 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     return whole.slice(at, at + AROUND_LIMIT);
   }
 
+  /**
+   * A selection from its first letter to its last: a triple click also takes the start of the next block along, and
+   * with it that block's mark, heading and diagram. Null when it holds no letter.
+   */
+  function fromLetterToLetter(range) {
+    const letters = [];
+    const above = range.commonAncestorContainer;
+    const walker = document.createTreeWalker(above.nodeType === Node.TEXT_NODE ? above.parentNode : above, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!range.intersectsNode(node) || node.parentElement.closest(NOT_THE_TEXT)) continue;
+      const from = node === range.startContainer ? range.startOffset : 0;
+      const until = node === range.endContainer ? range.endOffset : node.length;
+      if (node.data.slice(from, until).trim()) letters.push({ node, from, until });
+    }
+    if (!letters.length) return null;
+    const trimmed = document.createRange();
+    trimmed.setStart(letters[0].node, letters[0].from);
+    trimmed.setEnd(letters[letters.length - 1].node, letters[letters.length - 1].until);
+    return trimmed;
+  }
+
   /** Say which text is selected, once no button is down. */
   function readText() {
     const selection = getSelection();
     if (pressed || drag) return;
-    const text = selection.rangeCount && !selection.isCollapsed ? selectedText() : '';
-    const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
-    if (!text.trim() || !content.contains(range.commonAncestorContainer)) {
+    const text = selection.rangeCount && !selection.isCollapsed ? selectedText().trim() : '';
+    const range = text && content.contains(selection.getRangeAt(0).commonAncestorContainer) ? fromLetterToLetter(selection.getRangeAt(0)) : null;
+    if (!range) {
       // An area in a diagram is a selection of its own: no text goes with it
       if (!content.querySelector('.dw-area')) forget();
       return;

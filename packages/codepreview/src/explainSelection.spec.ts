@@ -186,6 +186,22 @@ test('a text that goes over a link and a diagram brings the address and the sour
   ])
 })
 
+// Value: protects=a triple click, which takes the start of the next block along, asks about its own paragraph alone;
+// fails_when=the next block's heading, diagram or place comes with it; no_claim=where WebKit ends such a selection
+test('a selection that ends before the first letter of the next block leaves that block out', () => {
+  // Arrange
+  startOn(`<p id="p">段落です。</p><div class="diagram" data-source="flowchart LR"><button class="rd-mark">印</button>
+    <svg><style>.node { fill: red }</style><g class="node"><text id="t">サーバー</text></g></svg></div>`)
+
+  // Act
+  getSelection()?.setBaseAndExtent(found('#p').firstChild as Text, 0, found('#t').firstChild as Text, 0)
+  document.dispatchEvent(new Event('selectionchange'))
+  vi.runAllTimers()
+
+  // Assert
+  expect(posted).toMatchObject([{ kind: 'text', around: '段落です。', source: '' }])
+})
+
 // Value: protects=the button goes with the selection; fails_when=the HUD is not told, or is told again at every click
 test('the HUD hears once that the selection is gone', () => {
   // Arrange
