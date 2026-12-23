@@ -14832,7 +14832,7 @@ explain_code_cases_report() {
   dw_in "$app" cmd_explain "$cw/ok.md"
   dw_in "$app" cmd_explain "$cw/ok.md"
   dw_in "$app" cmd_explain "$cw/gone.md" --page 1
-  [ "$code" = 0 ] && [ "$out" = "$(printf '%s\n%s' "explainer: page 1 rewritten (コードの頁); the reader sees it when paging back" "$(gone_report 1)")" ] && result="${result}rewritten "
+  [ "$code" = 0 ] && [ "$out" = "$(printf '%s\n%s' "explainer: page 1 rewritten (コードの頁); the reader sees it when they open it again" "$(gone_report 1)")" ] && result="${result}rewritten "
   # (5) the record cannot keep the page
   fresh_state
   dir=$(two_page_record code-keeps)
@@ -24856,20 +24856,27 @@ fi
 #   or --title is lost beside it; no_claim=none beyond protects
 # Act
 printf '# 部分適用\n\n直した本文\n' > "$over_home/c2.md"
-DW_HOME="$over_home" in_dw cmd_explain "$over_home/c2.md" --page 3; over_kept="$(over_entry 3)"
-DW_HOME="$over_home" in_dw cmd_explain "$over_home/c2.md" --replace --title "題"; over_kept="$over_kept$(over_entry 3)"
-DW_HOME="$over_home" in_dw explain_rebuild; over_kept="$over_kept$(over_entry 3)"
+export DW_CHECK_RENDERED='{"page":3,"diagrams":0,"errors":[]}'
+DW_HOME="$over_home" in_dw panel_renders cmd_explain "$over_home/c2.md" --page 3; over_kept="$code$(over_entry 3)"
+printf '# 部分適用\n\nもう一度直した本文\n' > "$over_home/c2.md"
+DW_HOME="$over_home" in_dw panel_renders cmd_explain "$over_home/c2.md" --replace --title "題"; over_kept="$over_kept$code$(over_entry 3)"
+unset DW_CHECK_RENDERED
+over_text=$(ack_page_data "$over_home/explain/pages/003.html" | jq -r .markdown)
+rm "$over_home/explain/pages/003.html"
+DW_HOME="$over_home" in_dw explain_rebuild; over_kept="$over_kept$code$(over_entry 3)"
+over_text="$over_text$(ack_page_data "$over_home/explain/pages/003.html" | jq -r .asked)"
 DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md" --over 3; over_second=$(over_entry 4)
 over_note=$([ -f "$over_home/explain/note.json" ] && echo there)
 DW_HOME="$over_home" in_dw cmd_explain "$over_home/a.md"
 # Assert
 over_same='{"n":3,"step":"準備","over":2,"asked":"部分 適用</script>","selection":"2.2"}'
-if [ "$over_kept" = "$over_same$over_same$over_same" ] && [ "$over_second" = '{"n":4,"step":"準備","over":3}' ] && [ "$over_note" = there ] \
+if [ "$over_kept" = "0${over_same}0${over_same}0$over_same" ] && [ "$over_text" = $'# 部分適用\n\nもう一度直した本文部分 適用</script>' ] \
+  && [ "$over_second" = '{"n":4,"step":"準備","over":3}' ] && [ "$over_note" = there ] \
   && [ ! -e "$over_home/explain/note.json" ] && [ "$(over_entry 5)" = '{"n":5,"step":"合計"}' ] \
   && [ "$(sed -n '3,5p' "$over_record/pages/sections.tsv")" = $'3\t準備\t題\t2\t部分 適用</script>\n4\t準備\t\t3\t\n5\t合計' ]; then
   pass "a stacked page stays stacked through --page, --replace and --rebuild, and can have one over itself"
 else
-  fail "a stacked page kept: $over_kept | over it $over_second | next $(over_entry 5) | note before $over_note | $(cat "$over_record/pages/sections.tsv")"
+  fail "a stacked page kept: $over_kept | $over_text | over it $over_second | next $(over_entry 5) | note before $over_note | $(cat "$over_record/pages/sections.tsv")"
 fi
 
 # Value: protects=a page is never stacked over a page that is not there, nor under another selection's words;
@@ -24939,21 +24946,38 @@ else
   fail "dw handout with stacked pages (exit $code): $(jq -c '[.pages[].n]' "$scratch/over-input.json" 2>&1) | $out"
 fi
 
-# Value: protects=次へ on a card about a page reports how much of that page was read, not of one stacked over it;
-#   fails_when=the brief follows the newest page; no_claim=what the HUD writes into progress.json
+# Value: protects=次へ on a card about a page reports how much of that page was read, not of one stacked over it, and not
+#   of the page an answer was asked on when the reader has gone on; fails_when=the brief follows the newest page;
+#   seam=what the HUD writes about the pages on screen, by hand; no_claim=that the HUD writes it (W322)
 # Arrange
 printf '{"pages":{"1":{"read":[0],"total":1},"2":{"read":[0,1],"total":4},"3":{"read":[],"total":2}}}' > "$over_home/explain/progress.json"
-jq '.current = 5' "$over_home/explain/index.json" > "$over_home/index" && mv "$over_home/index" "$over_home/explain/index.json"
+printf '5 2' > "$over_home/explain/on-screen"
 # Act
 DW_HOME="$over_home" in_dw reading_brief
 over_brief="$out"
-jq '.current = 4 | .pages |= map(if .n == 4 then .over = 4 else . end)' "$over_home/explain/index.json" > "$over_home/index" && mv "$over_home/index" "$over_home/explain/index.json"
+printf '0 0' > "$over_home/explain/on-screen"
 DW_HOME="$over_home" in_dw reading_brief
 # Assert
 if [[ "$over_brief" == "📖 page 2: 2/4 blocks marked as read"* ]] && [ -z "$out" ]; then
   pass "after 次へ dw says how much of the page under the stacked ones was read"
 else
-  fail "reading brief under stacked pages: $over_brief | a page over itself: $out"
+  fail "reading brief under stacked pages: $over_brief | without a page on screen, the newest: $out"
+fi
+
+# Value: protects=a page corrected after the reader closed it, or went elsewhere, does not make the agent wait for a page
+#   nobody draws and then say that the HUD is closed; fails_when=dw waits for a report that never comes, or says rewritten
+#   for a page that is before the reader; seam=as above; no_claim=none beyond protects
+# Act
+printf '4 4' > "$over_home/explain/on-screen"
+DW_HOME="$over_home" in_dw cmd_explain "$over_home/c.md" --replace; over_away="$code:$out"
+printf '5 2' > "$over_home/explain/on-screen"
+DW_HOME="$over_home" DW_CHECK_RENDERED='{"page":5,"diagrams":0,"errors":[]}' in_dw panel_renders cmd_explain "$over_home/c.md" --replace
+# Assert
+if [ "$over_away" = "0:explainer: page 5 rewritten (部分適用とは); the reader sees it when they open it again" ] \
+  && [ "$code:$out" = "0:explainer: page 5 shown over page 3 (部分適用とは; diagrams: 0)" ]; then
+  pass "a page that is corrected where nobody sees it is said to be rewritten, and one on screen is confirmed"
+else
+  fail "a corrected page: away $over_away | on screen $code:$out"
 fi
 
 # Value: protects=the numbers of cleared pages come again, so what was selected on them goes with them, and with a new

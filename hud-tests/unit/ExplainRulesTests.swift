@@ -1,4 +1,4 @@
-// Unit tests of hud/ExplainRules.swift (U540 to U550): a selection on an Explainer page, the message a press on the
+// Unit tests of hud/ExplainRules.swift (U540 to U551): a selection on an Explainer page, the message a press on the
 // Explain button sends, where the button stands, how long the wait shows, and which pages lie over which.
 import Foundation
 
@@ -170,6 +170,20 @@ func explainRuleTests(_ report: TestReport) {
         expect.equal(ExplainStackRule.chain(to: 5, in: stackedPages), [5], "a page of its own")
         expect.equal(ExplainStackRule.chain(to: 9, in: [ExplainPage(n: 9, title: "", over: 3)]), [9], "its source is gone: a page like any other")
         expect.equal(ExplainStackRule.chain(to: 2, in: [ExplainPage(n: 1, title: "", over: 2), ExplainPage(n: 2, title: "", over: 1)]), [1, 2], "two that name each other")
+    }
+
+    // Value: protects=two answers that come between two looks of the HUD are both shown, one over the other, and a page the
+    //   walkthrough goes on with is never under or lost behind them; fails_when=the first answer is skipped, or a stacked
+    //   page from before a page of its own is laid over it
+    report.test("U551", "every page that came since the last look is shown, stacked ones one over the other") { expect in
+        let two = [ExplainPage(n: 1, title: ""), ExplainPage(n: 2, title: "", over: 1), ExplainPage(n: 3, title: "", over: 1)]
+        expect.equal(ExplainStackRule.arrivals(after: 1, upTo: 3, in: two), [2, 3], "two answers")
+        expect.equal(ExplainStackRule.arrivals(after: 2, upTo: 3, in: two), [3], "one")
+        expect.equal(ExplainStackRule.arrivals(after: 5, upTo: 7, in: stackedPages), [6, 7], "an answer to a page not seen yet")
+        expect.equal(ExplainStackRule.arrivals(after: 4, upTo: 8, in: stackedPages), [8], "a page of its own is the last")
+        expect.equal(ExplainStackRule.arrivals(after: 0, upTo: 7, in: stackedPages), [5, 6, 7], "all of them, from the last page of its own")
+        expect.equal(ExplainStackRule.arrivals(after: 9, upTo: 2, in: two), [2], "an older page named again")
+        expect.equal(ExplainStackRule.arrivals(after: 3, upTo: 0, in: []), [0], "every page gone")
     }
 
     // Value: protects=an index written before issue 239 lists its pages as before; fails_when=an entry without the new

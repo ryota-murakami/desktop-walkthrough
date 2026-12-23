@@ -1655,7 +1655,11 @@ function endsOf(line, nodes) {
 
 /** Whether something drawn lies under an area of the window: a text or a box by its bounds, a line by its points. */
 function isUnder(element, line, area) {
-  if (element === line) return pointsOf(line).some(({ x, y }) => x >= area.left && x <= area.right && y >= area.top && y <= area.bottom);
+  if (element === line) {
+    // Between two of its points a narrow area would slip through
+    const near = ARROW_STEP_PX;
+    return pointsOf(line).some(({ x, y }) => x >= area.left - near && x <= area.right + near && y >= area.top - near && y <= area.bottom + near);
+  }
   const box = element.getBoundingClientRect();
   return box.left <= area.right && box.right >= area.left && box.top <= area.bottom && box.bottom >= area.top;
 }
@@ -1728,7 +1732,11 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
   /** Nothing is selected any more: the area goes too, and the diagram looks as before. */
   function forget() {
     clearTimeout(timer);
-    for (const area of content.querySelectorAll('.dw-area')) area.remove();
+    for (const area of content.querySelectorAll('.dw-area')) {
+      area.remove();
+      // Command-C had its names (below)
+      post({ type: 'selection', text: '' });
+    }
     for (const part of content.querySelectorAll('.dw-untouched')) part.classList.remove('dw-untouched');
     if (!placeOf) return;
     placeOf = null;
@@ -1863,14 +1871,16 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     addEventListener('click', swallow, { capture: true, once: true });
     setTimeout(() => removeEventListener('click', swallow, { capture: true }), 0);
     if (!ended.found.elements.length) { forget(); return; }
-    const { holder, box, found } = ended;
+    const { holder, box, found, x, y } = ended;
+    const [toLeft, toTop] = [event.clientX < x, event.clientY < y];
     // Command-C copies the names of the parts: the HUD keeps the text it is told
     const text = [...found.parts, ...found.arrows].join('\n');
     post({ type: 'selection', text });
     tell({ kind: 'diagram', text, parts: found.parts, arrows: found.arrows, heading: headingOver(holder), source: holder.dataset.source || '' }, () => {
+      // The corner where the drag ended, also of an area that is a mere line
       const own = box.getBoundingClientRect();
-      const height = Math.min(28, own.height);
-      return isOnPage(own) ? [own.right, own.bottom - height, height, false] : null;
+      const [endX, endY] = [toLeft ? own.left : own.right, toTop ? own.top : own.bottom];
+      return own.bottom > 0 && own.top < innerHeight && own.right > 0 && own.left < innerWidth ? [endX, endY - 10, 20, toLeft] : null;
     });
   }, { capture: true });
 

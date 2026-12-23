@@ -239,7 +239,7 @@ test('a drag over two nodes of a diagram selects them and the arrow between them
       arrows: ['② Cart →「check()」→ ③ Rule'],
       heading: '値の流れ',
       source: 'flowchart LR; B --> C',
-      place: [420, 160, 8, false],
+      place: [420, 158, 20, false],
     },
   ])
   expect(onArea).toHaveBeenCalledTimes(1)
@@ -259,6 +259,29 @@ test('a drag over an arrow alone selects the arrow with its two ends', () => {
 
   // Assert
   expect(posted.at(-1)).toMatchObject({ kind: 'diagram', parts: [], arrows: ['② Cart → ④ Log file'] })
+})
+
+// Value: protects=a quick, straight or backward drag asks as well as a careful one: the button stands where it ended;
+// fails_when=an area without width or height has no place, a line passes between two points of an arrow, or the button
+// stands at the other end
+test('a straight line drawn backwards over an arrow selects it and ends where it was let go', () => {
+  // Arrange
+  startOn(FLOWCHART)
+
+  // Act: up along x = 201, across the arrow from ② Cart to ③ Rule
+  dragIn(found('.diagram'), [201, 172], [201, 165], [201, 128])
+
+  // Assert
+  expect(posted.at(-1)).toMatchObject({
+    arrows: ['② Cart →「check()」→ ③ Rule'],
+    place: [201, 118, 20, false],
+  })
+
+  // Act: from ③ Rule back to ② Cart
+  dragIn(found('.diagram'), [420, 168], [300, 160], [120, 150])
+
+  // Assert
+  expect(posted.at(-1)).toMatchObject({ parts: ['② Cart', '③ Rule'], place: [120, 140, 20, true] })
 })
 
 // Value: protects=sequence diagrams, whose messages mermaid draws as loose texts and lines; fails_when=a message is
@@ -290,9 +313,14 @@ test('a click in a diagram stays a click, and the click that ends a drag does no
   expect([clicked.mock.calls.length, posted.length]).toEqual([1, 0])
   dragIn(found('.diagram'), [120, 160], [300, 165])
   expect(clicked).toHaveBeenCalledTimes(1)
+  posted = []
   dragIn(found('.diagram'), [120, 160])
   expect(clicked).toHaveBeenCalledTimes(2)
-  expect(posted.at(-1)).toEqual({ type: 'explainSelection', kind: null })
+  // Command-C has nothing of the diagram any more either
+  expect(posted).toEqual([
+    { type: 'selection', text: '' },
+    { type: 'explainSelection', kind: null },
+  ])
   expect(document.querySelector('.dw-area, .dw-untouched')).toBeNull()
 })
 
@@ -305,7 +333,7 @@ test('a drag over an empty part of a diagram selects nothing', () => {
   dragIn(found('.diagram'), [300, 190], [350, 220])
 
   // Assert
-  expect(posted).toEqual([])
+  expect(posted).toEqual([{ type: 'selection', text: '' }])
   expect(document.querySelector('.dw-area')).toBeNull()
 })
 

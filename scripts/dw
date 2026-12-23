@@ -4341,13 +4341,21 @@ explain_progress() {
       "achievements: \((.achievements // []) | length) (\(.points // 0) G)"' "$file"
 }
 
+# The page the reader has before them (top) or the one under every stacked page (base), as the HUD writes it ("7 4");
+# nothing when no HUD said it. Called by cmd_explain and reading_brief
+explain_on_screen() {
+  local top="" base=""
+  [ -f "$EXPLAIN/on-screen" ] && { IFS=' ' read -r top base || true; } 2>/dev/null < "$EXPLAIN/on-screen"
+  [ "$1" = top ] || top="$base"
+  [[ "$top" =~ ^[1-9][0-9]{0,8}$ ]] && printf '%s' "$top"
+}
+
 # One line for the agent when the user finished a hand-over: how much of the page on screen they marked
 reading_brief() {
   local current
   [ -f "$EXPLAIN/progress.json" ] && [ -f "$EXPLAIN/index.json" ] || return 0
-  # A stacked page answers a question on the way: the card was about the page it all began with
-  current=$(jq -r '(.pages // []) as $pages | def own($i): ([$pages[] | select(.n == $i and .over) | .over][0]) as $over | if $over and $over < $i then own($over) else $i end;
-    own(.current // 0)' "$EXPLAIN/index.json")
+  # A stacked page answers a question on the way: the card was about the page under it
+  current=$(explain_on_screen base) || current=$(jq -r '.current // 0' "$EXPLAIN/index.json")
   jq -r --arg n "$current" '(.pages // {})[$n] // empty | select(.total > 0) | "📖 page \($n): \(.read | length)/\(.total) blocks marked as read (dw explain --progress shows every page)"' "$EXPLAIN/progress.json"
 }
 
@@ -6018,7 +6026,7 @@ cmd_explain() {
   # Whose panel the command began on: the dispatcher looked before any wait, a caller inside dw's own functions looks here
   local panel_began refused
   panel_began=$(panel_at_begin)
-  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate over="" asked="" selection="" under
+  local src="" title="" given replace=0 n file md step data i errors diagrams page="" shown request="" staged problems label built retry kept bound="" running taken_over build_id rendered_report report candidate over="" asked="" selection="" under rewritten="" on_screen
   while [ $# -gt 0 ]; do
     case "$1" in
       --local) code_local_pair "${2:-}" "${3:-}"; shift 3 ;;
@@ -6127,15 +6135,11 @@ cmd_explain() {
     page=$((10#$page))
   fi
   # --over 4 stacks the page over page 4; --over 4.2, as the HUD's message says it, also names the second selection of that
-  # page the reader asked about: the HUD keeps its text in selections/4.2.json
+  # page the reader asked about
   if [ -n "$over" ]; then
     [[ "$over" =~ ^[1-9][0-9]{0,8}(\.[1-9][0-9]{0,8})?$ ]] || die "--over needs a page number, or a selection as the HUD's message names it (4.2): nothing changed"
     [ -z "$page" ] && [ "$replace" = 0 ] || die "--over adds a page: correct a stacked page with --page N alone, it stays where it is"
-    if [ "$over" != "${over%.*}" ]; then
-      selection="$over"; over="${over%.*}"
-      asked=$(read_plain "$EXPLAIN/selections/$selection.json" 2>/dev/null | jq -r --argjson n "$over" 'select(.page == $n) | .asked // "" | gsub("[[:cntrl:]]+"; " ") | .[0:200]' 2>/dev/null)
-      [ -n "$asked" ] || die "there is no selection $selection (its pages were cleared, or the number is another one): nothing changed. Use --over $over for the page alone"
-    fi
+    if [ "$over" != "${over%.*}" ]; then selection="$over"; over="${over%.*}"; fi
   fi
   # --record NAME, as the retry dw prints when a record could not keep a page: the page belongs to
   # that record, so the command goes on only while it is still the one being recorded. Run after
@@ -6232,11 +6236,21 @@ cmd_explain() {
     jq -e --argjson n "$page" '[.pages[].n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null || { rm -f "$staged"; die "there is no page $page"; }
     n="$page"
   fi
-  # Looked up under the lock: the pages could be cleared until then
-  if [ -n "$over" ] && ! jq -e --argjson n "$over" '[.pages[].n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null; then
-    release_lock 7
-    rm -f "$staged"
-    die "there is no page $over to stack a page over: nothing changed"
+  # A page that is there is rewritten: --page, or --replace once there is one
+  if [ -n "$page" ] || { [ "$replace" = 1 ] && [ "$shown" != 0 ]; }; then rewritten=1; fi
+  # Looked up under the lock: the pages could be cleared until then, and what was selected on them
+  if [ -n "$over" ]; then
+    jq -e --argjson n "$over" '[.pages[].n] | index($n) != null' "$EXPLAIN/index.json" >/dev/null || refused="there is no page $over to stack a page over"
+    if [ -z "$refused" ] && [ -n "$selection" ]; then
+      # The HUD wrote the words at the press
+      asked=$(read_plain "$EXPLAIN/selections/$selection.json" 2>/dev/null | jq -r --argjson n "$over" 'select(.page == $n) | .asked // "" | gsub("[[:cntrl:]]+"; " ") | .[0:200]' 2>/dev/null)
+      [ -n "$asked" ] || refused="there is no selection $selection (its pages were cleared, or the number is another one). Use --over $over for the page alone"
+    fi
+    if [ -n "$refused" ]; then
+      release_lock 7
+      rm -f "$staged"
+      die "nothing changed: $refused"
+    fi
   fi
   # The page this one lies over: a stacked page that is rewritten stays where it is
   under="${over:-$(jq -r --argjson n "$n" '.pages[] | select(.n == $n) | .over // empty' "$EXPLAIN/index.json")}"
@@ -6316,8 +6330,10 @@ cmd_explain() {
   # read (gh) goes on while the reader has the page. What it found is the last thing printed, on every
   # way out below (explain_code_print)
   explain_code_held "$n" "$md"
-  if [ -n "$page" ] && [ "$page" != "$shown" ]; then
-    echo "explainer: page $n rewritten (${title}); the reader sees it when paging back"
+  # A rewritten page is drawn where the reader has it before them, as the HUD says: not one they closed or left
+  on_screen=$(explain_on_screen top) || on_screen="$shown"
+  if [ -n "$rewritten" ] && [ "$n" != "$on_screen" ]; then
+    echo "explainer: page $n rewritten (${title}); the reader sees it when they open it again"
     explain_code_print
     return 0
   fi
@@ -9513,7 +9529,7 @@ cmd_start() {
     "$DW_HOME/ask-step-file"
   rm -f "$BRIDGE/idle-since" "$BRIDGE/status-card" "$BRIDGE/answered.json"
   # A new walkthrough starts with an empty explainer (the HUD would open the previous one's last page)
-  rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/selections" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
+  rm -rf "$EXPLAIN/pages" "$EXPLAIN/index.json" "$EXPLAIN/rendered.json" "$EXPLAIN/rendered" "$EXPLAIN/selections" "$EXPLAIN/on-screen" "$EXPLAIN/note.json" "$EXPLAIN/note-shown.json" \
     "$EXPLAIN/progress.json" "$EXPLAIN_PENDING"
   # The kept Notes go with the walkthrough they answered questions of (issue 78), and so does its run of steps. The
   # earlier Record goes with its panel, under this lock: a page of the new panel saved there would replace that Record's

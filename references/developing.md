@@ -513,6 +513,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U548 | paging passes over stacked pages | the same |
 | U549 | a stacked page brings the pages it was written about; one whose source is gone is a page of its own | the same |
 | U550 | an entry of the index from before issue 239 is a page of its own | the same |
+| U551 | every page that came since the last look is shown, stacked ones one over the other | the same |
 | U372 | from 120 s the section's flow replaces the sentence and carries no mark; at 119 s the sentence stays; with no flow the sentence carries `（2 分前）` (`StatusLineRule`) | the same |
 | U461 | the last span reserves the age mark with a half-point tolerance. A gap over 300 pt gets a continuation only while text remains | `ActingRulesTests.swift` |
 | U329 | Right Option pressed and let go by itself is recorded as a shortcut, two modifiers together as one, and the modifiers of a key press as none (`ShortcutCaptureRule`) | the same |

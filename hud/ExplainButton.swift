@@ -223,6 +223,12 @@ extension HUD {
     /// Take the presses on the Explain button. Called once at launch.
     func startExplaining() {
         explainer.onExplain = { [weak self] selection, page in self?.explainPressed(selection, page: page) }
+        // The pages are gone, and what was asked about them
+        let clearPreviews = explainer.onCleared
+        explainer.onCleared = { [weak self] in
+            clearPreviews?()
+            self?.explainRequests = []
+        }
     }
 
     /// The reader asks about a selection: the message goes to the session as a feedback button's does.

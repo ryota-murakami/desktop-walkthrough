@@ -207,16 +207,19 @@ Unlock(c) ==
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild, exitCode>>
 
-(* explain_code_held (time passes); a --page rewrite of a page the reader
-   is not on returns 0 here: "the reader sees it when paging back", and its
-   EXIT trap removes only its own per-build report file if present *)
+(* explain_code_held (time passes); a rewrite of a page the reader does not
+   have before them returns 0 here: "the reader sees it when they open it
+   again", and its EXIT trap removes only its own per-build report file if
+   present. Which page that is the HUD writes into on-screen whenever the
+   reader turns a page: to this model it can be any, so a rewrite may take
+   either way *)
 CodeRead(c) ==
     /\ pc[c] = "code"
-    /\ IF Kind[c] = "rewrite" /\ num[c] # shown[c]
-         THEN /\ Finish(c, 0)
-              /\ rendered' = rendered \ {<<num[c], myBuild[c]>>}
-         ELSE /\ Goto(c, "wait")
-              /\ UNCHANGED <<exitCode, rendered>>
+    /\ \/ /\ Kind[c] = "rewrite"
+          /\ Finish(c, 0)
+          /\ rendered' = rendered \ {<<num[c], myBuild[c]>>}
+       \/ /\ Goto(c, "wait")
+          /\ UNCHANGED <<exitCode, rendered>>
     /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, record, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild>>
 

@@ -13,6 +13,9 @@ let explainIndexPath = "\(explainDir)/index.json"
 let explainRenderedPath = "\(explainDir)/rendered.json"
 /// Per-build render reports (`<buildId>.json`) so parallel `dw explain` calls never erase or cross-consume confirmations.
 let explainRenderedDir = "\(explainDir)/rendered"
+/// The page the reader has before them and the one under every stacked page, `7 4`; `0 0` without a page. Written by the
+/// HUD, read by `dw`: a page corrected elsewhere is drawn when the reader opens it, and 次へ is about the second one.
+let explainOnScreenPath = "\(explainDir)/on-screen"
 /// Written by `dw explain --clear`: a changed value means every page was cleared between two ticks.
 let explainClearedPath = "\(explainDir)/.dw-cleared"
 
@@ -569,6 +572,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// `current` of the last index read: a change means `dw explain` added a page.
     private var announced = 0
     private var indexStamp: Date?
+    /// What {@link explainOnScreenPath} says.
+    private var saidOnScreen = ""
     /// Last seen `.dw-cleared` stamp: detects `--clear` followed by a new page 1 between two ticks.
     private var clearedToken: String?
     /// The page's selection, for Command-C (see {@link PageSelection}).
@@ -773,6 +778,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         let latestCleared = (try? String(contentsOfFile: explainClearedPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let latestCleared, !latestCleared.isEmpty, latestCleared != clearedToken {
             clearedToken = latestCleared
+            // The numbers begin again: no page from before stays under a new one, and the next page 2 is news
+            unstack(to: 0)
+            base.empty()
+            pages = []
+            announced = 0
+            indexStamp = nil
             onCleared?()
         }
         let stamp = mtime(explainIndexPath)
@@ -781,13 +792,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             let current = readIndex()
             if current != announced {
                 // A new page: show it in front, even if the reader had closed the panel or was on an older page
+                let arrivals = ExplainStackRule.arrivals(after: announced, upTo: current, in: pages)
                 announced = current
                 if current > 0 { settings.set("explain.visible", 1) }
-                show(current)
+                for n in arrivals { show(n) }
                 raise = true
-            } else if shown == current {
-                // The page on screen was rewritten in place (`dw explain --replace`)
-                show(current)
+            } else if let page = pages.first(where: { $0.n == shown }), top.isOutdated(file: "\(explainDir)/\(page.file)") {
+                // The page on screen was rewritten in place (`dw explain --replace` or `--page`)
+                show(shown)
             }
             updateHeader()
         }
@@ -970,6 +982,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func hasAnswer(to selection: String) -> Bool { pages.contains { $0.selection == selection } }
 
     private func updateHeader() {
+        let onScreen = "\(shown) \(basePage)"
+        if onScreen != saidOnScreen, (try? onScreen.write(toFile: explainOnScreenPath, atomically: true, encoding: .utf8)) != nil { saidOnScreen = onScreen }
         let position = pages.firstIndex { $0.n == shown }
         let page = position.map { pages[$0] }
         pageLabel.stringValue = position.map { "\($0 + 1)/\(pages.count)" } ?? ""

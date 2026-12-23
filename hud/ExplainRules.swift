@@ -57,6 +57,18 @@ enum ExplainStackRule {
         return chain
     }
 
+    /// The pages to show, one after the other, for an index that names a new page.
+    ///
+    /// Why it exists: two answers can come between two looks of the HUD. Each lies over the page on screen, so that closing
+    /// the last one shows the one before; a page of its own takes the place of all that came before it.
+    ///
+    /// @param known - The page that was the newest at the look before.
+    static func arrivals(after known: Int, upTo current: Int, in pages: [ExplainPage]) -> [Int] {
+        let new = pages.map(\.n).filter { $0 > known && $0 <= current }
+        guard new.last == current else { return [current] }
+        return Array(new[(new.lastIndex { !isStacked($0, in: pages) } ?? 0)...])
+    }
+
     /// The page before or after `n` in reading order: 前の解説 and 次の解説 pass over the stacked ones.
     static func neighbour(of n: Int, by offset: Int, in pages: [ExplainPage]) -> Int? {
         let own = pages.map(\.n).filter { !isStacked($0, in: pages) }
