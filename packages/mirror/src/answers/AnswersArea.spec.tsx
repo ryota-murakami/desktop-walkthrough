@@ -350,7 +350,12 @@ test('a Playground reminder on an idle submit replaces one matching plugin echo 
         firstSeen: 20,
       },
       // As a HUD of 0.22.5 or before wrote it, in a conversation that is read again after an update
-      { ...row, id: 'second', text: sent.replace('14:05', '14:07').replace('を使って', 'に行って'), firstSeen: 21 },
+      {
+        ...row,
+        id: 'second',
+        text: sent.replace('14:05', '14:07').replace('を使って', 'に行って'),
+        firstSeen: 21,
+      },
     ],
   })
   const { container } = render(<App />)
