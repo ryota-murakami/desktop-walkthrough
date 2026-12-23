@@ -311,6 +311,10 @@ extension ActingCheck {
         Session.endAct()
         clearNotes()
         try? FileManager.default.removeItem(atPath: askPath)
+        // No Answer of the checks before is on its way or unread
+        try? FileManager.default.removeItem(atPath: inboxPath)
+        try? FileManager.default.removeItem(atPath: mirrorLivePath)
+        try? "page-cards".write(toFile: mirrorOwnerPath, atomically: true, encoding: .utf8)
         settings.set("explain.visible", 1)
         panel.setFrame(NSRect(x: area.maxX - 520, y: area.minY + 40, width: 500, height: 420), display: true)
         cover.setFrame(panel.frame.insetBy(dx: -10, dy: -10), display: true)
@@ -361,11 +365,13 @@ extension ActingCheck {
                          [true, true, false], "the Mirror on screen, dark: where it lies over the page, the page under it")
             dimming.hear(in: hud.mirror)
             _ = dimmingShows()
-            let inUse = isDark(NSPoint(x: panel.frame.minX - 40, y: panel.frame.midY + 60))
+            // Beside the page, and over it
+            let inMirror = [NSPoint(x: panel.frame.minX - 40, y: panel.frame.midY + 60), NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)]
+            let inUse = inMirror.map { isDark($0) }
             pageCard("page-1-next")
             _ = dimmingShows()
-            expect.equal([inUse, isDark(NSPoint(x: panel.frame.minX - 40, y: panel.frame.midY + 60))], [false, true],
-                         "dark: the Mirror after a click in it, and with the next card")
+            expect.equal([hud.answers.preparing.isEmpty, hud.answers.unread.isEmpty] + inUse + inMirror.map { isDark($0) }, [true, true, false, false, true, true],
+                         "no Answer due; dark: the Mirror after a click in it, and with the next card")
             hud.mirror.setFrame(mirrorFrame, display: true)
             settings.set("mirror.visible", wasShown ? 1 : 0)
             // The switch during the card, and a card that comes with it off

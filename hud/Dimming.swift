@@ -24,9 +24,12 @@ final class Dimming {
     let shape = CAShapeLayer()
     /// What stays bright, in screen coordinates: the target first, then the HUD's own surfaces.
     private(set) var bright: [NSRect] = []
-    /// What the shape was made for: the places above, what covers the target, and the display.
-    private var drawn: [NSRect] = []
-    private var drawnForPage = false
+    /// What the shape was made for. Apart, for a Mirror that goes from what covers the page to what is lit is one rectangle
+    /// in either.
+    private struct Drawn: Equatable {
+        let places: [NSRect], covers: [NSRect], isPage: Bool, screen: NSRect
+    }
+    private var drawn: Drawn?
     /// When the open Note went out of sight, on the acting UI's clock ({@link HUD.explainedNote}).
     var noteUnseenSince: TimeInterval?
     /// 1 while Dimming is wanted, 0 otherwise; {@link Dimming.step} moves the opacity there.
@@ -83,9 +86,9 @@ final class Dimming {
         CATransaction.setDisableActions(true)
         shape.fillColor = CGColor(gray: 0, alpha: CGFloat(depth))
         // The display counts too: a new resolution needs a new shape around the same places
-        if drawn != places + covers + [screen.frame] || drawnForPage != isPage {
-            drawn = places + covers + [screen.frame]
-            drawnForPage = isPage
+        let wanted = Drawn(places: places, covers: covers, isPage: isPage, screen: screen.frame)
+        if drawn != wanted {
+            drawn = wanted
             bright = places
             shape.frame = CGRect(origin: .zero, size: screen.frame.size)
             shape.path = Dimming.path(around: places, under: covers, isPage: isPage, on: screen.frame)
