@@ -762,25 +762,39 @@ enum AskNotificationRule {
         return playgroundSince.map { answered + "\n" + playgroundReminder(since: $0) } ?? answered
     }
 
-    /// The reading card's second feedback button, after 読んでいます: the user leaves the pages to try things in
-    /// their own editor and local environment (issue 74). `dw wait-user --read` puts it on every reading card.
+    /// The reading card's second feedback button, after 読んでいます, while the walkthrough explains code: the user wants
+    /// something that runs it (issue 238). `dw wait-user --read` decides whether the card has it.
     static let playgroundLabel = "Playground"
 
     /// The Playground button's tooltip.
-    static let playgroundToolTip = "自分のエディタで試してきます。Claude は何も触らずに待ちます。戻ったら「次へ」"
+    static let playgroundToolTip = "説明中のコードを動かす環境を Claude に用意してもらいます。続けるときは「次へ」"
 
-    /// The second line of a Playground press on a reading card: what the press means for the agent.
-    static let playgroundPressLine = "利用者は、自分のエディタとローカル環境で試しに行きました。長い時間戻らないことがあります。このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）は、戻ったときには変わっているか、無くなっている見込みです。何も聞かず、何も操作せずに待ち、続ける前に状態を確かめ直してください。"
+    /// The second line of a Playground press on a reading card: what the user asks of the agent.
+    static let playgroundPressLine = "説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値を見せてください。利用者のファイルと branch は変えないでください（dw playground）。"
+
+    /// The second line of a further press on the same card: nothing new is wanted.
+    static let playgroundAgainLine = "もう一度押されました。用意がどこまで進んだかを伝えるか、用意したものをもう一度見せてください。新しく作る必要はありません。"
+
+    /// The second line of a press, with the place of the code when `dw` knows it.
+    ///
+    /// @param code - `src/Cart.php:7-13`, from the card's file; nil or empty when unknown.
+    static func playgroundPressLine(code: String?) -> String {
+        let place = (code ?? "").components(separatedBy: .controlCharacters).joined().replacingOccurrences(of: "`", with: "")
+        guard !place.isEmpty else { return playgroundPressLine }
+        return playgroundPressLine.replacingOccurrences(of: "説明中のコード", with: "説明中のコード（`\(place)`）", options: .anchored)
+    }
 
     /// The message a feedback button sends to the agent.
     ///
-    /// Why it exists: a Playground press says three things the label alone does not (the user tries things
-    /// themselves, may be away long, and may change what the walkthrough set up), so that the agent acts on
-    /// it without the manual in view, as the reply to 中断 does (issue 74). Called by `HUD.askExtraTapped`.
+    /// Why it exists: a Playground press asks for something the label alone does not say (an environment that runs the
+    /// code explained), so that the agent acts on it without the manual in view (issues 74 and 238). Called by
+    /// `HUD.askExtraTapped`.
     ///
     /// @param question - The question as the session is told about it: its icon as text, then the words.
     /// @param label - The words on the pressed button.
     /// @param readingCard - True on a reading card ({@link isReadingCard}): only there is Playground the built-in button.
+    /// @param code - The place of the code explained, when `dw` knows it.
+    /// @param again - The button was pressed on this card before.
     /// @returns The `text` of the inbox line: one line, and a second for Playground on a reading card.
     ///
     /// @example
@@ -788,11 +802,11 @@ enum AskNotificationRule {
     /// AskNotificationRule.feedbackMessage(question: "🙋 ページ 4 を読んでください", label: "読んでいます", readingCard: true)
     /// // "[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）"
     /// ```
-    static func feedbackMessage(question: String, label: String, readingCard: Bool) -> String {
+    static func feedbackMessage(question: String, label: String, readingCard: Bool, code: String? = nil, again: Bool = false) -> String {
         let pressed = "[HUD] フィードバック「\(label)」（確認「\(question)」は開いたままです）"
         // A --button "Playground" an agent puts on another card stays a plain label
         guard readingCard, label == playgroundLabel else { return pressed }
-        return pressed + "\n" + playgroundPressLine
+        return pressed + "\n" + (again ? playgroundAgainLine : playgroundPressLine(code: code))
     }
 
     /// The time of a Playground press on a card, from `ask-playground`.
@@ -838,7 +852,7 @@ enum AskNotificationRule {
     ///
     /// @param since - The time of the press, as {@link clock} writes it.
     static func playgroundReminder(since: String) -> String {
-        "↩ \(since) から Playground に行っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。"
+        "↩ \(since) から Playground を使っていました。続ける前に、このウォークスルーが用意した状態（ブランチ、ファイル、起動したサービス、止めたデバッガ、データ、ウィンドウ）を確かめ直してください。"
     }
 
     /// A Prompt from the Mirror, with the Playground reminder after the user's words when a press is not

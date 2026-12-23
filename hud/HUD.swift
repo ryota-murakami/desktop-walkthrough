@@ -751,6 +751,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// When Playground was first pressed on the open card: its button reads `✓ Playground HH:MM` until the
     /// card closes (issue 74). Read from `ask-playground` when a card arrives; nil while there was no press.
     var askPlaygroundSince: Date?
+    /// The place of the code the open card is about (`src/Cart.php:7-13`), for a Playground press; nil when `dw` knows none.
+    var askCode: String?
     /// The place of what the open card explains (`dw ask --anchor`), nil when it names none.
     var askAnchor: NSRect?
     /// Enter as a press on 次へ.

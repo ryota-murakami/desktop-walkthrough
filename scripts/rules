@@ -11,5 +11,6 @@ explainer-markup     references/explainer-markup.md
 records              references/records.md
 handout              references/handout.md
 debug                references/debug.md
+playground           references/playground.md
 agent-desktop        ~/.claude/skills/agent-desktop/SKILL.md
 agent-desktop-macos  ~/.claude/skills/agent-desktop-macos/SKILL.md
