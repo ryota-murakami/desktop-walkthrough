@@ -7,9 +7,11 @@ on:
     branches: [main]
     paths: &code
       - '**'
-      - '!**.md'
-      # Test data, but for the manual's questions, which docs.yml checks
-      - 'fixtures/**'
+      # The places of the documents. A .md anywhere else counts: under fixtures/ it is test data, under packages/ Prettier
+      # reads it, under hud/ and hooks/ the checks of the sources do
+      - '!*.md'
+      - '!references/*.md'
+      - '!docs/**.md'
       - '!fixtures/skill-evals/**'
       # Read by tests that need the HUD: W47 and U456
       - 'CLAUDE.md'

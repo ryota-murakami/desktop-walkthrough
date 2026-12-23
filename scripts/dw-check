@@ -22504,66 +22504,78 @@ else
   fail "a mistyped option after valid flag: check --screen exit $check_later_code, $(head -n 1 "$scratch/arguments/check-later.err"); check --strict exit $check_strict_later_code, $(head -n 1 "$scratch/arguments/check-strict-later.err"); dw-check --strict exit $dw_check_later_code, $(head -n 1 "$scratch/arguments/dw-check-later.err")"
 fi
 
-# Value: protects=issue 269: scripts/check --docs, which CI runs alone for a change of Markdown, finds a mistake in the
-#   documents, and starts nothing that needs a Mac, a screen or the workspace; with --screen or --strict it is refused;
+# Value: protects=issue 269: scripts/check --docs, which CI runs alone for a change of Markdown, runs every check of the
+#   documents and no other step, and fails for a mistake one of them finds; with --screen or --strict, and without node,
+#   it is no pass;
 #   fails_when=a check of the documents is started with run instead of run_docs, so the mistake is merged with a green CI;
-#   another step runs too (it fails on Linux, or takes minutes); or --docs --strict passes with dw-check never run;
+#   another step runs too (it fails on Linux, or takes minutes); a step that failed does not fail the run; or --docs
+#   --strict passes with dw-check never run;
 #   why_new=the cases above hand scripts/check no option it takes, and the checks' own cases call the functions, not the
-#   steps; seam=a copy of the files Git knows, one mistake put in at a time, and programs that write down that they were
-#   called; no_claim=that the steps run on Linux (the workflow docs runs them there)
+#   steps; seam=a copy of the files Git knows, with a node_modules folder so that no step is left out for its lack, and
+#   programs that write down that they were called; no_claim=what each check finds (its own section), and that the steps
+#   run on Linux (the workflow docs runs them there)
 docs_tree="$scratch/docs-tree"
-mkdir -p "$docs_tree" "$scratch/docs-bin"
+mkdir -p "$docs_tree/node_modules" "$scratch/docs-bin"
 git ls-files -z -- SKILL.md references skills scripts hud-tests hooks packages fixtures/skill-evals handout |
   perl -0ne 'chomp; print "$_\0" if -e $_ || -l $_' | tar --null -T - -cf - | tar -xf - -C "$docs_tree"
 for program in swiftc claude pnpm shellcheck; do
   printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$program" "$scratch/docs-called" > "$scratch/docs-bin/$program"
   chmod +x "$scratch/docs-bin/$program"
 done
-# Run --docs on the copy: its status, then what it says failed. HOME is the case's: no list of the user's is read
-docs_check() {
-  local said status
-  said=$(HOME="$scratch" PATH="$scratch/docs-bin:$PATH" "$docs_tree/scripts/check" --docs 2>&1)
-  status=$?
-  printf '%s%s' "$status" "$(sed -n 's/^  - / /p' <<< "$said")"
+# Run --docs on the copy with PATH in front: its status in $docs_status, the steps it ran and the ones it says failed.
+# HOME is the case's, and no list of the user's names is read
+docs_check() { # PATH
+  docs_said=$(env -u DW_PRIVATE_NAMES HOME="$scratch" PATH="$1" "$docs_tree/scripts/check" --docs 2>&1)
+  docs_status=$?
+  docs_ran=$(sed -n 's/^== //p' <<< "$docs_said" | sort)
+  docs_failed=$(sed -n 's/^  - //p' <<< "$docs_said" | sort)
 }
-# Put MISTAKE (a perl program) into FILE of the copy, run --docs, and take the mistake out again
-docs_with() { # FILE MISTAKE
-  cp "$docs_tree/$1" "$scratch/docs-before"
-  perl -0pi -e "$2" "$docs_tree/$1"
-  if cmp -s "$docs_tree/$1" "$scratch/docs-before"; then printf 'no mistake was put into %s' "$1"; else docs_check; fi
-  cp "$scratch/docs-before" "$docs_tree/$1"
-}
-# Act
-docs_clean=$(docs_check)
+# In a file: bash 3.2 reads the apostrophe of a here-document inside $( ) as a quote
+sort > "$scratch/docs-steps" <<'STEPS'
+HUD test cases: references/developing.md names every one, and none that is gone
+Handout: codes, references/handout.md table and marker agree
+SKILL.md: symlinked, no button for questions
+only this Mac: dw go is the one start command the rule files name
+references/incidents.md: every row names the check that holds it
+references/pitfalls.md: every row names the check that holds it
+rules: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the agent to no file
+rules: what a walkthrough learns goes into a file the next version keeps
+skill-evals: each question a past incident is held by passes its good answer and fails the mistake
+this public repository: no name of the owner's other projects
+STEPS
+docs_steps=$(cat "$scratch/docs-steps")
+# Act: as it is; with a guide no agent is handed; and with every program of this Mac but node
+docs_check "$scratch/docs-bin:$PATH"
+docs_clean="$docs_status $docs_failed"
+docs_clean_ran=$docs_ran
 echo '# A guide nobody is handed' > "$docs_tree/references/unlisted.md"
-docs_unlisted=$(docs_check)
+docs_check "$scratch/docs-bin:$PATH"
+docs_unlisted="$docs_status $docs_failed"
 rm "$docs_tree/references/unlisted.md"
-docs_start=$(docs_with SKILL.md 's/\n## Start\n/\n## Start\n\nRun `\$DW start --name x` first.\n/')
-docs_held=$(docs_with references/pitfalls.md 's/\| dw-check: "/| dw-check: "no such case /')
-docs_answer=$(docs_with fixtures/skill-evals/answers.json 's/"\$DW shot w-12"/"\$DW press return --in w-12"/')
+docs_check "$scratch/docs-bin:/usr/bin:/bin:/usr/sbin:/sbin"
+docs_no_node="$docs_status $docs_failed"
 docs_called=$(cat "$scratch/docs-called" 2>/dev/null)
 "$scratch/arguments/scripts/check" --docs --strict > "$scratch/arguments/docs-strict.out" 2> "$scratch/arguments/docs-strict.err"
 docs_strict_code=$?
 "$scratch/arguments/scripts/check" --screen --docs > "$scratch/arguments/docs-screen.out" 2> "$scratch/arguments/docs-screen.err"
 docs_screen_code=$?
 # Assert
-if [ "$docs_clean" = 0 ] && [ -z "$docs_called" ] \
+if [ "$docs_clean" = "0 " ] && [ "$docs_clean_ran" = "$docs_steps" ] && [ -z "$docs_called" ] \
   && [ "$docs_unlisted" = "1 rules: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the agent to no file" ] \
-  && [ "$docs_start" = "1 only this Mac: dw go is the one start command the rule files name" ] \
-  && [ "$docs_held" = "1 references/pitfalls.md: every row names the check that holds it" ] \
-  && [ "$docs_answer" = "1 skill-evals: each question a past incident is held by passes its good answer and fails the mistake" ] \
+  && { [ -x /usr/bin/node ] || [ "$docs_no_node" = "1 skill-evals: node is not installed" ]; } \
   && [ "$docs_strict_code$docs_screen_code" = 22 ] && [ ! -s "$scratch/arguments/docs-strict.out" ] \
   && grep -q "leave --screen and --strict out" "$scratch/arguments/docs-strict.err"; then
-  pass "scripts/check --docs finds a mistake in the documents, starts nothing else, and is refused beside --screen and --strict"
+  pass "scripts/check --docs runs the checks of the documents and nothing else, fails for a mistake and without node, and is refused beside --screen and --strict"
 else
-  fail "scripts/check --docs: clean '$docs_clean', programs called '$docs_called', an unlisted guide '$docs_unlisted', dw start '$docs_start', a row without its check '$docs_held', an answer '$docs_answer', with --strict $docs_strict_code, with --screen $docs_screen_code"
+  fail "scripts/check --docs: clean '$docs_clean', steps that differ '$(comm -3 <(printf '%s\n' "$docs_steps") <(printf '%s\n' "$docs_clean_ran") | tr '\n' ';')', programs called '$docs_called', an unlisted guide '$docs_unlisted', without node '$docs_no_node', with --strict $docs_strict_code, with --screen $docs_screen_code"
 fi
 
-# Value: protects=issue 269: a change of Markdown alone starts no macOS job, and a change of anything a test of the HUD or
-#   a script reads starts them all: code, the Markdown under fixtures/ (test data), and the documents the HUD's tests
-#   read;
-#   fails_when=the order of the patterns is changed so that a ! wins over what comes after it, a test begins to read
-#   another document and the workflow does not name it, or push and pull_request differ;
+# Value: protects=issue 269: a change of the documents alone starts no macOS job, and a change of anything else starts
+#   them all: code, a .md beside the code or among the test data, and the documents the HUD's tests read. The workflow
+#   docs starts for every .md, for a pull request and on main;
+#   fails_when=the order of the patterns is changed so that a ! wins over what comes after it, a .md that a check of the
+#   sources or Prettier reads counts as a document, a test begins to read another document and the workflow does not name
+#   it, or one of the two workflows leaves out push or pull_request;
 #   why_new=nothing else reads the workflows; seam=the paths of the workflow, read by the rule GitHub documents (the last
 #   pattern that matches a file decides; one file that counts starts the workflow) in this case's own matcher;
 #   no_claim=GitHub's own matcher, and a test that builds a document's name from parts
@@ -22572,8 +22584,13 @@ ci_starts() { # FILE…
     open my $workflow, "<", ".github/workflows/desktop-walkthrough.yml" or die "no workflow\n";
     my $text = <$workflow>;
     my ($list) = $text =~ /^ +paths: &code\n((?: +(?:- |#).*\n)+)/m or die "no list of paths\n";
-    $text =~ /^ +paths: \*code$/m or die "push and pull_request do not share the list\n";
-    my @patterns = $list =~ /^ +- \x27([^\x27]+)\x27$/mg;
+    $text =~ /^on:\n  push:\n    branches: \[main\]\n    paths: &code\n/m && $text =~ /^  pull_request:\n    branches: \[main\]\n    paths: \*code$/m
+      or die "push and pull_request do not share the list\n";
+    my @patterns;
+    for (grep { !/^ *#/ } split /\n/, $list) {
+      /^ +- (?:\x27([^\x27]+)\x27|"([^"\\]+)"|([^\s\x27"!*&#][^\s#]*)) *(?:#.*)?$/ or die "a pattern this case cannot read: $_\n";
+      push @patterns, $1 // $2 // $3;
+    }
     for my $file (@ARGV) {
       my $counts = 0;
       for (@patterns) {
@@ -22589,19 +22606,29 @@ ci_wrong=""
 for file in SKILL.md README.md GLOSSARY.md references/pitfalls.md docs/adr/0002-the-input-box-is-native.md fixtures/skill-evals/tasks.json; do
   [ "$(ci_starts "$file")" = no ] || ci_wrong="$ci_wrong $file: $(ci_starts "$file")"
 done
-for file in scripts/dw hud/Bar.swift scripts/rules .github/workflows/docs.yml fixtures/code-preview/page-1.md; do
+for file in scripts/dw hud/Bar.swift scripts/rules .github/workflows/docs.yml fixtures/code-preview/page-1.md \
+  packages/mirror/README.md hud/README.md hooks/notes.md .claude/skills/verify-dw-explain-protocol/SKILL.md; do
   [ "$(ci_starts "$file")" = yes ] || ci_wrong="$ci_wrong $file: $(ci_starts "$file")"
 done
 [ "$(ci_starts SKILL.md scripts/dw)" = yes ] || ci_wrong="$ci_wrong SKILL.md with scripts/dw"
-# The documents the HUD's tests read by name, without the lines that are comments
-read_by_tests=$(grep -rhE '(CLAUDE|README|SKILL|GLOSSARY|references/[a-z-]+)\.md' hud-tests/*/*.swift scripts/hud-unit scripts/hud-*-check |
-  grep -vE '^ *(//|#)' | grep -oE '("|[ >])(CLAUDE|README|SKILL|GLOSSARY|references/[a-z-]+)\.md("| |$)' | grep -oE '[A-Za-z/-]+\.md' | sort -u)
+# Every document of the repository whose name stands in a test of the HUD, or in a script that runs one, outside a comment.
+# A name at the root counts where a path begins: "README.md" and ./README.md, not https://github.com/acme/shop/README.md
+read_by_tests=$(git ls-files '*.md' ':!fixtures' | perl -e '
+  my @documents = grep { chomp; !/^"/ } <STDIN>;
+  my $code = "";
+  for my $file (glob("hud-tests/*/*.swift scripts/hud-*")) {
+    open my $source, "<", $file or die "$file: $!\n";
+    $code .= join "", grep { !/^\s*(?:\/\/|#)/ } <$source>;
+  }
+  for my $document (@documents) { print "$document\n" if $code =~ /(?:^|[\s"\x27(<>=]|\.\/)\Q$document\E(?![\w.\/-])/m }')
 for file in $read_by_tests; do
   [ "$(ci_starts "$file")" = yes ] || ci_wrong="$ci_wrong $file is read by a test of the HUD"
 done
-docs_paths=$(sed -n "s/^ *- '\(.*\)'\$/\1/p" .github/workflows/docs.yml 2>/dev/null | sort -u | tr '\n' ' ')
+# The two events of the workflow docs, with the one list
+docs_paths=$(perl -0ne 'print "$1 " if /^on:\n  push:\n    branches: \[main\]\n    paths: &documents\n((?:      - .*\n)+)  pull_request:\n    branches: \[main\]\n    paths: \*documents\n/m' .github/workflows/docs.yml 2>/dev/null |
+  grep -oE "'[^']+'" | tr -d "'" | tr '\n' ' ')
 if [ -z "$ci_wrong" ] && grep -q "references/hud.md" <<< "$read_by_tests" && [ "$docs_paths" = "**.md fixtures/skill-evals/** " ]; then
-  pass "CI's macOS jobs start for code, for test data and for each document a test of the HUD reads, and not for other Markdown"
+  pass "CI's macOS jobs start for code, for a .md beside it or among the test data and for each document a test of the HUD reads, and not for the other documents"
 else
   fail "the paths of CI:$ci_wrong; documents the tests read: $(tr '\n' ' ' <<< "$read_by_tests"); the paths of docs.yml: '$docs_paths'"
 fi

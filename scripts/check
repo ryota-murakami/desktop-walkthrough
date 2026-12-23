@@ -921,8 +921,10 @@ if command -v node >/dev/null 2>&1; then
   run_docs "skill-evals: each question a past incident is held by passes its good answer and fails the mistake" \
     node scripts/skill-eval.mjs answers --require-for references/pitfalls.md
 else
-  # A check of the documents: said with --docs too
   echo "== skill-evals: skipped (node is not installed)"
+  # With --docs a check left out is no pass: CI has no other run that would find the mistake
+  [ "$docs" = 0 ] || failed="$failed
+  - skill-evals: node is not installed"
 fi
 run "Handout renderer: swiftc -typecheck for macOS 26" swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 run_docs "Handout: codes, references/handout.md table and marker agree" handout_contract
