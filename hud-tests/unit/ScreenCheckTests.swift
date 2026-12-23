@@ -1,4 +1,5 @@
-// Unit tests of hud/ScreenCheck.swift (U570 to U573): what counts as lying over a window a demonstration needs.
+// Unit tests of hud/ScreenCheck.swift (U570 to U574): which window a target and a menu item name, and what counts as
+// lying over a window a demonstration needs.
 import Foundation
 
 private let shop = ListedWindow(number: 12, pid: 71, app: "Shop", layer: 0, frame: CGRect(x: 0, y: 60, width: 864, height: 1040))
@@ -59,5 +60,17 @@ func screenCheckTests(_ report: TestReport) {
         expect.equal(windowNumber(named: "500:0,60,864,1040", among: windows), 0, "another place")
         expect.equal(windowNumber(named: "Shop", among: windows), nil, "an app's name")
         expect.equal(windowNumber(named: "w-0", among: windows), nil, "no window has the number 0")
+    }
+
+    // Value: protects=issue 244: the way to a window on another desktop opens the window meant or none;
+    //   fails_when=a part of a title is enough, or the first of two windows with one title is taken; no_claim=the menu itself
+    report.test("U574", "the item of the Window menu is the one with the window's whole title, and none when two have it") { expect in
+        // Arrange
+        let items = ["Minimize", "Bring All to Front", "", "Acme Shop", "Acme Shop – Orders", "Inbox", "Inbox"]
+        // Act and assert
+        expect.equal(windowMenuItem(for: "Acme Shop", among: items), 3, "the whole title")
+        expect.equal(windowMenuItem(for: "Acme", among: items), nil, "a part of a title")
+        expect.equal(windowMenuItem(for: "Inbox", among: items), nil, "two windows with one title")
+        expect.equal(windowMenuItem(for: "", among: items), nil, "a window without a title")
     }
 }

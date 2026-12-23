@@ -8931,16 +8931,18 @@ echo "$*" >> moves
 [ ! -f bridge/demonstration ] || echo "$(( $(date +%s) - $(stat -f %m bridge/demonstration) ))" >> request-ages
 touch -c -t "$(date -v-25S +%Y%m%d%H%M.%S)" bridge/demonstration
 case "$1" in
-  # A window of another desktop is out of reach by its id. Its app's Dock icon goes to the desktop of the app's first
-  # window, or on to its next desktop when the app is in front, and brings all of its windows there forward
+  # A window of another desktop is out of reach by its id. The first Dock icon with an app's name is its first process:
+  # it goes to the desktop of that one's first window, or on to its next desktop when it is in front, and brings all of its
+  # windows there forward
   focus-window)
     [ "$(jq -r --arg id "$3" '.[] | select(.id == $id).visible' windows.json)" = true ] || exit 1
     change --arg id "$3" '([.[] | select(.id == $id)] + [.[] | select(.id != $id)]) | map(.is_focused = (.id == $id))' ;;
   click)
     # @e2 is an element of a window, which changes no window
-    [ "$2" = @e2 ] || change --arg app "${2#@}" '(first(.[] | select(.is_focused and .visible and .app_name == $app)).desk // 0) as $here
-      | (first(.[] | select(.app_name == $app and .desk != $here)).desk // $here) as $desk | (map(.app_name == $app and .desk == $desk) | index(true)) as $front
-      | (.[$front].id) as $id | ([.[] | select(.app_name == $app)] + [.[] | select(.app_name != $app)])
+    [ "$2" = @e2 ] || change --arg app "${2#@}" '([.[] | select(.app_name == $app).pid] | min) as $pid
+      | (first(.[] | select(.is_focused and .visible and .pid == $pid)).desk // 0) as $here
+      | (first(.[] | select(.pid == $pid and .desk != $here)).desk // $here) as $desk | (map(.pid == $pid and .desk == $desk) | index(true)) as $front
+      | (.[$front].id) as $id | ([.[] | select(.pid == $pid)] + [.[] | select(.pid != $pid)])
       | map(.visible = (.desk == $desk) | .is_focused = (.id == $id))' ;;
   resize-window|move-window) if [ "$(jq -r --arg id "$3" '.[] | select(.id == $id).fills' windows.json)" = true ]; then exit 1; fi ;;
 esac
@@ -8953,12 +8955,19 @@ echo '{"ok":true}'
 STANDIN
 cat > "$screen_home/bin/StatusHUD" <<'STANDIN'
 #!/bin/bash
-# --windows-over and --leave-full-screen, answered from windows.json. A window lies over another when it comes before it
+# --windows-over, --leave-full-screen and --show-window, answered from windows.json. A window lies over another when it comes before it
 # there and their frames meet
 cd "$DW_HOME" || exit 1
 if [ "$1" = --leave-full-screen ]; then
   echo "$*" >> moves
   jq -c --arg id "$2" 'map(if .id == $id then del(.fills) else . end)' windows.json > left.part && mv left.part windows.json
+  exit 0
+fi
+if [ "$1" = --show-window ]; then
+  echo "$*" >> moves
+  jq -ce --argjson pid "$2" --arg title "$3" '[.[] | select(.pid == $pid and .title == $title)] | select(length == 1) | .[0]' windows.json > shown || exit 1
+  jq -c --slurpfile w shown '$w[0] as $w | [.[] | select(.id == $w.id)] + [.[] | select(.id != $w.id)]
+    | map(.visible = (.desk == $w.desk) | .is_focused = (.id == $w.id))' windows.json > shown.part && mv shown.part windows.json
   exit 0
 fi
 touch looked
@@ -9077,29 +9086,33 @@ if [ "$(sed 1d "$screen_home/request-ages" | sort -n | tail -n 1)" -lt 10 ]; the
 else fail "the request's age at each move of dw act: $(tr '\n' ' ' < "$screen_home/request-ages")"; fi
 
 # Value: protects=issue 244: the window is found when the user watches something in another window of the same app, on a
-#   desktop of its own; fails_when=dw act clicks the app's Dock icon once, stays on the film's desktop and gives up;
-#   why_new=dw front clicked once; seam=the Dock icon of the app in front goes on to the app's next desktop, as macOS 26
-#   does (seen in the VM); no_claim=an app with no icon in the Dock
-screen_windows
-jq -c 'map(if .id == "w-9" then .app_name = "Shop" | .is_focused = false else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
-screen_ask "注文を見せます" --full w-1
-# Act
-screen_press
-one_desktop="$code $(screen_now | cut -d ';' -f 1)"
+#   desktop of its own, or in a second process of that app, as the user's Chrome beside the demonstration's;
+#   fails_when=dw act clicks the app's Dock icon once and stays on the film's desktop, or goes by the app's name alone and
+#   brings the user's process; why_new=dw front clicked the first icon of that name, once; seam=the Dock icon of the app
+#   in front goes on to the app's next desktop, as macOS 26 does (seen in the VM); no_claim=an app with no Window menu
+one_desktop=""
+for film in '.pid = 11 | .title = "Acme Shop"' '.'; do
+  screen_windows
+  jq -c "map(if .id == \"w-9\" then .app_name = \"Shop\" | .is_focused = false | $film else . end)" "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
+  screen_ask "注文を見せます" --full w-1
+  # Act
+  screen_press
+  one_desktop="$one_desktop$code $(screen_now | cut -d ';' -f 1) / "
+done
 # The film's own window is one of the two, and the other one is in the Dock: on this desktop, and seen by nobody
 screen_windows
 jq -c 'map(if .id == "w-9" then .fills = true elif .id == "w-1" then .desk = 2 else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
 screen_ask "映像を見せます" --left w-9 --right w-1
 screen_press
-one_desktop="$one_desktop / $code $(screen_now)"
+one_desktop="$one_desktop$code $(screen_now)"
 # Two windows on two desktops never stand side by side
 screen_windows
 jq -c 'map(if .id == "w-2" then .desk = 3 else . end)' "$screen_home/windows.json" > "$screen_home/part" && mv "$screen_home/part" "$screen_home/windows.json"
 screen_ask "注文を見せます" --left w-1 --right w-2
 screen_press
 # Assert
-if [ "$one_desktop" = "0 w-1 0,60 1728x1040 / 0 w-9 0,60 864x1040;w-1 864,60 864x1040;" ]; then
-  pass "dw act finds the window when another window of its app fills a desktop of its own, and takes a window it names out of full screen"
+if [ "$one_desktop" = "0 w-1 0,60 1728x1040 / 0 w-1 0,60 1728x1040 / 0 w-9 0,60 864x1040;w-1 864,60 864x1040;" ]; then
+  pass "dw act finds the window when another window or process of its app fills a desktop of its own, and takes a window it names out of full screen"
 else fail "dw act with a film of the same app in front, and with the film's own window: $one_desktop"; fi
 if [ "$code" = 1 ] && [[ "$out" == *"w-2 is on another desktop than w-1"*"--full"* ]] && [ ! -e "$screen_home/bridge/demonstration" ]; then
   pass "dw act says that two windows on two desktops cannot stand side by side, and ends the demonstration"

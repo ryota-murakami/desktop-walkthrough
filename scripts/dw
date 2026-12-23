@@ -3760,6 +3760,21 @@ dock_click() {
   ad click "$ref" --timeout-ms 1000 >/dev/null 2>&1
 }
 
+# Bring the process of window w-N to the front with that window, chosen in the process's own Window menu, which also goes
+# to its desktop. Why not the Dock icon at once: the Dock knows an app by its name, and the user's Chrome beside the
+# demonstration's is a second process with the same name. Fails when the HUD's program has no such mode or the window is
+# in no list; a menu without the window is no failure: the process is in front, and bring_front goes on from there.
+# Called by bring_front
+show_window() {
+  local window
+  # A program built before this mode would take the flag for no state folder and start a second HUD
+  grep -qF -- '--show-window' "$HUD_BIN" 2>/dev/null || return 1
+  window=$(windows_json | jq -ce --arg t "$1" 'first(.[] | select(.id == $t))') || return 1
+  yield_to_user
+  "$HUD_BIN" --show-window "$(jq -r .pid <<< "$window")" "$(jq -r '.title // ""' <<< "$window")" >/dev/null 2>&1
+  return 0
+}
+
 cmd_front() {
   local target="${1:?usage: dw front <w-ID|App> [App]}" FRONT=""
   gate; mark_action
@@ -3781,15 +3796,16 @@ bring_front() {
     ad --headed focus-window --window-id "$target" >/dev/null 2>&1
     if is_focused "$target"; then front=1
     else
-      # A window on another desktop is not reachable by id: switch desktops through the Dock first
+      # A window on another desktop is not reachable by id: go there through its own process first, else through the Dock
       [ -n "$app" ] || app=$(ad list-windows 2>/dev/null | jq -r --arg t "$target" '.data[]? | select(.id == $t) | .app_name')
-      [ -n "$app" ] && dock_click "$app"
+      show_window "$target" || [ -z "$app" ] || dock_click "$app"
       for i in 1 2 3 4 5 6 7 8; do
         sleep 0.4
         yield_to_user
         ad --headed focus-window --window-id "$target" >/dev/null 2>&1
         if is_focused "$target"; then front=1; break; fi
-        # The app came with a window of another desktop. The Dock icon of the app in front goes on to its next desktop
+        # The app came with a window of another desktop (two windows with one title, or none in its Window menu). The
+        # Dock icon of the app in front goes on to its next desktop
         if [ -n "$app" ] && [ $((i % 2)) = 0 ] && [ "$i" -lt 8 ] && on_another_desktop "$target"; then dock_click "$app"; fi
       done
     fi

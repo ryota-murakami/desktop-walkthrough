@@ -24,8 +24,8 @@ import ApplicationServices
 /// - `StatusHUD --selection-band <png> <x> <y> <width>`: `X,Y,W,H` of the selection's blue band in a
 ///   capture of a window whose top-left corner is at x, y and which is `width` points wide
 ///   ({@link SelectionBandRule}). Exit 0, or 1 when no band is found.
-/// - `StatusHUD --windows-over …` and `StatusHUD --leave-full-screen <w-ID> <pid>`: {@link printWindowsOver} and
-///   {@link leaveFullScreen}, for `dw act`.
+/// - `StatusHUD --windows-over …`, `StatusHUD --leave-full-screen <w-ID> <pid>` and `StatusHUD --show-window <pid>
+///   <title>`: {@link printWindowsOver}, {@link leaveFullScreen} and {@link showWindow}, for `dw act` and `dw front`.
 ///
 /// Why it exists: `dw code` must prove that the lines it selected are the ones the agent named, and that
 /// the keyboard left the editor, without a build of its own: the HUD's program has AppKit and runs with
@@ -74,6 +74,9 @@ func runEditorModeIfAsked() {
         guard arguments.count == 4, arguments[2].hasPrefix("w-"), let window = Int(arguments[2].dropFirst(2)), window > 0,
               let pid = pid_t(arguments[3]), pid > 0 else { editorModeUsage() }
         exit(leaveFullScreen(window: window, pid: pid))
+    case "--show-window":
+        guard arguments.count == 4, let pid = pid_t(arguments[2]), pid > 0 else { editorModeUsage() }
+        exit(showWindow(pid: pid, title: arguments[3]))
     default:
         return
     }
@@ -100,12 +103,12 @@ func clickTargetName(_ read: (String) -> String?) -> String? {
 }
 
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width> | StatusHUD --windows-over <w-ID>|<pid>:<x>,<y>,<width>,<height> ... | StatusHUD --leave-full-screen <w-ID> <pid>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width> | StatusHUD --windows-over <w-ID>|<pid>:<x>,<y>,<width>,<height> ... | StatusHUD --leave-full-screen <w-ID> <pid> | StatusHUD --show-window <pid> <title>\n".data(using: .utf8)!)
     exit(64)
 }
 
-/// An attribute of an accessibility element, or nil.
-private func axValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
+/// An attribute of an accessibility element, or nil. Used by the modes of ScreenCheck.swift too.
+func axValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
     var value: AnyObject?
     guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
     return value

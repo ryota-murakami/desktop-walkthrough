@@ -1,5 +1,5 @@
-// The HUD program's windowless modes for `dw act` (issue 244): what lies over the windows a demonstration needs, and
-// the way out of full screen for one of them. They start no HUD, open no window and touch no state folder:
+// The HUD program's windowless modes for `dw act` (issue 244): the way to a window on another desktop, the way out of
+// full screen, and what lies over the windows a demonstration needs. They start no HUD, open no window and touch no state folder:
 // {@link runEditorModeIfAsked} calls them before anything else, and they end the process.
 import AppKit
 import ApplicationServices
@@ -112,11 +112,8 @@ func windowNumber(named target: String, among windows: [ListedWindow]) -> Int? {
 
 /// Where an app says one of its windows stands, from the top-left corner of the display.
 private func axFrame(_ window: AXUIElement) -> CGRect? {
-    var position: AnyObject?, size: AnyObject?
     var origin = CGPoint.zero, extent = CGSize.zero
-    guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
-          AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
-          let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
+    guard let position = axValue(window, kAXPositionAttribute), let size = axValue(window, kAXSizeAttribute), CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID(),
           AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
     return CGRect(origin: origin, size: extent)
 }
@@ -140,19 +137,11 @@ func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
     AXUIElementSetMessagingTimeout(app, 2)
     let frame = { windowsOnScreen().first { $0.number == number }?.frame }
     guard let before = frame() else { return 0 }
-    func read(_ attribute: String) -> AnyObject? {
-        var value: AnyObject?
-        return AXUIElementCopyAttributeValue(app, attribute as CFString, &value) == .success ? value : nil
-    }
     // By its frame. For an app that gives another one than the window server: the window that has the focus
-    guard let window = (read(kAXWindowsAttribute) as? [AXUIElement])?.first(where: { axFrame($0).map { stands($0, at: before) } == true })
-        ?? read(kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return 0 }
-    func isFullScreen() -> Bool {
-        var state: AnyObject?
-        // An app that does not know the attribute has no window in full screen
-        guard AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &state) == .success else { return false }
-        return (state as? Bool) == true
-    }
+    guard let window = (axValue(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: { axFrame($0).map { stands($0, at: before) } == true })
+        ?? axValue(app, kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return 0 }
+    // An app that does not know the attribute has no window in full screen
+    let isFullScreen = { (axValue(window, "AXFullScreen") as? Bool) == true }
     guard isFullScreen() else { return 0 }
     guard AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse) == .success else { return 1 }
     // The Space slides away while the window shrinks: a frame that stands still for 0.3 s and is another one than before
@@ -165,4 +154,35 @@ func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
         if still >= 3, now != before, !isFullScreen() { print("left"); return 0 }
     }
     return 1
+}
+
+/// Which item of an app's Window menu shows the window with a title.
+///
+/// @param title - The window's title as the window server has it.
+/// @param items - The titles of the menu's items, from the top.
+/// @returns The item's place; nil when none has the title, or two do: which of them is meant cannot be told.
+func windowMenuItem(for title: String, among items: [String]) -> Int? {
+    let named = items.indices.filter { items[$0] == title }
+    return title.isEmpty || named.count != 1 ? nil : named[0]
+}
+
+/// `StatusHUD --show-window <pid> <title>`: bring that process to the front and choose the window in its Window menu,
+/// which also goes to the window's desktop. Exit 0 when the menu had the window, else 1: the process is in front then,
+/// with a window of its choice.
+///
+/// Why it exists: accessibility gives no window of another desktop, so agent-desktop cannot focus one, and the Dock knows
+/// apps by name alone. Two Chrome processes, the user's and the demonstration's, have two icons of one name, and the
+/// first one is the user's. The menu belongs to the process. Called by `bring_front` of `dw`, for `dw act` and `dw front`.
+func showWindow(pid: pid_t, title: String) -> Int32 {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 2)
+    AXUIElementSetAttributeValue(app, "AXFrontmost" as CFString, kCFBooleanTrue)
+    let children = { (element: AXUIElement) in (axValue(element, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
+    let name = { (element: AXUIElement) in (axValue(element, kAXTitleAttribute) as? String) ?? "" }
+    // Only the Window menu: Chrome's Tab and History menus have the same titles and would open something else
+    guard let bar = axValue(app, kAXMenuBarAttribute),
+          let menu = children(bar as! AXUIElement).first(where: { name($0) == "Window" }).flatMap({ children($0).first }) else { return 1 }
+    let items = children(menu)
+    guard let item = windowMenuItem(for: title, among: items.map(name)) else { return 1 }
+    return AXUIElementPerformAction(items[item], kAXPressAction as CFString) == .success ? 0 : 1
 }
