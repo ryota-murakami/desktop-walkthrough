@@ -137,11 +137,25 @@ jobs:
         if: matrix.part == 2
         run: scripts/hud-library --keep acting mirror-pointer typing-bench StatusHUD
 
+      # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
+      # the Transcript being rewritten: no key lost, the right text at the end, a median of 50 ms and a 95th
+      # percentile of 100 ms at most (a row whose times alone are over is measured twice more and passes when two
+      # of the three runs are within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
+      # It comes before the checks that put a HUD on the screen: right after the Mirror's pointer check, the first
+      # measurement with the Transcript rewritten was over its limit in 2 of 8 jobs, and in 2 of 79 with a compile of 90 s
+      # between the two (issue 255)
+      - &typing-bench
+        name: The Input box's typing bench
+        if: matrix.part == 2 && !cancelled()
+        run: scripts/hud-typing-bench --keys 30 --check --idle-only
+
       # The real HUD in the runner's screen session, made to act and read from inside its own
       # process (the W assertions). The captures (the R assertions) are left out here. The program it builds
       # ends itself after 270 s at the latest (was 180; the sentence, age mark and flow cases need the rest).
-      # The runner's image has Reduce motion on; the HUD does not read it, so the surfaces move here as on this Mac
+      # The runner's image has Reduce motion on; the HUD does not read it, so the surfaces move here as on this Mac.
+      # It runs after a failed step too, as the GUI checks below do: each says for itself what broke
       - name: The acting check, read from inside the HUD
+        if: ${{ !cancelled() }}
         run: scripts/hud-acting-check --no-screen --part "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
       - name: Check Navigation on all eight HUD surfaces
@@ -161,22 +175,12 @@ jobs:
       # The Mirror's Input box under real clicks and keys, with the committed page above it (issue 77): a click with another
       # app in front, a key posted with a modifier's flag alone without and with StatusHUD --release-modifiers, the HUD's own
       # release, Esc, a draft left, and a drag of the bar that rests before the release (#75); the box's own keys and, where
-      # the runner has it, the Japanese input method (issue 98); then how long a key takes there. It posts events to the
-      # whole screen session, so it runs on runners, never in scripts/check. The job xcode-27 takes the same steps. They run
-      # after a failed step too
+      # the runner has it, the Japanese input method (issue 98). It posts events to the whole screen session, as the typing
+      # bench does, so both run on runners, never in scripts/check. The job xcode-27 takes the same steps
       - &mirror-pointer-check
         name: The Mirror's pointer check
         if: matrix.part == 2 && !cancelled()
         run: scripts/hud-mirror-pointer-check --captures
-
-      # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
-      # the Transcript being rewritten: no key lost, the right text at the end, a median of 50 ms and a 95th
-      # percentile of 100 ms at most (a row whose times alone are over is measured twice more and passes when two
-      # of the three runs are within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
-      - &typing-bench
-        name: The Input box's typing bench
-        if: matrix.part == 2 && !cancelled()
-        run: scripts/hud-typing-bench --keys 30 --check --idle-only
 
       # The check keeps its scratch folder with --captures and names it: its log and pictures go with the runner
       - &mirror-pointer-log
@@ -214,7 +218,7 @@ jobs:
       - *hud-library
       - name: Build what this job runs
         run: scripts/hud-library --keep mirror-pointer typing-bench StatusHUD
-      - *mirror-pointer-check
       - *typing-bench
+      - *mirror-pointer-check
       - *mirror-pointer-log
       - *mirror-pointer-artifact
