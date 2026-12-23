@@ -363,6 +363,18 @@ extension ActingCheck {
             _ = dimmingShows()
             expect.equal([hud.mirror.isVisible, isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)), isDark(NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY))],
                          [true, true, false], "the Mirror on screen, dark: where it lies over the page, the page under it")
+            // 常に手前: both stand at one level, and the one clicked last is in front
+            settings.set("explain.floating", 1)
+            hud.applySetting("explain.floating")
+            let overlap = NSPoint(x: panel.frame.minX + 50, y: panel.frame.midY + 60)
+            hud.mirror.orderFrontRegardless()
+            _ = dimmingShows()
+            let mirrorInFront = isDark(overlap)
+            panel.orderFrontRegardless()
+            _ = dimmingShows()
+            expect.equal([mirrorInFront, isDark(overlap)], [true, false], "dark where both lie, with 常に手前: the Mirror in front, the page in front")
+            settings.set("explain.floating", 0)
+            hud.applySetting("explain.floating")
             dimming.hear(in: hud.mirror)
             _ = dimmingShows()
             // Beside the page, and over it

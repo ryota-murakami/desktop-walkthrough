@@ -322,6 +322,15 @@ extension HUD {
         showDimming(on: screen)
     }
 
+    /// The Mirror stands over the Explainer: always, but with 常に手前 on, where a click puts either one in front.
+    private func mirrorIsOverPage() -> Bool {
+        guard explainer.panel.level.rawValue >= mirror.level.rawValue else { return true }
+        // Front to back
+        let order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue)
+        guard let above = order.firstIndex(of: mirror.windowNumber), let page = order.firstIndex(of: explainer.panel.windowNumber) else { return true }
+        return above < page
+    }
+
     private func showDimming(on screen: NSScreen) {
         guard let shown = dimming.tracker.shown else { return }
         let isPage = dimming.tracker.explanation?.isPage == true
@@ -336,7 +345,7 @@ extension HUD {
         let places = own.filter { $0.isVisible && $0.alphaValue > 0 && $0.isOnActiveSpace }.map(\.frame)
         var covers = dimming.tracker.covers
         // The Mirror floats over the page where both stand at the right: else dark as a whole, not cut in two by the page's light
-        if isPage, !mirrorIsLit, mirror.isVisible, mirror.alphaValue > 0, mirror.isOnActiveSpace { covers.append(mirror.frame) }
+        if isPage, !mirrorIsLit, mirror.isVisible, mirror.alphaValue > 0, mirror.isOnActiveSpace, mirrorIsOverPage() { covers.append(mirror.frame) }
         dimming.show([isPage ? explainer.panel.frame : shown] + places, under: covers, isPage: isPage,
                      depth: settings.value("explain.dimmingDepth"), on: screen)
     }

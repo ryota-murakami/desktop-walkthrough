@@ -24593,6 +24593,7 @@ lit_card() {
   pid=$!
   # dw notes for the Bridge that the wait began, once the card is out and the line is said
   for _ in $(seq 1 300); do [ -s "$lit_home/bridge/ask-started" ] && break; sleep 0.02; done
+  [ -s "$lit_home/bridge/ask-started" ] || printf 'no wait began: %s ' "$(cat "$lit_home/card.out")"
   page=$(jq -c '[.page, .anchor]' "$lit_home/ask.json" 2>/dev/null)
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   printf '%s %s %s' "$page" "$(grep -c 'nothing is dark around this card' "$lit_home/card.out")" "$(grep -c 'explain --show' "$lit_home/card.out")"
