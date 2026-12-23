@@ -166,11 +166,11 @@ This section and the next two are the index of the cases, and their tables of id
 | W308 | Dimming goes while the agent acts, during Stop, with the HUD hidden and with the setting off, and comes back after each | the same |
 | W309 | the darkness follows `explain.dimmingDepth` at once, and both settings are in `settings.json` | the same |
 | W310 | Dimming goes for a Note whose page never says a height, leaves a window over a part of the target dark, and follows a Note being dragged before the next refresh | the same |
-| W352 | moving `枠の線の太さ` or `光の強さ` shows the border while the slider is held, however long, and 2 s after, with no acting label, no 停止 and no word to VoiceOver; a key that moves it counts as let go | the slider's own action, with the button held through `NSEvent.pressedMouseButtons`; a real drag is tried in the VM |
+| W352 | moving `枠の線の太さ` or `光の強さ` shows the border while the slider is held, however long, and 2 s after, with no acting label, no 停止 and no word to VoiceOver; a second press that moves it by less than a step keeps the sample, a key that moves it counts as let go, and beside the 停止 of a prepared step there is none | the slider's own action, with the button held through `NSEvent.pressedMouseButtons`; a real drag is tried in the VM |
 | W353 | a demonstration that begins under the sample keeps the border at full opacity, and its end takes the border away, also right after a slider moved | the same |
 | W354 | Stop, hiding the HUD and `border.performing` off end the sample and let none begin; the switch turns its two sliders off | the same |
-| W355 | the strongest border lies behind the settings card and the Status bar in the window server's order, its image is stretched where it is clear | the same |
-| W356 | the border fades in while the slider is held: AppKit holds the run loop in its event tracking mode then, where the HUD's other timers stand still | the timer `hud/HUD.swift` adds for `.eventTracking` |
+| W355 | the strongest border lies behind the settings card and the Status bar in the window server's order; its image is stretched where it is clear, and takes the place of the last one at once | the same |
+| W356 | the border fades in, and the value the pointer rests on flashes, while the slider is held: AppKit holds the run loop in its event tracking mode then, where the HUD's other timers stand still | the timer `hud/HUD.swift` adds for `.eventTracking` |
 | W357 | both strengths are in `settings.json`, and a value outside the slider reads as its nearest end | the same |
 | W311 | as installed (`ask.enterNext` off) a reading card takes no Enter | the real hot keys, with the counts of keys and clicks answered by the check; real key presses are tried in the VM |
 | W312 | with the option on Enter answers the reading card; `⏎` changes neither the button's frame nor its name, and stays out of the journal; the key is held until Enter is let go | the same |
@@ -472,7 +472,7 @@ The past incidents of `references/pitfalls.md` and `references/incidents.md` (is
 | U327 | the hand button is lit only while its card is before the user in full, and carries a dot while the question waits on another desktop, behind the Explainer, as a parked strip, hidden or put away (`AskStageRule.inSight`, `AskStageRule.handButton`) | the same |
 | U328 | a changed sentence fades in (0.2 s) and flashes (0.3 s) when the sentence or the mode changes and `bar.flash` is on; the first line only fades, and the age mark is not a change (`BarChangeEffectRule`) | the same |
 | U584 | a sentence's flash follows its strength from 28 to 84 %, and a mode's stays at 45 % (`BarChangeEffectRule.flashOpacity`) | the same |
-| U585 | a drag of the flash's slider flashes at once, every half second, and for the value it stops at (`FlashSample`) | the same |
+| U585 | a drag of the flash's slider flashes at once, every half second, and for the value it stops at; a new sentence's flash takes the place of one that waits, and Stop's goes before it (`FlashSample`) | the same |
 | U586 | a slider with an empty unit shows its number alone, `倍` stands after the number (`SettingsValueRule`) | the same |
 | U373 | a sentence from `status.txt` carries `（N 分前）` from 120 s, and a card, a notice, the typing line, a Stop line and a not-delivered line carry none (`StatusLineRule`) | the same |
 | U462 | an unread or preparing Answer cannot hide a delivery failure | `HIGRulesTests.swift` |
