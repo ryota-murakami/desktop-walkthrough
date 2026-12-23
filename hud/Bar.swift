@@ -1289,7 +1289,6 @@ extension HUD {
     /// The book button: bring the explainer forward when it is open on another desktop or another
     /// window covers it (the button is then not lit, see {@link Explainer.isInSight}), otherwise show or hide it.
     @objc func toggleExplainer() {
-        explainer.isAside = false
         if settings.isOn("explain.visible"), explainer.isOnAnotherSpace || explainer.isCovered {
             explainer.bringToFront()
         } else {

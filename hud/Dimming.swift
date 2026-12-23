@@ -49,6 +49,10 @@ final class Dimming {
                 && $0.isOnActiveSpace && $0.frame.contains(point)
         }
     }
+    /// The app in front when the screen had gone dark around a page.
+    private var darkSince: pid_t?
+    /// The app in front now. The acting check answers for itself.
+    var frontApp: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     /// The Explainer. Its clicks and scrolls mean that the user reads something else, unless its page is explained.
     weak var explainer: NSWindow?
 
@@ -162,11 +166,15 @@ final class Dimming {
         }
     }
 
-    /// Another app came to the front, without a click too (⌘Tab): the user turned to it from the page. Only once the
-    /// screen is fully dark: a user who comes back to the page's Space gets that Space's app in front at the same moment.
-    /// Called by {@link HUD.anotherAppActivated}.
-    func anotherAppActivated() {
-        if tracker.explanation?.isPage == true, opacity == 1 { userEnded(tracker.end()) }
+    /// Notice that the user turned from the page to another app without a click (⌘Tab).
+    ///
+    /// Why it exists: the app they use now would stay dark. A question written in the Mirror gives the keyboard back to the
+    /// app from before, which is no other one; and who comes back to the page's Space gets that Space's app in front at
+    /// the same moment, so the app counts from when the screen is fully dark. Called by {@link HUD.updateDimming}.
+    func followFrontApp() {
+        guard tracker.explanation?.isPage == true, goal == 1, opacity == 1 else { darkSince = nil; return }
+        guard let app = frontApp(), app != ProcessInfo.processInfo.processIdentifier else { return }
+        if let darkSince, darkSince != app { userEnded(tracker.end()) } else { darkSince = app }
     }
 
     /// Fade out at once, without waiting for the next refresh tick.
@@ -229,6 +237,7 @@ extension HUD {
             dimming.hide()
             return
         }
+        dimming.followFrontApp()
         let next = dimming.tracker.newest(of: DimmingRule.explanations(card: askInSight ? (askID, askAnchor) : nil,
                                                                        note: explainedNote(), page: explainedPage(), on: screen.frame))
         // The windows are read only while they can change something

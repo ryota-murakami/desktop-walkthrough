@@ -290,6 +290,9 @@ extension ActingCheck {
         let editor = DimmingWindow(number: 700_011, frame: NSRect(x: area.minX + 10, y: area.minY + 10, width: 300, height: 300))
         let inEditor = NSPoint(x: editor.frame.midX, y: editor.frame.midY)
         let real = (dimming.windows, dimming.landsOnHUD, hud.secondsSinceInput, explainer.overlappingWindows, panel.frame)
+        let realFrontApp = dimming.frontApp
+        var front: pid_t = 70_001
+        dimming.frontApp = { front }
         dimming.windows = { [DimmingWindow(number: panel.windowNumber, frame: panel.frame, isExplainer: true), editor] }
         dimming.landsOnHUD = { _ in false }
         hud.secondsSinceInput = { 60 }
@@ -321,6 +324,7 @@ extension ActingCheck {
             try? FileManager.default.removeItem(atPath: askPath)
             cover.close()
             (dimming.windows, dimming.landsOnHUD, hud.secondsSinceInput, explainer.overlappingWindows, _) = real
+            dimming.frontApp = realFrontApp
             try? "{\"current\":0,\"pages\":[]}".write(toFile: explainIndexPath, atomically: true, encoding: .utf8)
             explainer.place(real.4)
             _ = dimmingShows()
@@ -368,7 +372,8 @@ extension ActingCheck {
 
         // Value: protects=a user who reads the page clicks and scrolls in it without lighting the screen, and one who turns to
         //   an app gets the light, also with ⌘Tab; fails_when=a click in the page sends the card behind it and takes Dimming
-        //   along, or the switch to an app leaves its window dark; seam=the monitors' handler and the panel's own click;
+        //   along, the switch to an app leaves its window dark, or a question written in the Mirror lights the screen when the
+        //   keyboard goes back; seam=the monitors' handler, the panel's own click, the app in front named by the check;
         //   no_claim=real clicks and keys (the VM)
         report.test("W331", "a click in the lit page keeps the screen dark, and turning to an app lights it") { expect in
             // Arrange
@@ -388,8 +393,14 @@ extension ActingCheck {
             let clicked = dimmingShows()
             pageCard("page-3")
             let next = dimmingShows()
-            hud.anotherAppActivated()
-            expect.equal([clicked, next, dimmingShows()], [false, true, false], "Dimming after a click in the editor, with the next card, after ⌘Tab")
+            hud.refresh()
+            front = getpid()
+            hud.refresh()
+            front = 70_001
+            let back = dimmingShows()
+            front = 70_002
+            expect.equal([clicked, next, back, dimmingShows()], [false, true, true, false],
+                         "Dimming after a click in the editor, with the next card, after a question in the Mirror, after ⌘Tab")
             hud.askPanel.setFrameOrigin(place.origin)
             hud.resetAskPosition()
         }
@@ -403,7 +414,7 @@ extension ActingCheck {
             // Arrange
             var idle = 0.3
             hud.secondsSinceInput = { idle }
-            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
             coverPage()
             // Act and assert
             pageCard("page-4")
@@ -412,7 +423,7 @@ extension ActingCheck {
             idle = 2.5
             hud.refresh()
             expect.equal([typing, pageComes()], [false, true], "in front while the user types, 2.5 s after the last key")
-            expect.equal([NSApp.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == front], [false, true], "the HUD active, the same app in front")
+            expect.equal([NSApp.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == inFront], [false, true], "the HUD active, the same app in front")
             coverPage()
             hud.refresh()
             expect.equal(pageComes(), false, "covered again during the same card")
@@ -434,8 +445,8 @@ extension ActingCheck {
         }
 
         // Value: protects=dw learns when the agent has turned to an app since the page came, so that a card about the app
-        //   does not bring the page over it; fails_when=--back, --hide or a demonstration leaves no file, or a new page, --show
-        //   and the book button leave it there; no_claim=what dw does with it (scripts/dw-check, "shown last")
+        //   does not bring the page over it; fails_when=--back, --hide or a demonstration leaves no file, a new page or --show
+        //   leaves it there, or what the user does with the panel takes it away; no_claim=what dw does with it (scripts/dw-check)
         report.test("W333", "explain/aside says that the agent turned to an app, until the page is shown again") { expect in
             // Arrange
             try? FileManager.default.removeItem(atPath: askPath)
@@ -447,12 +458,14 @@ extension ActingCheck {
             ask("back"); note("--back")
             ask("show"); note("--show")
             ask("hide"); note("--hide")
-            hud.toggleExplainer(); hud.refresh(); note("book button")
+            hud.toggleExplainer(); hud.refresh(); panel.onMouseDown?(); note("the user opens and clicks it")
+            ask("show"); note("--show again")
             Session.busy(true, turnId: "aside"); Session.act(turnId: "aside"); hud.refresh(); note("demonstration")
             explainPage(2); hud.refresh(); note("a page during it")
             Session.endAct(); Session.busy(false); hud.refresh(); note("after it")
             // Assert
-            expect.equal(found, ["page false", "--back true", "--show false", "--hide true", "book button false", "demonstration true",
+            expect.equal(found, ["page false", "--back true", "--show false", "--hide true", "the user opens and clicks it true",
+                                 "--show again false", "demonstration true",
                                  "a page during it false", "after it false"], "explain/aside")
         }
 

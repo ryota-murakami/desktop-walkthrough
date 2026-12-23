@@ -380,7 +380,6 @@ extension HUD {
     /// pointer decides again. Called by {@link HUD.copyActivationWatcher}; the preview check calls it
     /// itself (W36).
     func anotherAppActivated() {
-        dimming.anotherAppActivated()
         for selection in pageSelections { selection.anotherAppActivated() }
     }
 
@@ -556,8 +555,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// `current` of the last index read: a change means `dw explain` added a page.
     private(set) var announced = 0
     /// True while the agent has turned to an app since the page came: after `dw explain --back` or `--hide`, and from the
-    /// start of a demonstration ({@link HUD.applyActivity}). A new page, `--show`, and the user's press on the book button
-    /// or the page end it. `dw` reads the file: a reading card that comes meanwhile is not for the page (issue 243).
+    /// start of a demonstration ({@link HUD.applyActivity}). A new page and `--show` end it; what the user does with the
+    /// panel says nothing about the agent's next card. `dw` reads the file: a reading card that comes meanwhile is not for
+    /// the page (issue 243).
     var isAside = exists(explainAsidePath) {
         didSet {
             guard isAside != oldValue else { return }

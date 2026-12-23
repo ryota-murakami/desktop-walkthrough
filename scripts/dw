@@ -6387,8 +6387,8 @@ newest_page() {
 
 # True when a reading card opened now is for the explainer's page: the page is what the agent showed last, and the agent
 # has not turned to an app since. The HUD keeps explain/aside for that (Explainer.isAside): there from dw explain --back
-# or --hide and from the start of a demonstration, gone with a new page, dw explain --show and the user's own press on the
-# book button or the page. Called by cmd_ask and by cmd_note
+# or --hide and from the start of a demonstration, gone with a new page and dw explain --show. Called by cmd_ask and by
+# cmd_note
 card_is_for_page() { # [what shown_last said]
   local shown="${1-$(shown_last)}"
   [ "${shown%.md}" != "$shown" ] && [ ! -e "$EXPLAIN/aside" ] || return 1

@@ -888,10 +888,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         keyCast.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         if !loadBeforeMirror { explainer.attach() }
         // A click in the explainer puts it over the prompt card too
-        explainer.panel.onMouseDown = { [weak self] in
-            self?.explainer.isAside = false
-            self?.tuckAsk()
-        }
+        explainer.panel.onMouseDown = { [weak self] in self?.tuckAsk() }
         notePopup.attach()
         for (key, code) in zip(enterNext.keys, [kVK_Return, kVK_ANSI_KeypadEnter]) { key.onPress = { [weak self] in self?.enterPressed(code) } }
         dimming.clock = { [unowned self] in self.actingClock() }
