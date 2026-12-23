@@ -404,20 +404,20 @@ extension HUD {
         return announced
     }
 
-    /// Bring the Explainer in front for a reading card that is for its page, once a card.
+    /// Bring the Explainer in front for a reading card that is for its page, once a card. The page is lit from then on.
     ///
     /// Why it exists: while the agent prepares the user turns to something else, and then the card alone showed up over
     /// that, with the page it asks to read behind (issue 243). No app moves, and the keyboard, the pointer and the Space
     /// stay the user's. It waits while the page is on another desktop, while the HUD is hidden, and until the user's hands
-    /// have rested for two seconds: a page over the text they write would come too soon. A page they closed stays closed,
-    /// and one they cover again for the same card stays behind. Called by {@link HUD.refresh} right after {@link HUD.updateAsk}.
+    /// have rested for two seconds: a page over the text they write, or the dark over it, would come too soon. Between two
+    /// pages the screen is dark already, and nothing waits. A page they closed stays closed, and one they cover again for
+    /// the same card stays behind. Called by {@link HUD.refresh} right after {@link HUD.updateAsk}.
     func bringPageForCard() {
         guard askIsForPage, !askID.isEmpty, askPageCameFor != askID, !askPutAway, !hudHidden, !explainer.isAside,
               explainer.panel.isVisible, explainer.panel.isOnActiveSpace else { return }
-        if explainer.isCovered {
-            guard secondsSinceInput() >= 2 else { return }
-            explainer.bringToFront()
-        }
+        let isCovered = explainer.isCovered
+        guard secondsSinceInput() >= 2 || (!isCovered && dimming.showsPage) else { return }
+        if isCovered { explainer.bringToFront() }
         askPageCameFor = askID
     }
 

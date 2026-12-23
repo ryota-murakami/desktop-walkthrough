@@ -400,9 +400,17 @@ extension ActingCheck {
             front = 70_001
             let back = dimmingShows()
             front = 70_002
+            hud.refresh()
             expect.equal([clicked, next, back, dimmingShows()], [false, true, true, false],
                          "Dimming after a click in the editor, with the next card, after a question in the Mirror, after ⌘Tab")
+            front = 70_001
+            // A card the user keeps at the edge of the screen: a strip of it shows while they read
             hud.askPanel.setFrameOrigin(place.origin)
+            try? "\(screen.frame.maxX - 20),\(area.minY + 10)".write(toFile: askPositionPath, atomically: true, encoding: .utf8)
+            hud.askPlacedOrigin = nil
+            pageCard("page-parked")
+            hud.refresh()
+            expect.equal([hud.askParked, hud.askInSight, dimmingShows()], [true, false, true], "parked, shown in full, Dimming")
             hud.resetAskPosition()
         }
 
@@ -416,6 +424,17 @@ extension ActingCheck {
             var idle = 0.3
             hud.secondsSinceInput = { idle }
             let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            try? FileManager.default.removeItem(atPath: askPath)
+            hud.refresh()
+            clock.now += 2
+            _ = dimmingShows()
+            pageCard("page-beside")
+            let darkWhileTyping = dimmingShows()
+            idle = 2.5
+            expect.equal([darkWhileTyping, dimmingShows()], [false, true], "a page in sight beside the app: dark while the user types there, 2.5 s after")
+            idle = 0.3
+            pageCard("page-beside-2")
+            expect.equal(dimmingShows(), true, "the next card while the page is lit waits for nothing")
             coverPage()
             // Act and assert
             pageCard("page-4")
@@ -457,15 +476,17 @@ extension ActingCheck {
             // Act
             hud.refresh(); note("page")
             ask("back"); note("--back")
+            // The page of dw explain <file> --back is listed one refresh after the request
+            explainPage(2); hud.refresh(); note("its page")
             ask("show"); note("--show")
             ask("hide"); note("--hide")
             hud.toggleExplainer(); hud.refresh(); panel.onMouseDown?(); note("the user opens and clicks it")
             ask("show"); note("--show again")
             Session.busy(true, turnId: "aside"); Session.act(turnId: "aside"); hud.refresh(); note("demonstration")
-            explainPage(2); hud.refresh(); note("a page during it")
+            explainPage(3); hud.refresh(); note("a page during it")
             Session.endAct(); Session.busy(false); hud.refresh(); note("after it")
             // Assert
-            expect.equal(found, ["page false", "--back true", "--show false", "--hide true", "the user opens and clicks it true",
+            expect.equal(found, ["page false", "--back true", "its page true", "--show false", "--hide true", "the user opens and clicks it true",
                                  "--show again false", "demonstration true",
                                  "a page during it false", "after it false"], "explain/aside")
         }
@@ -482,15 +503,15 @@ extension ActingCheck {
             // Act
             hud.answerAsk("ok"); look()
             clock.now += 1; look()
-            explainPage(3); look()
+            explainPage(4); look()
             clock.now += 40; look()
             pageCard("page-9"); look()
             // Assert
-            expect.equal([shown] + seen.map { $0 == 1 }, [true, true, true, true, true, true], "dark: the card, 次へ, 1 s later, page 3, 40 s later, its card")
+            expect.equal([shown] + seen.map { $0 == 1 }, [true, true, true, true, true, true], "dark: the card, 次へ, 1 s later, page 4, 40 s later, its card")
             hud.answerAsk("ok"); look()
-            explainPage(3); look()
+            explainPage(4); look()
             clock.now += 40; look()
-            expect.equal(seen.suffix(3).map { $0 == 1 }, [true, true, true], "dark: 次へ, page 3 rewritten in place, 40 s later")
+            expect.equal(seen.suffix(3).map { $0 == 1 }, [true, true, true], "dark: 次へ, page 4 rewritten in place, 40 s later")
             Session.stop(true); hud.refresh(); Session.stop(false)
             expect.equal(dimmingShows(), false, "Dimming after a Stop that was taken back, with no card")
             pageCard("page-10")

@@ -568,6 +568,8 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
     }
     private var indexStamp: Date?
+    /// When `dw explain --back` was last asked for; nil once a page came after it.
+    private var backAskedAt: TimeInterval?
     /// Last seen `.dw-cleared` stamp: detects `--clear` followed by a new page 1 between two ticks.
     private var clearedToken: String?
     /// True while a page load is in flight so queued `codeLink` messages from the replaced page are dropped.
@@ -746,16 +748,18 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // What `dw explain --hide / --show / --back` asked for
         var raise = false, lower = false
         if let request = try? String(contentsOfFile: explainVisibilityRequestPath, encoding: .utf8) {
-            try? FileManager.default.removeItem(atPath: explainVisibilityRequestPath)
             let action = ExplainerVisibilityRule.action(for: request, shown: shown) {
                 guard let page = pages.first(where: { $0.n == shown }) else { return nil }
                 return try? String(contentsOfFile: "\(explainDir)/\(page.file)", encoding: .utf8)
             }
+            // Said before the request goes: dw reads the one, then the other
+            if let action { isAside = action != .show }
+            try? FileManager.default.removeItem(atPath: explainVisibilityRequestPath)
             switch action {
-            case .hide:
-                settings.set("explain.visible", 0)
-                isAside = true
-            case .back: lower = true
+            case .hide: settings.set("explain.visible", 0)
+            case .back:
+                lower = true
+                backAskedAt = ProcessInfo.processInfo.systemUptime
             case .show:
                 settings.set("explain.visible", 1)
                 raise = true
@@ -777,6 +781,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                 arrivals += 1
                 if current > 0 { settings.set("explain.visible", 1) }
                 show(current)
+                // dw explain <file> --back asks first and lists its page a moment later: a tick between the two must not
+                // bring that page in front
+                if let backAskedAt, ProcessInfo.processInfo.systemUptime - backAskedAt < 3 { lower = true }
                 raise = true
             } else if shown == current {
                 // The page on screen was rewritten in place (`dw explain --replace`)
@@ -794,6 +801,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             isAside = true
             sendBehind()
         }
+        if raise { backAskedAt = nil }
         pointer.checkPresence()
     }
 

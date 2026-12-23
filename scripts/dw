@@ -3335,7 +3335,7 @@ cmd_ask() {
     buttons="読んでいます"$'\n'"${about:+Playground$'\n'}$buttons"
     # What the HUD lights around a card that names no place: the page, when the page is what the agent showed last, else
     # the place of the Note on screen (issue 243). With neither nothing is dark, which is said once the card is out
-    if [ -z "$anchor$no_anchor" ]; then
+    if [ -z "$anchor$no_anchor" ] && [ "$text" != --wait ]; then
       if card_is_for_page "$shown"; then for_page=true; elif ! note_names_place "$shown"; then placeless=1; fi
     fi
   fi

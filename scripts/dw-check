@@ -24490,7 +24490,7 @@ mkdir -p "$lit_home/bridge" "$lit_home/explain/pages" "$lit_home/explain/kept"
 printf '%s\n' "$$" > "$lit_home/hud.pid"
 printf '%s\n' "$(date +%s)" > "$lit_home/hud.alive"
 # What the agent showed, as dw and the HUD leave it on file: "page" (dated 12:00), "aside" (the HUD: the agent turned to an
-# app), "back", "hide" and "show" (asked, and not read yet), "off" (the switch), "note" (FILE's fields, dated 12:05),
+# app), "back", "hide" and "show" (asked, and not read yet), "open" (a card that waits), "off" (the switch), "note" (FILE's fields, dated 12:05),
 # "older" (a kept Note of 11:00) and "kept" (one 5 ms after the page). Each word on its own
 lit_shows() {
   rm -rf "$lit_home/explain/pages" "$lit_home/explain/kept" "$lit_home/explain/note"*.json "$lit_home/explain/aside" \
@@ -24502,6 +24502,7 @@ lit_shows() {
       page) echo '# カートの合計' > "$lit_home/explain/pages/001.md"; touch -t 202612231200 "$lit_home/explain/pages/001.md" ;;
       aside) : > "$lit_home/explain/aside" ;;
       back|hide|show) printf '%s' "$word" > "$lit_home/explain/visibility-request" ;;
+      open) echo '{"id":"open","text":"前のカード","read":true}' > "$lit_home/ask.json" ;;
       off) echo '{"explain.dimming": 0}' > "$lit_home/settings.json" ;;
       note:*) printf '{"id":"n","seq":2,"code":"-",%s}' "${word#note:}" > "$lit_home/explain/note.json"
         echo '{"id":"n"}' > "$lit_home/explain/note-shown.json"; touch -t 202612231205 "$lit_home/explain/note.json" ;;
@@ -24518,11 +24519,11 @@ lit_shows() {
 # whether they name dw explain --show
 lit_card() {
   local pid page
-  DW_HOME="$lit_home" DW_ASK_WAIT=2 scripts/dw "$@" > "$lit_home/card.out" 2>&1 &
+  rm -f "$lit_home/bridge/ask-started"
+  DW_HOME="$lit_home" CLAUDE_CODE_SESSION_ID=lit-session DW_ASK_WAIT=8 scripts/dw "$@" > "$lit_home/card.out" 2>&1 &
   pid=$!
-  for _ in $(seq 1 150); do [ -s "$lit_home/ask-waiter" ] && [ -s "$lit_home/ask.json" ] && break; sleep 0.02; done
-  # The line comes right after the card
-  for _ in $(seq 1 25); do grep -q 'nothing is dark' "$lit_home/card.out" && break; sleep 0.02; done
+  # dw notes for the Bridge that the wait began, once the card is out and the line is said
+  for _ in $(seq 1 300); do [ -s "$lit_home/bridge/ask-started" ] && break; sleep 0.02; done
   page=$(jq -c '[.page, .anchor]' "$lit_home/ask.json" 2>/dev/null)
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   printf '%s %s %s' "$page" "$(grep -c 'nothing is dark around this card' "$lit_home/card.out")" "$(grep -c 'explain --show' "$lit_home/card.out")"
@@ -24553,6 +24554,7 @@ page aside show|wait-user --read 読んでください|[true,null] 0 0
 page note:"anchor":null|wait-user --read 読んでください|[null,null] 1 0
 page kept|wait-user --read 読んでください|[null,null] 0 0
 page note:"anchor":null,"noAnchor":true|wait-user --read 読んでください|[null,null] 0 0
+page aside open|wait-user --wait --read|[null,null] 0 0
 page|wait-user --read 読んでください --no-anchor|[null,null] 0 0
 page|wait-user --read 読んでください --anchor 1,2,3,4|[null,[1,2,3,4]] 0 0
 page|ask 続けますか|[null,null] 0 0

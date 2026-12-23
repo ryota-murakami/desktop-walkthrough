@@ -757,11 +757,13 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var askAnchor: NSRect?
     /// True while the open reading card is for the Explainer's page (`"page": true` in ask.json).
     var askIsForPage = false
-    /// The card whose page the HUD has brought in front, or found there: once a card ({@link HUD.bringPageForCard}).
+    /// The card whose page the HUD has brought in front, or found there: once a card ({@link HUD.bringPageForCard}). The
+    /// page is lit from then on.
     var askPageCameFor = ""
-    /// Seconds since the user last pressed a key, clicked, dragged or scrolled, in any app. The acting check answers for itself.
+    /// Seconds since the user last pressed a key, clicked, dragged or scrolled, in any app; 0 while a button is held. The
+    /// acting check answers for itself.
     var secondsSinceInput: () -> TimeInterval = {
-        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]
+        NSEvent.pressedMouseButtons != 0 ? 0 : [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .scrollWheel]
             .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
     }
     /// Enter as a press on 次へ.

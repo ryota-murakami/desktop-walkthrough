@@ -35,6 +35,8 @@ final class Dimming {
     private var lastStep: TimeInterval?
     private var monitors: [Any] = []
     var isListening: Bool { !monitors.isEmpty }
+    /// The screen is dark around a page.
+    var showsPage: Bool { goal == 1 && tracker.explanation?.isPage == true }
     /// Ordinary windows of other apps and the Explainer's, front to back; nil when the window server gave no list. The
     /// acting check puts its own list here.
     lazy var windows: () -> [DimmingWindow]? = { [weak self] in Dimming.readWindows(explainer: self?.explainer) }
@@ -51,6 +53,8 @@ final class Dimming {
     }
     /// The app in front when the screen had gone dark around a page.
     private var darkSince: pid_t?
+    /// True once a look found another app in front.
+    private var sawAnotherApp = false
     /// The app in front now. The acting check answers for itself.
     var frontApp: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     /// The Explainer. Its clicks and scrolls mean that the user reads something else, unless its page is explained.
@@ -172,12 +176,21 @@ final class Dimming {
     /// Notice that the user turned from the page to another app without a click (⌘Tab).
     ///
     /// Why it exists: the app they use now would stay dark. A question written in the Mirror gives the keyboard back to the
-    /// app from before, which is no other one; and who comes back to the page's Space gets that Space's app in front at
-    /// the same moment, so the app counts from when the screen is fully dark. Called by {@link HUD.updateDimming}.
+    /// app from before, which is no other one. A change of the Space brings another app in front too, a moment before or
+    /// after the window server names the new Space: so the app counts from when the screen is fully dark, and another one
+    /// at the second look, with the page still on the Space. Called by {@link HUD.updateDimming} on every refresh tick.
     func followFrontApp() {
-        guard tracker.explanation?.isPage == true, goal == 1, opacity == 1 else { darkSince = nil; return }
+        guard tracker.explanation?.isPage == true, goal == 1, opacity == 1, explainer?.isOnActiveSpace == true else {
+            (darkSince, sawAnotherApp) = (nil, false)
+            return
+        }
         guard let app = frontApp(), app != ProcessInfo.processInfo.processIdentifier else { return }
-        if let darkSince, darkSince != app { userEnded(tracker.end()) } else { darkSince = app }
+        guard let darkSince, darkSince != app else {
+            (darkSince, sawAnotherApp) = (app, false)
+            return
+        }
+        if sawAnotherApp { userEnded(tracker.end()) }
+        sawAnotherApp = true
     }
 
     /// Fade out at once, without waiting for the next refresh tick.
@@ -271,9 +284,9 @@ extension HUD {
         return notePopup.explained
     }
 
-    /// The page that is explained and the Explainer's frame, for {@link HUD.updateDimming}: while its card is open, and
-    /// while the next page takes its place ({@link DimmingPage}). A click in the page sends the card behind it
-    /// ({@link HUD.tuckAsk}): the user goes on reading then.
+    /// The page that is explained and the Explainer's frame, for {@link HUD.updateDimming}: once the page came for its card
+    /// ({@link HUD.bringPageForCard}), and while the next page takes its place ({@link DimmingPage}). The user goes on
+    /// reading behind a card that a click in the page sent back ({@link HUD.tuckAsk}) or that waits as a strip at the edge.
     private func explainedPage() -> (id: String, anchor: NSRect?)? {
         let panel = explainer.panel
         // The agent turned to an app, the user stopped it, or closed the page once the card was answered: the next card
@@ -284,7 +297,8 @@ extension HUD {
         }
         guard let card = dimming.page.look(card: askID.isEmpty ? nil : askID, isForPage: askIsForPage, arrivals: explainer.arrivals,
                                            stepRuns: preparedStepIsActing, now: actingClock()),
-              askID.isEmpty || askInSight || askTucked, panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace else { return nil }
+              askID.isEmpty || (askPageCameFor == askID && askPanel.isVisible && askPanel.isOnActiveSpace),
+              panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace else { return nil }
         return (card, panel.frame)
     }
 
