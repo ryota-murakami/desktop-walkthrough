@@ -36,9 +36,14 @@ final class Dimming {
     var windows: () -> [DimmingWindow]? = Dimming.readWindows
     /// The acting UI's clock ({@link HUD.actingClock}), which the acting check steps by hand.
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    /// Whether a click at a point of the screen lands on a window of the HUD. The acting check answers for itself.
+    /// Whether a click at a point of the screen lands on a surface of the HUD that floats over the apps. The Explainer is
+    /// none while it stacks with their windows. (`NSWindow.windowNumber(at:)` answered 0 for the card in some runs.)
+    /// The acting check answers for itself.
     var landsOnHUD: (NSPoint) -> Bool = { point in
-        NSApp.window(withWindowNumber: NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)) != nil
+        NSApp.windows.contains {
+            $0.isVisible && $0.alphaValue > 0 && !$0.ignoresMouseEvents && $0.level.rawValue > NSWindow.Level.normal.rawValue
+                && $0.isOnActiveSpace && $0.frame.contains(point)
+        }
     }
     /// The panel whose clicks and scrolls mean that the user reads something else (the Explainer).
     weak var otherSurface: NSWindow?
