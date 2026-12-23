@@ -7905,8 +7905,9 @@ else
   fail "dw press and dw ad press: $pressed | $window_press | $ad_press"
 fi
 
-# Runs dw press COMBO --in TARGET with agent-desktop answering each press with the next line of ANSWERS. WHILE is what
-# happens while dw has the page read between two presses: typing, stop, another (window takes the focus) or nothing.
+# Runs dw press COMBO --in TARGET with agent-desktop answering each press with the next line of ANSWERS. The keyboard is
+# in the Chrome window w-42. WHILE is what happens while dw has the page read between two presses: typing, stop, another
+# (app takes the focus), sibling (another window of Chrome takes it) or nothing.
 # Leaves "<exit status> <calls of agent-desktop> <keys shown> <what it printed>" in $answered
 press_answered() { # ANSWERS WHILE COMBO TARGET
   rm -f "$scratch/keys" "$DW_HOME/typing" "$DW_HOME/bridge/stop" "$DW_HOME/keycast" "$scratch/press-elsewhere"
@@ -7916,9 +7917,14 @@ press_answered() { # ANSWERS WHILE COMBO TARGET
       source "$1"
       hud_alive() { return 0; }
       gate() { :; }; note_owner() { :; }; ensure_hud() { :; }
-      is_focused() { [ ! -e "$DW_CHECK_SCRATCH/press-elsewhere" ]; }
-      focused_brief() { echo "w-9 TextEdit"; }
       ad() {
+        if [ "$1" = list-windows ]; then
+          case "$(cat "$DW_CHECK_SCRATCH/press-elsewhere" 2>/dev/null)" in
+            another) set -- w-9 TextEdit ;; sibling) set -- w-43 "Google Chrome" ;; *) set -- w-42 "Google Chrome" ;;
+          esac
+          printf "{\"data\":[{\"id\":\"%s\",\"app_name\":\"%s\",\"is_focused\":true,\"visible\":true,\"bounds\":{\"height\":800}}]}\n" "$@"
+          return 0
+        fi
         printf "ad %s\n" "$*" >> "$DW_CHECK_KEYS"
         case "$1" in
           press)
@@ -7928,7 +7934,7 @@ press_answered() { # ANSWERS WHILE COMBO TARGET
             case "$DW_CHECK_WHILE" in
               typing) : > "$DW_HOME/typing" ;;
               stop) echo on > "$BRIDGE/stop" ;;
-              another) : > "$DW_CHECK_SCRATCH/press-elsewhere" ;;
+              another|sibling) echo "$DW_CHECK_WHILE" > "$DW_CHECK_SCRATCH/press-elsewhere" ;;
             esac
             # A page that takes long to read: this line is reached only by a read nobody ended
             if [ -n "${DW_CHECK_LONG_READ:-}" ]; then sleep 3; : > "$DW_CHECK_SCRATCH/press-read-whole"; fi ;;
@@ -7963,7 +7969,7 @@ $key_sent" nothing return "Google Chrome"
 woken_app="$answered"
 # Assert
 if [ "$woken_window" = '0 ad press escape --window-id w-42;ad find --window-id w-42 --role button --name dw;ad press escape --window-id w-42; 1 {"ok":true,"error":null}' ] \
-  && [ "$woken_app" = '0 ad press return --app Google Chrome;ad find --app Google Chrome --role button --name dw;ad press return --app Google Chrome; 1 {"ok":true,"error":null}' ]; then
+  && [ "$woken_app" = '0 ad press return --app Google Chrome;ad find --window-id w-42 --role button --name dw;ad press return --window-id w-42; 1 {"ok":true,"error":null}' ]; then
   pass "dw press reads the page once and sends the key again when the browser had no element with the keyboard yet"
 else
   fail "dw press to a browser that has just started: window '$woken_window' / app '$woken_app'"
@@ -7979,7 +7985,7 @@ fi
 press_answered "$no_window_focus
 $no_window_focus" nothing cmd+s w-42
 still_refused="$answered"
-press_answered '{"ok":false,"error":{"code":"ACTION_FAILED","message":"The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent","details":{"check":"process_focus","cause":"background_chord"},"disposition":{"delivery":"not_delivered","retry":"safe"}}}' nothing cmd+s TextEdit
+press_answered '{"ok":false,"error":{"code":"ACTION_FAILED","message":"The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent","details":{"check":"process_focus","cause":"background_chord"},"disposition":{"delivery":"not_delivered","retry":"safe"}}}' nothing cmd+s "Google Chrome"
 not_front="$answered"
 press_answered '{"ok":false,"error":{"code":"TIMEOUT","message":"Key delivery did not finish","disposition":{"delivery":"delivery_uncertain","retry":"unsafe"}}}' nothing return w-42
 uncertain="$answered"
@@ -7993,9 +7999,9 @@ press_answered '{"ok":false,"error":{"code":"AMBIGUOUS_TARGET","message":"Multip
 two_chromes="$answered"
 # Assert
 if [ "$still_refused" = '1 ad press cmd+s --window-id w-42;ad find --window-id w-42 --role button --name dw;ad press cmd+s --window-id w-42; 0 {"ok":false,"error":"ACTION_FAILED"}
-dw: the key did not go out (The named window does not hold keyboard focus; no key was sent). Run dw front w-42, click where the key belongs, then press again' ] \
-  && [ "$not_front" = '1 ad press cmd+s --app TextEdit; 0 {"ok":false,"error":"ACTION_FAILED"}
-dw: the key did not go out (The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent). Run dw front TextEdit, click where the key belongs, then press again' ] \
+dw: the key did not go out (The named window does not hold keyboard focus; no key was sent). Run dw front "w-42", click where the key belongs, then press again' ] \
+  && [ "$not_front" = '1 ad press cmd+s --app Google Chrome; 0 {"ok":false,"error":"ACTION_FAILED"}
+dw: the key did not go out (The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent). Run dw front "Google Chrome", click where the key belongs, then press again' ] \
   && [ "$uncertain" = '1 ad press return --window-id w-42; 1 {"ok":false,"error":"TIMEOUT"}
 dw: the key may have arrived or not (Key delivery did not finish). Look at the window before you press again' ] \
   && [ "$unanswered" = '1 ad press return --window-id w-42; 1 dw: the key may have arrived or not (agent-desktop gave no answer). Look at the window before you press again' ] \
@@ -8009,9 +8015,10 @@ else
 fi
 
 # Value: protects=issue 257: between the two presses the user comes first: typing (75), Stop (130) and another window that took
-#   the focus (1) end dw press, and the key is not sent;
-#   fails_when=the second press trusts the look at the focus from before the read, which takes seconds, and types into the
-#   window the user went to; why_new=dw press sent one key before; seam=as above; no_claim=how long the read takes
+#   the focus (1) end dw press, and the key is not sent, also when it is another window of the app that --in names;
+#   fails_when=the second press trusts the look at the focus from before the read, which takes seconds, or takes any window
+#   of the app for the one the key was meant for, and types into the window the user went to; why_new=dw press sent one key
+#   before; seam=as above; no_claim=how long the read takes
 # Act
 between=""
 for meanwhile in typing stop another; do
@@ -8019,8 +8026,11 @@ for meanwhile in typing stop another; do
 $key_sent" "$meanwhile" escape w-42
   between="$between$meanwhile ${answered%% *} $(grep -c '^ad press' "$scratch/keys"); "
 done
+press_answered "$no_app_focus
+$key_sent" sibling return "Google Chrome"
+between="$between$answered"
 # Assert
-if [ "$between" = "typing 75 1; stop 130 1; another 1 1; " ]; then
+if [ "$between" = "typing 75 1; stop 130 1; another 1 1; 1 ad press return --app Google Chrome;ad find --window-id w-42 --role button --name dw; 0 dw: refused: w-42 is not focused (focused: w-43 Google Chrome). Run: dw front w-42" ]; then
   pass "dw press sends no second key after the user typed, pressed Stop or went to another window meanwhile"
 else
   fail "dw press between its two tries (what happened, exit status, presses): $between"
