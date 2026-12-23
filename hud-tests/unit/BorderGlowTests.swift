@@ -1,4 +1,4 @@
-// Unit tests of hud/BorderGlow.swift (U11 to U17, U22 to U25, U230 to U231): the border's line, its glow, its rounded
+// Unit tests of hud/BorderGlow.swift (U11 to U17, U22 to U25, U230 to U231, U580 to U583): the border's line, its glow, its rounded
 // outline, the stretchable image (on a Retina screen too), the fade, when the glow is left out, and how
 // wide the line may be. Expected values of the opacity are compared within
 // 0.0005, other decimals within 1e-9 unless a test says otherwise.
@@ -260,5 +260,77 @@ func borderGlowFollowupTests(_ report: TestReport) {
         expect.equal(keylineSecondRow, [0, 0, 0, 153], "second half-point of 1 pt dark keyline")
         expect.equal(justPastKeyline, [0, 0, 0, 0], "pixel at 3.25 pt is completely clear")
         expect.equal(middle, [0, 0, 0, 0], "stretched middle is completely clear")
+    }
+}
+
+/// U580 to U583: the setting `border.glowStrength` and the border as a sample (issue 246).
+func borderStrengthTests(_ report: TestReport) {
+    /// Opacity bytes of the image's middle column at these points from the screen's edge.
+    func opacities(at points: [Int], lineWidth: Double, strength: Double) -> [Int] {
+        let side = Int(BorderGlow.side(strength: strength))
+        let bytes = BorderGlow.pixels(scale: 1, lineWidth: lineWidth, glow: true, strength: strength)
+        return points.map { Int(bytes[($0 * side + side / 2) * 4 + 3]) }
+    }
+
+    // Value: protects=the owner's look today is the slider's lowest value: at 1 the setting adds nothing, and a value
+    //   below 1 is no weaker;
+    //   fails_when=the setting changes a pixel at 1, or its image gets another size there;
+    //   no_claim=the measured glow itself (U11 to U16)
+    report.test("U580", "at a strength of 1 the border's light is the measured one, and no value is weaker") { expect in
+        let plain = BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true)
+        expect.equal(BorderGlow.side(strength: 1), 129, "side of the image at 1, in points")
+        expect.equal(BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true, strength: 1) == plain, true, "the image at 1 is the image without the setting")
+        expect.equal(BorderGlow.pixels(scale: 2, lineWidth: 2, glow: true, strength: 0) == plain, true, "the image at 0 is the image at 1")
+        expect.equal(opacities(at: [0, 1, 4, 16, 32], lineWidth: 2, strength: 1), [255, 255, 48, 22, 5], "opacity at 0, 1, 4, 16 and 32 pt")
+    }
+
+    // Value: protects=each half step is brighter and reaches further in, and the line stays the brightest part, as wide as
+    //   it was chosen;
+    //   fails_when=a step is no brighter somewhere, the light beside the line reaches the line's own opacity (the line looks
+    //   wider), or 60 pt in is covered so far that text cannot be read;
+    //   no_claim=how it looks on a screen (the VM's pictures)
+    report.test("U581", "each step of the light's strength is brighter from 4 to 48 points in, and the line keeps its width") { expect in
+        let steps = [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map { opacities(at: [4, 16, 32, 48], lineWidth: 2, strength: $0) }
+        for (weaker, stronger) in zip(steps, steps.dropFirst()) {
+            expect.isTrue(zip(weaker, stronger).allSatisfy { $0 < $1 }, found: "opacity at 4, 16, 32 and 48 pt: \(weaker), then \(stronger)", expected: "each one higher")
+        }
+        let strongest = opacities(at: [1, 2, 60], lineWidth: 2, strength: 5)
+        expect.equal(strongest[0], 255, "the line's second point at 5")
+        expect.isTrue(strongest[1] < 200, found: "opacity just inside the line at 5: \(strongest[1])", expected: "below 200, so that the line stands out")
+        expect.isTrue((30...51).contains(strongest[2]), found: "opacity 60 pt in at 5: \(strongest[2])", expected: "30 to 51: seen, and at most a fifth over the text")
+    }
+
+    // Value: protects=the one stretched point covers the whole screen, so any colour in it tints everything the user reads;
+    //   fails_when=the image's caps do not grow with the light's reach;
+    //   no_claim=the layer's own stretching (W355)
+    report.test("U582", "at every strength, with the widest line too, the middle of the screen and its corners stay clear") { expect in
+        for strength in [1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5] {
+            for scale in [1, 2] {
+                let side = Int(BorderGlow.side(strength: strength)) * scale
+                let bytes = BorderGlow.pixels(scale: scale, lineWidth: 8, glow: true, strength: strength)
+                expect.equal(Int(bytes[(side / 2 * side + side / 2) * 4 + 3]), 0, "opacity of the stretched point at \(strength), scale \(scale)")
+                expect.equal(Int(bytes[3]), 0, "opacity outside the rounded corner at \(strength), scale \(scale)")
+            }
+        }
+        expect.equal([1.0, 3, 5].map { BorderGlow.cap(strength: $0) }, [64, 93, 138], "points never stretched at 1, 3 and 5")
+    }
+
+    // Value: protects=the sample is there while the slider is held, however long, for 2 s after, and for 2 s after a key;
+    //   fails_when=it goes under a pointer that rests, stays for good, or a later press somewhere else holds it;
+    //   no_claim=the real button and the window (W352)
+    report.test("U583", "the border's sample stays while the slider is held and 2 seconds after, and a later press does not hold it") { expect in
+        let held = BorderSample.moved(at: 10, buttonDown: true)
+        let rested = held.stepped(at: 40, buttonDown: true)
+        let released = rested.stepped(at: 41, buttonDown: false)
+        expect.equal([held, rested, released], [.held, .held, .until(43)], "moved, 30 s later still held, let go at 41")
+        expect.equal(released.stepped(at: 42.9, buttonDown: true), .until(43), "1.9 s after, with the button down again elsewhere")
+        expect.equal(released.stepped(at: 43, buttonDown: true), .none, "2 s after")
+        expect.equal(BorderSample.moved(at: 10, buttonDown: false), .until(12), "moved by a key")
+        // Whose border it is: never beside a demonstration or a Stop, and not with the HUD hidden or the switch off
+        let states: [Activity?] = [nil, .waiting, .thinking, .other, .skill, .preparing, .performing, .stopped]
+        expect.equal(states.map { ActingRule.allowsBorderSample(activity: $0, hudHidden: false, settingOn: true) },
+                     [true, true, true, true, true, true, false, false], "allowed in each state")
+        expect.equal([ActingRule.allowsBorderSample(activity: .waiting, hudHidden: true, settingOn: true),
+                      ActingRule.allowsBorderSample(activity: .waiting, hudHidden: false, settingOn: false)], [false, false], "HUD hidden, switch off")
     }
 }

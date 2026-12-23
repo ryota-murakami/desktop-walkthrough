@@ -239,8 +239,10 @@ enum SettingsValueRule {
     }
 
     /// Format a slider value with an optional unit (`"2 pt"`, `"0.5 pt"`, or `"95%"`) without trapping.
+    /// An empty unit gives the number alone (`"3.5"`).
     static func formatSliderValue(_ value: Double, unit: String?) -> String {
         guard let unit else { return formatPercent(value) }
+        guard !unit.isEmpty else { return value.isFinite ? String(format: "%g", value) : "0" }
         guard value.isFinite else { return "0 \(unit)" }
         if value == value.rounded(), let whole = Int(exactly: value) {
             return "\(whole) \(unit)"
@@ -521,6 +523,18 @@ enum ActingRule {
     /// @returns True while the agent has the Mac, the HUD is in sight and the setting is on.
     static func showsBorder(performing: Bool, typing: Bool, hudHidden: Bool, settingOn: Bool) -> Bool {
         handoff(performing: performing, typing: typing) && !hudHidden && settingOn
+    }
+
+    /// True when a slider of the border's settings may show the border as a sample ({@link BorderSample}).
+    ///
+    /// The border says that the agent has the Mac, so a sample never stands beside a demonstration (its end must be
+    /// seen) or beside a Stop, and it goes with the HUD.
+    ///
+    /// @param activity - The session's state; nil before the first refresh.
+    /// @param hudHidden - The user has hidden the HUD with its shortcut.
+    /// @param settingOn - The value of the setting `border.performing`.
+    static func allowsBorderSample(activity: Activity?, hudHidden: Bool, settingOn: Bool) -> Bool {
+        activity != .performing && activity != .stopped && !hudHidden && settingOn
     }
 
     /// True when the plate and its label show on the bar.

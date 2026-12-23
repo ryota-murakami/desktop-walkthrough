@@ -1189,6 +1189,42 @@ func barChangeEffectTests(_ report: TestReport) {
     }
 }
 
+/// U584 to U586: the setting `bar.flashStrength` (issue 247).
+func barFlashStrengthTests(_ report: TestReport) {
+    // Value: protects=a sentence's flash is as strong as today at 1 and three times that at 3, and Stop's never changes;
+    //   fails_when=the setting reaches the mode's flash, or a value outside 1 to 3 is taken as it is;
+    //   no_claim=what the bar draws (W350)
+    report.test("U584", "the flash of a changed sentence follows its strength from 28 to 84 %, and the flash of a changed mode does not") { expect in
+        let sentence = [0, 1, 2, 3, 99].map { BarChangeEffectRule.flashOpacity(.sentence, strength: $0) }
+        for (found, wanted) in zip(sentence, [0.28, 0.28, 0.56, 0.84, 0.84]) { expect.near(found, wanted, within: 1e-9, "a sentence at 0, 1, 2, 3 and 99") }
+        expect.equal([1, 2, 3].map { BarChangeEffectRule.flashOpacity(.mode, strength: $0) }, [0.45, 0.45, 0.45], "a mode at 1, 2 and 3")
+    }
+
+    // Value: protects=a drag shows single flashes, two a second at most, and the value it ends on is always shown;
+    //   fails_when=every step of the slider flashes, or the last value waits for another change;
+    //   no_claim=the clock behind it (W351)
+    report.test("U585", "a drag of the flash's slider flashes at once, then every half second, and once more for the value it stops at") { expect in
+        var sample = FlashSample()
+        var flashes: [Double] = []
+        // Act: a value every 0.05 s for a second, then 2 s of rest
+        for tick in 0...60 {
+            let now = 100 + Double(tick) * 0.05
+            if tick <= 20 { sample.isDue = true }
+            if sample.take(at: now) { flashes.append(((now - 100) * 100).rounded() / 100) }
+        }
+        // Assert
+        expect.equal(flashes, [0, 0.5, 1], "seconds at which the bar flashed")
+        sample.isDue = true
+        expect.equal([sample.take(at: 200), sample.take(at: 201)], [true, false], "one more change, then nothing")
+    }
+
+    report.test("U586", "a slider without a unit shows its number alone, and one counted in 倍 shows the unit") { expect in
+        expect.equal([1, 3.5].map { SettingsValueRule.formatSliderValue($0, unit: "") }, ["1", "3.5"], "an empty unit")
+        expect.equal([1, 1.1, 3].map { SettingsValueRule.formatSliderValue($0, unit: "倍") }, ["1 倍", "1.1 倍", "3 倍"], "倍")
+        expect.equal(SettingsValueRule.formatSliderValue(.nan, unit: ""), "0", "no number")
+    }
+}
+
 /// U373: which sentence the bar shows, and the age mark (`StatusLineRule`).
 func statusLineRuleTests(_ report: TestReport) {
     // Value: protects=issue 83, a delivery failure in running mode with an older Answer;

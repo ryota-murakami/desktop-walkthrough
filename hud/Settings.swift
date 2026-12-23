@@ -34,8 +34,10 @@ struct Setting {
     var short: String? = nil
     /// True when the bar or the mirror header already carries a dedicated control for it.
     var hasDirectControl = false
-    /// Unit written after a slider's value, e.g. "pt" (nil: the value is shown as a percentage).
+    /// Unit written after a slider's value, e.g. "pt" (nil: the value is shown as a percentage; empty: the number alone).
     var unit: String? = nil
+    /// Id of the switch this setting belongs to: while that is off, the setting's slider cannot be moved.
+    var requires: String? = nil
     /// Title of a `.choice` setting's last item, under a separator: it turns the option in effect off.
     /// Enabled while an option is in effect or a previous attempt failed ({@link SettingsStore.retryOff}).
     /// Choosing it runs `<id>.off` without storing a new choice.
@@ -111,6 +113,9 @@ final class SettingsStore {
                 kind: .action(button: "リセット", destructive: false), short: "ミラーを初期位置へ"),
         Setting(id: "bar.flash", section: "bar", title: "文字が切り替わったときのフラッシュ", symbol: "sparkles",
                 kind: .toggle, defaultValue: 1, short: "フラッシュ"),
+        // For a sentence alone: the coloured flash of Stop does not follow it (issue 247)
+        Setting(id: "bar.flashStrength", section: "bar", title: "フラッシュの強さ", symbol: "bolt",
+                kind: .slider(min: 1, max: BarChangeEffectRule.strongestFlash, step: 0.1), defaultValue: 1, unit: "倍", requires: "bar.flash"),
         Setting(id: "bar.opacity", section: "bar", title: "背景の不透明度", symbol: "circle.lefthalf.filled",
                 kind: .slider(min: 0.2, max: 1, step: 0.05), defaultValue: 0.42, short: "バーの不透明度"),
         Setting(id: "bar.shimmer", section: "bar", title: "実演中のラベルを動かす（光とドット）", symbol: "wand.and.stars",
@@ -118,7 +123,9 @@ final class SettingsStore {
         Setting(id: "border.performing", section: "bar", title: "実演中は画面の端を青く光る枠で囲む", symbol: "rectangle.dashed",
                 kind: .toggle, defaultValue: 1, short: "実演中の枠"),
         Setting(id: "border.width", section: "bar", title: "枠の線の太さ", symbol: "lineweight",
-                kind: .slider(min: 0.5, max: BorderGlow.widestLine, step: 0.5), defaultValue: 2, short: "枠の太さ", unit: "pt"),
+                kind: .slider(min: 0.5, max: BorderGlow.widestLine, step: 0.5), defaultValue: 2, short: "枠の太さ", unit: "pt", requires: "border.performing"),
+        Setting(id: "border.glowStrength", section: "bar", title: "光の強さ", symbol: "sun.max",
+                kind: .slider(min: 1, max: BorderGlow.strongest, step: 0.5), defaultValue: 1, unit: "", requires: "border.performing"),
         Setting(id: "bar.menuBarItem", section: "bar", title: "メニューバーに状態アイコンを表示", symbol: "menubar.rectangle",
                 kind: .toggle, defaultValue: 0, short: "メニューバー"),
         Setting(id: "bar.liquidGlass", section: "bar", title: "ステータスバーに Liquid Glass を使う", symbol: "sparkles.rectangle.stack",
