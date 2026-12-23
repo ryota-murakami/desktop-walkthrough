@@ -139,9 +139,13 @@ func leaveFullScreen(window number: Int, pid: pid_t) -> Int32 {
     AXUIElementSetMessagingTimeout(app, 2)
     let frame = { windowsOnScreen().first { $0.number == number }?.frame }
     guard let before = frame() else { return 1 }
-    var value: AnyObject?
-    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-          let window = (value as? [AXUIElement])?.first(where: { axFrame($0).map { stands($0, at: before) } == true }) else { return 1 }
+    func read(_ attribute: String) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(app, attribute as CFString, &value) == .success ? value : nil
+    }
+    // By its frame. For an app that gives another one than the window server: the window that has the focus
+    guard let window = (read(kAXWindowsAttribute) as? [AXUIElement])?.first(where: { axFrame($0).map { stands($0, at: before) } == true })
+        ?? read(kAXFocusedWindowAttribute).map({ $0 as! AXUIElement }) else { return 1 }
     func isFullScreen() -> Bool {
         var state: AnyObject?
         // An app that does not know the attribute has no window in full screen
