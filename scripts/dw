@@ -4329,7 +4329,7 @@ act_screen_seen() {
 
 # One line for each window that shows something else than when the card came: the user looked at another tab or file in
 # it, and the agent's first action would go there. Compared without what a title changes by itself: a count of unread
-# messages, Terminal's program and size, a mark in front, the app's name at the end. A title from before that was an
+# messages, Terminal's program and size, a mark in front, TextEdit's Edited, the app's name at the end. A title from before that was an
 # address or a word for loading says nothing about the page. Fails when a window is closed. Called by arrange_screen
 act_titles() {
   local now
@@ -4338,11 +4338,11 @@ act_titles() {
     # One that is empty has no first part
     def before($end): (. / $end | .[0]) // "";
     # Terminal names the running program after the folder: it ends and changes while the card is open
-    def plain($app): before(" - \($app)") | before(" — \($app)") | (if $app == "Terminal" then before(" — ") else . end)
+    def plain($app): before(" - \($app)") | before(" — \($app)") | before(" — Edited") | (if $app == "Terminal" then before(" — ") else . end)
       | gsub("[(][0-9][0-9,.]*[+]?[)]"; "") | gsub("[0-9]+ ?[×✕] ?[0-9]+"; "")
       | gsub("[0-9]+[+]? (new|unread) (item|message|notification)s?|(新着|未読) ?[0-9]+ ?件"; ""; "i")
-      # A mark in front, and a dash or a bar that stands alone once the count beside it is gone
-      | gsub("^[•●*!✱]+"; "") | gsub("(^|\\s)[-–—|·•●*!✱]+(?=\\s|$)"; " ") | gsub("\\s+"; " ")
+      # A mark in front (unsaved, a spinner), and a dash or a bar that stands alone once the count beside it is gone
+      | gsub("^[^\\p{L}\\p{N}]+"; "") | gsub("(^|\\s)[-–—|·•●*!✱]+(?=\\s|$)"; " ") | gsub("\\s+"; " ")
       | ascii_downcase | ltrimstr(" ") | rtrimstr(" ");
     def loading: test("^(loading|untitled|読み込み中|無題)?[.…]*$");
     def address: test("^([a-z]+://\\S+|(localhost|[\\w-]+([.][\\w-]+)+)(:[0-9]+)?/\\S*|(localhost|[0-9]+([.][0-9]+){3})(:[0-9]+)?)$"; "i");

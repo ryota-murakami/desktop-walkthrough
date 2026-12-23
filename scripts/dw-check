@@ -7196,6 +7196,20 @@ for target in TextEdit w-42; do
   done
 done
 
+# Value: protects=issue 244: a window that has the focus on a desktop the user has left is not in front: a key sent
+#   there would go where nobody looks; fails_when=the focus alone decides; why_new=every window here was in view;
+#   seam=agent-desktop's list as it was in the VM on an empty desktop; no_claim=which desktop is shown
+focus_out_of_view() {
+  ad() { echo '{"data":[{"id":"w-42","app_name":"TextEdit","is_focused":true,"visible":'"$in_view"',"bounds":{"height":500}}]}'; }
+  is_focused w-42
+}
+# Act
+in_view=false; in_dw focus_out_of_view; unseen=$code
+in_view=true; in_dw focus_out_of_view
+# Assert
+if [ "$unseen" = 1 ] && [ "$code" = 0 ]; then pass "a focused window on a desktop the user has left does not count as in front"
+else fail "is_focused: out of view $unseen, in view $code: $out"; fi
+
 # Arrange: the user begins to type during dw front's first call
 # Value (review of /gstack-ship): protects=the agent is told why dw front ended, and what to do before it goes on;
 # fails_when=the line goes, or sends the agent on without the user's message; why_new=the cases above look at the
@@ -9273,6 +9287,8 @@ quiet|Google Chrome||Orders
 quiet|Terminal|acme — pnpm — 80×24|acme — -zsh — 212×61
 told|Terminal|acme — -zsh — 80×24|shop — -zsh — 80×24
 quiet|Code|● Order.php|Order.php
+quiet|Ghostty|✳ Fix the cart|⠂ Fix the cart
+quiet|TextEdit|a.txt|a.txt — Edited
 quiet|Slack|general - Acme - Slack|* general - Acme - 3 new items - Slack
 TITLES
 if [ -z "$titles_wrong" ]; then pass "dw act tells another order or file by the title, and says nothing of a count, a size, an unsaved mark or a page that loaded"
