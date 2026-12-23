@@ -626,7 +626,7 @@ code=$?
 updater=""
 if [ "$code" = 0 ] && [ "$new" != "$old" ] && grep -qF "$new" "$scratch/update.out" && [ -d "$old" ] &&
   [ "$(rows | jq -r '"\(.enabled) \(.installPath)"')" = "true $new" ] && holds_main "$new" && [ "$(checkout_state)" = "$checkout_before" ] &&
-  grep -q "^Its HUD is not built, as a walkthrough's HUD is running: the next dw go builds it" "$scratch/update.out" && ! grep -q '^swiftc ' "$scratch/calls.log"; then
+  grep -q "^No HUD is built beside a walkthrough that runs: the next dw go builds" "$scratch/update.out" && ! grep -q '^swiftc ' "$scratch/calls.log"; then
   pass "plugin-update waits for the raised version and brings it into Claude Code's folder, with no git pull and no build beside a walkthrough"
 else
   fail "plugin-update during the raise (exit $code) from $old_version to $new_version: $(cat "$scratch/update.out"); entries: $(rows)"

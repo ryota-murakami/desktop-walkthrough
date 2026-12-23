@@ -93,7 +93,7 @@ changed_files() {
 build_hud() {
   local left=$((limit - SECONDS)) status=124
   if hud_alive; then
-    echo "Its HUD is not built, as a walkthrough's HUD is running: the next dw go builds it (about 30 s)."
+    echo "No HUD is built beside a walkthrough that runs: the next dw go builds this version's when it is not there yet (about 30 s)."
     return
   fi
   if [ "$left" -gt 0 ]; then

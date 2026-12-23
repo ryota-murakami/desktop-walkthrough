@@ -23402,7 +23402,7 @@ dw-bench: not run: a walkthrough's HUD runs (pid $$): end it first (scripts/dw e
   fi
 fi
 
-# Value: protects=issue 205: dw-bench's HUD ($DW_HOME/bin/StatusHUD, a process named StatusHUD) holds the bench's lock
+# Value: protects=issue 205: dw-bench's HUD (a process named StatusHUD) holds the bench's lock
 #   with it, and a GUI check started then stops for the lock as beside any holder (the lock's wait at 0 s):
 #   hud-preview-pointer-check and hud-mirror-pointer-check with 3 and N5, hud-typing-bench with 3 ("not measured") and
 #   dw-bench with 2 ("not run"), each naming dw-bench; a StatusHUD process that holds no lock (as a HUD a killed check
