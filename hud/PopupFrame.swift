@@ -11,7 +11,7 @@ enum PopupSide { case above, below, right, left }
 /// to that room; and never off the screen.
 ///
 /// Why it exists: the settings card always opened above the bar, so with the bar at the top of the
-/// screen it opened outside it. Used by the settings card, the note popup and a code preview that
+/// screen it opened outside it. Used by the Settings card, the Note and a code preview that
 /// lies over the explainer ({@link codePreviewFrame}).
 ///
 /// @param size - The size the popup wants.

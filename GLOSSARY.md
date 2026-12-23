@@ -4,6 +4,8 @@ A skill that lets an agent show its work on the user's Mac: it acts in real apps
 
 ## Language
 
+`_On screen_` is the name the HUD shows the user for the thing. Use that one when you write Japanese to them.
+
 ### Runs
 
 **Session**:
@@ -20,6 +22,7 @@ _Avoid_: PR tour, diff review (nobody approves a file in it)
 
 **Demonstration**:
 The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act`, which then brings the windows it names to the front before the agent acts, and ends with `dw act --end`, an interruption, a wait or the end of the turn.
+_On screen_: 実演
 
 **Prepared step**:
 A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the reading card that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card. On a card the user took to Playground a page still starts; a Note or a Pause waits until the agent has checked the setup.
@@ -41,17 +44,29 @@ Everything the skill shows on screen over the user's apps.
 
 **Status bar**:
 The line that says what the agent is doing right now, with the buttons of the other surfaces.
+_On screen_: ステータスバー, バー
 _Avoid_: toolbar
+
+**Flash**:
+The short light of the whole Status bar when its words change. After a change of state it has that state's colour (red after a stop), and the slider for its strength leaves that one as it is.
+_On screen_: フラッシュ
 
 **Caption**:
 One sentence in an orange frame beside a Demonstration target. A Caption takes no clicks or keys.
 
 **Dimming**:
 The dark layer over the screen while a Prompt card or a Note explains something. Only the thing explained (a place in an app, or the Explainer for a card about its page), the card, the Note with its Code preview, the Status bar and a Mirror in use stay lit.
+_On screen_: ほかを暗くする (its switch), 暗さ (its strength)
 _Avoid_: spotlight, overlay
 
 **Explainer**:
 The panel of numbered pages that carry the reasoning.
+_On screen_: 解説パネル (one page: 解説)
+
+**Reading mark**:
+What the user leaves on a block of a page (読んだ) or on a Note (理解した) to say that they read it.
+_On screen_: 読んだ印
+_Avoid_: checkmark, done mark
 
 **Explain button**:
 Explain, beside what the reader selected on an Explainer page: a text, or the nodes and arrows of a diagram under a dragged area. A press asks the agent for a Stacked page about just that.
@@ -67,10 +82,12 @@ _Avoid_: diff panel (the Explainer is the panel), diff viewer
 
 **Note**:
 A short explanation shown beside the thing it explains. A link on a name or file range can show a Code preview. A Note that answers a question stays until the user closes it; the Notes on screen are the rows of one panel, one of them open, the others folded to their headers.
+_On screen_: メモ
 _Avoid_: popup, tooltip, banner
 
 **Stepper**:
 The list at the top of a Note that is one step of a run: the steps explained so far in the order the code runs, the current one highlighted, the planned ones still to come. A press on an earlier step shows that step's text again.
+_On screen_: ステップ (one of its steps)
 _Avoid_: breadcrumb, progress bar, timeline
 
 **Run** (of steps):
@@ -83,6 +100,7 @@ _Avoid_: GitHub link, source link
 
 **Code preview**:
 The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor. A click on the Code link opens it in the first of them. A preview with no code to show says what a click opens.
+_On screen_: コード
 _Avoid_: popup, tooltip, peek, hover card
 
 **Values**:
@@ -91,22 +109,45 @@ _Avoid_: inline comments, fake values, sample data
 
 **Prompt card**:
 The card that asks the user a question, or gives them a few sentences to read, and offers its answers.
+_On screen_: 確認, カード
 _Avoid_: dialog, prompt (alone: that word is the user's message, below)
+
+**Reading card**:
+The Prompt card that waits until the user has read a page or a Note (`dw wait-user --read`). It offers 次へ, 質問, 読んでいます and, while the text explains code, Playground.
+_On screen_: カード
+
+**Delivery line**:
+The words that say that a press or a Prompt is on its way, and then that it arrived. The Status bar shows them for both, the Mirror under each Prompt.
+_On screen_: 送信中…, 届きました
 
 **Mirror**:
 The surface that redraws the Session's conversation the way Claude Code's terminal draws it, and takes the user's Prompts.
+_On screen_: ミラー
 _Avoid_: copy, clone, chat window
 
 **Key display**:
 The keys the agent sends, drawn large in a corner of the screen for a few seconds.
+_On screen_: キー表示
 _Avoid_: keycast (that is the command and the file), key logger (it never reads the user's keyboard)
+
+**Settings card**:
+The card with the HUD's options. The Status bar's button 設定 opens it.
+_On screen_: 設定
+_Avoid_: settings panel, settings window, preferences
+
+**Menu bar item**:
+The icon in the macOS menu bar with the HUD's state and controls in its menu. It is off until the user turns it on in the Settings card.
+_On screen_: 状態アイコン
+_Avoid_: menu bar icon, status item (that is AppKit's name)
 
 **Screen border**:
 The glowing line around the screen while the agent operates the Mac. Without the Acting label and the Stop button it is a sample: the user is moving a slider of its settings.
+_On screen_: 枠 (its glow: 光)
 _Avoid_: frame, green line
 
 **Acting label**:
 The words on the Status bar, beside the stop button, that say the agent is operating the Mac.
+_On screen_: ラベル
 _Avoid_: spinner, shimmer (that is how it is drawn)
 
 **Preparing label**:
@@ -135,7 +176,7 @@ The longest a Debug session may stay paused before something upstream gives up (
 ### Layouts
 
 **Layout**:
-A named arrangement of the HUD's surfaces on the screen, chosen in the settings card's `Layout` section. The names are the owner's and are shown as written.
+A named arrangement of the HUD's surfaces on the screen, chosen in the Settings card's `Layout` section. The names are the owner's and are shown as written.
 _Avoid_: preset, レイアウト; `dw layout` is an older command that puts two app windows side by side, not a Layout
 
 **Default Layout**:
@@ -146,6 +187,7 @@ _Avoid_: top bar, menu bar mode
 
 **Transcript**:
 The Session's conversation as an ordered list of Rows.
+_On screen_: 会話
 
 **Row**:
 One unit of the Transcript as the terminal draws it: a Prompt, a block of the agent's reply, a tool call with its result, a notice.
@@ -160,18 +202,21 @@ _Avoid_: working line, status line (that is the user's own line under the Input 
 
 **Answer**:
 A Prompt, later Prompts in the same exchange and the text the agent writes after reading them, up to the Yield.
+_On screen_: 回答
 
 **Yield**:
 The start of a foreground wait for the user or the end of the turn. This ends the current Answer. Background waits leave it open.
 
 **Answers area**:
 The part of the Mirror between the Transcript and the Input box that keeps the last five Answers.
+_On screen_: 回答欄
 
 **Whole line**:
 The complete text of a Status bar line the user opens when its sentence did not fit.
 
 **Input box**:
 The place in the Mirror where the user writes a Prompt: a text view of the HUD's own at the Mirror's foot, under the conversation, with a row that names its keys and a send button.
+_On screen_: 入力欄
 _Avoid_: message box, text box, prompt box
 
 **Prompt**:
@@ -180,6 +225,7 @@ _Avoid_: message (every Row is a message of some kind)
 
 **Draft**:
 Text in the Input box that has not been sent. It is kept on disk and is there again after a restart of the HUD. While the box has the keyboard, and for 30 s after a Draft lost it, the agent's screen steps wait (`typing`); after that the Mirror's button carries a dot. A Draft restored at a start holds nothing back.
+_On screen_: 書きかけ, 下書き
 _Avoid_: unsent message, pending input (that is a press on its way to the Session)
 
 ### Machinery

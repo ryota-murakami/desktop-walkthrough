@@ -14,7 +14,7 @@ struct FirstLaunchReport {
     let layoutBar: NSRect
     /// Whether the Layout menu offered 解除 for a failed restore before any actions ran.
     let retryOffAtLaunch: Bool
-    /// The Explainer panel's frame.
+    /// The Explainer's frame.
     let explainer: NSRect
     /// The Mirror panel's frame.
     let mirror: NSRect

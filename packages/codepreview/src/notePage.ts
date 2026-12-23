@@ -38,7 +38,7 @@ export type MountedNotePage = {
 
 /**
  * Load explainer/note.html into the DOM of the spec with a Note's data and run its script, as the
- * HUD's Note popup does.
+ * HUD's Note does.
  *
  * Why it exists: the Stepper is drawn by the page's own script from the data `dw note --step`
  * embeds, so the specs need the page with that data. The HUD's side is stood in for: the `dw`

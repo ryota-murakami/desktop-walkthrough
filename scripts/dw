@@ -36,7 +36,7 @@
 #                                  top left). Wait for it before acting. Plain say or the end clears the Caption.
 #   explain <file.md|-> [--title "<title>"] [--replace]
 #                                  show a long explanation (Markdown, ```mermaid diagrams, code) as a page in the
-#                                  HUD's explainer panel; pages are kept, --replace rewrites the newest one. Its last lines
+#                                  HUD's Explainer; pages are kept, --replace rewrites the newest one. Its last lines
 #                                  say what the text misses: code links with no preview or past the end of their file,
 #                                  and names of the repository left as plain inline code, each as the link to write
 #   explain <file.md> --page N     rewrite page N in place (a correction), without moving the reader
@@ -6356,7 +6356,7 @@ explain_page_matches_build() {
     | jq -e --argjson n "$n" --arg expected "$expected" '.n == $n and .buildId == $expected' >/dev/null 2>&1
 }
 
-# Show a long explanation as a page in the HUD's explainer panel. Pages are numbered and kept, so the
+# Show a long explanation as a page in the HUD's Explainer. Pages are numbered and kept, so the
 # user can page back; --replace rewrites the newest page (to fix a diagram) instead of adding one.
 cmd_explain() {
   local code_locals=""

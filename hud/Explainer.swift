@@ -1,4 +1,4 @@
-// Explainer panel of the HUD: explanations too long for the one-line bar (Markdown text, tables,
+// Explainer of the HUD: explanations too long for the one-line bar (Markdown text, tables,
 // diagrams, code). `dw explain <file.md>` writes each one as a page; this panel shows the newest
 // and lets the reader page back through the earlier ones.
 import AppKit

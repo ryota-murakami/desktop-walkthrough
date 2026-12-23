@@ -28,7 +28,7 @@ enum NavigationAnswer {
 
 /// Each case owns one table of the HUD manual.
 enum NavigationSurface: String, CaseIterable {
-    case bar = "Status bar", explainer = "Explainer panel", note = "Note", card = "Prompt card"
+    case bar = "Status bar", explainer = "Explainer", note = "Note", card = "Prompt card"
     case mirror = "Mirror", preview = "Code preview", keys = "Key display", menu = "Menu bar item"
 }
 
@@ -58,7 +58,7 @@ enum NavigationRule {
     static let versionUnconfirmed = "手元のファイルが、リンクのコミットと同じ内容か確認できません"
     static let moreNote = "↓ 続きがあります"
     static let openNote = "メモを開く"
-    /// The Explainer panel's close button: the next move on its last and only page, which have no next page.
+    /// The Explainer's close button: the next move on its last and only page, which have no next page.
     static let closeExplainer = "解説を閉じる"
     /// The same button while a stacked page lies over another: it closes that one.
     static let closeStacked = "重ねたページを閉じる"

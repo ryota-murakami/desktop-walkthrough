@@ -8,7 +8,7 @@ const SKILL_ROOT = resolve(import.meta.dirname, '../../..')
 /** The Code preview's page, which these specs load as the HUD's web view does. */
 export const CODE_PAGE = resolve(SKILL_ROOT, 'explainer/code.html')
 
-/** The Note popup's page template, which `dw note` fills with a Note's data (and its run of steps). */
+/** The Note's page template, which `dw note` fills with a Note's data (and its run of steps). */
 export const NOTE_PAGE = resolve(SKILL_ROOT, 'explainer/note.html')
 
 /** The Explainer's page template: its code links script is the other thing these specs load. */

@@ -13,7 +13,7 @@
 # Usage: scripts/check              exit 0 when every check passed; a missing optional tool is reported and skipped
 #        scripts/check --screen     also run scripts/hud-acting-check and scripts/hud-preview-check: the real HUD
 #                                   on a scratch state folder, made to act and to show code previews (a second
-#                                   status bar, the screen border, an explainer panel and code previews show for
+#                                   status bar, the screen border, the Explainer and code previews show for
 #                                   about three minutes). Exit 3 when everything else passed and one of the two could
 #                                   not look ("not checked": no screen session, no captures allowed, not the user at
 #                                   the screen, no page libraries, or another GUI check on this desktop for 600 s):
@@ -1007,7 +1007,7 @@ if [ "$screen" = 1 ]; then
   - HUD: the preview check"
   fi
 else
-  echo "== HUD acting check and HUD preview check: not run (scripts/check --screen runs both; a second status bar, the screen border, an explainer panel and code previews show for about three minutes)"
+  echo "== HUD acting check and HUD preview check: not run (scripts/check --screen runs both; a second status bar, the screen border, the Explainer and code previews show for about three minutes)"
 fi
 
 if [ -n "$failed" ]; then

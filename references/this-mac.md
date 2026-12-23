@@ -85,8 +85,8 @@ The skill is used on one machine by one person, so what was learned about that m
 
 ## How the user arranges a walkthrough
 
-- With pages: PhpStorm maximized, the explainer panel over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window. A walkthrough that chose no pages does not `$DW stage` and has no explainer panel.
-- When the user chose pages and code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a note popup beside the selection (the bar is too short for it). The long page stays behind and comes forward with the book button. When they chose no pages, the note is the explanation and there is no page.
+- With pages: PhpStorm maximized, the Explainer over its right side and widened to about two thirds of the screen while reading. The panel must not sit on top of the code: it stacks like a window. A walkthrough that chose no pages does not `$DW stage` and has no Explainer.
+- When the user chose pages and code is the thing to read: PhpStorm in front, the lines being explained selected, and the explanation in a Note beside the selection (the bar is too short for it). The long page stays behind and comes forward with the book button. When they chose no pages, the note is the explanation and there is no page.
 - The bar must say what is going on: the stop button only while the walkthrough acts, a state label otherwise. With the blue border around the screen the user keeps their hands off; without it they check mail or chat, also in the middle of a walkthrough.
 - Other apps are used between demonstrations, including Slack and the chat.
 - The status bar directly under the menu bar, across the whole screen and about as high as the menu bar (Default Layout). The prompt card parked at the left edge.

@@ -17,9 +17,9 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 | Surface | It says | You drive it with |
 | --- | --- | --- |
 | Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; the bar shows what they said last, and a stretch of other work needs a `$DW say` of its own |
-| Explainer panel | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` |
+| Explainer | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` |
 | Caption | an orange frame with one sentence beside the target, no buttons | `$DW say --near X,Y,W,H` |
-| Note popup | a few sentences beside the thing they explain | `$DW note` |
+| Note | a few sentences beside the thing they explain | `$DW note` |
 | Prompt card | a question or text to read, with actions and feedback buttons | `$DW ask`, `$DW wait-user` |
 | Key display | the keys you send, large for a few seconds | `$DW press`; `$DW keycast` for a key sent another way |
 | Mirror | the conversation, Answers area and Input box | nothing: the bridge fills it |

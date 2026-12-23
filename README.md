@@ -48,7 +48,7 @@ Real-time terminal redraw with tool calls, spinner and auto-scroll, over a nativ
 
 ### Explainer & debugger-style Values
 
-Numbered Markdown + Mermaid pages with reading checkmarks and inline variable values excluded from copy/selection.
+Numbered Markdown + Mermaid pages with Reading marks and inline variable values excluded from copy/selection.
 
 ![Explainer](docs/images/explainer.png)
 
