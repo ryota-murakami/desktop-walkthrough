@@ -61,17 +61,15 @@ extension HUD {
         if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
         applyBorderImage(to: window, on: screen)
         window.alphaValue = CGFloat(borderOpacity)
-        // Behind the HUD's own surfaces on its level: a strong light would colour an open settings card and 停止
-        if !window.isVisible {
-            let rearmost = NSApp.orderedWindows.last { $0.level == window.level }
-            window.order(.below, relativeTo: rearmost?.windowNumber ?? 0)
-        }
+        // Behind every window of its level, the HUD's own among them: a strong light would colour an open settings card
+        if !window.isVisible { window.order(.below, relativeTo: 0) }
     }
 
     /// Show the border as it now looks, because a slider of its settings moved ({@link BorderSample}).
     ///
-    /// Called by {@link HUD.applySetting}. While the agent acts the border itself takes the new look and nothing else
-    /// happens. Only the border shows: the acting label, 停止 and its shortcut follow the session's state alone.
+    /// The settings card calls it for every move, also one of less than a step: a slider pressed again keeps the sample.
+    /// While the agent acts nothing happens here, and the border itself takes the new look ({@link HUD.applySetting}).
+    /// Only the border shows: the acting label, 停止 and its shortcut follow the session's state alone.
     func sampleBorder() {
         borderSample = .moved(at: actingClock(), buttonDown: NSEvent.pressedMouseButtons & 1 == 1)
         updatePerformingBorder()

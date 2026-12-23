@@ -711,7 +711,10 @@ final class SettingRow: NSView {
     }
 
     @objc private func switchChanged(_ sender: HUDSwitch) { store.set(setting.id, sender.isOn ? 1 : 0) }
-    @objc private func sliderChanged(_ sender: NSSlider) { store.set(setting.id, sender.doubleValue) }
+    @objc private func sliderChanged(_ sender: NSSlider) {
+        store.set(setting.id, sender.doubleValue)
+        store.perform(setting.id)
+    }
     @objc private func actionPressed(_ sender: NSButton) { store.perform(setting.id) }
 
     /// An option was chosen in the pull-down's menu: its index is stored and the setting's action

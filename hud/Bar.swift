@@ -1323,8 +1323,9 @@ extension HUD {
             updateBarGlassView(glass, cornerRadius: barCornerRadius, tintColor: barGlassTintColor(stopped: isStopOn()))
         }
         for case let .flash(seconds) in animations {
-            flashBar(BarChangeEffectRule.flashColor(modeChanged: modeChanged), modeColor: modeColor, base: base, seconds: seconds)
-            flashSample.hasFlashed(at: actingClock())
+            let color = BarChangeEffectRule.flashColor(modeChanged: modeChanged)
+            flashBar(color, modeColor: modeColor, base: base, seconds: seconds)
+            flashSample.hasFlashed(color, at: actingClock())
         }
     }
 

@@ -904,6 +904,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // while the bar is in it
         settings.actions["layout.name"] = { [weak self] in self?.chooseLayout() }
         settings.actions["layout.name.off"] = { [weak self] in self?.turnOffLayout() }
+        for id in ["border.width", "border.glowStrength"] { settings.actions[id] = { [weak self] in self?.sampleBorder() } }
         settings.retryOff["layout.name"] = { [weak self] in self?.layoutRestorePending == true }
         settings.current["layout.name"] = { [weak self] in self?.isInDefaultLayout == true ? 0 : nil }
         NotificationCenter.default.addObserver(forName: SettingsStore.changed, object: settings, queue: .main) { [weak self] note in
@@ -1014,8 +1015,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         switch id {
         case "explain.visible": explainer.updateVisibility()
         case "explain.floating": explainer.applyLevel()
-        case "border.performing": updatePerformingBorder()
-        case "border.width", "border.glowStrength": sampleBorder()
+        case "border.performing", "border.width", "border.glowStrength": updatePerformingBorder()
         case "bar.flashStrength":
             flashSample.isDue = true
             stepFlashSample()

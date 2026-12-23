@@ -163,8 +163,9 @@ final class SettingsStore {
     /// True when `settings.json` existed at load time but did not parse as a JSON object: kept aside
     /// before the first save so the user's values are never silently overwritten with `{"layout.applied": 1}`.
     private(set) var unparseableOnLoad = false
-    /// Handlers of `.action` settings and of `.choice` settings (run when an option is chosen, and under
-    /// `<id>.off` when the item of their `offTitle` is chosen), registered by the HUD at launch.
+    /// Handlers of `.action` settings, of `.slider` settings (run at every move of the slider, also one that stores
+    /// nothing new) and of `.choice` settings (run when an option is chosen, and under `<id>.off` when the item of their
+    /// `offTitle` is chosen), registered by the HUD at launch.
     var actions: [String: () -> Void] = [:]
     /// Which option of a `.choice` setting is in effect now, by setting id; nil when none is.
     ///
@@ -239,7 +240,7 @@ final class SettingsStore {
 
     func toggle(_ id: String) { set(id, isOn(id) ? 0 : 1) }
 
-    /// Run the command behind an `.action` setting, or behind a `.choice` setting once an option was chosen.
+    /// Run the command behind an `.action` setting, a slider that moved, or a `.choice` setting once an option was chosen.
     func perform(_ id: String) { actions[id]?() }
 
     /// Write the values as small, stable JSON (sorted keys, at most three decimals).

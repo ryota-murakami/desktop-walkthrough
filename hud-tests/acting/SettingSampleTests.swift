@@ -80,6 +80,19 @@ extension ActingCheck {
                 expect.equal(hud.lastActivity, .waiting, "\(id): the session's state")
                 expect.equal(Array(spoken[spokenBefore...]), [], "\(id): lines spoken")
             }
+            // Pressed again and moved by less than a step within the two seconds: the setting stays, and so does the sample
+            moveSlider("border.glowStrength", to: 4)
+            clock.now += 1
+            holdButton(true)
+            moveSlider("border.glowStrength", to: 4.1)
+            clock.now += 3
+            spin(0.2)
+            expect.equal([settings.value("border.glowStrength"), hud.borderTarget], [4, 1], "the setting, and border wanted 3 s into the second press")
+            holdButton(false)
+            spin(0.1)
+            clock.now += 2.1
+            reach(within: 1) { self.hud.borderTarget == 0 }
+            finishFade()
             // A key moves the slider without the button
             moveSlider("border.width", to: 2)
             let byKey = hud.borderTarget
@@ -149,11 +162,11 @@ extension ActingCheck {
                 let before = hud.borderTarget
                 on()
                 let ended = reach { self.hud.borderTarget == 0 }
-                settings.set("border.width", 4)
+                moveSlider("border.width", to: 4)
                 let during = hud.borderTarget
                 off()
                 spin(0.4)
-                expect.equal([before, during, hud.borderTarget], [1, 0, 0], "\(name): border wanted before, for a change during it, after")
+                expect.equal([before, during, hud.borderTarget], [1, 0, 0], "\(name): border wanted before, for a move during it, after")
                 expect.equal(ended, true, "\(name): the sample ended")
                 finishFade()
                 settings.set("border.width", 2)
@@ -181,9 +194,10 @@ extension ActingCheck {
             defer { hud.settingsCard.dismiss() }
             guard let card = hud.settingsCard.list?.window else { expect.isTrue(false, found: "no card", expected: "the settings card"); return }
             // Act: a border already on the screen gets the strongest light
-            moveSlider("border.glowStrength", to: 3)
+            moveSlider("border.glowStrength", to: 2)
             finishFade()
             spin(0.2)
+            expect.equal(bordersOnScreen, 1, "border windows on screen before the strongest light")
             moveSlider("border.glowStrength", to: 5)
             let layerAnimations = hud.performingBorder?.contentView?.layer?.animationKeys() ?? []
             spin(0.2)
@@ -195,7 +209,7 @@ extension ActingCheck {
             let scale = max(1, Int((NSScreen.main?.backingScaleFactor ?? 1).rounded(.up)))
             let side = reduceTransparency ? 129 : 277, middle = side / 2 * scale
             let image = borderImage(), centre = hud.performingBorder?.contentView?.layer?.contentsCenter ?? .zero
-            expect.equal(layerAnimations, [], "what the layer animates on its way from 3 to 5 (an image under another's stretching)")
+            expect.equal(layerAnimations, [], "what the layer animates on its way from 2 to 5 (an image under another's stretching)")
             expect.equal(image?.width ?? 0, side * scale, "pixels of the image's side")
             expect.near(Double(centre.minX) * Double(side), Double(side / 2), within: 1e-6, "points of the image left of what is stretched")
             expect.near(Double(centre.width) * Double(side), 1, within: 1e-6, "points of the image that are stretched")

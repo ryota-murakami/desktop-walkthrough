@@ -1216,14 +1216,13 @@ func barFlashStrengthTests(_ report: TestReport) {
         expect.equal(flashes, [0, 0.5, 1], "seconds at which the bar flashed")
         sample.isDue = true
         expect.equal([sample.take(at: 200), sample.take(at: 201)], [true, false], "one more change, then nothing")
-        // Stop's red flash, or a new sentence, while a value waits for its turn
+        // A new sentence shows the strength itself while a value waits. Stop's red comes first, the value after it
         sample.isDue = true
-        sample.hasFlashed(at: 300)
-        let dropped = sample.take(at: 301)
-        sample.hasFlashed(at: 310)
+        sample.hasFlashed(.sentence, at: 300)
+        expect.equal(sample.take(at: 301), false, "a value that waited when a new sentence flashed")
         sample.isDue = true
-        expect.equal([dropped, sample.take(at: 310.2), sample.take(at: 310.6)], [false, false, true],
-                     "a value that waited when the bar flashed, one chosen 0.2 s after the flash, the same 0.6 s after")
+        sample.hasFlashed(.mode, at: 310)
+        expect.equal([sample.take(at: 310.3), sample.take(at: 310.6)], [false, true], "a value that waited when Stop flashed, 0.3 s and 0.6 s after")
     }
 
     report.test("U586", "a slider without a unit shows its number alone, and one counted in 倍 shows the unit") { expect in
