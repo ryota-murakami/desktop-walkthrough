@@ -4010,7 +4010,10 @@ cmd_press() {
   [ -z "$answer" ] || jq -c '{ok, error: .error.code}' <<< "$answer"
   case "$(jq -r 'if .ok == true then "sent" else .error.disposition.delivery // "unknown" end' <<< "$answer" 2>/dev/null)" in
     sent) ;;
-    not_delivered) die "the key did not go out ($(jq -r '.error.message' <<< "$answer")). Run dw front $2, click where the key belongs, then press again" ;;
+    not_delivered)
+      die "the key did not go out ($(jq -r --arg front ". Run dw front $2, click where the key belongs, then press again" '.error | .message + ")"
+        + (if .details.check == "window_active" or .details.check == "process_focus" then $front
+           elif .code == "AMBIGUOUS_TARGET" then ". Name the window by its id (dw windows)" else "" end)' <<< "$answer")" ;;
     *) die "the key may have arrived or not ($(jq -r '.error.message' <<< "$answer" 2>/dev/null | grep . || echo "agent-desktop gave no answer")). Look at the window before you press again" ;;
   esac
 }

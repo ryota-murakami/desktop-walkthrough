@@ -7983,6 +7983,12 @@ press_answered '{"ok":false,"error":{"code":"TIMEOUT","message":"Key delivery di
 uncertain="$answered"
 press_answered "" nothing return w-42
 unanswered="$answered"
+# Regression: ISSUE-002, a key there is not came with the advice to bring the window to the front and press it again
+# Found by /qa on 2026-12-24
+press_answered '{"ok":false,"error":{"code":"INVALID_ARGS","message":"Unknown key: '"'"'f13'"'"'","disposition":{"delivery":"not_delivered","retry":"safe"}}}' nothing f13 w-42
+no_such_key="$answered"
+press_answered '{"ok":false,"error":{"code":"AMBIGUOUS_TARGET","message":"Multiple application instances matched '"'"'Google Chrome'"'"'","disposition":{"delivery":"not_delivered","retry":"safe"}}}' nothing return "Google Chrome"
+two_chromes="$answered"
 # Assert
 if [ "$still_refused" = '1 ad press cmd+s --window-id w-42;ad find --window-id w-42 --role button --name dw;ad press cmd+s --window-id w-42; 1 {"ok":false,"error":"ACTION_FAILED"}
 dw: the key did not go out (The named window does not hold keyboard focus; no key was sent). Run dw front w-42, click where the key belongs, then press again' ] \
@@ -7990,10 +7996,14 @@ dw: the key did not go out (The named window does not hold keyboard focus; no ke
 dw: the key did not go out (The target application is not frontmost, so the s chord would not reach its menu shortcuts and no key was sent). Run dw front TextEdit, click where the key belongs, then press again' ] \
   && [ "$uncertain" = '1 ad press return --window-id w-42; 1 {"ok":false,"error":"TIMEOUT"}
 dw: the key may have arrived or not (Key delivery did not finish). Look at the window before you press again' ] \
-  && [ "$unanswered" = '1 ad press return --window-id w-42; 1 dw: the key may have arrived or not (agent-desktop gave no answer). Look at the window before you press again' ]; then
+  && [ "$unanswered" = '1 ad press return --window-id w-42; 1 dw: the key may have arrived or not (agent-desktop gave no answer). Look at the window before you press again' ] \
+  && [ "$no_such_key" = '1 ad press f13 --window-id w-42; 1 {"ok":false,"error":"INVALID_ARGS"}
+dw: the key did not go out (Unknown key: '"'"'f13'"'"')' ] \
+  && [ "$two_chromes" = '1 ad press return --app Google Chrome; 1 {"ok":false,"error":"AMBIGUOUS_TARGET"}
+dw: the key did not go out (Multiple application instances matched '"'"'Google Chrome'"'"'). Name the window by its id (dw windows)' ]; then
   pass "a dw press whose key did not go out ends with 1 and the reason, and a key that may have gone out is not sent again"
 else
-  fail "dw press without a key sent: refused twice '$still_refused' / not in front '$not_front' / uncertain '$uncertain' / no answer '$unanswered'"
+  fail "dw press without a key sent: refused twice '$still_refused' / not in front '$not_front' / uncertain '$uncertain' / no answer '$unanswered' / no such key '$no_such_key' / two of one name '$two_chromes'"
 fi
 
 # Value: protects=issue 257: between the two presses the user comes first: typing (75), Stop (130) and another window that took
