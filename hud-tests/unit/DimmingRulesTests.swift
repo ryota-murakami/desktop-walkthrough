@@ -298,9 +298,10 @@ func dimmingRuleTests(_ report: TestReport) {
         let explainer = DimmingWindow(number: 5, frame: NSRect(x: 0, y: 0, width: 1728, height: 1117), isExplainer: true)
         var tracker = DimmingTracker()
         // Act
+        tracker.look(at: lines, windows: [editor])
         tracker.look(at: lines, windows: [explainer, editor])
         // Assert
-        expect.equal(tracker.shown, lines.target, "the lines")
+        expect.equal(tracker.shown, lines.target, "the lines, once the Explainer lies over the editor")
         expect.equal(tracker.covers, [], "over them")
     }
 
