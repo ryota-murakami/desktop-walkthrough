@@ -11089,12 +11089,19 @@ rules_line() {
 
 # dw doctor's lines for the rule files: a file of the plugin that is gone fails the doctor (the plugin's own
 # fault); one outside it (the private notes, the agent-desktop skill) is said, and the agent is told when the
-# rules are handed over.
+# rules are handed over. So are private notes that grew too long: each walkthrough adds to them, and every start hands
+# them over whole (issue 267).
 doctor_rules() {
-  local name file status=0 total=0 gone=""
+  local name file status=0 total=0 gone="" characters
   [ -f "$SKILL_DIR/scripts/rules" ] || { echo "✗ the list of rule files is missing: $SKILL_DIR/scripts/rules"; return 1; }
   while IFS=$'\t' read -r name file; do
     total=$((total + 1))
+    if [ "$name" = notes ] && [ -f "$file" ]; then
+      # Characters, not bytes: a Japanese one has three
+      characters=$(LC_ALL=en_US.UTF-8 wc -m 2>/dev/null < "$file")
+      [ "$((characters))" -le 20000 ] ||
+        echo "• $file has $((characters)) characters, more than 20000, and every start hands it to the agent whole: ask the user which entries can go"
+    fi
     [ -f "$file" ] && continue
     case "$file" in
       "$SKILL_DIR"/*) echo "✗ rule file '$name' is missing: $file"; status=1 ;;
