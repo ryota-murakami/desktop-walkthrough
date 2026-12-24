@@ -70,8 +70,9 @@ handout_label="dw handout: renderer cases and the HUD golden"
 at_once_ended() { # NAME STATUS LOG
   printf '== %s\n' "$1"
   cat "$3"
-  if [ "$2" = 3 ] && [ "$1" = "$dw_label" ]; then
-    # Nothing failed, and at least one case was not checked. That is neither a failure nor a pass
+  if { [ "$2" = 3 ] || [ "$2" = 7 ]; } && [ "$1" = "$dw_label" ]; then
+    # Nothing failed, and at least one case was not checked (3), or a walkthrough began and ended the run (7,
+    # scripts/in-aqua). That is neither a failure nor a pass
     not_checked="${not_checked:+$not_checked and }scripts/dw-check (its last line says why)"
   elif [ "$2" != 0 ]; then
     failed="$failed

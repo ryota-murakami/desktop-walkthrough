@@ -167,9 +167,10 @@ extension ActingCheck {
     /// {@link reach} for what the window server tells this program: whether it is in front. The check runs inside a
     /// timer, where a wait takes no event by itself.
     ///
-    /// @returns False when the condition did not hold within 3 s.
-    private func reachWithEvents(_ condition: () -> Bool) -> Bool {
-        reach {
+    /// @param limit - Seconds after which the condition counts as not reached.
+    /// @returns False when the condition did not hold within the limit.
+    private func reachWithEvents(within limit: TimeInterval = 3, _ condition: () -> Bool) -> Bool {
+        reach(within: limit) {
             while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
             return condition()
         }
@@ -329,8 +330,12 @@ extension ActingCheck {
         report.test("W359", "a HUD that the app in front starts leaves that app in front") { expect in
             // Arrange: macOS gives the front only to a HUD that the app in front started
             let user = NSWorkspace.shared.frontmostApplication
-            NSApp.activate(ignoringOtherApps: true)
-            expect.isTrue(reachWithEvents { NSApp.isActive }, found: "this check could not come to the front", expected: "this check in front")
+            // A busy runner took longer than 3 s once, or did not hear the first request (CI, 2026-12-24)
+            let cameToFront = (1...8).contains { _ in
+                NSApp.activate(ignoringOtherApps: true)
+                return reachWithEvents { NSApp.isActive }
+            }
+            expect.isTrue(cameToFront, found: "this check could not come to the front in 24 s", expected: "this check in front")
             // Act
             let launched = firstLaunch(in: folder)
             // Assert

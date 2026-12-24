@@ -390,7 +390,7 @@ extension HUD {
             }
             rebuildAskExtras((obj["buttons"] as? [String]) ?? [])
             askSize = layoutAsk()
-            if settings.isOn("ask.sound") { NSSound(named: "Glass")?.play() }
+            if settings.isOn("ask.sound"), !hudMuted { NSSound(named: "Glass")?.play() }
             // A question arriving during the handoff delay replaces the pending announcement.
             pendingGiveBack = nil
             if !hudHidden {
@@ -518,7 +518,7 @@ extension HUD {
             okLabel: askOK.label,
             noLabel: askNo.isHidden ? "" : askNo.label,
             urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive(for: askID)),
-            sound: settings.isOn("ask.sound")
+            sound: settings.isOn("ask.sound") && !hudMuted
         )
         deliverAskNotification(payload)
     }
