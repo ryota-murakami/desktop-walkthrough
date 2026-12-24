@@ -22,6 +22,19 @@ enum StatusLineLayoutRule {
     }
 }
 
+/// How loud a sound of the HUD is.
+///
+/// Why it exists: a check that shows the real HUD plays its sounds too, on this Mac or in a VM beside whoever works or
+/// sleeps there (issue 264). scripts/gui-lock, which every such check goes through, sets DW_HUD_MUTE=1; the user's own
+/// HUD never has it. Read by {@link SoundPlayer}, the Prompt card and its notification.
+enum SoundRule {
+    /// @param environment - The HUD's own environment.
+    static func isMuted(_ environment: [String: String]) -> Bool { environment["DW_HUD_MUTE"] == "1" }
+
+    /// The amplitude of a player: the slider is how loud a sound feels, and a player takes an amplitude.
+    static func amplitude(slider: Float, gain: Float, muted: Bool) -> Float { muted ? 0 : slider * slider * gain }
+}
+
 /// The HUD names Claude on the Status bar and Claude Code in the Mirror and delivery notices.
 enum AgentIdentity {
     static let label = "Claude"
