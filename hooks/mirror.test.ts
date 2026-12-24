@@ -1,14 +1,6 @@
 import type { StreamHook, TurnStepChunk } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import {
-  acceptPrompt,
-  anchorAnswers,
-  answerState,
-  endAnswer,
-  readPrompts,
-  stagePrompt,
-  writeReply,
-} from './answers'
+import { acceptPrompt, anchorAnswers, answerState, endAnswer, readPrompts, stagePrompt, writeReply } from './answers'
 import {
   buildRow,
   captureGroup,
@@ -253,11 +245,7 @@ test('a late block belongs only to the accepted request when retrying the same i
   const answers = answerState()?.answers
   expect(answers).toHaveLength(1)
   expect(answers?.[0]?.items.map((item) => item.text)).toEqual([
-    'First',
-    'Earlier reply',
-    'Next',
-    'Early block',
-    'Later block',
+    'First', 'Earlier reply', 'Next', 'Early block', 'Later block',
   ])
   expect(answers?.[0]?.end?.reason).toBe('turn')
 })
@@ -265,12 +253,9 @@ test('a late block belongs only to the accepted request when retrying the same i
 /** Feed one watched request through the Mirror hook so a test can cancel it between chunks. */
 function answeringStep(chunks: TurnStepChunk[], failure?: Error) {
   let step!: StreamHook<'turn.step'>
-  registerMirror(
-    ((event: string, handler: typeof step) => {
-      if (event === 'turn.step') step = handler
-    }) as never,
-    () => true,
-  )
+  registerMirror(((event: string, handler: typeof step) => {
+    if (event === 'turn.step') step = handler
+  }) as never, () => true)
   anchorAnswers('session:1')
   stagePrompt(0, 'Which file?', {})
   acceptPrompt()
@@ -333,10 +318,7 @@ test('the Answer retains the last complete text when the step result fails', asy
   // Assert
   expect(received.value).toMatchObject({ kind: 'text', text: 'hooks/mirror.ts' })
   expect(error).toBe(failure)
-  expect(answerState()?.answers[0]?.items.map((item) => item.text)).toEqual([
-    'Which file?',
-    'hooks/mirror.ts',
-  ])
+  expect(answerState()?.answers[0]?.items.map((item) => item.text)).toEqual(['Which file?', 'hooks/mirror.ts'])
 })
 
 /** A tool call as the terminal hands it to its own row. */
@@ -363,13 +345,11 @@ const run = (calls: ReturnType<typeof call>[], isActive: boolean) => ({
 test('a call redrawn after a reload retains its own time inside a folded group', async () => {
   // Arrange
   const files = new Map<string, string>()
-  const $ = {
-    fs: {
-      exists: async (path: string) => files.has(path),
-      read: async (path: string) => files.get(path),
-      write: async (path: string, text: string) => files.set(path, text),
-    },
-  } as unknown as Parameters<typeof flushMirror>[0]
+  const $ = { fs: {
+    exists: async (path: string) => files.has(path),
+    read: async (path: string) => files.get(path),
+    write: async (path: string, text: string) => files.set(path, text),
+  } } as unknown as Parameters<typeof flushMirror>[0]
   const path = '/bridge/mirror-transcript.json'
   const earlier = call('earlier', 'Read', {})
   const later = call('later', 'Read', {})

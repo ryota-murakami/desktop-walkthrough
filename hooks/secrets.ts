@@ -132,16 +132,8 @@ type SecretPattern = readonly [
  */
 const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
   // Private key blocks, whole; then the head of one whose end was cut off
-  [
-    'private-key',
-    /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?-----END \1PRIVATE KEY-----/g,
-    `-----BEGIN $1PRIVATE KEY-----${MASK}-----END $1PRIVATE KEY-----`,
-  ],
-  [
-    'private-key-head',
-    /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[A-Za-z0-9+/=\s]{40,}/g,
-    `-----BEGIN $1PRIVATE KEY-----${MASK}`,
-  ],
+  ['private-key', /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[\s\S]*?-----END \1PRIVATE KEY-----/g, `-----BEGIN $1PRIVATE KEY-----${MASK}-----END $1PRIVATE KEY-----`],
+  ['private-key-head', /-----BEGIN ([A-Z ]*)PRIVATE KEY-----[A-Za-z0-9+/=\s]{40,}/g, `-----BEGIN $1PRIVATE KEY-----${MASK}`],
   // Authorization headers that carry the credential itself: a Bearer token, or a Basic credential of
   // any length (only one of the two groups takes part, so `$1$2` is the header that matched)
   [
@@ -216,14 +208,7 @@ const SECRET_PATTERNS: ReadonlyArray<SecretPattern> = [
   // The password of a connection string: `scheme://user:password@host`. The scheme is read up to 32
   // characters, on purpose: the ones that carry a password are far shorter (`postgresql+psycopg2`,
   // `mongodb+srv`), and every character more is read again at each boundary of a long dotted run
-  [
-    'connection-string-password',
-    new RegExp(
-      `(\\b[a-z][a-z0-9+.-]{0,31}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed('[^\\s@/]')}[^\\s@/]{8,}(@)`,
-      'gi',
-    ),
-    `$1${MASK}$2`,
-  ],
+  ['connection-string-password', new RegExp(`(\\b[a-z][a-z0-9+.-]{0,31}:\\/\\/[^\\s:@/]+:)${REFERENCE}${mixed('[^\\s@/]')}[^\\s@/]{8,}(@)`, 'gi'), `$1${MASK}$2`],
   // NAME=value where the name says secret, the value ending where the assignment does
   [
     'secret-variable',
@@ -264,10 +249,7 @@ export function maskSecrets(text: string): string {
     return shown.replace(pattern, (...found) => {
       // The whole match and its groups come first; the match's position (a number) follows them
       const groups = found
-        .slice(
-          0,
-          found.findIndex((part) => typeof part === 'number'),
-        )
+        .slice(0, found.findIndex((part) => typeof part === 'number'))
         .map((part) => (typeof part === 'string' ? part : ''))
       if (!accepts(groups)) return groups[0] ?? ''
       return replacement.replace(/\$(\d)/g, (_reference, group: string) => groups[Number(group)] ?? '')
@@ -306,8 +288,7 @@ export function findSecrets(text: string): SecretFinding[] {
   // with the text, however many findings it holds (a picture's metadata may hold thousands)
   const claimed = new Uint8Array(text.length)
   const lineStarts = [0]
-  for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1))
-    lineStarts.push(index + 1)
+  for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) lineStarts.push(index + 1)
   const findings: SecretFinding[] = []
   for (const [name, pattern, , accepts] of SECRET_PATTERNS) {
     // matchAll works on a copy of the pattern: its lastIndex stays untouched for maskSecrets

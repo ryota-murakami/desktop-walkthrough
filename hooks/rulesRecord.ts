@@ -93,11 +93,7 @@ async function recordOf($: EngineInterface): Promise<RulesRecord | undefined> {
  * @param ownsWalkthrough - Asked right before the file is written: another session's walkthrough has its own record.
  * @throws When the file cannot be written (the record is kept in memory all the same).
  */
-async function keep(
-  $: EngineInterface,
-  record: RulesRecord,
-  ownsWalkthrough: () => Promise<boolean>,
-): Promise<void> {
+async function keep($: EngineInterface, record: RulesRecord, ownsWalkthrough: () => Promise<boolean>): Promise<void> {
   known = { session: record.session, record }
   if (!(await ownsWalkthrough())) return
   await $.fs.write(await rulesRecordPath($), `${JSON.stringify(record)}\n`)
@@ -199,10 +195,7 @@ async function lookAtRow(
  * @example
  * (await readRulesState($, () => isOwner($))) === 'in force' // the commands that act may run
  */
-export async function readRulesState(
-  $: EngineInterface,
-  ownsWalkthrough: () => Promise<boolean>,
-): Promise<RulesState> {
+export async function readRulesState($: EngineInterface, ownsWalkthrough: () => Promise<boolean>): Promise<RulesState> {
   const record = await recordOf($)
   if (record === undefined) return 'none'
   if (record.state === 'in force') return 'in force'

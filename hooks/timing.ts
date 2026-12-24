@@ -173,11 +173,7 @@ async function ownedWalkthrough($: EngineInterface, home: string): Promise<strin
   try {
     const owner = `${home}/bridge/owner`
     const generation = `${home}/bridge/watch.gen`
-    if (
-      !(await $.fs.exists(`${home}/timing`)) ||
-      !(await $.fs.exists(owner)) ||
-      !(await $.fs.exists(generation))
-    ) {
+    if (!(await $.fs.exists(`${home}/timing`)) || !(await $.fs.exists(owner)) || !(await $.fs.exists(generation))) {
       return undefined
     }
     const id = String(await $.fs.read(owner)).trim()
@@ -250,10 +246,7 @@ function keep($: EngineInterface, line: string) {
  */
 export function stageTimingPrompt(at: number, command: { name: string } | undefined): number {
   T.promptTokens += 1
-  T.stagedPrompt = {
-    token: T.promptTokens,
-    line: timingLine(at, 'prompt', isSkillCommand(command) ? 'skill' : ''),
-  }
+  T.stagedPrompt = { token: T.promptTokens, line: timingLine(at, 'prompt', isSkillCommand(command) ? 'skill' : '') }
   return T.promptTokens
 }
 
@@ -313,11 +306,7 @@ export function noteTimingTurnEnd($: EngineInterface) {
  * @param event - `tool.start` before the call runs, `tool.end` once it returned or threw.
  * @param toolClass - register.ts's class of the call (`classifyTool`).
  */
-export function noteTimingTool(
-  $: EngineInterface,
-  event: 'tool.start' | 'tool.end',
-  toolClass: string | undefined,
-) {
+export function noteTimingTool($: EngineInterface, event: 'tool.start' | 'tool.end', toolClass: string | undefined) {
   keep($, timingLine(Date.now(), event, timingToolDetail(toolClass)))
 }
 

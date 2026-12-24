@@ -135,8 +135,7 @@ test('a tool call leaves status.txt byte for byte and still writes tool-at', asy
   // Arrange: a tool that only looks keeps the class of the call before it
   h.writeFile(`${h.bridge}/tool-class`, 'skill', 1_700_000_000_000)
   const classBeforeRead = h.files.get(`${h.bridge}/tool-class`)
-  const toolAtWrites = () =>
-    h.fsCalls.filter((call) => call.op === 'write' && call.path === `${h.bridge}/tool-at`).length
+  const toolAtWrites = () => h.fsCalls.filter((call) => call.op === 'write' && call.path === `${h.bridge}/tool-at`).length
   const writesBeforeRead = toolAtWrites()
 
   // Act
@@ -162,9 +161,7 @@ test('the bar says the skill is being updated while a HUD source file is edited'
 
 test('the bar says the skill is being updated while a file of the installed skill is edited', () => {
   // Arrange
-  const input = {
-    file_path: '/Users/someone/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/SKILL.md',
-  }
+  const input = { file_path: '/Users/someone/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/SKILL.md' }
 
   // Act
   const toolClass = classifyTool('Edit', input)
@@ -222,9 +219,7 @@ test('the bar says the skill is being updated while the checks of its workspace 
 
 test('the bar says the skill is being updated while a command runs in the installed plugin folder', () => {
   // Arrange
-  const input = {
-    command: 'cd ~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1 && pnpm verify',
-  }
+  const input = { command: 'cd ~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1 && pnpm verify' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -250,10 +245,7 @@ test('the Status bar recognizes a trailing slash on the installed plugin folder 
 
 test('the bar says the skill is being updated while the acting check runs by its path', () => {
   // Arrange
-  const input = {
-    command:
-      '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-acting-check --no-screen',
-  }
+  const input = { command: '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-acting-check --no-screen' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -275,10 +267,7 @@ test('the bar says the skill is being updated while the unit tests of the HUD ru
 
 test('running the dw helper is not taken for updating the skill', () => {
   // Arrange
-  const input = {
-    command:
-      '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "次の場所を開きます"',
-  }
+  const input = { command: '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/dw say "次の場所を開きます"' }
 
   // Act
   const toolClass = classifyTool('Bash', input)
@@ -320,7 +309,7 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
     'true && bash scripts/dw act "Show the file" --full w-12',
     'dw act --left w-12 --right explainer "Show the file"',
     'dw act "Close the window" --as-is "--end of the chapter"',
-    'bash -c \'dw act "Open the editor" --as-is "the editor is closed"\'',
+    "bash -c 'dw act \"Open the editor\" --as-is \"the editor is closed\"'",
     'dw ask later & dw wait-user now',
     'dw ask now; echo ready &',
     'dw ask "Ready?" 2>&1',
@@ -397,7 +386,7 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "echo 'dw ask Ready' |\n  bash &",
     "echo 'dw ask Ready' |\n  cat; bash",
     "echo 'dw ask Ready' |\n  bash </dev/null",
-    'echo \'dw say "dw ask Ready"\' | bash',
+    "echo 'dw say \"dw ask Ready\"' | bash",
     "printf '%s' 'dw ask Ready'; echo done | bash",
     "cat <<< 'scripts/dw ask Ready'",
     "bash -n <<< 'scripts/dw ask Ready'",
@@ -416,7 +405,7 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "printf '%s' 'echo ' 'dw ask Ready' | bash",
     "printf -v line '%s' 'dw ask Ready' | bash",
     "printf 'echo done' 'dw ask Ready' | bash",
-    'eval eval eval eval \'dw say "Use dw wait-user"\'',
+    "eval eval eval eval 'dw say \"Use dw wait-user\"'",
   ]
 
   // Act
@@ -557,10 +546,7 @@ type TestHarness = {
 
 /** The pieces of text the model "writes" for the next `turn.step` of a test ({@link askModel}). */
 /** The folder this run loaded the plugin from, as `$.plugin.root` gives it to the hooks: the record of a hand-over names it. */
-const PLUGIN_FOLDER = new URL('..', (import.meta as ImportMeta & { url: string }).url).pathname.replace(
-  /\/$/,
-  '',
-)
+const PLUGIN_FOLDER = new URL('..', (import.meta as ImportMeta & { url: string }).url).pathname.replace(/\/$/, '')
 const STEP_PIECES: string[] = []
 /** Each `turn.step` as the model received it, after every plugin's hook ({@link sendStep}). */
 const SENT_STEPS: Record<string, unknown>[] = []
@@ -632,8 +618,7 @@ async function setupBridgeHarness(
   }
   const pluginFileAt = (path: string) => {
     if (path.startsWith('/virtual/')) return undefined
-    for (const [pathInside, text] of pluginFiles)
-      if (path.endsWith(`/${pathInside}`)) return { text, mtimeMs: 0 }
+    for (const [pathInside, text] of pluginFiles) if (path.endsWith(`/${pathInside}`)) return { text, mtimeMs: 0 }
     return undefined
   }
 
@@ -680,38 +665,22 @@ async function setupBridgeHarness(
   hook('session.id', () => ({ value: sessionId }))
   // The in-memory files need no OS lock. All switch reads and writes still go through the file hooks.
   hook('process.open', () => ({ value: { token: 'stop' } }))
-  hook('process.read', () => ({
-    value: { stream: 'stdout', text: options.acquireStopLock?.() === false ? '' : '1' },
-  }))
+  hook('process.read', () => ({ value: { stream: 'stdout', text: options.acquireStopLock?.() === false ? '' : '1' } }))
   hook('process.close', () => ({ value: undefined }))
   // A read by name answers with the rows appended under that name, waiting ones too. A read after a row's id
   // answers with the rows stored behind it: none while the row waits, a refusal when the id names no row. Any
   // other read finds nothing
   hook('session.messages', (_: unknown, e: { name?: string; after?: string }) => {
-    if (
-      isFailingConversationReads === true ||
-      (isFailingConversationReads === 'by id' && e.after !== undefined)
-    ) {
+    if (isFailingConversationReads === true || (isFailingConversationReads === 'by id' && e.after !== undefined)) {
       throw new Error('the conversation cannot be read')
     }
-    const asRow = (row: ConversationRow) => ({
-      role: 'user',
-      text: row.text,
-      toolUses: [],
-      uuid: row.uuid,
-      name: row.name,
-    })
+    const asRow = (row: ConversationRow) => ({ role: 'user', text: row.text, toolUses: [], uuid: row.uuid, name: row.name })
     if (e.name !== undefined) return { value: conversation.filter((row) => row.name === e.name).map(asRow) }
     if (e.after !== undefined) {
       const at = conversation.findIndex((row) => row.uuid === e.after)
       if (at === -1) return { value: { deny: 'no row of this conversation has that id' } }
       if (conversation[at]!.isWaiting) return { value: [] }
-      return {
-        value: conversation
-          .slice(at + 1)
-          .filter((row) => !row.isWaiting)
-          .map(asRow),
-      }
+      return { value: conversation.slice(at + 1).filter((row) => !row.isWaiting).map(asRow) }
     }
     return { value: [] }
   })
@@ -768,12 +737,7 @@ async function setupBridgeHarness(
       appended.push(text)
       const kept = (await next(e)) as { uuid?: string } | undefined
       rowCount += 1
-      conversation.push({
-        uuid: kept?.uuid ?? `row-${rowCount}`,
-        name: e.message?.name,
-        text,
-        isWaiting: true,
-      })
+      conversation.push({ uuid: kept?.uuid ?? `row-${rowCount}`, name: e.message?.name, text, isWaiting: true })
       return kept
     },
   )
@@ -1299,9 +1263,7 @@ test('a late first heartbeat cannot replay a lifted Stop on the next turn after 
     // Keep only the first write in flight. A Prompt can supersede its offset.
     if (!blocked && path.startsWith(`${h.bridge}/control.cursor.`)) {
       blocked = true
-      await new Promise<void>((resolve) => {
-        releaseWrite = resolve
-      })
+      await new Promise<void>((resolve) => { releaseWrite = resolve })
     }
   })
   await h.clock.advance(600)
@@ -1404,9 +1366,7 @@ test('the previous Stop cannot abort an Input box Prompt while the inbox cursor 
   let releaseCursor!: () => void
   h.writeBlocker.set(async (path) => {
     if (path.startsWith(`${h.bridge}/inbox.cursor.`)) {
-      await new Promise<void>((resolve) => {
-        releaseCursor = resolve
-      })
+      await new Promise<void>((resolve) => { releaseCursor = resolve })
     }
   })
 
@@ -1629,9 +1589,7 @@ test('an accepted queued Prompt recovers when the first lift fails as the old tu
   let attempts = 0
   h.writeBlocker.set(async (path, text) => {
     if (path !== `${h.bridge}/stop` || text !== 'off' || ++attempts !== 1) return
-    await new Promise<void>((resolve) => {
-      failWrite = resolve
-    })
+    await new Promise<void>((resolve) => { failWrite = resolve })
     throw new Error('EIO')
   })
 
@@ -1653,37 +1611,32 @@ test('an accepted queued Prompt recovers when the first lift fails as the old tu
 //   fails_when=the next poll forgets the lift or clears a Stop pressed after the Prompt
 //   seam=real turn hooks, a failed stop write and the control clock; no_claim=persistent storage loss
 for (const newer of [false, true]) {
-  test(
-    newer
-      ? 'a new Stop survives a failed lift at completion'
-      : 'the next poll retries a failed Stop lift at completion',
-    async ($, on) => {
-      // Arrange
-      const h = await setupBridgeHarness($, on)
-      await h.setRunningTurn($, 'turn-1')
-      await h.clock.advance(600)
-      h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
-      h.writeFile(`${h.bridge}/stop`, 'on')
-      await $.prompt.submit({ text: 'next' } as never)
-      let attempts = 0
-      h.writeBlocker.set(async (path, text) => {
-        if (path === `${h.bridge}/stop` && text === 'off' && ++attempts === 1) throw new Error('EIO')
-      })
+  test(newer ? 'a new Stop survives a failed lift at completion' : 'the next poll retries a failed Stop lift at completion', async ($, on) => {
+    // Arrange
+    const h = await setupBridgeHarness($, on)
+    await h.setRunningTurn($, 'turn-1')
+    await h.clock.advance(600)
+    h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    await $.prompt.submit({ text: 'next' } as never)
+    let attempts = 0
+    h.writeBlocker.set(async (path, text) => {
+      if (path === `${h.bridge}/stop` && text === 'off' && ++attempts === 1) throw new Error('EIO')
+    })
 
-      // Act
-      await h.completeRunningTurn($, 'turn-1')
-      const afterCompletion = h.readFile(`${h.bridge}/stop`)
-      await h.setRunningTurn($, 'turn-2')
-      if (newer) h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-2"}\n')
-      await h.clock.advance(300)
+    // Act
+    await h.completeRunningTurn($, 'turn-1')
+    const afterCompletion = h.readFile(`${h.bridge}/stop`)
+    await h.setRunningTurn($, 'turn-2')
+    if (newer) h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-2"}\n')
+    await h.clock.advance(300)
 
-      // Assert
-      expect(afterCompletion).toBe('on')
-      expect(h.readFile(`${h.bridge}/stop`)).toBe(newer ? 'on' : 'off')
-      expect(attempts).toBe(newer ? 1 : 2)
-      expect(h.aborted).toEqual(newer ? ['turn-2'] : [])
-    },
-  )
+    // Assert
+    expect(afterCompletion).toBe('on')
+    expect(h.readFile(`${h.bridge}/stop`)).toBe(newer ? 'on' : 'off')
+    expect(attempts).toBe(newer ? 1 : 2)
+    expect(h.aborted).toEqual(newer ? ['turn-2'] : [])
+  })
 }
 
 // Value: protects=the Prompt accepted before completion while the HUD holds stop.lock
@@ -1705,8 +1658,7 @@ for (const [change, name] of [
         // Only the first retry races the HUD, after the normal owner and control checks.
         if (attempts === 2) {
           if (change === 'owner') h.writeFile(`${h.bridge}/owner`, 'same-session\n', Date.now() + 1000)
-          if (change === 'control')
-            h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-2"}\n')
+          if (change === 'control') h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop","turnId":"turn-2"}\n')
           if (change === 'switch') h.writeFile(`${h.bridge}/stop-at`, String(Date.now() + 1))
         }
         return true
@@ -1771,36 +1723,31 @@ test('a Stop reaching only the switch during a lift survives until a newer Promp
 //   fails_when=the retry acts on a different owner generation or runs only on the timer
 //   seam=two failed writes then a call immediately before the next poll; no_claim=an offline HUD
 for (const replaced of [false, true]) {
-  test(
-    replaced
-      ? 'a Stop lift retry cannot change a replacement walkthrough'
-      : 'a tool can retry the completed turn’s lift before the next poll',
-    async ($, on) => {
-      // Arrange
-      const h = await setupBridgeHarness($, on, { sessionId: 'same-session' })
-      await h.setRunningTurn($, 'turn-1')
-      await h.clock.advance(600)
-      h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
-      h.writeFile(`${h.bridge}/stop`, 'on')
-      await $.prompt.submit({ text: 'next' } as never)
-      let attempts = 0
-      h.writeBlocker.set(async (path, text) => {
-        if (path === `${h.bridge}/stop` && text === 'off' && ++attempts <= 2) throw new Error('EIO')
-      })
-      await h.completeRunningTurn($, 'turn-1')
-      await h.clock.advance(100)
-      if (replaced) h.writeFile(`${h.bridge}/owner`, 'same-session\n', Date.now() + 1000)
+  test(replaced ? 'a Stop lift retry cannot change a replacement walkthrough' : 'a tool can retry the completed turn’s lift before the next poll', async ($, on) => {
+    // Arrange
+    const h = await setupBridgeHarness($, on, { sessionId: 'same-session' })
+    await h.setRunningTurn($, 'turn-1')
+    await h.clock.advance(600)
+    h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
+    h.writeFile(`${h.bridge}/stop`, 'on')
+    await $.prompt.submit({ text: 'next' } as never)
+    let attempts = 0
+    h.writeBlocker.set(async (path, text) => {
+      if (path === `${h.bridge}/stop` && text === 'off' && ++attempts <= 2) throw new Error('EIO')
+    })
+    await h.completeRunningTurn($, 'turn-1')
+    await h.clock.advance(100)
+    if (replaced) h.writeFile(`${h.bridge}/owner`, 'same-session\n', Date.now() + 1000)
 
-      // Act
-      await h.setRunningTurn($, 'turn-2')
-      const result = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
+    // Act
+    await h.setRunningTurn($, 'turn-2')
+    const result = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
 
-      // Assert
-      expect(attempts).toBe(replaced ? 2 : 3)
-      expect(h.readFile(`${h.bridge}/stop`)).toBe(replaced ? 'on' : 'off')
-      expect(Boolean(refusalOf(result))).toBe(replaced)
-    },
-  )
+    // Assert
+    expect(attempts).toBe(replaced ? 2 : 3)
+    expect(h.readFile(`${h.bridge}/stop`)).toBe(replaced ? 'on' : 'off')
+    expect(Boolean(refusalOf(result))).toBe(replaced)
+  })
 }
 
 // Value: protects=a Stop lifted before the first heartbeat when the normal cursor write fails
@@ -1849,9 +1796,7 @@ test('an earlier Prompt cannot restore a Stop after a later Prompt accepts it', 
       h.appendFile(`${h.bridge}/control.jsonl`, '{"cmd":"stop"}\n')
       h.writeFile(path, 'on')
     } else if (text === 'on') {
-      await new Promise<void>((resolve) => {
-        finishWrite = resolve
-      })
+      await new Promise<void>((resolve) => { finishWrite = resolve })
     }
   })
 
@@ -2159,9 +2104,7 @@ test("a card's press queued while Stop is set does not reach the session and doe
   const submittedWhileStopped = [...h.submitted]
   const stopWhileStopped = h.readFile(`${h.bridge}/stop`)
   const ackWhileStopped = h.readFile(`${h.bridge}/ack`)
-  const listedWhileStopped = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as {
-    failed?: Array<Record<string, unknown>>
-  }
+  const listedWhileStopped = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<Record<string, unknown>> }
   h.writeFile(`${h.bridge}/stop`, 'off')
   h.appendFile(
     `${h.bridge}/inbox.jsonl`,
@@ -2173,29 +2116,14 @@ test("a card's press queued while Stop is set does not reach the session and doe
   expect(submittedWhileStopped).toEqual([])
   expect(stopWhileStopped).toBe('on')
   expect(ackWhileStopped).toBe(undefined)
-  expect(
-    (listedWhileStopped.failed ?? []).map(({ text, card, startOffset, offset }) => ({
-      text,
-      card,
-      startOffset,
-      offset,
-    })),
-  ).toEqual([
-    {
-      text: '[HUD] ❓ このファイルを消しますか → 「続ける」を押しました',
-      card: true,
-      startOffset: 0,
-      offset: new TextEncoder().encode(pressed).length,
-    },
+  expect((listedWhileStopped.failed ?? []).map(({ text, card, startOffset, offset }) => ({ text, card, startOffset, offset }))).toEqual([
+    { text: '[HUD] ❓ このファイルを消しますか → 「続ける」を押しました', card: true, startOffset: 0, offset: new TextEncoder().encode(pressed).length },
   ])
   expect(h.submitted).toEqual([
     '[HUD] フィードバック「読んでいます」（確認「🙋 解説 2 を読んでください」は開いたままです）',
   ])
   // The press that was delivered is not listed
-  expect(
-    (JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: unknown[] }).failed
-      ?.length,
-  ).toBe(1)
+  expect((JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: unknown[] }).failed?.length).toBe(1)
 })
 
 // Value: protects=issue 71: a Stop that comes while a card's press is on its way stays set: pressed after the Bridge
@@ -2221,9 +2149,7 @@ test("a Stop that comes while a card's press is on its way stays set", async ($,
   h.readBlocker.set(undefined)
   const submittedAfterTheLooks = [...h.submitted]
   const stopAfterTheLooks = h.readFile(`${h.bridge}/stop`)
-  const listedAfterTheLooks = (
-    JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<{ offset?: number }> }
-  ).failed
+  const listedAfterTheLooks = (JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<{ offset?: number }> }).failed
   // Act: Stop is set while the press is being submitted
   h.writeFile(`${h.bridge}/stop`, 'off')
   h.submitBehavior.set(async () => {
@@ -2238,9 +2164,7 @@ test("a Stop that comes while a card's press is on its way stays set", async ($,
   expect(submittedAfterTheLooks).toEqual([])
   expect(stopAfterTheLooks).toBe('on')
   // The press that was dropped at the second look is listed for the HUD, with the place of its line
-  expect(listedAfterTheLooks?.map((entry) => entry.offset)).toEqual([
-    new TextEncoder().encode(pressed).length,
-  ])
+  expect(listedAfterTheLooks?.map((entry) => entry.offset)).toEqual([new TextEncoder().encode(pressed).length])
   expect(h.submitted).toEqual(['[HUD] ❓ このファイルを消しますか → 「続ける」を押しました'])
   expect(h.readFile(`${h.bridge}/stop`)).toBe('on')
 })
@@ -2432,19 +2356,12 @@ test('messages that are given up after five tries are listed in bridge/inbox-fai
   // What is on file at the moment the feed gets the row of the first failure
   let recordAtFeedRow: string | undefined = 'the feed never got its row'
   h.writeBlocker.set(async (path, text) => {
-    if (
-      path === `${h.bridge}/feed.jsonl` &&
-      text.includes('メッセージを渡せませんでした') &&
-      recordAtFeedRow === 'the feed never got its row'
-    ) {
+    if (path === `${h.bridge}/feed.jsonl` && text.includes('メッセージを渡せませんでした') && recordAtFeedRow === 'the feed never got its row') {
       recordAtFeedRow = h.readFile(`${h.bridge}/inbox-failed.json`)
     }
   })
   // 39, 33 and 33 bytes: each letter of the texts is three bytes
-  h.appendFile(
-    `${h.bridge}/inbox.jsonl`,
-    '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n{"text":"これも届かない"}\n',
-  )
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n{"text":"これも届かない"}\n')
 
   // Act: four tries, then the fifth, which also hands the second message over and tries the third once
   for (let i = 0; i < 4; i += 1) await h.clock.advance(100)
@@ -2456,14 +2373,10 @@ test('messages that are given up after five tries are listed in bridge/inbox-fai
 
   // Assert
   type Listed = { at?: unknown; text?: unknown; card?: unknown; startOffset?: unknown; offset?: unknown }
-  const listed = (text: string | undefined) =>
-    (JSON.parse(text ?? '{}') as { failed?: Listed[] }).failed ?? []
-  const places = (failed: Listed[]) =>
-    failed.map(({ text, card, startOffset, offset }) => ({ text, card, startOffset, offset }))
+  const listed = (text: string | undefined) => ((JSON.parse(text ?? '{}') as { failed?: Listed[] }).failed ?? [])
+  const places = (failed: Listed[]) => failed.map(({ text, card, startOffset, offset }) => ({ text, card, startOffset, offset }))
   expect(failedBeforeFifth).toBeUndefined()
-  expect(places(listed(recordAtFeedRow))).toEqual([
-    { text: '届かないメッセージ', card: false, startOffset: 0, offset: 39 },
-  ])
+  expect(places(listed(recordAtFeedRow))).toEqual([{ text: '届かないメッセージ', card: false, startOffset: 0, offset: 39 }])
   const failed = listed(h.readFile(`${h.bridge}/inbox-failed.json`))
   expect(places(failed)).toEqual([
     { text: '届かないメッセージ', card: false, startOffset: 0, offset: 39 },
@@ -2489,10 +2402,7 @@ test('messages that are given up after five tries are listed in bridge/inbox-fai
 test('a failed write of bridge/inbox-failed.json or bridge/ack is made again at the next look, and a new walkthrough starts without the old list', async ($, on) => {
   // Arrange: an earlier walkthrough left its list; this session takes the walkthrough
   const h = await setupBridgeHarness($, on)
-  h.writeFile(
-    `${h.bridge}/inbox-failed.json`,
-    '{"failed":[{"at":1,"startOffset":0,"offset":9,"text":"前の説明の文","card":false}]}',
-  )
+  h.writeFile(`${h.bridge}/inbox-failed.json`, '{"failed":[{"at":1,"startOffset":0,"offset":9,"text":"前の説明の文","card":false}]}')
   await h.setRunningTurn($, 'turn-unwritten')
   await h.clock.advance(600)
   const listAfterTaking = h.readFile(`${h.bridge}/inbox-failed.json`)
@@ -2513,31 +2423,17 @@ test('a failed write of bridge/inbox-failed.json or bridge/ack is made again at 
 
   // Act: the five tries, in the last of which the second message is handed over
   for (let i = 0; i < 5; i += 1) await h.clock.advance(100)
-  const afterFirstWrites = {
-    list: h.readFile(`${h.bridge}/inbox-failed.json`),
-    ack: h.readFile(`${h.bridge}/ack`),
-  }
+  const afterFirstWrites = { list: h.readFile(`${h.bridge}/inbox-failed.json`), ack: h.readFile(`${h.bridge}/ack`) }
   // Act: the next look at the inbox
   await h.clock.advance(100)
 
   // Assert
   expect(listAfterTaking).toBeUndefined()
   // The list was written again in the fifth look, before the next message's ack was tried; that ack failed
-  expect({ list: afterFirstWrites.list !== undefined, ack: afterFirstWrites.ack }).toEqual({
-    list: true,
-    ack: undefined,
-  })
-  const list = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as {
-    failed?: Array<Record<string, unknown>>
-  }
-  expect((list.failed ?? []).map(({ text, offset }) => ({ text, offset }))).toEqual([
-    { text: '届かないメッセージ', offset: 39 },
-  ])
-  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({
-    kind: 'inbox',
-    startOffset: 39,
-    offset: 72,
-  })
+  expect({ list: afterFirstWrites.list !== undefined, ack: afterFirstWrites.ack }).toEqual({ list: true, ack: undefined })
+  const list = JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<Record<string, unknown>> }
+  expect((list.failed ?? []).map(({ text, offset }) => ({ text, offset }))).toEqual([{ text: '届かないメッセージ', offset: 39 }])
+  expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox', startOffset: 39, offset: 72 })
 })
 
 /** The count of a text's bytes in UTF-8: the places in the inbox are byte offsets. */
@@ -2586,9 +2482,7 @@ test('a Bridge that is loaded again goes on from the place it kept on file: noth
   await h.clock.advance(600)
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"一通目"}\n')
   await h.clock.advance(100)
-  const placeOnFile = JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-15.json`) ?? '{}') as {
-    offset?: number
-  }
+  const placeOnFile = JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-15.json`) ?? '{}') as { offset?: number }
 
   // Act: the Bridge is loaded again, and a message is written before its first tick
   await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
@@ -2645,7 +2539,7 @@ test('a Bridge that is loaded again and cannot read its place at once does not s
 //   session's messages), or takes the inbox at its end (the message written before its tick is skipped);
 //   seam=bridge/owner rewritten with a later time, as each dw start or dw resume does;
 //   no_claim=the other session's own Bridge
-test('a session that takes the walkthrough again starts where dw resume says, not at its own earlier place', async ($, on) => {
+test("a session that takes the walkthrough again starts where dw resume says, not at its own earlier place", async ($, on) => {
   // Arrange: this session owned the walkthrough and was sent one message
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
@@ -2722,14 +2616,9 @@ test('no ack reaches past a message that was given up while its failure is not o
     }
     if (path !== `${h.bridge}/ack`) return
     const ack = JSON.parse(text) as { kind?: string; offset?: number }
-    const listed = (
-      JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{"failed":[]}') as {
-        failed: Array<{ offset?: number }>
-      }
-    ).failed
+    const listed = (JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{"failed":[]}') as { failed: Array<{ offset?: number }> }).failed
     // The first line ends at byte 39
-    if (ack.kind === 'inbox' && (ack.offset ?? 0) >= 39 && !listed.some((entry) => entry.offset === 39))
-      acksPastAnUnlistedFailure.push(text)
+    if (ack.kind === 'inbox' && (ack.offset ?? 0) >= 39 && !listed.some((entry) => entry.offset === 39)) acksPastAnUnlistedFailure.push(text)
   })
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"届かないメッセージ"}\n{"text":"次のメッセージ"}\n')
 
@@ -2745,13 +2634,7 @@ test('no ack reaches past a message that was given up while its failure is not o
   expect(acksPastAnUnlistedFailure).toEqual([])
   expect(h.appended.some((text) => text.includes('次のメッセージ'))).toBe(true)
   expect(JSON.parse(h.readFile(`${h.bridge}/ack`) ?? '{}')).toMatchObject({ kind: 'inbox', offset: 72 })
-  expect(
-    (
-      JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as {
-        failed?: Array<{ offset?: number }>
-      }
-    ).failed?.map((entry) => entry.offset),
-  ).toEqual([39])
+  expect((JSON.parse(h.readFile(`${h.bridge}/inbox-failed.json`) ?? '{}') as { failed?: Array<{ offset?: number }> }).failed?.map((entry) => entry.offset)).toEqual([39])
 })
 
 // Value: protects=issue 140: a message's ack whose write failed is written at a later look, also when a Stop
@@ -2801,15 +2684,11 @@ test("the Bridge's place is written when it takes the inbox and when a line is d
   // Arrange
   const h = await setupBridgeHarness($, on)
   const cursor = `${h.bridge}/inbox.cursor.sess-15.json`
-  const cursorWrites = (): number =>
-    h.fsCalls.filter((call) => call.op === 'write' && call.path === cursor).length
+  const cursorWrites = (): number => h.fsCalls.filter((call) => call.op === 'write' && call.path === cursor).length
 
   // Act: the Bridge takes the inbox, looks ten times at an unchanged inbox, then deals with one line
   await h.clock.advance(600)
-  const afterTaking = {
-    writes: cursorWrites(),
-    offset: (JSON.parse(h.readFile(cursor) ?? '{}') as { offset?: number }).offset,
-  }
+  const afterTaking = { writes: cursorWrites(), offset: (JSON.parse(h.readFile(cursor) ?? '{}') as { offset?: number }).offset }
   for (let i = 0; i < 10; i += 1) await h.clock.advance(100)
   const afterIdleLooks = cursorWrites()
   h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"一通"}\n')
@@ -2818,10 +2697,7 @@ test("the Bridge's place is written when it takes the inbox and when a line is d
   // Assert
   expect(afterTaking).toEqual({ writes: 1, offset: 0 })
   expect(afterIdleLooks).toBe(1)
-  expect({
-    writes: cursorWrites(),
-    offset: (JSON.parse(h.readFile(cursor) ?? '{}') as { offset?: number }).offset,
-  }).toEqual({
+  expect({ writes: cursorWrites(), offset: (JSON.parse(h.readFile(cursor) ?? '{}') as { offset?: number }).offset }).toEqual({
     writes: 2,
     offset: byteLength('{"text":"一通"}\n'),
   })
@@ -2835,13 +2711,11 @@ test("the Bridge's place is written when it takes the inbox and when a line is d
 //   after a reload);
 //   seam=prompt.submit held open while bridge/owner changes, as in the test of a displaced owner's ack;
 //   no_claim=the next owner's own Bridge
-test('a session that lost the walkthrough writes its place into its own file only, under the generation it had', async ($, on) => {
+test("a session that lost the walkthrough writes its place into its own file only, under the generation it had", async ($, on) => {
   // Arrange: this session owns the walkthrough, and a delivery is pending
   const h = await setupBridgeHarness($, on, { sessionId: 'sess-old' })
   await h.clock.advance(600)
-  const generationBefore = (
-    JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-old.json`) ?? '{}') as { owner?: string }
-  ).owner
+  const generationBefore = (JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-old.json`) ?? '{}') as { owner?: string }).owner
   let releaseSubmit: (() => void) | undefined
   h.submitBehavior.set(async () => {
     await new Promise<void>((resolve) => {
@@ -2862,10 +2736,7 @@ test('a session that lost the walkthrough writes its place into its own file onl
   await h.clock.advance(100)
 
   // Assert
-  const own = JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-old.json`) ?? '{}') as {
-    owner?: string
-    offset?: number
-  }
+  const own = JSON.parse(h.readFile(`${h.bridge}/inbox.cursor.sess-old.json`) ?? '{}') as { owner?: string; offset?: number }
   expect(h.submitted).toEqual(['交代の直前の文'])
   expect(generationBefore?.startsWith('sess-old:')).toBe(true)
   expect(own).toEqual({ owner: generationBefore, offset: byteLength('{"text":"交代の直前の文"}\n') })
@@ -4024,7 +3895,7 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     'echo "$(case "$OSTYPE" in darwin*) agent-desktop snapshot;; (linux*) true;; esac)"',
     // `<<` in arithmetic opens no here-document, also when a later line is its "delimiter"
     'echo "$((1 << 2))"\nagent-desktop snapshot\ncat <<\'EOF\'\n2\nEOF',
-    "((n = 1 << 2))\nagent-desktop snapshot\ncat <<'EOF'\n2\nEOF",
+    '((n = 1 << 2))\nagent-desktop snapshot\ncat <<\'EOF\'\n2\nEOF',
     // An apostrophe in a comment opens no quote
     'bash -c "# Capture Finder\'s window\nagent-desktop snapshot\n# Leave the user\'s focus alone"',
     "# Finder's window\nagent-desktop snapshot # the user's focus",
@@ -4080,7 +3951,7 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     // A plain delimiter: the body's lines are text
     "cat > /tmp/p.md <<EOF\nagent-desktop click @e1 で押します\nIt's a note\ndw front w-42\nEOF\n$DW explain /tmp/p.md",
     'git commit -m "$(cat <<EOF\nfix: dw front waits\n\nagent-desktop click is held\nEOF\n)"',
-    'cat > /tmp/p.md <<-EOF\n\tagent-desktop click @e1 で押します\n\tEOF\n$DW explain /tmp/p.md',
+    "cat > /tmp/p.md <<-EOF\n\tagent-desktop click @e1 で押します\n\tEOF\n$DW explain /tmp/p.md",
     // $'…' with an escaped quote is one string
     "printf $'It\\'s the \"dw front w-42\" line\\n'",
     // A substitution a backslash takes out runs nothing
@@ -4093,7 +3964,7 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     // A shell whose text is read in full: a sentence elsewhere on the line is no command
     "bash -c 'printf ready'; printf '%s\\n' 'dw front w-42'",
     "bash -lc 'printf ready'; printf '%s\\n' 'dw front w-42'",
-    'bash -c \'$DW say "agent-desktop で確認します"\'',
+    "bash -c '$DW say \"agent-desktop で確認します\"'",
     'eval "$DW say \\"dw press を使います\\""',
     // A wrapper runs the first word that is no option of its own: the words behind that are the program's
     "env printf '%s\\n' dw front",
@@ -4353,16 +4224,13 @@ test('a question in the chat is in the timing log from before it shows to its an
   let closes = false
   h.toolCheckBehavior.set(async (e) => {
     if (e.tool !== 'AskUserQuestion') return
-    for (const end = Date.now() + 30; Date.now() < end;) await Promise.resolve()
+    for (const end = Date.now() + 30; Date.now() < end; ) await Promise.resolve()
   })
   h.toolRunBehavior.set(async (e) => {
     if (closes && e.tool === 'AskUserQuestion') throw new Error('closed')
     return { result: 'ok' }
   })
-  await $.prompt.submit({
-    text: '/desktop-walkthrough',
-    command: { name: 'desktop-walkthrough', args: '' },
-  } as never)
+  await $.prompt.submit({ text: '/desktop-walkthrough', command: { name: 'desktop-walkthrough', args: '' } } as never)
   await h.setRunningTurn($, 'turn-1')
 
   // Act
@@ -5006,10 +4874,7 @@ test("a background task's turn after a /desktop-walkthrough that started no turn
   await h.setRunningTurn($, 'turn-0')
   await $.prompt.submit(commandPrompt('続き', 'turn-0'))
   await h.completeRunningTurn($, 'turn-0')
-  await $.prompt.submit({
-    text: 'A background task finished',
-    origin: { kind: 'task-notification' },
-  } as never)
+  await $.prompt.submit({ text: 'A background task finished', origin: { kind: 'task-notification' } } as never)
   await h.setRunningTurn($, 'turn-1')
 
   // Act
@@ -5403,7 +5268,7 @@ test("dw effort session leaves the steps of the command's turn at the session's 
 //   has a rewrite of its own;
 //   seam=none (the Bridge's own hooks, the command submitted as the engine submits a slash command, no owner file);
 //   no_claim=none beyond protects
-test('a step with a numeric effort or none, in the turn that /desktop-walkthrough started, reaches the model as it came', async ($, on) => {
+test("a step with a numeric effort or none, in the turn that /desktop-walkthrough started, reaches the model as it came", async ($, on) => {
   // Arrange: no walkthrough is owned, and the turn of the command runs
   const harness = await setupBridgeHarness($, on)
   harness.files.delete(`${harness.bridge}/owner`)
@@ -5691,10 +5556,7 @@ test("the rules name dw by the plugin's own folder, not by a variable the agent 
   // Arrange
   const h = await setupBridgeHarness($, on, { rules: 'none' })
   writeRuleFiles(h)
-  h.writePluginFile(
-    'SKILL.md',
-    '`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`, guides are in `${CLAUDE_PLUGIN_ROOT}/references/`.\n',
-  )
+  h.writePluginFile('SKILL.md', '`DW` is `${CLAUDE_PLUGIN_ROOT}/scripts/dw`, guides are in `${CLAUDE_PLUGIN_ROOT}/references/`.\n')
 
   // Act
   await $.tool.call({ tool: 'Bash', command: '$DW start --name demo' } as never)
@@ -5702,9 +5564,7 @@ test("the rules name dw by the plugin's own folder, not by a variable the agent 
   // Assert
   const folder = rulesFolderOf(h)
   expect(folder).toMatch(/^\/.+[^/]$/)
-  expect(h.appended[0]).toContain(
-    `\`DW\` is \`${folder}/scripts/dw\`, guides are in \`${folder}/references/\`.`,
-  )
+  expect(h.appended[0]).toContain(`\`DW\` is \`${folder}/scripts/dw\`, guides are in \`${folder}/references/\`.`)
   expect(h.appended[0]).not.toContain('CLAUDE_PLUGIN_ROOT')
 })
 
@@ -5749,17 +5609,11 @@ test('a Bridge of another version hands its own rules over, a reloaded one of th
   const handOversOfOneVersion = h.appended.length
   const own = rulesFolderOf(h)
   const older = '/virtual/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1'
-  h.writeFile(
-    `${h.bridge}/rules.json`,
-    (h.readFile(`${h.bridge}/rules.json`) ?? '').replace(own ?? 'no folder', older),
-  )
+  h.writeFile(`${h.bridge}/rules.json`, (h.readFile(`${h.bridge}/rules.json`) ?? '').replace(own ?? 'no folder', older))
   await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
   const nextVersion = await $.tool.call({ tool: 'Bash', command: '$DW front w-43' } as never)
   const ofThisVersion = JSON.parse(h.readFile(`${h.bridge}/rules.json`) ?? '{}') as Record<string, unknown>
-  h.writeFile(
-    `${h.bridge}/rules.json`,
-    JSON.stringify({ ...ofThisVersion, state: 'in force', root: undefined }),
-  )
+  h.writeFile(`${h.bridge}/rules.json`, JSON.stringify({ ...ofThisVersion, state: 'in force', root: undefined }))
   await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
   const afterNoFolder = await $.tool.call({ tool: 'Bash', command: '$DW front w-44' } as never)
 
@@ -5946,7 +5800,7 @@ test('a request that did not carry the rules leaves the commands held, the one t
 //   seam=the Bridge's own tool.call and turn.complete hooks; the conversation the Bridge asks about its row is the
 //   test's bottom hook;
 //   no_claim=what dw rules prints for each state (scripts/dw-check)
-test('a turn that ends after the request that carried the rules leaves the record on file in force', async ($, on) => {
+test("a turn that ends after the request that carried the rules leaves the record on file in force", async ($, on) => {
   // Arrange: the session starts a walkthrough and is handed the rules
   const h = await setupBridgeHarness($, on, { rules: 'none' })
   writeRuleFiles(h)
@@ -5978,10 +5832,7 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
 
   // Act
   const go = await $.tool.call({ tool: 'Bash', command: '$DW go demo && $DW front w-42' } as never)
-  const chained = await $.tool.call({
-    tool: 'Bash',
-    command: '$DW start --name demo && $DW front w-42',
-  } as never)
+  const chained = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo && $DW front w-42' } as never)
   const wrapped = await $.tool.call({
     tool: 'Bash',
     command: 'command "$DW" start --name demo && "$DW" front Safari',
@@ -5992,11 +5843,7 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
     command: '$DW start --name demo && $DW front w-42',
     agentId: 'agent-1',
   } as never)
-  const subagentStartAlone = await $.tool.call({
-    tool: 'Bash',
-    command: '$DW start --name demo',
-    agentId: 'agent-1',
-  } as never)
+  const subagentStartAlone = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo', agentId: 'agent-1' } as never)
   // Issue 265: the same in a script that the call writes and runs, and in a note that nothing runs
   const script = "<<'EOF'\ndw go demo\ndw front w-42\nEOF\nbash demo.sh > out.txt"
   const written = await $.tool.call({ tool: 'Bash', command: `cat > demo.sh ${script}` } as never)
@@ -6008,12 +5855,7 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
   )
   expect(refusalOf(note)).toBe(undefined)
   expect(refusalOf(go)).toBe(refusalOf(chained))
-  expect([
-    refusalOf(chained),
-    refusalOf(wrapped),
-    refusalOf(fromSubagent),
-    refusalOf(subagentStartAlone),
-  ]).toEqual([
+  expect([refusalOf(chained), refusalOf(wrapped), refusalOf(fromSubagent), refusalOf(subagentStartAlone)]).toEqual([
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',
@@ -6031,18 +5873,11 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
 test('a line for the bar, a page and the end of a walkthrough are never held for the rules', async ($, on) => {
   // Arrange: the rules were appended, the model was not sent them yet
   const h = await setupBridgeHarness($, on, { rules: 'handed' })
-  const commands = [
-    '$DW say "ルールを読んでいます"',
-    '$DW explain page.md',
-    '$DW note answer.md --keep',
-    '$DW end',
-    '$DW clear',
-  ]
+  const commands = ['$DW say "ルールを読んでいます"', '$DW explain page.md', '$DW note answer.md --keep', '$DW end', '$DW clear']
 
   // Act
   const refusals: (string | undefined)[] = []
-  for (const command of commands)
-    refusals.push(refusalOf(await $.tool.call({ tool: 'Bash', command } as never)))
+  for (const command of commands) refusals.push(refusalOf(await $.tool.call({ tool: 'Bash', command } as never)))
 
   // Assert
   expect(refusals).toEqual([undefined, undefined, undefined, undefined, undefined])
@@ -6065,11 +5900,7 @@ test("a subagent's command that acts in the walkthrough is refused, its other co
   const acting = await $.tool.call({ tool: 'Bash', command: '$DW front w-42', agentId: 'agent-1' } as never)
   const others = [
     await $.tool.call({ tool: 'Bash', command: 'git status', agentId: 'agent-1' } as never),
-    await $.tool.call({
-      tool: 'Bash',
-      command: '$DW say "コードを読んでいます"',
-      agentId: 'agent-1',
-    } as never),
+    await $.tool.call({ tool: 'Bash', command: '$DW say "コードを読んでいます"', agentId: 'agent-1' } as never),
     await $.tool.call({ tool: 'Read', file_path: '/virtual/app.ts', agentId: 'agent-1' } as never),
   ]
 
@@ -6096,11 +5927,7 @@ test('a session that owns no walkthrough is neither held nor handed the rules', 
 
   // Act
   const fromMain = await $.tool.call({ tool: 'Bash', command: 'agent-desktop click @e1' } as never)
-  const fromSubagent = await $.tool.call({
-    tool: 'Bash',
-    command: '$DW front w-42',
-    agentId: 'agent-1',
-  } as never)
+  const fromSubagent = await $.tool.call({ tool: 'Bash', command: '$DW front w-42', agentId: 'agent-1' } as never)
   await h.setRunningTurn($, 'turn-1')
 
   // Assert
@@ -6344,9 +6171,7 @@ test('a rule file that is gone is named in the message and in errors.txt, and th
     ].join('\n\n'),
   ])
   expect(rulesRecordOf(h)?.missing).toEqual(['notes'])
-  expect(h.readFile(`${h.bridge}/errors.txt`) ?? '').toContain(
-    'rules: not handed over, missing: notes (scripts/rules)',
-  )
+  expect(h.readFile(`${h.bridge}/errors.txt`) ?? '').toContain('rules: not handed over, missing: notes (scripts/rules)')
 })
 
 // Value: protects=issue 101: a conversation that cannot be asked where the rules message stands (every read of it
@@ -6466,8 +6291,7 @@ test('after a compaction the agent is told again to read the rules itself before
   const h = await setupBridgeHarness($, on, { rules: 'none' })
   writeRuleFiles(h)
   h.appendBehavior.set(async () => 'the conversation is busy')
-  for (let attempt = 0; attempt < 3; attempt++)
-    await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  for (let attempt = 0; attempt < 3; attempt++) await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
   await sendStep($, { turnId: 'turn-1' })
   const afterBeingTold = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
 
@@ -6500,8 +6324,7 @@ test('a walkthrough that is started again is handed the rules, also after three 
   const h = await setupBridgeHarness($, on, { rules: 'none' })
   writeRuleFiles(h)
   h.appendBehavior.set(async () => 'the conversation is busy')
-  for (let attempt = 0; attempt < 3; attempt++)
-    await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
+  for (let attempt = 0; attempt < 3; attempt++) await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
 
   // Act: the engine takes rows again, and the walkthrough is started anew
   h.appendBehavior.set(undefined)
@@ -6539,11 +6362,7 @@ test('a record that cannot be written does not make the Bridge hand the rules ov
   const third = await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)
 
   // Assert
-  expect([refusalOf(first), refusalOf(second), refusalOf(third)]).toEqual([
-    RULES_HANDED_LINE,
-    RULES_HANDED_LINE,
-    undefined,
-  ])
+  expect([refusalOf(first), refusalOf(second), refusalOf(third)]).toEqual([RULES_HANDED_LINE, RULES_HANDED_LINE, undefined])
   expect(h.appended.length).toBe(1)
   // The reason in the line is the engine's own for a write that failed
   expect(h.readFile(`${h.bridge}/errors.txt`) ?? '').toContain('rules: the record could not be written (')
@@ -6575,9 +6394,7 @@ test('a hand-over that fails is said and tried again, and after three failures t
   refusals.push(refusalOf(await $.tool.call({ tool: 'Bash', command: '$DW front w-42' } as never)))
   const failureLines = (h.readFile(`${h.bridge}/errors.txt`) ?? '')
     .split('\n')
-    .filter((line) =>
-      line.includes('rules: the hand-over failed (session.append denied: the conversation is busy)'),
-    )
+    .filter((line) => line.includes('rules: the hand-over failed (session.append denied: the conversation is busy)'))
 
   // Assert
   expect(refusals).toEqual([
@@ -6799,12 +6616,9 @@ test('a nested Mirror submission keeps the later Stop while identical new chat c
   await h.clock.advance(600)
   h.writeFile(h.bridge + '/stop', 'on')
   h.writeFile(h.bridge + '/stop-at', '101')
-  h.submitBehavior.set(async (text) => {
+  h.submitBehavior.set(async text => {
     h.submitBehavior.set(undefined)
-    await $.prompt.submit({
-      text,
-      origin: { kind: 'plugin', name: 'desktop-walkthrough', asUser: true },
-    } as never)
+    await $.prompt.submit({ text, origin: { kind: 'plugin', name: 'desktop-walkthrough', asUser: true } } as never)
     return false
   })
 
@@ -6868,9 +6682,7 @@ test('a rejected dw wait-user --wait keeps the Answer open through the next fore
   // Assert
   expect(during).toMatchObject({ end: { reason: 'wait' } })
   expect(answer().items.map((item: { text: string }) => item.text)).toEqual([
-    'Where is the card?',
-    'Checking.',
-    'There was no card.',
+    'Where is the card?', 'Checking.', 'There was no card.',
   ])
 })
 
@@ -6914,10 +6726,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   // Act
   await askModel($, 'run', 0, ['earlier', 'still earlier'], async (text) => {
     if (text === 'earlier') {
-      h.appendFile(
-        inbox,
-        '{"text":"質問","step":"Grid","page":"ページ 3「Example」","at":321}\n{"card":true,"text":"Playground"}\n',
-      )
+      h.appendFile(inbox, '{"text":"質問","step":"Grid","page":"ページ 3「Example」","at":321}\n{"card":true,"text":"Playground"}\n')
       await h.clock.advance(100)
     }
   })
@@ -6936,13 +6745,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   // Assert
   expect(before).toHaveLength(1)
   expect(before[0].end).toBeUndefined()
-  expect(before[0].items[0]).toMatchObject({
-    kind: 'prompt',
-    id: 0,
-    text: '質問',
-    sentAt: 321,
-    context: 'ページ 3',
-  })
+  expect(before[0].items[0]).toMatchObject({ kind: 'prompt', id: 0, text: '質問', sentAt: 321, context: 'ページ 3' })
   expect(h.appended[0]).toContain('[HUD] On screen when this was written: Grid')
   expect(h.appended[1]).not.toContain('On screen')
   expect(answers()).toHaveLength(1)
@@ -6981,11 +6784,7 @@ test('the Answer includes replies through narration and background waits and end
 
   // Assert
   const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
-  expect(answer.items.map((item: { text: string }) => item.text)).toEqual([
-    'Which file?',
-    'Found it.',
-    'hooks/commands.ts',
-  ])
+  expect(answer.items.map((item: { text: string }) => item.text)).toEqual(['Which file?', 'Found it.', 'hooks/commands.ts'])
   expect(answer.end.reason).toBe('wait')
 })
 
@@ -7005,11 +6804,7 @@ test('the Answer ends at a foreground wait from printf after background and inac
   // Act
   await $.tool.run({ tool: 'Bash', command: "bash <<< 'scripts/dw ask Later' &" } as never)
   await $.tool.run({ tool: 'Bash', command: "cat <<< 'scripts/dw ask Example'" } as never)
-  await $.tool.run({
-    tool: 'Bash',
-    command: "printf '%s\\n' 'dw ask Later' | bash",
-    run_in_background: true,
-  } as never)
+  await $.tool.run({ tool: 'Bash', command: "printf '%s\\n' 'dw ask Later' | bash", run_in_background: true } as never)
   await askModel($, 'run', 1, ['hooks/commands.ts'])
   await $.tool.run({ tool: 'Bash', command: "printf '%s\\n' 'scripts/dw ask Ready' | bash" } as never)
   await askModel($, 'run', 2, ['After the wait.'])
@@ -7017,11 +6812,7 @@ test('the Answer ends at a foreground wait from printf after background and inac
 
   // Assert
   const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
-  expect(answer.items.map((item: { text: string }) => item.text)).toEqual([
-    'Which file?',
-    'Checking.',
-    'hooks/commands.ts',
-  ])
+  expect(answer.items.map((item: { text: string }) => item.text)).toEqual(['Which file?', 'Checking.', 'hooks/commands.ts'])
   expect(answer.end.reason).toBe('wait')
 })
 
@@ -7086,10 +6877,7 @@ test('an abort that finishes after Prompt acceptance stops only the earlier Answ
   // Arrange
   let release!: () => void
   const h = await setupBridgeHarness($, on, {
-    waitForAbort: () =>
-      new Promise<void>((resolve) => {
-        release = resolve
-      }),
+    waitForAbort: () => new Promise<void>((resolve) => { release = resolve }),
   })
   const inbox = h.bridge + '/inbox.jsonl'
   const answers = () => JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers
@@ -7185,11 +6973,7 @@ test('a follow-up during a reply comes after every block of that reply and waits
   // Assert
   expect(waiting.end).toBeUndefined()
   expect(answer().items.map((item: { text: string }) => item.text)).toEqual([
-    'どの Issue ですか',
-    '#127 です。',
-    '題は Status bar です。',
-    '画像はどこですか',
-    'コメントに添付しました。',
+    'どの Issue ですか', '#127 です。', '題は Status bar です。', '画像はどこですか', 'コメントに添付しました。',
   ])
   expect(waiting.items[3].readAt).toBeUndefined()
   expect(answer().end.reason).toBe('turn')
@@ -7214,38 +6998,28 @@ test('a Bridge reload keeps each reply between the same Mirror Prompts across re
 
   // Act. The first redraw reaches the Bridge before it takes the HUD, the rest afterwards.
   await $.ui.render({
-    surface: 'terminal',
-    requestId: 'echo-1',
-    component: 'UserMessage',
+    surface: 'terminal', requestId: 'echo-1', component: 'UserMessage',
     props: { text: '一', origin, isExpanded: false },
   })
   await $.ui.render({
-    surface: 'terminal',
-    requestId: 'reply-1',
-    component: 'AssistantMessage',
+    surface: 'terminal', requestId: 'reply-1', component: 'AssistantMessage',
     props: { text: '第一', isFirstOfReply: true },
   })
   await h.clock.advance(600)
   const first = JSON.parse(h.readFile(path)!).rows
   await $.ui.render({
-    surface: 'terminal',
-    requestId: 'echo-2',
-    component: 'UserMessage',
+    surface: 'terminal', requestId: 'echo-2', component: 'UserMessage',
     props: { text: '二', origin, isExpanded: false },
   })
   await $.ui.render({
-    surface: 'terminal',
-    requestId: 'reply-2',
-    component: 'AssistantMessage',
+    surface: 'terminal', requestId: 'reply-2', component: 'AssistantMessage',
     props: { text: '第二', isFirstOfReply: true },
   })
   await h.clock.advance(200)
 
   // Assert
   expect(first.map((row: { firstSeen: number }) => row.firstSeen)).toEqual([12, 20])
-  expect(JSON.parse(h.readFile(path)!).rows.map((row: { firstSeen: number }) => row.firstSeen)).toEqual([
-    12, 20, 32, 40,
-  ])
+  expect(JSON.parse(h.readFile(path)!).rows.map((row: { firstSeen: number }) => row.firstSeen)).toEqual([12, 20, 32, 40])
 })
 
 // Value: protects=Mirror Prompts sent after a tool first appeared (#99)
@@ -7255,33 +7029,16 @@ test('a tool drawn separately again keeps its place before a later Mirror Prompt
   // Arrange. Another Session used the same id at a different time.
   const h = await setupBridgeHarness($, on)
   const path = h.bridge + '/mirror-transcript.json'
-  h.writeFile(
-    path,
-    JSON.stringify({ v: 1, sessionId: 'other', dropped: 0, rows: [{ id: 't', kind: 'tool', firstSeen: 1 }] }),
-  )
-  const call = {
-    tool_use_id: 't',
-    tool: 'Read',
-    input: {},
-    isRunning: false,
-    isErrored: false,
-    isInterrupted: false,
-  }
-  const row = {
-    surface: 'terminal',
-    requestId: 't',
-    component: 'ToolUse',
-    props: { ...call, isExpanded: false },
-  } as const
+  h.writeFile(path, JSON.stringify({ v: 1, sessionId: 'other', dropped: 0, rows: [{ id: 't', kind: 'tool', firstSeen: 1 }] }))
+  const call = { tool_use_id: 't', tool: 'Read', input: {}, isRunning: false, isErrored: false, isInterrupted: false }
+  const row = { surface: 'terminal', requestId: 't', component: 'ToolUse', props: { ...call, isExpanded: false } } as const
   await $.ui.render(row)
   await h.clock.advance(600)
   const first = JSON.parse(h.readFile(path)!).rows[0].firstSeen
 
   // Act. The call joins a group, then the terminal draws it on its own again.
   await $.ui.render({
-    surface: 'terminal',
-    requestId: 'group',
-    component: 'ToolGroup',
+    surface: 'terminal', requestId: 'group', component: 'ToolGroup',
     props: { calls: [call], isActive: false, isExpanded: false, isCallsOnly: true },
   })
   await h.clock.advance(200)
@@ -7292,9 +7049,7 @@ test('a tool drawn separately again keeps its place before a later Mirror Prompt
   // Assert
   expect(first > 1).toBe(true)
   expect(folded).toBe(first)
-  expect(JSON.parse(h.readFile(path)!).rows.find((item: { id: string }) => item.id === 't').firstSeen).toBe(
-    first,
-  )
+  expect(JSON.parse(h.readFile(path)!).rows.find((item: { id: string }) => item.id === 't').firstSeen).toBe(first)
 })
 
 // Value: protects=the original Prompt order during a transient Transcript read failure (#99)
@@ -7313,9 +7068,7 @@ test('a reload retries the saved Transcript while publishing live Answers', asyn
 
   // Act
   await $.ui.render({
-    surface: 'terminal',
-    requestId: 'reply',
-    component: 'AssistantMessage',
+    surface: 'terminal', requestId: 'reply', component: 'AssistantMessage',
     props: { text: '完了', isFirstOfReply: true },
   })
   await h.clock.advance(600)
@@ -7598,11 +7351,7 @@ for (const [stopped, name] of [
     expect(attempts).toBe(2)
     expect(h.submitted).toEqual(['質問'])
     expect(answers()).toHaveLength(1)
-    expect(answers()[0].items.map((item: { text: string }) => item.text)).toEqual([
-      '質問',
-      '最初の返事',
-      '続き',
-    ])
+    expect(answers()[0].items.map((item: { text: string }) => item.text)).toEqual(['質問', '最初の返事', '続き'])
     expect(answers()[0].items[0].readAt).toBeDefined()
     expect(answers()[0].end.reason).toBe('turn')
     expect(pending).toEqual([])

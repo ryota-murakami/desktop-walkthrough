@@ -1,24 +1,8 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import {
-  acceptPrompt,
-  anchorAnswers,
-  answerState,
-  endAnswer,
-  restoreAnswers,
-  screenContext,
-  stagePrompt,
-  waitForAnswer,
-} from './answers'
+import { acceptPrompt, anchorAnswers, answerState, endAnswer, restoreAnswers, screenContext, stagePrompt, waitForAnswer } from './answers'
 import { HUD_STALE_MS, flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
-import {
-  actionRefusal,
-  actsOnAnApp,
-  startsAWalkthrough,
-  startStandsInAFile,
-  waitsForUser,
-  waitsWhileTyping,
-} from './commands'
+import { actionRefusal, actsOnAnApp, startsAWalkthrough, startStandsInAFile, waitsForUser, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
   nameFolder,
@@ -32,14 +16,7 @@ import {
   rulesSubagentLine,
 } from './rules'
 import type { RuleText, RulesMessage, RulesWhy } from './rules'
-import {
-  forgetRules,
-  lookAgainAtRules,
-  mainLoopRequests,
-  readRulesState,
-  resetRulesRecord,
-  writeRulesHanded,
-} from './rulesRecord'
+import { forgetRules, lookAgainAtRules, mainLoopRequests, readRulesState, resetRulesRecord, writeRulesHanded } from './rulesRecord'
 import {
   awaitTimingReply,
   dropTimingPrompt,
@@ -51,6 +28,7 @@ import {
   noteTimingTurnStart,
   stageTimingPrompt,
 } from './timing'
+
 
 /**
  * hud-bridge: connects a Claude Code session to the desktop-walkthrough HUD through plain files,
@@ -165,8 +143,7 @@ const S = {
   // A re-entrant prompt.submit for this plugin's own delivery already has its original Stop boundary.
   submitting: undefined as string | undefined,
   // A queued Prompt cannot retire its predecessor's Stop until that turn ends.
-  queuedPrompt: undefined as
-    { boundary: StopBoundary; ownerKey: string; through: number; lift: boolean } | undefined,
+  queuedPrompt: undefined as { boundary: StopBoundary; ownerKey: string; through: number; lift: boolean } | undefined,
   // Completion can be the first and only writer. A failed lift still belongs to this Prompt.
   retryLift: undefined as { boundary: StopBoundary; ownerKey: string } | undefined,
   // The off write can succeed and then lose the race to a new Stop. Until repaired, keep tools stopped.
@@ -333,10 +310,7 @@ async function logLoaded($: EngineInterface) {
   const { log } = await paths($)
   let lines: string[] = []
   try {
-    if (await $.fs.exists(log))
-      lines = String(await $.fs.read(log))
-        .split('\n')
-        .filter((l) => l !== '')
+    if (await $.fs.exists(log)) lines = String(await $.fs.read(log)).split('\n').filter(l => l !== '')
   } catch {
     lines = []
   }
@@ -419,8 +393,7 @@ async function composeRules($: EngineInterface): Promise<RulesMessage> {
  */
 async function rulesTries($: EngineInterface): Promise<RulesTries> {
   const session = await $.session.id()
-  if (S.rulesTries?.session !== session)
-    S.rulesTries = { session, failures: 0, reason: '', toldAtRequest: undefined }
+  if (S.rulesTries?.session !== session) S.rulesTries = { session, failures: 0, reason: '', toldAtRequest: undefined }
   return S.rulesTries
 }
 
@@ -447,11 +420,7 @@ function handRulesOver($: EngineInterface, why: RulesWhy): Promise<void> {
       // The name is how the row is found again once the engine stored it under a new id (rulesRecord.ts); the
       // terminal draws the row's first line, dim
       const appended = await $.session.append({
-        message: {
-          type: 'user',
-          name: 'desktop-walkthrough.rules',
-          content: [{ type: 'text', text: message.text }],
-        },
+        message: { type: 'user', name: 'desktop-walkthrough.rules', content: [{ type: 'text', text: message.text }] },
       })
       if (appended?.deny !== undefined) throw new Error(`session.append denied: ${appended.deny}`)
       tries.failures = 0
@@ -474,18 +443,10 @@ function handRulesOver($: EngineInterface, why: RulesWhy): Promise<void> {
         )
       } catch (err: unknown) {
         // The message is appended and remembered by this process: only the copy on file is missing
-        await appendError(
-          $,
-          p.errors,
-          `rules: the record could not be written (${err instanceof Error ? err.message : String(err)})`,
-        )
+        await appendError($, p.errors, `rules: the record could not be written (${err instanceof Error ? err.message : String(err)})`)
       }
       if (message.missing.length > 0) {
-        await appendError(
-          $,
-          p.errors,
-          `rules: not handed over, missing: ${message.missing.join(', ')} (scripts/rules)`,
-        )
+        await appendError($, p.errors, `rules: not handed over, missing: ${message.missing.join(', ')} (scripts/rules)`)
       }
     } catch (err: unknown) {
       tries.failures += 1
@@ -592,7 +553,7 @@ async function abortRunningTurn($: EngineInterface) {
 async function pushFeed($: EngineInterface, entries: FeedEntry[], force = false) {
   if (entries.length === 0 && !force) return
   S.feed = [...S.feed, ...entries].slice(-FEED_LIMIT)
-  await $.fs.write((await paths($)).feed, S.feed.map((e) => JSON.stringify(e)).join('\n') + '\n')
+  await $.fs.write((await paths($)).feed, S.feed.map(e => JSON.stringify(e)).join('\n') + '\n')
 }
 
 async function writeState($: EngineInterface) {
@@ -628,11 +589,7 @@ function syncToolRunning($: EngineInterface, p: Paths, expectedOwnerKey?: string
     await $.fs
       .write(
         p.toolRunning,
-        JSON.stringify({
-          count: S.runningTools.length,
-          class: latest.toolClass,
-          startedAt: latest.startedAt,
-        }),
+        JSON.stringify({ count: S.runningTools.length, class: latest.toolClass, startedAt: latest.startedAt }),
       )
       .catch(() => undefined)
   }
@@ -651,8 +608,7 @@ export type ToolClass = 'skill' | 'waiting' | 'other'
  * Match a versioned marketplace install like the checkout when classifying work for the Status bar.
  * Only classifyTool uses this spelling. Commands and paths passed to tools stay untouched.
  */
-const MARKETPLACE_INSTALL =
-  /plugins\/cache\/desktop-walkthrough\/desktop-walkthrough\/[\w.+-]+(?=[/\s'";&|)]|$)/g
+const MARKETPLACE_INSTALL = /plugins\/cache\/desktop-walkthrough\/desktop-walkthrough\/[\w.+-]+(?=[/\s'";&|)]|$)/g
 /** Keep runtime state and unrelated folders named desktop-walkthrough out of the source files. */
 const SKILL_FILE = /(?:skills|repository)\/desktop-walkthrough\/|\.config\/desktop-walkthrough\/notes\.md/
 /**
@@ -691,9 +647,7 @@ export function classifyTool(tool: string, input: Record<string, unknown>): Tool
     const command = text('command')
     // A wait in the background returns at once: the agent goes on working
     if (input.run_in_background !== true && waitsForUser(command)) return 'waiting'
-    return SKILL_COMMAND.test(command.replace(MARKETPLACE_INSTALL, 'repository/desktop-walkthrough'))
-      ? 'skill'
-      : 'other'
+    return SKILL_COMMAND.test(command.replace(MARKETPLACE_INSTALL, 'repository/desktop-walkthrough')) ? 'skill' : 'other'
   }
   const target = text('file_path') || text('path') || text('notebook_path')
   if (SKILL_FILE.test(target.replace(MARKETPLACE_INSTALL, 'repository/desktop-walkthrough'))) return 'skill'
@@ -710,16 +664,7 @@ function describeTool(tool: string, input: Record<string, unknown>): string {
     const command = pick('command') ?? ''
     return `${tool}${desc ? `: ${desc}` : ''}\n$ ${command}${input.run_in_background === true ? '\n(background)' : ''}`
   }
-  const detail =
-    pick('description') ??
-    pick('file_path') ??
-    pick('pattern') ??
-    pick('url') ??
-    pick('query') ??
-    pick('name_path_pattern') ??
-    pick('relative_path') ??
-    pick('prompt') ??
-    ''
+  const detail = pick('description') ?? pick('file_path') ?? pick('pattern') ?? pick('url') ?? pick('query') ?? pick('name_path_pattern') ?? pick('relative_path') ?? pick('prompt') ?? ''
   return `${tool}${detail ? `: ${detail}` : ''}`
 }
 
@@ -785,8 +730,7 @@ async function readNewLines($: EngineInterface, path: string, offset: number): P
     size = (await $.fs.stat(path)).size
   } catch (err: unknown) {
     // Only a confirmed missing file resets to 0; propagate permission/IO errors so cursors stay intact
-    if (await isConfirmedMissing($, path, err))
-      return { lines: [] as JsonlEntry[], offset: 0, reset: offset > 0 }
+    if (await isConfirmedMissing($, path, err)) return { lines: [] as JsonlEntry[], offset: 0, reset: offset > 0 }
     throw err
   }
   // First poll (or a truncated file): start at the end so old lines are not replayed
@@ -825,9 +769,7 @@ async function readNewLines($: EngineInterface, path: string, offset: number): P
 
 /** Pull the conversation rows stored since the last poll into the feed. */
 async function syncFeed($: EngineInterface) {
-  const fresh = await $.session.messages(
-    S.seenMessage === undefined ? { last: 60 } : { after: S.seenMessage },
-  )
+  const fresh = await $.session.messages(S.seenMessage === undefined ? { last: 60 } : { after: S.seenMessage })
   if (!Array.isArray(fresh)) return
   const entries: FeedEntry[] = []
   for (const m of fresh) {
@@ -839,8 +781,7 @@ async function syncFeed($: EngineInterface) {
     }
     if (m.role === 'assistant') {
       if (text !== '') entries.push({ role: 'agent', text, ts: Date.now() })
-      for (const use of m.toolUses)
-        entries.push({ role: 'tool', text: describeTool(use.tool, use.input), ts: Date.now() })
+      for (const use of m.toolUses) entries.push({ role: 'tool', text: describeTool(use.tool, use.input), ts: Date.now() })
     }
   }
   await pushFeed($, entries)
@@ -882,13 +823,7 @@ async function deactivateIfSameGeneration($: EngineInterface, expectedKey: strin
 }
 
 type PolledStop = { ownerKey: string; endOffset: number; at?: number }
-type StopBoundary = {
-  controlSize: number
-  lastStop?: PolledStop
-  runningTurn?: string
-  lifted?: boolean
-  promptAt?: number
-}
+type StopBoundary = { controlSize: number; lastStop?: PolledStop; runningTurn?: string; lifted?: boolean; promptAt?: number }
 
 /**
  * Check whether the control poll handled a newer press while a Prompt was pending.
@@ -898,32 +833,17 @@ function polledNewerStop(boundary: StopBoundary, ownerKey: string) {
   const last = S.lastStop
   if (!last) return false
   // A Stop may have reached the control poll between sending and reading a Mirror Prompt.
-  if (
-    last.ownerKey === ownerKey &&
-    last.at !== undefined &&
-    boundary.promptAt !== undefined &&
-    last.at >= boundary.promptAt
-  )
-    return true
+  if (last.ownerKey === ownerKey && last.at !== undefined && boundary.promptAt !== undefined && last.at >= boundary.promptAt) return true
   return last !== boundary.lastStop && (last.ownerKey !== ownerKey || last.endOffset > boundary.controlSize)
 }
 
 /** Current byte length of `control.jsonl` (0 if absent, -1 on non-ENOENT error), paired with the last Stop that the poller saw. */
-async function captureStopBoundary(
-  $: EngineInterface,
-  controlPath: string,
-  promptAt?: number,
-): Promise<StopBoundary> {
+async function captureStopBoundary($: EngineInterface, controlPath: string, promptAt?: number): Promise<StopBoundary> {
   const { lastStop, runningTurn } = S
   try {
     return { controlSize: (await $.fs.stat(controlPath)).size, lastStop, runningTurn, promptAt }
   } catch (err: unknown) {
-    return {
-      controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1,
-      lastStop,
-      runningTurn,
-      promptAt,
-    }
+    return { controlSize: (await isConfirmedMissing($, controlPath, err)) ? 0 : -1, lastStop, runningTurn, promptAt }
   }
 }
 
@@ -933,13 +853,7 @@ async function captureStopBoundary(
  *
  * @param through - Byte offset after the last complete record the Prompt superseded.
  */
-async function commitSupersededControls(
-  $: EngineInterface,
-  p: Paths,
-  ownerKey: string,
-  boundary: StopBoundary,
-  through: number,
-) {
+async function commitSupersededControls($: EngineInterface, p: Paths, ownerKey: string, boundary: StopBoundary, through: number) {
   if (through <= 0 || !(await isSameOwner($, p, ownerKey)) || polledNewerStop(boundary, ownerKey)) return
   // A queued Prompt cannot retire the Stop until the active turn ends.
   // Keep the furthest complete record if two submissions finish out of order.
@@ -977,10 +891,7 @@ async function consumePendingResume($: EngineInterface, p: Paths, ownerKey: stri
     }
   } catch {
     // The poll can apply the same boundary once the cursor becomes readable.
-    if (
-      S.pendingResume?.ownerKey !== ownerKey ||
-      S.pendingResume.boundary.controlSize < boundary.controlSize
-    ) {
+    if (S.pendingResume?.ownerKey !== ownerKey || S.pendingResume.boundary.controlSize < boundary.controlSize) {
       S.pendingResume = { ownerKey, boundary }
     }
     return
@@ -1031,17 +942,14 @@ async function writeStopFlag(
 ): Promise<'on' | 'off' | undefined> {
   const { token } = await $.process.open({
     argv: [
-      '/usr/bin/perl',
-      '-MFcntl=:flock',
-      '-e',
+      '/usr/bin/perl', '-MFcntl=:flock', '-e',
       'open(my $lock, "+>>", $ARGV[0]) or die $!; alarm(2); flock($lock, LOCK_EX) or die $!; alarm(0); $|=1; print "1"; scalar <STDIN>;',
       p.stopLock,
     ],
   })
   try {
     const ready = await $.process.read({ token })
-    if (!('text' in ready) || ready.stream !== 'stdout' || ready.text !== '1')
-      throw new Error('Could not acquire stop.lock')
+    if (!('text' in ready) || ready.stream !== 'stdout' || ready.text !== '1') throw new Error('Could not acquire stop.lock')
     // A blocked HUD still publishes the press time, even if it cannot append a control line.
     const newerPress = async () => {
       if (boundary.promptAt === undefined || !(await $.fs.exists(p.stopAt))) return false
@@ -1054,10 +962,8 @@ async function writeStopFlag(
         const after = await readNewLines($, p.control, through)
           .catch(() => readNewLines($, p.control, through))
           .catch(() => undefined)
-        const last = after?.lines
-          .filter((item) => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume')
-          .at(-1)
-        const uncertain = !after || after.reset || after.lines.some((item) => !item.complete)
+        const last = after?.lines.filter(item => item.parsed?.cmd === 'stop' || item.parsed?.cmd === 'resume').at(-1)
+        const uncertain = !after || after.reset || after.lines.some(item => !item.complete)
         // If Stop raced the final write, restore its switch. A later explicit resume still wins.
         const pressed = last ? last.parsed?.cmd === 'stop' : await newerPress().catch(() => true)
         const expected = uncertain || pressed ? 'on' : 'off'
@@ -1077,10 +983,9 @@ async function writeStopFlag(
     // While a poll is in flight its in-memory offset may already include an unprocessed press.
     let start = through
     if (through > 0 && boundary.promptAt !== undefined) {
-      const offset =
-        S.controlAnchoredKey === ownerKey && !S.controlPolling
-          ? S.controlOffset
-          : (await anchorStream($, p, ownerKey, 'control')).offset
+      const offset = S.controlAnchoredKey === ownerKey && !S.controlPolling
+        ? S.controlOffset
+        : (await anchorStream($, p, ownerKey, 'control')).offset
       start = Math.min(through, offset)
       // A reloaded Bridge can have a committed cursor but no lastStop. Read this walkthrough's
       // earlier presses for their timestamps only. The poll cursor must never move backwards.
@@ -1101,8 +1006,7 @@ async function writeStopFlag(
         activeStopAt = undefined
       }
     }
-    if (activeStopAt !== undefined && boundary.promptAt !== undefined && activeStopAt >= boundary.promptAt)
-      return
+    if (activeStopAt !== undefined && boundary.promptAt !== undefined && activeStopAt >= boundary.promptAt) return
     if (String(await $.fs.read(p.stop)).trim() !== 'on') return
     if (await newerPress()) return
     // A reload before the next poll must not replay the prefix this Prompt supersedes.
@@ -1146,15 +1050,13 @@ async function applyAcceptedPrompt(
     if (newer.reset && newer.offset > 0) {
       newer = await readNewLines($, p.control, 0)
     }
-    if (newer.lines.some((item) => !item.complete || item.parsed?.cmd === 'stop')) return
+    if (newer.lines.some(item => !item.complete || item.parsed?.cmd === 'stop')) return
   } catch {
     // If control.jsonl became unreadable while pending, keep Stop conservative rather than clearing it blindly
     return
   }
   if (polledNewerStop(boundary, ownerKey)) return
-  const stillOwned = requireLiveHud
-    ? await isSameActiveOwner($, p, ownerKey)
-    : await isSameOwner($, p, ownerKey)
+  const stillOwned = requireLiveHud ? await isSameActiveOwner($, p, ownerKey) : await isSameOwner($, p, ownerKey)
   // Check again after the ownership read, which can overlap the poll.
   if (!stillOwned || polledNewerStop(boundary, ownerKey)) return
   // Keep dw and tool.call stopped while the previous turn could still act.
@@ -1173,8 +1075,7 @@ async function applyAcceptedPrompt(
     return
   }
   if (flag === undefined) return
-  if (S.retryLift?.ownerKey === ownerKey && S.retryLift.boundary.controlSize <= through)
-    S.retryLift = undefined
+  if (S.retryLift?.ownerKey === ownerKey && S.retryLift.boundary.controlSize <= through) S.retryLift = undefined
   boundary.lifted = true
   if (flag === 'on') return
   await commitSupersededControls($, p, ownerKey, boundary, through)
@@ -1295,9 +1196,7 @@ async function pollControl($: EngineInterface) {
       if (
         [...S.pendingPrompts].some(
           ([boundary, owner]) =>
-            owner === ownerKey &&
-            boundary.runningTurn !== S.runningTurn &&
-            item.endOffset <= boundary.controlSize &&
+            owner === ownerKey && boundary.runningTurn !== S.runningTurn && item.endOffset <= boundary.controlSize &&
             !(typeof c.at === 'number' && boundary.promptAt !== undefined && c.at >= boundary.promptAt),
         )
       ) {
@@ -1325,32 +1224,20 @@ async function pollControl($: EngineInterface) {
       if (S.controlAnchoredKey !== ownerKey) return
       // A queued Prompt may have arrived during the abort. Recheck for newer presses before lifting.
       const accepted = S.queuedPrompt
-      if (
-        aborted &&
-        accepted?.lift &&
-        accepted.ownerKey === ownerKey &&
-        accepted.boundary.runningTurn === S.runningTurn
-      ) {
+      if (aborted && accepted?.lift && accepted.ownerKey === ownerKey && accepted.boundary.runningTurn === S.runningTurn) {
         await liftStopIfSuperseded($, p, accepted.boundary, ownerKey, true, true)
       }
       await commitCursor($, p, ownerKey, 'control')
       await syncToolRunning($, p, ownerKey)
       if (await isSameActiveOwner($, p, ownerKey)) {
-        await pushFeed($, [
-          { role: 'hud', text: '⏹ 停止ボタンが押されました（処理を中断）', ts: Date.now() },
-        ]).catch(() => undefined)
+        await pushFeed($, [{ role: 'hud', text: '⏹ 停止ボタンが押されました（処理を中断）', ts: Date.now() }]).catch(() => undefined)
       }
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
     await commitCursor($, p, ownerKey, 'control')
     await writeState($).catch(() => undefined)
     // The HUD shows the press as "on its way" until this says the session took it
-    await publishAck(
-      $,
-      p,
-      'control',
-      JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }),
-    )
+    await publishAck($, p, 'control', JSON.stringify({ kind: 'control', at: Date.now(), offset: S.controlOffset }))
   }
 }
 
@@ -1369,12 +1256,7 @@ async function pollControl($: EngineInterface) {
  * @param kind - `inbox` for a message, `control` for a Stop.
  * @param ack - The ack's JSON text.
  */
-async function publishAck(
-  $: EngineInterface,
-  p: Paths,
-  kind: 'inbox' | 'control',
-  ack: string,
-): Promise<void> {
+async function publishAck($: EngineInterface, p: Paths, kind: 'inbox' | 'control', ack: string): Promise<void> {
   if (kind === 'inbox' && S.givenUpUnwritten) {
     await publishGivenUp($, p)
     if (S.givenUpUnwritten) {
@@ -1453,8 +1335,7 @@ async function anchorStream($: EngineInterface, p: Paths, ownerKey: string, kind
   } catch (err: unknown) {
     if (!(await isConfirmedMissing($, p[kind], err))) throw err
   }
-  const fits = (offset: unknown): offset is number =>
-    typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
+  const fits = (offset: unknown): offset is number => typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 && offset <= size
   // Read outside the try below: a cursor that is there and cannot be read is not "no cursor"
   const saved = [await readTextIfThere($, cursorPath(p, ownerKey, kind))]
   if (kind === 'control') saved.push(await readTextIfThere($, cursorPath(p, ownerKey, 'lift')))
@@ -1487,9 +1368,7 @@ async function anchorInbox($: EngineInterface, p: Paths, ownerKey: string) {
   if (!resumed) return { offset, givenUp: undefined }
   let givenUp: GivenUp[] = []
   try {
-    const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as {
-      failed?: unknown
-    } | null
+    const listed = JSON.parse((await readTextOrNothing($, p.inboxFailed)) ?? 'null') as { failed?: unknown } | null
     if (Array.isArray(listed?.failed)) givenUp = (listed.failed as GivenUp[]).slice(-GIVEN_UP_LIMIT)
   } catch {
     // A list that does not parse: the next failure writes a new one
@@ -1529,10 +1408,7 @@ async function commitCursor($: EngineInterface, p: Paths, ownerKey: string, kind
 /** Save a changed cursor for commitCursor. A failed write remains eligible for retry. */
 async function writeCursor($: EngineInterface, p: Paths, ownerKey: string, kind: 'inbox' | 'control') {
   const key = kind === 'inbox' ? 'inboxCursorOnFile' : 'controlCursorOnFile'
-  const cursor = JSON.stringify({
-    owner: ownerKey,
-    offset: kind === 'inbox' ? S.inboxOffset : S.controlOffset,
-  })
+  const cursor = JSON.stringify({ owner: ownerKey, offset: kind === 'inbox' ? S.inboxOffset : S.controlOffset })
   if (cursor === S[key]) return
   try {
     await $.fs.write(cursorPath(p, ownerKey, kind), cursor)
@@ -1576,10 +1452,9 @@ async function noteGivenUp(
   text: string,
   card: boolean,
 ): Promise<void> {
-  S.inboxGivenUp = [
-    ...S.inboxGivenUp,
-    { at: Date.now(), startOffset: line.startOffset, offset: line.endOffset, text, card },
-  ].slice(-GIVEN_UP_LIMIT)
+  S.inboxGivenUp = [...S.inboxGivenUp, { at: Date.now(), startOffset: line.startOffset, offset: line.endOffset, text, card }].slice(
+    -GIVEN_UP_LIMIT,
+  )
   await publishGivenUp($, p)
 }
 
@@ -1692,8 +1567,7 @@ async function pollInbox($: EngineInterface) {
         if (!isCard) {
           awaitTimingReply()
           awaitsReply = true
-          const afterTurn =
-            stopBoundary && !polledNewerStop(stopBoundary, ownerKey) ? stopBoundary.runningTurn : undefined
+          const afterTurn = stopBoundary && !polledNewerStop(stopBoundary, ownerKey) ? stopBoundary.runningTurn : undefined
           stagePrompt(item.startOffset, text, item.parsed, afterTurn)
         }
         // A text that begins with "/" would run a command as the user, and the engine refuses to submit it
@@ -1704,8 +1578,7 @@ async function pollInbox($: EngineInterface) {
         if (stopBoundary) S.pendingPrompts.set(stopBoundary, ownerKey)
         S.submitting = prompt + context
         try {
-          const result = (await $.prompt.submit({ text: S.submitting, asUser: true })) as
-            { drop?: unknown } | undefined
+          const result = (await $.prompt.submit({ text: S.submitting, asUser: true })) as { drop?: unknown } | undefined
           if (result?.drop !== undefined) throw new Error('prompt.submit dropped')
         } finally {
           S.submitting = undefined
@@ -1735,20 +1608,14 @@ async function pollInbox($: EngineInterface) {
           await deactivateIfSameGeneration($, ownerKey)
           return
         }
-        await appendError(
-          $,
-          p.errors,
-          `inbox delivery failed after ${MAX_INBOX_RETRIES} attempts: ${String(err)}`,
-        )
+        await appendError($, p.errors, `inbox delivery failed after ${MAX_INBOX_RETRIES} attempts: ${String(err)}`)
         // The HUD puts a typed message back into the Input box and says that it did not arrive (issue 126). It
         // knows the message by where its line ends in the inbox. Written before the feed's row, which says the
         // same in the Mirror. Not bridge/ack, and a list: the next message's ack, or the next failure, would
         // write over this one within the same poll
         await noteGivenUp($, p, item, text, isCard)
         await commitInboxCursor($, p, ownerKey)
-        await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(
-          () => undefined,
-        )
+        await pushFeed($, [{ role: 'hud', text: '✉️ メッセージを渡せませんでした', ts: Date.now() }]).catch(() => undefined)
         continue
       }
       // Keep S.inboxOffset before this line and retry on the next fast-timer tick
@@ -1784,9 +1651,7 @@ async function pollInbox($: EngineInterface) {
       if (stopBoundary) S.pendingPrompts.delete(stopBoundary)
     }
     if (!(await isSameActiveOwner($, p, ownerKey))) return
-    await pushFeed($, [{ role: 'hud', text: `✉️ HUDから送信: ${text}`, ts: Date.now() }]).catch(
-      () => undefined,
-    )
+    await pushFeed($, [{ role: 'hud', text: `✉️ HUDから送信: ${text}`, ts: Date.now() }]).catch(() => undefined)
     await publishAck(
       $,
       p,
@@ -1796,7 +1661,7 @@ async function pollInbox($: EngineInterface) {
   }
 }
 
-export const register: Register = (on) => {
+export const register: Register = on => {
   // The Mirror's documents come from watching what the terminal draws (mirror.ts)
   registerMirror(on, () => S.wasActive)
 
@@ -1814,11 +1679,7 @@ export const register: Register = (on) => {
       if (!S.wasActive) return
       // A foreground wait can last minutes. End its Answer while the card is still open.
       for (const tool of S.runningTools) void tool.checkWait?.().catch(() => undefined)
-      if (
-        !S.controlPolling &&
-        S.controlAnchoredKey !== undefined &&
-        S.controlAnchoredKey === S.anchoredOwnerKey
-      ) {
+      if (!S.controlPolling && S.controlAnchoredKey !== undefined && S.controlAnchoredKey === S.anchoredOwnerKey) {
         S.controlPolling = true
         void pollControl($)
           .catch(() => undefined)
@@ -2021,13 +1882,7 @@ export const register: Register = (on) => {
           if (queued.lift) {
             await liftStopIfSuperseded($, await paths($), queued.boundary, queued.ownerKey, false)
           } else {
-            await commitSupersededControls(
-              $,
-              await paths($),
-              queued.ownerKey,
-              queued.boundary,
-              queued.through,
-            )
+            await commitSupersededControls($, await paths($), queued.ownerKey, queued.boundary, queued.through)
           }
         } finally {
           S.pendingPrompts.delete(queued.boundary)
@@ -2050,8 +1905,7 @@ export const register: Register = (on) => {
   // A prompt from the person (typed or sent from the HUD) lifts a prior stop once accepted, in the owning session only
   on('prompt.submit', async ($, e, next) => {
     // pollInbox handles this submission once, at its original send time. A matching chat stays independent.
-    if (e.origin?.kind === 'plugin' && e.origin.name === $.plugin.name && e.text === S.submitting)
-      return next(e)
+    if (e.origin?.kind === 'plugin' && e.origin.name === $.plugin.name && e.text === S.submitting) return next(e)
     const promptAt = Date.now()
     const p = await paths($)
     const ownedBefore = await isOwner($)
@@ -2116,9 +1970,7 @@ export const register: Register = (on) => {
       if (S.retryCorrection || S.retryLift) await retryFailedLift($, await paths($))
       if (await isStopOn($)) {
         await abortRunningTurn($)
-        return {
-          deny: `${$.plugin.name}: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.`,
-        }
+        return { deny: `${$.plugin.name}: the user pressed ⏹ Stop on the HUD. Do not continue; wait for their message.` }
       }
       // Require a visible result before Bash can repeat a failed action.
       const refusal = actionRefusal(command)
@@ -2147,8 +1999,7 @@ export const register: Register = (on) => {
       }
       // The class of this call, for the state badge of the bar. The sentence on the bar is what `dw say` wrote
       const toolClass = classifyTool(e.tool, input)
-      if (toolClass !== undefined && (await isHudAlive($)))
-        await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
+      if (toolClass !== undefined && (await isHudAlive($))) await $.fs.write(p.toolClass, toolClass).catch(() => undefined)
     }
     // For dw timing: the user's own time over a question in the chat (issue 261)
     const asks = e.tool === 'AskUserQuestion' && e.agentId === undefined
@@ -2195,17 +2046,16 @@ export const register: Register = (on) => {
         const session = await $.session.id()
         const before = await readTextIfThere($, path).catch(() => null)
         const endless = String(input.command).includes('--until-answered')
-        if (before !== null)
-          entry.checkWait = async () => {
-            const stamp = await readTextIfThere($, path)
-            if (!stamp || stamp === before) return
-            const [sid, pid, card, until] = stamp.split(' ')
-            // An unrelated session or a background --until-answered monitor cannot end this Answer.
-            if (sid !== session || !pid || !card || until !== (endless ? '1' : '0')) return
-            if (!(await isSameOwner($, p, owner)) || !S.runningTools.includes(entry)) return
-            entry.checkWait = undefined
-            finish()
-          }
+        if (before !== null) entry.checkWait = async () => {
+          const stamp = await readTextIfThere($, path)
+          if (!stamp || stamp === before) return
+          const [sid, pid, card, until] = stamp.split(' ')
+          // An unrelated session or a background --until-answered monitor cannot end this Answer.
+          if (sid !== session || !pid || !card || until !== (endless ? '1' : '0')) return
+          if (!(await isSameOwner($, p, owner)) || !S.runningTools.includes(entry)) return
+          entry.checkWait = undefined
+          finish()
+        }
       }
     }
     // For dw timing: when the call began and ended, with its class and nothing else (timing.ts)
@@ -2216,7 +2066,7 @@ export const register: Register = (on) => {
       noteTimingTool($, 'tool.end', entry.toolClass)
       // A quick press can finish the wait between ticks.
       await entry.checkWait?.().catch(() => undefined)
-      const idx = S.runningTools.findIndex((item) => item.id === entry.id)
+      const idx = S.runningTools.findIndex(item => item.id === entry.id)
       if (idx >= 0) S.runningTools.splice(idx, 1)
       if (await isActive($)) await syncToolRunning($, p).catch(() => undefined)
     }

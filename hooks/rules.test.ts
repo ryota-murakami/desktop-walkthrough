@@ -98,9 +98,7 @@ test('the Bridge reads Rule files in order and skips comments, blank lines and n
 //   no_claim=that the files exist there (dw doctor)
 test('the Bridge reads guides from the plugin and private notes from the home folder', () => {
   // Arrange
-  const files = parseRulesList(
-    'skill SKILL.md\nhud references/hud.md\nnotes ~/.config/desktop-walkthrough/notes.md\n',
-  )
+  const files = parseRulesList('skill SKILL.md\nhud references/hud.md\nnotes ~/.config/desktop-walkthrough/notes.md\n')
 
   // Act
   const paths = files.map((file) => rulePath(file, '/plugin', '/Users/owner'))
@@ -118,8 +116,7 @@ test('the Bridge reads guides from the plugin and private notes from the home fo
 //   no_claim=when a Session can reuse the record (hooks/register.test.ts)
 test('a Hand-over survives unknown fields and a missing Row id, while a broken record counts as no Hand-over', () => {
   // Arrange
-  const written =
-    '{"session":"sess-1","state":"in force","at":1700000000000,"why":"compaction","files":[{"name":"hud","chars":10}],"missing":["notes"],"row":"row-1","extra":2}'
+  const written = '{"session":"sess-1","state":"in force","at":1700000000000,"why":"compaction","files":[{"name":"hud","chars":10}],"missing":["notes"],"row":"row-1","extra":2}'
 
   // Act
   const record = parseRulesRecord(written)
@@ -137,14 +134,7 @@ test('a Hand-over survives unknown fields and a missing Row id, while a broken r
     missing: ['notes'],
     row: 'row-1',
   })
-  expect(earlier).toEqual({
-    session: 'sess-1',
-    state: 'handed',
-    at: 1700000000000,
-    why: 'start',
-    files: [],
-    missing: [],
-  })
+  expect(earlier).toEqual({ session: 'sess-1', state: 'handed', at: 1700000000000, why: 'start', files: [], missing: [] })
   expect(truncated).toBeUndefined()
   expect(invalid).toBeUndefined()
 })
@@ -272,7 +262,7 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     'bash -c "dw start --name demo && dw front w-42"',
     'bash -c "dw start; dw front w-42"',
     'command "$DW" 2>/dev/null start; "$DW" front w-42',
-    'printf \'demo\\n\' | xargs "$DW" start --name && "$DW" front w-42',
+    "printf 'demo\\n' | xargs \"$DW\" start --name && \"$DW\" front w-42",
     'bash -c "$DW 2>/dev/null start --name demo; agent-desktop press Return"',
     '$DW >|/tmp/dw-out start --name demo; agent-desktop press Return',
     'bash -lc "cd /tmp && $DW start --name demo"',
@@ -282,7 +272,7 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     'pnpm test --grep "dw start && dw front w-42"',
     'nice pnpm test --grep "dw start && dw front w-42"',
     // A commit message that names the commands, in a here-document with a quoted delimiter
-    "git commit -F - <<'EOF'\ndw start --name demo && dw front w-42 is refused\n$(dw start) $(dw front w-42)\nEOF",
+    'git commit -F - <<\'EOF\'\ndw start --name demo && dw front w-42 is refused\n$(dw start) $(dw front w-42)\nEOF',
   ]
   // Issue 103: behind a plain delimiter the body's lines are text, and its substitutions run
   const plainBody = [
@@ -296,26 +286,7 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
   const plainBodyResults = plainBody.map((command) => startsAWalkthrough(command))
 
   // Assert
-  expect(results).toEqual([
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    false,
-    false,
-    false,
-    false,
-    false,
-  ])
+  expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false])
   expect(plainBodyResults).toEqual([false, true, false])
 })
 
@@ -603,11 +574,8 @@ test('process substitutions occupy their argument position unless they feed a re
   // Act
   const commands = simpleCommands(line)
   // Assert
-  expect(commands.map((command) => [command.exe, ...command.words])).toEqual([
-    ['sort', 'a'],
-    ['tee', 'b'],
-    ['cat', 'c'],
-    ['diff', '<(…)', '>(…)'],
+  expect(commands.map(command => [command.exe, ...command.words])).toEqual([
+    ['sort', 'a'], ['tee', 'b'], ['cat', 'c'], ['diff', '<(…)', '>(…)'],
   ])
 })
 
@@ -616,36 +584,12 @@ test('process substitutions occupy their argument position unless they feed a re
 test('dw output checks follow the final destinations of stdout and stderr in shell order', () => {
   // Arrange
   const redirects = [
-    '>/dev/null 1>&2',
-    '2>/dev/null 2>&1',
-    '&>/dev/null >out 2>err',
-    '2>&1 >out',
-    '>/dev/null 2>&1 >out',
-    '1>>/dev/null',
-    '2>> /dev/null',
-    '>> /dev/null',
-    '&>>/dev/null',
-    '3>/dev/null 1>&3',
-    '3>/dev/null',
-    '2>&1 >/dev/null 1>out',
-    '2>err >/dev/null 1>&2',
+    '>/dev/null 1>&2', '2>/dev/null 2>&1', '&>/dev/null >out 2>err', '2>&1 >out',
+    '>/dev/null 2>&1 >out', '1>>/dev/null', '2>> /dev/null', '>> /dev/null', '&>>/dev/null',
+    '3>/dev/null 1>&3', '3>/dev/null', '2>&1 >/dev/null 1>out', '2>err >/dev/null 1>&2',
   ]
   // Act
-  const refused = redirects.map((redirect) => actionRefusal('dw windows ' + redirect) !== undefined)
+  const refused = redirects.map(redirect => actionRefusal('dw windows ' + redirect) !== undefined)
   // Assert
-  expect(refused).toEqual([
-    false,
-    false,
-    false,
-    false,
-    true,
-    true,
-    true,
-    true,
-    true,
-    true,
-    false,
-    false,
-    false,
-  ])
+  expect(refused).toEqual([false, false, false, false, true, true, true, true, true, true, false, false, false])
 })

@@ -158,12 +158,7 @@ export function simpleCommands(command: string): SimpleCommand[] {
  * @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
  * @returns The simple commands, and whether a quote was still open at the text's end.
  */
-function scanned(
-  command: string,
-  scope?: 'all' | 'foreground' | 'fallback',
-  isBody = false,
-  loopDepth = 0,
-): Scanned {
+function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isBody = false, loopDepth = 0): Scanned {
   // Only the two decisions without a text fallback follow literal scripts and group redirects.
   const followInput = scope === 'all' || scope === 'foreground'
   const result: ScannedCommand[] = []
@@ -288,10 +283,7 @@ function scanned(
         // `esac` ends the `case` that is open at this depth of the substitution: a `)` there closes again
         if (exeTok.value === 'esac' && top.caseAt[top.caseAt.length - 1] === top.parenDepth) top.caseAt.pop()
         // `case x in`: until its `esac`, a `)` at this depth ends a pattern, also one on a later line
-        if (
-          exeTok.value === 'case' &&
-          tokens.some((tok, at) => at > idx && !tok.quoted && tok.value === 'in')
-        ) {
+        if (exeTok.value === 'case' && tokens.some((tok, at) => at > idx && !tok.quoted && tok.value === 'in')) {
           top.caseAt.push(top.parenDepth)
         }
       }
@@ -341,12 +333,7 @@ function scanned(
   }
 
   /** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
-  const openSubstitution = (
-    kind: Substitution['kind'],
-    mark: string,
-    resumeDouble: boolean,
-    arithmetic = false,
-  ): void => {
+  const openSubstitution = (kind: Substitution['kind'], mark: string, resumeDouble: boolean, arithmetic = false): void => {
     substitutions.push({
       listStart,
       loopDepth,
@@ -586,18 +573,12 @@ function scanned(
         const input = followInput ? (inputs.get(tokens) ?? {}) : undefined
         if (input) inputs.set(tokens, input)
         const otherDescriptor = !curQuoted && /^[1-9]\d*$/.test(cur)
-        heredocs.push({
-          ...opened,
-          ...(input ? { input } : {}),
-          isInGroup: groups.length > 0,
-          otherDescriptor,
-          depth: substitutions.length,
-        })
+        const isInGroup = groups.length > 0
+        heredocs.push({ ...opened, ...(input ? { input } : {}), isInGroup, otherDescriptor, depth: substitutions.length })
       }
     }
     if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
-      const endsList =
-        ch === ';' || (ch === '\n' && (hasToken || tokens.length > 0 || closedGroup !== undefined))
+      const endsList = ch === ';' || (ch === '\n' && (hasToken || tokens.length > 0 || closedGroup !== undefined))
       const before = result.length
       const previous = tokens
       // A newline after a pipe can start here-document bodies before the receiving command.
@@ -632,8 +613,7 @@ function scanned(
           const key = `${heredoc.stripTabs ? '-' : ''}${heredoc.delimiter}`
           const knownMissingFrom = heredoc.literal ? undefined : missingFrom.get(key)
           const isKnownMissing =
-            !heredoc.literal &&
-            ((knownMissingFrom !== undefined && i + 1 >= knownMissingFrom) || failedLooks >= 64)
+            !heredoc.literal && ((knownMissingFrom !== undefined && i + 1 >= knownMissingFrom) || failedLooks >= 64)
           const body = isKnownMissing ? undefined : bodyOfHeredoc(command, i + 1, heredoc)
           if (body === undefined) {
             if (!isKnownMissing) {
@@ -648,17 +628,11 @@ function scanned(
             i = body.resume
             continue
           }
-          if (input && !input.redirected && !heredoc.otherDescriptor)
-            input.text = command.slice(i + 1, body.end)
+          if (input && !input.redirected && !heredoc.otherDescriptor) input.text = command.slice(i + 1, body.end)
           const reader = input?.at === undefined ? undefined : result[input.at]
           // A body whose delimiter never comes may be a misread one: what stands there is looked at
-          if (
-            reader &&
-            heredoc.literal &&
-            body.end < body.resume &&
-            heredoc.depth === 0 &&
-            !heredoc.isInGroup
-          ) {
+          const isWhole = heredoc.literal && body.end < body.resume
+          if (reader && isWhole && heredoc.depth === 0 && !heredoc.isInGroup) {
             literalBodies.push({ range: [i + 1, body.end], reader })
           }
           // The shell expands a body behind a plain delimiter: what it runs there are the substitutions
@@ -692,8 +666,7 @@ function scanned(
     curHadOther = true
     curEndsPlain = true
   }
-  const endsInsideAQuote =
-    bodyEndsInsideAQuote || inSingle || (inDouble && !(isBody && substitutions.length === 0))
+  const endsInsideAQuote = bodyEndsInsideAQuote || inSingle || (inDouble && !(isBody && substitutions.length === 0))
   // A substitution that is never closed still stands in a command: that command is read to the text's end
   while (substitutions.length > 0) closeSubstitution()
   // What is left of a body is its text, which is no command
@@ -734,10 +707,7 @@ function ansiCString(command: string, from: number): { value: string; end: numbe
     const rest = command.slice(at + 1, at + 10)
     const coded = /^(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3}))/.exec(rest)
     if (coded) {
-      const point = Number.parseInt(
-        coded[1] ?? coded[2] ?? coded[3] ?? coded[4]!,
-        coded[4] === undefined ? 16 : 8,
-      )
+      const point = Number.parseInt(coded[1] ?? coded[2] ?? coded[3] ?? coded[4]!, coded[4] === undefined ? 16 : 8)
       value += point <= 0x10ffff ? String.fromCodePoint(point) : ''
       at += 1 + coded[0].length
     } else if (rest[0] === 'c' && rest.length > 1) {
@@ -814,11 +784,7 @@ function endsWithAJoiningBackslash(line: string): boolean {
  *   the delimiter: for a quoted delimiter the rest of the command is the body, as the shell takes it; for a plain
  *   one undefined, since `<<` then was most likely no here-document.
  */
-function bodyOfHeredoc(
-  command: string,
-  from: number,
-  heredoc: Omit<Heredoc, 'depth'>,
-): { end: number; resume: number } | undefined {
+function bodyOfHeredoc(command: string, from: number, heredoc: Omit<Heredoc, 'depth'>): { end: number; resume: number } | undefined {
   /** The index of the new line that ends the line which begins at `start`, or the command's length. */
   const endOfLine = (start: number): number => {
     const newline = command.indexOf('\n', start)
@@ -841,8 +807,7 @@ function bodyOfHeredoc(
       } while (lineEnd < command.length && endsWithAJoiningBackslash(line))
       line = parts.join('') + line
     }
-    if ((heredoc.stripTabs ? line.replace(/^\t+/, '') : line) === heredoc.delimiter)
-      return { end: lineStart, resume: lineEnd }
+    if ((heredoc.stripTabs ? line.replace(/^\t+/, '') : line) === heredoc.delimiter) return { end: lineStart, resume: lineEnd }
     if (lineEnd >= command.length) break
     lineStart = lineEnd + 1
   }
@@ -853,18 +818,7 @@ function bodyOfHeredoc(
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 /** Words the shell reads before a command without their being its program. */
-const SHELL_KEYWORDS: ReadonlySet<string> = new Set([
-  'if',
-  'then',
-  'else',
-  'elif',
-  'do',
-  'while',
-  'until',
-  '!',
-  '{',
-  'coproc',
-])
+const SHELL_KEYWORDS: ReadonlySet<string> = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'coproc'])
 
 /** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `<<`, `<<-`, `&>`). */
 const REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<<-|<<|<>|>|<)|&>>?)$/
@@ -885,17 +839,13 @@ function discardsShellOutput(tokens: Word[]): boolean {
     const redirect = /^(\d*)(>>|>\||>&|>|<&|&>>?)/.exec(token.value)
     if (!redirect) continue
     const [, descriptor, operator] = redirect
-    const target =
-      !token.quoted && token.value === redirect[0]
-        ? tokens[++at]?.value
-        : token.value.slice(redirect[0].length)
+    const target = !token.quoted && token.value === redirect[0] ? tokens[++at]?.value : token.value.slice(redirect[0].length)
     if (!target) continue
     const copy = (operator === '>&' || operator === '<&') && /^\d+-?$/.test(target)
     const source = copy ? Number.parseInt(target, 10) : undefined
     const drops = source === undefined ? target === '/dev/null' : discarded.has(source)
     // Bash's &>, &>> and >&file write both streams. >&2 duplicates stderr onto stdout.
-    const both =
-      operator === '&>' || operator === '&>>' || (operator === '>&' && !descriptor && !copy && target !== '-')
+    const both = operator === '&>' || operator === '&>>' || (operator === '>&' && !descriptor && !copy && target !== '-')
     const fd = descriptor ? Number(descriptor) : operator === '<&' ? 0 : 1
     for (const output of both ? [1, 2] : [fd]) {
       if (drops) discarded.add(output)
@@ -1067,12 +1017,7 @@ function unwrapped(cmd: SimpleCommand, depth = 0): SimpleCommand {
     if (split !== undefined && first !== undefined) {
       const splitWords = [...first.words, ...split.rest]
       return unwrapped(
-        {
-          exe: first.exe,
-          exeSingleQuoted: false,
-          ...(splitWords.length > 0 ? { firstArg: splitWords[0]! } : {}),
-          words: splitWords,
-        },
+        { exe: first.exe, exeSingleQuoted: false, ...(splitWords.length > 0 ? { firstArg: splitWords[0]! } : {}), words: splitWords },
         depth + 1,
       )
     }
@@ -1125,10 +1070,7 @@ function envSplit(words: string[], programAt: number): { text: string; rest: str
  * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
  *   file or its input. fileAt points to the script when the shell reads a file.
  */
-function shellTexts(
-  run: SimpleCommand,
-  requireExecution: boolean,
-): { texts: string[]; readsMore: boolean; fileAt?: number } {
+function shellTexts(run: SimpleCommand, requireExecution: boolean): { texts: string[]; readsMore: boolean; fileAt?: number } {
   const program = baseName(run.exe)
   if (program === 'eval') return { texts: [run.words.join(' ')], readsMore: false }
   if (!SHELLS.has(program)) return { texts: [], readsMore: false }
@@ -1232,14 +1174,11 @@ function matchesCommand(
       }
       // Keep a bound on recursive shell parsing. Text beyond it still gets the conservative check.
       if (depth >= (scope === 'foreground' ? 16 : 3)) checkWholeCall = true
-      else if (shell.texts.some((text) => visit(scanned(text, scanScope), depth + 1, inLoop, discardsOutput)))
-        return true
+      else if (shell.texts.some((text) => visit(scanned(text, scanScope), depth + 1, inLoop, discardsOutput))) return true
     }
     return false
   }
-  return (
-    visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command)))
-  )
+  return visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command)))
 }
 
 /** What `dw act` takes to name the screen a demonstration starts from: one of the values, in this order of options. */
@@ -1267,12 +1206,7 @@ function actOpensACard(args: readonly string[]): boolean {
       text = word
     }
   }
-  return (
-    text !== '' &&
-    ACT_SCREENS.has(
-      ['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '),
-    )
-  )
+  return text !== '' && ACT_SCREENS.has(['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '))
 }
 
 /** Whether the arguments of `dw act` open its card and name windows, which it moves itself after the press (issue 244). */
@@ -1604,17 +1538,7 @@ const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:go|start|resume)${NAME_END}`)
 
 /** cmd_note consumes one value after each of these options. Keep in sync with scripts/dw. */
 const NOTE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-  '--title',
-  '--anchor',
-  '--width',
-  '--in',
-  '--match',
-  '--step',
-  '--replace',
-  '--place',
-  '--planned',
-  '--step-key',
-  '--step-expect',
+  '--title', '--anchor', '--width', '--in', '--match', '--step', '--replace', '--place', '--planned', '--step-key', '--step-expect',
 ])
 
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
@@ -1746,8 +1670,7 @@ export function startsAWalkthrough(command: string): boolean {
   if (!/\b(?:go|start|resume)\b/.test(command)) return false
   return matchesCommand(
     command,
-    (cmd) =>
-      isDwExecutable(cmd) && (cmd.firstArg === 'go' || cmd.firstArg === 'start' || cmd.firstArg === 'resume'),
+    (cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'go' || cmd.firstArg === 'start' || cmd.firstArg === 'resume'),
     (text) => STARTING_TEXT.test(text),
   )
 }
