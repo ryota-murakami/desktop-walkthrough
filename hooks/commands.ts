@@ -1417,42 +1417,37 @@ function proseBodies(command: string, line: Scanned): LiteralBody[] {
     const staying = prose
     const rest = without(command, [...line.comments, ...staying.map((body) => body.range)])
     // `exec > file` sends what every later command prints there
-    if (
-      PASSES_OUTPUT_ON.test(rest) ||
-      line.commands.some(({ exe, writesTo }) => exe === 'exec' && writesTo?.length)
-    )
-      return []
+    if (PASSES_OUTPUT_ON.test(rest) || line.commands.some(({ exe, writesTo }) => exe === 'exec' && writesTo?.length)) return []
     // A file that stays may run: what it runs counts too
     const written = line.literalBodies.filter(
       (body) => !staying.includes(body) && COPIERS.has(baseName(body.reader.exe)),
     )
-    const lines = [line, ...written.map((body) => scanned(command.slice(...body.range), 'all'))]
-    const scripts = lines.map((one) => scriptsRun(one))
-    if (scripts.includes(undefined)) return []
-    const runsAScript = scripts.some((count) => count !== undefined && count > 0)
-    const words = lines.flatMap((one) => one.commands).flatMap((one) => [one.exe, ...one.words, ...(one.writesTo ?? [])])
-    // What may name the file without its name: a pattern, also in a text that a shell gets (`bash -c "cat part* | bash"`),
-    // which stands in one word there; and a variable among a command's words, when a shell runs a file at all
-    const patterns = [
-      ...words,
-      ...rest.split(/[\s'"`;|&()<>=]+/),
-    ].filter((word) => /[*?[{]/.test(baseName(word).replaceAll(/\$\{[^}]*\}/g, '')) || (runsAScript && /[$`]/.test(baseName(word))))
+    const read = [line, ...written.map((body) => scanned(command.slice(...body.range), 'all'))].map((one) => whatShellsRun(one))
+    if (read.includes(undefined)) return []
+    const commands = read.flatMap((one) => one?.lines ?? []).flatMap((one) => one.commands)
+    const runsAScript = read.some((one) => one !== undefined && one.files > 0)
+    // A program in a variable may be a shell: one that reads a file here could run any of them
+    const inVariables = commands.map((one) => ({ ...one, ...unwrapped(one) })).filter(({ exe }) => exe.includes('$'))
+    if (inVariables.some(({ readsAFile }) => readsAFile)) return []
+    const words = commands.flatMap((one) => [...one.words, ...(one.writesTo ?? [])])
+    // What may name the file without its name: a pattern, and a variable when something may run a file at all
+    const mayRun = runsAScript || inVariables.some((one) => one.input !== undefined || one.words.some(hasVariableName))
+    const patterns = words.filter(
+      (word) => /[*?[{]/.test(baseName(word).replaceAll(/\$\{[^}]*\}/g, '')) || (mayRun && hasVariableName(word)),
+    )
     prose = staying.filter(({ range, reader }) => {
-      if (
-        !filesWritten(reader).every((file) =>
-          isNamedOnce(baseName(file).toLowerCase(), rest.toLowerCase(), words, patterns),
-        )
-      )
-        return false
+      const names = filesWritten(reader).map((file) => baseName(file).toLowerCase())
+      if (!names.every((name) => isNamedOnce(name, rest.toLowerCase(), words, patterns))) return false
       const text = command.slice(...range)
-      return (
-        !readsItsScript(reader) || !WRITES_A_FILE.test(text) || !(runsAScript || handsAFileOn(line, text))
-      )
+      return !readsItsScript(reader) || !WRITES_A_FILE.test(text) || !(runsAScript || handsAFileOn(line, text))
     })
     if (prose.length === staying.length) return prose
   }
   return []
 }
+
+/** True for a word whose last part, the file's name, holds a variable or a substitution. */
+const hasVariableName = (word: string): boolean => /[$`]/.test(baseName(word))
 
 /** True when a file's name stands in the call where it is written, and nowhere else, also in no pattern that reaches it. */
 function isNamedOnce(name: string, rest: string, words: string[], patterns: string[]): boolean {
@@ -1481,32 +1476,31 @@ function handsAFileOn(line: Scanned, text: string): boolean {
 }
 
 /**
- * How many files the shells of a line run.
+ * What the shells of a line run.
  *
  * @param line - The line, read with the scope `all`.
  * @param depth - How many texts of a shell (`-c`, `eval`, its input) this line stands in.
- * @returns The count; undefined when a shell runs something whose name or text the line does not show: a variable, a
- *   pattern, a pipe, a file as its input, a shell among another program's words (`find -exec bash`).
+ * @returns `files`: how many files they run; `lines`: the line and every text that one of them gets, read as lines.
+ *   Undefined when a shell runs something whose name or text the line does not show: a variable, a pattern, a pipe, a
+ *   file as its input, a shell among another program's words (`find -exec bash`).
  */
-function scriptsRun(line: Scanned, depth = 0): number | undefined {
-  let count = 0
+function whatShellsRun(line: Scanned, depth = 0): { files: number; lines: Scanned[] } | undefined {
+  let files = 0
+  const lines = [line]
   for (const command of line.commands) {
     const run = unwrapped(command)
     const program = baseName(run.exe)
     const isSource = program === 'source' || program === '.'
     if (!isSource && !SHELLS.has(program)) {
-      if (run.words.some((word) => SHELLS.has(baseName(word))) || (depth > 0 && !FIXED_NAME.test(run.exe)))
-        return undefined
+      if (run.words.some((word) => SHELLS.has(baseName(word))) || (depth > 0 && !FIXED_NAME.test(run.exe))) return undefined
       continue
     }
-    const shell = isSource
-      ? { texts: [], readsMore: true, fileAt: run.firstArg === '--' ? 1 : 0 }
-      : shellTexts(run, true)
+    const shell = isSource ? { texts: [], readsMore: true, fileAt: run.firstArg === '--' ? 1 : 0 } : shellTexts(run, true)
     const texts = [...shell.texts]
     const file = shell.fileAt === undefined ? undefined : run.words[shell.fileAt]
     if (file !== undefined && !file.startsWith('/dev/')) {
       if (!FIXED_NAME.test(baseName(file))) return undefined
-      count += 1
+      files += 1
     } else if (shell.readsMore) {
       const text = command.input && scriptInput(command.input)
       if (text === undefined) return undefined
@@ -1515,12 +1509,13 @@ function scriptsRun(line: Scanned, depth = 0): number | undefined {
     for (const text of texts) {
       // The same bound as matchesCommand's: a text in a text in a text
       const inner = depth < 3 ? scanned(text, 'all') : undefined
-      const found = inner && !inner.endsInsideAQuote ? scriptsRun(inner, depth + 1) : undefined
+      const found = inner && !inner.endsInsideAQuote ? whatShellsRun(inner, depth + 1) : undefined
       if (found === undefined) return undefined
-      count += found
+      files += found.files
+      lines.push(...found.lines)
     }
   }
-  return count
+  return { files, lines }
 }
 
 /** True when the text looks like a command the pattern names, a Note that opens code or a prepared step. */

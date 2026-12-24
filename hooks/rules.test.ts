@@ -416,6 +416,11 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
     `cat > part1.txt ${script}\nbash -c "cat part* > all; bash all" > out`,
     `part=part1; cat > part1.txt ${script}\ncat "$part.txt" > all.sh; bash all.sh`,
     `part=part1; cat > part1.txt ${script}\ncat "$part"* > all.sh; bash all.sh`,
+    `RUN=bash; F=notes; cat > notes.md ${script}\n"$RUN" < "$F.md"`,
+    `cat > notes.md ${script}\n"$LOG" x; ./notes.md`,
+    `RUN=bash; F=notes; cat > notes.md ${script}\n"$RUN" "$F.md"`,
+    `cat > notes.md ${script}\nbash -c 'source notes."md"' > out.txt`,
+    `cat > notes.md ${script}\nbash -c "bash -c 'source no\\"te\\"s.md'" > out.txt`,
     `tee -- -steps.sh ${script}\nbash ./-steps.sh > out`,
     // The code that writes the script stands among Python's words, and the here-document is its data
     `python3 -c 'open("one.sh", "w").write(sys.stdin.read())' ${script}\nbash one.sh > out`,
