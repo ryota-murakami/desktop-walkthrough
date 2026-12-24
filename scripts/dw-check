@@ -22595,12 +22595,12 @@ fi
 
 # Written for the review before issue 98's pull request.
 # Value: protects=the limits of scripts/hud-typing-bench --check, which CI holds the Input box to: an idle row whose
-#   times alone are over (median 50 ms, 95th percentile 100 ms) is measured twice more and passes when two of the
-#   three runs are within both limits, each run judged by its own pair of numbers; a row that lost a key fails at
+#   times alone are over (median 50 ms, 95th percentile 100 ms) is measured again, up to three times in all, and passes
+#   with the first run within both limits, each run judged by its own pair of numbers; a row that lost a key fails at
 #   once and is not measured again;
-#   fails_when=one slow moment of a runner fails the row (a 95th percentile of 127 ms where the next two runs measure
-#   66 and 31), two slow runs of three pass (also when the middle median of one run and the middle 95th percentile of
-#   another would be within the limits), or a lost key is excused by a second run;
+#   fails_when=a busy runner fails the row (issue 276: 95th percentiles of 177, 48 and 211 ms, the median at its usual 11),
+#   three slow runs pass (also when the median of one run and the 95th percentile of another would be within the limits),
+#   or a lost key is excused by a second run;
 #   why_new=nothing ran --check without the real HUD: its arithmetic had no case;
 #   seam=a `swiftc` of the check's own that "builds" a program printing rows from a list, one a call, in the format
 #   of the real program's rows; the script's own guards (the console's user, no HUD running) are the real ones;
@@ -22646,28 +22646,25 @@ status_hud_turn
 if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD >/dev/null 2>&1; then
   unchecked "the limits of hud-typing-bench --check (the script runs only for the console's user and beside no HUD)"
 else
-  # Act: a first idle row over its 95th percentile, then two runs within both limits; the second row within its limits
-  gate_noisy=$(bench_gate "13 127 0" "13 66 0" "13 31 0" "13 27 0")
-  # Act: three runs of the first row, two of them over the limit
-  gate_slow=$(bench_gate "13 127 0" "13 140 0" "13 31 0" "13 27 0")
+  # Act: a first idle row over its 95th percentile, then a run within both limits; the second row over it twice, then not
+  gate_noisy=$(bench_gate "11 177 0" "11 48 0" "10 103 0" "10 217 0" "8 65 0")
+  # Act: three runs of the first row, each over the limit
+  gate_slow=$(bench_gate "13 127 0" "13 140 0" "13 131 0" "13 27 0")
   # Act: a first row that lost a key, with times that would pass
   gate_lost=$(bench_gate "13 20 1" "13 27 0")
   # Act: a first row with a median over its limit in every run
   gate_median=$(bench_gate "60 70 0" "55 70 0" "52 70 0" "13 27 0")
   # Act: a first row over its time limit whose second run loses a key
   gate_lost_again=$(bench_gate "13 127 0" "13 20 1" "13 27 0")
-  # Act: three runs of which one alone is within both limits, while the middle median (45) and the middle 95th
-  # percentile (90), taken apart, would be
-  gate_pairs=$(bench_gate "40 150 0" "60 90 0" "45 80 0" "13 27 0")
+  # Act: three runs, each over one limit, while the middle median (45) and the middle 95th percentile (90), taken apart,
+  # would be within both
+  gate_pairs=$(bench_gate "40 150 0" "60 90 0" "45 180 0" "13 27 0")
   # Assert
-  gate_noisy_wants="Input box, idle	box=native	keys=30	median=13 ms	p95=127 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
-Input box, idle	box=native	keys=30	median=13 ms	p95=66 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
-Input box, idle	box=native	keys=30	median=13 ms	p95=31 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
-hud-typing-bench: measured three times (Input box, idle), median/95th percentile in ms: 13/127 13/66 13/31: 2 of 3 runs within both limits
-Input box, Transcript rewritten 4 times a second	box=native	keys=30	median=13 ms	p95=27 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
-exit 0, rows run 4"
-  if [ "$gate_noisy" = "$gate_noisy_wants" ] \
-    && [ "$(printf '%s\n' "$gate_slow" | tail -n 3)" = "hud-typing-bench: over the limit of an idle row (Input box, idle): 2 of 3 runs over a limit (the first: p95=127>100)
+  gate_noisy_wants="hud-typing-bench: measured again (Input box, idle), median/95th percentile in ms: 11/177 11/48: the last run within both limits
+hud-typing-bench: measured again (Input box, Transcript rewritten 4 times a second), median/95th percentile in ms: 10/103 10/217 8/65: the last run within both limits
+exit 0, rows run 5"
+  if [ "$(printf '%s\n' "$gate_noisy" | grep -v '^Input box')" = "$gate_noisy_wants" ] \
+    && [ "$(printf '%s\n' "$gate_slow" | tail -n 3)" = "hud-typing-bench: over the limit of an idle row (Input box, idle): 3 of 3 runs over a limit (the first: p95=127>100)
 Input box, Transcript rewritten 4 times a second	box=native	keys=30	median=13 ms	p95=27 ms	worst=99 ms	lost=0	text=ok	transcript=1 KB in 1 Rows
 exit 1, rows run 4" ] \
     && [ "$(printf '%s\n' "$gate_lost" | sed -n '2p;$p')" = "hud-typing-bench: over the limit of an idle row (Input box, idle): lost=1
@@ -22676,12 +22673,12 @@ exit 1, rows run 2" ] \
     && [ "$(printf '%s\n' "$gate_median" | tail -n 1)" = "exit 1, rows run 4" ] \
     && [ "$(printf '%s\n' "$gate_lost_again" | sed -n '3p;$p')" = "hud-typing-bench: over the limit of an idle row (Input box, idle): lost=1
 exit 1, rows run 3" ] \
-    && [ "$(printf '%s\n' "$gate_pairs" | sed -n '4,5p;$p')" = "hud-typing-bench: measured three times (Input box, idle), median/95th percentile in ms: 40/150 60/90 45/80: 1 of 3 runs within both limits
-hud-typing-bench: over the limit of an idle row (Input box, idle): 2 of 3 runs over a limit (the first: p95=150>100)
+    && [ "$(printf '%s\n' "$gate_pairs" | sed -n '4,5p;$p')" = "hud-typing-bench: measured again (Input box, idle), median/95th percentile in ms: 40/150 60/90 45/180: no run within both limits
+hud-typing-bench: over the limit of an idle row (Input box, idle): 3 of 3 runs over a limit (the first: p95=150>100)
 exit 1, rows run 4" ]; then
-    pass "hud-typing-bench --check measures an idle row over its time limit twice more and passes it when two of the three runs are within both limits, and never measures a row with a lost key again"
+    pass "hud-typing-bench --check measures an idle row over its time limit again and passes it with the first of three runs within both limits, and never measures a row with a lost key again"
   else
-    fail "hud-typing-bench --check: one slow run of three: $gate_noisy; two slow runs: $gate_slow; a lost key: $gate_lost; a slow median: $gate_median; a key lost in the second run: $gate_lost_again; one run of three within both limits: $gate_pairs; standard error: $(head -n 3 "$scratch/bench-gate/err")"
+    fail "hud-typing-bench --check: slow runs before a good one: $gate_noisy; three slow runs: $gate_slow; a lost key: $gate_lost; a slow median: $gate_median; a key lost in the second run: $gate_lost_again; three runs, each over one limit: $gate_pairs; standard error: $(head -n 3 "$scratch/bench-gate/err")"
   fi
 fi
 status_hud_turn_ends
