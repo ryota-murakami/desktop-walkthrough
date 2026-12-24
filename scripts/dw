@@ -11,7 +11,8 @@
 #   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
 #                                  by itself: the list and the last hand-over, or with NAME the text of one file
 #   build [--background]           prepare the HUD and the Explainer libraries before the first request
-#   go NAME                        start a record or restore it and check the environment in the background
+#   go NAME [--ask]                start a record or restore it and check the environment in the background
+#                                  --ask: a question in the chat comes next, and the bar says so until its answer
 #   start [--name NAME]            build + launch the HUD, start an agent-desktop session, report the environment;
 #                                  the walkthrough is recorded under ~/.config/desktop-walkthrough/walkthroughs/NAME
 #   resume NAME                    take up a paused walkthrough: start, keep recording into NAME, and put its pages
@@ -535,7 +536,7 @@ timing_lines() {
       glob("\Q$folder\E/turn-$tag-*.tsv") if defined $tag;
     my %details = map { $_ => 1 } ("", qw(skill waiting other front keep step plain), "front problem", "ok read", "ok card", "no read", "no card");
     my %events = map { $_ => 1 } qw(dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent
-      prompt turn.start turn.end tool.start tool.end reply.first);
+      prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first);
     my @lines;
     for my $path (@files) {
       for my $line (split /\n/, $read->($path)) {
@@ -561,8 +562,11 @@ ROWS
 }
 
 # Every measurement of a log, one line each:
-# <row id>\t<total ms>\t<commands ms>\t<outside ms>\t<dw ms>\t<webkit ms>\t<tools ms>\t<model ms>.
+# <row id>\t<total ms>\t<commands ms>\t<outside ms>\t<dw ms>\t<webkit ms>\t<tools ms>\t<model ms>\t<answering ms>.
 # Reads timing_lines on standard input.
+# answering is the time the user took over a question in the chat (question.asked to question.answered, issue 261). It
+# is in none of the other figures, the total included: nobody kept the user waiting. A line without the other one takes
+# nothing away.
 # commands is the part of the stretch during which a tool call of the agent ran (calls at the same time count
 # once); outside is the rest. The last four are the same stretch split again, every millisecond in exactly one
 # of them, the first that holds: webkit (a page between its hud.page and its dw.page), dw (a dw command between
@@ -589,43 +593,47 @@ timing_measure() {
     use strict; use warnings;
     my @lines = map { chomp; [split /\t/, $_, 3] } <STDIN>;
     my $hud_writes = grep { $_->[1] =~ /^(hud\.shown|note\.shown)$/ } @lines;
-    my ($busy, $last, $depth) = (0, undef, 0);
-    my ($dw_depth, $webkit) = (0, 0);
-    my ($dw_acc, $webkit_acc, $tools_acc, $model_acc) = (0, 0, 0, 0);
-    my ($start, $start_busy, $hud_done, $page_done);
-    my ($start_dw, $start_webkit, $start_tools, $start_model);
-    my ($press, $press_busy, $began_between);
-    my ($press_dw, $press_webkit, $press_tools, $press_model);
-    my ($asked, $asked_busy);
-    my ($asked_dw, $asked_webkit, $asked_tools, $asked_model);
+    # The questions in the chat whose two lines are there: the line of the first opens the time of the user, the other ends it
+    my ($asked_at, %turns_to);
+    for my $i (0 .. $#lines) {
+      if ($lines[$i][1] eq "question.asked") { $asked_at = $i }
+      elsif ($lines[$i][1] eq "question.answered" && defined $asked_at) {
+        @turns_to{$asked_at, $i} = (1, 0); undef $asked_at;
+      }
+      # A turn ends with its question: a later turn cannot hold the other line
+      elsif ($lines[$i][1] eq "turn.end") { undef $asked_at }
+    }
+    my ($last, $depth, $dw_depth, $webkit, $answering) = (undef, 0, 0, 0, 0);
+    # What every millisecond so far went into: a tool call ran; the four stages; the user over a question
+    my %spent = map { $_ => 0 } qw(busy dw webkit tools model answering);
+    # A stretch is its first moment and what was spent by then
+    my $from = sub { my ($t) = @_; return { at => $t, %spent } };
+    my ($start, $hud_done, $page_done, $press, $began_between, $asked);
     my $own_start = 0;
-    # A stretch that began at $from (with the counters as they were then) ended at $t
-    my $emit = sub { my ($row, $t, $from, $from_busy, $from_dw, $from_webkit, $from_tools, $from_model) = @_;
-      my $total = $t - $from; my $commands = $busy - $from_busy;
-      printf "%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", $row, $total, $commands, $total - $commands,
-        $dw_acc - $from_dw, $webkit_acc - $from_webkit, $tools_acc - $from_tools, $model_acc - $from_model };
+    # A stretch that began at $from ended at $t
+    my $emit = sub { my ($row, $t, $from) = @_;
+      my %in = map { $_ => $spent{$_} - $from->{$_} } keys %spent;
+      my $total = $t - $from->{at} - $in{answering};
+      print join("\t", $row, map { sprintf "%d", $_ } $total, $in{busy}, $total - $in{busy}, @in{qw(dw webkit tools model answering)}), "\n" };
     # A page or Note came on screen at $t: the first one of the walkthrough, and the one after a press of 次へ
     my $on_screen = sub { my ($t) = @_;
-      if (defined $start && !$page_done) {
-        $emit->("first-page", $t, $start, $start_busy, $start_dw, $start_webkit, $start_tools, $start_model); $page_done = 1
-      }
-      if (defined $press) {
-        $emit->($began_between ? "next" : "next-prepared", $t, $press, $press_busy, $press_dw, $press_webkit, $press_tools, $press_model);
-        undef $press
-      }
+      if (defined $start && !$page_done) { $emit->("first-page", $t, $start); $page_done = 1 }
+      if (defined $press) { $emit->($began_between ? "next" : "next-prepared", $t, $press); undef $press }
     };
-    for my $line (@lines) {
+    for my $i (0 .. $#lines) {
+      my $line = $lines[$i];
       my ($t, $event, $detail) = ($line->[0] + 0, $line->[1], defined $line->[2] ? $line->[2] : "");
       # The time up to this line belongs to the stage that was open before it, including a clock set backwards
       if (defined $last) {
         my $dt = $t - $last;
-        $busy += $dt if $depth > 0;
-        if ($webkit > 0) { $webkit_acc += $dt }
-        elsif ($dw_depth > 0) { $dw_acc += $dt }
-        elsif ($depth > 0) { $tools_acc += $dt }
-        else { $model_acc += $dt }
+        if ($answering) { $spent{answering} += $dt }
+        else {
+          $spent{busy} += $dt if $depth > 0;
+          $spent{$webkit > 0 ? "webkit" : $dw_depth > 0 ? "dw" : $depth > 0 ? "tools" : "model"} += $dt;
+        }
       }
       $last = $t;
+      $answering = $turns_to{$i} if exists $turns_to{$i};
       # dw start ends with the HUD up; when dw.hud never came, any later line of dw or the Bridge shows it is over
       if ($own_start && $event =~ /^(dw\.hud|dw\.page|dw\.note|tool\.start|tool\.end|turn\.start|turn\.end)$/) {
         $depth-- if $depth > 0; $own_start = 0;
@@ -643,45 +651,27 @@ timing_measure() {
       elsif ($event eq "dw.in") { $dw_depth++ }
       elsif ($event eq "dw.out") { $dw_depth-- if $dw_depth > 0 }
       elsif ($event eq "hud.page") { $webkit++ }
-      elsif ($event eq "prompt" && $detail eq "skill") {
-        ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0);
-        ($start_dw, $start_webkit, $start_tools, $start_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
-      }
+      elsif ($event eq "prompt" && $detail eq "skill") { ($start, $hud_done, $page_done) = ($from->($t), 0, 0) }
       elsif ($event eq "dw.start") {
-        if (!defined $start || $hud_done) {
-          ($start, $start_busy, $hud_done, $page_done) = ($t, $busy, 0, 0);
-          ($start_dw, $start_webkit, $start_tools, $start_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
-        }
+        if (!defined $start || $hud_done) { ($start, $hud_done, $page_done) = ($from->($t), 0, 0) }
         if ($depth == 0) { $depth = 1; $own_start = 1 }
       }
       elsif ($event eq "hud.shown") {
-        if (defined $start && !$hud_done) {
-          $emit->("hud", $t, $start, $start_busy, $start_dw, $start_webkit, $start_tools, $start_model); $hud_done = 1
-        }
+        if (defined $start && !$hud_done) { $emit->("hud", $t, $start); $hud_done = 1 }
       }
       elsif ($event eq "dw.page") { $webkit-- if $webkit > 0; $on_screen->($t) if $detail =~ /^front/ }
       elsif ($event eq "note.shown") {
         if ($detail eq "keep") {
-          if (defined $asked) {
-            $emit->("question", $t, $asked, $asked_busy, $asked_dw, $asked_webkit, $asked_tools, $asked_model); undef $asked
-          }
+          if (defined $asked) { $emit->("question", $t, $asked); undef $asked }
         }
         else { $on_screen->($t) }
       }
       elsif ($event eq "card.press") {
-        if ($detail eq "ok read") {
-          ($press, $press_busy, $began_between) = ($t, $busy, 0);
-          ($press_dw, $press_webkit, $press_tools, $press_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
-        } else { undef $press }
+        if ($detail eq "ok read") { ($press, $began_between) = ($from->($t), 0) } else { undef $press }
       }
-      elsif ($event eq "mirror.sent") {
-        ($asked, $asked_busy) = ($t, $busy);
-        ($asked_dw, $asked_webkit, $asked_tools, $asked_model) = ($dw_acc, $webkit_acc, $tools_acc, $model_acc)
-      }
+      elsif ($event eq "mirror.sent") { $asked = $from->($t) }
       elsif ($event eq "reply.first") {
-        if (defined $asked) {
-          $emit->("question", $t, $asked, $asked_busy, $asked_dw, $asked_webkit, $asked_tools, $asked_model); undef $asked
-        }
+        if (defined $asked) { $emit->("question", $t, $asked); undef $asked }
       }
     }'
 }
@@ -715,7 +705,8 @@ cmd_timing() {
 
 # The table of dw timing for MEASURED (the lines of timing_measure): for each row of timing_rows how many
 # times it was measured, the median with its own split (a measurement that was made: the upper of two middle
-# ones), the worst, dw and WebKit of that median measurement, and the limit with ok or ✗ for the worst
+# ones), the worst, dw, WebKit and the user's answer in the chat (outside every other figure) of that median measurement,
+# and the limit with ok or ✗ for the worst
 timing_table() {
   { timing_rows; printf -- '--\n'; [ -z "$1" ] || printf '%s\n' "$1"; } | perl -CS -e '
     use strict; use warnings; use utf8;
@@ -724,18 +715,18 @@ timing_table() {
       chomp $line;
       if ($line eq "--") { $in_rows = 0; next }
       my @f = split /\t/, $line;
-      if ($in_rows) { push @rows, [@f] } else { push @{ $seen{$f[0]} }, [@f[1 .. 7]] }
+      if ($in_rows) { push @rows, [@f] } else { push @{ $seen{$f[0]} }, [@f[1 .. 8]] }
     }
     my $s = sub { sprintf "%.1f s", $_[0] / 1000 };
     # The words come last: they hold wide characters, which no column width counts right
-    printf "%3s %9s %9s %9s %9s %9s %9s %6s      %s\n", "n", "median", "worst", "commands", "outside", "dw+HUD", "WebKit", "limit", "from → to";
+    printf "%3s %9s %9s %9s %9s %9s %9s %9s %6s      %s\n", "n", "median", "worst", "commands", "outside", "dw+HUD", "WebKit", "answering", "limit", "from → to";
     for my $row (@rows) {
       my ($id, $limit, $words) = @$row;
       my @m = sort { $a->[0] <=> $b->[0] } @{ $seen{$id} || [] };
-      if (!@m) { printf "%3d %9s %9s %9s %9s %9s %9s %4d s      %s\n", 0, "-", "-", "-", "-", "-", "-", $limit / 1000, $words; next }
+      if (!@m) { printf "%3d %9s %9s %9s %9s %9s %9s %9s %4d s      %s\n", 0, ("-") x 7, $limit / 1000, $words; next }
       my $median = $m[int(@m / 2)]; my $worst = $m[-1][0];
-      printf "%3d %9s %9s %9s %9s %9s %9s %4d s  %-2s  %s\n", scalar @m, $s->($median->[0]), $s->($worst), $s->($median->[1]),
-        $s->($median->[2]), $s->($median->[3] || 0), $s->($median->[4] || 0), $limit / 1000, $worst <= $limit ? "ok" : "✗", $words;
+      printf "%3d %9s %9s %9s %9s %9s %9s %9s %4d s  %-2s  %s\n", scalar @m, $s->($median->[0]), $s->($worst), $s->($median->[1]),
+        $s->($median->[2]), $s->($median->[3] || 0), $s->($median->[4] || 0), $s->($median->[7] || 0), $limit / 1000, $worst <= $limit ? "ok" : "✗", $words;
     }'
 }
 
@@ -2231,6 +2222,19 @@ write_status() {
     return 1
   fi
 }
+
+# Send the user to the question in the chat that comes next. bridge/after-question holds this line of the bar and the one
+# that follows it: once the user has answered, the Bridge puts the second in the place of the first (endChatQuestion in
+# hooks/register.ts), as the agent can take many seconds to its next command. dw step and dw say write over both. Called
+# by cmd_start for dw go --ask, and by cmd_focus_chat (issue 261)
+show_chat_question() {
+  local line="💬 チャットで質問しています。ターミナルで答えてください"
+  write_status chatQuestion "$line" && mkdir -p "$BRIDGE" && printf '%s\n%s\n' "$line" "準備中…" > "$BRIDGE/after-question"
+}
+
+# Whether anything happened in the Record at DIR after it was made: its journal holds more than its head and the lines of
+# a resume. The user can close the first question, and the Record that dw go made for it has no answer. Called by cmd_start
+record_begun() { grep -qvE '^(# 記録：.*|開始 .*|## 再開 .*|.*⏯ 再開：.*)?$' "$1/journal.md" 2>/dev/null; }
 
 cmd_say() {
   # A line on the bar takes no keyboard: it does not wait for a user who types (stop_gate)
@@ -3742,7 +3746,7 @@ cmd_focus_chat() {
   if [ -n "$tty" ] && [ "$tty" != "??" ]; then
     yield_to_user
     rm -f "$DW_HOME/ask.json"
-    write_status chatQuestion "💬 チャットで質問しています。ターミナルで答えてください"
+    show_chat_question
     id=$(osascript - "/dev/$tty" <<'OSA' 2>/dev/null
 on run argv
   tell application "Terminal"
@@ -9896,9 +9900,10 @@ record_kept_pages() {
 }
 
 cmd_go() {
-  local name="${1:-}" go=1 go_began_ms
-  if [ "$#" != 1 ] || record_name_refused "$name"; then
-    echo "usage: dw go <record name> (one folder under $RECORDS)" >&2; return 2
+  local name="${1:-}" go=1 go_began_ms go_asks=""
+  if [ "$#" = 2 ] && [ "$2" = --ask ]; then go_asks=1; shift; fi
+  if [ "$#" != 1 ] || [[ "$name" == --* ]] || record_name_refused "$name"; then
+    echo "usage: dw go <record name> [--ask] (one folder under $RECORDS)" >&2; return 2
   fi
   if record_folder_taken "$name" go; then return 1; fi
   local was_record=""
@@ -10076,7 +10081,13 @@ cmd_start() {
     return 1
   fi
   timing_begin "$began_ms" "$sid" "$watch_gen"
-  write_status starting "準備中…"
+  # dw go --ask (issue 261): the HUD is up before the agent asks how to explain, and the bar sends the user to the
+  # chat. A Record that was begun has its answer already
+  if [ "${go_asks:-}" = 1 ] && { [ -z "$restore" ] || ! record_begun "$restore"; }; then
+    show_chat_question
+  else
+    write_status starting "準備中…"
+  fi
   rm -f "$DW_HOME/hud-closed-by-user"
   printf '%s' "${owner:-}" > "$DW_HOME/owner.pid"
   printf '%s' "${chat:-}" > "$DW_HOME/chat_window"
