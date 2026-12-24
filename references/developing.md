@@ -162,7 +162,7 @@ This section and the next two are the index of the cases, and their tables of id
 | S1 | `swiftc` is installed (printed only when it fails) | `xcode-select --install` |
 | S2 | the check builds (printed only when it fails) | the compiler's errors follow the line |
 | S3 | the state folder is the one the script made for this run, no HUD lives in it, and its settings keep the scratch HUD off the keyboard | run the script, never the program inside a kept folder |
-| S4 | the scratch HUD drew its bar within 10 s, holds no system-wide shortcut and runs on the system's clock; started from a terminal in front, which macOS then leaves for the check's program, it gave the terminal its place back | read `acting.log` in the kept folder |
+| S4 | the scratch HUD drew its bar within 10 s, holds no system-wide shortcut and runs on the system's clock; started from a terminal in front, it left the terminal there | read `acting.log` in the kept folder |
 | W189 | A queued turn ends a demonstration without an idle refresh | Check dw act and the HUD acknowledgment. |
 | W207 | An empty Input box takes the keyboard and gives it back between refreshes. The demonstration ends as soon as the box takes the keyboard. | Check `typing`, `bridge/demonstration` and `bridge/demonstration-shown`. |
 | W214 | A Caption moves beside each target, never takes input and clears at handoff | Check the orange panel, the selected display and both receipts. |
@@ -792,6 +792,7 @@ The check programs count as migrated: `hud-tests/acting/main.swift` and `hud-tes
 | W39 | 位置と幅 → リセット puts the bar in Default Layout and keeps that frame in all three of the bar's files, and a HUD started with no saved frame starts there | the same |
 | W40 | with the bar in the layout, ミラー → 位置とサイズ → リセット puts the Mirror's upper edge at the bar's lower edge, and makes it half as high as the room between that edge and the screen's lower edge | the same |
 | W41 | a first launch on frames an earlier version saved: the bar in Default Layout, `layout.applied` 1 in `settings.json`, byte-for-byte copies of the saved frames in `layout-before/`, the status line's `Default Layout を適用しました（設定 → Layout）`, VoiceOver's `Default Layout を適用しました`, the Explainer's top lowered to the bar's lower edge with its lower edge kept, and `mirror-frame` untouched | the same; `first-launch.out` and `hud.log` in the folder named say what that launch printed |
+| W359 | a HUD that the app in front starts leaves that app in front, with the keyboard: macOS made it active while it launched, and the user's keys for the question in the chat went nowhere (issue 261) | the same |
 | W42 | the bar then dragged to the bottom is at the bottom when the HUD starts again, and `layout-before/` is as the first launch left it | the same |
 | W43 | with `layout-before/` read-only, a first launch leaves the bar where its files put it, writes no `layout.applied`, and says why in `hud.log`; the next launch, with the folder writable, keeps the earlier frames byte for byte and applies the layout | the same |
 | W44 | the status line says `Default Layout を適用しました（設定 → Layout）` for 4 s on the check's clock, and gives way at once to a narration | the same |
