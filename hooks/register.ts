@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { acceptPrompt, anchorAnswers, answerState, endAnswer, restoreAnswers, screenContext, stagePrompt, waitForAnswer } from './answers'
 import { HUD_STALE_MS, flushMirror, noteTurnComplete, noteTurnStart, registerMirror } from './mirror'
-import { actionRefusal, actsOnAnApp, startsAWalkthrough, waitsForUser, waitsWhileTyping } from './commands'
+import { actionRefusal, actsOnAnApp, startsAWalkthrough, startStandsInAFile, waitsForUser, waitsWhileTyping } from './commands'
 import {
   RULES_FAILURE_LIMIT,
   nameFolder,
@@ -1957,7 +1957,7 @@ export const register: Register = on => {
     // same call would run before anyone could hand it the rules (issue 101). A subagent's call too: it would make
     // its session the owner and act in one go
     if (starts && actsOnAnApp(command)) {
-      return { deny: rulesOwnCallLine($.plugin.name) }
+      return { deny: rulesOwnCallLine($.plugin.name, startStandsInAFile(command)) }
     }
     const startsWalkthrough = starts && e.agentId === undefined
     // A subagent's conversation never holds the rules of the walkthrough (and ⏹ Stop does not reach it): what acts
