@@ -95,7 +95,9 @@ export DW_HOME="$scratch/state" DW_CONFIG="$scratch/config" DW_CHECK_SEEN="$scra
 # holds this desktop's own lock while they run, so a GUI check started then waits for it instead of stopping on them
 export DW_GUI_LOCK_FILE="$scratch/gui.lock" DW_GUI_LOCK_WAIT=0
 RECORDS="$DW_CONFIG/walkthroughs"
-mkdir -p "$DW_HOME" "$RECORDS"
+# A temporary folder of the section's own: sections_end (below) finds in it what a command of dw left behind
+export TMPDIR="$scratch/tmp"
+mkdir -p "$DW_HOME" "$RECORDS" "$TMPDIR"
 # dw's own functions (everything but its dispatch)
 sed '/^case "\${1:-}" in$/,$d' scripts/dw > "$scratch/dwlib"
 
@@ -8415,7 +8417,7 @@ if [ -f "$(dirname "$0")/type-on-hit" ]; then touch "$(dirname "$0")/typing"; fi
 echo B4
 HIT
 chmod +x "$shot_home/shot_hit"
-TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
+DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
 shot_png="$out"
 # Check before a later click can clear a leaked suspension.
 shot_mirror_restored() {
@@ -8587,12 +8589,42 @@ else
 fi
 # A capture that writes a partial file must not leave it in a second shot directory.
 touch "$shot_home/fail-capture"
-TMPDIR="$shot_home" DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
+DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
 if [ "$code" = 1 ] && [ "$out" = "dw: could not capture w-1928" ] \
-  && [ "$(find "$shot_home" -type d -name 'dw-shot.*')" = "${shot_png%/*}" ]; then
+  && [ "$(find "$shot_home/shots" -mindepth 1 -maxdepth 1)" = "${shot_png%/*}" ]; then
   pass "dw shot removes a partial capture without disturbing an earlier shot"
 else
   fail "dw shot after a failed capture ($code): $out"
+fi
+
+# Value: protects=issue 262: the pictures of the user's windows (dw shot) are readable for the user alone, stay while the
+#   walkthrough runs, whatever other command runs, and go with it: with dw end, and with the next start when the
+#   walkthrough did not come to its end; a start that is refused takes none away;
+#   fails_when=the pictures lie in the temporary folder for days after the walkthrough (11 did on 2026-12-24), or the
+#   agent's picture is gone before its dw click-xy --shot;
+#   why_new=the cases above look at one picture; seam=shot_stand_ins, then dw's own cmd_say, cmd_end and cmd_start with the
+#   start's stand-ins; no_claim=a disk that keeps what was deleted
+shots_of_a_walkthrough() {
+  local kept
+  mkdir -p "$DW_HOME/shots/one" && : > "$DW_HOME/shots/one/window.png"
+  cmd_say "続けます" > /dev/null 2>&1
+  kept="after say $(ls "$DW_HOME/shots")"
+  mkdir -p "$RECORDS/pages-only/pages" && printf '# A page\n' > "$RECORDS/pages-only/pages/01-page.md"
+  cmd_start --name pages-only > /dev/null 2>&1
+  kept="$kept, after a refused start ($?) $(ls "$DW_HOME/shots")"
+  cmd_start --name next > /dev/null 2>&1
+  kept="$kept, after the next start ($?) $(ls "$DW_HOME/shots" 2>/dev/null | grep -c .)"
+  mkdir -p "$DW_HOME/shots/two"
+  cmd_end > /dev/null 2>&1
+  printf '%s, after the end %s' "$kept" "$([ -e "$DW_HOME/shots" ] && echo there || echo gone)"
+}
+DW_HOME="$scratch/shots-home" DW_CONFIG="$scratch/shots-config" in_dw start_stand_ins shots_of_a_walkthrough
+shot_modes="$(stat -f %Lp "$shot_home/shots" "${shot_png%/*}" "$shot_png" | paste -sd, -)"
+# Assert
+if [ "$out" = "after say one, after a refused start (1) one, after the next start (0) 0, after the end gone" ] && [ "$shot_modes" = 700,700,600 ]; then
+  pass "the pictures of dw shot are the user's alone, stay through the walkthrough and go with its end or with the next start"
+else
+  fail "the pictures of dw shot: '$out' (modes $shot_modes)"
 fi
 
 # Value: protects=a click by coordinates lands on the page and not on the Mirror or a Note, which float above every
@@ -18794,6 +18826,7 @@ code_stand_ins() {
         if [ "$scenario" = taken-timeout-2 ] && [ "$n" = 2 ]; then echo 2 > "$DW_CHECK_IDE/keys"; echo '{"ok":false,"error":{"code":"TIMEOUT"}}'; return 0; fi
         echo "$n" > "$DW_CHECK_IDE/keys"
         [ "$scenario" = types-at-2 ] && [ "$n" = 2 ] && touch "$DW_HOME/typing"
+        case "$scenario:$n" in ends-at-2-*:2) code_interrupted "${scenario#ends-at-2-}" ;; esac
         echo '{"ok":true,"data":{}}' ;;
       --headed)
         # dw code clicks nothing: a surface of the HUD may lie over the IDE
@@ -18822,6 +18855,17 @@ code_stand_ins() {
   gate() { echo gate >> "$DW_CHECK_IDE/gates"; }
   hud_alive() { return 0; }
   "$@"
+}
+# What ends dw code in the middle, HOW: the user types, presses Stop or takes another window, or somebody ends the
+# command. Called in a $( ) of the shell that runs it
+code_interrupted() {
+  case "$1" in
+    typing) touch "$DW_HOME/typing" ;;
+    stop) mkdir -p "$DW_HOME/bridge"; echo on > "$DW_HOME/bridge/stop" ;;
+    window) printf w-30 > "$DW_CHECK_IDE/front" ;;
+    # The shell of the command is the one that this one was started from
+    term) local here; here=$(exec sh -c 'echo $PPID'); kill -TERM "$(ps -o ppid= -p "$here" | tr -d ' ')" ;;
+  esac
 }
 # A fresh stand-in IDE for a case: the file, the window FRONT in front, no key sent, scenario SCENARIO
 code_fresh() {
@@ -18902,6 +18946,38 @@ if [ "$code" = 0 ] && grep -qx "marked: $(cd "$ide/project/app" && pwd -P)/Rule.
   pass "dw code opens the file at the line, selects the lines key by key, reads them back, moves the keyboard out and prints their rectangle"
 else
   fail "dw code <file>:3-5 (exit $code): $out | launches $(cat "$ide/launches" 2>&1) | keys $(cat "$ide/keys") | clicks $(cat "$ide/clicks" 2>&1) | gates $(lines_of "$ide/gates") | releases $(lines_of "$ide/releases")"
+fi
+
+# Value: protects=issue 262: the lines dw code compares the selection with do not stay on the disk, however it ends: before
+#   the first key and after it, by typing, by Stop, by another window that comes to the front, and by a signal; what it says
+#   of the lines it left selected is as before;
+#   fails_when=a way out forgets the file (40 lay in the temporary folder on 2026-12-24), or the trap that takes it away
+#   replaces the one that moves the keyboard out of the editor;
+#   why_new=the cases of the ways out look at the message and the keyboard; seam=code_stand_ins, with what ends the command
+#   coming at the second key or, before the first one, while the editor does not have the keyboard;
+#   no_claim=a command ended with KILL
+code_ends_early() {
+  if [ "$1" = before ]; then
+    eval "real_$(declare -f code_lines_text)"
+    # The file is made and filled by then
+    code_lines_text() { real_code_lines_text "$@"; code_ends_with="$(code_interrupted "$code_how")"; }
+  fi
+  cmd_code "$rule:3-5" --in w-21
+}
+code_ways=""
+for code_way in "before typing" "before stop" "after typing" "after stop" "after window" "after term"; do
+  code_how="${code_way#* }"
+  if [ "${code_way% *}" = before ]; then code_fresh w-21 search-field; else code_fresh w-21 "ends-at-2-$code_how"; fi
+  rm -f "$DW_HOME/bridge/stop"
+  in_dw_with_trap code_stand_ins code_ends_early "${code_way% *}"
+  code_ways="$code_ways$code_way: $code $(ls "$TMPDIR" | grep -c '^dw-code-lines') $(grep -c 'dw code ended before it was done' <<< "$out")|"
+done
+rm -f "$DW_HOME/bridge/stop" "$DW_HOME/typing"
+# Assert: the status, the files left, and the word about the selected lines
+if [ "$code_ways" = "before typing: 75 0 0|before stop: 130 0 0|after typing: 75 0 1|after stop: 130 0 1|after window: 1 0 1|after term: 143 0 1|" ]; then
+  pass "dw code leaves none of the user's lines on the disk, whatever ends it, and says what it left selected"
+else
+  fail "dw code ended early, as '<when> <how>: <status> <files left> <said>': $code_ways"
 fi
 
 # Value: protects=issue 76: --match finds pasted lines whatever their line ends, a byte order mark and blank lines at
@@ -30551,4 +30627,12 @@ fi
 fi
 
 # == summary
+# Value: protects=issue 262: no command of dw leaves a file of its own (dw-…) in the temporary folder, whichever case of a
+#   section ran it and however it ended: lines of the user's code and pictures of their windows lay there for days;
+#   fails_when=a new way out of a command forgets its scratch file; no_claim=files that mktemp names itself (tmp.…), and a
+#   command ended with KILL
+if [ -n "${scratch:-}" ] && [ -d "$scratch/tmp" ]; then
+  left_behind=$(cd "$scratch/tmp" && ls -d dw-* 2>/dev/null | head -n 5 | paste -sd ' ' -)
+  [ -z "$left_behind" ] || fail "a command of this section left files of dw in the temporary folder: $left_behind"
+fi
 sections_end
