@@ -114,6 +114,22 @@ func trailingSlotTests(_ report: TestReport) {
 /// U18, U20 and U21: every cue agrees about who has the Mac. U461: the age mark and the continuation of the Status
 /// bar's sentence. U490: the command that takes the cursor overlay off when the user quits the HUD.
 func actingRuleTests(_ report: TestReport) {
+    // Value: protects=issue 264: a check's HUD makes no sound, and the user's own HUD sounds as loud as their slider says;
+    //   fails_when=the mute is not read, any value of the variable mutes, or an unmuted HUD gets another loudness than
+    //   before; seam=the environment passed in; no_claim=what a speaker plays, and that scripts/gui-lock sets the variable
+    //   (scripts/dw-check: "GUI checks: one at a time on a desktop")
+    report.test("U587", "a HUD with DW_HUD_MUTE=1 plays at no loudness, and one without it at the slider's") { expect in
+        // Arrange
+        let slider: Float = 0.5, gain: Float = 0.8
+        func amplitude(_ environment: [String: String]) -> Double {
+            Double(SoundRule.amplitude(slider: slider, gain: gain, muted: SoundRule.isMuted(environment)))
+        }
+        // Act and assert
+        expect.near(amplitude(["DW_HUD_MUTE": "1"]), 0, within: 0, "a check's HUD")
+        expect.near(amplitude([:]), 0.2, within: 0.0001, "the user's HUD")
+        expect.near(amplitude(["DW_HUD_MUTE": "0"]), 0.2, within: 0.0001, "a HUD with the variable at 0")
+    }
+
     // Value: protects=issue 189: the HUD takes the cursor overlay off with the agent-desktop that dw exports from
     //   scripts/tools, for the walkthrough's session, and runs nothing it would have to look up;
     //   fails_when=the command looks agent-desktop up on PATH (/usr/bin/env), drops the session or the rest of the
