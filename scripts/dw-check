@@ -30613,7 +30613,7 @@ qa_vm() { HOME="$qa_home" PATH="$scratch/qa-bin:$PATH" "$qa_repo/scripts/qa-vm" 
 qa_vms() { local vm; for vm in "$@"; do jq -n --arg name "${vm%:*}" --arg state "${vm#*:}" '{name: $name, runtime: "lume", state: $state}'; done | jq -s . > "$scratch/qa-vms.json"; : > "$scratch/qa-calls"; }
 qa_copies() { ls "$qa_guest/home/qa" 2>/dev/null | paste -sd, -; }
 # How many copies are in the guest, and whether the one of FOLDER is among them
-qa_held() { printf '%s %s' "$(ls "$qa_guest/home/qa" 2>/dev/null | grep -c .)" "$([ -n "$1" ] && [ -d "$qa_guest/home/qa/$1" ] && echo there || echo gone)"; }
+qa_held() { printf '%s %s' "$(find "$qa_guest/home/qa" -mindepth 1 -maxdepth 1 2>/dev/null | grep -c .)" "$([ -n "$1" ] && [ -d "$qa_guest/home/qa/$1" ] && echo there || echo gone)"; }
 
 # Value: protects=issue 263: qa-vm up makes the VM with its display when there is none and wakes a stopped one; a second up
 #   installs nothing again; with two macOS VMs of others running it names them, ends with 1 and touches no VM;
