@@ -2,7 +2,7 @@
 // once more on a scratch folder of its own (`hud-acting-check <folder> --first-launch`), which starts the
 // real HUD as hud/main.swift does, writes what that HUD shows into `first-launch.json` and ends. The
 // HUD of the check itself cannot start a second time: its state folder is fixed for its process.
-// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124, W287 and the second half of W39 read those reports and the files the HUD
+// W41 to W43, W46 to W49, W51, W52, W56, W76, W77, W124, W287, W359 and the second half of W39 read those reports and the files the HUD
 // left in the folder.
 import AppKit
 @testable import StatusHUD
@@ -28,6 +28,8 @@ struct FirstLaunchReport {
     let spoken: [String]
     /// The process the HUD ran in.
     let pid: Int
+    /// Whether macOS made that HUD the active app at any moment until the report.
+    let tookFront: Bool
     /// Whether the Explainer's panel was on screen after the launch's first refreshes, before any action ran.
     let explainerShownAtLaunch: Bool
     /// Whether it was on screen at the end, after the actions.
@@ -71,6 +73,8 @@ private func showFirstNote(in folder: String, hud: HUD) -> Bool {
 ///
 /// @param folder - The scratch folder: the HUD's state folder, where the report goes.
 func runFirstLaunch(folder: String) -> Never {
+    var tookFront = false
+    NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in tookFront = true }
     let hud = startHUD()
     // Nothing goes to VoiceOver: what the HUD says is kept for the report. Replaced before the run loop
     // runs, which is when the HUD says what its launch did
@@ -141,6 +145,7 @@ func runFirstLaunch(folder: String) -> Never {
             "inputLines": hud.inputBox.shownLines,
             "typing": exists(typingPath),
             "mirrorDot": hud.mirrorButton.badgeColor != nil,
+            "tookFront": tookFront || NSApp.isActive,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: report) {
             try? data.write(to: URL(fileURLWithPath: "\(folder)/first-launch.json"), options: .atomic)
@@ -229,7 +234,7 @@ extension ActingCheck {
                                  explainer: rect("explainer"), mirror: rect("mirror"),
                                  screen: rect("screen"), visible: rect("visible"),
                                  statusLine: object["statusLine"] as? String ?? "", spoken: object["spoken"] as? [String] ?? [],
-                                 pid: object["pid"] as? Int ?? 0, explainerShownAtLaunch: object["explainerShownAtLaunch"] as? Bool ?? false,
+                                 pid: object["pid"] as? Int ?? 0, tookFront: object["tookFront"] as? Bool ?? true, explainerShownAtLaunch: object["explainerShownAtLaunch"] as? Bool ?? false,
                                  explainerShown: object["explainerShown"] as? Bool ?? false,
                                  inputText: object["inputText"] as? String ?? "", inputHint: object["inputHint"] as? String ?? "",
                                  inputLines: object["inputLines"] as? Int ?? 0, typing: object["typing"] as? Bool ?? true,
@@ -301,6 +306,28 @@ extension ActingCheck {
                           found: "explain-frame \(explain) (it was \(earlierExplain)), the bar's lower edge at \(launched.bar.minY)",
                           expected: "the same lower edge, and the top edge at the bar's lower edge")
             expect.equal(try? String(contentsOfFile: "\(folder)/mirror-frame", encoding: .utf8), earlier["mirror-frame"], "mirror-frame, byte for byte")
+        }
+
+        // Value: protects=issue 261: a HUD that the app in front starts leaves that app in front, with the keyboard: dw go
+        //   runs in the Terminal of the chat, and the agent's question there waits for the user's keys;
+        //   fails_when=the HUD puts its first window up while macOS still counts it as launching and may make it active:
+        //   the Terminal then looks as before, and every key goes nowhere (found in the VM on 2026-12-24);
+        //   why_new=S4 looks at this check's own start, where no app in front may stand behind it;
+        //   seam=this check makes itself the app in front and starts a HUD of its own (FirstLaunch.swift);
+        //   no_claim=a key in a real Terminal (tried by hand in the VM, issue 261)
+        report.test("W359", "a HUD started by the app in front leaves that app in front") { expect in
+            // Arrange
+            let user = NSWorkspace.shared.frontmostApplication
+            NSApp.activate(ignoringOtherApps: true)
+            let inFront = reach(within: 3) { NSApp.isActive }
+            // Act
+            let launched = firstLaunch(in: folder)
+            let stayed = NSApp.isActive
+            if let user, user != .current { NSApp.yieldActivation(to: user); user.activate(); reach(within: 2) { !NSApp.isActive } }
+            // Assert
+            guard let launched else { return expect.isTrue(false, found: "no report (see \(folder)/first-launch.out and hud.log)", expected: "the launch's report") }
+            expect.isTrue(!launched.tookFront && stayed == inFront, found: "the HUD took the front: \(launched.tookFront); this check in front before \(inFront), after \(stayed)",
+                          expected: "the app that started it in front all the time")
         }
 
         // Value: protects=issue 14: a bar the user drags away after the first launch stays where they put
