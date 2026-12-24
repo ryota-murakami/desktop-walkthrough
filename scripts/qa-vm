@@ -209,6 +209,7 @@ SWIFT
     # Until this Mac has out/ (clean)
     touch .keep ;;
   out) cd "$runs/$1" && tar -cf - out $([ ! -e .status ] || echo .status) ;;
+  home) echo "$HOME" ;;
   end) end_processes "$1" ;;
   # What the command started ends all the same
   keep) end_processes "$1"; touch "$runs/$1/.keep" ;;
@@ -296,6 +297,8 @@ case "$command" in
     results="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/tmp/qa"
     hold_vm
     bring_up || exit 125
+    # cua's cp takes whole paths alone
+    runs=$(guest home)/qa
     child="" stopped=""
     mkdir -p "$results" || die "$results could not be made"
     # A run of the same second has the name already
@@ -305,7 +308,7 @@ case "$command" in
     done
     archive="$results/$id/copy.tgz"
     # The commit itself: nothing of the checkout that is not committed goes in
-    git archive --format=tar.gz "$sha" > "$archive" && vm_tool cp "$archive" "$vm:qa/$id.tgz" > /dev/null || die "the copy of $commit did not get into the VM"
+    git archive --format=tar.gz "$sha" > "$archive" && vm_tool cp "$archive" "$vm:$runs/$id.tgz" > /dev/null || die "the copy of $commit did not get into the VM"
     rm "$archive"
     began=$SECONDS
     # In the background, so that a signal is taken at once. Its end on this side ends the command in the VM alone, and
@@ -327,7 +330,7 @@ case "$command" in
     if guest out "$id" > "$here/out.tar" && tar -xf "$here/out.tar" -C "$here"; then
       if [ -f "$here/.status" ]; then status=$(cat "$here/.status"); elif [ -z "$stopped" ]; then echo "qa-vm: the command did not come to its end: the VM or the connection to it went" >&2; fi
     else
-      echo "qa-vm: out/ did not come here: it stays in the VM, in ~/qa/$id (cua sb cp $vm:qa/$id/out/<file> .)" >&2
+      echo "qa-vm: out/ did not come here: it stays in the VM (cua sb cp $vm:$runs/$id/out/<file> .)" >&2
       keep=1
     fi
     status=${stopped:-$status}

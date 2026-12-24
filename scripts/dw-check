@@ -30578,7 +30578,8 @@ case "\$1" in
   suspend) state "\$2" stopped ;;
   resume) state "\$2" running ;;
   rm) jq --arg name "\${2#local:}" 'map(select(.name != \$name))' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms" ;;
-  cp) cp "\$2" "$qa_guest/home/\${3#local:dw-ui-check:}" ;;
+  cp) [[ "\$3" = local:dw-ui-check:/* ]] || { echo "not found: sandbox local" >&2; exit 1; }
+    cp "\$2" "\${3#local:dw-ui-check:}" ;;
   exec)
     # Two connections that go: before the command ("run"), and at its end ("after")
     [ "\$(cat "$scratch/qa-no-guest" 2>/dev/null)" != run ] || [ "\$8" != run ] || exit 1
@@ -30681,7 +30682,7 @@ chmod +x "$qa_guest/bin/tar"
 qa_vm run HEAD -- bash -c 'echo proof > out/proof' > "$scratch/qa-run" 2>&1; lost=$?
 rm "$qa_guest/bin/tar"
 qa_lost=$(sed -nE 's/^qa-vm: status 125 after [0-9]+ s, in .*\///p' "$scratch/qa-run")
-lost="$lost $(cat "$qa_guest/home/qa/$qa_lost/out/proof" 2>/dev/null) $(grep -c "out/ did not come here" "$scratch/qa-run")"
+lost="$lost $(cat "$qa_guest/home/qa/$qa_lost/out/proof" 2>/dev/null) $(grep -c "out/ did not come here.*local:dw-ui-check:$qa_guest/home/qa/$qa_lost/out/" "$scratch/qa-run")"
 echo run > "$scratch/qa-no-guest"
 qa_vm run HEAD -- true > "$scratch/qa-row" 2>&1; not_run="$? $(grep -c "did not come here" "$scratch/qa-row") $(find "$qa_guest/home/qa" -name '*.tgz' | grep -c .)"
 # The connection goes while the command runs: it ends in the VM, and nothing can be said to the VM any more
