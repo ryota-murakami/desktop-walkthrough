@@ -24,10 +24,15 @@
 #                          the N shards on a Mac each
 #        scripts/dw-check -h | --help  this text
 #
+# A few cases start programs that look for the screen (dw-bench, the GUI checks; nothing of theirs is shown). From a shell
+# outside the screen session, as an agent's is, the run goes on inside it, through scripts/in-aqua (issue 264).
+# DW_CHECK_HERE=1 keeps it where it is: those cases are then not checked, as on a Mac at whose screen nobody is logged in.
+#
 # Exit: 0 every case passed (or, without --strict, no case failed)
 #       1 at least one case failed, or setup failed
 #       2 an unknown argument, no section whose heading holds the text of --only, or a --shard that is none
 #       3 with --strict, at least one case was not checked and no case failed
+#       7 a walkthrough began, and scripts/in-aqua ended the run
 set -u
 # The header comment above is the usage text. It is read before the folder changes below: the script
 # may have been called by a path that is relative to the caller's folder
@@ -35,6 +40,7 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 strict=0
 only=""
 shard=""
+arguments=("$@")
 # Every argument is read before anything runs: a mistyped one after --strict stops the run too
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -58,6 +64,14 @@ done
 
 # == setup
 cd "$(dirname "$0")/.." || exit 1
+# Beside a walkthrough's HUD it stays too: scripts/in-aqua would not start it
+if [ -z "${DW_CHECK_HERE:-}" ] && [ "$(launchctl managername 2> /dev/null)" != Aqua ]; then
+  if [ -x scripts/in-aqua ] && scripts/in-aqua --probe; then
+    exec scripts/in-aqua scripts/dw-check ${arguments[@]+"${arguments[@]}"}
+  fi
+  # Decided once, for the sections too
+  export DW_CHECK_HERE=1
+fi
 export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
 # Run from a Claude Code session, every case would else carry that session's id, which CI never has: dw refuses a call
 # that changes the walkthrough from a session that does not own it (issue 185). A case that needs a session names it.
@@ -571,6 +585,16 @@ status_hud_turn() {
 status_hud_turn_ends() {
   perl -MFcntl=:flock -e 'open(my $turn, ">>&=", 17) or exit 1; flock($turn, LOCK_UN)'
   exec 17>&-
+}
+
+# Why the cases that start a program which looks for the screen cannot run here; nothing when they can. Such a program
+# also refuses beside a walkthrough's HUD
+no_screen() {
+  if [ -n "${DW_CHECK_HERE:-}" ] || [ "$(stat -f %Su /dev/console 2> /dev/null)" != "$(id -un)" ]; then
+    echo "no screen session"
+  elif pgrep -x StatusHUD > /dev/null 2>&1; then
+    echo "a StatusHUD runs"
+  fi
 }
 
 real_git=$(command -v git)
@@ -18384,6 +18408,13 @@ EOF
 chmod +x "$limit_stub/claude" "$limit_stub/agent-desktop"
 limit_out="$scratch/bench-limit-out"
 status_hud_turn
+limit_no_screen=$(no_screen)
+if [ -n "$limit_no_screen" ]; then
+  status_hud_turn_ends
+  unchecked "a session that never answers is ended when its step limit is hit: $limit_no_screen"
+  unchecked "dw-bench keeps the partial timing log when a session times out: $limit_no_screen"
+  unchecked "a timeout after the bar shows its latency without a false dw + HUD pass: $limit_no_screen"
+else
 huds_before=$(pgrep -x StatusHUD | tr '\n' ' ' || true)
 # Act: 40 s at most. The step limit is 3 s; a bench that waits its real 300 s is killed here and the case fails
 limit_run=$(within_seconds 40 env -u DW_HOME -u DW_CONFIG HOME="$limit_home" PATH="$limit_stub:$PATH" \
@@ -18424,6 +18455,7 @@ if [[ "$limit_run" = *"run 1 incomplete"* && "$limit_run" = *"hud 2.00 s"* && "$
   pass "a timeout after the bar shows its latency without a false dw + HUD pass"
 else
   fail "a timeout gave a misleading report: $limit_run"
+fi
 fi
 rm -rf "$limit_home" "$limit_stub" "$limit_pid" "$limit_out"
 
@@ -23176,8 +23208,8 @@ else
   gate_median=$(bench_gate "60 70 0" "55 70 0" "52 70 0" "13 27 0")
   # Act: a first row over its time limit whose second run loses a key
   gate_lost_again=$(bench_gate "13 127 0" "13 20 1" "13 27 0")
-  # Act: three runs, each over one limit, while the middle median (45) and the middle 95th percentile (90), taken apart,
-  # would be within both
+  # Act: three runs, each over one limit, while the best median (40) and the best 95th percentile (90), taken from two of
+  # them, would be within both
   gate_pairs=$(bench_gate "40 150 0" "60 90 0" "45 180 0" "13 27 0")
   # Assert
   gate_noisy_wants="hud-typing-bench: measured again (Input box, idle), median/95th percentile in ms: 11/177 11/48: the last run within both limits
@@ -23554,7 +23586,7 @@ if [ "\$out" != "\${out%.a}" ]; then echo library >> "$gui_case/swiftc-calls"; e
 cat > "\$out" <<'PROGRAM'
 #!/bin/bash
 trap 'rm -rf "\$1"' EXIT
-: > "$gui_case/running"
+echo "mute \${DW_HUD_MUTE:-}" > "$gui_case/running"
 [ -e "$gui_case/hold" ] || exit 0
 for _ in \$(seq 1 600); do [ -e "$gui_case/end" ] && exit 0; sleep 0.05; done
 exit 1
@@ -23604,31 +23636,29 @@ gui_run() {
 #   no_claim=the real HUD (CI's HUD jobs and the Cua VM run the checks)
 # Arrange: the holder
 rm -f "$gui_case/swiftc-calls"
-gui_held_pid=$(gui_holder hud-preview-check 'exec sleep 60')
-if ! gui_wait_for "$gui_case/ready"; then
+gui_no_screen=$(no_screen)
+[ -n "$gui_no_screen" ] || gui_held_pid=$(gui_holder hud-preview-check 'exec sleep 60')
+if [ -n "$gui_no_screen" ]; then
+  unchecked "a GUI check started while another holds this desktop's lock stops before it builds: $gui_no_screen"
+elif ! gui_wait_for "$gui_case/ready"; then
   fail "the stand-in holder of the GUI lock never took it"
 else
   gui_held_line="another GUI check runs on this desktop: hud-preview-check (pid $gui_held_pid, since "
   # Act
   gui_held_acting=$(gui_run hud-acting-check --no-screen)
-  if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD > /dev/null 2>&1; then
-    unchecked "the GUI lock stops hud-preview-check, hud-preview-pointer-check, hud-mirror-pointer-check, hud-typing-bench and dw-bench (they run only for the console's user and beside no HUD)"
-    gui_held_others=elsewhere
-  else
-    gui_held_preview=$(gui_run hud-preview-check)
-    gui_held_pointer=$(gui_run hud-preview-pointer-check)
-    gui_held_mirror=$(gui_run hud-mirror-pointer-check)
-    gui_held_typing=$(gui_run hud-typing-bench --keys 3 --idle-only)
-    gui_held_bench=$(gui_run dw-bench --runs 1 --out "$gui_case/bench-out")
-    gui_held_others=wrong
-    # Assert: each says not checked (not measured, not run) and names the holder
-    if [[ "$gui_held_preview" == *"hud-preview-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_typing" == *"hud-typing-bench: not measured: $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_bench" == *"dw-bench: not run: $gui_held_line"*"exit 2" ]] && [ ! -e "$gui_case/bench-out" ]; then
-      gui_held_others=right
-    fi
+  gui_held_preview=$(gui_run hud-preview-check)
+  gui_held_pointer=$(gui_run hud-preview-pointer-check)
+  gui_held_mirror=$(gui_run hud-mirror-pointer-check)
+  gui_held_typing=$(gui_run hud-typing-bench --keys 3 --idle-only)
+  gui_held_bench=$(gui_run dw-bench --runs 1 --out "$gui_case/bench-out")
+  gui_held_others=wrong
+  # Assert: each says not checked (not measured, not run) and names the holder
+  if [[ "$gui_held_preview" == *"hud-preview-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_typing" == *"hud-typing-bench: not measured: $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_bench" == *"dw-bench: not run: $gui_held_line"*"exit 2" ]] && [ ! -e "$gui_case/bench-out" ]; then
+    gui_held_others=right
   fi
   kill "$gui_held_pid" 2> /dev/null
   gui_wait_gone "$gui_held_pid"
@@ -23636,7 +23666,7 @@ else
   if printf '%s\n' "$gui_held_acting" | sed -n 1p | grep -qx 'hud-acting-check: 0 passed in [0-9]*\.0 s' \
     && [[ "$(printf '%s\n' "$gui_held_acting" | sed -n 2p)" == "hud-acting-check: not checked: N5, $gui_held_line"*", in $DW_SKILL_DIR)" ]] \
     && [ "$(printf '%s\n' "$gui_held_acting" | sed -n '3,$p')" = "exit 3" ] \
-    && [ "$gui_held_others" != wrong ] && [ ! -e "$gui_case/swiftc-calls" ]; then
+    && [ "$gui_held_others" = right ] && [ ! -e "$gui_case/swiftc-calls" ]; then
     pass "a GUI check started while another holds this desktop's lock stops before it builds, naming the run that holds it"
   else
     fail "a GUI check beside a held lock: hud-acting-check '$gui_held_acting' / the others ($gui_held_others): hud-preview-check '${gui_held_preview:-}' / hud-preview-pointer-check '${gui_held_pointer:-}' / hud-mirror-pointer-check '${gui_held_mirror:-}' / hud-typing-bench '${gui_held_typing:-}' / dw-bench '${gui_held_bench:-}' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
@@ -23727,15 +23757,15 @@ gui_run_by_hand() {
 # check waits for the case; while another run holds that lock the case is not checked
 gui_desk_lock="/tmp/desktop-walkthrough-gui-$(id -u).lock"
 gui_desk=held
-if [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && ! pgrep -x StatusHUD > /dev/null 2>&1 \
-  && exec 18>> "$gui_desk_lock" \
+gui_no_screen=$(no_screen)
+if [ -z "$gui_no_screen" ] && exec 18>> "$gui_desk_lock" \
   && perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 2; flock($held, LOCK_EX | LOCK_NB) or exit 1'; then
   printf 'dw-check (pid %s, since %s, in %s)\n' "$$" "$(date '+%H:%M:%S')" "$PWD" > "$gui_desk_lock"
   gui_desk=taken
 fi
 if [ "$gui_desk" != taken ]; then
   exec 18>&-
-  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none (the four run only for the console's user, and this case needs no other StatusHUD and this desktop's GUI lock free)"
+  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none: ${gui_no_screen:-another run holds the lock of the desktop}"
 else
   mkdir -p "$gui_case/home"
   rm -f "$gui_case/swiftc-calls"
@@ -23826,6 +23856,7 @@ rm -f "$gui_case/swiftc-calls" "$gui_case/running" "$gui_case/end"
 (gui_run hud-acting-check --no-screen > "$gui_case/exec.out") &
 gui_exec_run=$!
 gui_wait_for "$gui_case/running"
+gui_exec_mute=$(cat "$gui_case/running")
 # Act: a second run while the program runs, and a third once it ended
 gui_beside_exec=$(gui_run hud-acting-check --no-screen)
 : > "$gui_case/end"
@@ -23856,7 +23887,7 @@ exit 0" ] \
   && [ "$(printf '%s\n' "$gui_waited_out" | sed -n '2,$p')" = "$gui_started
 exit 0" ] \
   && [[ "$gui_beside_exec" == *"hud-acting-check: not checked: N5, another GUI check runs on this desktop: hud-acting-check (pid "*"exit 3" ]] \
-  && [ "$gui_exec_out" = "$gui_started
+  && [ "$gui_exec_mute" = "mute 1" ] && [ "$gui_exec_out" = "$gui_started
 exit 0" ] && [ "$gui_after_exec" = "$gui_started
 exit 0" ] && [ "$gui_after_exec_calls" = 2 ] \
   && [[ "$gui_beside_child" == *"not checked: N5, another GUI check runs on this desktop: hud-mirror-pointer-check (pid $gui_parent_pid, since "*", which ended: a process it started still runs"*"exit 3" ]] \
@@ -30918,6 +30949,188 @@ if [ "$asleep" = "0 VM:       dw-ui-check stopped 0" ] && [ "$down" = "0 '' sb s
   pass "scripts/qa-vm status wakes nothing, down empties and stops its own VM alone, and rm deletes it only with --yes"
 else
   fail "scripts/qa-vm: status '$asleep', down '$down', rm '$asked' $(cat "$scratch/qa-rm"), rm --yes '$removed'"
+fi
+fi
+
+if section "scripts/in-aqua: a command in the screen session, from a shell outside it (issue 264)"; then
+# launchctl's stand-in: a shell outside the screen session, a screen session or none ("no-session"), and jobs that start
+# without the caller's environment, in a process group of their own, and stay on the list until bootout. bootout returns
+# before the job is gone, as the real one may. "refuses": launchd does not take the job; "stays": it does not let it go
+aqua="$scratch/aqua"
+mkdir -p "$aqua/bin" "$aqua/jobs" "$aqua/home/state" "$aqua/folder with spaces"
+echo Background > "$aqua/manager"
+cat > "$aqua/bin/launchctl" <<STANDIN
+#!/bin/bash
+cd "$aqua" || exit 1
+echo "\$1" >> calls
+case "\$1" in
+  managername) cat manager ;;
+  print) case "\$2" in gui/*/*) [ -e "jobs/\${2##*/}" ] ;; *) [ ! -e no-session ] ;; esac ;;
+  bootstrap)
+    [ ! -e refuses ] || exit 5
+    [ "\$(plutil -extract LimitLoadToSessionType raw "\$3") \$(plutil -extract RunAtLoad raw "\$3")" = "Aqua true" ] || exit 5
+    words=()
+    for ((i = 0; i < \$(plutil -extract ProgramArguments raw "\$3"); i++)); do words+=("\$(plutil -extract "ProgramArguments.\$i" raw "\$3")"); done
+    perl -e 'setpgrp; exec @ARGV' env -i HOME="$aqua/home" PATH=/usr/bin:/bin "\${words[@]}" < /dev/null > /dev/null 2>&1 &
+    echo "\$!" > "jobs/\$(plutil -extract Label raw "\$3")" ;;
+  bootout)
+    [ ! -e stays ] || exit 5
+    job="jobs/\${2##*/}"
+    pid=\$(cat "\$job") || exit 3
+    ( kill -TERM "\$pid"; while kill -0 "\$pid"; do sleep 0.02; done; kill -TERM -- "-\$pid"; rm "\$job" ) > /dev/null 2>&1 & ;;
+esac
+STANDIN
+chmod +x "$aqua/bin/launchctl"
+in_aqua() { env -u DW_HOME HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" "$@"; }
+mkdir "$aqua/it's tmp"
+# What a run left: its job, its folder, a process of its command (each sleeps for this run's own number of seconds)
+aqua_sleep="97$$"
+aqua_left() { printf 'jobs %s, folders %s, processes %s' "$(ls "$aqua/jobs" | wc -l | tr -d ' ')" "$(ls "$aqua/it's tmp" | wc -l | tr -d ' ')" "$(pgrep -f "^sleep $aqua_sleep" | wc -l | tr -d ' ')"; }
+aqua_nothing="jobs 0, folders 0, processes 0"
+
+# Value: protects=issue 264: the command gets its arguments byte for byte, this folder, the variables that are named and no
+#   other one, its lines in the order they were written when both outputs go to one place, and hands its two outputs and its exit status over as they are;
+#   fails_when=a failed check passes for a good one, an argument is split or expanded, the two outputs mix or lose their
+#   end, a variable of the caller's session (a token, a session id) goes along, or the command starts elsewhere;
+#   seam=a stand-in for launchctl; no_claim=the real launchd (tried by hand, the results stand on the issue)
+# Arrange
+cat > "$aqua/say" <<'SAY'
+#!/bin/bash
+printf '%s\0' "$PWD" "$@" "${DW_WORD-}" "${LANG-}" "$HOME" "${NOT_NAMED-none}" > "$HOME/said"
+echo "to the error output" >&2
+perl -e 'print "x" x 300000, "end\n"'
+exit 5
+SAY
+chmod +x "$aqua/say"
+# Act
+(cd "$aqua/folder with spaces" && DW_WORD='a "b" $c' LANG=ja_JP.UTF-8 NOT_NAMED=secret in_aqua "$aqua/say" 'two words' "it's \"q\"" '日本語 $HOME `id` \' '' $'a\nline' --probe '<&>') > "$aqua/out" 2> "$aqua/err"; aqua_said="$?"
+printf '%s\0' "$(cd "$aqua/folder with spaces" && pwd -P)" 'two words' "it's \"q\"" '日本語 $HOME `id` \' '' $'a\nline' --probe '<&>' 'a "b" $c' ja_JP.UTF-8 "$aqua/home" none > "$aqua/wanted"
+cmp -s "$aqua/wanted" "$aqua/home/said"; aqua_said="$aqua_said, words $?, out $(wc -c < "$aqua/out" | tr -d ' ') $(tail -c 4 "$aqua/out"), err $(cat "$aqua/err")"
+aqua_codes=""
+for row in true false 'kill -KILL $$' 'exit 2'; do in_aqua /bin/bash -c "$row" > /dev/null 2>&1; aqua_codes="$aqua_codes$? "; done
+in_aqua no-such-program > /dev/null 2> "$aqua/err"; aqua_codes="$aqua_codes$? $(grep -c no-such-program "$aqua/err")"
+# Both outputs to one place: each line where it was written
+aqua_order=$(in_aqua /bin/bash -c 'for i in 1 2 3 4 5; do echo "o$i"; echo "e$i" >&2; done' 2>&1 | paste -sd ' ' -)
+# Two at once: each its own output and status
+(in_aqua /bin/bash -c 'for i in 1 2 3 4 5; do echo a; sleep 0.03; done; exit 3' > "$aqua/one"; echo "$?" >> "$aqua/one") &
+(in_aqua /bin/bash -c 'for i in 1 2 3 4 5; do echo b; sleep 0.03; done; exit 4' > "$aqua/two"; echo "$?" >> "$aqua/two") &
+wait
+# Assert
+if [ "$aqua_said" = "5, words 0, out 300004 end, err to the error output" ] && [ "$aqua_codes" = "0 1 137 2 127 1" ] && [ "$aqua_order" = "o1 e1 o2 e2 o3 e3 o4 e4 o5 e5" ] \
+  && [ "$(paste -sd ' ' "$aqua/one") / $(paste -sd ' ' "$aqua/two")" = "a a a a a 3 / b b b b b 4" ] && [ "$(aqua_left)" = "$aqua_nothing" ]; then
+  pass "scripts/in-aqua hands over the arguments, the folder and the named variables alone, and brings back both outputs and the exit status, of two runs at once too"
+else
+  fail "scripts/in-aqua: said '$aqua_said', codes '$aqua_codes', both outputs in one '$aqua_order', two at once '$(paste -sd ' ' "$aqua/one") / $(paste -sd ' ' "$aqua/two")', left $(aqua_left)"
+fi
+
+# Value: protects=issue 264: whichever way a run ends, its command and what that started end with it, and neither the job
+#   nor a file stays, and what the command says of its end still comes: a signal, a second one meanwhile, a caller that is
+#   killed itself, a reader that went away, a reader that stands still, a command that ignores TERM or starts
+#   process groups of its own, a walkthrough that begins (its HUD
+#   comes first: 7), a job that is killed, and a launchd that does not take the job (2). A job that launchd does
+#   not let go is said, with the command that ends it;
+#   fails_when=a stopped check goes on out of sight beside the user's work, or launchctl list fills with jobs;
+#   seam=as above, with a hud.pid that names a sleep for the walkthrough's HUD; no_claim=the real launchd, tried by hand
+aqua_ends=""
+aqua_ended() { aqua_ends="$aqua_ends$1 $2$(grep -q 'its last words' "$aqua/log" 2> /dev/null && echo ' said')$([ "$(aqua_left)" = "$aqua_nothing" ] || echo " ($(aqua_left))")|"; }
+# The status of the run once it is over. One that is not after 20 s would wait for ever: it is killed (137)
+aqua_over() { for _ in $(seq 1 400); do kill -0 "$aqua_run" 2> /dev/null || break; sleep 0.05; done; kill -KILL "$aqua_run" 2> /dev/null; wait "$aqua_run"; }
+aqua_slow="trap 'echo its last words; exit 9' TERM; sleep $aqua_sleep & touch '$aqua/began'; sleep $aqua_sleep & wait"
+aqua_begins() { rm -f "$aqua/began"; perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' env HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "$1" > "$aqua/log" 2>&1 & aqua_run=$!; for _ in $(seq 1 200); do [ -e "$aqua/began" ] && [ -n "$(cat "$aqua/jobs"/* 2> /dev/null)" ] && break; sleep 0.05; done; }
+for row in TERM INT HUP; do aqua_begins "$aqua_slow"; kill "-$row" "$aqua_run"; aqua_over; aqua_ended "$row" "$?"; done
+# A second Ctrl-C while the first one is at work
+aqua_begins "trap 'sleep 1; exit 9' TERM; sleep $aqua_sleep & touch '$aqua/began'; wait"; kill -INT "$aqua_run"; sleep 0.2; kill -INT "$aqua_run" 2> /dev/null; aqua_over; aqua_ended twice "$?"
+# The caller itself is killed: the job sees it within a second or two
+aqua_begins "$aqua_slow"; kill -KILL "$aqua_run"; wait "$aqua_run" 2> /dev/null; for _ in $(seq 1 200); do [ "$(aqua_left)" = "$aqua_nothing" ] && break; sleep 0.05; done; aqua_ended caller-killed gone
+# nohup: a terminal that closes ends nothing
+(trap '' HUP; exec env HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" sleep 2) > "$aqua/log" 2>&1 & aqua_run=$!; sleep 1; kill -HUP "$aqua_run"; aqua_over; aqua_ended nohup "$?"
+aqua_begins "trap '' TERM; touch '$aqua/began'; exec sleep $aqua_sleep"; kill "$aqua_run"; aqua_over; aqua_ended ignored "$?"
+# What the command started in a process group of its own, as scripts/at-once does, and what that started
+aqua_begins "perl -e 'setpgrp; exec @ARGV' /bin/bash -c 'sleep $aqua_sleep & touch \"$aqua/began\"; wait' & wait"; kill "$aqua_run"; aqua_over; aqua_ended own-group "$?"
+in_aqua yes 2> /dev/null | head -n 1 > /dev/null; aqua_ended reader "${PIPESTATUS[0]}"
+# A reader that stands still holds up neither the signal nor the walkthrough
+mkfifo "$aqua/still"; perl -e 'sleep 60' < "$aqua/still" & aqua_reader=$!
+HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "yes & touch '$aqua/full'; wait" > "$aqua/still" 2> /dev/null & aqua_run=$!
+for _ in $(seq 1 200); do [ -e "$aqua/full" ] && break; sleep 0.05; done; sleep 1; kill "$aqua_run"
+aqua_over; aqua_status=$?; kill "$aqua_reader"; wait "$aqua_reader" 2> /dev/null; aqua_ended still "$aqua_status"
+# The same, with standard error in the pipe that is full, when a walkthrough begins
+rm -f "$aqua/full"; perl -e 'sleep 60' < "$aqua/still" & aqua_reader=$!
+HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "yes & touch '$aqua/full'; wait" > "$aqua/still" 2>&1 & aqua_run=$!
+for _ in $(seq 1 200); do [ -e "$aqua/full" ] && break; sleep 0.05; done; sleep 1; echo "$$" > "$aqua/home/state/hud.pid"
+aqua_over; aqua_status=$?; rm "$aqua/home/state/hud.pid"; kill "$aqua_reader"; wait "$aqua_reader" 2> /dev/null; aqua_ended still-walkthrough "$aqua_status"
+aqua_begins "$aqua_slow"; sleep 30 & aqua_hud=$!; echo "$aqua_hud" > "$aqua/home/state/hud.pid"; aqua_over; aqua_ended walkthrough "$?"
+: > "$aqua/calls"; in_aqua true > "$aqua/log" 2>&1; aqua_status=$?; in_aqua --probe; aqua_ended beside-one "$aqua_status $? $(grep -c bootstrap "$aqua/calls")"
+kill "$aqua_hud"; wait "$aqua_hud" 2> /dev/null; rm "$aqua/home/state/hud.pid"
+aqua_begins "$aqua_slow"; kill -KILL -- "-$(cat "$aqua/jobs"/*)"; aqua_over; aqua_ended killed "$?"
+touch "$aqua/stays"; in_aqua true > /dev/null 2> "$aqua/err"; aqua_status=$?; rm "$aqua/stays" "$aqua/jobs"/*; aqua_ended stays "$aqua_status $(grep -c 'End it by hand: launchctl bootout gui/' "$aqua/err")"
+touch "$aqua/refuses"; in_aqua true > /dev/null 2> "$aqua/err"; aqua_ended refused "$? $(grep -c 'launchd did not take the job' "$aqua/err")"; rm "$aqua/refuses"
+if [ "$aqua_ends" = "TERM 143 said|INT 130 said|HUP 129 said|twice 130|caller-killed gone|nohup 0|ignored 143|own-group 143|reader 141|still 143|still-walkthrough 7|walkthrough 7 said|beside-one 7 1 0|killed 1|stays 0 1|refused 2 1|" ]; then
+  pass "scripts/in-aqua leaves no job, no file and no process, whichever way its command ends"
+else
+  fail "scripts/in-aqua ended, as '<how> <status>' and what was left: $aqua_ends"
+fi
+
+# Value: protects=issue 264: where nobody is logged in at the screen it says so and ends with 2, which --probe (0 or 1, and
+#   nothing run) tells from a command's own 2; in the screen session itself the command runs in its place;
+#   fails_when=a check over ssh waits for ever, or launchd is used where nothing stands in the way;
+#   seam=as above; no_claim=none beyond protects
+in_aqua --probe; aqua_probe="$?"
+touch "$aqua/no-session"
+in_aqua --probe; aqua_probe="$aqua_probe $?"
+in_aqua touch "$aqua/ran" 2> "$aqua/err"; aqua_probe="$aqua_probe, $? $(grep -c 'no screen session' "$aqua/err") $([ -e "$aqua/ran" ] && echo ran || echo 'not run')"
+rm "$aqua/no-session"
+echo Aqua > "$aqua/manager"; : > "$aqua/calls"
+aqua_inside=$(NOT_NAMED=kept in_aqua /bin/bash -c 'echo "$NOT_NAMED"; exit 6'); aqua_inside="$aqua_inside $? $(paste -sd ' ' "$aqua/calls")"
+echo Background > "$aqua/manager"
+in_aqua --mistyped > /dev/null 2>&1; aqua_inside="$aqua_inside, $?"
+if [ "$aqua_probe" = "0 1, 2 1 not run" ] && [ "$aqua_inside" = "kept 6 managername, 2" ]; then
+  pass "scripts/in-aqua says when there is no screen session, and runs the command in its place inside one"
+else
+  fail "scripts/in-aqua: probe and no session '$aqua_probe', in the screen session '$aqua_inside'"
+fi
+
+# Value: protects=issue 264: scripts/dw-check started outside the screen session goes on inside it, with its arguments as
+#   they were; with DW_CHECK_HERE=1, or where there is no screen session, it runs where it is, and its cases that need the
+#   screen are not checked (3 with --strict), neither failed nor passed;
+#   fails_when=five cases fail again on a tree without a fault, or are counted as passed where nothing looked at them;
+#   seam=a copy of scripts/dw-check with one section of the case's own, and stand-ins for launchctl and scripts/in-aqua;
+#   no_claim=which cases ask no_screen (the case below)
+mkdir -p "$aqua/copy/scripts"
+cp scripts/sections scripts/at-once scripts/dw scripts/test-tools scripts/tools "$aqua/copy/scripts/"
+{ sed '/^if section "/,$d' scripts/dw-check; printf '%s\n' 'if section "one"; then' 'why=$(no_screen); if [ -n "$why" ]; then unchecked "a case: $why"; else pass "a case"; fi' 'fi'; sed -n '/^# == summary$/,$p' scripts/dw-check; } > "$aqua/copy/scripts/dw-check"
+printf '#!/bin/bash\nif [ "$1" = --probe ]; then exit "$(cat "%s")"; fi\nprintf "went:"; printf " [%%s]" "$@"; echo; exit 4\n' "$aqua/probe" > "$aqua/copy/scripts/in-aqua"
+chmod +x "$aqua/copy/scripts"/{dw-check,in-aqua}
+echo 0 > "$aqua/probe"
+aqua_check() { env -u DW_CHECK_HERE PATH="$aqua/bin:$PATH" "$@" 2>&1 | tail -n 1; printf '%s' "${PIPESTATUS[0]}"; }
+aqua_goes=$(aqua_check "$aqua/copy/scripts/dw-check" --strict --only "one"; echo; aqua_check "$aqua/copy/scripts/dw-check")
+aqua_stays=$(aqua_check env DW_CHECK_HERE=1 "$aqua/copy/scripts/dw-check" --strict)
+echo 1 > "$aqua/probe"
+aqua_none=$(aqua_check "$aqua/copy/scripts/dw-check" --only one)
+if [ "$aqua_goes" = "went: [scripts/dw-check] [--strict] [--only] [one]
+4
+went: [scripts/dw-check]
+4" ] && [ "$aqua_stays" = "dw-check: not checked: 1 case(s) could not be set up (--strict refuses not-checked cases)
+3" ] && [ "$aqua_none" = "dw-check: every case this machine could set up passed (0, 1 not checked)
+0" ]; then
+  pass "scripts/dw-check goes on in the screen session with its arguments, and without one its cases that need the screen are not checked"
+else
+  fail "scripts/dw-check outside the screen session: goes '$aqua_goes', stays '$aqua_stays', none '$aqua_none'"
+fi
+
+fi
+
+if section "scripts/dw-check without a screen session (issue 264)"; then
+# Value: protects=issue 264: the five cases that need the screen are not checked without one, each counted once;
+#   fails_when=one of them fails there again, as all five did in every agent's shell until 2026-12-24;
+#   seam=the two sections that hold them, run with DW_CHECK_HERE=1; no_claim=the cases themselves
+aqua_five=""
+for row in "dw timing: where the time of a walkthrough went (issue 80)" "GUI checks: one at a time on a desktop (issue 205)"; do
+  aqua_row=$(env -u DW_CHECK_COUNTS DW_CHECK_HERE=1 scripts/dw-check --strict --only "$row" 2>&1); aqua_five="$aqua_five$? $(grep -c ': no screen session (not checked)$' <<< "$aqua_row") $(grep -c '^  ✗' <<< "$aqua_row")|"
+done
+if [ "$aqua_five" = "3 3 0|3 2 0|" ]; then
+  pass "without a screen session the three cases of dw-bench and the two of the GUI lock are not checked, and none fails"
+else
+  fail "the cases that need the screen, without one (exit, not checked, failed): $aqua_five"
 fi
 fi
 
