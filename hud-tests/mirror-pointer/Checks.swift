@@ -296,7 +296,7 @@ final class MirrorPointerCheck {
         //   event tap with Shift's or Command's flag alone leaves it in the system's state, and the click on the box then
         //   selects from the caret to the click, or leaves the HUD behind; fails_when=the fault is no longer reproduced
         //   (macOS no longer keeps such a flag), so P9 and P14 would prove nothing; no_claim=which program left a flag on
-        //   the reporter's Mac (agent-desktop 1.4.0's press does not: measured in CI on 2026-12-15, references/developing.md);
+        //   the reporter's Mac (agent-desktop 1.4.0's press does not: measured in CI on 2026-12-15, docs/development/acting-ui.md);
         //   detail=a key posted at the HID event tap with a modifier's flag and no press or release of the modifier (as
         //   agent-desktop 1.4.0 posts a mouse action with `--modifiers`)
         report.record("P8", "a key posted with a modifier's flag alone leaves the modifier set: the click selects (Shift) or leaves the HUD behind (Command)", p8)

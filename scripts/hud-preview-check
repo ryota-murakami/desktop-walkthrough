@@ -16,7 +16,7 @@
 # and ends a stand-in), it says nothing to VoiceOver, and its copy cases write a pasteboard of its own,
 # never the clipboard. The user's own pointer plays no part: moving the mouse or clicking in another app
 # does not change the result (a click on the check's own panels does). scripts/hud-cases <id> says what a
-# case covers, and references/developing.md, "Checks for the code preview", what each S and N asks of whoever reads it.
+# case covers, and docs/development/code-preview.md, "Checks for the code preview", what each S and N asks of whoever reads it.
 #
 # Usage: scripts/hud-preview-check [--captures] [--keep]
 #          --captures    also save a picture of the previews' windows into the scratch folder, and

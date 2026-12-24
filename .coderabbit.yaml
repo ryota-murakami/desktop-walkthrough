@@ -218,8 +218,18 @@ knowledge_base:
     filePatterns:
       - '**/CLAUDE.md'
       - GLOSSARY.md
-      - files: references/developing.md
+      - files: docs/development/loop.md
         applyTo: hud/**,hud-tests/**,hooks/**,scripts/**,handout/**,explainer/**
+      - files: docs/development/pitfalls.md
+        applyTo: hud/**,hud-tests/**,hooks/**,scripts/**,handout/**,explainer/**
+      - files: docs/development/acting-ui.md
+        applyTo: hud/**,hud-tests/**,scripts/hud-*,scripts/dw-bench
+      - files: docs/development/code-preview.md
+        applyTo: hud/**,hud-tests/**,explainer/**,packages/codepreview/**
+      - files: docs/development/layouts.md
+        applyTo: hud/**,hud-tests/**
+      - files: docs/development/editing-the-manual.md
+        applyTo: SKILL.md,references/**
       - files: references/debug.md
         applyTo: packages/debug/**,fixtures/debug/**,scripts/dw,scripts/dw-check
       - files: references/handout.md

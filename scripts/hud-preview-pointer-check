@@ -11,7 +11,7 @@
 # HUD with code previews for about a minute; it is not run by scripts/check --screen. Run it only
 # while hands are off the Mac, or inside a macOS VM. The user's clipboard items and pointer position
 # are saved before the run and restored afterwards.
-# scripts/hud-cases <id> says what a case covers, and references/developing.md, "Checks for the code preview", what each S
+# scripts/hud-cases <id> says what a case covers, and docs/development/code-preview.md, "Checks for the code preview", what each S
 # and N asks of whoever reads it.
 # P20 is the case that clicks a code link with the real pointer, in an Explainer page and in a Note, and wants the
 # editor started: a real click begins with the mouse-down that the HUD hears first. scripts/hud-preview-check clicks

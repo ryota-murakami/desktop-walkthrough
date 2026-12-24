@@ -64,7 +64,7 @@ let logFlushWaitMs = 1_000
 /// How long the process lives on after it closed its window, before it exits: WebKit's GPU process
 /// finishes the frames under way meanwhile. Exiting at once wedged the paravirtual GPU of the macOS VM
 /// that runs scripts/handout-check: its WindowServer hung after 37 and 42 exports in a row, until the
-/// VM restarted (references/developing.md, "Things that bit").
+/// VM restarted (docs/development/pitfalls.md, "Things that bit").
 let windDownMs = 1_000
 
 /// Print the result line for dw.

@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # hud-cases — the test cases of the HUD, read out of hud-tests/: each one's id, title, place and what it protects.
 #
-# Why it exists: references/developing.md held a list of the cases, written by hand, 134 KB of it. Every new test changed
+# Why it exists: the developer's guide held a list of the cases, written by hand, 134 KB of it. Every new test changed
 # it, two branches that added one collided there, and nobody saw a row that no longer said what its test does (issue 266).
 # The tests say it themselves. This prints it and writes nothing. scripts/check runs it with --check.
 #
@@ -70,8 +70,12 @@ sub cases_of {
     my $bare = without_comments($code);
     my @named = grep { defined $_->[0] } values_in($code);
     my $after = 0;
-    # A call whose first argument was blanked out: an id in a raw string is none that this can read
-    while ($bare =~ /\breport\.(?:test|record)\(\s*,/g) { push @unread, "$file:" . (1 + (substr($code, 0, $-[0]) =~ tr/\n//)) }
+    # A call whose first argument was blanked out: an id in a raw string is none that this can read. A tuple is a case only
+    # when an id stands there: a row of other data may open with any raw string
+    while ($bare =~ /(\breport\.(?:test|record)|^[ \t]*)\(\s*,/mg) {
+      my ($opens, $at, $first) = ($1, $-[0], substr($code, $+[1], $+[0] - $+[1]));
+      push @unread, "$file:" . (1 + (substr($code, 0, $at) =~ tr/\n//)) if $opens =~ /\S/ || $first =~ /"[A-Z]\d+"/;
+    }
     while ($bare =~ /(?:\breport\.(?:test|record)|^[ \t]*)\(\s*"([A-Z]\d+)"\s*,\s*(?:"((?:[^"\\\n]|\\.)*)"|([a-z]\w*))?/mg) {
       my ($id, $title, $name, $from, $at, $behind) = ($1, $2, $3, $-[0], $-[1], $+[0]);
       # A title that two calls share has a name: let p17Name = "…"
