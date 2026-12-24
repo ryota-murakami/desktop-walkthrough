@@ -368,6 +368,7 @@ test('a here-document that a shell may run still starts and acts', () => {
     `cat <<EOF\n$(dw go demo)\n$($DW press Return)\nEOF`,
     // The file's name stands in a variable
     `cat > "$F" <<'EOF'\n${PROSE}EOF\nbash "$F"`,
+    `F=a.sh; cat > "$F" <<'EOF'\n${PROSE}EOF\nbash a.sh > out.txt`,
     `cat > /tmp/x/a.sh <<'EOF'\n${PROSE}EOF\nfor f in /tmp/x/*; do bash "$f"; done`,
     // Two files, of which one is run; and a file that another file of the call runs
     `tee notes.md a.sh <<'EOF'\n${PROSE}EOF\nbash a.sh > out.txt`,
