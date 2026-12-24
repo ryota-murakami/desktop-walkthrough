@@ -22,6 +22,7 @@
 use strict;
 use warnings;
 use Cwd qw(getcwd abs_path);
+use File::Path qw(remove_tree);
 use File::Temp qw(tempdir);
 use Fcntl;
 use IO::Select;
@@ -53,7 +54,23 @@ sub read_whole {
   return defined $text ? $text : '';
 }
 
-sub quiet_launchctl { return system("launchctl " . join(' ', map { "'$_'" } @_) . " > /dev/null 2>&1") == 0 }
+# Whether launchctl with these arguments ends with 0. What it prints goes nowhere
+sub quiet_launchctl {
+  my $asked = fork();
+  if (defined $asked && $asked == 0) {
+    open(STDOUT, '>', '/dev/null');
+    open(STDERR, '>&', \*STDOUT);
+    exec('launchctl', @_) or POSIX::_exit(127);
+  }
+  return defined $asked && ended($asked) == 0;
+}
+# The status of the child PID once it has ended, as $? gives it. A signal that comes meanwhile ends the wait, not the child
+sub ended {
+  my ($pid) = @_;
+  my $gone;
+  until (($gone = waitpid($pid, 0)) == $pid || !$!{EINTR}) {}
+  return $gone == $pid ? $? : 256;
+}
 
 # --- In the job: what launchd starts. It opens the two pipes, runs the command and leaves its status. -----------------
 
@@ -80,10 +97,7 @@ if (@ARGV == 2 && $ARGV[0] eq '--job') {
     print STDERR "in-aqua: $rest[0]: $!\n";
     POSIX::_exit($!{ENOENT} ? 127 : 126);
   }
-  my $ended = -1;
-  # A signal that comes while it waits ends the wait and not the command
-  if (defined $child) { until (($ended = waitpid($child, 0)) == $child || !$!{EINTR}) {} }
-  my $status = $ended == $child ? $? : 256;
+  my $status = defined $child ? ended($child) : 256;
   write_whole("$folder/status", WIFSIGNALED($status) ? 128 + WTERMSIG($status) : WEXITSTATUS($status));
   exit 0;
 }
@@ -123,7 +137,7 @@ sub clean_up {
     # It may return before the job is gone, which then still writes into the folder. KILL comes after ExitTimeOut
     for (1 .. 240) { last unless quiet_launchctl('print', "$domain/$label"); select(undef, undef, undef, 0.05) }
   }
-  unlink(glob("$folder/*")) && rmdir($folder) if $folder =~ m{/in-aqua\.\w+$};
+  remove_tree($folder) if $folder =~ m{/in-aqua\.\w+$};
 }
 END { my $status = $?; clean_up() if defined $folder && -d $folder; $? = $status }
 my $signalled;
