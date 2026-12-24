@@ -86,7 +86,7 @@ bash_syntax() {
     && /bin/bash -n scripts/hud-acting-check && /bin/bash -n scripts/hud-preview-check && /bin/bash -n scripts/hud-preview-pointer-check \
     && /bin/bash -n scripts/hud-mirror-pointer-check && /bin/bash -n scripts/hud-library && /bin/bash -n scripts/dw-bench && /bin/bash -n scripts/rules-live-check \
     && /bin/bash -n scripts/delivery-live-check && /bin/bash -n scripts/tools && /bin/bash -n scripts/test-tools \
-    && /bin/bash -n scripts/gui-lock && /bin/bash -n scripts/plugin-version && /bin/bash -n scripts/plugin-update \
+    && /bin/bash -n scripts/gui-lock && /bin/bash -n scripts/qa-vm && /bin/bash -n scripts/plugin-version && /bin/bash -n scripts/plugin-update \
     && /bin/bash -n scripts/plugin-check && /bin/bash -n scripts/at-once && /bin/bash -n scripts/sections
 }
 
@@ -879,7 +879,7 @@ if command -v shellcheck >/dev/null 2>&1; then
   # scripts/dw-check by itself: it alone takes more than a minute. Named with scripts/sections, which it sources: shellcheck
   # then knows what that file does with its variables
   run "shellcheck scripts/dw-check" shellcheck -S warning scripts/sections scripts/dw-check
-  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/hud-library scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/plugin-version scripts/plugin-update scripts/plugin-check
+  run "shellcheck" shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/dw-bench scripts/hud-library scripts/rules-live-check scripts/delivery-live-check scripts/gui-lock scripts/qa-vm scripts/plugin-version scripts/plugin-update scripts/plugin-check
 else
   left_out "shellcheck: skipped (brew install shellcheck)"
 fi
