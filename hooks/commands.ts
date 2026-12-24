@@ -69,11 +69,26 @@ interface ShellInput {
   pipe?: ScannedCommand
 }
 
-type ScannedCommand = SimpleCommand & { input?: ShellInput }
+type ScannedCommand = SimpleCommand & {
+  input?: ShellInput
+  /** Where its redirections write, quotes taken off: a file, or `&1` for a descriptor. */
+  writesTo?: string[]
+  /** What it prints goes into the next command. */
+  isPiped?: true
+}
+
+/** The body of a here-document that the shell passes on as it is, and the command that reads it ({@link proseBodies}). */
+interface LiteralBody {
+  /** The index of its first character, and the index right behind its last one. */
+  range: [number, number]
+  reader: ScannedCommand
+}
 
 /** A here-document that the line being read has opened: its body begins after the line's end. */
 interface Heredoc {
   input?: ShellInput
+  /** True inside a loop, an `if`, a group or a function: what the command prints may go on from there. */
+  isInGroup: boolean
   otherDescriptor?: boolean
   delimiter: string
   /** True for `<<-`: leading tabs are stripped from the body's lines and from the delimiter's line. */
@@ -91,6 +106,8 @@ interface Scanned {
   endsInsideAQuote: boolean
   /** Where the comments of the line stand: for each, the index of its `#` and the index right behind it. */
   comments: Array<[number, number]>
+  /** The bodies behind a quoted delimiter, of commands that stand in no substitution and no group. Read with the scope `all`. */
+  literalBodies: LiteralBody[]
 }
 
 /**
@@ -139,7 +156,12 @@ export function simpleCommands(command: string): SimpleCommand[] {
  * @param loopDepth - Inherit a surrounding loop when scanning substitutions in a here-document.
  * @returns The simple commands, and whether a quote was still open at the text's end.
  */
-function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isBody = false, loopDepth = 0): Scanned {
+function scanned(
+  command: string,
+  scope?: 'all' | 'foreground' | 'fallback',
+  isBody = false,
+  loopDepth = 0,
+): Scanned {
   // Only the two decisions without a text fallback follow literal scripts and group redirects.
   const followInput = scope === 'all' || scope === 'foreground'
   const result: ScannedCommand[] = []
@@ -163,6 +185,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
   const substitutions: Substitution[] = []
   let heredocs: Heredoc[] = []
   const comments: Array<[number, number]> = []
+  const literalBodies: LiteralBody[] = []
   const missingFrom = new Map<string, number>()
   // Bound repeated searches for malformed input. Each miss scans to the end of the command.
   let failedLooks = 0
@@ -263,7 +286,10 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
         // `esac` ends the `case` that is open at this depth of the substitution: a `)` there closes again
         if (exeTok.value === 'esac' && top.caseAt[top.caseAt.length - 1] === top.parenDepth) top.caseAt.pop()
         // `case x in`: until its `esac`, a `)` at this depth ends a pattern, also one on a later line
-        if (exeTok.value === 'case' && tokens.some((tok, at) => at > idx && !tok.quoted && tok.value === 'in')) {
+        if (
+          exeTok.value === 'case' &&
+          tokens.some((tok, at) => at > idx && !tok.quoted && tok.value === 'in')
+        ) {
           top.caseAt.push(top.parenDepth)
         }
       }
@@ -295,7 +321,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
         }
       }
       result.push({
-        ...(input ? { input } : {}),
+        ...(input ? { input, writesTo: redirectionTargets(tokens) } : {}),
         exe: exeTok.value,
         exeSingleQuoted: exeTok.singleQuoted,
         ...(loopDepth > 0 ? { inLoop: true } : {}),
@@ -309,7 +335,12 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
   }
 
   /** Begin a substitution: the command read so far is kept, and the substitution's commands are read by themselves. */
-  const openSubstitution = (kind: Substitution['kind'], mark: string, resumeDouble: boolean, arithmetic = false): void => {
+  const openSubstitution = (
+    kind: Substitution['kind'],
+    mark: string,
+    resumeDouble: boolean,
+    arithmetic = false,
+  ): void => {
     substitutions.push({
       listStart,
       loopDepth,
@@ -549,11 +580,18 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
         const input = followInput ? (inputs.get(tokens) ?? {}) : undefined
         if (input) inputs.set(tokens, input)
         const otherDescriptor = !curQuoted && /^[1-9]\d*$/.test(cur)
-        heredocs.push({ ...opened, ...(input ? { input } : {}), otherDescriptor, depth: substitutions.length })
+        heredocs.push({
+          ...opened,
+          ...(input ? { input } : {}),
+          isInGroup: groups.length > 0,
+          otherDescriptor,
+          depth: substitutions.length,
+        })
       }
     }
     if (ch === ';' || ch === '&' || ch === '|' || ch === '\n') {
-      const endsList = ch === ';' || (ch === '\n' && (hasToken || tokens.length > 0 || closedGroup !== undefined))
+      const endsList =
+        ch === ';' || (ch === '\n' && (hasToken || tokens.length > 0 || closedGroup !== undefined))
       const before = result.length
       const previous = tokens
       // A newline after a pipe can start here-document bodies before the receiving command.
@@ -562,6 +600,7 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
       if (followInput) {
         // Only an actual pipe supplies the next command. A redirect can take stdout elsewhere.
         const pipe = result.at(-1)
+        if (ch === '|' && command[i + 1] !== '|' && pipe && result.length > before) pipe.isPiped = true
         if (
           ch === '|' &&
           command[i + 1] !== '|' &&
@@ -587,7 +626,8 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
           const key = `${heredoc.stripTabs ? '-' : ''}${heredoc.delimiter}`
           const knownMissingFrom = heredoc.literal ? undefined : missingFrom.get(key)
           const isKnownMissing =
-            !heredoc.literal && ((knownMissingFrom !== undefined && i + 1 >= knownMissingFrom) || failedLooks >= 64)
+            !heredoc.literal &&
+            ((knownMissingFrom !== undefined && i + 1 >= knownMissingFrom) || failedLooks >= 64)
           const body = isKnownMissing ? undefined : bodyOfHeredoc(command, i + 1, heredoc)
           if (body === undefined) {
             if (!isKnownMissing) {
@@ -602,7 +642,12 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
             i = body.resume
             continue
           }
-          if (input && !input.redirected && !heredoc.otherDescriptor) input.text = command.slice(i + 1, body.end)
+          if (input && !input.redirected && !heredoc.otherDescriptor)
+            input.text = command.slice(i + 1, body.end)
+          const reader = input?.at === undefined ? undefined : result[input.at]
+          if (reader && heredoc.literal && heredoc.depth === 0 && !heredoc.isInGroup) {
+            literalBodies.push({ range: [i + 1, body.end], reader })
+          }
           // The shell expands a body behind a plain delimiter: what it runs there are the substitutions
           if (!heredoc.literal) {
             const inBody = scanned(command.slice(i + 1, body.end), scope, true, loopDepth)
@@ -634,12 +679,13 @@ function scanned(command: string, scope?: 'all' | 'foreground' | 'fallback', isB
     curHadOther = true
     curEndsPlain = true
   }
-  const endsInsideAQuote = bodyEndsInsideAQuote || inSingle || (inDouble && !(isBody && substitutions.length === 0))
+  const endsInsideAQuote =
+    bodyEndsInsideAQuote || inSingle || (inDouble && !(isBody && substitutions.length === 0))
   // A substitution that is never closed still stands in a command: that command is read to the text's end
   while (substitutions.length > 0) closeSubstitution()
   // What is left of a body is its text, which is no command
   if (!isBody) flushCommand()
-  return { commands: result, endsInsideAQuote, comments }
+  return { commands: result, endsInsideAQuote, comments, literalBodies }
 }
 
 /** What a backslash and a letter stand for in a `$'…'` string. */
@@ -675,7 +721,10 @@ function ansiCString(command: string, from: number): { value: string; end: numbe
     const rest = command.slice(at + 1, at + 10)
     const coded = /^(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3}))/.exec(rest)
     if (coded) {
-      const point = Number.parseInt(coded[1] ?? coded[2] ?? coded[3] ?? coded[4]!, coded[4] === undefined ? 16 : 8)
+      const point = Number.parseInt(
+        coded[1] ?? coded[2] ?? coded[3] ?? coded[4]!,
+        coded[4] === undefined ? 16 : 8,
+      )
       value += point <= 0x10ffff ? String.fromCodePoint(point) : ''
       at += 1 + coded[0].length
     } else if (rest[0] === 'c' && rest.length > 1) {
@@ -749,7 +798,11 @@ function endsWithAJoiningBackslash(line: string): boolean {
  *   the delimiter: for a quoted delimiter the rest of the command is the body, as the shell takes it; for a plain
  *   one undefined, since `<<` then was most likely no here-document.
  */
-function bodyOfHeredoc(command: string, from: number, heredoc: Omit<Heredoc, 'depth'>): { end: number; resume: number } | undefined {
+function bodyOfHeredoc(
+  command: string,
+  from: number,
+  heredoc: Omit<Heredoc, 'depth'>,
+): { end: number; resume: number } | undefined {
   /** The index of the new line that ends the line which begins at `start`, or the command's length. */
   const endOfLine = (start: number): number => {
     const newline = command.indexOf('\n', start)
@@ -772,7 +825,8 @@ function bodyOfHeredoc(command: string, from: number, heredoc: Omit<Heredoc, 'de
       } while (lineEnd < command.length && endsWithAJoiningBackslash(line))
       line = parts.join('') + line
     }
-    if ((heredoc.stripTabs ? line.replace(/^\t+/, '') : line) === heredoc.delimiter) return { end: lineStart, resume: lineEnd }
+    if ((heredoc.stripTabs ? line.replace(/^\t+/, '') : line) === heredoc.delimiter)
+      return { end: lineStart, resume: lineEnd }
     if (lineEnd >= command.length) break
     lineStart = lineEnd + 1
   }
@@ -783,7 +837,18 @@ function bodyOfHeredoc(command: string, from: number, heredoc: Omit<Heredoc, 'de
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 /** Words the shell reads before a command without their being its program. */
-const SHELL_KEYWORDS: ReadonlySet<string> = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'coproc'])
+const SHELL_KEYWORDS: ReadonlySet<string> = new Set([
+  'if',
+  'then',
+  'else',
+  'elif',
+  'do',
+  'while',
+  'until',
+  '!',
+  '{',
+  'coproc',
+])
 
 /** A redirection operator written alone: its target is the next word (`>`, `2>`, `>>`, `<`, `<<`, `<<-`, `&>`). */
 const REDIRECTION_ALONE = /^(?:[0-9]*(?:>>|>\||>&|<&|<<<|<<-|<<|<>|>|<)|&>>?)$/
@@ -804,13 +869,17 @@ function discardsShellOutput(tokens: Word[]): boolean {
     const redirect = /^(\d*)(>>|>\||>&|>|<&|&>>?)/.exec(token.value)
     if (!redirect) continue
     const [, descriptor, operator] = redirect
-    const target = !token.quoted && token.value === redirect[0] ? tokens[++at]?.value : token.value.slice(redirect[0].length)
+    const target =
+      !token.quoted && token.value === redirect[0]
+        ? tokens[++at]?.value
+        : token.value.slice(redirect[0].length)
     if (!target) continue
     const copy = (operator === '>&' || operator === '<&') && /^\d+-?$/.test(target)
     const source = copy ? Number.parseInt(target, 10) : undefined
     const drops = source === undefined ? target === '/dev/null' : discarded.has(source)
     // Bash's &>, &>> and >&file write both streams. >&2 duplicates stderr onto stdout.
-    const both = operator === '&>' || operator === '&>>' || (operator === '>&' && !descriptor && !copy && target !== '-')
+    const both =
+      operator === '&>' || operator === '&>>' || (operator === '>&' && !descriptor && !copy && target !== '-')
     const fd = descriptor ? Number(descriptor) : operator === '<&' ? 0 : 1
     for (const output of both ? [1, 2] : [fd]) {
       if (drops) discarded.add(output)
@@ -982,7 +1051,12 @@ function unwrapped(cmd: SimpleCommand, depth = 0): SimpleCommand {
     if (split !== undefined && first !== undefined) {
       const splitWords = [...first.words, ...split.rest]
       return unwrapped(
-        { exe: first.exe, exeSingleQuoted: false, ...(splitWords.length > 0 ? { firstArg: splitWords[0]! } : {}), words: splitWords },
+        {
+          exe: first.exe,
+          exeSingleQuoted: false,
+          ...(splitWords.length > 0 ? { firstArg: splitWords[0]! } : {}),
+          words: splitWords,
+        },
         depth + 1,
       )
     }
@@ -1035,7 +1109,10 @@ function envSplit(words: string[], programAt: number): { text: string; rest: str
  * @returns `texts`: the texts (none for a command that is no shell); `readsMore`: true for a shell that reads a
  *   file or its input. fileAt points to the script when the shell reads a file.
  */
-function shellTexts(run: SimpleCommand, requireExecution: boolean): { texts: string[]; readsMore: boolean; fileAt?: number } {
+function shellTexts(
+  run: SimpleCommand,
+  requireExecution: boolean,
+): { texts: string[]; readsMore: boolean; fileAt?: number } {
   const program = baseName(run.exe)
   if (program === 'eval') return { texts: [run.words.join(' ')], readsMore: false }
   if (!SHELLS.has(program)) return { texts: [], readsMore: false }
@@ -1139,11 +1216,14 @@ function matchesCommand(
       }
       // Keep a bound on recursive shell parsing. Text beyond it still gets the conservative check.
       if (depth >= (scope === 'foreground' ? 16 : 3)) checkWholeCall = true
-      else if (shell.texts.some((text) => visit(scanned(text, scanScope), depth + 1, inLoop, discardsOutput))) return true
+      else if (shell.texts.some((text) => visit(scanned(text, scanScope), depth + 1, inLoop, discardsOutput)))
+        return true
     }
     return false
   }
-  return visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command, outer.comments)))
+  return (
+    visit(outer, 0) || (checkWholeCall && matchesText !== undefined && matchesText(textToLookAt(command)))
+  )
 }
 
 /** What `dw act` takes to name the screen a demonstration starts from: one of the values, in this order of options. */
@@ -1171,7 +1251,12 @@ function actOpensACard(args: readonly string[]): boolean {
       text = word
     }
   }
-  return text !== '' && ACT_SCREENS.has(['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '))
+  return (
+    text !== '' &&
+    ACT_SCREENS.has(
+      ['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '),
+    )
+  )
 }
 
 /** Whether the arguments of `dw act` open its card and name windows, which it moves itself after the press (issue 244). */
@@ -1262,20 +1347,121 @@ const APP_ACTING_TEXT = actingText([...HELD_SUBCOMMANDS].filter((name) => !LIFEC
 
 /**
  * A command line's text as the patterns for a line that cannot be read look at it: without its comments (a
- * comment that names a command is none), and with the lines a backslash joins put together (`dw \` and
- * `front w-42` on two lines are `dw front w-42`).
+ * comment that names a command is none), without a here-document's body that no shell gets ({@link proseBodies}), and
+ * with the lines a backslash joins put together (`dw \` and `front w-42` on two lines are `dw front w-42`).
  *
  * @param command - The command line.
- * @param comments - The ranges the first scan identified as comments.
  */
-function textToLookAt(command: string, comments: Scanned['comments']): string {
-  let text = ''
+function textToLookAt(command: string): string {
+  const line = scanned(command, 'all')
+  return without(command, [
+    ...line.comments,
+    ...proseBodies(command, line).map((body) => body.range),
+  ]).replace(/\\\n/g, '')
+}
+
+/** The text with the given ranges cut out. They may come in any order, and none reaches into another. */
+function without(text: string, ranges: ReadonlyArray<[number, number]>): string {
+  let rest = ''
   let from = 0
-  for (const [start, end] of comments) {
-    text += command.slice(from, start)
+  for (const [start, end] of ranges.toSorted((one, other) => one[0] - other[0])) {
+    rest += text.slice(from, start)
     from = end
   }
-  return (text + command.slice(from)).replace(/\\\n/g, '')
+  return rest + text.slice(from)
+}
+
+/** Where the redirections of a command write: the word behind each `>`, in any of its forms. */
+function redirectionTargets(tokens: Word[]): string[] {
+  const targets: string[] = []
+  tokens.forEach((token, at) => {
+    const operator = token.redirect ? /^(?:[0-9]*|&)>(?:>|\||(?=&))?/.exec(token.value) : null
+    if (!operator) return
+    // `> file`: the operator stands alone, and the next word is its target
+    const joined = token.value.slice(operator[0].length)
+    targets.push(joined === '' || joined === '&' ? joined + (tokens[at + 1]?.value ?? '') : joined)
+  })
+  return targets
+}
+
+/** The programs that hand a here-document on as it is, to a file or to the screen. */
+const COPIERS: ReadonlySet<string> = new Set(['cat', 'tee'])
+
+/** The programs that read a here-document as a script or as data of their own, which is not followed. */
+const INTERPRETERS: ReadonlySet<string> = new Set(['python3', 'node', 'perl', 'ruby'])
+
+/** A file's name that the shell completes at run time: a variable, a substitution or a pattern. */
+const UNKNOWN_NAME = /[$*?[`]/
+
+/** The files a copier writes the here-document to: its redirections, and the words of `tee`. A descriptor is none. */
+function filesWritten(reader: ScannedCommand): string[] {
+  const redirected = (reader.writesTo ?? []).filter(
+    (target) => !/^&[12]$|^\/dev\/(?:null|stdout|stderr)$/.test(target),
+  )
+  return baseName(reader.exe) === 'tee'
+    ? [...redirected, ...reader.words.filter((word) => !word.startsWith('-'))]
+    : redirected
+}
+
+/**
+ * The bodies of here-documents that no shell gets to run: a note, a commit message, a script for Python.
+ *
+ * Why it exists: a call that holds one program which cannot be read off its words is looked at as text, and a note that
+ * names `dw go` and `dw press` was taken for a walkthrough that starts and acts in one call (issue 265).
+ * {@link textToLookAt} leaves these bodies out. In doubt a body stays in: a click must not slip through.
+ *
+ * @param command - The command line.
+ * @param line - The same line, read with the scope `all`.
+ * @returns The bodies behind a quoted delimiter that
+ * - `cat` or `tee` prints, or writes into files that nothing else in the call names
+ * - `python3`, `node`, `perl` or `ruby` reads, when it names no script that a shell runs in the call
+ *
+ * @example
+ * // cat > notes.md <<'EOF' … EOF, then "$LOG" "wrote the notes"  => the note
+ * // cat > a.sh <<'EOF' … EOF, then bash a.sh                     => none
+ */
+function proseBodies(command: string, line: Scanned): LiteralBody[] {
+  const scripts = scriptsRun(line)
+  let prose = line.literalBodies.filter(({ range, reader }) => {
+    const program = baseName(reader.exe)
+    if (reader.isPiped) return false
+    if (INTERPRETERS.has(program)) {
+      const text = command.slice(...range)
+      return scripts.every((script) => !UNKNOWN_NAME.test(script) && !text.includes(script))
+    }
+    const files = COPIERS.has(program) ? filesWritten(reader) : undefined
+    if (files === undefined) return false
+    return (
+      files.length === 0 ||
+      (!files.some((file) => UNKNOWN_NAME.test(baseName(file)) || file.startsWith('&')) &&
+        !scripts.some((script) => UNKNOWN_NAME.test(script)))
+    )
+  })
+  // A file that another command names may run, and then what is in it may name the next one: until no more are named
+  for (;;) {
+    const rest = without(command, [...line.comments, ...prose.map((body) => body.range)])
+    const unnamed = prose.filter(({ reader }) =>
+      filesWritten(reader).every((file) => rest.split(baseName(file)).length === 2),
+    )
+    if (unnamed.length === prose.length) return prose
+    prose = unnamed
+  }
+}
+
+/** The names of the files that a shell or `source` runs in the call, in the text of its `-c` too, without their folders. */
+function scriptsRun(line: Scanned): string[] {
+  return line.commands.flatMap((command) => {
+    const run = unwrapped(command)
+    const program = baseName(run.exe)
+    const isSource = program === 'source' || program === '.'
+    if (!isSource && !SHELLS.has(program)) return []
+    const shell = isSource ? { texts: [], fileAt: run.firstArg === '--' ? 1 : 0 } : shellTexts(run, true)
+    const file = shell.fileAt === undefined ? undefined : run.words[shell.fileAt]
+    return [
+      ...(file === undefined ? [] : [baseName(file)]),
+      ...shell.texts.flatMap((text) => scriptsRun(scanned(text, 'all'))),
+    ]
+  })
 }
 
 /** True when the text looks like a command the pattern names, a Note that opens code or a prepared step. */
@@ -1292,7 +1478,17 @@ const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:go|start|resume)${NAME_END}`)
 
 /** cmd_note consumes one value after each of these options. Keep in sync with scripts/dw. */
 const NOTE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-  '--title', '--anchor', '--width', '--in', '--match', '--step', '--replace', '--place', '--planned', '--step-key', '--step-expect',
+  '--title',
+  '--anchor',
+  '--width',
+  '--in',
+  '--match',
+  '--step',
+  '--replace',
+  '--place',
+  '--planned',
+  '--step-key',
+  '--step-expect',
 ])
 
 /** True when the simple command acts on another app, or closes the HUD or starts it anew. */
@@ -1424,9 +1620,32 @@ export function startsAWalkthrough(command: string): boolean {
   if (!/\b(?:go|start|resume)\b/.test(command)) return false
   return matchesCommand(
     command,
-    (cmd) => isDwExecutable(cmd) && (cmd.firstArg === 'go' || cmd.firstArg === 'start' || cmd.firstArg === 'resume'),
+    (cmd) =>
+      isDwExecutable(cmd) && (cmd.firstArg === 'go' || cmd.firstArg === 'start' || cmd.firstArg === 'resume'),
     (text) => STARTING_TEXT.test(text),
   )
+}
+
+/**
+ * True when a call starts a walkthrough and acts only in what it writes into files: written in a call of its own, the
+ * file could be run in the next one. The `tool.call` hook in register.ts says so when it refuses the call.
+ *
+ * @param command - The text of a call that {@link startsAWalkthrough} and {@link actsOnAnApp} are both true for.
+ *
+ * @example
+ * // cat > a.sh <<'EOF' … EOF, then bash a.sh  => true, when dw go and dw press stand in a.sh
+ * startStandsInAFile('$DW go demo && $DW front w-42') // false
+ */
+export function startStandsInAFile(command: string): boolean {
+  const written = scanned(command, 'all').literalBodies.filter(
+    ({ reader }) => COPIERS.has(baseName(reader.exe)) && filesWritten(reader).length > 0,
+  )
+  if (written.length === 0) return false
+  const rest = without(
+    command,
+    written.map((body) => body.range),
+  )
+  return !(startsAWalkthrough(rest) && actsOnAnApp(rest))
 }
 
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */

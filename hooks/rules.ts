@@ -169,7 +169,9 @@ export function rulesMessage(texts: readonly RuleText[], pluginRoot: string): Ru
     files.push({ name: file.name, chars: text.length })
     parts.push(`===== ${file.name}: ${file.path} =====\n${text.endsWith('\n') ? text : `${text}\n`}`)
   }
-  parts.push(`[desktop-walkthrough] End of the rules: ${files.length} ${files.length === 1 ? 'file' : 'files'}.`)
+  parts.push(
+    `[desktop-walkthrough] End of the rules: ${files.length} ${files.length === 1 ? 'file' : 'files'}.`,
+  )
   // The first line says what the message holds: every file, or every file but those it names as missing
   const holds =
     missing.length === 0
@@ -182,8 +184,12 @@ export function rulesMessage(texts: readonly RuleText[], pluginRoot: string): Ru
 /** True for a value that is one entry of a record's `files`. */
 function isFileEntry(value: unknown): value is RulesRecord['files'][number] {
   return (
-    typeof value === 'object' && value !== null && 'name' in value && 'chars' in value &&
-    typeof value.name === 'string' && typeof value.chars === 'number'
+    typeof value === 'object' &&
+    value !== null &&
+    'name' in value &&
+    'chars' in value &&
+    typeof value.name === 'string' &&
+    typeof value.chars === 'number'
   )
 }
 
@@ -221,7 +227,10 @@ export function parseRulesRecord(text: string): RulesRecord | undefined {
     at: value.at,
     why: 'why' in value && isRulesWhy(value.why) ? value.why : 'start',
     files: 'files' in value && Array.isArray(value.files) ? value.files.filter(isFileEntry) : [],
-    missing: 'missing' in value && Array.isArray(value.missing) ? value.missing.filter((name) => typeof name === 'string') : [],
+    missing:
+      'missing' in value && Array.isArray(value.missing)
+        ? value.missing.filter((name) => typeof name === 'string')
+        : [],
     ...('row' in value && typeof value.row === 'string' ? { row: value.row } : {}),
     ...('root' in value && typeof value.root === 'string' ? { root: value.root } : {}),
   }
@@ -245,14 +254,18 @@ export function rulesHandedLine(plugin: string): string {
  * The answer to a call that starts a walkthrough and acts in one go.
  *
  * @param plugin - The plugin's name.
+ * @param isInAFile - The start stands in a file that the call writes and runs: the line then says how to go on.
  * @returns The line.
  *
  * @example
  * rulesOwnCallLine('desktop-walkthrough')
  * // => 'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.'
  */
-export function rulesOwnCallLine(plugin: string): string {
-  return `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`
+export function rulesOwnCallLine(plugin: string, isInAFile = false): string {
+  const line = `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`
+  return isInAFile
+    ? `${line} The start stands in a file this call writes: write the file in one call and run it in the next.`
+    : line
 }
 
 /**

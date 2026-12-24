@@ -1,5 +1,12 @@
 import { expect, test } from 'claude-code/testing'
-import { actionRefusal, actsOnAnApp, simpleCommands, startsAWalkthrough } from './commands'
+import {
+  actionRefusal,
+  actsOnAnApp,
+  simpleCommands,
+  startsAWalkthrough,
+  startStandsInAFile,
+  waitsWhileTyping,
+} from './commands'
 import { parseRulesList, parseRulesRecord, rulePath, rulesMessage } from './rules'
 
 // Value: protects=issue 101: the Rules message holds every Rule file whole, each under the
@@ -91,7 +98,9 @@ test('the Bridge reads Rule files in order and skips comments, blank lines and n
 //   no_claim=that the files exist there (dw doctor)
 test('the Bridge reads guides from the plugin and private notes from the home folder', () => {
   // Arrange
-  const files = parseRulesList('skill SKILL.md\nhud references/hud.md\nnotes ~/.config/desktop-walkthrough/notes.md\n')
+  const files = parseRulesList(
+    'skill SKILL.md\nhud references/hud.md\nnotes ~/.config/desktop-walkthrough/notes.md\n',
+  )
 
   // Act
   const paths = files.map((file) => rulePath(file, '/plugin', '/Users/owner'))
@@ -109,7 +118,8 @@ test('the Bridge reads guides from the plugin and private notes from the home fo
 //   no_claim=when a Session can reuse the record (hooks/register.test.ts)
 test('a Hand-over survives unknown fields and a missing Row id, while a broken record counts as no Hand-over', () => {
   // Arrange
-  const written = '{"session":"sess-1","state":"in force","at":1700000000000,"why":"compaction","files":[{"name":"hud","chars":10}],"missing":["notes"],"row":"row-1","extra":2}'
+  const written =
+    '{"session":"sess-1","state":"in force","at":1700000000000,"why":"compaction","files":[{"name":"hud","chars":10}],"missing":["notes"],"row":"row-1","extra":2}'
 
   // Act
   const record = parseRulesRecord(written)
@@ -127,7 +137,14 @@ test('a Hand-over survives unknown fields and a missing Row id, while a broken r
     missing: ['notes'],
     row: 'row-1',
   })
-  expect(earlier).toEqual({ session: 'sess-1', state: 'handed', at: 1700000000000, why: 'start', files: [], missing: [] })
+  expect(earlier).toEqual({
+    session: 'sess-1',
+    state: 'handed',
+    at: 1700000000000,
+    why: 'start',
+    files: [],
+    missing: [],
+  })
   expect(truncated).toBeUndefined()
   expect(invalid).toBeUndefined()
 })
@@ -255,7 +272,7 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     'bash -c "dw start --name demo && dw front w-42"',
     'bash -c "dw start; dw front w-42"',
     'command "$DW" 2>/dev/null start; "$DW" front w-42',
-    "printf 'demo\\n' | xargs \"$DW\" start --name && \"$DW\" front w-42",
+    'printf \'demo\\n\' | xargs "$DW" start --name && "$DW" front w-42',
     'bash -c "$DW 2>/dev/null start --name demo; agent-desktop press Return"',
     '$DW >|/tmp/dw-out start --name demo; agent-desktop press Return',
     'bash -lc "cd /tmp && $DW start --name demo"',
@@ -265,7 +282,7 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
     'pnpm test --grep "dw start && dw front w-42"',
     'nice pnpm test --grep "dw start && dw front w-42"',
     // A commit message that names the commands, in a here-document with a quoted delimiter
-    'git commit -F - <<\'EOF\'\ndw start --name demo && dw front w-42 is refused\n$(dw start) $(dw front w-42)\nEOF',
+    "git commit -F - <<'EOF'\ndw start --name demo && dw front w-42 is refused\n$(dw start) $(dw front w-42)\nEOF",
   ]
   // Issue 103: behind a plain delimiter the body's lines are text, and its substitutions run
   const plainBody = [
@@ -279,8 +296,118 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
   const plainBodyResults = plainBody.map((command) => startsAWalkthrough(command))
 
   // Assert
-  expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false])
+  expect(results).toEqual([
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+  ])
   expect(plainBodyResults).toEqual([false, true, false])
+})
+
+/** A text that names a start and an action, as a note about this plugin does, with a line of its own for each. */
+const PROSE = 'dw go demo\n$DW press Return\n'
+
+/** What the three questions of the Bridge answer about a call: it starts a walkthrough, it acts, it waits for the user's typing. */
+const answersOf = (command: string) => [
+  startsAWalkthrough(command),
+  actsOnAnApp(command),
+  waitsWhileTyping(command),
+]
+
+// Value: protects=issue 265: a note, a commit's text or a script for Python that names dw go and dw press is no
+//   walkthrough, whatever else the call runs: the agent that develops this plugin was refused 41 such calls in a week;
+//   fails_when=a program in a variable, or a shell with a file and a redirection, makes the whole call's text count again;
+//   no_claim=a script that Python runs itself
+test('a text that no shell gets to run starts and acts in nothing', () => {
+  // Arrange
+  const calls = [
+    `cat > notes.md <<'EOF'\n${PROSE}EOF`,
+    `cat > notes.md <<'EOF'\n${PROSE}EOF\n"$LOG" "wrote the notes"`,
+    `cat > notes.md <<'EOF'\n${PROSE}EOF\nbash other.sh > out.txt`,
+    `cat <<\\EOF >> docs/notes.md 2>/dev/null\n${PROSE}EOF\n"$LOG" done`,
+    `tee -a "my notes.md" <<"EOF"\n${PROSE}EOF\nbash other.sh > out.txt`,
+    `cat <<'EOF'\n${PROSE}EOF\n"$LOG" done`,
+    `python3 - <<'PY'\nprint("""${PROSE}""")\nPY\nbash other.sh > out.txt`,
+    `python3 - <<'PY'\nopen("scripts/check").write("""${PROSE}""")\nPY\nbash -n scripts/check && "$LOG" done`,
+    `cat > one.md <<'A'\n${PROSE}A\ncat > two.md <<'B'\n${PROSE}B\n"$LOG" done`,
+  ]
+  // Act
+  const answers = calls.map(answersOf)
+  // Assert
+  expect(answers).toEqual(calls.map(() => [false, false, false]))
+})
+
+// Value: protects=issue 101 and issue 265: a here-document that a shell gets to run is still read: written to a file
+//   that the call runs, piped or handed to a shell, expanded by the shell, or in a place where nobody can tell;
+//   fails_when=a walkthrough starts and acts in one call, before the plugin could hand over its rules, because the start
+//   was taken for a note;
+//   no_claim=a file run by its own path (./a.sh), which the check has never read
+test('a here-document that a shell may run still starts and acts', () => {
+  // Arrange
+  const calls = [
+    `cat > a.sh <<'EOF'\n${PROSE}EOF\nbash a.sh`,
+    `cat > /tmp/x/a.sh <<'EOF'\n${PROSE}EOF\ncd /tmp/x && source a.sh > out.txt`,
+    `tee a.sh <<'EOF' | bash\n${PROSE}EOF`,
+    `cat <<'EOF' | bash\n${PROSE}EOF`,
+    `bash <<'EOF'\n${PROSE}EOF`,
+    `cat <<EOF\n$(dw go demo)\n$($DW press Return)\nEOF`,
+    // The file's name stands in a variable
+    `cat > "$F" <<'EOF'\n${PROSE}EOF\nbash "$F"`,
+    `cat > /tmp/x/a.sh <<'EOF'\n${PROSE}EOF\nfor f in /tmp/x/*; do bash "$f"; done`,
+    // Two files, of which one is run; and a file that another file of the call runs
+    `tee notes.md a.sh <<'EOF'\n${PROSE}EOF\nbash a.sh > out.txt`,
+    `cat > a.sh <<'A'\nsource b.sh\nA\ncat > b.sh <<'B'\n${PROSE}B\nbash a.sh > out.txt`,
+    `bash <<'A' > out.txt\nsource b.sh\nA\ncat > b.sh <<'B'\n${PROSE}B`,
+    // What a group or a substitution prints goes on from there
+    `{ cat <<'EOF'\n${PROSE}EOF\n} | bash`,
+    `if true; then cat <<'EOF'\n${PROSE}EOF\nfi | bash`,
+    `bash -c "$(cat <<'EOF'\n${PROSE}EOF\n)"`,
+    // Python writes the script that the call runs
+    `python3 - <<'PY'\nopen("a.sh", "w").write("""${PROSE}""")\nPY\nbash a.sh > out.txt`,
+    `python3 - <<'PY'\nopen("a.sh", "w").write("""${PROSE}""")\nPY\nbash -c "cd . && bash a.sh"; "$LOG" done`,
+    `python3 - <<'PY' | bash\nprint("""${PROSE}""")\nPY`,
+    // Programs that may hand it to a shell elsewhere
+    `ssh other <<'EOF' > out.txt\n${PROSE}EOF\n"$LOG" done`,
+    `"$RUN" <<'EOF'\n${PROSE}EOF`,
+  ]
+  // Act
+  const answers = calls.map(answersOf)
+  // Assert
+  expect(answers).toEqual(calls.map(() => [true, true, true]))
+})
+
+// Value: protects=issue 265: a call that is refused for what stands in a file it writes is told how to go on: write, then
+//   run; any other one is not, as there the words would point at a file that is not there;
+//   fails_when=the sentence comes with a plain dw go && dw front, or is missing for the script an agent writes and runs;
+//   no_claim=that the agent follows it
+test('the start that stands in a file the call writes is told from one the call runs itself', () => {
+  // Arrange
+  const calls = [
+    `cat > a.sh <<'EOF'\n${PROSE}EOF\nbash a.sh`,
+    `cat > "$F" <<'EOF'\n${PROSE}EOF\nbash "$F"`,
+    '$DW go demo && $DW front w-42',
+    `cat > notes.md <<'EOF'\n${PROSE}EOF\n$DW go demo && $DW front w-42`,
+    `cat <<'EOF' | bash\n${PROSE}EOF`,
+  ]
+  // Act
+  const answers = calls.map(startStandsInAFile)
+  // Assert
+  expect(answers).toEqual([true, true, false, false, false])
 })
 
 // Value: protects=issue 103: a substitution is read by itself and does not end the command it stands in: the words
@@ -358,8 +485,11 @@ test('process substitutions occupy their argument position unless they feed a re
   // Act
   const commands = simpleCommands(line)
   // Assert
-  expect(commands.map(command => [command.exe, ...command.words])).toEqual([
-    ['sort', 'a'], ['tee', 'b'], ['cat', 'c'], ['diff', '<(…)', '>(…)'],
+  expect(commands.map((command) => [command.exe, ...command.words])).toEqual([
+    ['sort', 'a'],
+    ['tee', 'b'],
+    ['cat', 'c'],
+    ['diff', '<(…)', '>(…)'],
   ])
 })
 
@@ -368,12 +498,36 @@ test('process substitutions occupy their argument position unless they feed a re
 test('dw output checks follow the final destinations of stdout and stderr in shell order', () => {
   // Arrange
   const redirects = [
-    '>/dev/null 1>&2', '2>/dev/null 2>&1', '&>/dev/null >out 2>err', '2>&1 >out',
-    '>/dev/null 2>&1 >out', '1>>/dev/null', '2>> /dev/null', '>> /dev/null', '&>>/dev/null',
-    '3>/dev/null 1>&3', '3>/dev/null', '2>&1 >/dev/null 1>out', '2>err >/dev/null 1>&2',
+    '>/dev/null 1>&2',
+    '2>/dev/null 2>&1',
+    '&>/dev/null >out 2>err',
+    '2>&1 >out',
+    '>/dev/null 2>&1 >out',
+    '1>>/dev/null',
+    '2>> /dev/null',
+    '>> /dev/null',
+    '&>>/dev/null',
+    '3>/dev/null 1>&3',
+    '3>/dev/null',
+    '2>&1 >/dev/null 1>out',
+    '2>err >/dev/null 1>&2',
   ]
   // Act
-  const refused = redirects.map(redirect => actionRefusal('dw windows ' + redirect) !== undefined)
+  const refused = redirects.map((redirect) => actionRefusal('dw windows ' + redirect) !== undefined)
   // Assert
-  expect(refused).toEqual([false, false, false, false, true, true, true, true, true, true, false, false, false])
+  expect(refused).toEqual([
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+  ])
 })

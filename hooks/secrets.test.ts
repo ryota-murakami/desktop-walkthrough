@@ -37,7 +37,9 @@ test('the Handout export names the shape and line of a token, never the token it
 
 test('the Handout export finds a secret inside a diagram source', () => {
   // Arrange
-  const page = ['# 構成', '', '```mermaid', 'flowchart LR', `  A[${AWS_KEY_ID}] --> B[S3]`, '```', ''].join('\n')
+  const page = ['# 構成', '', '```mermaid', 'flowchart LR', `  A[${AWS_KEY_ID}] --> B[S3]`, '```', ''].join(
+    '\n',
+  )
 
   // Act
   const findings = findSecrets(page)
@@ -290,7 +292,9 @@ test('a short Basic credential of letters alone is found and masked when it deco
   // Assert
   expect(credential).toBe('YjphYmdh')
   expect(findings).toEqual([{ pattern: 'authorization-header', index: 2, line: 1 }])
-  expect(shown).toBe('> Authorization: Basic •••\n> Accept: */*\nSee Authorization: Basic AuthData in the manual.')
+  expect(shown).toBe(
+    '> Authorization: Basic •••\n> Accept: */*\nSee Authorization: Basic AuthData in the manual.',
+  )
 })
 
 test('a Basic credential without a user name, a token after a colon, is found and masked like one with both', () => {

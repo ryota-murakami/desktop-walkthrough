@@ -77,7 +77,9 @@ export function restoreAnswers(owner: string, offset: number, previous?: string)
     const live = JSON.parse(previous) as { answerOwner?: string; answers?: Answer[] }
     if (live.answerOwner === owner && Array.isArray(live.answers)) {
       // A half-written document or a stale schema must never block delivery.
-      const saved = live.answers.filter((answer) => Array.isArray(answer?.items) && answer.items[0]?.kind === 'prompt')
+      const saved = live.answers.filter(
+        (answer) => Array.isArray(answer?.items) && answer.items[0]?.kind === 'prompt',
+      )
       // Older replies yielded already. Only an unfinished Answer continues into the new deliveries.
       const open = saved.at(-1)
       const first = answers[0]
@@ -188,7 +190,7 @@ export function writeReply(request: AnswerRequest | undefined, text: string) {
   if (kept.length < text.length) answer.isCut = true
   if (!kept) return
   // Prompt IDs are inbox byte offsets. Two deliveries can share a timestamp.
-  const next = answer.items.findIndex(item => item.kind === 'prompt' && item.id > lastPromptId)
+  const next = answer.items.findIndex((item) => item.kind === 'prompt' && item.id > lastPromptId)
   answer.items.splice(next < 0 ? answer.items.length : next, 0, { kind: 'reply', text: kept, at: Date.now() })
 }
 
@@ -196,7 +198,8 @@ export function writeReply(request: AnswerRequest | undefined, text: string) {
 function currentAnswer(turnId?: string) {
   // A request can even reach its Yield before submit returns. The preceding Stop still
   // targets only the older Answer, whether its abort or turn.complete arrives first.
-  const early = submitted?.answer.readAt !== undefined && (turnId === undefined || turnId !== submitted.afterTurn)
+  const early =
+    submitted?.answer.readAt !== undefined && (turnId === undefined || turnId !== submitted.afterTurn)
   if (!early && turnId !== undefined && turnId === queuedAfter) return
   return early ? submitted?.answer : answers.at(-1)
 }
@@ -204,10 +207,11 @@ function currentAnswer(turnId?: string) {
 /** Bind a possible foreground wait to the Prompt the tool ran for, even across slow Bash startup. */
 export function waitForAnswer() {
   const answer = currentAnswer()
-  const last = answer?.items.findLast(item => item.kind === 'prompt')
+  const last = answer?.items.findLast((item) => item.kind === 'prompt')
   if (!answer || answer.end || last?.readAt === undefined) return
   return () => {
-    if (currentAnswer() === answer && answer.items.findLast(item => item.kind === 'prompt') === last) endAnswer('wait')
+    if (currentAnswer() === answer && answer.items.findLast((item) => item.kind === 'prompt') === last)
+      endAnswer('wait')
   }
 }
 
