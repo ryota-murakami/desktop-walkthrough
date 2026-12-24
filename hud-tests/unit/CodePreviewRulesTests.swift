@@ -90,7 +90,10 @@ func codeLinkTests(_ report: TestReport) {
     //   in their places while the same editors run, and a notice takes their new order;
     //   fails_when=a bundle is mistyped or duplicate instances produce duplicate buttons, or a button moves under the pointer
     //   once dw writes a table after another editor came to the front;
-    //   no_claim=the apps accept a file on this Mac
+    //   no_claim=the apps accept a file on this Mac;
+    //   detail=such a row decides alone: one whose file is gone leaves no file, and the file is held to no folder)
+    //   first, then the checkouts `worktrees.tsv` names for the link's commit, in its order (for a link at a full
+    //   commit only), then the clone of the link's repository (`clones.tsv`), the file of each inside its own folder
     report.test("U480", "only running editor buttons appear, last used first, once per editor") { expect in
         // Arrange
         let ids = ["com.microsoft.VSCode", "dev.zed.Zed", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf",
@@ -460,7 +463,10 @@ func codeLinkTests(_ report: TestReport) {
     //   app's code and a --local dependency), and a row of a checkout, which has a third field, is read by the same function;
     //   seam=none;
     //   no_claim=what dw writes (scripts/dw-check) and a press on a preview (W62); files of a temporary folder stand in
-    //   for the cache
+    //   for the cache;
+    //   detail=the `--local` file of the Note or page a link was read from (`explain/code/local/<origin>.tsv`) before
+    //   the last one given (`local.tsv`) and before the clone, also in a folder whose name holds a tab, and only an
+    //   origin of the form `dw` writes names a table (`CodeLink.localFile`, `codeLocalTable`, issue 176)
     report.test("U485", "a Note's or page's own --local file comes before the last one given and before the clone") { expect in
         // Arrange
         let files = FileManager.default
@@ -509,7 +515,9 @@ func codeLinkTests(_ report: TestReport) {
     //   fails_when=parseCodeLink takes a link the list refuses (a preview for a path outside the repository) or
     //   reads other parts than dw does (the preview then finds no entry for a file dw kept);
     //   no_claim=that dw and the page read the list the same way (scripts/dw-check and packages/codepreview read
-    //   the same file); what GitHub itself accepts as a link
+    //   the same file); what GitHub itself accepts as a link;
+    //   detail=a row of `links.tsv` and the HUD's reader disagree: decide which is right, and hold `dw`'s and the
+    //   page's reader to the same answer
     report.test("U26", "every link of the shared list is read as the list says: a code link with its repository, commit, path and lines, or no code link") { expect in
         // Arrange
         let rows = linkRows()
@@ -698,7 +706,10 @@ func codePreviewHoverTests(_ report: TestReport) {
     //   link's place on screen, and not at 0.27 s;
     //   fails_when=the dwell is compared in floating point (100.3 − 100 is just under 0.3: one tick late) or is
     //   counted from another moment than the arrival;
-    //   no_claim=when the preview is on screen (its page must draw first: hud-preview-check W, and D2 on video)
+    //   no_claim=when the preview is on screen (its page must draw first: hud-preview-check W, and D2 on video);
+    //   detail=when a preview shows, stays, takes another link and goes (`CodePreviewHover.step`), and that a press on
+    //   the link closes its preview and none shows until the pointer has left the link (`CodePreviewHover.press`, issue
+    //   218)
     report.test("U34", "a code preview shows once the pointer has been on a code link for 0.3 seconds, and not a tick earlier") { expect in
         // Arrange
         var hover = CodePreviewHover()
@@ -1499,7 +1510,9 @@ func codePreviewHoldTests(_ report: TestReport) {
     //   fails_when=the rest of 0.4 s outside the link and the preview is counted while the button is held, so the
     //   preview and the selection in it close under the drag;
     //   no_claim=that the HUD hands the rule `held` only for a drag the page reported (hud-preview-check W24),
-    //   nor how the page scrolls meanwhile (packages/codepreview)
+    //   nor how the page scrolls meanwhile (packages/codepreview);
+    //   detail=a preview stays and shows no other link while a selection drag that began in it is held, and its rest
+    //   counts from the release (`CodePreviewHover.step`, `held`)
     report.test("U78", "a preview stays while a selection drag that began in it is held, however long the pointer rests outside it") { expect in
         // Arrange
         var hover = CodePreviewHover()
@@ -2226,7 +2239,12 @@ func codePreviewFollowupTests(_ report: TestReport) {
     //   without covering the link's row before falling back;
     //   fails_when=rule 4 ignores `taken`, stacking the new preview right on top of a pinned preview even when
     //   free space exists in the below/above halves;
-    //   no_claim=multi-column placement beside the explainer (U55 to U63)
+    //   no_claim=multi-column placement beside the explainer (U55 to U63);
+    //   detail=follow-up guards: Rule 4 pinned-preview avoidance, panel frame validation, navigation/external scheme
+    //   allowlists, web-process termination reload cap, covered unpinned preview close, release pin non-eviction,
+    //   selection-aware copy tooltip, late selection report guard, rendered-report JSON sanitization, `readPlainFile`
+    //   safety, and 20,000-row notice (`CodePreviewRules.swift`); U210, the Swift masker's case, went with the masker
+    //   in issue 113
     report.test("U200", "over a full-width explainer, a new preview clears pinned previews without covering the link row") { expect in
         // Arrange: a full-width explainer where no side has room, link near the middle, and one pinned preview directly below the link
         let wideExplainer = screen

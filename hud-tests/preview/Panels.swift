@@ -254,7 +254,10 @@ extension PreviewCheck {
         //   fails_when=a preview asks for its editor buttons again only when its notice changes, so the reader must
         //   leave the link and come back;
         //   seam=an editor that runs stands in through CodePreviews.runningApps; the table written as dw writes it;
-        //   no_claim=the order in which dw writes the pair and the HUD reads it (any order ends with the button)
+        //   no_claim=the order in which dw writes the pair and the HUD reads it (any order ends with the button);
+        //   detail=a preview opened before `dw` stored its link's `--local` pair takes its editor button once the pair
+        //   is there, with the pointer still on the link and the same preview following it (`CodePreviews.refresh`
+        //   reads the tables' times)
         report.test("W61", "a preview opened before its --local pair was stored shows its editor button once the pair is there") { expect in
             // Arrange: an editor runs, the code is cached, and no table names a local file yet
             startOver()
@@ -291,7 +294,10 @@ extension PreviewCheck {
         //   the file the second Note gave;
         //   seam=CodePreviews.startEditor records the file a press opens; the tables written as dw writes them (each Note's
         //   own, and local.tsv with the last pair); an editor that runs stands in through CodePreviews.runningApps;
-        //   no_claim=the editor's own launcher and window (U480 holds its arguments)
+        //   no_claim=the editor's own launcher and window (U480 holds its arguments);
+        //   detail=two kept Notes that give different `--local` files for one file of a repository: each Note's pinned
+        //   preview opens its own file, and so does a preview opened again from the first Note's row
+        //   (`explain/code/local/note-<id>.tsv` before `local.tsv`)
         report.test("W62", "two kept Notes with different --local files for one link each open their own file") { expect in
             // Arrange: copies of the cached file in two places, the tables as two dw note --keep --local calls leave them
             startOver()
@@ -365,7 +371,10 @@ extension PreviewCheck {
         //   before the next tick counts as the link already shown;
         //   seam=the Note panel's refresh (the replacement) and the new page's report of the link called in one turn of
         //   the run loop, the order a late main thread gives (a page reports only after the pointer moved on it);
-        //   no_claim=how late the main thread runs on the owner's Mac
+        //   no_claim=how late the main thread runs on the owner's Mac;
+        //   detail=a Note replaced under the pointer, whose page reports the same link before the HUD's next tick (the
+        //   order a late main thread gives), opens the link's preview 0.3 s later without the pointer leaving the link
+        //   (the Note-change callback starts the hover over, issue 176)
         report.test("W63", "a Note replaced under the pointer opens its preview without the pointer leaving the link") { expect in
             // Arrange: the preview of the link in Note "before" is open, and the pointer rests on the link
             startOver()
@@ -410,7 +419,10 @@ extension PreviewCheck {
         //   the next tick counts as the link already shown;
         //   seam=the Explainer's change (a page loaded) and the page's report of the link called in one turn of the run
         //   loop, the order a late main thread gives;
-        //   no_claim=how late the main thread runs on the owner's Mac
+        //   no_claim=how late the main thread runs on the owner's Mac;
+        //   detail=a page loaded into the Explainer under the pointer, which reports the same link before the HUD's
+        //   next tick, opens the link's preview 0.3 s later without the pointer leaving the link
+        //   (`CodePreviews.explainerChanged` starts the hover over, issue 176)
         report.test("W64", "a page loaded under the pointer opens its preview without the pointer leaving the link") { expect in
             // Arrange: the preview of a link on page 1 is open and the pointer rests on the link
             startOver()
@@ -442,7 +454,11 @@ extension PreviewCheck {
         //   why_new=W62's two Notes link different lines;
         //   seam=CodePreviews.startEditor records the file a press opens; the tables written as dw writes them (each Note's
         //   own, and local.tsv with the last pair); an editor that runs stands in through CodePreviews.runningApps;
-        //   no_claim=the editor's own launcher and window (U480 holds its arguments)
+        //   no_claim=the editor's own launcher and window (U480 holds its arguments);
+        //   detail=two kept Notes that link the same lines with different `--local` files: the second Note's link opens
+        //   a preview of its own beside the first Note's pinned one, and each preview's editor button opens its own
+        //   Note's file (`CodePreviews.tick` counts a pinned preview as shown only for the Note or page it was opened
+        //   from, issue 176)
         report.test("W65", "a Note's link that another Note's pinned preview shows opens its own preview and its own file") { expect in
             // Arrange: copies of the cached file in two places, the tables as two dw note --keep --local calls leave them
             startOver()
@@ -506,7 +522,10 @@ extension PreviewCheck {
         //   why_new=W21 closes the previews with the cleared pages and no case rests the pointer once they are gone;
         //   seam=the Explainer's report called between the check's own ticks as its refresh calls it; the pages' index
         //   written empty as dw explain --clear leaves it, and written back;
-        //   no_claim=the order of the HUD's two timers on the owner's Mac (the report comes between every two ticks here)
+        //   no_claim=the order of the HUD's two timers on the owner's Mac (the report comes between every two ticks here);
+        //   detail=with no Explainer page on screen and a page's link the last one the pointer was on, a preview that
+        //   follows the pointer goes after a 0.4 s rest away from it, though the Explainer reports its state between
+        //   every two ticks (`CodePreviews.explainerChanged` starts no hover over then)
         report.test("W66", "with no page on screen a preview that follows the pointer goes once the pointer rests away from it") { expect in
             // Arrange: a Note's preview pinned, the pointer last on a page's link, then the pages cleared and the Note's
             // preview unpinned, so it follows the pointer
@@ -553,7 +572,10 @@ extension PreviewCheck {
         //   why_new=W65 opens the second Note's link with the first Note's preview pinned, not following the pointer;
         //   seam=CodePreviews.startEditor records the file a press opens; the tables written as dw writes them (each Note's
         //   own, and local.tsv with the last pair); an editor that runs stands in through CodePreviews.runningApps;
-        //   no_claim=the editor's own launcher and window (U480 holds its arguments)
+        //   no_claim=the editor's own launcher and window (U480 holds its arguments);
+        //   detail=a preview that follows the pointer from one Note gives way, on the same link of the Note open now,
+        //   to that Note's own preview, whose editor button opens the file that Note gave (`CodePreviews.tick` counts
+        //   the following preview as showing a link only for its own Note or page, issue 176)
         report.test("W67", "a preview that follows the pointer from another Note gives way to the open Note's own on the same link") { expect in
             // Arrange: copies of the cached file in two places, the tables as two dw note --keep --local calls leave them
             startOver()
@@ -656,7 +678,16 @@ extension PreviewCheck {
         //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); that dw
         //   writes the tables of a Note or a page (scripts/dw-check holds them) and what an editor button of a pinned
         //   preview opens (W62, W65); for the act of the worktree's file, that dw writes such rows of worktrees.tsv (the act
-        //   writes both tables itself: W74 clicks through dw's own)
+        //   writes both tables itself: W74 clicks through dw's own);
+        //   detail=a click on a code link, in an Explainer page and in a Note, starts the first editor of the link's
+        //   preview at the line its rows moved to in the file on this Mac (`CodePreviews.openLinkInEditor`,
+        //   `startEditor`: PhpStorm alone runs, with no icon, `local.tsv` names a copy of the kept Board.tsx with three
+        //   rows added at its top: line 289 is 292) and opens no link, each click preceded by the mouse-down that a
+        //   real click starts with (`CodePreviews.mouseDown()`); where the page and a Note each gave a file of its own
+        //   for the link (`explain/code/local/page-1.tsv` and `local/note-<id>.tsv`, copies with four and five rows
+        //   added), a click in each starts the editor with that file and not with the last one given (issue 176); on a
+        //   link whose preview shows a notice in place of the code (`src/status/missing.ts` has the same copy, and its
+        //   panel names the editor) it starts the editor at the link's own line (issue 215)
         report.test("W68", "a click on a code link starts the editor at the matched line from an Explainer page and from a Note, in the file the page or the Note gave before the last one given, in the worktree that has the link's commit before the clone, also when its preview shows no code, and with no file on this Mac or the Code preview off opens the link as the page wrote it") { expect in
             // Arrange: PhpStorm runs; the file is the kept Board.tsx with three rows added at its top
             startOver()
@@ -945,7 +976,9 @@ extension PreviewCheck {
         //   fails_when=the outline of one of these surfaces is not one point wide;
         //   why_new=no case read an outline's width;
         //   seam=the layers of the surfaces' own root views, as the surfaces set them;
-        //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (no outline)
+        //   no_claim=the outlines' colours (they tell the surfaces apart), and the Key display (no outline);
+        //   detail=the bar, the Explainer, the Note panel, the Mirror, the Prompt card, the settings card and a code
+        //   preview draw their outline one point wide (`surfaceBorderWidth`)
         report.test("W51", "every surface draws its outline one point wide") { expect in
             // Arrange: a code preview made, so its panel exists
             startOver()
@@ -977,7 +1010,8 @@ extension PreviewCheck {
         //   point of its window no view lies under; ask.json and ask-position written as dw ask and a drag leave them; the
         //   order read from the window server;
         //   no_claim=the other ways back on top (the card or the hand button clicked, the Explainer closed, moved off or
-        //   covered), and a click by the real pointer
+        //   covered), and a click by the real pointer;
+        //   detail=a new question puts the card at the status bar's level again (`HUD.tuckAsk`, `HUD.raiseAsk`)
         report.test("W52", "a click in the Explainer sends a Prompt card that covers the page behind it, and a new question puts the card on top again") { expect in
             // Arrange: page 1 in front, and a question whose card the user dropped over the page
             startOver()
@@ -1117,7 +1151,10 @@ extension PreviewCheck {
         //   why_new=no case read the book button;
         //   seam=a plain window of another process (this program in its --cover form, Explainer.isCovered counts other
         //   processes only) over the panel; the button's own action (performClick);
-        //   no_claim=another desktop (no case switches desktops), and the chat button's rule for a Mirror on another desktop
+        //   no_claim=another desktop (no case switches desktops), and the chat button's rule for a Mirror on another desktop;
+        //   detail=the book button is lit while the Explainer is in sight, unlit while a window of another process (the
+        //   check's program as `--cover`) lies over it with `explain.visible` still on, and a press brings the panel
+        //   forward, lit, without closing it (`Explainer.isInSight`, `HUD.toggleExplainer`)
         report.test("W54", "the book button is lit while the Explainer is in sight, unlit while another app's window covers it, and a press brings the panel forward lit") { expect in
             // Arrange: page 1 in front and in sight
             startOver()
@@ -1154,7 +1191,9 @@ extension PreviewCheck {
     private func loadsAPageDuringAWindowQuery() {
         // Value: protects=issue 80, a slow window server cannot block a page's render report;
         //   fails_when=refresh blocks the main thread or queues another query while one waits;
-        //   seam=the window list waits for the test to release it; no_claim=launch time or VM speed
+        //   seam=the window list waits for the test to release it; no_claim=launch time or VM speed;
+        //   detail=WebKit reports the next Explainer page while the book button waits for one window list
+        //   (`Explainer.refreshBookButton`)
         report.test("W59", "the Explainer renders another page while the book button waits for the window server") { expect in
             // Arrange
             startOver()
@@ -1194,7 +1233,8 @@ extension PreviewCheck {
     private func timesOnlyAnOpenExplainer() {
         // Value: protects=issue 80, dw timing counts a restored page only when the panel is open;
         //   fails_when=a hidden render leaves a timing mark or loses its per-build report;
-        //   seam=the Explainer's own WebKit message handler and timing files; no_claim=window coverage or launch time
+        //   seam=the Explainer's own WebKit message handler and timing files; no_claim=window coverage or launch time;
+        //   detail=A hidden Explainer confirms the build without a render mark in `timing/pages/`
         report.test("W60", "a hidden Explainer confirms its build without counting a first page in dw timing") { expect in
             // Arrange
             startOver()

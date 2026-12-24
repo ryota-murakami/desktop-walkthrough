@@ -194,7 +194,10 @@ extension PreviewCheck {
         //   seam=CodePreviews.runningApps lists PhpStorm alone, or nothing; the launcher and the openers only record (hold);
         //   local.tsv names a file of five rows for both links; the entry of later.ts is taken out of the index for the case;
         //   no_claim=that dw writes the rows while a notice is open (scripts/dw-check holds what it writes), and a click of
-        //   the real pointer
+        //   the real pointer;
+        //   detail=a click on a link whose preview shows a notice in place of the code (`src/status/later.ts`, not read
+        //   yet, and `too-large.ts`, over 1 MB) starts the editor when `local.tsv` names a file and PhpStorm runs, from
+        //   the page and from a Note
         report.test("W71", "a click on a link whose preview shows a notice starts the editor the notice names, and opens GitHub when the notice says GitHub; an open notice follows the file and the editor") { expect in
             // Arrange
             startOver()
@@ -438,7 +441,8 @@ extension PreviewCheck {
         //   why_new=W68 and U502 write the rows themselves, and scripts/dw-check reads them without the HUD;
         //   seam=scripts/hud-preview-check makes the clone and the worktree with git and runs dw's functions on them; the case
         //   moves the worktree with git; the launcher and the openers only record (hold); PhpStorm alone runs;
-        //   no_claim=that dw note calls explain_code (scripts/dw-check), and a repository of the owner's
+        //   no_claim=that dw note calls explain_code (scripts/dw-check), and a repository of the owner's;
+        //   detail=a preview that is open while the row is written takes its editor button (`CodePreviews.refresh`)
         report.test("W74", "through the rows dw itself wrote, a click on a link at an earlier commit of a worktree's branch opens the worktree's file; once the worktree is on another branch the link opens GitHub, and a whole file of the clone's says that it is another version") { expect in
             // Arrange: a Note with the two links that dw read
             startOver()

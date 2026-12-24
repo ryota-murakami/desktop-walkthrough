@@ -110,7 +110,11 @@ extension PreviewCheck {
         //   of the kept Board.tsx with three rows added at its top; the button's own press (performClick); the Status
         //   bar's line read from the HUD;
         //   no_claim=a real editor opening the file, a click of the real pointer, and the buttons of other running
-        //   editors (the press goes to the stand-in's, and only the stand-in is ended)
+        //   editors (the press goes to the stand-in's, and only the stand-in is ended);
+        //   detail=a press on a Code preview's editor button, with a stand-in editor the check makes and starts (an app
+        //   with Devin Desktop's bundle id whose launcher writes down its arguments) and `local.tsv` naming a copy of
+        //   the kept Board.tsx with three rows added at its top: the launcher inside the app's bundle gets `--goto <the
+        //   absolute file>:292:1` (line 289, three rows lower)
         report.test("W70", "a press on a Code preview's editor button starts that editor's launcher with the file on this Mac and the matched line, and a launcher that fails is named on the Status bar") { expect in
             // Arrange: no app with that bundle id runs yet; then the stand-in does
             let bundleID = "com.exafunction.windsurf"

@@ -308,7 +308,9 @@ extension ActingCheck {
         // Value: protects=issue 83, a pressed answer whose waiter ends while the inbox is read-only
         //   fails_when=the press vanishes, repeats or replaces a newer Prompt's failure on the bar
         //   seam=the Prompt card button, an actual 0444 inbox, the pending input and the files after refresh
-        //   no_claim=the Bridge accepting the line after it reaches the inbox
+        //   no_claim=the Bridge accepting the line after it reaches the inbox;
+        //   detail=a failed inbox append keeps the answer in `ask-answer.<id>.pending`; The next refresh after the
+        //   inbox becomes writable sends it once and preserves a newer Prompt's failure
         report.test("W217", "an answer waits for a writable inbox, goes out once and leaves a newer Prompt's not-sent line") { expect in
             // Arrange
             spin(NSEvent.doubleClickInterval + 0.1)
@@ -363,7 +365,10 @@ extension ActingCheck {
         //   why_new=W177 sends from the Input box, and stands in for a button by calling what the button calls;
         //   seam=the card's own buttons; bridge/inbox-failed.json written as the Bridge writes it; HUD.updatePending
         //   called as the 30 Hz timer calls it;
-        //   no_claim=that the Bridge writes the record (hooks/register.test.ts)
+        //   no_claim=that the Bridge writes the record (hooks/register.test.ts);
+        //   detail=a feedback button, a late answer and an answer taken back are remembered with their line's text and
+        //   end (`HUD.rememberSent`), and a failure of each is said on the bar with its own words; CodeRabbit on #138:
+        //   the answer taken back took the line off the bar
         report.test("W178", "a feedback button, a late answer and an answer taken back are remembered with their line's end, and a failure of each is said with its words") { expect in
             // Arrange: no dw waits, and nothing is remembered
             for path in [askWaiterPath, askHeldPath, askPlaygroundPath, bridgeInboxFailedPath] { try? FileManager.default.removeItem(atPath: path) }

@@ -12,8 +12,7 @@
 # hud/MirrorFocusRules.swift, hud/InputBoxRules.swift, hud/ModifierRelease.swift, hud/HIGRules.swift, hud/NavigationRules.swift, hud/NoteRules.swift, hud/EditorState.swift, hud/ScreenCheck.swift, hud/DimmingRules.swift, hud/EnterNextRules.swift, hud/ExplainRules.swift) with the tests in hud-tests/unit
 # and runs the result: the U tests call the plain functions, the V tests draw the label off screen.
 # It needs no screen and no permission, so it runs in CI and over ssh too.
-# references/developing.md, "Checks for the acting UI" and "Checks for the code preview", says what
-# each id covers.
+# scripts/hud-cases <id> says what a case covers.
 #
 # Usage: scripts/hud-unit              one line per test as scripts/dw-check prints them, then a last
 #                                      line with the counts and the time taken. Exit 0 when every

@@ -707,7 +707,11 @@ final class PointerPreviewCheck {
         //   seam=the page is scrolled by its own scrollIntoView; the pointer is the real one, moved onto plain text before
         //   the scroll and never after it (RealPointer.clickInPlace); CodePreviews.runningApps lists PhpStorm alone, and
         //   the launcher and the openers only record (holdBackLinksAndEditors);
-        //   no_claim=a scroll by the wheel, and that an editor starts
+        //   no_claim=a scroll by the wheel, and that an editor starts;
+        //   detail=(`hud-preview-pointer-check`, issue 218) a click of the real pointer, without one move before it, on
+        //   a code link that a scroll of page 2 just brought under the pointer (P21), and on one of page 1 that just
+        //   loaded and of a Note that just came (P22), starts the editor at the line the rows moved to, opens no link
+        //   and leaves no preview on screen 1.2 s later
         report.test("P21", "a click of the real pointer on a code link that a scroll just brought under it starts the editor, opens no link and leaves no preview on screen") { expect in
             // Arrange: where the middle link of page 2 lies once it is scrolled to; the page back at its top, the pointer there
             resetState()

@@ -113,7 +113,9 @@ extension ActingCheck {
         // Value: protects=issue 239: a press reaches the session once, as a press of the HUD's, leaves the card open, and the
         //   reader sees at once that it is on its way and then that the page is being written;
         //   fails_when=the line is missing or has no mark of a press, the card closes, or the words come late or stay;
-        //   no_claim=what the agent makes of it (the VM)
+        //   no_claim=what the agent makes of it (the VM);
+        //   detail=a press on Explain sends one line to the Session, keeps the reading card, and the button and the
+        //   panel's foot say `送信中…`, then `説明を書いています…`
         report.test("W321", "a press on Explain asks the agent, keeps the card, and says how far it is") { expect in
             // Arrange
             try? JSONSerialization.data(withJSONObject: ["id": "explain-1", "text": "ページ 1 を読んでください", "ok": "次へ", "no": "", "icon": "🙋", "read": true])

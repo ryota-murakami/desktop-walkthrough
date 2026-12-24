@@ -133,7 +133,9 @@ extension ActingCheck {
         // Value: protects=a click in an app gives Enter to it, also one in its menu over the card; one on the card's text takes
         //   it back; one on a button of the card, on the Explainer or on another surface of the HUD changes nothing: pages
         //   are read with clicks; fails_when=a click is sorted by its place, or an Enter right after a click answers the card;
-        //   seam=the handler of the HUD's monitors; no_claim=the window number the system gives a click (the VM)
+        //   seam=the handler of the HUD's monitors; no_claim=the window number the system gives a click (the VM);
+        //   detail=an Enter right after a click is handed on, and a click whose place never comes ends no later card's
+        //   turn
         report.test("W315", "a click in an app or its menu gives Enter to it, one on the card's text takes it back, and one elsewhere on the HUD changes nothing") { expect in
             // Arrange
             let open = enterCard("enter-click")

@@ -382,6 +382,7 @@ extension ActingCheck {
         w116.isTrue(reach { self.hud.mirror.isVisible }, found: "the Mirror closed", expected: "the Mirror open again")
         spin(0.6)
         w116.isTrue(!exists(typingPath) && hud.mirrorButton.badgeColor == .systemOrange, found: draftSeen(), expected: "no typing and the dot with the Mirror open again")
+        // Value: detail=only a concealed Mirror counts as out of sight (`updateTypingFlag`)
         report.record("W116", "a draft in a Mirror the user closed holds nothing back, and the Mirror's button carries the dot after 30 s", w116)
     }
 }

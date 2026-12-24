@@ -132,7 +132,10 @@ func clearedTests(_ report: TestReport) {
     //   fails_when=every surface is moved under the bar, or lowered by the bar's height;
     //   why_new=nothing moved a surface for the bar before;
     //   seam=none, a pure function;
-    //   no_claim=that the HUD leaves mirror-frame untouched (hud-acting-check W41)
+    //   no_claim=that the HUD leaves mirror-frame untouched (hud-acting-check W41);
+    //   detail=a surface moved out from under the bar's strip: untouched when the strip misses it or crosses its lower
+    //   half, its top lowered to the bar's lower edge, or its least height kept under it, past the screen's lower edge
+    //   if need be (`LayoutRule.cleared`)
     report.test("U114", "a surface the Status bar's strip does not touch stays where it is") { expect in
         // Arrange: a Mirror in the lower half of the screen
         let mirror = CGRect(x: 864, y: 40, width: 864, height: 500)
@@ -271,7 +274,9 @@ func barControlHeightTests(_ report: TestReport) {
     //   fails_when=the controls shrink to 14 pt (18 for those with text), or grow past the bar's edges;
     //   why_new=the heights were worked out inside HUD.layoutBarForHeight, out of the unit build;
     //   seam=none, a pure function;
-    //   no_claim=the frames AppKit gives the buttons (hud-acting-check W21 and W38)
+    //   no_claim=the frames AppKit gives the buttons (hud-acting-check W21 and W38);
+    //   detail=the height of the bar's controls: 20 pt on a bar of 22 or 24, 30 on one of 38, 36 on one of 60
+    //   (`barControlHeight`)
     report.test("U121", "on a bar of 22 pt the controls are 20 pt high") { expect in
         // Arrange and act
         let height = barControlHeight(22)
@@ -496,7 +501,8 @@ func launchFrameTests(_ report: TestReport) {
     //   touching a display it has gone from passes;
     //   why_new=every launch before restored a saved frame without asking where the screens are;
     //   seam=none, a pure function;
-    //   no_claim=how placeStatusBar acts on the answer (hud-acting-check W56, W42)
+    //   no_claim=how placeStatusBar acts on the answer (hud-acting-check W56, W42);
+    //   detail=Frames entirely past either side stay off screen (`LayoutRule.isOnScreen`)
     report.test("U137", "a bar saved on a taller display, across the top edge, beside or under the display is off screen; one whose top edge a display holds is on it, past its right or bottom edge too") { expect in
         // Arrange: the main display, 1728 x 1117
         let main = CGRect(x: 0, y: 0, width: 1728, height: 1117)
@@ -535,7 +541,10 @@ func layoutRecordTests(_ report: TestReport) {
     //   Default Layout and dw stage trusts a stale top;
     //   why_new=the decision to write again lay inside HUD.writeLayoutFile, out of the unit build;
     //   seam=none, a pure function and the record's own comparison, which the writer uses;
-    //   no_claim=what makes the layout's frame change on a real Mac (the HUD asks NSScreen and NSStatusBar every refresh)
+    //   no_claim=what makes the layout's frame change on a real Mac (the HUD asks NSScreen and NSStatusBar every refresh);
+    //   detail=`layout.json` is written again, without `top`, when the bar did not move but Default Layout's frame
+    //   moved away from it: the HUD compares what the file says (`LayoutRecord`, with `top`), not the bar's frame alone
+    //   (`LayoutRule.record`)
     report.test("U136", "a bar that stays while Default Layout's frame moves away from it gets a layout.json without top, written again") { expect in
         // Arrange: the bar in the layout under a 24 pt menu bar; then the menu bar hides itself and the layout's frame moves up
         let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)

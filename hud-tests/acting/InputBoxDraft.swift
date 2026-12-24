@@ -173,6 +173,10 @@ extension ActingCheck {
         w150.equal(afterEmptying, nil, "the Draft file once the box was emptied")
         w150.equal(withoutTheTimer, ["(no file)", "(no file)", "(no file)", "(no file)", "(no file)", "(no file)", "止まらずに書く下書き\n\n\n\n\n\n\n"],
                    "the Draft file after each of seven line breaks made 0.3 s apart with the timer never getting its turn (the seventh is 2.1 s after the first change)")
+        // Value: detail=the Draft is on file 0.5 s after a pause and 2 s into typing without one (the box's timer
+        //   stepped on the check's clock), also when the timer never gets its turn (seven line breaks 0.3 s apart with
+        //   the run loop not run: the edit that comes after the 2 s writes), in a file of mode 0600, and gone once sent
+        //   or emptied
         report.record("W150", "the Draft is on file 0.5 s after a pause and 2 s into typing without one, readable by the user alone, and gone once sent or emptied", w150)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
@@ -276,6 +280,10 @@ extension ActingCheck {
                     "said \(unlockedLog.contains("this HUD starts without the lock that keeps a second HUD out, and keeps no Draft on disk"))"],
                    ["report there", "box []", "part file there", "Draft 他の HUD の下書き", "said true"],
                    "a HUD started on a folder whose lock cannot be taken, with another HUD's Draft and part file in it")
+        // Value: detail=the part file of a write that was cut off (`mirror-draft.txt.part`) is removed by the HUD that
+        //   starts (`InputBox.restoreDraft`), a link where the box's height is kept (`mirror-input-height`) is not
+        //   followed (3 lines), and a HUD that started without the folder's lock (a folder where `hud.lock` goes) shows
+        //   no Draft and leaves the Draft and a part file alone
         report.record("W170", "a file at the Draft's path that the box did not write (a link, over 1 MB, no UTF-8) is not put into the box, stays as it is and is named in the log without its content", w170)
 
         // W152. Value: protects=issue 98: a Prompt that could not be written into the inbox is lost nowhere: the text,
@@ -373,6 +381,9 @@ extension ActingCheck {
         w153.equal(backOverTheFolder, ["フォルダの中のファイル", "下書きを保存できませんでした"],
                    "the same once the box holds the text it wrote last again: with a folder in the file's place that text is not on file")
         w153.equal(afterTheFolder, ["書ける下書き。", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint after the folder went and the text changed")
+        // Value: detail=a folder that took the Draft's place keeps what it holds when the box is emptied
+        //   (`InputBox.removePlainFile`), and after that failure the text the box wrote last no longer counts as on
+        //   file: put back, it is written again or said not saved
         report.record("W153", "a Draft that cannot be written is said in the box and to VoiceOver, named in the log without its text, and written at the next change", w153)
 
         // W175. Value: protects=the reviews of issue 98's pull request: one writer for one Draft. A HUD that started
@@ -447,6 +458,8 @@ extension ActingCheck {
         // Assert
         w176.equal(oneCodePoint, [0x63, 0x61, 0x66, 0xC3, 0xA9], "the Draft file's bytes for café with é in one code point")
         w176.equal(twoCodePoints, [0x63, 0x61, 0x66, 0x65, 0xCC, 0x81], "the Draft file's bytes once é is an e and a combining accent")
+        // Value: detail=the Draft's file follows the box byte for byte: `café` with é in one code point, then in two,
+        //   gives 5 and then 6 bytes (`DraftSaveRule.sameBytes`)
         report.record("W176", "the Draft's file follows the box byte for byte when only a letter's code points change", w176)
 
         // W177. Value: protects=issue 126: a Prompt the Bridge could not hand to the session is lost nowhere and said:
@@ -661,6 +674,8 @@ extension ActingCheck {
                    "the box, the line that went out, and ask-playground after a Prompt that carried the reminder was given up")
         w177.equal(whileStopped, ["再開してください", notArrived], "the box and the bar's line when the Prompt sent after a Stop was given up")
         w177.equal(stopRightAfter, notArrived, "the bar's line when Stop is pressed right after the Bridge gave a Prompt up")
+        // Value: detail=the Playground mark the line used up is back (`HUD.noteFailedDeliveries`,
+        //   `HUD.noteNotDelivered`, `InputBox.restoreUnsent`, issue 126)
         report.record("W177", "a Prompt the Bridge gave up comes back into the empty box and is said on the bar, of the input whose line the record names; another input keeps its progress, a feed row or an earlier line's ack is no delivery, and the Playground mark is back", w177)
         hud.pendingInput = nil
         hud.notDeliveredNotice = nil
@@ -700,6 +715,9 @@ extension ActingCheck {
         w163.equal(tooLarge, ["ファイルにある下書き", "下書きを保存できませんでした"], "the Draft file and the hint with 1,048,577 bytes in the box")
         w163.equal(takenBack, ["ファイルにある下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint once the box holds the text of the file again")
         w163.equal(fitsAgain, ["収まる下書き", "⇧⏎ 改行 · Esc 2 回で消去"], "the Draft file and the hint with a short text in the box again")
+        // Value: detail=a Draft over 1 MB (a text of 1,048,577 bytes put into the box) is not written: the box says
+        //   `下書きを保存できませんでした`, and the file keeps the last text that fit, which is the size the next HUD reads back
+        //   (`DraftSaveRule.fits`)
         report.record("W163", "a Draft over 1 MB is not written: the box says it is not saved, and the file keeps the last text that fit", w163)
 
         // W154. Value: protects=issue 98: text that reaches the box without a key (a dictation tool's insertText,
@@ -771,6 +789,9 @@ extension ActingCheck {
         w154.equal(afterInsertion, ["消さないい下書き", "mark false", "⇧⏎ 改行 · Esc 2 回で消去"], "the text, the mark and the hint after an insertion at the caret")
         w154.equal(cleared, ["", "消去しました · ⌘Z で元に戻す", "消去しました"], "the text and the hint after two Esc, and what VoiceOver heard")
         w154.equal(undone, ["消さないい下書き", "⇧⏎ 改行 · Esc 2 回で消去", "{4, 0}"], "the text, the hint and the selection after undo (the caret where it was, nothing selected)")
+        // Value: detail=a new line asked for with no Return key pressed (`insertNewline:` by itself) breaks the line
+        //   and sends nothing; one Esc selects nothing, so an insertion after it replaces nothing, and Command-A after
+        //   it ends its wait (`InputTextView.performKeyEquivalent`)
         report.record("W154", "text put in without a key counts for typing, the Draft, the hint and the button; one Esc selects nothing; two Esc clear and undo brings the text back", w154)
 
         // W171. Value: protects=the review before issue 98's pull request: the Draft the second Esc cleared comes back
@@ -880,6 +901,11 @@ extension ActingCheck {
                    "the box's text and selection after each of three Command-Z, the Draft and then the recalled Prompt having been cleared")
         w171.equal(sameTextTwice, ["[履歴にあるプロンプト] {5, 0}", "[] {0, 0}", "[履歴にあるプロンプト] {3, 0}"],
                    "the same after a Draft equal to the recalled Prompt was cleared at 3 and the Prompt at 5: each clear's own caret")
+        // Value: detail=a Draft cleared by the second Esc comes back by Command-Z also after Up showed the history (the
+        //   history goes in as an edit of the text view's own, `InputBox.showRecalled`), and after undo, redo and undo
+        //   again the caret is where it was at the clear with nothing selected; with the Draft and then the recalled
+        //   Prompt both cleared, three Command-Z bring each back with its own caret, also when the two are the same
+        //   text (the caret is a part of each clear's own step of undo, `InputBox.rememberCaret`)
         report.record("W171", "a Draft cleared by the second Esc comes back by Command-Z also after Up showed the history, each time with the caret where it was and nothing selected", w171)
         hud.pendingInput = nil
         hud.pendingBar.removeFromSuperlayer()
@@ -1170,6 +1196,9 @@ extension ActingCheck {
         w164.equal(grownRoom >= 300, true, "the conversation keeps 300 pt there (it has \(grownRoom) pt)")
         w164.equal(derivedOnFile, false, "mirror-frame was written with no frame of the user's on file")
         w164.equal(onFile.last, 441, "the height in mirror-frame after the same zoom with the user's frame on file")
+        // Value: detail=a zoom the Mirror is too low for (100 % to 250 % in a Mirror 240 pt high) makes it as high as
+        //   its least height (441 pt), downward from a header that stays, and writes `mirror-frame` only over the
+        //   user's own frame (`HUD.holdMirrorLeastHeight`)
         report.record("W164", "a zoom the Mirror is too low for makes it as high as its least height, downward from its header, and writes mirror-frame only over the user's own frame", w164)
 
         // W172. Value: protects=the review before issue 98's pull request: the Mirror keeps the least height of its
@@ -1212,6 +1241,8 @@ extension ActingCheck {
         w172.equal(chosenZoomed.map { [Double($0.mirror.height), Double($0.mirror.maxY)] }, chosenZoomed.map { [441, Double($0.bar.minY)] },
                    "the Mirror after Default Layout was chosen at 250 %: its height, and its top edge (the bar's lower edge)")
         w172.isTrue(chosenZoomed.map { same($0.bar, $0.layoutBar) } ?? false, found: "the bar at \(chosenZoomed?.bar ?? .zero)", expected: "Default Layout after the choice at 250 %")
+        // Value: detail=chosen, a Mirror at 441 pt clears the bar's strip at 441 pt (`HUD.turnOffLayout`,
+        //   `HUD.clearSurfaces`)
         report.record("W172", "through Default Layout turned off and chosen at 250 %, the Mirror stays as high as its least height: downward from a kept header, and under the bar's strip", w172)
 
         // W174. Value: protects=CodeRabbit's finding on issue 98's pull request: a Mirror at its least height that
@@ -1244,6 +1275,9 @@ extension ActingCheck {
         w174.equal([Double(afterEdgeDrag.height), Double(afterEdgeDrag.minY), Double(afterEdgeDrag.width)], [441, Double(usableNow.minY), 700],
                    "the Mirror after its top edge was dragged down: its height, its lower edge (the usable frame's) and its width")
         w174.equal(heldOnFile.last, 441, "the height in mirror-frame after that drag")
+        // Value: detail=at 250 %, a Mirror 441 pt high whose lower 70 pt lie under the usable frame keeps 441 pt when
+        //   its top edge is dragged down, and moves inside the usable frame (`HUD.resizeMirror`: the least size is held
+        //   again after the cut to the frame)
         report.record("W174", "a Mirror at its least height that reaches under the usable frame keeps that height when its edge is dragged, and moves inside the frame", w174)
         try? FileManager.default.removeItem(atPath: mirrorFramePath)
 
@@ -1286,6 +1320,8 @@ extension ActingCheck {
         w165.equal(onUpperPadding, ["{16, 0}", "first responder true"], "the caret (before the 9 of the first line in view) and the keyboard after a press on the upper padding")
         w165.equal(onLowerPadding, ["{48, 0}", "first responder true"], "the caret (before the 20 of the last line) and the keyboard after a press on the lower padding")
         w165.equal(onHintRow, ["{48, 0}", "first responder false"], "the caret and the keyboard after a press on the hint row, which is no text")
+        // Value: detail=a press on the 6 pt of padding above or below the text gives the box the keyboard with the
+        //   caret on the nearest line in view, and a press on the hint row does not (`InputSurface.mouseDown`)
         report.record("W165", "a box that scrolls shows whole lines, and a press on the padding above or below the text gives it the keyboard with the caret on the nearest line in view", w165)
 
         // W166. Value: protects=issue 98's design review: over the box's text and its padding the pointer is the I-beam
@@ -1318,6 +1354,9 @@ extension ActingCheck {
         // Assert
         w166.equal(shapes, ["I-beam", "I-beam", "arrow", "arrow"],
                    "the pointer's shape with the Mirror not key: over a line of the text, over the upper padding, over the hint, over the send button")
+        // Value: detail=the pointer is the I-beam over the box's text and its padding also while the Mirror is not the
+        //   key window, and the arrow over the hint and the send button (`InputSurface.cursor(at:)`, as
+        //   `HoverCursorView` asks it)
         report.record("W166", "the pointer is the I-beam over the box's text and padding also while the Mirror is not the key window, and the arrow over the hint and the send button", w166)
 
         // W167. Value: protects=issue 98's design review: with the caret right after a backslash, where Return breaks
@@ -1412,6 +1451,9 @@ extension ActingCheck {
         w168.equal(beforeZoom, ["9", "20"], "the first and the last line in view at zoom 1 with the caret at the end of 20 lines")
         w168.equal(caretKept, ["8 lines", "13", "20"], "at zoom 1.5: the lines the box shows, and the first and the last line in view (the caret's line 20 stays)")
         w168.equal(topKept, "1", "the first line in view at zoom 1.5 after the user had scrolled to the text's start")
+        // Value: detail=a change of the zoom (100 % to 150 %, 20 lines) keeps a caret that was in view in view (lines
+        //   13 to 20 of the 8 the box then shows), and leaves the first line where it was when the caret was out of
+        //   view (`InputBox.applyZoom`)
         report.record("W168", "a change of the zoom keeps a caret that was in view in view, and leaves the first line where it was when the caret was out of view", w168)
         boxKeyboard(false, window: window)
 
@@ -1465,6 +1507,7 @@ extension ActingCheck {
         w169.equal(saidBySteps, 3, "times VoiceOver was told that the slider's value changed during the three steps (the box's height stayed)")
         w169.equal(afterDrag, ["9", "3", "12", "最小 9 行、表示 1 行", "1 shown"], "the slider after a drag of the grip in that Mirror")
         w169.equal(chosenOnFile, "9", "mirror-input-height after the steps and the drag")
+        // Value: detail=a drag of the grip there leaves the choice alone (`HeightGrip`)
         report.record("W169", "to VoiceOver the grip is a slider of the user's choice of lines that a step changes by one, also in a Mirror where the box shows one line, and a drag there leaves the choice alone", w169)
         box.setUserLeast(nil)
         hud.mirror.setFrame(place, display: true)

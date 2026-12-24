@@ -48,7 +48,9 @@ extension ActingCheck {
         //   fails_when=the border does not come, goes under a pointer that rests on the slider, stays for good, or the plate,
         //   停止 or VoiceOver come with it;
         //   seam=the slider's own action with the primary button held through NSEvent.pressedMouseButtons, and the check's
-        //   clock, and a child process for a prepared step; no_claim=a real drag (the VM)
+        //   clock, and a child process for a prepared step; no_claim=a real drag (the VM);
+        //   detail=moving `枠の線の太さ` or `光の強さ` shows the border while the slider is held, however long, and 2 s after,
+        //   with no acting label, no 停止 and no word to VoiceOver
         report.test("W352", "moving a slider of the border shows the border until 2 seconds after it is let go, with no acting label and no 停止") { expect in
             for (id, value) in [("border.width", 4.0), ("border.glowStrength", 3.0)] {
                 // Arrange

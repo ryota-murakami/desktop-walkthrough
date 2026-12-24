@@ -690,6 +690,8 @@ final class ActingCheck {
         w70.equal(afterButtonResend, [first, shortcut, button], "Stop button re-sends stop with turnId and at instead of resuming while unacknowledged")
         w70.equal(isStopOn(), true, "bridge/stop stays on across unacknowledged stop re-sends")
         w70.equal(activationsAfterW70, activationsBeforeW70 + 3, "Stop and unacknowledged re-sends each focus the Mirror")
+        // Value: detail=a stop the session has not acknowledged is sent again, with the `turnId` of
+        //   `bridge/state.json`, by the Stop shortcut and by the Stop button while the turn still runs
         report.record("W70", "unacknowledged Stop shortcut and button re-send stop with turnId from state.json while the turn still runs", w70)
 
         // W71. Value: protects=issue #7: once the stop is acknowledged (bridge/ack) or the turn becomes idle,
