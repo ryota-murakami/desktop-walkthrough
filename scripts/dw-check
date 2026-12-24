@@ -8613,18 +8613,52 @@ shots_of_a_walkthrough() {
   cmd_start --name pages-only > /dev/null 2>&1
   kept="$kept, after a refused start ($?) $(ls "$DW_HOME/shots")"
   cmd_start --name next > /dev/null 2>&1
-  kept="$kept, after the next start ($?) $(ls "$DW_HOME/shots" 2>/dev/null | grep -c .)"
+  kept="$kept, after the next start ($?) $([ -e "$DW_HOME/shots" ] && echo there || echo gone)"
   mkdir -p "$DW_HOME/shots/two"
   cmd_end > /dev/null 2>&1
-  printf '%s, after the end %s' "$kept" "$([ -e "$DW_HOME/shots" ] && echo there || echo gone)"
+  printf '%s, after the end (%s) %s' "$kept" "$?" "$([ -e "$DW_HOME/shots" ] && echo there || echo gone)"
 }
 DW_HOME="$scratch/shots-home" DW_CONFIG="$scratch/shots-config" in_dw start_stand_ins shots_of_a_walkthrough
 shot_modes="$(stat -f %Lp "$shot_home/shots" "${shot_png%/*}" "$shot_png" | paste -sd, -)"
 # Assert
-if [ "$out" = "after say one, after a refused start (1) one, after the next start (0) 0, after the end gone" ] && [ "$shot_modes" = 700,700,600 ]; then
+if [ "$out" = "after say one, after a refused start (1) one, after the next start (0) gone, after the end (0) gone" ] && [ "$shot_modes" = 700,700,600 ]; then
   pass "the pictures of dw shot are the user's alone, stay through the walkthrough and go with its end or with the next start"
 else
   fail "the pictures of dw shot: '$out' (modes $shot_modes)"
+fi
+
+# Value (the review of issue 262): protects=issue 262: a picture that comes after the walkthrough's end is not kept: dw end
+#   ran while dw shot was still capturing; and a picture that cannot be removed is not passed over: dw end says where it
+#   lies and ends with 1, and the next start says so and goes on;
+#   fails_when=dw shot makes shots/ again after dw end took it away, or dw end reports success with a picture left;
+#   why_new=the case above ends the walkthrough between two commands; seam=shot_stand_ins with a capture that ends the
+#   walkthrough, and a picture made immutable; no_claim=a dw end between dw shot's last look and its answer: it removes
+#   shots/ after the generation, so the picture goes
+shot_after_the_end() {
+  mkdir -p "$BRIDGE" && echo 1-2-3 > "$BRIDGE/watch.gen"
+  screencapture() { : > "${*: -1}"; echo picture > "${*: -1}"; cmd_end > /dev/null 2>&1; mkdir -p "$(dirname "${*: -1}")"; echo picture > "${*: -1}"; }
+  cmd_shot w-1928
+}
+DW_HOME="$scratch/shot-late" DW_CONFIG="$scratch/shots-config" in_dw_with_trap start_stand_ins shot_stand_ins shot_after_the_end
+shot_late="$code $([ -e "$scratch/shot-late/shots" ] && echo there || echo gone) $(grep -c 'the walkthrough ended meanwhile' <<< "$out")"
+shot_that_stays() {
+  local ended
+  mkdir -p "$DW_HOME/shots/one" && : > "$DW_HOME/shots/one/window.png" && chflags uchg "$DW_HOME/shots/one/window.png"
+  cmd_end 2>&1 | grep -c "cannot remove $DW_HOME/shots, which holds pictures"
+  cmd_end > /dev/null 2>&1; ended=$?
+  cmd_start --name stays 2>&1 | grep -c "cannot remove $DW_HOME/shots, which holds pictures"
+  chflags nouchg "$DW_HOME/shots/one/window.png"
+  cmd_end > /dev/null 2>&1
+  echo "$ended $? $([ -e "$DW_HOME/shots" ] && echo there || echo gone)"
+}
+DW_HOME="$scratch/shot-stays" DW_CONFIG="$scratch/shots-config" in_dw start_stand_ins shot_that_stays
+# Assert
+if [ "$shot_late" = "1 gone 1" ] && [ "$out" = "1
+1
+1 0 gone" ]; then
+  pass "a picture that comes after dw end is not kept, and one that cannot be removed is said, by dw end with 1"
+else
+  fail "a picture after dw end: '$shot_late'; one that stays: '$out'"
 fi
 
 # Value: protects=a click by coordinates lands on the page and not on the Mirror or a Note, which float above every
@@ -18960,7 +18994,7 @@ code_ends_early() {
   if [ "$1" = before ]; then
     eval "real_$(declare -f code_lines_text)"
     # The file is made and filled by then
-    code_lines_text() { real_code_lines_text "$@"; code_ends_with="$(code_interrupted "$code_how")"; }
+    code_lines_text() { real_code_lines_text "$@"; ( code_interrupted "$code_how" ); }
   fi
   cmd_code "$rule:3-5" --in w-21
 }
@@ -18970,7 +19004,7 @@ for code_way in "before typing" "before stop" "after typing" "after stop" "after
   if [ "${code_way% *}" = before ]; then code_fresh w-21 search-field; else code_fresh w-21 "ends-at-2-$code_how"; fi
   rm -f "$DW_HOME/bridge/stop"
   in_dw_with_trap code_stand_ins code_ends_early "${code_way% *}"
-  code_ways="$code_ways$code_way: $code $(ls "$TMPDIR" | grep -c '^dw-code-lines') $(grep -c 'dw code ended before it was done' <<< "$out")|"
+  code_ways="$code_ways$code_way: $code $(find "$TMPDIR" -name 'dw-code-lines.*' | grep -c .) $(grep -c 'dw code ended before it was done' <<< "$out")|"
 done
 rm -f "$DW_HOME/bridge/stop" "$DW_HOME/typing"
 # Assert: the status, the files left, and the word about the selected lines

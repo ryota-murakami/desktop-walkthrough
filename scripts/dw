@@ -4065,20 +4065,29 @@ shot_window() {
     | {id,pid,bounds,is_focused}'
 }
 
+# Take the pictures of dw shot away: at the end of the walkthrough, and at the next start when it did not come to its
+# end. Status 1, said, when one stays: it shows the user's window (issue 262)
+shots_clear() {
+  rm -rf "$DW_HOME/shots" 2>/dev/null
+  [ -e "$DW_HOME/shots" ] || return 0
+  echo "dw: cannot remove $DW_HOME/shots, which holds pictures of windows. Unlock the files or restore permission to remove them, then run dw end again" >&2
+  return 1
+}
+
 # dw shot keeps the window's point dimensions beside the shadowless image the agent reads.
 cmd_shot() (
-  local id="${1:-}" window png pixels
+  local id="${1:-}" window png pixels generation
   [[ "$id" =~ ^w-[0-9]+$ ]] && [ "$#" = 1 ] || die "usage: dw shot <w-ID>"
   stop_gate
   window=$(shot_window "$id") || die "$id is not on screen"
   umask 077
   # The subshell's EXIT trap can run after local variables go out of scope in Bash 3.2.
-  # It stays while the walkthrough runs, as the agent looks at it again and dw click-xy --shot measures on it. dw end and
-  # the next start take shots/ away (issue 262)
+  # The picture stays while the walkthrough runs: the agent looks at it again and dw click-xy --shot measures on it
+  generation=$(read_trimmed "$BRIDGE/watch.gen" 2>/dev/null)
   mkdir -p "$DW_HOME/shots" && shot_dir=$(mktemp -d "$DW_HOME/shots/XXXXXXXX") || die "cannot make the shot folder"
   png="$shot_dir/window.png"
   # Only the parent shell records dw.out. This subshell owns just the temporary files.
-  builtin trap 'rm -f "$shot_dir/window.png" "$shot_dir/window.png.json"; rmdir "$shot_dir" 2>/dev/null' EXIT
+  builtin trap 'rm -f "$shot_dir/window.png" "$shot_dir/window.png.json"; rmdir "$shot_dir" "$DW_HOME/shots" 2>/dev/null' EXIT
   screencapture -x -o -l "${id#w-}" "$png" && [ -s "$png" ] || die "could not capture $id"
   [ "$(shot_window "$id")" = "$window" ] || die "$id changed during capture: take another shot"
   # Scale only down. Read back both actual dimensions, including any rounding by sips.
@@ -4088,6 +4097,8 @@ cmd_shot() (
     pixels=$(shot_pixels "$png") || die "cannot read the resized shot"
   fi
   jq -c --argjson w "${pixels% *}" --argjson h "${pixels#* }" '. + {pixels:[$w,$h]}' <<< "$window" > "$png.json" || die "cannot save the shot dimensions"
+  # A dw end meanwhile removes the generation and then shots/ (shots_clear): a picture that came after that goes here
+  [ "$(read_trimmed "$BRIDGE/watch.gen" 2>/dev/null)" = "$generation" ] || die "the walkthrough ended meanwhile: no picture is kept"
   builtin trap - EXIT
   printf '%s\n' "$png"
 )
@@ -10043,8 +10054,8 @@ cmd_start() {
   # process started with it open would hold it for good)
   release_lock 7
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration" "$DW_HOME/keycast"
-  # The pictures of a walkthrough that did not come to its dw end (dw shot)
-  rm -rf "$DW_HOME/shots"
+  # Those of a walkthrough that did not come to its dw end. One that stays is said, and holds up no start
+  shots_clear || true
   # A walkthrough closed from the HUD's settings left its session open: end it before the new one
   end_ad_session
   # 6>&-: agent-desktop starts a process for the session that outlives this command. With the bridge lock's
@@ -10460,8 +10471,6 @@ cmd_end() {
   # Kept Notes too (issue 78), and the run of steps: dw clear runs this, and the next walkthrough starts with none
   rm -rf "$NOTE_KEPT" "$EXPLAIN/steps"
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration"
-  # The pictures of the user's windows (dw shot)
-  rm -rf "$DW_HOME/shots"
   # Report a leftover flow without skipping ownership and agent-desktop cleanup.
   if ! rm -f "$DW_HOME/flow.txt"; then
     cleanup_failed=1
@@ -10471,6 +10480,8 @@ cmd_end() {
     "$DW_HOME/owner.pid" "$DW_HOME/chat_window" "$DW_HOME/hud-closed-by-user" "$DW_HOME/hud-hidden" \
     "$DW_HOME/place.json"
   rm -f "$BRIDGE/owner" "$BRIDGE/watch.gen" "$BRIDGE/tool-running"
+  # After the generation: a dw shot under way looks at it before it keeps its picture
+  shots_clear || cleanup_failed=1
   # Remove cached code copies when the walkthrough ends so linked files do not linger on disk
   explain_code_clear
   # The Pauses' pictures are of a browser's page: the record keeps its own copies, the Explainer's go
