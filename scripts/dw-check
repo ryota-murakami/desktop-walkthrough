@@ -30484,18 +30484,20 @@ STANDIN
 printf '#!/bin/bash\necho true\n' > "$qa_guest/bin/osascript"
 printf '#!/bin/bash\nprintf "#!/bin/bash\\necho 1728x1117\\n" > "${!#}"; chmod +x "${!#}"\n' > "$qa_guest/bin/swiftc"
 printf '#!/bin/bash\nexit 0\n' > "$qa_guest/bin/shasum"
-# Node comes as an archive, the other two from npm
+# Node and gh come as archives (one here, for both), the others from npm
 mkdir -p "$scratch/qa-node/node/bin"
 printf '#!/bin/bash\necho v22.24.0\n' > "$scratch/qa-node/node/bin/node"
+printf '#!/bin/bash\necho "gh version 2.108.0 (2026-11-18)"\n' > "$scratch/qa-node/node/bin/gh"
 cat > "$scratch/qa-node/node/bin/npm" << 'NPM'
 #!/bin/bash
 echo "$*" >> "$HOME/installed"
 bin=$(dirname "$0")
 printf '#!/bin/bash\necho 12.21.0\n' > "$bin/pnpm"
+printf '#!/bin/bash\necho "2.1.357 (Claude Code)"\n' > "$bin/claude"
 printf '#!/bin/bash\n[ "$1" = permissions ] && echo "{\\"data\\":{\\"accessibility\\":{\\"state\\":\\"granted\\"},\\"screen_recording\\":{\\"state\\":\\"granted\\"}}}" || echo "agent-desktop 1.4.1"\n' > "$bin/agent-desktop"
 chmod +x "$bin"/*
 NPM
-chmod +x "$scratch/qa-node/node/bin/node" "$scratch/qa-node/node/bin/npm"
+chmod +x "$scratch/qa-node/node/bin"/*
 tar -czf "$scratch/qa-node.tgz" -C "$scratch/qa-node" node
 printf '#!/bin/bash\ncp "%s" "${!#}"\n' "$scratch/qa-node.tgz" > "$qa_guest/bin/curl"
 # macOS has a jq of its own only from macOS 15 on

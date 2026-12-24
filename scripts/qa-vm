@@ -26,11 +26,14 @@ cpus=6
 memory=12GB
 # The image has 1024x768, too low for the preview check (its W19 wants 20 rows in view)
 display=1728x1117
-# What the checks run in the VM beside what the image has (swiftc, jq, git, Google Chrome)
+# What the checks run in the VM beside what the image has (swiftc, jq, git, Google Chrome). dw go starts only where gh and
+# claude are there too; nobody is signed in to either
 node_version=22.24.0
 node_sha256=3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b
-pnpm_version=12.21.0
-agent_desktop_version=1.4.1
+gh_version=2.108.0
+gh_sha256=1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509
+# From npm
+packages=(pnpm@12.21.0 agent-desktop@1.4.1 @anthropic-ai/claude-code@2.1.357)
 
 usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; }
 # How a run says that it did not come to its command
@@ -104,12 +107,19 @@ sweep() {
   done
 }
 
-version_of() { "$tools/bin/$1" --version 2> /dev/null | sed -E 's/^(v|agent-desktop )//'; }
+version_of() { "$tools/bin/$1" --version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1; }
+# Unpack the archive at URL, whose digest is SHA256, over ~/qa-tools
+install() {
+  echo "installing ${1##*/}"
+  curl -sSfL "$1" -o "$tools/archive" && echo "$2  $tools/archive" | shasum -a 256 -c - > /dev/null &&
+    tar -xf "$tools/archive" --strip-components 1 -C "$tools" && rm "$tools/archive" || { echo "qa-vm: $1 could not be installed" >&2; exit 1; }
+}
 granted() { agent-desktop permissions 2> /dev/null | jq -r --arg name "$1" '.data[$name].state // "unknown"'; }
 
 case "$part" in
   setup)
-    vm="$1" display="$2" node="$3" node_sha256="$4" pnpm="$5" agent_desktop="$6"
+    vm="$1" display="$2" node="$3" node_sha256="$4" gh="$5" gh_sha256="$6"
+    shift 6
     for program in swiftc jq git "/Applications/Google Chrome.app"; do
       command -v "$program" > /dev/null || [ -e "$program" ] || { echo "qa-vm: the image has no $program any more: take another image" >&2; exit 1; }
     done
@@ -154,15 +164,13 @@ SWIFT
       echo "qa-vm: the VM's display does not take $display" >&2
       exit 1
     fi
-    if [ "$(version_of node)" != "$node" ]; then
-      echo "installing Node $node"
-      curl -sSfL "https://nodejs.org/dist/v$node/node-v$node-darwin-arm64.tar.gz" -o "$tools/node.tgz" &&
-        echo "$node_sha256  $tools/node.tgz" | shasum -a 256 -c - > /dev/null &&
-        tar -xzf "$tools/node.tgz" --strip-components 1 -C "$tools" && rm "$tools/node.tgz" || { echo "qa-vm: Node $node could not be installed" >&2; exit 1; }
-    fi
+    [ "$(version_of node)" = "$node" ] || install "https://nodejs.org/dist/v$node/node-v$node-darwin-arm64.tar.gz" "$node_sha256"
+    [ "$(version_of gh)" = "$gh" ] || install "https://github.com/cli/cli/releases/download/v$gh/gh_${gh}_macOS_arm64.zip" "$gh_sha256"
     missing=()
-    [ "$(version_of pnpm)" = "$pnpm" ] || missing+=("pnpm@$pnpm")
-    [ "$(version_of agent-desktop)" = "$agent_desktop" ] || missing+=("agent-desktop@$agent_desktop")
+    for package in "$@"; do
+      program=$(basename "${package%@*}")
+      [ "$(version_of "${program%-code}")" = "${package##*@}" ] || missing+=("$package")
+    done
     if [ "${#missing[@]}" -gt 0 ]; then
       echo "installing ${missing[*]}"
       npm install -g --silent "${missing[@]}" || { echo "qa-vm: ${missing[*]} could not be installed" >&2; exit 1; }
@@ -197,8 +205,8 @@ SWIFT
   status)
     echo "display:  $([ -x "$tools/display" ] && "$tools/display" || echo 'not set up')"
     echo "sound:    $([ "$(osascript -e 'output muted of (get volume settings)')" = true ] && echo muted || echo ON)"
-    for program in node pnpm agent-desktop; do printf '%-9s %s\n' "$program:" "$(version_of "$program" | grep . || echo missing)"; done
-    echo "Claude:   $(command -v claude > /dev/null && claude auth status 2> /dev/null | jq -r 'if .loggedIn then "signed in" else "not signed in" end' || echo 'not signed in')"
+    for program in node pnpm agent-desktop gh claude; do printf '%-9s %s\n' "$program:" "$(version_of "$program" | grep . || echo missing)"; done
+    echo "sign-in:  $(command -v claude > /dev/null && claude auth status 2> /dev/null | jq -r 'if .loggedIn then "Claude Code" else "none" end' || echo 'none')"
     echo "copies:   $(ls "$runs" 2> /dev/null | paste -sd ' ' - | grep . || echo none)" ;;
 esac
 GUEST
@@ -224,7 +232,7 @@ bring_up() {
     part=$(jq --arg display "$display" '.display = $display' "$config") && printf '%s\n' "$part" > "$config" || die "$config could not be written"
     vm_tool resume "$vm" > /dev/null || die "the VM did not wake (the reason is above)"
   fi
-  guest setup "$vm" "$display" "$node_version" "$node_sha256" "$pnpm_version" "$agent_desktop_version"
+  guest setup "$vm" "$display" "$node_version" "$node_sha256" "$gh_version" "$gh_sha256" "${packages[@]}"
 }
 
 command="${1:-}"
@@ -249,7 +257,7 @@ case "$command" in
   up)
     hold_vm
     bring_up || exit $?
-    echo "$name is up: display $display, sound muted, Node $node_version, pnpm $pnpm_version, agent-desktop $agent_desktop_version" ;;
+    echo "$name is up: display $display, sound muted, node@$node_version gh@$gh_version ${packages[*]}" ;;
   status)
     look
     echo "VM:       $name $([ -n "$state" ] && { [ "$state" = running ] && echo running || echo stopped; } || echo 'is not there: scripts/qa-vm up makes it')"
