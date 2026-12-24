@@ -43,7 +43,9 @@ extension PreviewCheck {
     func showsValuesOnCodePreview() {
         // Value: protects=issue 16, criteria 6 and 15: resting on checkout.ts#L110-L115 on page 3 opens a Code preview with .val chips beside rows 112 and 113, #note.val-note reading 値：テストの値, and height 304 pt (+20 pt over 12 rows without values);
         //   fails_when=values fail to travel from page.html through Explainer/CodePreview to code.html, the note row is missing or yellow, or panel height omits the note row;
-        //   no_claim=real pointer dwell (pointer and clock are held by the check)
+        //   no_claim=real pointer dwell (pointer and clock are held by the check);
+        //   detail=hovering a code link on page 3 with an `@` `values` block shows inline `.val` chips on rows 112 and
+        //   113, `値：テストの値` in `#note.val-note`, and one extra row (+20 pt) of panel height
         report.test("W44", "a code link with @ values shows .val chips on rows 112 and 113, 値：テストの値 in the note row, and one extra row of height") { expect in
             // Arrange: switch explainer to page 3
             startOver()

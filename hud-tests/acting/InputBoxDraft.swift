@@ -113,7 +113,11 @@ extension ActingCheck {
         //   fails_when=typing without a pause never writes (each key put the write off, or each key set the timer
         //   anew before its turn came), the file is written at every key, is readable by others, or outlives the
         //   Prompt it became;
-        //   no_claim=the moments on the real clock (the box's timer is stepped here); real keys (P16)
+        //   no_claim=the moments on the real clock (the box's timer is stepped here); real keys (P16);
+        //   detail=the Draft is on file 0.5 s after a pause and 2 s into typing without one (the box's timer
+        //   stepped on the check's clock), also when the timer never gets its turn (seven line breaks 0.3 s apart with
+        //   the run loop not run: the edit that comes after the 2 s writes), in a file of mode 0600, and gone once sent
+        //   or emptied
         var w150 = Expectation()
         // Arrange
         boxKeyboard(true, window: window)
@@ -212,7 +216,11 @@ extension ActingCheck {
         //   the folder's lock leaves the Draft and that file alone and shows neither, as both may be another HUD's;
         //   and the file of the box's height is read as a plain file too (a link there is not followed);
         //   why_new=W151 starts a HUD on a Draft the box wrote; nothing started one on a file the box would refuse;
-        //   seam=none; no_claim=what the next edit does to that file (the box's own write takes its place)
+        //   seam=none; no_claim=what the next edit does to that file (the box's own write takes its place);
+        //   detail=the part file of a write that was cut off (`mirror-draft.txt.part`) is removed by the HUD that
+        //   starts (`InputBox.restoreDraft`), a link where the box's height is kept (`mirror-input-height`) is not
+        //   followed (3 lines), and a HUD that started without the folder's lock (a folder where `hud.lock` goes) shows
+        //   no Draft and leaves the Draft and a part file alone
         var w170 = Expectation()
         var refusedDrafts: [String] = []
         for kind in ["link", "large", "not-utf8"] {
@@ -325,7 +333,10 @@ extension ActingCheck {
         //   the box removes a folder at the Draft's path with all it holds, or the box that failed to remove its file
         //   says nothing once it holds the old text again;
         //   seam=a folder where the Draft file goes; the check's own standard error (acting.log) stands in for hud.log;
-        //   no_claim=a full disk
+        //   no_claim=a full disk;
+        //   detail=a folder that took the Draft's place keeps what it holds when the box is emptied
+        //   (`InputBox.removePlainFile`), and after that failure the text the box wrote last no longer counts as on
+        //   file: put back, it is written again or said not saved
         var w153 = Expectation()
         // Arrange: a folder that is not empty where the file goes
         boxKeyboard(true, window: window)
@@ -427,7 +438,9 @@ extension ActingCheck {
         //   fails_when=an edit from é in one code point to é in two never reaches the file (Swift takes the two
         //   for equal), so a restart gives the old bytes back;
         //   why_new=W150 reads the file for plain words only;
-        //   seam=none; no_claim=what a restart shows (W151 puts what is on file into the box)
+        //   seam=none; no_claim=what a restart shows (W151 puts what is on file into the box);
+        //   detail=the Draft's file follows the box byte for byte: `café` with é in one code point, then in two,
+        //   gives 5 and then 6 bytes (`DraftSaveRule.sameBytes`)
         var w176 = Expectation()
         // Arrange
         boxKeyboard(true, window: window)
@@ -466,7 +479,9 @@ extension ActingCheck {
         //   seam=bridge/inbox-failed.json, bridge/feed.jsonl and bridge/ack written as the Bridge writes them, with the
         //   places of the lines the box really wrote; `HUD.updatePending` called as the HUD's 30 Hz timer calls it;
         //   no_claim=that the Bridge writes that record (hooks/register.test.ts), which input a record names by its
-        //   bytes (U369), the card's own controls (W178), and a real key (P-cases)
+        //   bytes (U369), the card's own controls (W178), and a real key (P-cases);
+        //   detail=the Playground mark the line used up is back (`HUD.noteFailedDeliveries`,
+        //   `HUD.noteNotDelivered`, `InputBox.restoreUnsent`, issue 126)
         var w177 = Expectation()
         /// The inbox's size: where its last line ends.
         func inboxSize() -> Int { ((try? FileManager.default.attributesOfItem(atPath: inboxPath))?[.size] as? Int) ?? 0 }
@@ -674,7 +689,10 @@ extension ActingCheck {
         //   fails_when=a Draft over 1 MB goes to the file, and the next HUD starts with an empty box and no word about it,
         //   or the row still says the Draft is not saved once the box holds the file's text again;
         //   seam=a text of 1 MB and one byte put into the box without a key;
-        //   no_claim=what the next HUD shows (W151 reads a Draft back), and how fast AppKit lays out such a text
+        //   no_claim=what the next HUD shows (W151 reads a Draft back), and how fast AppKit lays out such a text;
+        //   detail=a Draft over 1 MB (a text of 1,048,577 bytes put into the box) is not written: the box says
+        //   `下書きを保存できませんでした`, and the file keeps the last text that fit, which is the size the next HUD reads back
+        //   (`DraftSaveRule.fits`)
         var w163 = Expectation()
         // Arrange: a Draft on file
         boxText("ファイルにある下書き")
@@ -712,7 +730,10 @@ extension ActingCheck {
         //   Esc or the undo selects everything and the next insertion replaces the Draft, or Esc, Command-A, Esc
         //   clears the Draft;
         //   no_claim=real keys and a real composition (P11, P16, P19); that undo after typing takes back the clear
-        //   alone (the app's event loop ends each event's undo group; this check's one callback does not)
+        //   alone (the app's event loop ends each event's undo group; this check's one callback does not);
+        //   detail=a new line asked for with no Return key pressed (`insertNewline:` by itself) breaks the line
+        //   and sends nothing; one Esc selects nothing, so an insertion after it replaces nothing, and Command-A after
+        //   it ends its wait (`InputTextView.performKeyEquivalent`)
         var w154 = Expectation()
         // Arrange: an empty box without the keyboard
         boxText("")
@@ -782,7 +803,12 @@ extension ActingCheck {
         //   why_new=W154 takes the clear back once, at once; nothing went through the history or through redo first;
         //   seam=the undo manager's groups are made by hand, one per key, as the app's event loop makes one per event
         //   (this check runs in one callback of the run loop, where no event ends: W154);
-        //   no_claim=the keys themselves (P11), and what a redo selects (AppKit's own)
+        //   no_claim=the keys themselves (P11), and what a redo selects (AppKit's own);
+        //   detail=a Draft cleared by the second Esc comes back by Command-Z also after Up showed the history (the
+        //   history goes in as an edit of the text view's own, `InputBox.showRecalled`), and after undo, redo and undo
+        //   again the caret is where it was at the clear with nothing selected; with the Draft and then the recalled
+        //   Prompt both cleared, three Command-Z bring each back with its own caret, also when the two are the same
+        //   text (the caret is a part of each clear's own step of undo, `InputBox.rememberCaret`)
         var w171 = Expectation()
         // Arrange: a Prompt in the history, then a Draft with the caret inside it
         boxKeyboard(true, window: window)
@@ -1133,7 +1159,10 @@ extension ActingCheck {
         //   goes to mirror-frame only when the user's own frame is there;
         //   fails_when=at 250 % in a Mirror sized at 100 % the conversation has no room, the header jumps, or a
         //   derived frame is written as the user's;
-        //   no_claim=the same at the HUD's start and when a layout's frames are put back (the same function is called)
+        //   no_claim=the same at the HUD's start and when a layout's frames are put back (the same function is called);
+        //   detail=a zoom the Mirror is too low for (100 % to 250 % in a Mirror 240 pt high) makes it as high as
+        //   its least height (441 pt), downward from a header that stays, and writes `mirror-frame` only over the
+        //   user's own frame (`HUD.holdMirrorLeastHeight`)
         var w164 = Expectation()
         // Arrange: zoom 1, a Mirror 240 pt high, no frame of the user's on file. Its top edge is inside the screen on
         // a display of any height: on CI's 768 pt runner `place` reaches above the screen's top, the system put the
@@ -1180,7 +1209,9 @@ extension ActingCheck {
         //   why_new=W164 changes the zoom; no case changed the layout at a zoom above 100 %;
         //   seam=first launches of this program on a folder of its own, which perform layout.name and layout.name.off
         //   as the card's items do (FirstLaunch.swift); the zoom is written into settings.json between them;
-        //   no_claim=the menu itself and the move's steps (W72)
+        //   no_claim=the menu itself and the move's steps (W72);
+        //   detail=chosen, a Mirror at 441 pt clears the bar's strip at 441 pt (`HUD.turnOffLayout`,
+        //   `HUD.clearSurfaces`)
         var w172 = Expectation()
         // Arrange: the bar of the user's own frame, a Mirror 320 pt high right under the menu bar, zoom 100 %
         let mainScreen = NSScreen.main?.frame ?? .zero, mainVisible = NSScreen.main?.visibleFrame ?? .zero
@@ -1221,7 +1252,10 @@ extension ActingCheck {
         //   become 371 pt, and that frame is saved;
         //   why_new=W157 drags the edge of a Mirror that lies inside the screen;
         //   seam=the Mirror put 70 pt under the usable frame's lower edge by the check; `resizeMirror` called as the
-        //   edge handle calls it; no_claim=a real Dock appearing (the usable frame is what it changes)
+        //   edge handle calls it; no_claim=a real Dock appearing (the usable frame is what it changes);
+        //   detail=at 250 %, a Mirror 441 pt high whose lower 70 pt lie under the usable frame keeps 441 pt when
+        //   its top edge is dragged down, and moves inside the usable frame (`HUD.resizeMirror`: the least size is held
+        //   again after the cut to the frame)
         var w174 = Expectation()
         // Arrange: zoom 250 %, a Mirror 441 pt high whose lower 70 pt lie under the usable frame
         settings.set("mirror.zoom", 2.5)
@@ -1253,7 +1287,9 @@ extension ActingCheck {
         //   fails_when=the text view has insets of its own again (a scrolled box then shows the foot of the line above
         //   its first whole one), or a press on the padding lands on nothing;
         //   seam=a mouse-down event built for the Mirror's window and handed to the surface as AppKit hands it;
-        //   no_claim=the pixels (the review's pictures); a real press (P5)
+        //   no_claim=the pixels (the review's pictures); a real press (P5);
+        //   detail=a press on the 6 pt of padding above or below the text gives the box the keyboard with the
+        //   caret on the nearest line in view, and a press on the hint row does not (`InputSurface.mouseDown`)
         var w165 = Expectation()
         // Arrange: zoom 1, the Mirror 700 by 520 pt, 20 lines in a box without the keyboard, the caret at the end
         settings.set("mirror.zoom", 1.0)
@@ -1296,7 +1332,10 @@ extension ActingCheck {
         //   seam=a mouse-moved event built for the Mirror's window and handed to the surface as its tracking area hands
         //   it; the cursor read back is the HUD's own NSCursor.current;
         //   no_claim=the cursor the window server shows (preview-pointer checks that for the HUD's handles); a scroller
-        //   with a strip of its own beside the text
+        //   with a strip of its own beside the text;
+        //   detail=the pointer is the I-beam over the box's text and its padding also while the Mirror is not the
+        //   key window, and the arrow over the hint and the send button (`InputSurface.cursor(at:)`, as
+        //   `HoverCursorView` asks it)
         var w166 = Expectation()
         // Arrange: the box without the keyboard, the Mirror not the key window
         boxKeyboard(false, window: window)
@@ -1373,7 +1412,10 @@ extension ActingCheck {
         //   in view, also when larger letters leave room for fewer lines; a caret that was out of view (the user had
         //   scrolled away to read) leaves the first line in view where it was;
         //   fails_when=after a zoom the insertion point lies under the box's lower edge, so what is typed next cannot be seen;
-        //   seam=the zoom set through the settings, as the Mirror's + button sets it; no_claim=a zoom during a composition
+        //   seam=the zoom set through the settings, as the Mirror's + button sets it; no_claim=a zoom during a composition;
+        //   detail=a change of the zoom (100 % to 150 %, 20 lines) keeps a caret that was in view in view (lines
+        //   13 to 20 of the 8 the box then shows), and leaves the first line where it was when the caret was out of
+        //   view (`InputBox.applyZoom`)
         var w168 = Expectation()
         /// The first and the last line of the text the box shows whole, by the numbers the lines hold.
         func linesInView() -> [String] {
@@ -1423,7 +1465,8 @@ extension ActingCheck {
         //   changes the value without a word to VoiceOver (the box's height, which told it so far, stays);
         //   seam=the slider's own increment and decrement, and the grip's drag handed a built event; the box counts
         //   the value-changed notices it posts;
-        //   no_claim=VoiceOver itself; a real drag (the handler's callback, as in W157)
+        //   no_claim=VoiceOver itself; a real drag (the handler's callback, as in W157);
+        //   detail=a drag of the grip there leaves the choice alone (`HeightGrip`)
         var w169 = Expectation()
         // Arrange: zoom 1, a choice of 8 lines, then a Mirror 240 pt high where the box shows one line
         settings.set("mirror.zoom", 1.0)

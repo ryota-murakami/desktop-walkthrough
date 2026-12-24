@@ -1,0 +1,140 @@
+#!/usr/bin/perl
+# hud-cases — the test cases of the HUD, read out of hud-tests/: each one's id, title, place and what it protects.
+#
+# Why it exists: references/developing.md held a list of the cases, written by hand, 134 KB of it. Every new test changed
+# it, two branches that added one collided there, and nobody saw a row that no longer said what its test does (issue 266).
+# The tests say it themselves. This prints it and writes nothing. scripts/check runs it with --check.
+#
+# Usage: scripts/hud-cases                      every case, a line each: <suite>/<id>, the title, the file and the line
+#        scripts/hud-cases W41                  one case whole: its title, its place and its `// Value:` comment. An id that
+#        scripts/hud-cases acting/W41           two suites have shows both, unless the suite is named
+#        scripts/hud-cases --grep <words>       the cases whose title or comment holds the words, in capitals or not
+#        scripts/hud-cases --free W acting      the id for a new case of that suite: the highest number and one
+#        scripts/hud-cases --check              what is wrong: an id twice in a suite, a case without a title, a suite without
+#                                               a case. The cases without a `// Value:` comment are counted, and pass
+#        scripts/hud-cases -h | --help          this text
+# The suites: unit, acting, preview, preview-pointer, mirror-pointer. The ids: U and V unit, W acting and preview, R captures,
+# P the real pointer, S what a run sets up.
+#
+# Exit: 0 done; 1 --check found something, or no case has that id or those words; 2 usage
+use strict;
+use warnings;
+use Cwd qw(abs_path);
+
+my @suites = qw(unit acting preview preview-pointer mirror-pointer);
+# The places of the calls whose id no reader of plain strings finds (cases_of)
+my @unread;
+
+# The text at the head of this file
+sub usage {
+  open(my $self, '<', $0) or return;
+  <$self>;
+  while (<$self>) { last unless s/^# ?//; print }
+}
+sub misused { print STDERR "hud-cases: $_[0]\n"; usage(); exit 2 }
+
+# The code with every comment blanked out, each character at its place, and with it what stands in a string of several lines
+# or a raw one (#"…"#), where a quote needs no backslash. Any other string is kept as it is, so a // inside one starts no
+# comment; a block comment may hold another one
+sub without_comments {
+  my ($code) = @_;
+  $code =~ s{("""(?:[^\\]|\\.)*?"""|(\#+)".*?"\2)|("(?:[^"\\\n]|\\.)*")|(//[^\n]*|(/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?5))*+\*/))}{
+    my $blank = $1 // $4;
+    defined $3 ? $3 : $blank =~ s/[^\n]/ /gr
+  }gse;
+  return $code;
+}
+
+# The text of a comment that begins at each `// Value:`, or `// W41. Value:` where a file has the comments of several cases
+# in a row: [the id or undef, the lines without their slashes]
+sub values_in {
+  my ($text) = @_;
+  my @values;
+  while ($text =~ /^[ \t]*\/\/[ \t]?(?:([A-Z]\d+)[^\n]{0,60}?\.[ \t]+)?(Value\b[^\n]*(?:\n[ \t]*\/\/(?![ \t]?(?:[A-Z]\d+[^\n]{0,60}?\.[ \t]+)?Value\b)[^\n]*)*)/mg) {
+    my ($id, $value) = ($1, $2);
+    $value =~ s/\n[ \t]*\/\/[ \t]?/\n/g;
+    push @values, [$id, $value];
+  }
+  return @values;
+}
+
+# The cases of a suite, in the order they stand. A case is a string id that opens a report.test or report.record call, also
+# on the line after it, or a tuple that opens a line, as in the table of the captures (("R0", "…")). An id-shaped string that
+# opens any other call (expect.equal("L12", …)) is none
+sub cases_of {
+  my ($suite) = @_;
+  my @cases;
+  for my $file (sort glob("hud-tests/$suite/*.swift")) {
+    open(my $source, '<', $file) or die "hud-cases: $file: $!\n";
+    my $code = do { local $/; <$source> };
+    my $bare = without_comments($code);
+    my @named = grep { defined $_->[0] } values_in($code);
+    my $after = 0;
+    # A call whose first argument was blanked out: an id in a raw string is none that this can read
+    while ($bare =~ /\breport\.(?:test|record)\(\s*,/g) { push @unread, "$file:" . (1 + (substr($code, 0, $-[0]) =~ tr/\n//)) }
+    while ($bare =~ /(?:\breport\.(?:test|record)|^[ \t]*)\(\s*"([A-Z]\d+)"\s*,\s*(?:"((?:[^"\\\n]|\\.)*)"|([a-z]\w*))?/mg) {
+      my ($id, $title, $name, $from, $at, $behind) = ($1, $2, $3, $-[0], $-[1], $+[0]);
+      # A title that two calls share has a name: let p17Name = "…"
+      if (defined $name && $bare =~ /\blet\s+$name\s*=\s*"((?:[^"\\\n]|\\.)*)"/) { $title = $1 }
+      # Its comment names it, wherever it stands in the file, or is the last one between the case before it and itself
+      my ($named) = grep { ($_->[0] // '') eq $id } @named;
+      my @near = grep { !defined $_->[0] } values_in(substr($code, $after, $from - $after));
+      my $value = $named ? $named->[1] : @near ? $near[-1][1] : '';
+      $title =~ s/\\(["\\])/$1/g if defined $title;
+      $after = $behind;
+      my $line = 1 + (substr($code, 0, $at) =~ tr/\n//);
+      push @cases, { suite => $suite, id => $id, title => $title, file => $file, line => $line, value => $value };
+    }
+  }
+  return @cases;
+}
+
+my ($command, @words) = @ARGV;
+if (defined $command && $command =~ /^(-h|--help)$/) { usage(); exit 0 }
+chdir(abs_path($0) =~ s{/scripts/[^/]*$}{}r) or die "hud-cases: $!\n";
+my %cases = map { $_ => [cases_of($_)] } @suites;
+my @all = map { @{ $cases{$_} } } @suites;
+sub one_line { my ($case) = @_; printf "%s/%s\t%s\t%s:%d\n", @$case{qw(suite id)}, $case->{title} // '(no title)', @$case{qw(file line)} }
+
+if (!defined $command) {
+  one_line($_) for @all;
+} elsif ($command eq '--grep') {
+  my $asked = lc join(' ', @words);
+  length $asked or misused('--grep takes the words to look for');
+  my @found = grep { index(lc(($_->{title} // '') . "\n" . $_->{value} =~ s/\s+/ /gr), $asked) >= 0 } @all;
+  one_line($_) for @found;
+  exit(@found ? 0 : 1);
+} elsif ($command eq '--free') {
+  my ($letter, $suite) = @words;
+  @words == 2 && $letter =~ /^[A-Z]$/ && $cases{$suite} or misused('--free takes a letter and a suite: --free W acting');
+  my ($highest) = sort { $b <=> $a } map { $_->{id} =~ /^$letter(\d+)$/ ? $1 : () } @{ $cases{$suite} };
+  print $letter, ($highest // 0) + 1, "\n";
+} elsif ($command eq '--check') {
+  my $wrong = 0;
+  my $tell = sub { print "$_[0]\n"; $wrong = 1 };
+  $tell->("$_: write the id and the title in plain strings: a raw one is not read") for @unread;
+  for my $suite (@suites) {
+    # A suite with no case read means that this reads nothing there, which is no pass
+    @{ $cases{$suite} } or $tell->("hud-tests/$suite/: no case read (no string id opens a call or a tuple)");
+    my %first;
+    for my $case (@{ $cases{$suite} }) {
+      my $place = "$case->{file}:$case->{line}";
+      $tell->("$place: $case->{id} has no title: say what a user sees, in the string behind the id") unless ($case->{title} // '') =~ /\S/;
+      # A step of the set-up (S) is recorded at each place where it can fail
+      next if $case->{id} =~ /^S/;
+      $tell->("$place: $case->{id} is the id of the case at $first{$case->{id}} too: scripts/hud-cases --free gives a new one") if $first{ $case->{id} };
+      $first{ $case->{id} } //= $place;
+    }
+  }
+  my @silent = grep { $_->{value} eq '' && $_->{id} !~ /^S/ } @all;
+  printf "%d cases, %d without a // Value: comment%s\n", scalar(@all), scalar(@silent), @silent ? ': ' . join(' ', map { "$_->{suite}/$_->{id}" } @silent) : '';
+  exit $wrong;
+} elsif ($command =~ m{^(?:([a-z-]+)/)?([A-Z]\d+)$} && !@words) {
+  my ($suite, $id) = ($1, $2);
+  !defined $suite || $cases{$suite} or misused("there is no suite $suite");
+  my @found = grep { $_->{id} eq $id && (!defined $suite || $_->{suite} eq $suite) } @all;
+  if (!@found) { print STDERR "hud-cases: no case $command\n"; exit 1 }
+  print join("\n", map { "$_->{suite}/$_->{id}  " . ($_->{title} // '(no title)') . "\n$_->{file}:$_->{line}\n" . ($_->{value} eq '' ? "(no // Value: comment)\n" : "$_->{value}\n") } @found);
+} else {
+  misused("unknown argument: $command");
+}

@@ -238,7 +238,9 @@ extension ActingCheck {
         //   reaches the same delegate calls as a drag by the grip;
         //   no_claim=the menu drawn and clicked with the real pointer (in the VM nothing is pressed on screen), and what
         //   VoiceOver reads aloud (the check reads the accessibility label and value only)
-        // W34. Arrange: the bar at the fixture's place, low on the screen. Act: the settings button opens the card
+        // W34. Arrange: the bar at the fixture's place, low on the screen. Act: the settings button opens the card;
+        //   detail=its one row, titled `Layout`, has a pull-down of the リセット button's size and style, named
+        //   `Layout` for assistive tools, whose menu lists `Default Layout` and, under a separator, `解除（前の配置に戻す）`
         let before = hud.panel.frame
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
@@ -468,7 +470,11 @@ extension ActingCheck {
         //   point, as its tracking area hands them; the cursor read back is the HUD's own NSCursor.current;
         //   no_claim=the cursor the window server shows (the HUD's own current cursor is read), the real pointer, and a point
         //   that no handle covers (on a bar of 38 pt the bottom handle ends 1 pt under the buttons' lower edge, so a point 1 pt
-        //   inside it lies on no handle: there the bar's polling decides, which W38 asks)
+        //   inside it lies on no handle: there the bar's polling decides, which W38 asks);
+        //   detail=on a bar of 24 and of 38 pt the height handle that lies 1 pt inside the upper or the lower edge of
+        //   停止 or of the settings button asks for the arrow there when the pointer comes and moves
+        //   (`EdgeResizeHandle.cursor`), and for its resize cursor over the same edge beside the buttons: the cursor
+        //   follows the rule of the press (`HUD.barHeightHandle`)
         var w55 = Expectation()
         // Arrange: the agent acts, so 停止 shows
         Session.busy(true)
@@ -565,7 +571,10 @@ extension ActingCheck {
         //   fails_when=the reset leaves the Explainer under the bar, saves a frame for a default-frame
         //   Explainer, fails to update a saved explain-frame, or rewrites mirror-frame;
         //   why_new=W39 reads the bar alone after the reset;
-        //   seam=settings.perform, as the card's リセット button calls it; explain.reset gives the Explainer its default frame
+        //   seam=settings.perform, as the card's リセット button calls it; explain.reset gives the Explainer its default frame;
+        //   detail=位置と幅 → リセット moves the Explainer out from under the bar as choosing Default Layout does (its upper
+        //   edge to the bar's lower edge, its lower edge kept, `explain-frame` written), and leaves a Mirror the strip
+        //   does not touch and its file alone (`HUD.clearSurfaces`, one step for both)
         report.test("W50", "位置と幅 → リセット clears a default-frame Explainer without saving explain-frame, updates a saved one, and leaves an untouched Mirror's file alone") { expect in
             // Arrange: bar low on the screen, Explainer at its default frame (no explain-frame), Mirror untouched
             placeBar(x: home.minX, y: home.minY, width: home.width)
@@ -607,7 +616,9 @@ extension ActingCheck {
         //   page does, `{type: "size"}`), note.json written as `dw note` writes it; the layout chosen through the
         //   setting's action, as the Layout row chooses it;
         //   no_claim=dw's own note page and its text (the page stands in for it), a Note the user dragged (it keeps its
-        //   top-left corner, under the usable frame's top), and the reset's path into the layout (the same step moves it)
+        //   top-left corner, under the usable frame's top), and the reset's path into the layout (the same step moves it);
+        //   detail=a Note open near the top of the screen when Default Layout is chosen is placed again with its upper
+        //   edge at or under the bar's lower edge (`NotePopup.placeAgain`, called by `HUD.clearSurfaces`)
         report.test("W54", "a Note open at the top of the screen when Default Layout is chosen is placed again under the bar") { expect in
             // Arrange: the bar low on the screen, and a Note beside a line near the top of the screen
             placeBar(x: home.minX, y: home.minY, width: home.width)
@@ -646,7 +657,10 @@ extension ActingCheck {
         //   into the bar's strip;
         //   why_new=the cases of the layout placed cards of one height only;
         //   seam=ask.json written as `dw ask` writes it, ask-position as a drag leaves it; the HUD's own refresh places the card;
-        //   no_claim=a card parked past the screen's edge (it is left there, as before), and the drag itself
+        //   no_claim=a card parked past the screen's edge (it is left there, as before), and the drag itself;
+        //   detail=a Prompt card placed right under the bar keeps its upper edge at or under the bar's lower edge, and
+        //   its side, when a longer question makes it taller (`HUD.askFrame`: a card placed under the usable frame's
+        //   top grows down)
         report.test("W53", "a Prompt card placed right under the bar keeps its upper edge there when a longer question makes it taller") { expect in
             // Arrange: the bar in the layout, a one-line question, and the card dragged right under the bar
             if !hud.isInDefaultLayout {
@@ -928,7 +942,10 @@ extension ActingCheck {
         //   preservation of unparseable settings.json all hold their invariants;
         //   fails_when=resizes or dragged surfaces stay under the bar, bar dragged back does not clear surfaces,
         //   KeyCast overlaps the bar, or SettingsStore overwrites corrupt settings.json without keeping it aside;
-        //   seam=real HUD panels, resize/drag handlers, and isolated SettingsStore scratch folder
+        //   seam=real HUD panels, resize/drag handlers, and isolated SettingsStore scratch folder;
+        //   detail=under Default Layout the surfaces keep clear of the bar after resizes, the Explainer's reset, the
+        //   Key display (`KeyCast`), drags and the bar dragged back into the layout, and a `settings.json` that does
+        //   not parse is kept aside before it is written again
         report.test("W81", "under Default Layout, resizes, Explainer reset, KeyCast, dragged surfaces, bar re-entry and corrupt settings.json backup hold") { expect in
             // Arrange: bar in Default Layout
             if !hud.isInDefaultLayout {
@@ -1031,7 +1048,9 @@ extension ActingCheck {
     /// The acting check runs this after its earlier restore cases so their kept sets stay intact.
     func restoreDefaultSurfaces() {
         // Value: protects=issue 83: the default surfaces travel with the bar in a single move;
-        //   fails_when=the default frames first appear in the completion handler; no_claim=the ease-out's curve
+        //   fails_when=the default frames first appear in the completion handler; no_claim=the ease-out's curve;
+        //   detail=the Explainer, Mirror and Prompt card without kept frames move with the Status bar in one animation
+        //   and stay within 2 pt of their targets afterwards
         report.test("W215", "解除 moves the default Explainer, Mirror and Prompt card with the bar, with no jump at the end") { expect in
             // Arrange
             guard let screen = NSScreen.main else {
@@ -1462,7 +1481,10 @@ extension ActingCheck {
         //   seam=the grip's mouseDown handed a mouse-down; its window drag replaced by the window's origin set (the window
         //   server's drag moves the window the same way); NSEvent.pressedMouseButtons held by the check
         //   (hud-tests/support/HeldButton.swift) through the move, then let go;
-        //   no_claim=the window server's own drag with a real pointer, and when its last move and the release arrive
+        //   no_claim=the window server's own drag with a real pointer, and when its last move and the release arrive;
+        //   detail=a drag of the bar by its grip out of Default Layout whose hand rests before the release leaves no
+        //   `hud-layout`, and a change of screens leaves the bar where it was put (the grip waits for the button's
+        //   release: `NSWindow.performDrag` returns at once)
         report.test("W79", "a drag of the bar out of Default Layout whose hand rests before the release leaves no hud-layout, and a change of screens leaves the bar where it was put") { expect in
             // Arrange: the bar in Default Layout
             let applied = applyFromMenu()

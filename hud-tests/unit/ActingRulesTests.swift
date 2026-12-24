@@ -135,7 +135,9 @@ func actingRuleTests(_ report: TestReport) {
     //   fails_when=the command looks agent-desktop up on PATH (/usr/bin/env), drops the session or the rest of the
     //   environment, or runs without the variable, with a name that is no path, or without a session;
     //   seam=the environment and the session passed in; no_claim=that the program runs, and that dw exports the
-    //   variable (scripts/dw-check: "dw starts the HUD with AGENT_DESKTOP_BIN")
+    //   variable (scripts/dw-check: "dw starts the HUD with AGENT_DESKTOP_BIN");
+    //   detail=the cursor overlay's command when the user quits the HUD (`CursorOverlayRule`): the agent-desktop `dw`
+    //   exports (`AGENT_DESKTOP_BIN`, from `scripts/tools`) with `cursor-overlay disable` and the walkthrough's session
     report.test("U490", "the cursor overlay goes with the agent-desktop dw names, for the walkthrough's session, and nothing runs without either") { expect in
         // Arrange
         let environment = ["AGENT_DESKTOP_BIN": "/opt/tools/agent-desktop", "PATH": "/usr/bin:/bin"]
@@ -401,7 +403,9 @@ func activityRuleTests(_ report: TestReport) {
     //   ordinary ack (inbox, control) or a half-written file is taken for an empty list (the HUD would not look again),
     //   or a list with no failure is taken for a file that cannot be read;
     //   no_claim=which input a failure names (U369), what the HUD does with it (W177, W178), and that the Bridge writes
-    //   it (hooks/register.test.ts)
+    //   it (hooks/register.test.ts);
+    //   detail=the bar said `届きました` of a message the Bridge had dropped: the feed's row for the failure was taken for
+    //   the delivery
     report.test("U368", "BridgeAckRule reads bridge/inbox-failed.json as the deliveries the Bridge gave up, each with its text, its line's end and its time") { expect in
         // Arrange
         let record = "{\"failed\":[{\"at\":101000,\"startOffset\":0,\"offset\":39,\"text\":\"/Users/me/a.png 見て\",\"card\":false},"
@@ -1047,7 +1051,9 @@ func notchBandTests(_ report: TestReport) {
     //   window, or the setting changes a bar that crosses the notch or a display without one;
     //   why_new=U371 has the bar in the notch's row alone;
     //   seam=rectangles as numbers, measured on this Mac on 2026-12-22 and turned to AppKit's bottom-left origin;
-    //   no_claim=the switch in the settings card and the drawn sentence (W301)
+    //   no_claim=the switch in the settings card and the drawn sentence (W301);
+    //   detail=with the bar under the menu bar, clear of the notch, that window makes no hole while
+    //   `bar.plainOutsideNotch` is on and its hole while it is off
     report.test("U505", "a sentence clear of the notch has no gap, one with the setting off keeps the window's gap, and one that crosses the notch keeps it either way") { expect in
         // Arrange: the notch, the window at 520 to 1208, and the label of a bar at 0 to 1482, 33 to 66 pt from the top
         let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)

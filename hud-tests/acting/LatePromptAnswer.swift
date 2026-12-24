@@ -390,7 +390,9 @@ extension ActingCheck {
         // Value: protects=issue 83, the only copy of a press after its dw ends and the HUD restarts
         //   fails_when=the claim cannot be read back or a restart just after the append sends it twice
         //   seam=real claims, an inbox with changed permissions and the queue the HUD loads at launch
-        //   no_claim=the Bridge accepting the inbox line
+        //   no_claim=the Bridge accepting the inbox line;
+        //   detail=after a HUD restart, a claimed Prompt card answer and its Playground reminder reach the inbox once,
+        //   even if the HUD exited just after writing the line
         report.test("W270", "a restart retries a claimed answer and its Playground reminder exactly once") { expect in
             // Arrange
             let before = inboxTexts().count
@@ -428,7 +430,8 @@ extension ActingCheck {
         // Value: protects=walkthrough boundaries and Playground after a restart
         //   fails_when=a retry replays an approval, crosses a walkthrough or consumes a newer mark
         //   seam=two claims, watch.gen, owner, ask-playground and the inbox
-        //   no_claim=dw act granting permission, which only a live waiter can do
+        //   no_claim=dw act granting permission, which only a live waiter can do;
+        //   detail=the restarted HUD skips demonstration approvals and claims from a different walkthrough or Session
         report.test("W271", "a restart leaves approvals, other walkthroughs and a later Playground press alone") { expect in
             // Arrange
             let before = inboxTexts().count

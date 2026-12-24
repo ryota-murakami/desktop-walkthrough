@@ -290,7 +290,11 @@ extension ActingCheck {
         //   why_new=nothing changed the saved frames at a launch before;
         //   seam=a first launch of this program on a folder of its own (FirstLaunch.swift), its voice held;
         //   no_claim=a launch by dw (the same startHUD, but dw's own build and environment); ask-position (not in
-        //   the fixture: layout-before/ must then hold no copy of it); a display with a notch
+        //   the fixture: layout-before/ must then hold no copy of it); a display with a notch;
+        //   detail=a first launch on frames an earlier version saved: the bar in Default Layout, `layout.applied` 1 in
+        //   `settings.json`, byte-for-byte copies of the saved frames in `layout-before/`, the status line's `Default
+        //   Layout を適用しました（設定 → Layout）`, VoiceOver's `Default Layout を適用しました`, the Explainer's top lowered to the
+        //   bar's lower edge with its lower edge kept, and `mirror-frame` untouched
         report.test("W41", "the first launch applies Default Layout once, keeps the earlier frames in layout-before/, says so, and clears the Explainer of the bar") { expect in
             // Arrange: the folder above, with the earlier frames and no layout.applied
             // Act
@@ -551,7 +555,9 @@ extension ActingCheck {
         //   earlier version's place and gives 1240 by 60 there, its top over the menu bar;
         //   why_new=W39's launch with no saved frame is a single launch, and nothing started a HUD twice on one folder;
         //   seam=two first launches of this program on one folder of its own (FirstLaunch.swift);
-        //   no_claim=a launch by dw (the same startHUD, dw's own build); a screen whose menu bar is 38 pt (the VM's is smaller)
+        //   no_claim=a launch by dw (the same startHUD, dw's own build); a screen whose menu bar is 38 pt (the VM's is smaller);
+        //   detail=a HUD with `layout.applied` and no saved frame starts in Default Layout, keeps that frame in all
+        //   three of the bar's files, and starts there again at its next launch
         report.test("W48", "a HUD with the layout applied once and no saved frame starts in Default Layout, keeps it in the bar's three files, and starts there again") { expect in
             // Arrange: settings that say the layout was applied, and no frame file
             let folder = firstLaunchFolder("no-frame-twice", appliedBefore: true, frames: [:])
@@ -606,7 +612,11 @@ extension ActingCheck {
         //   seam=the bar's three files written by the check with Default Layout's own size on the main screen, 275 pt above
         //   the top edge of the highest connected screen; a first launch of this program on a folder of its own;
         //   no_claim=a display unplugged while the HUD runs (nothing observes a change of the screens); a fixture of
-        //   another size than the layout's (no windowDidMove: the same code path)
+        //   another size than the layout's (no windowDidMove: the same code path);
+        //   detail=a bar whose three files hold Default Layout's size 275 pt above the display is shown in Default
+        //   Layout on the display it starts on, wholly on it, and its three files keep the saved frame byte for byte,
+        //   so a scale change can restore it and a failed copy into `layout-before/` loses no original
+        //   (`HUD.placeStatusBar`: the move onto the display is not heard by `windowDidMove`)
         report.test("W56", "a bar saved off every connected screen, as Default Layout on a taller display leaves it, is shown in Default Layout on this screen, and its files keep the saved frame") { expect in
             // Arrange: the layout applied before, and the bar's three files holding Default Layout's size above every screen
             let layout = NSScreen.main.map { hud.defaultBarFrame(on: $0) } ?? .zero

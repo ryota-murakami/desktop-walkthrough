@@ -21,7 +21,10 @@ func inputBoxKeyTests(_ report: TestReport) {
     //   composition and no backslash left (the review before the pull request);
     //   fails_when=an empty Prompt is sent, the text is sent untrimmed, Shift+Return sends, or a held Return sends
     //   a Prompt half written;
-    //   no_claim=that the text view asks the rule for these keys and says which press is a repeat (P16)
+    //   no_claim=that the text view asks the rule for these keys and says which press is a repeat (P16);
+    //   detail=Return (`InputBoxRule.action`): sends the trimmed text, sends nothing from a box that holds white space
+    //   at most or while it is held (`isRepeat`: the press that confirmed a conversion repeats with no composition
+    //   left), is a line break with Shift or Option and right after a backslash (which goes)
     report.test("U350", "Return sends the trimmed text, sends nothing from an empty box or while it is held, and is a line break with Shift or Option") { expect in
         // Arrange
         var rule = InputBoxRule()
@@ -466,7 +469,12 @@ func inputBoxDraftTests(_ report: TestReport) {
     // Value: protects=issue 98: a Draft restored when the HUD starts holds the agent back for no second: it counts
     //   as left long ago (a dot on the Mirror's button), and holds like any Draft once the box had the keyboard;
     //   fails_when=every start of the HUD with a Draft on file keeps `dw` waiting for 30 s;
-    //   no_claim=that the HUD starts its clock this way (W151)
+    //   no_claim=that the HUD starts its clock this way (W151);
+    //   detail=a Draft restored at the HUD's start holds nothing back at once (`DraftClock.init(leftAt:)`); it is the
+    //   text as it was the last time it was settled, with no composition open: at the box's look after an edit, and at
+    //   once when text went in and nothing is left marked (`InputTextView.insertText`, `InputBox.textSettled`: the
+    //   input method confirms a phrase and opens the next in one key), so a composition never reaches it
+    //   (`DraftSaveRule.committed`)
     report.test("U362", "a Draft restored at the HUD's start holds nothing back at once, and holds again once the box had the keyboard") { expect in
         // Arrange
         var clock = DraftClock(leftAt: 100)

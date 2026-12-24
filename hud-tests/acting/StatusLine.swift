@@ -152,7 +152,8 @@ extension ActingCheck {
 
         // Value: protects=the question wins when it arrives during the delay, and a hidden HUD stays silent
         //   fails_when=a pending handoff survives the question or anything interrupts the hide announcement
-        //   seam=the check's clock and captured announcements; no_claim=VoiceOver audio playback
+        //   seam=the check's clock and captured announcements; no_claim=VoiceOver audio playback;
+        //   detail=a question arriving during the 0.5 s delay cancels a pending handoff
         report.test("W187", "a later Prompt card cancels the pending handoff and a hidden HUD speaks neither question nor handoff") { expect in
             // Arrange: the turn ends one refresh before the question arrives.
             Session.busy(true)
@@ -195,7 +196,9 @@ extension ActingCheck {
         // Value: protects=issue 154, a replacement Prompt card arrives just before a user action
         //   fails_when=the button labels change before the Status bar or a delayed handoff interrupts the question
         //   seam=the three card actions, the HUD's clock and captured announcements
-        //   no_claim=pointer delivery or VoiceOver audio playback
+        //   no_claim=pointer delivery or VoiceOver audio playback;
+        //   detail=the hand button, parked strip and notification each pin a replacement Prompt card between ticks,
+        //   enable its answers, update the Status bar and announce only the new question
         report.test("W190", "opening a replacement Prompt card updates the Status bar and announces only the new question") { expect in
             // Park away from the pointer so hovering cannot hide a lost pin.
             let screen = (hud.panel.screen ?? NSScreen.main ?? NSScreen.screens[0]).frame
@@ -277,7 +280,8 @@ extension ActingCheck {
         //   the process);
         //   seam=a child of this process (sleep) stands for the step's process, its pid in bridge/acting as dw writes it;
         //   the press is the Stop button's own action (toggleStop); the menu is built as the menu bar item builds it;
-        //   no_claim=how quickly an IDE call ends, and the Bridge's handling of the stop
+        //   no_claim=how quickly an IDE call ends, and the Bridge's handling of the stop;
+        //   detail=a live child of `dw wait-user --then` keeps Stop on the Status bar after the turn ends
         report.test("W240", "Stop stays on the Status bar for a prepared step after the turn ends, says 停止中… after a press until the step's process is gone, and goes with that process") { expect in
             // Arrange: the step's process, a child that runs until it is ended, its pid in bridge/acting
             let acting = "\(bridgeDir)/acting"
@@ -348,7 +352,8 @@ extension ActingCheck {
         //   second, or the card rewrites status.txt;
         //   seam=ask.json written as dw ask writes it, then removed as the card is answered; the bar's line and the
         //   card's buttons; status.txt read back;
-        //   no_claim=dw writing the line (scripts/dw-check) and which sentence the rule picks (U370)
+        //   no_claim=dw writing the line (scripts/dw-check) and which sentence the rule picks (U370);
+        //   detail=a single refresh shows the new card's line and buttons together or restores `A` when the card closes
         report.test("W188", "a card's line replaces A and A returns when the card is gone, and the next card shows its own line and buttons, without rewriting status.txt") { expect in
             // Arrange
             writeStatus("A")
@@ -607,7 +612,8 @@ extension ActingCheck {
         //   changes, or the choice goes with the process;
         //   why_new=U505 has the rule's numbers alone, and no case reads a stored choice back;
         //   seam=the notch and the window over the sentence are handed to the HUD, since a display here has no notch;
-        //   the card's switch is pressed through accessibility; no_claim=which window that is (U371), the real pointer
+        //   the card's switch is pressed through accessibility; no_claim=which window that is (U371), the real pointer;
+        //   detail=The case hands over the notch and the window (`HUD.sentenceNotches`, `HUD.sentenceCover`)
         report.test("W301", "the settings card's switch gives a sentence outside the notch its gap back and takes it away at the next refresh, and the choice is kept") { expect in
             // Arrange: a notch above the bar, and a window over the sentence from its 210th point to its end
             // The sentence fits the two rows of the label and not two rows of 200 pt
@@ -711,7 +717,9 @@ extension ActingCheck {
         // Value: protects=issue 247: the slider makes a sentence's flash stronger at the next sentence, and Stop's red flash
         //   stays as it is;
         //   fails_when=the bar flashes at a fixed opacity, or the strength reaches the mode's flash;
-        //   seam=the animation on the bar; no_claim=the brightness on the display (measured in the VM's recordings)
+        //   seam=the animation on the bar; no_claim=the brightness on the display (measured in the VM's recordings);
+        //   detail=a new sentence flashes white at 28, 56 and 84 % with `bar.flashStrength` at 1, 2 and 3, and Stop's
+        //   red flash stays at 45 %
         report.test("W350", "a new sentence flashes at the chosen strength, and Stop flashes red as strong as ever") { expect in
             // Arrange
             defer {
@@ -736,7 +744,9 @@ extension ActingCheck {
         //   sees nothing with the flash switched off;
         //   fails_when=the slider flashes nothing, flashes at every step of a drag, leaves the value it stops at unshown,
         //   changes the sentence, or can be moved with bar.flash off;
-        //   seam=the slider's own action and the check's clock; no_claim=a real drag (the VM)
+        //   seam=the slider's own action and the check's clock; no_claim=a real drag (the VM);
+        //   detail=the slider of `bar.flashStrength` flashes the bar at its value, once in 0.5 s at most and once more
+        //   for the value it stops at
         report.test("W351", "moving the flash's slider flashes the bar at that strength, twice a second at most, and not at all with the flash off") { expect in
             // Arrange
             defer {

@@ -649,7 +649,9 @@ final class ActingCheck {
         //   pressing Stop shortcut or button again while bridge/stop is on, the turn still runs, and nothing
         //   acknowledged the first stop re-sends it with the same time in control.jsonl and stop-at (issue 83);
         //   fails_when=turnId or at is missing, shortcut ignores the second press, or button clears stop before ack;
-        //   no_claim=real Carbon hot key event dispatch (HUD.requestStop and HUD.toggleStop are invoked directly)
+        //   no_claim=real Carbon hot key event dispatch (HUD.requestStop and HUD.toggleStop are invoked directly);
+        //   detail=a stop the session has not acknowledged is sent again, with the `turnId` of
+        //   `bridge/state.json`, by the Stop shortcut and by the Stop button while the turn still runs
         var w70 = Expectation()
         func readControlRecords() -> [NSDictionary] {
             guard let text = try? String(contentsOfFile: controlPath, encoding: .utf8) else { return [] }

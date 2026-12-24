@@ -131,7 +131,9 @@ func noteRowTests(_ report: TestReport) {
     //   fails_when=the label joins the numbers otherwise or hides that nothing was read back;
     //   why_new=the line numbers were a part of the title the agent typed;
     //   seam=none, a pure function;
-    //   no_claim=dw's read-back (scripts/dw-check)
+    //   no_claim=dw's read-back (scripts/dw-check);
+    //   detail=the lines `dw note --code` marked: `L53-59`, `L53` for one line, with `未確認` when the IDE did not read
+    //   them back (`NoteRule.linesLabel`, `NoteRule.linesText`)
     report.test("U315", "the marked lines show as L53-59 or L53, with 未確認 when the IDE did not read them back") { expect in
         // Act
         let range = NoteRule.linesLabel(from: 53, to: 59)
@@ -153,7 +155,9 @@ func notePanelTests(_ report: TestReport) {
     //   lets the open Note vanish under its folded rows;
     //   why_new=the panel held one header;
     //   seam=none, a pure function;
-    //   no_claim=the placing beside the anchor (popupFrame, U50 to U64's rule)
+    //   no_claim=the placing beside the anchor (popupFrame, U50 to U64's rule);
+    //   detail=the panel's height: the open Note's page, 4 pt and 32 pt per row, under the cap of 62 % of the usable
+    //   height (at least 180)
     report.test("U311", "the Note panel is the open Note plus 32 pt per folded row, under the cap of 62 % of the screen") { expect in
         // Act: a page 200 pt high on a usable height of 1000 with one and with three rows; a long page; a low screen
         let one = NoteRule.panelHeight(content: 200, rows: 1, usableHeight: 1000)
@@ -350,7 +354,10 @@ func selectionBandTests(_ report: TestReport) {
     //   background counts as selection;
     //   why_new=each walkthrough read the band with a script of its own;
     //   seam=none, a pure function (dw hands it a capture through StatusHUD --selection-band);
-    //   no_claim=the colours of another theme than the one measured on 2026-12-14
+    //   no_claim=the colours of another theme than the one measured on 2026-12-14;
+    //   detail=where the IDE answers nothing, a selection's rectangle comes from the rows painted in its blue (blue 60
+    //   to 150, above red by 40 and green by 15, runs over 300 px), window pixels divided by the capture's scale plus
+    //   the window's origin, and the minimap's band does not widen it (`SelectionBandRule.rectangle`)
     report.test("U316", "a selection the IDE does not read back is found by its blue band, in screen points") { expect in
         // Arrange: a 2000 × 1200 px capture of a window 1000 pt wide at (50, 30); the band on rows 400 to 520, 200 to
         // 1600 px, and the minimap's part of it on rows 400 to 430 up to 1900 px

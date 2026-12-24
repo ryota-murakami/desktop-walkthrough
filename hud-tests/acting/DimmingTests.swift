@@ -59,7 +59,8 @@ extension ActingCheck {
         // Value: protects=issue 236: a card that names its place keeps that place lit and darkens the rest, over every app
         //   and under the card and the bar, and takes no click;
         //   fails_when=the card's anchor is not read, the layer lies over the card, or it swallows clicks;
-        //   seam=the shape and the window's own properties; no_claim=the colours on the display (the VM's captures)
+        //   seam=the shape and the window's own properties; no_claim=the colours on the display (the VM's captures);
+        //   detail=a card with `anchor` lights it with 4 pt around it and darkens the rest of the display
         report.test("W302", "a card with a place lights it and darkens the rest, below the card and without taking clicks") { expect in
             // Act
             dimCard("dim-1", target: lines)
@@ -247,7 +248,8 @@ extension ActingCheck {
         }
 
         // Value: protects=both settings outlive the HUD, and the slider changes the darkness at once;
-        //   fails_when=a setting is read once, or not stored; no_claim=the settings card's controls (W tests of the card)
+        //   fails_when=a setting is read once, or not stored; no_claim=the settings card's controls (W tests of the card);
+        //   detail=the darkness follows `explain.dimmingDepth` at once, and both settings are in `settings.json`
         report.test("W309", "the darkness follows its slider at once, and both settings are kept") { expect in
             // Arrange
             dimCard("dim-depth", target: lines)
@@ -455,7 +457,11 @@ extension ActingCheck {
         //   behind; and what the user does goes first: typing, a page they closed, an app they bring back;
         //   fails_when=the page stays behind, comes with Dimming off no more, comes over text being typed, comes again for the
         //   same card, opens a closed panel, goes behind the app a question was asked from, or activates the HUD;
-        //   seam=a window of the check's own as the app's; no_claim=another app's window and the text in it (the VM)
+        //   seam=a window of the check's own as the app's; no_claim=another app's window and the text in it (the VM);
+        //   detail=neither that nor the dark comes while the user types, but between two pages nothing waits, and 次へ
+        //   before the dark came brings none after it; not before the page's Space has been back for 1.5 s, not a
+        //   second time for the same card, though it stays over the app that gets the keyboard back after a question,
+        //   and never a page the user closed
         report.test("W332", "a reading card for a page brings the Explainer in front once, when the user's hands rest") { expect in
             // Arrange
             var idle = 0.3
@@ -523,7 +529,8 @@ extension ActingCheck {
 
         // Value: protects=dw learns when the agent has turned to an app since the page came, so that a card about the app
         //   does not bring the page over it; fails_when=--back, --hide or a demonstration leaves no file, a new page or --show
-        //   leaves it there, or what the user does with the panel takes it away; no_claim=what dw does with it (scripts/dw-check)
+        //   leaves it there, or what the user does with the panel takes it away; no_claim=what dw does with it (scripts/dw-check);
+        //   detail=the book button and a click in the page leave it
         report.test("W333", "explain/aside says that the agent turned to an app, until the page is shown again") { expect in
             // Arrange
             try? FileManager.default.removeItem(atPath: askPath)
@@ -550,7 +557,8 @@ extension ActingCheck {
 
         // Value: protects=no flash between two pages: 次へ, the next page and its card are one dark stretch;
         //   fails_when=the light goes with the card that was answered, or the page that came waits for its card;
-        //   seam=the opacity on the check's clock; no_claim=the display's frames (the VM's video)
+        //   seam=the opacity on the check's clock; no_claim=the display's frames (the VM's video);
+        //   detail=with no page to come it lights up after 1.5 s, and after Stop it stays lit
         report.test("W334", "from 次へ to the card for the next page the screen stays dark") { expect in
             // Arrange
             pageCard("page-8")

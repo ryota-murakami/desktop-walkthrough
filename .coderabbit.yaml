@@ -132,7 +132,8 @@ reviews:
 
     - path: 'hud-tests/**'
       instructions: |
-        Test IDs are how references/developing.md and failure messages name a test. `U` and `V`
+        Test IDs are how failure messages and references/incidents.md name a test, and
+        `scripts/hud-cases` lists them. `U` and `V`
         IDs must be unique in hud-tests/unit/, and `W` IDs unique within each suite in
         hud-tests/acting/ and hud-tests/preview/. Flag a reused ID.
         Suites that need the screen run in a macOS VM or in CI, never on the developer's desktop:

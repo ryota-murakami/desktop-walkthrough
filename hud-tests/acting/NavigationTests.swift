@@ -481,7 +481,8 @@ extension ActingCheck {
             publish(keyCastPath, "cmd+s\n")
             // Assert
             expect.equal(reach { self.labels(self.hud.keyCast.panel).contains("⌘S") }, true, "key display")
-            expect.equal(reach(within: 4) { !self.hud.keyCast.panel.isVisible }, true, "fades")
+            // That it leaves, not how soon: a busy runner took longer than 4 s (CI, 2026-12-24)
+            expect.equal(reach(within: 20) { !self.hud.keyCast.panel.isVisible }, true, "fades")
             settings.set("keycast.show", 0)
         }
     }

@@ -447,7 +447,8 @@ final class PreviewCheck {
         //   takes the link to be elsewhere than the page draws it, or the preview's page draws its first
         //   linked row elsewhere than the rules count with (each at the usual size and enlarged);
         //   no_claim=the pointer is the check's (the real one: the recording of D2); on a screen too low
-        //   for a preview beside the first paragraph the comparison of heights fails instead of passing unseen
+        //   for a preview beside the first paragraph the comparison of heights fails instead of passing unseen;
+        //   detail=the link and the first linked row are where their pages draw them, at 100 % and 150 %
         report.test("W1", "0.3 s after the pointer came to a code link its preview is on screen, clear of the explainer and level with the link") { expect in
             // Arrange: the pointer comes to the link to Board.tsx#L289-L307, in the first paragraph of page 1
             startOver()

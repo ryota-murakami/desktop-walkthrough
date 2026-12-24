@@ -368,7 +368,8 @@ extension ActingCheck {
         //   keeps the agent waiting), and after 30 s the Mirror's button carries the dot; opened again, the draft left for
         //   that long still holds nothing; fails_when=only a concealed Mirror counts as out of sight, and a closed one
         //   holds dw for 30 s with a notice about a box that is not on screen; no_claim=the Mirror's own close button (it
-        //   sets the same setting)
+        //   sets the same setting);
+        //   detail=only a concealed Mirror counts as out of sight (`updateTypingFlag`)
         var w116 = Expectation()
         boxKeyboard(true, window: window)
         w116.isTrue(reach { exists(typingPath) }, found: draftSeen(), expected: "typing while the box has the keyboard and a draft")

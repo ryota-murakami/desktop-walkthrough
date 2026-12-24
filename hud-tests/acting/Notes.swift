@@ -84,7 +84,10 @@ extension ActingCheck {
         //   own, or the rows come in another order;
         //   why_new=one Note at a time was the design;
         //   seam=kept/<id>.json and kept/<id>.html written as dw note --keep writes them, pages of the check's own;
-        //   no_claim=the look of the rows (the captures)
+        //   no_claim=the look of the rows (the captures);
+        //   detail=after two `dw note --keep` both Notes are in one panel: the second open, the first folded to its
+        //   header above it, the panel as high as the open page, 4 pt and two headers, and `kept/<id>-shown.json`
+        //   written
         report.test("W106", "after two dw note --keep both Notes are in one panel, the second open and the first folded above it") { expect in
             // Arrange
             keepNote("k1", seq: 1, title: "最初の質問", height: 100)
@@ -144,7 +147,9 @@ extension ActingCheck {
         //   drag of 3 pt opens the row;
         //   why_new=the header was a drag handle only;
         //   seam=the header's own mouseDown, mouseDragged and mouseUp with the pointer held (NoteRowHeader.pointer);
-        //   no_claim=a drag by the real pointer
+        //   no_claim=a drag by the real pointer;
+        //   detail=A trace in the VM showed the 3 pt move at release, then the unfinished fold moved the panel back
+        //   (issue 110)
         report.test("W108", "a press that moves under 3 pt opens the row, and one that moves 3 pt drags the panel instead") { expect in
             // Arrange
             let start = NSPoint(x: popup.panel.frame.minX + 100, y: popup.panel.frame.minY + 16)
@@ -253,7 +258,10 @@ extension ActingCheck {
         //   why_new=a Note showed its text alone;
         //   seam=explainer/note.html itself with the data dw note --step writes (three steps explained of five), loaded
         //   from note.html as the HUD loads it; presses are clicks made in the page; no library (the text shows as written);
-        //   no_claim=dw writing that data (scripts/dw-check), the rows' look (the screenshots), and a real pointer
+        //   no_claim=dw writing that data (scripts/dw-check), the rows' look (the screenshots), and a real pointer;
+        //   detail=the page's rules (which rows, the fold, the names as text) are held by
+        //   `packages/codepreview/src/note.spec.ts` in jsdom, `dw`'s side (the run in `explain/steps/`, its limits, `dw
+        //   wait-user --read --step`, `dw debug show`) by `scripts/dw-check`
         report.test("W117", "a Note of a run draws its Stepper, shows an earlier step at a press, and offers 理解した for the current step only") { expect in
             // Arrange: the reading marks on, which 理解した needs; the page as dw note --step writes it
             clearNotes()
@@ -336,7 +344,9 @@ extension ActingCheck {
 
         // Value: protects=issue 80: dw pause can tell whether the Note fits without scrolling;
         //   fails_when=a clipped Note says whole or a short Note says cut;
-        //   seam=the actual Note panel and receipt; no_claim=horizontal scrolling or folded steps
+        //   seam=the actual Note panel and receipt; no_claim=horizontal scrolling or folded steps;
+        //   detail=a short Note reports `whole: true` and one taller than its visible page reports `whole: false`, with
+        //   the open Note’s id
         report.test("W241", "the Note reports whether all its text fits vertically") { expect in
             // Arrange
             clearNotes()

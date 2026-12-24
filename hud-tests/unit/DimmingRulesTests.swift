@@ -58,7 +58,8 @@ func dimmingRuleTests(_ report: TestReport) {
     }
 
     // Value: protects=the screen is never dark while the agent works on it, after Stop, with the HUD hidden or the
-    //   setting off; fails_when=one of the four is not asked; no_claim=that the HUD asks on every tick (W302 on)
+    //   setting off; fails_when=one of the four is not asked; no_claim=that the HUD asks on every tick (W302 on);
+    //   detail=nothing is dark while the agent acts, after Stop, with the HUD hidden or with `explain.dimming` off
     report.test("U507", "nothing is dark while the agent acts, after Stop, with the HUD hidden or with the setting off") { expect in
         expect.equal(DimmingRule.isAllowed(settingOn: true, hudHidden: false, performing: false, stopped: false), true, "the user reads")
         expect.equal(DimmingRule.isAllowed(settingOn: false, hudHidden: false, performing: false, stopped: false), false, "setting off")

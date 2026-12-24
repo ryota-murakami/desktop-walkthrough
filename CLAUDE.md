@@ -71,6 +71,7 @@ scripts/check                                      # Static + unit + hooks + wor
 scripts/check --docs                               # The checks of the documents alone, about a second: what CI runs for a change of Markdown
 scripts/hud-unit                                   # Swift rule + offscreen render unit tests (no screen required)
 scripts/hud-unit --write-navigation                # Regenerate the Navigation tables of references/hud.md (U456 fails while they differ)
+scripts/hud-cases W41                              # What a test of the HUD protects; without an id all of them, --grep <words>, --free W acting for a new id
 scripts/dw-check --strict                          # Plumbing tests with stand-ins (0 unchecked required), its sections at the same time
 scripts/dw-check --only "<part of a heading>"      # Some of its sections, as they run
 scripts/dw-check --strict --shard 1/2              # The first of two shards of its sections, as a job of CI runs it
@@ -103,7 +104,7 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 - **The HUD builds for macOS 26 and draws for this Mac**: `hud_build` and the Handout renderer's build pass `-target arm64-apple-macos26.0`, and `scripts/check` and CI type-check `hud/*.swift` and `handout/*.swift` for it. Use macOS 26 APIs such as `NSGlassEffectView` directly. Draw for Dark Mode with Reduce motion and Increase contrast off; only `packages/handout` follows its readers' settings. The step "only this Mac: macOS 26 and Dark Mode only" of `scripts/check` fails on `#available(`, `#unavailable(`, `isOperatingSystemAtLeast` or a lookup of `NSGlassEffectView` by name, and on a read of Light Mode (with `NSApp.appearance = nil` and a `color-scheme` that names light, in CSS or a `<meta>`), Reduce motion or Increase contrast, comments included.
 - **TLA+ explain protocol**: changes to `scripts/dw` (`cmd_explain`, `explain_build`, `record_page`, `record_clear`, `hold_lock`, `release_lock`), `explainer/page.html` (`type: 'rendered'`), or `hud/Explainer.swift` (`case "rendered":`) must pass `.claude/skills/verify-dw-explain-protocol/check.sh` with `0 STALE`.
 - **Sections of `scripts/dw-check` and `scripts/handout-check`**: every case stands in a section (`if section "<heading>"; then … fi`), and a section uses no file, variable or function of another one: they run at the same time ("The sections of dw-check" in [references/developing.md](references/developing.md)).
-- **Unique test IDs**: keep `U`/`V` IDs unique in `hud-tests/unit/` and `W` IDs unique per suite in `hud-tests/acting/` and `hud-tests/preview/`.
+- **Unique test IDs**: take a new one from `scripts/hud-cases --free <letter> <suite>`; keep `U`/`V` IDs unique in `hud-tests/unit/` and `W` IDs unique per suite in `hud-tests/acting/` and `hud-tests/preview/`.
 
 ## Default Layout
 
@@ -134,7 +135,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/
 - **Terminology (canonical names)**: read [GLOSSARY.md](GLOSSARY.md) before naming HUD surfaces, states, or commands.
 - **What the user sees on the HUD (surfaces, bar states, Navigation, Spaces, layouts)**: read [references/hud.md](references/hud.md).
 - **Cutting or moving text of `SKILL.md` or `references/`**: read "Editing the manual" in [references/developing.md](references/developing.md).
-- **HUD/bridge/test development loop & test ID index**: read [references/developing.md](references/developing.md) before changing `hud/`, `hooks/`, `scripts/dw`, or `hud-tests/`.
+- **HUD/bridge/test development loop**: read [references/developing.md](references/developing.md) before changing `hud/`, `hooks/`, `scripts/dw`, or `hud-tests/`.
 - **Handout export contract & error codes**: read [references/handout.md](references/handout.md) and [fixtures/hud-golden/README.md](fixtures/hud-golden/README.md).
 - **`dw debug` (per-IDE setup, the rhythm of a Pause, values, Hold limit, error codes)**: read [references/debug.md](references/debug.md) before changing `packages/debug`, `fixtures/debug/` or `cmd_debug`.
 - **Explainer Markdown, code links, and `values` syntax**: read [references/explainer-markup.md](references/explainer-markup.md).

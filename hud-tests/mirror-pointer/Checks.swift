@@ -296,11 +296,15 @@ final class MirrorPointerCheck {
         //   event tap with Shift's or Command's flag alone leaves it in the system's state, and the click on the box then
         //   selects from the caret to the click, or leaves the HUD behind; fails_when=the fault is no longer reproduced
         //   (macOS no longer keeps such a flag), so P9 and P14 would prove nothing; no_claim=which program left a flag on
-        //   the reporter's Mac (agent-desktop 1.4.0's press does not: measured in CI on 2026-12-15, references/developing.md)
+        //   the reporter's Mac (agent-desktop 1.4.0's press does not: measured in CI on 2026-12-15, references/developing.md);
+        //   detail=a key posted at the HID event tap with a modifier's flag and no press or release of the modifier (as
+        //   agent-desktop 1.4.0 posts a mouse action with `--modifiers`)
         report.record("P8", "a key posted with a modifier's flag alone leaves the modifier set: the click selects (Shift) or leaves the HUD behind (Command)", p8)
         // Value: protects=issue 77: after the same keys `StatusHUD --release-modifiers` exits 0, starts no HUD
         //   and makes no state folder, clears the flag, and the click puts the caret and the key goes in;
-        //   fails_when=the release does not take, or the program starts a HUD; no_claim=dw's own call (scripts/dw-check)
+        //   fails_when=the release does not take, or the program starts a HUD; no_claim=dw's own call (scripts/dw-check);
+        //   detail=after the same chords `StatusHUD --release-modifiers` exits 0 within 5 s, makes no state folder
+        //   under its home, clears the flag, and the click puts the caret and the key goes in
         report.record("P9", "after the same keys StatusHUD --release-modifiers clears the modifier without a HUD or a state folder, and the click works", p9)
     }
 
@@ -331,7 +335,10 @@ final class MirrorPointerCheck {
         //   running HUD releases it once it stayed for a second, and the next click on the box puts the caret and the
         //   key goes in, with nothing run by hand or by dw; fails_when=the HUD does not look (the flag stays until some
         //   dw command), or releases at the first look; no_claim=a HUD that is not running, and Sticky Keys (the watch
-        //   is off then)
+        //   is off then);
+        //   detail=with Shift left set the same way and nothing else done, the running HUD releases it within 3 s (its
+        //   watch, after the flag stayed for a second), writes the line into its log, and the click puts the caret and
+        //   the key goes in; `HUD.healStuckModifiers`
         var p14 = Expectation()
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()
@@ -663,7 +670,9 @@ final class MirrorPointerCheck {
         // Value: protects=issue 77, its fourth acceptance criterion, on the real page: a draft left in a box without the
         //   keyboard (another app came to the front) holds `typing` for 30 s with the bar's notice, then lets the agent
         //   go and marks the Mirror's button; a click back in the box gives it the keyboard and takes the mark away;
-        //   fails_when=the box's own keyboard and text no longer reach the rule; no_claim=the 30 s exactly (U168)
+        //   fails_when=the box's own keyboard and text no longer reach the rule; no_claim=the 30 s exactly (U168);
+        //   detail=a draft left when TextEdit comes to the front keeps `typing` with the bar's notice; 31 s later on
+        //   the HUD's clock (moved ahead by the check) `typing` goes and the Mirror's button has its dot
         var p12 = Expectation()
         leaveDraft(caret: draftText.count, focused: true)
         other.bringToFront()

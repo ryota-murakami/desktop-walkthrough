@@ -277,7 +277,8 @@ func readingCardTests(_ report: TestReport) {
     // Value: protects=issue 65: "read" as the string "true", as null, or no "read" at all makes no reading card, as jq's
     //   .read == true says in dw wait-user --wait;
     //   fails_when=isReadingCard reads the words of a string, or takes null or a missing key for true;
-    //   no_claim=that a writer emits a string or null (cmd_ask writes true or no key)
+    //   no_claim=that a writer emits a string or null (cmd_ask writes true or no key);
+    //   detail=a card whose `ask.json` says `"read": "true"` or `null`, or has no `"read"`, is not a reading card
     report.test("U273", "a card whose ask.json says \"read\": \"true\" or null, or has no \"read\", is not a reading card") { expect in
         // Arrange
         let text = askJSON(#"{"id":"r-5","read":"true","text":"解説 2 を読んでください"}"#)
@@ -937,7 +938,8 @@ func askWaiterTests(_ report: TestReport) {
     // Value: protects=issue 83, only the current answer may replace its status on the bar
     //   fails_when=an older answer overwrites a typed Prompt or another card with the same label
     //   seam=the input id the HUD checks before updating the bar
-    //   no_claim=the file handoff to dw
+    //   no_claim=the file handoff to dw;
+    //   detail=a late answer may change the Status bar only while its card id still owns the line
     report.test("U443", "an older answer that settles leaves a newer Prompt's not-sent line") { expect in
         // Arrange
         let answer = AskNotificationRule.InputID.answer("card")
@@ -1202,7 +1204,8 @@ func barFlashStrengthTests(_ report: TestReport) {
 
     // Value: protects=a drag shows single flashes, two a second at most, and the value it ends on is always shown;
     //   fails_when=every step of the slider flashes, or the last value waits for another change;
-    //   no_claim=the clock behind it (W351)
+    //   no_claim=the clock behind it (W351);
+    //   detail=a new sentence's flash takes the place of one that waits, and Stop's goes before it (`FlashSample`)
     report.test("U585", "a drag of the flash's slider flashes at once, then every half second, and once more for the value it stops at") { expect in
         var sample = FlashSample()
         var flashes: [Double] = []

@@ -104,7 +104,9 @@ func modifierReleaseTests(_ report: TestReport) {
     //   that is due; the count starts over once the modifier is no longer set, and a modifier whose key is down never counts;
     //   fails_when=a flag seen once is released at that look (it could cut another program's chord), one modifier's
     //   time counts for another, a stuck flag is never released, or a held key is;
-    //   no_claim=the posting, and that the HUD looks at every refresh (P14 of the Mirror's pointer check)
+    //   no_claim=the posting, and that the HUD looks at every refresh (P14 of the Mirror's pointer check);
+    //   detail=while the watch rests for 60 s after a release that did not take, nothing is timed, so a modifier set
+    //   again after the rest waits its whole second (`ModifierReleaseRule.watch`)
     report.test("U318", "the HUD's watch releases a modifier set with no key down once it stayed so for a second, each modifier by its own time, and never a held one") { expect in
         // Arrange
         func said(_ look: (since: [ChordModifier: TimeInterval], release: [ChordModifier])) -> String {

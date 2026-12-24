@@ -13,8 +13,8 @@
 # (207 to 267 s with the build, measured there on 2026-12-17, with 145 cases) and the screen border for part of that
 # time; towards the end come thirty-four short launches of a HUD of its own (the first-launch cases), a bar for about
 # a second each. It never touches the HUD the user is watching: its state folder is a scratch one, it registers no
-# system-wide shortcut and it says nothing to VoiceOver. references/developing.md, "Checks for the acting UI" and "Checks for the layouts", says what each
-# id covers and what each S and N asks of whoever reads it.
+# system-wide shortcut and it says nothing to VoiceOver. scripts/hud-cases <id>
+# says what a case covers, and references/developing.md, "Checks for the acting UI", what each S and N asks of whoever reads it.
 #
 # Usage: scripts/hud-acting-check [--no-screen] [--keep] [--phase navigation | --part 1/2 | --part 2/2]
 #          --phase navigation   run just the Navigation checks, in their own HUD

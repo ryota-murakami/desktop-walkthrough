@@ -9,7 +9,8 @@ import Foundation
 func mirrorFocusRuleTests(_ report: TestReport) {
     // Value: protects=issue 28: pressing Stop when unconcealed opens the Mirror and focuses the Input box;
     //   fails_when=stopPlan leaves openMirror or focusInput false;
-    //   no_claim=AppKit window ordering (covered by W60 to W63 in hud-acting-check)
+    //   no_claim=AppKit window ordering (covered by W60 to W63 in hud-acting-check);
+    //   detail=a stop and a stop sent again open and focus, a resume does neither, and an ignored press asks nothing
     report.test("U160", "pressing Stop when unconcealed opens the Mirror and requests Input box focus") { expect in
         // Arrange
         let wasStopped = false
@@ -53,7 +54,11 @@ func mirrorFocusRuleTests(_ report: TestReport) {
 
     // Value: protects=issue 28: focus is allowed only when mirror.visible is on and no concealment guard holds;
     //   fails_when=a closed or concealed Mirror passes canFocus;
-    //   no_claim=AppKit window alpha state
+    //   no_claim=AppKit window alpha state;
+    //   detail=An Input box that already has the keyboard stays visible over the chat and during a click request until
+    //   the HUD is hidden (`MirrorFocusRule.isConcealed`); The three cases that followed it (U164, U165, U166) held a
+    //   focus queued until the Mirror's page was ready; they went with that queue when the Input box became the HUD's
+    //   own (issue 98)
     report.test("U163", "MirrorFocusRule.canFocus allows focus only when Mirror is visible and unconcealed") { expect in
         // Arrange & Act
         let visibleClear = MirrorFocusRule.canFocus(mirrorVisible: true, hudHidden: false, mirrorSuspended: false, claudeInFront: false)
@@ -112,7 +117,9 @@ func mirrorDraftHoldTests(_ report: TestReport) {
     // Value: protects=issue 77: a draft the user left in a box without the keyboard holds the agent back for 30 s, then
     //   lets it go on and marks the Mirror's button instead, so a draft nobody can see no longer stops dw for good;
     //   fails_when=the limit moves off 30 s, a draft left over it still raises typing, or a box with nothing in it holds;
-    //   no_claim=when the count starts (U300) and the HUD's own clock (W100)
+    //   no_claim=when the count starts (U300) and the HUD's own clock (W100);
+    //   detail=a draft that lost the keyboard keeps the agent waiting for 30 s (29.9 s yes, 30 s no), then lets it go
+    //   and marks the Mirror's button
     report.test("U168", "a draft that lost the keyboard keeps the agent waiting for 30 s, then lets it go and marks the Mirror's button") { expect in
         // Arrange
         let times: [TimeInterval] = [0, 29.9, 30, 300]

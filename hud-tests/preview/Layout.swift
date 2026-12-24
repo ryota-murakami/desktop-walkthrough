@@ -15,7 +15,10 @@ extension PreviewCheck {
         //   seam=the layout is chosen through the setting's action, as the Layout row chooses it; the drag is the
         //   window's origin set, which reaches the same delegate call as a drag (as in W15), with no button held;
         //   no_claim=a drag the pointer still holds (the preview follows it over the bar and drops under it when it is
-        //   let go: only the real pointer shows that); a display with a 38 pt menu bar (the VM's is 24)
+        //   let go: only the real pointer shows that); a display with a 38 pt menu bar (the VM's is 24);
+        //   detail=under a Status bar in Default Layout a preview of a link at the top of the Explainer has its upper
+        //   edge at or under the bar's lower edge, and a pinned preview moved 100 pt over it comes to rest at the bar's
+        //   lower edge (`HUD.usableFrame`, `CodePreviews.keepHeadersInSight`)
         report.test("W43", "under a Status bar in Default Layout a preview of a link at the top of the Explainer lies under the bar, and a pinned one dragged up comes to rest there") { expect in
             // Arrange: the layout chosen, page 2 at its top
             startOver()

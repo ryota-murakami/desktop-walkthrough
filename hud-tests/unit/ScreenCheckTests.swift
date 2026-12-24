@@ -48,7 +48,9 @@ func screenCheckTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 244: dw act finds the Explainer, which no window list of dw holds, by the HUD's process and the
-    //   frame it asked for; fails_when=another app's window there is taken for it, or an odd target reads as a window
+    //   frame it asked for; fails_when=another app's window there is taken for it, or an odd target reads as a window;
+    //   detail=`--windows-over` finds a window by its id, or the Explainer by the HUD's process and its frame within 2
+    //   pt (`windowNumber`)
     report.test("U573", "a window is named by its id, or by its process and frame within 2 pt") { expect in
         // Arrange
         let explainer = ListedWindow(number: 30, pid: 500, app: "StatusHUD", layer: 0, frame: CGRect(x: 864, y: 60, width: 864, height: 1040))
@@ -63,7 +65,9 @@ func screenCheckTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 244: the way to a window on another desktop opens the window meant or none;
-    //   fails_when=a part of a title is enough, or the first of two windows with one title is taken; no_claim=the menu itself
+    //   fails_when=a part of a title is enough, or the first of two windows with one title is taken; no_claim=the menu itself;
+    //   detail=`--show-window` chooses the item of the Window menu with the window's whole title, and none when two
+    //   have it (`windowMenuItem`)
     report.test("U574", "the item of the Window menu is the one with the window's whole title, and none when two have it") { expect in
         // Arrange
         let items = ["Minimize", "Bring All to Front", "", "Acme Shop", "Acme Shop – Orders", "Inbox", "Inbox"]

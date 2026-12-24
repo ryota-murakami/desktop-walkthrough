@@ -151,7 +151,8 @@ extension ActingCheck {
         spin(0.3)
 
         // Value: protects=質問 and Esc during a running turn (#96); fails_when=the button wakes the session
-        // or Esc stops the turn; no_claim=an OS focus transition (the activation closure records calls)
+        // or Esc stops the turn; no_claim=an OS focus transition (the activation closure records calls);
+        //   detail=質問 on a reading card focuses the Input box and Esc gives the keyboard back
         report.test("W208", "質問 leaves the wait open and Esc returns from the empty Input box without stopping") { expect in
             let before = mirrorActivations
             let control = mtime(controlPath)
@@ -288,7 +289,9 @@ extension ActingCheck {
         let prompts = ["並べ替えのやり方は？", "/tmp/grid.png", "この画像を Issue に登録して /tmp/gold.png"]
         var items: [[String: Any]] = []
         // Value: protects=in-flight local sends (#99, #128); fails_when=three Prompts need the next
-        // Bridge poll or are lost on redraw; no_claim=the real model (scripts/delivery-live-check)
+        // Bridge poll or are lost on redraw; no_claim=the real model (scripts/delivery-live-check);
+        //   detail=three sends during a tool call each appear before the Bridge publishes them and survive the next
+        //   Transcript redraw
         report.test("W209", "each Prompt appears before the Bridge publishes it and survives a tool redraw") { expect in
             expect.equal(ready, true, "the committed Mirror page is ready")
             expect.equal(web.webView.isHidden, false, "the page is visible before the first Transcript")

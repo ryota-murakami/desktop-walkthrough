@@ -15,7 +15,8 @@ extension ActingCheck {
 
         // Value: protects=issue 98, pasting a screenshot inserts just its path as one edit
         //   fails_when=the picture disappears, the path is wrong, or undo takes the earlier text too
-        //   no_claim=the system clipboard or a physical Command-V
+        //   no_claim=the system clipboard or a physical Command-V;
+        //   detail=paste a PNG, accept files dropped as URLs and undo each insertion in one step
         report.test("W160", "a pasted PNG puts its saved path at the caret and one undo restores the Draft") { expect in
             // Arrange
             boxText("左右")
