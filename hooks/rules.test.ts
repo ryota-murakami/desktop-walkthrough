@@ -437,6 +437,7 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
     `cat > two.txt ${script}\nmv *.txt one.sh; bash one.sh > out`,
     `cat > two.txt ${script}\ncp two.{txt,bak} d; bash d/other > out`,
     `cat > d/one.md ${script}\ncat > run.sh <<'E'\nfor f in d/*; do bash "$f"; done\nE\nbash run.sh > out`,
+    `cat > d/one.md ${script}\ncat > run.sh <<'E'\nls d | xargs -I{} bash d/{}\nE\nbash run.sh > out`,
     `cat > d/one.md ${script}\nbash <<'E' > out\nfor f in d/*; do bash "$f"; done\nE`,
     `cat > a.md <<'A'\nsource b.md\nA\ncat > b.md ${script}\nbash a.md > out`,
     `cat > part1.txt ${script}\nbash -c "cat part* > all; bash all" > out`,
