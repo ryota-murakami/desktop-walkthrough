@@ -8630,7 +8630,7 @@ else
 fi
 
 # Value (the review of issue 262): protects=issue 262: a picture that comes after the walkthrough's end is not kept: dw end
-#   ran while dw shot was still capturing; and a picture that cannot be removed is not passed over: dw end says where it
+#   ran while dw shot was still capturing, or the next start did; and a picture that cannot be removed is not passed over: dw end says where it
 #   lies and ends with 1, and the next start says so and goes on;
 #   fails_when=dw shot makes shots/ again after dw end took it away, or dw end reports success with a picture left;
 #   why_new=the case above ends the walkthrough between two commands; seam=shot_stand_ins with a capture that ends the
@@ -8641,6 +8641,12 @@ shot_after_the_end() {
   screencapture() { : > "${*: -1}"; echo picture > "${*: -1}"; cmd_end > /dev/null 2>&1; mkdir -p "$(dirname "${*: -1}")"; echo picture > "${*: -1}"; }
   cmd_shot w-1928
 }
+# The walkthrough before was not ended, and the next one starts while a picture of it is taken
+shot_over_a_start() {
+  mkdir -p "$BRIDGE" && echo 1-2-3 > "$BRIDGE/watch.gen"
+  screencapture() { ( cmd_start --name next ) > /dev/null 2>&1; mkdir -p "$(dirname "${*: -1}")"; echo picture > "${*: -1}"; }
+  cmd_shot w-1928
+}
 DW_HOME="$scratch/shot-late" DW_CONFIG="$scratch/shots-config" in_dw_with_trap start_stand_ins shot_stand_ins shot_after_the_end
 shot_late="$code $([ -e "$scratch/shot-late/shots" ] && echo there || echo gone) $(grep -c 'the walkthrough ended meanwhile' <<< "$out")"
 shot_that_stays() {
@@ -8648,17 +8654,20 @@ shot_that_stays() {
   mkdir -p "$DW_HOME/shots/one" && : > "$DW_HOME/shots/one/window.png" && chflags uchg "$DW_HOME/shots/one/window.png"
   cmd_end 2>&1 | grep -c "cannot remove $DW_HOME/shots, which holds pictures"
   cmd_end > /dev/null 2>&1; ended=$?
-  cmd_start --name stays 2>&1 | grep -c "cannot remove $DW_HOME/shots, which holds pictures"
+  cmd_start --name stays > "$DW_HOME/started" 2>&1
+  echo "$? $(grep -c "cannot remove $DW_HOME/shots, which holds pictures" "$DW_HOME/started") $(basename "$(record_dir)")"
   chflags nouchg "$DW_HOME/shots/one/window.png"
   cmd_end > /dev/null 2>&1
   echo "$ended $? $([ -e "$DW_HOME/shots" ] && echo there || echo gone)"
 }
+DW_HOME="$scratch/shot-over" DW_CONFIG="$scratch/shots-over-config" in_dw_with_trap start_stand_ins shot_stand_ins shot_over_a_start
+shot_late="$shot_late, over a start $code $([ -e "$scratch/shot-over/shots" ] && echo there || echo gone)"
 DW_HOME="$scratch/shot-none" in_dw_with_trap shot_stand_ins cmd_shot w-1928
 shot_late="$shot_late, outside $code $([ -e "$scratch/shot-none/shots" ] && echo there || echo gone) $(grep -c 'no walkthrough runs' <<< "$out")"
 DW_HOME="$scratch/shot-stays" DW_CONFIG="$scratch/shots-config" in_dw start_stand_ins shot_that_stays
 # Assert
-if [ "$shot_late" = "1 gone 1, outside 1 gone 1" ] && [ "$out" = "1
-1
+if [ "$shot_late" = "1 gone 1, over a start 1 gone, outside 1 gone 1" ] && [ "$out" = "1
+0 1 stays
 1 0 gone" ]; then
   pass "no picture is kept that comes after dw end or outside a walkthrough, and one that cannot be removed is said, by dw end with 1"
 else

@@ -10055,8 +10055,6 @@ cmd_start() {
   # process started with it open would hold it for good)
   release_lock 7
   rm -f "$DW_HOME/activity-action" "$DW_HOME/activity-narration" "$DW_HOME/keycast"
-  # Those of a walkthrough that did not come to its dw end. One that stays is said, and holds up no start
-  shots_clear || true
   # A walkthrough closed from the HUD's settings left its session open: end it before the new one
   end_ad_session
   # 6>&-: agent-desktop starts a process for the session that outlives this command. With the bridge lock's
@@ -10087,6 +10085,9 @@ cmd_start() {
   rm -f "$BRIDGE/state.json" "$BRIDGE/ack" "$BRIDGE/tool-running" \
     "$BRIDGE/inbox-failed.json" "$BRIDGE"/inbox.cursor.*.json "$BRIDGE"/control.cursor.*.json "$BRIDGE"/lift.cursor.*.json
   printf '%s\n' "$watch_gen" > "$BRIDGE/watch.gen"
+  # The pictures of a walkthrough that did not come to its dw end. After the new generation, which a dw shot under way
+  # looks at before it keeps its picture. One that stays is said, and holds up no start
+  shots_clear || true
   # Written under another name and renamed into place: a reader (another session's --then, the Bridge) never finds the
   # owner empty (issue 185). An owner that cannot be put in place ends the start: the earlier owner beside the new
   # watch.gen would let that session's Bridge take this walkthrough
