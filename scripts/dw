@@ -4082,8 +4082,10 @@ cmd_shot() (
   window=$(shot_window "$id") || die "$id is not on screen"
   umask 077
   # The subshell's EXIT trap can run after local variables go out of scope in Bash 3.2.
-  # The picture stays while the walkthrough runs: the agent looks at it again and dw click-xy --shot measures on it
+  # The picture stays while the walkthrough runs: the agent looks at it again and dw click-xy --shot measures on it,
+  # and goes with its end, so none is taken outside one
   generation=$(read_trimmed "$BRIDGE/watch.gen" 2>/dev/null)
+  [ -n "$generation" ] || die "no walkthrough runs: nobody would take the picture of $id away again"
   mkdir -p "$DW_HOME/shots" && shot_dir=$(mktemp -d "$DW_HOME/shots/XXXXXXXX") || die "cannot make the shot folder"
   png="$shot_dir/window.png"
   # Only the parent shell records dw.out. This subshell owns just the temporary files.
@@ -7984,12 +7986,10 @@ code_rect_same() {
 
 # The rectangle of the selection's blue band in a capture of the window, for an IDE that answers nothing
 code_band() {
-  local png bounds rect
-  png=$(mktemp "${TMPDIR:-/tmp}/dw-code.XXXXXX") || return 1
+  local png="$CODE_SCRATCH/window.png" bounds rect
   bounds=$(code_window "$CODE_WID" | jq -r '.bounds | "\(.x) \(.y) \(.width)"')
   # shellcheck disable=SC2086
-  screencapture -x -o -l "${CODE_WID#w-}" "$png.png" 2>/dev/null && rect=$("$1" --selection-band "$png.png" $bounds 2>/dev/null)
-  rm -f "$png" "$png.png"
+  screencapture -x -o -l "${CODE_WID#w-}" "$png" 2>/dev/null && rect=$("$1" --selection-band "$png" $bounds 2>/dev/null)
   [ -n "${rect:-}" ] && printf '%s' "$rect"
 }
 
@@ -8025,7 +8025,7 @@ code_focus_out() {
 # window in front (their keyboard is not taken from them), and says on standard error what the agent has to tell the user
 code_abandoned() {
   local status=$?
-  rm -f "${CODE_WANT:-}"
+  [ -z "${CODE_SCRATCH:-}" ] || rm -rf "$CODE_SCRATCH"
   [ -n "${CODE_KEYS_OUT:-}" ] || return 0
   CODE_KEYS_OUT=""
   if [ "$status" != 75 ] && [ "$status" != 130 ] && ! stop_on && [ ! -f "$DW_HOME/typing" ] && is_focused "$CODE_WID" \
@@ -8065,9 +8065,10 @@ code_mark() {
   local hud i n answer state want rect first second gave tries status
   hud=$(hud_binary) || die "the HUD's program could not be built: dw code reads the selection back with it"
   code_open
-  # Global, as Bash 3.2 can run the EXIT trap after the locals are gone. From here on every way out takes the lines away
-  CODE_WANT=$(mktemp "${TMPDIR:-/tmp}/dw-code-lines.XXXXXX") || die "no scratch file could be made (mktemp failed: is the disk full?)"
-  want="$CODE_WANT"
+  # For the lines, and for the picture of the IDE's window that code_band takes. Global, as Bash 3.2 can run the EXIT trap
+  # after the locals are gone. From here on every way out takes it away
+  CODE_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/dw-code.XXXXXX") || die "no scratch folder could be made (mktemp failed: is the disk full?)"
+  want="$CODE_SCRATCH/lines"
   trap code_abandoned EXIT
   # A subshell that a signal ends runs no EXIT trap in Bash 3.2
   trap 'exit 129' HUP
@@ -8152,7 +8153,7 @@ code_mark() {
     CODE_KEYS_OUT=""
     rect=$(code_band "$hud"); sleep 0.6; gave=$(code_band "$hud")
   fi
-  rm -f "$want"
+  rm -rf "$CODE_SCRATCH"
   [ -n "$rect" ] && [ -n "$gave" ] || die "the selection's rectangle could not be read in $CODE_WID (the IDE did not answer, and no selection's blue was found in a capture of the window)"
   code_rect_same "$rect" "$gave" || die "the selection's rectangle moved between two readings ($rect, then $gave): a tool window that opened shifted the editor; run the command again"
   [ "$(shasum -a 256 "$CODE_FILE" | cut -d' ' -f1)" = "$CODE_HASH" ] || die "$CODE_FILE changed while dw code ran: look at it in the IDE (Edit → Undo) before you go on"

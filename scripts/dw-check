@@ -8417,6 +8417,8 @@ if [ -f "$(dirname "$0")/type-on-hit" ]; then touch "$(dirname "$0")/typing"; fi
 echo B4
 HIT
 chmod +x "$shot_home/shot_hit"
+# A walkthrough runs: its generation is on file
+mkdir -p "$shot_home/bridge" && echo 1-2-3 > "$shot_home/bridge/watch.gen"
 DW_HOME="$shot_home" in_dw_with_trap shot_stand_ins cmd_shot w-1928
 shot_png="$out"
 # Check before a later click can clear a leaked suspension.
@@ -8651,12 +8653,14 @@ shot_that_stays() {
   cmd_end > /dev/null 2>&1
   echo "$ended $? $([ -e "$DW_HOME/shots" ] && echo there || echo gone)"
 }
+DW_HOME="$scratch/shot-none" in_dw_with_trap shot_stand_ins cmd_shot w-1928
+shot_late="$shot_late, outside $code $([ -e "$scratch/shot-none/shots" ] && echo there || echo gone) $(grep -c 'no walkthrough runs' <<< "$out")"
 DW_HOME="$scratch/shot-stays" DW_CONFIG="$scratch/shots-config" in_dw start_stand_ins shot_that_stays
 # Assert
-if [ "$shot_late" = "1 gone 1" ] && [ "$out" = "1
+if [ "$shot_late" = "1 gone 1, outside 1 gone 1" ] && [ "$out" = "1
 1
 1 0 gone" ]; then
-  pass "a picture that comes after dw end is not kept, and one that cannot be removed is said, by dw end with 1"
+  pass "no picture is kept that comes after dw end or outside a walkthrough, and one that cannot be removed is said, by dw end with 1"
 else
   fail "a picture after dw end: '$shot_late'; one that stays: '$out'"
 fi
@@ -18882,7 +18886,11 @@ code_stand_ins() {
     return 0
   }
   hud_binary() { printf '%s' "$DW_CHECK_IDE/StatusHUD"; }
-  screencapture() { : > "${*: -1}"; }
+  # The picture is taken when the IDE answered nothing to the keys (code_band), two shells below the command's
+  screencapture() {
+    echo picture > "${*: -1}"
+    [ ! -e "$DW_CHECK_IDE/end-at-picture" ] || { local here; here=$(exec sh -c 'echo $PPID'); kill -TERM "$(ps -o ppid= -p "$here" | tr -d ' ')" "$here"; sleep 0.2; }
+  }
   debug_run() { printf '%s\n' "$*" >> "$DW_CHECK_IDE/mcp"; echo tool > "$DW_CHECK_IDE/focus"; }
   # dw code starts no program after a key: agent-desktop's press leaves no modifier set
   release_modifiers() { echo released >> "$DW_CHECK_IDE/releases"; }
@@ -18983,7 +18991,8 @@ else
 fi
 
 # Value: protects=issue 262: the lines dw code compares the selection with do not stay on the disk, however it ends: before
-#   the first key and after it, by typing, by Stop, by another window that comes to the front, and by a signal; what it says
+#   the first key and after it, by typing, by Stop, by another window that comes to the front, and by a signal, nor does the picture of the IDE's window that it takes when the
+#   IDE answered nothing; what it says
 #   of the lines it left selected is as before;
 #   fails_when=a way out forgets the file (40 lay in the temporary folder on 2026-12-24), or the trap that takes it away
 #   replaces the one that moves the keyboard out of the editor;
@@ -18999,16 +19008,20 @@ code_ends_early() {
   cmd_code "$rule:3-5" --in w-21
 }
 code_ways=""
-for code_way in "before typing" "before stop" "after typing" "after stop" "after window" "after term"; do
+for code_way in "before typing" "before stop" "after typing" "after stop" "after window" "after term" "picture term"; do
   code_how="${code_way#* }"
-  if [ "${code_way% *}" = before ]; then code_fresh w-21 search-field; else code_fresh w-21 "ends-at-2-$code_how"; fi
-  rm -f "$DW_HOME/bridge/stop"
+  rm -f "$DW_HOME/bridge/stop" "$ide/end-at-picture"
+  case "${code_way% *}" in
+    before) code_fresh w-21 search-field ;;
+    after) code_fresh w-21 "ends-at-2-$code_how" ;;
+    picture) code_fresh w-21 silent; touch "$ide/end-at-picture" ;;
+  esac
   in_dw_with_trap code_stand_ins code_ends_early "${code_way% *}"
-  code_ways="$code_ways$code_way: $code $(find "$TMPDIR" -name 'dw-code-lines.*' | grep -c .) $(grep -c 'dw code ended before it was done' <<< "$out")|"
+  code_ways="$code_ways$code_way: $code $(find "$TMPDIR" -name 'dw-code.*' | grep -c .) $(grep -c 'dw code ended before it was done' <<< "$out")|"
 done
-rm -f "$DW_HOME/bridge/stop" "$DW_HOME/typing"
+rm -f "$DW_HOME/bridge/stop" "$DW_HOME/typing" "$ide/end-at-picture"
 # Assert: the status, the files left, and the word about the selected lines
-if [ "$code_ways" = "before typing: 75 0 0|before stop: 130 0 0|after typing: 75 0 1|after stop: 130 0 1|after window: 1 0 1|after term: 143 0 1|" ]; then
+if [ "$code_ways" = "before typing: 75 0 0|before stop: 130 0 0|after typing: 75 0 1|after stop: 130 0 1|after window: 1 0 1|after term: 143 0 1|picture term: 143 0 0|" ]; then
   pass "dw code leaves none of the user's lines on the disk, whatever ends it, and says what it left selected"
 else
   fail "dw code ended early, as '<when> <how>: <status> <files left> <said>': $code_ways"
