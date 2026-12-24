@@ -775,9 +775,7 @@ function heredocAt(
     } else if (ch === "'" || ch === '"') {
       const close = command.indexOf(ch, at + 1)
       if (close === -1) return undefined
-      const quoted = command.slice(at + 1, close)
-      // In double quotes the shell takes the backslash off before these four
-      delimiter += ch === '"' ? quoted.replace(/\\([$`"\\])/g, '$1') : quoted
+      delimiter += command.slice(at + 1, close)
       literal = true
       at = close + 1
     } else if (ch === '\\' && at + 1 < command.length) {
@@ -1392,8 +1390,7 @@ function redirectionTargets(tokens: Word[]): string[] {
   const targets: string[] = []
   tokens.forEach((token, at) => {
     if (!token.redirect || /^[0-9]*<(?:<<|<-?)?[^<>]*$/.test(token.value)) return
-    // zsh's `>! file` writes as `>| file` does
-    const operator = /^(?:[0-9]*|&)(?:>>?|<>)[|!]?/.exec(token.value)
+    const operator = /^(?:[0-9]*|&)>>?\|?/.exec(token.value)
     const joined = operator ? token.value.slice(operator[0].length) : undefined
     // `> file`: the operator stands alone, and the next word is its target
     if (joined === '' || joined === '&') targets.push(joined + (tokens[at + 1]?.value ?? ''))

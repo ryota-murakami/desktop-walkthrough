@@ -322,6 +322,10 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
 /** A text that names a start and an action, as a note about this plugin does, with a line of its own for each. */
 const PROSE = 'dw go demo\n$DW press Return\n'
 
+/** The same calls with the action written as `dw press` too: a program in a variable makes the check careful by itself. */
+const inBothSpellings = (calls: string[]) =>
+  calls.flatMap((call) => [call, call.replaceAll('$DW press', 'dw press')])
+
 /** What the three questions of the Bridge answer about a call: it starts a walkthrough, it acts, it waits for the user's typing. */
 const answersOf = (command: string) => [
   startsAWalkthrough(command),
@@ -370,6 +374,8 @@ test('a here-document that a shell may run still starts and acts', () => {
     `cat <<EOF\n$(dw go demo)\n$($DW press Return)\nEOF`,
     // The file's name stands in a variable
     `cat > "$F" <<'EOF'\n${PROSE}EOF\nbash "$F"`,
+    `F=a; cat > "$F.md" <<'EOF'\n${PROSE}EOF\nbash a.md > out.txt`,
+    `F=a.md; cat > a.md <<'EOF'\n${PROSE}EOF\n"$SHELL" "$F"`,
     `F=a.sh; cat > "$F" <<'EOF'\n${PROSE}EOF\nbash a.sh > out.txt`,
     `cat > /tmp/x/a.sh <<'EOF'\n${PROSE}EOF\nfor f in /tmp/x/*; do bash "$f"; done`,
     // Two files, of which one is run; and a file that another file of the call runs
@@ -389,9 +395,9 @@ test('a here-document that a shell may run still starts and acts', () => {
     `"$RUN" <<'EOF'\n${PROSE}EOF`,
   ]
   // Act
-  const answers = calls.map(answersOf)
+  const passed = inBothSpellings(calls).filter((command) => answersOf(command).includes(false))
   // Assert
-  expect(answers).toEqual(calls.map(() => [true, true, true]))
+  expect(passed).toEqual([])
 })
 
 // Value: protects=issue 101 and issue 265: the ways an ordinary shell line runs a file or a text without its name standing
@@ -458,7 +464,7 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
     `"$LOG" x\ncat <<'NEVER'\n${PROSE}`,
   ]
   // Act
-  const passed = calls.filter((command) => answersOf(command).includes(false))
+  const passed = inBothSpellings(calls).filter((command) => answersOf(command).includes(false))
   // Assert
   expect(passed).toEqual([])
 })
@@ -477,7 +483,7 @@ test('a call with thousands of here-documents or shells in shells is read in a m
   const calls = [
     `${chain}bash f0.md > out; dw go x; $DW press y`,
     `${many}"$LOG" dw go`,
-    `${'eval '.repeat(3000)}dw go; $DW press y`,
+    `cat > a.md <<'E'\nnote\nE\n${'eval '.repeat(3000)}dw go; $DW press y`,
   ]
   const began = Date.now()
   // Act
