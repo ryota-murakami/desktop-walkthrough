@@ -81,13 +81,13 @@ test("the Handout's masker hides a machine-made value of a secret variable and k
 
 test("the Handout's masker leaves a local database password that is a plain word readable", () => {
   // Arrange
-  const command = 'PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432'
+  const command = 'PGPASSWORD=acme-local-only psql -h 127.0.0.1 -p 55432'
 
   // Act
   const shown = maskSecrets(command)
 
   // Assert
-  expect(shown).toBe('PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432')
+  expect(shown).toBe('PGPASSWORD=acme-local-only psql -h 127.0.0.1 -p 55432')
 })
 
 test("the Handout's masker leaves the token a listing continues from readable", () => {
