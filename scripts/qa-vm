@@ -40,8 +40,12 @@ misused() { echo "qa-vm: $1" >&2; usage >&2; exit 2; }
 # The lock's descriptor (hold_vm) stays out of cua: a daemon it starts would hold the lock for good
 vm_tool() { cua sb "$@" 9>&-; }
 
-# What Claude Code's user sees of a VM: running, stopped, or nothing when there is none of NAME
-state_of() { vm_tool ls --local --json --no-size | jq -r --arg name "$1" '.[] | select(.name == $name) | .state'; }
+# The VMs of this Mac, in $vms, and the state of ours in $state: running, stopped, or nothing when it is not there. A cua
+# that does not answer ends the run: no VM would be made, and none taken for stopped, on a guess
+look() {
+  vms=$(vm_tool ls --local --json --no-size) && state=$(jq -r --arg name "$name" '.[] | select(.name == $name) | .state' <<< "$vms") ||
+    die "cua could not list this Mac's VMs (the reason is above)"
+}
 
 # One qa-vm at a time works in the VM: two checks on one screen spoil each other. Called by every command but status
 hold_vm() {
@@ -57,8 +61,7 @@ hold_vm() {
 # and nothing is stopped
 room_for_one() {
   local others
-  others=$(vm_tool ls --local --json --no-size |
-    jq -r --arg name "$name" '[.[] | select(.runtime == "lume" and .state == "running" and .name != $name) | .name] | select(length > 1) | join(", ")')
+  others=$(jq -r --arg name "$name" '[.[] | select(.runtime == "lume" and .state == "running" and .name != $name) | .name] | select(length > 1) | join(", ")' <<< "$vms")
   [ -z "$others" ] || die "two macOS VMs run already ($others), and macOS runs no third one. Stop one that is not in use, then run this again"
 }
 
@@ -77,8 +80,8 @@ shift
 # has the run's name in its environment. awk gets it in no word of its own that reads the same
 processes_of() { ps -axww -E -o pid=,command= | MARK="QA_VM_RUN=$1" awk '{ for (i = 2; i <= NF; i++) if ($i == ENVIRON["MARK"]) { print $1; next } }'; }
 
-# End what the run ID left behind and take its folder away
-clean() {
+# End what the run ID left behind
+end_processes() {
   local signal pids
   for signal in TERM KILL; do
     pids=$(processes_of "$1")
@@ -87,16 +90,17 @@ clean() {
     kill "-$signal" $pids 2> /dev/null
     sleep 1
   done
-  rm -rf "${runs:?}/$1"
 }
+clean() { end_processes "$1"; rm -rf "${runs:?}/$1"; }
 
-# The copies of runs that were cut off from this Mac: nothing runs in them any more, and nobody asked to keep them
+# The copies of runs that were cut off from this Mac, with what still runs of them: a HUD of theirs would be on the
+# screen of the next check. The lock on this Mac says that none of them is somebody's now. What --keep left stays
 sweep() {
   local folder
   for folder in "$runs"/*/; do
     [ -d "$folder" ] || continue
     folder=$(basename "$folder")
-    if [ ! -e "$runs/$folder/.keep" ] && [ -z "$(processes_of "$folder")" ]; then rm -rf "${runs:?}/$folder"; fi
+    [ -e "$runs/$folder/.keep" ] || clean "$folder"
   done
 }
 
@@ -105,7 +109,7 @@ granted() { agent-desktop permissions 2> /dev/null | jq -r --arg name "$1" '.dat
 
 case "$part" in
   setup)
-    display="$1" node="$2" node_sha256="$3" pnpm="$4" agent_desktop="$5"
+    vm="$1" display="$2" node="$3" node_sha256="$4" pnpm="$5" agent_desktop="$6"
     for program in swiftc jq git "/Applications/Google Chrome.app"; do
       command -v "$program" > /dev/null || [ -e "$program" ] || { echo "qa-vm: the image has no $program any more: take another image" >&2; exit 1; }
     done
@@ -115,6 +119,21 @@ case "$part" in
     mkdir -p "$tools" ~/.config/desktop-walkthrough
     # scripts/dw-bench runs its sessions only on a Mac with this mark
     touch ~/.config/desktop-walkthrough/screen-checks-here
+    # macOS lets a program capture the screen for 30 days at a time and then asks in a dialog over it. Every command here
+    # runs under Cua Spacesd.app: it gets the 100 years that the image gives macOS's own screen sharing
+    python3 - << 'APPROVAL' && killall replayd 2> /dev/null
+import datetime, os, plistlib, sys
+path = os.path.expanduser("~/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist")
+approvals = plistlib.load(open(path, "rb")) if os.path.exists(path) else {}
+if approvals.get("com.trycua.cua-env-driver", {}).get("kScreenCapturePrivacyHintPolicy") == 3153600000:
+    sys.exit(1)
+now = datetime.datetime.now()
+approvals["com.trycua.cua-env-driver"] = {
+    "kScreenCaptureAlertableUsageCount": 0, "kScreenCaptureApprovalLastAlerted": now, "kScreenCaptureApprovalLastUsed": now,
+    "kScreenCapturePrivacyHintDate": now + datetime.timedelta(days=36500), "kScreenCapturePrivacyHintPolicy": 3153600000}
+os.makedirs(os.path.dirname(path), exist_ok=True)
+plistlib.dump(approvals, open(path, "wb"))
+APPROVAL
     if [ ! -x "$tools/display" ]; then
       cat > "$tools/display.swift" << 'SWIFT'
 import CoreGraphics
@@ -152,7 +171,7 @@ SWIFT
     # Both came with the image on 2026-12-24: every command runs under Cua Spacesd.app, which has them
     for permission in accessibility screen_recording; do
       [ "$(granted "$permission")" = granted ] || {
-        echo "qa-vm: agent-desktop has no permission for $permission in the VM. By hand: cua sb view $1, then System Settings -> Privacy & Security, turn Cua Spacesd on there, and run scripts/qa-vm up again" >&2
+        echo "qa-vm: agent-desktop has no permission for $permission in the VM. By hand: cua sb view $vm, then System Settings -> Privacy & Security, turn Cua Spacesd on there, and run scripts/qa-vm up again" >&2
         exit 3
       }
     done ;;
@@ -160,13 +179,19 @@ SWIFT
     id="$1" archive="$2"
     shift 2
     sweep
-    mkdir -p "$runs/$id/out" && tar -xzf "$archive" -C "$runs/$id" && rm "$archive" && cd "$runs/$id" || exit 125
+    # A folder that is new: a copy somebody kept is not worked in, nor taken away
+    mkdir -p "$runs" && mkdir "$runs/$id" && tar -xzf "$archive" -C "$runs/$id" && rm "$archive" && cd "$runs/$id" || exit 125
+    # The checks ask Git which files there are
+    { git init -q && git add -Af && git -c user.name=qa-vm -c user.email=qa-vm@example.invalid commit -qm "$id" && echo out/ >> .git/info/exclude && mkdir -p out; } || exit 125
     export QA_VM_RUN="$id"
-    # Its standard input is this script otherwise
+    # scripts/tools holds this Mac's paths. The VM's programs are on PATH
+    [ ! -f scripts/test-tools ] || export DW_TOOLS="$PWD/scripts/test-tools"
+    # Its standard input is this script otherwise. Its status goes with out/: the one of the connection can be its own
     "$@" < /dev/null
-    exit $? ;;
-  out) cd "$runs/$1/out" && tar -cf - . ;;
-  keep) touch "$runs/$1/.keep" ;;
+    echo "$?" > .status ;;
+  out) cd "$runs/$1" && tar -cf - out $([ ! -e .status ] || echo .status) ;;
+  # What the command started ends all the same
+  keep) end_processes "$1"; touch "$runs/$1/.keep" ;;
   clean) clean "$1" ;;
   empty) for folder in "$runs"/*/; do [ ! -d "$folder" ] || clean "$(basename "$folder")"; done; rm -rf "$runs" ;;
   status)
@@ -182,7 +207,8 @@ GUEST
 # Make the VM or wake it, and bring its display and tools up to date. The same result however often it runs
 bring_up() {
   local config="$HOME/.lume/$name/config.json" part
-  case "$(state_of "$name")" in
+  look
+  case "$state" in
     running) ;;
     "")
       room_for_one
@@ -198,7 +224,7 @@ bring_up() {
     part=$(jq --arg display "$display" '.display = $display' "$config") && printf '%s\n' "$part" > "$config" || die "$config could not be written"
     vm_tool resume "$vm" > /dev/null || die "the VM did not wake (the reason is above)"
   fi
-  guest setup "$display" "$node_version" "$node_sha256" "$pnpm_version" "$agent_desktop_version"
+  guest setup "$vm" "$display" "$node_version" "$node_sha256" "$pnpm_version" "$agent_desktop_version"
 }
 
 command="${1:-}"
@@ -225,16 +251,18 @@ case "$command" in
     bring_up || exit $?
     echo "$name is up: display $display, sound muted, Node $node_version, pnpm $pnpm_version, agent-desktop $agent_desktop_version" ;;
   status)
-    state=$(state_of "$name")
+    look
     echo "VM:       $name $([ -n "$state" ] && { [ "$state" = running ] && echo running || echo stopped; } || echo 'is not there: scripts/qa-vm up makes it')"
     [ "$state" != running ] || guest status ;;
   down)
     hold_vm
-    [ "$(state_of "$name")" = running ] || { echo "$name does not run"; exit 0; }
+    look
+    [ "$state" = running ] || { echo "$name does not run"; exit 0; }
     guest empty && vm_tool suspend "$vm" > /dev/null || die "the VM could not be cleaned and stopped (the reason is above)"
     echo "$name is empty and stopped" ;;
   rm)
-    [ -n "$(state_of "$name")" ] || { echo "there is no VM $name"; exit 0; }
+    look
+    [ -n "$state" ] || { echo "there is no VM $name"; exit 0; }
     if [ "${1:-}" != --yes ]; then
       echo "qa-vm: this deletes the VM $name with everything in it: its tools, its copies, and a Claude Code sign-in when somebody made one (scripts/qa-vm status shows them). To do it: scripts/qa-vm rm --yes" >&2
       exit 2
@@ -246,33 +274,45 @@ case "$command" in
     sha=$(git rev-parse --verify --quiet "$commit^{commit}") || die "there is no commit $commit"
     # Beside the main checkout, which stays when a worktree goes
     results="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.claude/tmp/qa"
-    mkdir -p "$results" || die "$results could not be made"
     hold_vm
     bring_up || exit 125
-    number=1
-    until mkdir "$results/${sha:0:8}-$number" 2> /dev/null; do number=$((number + 1)); done
-    id="${sha:0:8}-$number" child="" stopped=""
+    child="" stopped=""
+    mkdir -p "$results" || die "$results could not be made"
+    # A run of the same second has the name already
+    until id="${sha:0:8}-$(date +%m%d-%H%M%S)" && mkdir "$results/$id" 2> /dev/null; do
+      [ -d "$results/$id" ] || die "$results/$id could not be made"
+      sleep 1
+    done
     archive="$results/$id/copy.tgz"
     # The commit itself: nothing of the checkout that is not committed goes in
     git archive --format=tar.gz "$sha" > "$archive" && vm_tool cp "$archive" "$vm:/tmp/$id.tgz" > /dev/null || die "the copy of $commit did not get into the VM"
     rm "$archive"
     began=$SECONDS
     # In the background, so that a signal is taken at once. Its end on this side ends the command in the VM alone, and
-    # clean ends what it started
+    # end_processes ends what it started
     trap 'stopped=130; kill "$child" 2> /dev/null' INT
     trap 'stopped=143; kill "$child" 2> /dev/null' TERM HUP
-    ( exec cua sb exec -i "$vm" -- /bin/bash -s -- run "$id" "/tmp/$id.tgz" "$@" < <(guest_script) 9>&- ) &
+    # The descriptor goes in a step of its own: bash 3.2 keeps a copy of one that exec closes
+    ( exec 9>&-; exec cua sb exec -i "$vm" -- /bin/bash -s -- run "$id" "/tmp/$id.tgz" "$@" < <(guest_script) ) &
     child=$!
     wait "$child"
-    status=$?
     # A signal ends the wait before the command is gone
     wait "$child" 2> /dev/null
     trap '' INT TERM HUP
+    here="$results/$id"
+    # What the command left is the evidence: a copy whose out/ did not come here stays in the VM
+    status=125
+    if guest out "$id" > "$here/out.tar" && tar -xf "$here/out.tar" -C "$here"; then
+      if [ -f "$here/.status" ]; then status=$(cat "$here/.status"); elif [ -z "$stopped" ]; then echo "qa-vm: the command did not come to its end: the VM or the connection to it went" >&2; fi
+    else
+      echo "qa-vm: out/ did not come here: it stays in the VM, in ~/qa/$id (cua sb cp $vm:qa/$id/out/<file> .)" >&2
+      keep=1
+    fi
     status=${stopped:-$status}
-    guest out "$id" < /dev/null | tar -xf - -C "$results/$id" 2> /dev/null
-    if [ -n "$keep" ] && [ -z "$stopped" ]; then guest keep "$id"; else guest clean "$id"; fi ||
+    rm -f "$here/out.tar" "$here/.status"
+    printf 'commit: %s\ncommand: %s\nstatus: %s\nseconds: %s\n' "$sha" "$*" "$status" "$((SECONDS - began))" > "$here/run.txt"
+    if [ -n "$keep" ]; then guest keep "$id" && echo "qa-vm: the copy stays in the VM: ~/qa/$id" >&2; else guest clean "$id"; fi ||
       echo "qa-vm: the copy ~/qa/$id could not be taken out of the VM: the next run or up does it" >&2
-    printf 'commit: %s\ncommand: %s\nstatus: %s\nseconds: %s\n' "$sha" "$*" "$status" "$((SECONDS - began))" > "$results/$id/run.txt"
-    echo "qa-vm: status $status after $((SECONDS - began)) s, in $results/$id${keep:+ (the copy stays in the VM: ~/qa/$id)}" >&2
+    echo "qa-vm: status $status after $((SECONDS - began)) s, in $here" >&2
     exit "$status" ;;
 esac

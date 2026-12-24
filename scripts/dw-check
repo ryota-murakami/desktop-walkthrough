@@ -30468,7 +30468,7 @@ echo "\$*" >> "$scratch/qa-calls"
 state() { jq --arg name "\${1#local:}" --arg state "\$2" 'map(if .name == \$name then .state = \$state else . end)' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms"; }
 shift
 case "\$1" in
-  ls) cat "\$vms" ;;
+  ls) [ ! -e "$scratch/qa-no-list" ] || { echo "the daemon does not answer" >&2; exit 1; }; cat "\$vms" ;;
   create)
     jq '. + [{name: "dw-ui-check", runtime: "lume", state: "running"}]' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms"
     echo '{"display": "1024x768"}' > "\$config" ;;
@@ -30476,7 +30476,9 @@ case "\$1" in
   resume) state "\$2" running ;;
   rm) jq --arg name "\${2#local:}" 'map(select(.name != \$name))' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms" ;;
   cp) cp "\$2" "\${3#local:dw-ui-check:}" ;;
-  exec) shift 4; exec env -i HOME="$qa_guest/home" PATH="$qa_guest/bin:/usr/bin:/bin" "\$@" ;;
+  exec)
+    [ ! -e "$scratch/qa-no-guest" ] || [ "\$8" != run ] || exit 1
+    shift 4; exec env -i HOME="$qa_guest/home" PATH="$qa_guest/bin:/usr/bin:/bin" "\$@" ;;
 esac
 STANDIN
 printf '#!/bin/bash\necho true\n' > "$qa_guest/bin/osascript"
@@ -30498,11 +30500,15 @@ tar -czf "$scratch/qa-node.tgz" -C "$scratch/qa-node" node
 printf '#!/bin/bash\ncp "%s" "${!#}"\n' "$scratch/qa-node.tgz" > "$qa_guest/bin/curl"
 # macOS has a jq of its own only from macOS 15 on
 ln -s "$(command -v jq)" "$qa_guest/bin/jq"
-chmod +x "$scratch/qa-bin/cua" "$qa_guest/bin"/{osascript,swiftc,shasum,curl}
+# This Mac's own replayd stays
+printf '#!/bin/bash\nexit 0\n' > "$qa_guest/bin/killall"
+chmod +x "$scratch/qa-bin/cua" "$qa_guest/bin"/{osascript,swiftc,shasum,curl,killall}
 qa_vm() { HOME="$qa_home" PATH="$scratch/qa-bin:$PATH" "$qa_repo/scripts/qa-vm" "$@"; }
 # The VMs of this Mac, as name:state
 qa_vms() { local vm; for vm in "$@"; do jq -n --arg name "${vm%:*}" --arg state "${vm#*:}" '{name: $name, runtime: "lume", state: $state}'; done | jq -s . > "$scratch/qa-vms.json"; : > "$scratch/qa-calls"; }
 qa_copies() { ls "$qa_guest/home/qa" 2>/dev/null | paste -sd, -; }
+# How many copies are in the guest, and whether the one of FOLDER is among them
+qa_held() { printf '%s %s' "$(ls "$qa_guest/home/qa" 2>/dev/null | grep -c .)" "$([ -n "$1" ] && [ -d "$qa_guest/home/qa/$1" ] && echo there || echo gone)"; }
 
 # Value: protects=issue 263: qa-vm up makes the VM with its display when there is none and wakes a stopped one; a second up
 #   installs nothing again; with two macOS VMs of others running it names them, ends with 1 and touches no VM;
@@ -30527,29 +30533,64 @@ else
   fail "scripts/qa-vm up: made '$made', again '$again', woken '$woken', without room exit $no_room_code after $no_room_calls calls: $no_room ($(tail -n 2 "$scratch/qa-up"))"
 fi
 
-# Value: protects=issue 263: qa-vm run copies the commit it was given and nothing that is not committed, ends with the
-#   command's own status, brings out/ to this Mac and leaves no copy in the VM; --keep leaves one that the next run lets
-#   be; a copy that an earlier run could not take away goes with the next one; a commit that is not there ends with 125;
-#   fails_when=a failed check passes for a good one, an edit that nobody committed is tested, the evidence stays in the
-#   VM, or copies pile up there (more than 500 did);
+# Value: protects=issue 263: qa-vm run copies the commit it was given and nothing that is not committed, as a repository of
+#   its own, ends with the command's own status, brings out/ to this Mac and leaves no copy in the VM; --keep leaves one
+#   that the next run lets be; a copy that an earlier run could not take away goes with the next one; a commit that is not
+#   there ends with 125;
+#   fails_when=a failed check passes for a good one, an edit that nobody committed is tested, a check that asks Git for its
+#   files finds none, the evidence stays in the VM, or copies pile up there (more than 500 did);
 #   seam=as above; no_claim=what a check shows in the VM
 # Act
 qa_vms dw-ui-check:running
 echo edited > "$qa_repo/file"
-qa_vm run HEAD -- bash -c 'cp file out/file; mkdir out/deep; echo "$1" > out/deep/argument; exit 7' _ "two words" > "$scratch/qa-run" 2>&1; ran="$? copies '$(qa_copies)'"
+qa_vm run HEAD -- bash -c 'cp file out/file; git ls-files > out/files; echo mine > out/run.txt; mkdir out/deep; echo "$1" > out/deep/argument; exit 7' _ "two words" > "$scratch/qa-run" 2>&1; ran="$? copies '$(qa_copies)'"
 qa_results=$(sed -nE 's/^qa-vm: status 7 after [0-9]+ s, in //p' "$scratch/qa-run")
-brought="$(cat "$qa_results/file" "$qa_results/deep/argument" 2>/dev/null | paste -sd, -), $(grep -c 'status: 7' "$qa_results/run.txt" 2>/dev/null)"
-qa_vm run HEAD --keep -- true > /dev/null 2>&1; kept="$? $(qa_copies | sed "s/$(git -C "$qa_repo" rev-parse --short=8 HEAD)/sha/")"
+brought="$(cat "$qa_results/out/file" "$qa_results/out/run.txt" "$qa_results/out/deep/argument" "$qa_results/out/files" 2>/dev/null | paste -sd, -), $(grep -c 'status: 7' "$qa_results/run.txt" 2>/dev/null)"
+qa_vm run HEAD --keep -- true > "$scratch/qa-run" 2>&1; kept=$?
+qa_kept=$(sed -nE 's/^qa-vm: status 0 after [0-9]+ s, in .*\///p' "$scratch/qa-run")
+kept="$kept $(qa_held "$qa_kept")"
 mkdir "$qa_guest/home/qa/cut-off"
-qa_vm run HEAD -- true > /dev/null 2>&1; swept="$? $(qa_copies | sed "s/$(git -C "$qa_repo" rev-parse --short=8 HEAD)/sha/")"
+qa_vm run HEAD -- true > /dev/null 2>&1; swept="$? $(qa_held "$qa_kept")"
 qa_vm run no-such-commit -- true > /dev/null 2>&1; no_commit=$?
 qa_vm run HEAD true > /dev/null 2>&1; no_dashes=$?
 # Assert
-if [ "$ran" = "7 copies ''" ] && [ "$brought" = "committed,two words, 1" ] && [ "$kept" = "0 sha-2" ] && [ "$swept" = "0 sha-2" ] && [ "$no_commit" = 125 ] && [ "$no_dashes" = 2 ]; then
+if [ "$ran" = "7 copies ''" ] && [ "$brought" = "committed,mine,two words,.gitignore,file,scripts/qa-vm, 1" ] && [ "$kept" = "0 1 there" ] && [ "$swept" = "0 1 there" ] && [ "$no_commit" = 125 ] && [ "$no_dashes" = 2 ]; then
   pass "scripts/qa-vm run ends with the command's status, tests the commit alone, brings out/ here and leaves a copy only with --keep"
 else
   fail "scripts/qa-vm run: '$ran', brought '$brought', kept '$kept', after the next run '$swept', without a commit $no_commit, without -- $no_dashes: $(tail -n 3 "$scratch/qa-run")"
 fi
+
+# Value: protects=issue 263: when out/ does not come to this Mac, the copy stays in the VM, the run says where, and a command
+#   that passed ends with 125, as one does that never ran because cua did not reach the VM; a cua that cannot list the VMs ends up, down and rm with 1 and the reason, and no VM is
+#   made, stopped or taken for gone;
+#   fails_when=the only copy of a check's evidence is deleted after a broken connection, a check passes for one whose
+#   result nobody has, or down says that nothing runs while a check goes on;
+#   seam=a guest without tar, and a cua whose ls fails; no_claim=which errors cua really gives
+# Act
+printf '#!/bin/bash\ncase "$*" in *"-cf - out"*) exit 1 ;; esac\nexec /usr/bin/tar "$@"\n' > "$qa_guest/bin/tar"
+chmod +x "$qa_guest/bin/tar"
+qa_vm run HEAD -- bash -c 'echo proof > out/proof' > "$scratch/qa-run" 2>&1; lost=$?
+rm "$qa_guest/bin/tar"
+qa_lost=$(sed -nE 's/^qa-vm: status 125 after [0-9]+ s, in .*\///p' "$scratch/qa-run")
+lost="$lost $(cat "$qa_guest/home/qa/$qa_lost/out/proof" 2>/dev/null) $(grep -c "out/ did not come here" "$scratch/qa-run")"
+touch "$scratch/qa-no-guest"
+qa_vm run HEAD -- true > "$scratch/qa-row" 2>&1; not_run="$? $(grep -c "did not come here" "$scratch/qa-row")"
+rm "$scratch/qa-no-guest"
+touch "$scratch/qa-no-list"; : > "$scratch/qa-calls"
+unlisted=""
+for row in up down "rm --yes"; do
+  # shellcheck disable=SC2086
+  qa_vm $row > "$scratch/qa-row" 2>&1; unlisted="$unlisted$? $(grep -c "could not list" "$scratch/qa-row")|"
+done
+unlisted="$unlisted$(grep -cvE '^sb ls ' "$scratch/qa-calls")"
+rm "$scratch/qa-no-list"
+# Assert
+if [ "$lost" = "125 proof 1" ] && [ "$not_run" = "125 1" ] && [ "$unlisted" = "1 1|1 1|1 1|0" ]; then
+  pass "scripts/qa-vm keeps the copy whose out/ did not come here, and does nothing to a VM when cua cannot list them"
+else
+  fail "scripts/qa-vm with a broken transfer '$lost' ($(tail -n 3 "$scratch/qa-run")), a command that did not run '$not_run', without a list '$unlisted'"
+fi
+rm -rf "$qa_guest/home/qa/$qa_lost"
 
 # Value: protects=issue 263: a run that is stopped ends with the signal's status and leaves no copy in the VM; a second
 #   run waits for the first one's end and says so;
@@ -30563,7 +30604,7 @@ qa_run=$!
 until [ -n "$(find "$qa_guest/home/qa" -name began 2>/dev/null)" ] || ! kill -0 "$qa_run" 2>/dev/null; do sleep 0.05; done
 kill -TERM "$qa_run"
 wait "$qa_run"
-stopped="$? $(qa_copies | grep -v sha | tr -d '\n' | sed "s/$(git -C "$qa_repo" rev-parse --short=8 HEAD)/sha/")"
+stopped="$? $(qa_held "$qa_kept")"
 rm -f "$scratch/qa-order"
 qa_vm run HEAD -- bash -c "sleep 1; echo first >> '$scratch/qa-order'" > /dev/null 2>&1 &
 qa_run=$!
@@ -30575,7 +30616,7 @@ done
 qa_second=$(qa_vm run HEAD -- bash -c "echo second >> '$scratch/qa-order'" 2>&1)
 wait "$qa_run"
 # Assert
-if [ "$stopped" = "143 sha-2" ] && [ "$(paste -sd, - < "$scratch/qa-order")" = first,second ] && [[ "$qa_second" == *"another run is on in the VM"* ]]; then
+if [ "$stopped" = "143 1 there" ] && [ "$(paste -sd, - < "$scratch/qa-order")" = first,second ] && [[ "$qa_second" == *"another run is on in the VM"* ]]; then
   pass "a scripts/qa-vm run that is stopped leaves nothing in the VM, and a second one waits for the first"
 else
   fail "scripts/qa-vm run: stopped '$stopped' ($(tail -n 2 "$scratch/qa-stop")), order '$(paste -sd, - < "$scratch/qa-order")', the second said '$qa_second'"
