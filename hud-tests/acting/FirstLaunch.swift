@@ -164,6 +164,17 @@ func runFirstLaunch(folder: String) -> Never {
 extension ActingCheck {
     // MARK: first launches
 
+    /// {@link reach} for what the window server tells this program: whether it is in front. The check runs inside a
+    /// timer, where a wait takes no event by itself.
+    ///
+    /// @returns False when the condition did not hold within 3 s.
+    private func reachWithEvents(_ condition: () -> Bool) -> Bool {
+        reach {
+            while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+            return condition()
+        }
+    }
+
     /// Make a scratch folder for one first launch, inside the check's own: its settings keep that HUD
     /// quiet and off the keyboard, and the frames are those a user's earlier version left.
     ///
@@ -308,22 +319,31 @@ extension ActingCheck {
             expect.equal(try? String(contentsOfFile: "\(folder)/mirror-frame", encoding: .utf8), earlier["mirror-frame"], "mirror-frame, byte for byte")
         }
 
-        // Value: protects=issue 261: a HUD that starts leaves the app in front there, with the keyboard: dw go runs in the
-        //   Terminal of the chat, and the agent's question there waits for the user's keys;
+        // Value: protects=issue 261: a HUD that the app in front starts leaves that app in front, with the keyboard: dw go
+        //   runs in the Terminal of the chat, and the agent's question there waits for the user's keys;
         //   fails_when=the HUD puts its first window up while macOS still counts it as launching and may make it active:
         //   the Terminal then looks as before, and every key goes nowhere (found in the VM on 2026-12-24);
-        //   why_new=S4 looks at this check's own start, which in the VM and in CI no app in front stands behind;
-        //   seam=a launch of this program on a folder of its own (FirstLaunch.swift), which hears whether it became active;
+        //   why_new=S4 looks at this check's own start, which no app in front stands behind in the VM and in CI;
+        //   seam=this check, in front, starts a HUD of its own (FirstLaunch.swift), which hears whether it became active;
         //   no_claim=a key in a real Terminal (tried by hand in the VM, issue 261)
-        report.test("W359", "a HUD that starts leaves the app in front there") { expect in
-            // Arrange
-            let front = NSWorkspace.shared.frontmostApplication
+        report.test("W359", "a HUD that the app in front starts leaves that app in front") { expect in
+            // Arrange: macOS gives the front only to a HUD that the app in front started
+            let user = NSWorkspace.shared.frontmostApplication
+            NSApp.activate(ignoringOtherApps: true)
+            expect.isTrue(reachWithEvents { NSApp.isActive }, found: "this check could not come to the front", expected: "this check in front")
             // Act
             let launched = firstLaunch(in: folder)
             // Assert
-            guard let launched else { return expect.isTrue(false, found: "no report (see \(folder)/first-launch.out and hud.log)", expected: "the launch's report") }
-            expect.isTrue(!launched.tookFront, found: "the HUD became the active app", expected: "\(front?.localizedName ?? "no app") in front all the time")
-            expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front?.processIdentifier, "the process of the app in front")
+            if let launched {
+                expect.isTrue(!launched.tookFront, found: "the HUD became the active app", expected: "the app that started it in front all the time")
+            } else {
+                expect.isTrue(false, found: "no report (see \(folder)/first-launch.out and hud.log)", expected: "the launch's report")
+            }
+            // The later cases want the user's app in front, as before
+            guard let user, user != .current else { return }
+            NSApp.yieldActivation(to: user)
+            user.activate()
+            expect.isTrue(reachWithEvents { !NSApp.isActive }, found: "this check in front", expected: "\(user.localizedName ?? "the user's app") in front again")
         }
 
         // Value: protects=issue 14: a bar the user drags away after the first launch stays where they put
