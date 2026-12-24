@@ -460,18 +460,32 @@ development_pointers() {
     next if -B $in && !-z $in;
     my $text = <$in> // "";
     # The cases of this check in scripts/dw-check write wrong pointers on purpose
-    $text =~ s/^if section "scripts\/check: the pointers to docs\/development.*?^fi$//ms if $file eq "scripts/dw-check";
+    # (only its line ends stay, so that every place behind it keeps its line)
+    $text =~ s/^(if section "scripts\/check: the pointers to docs\/development.*?^fi)$/$1 =~ tr{\n}{}cdr/ems if $file eq "scripts/dw-check";
+    # A file of the guide names the one beside it without its folder
+    $text =~ s{\]\((?=[\w-]+\.md)}{](docs/development/}g if $file =~ m{^docs/development/[^/]+$};
     my $tell = sub { my ($at, $said) = @_; printf "%s:%d: %s\n", $file, 1 + (substr($text, 0, $at) =~ tr/\n//), $said; $hit = 1 };
-    while ($text =~ m{docs/development/([\w-]+\.md)(?:,? "([^"\n]+)")?}g) {
-      my ($name, $heading, $at) = ($1, $2, $-[0]);
+    my $pointer = sub {
+      my ($at, $name, $heading) = @_;
+      if ($name eq "references/developing.md") {
+        $tell->($at, "$name has no sections: name the file of docs/development/") if defined $heading;
+        return;
+      }
       if (!exists $headings{$name}) {
         $headings{$name} = undef;
-        if (open my $guide, "<", "docs/development/$name") { $headings{$name} = { map { $_ => 1 } <$guide> =~ /^#+ (.*?)\s*$/mg } }
+        if (open my $guide, "<", $name) { $headings{$name} = { map { $_ => 1 } <$guide> =~ /^#+ (.*?)\s*$/mg } }
       }
-      if (!$headings{$name}) { $tell->($at, "there is no docs/development/$name") }
-      elsif (defined $heading && !$headings{$name}{$heading}) { $tell->($at, "docs/development/$name has no heading \"$heading\"") }
-    }
-    $tell->($-[0], "references/developing.md has no sections: name the file of docs/development/") while $text =~ m{references/developing\.md,? "[^"\n]+"}g;
+      if (!$headings{$name}) { $tell->($at, "there is no $name") if !defined $heading }
+      elsif (defined $heading && !$headings{$name}{$heading}) { $tell->($at, "$name has no heading \"$heading\"") }
+    };
+    my $guide = qr{docs/development/[\w-]+\.md|references/developing\.md};
+    # A space, or the end of a line with the sign of the comment that goes on behind it
+    my $gap = qr{\s+(?:(?:#+|//+)\s*)?};
+    # The file; the file, then its heading in quotes; the heading in quotes, then "in" or "of" and the file or its link (a
+    # quoted $variable is none: case "$name" in …)
+    $pointer->($-[0], $1) while $text =~ m{($guide)}g;
+    $pointer->($-[0], $1, $2) while $text =~ m{($guide)[`)]*,?$gap"([^"\n]+)"(?!,?$gap(?:in|of)\b)}g;
+    $pointer->($-[0], $2, $1) while $text =~ m{"([^"\n\$][^"\n]*)",?$gap(?:in|of)$gap(?:\[[^\]\n]*\]\()?`?($guide)}g;
     END { $? = $hit ? 1 : 0 }
   ' "$files"
   status=$?

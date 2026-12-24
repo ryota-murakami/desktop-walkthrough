@@ -10,7 +10,7 @@
 # by scripts/check --screen. Run it only in CI (part 2 of the job hud on macOS 26, the job xcode-27 on macOS 27), in a macOS VM, or with
 # hands off a Mac nobody uses.
 # scripts/hud-cases <id> says what a case covers. docs/development/acting-ui.md, "Checks for the acting UI", says what S0, N0 and
-# N5 ask of whoever reads them, and "Checks for the code preview" what N2 and N4 do.
+# N5 ask of whoever reads them, and docs/development/code-preview.md, "Checks for the code preview", what N2 and N4 do.
 #
 # Usage: scripts/hud-mirror-pointer-check [--captures] [--keep]
 #          --captures    also save pictures of the bar and the Mirror at three moments into the scratch folder
