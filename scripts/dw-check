@@ -23180,8 +23180,8 @@ else
   gate_median=$(bench_gate "60 70 0" "55 70 0" "52 70 0" "13 27 0")
   # Act: a first row over its time limit whose second run loses a key
   gate_lost_again=$(bench_gate "13 127 0" "13 20 1" "13 27 0")
-  # Act: three runs, each over one limit, while the middle median (45) and the middle 95th percentile (90), taken apart,
-  # would be within both
+  # Act: three runs, each over one limit, while the best median (40) and the best 95th percentile (90), taken from two of
+  # them, would be within both
   gate_pairs=$(bench_gate "40 150 0" "60 90 0" "45 180 0" "13 27 0")
   # Assert
   gate_noisy_wants="hud-typing-bench: measured again (Input box, idle), median/95th percentile in ms: 11/177 11/48: the last run within both limits
