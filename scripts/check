@@ -439,6 +439,46 @@ rules_reach_the_agent() {
 # hud-tests/ (issue 266). No id stands twice in a suite, and every case has a title
 hud_cases() { scripts/hud-cases --check; }
 
+# A pointer to the developer's guide names a file of docs/development/ that is there, and a heading that stands in it:
+# docs/development/pitfalls.md, "Things that bit" (issue 266). references/developing.md is the way in and has no section
+development_pointers() {
+  local files status
+  files=$(mktemp) || return 1
+  if ! git ls-files -z -- . ':!:*/dist/*' ':!:fixtures/*' > "$files" || [ ! -s "$files" ]; then
+    rm -f "$files"
+    echo "git could not list the files of this repository: no pointer was read"
+    return 1
+  fi
+  perl -0ne '
+    use strict; use warnings;
+    our ($hit, %headings);
+    chomp(my $file = $_);
+    # A file that is gone from the work tree, a folder link, a picture
+    next unless -f $file;
+    local $/;
+    open my $in, "<", $file or do { print "$file cannot be read\n"; $hit = 1; next };
+    next if -B $in && !-z $in;
+    my $text = <$in> // "";
+    # The cases of this check in scripts/dw-check write wrong pointers on purpose
+    $text =~ s/^if section "scripts\/check: the pointers to docs\/development.*?^fi$//ms if $file eq "scripts/dw-check";
+    my $tell = sub { my ($at, $said) = @_; printf "%s:%d: %s\n", $file, 1 + (substr($text, 0, $at) =~ tr/\n//), $said; $hit = 1 };
+    while ($text =~ m{docs/development/([\w-]+\.md)(?:,? "([^"\n]+)")?}g) {
+      my ($name, $heading, $at) = ($1, $2, $-[0]);
+      if (!exists $headings{$name}) {
+        $headings{$name} = undef;
+        if (open my $guide, "<", "docs/development/$name") { $headings{$name} = { map { $_ => 1 } <$guide> =~ /^#+ (.*?)\s*$/mg } }
+      }
+      if (!$headings{$name}) { $tell->($at, "there is no docs/development/$name") }
+      elsif (defined $heading && !$headings{$name}{$heading}) { $tell->($at, "docs/development/$name has no heading \"$heading\"") }
+    }
+    $tell->($-[0], "references/developing.md has no sections: name the file of docs/development/") while $text =~ m{references/developing\.md,? "[^"\n]+"}g;
+    END { $? = $hit ? 1 : 0 }
+  ' "$files"
+  status=$?
+  rm -f "$files"
+  return "$status"
+}
+
 # Every row of the tables of $1 (references/pitfalls.md and references/incidents.md: what went wrong in real runs) names in its Held by cell the
 # check that fails when the incident comes back, or why no check can (issue 84). A cell holds checks separated by "; ":
 # a test id of the HUD's suites (U123, W17, P8, S3), read as scripts/hud-cases reads them (a string id that opens a
@@ -784,6 +824,7 @@ run "dw-bench press helper: swiftc -typecheck" swiftc -typecheck fixtures/bench/
 # The rules of the acting UI and of the code preview, and the label's drawing, off screen (the U and V tests)
 run "HUD: unit and render tests of the acting UI and the code preview" scripts/hud-unit
 run_docs "HUD test cases: no id twice in a suite, and a title for each" hud_cases
+run_docs "docs/development: every pointer names a file and a heading that are there" development_pointers
 run "masks: only the Handout's builder and a Pause's Handout form import the masker" masks_only_for_a_handout
 # Value: protects=issue 223: a fact an agent writes down in a walkthrough is there in the next one: the plugin runs from
 #   a copy that the next version replaces, so no rule file of the plugin has the agent write into the plugin's folder

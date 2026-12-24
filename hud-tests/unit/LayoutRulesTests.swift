@@ -372,7 +372,7 @@ func layoutStateTests(_ report: TestReport) {
     }
 
     // Written by the coverage audit of /gstack-ship.
-    // Value: protects=issue 14: a chosen layout and 解除 move the surfaces in 0.25 s, the time references/developing.md
+    // Value: protects=issue 14: a chosen layout and 解除 move the surfaces in 0.25 s, the time docs/development/layouts.md
     //   gives;
     //   fails_when=LayoutRule.moveSeconds changes: 0.6 s passes every other unit case, and W36 fails only on a jump or on
     //   a bar that never arrives;

@@ -8069,7 +8069,7 @@ press_with_stand_ins() {
 #   leaves no modifier set, so a release after it would only cost a process for every key; a press keeps its answer;
 #   fails_when=a release runs after presses again (dw code sends one key a line), or the press's answer changes;
 #   why_new=a release ran after every chord until the measurement of 2026-12-15; seam=the HUD's program and
-#   agent-desktop are stand-ins; no_claim=what agent-desktop posts (measured in CI, references/developing.md)
+#   agent-desktop are stand-ins; no_claim=what agent-desktop posts (measured in CI, docs/development/acting-ui.md)
 # Act
 press_with_stand_ins "$scratch/release-hud" cmd_press shift+down --in TextEdit
 pressed="$code $keys_sent $out"
@@ -19042,7 +19042,7 @@ fi
 #   fails_when=the lines are counted otherwise (the off-by-one of 2026-12-15), the keyboard stays in the editor, the
 #   gate runs per key, or every key costs a release again;
 #   seam=dw's own cmd_code with code_stand_ins (agent-desktop, the app of a process, the launcher, StatusHUD);
-#   no_claim=a real JetBrains IDE (tried in CI, references/developing.md)
+#   no_claim=a real JetBrains IDE (tried in CI, docs/development/pitfalls.md)
 # Arrange
 code_fresh
 before=$(shasum -a 256 "$rule")
@@ -21743,6 +21743,37 @@ else
 fi
 fi
 
+if section "scripts/check: the pointers to docs/development (issue 266)"; then
+# Value: protects=issue 266: a pointer to the developer's guide that names a file or a heading which is gone fails
+#   scripts/check, with its place: a comment that sends the reader to a section nobody finds costs more than none;
+#   fails_when=a heading is renamed and its pointers stay, or one still names a section of references/developing.md;
+#   seam=development_pointers cut out of scripts/check and run in a repository of the case's own; no_claim=a pointer in
+#   other words ("the guide says")
+sed -n '/^development_pointers() {$/,/^}$/p' scripts/check > "$scratch/pointers.sh"
+mkdir -p "$scratch/pointers/docs/development"
+printf '%s\n' '# Pitfalls' '' '## Things that bit' > "$scratch/pointers/docs/development/pitfalls.md"
+printf '%s\n' '# See docs/development/pitfalls.md, "Things that bit", and docs/development/pitfalls.md' 'and [it](docs/development/pitfalls.md).' > "$scratch/pointers/right.sh"
+# The Git of a hook that runs these cases names its own index: it is no part of them
+pointers() { (cd "$scratch/pointers" && unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_NAMESPACE && gitx init -q . && gitx add -A && source "$scratch/pointers.sh" && development_pointers 2>&1; printf 'exit %s' "$?"); }
+pointers_right=$(pointers)
+printf '%s\n' 'fine' '// docs/development/pitfalls.md, "Things that bite"' '// docs/development/gone.md' '// references/developing.md, "Things that bit"' > "$scratch/pointers/wrong.swift"
+pointers_wrong=$(pointers)
+rm "$scratch/pointers/wrong.swift"; chmod 000 "$scratch/pointers/right.sh"
+pointers_unread=$(git() { command cat "$scratch/pointers.list"; }; printf 'right.sh\0' > "$scratch/pointers.list"; cd "$scratch/pointers" && source "$scratch/pointers.sh" && development_pointers; printf 'exit %s' "$?")
+chmod 644 "$scratch/pointers/right.sh"
+pointers_no_git=$(git() { return 128; }; cd "$scratch/pointers" && source "$scratch/pointers.sh" && development_pointers; printf 'exit %s' "$?")
+if [ "$pointers_right" = "exit 0" ] && [ "$pointers_wrong" = 'wrong.swift:2: docs/development/pitfalls.md has no heading "Things that bite"
+wrong.swift:3: there is no docs/development/gone.md
+wrong.swift:4: references/developing.md has no sections: name the file of docs/development/
+exit 1' ] && [ "$pointers_unread" = "right.sh cannot be read
+exit 1" ] && [ "$pointers_no_git" = "git could not list the files of this repository: no pointer was read
+exit 1" ]; then
+  pass "scripts/check names each pointer to docs/development/ whose file or heading is not there, passes the others, and fails when it could not read"
+else
+  fail "the pointers to docs/development/: right '$pointers_right' / wrong '$pointers_wrong' / a file nobody can read '$pointers_unread' / without Git '$pointers_no_git'"
+fi
+fi
+
 if section "scripts/hud-cases: the tests of the HUD, read out of hud-tests/ (issue 266)"; then
 # A tree of the case's own with the five suites: scripts/hud-cases reads the folder above its own
 cases_tree() { # NAME: makes $scratch/NAME with one case in each suite
@@ -21830,7 +21861,7 @@ fi
 # Arrange
 cases_tree cases-wrong
 printf '%s\n' 'report.record("W1", "another case", expectation)' 'report.test("W3", "") { _ in }' 'report.test("W4", title(of: 4)) { _ in }' \
-  'report.record("S1", "a step", a)' 'report.record("S1", "a step", b)' 'report.test(#"W5"#, "a raw id") { _ in }' > "$scratch/cases-wrong/hud-tests/acting/B.swift"
+  'report.record("S1", "a step", a)' 'report.record("S1", "a step", b)' 'report.test(#"W5"#, "a raw id") { _ in }' '    (#"R8"#, "a capture"),' > "$scratch/cases-wrong/hud-tests/acting/B.swift"
 rm "$scratch/cases-wrong/hud-tests/preview/A.swift"
 # Act
 cases_wrong=$(cases cases-wrong --check)
@@ -21838,6 +21869,7 @@ cases_fine=$(cases cases-read --check)
 cases_real=$(scripts/hud-cases --check | cut -d: -f1; echo "exit ${PIPESTATUS[0]}")
 # Assert
 if [ "$cases_wrong" = "hud-tests/acting/B.swift:6: write the id and the title in plain strings: a raw one is not read
+hud-tests/acting/B.swift:7: write the id and the title in plain strings: a raw one is not read
 hud-tests/acting/B.swift:1: W1 is the id of the case at hud-tests/acting/A.swift:2 too: scripts/hud-cases --free gives a new one
 hud-tests/acting/B.swift:2: W3 has no title: say what a user sees, in the string behind the id
 hud-tests/acting/B.swift:3: W4 has no title: say what a user sees, in the string behind the id
@@ -22432,16 +22464,17 @@ fi
 #   run on Linux (the workflow docs runs them there)
 docs_tree="$scratch/docs-tree"
 mkdir -p "$docs_tree/node_modules" "$scratch/docs-bin"
-git ls-files -z -- SKILL.md references skills scripts hud-tests hooks packages fixtures/skill-evals handout |
+git ls-files -z -- SKILL.md references skills scripts hud-tests hooks packages fixtures/skill-evals handout docs |
   perl -0ne 'chomp; print "$_\0" if -e $_ || -l $_' | tar --null -T - -cf - | tar -xf - -C "$docs_tree"
 for program in swiftc claude pnpm shellcheck; do
   printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$program" "$scratch/docs-called" > "$scratch/docs-bin/$program"
   chmod +x "$scratch/docs-bin/$program"
 done
+gitx -C "$docs_tree" init -q && gitx -C "$docs_tree" add -A
 # Run --docs on the copy with PATH in front: its status in $docs_status, the steps it ran and the ones it says failed.
 # HOME is the case's, and no list of the user's names is read
 docs_check() { # PATH
-  docs_said=$(env -u DW_PRIVATE_NAMES HOME="$scratch" PATH="$1" "$docs_tree/scripts/check" --docs 2>&1)
+  docs_said=$(env -u DW_PRIVATE_NAMES -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE HOME="$scratch" PATH="$1" "$docs_tree/scripts/check" --docs 2>&1)
   docs_status=$?
   docs_ran=$(sed -n 's/^== //p' <<< "$docs_said" | sort)
   docs_failed=$(sed -n 's/^  - //p' <<< "$docs_said" | sort)
@@ -22458,6 +22491,7 @@ rules: every guide of a walkthrough is in scripts/rules, and SKILL.md sends the 
 rules: what a walkthrough learns goes into a file the next version keeps
 skill-evals: each question a past incident is held by passes its good answer and fails the mistake
 this public repository: no name of the owner's other projects
+docs/development: every pointer names a file and a heading that are there
 STEPS
 docs_steps=$(cat "$scratch/docs-steps")
 # Act: as it is; with a guide no agent is handed; and with every program of this Mac but node
@@ -29260,7 +29294,7 @@ jq 'del(.t)' "$debug_home/debug/sessions.json" > "$debug_home/debug/sessions.par
 #   fails_when=the subcommand is missing from the build (dw code would then fall back to a click), sends no projectPath
 #   (the IDE picks another open project), or calls the IDE with nothing to do;
 #   seam=the built debug.mjs against the stand-in IDE;
-#   no_claim=that PhpStorm moves the focus (tried against a real IDE in CI, references/developing.md)
+#   no_claim=that PhpStorm moves the focus (tried against a real IDE in CI, docs/development/pitfalls.md)
 # Arrange
 debug_fresh
 debug_scene ide '{}'

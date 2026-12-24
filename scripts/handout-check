@@ -216,7 +216,7 @@ shared_setup() { # FOLDER
   fi
 }
 # In a macOS VM one section runs after another, whatever the caller asks for: with four at the same time the VM's
-# WindowServer hung after 66 cases, until the VM restarted (references/developing.md, "Things that bit")
+# WindowServer hung after 66 cases, until the VM restarted (docs/development/pitfalls.md, "Things that bit")
 if [ "$(sysctl -n kern.hv_vmm_present 2>/dev/null)" = 1 ]; then export DW_CHECK_JOBS=1; fi
 # pass and fail, and a whole run: every section at the same time. The process of one section goes on below
 sections_script=scripts/handout-check
