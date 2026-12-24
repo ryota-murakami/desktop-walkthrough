@@ -245,14 +245,18 @@ export function rulesHandedLine(plugin: string): string {
  * The answer to a call that starts a walkthrough and acts in one go.
  *
  * @param plugin - The plugin's name.
+ * @param isInAFile - The start stands in a file that the call writes and runs: the line then says how to go on.
  * @returns The line.
  *
  * @example
  * rulesOwnCallLine('desktop-walkthrough')
  * // => 'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.'
  */
-export function rulesOwnCallLine(plugin: string): string {
-  return `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`
+export function rulesOwnCallLine(plugin: string, isInAFile = false): string {
+  const line = `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`
+  return isInAFile
+    ? `${line} The start stands in a file this call writes. When nothing starts for real (a test, a note), write the file in one call and use it in the next. A script that starts a walkthrough and acts gets no rules: run dw go by itself.`
+    : line
 }
 
 /**
