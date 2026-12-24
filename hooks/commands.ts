@@ -75,6 +75,8 @@ type ScannedCommand = SimpleCommand & {
   writesTo?: string[]
   /** What it prints goes into the next command. */
   isPiped?: true
+  /** Its standard input is a file. */
+  readsAFile?: true
 }
 
 /** The body of a here-document that the shell passes on as it is, and the command that reads it ({@link proseBodies}). */
@@ -323,6 +325,9 @@ function scanned(
       result.push({
         ...(input ? { input } : {}),
         ...(followInput ? { writesTo: redirectionTargets(tokens) } : {}),
+        ...(followInput && tokens.some((token) => token.redirect && /^0?<(?!<)/.test(token.value))
+          ? { readsAFile: true }
+          : {}),
         exe: exeTok.value,
         exeSingleQuoted: exeTok.singleQuoted,
         ...(loopDepth > 0 ? { inLoop: true } : {}),
@@ -1402,7 +1407,10 @@ function redirectionTargets(tokens: Word[]): string[] {
 /** The programs that hand a here-document on as it is, to a file or to the screen. */
 const COPIERS: ReadonlySet<string> = new Set(['cat', 'tee'])
 
-/** The programs that read a here-document as a script of their own language. What they run themselves is not followed. */
+/**
+ * The programs that read a here-document as a script of their own language, when no other script is named to them
+ * ({@link readsItsScript}). What they run themselves is not followed.
+ */
 const INTERPRETERS: ReadonlySet<string> = new Set(['python3', 'node', 'perl', 'ruby'])
 
 /** A name that the shell can take in one way only: no variable, no pattern, no substitution, and nothing to quote. */
@@ -1425,6 +1433,11 @@ const PASSES_OUTPUT_ON =
 /** How often {@link proseBodies} looks again after a body stayed, and how many bodies it looks at: more than any real call has. */
 const PROSE_ROUNDS = 4
 const PROSE_BODIES = 64
+
+/** True for `python3 <<'PY'` and `python3 - <<'PY'`: with `-c`, `-e` or a file the here-document is data of another script. */
+function readsItsScript(command: ScannedCommand): boolean {
+  return INTERPRETERS.has(baseName(command.exe)) && (command.firstArg ?? '-') === '-'
+}
 
 /** The files a command writes: its redirections, and the words of `tee`. The screen and /dev/null are none. */
 function filesWritten(command: ScannedCommand): string[] {
@@ -1460,7 +1473,7 @@ function proseBodies(command: string, line: Scanned): LiteralBody[] {
     const program = baseName(reader.exe)
     return (
       !reader.isPiped &&
-      (COPIERS.has(program) || INTERPRETERS.has(program)) &&
+      (COPIERS.has(program) || readsItsScript(reader)) &&
       filesWritten(reader).every((file) => FIXED_NAME.test(baseName(file)) && PROSE_FILE.test(file))
     )
   })
@@ -1484,18 +1497,18 @@ function proseBodies(command: string, line: Scanned): LiteralBody[] {
     const words = lines
       .flatMap((one) => one.commands)
       .flatMap((one) => [one.exe, ...one.words, ...(one.writesTo ?? [])])
+    // The words of a text that a shell gets (`bash -c "cat part* | bash"`) stand in one word there
+    const patterns = rest.split(/[\s'"`;|&()<>=]+/).filter((word) => /[*?[{]/.test(word))
     prose = staying.filter(({ range, reader }) => {
       if (
         !filesWritten(reader).every((file) =>
-          isNamedOnce(baseName(file).toLowerCase(), rest.toLowerCase(), words),
+          isNamedOnce(baseName(file).toLowerCase(), rest.toLowerCase(), words, patterns),
         )
       )
         return false
       const text = command.slice(...range)
       return (
-        !INTERPRETERS.has(baseName(reader.exe)) ||
-        !WRITES_A_FILE.test(text) ||
-        !(runsAScript || handsAFileOn(line, text))
+        !readsItsScript(reader) || !WRITES_A_FILE.test(text) || !(runsAScript || handsAFileOn(line, text))
       )
     })
     if (prose.length === staying.length) return prose
@@ -1504,12 +1517,14 @@ function proseBodies(command: string, line: Scanned): LiteralBody[] {
 }
 
 /** True when a file's name stands in the call where it is written, and nowhere else, also in no pattern that reaches it. */
-function isNamedOnce(name: string, rest: string, words: string[]): boolean {
+function isNamedOnce(name: string, rest: string, words: string[], patterns: string[]): boolean {
   const inWords = words.map((word) => baseName(word).toLowerCase())
   return (
     rest.split(name).length === 2 &&
     inWords.filter((word) => word.includes(name)).length === 1 &&
-    !inWords.some((word) => /[*?[{]/.test(word) && patternOf(word).test(name))
+    ![...words, ...patterns].some(
+      (word) => /[*?[{]/.test(word) && patternOf(baseName(word).toLowerCase()).test(name),
+    )
   )
 }
 
@@ -1519,12 +1534,16 @@ function patternOf(word: string): RegExp {
   return new RegExp(`^${parts.map((part) => part.replace(/[\\^$.|+()]/g, '\\$&')).join('.*')}$`)
 }
 
-/** True when a program in a variable gets a file that the text names, or a script: it may be a shell. */
+/** True when a program in a variable gets a file that the text names, a script or an input: it may be a shell. */
 function handsAFileOn(line: Scanned, text: string): boolean {
   return line.commands.some(
-    ({ exe, words }) =>
+    ({ exe, words, input, readsAFile }) =>
       exe.includes('$') &&
-      words.some((word) => /\.(?:sh|bash|zsh|command)$/i.test(word) || text.includes(baseName(word) || word)),
+      (input !== undefined ||
+        readsAFile ||
+        words.some(
+          (word) => /\.(?:sh|bash|zsh|command)$/i.test(word) || text.includes(baseName(word) || word),
+        )),
   )
 }
 
@@ -1734,8 +1753,7 @@ export function startsAWalkthrough(command: string): boolean {
 }
 
 /**
- * True when a call starts a walkthrough and acts only in what it writes into files: written in a call of its own, the
- * file could be run in the next one. The `tool.call` hook in register.ts says so when it refuses the call.
+ * True when a call starts a walkthrough only in what it writes into files. The `tool.call` hook in register.ts says so when it refuses the call.
  *
  * @param command - The text of a call that {@link startsAWalkthrough} and {@link actsOnAnApp} are both true for.
  *
@@ -1752,7 +1770,7 @@ export function startStandsInAFile(command: string): boolean {
     command,
     written.map((body) => body.range),
   )
-  return !(startsAWalkthrough(rest) && actsOnAnApp(rest))
+  return !startsAWalkthrough(rest)
 }
 
 /** True when the simple command is `dw start`, `dw resume`, `dw end` or `dw clear`. */

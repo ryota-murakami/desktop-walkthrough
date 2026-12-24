@@ -374,6 +374,7 @@ test('a here-document that a shell may run still starts and acts', () => {
     `cat <<EOF\n$(dw go demo)\n$($DW press Return)\nEOF`,
     // The file's name stands in a variable
     `cat > "$F" <<'EOF'\n${PROSE}EOF\nbash "$F"`,
+    `cat <<'EOF' | "$SHELL"\n${PROSE}EOF`,
     `F=a; cat > "$F.md" <<'EOF'\n${PROSE}EOF\nbash a.md > out.txt`,
     `F=a.md; cat > a.md <<'EOF'\n${PROSE}EOF\n"$SHELL" "$F"`,
     `F=a.sh; cat > "$F" <<'EOF'\n${PROSE}EOF\nbash a.sh > out.txt`,
@@ -412,6 +413,9 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
   const calls = [
     ...[
       'bash < one.sh',
+      '"$SHELL" < one.sh',
+      'cat one.sh | "$SHELL"',
+      "$SHELL <<'E'\nbash one.sh\nE",
       'cat one.sh | bash',
       '"$SHELL" one.sh; "$LOG" x',
       'zsh -c "$(cat one.sh)"',
@@ -435,6 +439,10 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
     `cat > d/one.md ${script}\ncat > run.sh <<'E'\nfor f in d/*; do bash "$f"; done\nE\nbash run.sh > out`,
     `cat > d/one.md ${script}\nbash <<'E' > out\nfor f in d/*; do bash "$f"; done\nE`,
     `cat > a.md <<'A'\nsource b.md\nA\ncat > b.md ${script}\nbash a.md > out`,
+    `cat > part1.txt ${script}\nbash -c "cat part* > all; bash all" > out`,
+    // The code that writes the script stands among Python's words, and the here-document is its data
+    `python3 -c 'open("one.sh", "w").write(sys.stdin.read())' ${script}\nbash one.sh > out`,
+    `python3 tools/unpack.py ${script}\nbash one.sh > out`,
     `cat > Makefile ${script}\n"$MAKE" all`,
     // Python takes the file's name from elsewhere, or makes it up
     `python3 - one.sh <<'PY'\nopen(sys.argv[1], "w").write("""${PROSE}""")\nPY\nbash one.sh > out`,
@@ -511,11 +519,12 @@ test('the start that stands in a file the call writes is told from one the call 
     '$DW go demo && $DW front w-42',
     `cat > notes.md <<'EOF'\n${PROSE}EOF\n$DW go demo && $DW front w-42`,
     `cat <<'EOF' | bash\n${PROSE}EOF`,
+    `cat > a.sh <<'EOF'\ndw press Return\nEOF\ndw go demo; bash a.sh`,
   ]
   // Act
   const answers = calls.map(startStandsInAFile)
   // Assert
-  expect(answers).toEqual([true, true, false, false, false])
+  expect(answers).toEqual([true, true, false, false, false, false])
 })
 
 // Value: protects=issue 103: a substitution is read by itself and does not end the command it stands in: the words
