@@ -18783,6 +18783,34 @@ else
   fail "dw doctor's rule files: all there '$doctor_all' | missing outside the plugin '$doctor_outside' | missing in the plugin '$doctor_own'"
 fi
 
+# Value: protects=issue 267: dw doctor says when the private notes have more than 20000 characters, a Japanese letter
+#   counted once, and passes all the same; a Mac without them, or with notes nobody can read, is told what it was before;
+#   fails_when=the notes grow for months and nothing says so, a short Japanese note is counted in bytes and called long, or
+#   the length fails the doctor;
+#   why_new=the case above looks at missing files; seam=dw's own doctor_rules with a home folder whose notes the case makes;
+#   no_claim=which entries are old (the user chooses)
+# Arrange
+notes_home="$scratch/rules-home-full/.config/desktop-walkthrough/notes.md"
+notes_length() { # CHARACTERS: the notes with so many Japanese letters; prints the doctor's status and what it says of them
+  perl -CO -e 'print "\x{3042}" x $ARGV[0]' "$1" > "$notes_home"
+  HOME="$scratch/rules-home-full" CLAUDE_CODE_SESSION_ID=sess-rules in_dw doctor_rules
+  printf '%s %s lines, long: %s' "$code" "$(grep -c '' <<< "$out")" "$(sed -n 's/^• .*notes\.md has \([0-9]*\) characters, more than 20000.*/\1/p' <<< "$out")"
+}
+# Act
+notes_said="$(notes_length 20000) | $(notes_length 20001)"
+chmod 000 "$notes_home"
+HOME="$scratch/rules-home-full" CLAUDE_CODE_SESSION_ID=sess-rules in_dw doctor_rules
+notes_said="$notes_said | unreadable $code $out"
+chmod 644 "$notes_home"; rm "$notes_home"
+HOME="$scratch/rules-home-full" CLAUDE_CODE_SESSION_ID=sess-rules in_dw doctor_rules
+notes_said="$notes_said | gone $code $out"
+# Assert
+if [ "$notes_said" = "0 1 lines, long:  | 0 2 lines, long: 20001 | unreadable 0 ✓ rule files (12 of scripts/rules: the plugin hands them to the agent) | gone 0 • rule file 'notes' is missing: $notes_home (the agent is told so when the rules are handed over)" ]; then
+  pass "dw doctor says when the private notes have more than 20000 characters, Japanese ones counted once, and fails for it never"
+else
+  fail "dw doctor on the length of the notes: $notes_said"
+fi
+
 # Value: protects=the order and missing files the Claude Code Bridge reports for dw rules (#101, #165)
 #   fails_when=the shell and the Bridge disagree about which files the agent gets or where ~ points
 #   seam=the actual list and hooks/rules.ts with a home containing only the private notes
