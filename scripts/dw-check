@@ -64,6 +64,7 @@ done
 
 # == setup
 cd "$(dirname "$0")/.." || exit 1
+# Beside a walkthrough's HUD it stays too: scripts/in-aqua would not start it
 if [ -z "${DW_CHECK_HERE:-}" ] && [ "$(launchctl managername 2> /dev/null)" != Aqua ]; then
   if [ -x scripts/in-aqua ] && scripts/in-aqua --probe; then
     exec scripts/in-aqua scripts/dw-check ${arguments[@]+"${arguments[@]}"}
@@ -30797,7 +30798,7 @@ fi
 if section "scripts/in-aqua: a command in the screen session, from a shell outside it (issue 264)"; then
 # launchctl's stand-in: a shell outside the screen session, a screen session or none ("no-session"), and jobs that start
 # without the caller's environment, in a process group of their own, and stay on the list until bootout. bootout returns
-# before the job is gone, as the real one may. "refuses": launchd does not take the job
+# before the job is gone, as the real one may. "refuses": launchd does not take the job; "stays": it does not let it go
 aqua="$scratch/aqua"
 mkdir -p "$aqua/bin" "$aqua/jobs" "$aqua/home/state" "$aqua/folder with spaces"
 echo Background > "$aqua/manager"
@@ -30816,6 +30817,7 @@ case "\$1" in
     perl -e 'setpgrp; exec @ARGV' env -i HOME="$aqua/home" PATH=/usr/bin:/bin "\${words[@]}" < /dev/null > /dev/null 2>&1 &
     echo "\$!" > "jobs/\$(plutil -extract Label raw "\$3")" ;;
   bootout)
+    [ ! -e stays ] || exit 5
     job="jobs/\${2##*/}"
     pid=\$(cat "\$job") || exit 3
     ( kill -TERM "\$pid"; while kill -0 "\$pid"; do sleep 0.02; done; kill -TERM -- "-\$pid"; rm "\$job" ) > /dev/null 2>&1 & ;;
@@ -30830,14 +30832,14 @@ aqua_left() { printf 'jobs %s, folders %s, processes %s' "$(ls "$aqua/jobs" | wc
 aqua_nothing="jobs 0, folders 0, processes 0"
 
 # Value: protects=issue 264: the command gets its arguments byte for byte, this folder, the variables that are named and no
-#   other one, and hands its two outputs and its exit status over as they are;
+#   other one, its lines in the order they were written when both outputs go to one place, and hands its two outputs and its exit status over as they are;
 #   fails_when=a failed check passes for a good one, an argument is split or expanded, the two outputs mix or lose their
 #   end, a variable of the caller's session (a token, a session id) goes along, or the command starts elsewhere;
 #   seam=a stand-in for launchctl; no_claim=the real launchd (tried by hand, the results stand on the issue)
 # Arrange
 cat > "$aqua/say" <<'SAY'
 #!/bin/bash
-printf '%s\0' "$PWD" "$@" "${DW_WORD-}" "${LANG-}" "${NOT_NAMED-none}" > "$HOME/said"
+printf '%s\0' "$PWD" "$@" "${DW_WORD-}" "${LANG-}" "$HOME" "${NOT_NAMED-none}" > "$HOME/said"
 echo "to the error output" >&2
 perl -e 'print "x" x 300000, "end\n"'
 exit 5
@@ -30845,41 +30847,62 @@ SAY
 chmod +x "$aqua/say"
 # Act
 (cd "$aqua/folder with spaces" && DW_WORD='a "b" $c' LANG=ja_JP.UTF-8 NOT_NAMED=secret in_aqua "$aqua/say" 'two words' "it's \"q\"" '日本語 $HOME `id` \' '' $'a\nline' --probe '<&>') > "$aqua/out" 2> "$aqua/err"; aqua_said="$?"
-printf '%s\0' "$(cd "$aqua/folder with spaces" && pwd -P)" 'two words' "it's \"q\"" '日本語 $HOME `id` \' '' $'a\nline' --probe '<&>' 'a "b" $c' ja_JP.UTF-8 none > "$aqua/wanted"
+printf '%s\0' "$(cd "$aqua/folder with spaces" && pwd -P)" 'two words' "it's \"q\"" '日本語 $HOME `id` \' '' $'a\nline' --probe '<&>' 'a "b" $c' ja_JP.UTF-8 "$aqua/home" none > "$aqua/wanted"
 cmp -s "$aqua/wanted" "$aqua/home/said"; aqua_said="$aqua_said, words $?, out $(wc -c < "$aqua/out" | tr -d ' ') $(tail -c 4 "$aqua/out"), err $(cat "$aqua/err")"
 aqua_codes=""
 for row in true false 'kill -KILL $$' 'exit 2'; do in_aqua /bin/bash -c "$row" > /dev/null 2>&1; aqua_codes="$aqua_codes$? "; done
 in_aqua no-such-program > /dev/null 2> "$aqua/err"; aqua_codes="$aqua_codes$? $(grep -c no-such-program "$aqua/err")"
+# Both outputs to one place: each line where it was written
+aqua_order=$(in_aqua /bin/bash -c 'for i in 1 2 3 4 5; do echo "o$i"; echo "e$i" >&2; done' 2>&1 | paste -sd ' ' -)
 # Two at once: each its own output and status
 (in_aqua /bin/bash -c 'for i in 1 2 3 4 5; do echo a; sleep 0.03; done; exit 3' > "$aqua/one"; echo "$?" >> "$aqua/one") &
 (in_aqua /bin/bash -c 'for i in 1 2 3 4 5; do echo b; sleep 0.03; done; exit 4' > "$aqua/two"; echo "$?" >> "$aqua/two") &
 wait
 # Assert
-if [ "$aqua_said" = "5, words 0, out 300004 end, err to the error output" ] && [ "$aqua_codes" = "0 1 137 2 127 1" ] \
+if [ "$aqua_said" = "5, words 0, out 300004 end, err to the error output" ] && [ "$aqua_codes" = "0 1 137 2 127 1" ] && [ "$aqua_order" = "o1 e1 o2 e2 o3 e3 o4 e4 o5 e5" ] \
   && [ "$(paste -sd ' ' "$aqua/one") / $(paste -sd ' ' "$aqua/two")" = "a a a a a 3 / b b b b b 4" ] && [ "$(aqua_left)" = "$aqua_nothing" ]; then
   pass "scripts/in-aqua hands over the arguments, the folder and the named variables alone, and brings back both outputs and the exit status, of two runs at once too"
 else
-  fail "scripts/in-aqua: said '$aqua_said', codes '$aqua_codes', two at once '$(paste -sd ' ' "$aqua/one") / $(paste -sd ' ' "$aqua/two")', left $(aqua_left)"
+  fail "scripts/in-aqua: said '$aqua_said', codes '$aqua_codes', both outputs in one '$aqua_order', two at once '$(paste -sd ' ' "$aqua/one") / $(paste -sd ' ' "$aqua/two")', left $(aqua_left)"
 fi
 
 # Value: protects=issue 264: whichever way a run ends, its command and what that started end with it, and neither the job
-#   nor a file stays: a signal, a reader that went away, a command that ignores TERM, a walkthrough that begins (its HUD
-#   comes first: 7), a job that is killed, and a launchd that does not take the job (2);
+#   nor a file stays, and what the command says of its end still comes: a signal, a second one meanwhile, a caller that is
+#   killed itself, a reader that went away, a reader that stands still, a command that ignores TERM or starts
+#   process groups of its own, a walkthrough that begins (its HUD
+#   comes first: 7), a job that is killed, and a launchd that does not take the job (2). A job that launchd does
+#   not let go is said, with the command that ends it;
 #   fails_when=a stopped check goes on out of sight beside the user's work, or launchctl list fills with jobs;
-#   seam=as above, with a hud.pid that names a sleep for the walkthrough's HUD; no_claim=an in-aqua ended with KILL
+#   seam=as above, with a hud.pid that names a sleep for the walkthrough's HUD; no_claim=the real launchd, tried by hand
 aqua_ends=""
-aqua_ended() { aqua_ends="$aqua_ends$1 $2$([ "$(aqua_left)" = "$aqua_nothing" ] || echo " ($(aqua_left))")|"; }
-aqua_slow="trap 'exit 9' TERM; sleep $aqua_sleep & touch '$aqua/began'; sleep $aqua_sleep & wait"
-aqua_begins() { rm -f "$aqua/began"; perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' env HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "$1" > /dev/null 2>&1 & aqua_run=$!; for _ in $(seq 1 200); do [ -e "$aqua/began" ] && break; sleep 0.05; done; }
-for row in TERM INT HUP; do aqua_begins "$aqua_slow"; kill "-$row" "$aqua_run"; wait "$aqua_run"; aqua_ended "$row" "$?"; done
-aqua_begins "trap '' TERM; touch '$aqua/began'; exec sleep $aqua_sleep"; kill "$aqua_run"; wait "$aqua_run"; aqua_ended ignored "$?"
+aqua_ended() { aqua_ends="$aqua_ends$1 $2$(grep -q 'its last words' "$aqua/log" 2> /dev/null && echo ' said')$([ "$(aqua_left)" = "$aqua_nothing" ] || echo " ($(aqua_left))")|"; }
+# The status of the run once it is over. One that is not after 20 s would wait for ever: it is killed (137)
+aqua_over() { for _ in $(seq 1 400); do kill -0 "$aqua_run" 2> /dev/null || break; sleep 0.05; done; kill -KILL "$aqua_run" 2> /dev/null; wait "$aqua_run"; }
+aqua_slow="trap 'echo its last words; exit 9' TERM; sleep $aqua_sleep & touch '$aqua/began'; sleep $aqua_sleep & wait"
+aqua_begins() { rm -f "$aqua/began"; perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' env HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "$1" > "$aqua/log" 2>&1 & aqua_run=$!; for _ in $(seq 1 200); do [ -e "$aqua/began" ] && [ -n "$(cat "$aqua/jobs"/* 2> /dev/null)" ] && break; sleep 0.05; done; }
+for row in TERM INT HUP; do aqua_begins "$aqua_slow"; kill "-$row" "$aqua_run"; aqua_over; aqua_ended "$row" "$?"; done
+# A second Ctrl-C while the first one is at work
+aqua_begins "trap 'sleep 1; exit 9' TERM; sleep $aqua_sleep & touch '$aqua/began'; wait"; kill -INT "$aqua_run"; sleep 0.2; kill -INT "$aqua_run" 2> /dev/null; aqua_over; aqua_ended twice "$?"
+# The caller itself is killed: the job sees it within a second or two
+aqua_begins "$aqua_slow"; kill -KILL "$aqua_run"; wait "$aqua_run" 2> /dev/null; for _ in $(seq 1 200); do [ "$(aqua_left)" = "$aqua_nothing" ] && break; sleep 0.05; done; aqua_ended caller-killed gone
+# nohup: a terminal that closes ends nothing
+(trap '' HUP; exec env HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" sleep 2) > "$aqua/log" 2>&1 & aqua_run=$!; sleep 1; kill -HUP "$aqua_run"; aqua_over; aqua_ended nohup "$?"
+aqua_begins "trap '' TERM; touch '$aqua/began'; exec sleep $aqua_sleep"; kill "$aqua_run"; aqua_over; aqua_ended ignored "$?"
+# What the command started in a process group of its own, as scripts/at-once does, and what that started
+aqua_begins "perl -e 'setpgrp; exec @ARGV' /bin/bash -c 'sleep $aqua_sleep & touch \"$aqua/began\"; wait' & wait"; kill "$aqua_run"; aqua_over; aqua_ended own-group "$?"
 in_aqua yes 2> /dev/null | head -n 1 > /dev/null; aqua_ended reader "${PIPESTATUS[0]}"
-aqua_begins "$aqua_slow"; sleep 30 & aqua_hud=$!; echo "$aqua_hud" > "$aqua/home/state/hud.pid"; wait "$aqua_run"; aqua_ended walkthrough "$?"
-: > "$aqua/calls"; in_aqua true > /dev/null 2>&1; aqua_ended beside-one "$? $(grep -c bootstrap "$aqua/calls")"
+# A reader that stands still holds up neither the signal nor the walkthrough
+mkfifo "$aqua/still"; perl -e 'sleep 60' < "$aqua/still" & aqua_reader=$!
+HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "yes & touch '$aqua/full'; wait" > "$aqua/still" 2> /dev/null & aqua_run=$!
+until [ -e "$aqua/full" ]; do sleep 0.05; done; sleep 1; kill "$aqua_run"
+aqua_over; aqua_status=$?; kill "$aqua_reader"; wait "$aqua_reader" 2> /dev/null; aqua_ended still "$aqua_status"
+aqua_begins "$aqua_slow"; sleep 30 & aqua_hud=$!; echo "$aqua_hud" > "$aqua/home/state/hud.pid"; aqua_over; aqua_ended walkthrough "$?"
+: > "$aqua/calls"; in_aqua true > "$aqua/log" 2>&1; aqua_status=$?; in_aqua --probe; aqua_ended beside-one "$aqua_status $? $(grep -c bootstrap "$aqua/calls")"
 kill "$aqua_hud"; wait "$aqua_hud" 2> /dev/null; rm "$aqua/home/state/hud.pid"
-aqua_begins "$aqua_slow"; kill -KILL -- "-$(cat "$aqua/jobs"/*)"; wait "$aqua_run"; aqua_ended killed "$?"
+aqua_begins "$aqua_slow"; kill -KILL -- "-$(cat "$aqua/jobs"/*)"; aqua_over; aqua_ended killed "$?"
+touch "$aqua/stays"; in_aqua true > /dev/null 2> "$aqua/err"; aqua_status=$?; rm "$aqua/stays" "$aqua/jobs"/*; aqua_ended stays "$aqua_status $(grep -c 'End it by hand: launchctl bootout gui/' "$aqua/err")"
 touch "$aqua/refuses"; in_aqua true > /dev/null 2> "$aqua/err"; aqua_ended refused "$? $(grep -c 'launchd did not take the job' "$aqua/err")"; rm "$aqua/refuses"
-if [ "$aqua_ends" = "TERM 143|INT 130|HUP 129|ignored 143|reader 141|walkthrough 7|beside-one 7 0|killed 1|refused 2 1|" ]; then
+if [ "$aqua_ends" = "TERM 143 said|INT 130 said|HUP 129 said|twice 130|caller-killed gone|nohup 0|ignored 143|own-group 143|reader 141|still 143|walkthrough 7 said|beside-one 7 1 0|killed 1|stays 0 1|refused 2 1|" ]; then
   pass "scripts/in-aqua leaves no job, no file and no process, whichever way its command ends"
 else
   fail "scripts/in-aqua ended, as '<how> <status>' and what was left: $aqua_ends"
@@ -30932,6 +30955,9 @@ else
   fail "scripts/dw-check outside the screen session: goes '$aqua_goes', stays '$aqua_stays', none '$aqua_none'"
 fi
 
+fi
+
+if section "scripts/dw-check without a screen session (issue 264)"; then
 # Value: protects=issue 264: the five cases that need the screen are not checked without one, each counted once;
 #   fails_when=one of them fails there again, as all five did in every agent's shell until 2026-12-24;
 #   seam=the two sections that hold them, run with DW_CHECK_HERE=1; no_claim=the cases themselves
