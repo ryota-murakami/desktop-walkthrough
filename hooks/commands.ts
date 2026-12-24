@@ -321,7 +321,8 @@ function scanned(
         }
       }
       result.push({
-        ...(input ? { input, writesTo: redirectionTargets(tokens) } : {}),
+        ...(input ? { input } : {}),
+        ...(followInput ? { writesTo: redirectionTargets(tokens) } : {}),
         exe: exeTok.value,
         exeSingleQuoted: exeTok.singleQuoted,
         ...(loopDepth > 0 ? { inLoop: true } : {}),
@@ -645,7 +646,14 @@ function scanned(
           if (input && !input.redirected && !heredoc.otherDescriptor)
             input.text = command.slice(i + 1, body.end)
           const reader = input?.at === undefined ? undefined : result[input.at]
-          if (reader && heredoc.literal && heredoc.depth === 0 && !heredoc.isInGroup) {
+          // A body whose delimiter never comes may be a misread one: what stands there is looked at
+          if (
+            reader &&
+            heredoc.literal &&
+            body.end < body.resume &&
+            heredoc.depth === 0 &&
+            !heredoc.isInGroup
+          ) {
             literalBodies.push({ range: [i + 1, body.end], reader })
           }
           // The shell expands a body behind a plain delimiter: what it runs there are the substitutions
@@ -745,7 +753,10 @@ function ansiCString(command: string, from: number): { value: string; end: numbe
  * @returns The delimiter (quotes taken off), whether leading tabs are stripped (`<<-`), and whether the delimiter
  *   is quoted in any part (the shell then passes the body on as it is); undefined when no delimiter follows.
  */
-function heredocAt(command: string, from: number): Omit<Heredoc, 'depth'> | undefined {
+function heredocAt(
+  command: string,
+  from: number,
+): Pick<Heredoc, 'delimiter' | 'stripTabs' | 'literal'> | undefined {
   let at = from
   const stripTabs = command[at] === '-'
   if (stripTabs) at += 1
@@ -764,7 +775,9 @@ function heredocAt(command: string, from: number): Omit<Heredoc, 'depth'> | unde
     } else if (ch === "'" || ch === '"') {
       const close = command.indexOf(ch, at + 1)
       if (close === -1) return undefined
-      delimiter += command.slice(at + 1, close)
+      const quoted = command.slice(at + 1, close)
+      // In double quotes the shell takes the backslash off before these four
+      delimiter += ch === '"' ? quoted.replace(/\\([$`"\\])/g, '$1') : quoted
       literal = true
       at = close + 1
     } else if (ch === '\\' && at + 1 < command.length) {
@@ -1371,15 +1384,20 @@ function without(text: string, ranges: ReadonlyArray<[number, number]>): string 
   return rest + text.slice(from)
 }
 
-/** Where the redirections of a command write: the word behind each `>`, in any of its forms. */
+/**
+ * Where the redirections of a command write, quotes taken off: a file, or `&1` for a descriptor. A redirection that is
+ * not understood gives an empty name, which no caller takes for a file it knows.
+ */
 function redirectionTargets(tokens: Word[]): string[] {
   const targets: string[] = []
   tokens.forEach((token, at) => {
-    const operator = token.redirect ? /^(?:[0-9]*|&)>(?:>|\||(?=&))?/.exec(token.value) : null
-    if (!operator) return
+    if (!token.redirect || /^[0-9]*<(?:<<|<-?)?[^<>]*$/.test(token.value)) return
+    // zsh's `>! file` writes as `>| file` does
+    const operator = /^(?:[0-9]*|&)(?:>>?|<>)[|!]?/.exec(token.value)
+    const joined = operator ? token.value.slice(operator[0].length) : undefined
     // `> file`: the operator stands alone, and the next word is its target
-    const joined = token.value.slice(operator[0].length)
-    targets.push(joined === '' || joined === '&' ? joined + (tokens[at + 1]?.value ?? '') : joined)
+    if (joined === '' || joined === '&') targets.push(joined + (tokens[at + 1]?.value ?? ''))
+    else targets.push(joined ?? '')
   })
   return targets
 }
@@ -1387,81 +1405,173 @@ function redirectionTargets(tokens: Word[]): string[] {
 /** The programs that hand a here-document on as it is, to a file or to the screen. */
 const COPIERS: ReadonlySet<string> = new Set(['cat', 'tee'])
 
-/** The programs that read a here-document as a script or as data of their own, which is not followed. */
+/** The programs that read a here-document as a script of their own language. What they run themselves is not followed. */
 const INTERPRETERS: ReadonlySet<string> = new Set(['python3', 'node', 'perl', 'ruby'])
 
-/** A file's name that the shell completes at run time: a variable, a substitution or a pattern. */
-const UNKNOWN_NAME = /[$*?[`]/
+/** A name that the shell can take in one way only: no variable, no pattern, no substitution, and nothing to quote. */
+const FIXED_NAME = /^[^\s$*?[\]{}()`\\~'"!<>|&;]+$/
 
-/** The files a copier writes the here-document to: its redirections, and the words of `tee`. A descriptor is none. */
-function filesWritten(reader: ScannedCommand): string[] {
-  const redirected = (reader.writesTo ?? []).filter(
+/** The files that hold a text or a program of another language. A file with another ending may be a script of a shell. */
+const PROSE_FILE =
+  /\.(?:md|txt|log|json|jsonl|toml|ya?ml|xml|svg|html|css|csv|tsv|tsx?|jsx?|m[jt]s|py|swift|tla|cfg|diff|patch)$/i
+
+/** What in a script for Python, Node, Perl or Ruby may write a file. Rather too much than too little. */
+const WRITES_A_FILE = /open\s*\(|write|copy|rename|replace|move|dump|path|fs\b|shutil|>/i
+
+/**
+ * What sends the output of a command somewhere without a pipe behind it: a function, a coprocess, a loop of `select`,
+ * a group behind `time -p`, an alias, a trap.
+ */
+const PASSES_OUTPUT_ON =
+  /(?:^|[;&|(\n])\s*(?:function|coproc|select|alias|trap)\b|(?:^|[;&|\n])\s*[\w-]+\s*\(\s*\)|\btime\s+-p\b/
+
+/** How often {@link proseBodies} looks again after a body stayed, and how many bodies it looks at: more than any real call has. */
+const PROSE_ROUNDS = 4
+const PROSE_BODIES = 64
+
+/** The files a command writes: its redirections, and the words of `tee`. The screen and /dev/null are none. */
+function filesWritten(command: ScannedCommand): string[] {
+  const redirected = (command.writesTo ?? []).filter(
     (target) => !/^&[12]$|^\/dev\/(?:null|stdout|stderr)$/.test(target),
   )
-  return baseName(reader.exe) === 'tee'
-    ? [...redirected, ...reader.words.filter((word) => !word.startsWith('-'))]
+  return baseName(command.exe) === 'tee'
+    ? [...redirected, ...command.words.filter((word) => !word.startsWith('-'))]
     : redirected
 }
 
 /**
- * The bodies of here-documents that no shell gets to run: a note, a commit message, a script for Python.
+ * The bodies of here-documents that no shell gets to run: a note, a source file, a script for Python.
  *
  * Why it exists: a call that holds one program which cannot be read off its words is looked at as text, and a note that
  * names `dw go` and `dw press` was taken for a walkthrough that starts and acts in one call (issue 265).
- * {@link textToLookAt} leaves these bodies out. In doubt a body stays in: a click must not slip through.
+ * {@link textToLookAt} leaves these bodies out. A body goes only when everything else in the call is understood: what
+ * each shell runs, and where the text goes. In doubt all of them stay, as a click must not slip through.
  *
  * @param command - The command line.
  * @param line - The same line, read with the scope `all`.
  * @returns The bodies behind a quoted delimiter that
- * - `cat` or `tee` prints, or writes into files that nothing else in the call names
- * - `python3`, `node`, `perl` or `ruby` reads, when it names no script that a shell runs in the call
+ * - `cat` or `tee` prints, or writes into a file that is no script by its name and that nothing else in the call names
+ * - `python3`, `node`, `perl` or `ruby` reads, when it writes no file or no shell of the call runs one
  *
  * @example
  * // cat > notes.md <<'EOF' … EOF, then "$LOG" "wrote the notes"  => the note
- * // cat > a.sh <<'EOF' … EOF, then bash a.sh                     => none
+ * // cat > a.sh <<'EOF' … EOF, then bash other.sh > out.txt       => none
  */
 function proseBodies(command: string, line: Scanned): LiteralBody[] {
-  const scripts = scriptsRun(line)
-  let prose = line.literalBodies.filter(({ range, reader }) => {
+  if (line.literalBodies.length > PROSE_BODIES) return []
+  let prose = line.literalBodies.filter(({ reader }) => {
     const program = baseName(reader.exe)
-    if (reader.isPiped) return false
-    if (INTERPRETERS.has(program)) {
-      const text = command.slice(...range)
-      return scripts.every((script) => !UNKNOWN_NAME.test(script) && !text.includes(script))
-    }
-    const files = COPIERS.has(program) ? filesWritten(reader) : undefined
-    if (files === undefined) return false
     return (
-      files.length === 0 ||
-      (!files.some((file) => UNKNOWN_NAME.test(baseName(file)) || file.startsWith('&')) &&
-        !scripts.some((script) => UNKNOWN_NAME.test(script)))
+      !reader.isPiped &&
+      (COPIERS.has(program) || INTERPRETERS.has(program)) &&
+      filesWritten(reader).every((file) => FIXED_NAME.test(baseName(file)) && PROSE_FILE.test(file))
     )
   })
-  // A file that another command names may run, and then what is in it may name the next one: until no more are named
-  for (;;) {
-    const rest = without(command, [...line.comments, ...prose.map((body) => body.range)])
-    const unnamed = prose.filter(({ reader }) =>
-      filesWritten(reader).every((file) => rest.split(baseName(file)).length === 2),
+  for (let round = 0; round < PROSE_ROUNDS && prose.length > 0; round += 1) {
+    const staying = prose
+    const rest = without(command, [...line.comments, ...staying.map((body) => body.range)])
+    // `exec > file` sends what every later command prints there
+    if (
+      PASSES_OUTPUT_ON.test(rest) ||
+      line.commands.some(({ exe, writesTo }) => exe === 'exec' && writesTo?.length)
     )
-    if (unnamed.length === prose.length) return prose
-    prose = unnamed
+      return []
+    // A file that stays may run: what it runs counts too
+    const written = line.literalBodies.filter(
+      (body) => !staying.includes(body) && COPIERS.has(baseName(body.reader.exe)),
+    )
+    const lines = [line, ...written.map((body) => scanned(command.slice(...body.range), 'all'))]
+    const scripts = lines.map((one) => scriptsRun(one))
+    if (scripts.includes(undefined)) return []
+    const runsAScript = scripts.some((names) => names !== undefined && names > 0)
+    const words = lines
+      .flatMap((one) => one.commands)
+      .flatMap((one) => [one.exe, ...one.words, ...(one.writesTo ?? [])])
+    prose = staying.filter(({ range, reader }) => {
+      if (
+        !filesWritten(reader).every((file) =>
+          isNamedOnce(baseName(file).toLowerCase(), rest.toLowerCase(), words),
+        )
+      )
+        return false
+      const text = command.slice(...range)
+      return (
+        !INTERPRETERS.has(baseName(reader.exe)) ||
+        !WRITES_A_FILE.test(text) ||
+        !(runsAScript || handsAFileOn(line, text))
+      )
+    })
+    if (prose.length === staying.length) return prose
   }
+  return []
 }
 
-/** The names of the files that a shell or `source` runs in the call, in the text of its `-c` too, without their folders. */
-function scriptsRun(line: Scanned): string[] {
-  return line.commands.flatMap((command) => {
+/** True when a file's name stands in the call where it is written, and nowhere else, also in no pattern that reaches it. */
+function isNamedOnce(name: string, rest: string, words: string[]): boolean {
+  const inWords = words.map((word) => baseName(word).toLowerCase())
+  return (
+    rest.split(name).length === 2 &&
+    inWords.filter((word) => word.includes(name)).length === 1 &&
+    !inWords.some((word) => /[*?[{]/.test(word) && patternOf(word).test(name))
+  )
+}
+
+/** A shell's pattern as a regular expression that matches at least what the pattern does. */
+function patternOf(word: string): RegExp {
+  const parts = word.split(/\[[^\]]*\]?|\{[^}]*\}?|[*?]+/)
+  return new RegExp(`^${parts.map((part) => part.replace(/[\\^$.|+()]/g, '\\$&')).join('.*')}$`)
+}
+
+/** True when a program in a variable gets a file that the text names, or a script: it may be a shell. */
+function handsAFileOn(line: Scanned, text: string): boolean {
+  return line.commands.some(
+    ({ exe, words }) =>
+      exe.includes('$') &&
+      words.some((word) => /\.(?:sh|bash|zsh|command)$/i.test(word) || text.includes(baseName(word) || word)),
+  )
+}
+
+/**
+ * How many files the shells of a line run.
+ *
+ * @param line - The line, read with the scope `all`.
+ * @param depth - How many texts of a shell (`-c`, `eval`, its input) this line stands in.
+ * @returns The count; undefined when a shell runs something whose name or text the line does not show: a variable, a
+ *   pattern, a pipe, a file as its input, a shell among another program's words (`find -exec bash`).
+ */
+function scriptsRun(line: Scanned, depth = 0): number | undefined {
+  let count = 0
+  for (const command of line.commands) {
     const run = unwrapped(command)
     const program = baseName(run.exe)
     const isSource = program === 'source' || program === '.'
-    if (!isSource && !SHELLS.has(program)) return []
-    const shell = isSource ? { texts: [], fileAt: run.firstArg === '--' ? 1 : 0 } : shellTexts(run, true)
+    if (!isSource && !SHELLS.has(program)) {
+      if (run.words.some((word) => SHELLS.has(baseName(word))) || (depth > 0 && !FIXED_NAME.test(run.exe)))
+        return undefined
+      continue
+    }
+    const shell = isSource
+      ? { texts: [], readsMore: true, fileAt: run.firstArg === '--' ? 1 : 0 }
+      : shellTexts(run, true)
+    const texts = [...shell.texts]
     const file = shell.fileAt === undefined ? undefined : run.words[shell.fileAt]
-    return [
-      ...(file === undefined ? [] : [baseName(file)]),
-      ...shell.texts.flatMap((text) => scriptsRun(scanned(text, 'all'))),
-    ]
-  })
+    if (file !== undefined && !file.startsWith('/dev/')) {
+      if (!FIXED_NAME.test(baseName(file))) return undefined
+      count += 1
+    } else if (shell.readsMore) {
+      const text = command.input && scriptInput(command.input)
+      if (text === undefined) return undefined
+      texts.push(text)
+    }
+    for (const text of texts) {
+      // The same bound as matchesCommand's: a text in a text in a text
+      const inner = depth < 3 ? scanned(text, 'all') : undefined
+      const found = inner && !inner.endsInsideAQuote ? scriptsRun(inner, depth + 1) : undefined
+      if (found === undefined) return undefined
+      count += found
+    }
+  }
+  return count
 }
 
 /** True when the text looks like a command the pattern names, a Note that opens code or a prepared step. */

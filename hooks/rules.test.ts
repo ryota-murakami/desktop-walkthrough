@@ -340,10 +340,12 @@ test('a text that no shell gets to run starts and acts in nothing', () => {
     `cat > notes.md <<'EOF'\n${PROSE}EOF\n"$LOG" "wrote the notes"`,
     `cat > notes.md <<'EOF'\n${PROSE}EOF\nbash other.sh > out.txt`,
     `cat <<\\EOF >> docs/notes.md 2>/dev/null\n${PROSE}EOF\n"$LOG" done`,
-    `tee -a "my notes.md" <<"EOF"\n${PROSE}EOF\nbash other.sh > out.txt`,
+    `tee -a docs/notes.md <<"EOF"\n${PROSE}EOF\nbash other.sh > out.txt`,
+    `cat > "$DOCS/notes.md" <<'EOF'\n${PROSE}EOF\nfor f in *.sh; do bash -n "$f"; done; "$LOG" done`,
     `cat <<'EOF'\n${PROSE}EOF\n"$LOG" done`,
     `python3 - <<'PY'\nprint("""${PROSE}""")\nPY\nbash other.sh > out.txt`,
     `python3 - <<'PY'\nopen("scripts/check").write("""${PROSE}""")\nPY\nbash -n scripts/check && "$LOG" done`,
+    `python3 - <<'PY'\nprint("""${PROSE}""")\nPY\nbash -c 'bash other.sh' > out.txt`,
     `cat > one.md <<'A'\n${PROSE}A\ncat > two.md <<'B'\n${PROSE}B\n"$LOG" done`,
   ]
   // Act
@@ -390,6 +392,101 @@ test('a here-document that a shell may run still starts and acts', () => {
   const answers = calls.map(answersOf)
   // Assert
   expect(answers).toEqual(calls.map(() => [true, true, true]))
+})
+
+// Value: protects=issue 101 and issue 265: the ways an ordinary shell line runs a file or a text without its name standing
+//   behind bash: through its input, a pipe, xargs, eval, a pattern, a second script, a variable, a name that Python makes
+//   up, a function, another spelling. The review of issue 265 let each of them through a check that knew the usual ways;
+//   fails_when=one of them is taken for a note, so that a walkthrough starts and acts before its rules are there;
+//   why_new=the test above has the plain ways; no_claim=a file run by its own path, and what Python runs itself
+test('a text that reaches a shell by a side way still starts and acts', () => {
+  // Arrange
+  const script = `<<'EOF'\n${PROSE}EOF`
+  const python = `python3 - <<'PY'\nopen("one.sh", "w").write("""${PROSE}""")\nPY`
+  const calls = [
+    ...[
+      'bash < one.sh',
+      'cat one.sh | bash',
+      '"$SHELL" one.sh; "$LOG" x',
+      'zsh -c "$(cat one.sh)"',
+      'bash < "$S.sh"',
+    ].map((run) => `${python}\n${run}`),
+    ...[
+      'cat d/*.sh | bash',
+      'ls d/*.sh | xargs -n1 bash',
+      'ls d | xargs -I{} bash d/{}',
+      'eval "$(cat d/*.sh)"',
+      "bash -c 'cat d/* | bash'",
+      'find d -exec bash {} \\; ; "$LOG" x',
+      'source <(cat d/*)',
+      'bash < d/notes.md',
+    ].flatMap((run) => [`cat > d/one.sh ${script}\n${run}`, `cat > d/notes.md ${script}\n${run}`]),
+    `cat > d/one.sh ${script}\n"$SHELL" d/*.sh`,
+    `cat > part1 ${script}\ncat part* > all.sh; bash all.sh`,
+    `cat > part1.txt ${script}\ncat part* > all.sh; bash all.sh`,
+    `cat > two.txt ${script}\nmv *.txt one.sh; bash one.sh > out`,
+    `cat > two.txt ${script}\ncp two.{txt,bak} d; bash d/other > out`,
+    `cat > d/one.md ${script}\ncat > run.sh <<'E'\nfor f in d/*; do bash "$f"; done\nE\nbash run.sh > out`,
+    `cat > d/one.md ${script}\nbash <<'E' > out\nfor f in d/*; do bash "$f"; done\nE`,
+    `cat > a.md <<'A'\nsource b.md\nA\ncat > b.md ${script}\nbash a.md > out`,
+    `cat > Makefile ${script}\n"$MAKE" all`,
+    // Python takes the file's name from elsewhere, or makes it up
+    `python3 - one.sh <<'PY'\nopen(sys.argv[1], "w").write("""${PROSE}""")\nPY\nbash one.sh > out`,
+    `python3 - <<'PY'\nfor n in (1, 2): open(f"step{n}.sh", "w").write("""${PROSE}""")\nPY\nbash step1.sh > out`,
+    `python3 - <<'PY'\nPath("one").with_suffix(".sh").write_text("""${PROSE}""")\nPY\nbash one.sh > out`,
+    `python3 - <<'PY'\nPath("one").with_suffix(".sh").write_text("""${PROSE}""")\nPY\n"$SHELL" one.sh`,
+    `python3 - > one.sh <<'PY'\nprint("""${PROSE}""")\nPY\nbash one.sh > out`,
+    `python3 - <<'PY'\nopen("two.sh", "w").write("""${PROSE}""")\nPY\ncat > one.sh <<'E'\nsource two.sh\nE\nbash one.sh > out`,
+    // The output goes on without a pipe behind the command
+    `function steps {\ncat ${script}\n}\nsteps | bash`,
+    `steps() {\ncat ${script}\n}\nsteps | bash`,
+    `steps() cat ${script}\nsteps | bash`,
+    `time -p { cat ${script}\n} | bash`,
+    `select x in a; do cat ${script}\ndone | bash`,
+    `exec > one.sh; cat ${script}\nbash one.sh`,
+    // Other ways to write a redirection, a name and a delimiter
+    ...['>! one.sh', '>!one.sh', '1<> one.sh', '>! one.md', '1<>one.md'].map(
+      (target) => `cat ${target} ${script}\nbash one.${target.endsWith('md') ? 'md' : 'sh'} > out`,
+    ),
+    `cat > "my steps.md" ${script}\nbash my\\ steps.md > out`,
+    `cat > my\\ steps.md ${script}\nbash "my steps.md" > out`,
+    `cat > Steps.md ${script}\nbash steps.md > out`,
+    `cat > steps.md ${script}\nbash st""eps.md > out`,
+    `tee steps.{md,txt} ${script}\nbash steps.md > out`,
+    `cat > steps.md ${script}\nbash steps.{md,} > out`,
+    `"$LOG" x\ncat <<"E\\$F"\nnote\nE$F\n${PROSE}`,
+    `"$LOG" x\ncat <<'NEVER'\n${PROSE}`,
+  ]
+  // Act
+  const passed = calls.filter((command) => answersOf(command).includes(false))
+  // Assert
+  expect(passed).toEqual([])
+})
+
+// Value: protects=issue 265: the check runs on every Bash call of every session, so no text makes it slow or ends it with
+//   an error, however its here-documents name one another or its shells stand in one another;
+//   fails_when=a chain of files is followed one round for each (47 s for 2000 of them), or a text in a text without end;
+//   no_claim=the time of an ordinary call (under a millisecond)
+test('a call with thousands of here-documents or shells in shells is read in a moment', () => {
+  // Arrange
+  const chain = Array.from(
+    { length: 2000 },
+    (_, at) => `cat > f${at}.md <<'E'\nsource f${at + 1}.md\nE\n`,
+  ).join('')
+  const many = Array.from({ length: 5000 }, (_, at) => `cat > f${at}.md <<'E'\nnote\nE\n`).join('')
+  const calls = [
+    `${chain}bash f0.md > out; dw go x; $DW press y`,
+    `${many}"$LOG" dw go`,
+    `${'eval '.repeat(3000)}dw go; $DW press y`,
+  ]
+  const began = Date.now()
+  // Act
+  const answers = calls.map(answersOf)
+  const elapsedMs = Date.now() - began
+  // Assert
+  expect(answers[0]).toEqual([true, true, true])
+  expect(answers[2]).toEqual([true, true, true])
+  expect(elapsedMs).toBeLessThan(5000)
 })
 
 // Value: protects=issue 265: a call that is refused for what stands in a file it writes is told how to go on: write, then

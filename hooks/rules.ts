@@ -264,7 +264,7 @@ export function rulesHandedLine(plugin: string): string {
 export function rulesOwnCallLine(plugin: string, isInAFile = false): string {
   const line = `${plugin}: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.`
   return isInAFile
-    ? `${line} The start stands in a file this call writes: write the file in one call and run it in the next.`
+    ? `${line} The start stands in a file this call writes. When nothing starts for real (a test, a note), write the file in one call and use it in the next. A script that starts a walkthrough and acts gets no rules: run dw go by itself.`
     : line
 }
 
