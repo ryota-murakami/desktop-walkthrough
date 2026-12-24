@@ -448,6 +448,10 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
     `steps() {\ncat ${script}\n}\nsteps | bash`,
     `steps() cat ${script}\nsteps | bash`,
     `time -p { cat ${script}\n} | bash`,
+    `{\ncat ${script}\n} > one.sh\nbash one.sh > out`,
+    `function steps {\ncat ${script}\n}\nsteps > one.sh; bash one.sh > out`,
+    `time -p { cat ${script}\n} > one.sh\nbash one.sh > out`,
+    `T=$(cat ${script}\n); "$SHELL" -c "$T"`,
     `select x in a; do cat ${script}\ndone | bash`,
     `exec > one.sh; cat ${script}\nbash one.sh`,
     // Other ways to write a redirection, a name and a delimiter
@@ -483,7 +487,7 @@ test('a call with thousands of here-documents or shells in shells is read in a m
   const calls = [
     `${chain}bash f0.md > out; dw go x; $DW press y`,
     `${many}"$LOG" dw go`,
-    `cat > a.md <<'E'\nnote\nE\n${'eval '.repeat(3000)}dw go; $DW press y`,
+    `cat > a.md <<'E'\nnote\nE\n${'eval '.repeat(20_000)}dw go; $DW press y`,
   ]
   const began = Date.now()
   // Act
