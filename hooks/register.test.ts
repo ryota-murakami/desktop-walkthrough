@@ -81,13 +81,13 @@ test("the Handout's masker hides a machine-made value of a secret variable and k
 
 test("the Handout's masker leaves a local database password that is a plain word readable", () => {
   // Arrange
-  const command = 'PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432'
+  const command = 'PGPASSWORD=acme-local-only psql -h 127.0.0.1 -p 55432'
 
   // Act
   const shown = maskSecrets(command)
 
   // Assert
-  expect(shown).toBe('PGPASSWORD=engawa-local-only psql -h 127.0.0.1 -p 55432')
+  expect(shown).toBe('PGPASSWORD=acme-local-only psql -h 127.0.0.1 -p 55432')
 })
 
 test("the Handout's masker leaves the token a listing continues from readable", () => {
@@ -5844,8 +5844,16 @@ test('a call that starts a walkthrough and acts in one go is refused, also befor
     agentId: 'agent-1',
   } as never)
   const subagentStartAlone = await $.tool.call({ tool: 'Bash', command: '$DW start --name demo', agentId: 'agent-1' } as never)
+  // Issue 265: the same in a script that the call writes and runs, and in a note that nothing runs
+  const script = "<<'EOF'\ndw go demo\ndw front w-42\nEOF\nbash demo.sh > out.txt"
+  const written = await $.tool.call({ tool: 'Bash', command: `cat > demo.sh ${script}` } as never)
+  const note = await $.tool.call({ tool: 'Bash', command: `cat > notes.md ${script}` } as never)
 
   // Assert
+  expect(refusalOf(written)).toBe(
+    'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act. The start stands in a file this call writes. When nothing starts for real (a test, a note), write the file in one call and use it in the next. A script that starts a walkthrough and acts gets no rules: run dw go by itself.',
+  )
+  expect(refusalOf(note)).toBe(undefined)
   expect(refusalOf(go)).toBe(refusalOf(chained))
   expect([refusalOf(chained), refusalOf(wrapped), refusalOf(fromSubagent), refusalOf(subagentStartAlone)]).toEqual([
     'desktop-walkthrough: start the walkthrough in a call of its own (the plugin hands you its rules right after it), then act.',

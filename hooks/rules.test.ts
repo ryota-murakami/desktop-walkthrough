@@ -1,5 +1,12 @@
 import { expect, test } from 'claude-code/testing'
-import { actionRefusal, actsOnAnApp, simpleCommands, startsAWalkthrough } from './commands'
+import {
+  actionRefusal,
+  actsOnAnApp,
+  simpleCommands,
+  startsAWalkthrough,
+  startStandsInAFile,
+  waitsWhileTyping,
+} from './commands'
 import { parseRulesList, parseRulesRecord, rulePath, rulesMessage } from './rules'
 
 // Value: protects=issue 101: the Rules message holds every Rule file whole, each under the
@@ -281,6 +288,225 @@ test('a call that starts or resumes a walkthrough is told from one that only nam
   // Assert
   expect(results).toEqual([true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false])
   expect(plainBodyResults).toEqual([false, true, false])
+})
+
+/** A text that names a start and an action, as a note about this plugin does, with a line of its own for each. */
+const PROSE = 'dw go demo\n$DW press Return\n'
+
+/** The same calls with the action written as `dw press` too: a program in a variable makes the check careful by itself. */
+const inBothSpellings = (calls: string[]) =>
+  calls.flatMap((call) => [call, call.replaceAll('$DW press', 'dw press')])
+
+/** What the three questions of the Bridge answer about a call: it starts a walkthrough, it acts, it waits for the user's typing. */
+const answersOf = (command: string) => [
+  startsAWalkthrough(command),
+  actsOnAnApp(command),
+  waitsWhileTyping(command),
+]
+
+// Value: protects=issue 265: a note, a commit's text or a script for Python that names dw go and dw press is no
+//   walkthrough, whatever else the call runs: the agent that develops this plugin was refused 41 such calls in a week;
+//   fails_when=a program in a variable, or a shell with a file and a redirection, makes the whole call's text count again;
+//   no_claim=a script that Python runs itself
+test('a text that no shell gets to run starts and acts in nothing', () => {
+  // Arrange
+  const calls = [
+    `cat > notes.md <<'EOF'\n${PROSE}EOF`,
+    `cat > notes.md <<'EOF'\n${PROSE}EOF\n"$LOG" "wrote the notes"`,
+    `cat > notes.md <<'EOF'\n${PROSE}EOF\nbash other.sh > out.txt`,
+    `cat <<\\EOF >> docs/notes.md 2>/dev/null\n${PROSE}EOF\n"$LOG" done`,
+    `tee -a docs/notes.md <<"EOF"\n${PROSE}EOF\nbash other.sh > out.txt`,
+    `cat > "\${DOCS}/notes.md" <<'EOF'\n${PROSE}EOF\n"$LOG" "wrote $DOCS"`,
+    `cat > "$DOCS/notes.md" <<'EOF'\n${PROSE}EOF\nfor f in *.sh; do bash -n "$f"; done; "$LOG" done`,
+    `cat <<'EOF'\n${PROSE}EOF\n"$LOG" done`,
+    `python3 - <<'PY'\nprint("""${PROSE}""")\nPY\nbash other.sh > out.txt`,
+    `python3 - <<'PY'\nopen("scripts/check").write("""${PROSE}""")\nPY\nbash -n scripts/check && "$LOG" done`,
+    `python3 - <<'PY'\nprint("""${PROSE}""")\nPY\nbash -c 'bash other.sh' > out.txt`,
+    `cat > one.md <<'A'\n${PROSE}A\ncat > two.md <<'B'\n${PROSE}B\n"$LOG" done`,
+  ]
+  // Act
+  const answers = calls.map(answersOf)
+  // Assert
+  expect(answers).toEqual(calls.map(() => [false, false, false]))
+})
+
+// Value: protects=issue 101 and issue 265: a here-document that a shell gets to run is still read: written to a file
+//   that the call runs, piped or handed to a shell, expanded by the shell, or in a place where nobody can tell;
+//   fails_when=a walkthrough starts and acts in one call, before the plugin could hand over its rules, because the start
+//   was taken for a note;
+//   no_claim=a file run by its own path (./a.sh), which the check has never read
+test('a here-document that a shell may run still starts and acts', () => {
+  // Arrange
+  const calls = [
+    `cat > a.sh <<'EOF'\n${PROSE}EOF\nbash a.sh`,
+    `cat > /tmp/x/a.sh <<'EOF'\n${PROSE}EOF\ncd /tmp/x && source a.sh > out.txt`,
+    `tee a.sh <<'EOF' | bash\n${PROSE}EOF`,
+    `cat <<'EOF' | bash\n${PROSE}EOF`,
+    `bash <<'EOF'\n${PROSE}EOF`,
+    `cat <<EOF\n$(dw go demo)\n$($DW press Return)\nEOF`,
+    // The file's name stands in a variable
+    `cat > "$F" <<'EOF'\n${PROSE}EOF\nbash "$F"`,
+    `cat <<'EOF' | "$SHELL"\n${PROSE}EOF`,
+    `F=a; cat > "$F.md" <<'EOF'\n${PROSE}EOF\nbash a.md > out.txt`,
+    `F=a.md; cat > a.md <<'EOF'\n${PROSE}EOF\n"$SHELL" "$F"`,
+    `F=a.sh; cat > "$F" <<'EOF'\n${PROSE}EOF\nbash a.sh > out.txt`,
+    `cat > /tmp/x/a.sh <<'EOF'\n${PROSE}EOF\nfor f in /tmp/x/*; do bash "$f"; done`,
+    // Two files, of which one is run; and a file that another file of the call runs
+    `tee notes.md a.sh <<'EOF'\n${PROSE}EOF\nbash a.sh > out.txt`,
+    `cat > a.sh <<'A'\nsource b.sh\nA\ncat > b.sh <<'B'\n${PROSE}B\nbash a.sh > out.txt`,
+    `bash <<'A' > out.txt\nsource b.sh\nA\ncat > b.sh <<'B'\n${PROSE}B`,
+    // What a group or a substitution prints goes on from there
+    `{ cat <<'EOF'\n${PROSE}EOF\n} | bash`,
+    `if true; then cat <<'EOF'\n${PROSE}EOF\nfi | bash`,
+    `bash -c "$(cat <<'EOF'\n${PROSE}EOF\n)"`,
+    // Python writes the script that the call runs
+    `python3 - <<'PY'\nopen("a.sh", "w").write("""${PROSE}""")\nPY\nbash a.sh > out.txt`,
+    `python3 - <<'PY'\nopen("a.sh", "w").write("""${PROSE}""")\nPY\nbash -c "cd . && bash a.sh"; "$LOG" done`,
+    `python3 - <<'PY' | bash\nprint("""${PROSE}""")\nPY`,
+    // Programs that may hand it to a shell elsewhere
+    `ssh other <<'EOF' > out.txt\n${PROSE}EOF\n"$LOG" done`,
+    `"$RUN" <<'EOF'\n${PROSE}EOF`,
+  ]
+  // Act
+  const passed = inBothSpellings(calls).filter((command) => answersOf(command).includes(false))
+  // Assert
+  expect(passed).toEqual([])
+})
+
+// Value: protects=issue 101 and issue 265: the ways an ordinary shell line runs a file or a text without its name standing
+//   behind bash: through its input, a pipe, xargs, eval, a pattern, a second script, a variable, a name that Python makes
+//   up, a function, another spelling. The review of issue 265 let each of them through a check that knew the usual ways;
+//   fails_when=one of them is taken for a note, so that a walkthrough starts and acts before its rules are there;
+//   why_new=the test above has the plain ways; no_claim=a file run by its own path, and what Python runs itself
+test('a text that reaches a shell by a side way still starts and acts', () => {
+  // Arrange
+  const script = `<<'EOF'\n${PROSE}EOF`
+  const python = `python3 - <<'PY'\nopen("one.sh", "w").write("""${PROSE}""")\nPY`
+  const calls = [
+    ...[
+      'bash < one.sh',
+      '"$SHELL" < one.sh',
+      'env "$SHELL" one.sh',
+      'cat one.sh | "$SHELL"',
+      "$SHELL <<'E'\nbash one.sh\nE",
+      'cat one.sh | bash',
+      '"$SHELL" one.sh; "$LOG" x',
+      'zsh -c "$(cat one.sh)"',
+      'bash < "$S.sh"',
+    ].map((run) => `${python}\n${run}`),
+    ...[
+      'cat d/*.sh | bash',
+      'ls d/*.sh | xargs -n1 bash',
+      'ls d | xargs -I{} bash d/{}',
+      'eval "$(cat d/*.sh)"',
+      "bash -c 'cat d/* | bash'",
+      'find d -exec bash {} \\; ; "$LOG" x',
+      'source <(cat d/*)',
+      'bash < d/notes.md',
+    ].flatMap((run) => [`cat > d/one.sh ${script}\n${run}`, `cat > d/notes.md ${script}\n${run}`]),
+    `cat > d/one.sh ${script}\n"$SHELL" d/*.sh`,
+    `cat > part1 ${script}\ncat part* > all.sh; bash all.sh`,
+    `cat > part1.txt ${script}\ncat part* > all.sh; bash all.sh`,
+    `cat > two.txt ${script}\nmv *.txt one.sh; bash one.sh > out`,
+    `cat > two.txt ${script}\ncp two.{txt,bak} d; bash d/other > out`,
+    `cat > d/one.md ${script}\ncat > run.sh <<'E'\nfor f in d/*; do bash "$f"; done\nE\nbash run.sh > out`,
+    `cat > d/one.md ${script}\ncat > run.sh <<'E'\ncd d; ls | xargs -n1 bash\nE\nbash run.sh > out`,
+    `cat > d/one.md ${script}\nbash <<'E' > out\nfor f in d/*; do bash "$f"; done\nE`,
+    `cat > a.md <<'A'\nsource b.md\nA\ncat > b.md ${script}\nbash a.md > out`,
+    `cat > part1.txt ${script}\nbash -c "cat part* > all; bash all" > out`,
+    `part=part1; cat > part1.txt ${script}\ncat "$part.txt" > all.sh; bash all.sh`,
+    `part=part1; cat > part1.txt ${script}\ncat "$part"* > all.sh; bash all.sh`,
+    `RUN=bash; F=notes; cat > notes.md ${script}\n"$RUN" < "$F.md"`,
+    `cat > notes.md ${script}\n"$LOG" x; ./notes.md`,
+    `RUN=bash; F=notes; cat > notes.md ${script}\n"$RUN" "$F.md"`,
+    `cat > notes.md ${script}\nbash -c 'source notes."md"' > out.txt`,
+    `cat > notes.md ${script}\nbash -c "bash -c 'source no\\"te\\"s.md'" > out.txt`,
+    `tee -- -steps.sh ${script}\nbash ./-steps.sh > out`,
+    // The code that writes the script stands among Python's words, and the here-document is its data
+    `python3 -c 'open("one.sh", "w").write(sys.stdin.read())' ${script}\nbash one.sh > out`,
+    `python3 tools/unpack.py ${script}\nbash one.sh > out`,
+    `cat > Makefile ${script}\n"$MAKE" all`,
+    // Python takes the file's name from elsewhere, or makes it up
+    `python3 - one.sh <<'PY'\nopen(sys.argv[1], "w").write("""${PROSE}""")\nPY\nbash one.sh > out`,
+    `python3 - <<'PY'\nfor n in (1, 2): open(f"step{n}.sh", "w").write("""${PROSE}""")\nPY\nbash step1.sh > out`,
+    `python3 - <<'PY'\nPath("one").with_suffix(".sh").write_text("""${PROSE}""")\nPY\nbash one.sh > out`,
+    `python3 - <<'PY'\nPath("one").with_suffix(".sh").write_text("""${PROSE}""")\nPY\n"$SHELL" one.sh`,
+    `python3 - > one.sh <<'PY'\nprint("""${PROSE}""")\nPY\nbash one.sh > out`,
+    `python3 - <<'PY'\nopen("two.sh", "w").write("""${PROSE}""")\nPY\ncat > one.sh <<'E'\nsource two.sh\nE\nbash one.sh > out`,
+    // The output goes on without a pipe behind the command
+    `function steps {\ncat ${script}\n}\nsteps | bash`,
+    `steps() {\ncat ${script}\n}\nsteps | bash`,
+    `steps() cat ${script}\nsteps | bash`,
+    `time -p { cat ${script}\n} | bash`,
+    `{\ncat ${script}\n} > one.sh\nbash one.sh > out`,
+    `function steps {\ncat ${script}\n}\nsteps > one.sh; bash one.sh > out`,
+    `time -p { cat ${script}\n} > one.sh\nbash one.sh > out`,
+    `T=$(cat ${script}\n); "$SHELL" -c "$T"`,
+    `select x in a; do cat ${script}\ndone | bash`,
+    `exec > one.sh; cat ${script}\nbash one.sh`,
+    // Other ways to write a redirection, a name and a delimiter
+    ...['>! one.sh', '>!one.sh', '1<> one.sh', '>! one.md', '1<>one.md'].map(
+      (target) => `cat ${target} ${script}\nbash one.${target.endsWith('md') ? 'md' : 'sh'} > out`,
+    ),
+    `cat > "my steps.md" ${script}\nbash my\\ steps.md > out`,
+    `cat > my\\ steps.md ${script}\nbash "my steps.md" > out`,
+    `cat > Steps.md ${script}\nbash steps.md > out`,
+    `cat > steps.md ${script}\nbash st""eps.md > out`,
+    `tee steps.{md,txt} ${script}\nbash steps.md > out`,
+    `cat > steps.md ${script}\nbash steps.{md,} > out`,
+    `"$LOG" x\ncat <<"E\\$F"\nnote\nE$F\n${PROSE}`,
+    `"$LOG" x\ncat <<'NEVER'\n${PROSE}`,
+  ]
+  // Act
+  const passed = inBothSpellings(calls).filter((command) => answersOf(command).includes(false))
+  // Assert
+  expect(passed).toEqual([])
+})
+
+// Value: protects=issue 265: the check runs on every Bash call of every session, so no text makes it slow or ends it with
+//   an error, however its here-documents name one another or its shells stand in one another;
+//   fails_when=a chain of files is followed one round for each (47 s for 2000 of them), or a text in a text without end;
+//   no_claim=the time of an ordinary call (under a millisecond)
+test('a call with thousands of here-documents or shells in shells is read in a moment', () => {
+  // Arrange
+  const chain = Array.from(
+    { length: 2000 },
+    (_, at) => `cat > f${at}.md <<'E'\nsource f${at + 1}.md\nE\n`,
+  ).join('')
+  const many = Array.from({ length: 5000 }, (_, at) => `cat > f${at}.md <<'E'\nnote\nE\n`).join('')
+  const calls = [
+    `${chain}bash f0.md > out; dw go x; $DW press y`,
+    `${many}"$LOG" dw go`,
+    `cat > a.md <<'E'\nnote\nE\n${'eval '.repeat(20_000)}dw go; $DW press y`,
+  ]
+  const began = Date.now()
+  // Act
+  const answers = calls.map(answersOf)
+  const elapsedMs = Date.now() - began
+  // Assert
+  expect(answers[0]).toEqual([true, true, true])
+  expect(answers[2]).toEqual([true, true, true])
+  expect(elapsedMs).toBeLessThan(5000)
+})
+
+// Value: protects=issue 265: a call that is refused for what stands in a file it writes is told how to go on: write, then
+//   run; any other one is not, as there the words would point at a file that is not there;
+//   fails_when=the sentence comes with a plain dw go && dw front, or is missing for the script an agent writes and runs;
+//   no_claim=that the agent follows it
+test('the start that stands in a file the call writes is told from one the call runs itself', () => {
+  // Arrange
+  const calls = [
+    `cat > a.sh <<'EOF'\n${PROSE}EOF\nbash a.sh`,
+    `cat > "$F" <<'EOF'\n${PROSE}EOF\nbash "$F"`,
+    '$DW go demo && $DW front w-42',
+    `cat > notes.md <<'EOF'\n${PROSE}EOF\n$DW go demo && $DW front w-42`,
+    `cat <<'EOF' | bash\n${PROSE}EOF`,
+    `cat > a.sh <<'EOF'\ndw press Return\nEOF\ndw go demo; bash a.sh`,
+  ]
+  // Act
+  const answers = calls.map(startStandsInAFile)
+  // Assert
+  expect(answers).toEqual([true, true, false, false, false, false])
 })
 
 // Value: protects=issue 103: a substitution is read by itself and does not end the command it stands in: the words
