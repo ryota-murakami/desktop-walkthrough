@@ -7,6 +7,9 @@ import AVFoundation
 /// Folder of the rendered sounds (`<name>.wav`), filled by `dw` before it starts the HUD.
 let soundsDir = "\(stateDir)/sounds"
 
+/// Whether this HUD makes no sound: it is a check's ({@link SoundRule}).
+let hudMuted = SoundRule.isMuted(ProcessInfo.processInfo.environment)
+
 /// Plays the HUD's sound effects by name.
 ///
 /// Why it exists: a mark, an understood note and a cleared page each answer with a sound of their
@@ -32,9 +35,7 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
             return
         }
         guard let data = data(for: name), let player = try? AVAudioPlayer(data: data) else { return }
-        // The slider is how loud it feels; the player takes an amplitude
-        let level = Float(settings.value("feedback.volume"))
-        player.volume = level * level * gain
+        player.volume = SoundRule.amplitude(slider: Float(settings.value("feedback.volume")), gain: gain, muted: hudMuted)
         player.delegate = self
         playing.append(player)
         player.play()

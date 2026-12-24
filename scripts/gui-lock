@@ -57,9 +57,12 @@ gui_lock_take() {
 # Take this desktop's lock for the script NAME. A held lock is waited for, up to DW_GUI_LOCK_WAIT seconds (600),
 # after a line on standard error that names its holder. Status 1 when the wait ended first: the caller then says
 # "not checked" in its own words (gui_lock_holder names the holder) and stops before it builds anything. Ends the
-# script with 1 when the lock's file cannot be opened
+# script with 1 when the lock's file cannot be opened.
+# The HUD that the script shows makes no sound (SoundRule in hud/ActingRules.swift): somebody works or sleeps beside this
+# Mac or the VM (issue 264). The user's settings and the Mac's volume stay as they are
 gui_lock() {
   local name="$1" wait="${DW_GUI_LOCK_WAIT:-600}" file
+  export DW_HUD_MUTE=1
   case "$wait" in ''|*[!0-9]*) wait=600 ;; esac
   file=$(gui_lock_file)
   if ! exec 19>> "$file"; then

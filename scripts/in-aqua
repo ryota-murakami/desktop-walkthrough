@@ -1,0 +1,200 @@
+#!/usr/bin/perl
+# in-aqua — run a command in the screen session (Aqua) of the user who is logged in, from a shell outside it.
+#
+# Why it exists: a shell that no window stands behind (an agent's, one over ssh) has the launchd session Background, and
+# programs that need the screen refuse or fail there. Five cases of scripts/dw-check --strict failed in every such shell,
+# on a tree without a fault too (issue 264). launchd starts a job of the session Aqua from any shell of the same user.
+#
+# It gives the command the way to the screen, not the leave to use it: a check that puts a HUD on the screen still runs in
+# the VM (scripts/qa-vm) or in CI.
+#
+# Usage: scripts/in-aqua <command> [<argument>…]   run it: its output as it comes, its exit status at the end
+#        scripts/in-aqua --probe                   run nothing: 0 when a command can run, 1 when no screen session is there
+#        scripts/in-aqua -h | --help               this text
+#
+# The command gets this folder, the variables PATH, LANG, TMPDIR, HUD_LIBRARY and those that begin with DW_, and an empty
+# standard input. From a shell that is in the screen session already, it runs in place of this script, with all it has.
+#
+# Exit: the command's own status (128 and the signal's number when a signal ended it), or
+#       2   no screen session, or launchd did not start the command (--probe tells the first from a command's own 2)
+#       7   a walkthrough's HUD runs, or began to run: the command was ended, or never started
+#       129, 130, 143   HUP, Ctrl-C and TERM: the command was ended first
+use strict;
+use warnings;
+use Cwd qw(getcwd abs_path);
+use File::Temp qw(tempdir);
+use Fcntl;
+use IO::Select;
+use POSIX qw(:sys_wait_h mkfifo);
+
+my %signal_number = (HUP => 1, INT => 2, TERM => 15);
+my $domain = "gui/$<";
+
+# The text at the head of this file
+sub usage {
+  open(my $self, '<', $0) or return;
+  <$self>;
+  while (<$self>) { last unless s/^# ?//; print }
+}
+
+# A small file, whole. Written beside its place and moved into it, so that whoever sees it sees all of it
+sub write_whole {
+  my ($file, $text) = @_;
+  open(my $out, '>', "$file.new") or die "in-aqua: $file: $!\n";
+  print $out $text;
+  close($out) && rename("$file.new", $file) or die "in-aqua: $file: $!\n";
+}
+
+sub read_whole {
+  my ($file) = @_;
+  open(my $in, '<', $file) or return undef;
+  local $/;
+  my $text = <$in>;
+  return defined $text ? $text : '';
+}
+
+sub quiet_launchctl { return system("launchctl " . join(' ', map { "'$_'" } @_) . " > /dev/null 2>&1") == 0 }
+
+# --- In the job: what launchd starts. It opens the two pipes, runs the command and leaves its status. -----------------
+
+if (@ARGV == 2 && $ARGV[0] eq '--job') {
+  my $folder = $ARGV[1];
+  my ($cwd, @rest) = split(/\0/, read_whole("$folder/call"), -1);
+  pop @rest;
+  my $variables = shift @rest;
+  my @environment = splice(@rest, 0, $variables);
+  # Whoever waits outside has both ends open already, so neither open waits
+  open(STDOUT, '>', "$folder/out") && open(STDERR, '>', "$folder/err") or exit 1;
+  my $child;
+  # The caller ends the job (bootout): launchd sends TERM to this process alone, and the command is told. One that does
+  # not end within 5 s is killed, as launchd's own KILL (ExitTimeOut) would leave it running
+  $SIG{TERM} = sub { if ($child) { kill('TERM', $child); alarm(5) } };
+  $SIG{ALRM} = sub { kill('KILL', $child) };
+  write_whole("$folder/pid", $$);
+  $child = fork();
+  if (defined $child && $child == 0) {
+    $SIG{TERM} = $SIG{ALRM} = 'DEFAULT';
+    for (@environment) { my ($name, $value) = split(/=/, $_, 2); $ENV{$name} = $value }
+    chdir($cwd) or do { print STDERR "in-aqua: $cwd: $!\n"; POSIX::_exit(126) };
+    { no warnings 'exec'; exec { $rest[0] } @rest }
+    print STDERR "in-aqua: $rest[0]: $!\n";
+    POSIX::_exit($!{ENOENT} ? 127 : 126);
+  }
+  my $ended = -1;
+  # A signal that comes while it waits ends the wait and not the command
+  if (defined $child) { until (($ended = waitpid($child, 0)) == $child || !$!{EINTR}) {} }
+  my $status = $ended == $child ? $? : 256;
+  write_whole("$folder/status", WIFSIGNALED($status) ? 128 + WTERMSIG($status) : WEXITSTATUS($status));
+  exit 0;
+}
+
+# --- In the caller's shell. -------------------------------------------------------------------------------------------
+
+if (!@ARGV || $ARGV[0] =~ /^(-h|--help)$/) { usage(); exit(@ARGV ? 0 : 2) }
+my $in_screen_session = `launchctl managername 2> /dev/null` =~ /^Aqua$/;
+my $reachable = $in_screen_session || quiet_launchctl('print', $domain);
+if ($ARGV[0] eq '--probe') { exit($reachable ? 0 : 1) }
+if ($ARGV[0] =~ /^-/) { print STDERR "in-aqua: unknown argument: $ARGV[0] (it takes a command, --probe and -h)\n"; exit 2 }
+if ($in_screen_session) {
+  no warnings 'exec';
+  exec { $ARGV[0] } @ARGV;
+  print STDERR "in-aqua: $ARGV[0]: $!\n";
+  exit($!{ENOENT} ? 127 : 126);
+}
+if (!$reachable) { print STDERR "in-aqua: no screen session: nobody is logged in at this Mac's screen as this user\n"; exit 2 }
+
+# The user's walkthrough comes first: its HUD (hud.pid, as dw reads it) ends what runs here
+my $state = $ENV{DW_HOME} || "$ENV{HOME}/.local/state/desktop-walkthrough";
+sub walkthrough_runs {
+  my $pid = read_whole("$state/hud.pid");
+  return defined $pid && $pid =~ /^(\d+)\s*$/ && kill(0, $1);
+}
+if (walkthrough_runs()) { print STDERR "in-aqua: a walkthrough's HUD runs: not started\n"; exit 7 }
+
+my $folder = tempdir('in-aqua.XXXXXXXX', TMPDIR => 1);
+my $label = "desktop-walkthrough.in-aqua.$$." . time;
+my $loaded = 0;
+# The job and its folder go however this script ends
+sub clean_up {
+  # Its processes too: bootout sends TERM to the job, and launchd ends what is left of its group
+  if ($loaded) {
+    $loaded = 0;
+    quiet_launchctl('bootout', "$domain/$label");
+    # It may return before the job is gone, which then still writes into the folder. KILL comes after ExitTimeOut
+    for (1 .. 240) { last unless quiet_launchctl('print', "$domain/$label"); select(undef, undef, undef, 0.05) }
+  }
+  unlink(glob("$folder/*")) && rmdir($folder) if $folder =~ m{/in-aqua\.\w+$};
+}
+END { my $status = $?; clean_up() if defined $folder && -d $folder; $? = $status }
+my $signalled;
+$SIG{$_} = sub { $signalled = $signal_number{$_[0]} } for keys %signal_number;
+# Nobody reads what the command prints any more (a pipe to head): the write says so, and the job is ended below
+$SIG{PIPE} = 'IGNORE';
+
+mkfifo("$folder/$_", 0600) || die "in-aqua: $folder/$_: $!\n" for qw(out err);
+my @variables = map { "$_=$ENV{$_}" } grep { /^(PATH|LANG|TMPDIR|HUD_LIBRARY|DW_.*)$/s } sort keys %ENV;
+write_whole("$folder/call", join('', map { "$_\0" } getcwd(), scalar(@variables), @variables, @ARGV));
+sub xml { my ($text) = @_; $text =~ s/&/&amp;/g; $text =~ s/</&lt;/g; $text =~ s/>/&gt;/g; return $text }
+write_whole("$folder/job.plist", <<"PLIST");
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>ExitTimeOut</key><integer>10</integer>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/perl</string><string>@{[xml(abs_path($0))]}</string><string>--job</string><string>@{[xml($folder)]}</string>
+  </array>
+</dict></plist>
+PLIST
+
+# Both ends of each pipe stay open here, so that the job's opening never waits and an early look finds no end
+my %to;
+for ([out => \*STDOUT], [err => \*STDERR]) {
+  my ($name, $handle) = @$_;
+  sysopen(my $pipe, "$folder/$name", O_RDWR | O_NONBLOCK) or die "in-aqua: $folder/$name: $!\n";
+  $to{fileno($pipe)} = [$pipe, $handle];
+}
+$loaded = 1;
+if (!$signalled && !quiet_launchctl('bootstrap', $domain, "$folder/job.plist")) {
+  print STDERR "in-aqua: launchd did not take the job (launchctl bootstrap $domain)\n";
+  exit 2;
+}
+
+my $pipes = IO::Select->new(map { $_->[0] } values %to);
+my $began = time;
+my ($looked, $status, $pid) = (0);
+until (defined $signalled) {
+  # What the command wrote before its status is in the pipes by the time the status is seen: they are emptied once more
+  my $over = defined $status;
+  my $moved = 0;
+  for my $pipe ($pipes->can_read($over ? 0 : 0.1)) {
+    my $read = sysread($pipe, my $bytes, 65536);
+    next unless $read;
+    $moved = 1;
+    my $handle = $to{fileno($pipe)}[1];
+    for (my $at = 0; $at < $read;) {
+      my $wrote = syswrite($handle, $bytes, $read - $at, $at);
+      # As SIGPIPE would end the command
+      if (!defined $wrote) { next if $!{EINTR}; exit 141 }
+      $at += $wrote;
+    }
+  }
+  if ($over) { last unless $moved; next }
+  $status = read_whole("$folder/status");
+  next if defined $status || time == $looked;
+  # Once a second: the walkthrough, and a job that is gone without a status
+  $looked = time;
+  if (walkthrough_runs()) { print STDERR "in-aqua: a walkthrough began: the command was ended\n"; exit 7 }
+  $pid = read_whole("$folder/pid") unless defined $pid;
+  if (defined $pid && !kill(0, $pid)) {
+    $status = read_whole("$folder/status");
+    if (!defined $status) { print STDERR "in-aqua: the job ended without a status\n"; $status = 1 }
+  } elsif (!defined $pid && time - $began > 30) {
+    print STDERR "in-aqua: launchd did not start the job within 30 s\n";
+    exit 2;
+  }
+}
+exit(defined $signalled ? 128 + $signalled : $status);

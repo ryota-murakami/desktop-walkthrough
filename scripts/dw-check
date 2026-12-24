@@ -24,10 +24,15 @@
 #                          the N shards on a Mac each
 #        scripts/dw-check -h | --help  this text
 #
+# A few cases start programs that look for the screen (dw-bench, the GUI checks; nothing of theirs is shown). From a shell
+# outside the screen session, as an agent's is, the run goes on inside it, through scripts/in-aqua (issue 264).
+# DW_CHECK_HERE=1 keeps it where it is: those cases are then not checked, as on a Mac at whose screen nobody is logged in.
+#
 # Exit: 0 every case passed (or, without --strict, no case failed)
 #       1 at least one case failed, or setup failed
 #       2 an unknown argument, no section whose heading holds the text of --only, or a --shard that is none
 #       3 with --strict, at least one case was not checked and no case failed
+#       7 a walkthrough began, and scripts/in-aqua ended the run
 set -u
 # The header comment above is the usage text. It is read before the folder changes below: the script
 # may have been called by a path that is relative to the caller's folder
@@ -35,6 +40,7 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 strict=0
 only=""
 shard=""
+arguments=("$@")
 # Every argument is read before anything runs: a mistyped one after --strict stops the run too
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -58,6 +64,13 @@ done
 
 # == setup
 cd "$(dirname "$0")/.." || exit 1
+if [ -z "${DW_CHECK_HERE:-}" ] && [ "$(launchctl managername 2> /dev/null)" != Aqua ]; then
+  if [ -x scripts/in-aqua ] && scripts/in-aqua --probe; then
+    exec scripts/in-aqua scripts/dw-check ${arguments[@]+"${arguments[@]}"}
+  fi
+  # Decided once, for the sections too
+  export DW_CHECK_HERE=1
+fi
 export DW_SKILL_DIR="$PWD" DW_TOOLS="$PWD/scripts/test-tools"
 # Run from a Claude Code session, every case would else carry that session's id, which CI never has: dw refuses a call
 # that changes the walkthrough from a session that does not own it (issue 185). A case that needs a session names it.
@@ -569,6 +582,16 @@ status_hud_turn() {
 status_hud_turn_ends() {
   perl -MFcntl=:flock -e 'open(my $turn, ">>&=", 17) or exit 1; flock($turn, LOCK_UN)'
   exec 17>&-
+}
+
+# Why the cases that start a program which looks for the screen cannot run here; nothing when they can. Such a program
+# also refuses beside a walkthrough's HUD
+no_screen() {
+  if [ -n "${DW_CHECK_HERE:-}" ] || [ "$(stat -f %Su /dev/console 2> /dev/null)" != "$(id -un)" ]; then
+    echo "no screen session"
+  elif pgrep -x StatusHUD > /dev/null 2>&1; then
+    echo "a StatusHUD runs"
+  fi
 }
 
 real_git=$(command -v git)
@@ -18305,6 +18328,13 @@ EOF
 chmod +x "$limit_stub/claude" "$limit_stub/agent-desktop"
 limit_out="$scratch/bench-limit-out"
 status_hud_turn
+limit_no_screen=$(no_screen)
+if [ -n "$limit_no_screen" ]; then
+  status_hud_turn_ends
+  unchecked "a session that never answers is ended when its step limit is hit: $limit_no_screen"
+  unchecked "dw-bench keeps the partial timing log when a session times out: $limit_no_screen"
+  unchecked "a timeout after the bar shows its latency without a false dw + HUD pass: $limit_no_screen"
+else
 huds_before=$(pgrep -x StatusHUD | tr '\n' ' ' || true)
 # Act: 40 s at most. The step limit is 3 s; a bench that waits its real 300 s is killed here and the case fails
 limit_run=$(within_seconds 40 env -u DW_HOME -u DW_CONFIG HOME="$limit_home" PATH="$limit_stub:$PATH" \
@@ -18345,6 +18375,7 @@ if [[ "$limit_run" = *"run 1 incomplete"* && "$limit_run" = *"hud 2.00 s"* && "$
   pass "a timeout after the bar shows its latency without a false dw + HUD pass"
 else
   fail "a timeout gave a misleading report: $limit_run"
+fi
 fi
 rm -rf "$limit_home" "$limit_stub" "$limit_pid" "$limit_out"
 
@@ -23447,31 +23478,29 @@ gui_run() {
 #   no_claim=the real HUD (CI's HUD jobs and the Cua VM run the checks)
 # Arrange: the holder
 rm -f "$gui_case/swiftc-calls"
-gui_held_pid=$(gui_holder hud-preview-check 'exec sleep 60')
-if ! gui_wait_for "$gui_case/ready"; then
+gui_no_screen=$(no_screen)
+[ -n "$gui_no_screen" ] || gui_held_pid=$(gui_holder hud-preview-check 'exec sleep 60')
+if [ -n "$gui_no_screen" ]; then
+  unchecked "a GUI check started while another holds this desktop's lock stops before it builds: $gui_no_screen"
+elif ! gui_wait_for "$gui_case/ready"; then
   fail "the stand-in holder of the GUI lock never took it"
 else
   gui_held_line="another GUI check runs on this desktop: hud-preview-check (pid $gui_held_pid, since "
   # Act
   gui_held_acting=$(gui_run hud-acting-check --no-screen)
-  if [ "$(stat -f %Su /dev/console 2>/dev/null)" != "$(id -un)" ] || pgrep -x StatusHUD > /dev/null 2>&1; then
-    unchecked "the GUI lock stops hud-preview-check, hud-preview-pointer-check, hud-mirror-pointer-check, hud-typing-bench and dw-bench (they run only for the console's user and beside no HUD)"
-    gui_held_others=elsewhere
-  else
-    gui_held_preview=$(gui_run hud-preview-check)
-    gui_held_pointer=$(gui_run hud-preview-pointer-check)
-    gui_held_mirror=$(gui_run hud-mirror-pointer-check)
-    gui_held_typing=$(gui_run hud-typing-bench --keys 3 --idle-only)
-    gui_held_bench=$(gui_run dw-bench --runs 1 --out "$gui_case/bench-out")
-    gui_held_others=wrong
-    # Assert: each says not checked (not measured, not run) and names the holder
-    if [[ "$gui_held_preview" == *"hud-preview-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_typing" == *"hud-typing-bench: not measured: $gui_held_line"*"exit 3" ]] \
-      && [[ "$gui_held_bench" == *"dw-bench: not run: $gui_held_line"*"exit 2" ]] && [ ! -e "$gui_case/bench-out" ]; then
-      gui_held_others=right
-    fi
+  gui_held_preview=$(gui_run hud-preview-check)
+  gui_held_pointer=$(gui_run hud-preview-pointer-check)
+  gui_held_mirror=$(gui_run hud-mirror-pointer-check)
+  gui_held_typing=$(gui_run hud-typing-bench --keys 3 --idle-only)
+  gui_held_bench=$(gui_run dw-bench --runs 1 --out "$gui_case/bench-out")
+  gui_held_others=wrong
+  # Assert: each says not checked (not measured, not run) and names the holder
+  if [[ "$gui_held_preview" == *"hud-preview-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_pointer" == *"hud-preview-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_mirror" == *"hud-mirror-pointer-check: not checked: N5, $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_typing" == *"hud-typing-bench: not measured: $gui_held_line"*"exit 3" ]] \
+    && [[ "$gui_held_bench" == *"dw-bench: not run: $gui_held_line"*"exit 2" ]] && [ ! -e "$gui_case/bench-out" ]; then
+    gui_held_others=right
   fi
   kill "$gui_held_pid" 2> /dev/null
   gui_wait_gone "$gui_held_pid"
@@ -23479,7 +23508,7 @@ else
   if printf '%s\n' "$gui_held_acting" | sed -n 1p | grep -qx 'hud-acting-check: 0 passed in [0-9]*\.0 s' \
     && [[ "$(printf '%s\n' "$gui_held_acting" | sed -n 2p)" == "hud-acting-check: not checked: N5, $gui_held_line"*", in $DW_SKILL_DIR)" ]] \
     && [ "$(printf '%s\n' "$gui_held_acting" | sed -n '3,$p')" = "exit 3" ] \
-    && [ "$gui_held_others" != wrong ] && [ ! -e "$gui_case/swiftc-calls" ]; then
+    && [ "$gui_held_others" = right ] && [ ! -e "$gui_case/swiftc-calls" ]; then
     pass "a GUI check started while another holds this desktop's lock stops before it builds, naming the run that holds it"
   else
     fail "a GUI check beside a held lock: hud-acting-check '$gui_held_acting' / the others ($gui_held_others): hud-preview-check '${gui_held_preview:-}' / hud-preview-pointer-check '${gui_held_pointer:-}' / hud-mirror-pointer-check '${gui_held_mirror:-}' / hud-typing-bench '${gui_held_typing:-}' / dw-bench '${gui_held_bench:-}' / compiler calls: $(cat "$gui_case/swiftc-calls" 2> /dev/null | wc -l | tr -d ' ')"
@@ -23570,15 +23599,15 @@ gui_run_by_hand() {
 # check waits for the case; while another run holds that lock the case is not checked
 gui_desk_lock="/tmp/desktop-walkthrough-gui-$(id -u).lock"
 gui_desk=held
-if [ "$(stat -f %Su /dev/console 2>/dev/null)" = "$(id -un)" ] && ! pgrep -x StatusHUD > /dev/null 2>&1 \
-  && exec 18>> "$gui_desk_lock" \
+gui_no_screen=$(no_screen)
+if [ -z "$gui_no_screen" ] && exec 18>> "$gui_desk_lock" \
   && perl -MFcntl=:flock -e 'open(my $held, ">>&=", 18) or exit 2; flock($held, LOCK_EX | LOCK_NB) or exit 1'; then
   printf 'dw-check (pid %s, since %s, in %s)\n' "$$" "$(date '+%H:%M:%S')" "$PWD" > "$gui_desk_lock"
   gui_desk=taken
 fi
 if [ "$gui_desk" != taken ]; then
   exec 18>&-
-  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none (the four run only for the console's user, and this case needs no other StatusHUD and this desktop's GUI lock free)"
+  unchecked "a GUI check stops for the lock that dw-bench's HUD holds, and beside a StatusHUD that holds none: ${gui_no_screen:-another run holds the lock of the desktop}"
 else
   mkdir -p "$gui_case/home"
   rm -f "$gui_case/swiftc-calls"
