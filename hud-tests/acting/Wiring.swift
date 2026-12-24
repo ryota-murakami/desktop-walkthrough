@@ -649,7 +649,9 @@ final class ActingCheck {
         //   pressing Stop shortcut or button again while bridge/stop is on, the turn still runs, and nothing
         //   acknowledged the first stop re-sends it with the same time in control.jsonl and stop-at (issue 83);
         //   fails_when=turnId or at is missing, shortcut ignores the second press, or button clears stop before ack;
-        //   no_claim=real Carbon hot key event dispatch (HUD.requestStop and HUD.toggleStop are invoked directly)
+        //   no_claim=real Carbon hot key event dispatch (HUD.requestStop and HUD.toggleStop are invoked directly);
+        //   detail=a stop the session has not acknowledged is sent again, with the `turnId` of
+        //   `bridge/state.json`, by the Stop shortcut and by the Stop button while the turn still runs
         var w70 = Expectation()
         func readControlRecords() -> [NSDictionary] {
             guard let text = try? String(contentsOfFile: controlPath, encoding: .utf8) else { return [] }
@@ -690,8 +692,6 @@ final class ActingCheck {
         w70.equal(afterButtonResend, [first, shortcut, button], "Stop button re-sends stop with turnId and at instead of resuming while unacknowledged")
         w70.equal(isStopOn(), true, "bridge/stop stays on across unacknowledged stop re-sends")
         w70.equal(activationsAfterW70, activationsBeforeW70 + 3, "Stop and unacknowledged re-sends each focus the Mirror")
-        // Value: detail=a stop the session has not acknowledged is sent again, with the `turnId` of
-        //   `bridge/state.json`, by the Stop shortcut and by the Stop button while the turn still runs
         report.record("W70", "unacknowledged Stop shortcut and button re-send stop with turnId from state.json while the turn still runs", w70)
 
         // W71. Value: protects=issue #7: once the stop is acknowledged (bridge/ack) or the turn becomes idle,

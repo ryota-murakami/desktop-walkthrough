@@ -368,7 +368,8 @@ extension ActingCheck {
         //   keeps the agent waiting), and after 30 s the Mirror's button carries the dot; opened again, the draft left for
         //   that long still holds nothing; fails_when=only a concealed Mirror counts as out of sight, and a closed one
         //   holds dw for 30 s with a notice about a box that is not on screen; no_claim=the Mirror's own close button (it
-        //   sets the same setting)
+        //   sets the same setting);
+        //   detail=only a concealed Mirror counts as out of sight (`updateTypingFlag`)
         var w116 = Expectation()
         boxKeyboard(true, window: window)
         w116.isTrue(reach { exists(typingPath) }, found: draftSeen(), expected: "typing while the box has the keyboard and a draft")
@@ -382,7 +383,6 @@ extension ActingCheck {
         w116.isTrue(reach { self.hud.mirror.isVisible }, found: "the Mirror closed", expected: "the Mirror open again")
         spin(0.6)
         w116.isTrue(!exists(typingPath) && hud.mirrorButton.badgeColor == .systemOrange, found: draftSeen(), expected: "no typing and the dot with the Mirror open again")
-        // Value: detail=only a concealed Mirror counts as out of sight (`updateTypingFlag`)
         report.record("W116", "a draft in a Mirror the user closed holds nothing back, and the Mirror's button carries the dot after 30 s", w116)
     }
 }

@@ -238,7 +238,9 @@ extension ActingCheck {
         //   reaches the same delegate calls as a drag by the grip;
         //   no_claim=the menu drawn and clicked with the real pointer (in the VM nothing is pressed on screen), and what
         //   VoiceOver reads aloud (the check reads the accessibility label and value only)
-        // W34. Arrange: the bar at the fixture's place, low on the screen. Act: the settings button opens the card
+        // W34. Arrange: the bar at the fixture's place, low on the screen. Act: the settings button opens the card;
+        //   detail=its one row, titled `Layout`, has a pull-down of the リセット button's size and style, named
+        //   `Layout` for assistive tools, whose menu lists `Default Layout` and, under a separator, `解除（前の配置に戻す）`
         let before = hud.panel.frame
         hud.toggleSettings()
         reach { self.hud.settingsCard.isOpen }
@@ -360,8 +362,6 @@ extension ActingCheck {
                    found: "the bar at \(hud.panel.frame), \(layoutChoice)", expected: "the bar in the layout again, Default Layout on the button with its checkmark")
         hud.toggleSettings()
         reach { !self.hud.settingsCard.isOpen }
-        // Value: detail=its one row, titled `Layout`, has a pull-down of the リセット button's size and style, named
-        //   `Layout` for assistive tools, whose menu lists `Default Layout` and, under a separator, `解除（前の配置に戻す）`
         report.record("W34", "the settings card opens on Layout: its one row, Layout, lists Default Layout and 解除（前の配置に戻す） under a separator, and reads 選択… or Default Layout with a checkmark, as the bar is out of or in the layout", w34)
     }
 

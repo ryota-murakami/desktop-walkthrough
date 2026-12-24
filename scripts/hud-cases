@@ -31,24 +31,29 @@ sub usage {
 }
 sub misused { print STDERR "hud-cases: $_[0]\n"; usage(); exit 2 }
 
-# The code with every comment blanked out, each character at its place. A string is kept as it is, so a // inside one
-# starts no comment; a block comment may hold another one
+# The code with every comment blanked out, each character at its place, and with it what stands in a string of several lines
+# or a raw one (#"…"#), where a quote needs no backslash. Any other string is kept as it is, so a // inside one starts no
+# comment; a block comment may hold another one
 sub without_comments {
   my ($code) = @_;
-  $code =~ s{("(?:[^"\\\n]|\\.)*")|(//[^\n]*|(/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?3))*+\*/))}{
-    my $comment = $2;
-    defined $1 ? $1 : $comment =~ s/[^\n]/ /gr
+  $code =~ s{("""(?:[^\\]|\\.)*?"""|(\#+)".*?"\2)|("(?:[^"\\\n]|\\.)*")|(//[^\n]*|(/\*(?:[^/*]++|/(?!\*)|\*(?!/)|(?5))*+\*/))}{
+    my $blank = $1 // $4;
+    defined $3 ? $3 : $blank =~ s/[^\n]/ /gr
   }gse;
   return $code;
 }
 
-# The last `// Value:` comment in TEXT, its lines joined as they stand, without the slashes; "" when there is none
-sub value_in {
+# The text of a comment that begins at each `// Value:`, or `// W41. Value:` where a file has the comments of several cases
+# in a row: [the id or undef, the lines without their slashes]
+sub values_in {
   my ($text) = @_;
-  my $value = '';
-  while ($text =~ /^[ \t]*\/\/[ \t]?(Value\b[^\n]*(?:\n[ \t]*\/\/[^\n]*)*)/mg) { $value = $1 }
-  $value =~ s/\n[ \t]*\/\/[ \t]?/\n/g;
-  return $value;
+  my @values;
+  while ($text =~ /^[ \t]*\/\/[ \t]?(?:([A-Z]\d+)[^\n]{0,60}?\.[ \t]+)?(Value\b[^\n]*(?:\n[ \t]*\/\/(?![ \t]?(?:[A-Z]\d+[^\n]{0,60}?\.[ \t]+)?Value\b)[^\n]*)*)/mg) {
+    my ($id, $value) = ($1, $2);
+    $value =~ s/\n[ \t]*\/\/[ \t]?/\n/g;
+    push @values, [$id, $value];
+  }
+  return @values;
 }
 
 # The cases of a suite, in the order they stand. A case is a string id that opens a report.test or report.record call, also
@@ -61,13 +66,17 @@ sub cases_of {
     open(my $source, '<', $file) or die "hud-cases: $file: $!\n";
     my $code = do { local $/; <$source> };
     my $bare = without_comments($code);
+    my @named = grep { defined $_->[0] } values_in($code);
     my $after = 0;
     while ($bare =~ /(?:\breport\.(?:test|record)|^[ \t]*)\(\s*"([A-Z]\d+)"\s*,\s*(?:"((?:[^"\\\n]|\\.)*)"|([a-z]\w*))?/mg) {
       my ($id, $title, $name, $from, $at, $behind) = ($1, $2, $3, $-[0], $-[1], $+[0]);
       # A title that two calls share has a name: let p17Name = "…"
       if (defined $name && $bare =~ /\blet\s+$name\s*=\s*"((?:[^"\\\n]|\\.)*)"/) { $title = $1 }
-      # Its comment stands between the case before it and itself
-      my $value = value_in(substr($code, $after, $from - $after));
+      # Its comment names it, wherever it stands in the file, or is the last one between the case before it and itself
+      my ($named) = grep { ($_->[0] // '') eq $id } @named;
+      my @near = grep { !defined $_->[0] } values_in(substr($code, $after, $from - $after));
+      my $value = $named ? $named->[1] : @near ? $near[-1][1] : '';
+      $title =~ s/\\(["\\])/$1/g if defined $title;
       $after = $behind;
       my $line = 1 + (substr($code, 0, $at) =~ tr/\n//);
       push @cases, { suite => $suite, id => $id, title => $title, file => $file, line => $line, value => $value };

@@ -21697,7 +21697,8 @@ cases() { "$scratch/$1/scripts/hud-cases" "${@:2}" 2>&1; printf 'exit %s' "$?"; 
 
 # Value: protects=issue 266: scripts/hud-cases knows the cases of the HUD's suites as the program reports them: a call of
 #   report.test or report.record, with its id on the next line too, and an entry of a table of ids (the captures); no id
-#   in a comment, in a string, or of another call; and of each its title, its line and what it protects;
+#   in a comment, in a string of any kind, or of another call; and of each its title, its line and what it protects, also
+#   when the comments of several cases stand in a row and name them (// W13. Value:);
 #   fails_when=an agent that looks for a test of a behavior does not find it, or --free gives an id that is taken;
 #   seam=suites written here; no_claim=that the program runs the case
 # Arrange
@@ -21717,7 +21718,13 @@ report.test(
 ) { expect in
     expect.equal("L12", "L13", "ids of no case")
 }
-let late = "a title that two calls share"
+let samples = [#"report.test("W21", "in a raw string")"#, """
+report.test("W22", "in a string of several lines")
+"""]
+// W13. Value: protects=a comment that names its case;
+//   no_claim=none
+// W2. Value: protects=another one that does
+let late = "a title that says \"two calls share it\""
 if gone { report.notChecked("W13", late) }
 report.record("W13", late, expectation)
 SWIFT
@@ -21726,7 +21733,8 @@ cases_read=$(cases cases-read)
 cases_one=$(cases cases-read W12)
 cases_both=$(cases cases-read W1 | grep -c '^Value: protects=the first case$')
 cases_named=$(cases cases-read preview/W1 | head -n 2 | paste -sd '|' -)
-cases_grep=$(cases cases-read --grep 'liquid glass' | cut -f 1 | paste -sd '|' -)
+cases_grep="$(cases cases-read --grep 'liquid glass' | cut -f 1 | paste -sd '|' -), $(cases cases-read --grep 'says "two' | cut -f 1 | paste -sd '|' -)"
+cases_by_name="$(cases cases-read W13 | tail -n 3 | paste -sd '|' -), $(cases cases-read W2 | tail -n 2 | paste -sd '|' -)"
 cases_free="$(cases cases-read --free W acting | paste -sd ' ' -), $(cases cases-read --free R acting | paste -sd ' ' -), $(cases cases-read --free V unit | paste -sd ' ' -)"
 cases_none="$(cases cases-read W99 | paste -sd ' ' -), $(cases cases-read --grep nowhere | paste -sd ' ' -), $(cases cases-read nonsense | tail -n 1)"
 # Assert
@@ -21735,7 +21743,7 @@ acting/W1	the first case of the suite	hud-tests/acting/A.swift:2
 acting/R0	a capture of the check's own window	hud-tests/acting/B.swift:2
 acting/W2	behind a string with two slashes	hud-tests/acting/B.swift:6
 acting/W12	an id on the line after its call	hud-tests/acting/B.swift:11
-acting/W13	a title that two calls share	hud-tests/acting/B.swift:17
+acting/W13	a title that says \"two calls share it\"	hud-tests/acting/B.swift:23
 preview/W1	the first case of the suite	hud-tests/preview/A.swift:2
 preview-pointer/W1	the first case of the suite	hud-tests/preview-pointer/A.swift:2
 mirror-pointer/W1	the first case of the suite	hud-tests/mirror-pointer/A.swift:2
@@ -21745,11 +21753,12 @@ Value: protects=issue 66: the liquid GLASS stays
   where it was;
   no_claim=none
 exit 0" ] && [ "$cases_both" = 5 ] && [ "$cases_named" = "preview/W1  the first case of the suite|hud-tests/preview/A.swift:2" ] \
-  && [ "$cases_grep" = "acting/W12|exit 0" ] && [ "$cases_free" = "W14 exit 0, R1 exit 0, V1 exit 0" ] \
+  && [ "$cases_grep" = "acting/W12|exit 0, acting/W13|exit 0" ] \
+  && [ "$cases_by_name" = "Value: protects=a comment that names its case;|  no_claim=none|exit 0, Value: protects=another one that does|exit 0" ] && [ "$cases_free" = "W14 exit 0, R1 exit 0, V1 exit 0" ] \
   && [ "$cases_none" = "hud-cases: no case W99 exit 1, exit 1, exit 2" ]; then
   pass "scripts/hud-cases reads the ids, titles, lines and comments of the HUD's cases, finds one by its id or its words, and gives a free id"
 else
-  fail "scripts/hud-cases: '$cases_read' / one '$cases_one' / of all suites $cases_both, of one '$cases_named' / words '$cases_grep' / free '$cases_free' / none '$cases_none'"
+  fail "scripts/hud-cases: '$cases_read' / one '$cases_one' / of all suites $cases_both, of one '$cases_named' / words '$cases_grep' / comments that name their case '$cases_by_name' / free '$cases_free' / none '$cases_none'"
 fi
 
 # Value: protects=issue 66 and issue 266: scripts/check fails on an id that stands twice in a suite, in another file too, on
@@ -21773,7 +21782,7 @@ hud-tests/acting/B.swift:2: W3 has no title: say what a user sees, in the string
 hud-tests/acting/B.swift:3: W4 has no title: say what a user sees, in the string behind the id
 hud-tests/preview/: no case read (no string id opens a call or a tuple)
 9 cases, 3 without a // Value: comment: acting/W1 acting/W3 acting/W4
-exit 1" ] && [ "$cases_fine" = "9 cases, 3 without a // Value: comment: acting/R0 acting/W2 acting/W13
+exit 1" ] && [ "$cases_fine" = "9 cases, 1 without a // Value: comment: acting/R0
 exit 0" ] && [[ "$cases_real" == *" cases, "*"
 exit 0" ]]; then
   pass "scripts/check names an id that stands twice in a suite, a case without a title and a suite without a case, and passes the tests as they are"
