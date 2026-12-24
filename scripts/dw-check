@@ -30583,7 +30583,7 @@ case "\$1" in
   exec)
     # Two connections that go: before the command ("run"), and at its end ("after")
     [ "\$(cat "$scratch/qa-no-guest" 2>/dev/null)" != run ] || [ "\$8" != run ] || exit 1
-    [ "\$(cat "$scratch/qa-no-guest" 2>/dev/null)" != after ] || [ "\$8" = run ] || [ "\$8" = setup ] || exit 1
+    [ "\$(cat "$scratch/qa-no-guest" 2>/dev/null)" != after ] || [[ "\$8" =~ ^(run|setup|home)\$ ]] || exit 1
     shift 4; exec env -i HOME="$qa_guest/home" PATH="$qa_guest/bin:/usr/bin:/bin" "\$@" ;;
 esac
 STANDIN
@@ -30710,7 +30710,7 @@ if [ "$lost" = "125 proof 1" ] && [ "$not_run" = "125 1 1" ] && [ "$cut_off" = "
 else
   fail "scripts/qa-vm with a broken transfer '$lost' ($(tail -n 3 "$scratch/qa-run")), a command that did not run '$not_run', a connection that went '$cut_off', without the leave to capture '$no_leave', without a list '$unlisted'"
 fi
-rm -rf "$qa_guest/home/qa/$qa_lost" "$qa_guest/home/qa/$qa_cut_off"
+rm -rf "$qa_guest/home/qa/${qa_lost:-none}" "$qa_guest/home/qa/${qa_cut_off:-none}"
 
 # Value: protects=issue 263: a run that is stopped ends with the signal's status and leaves no copy in the VM; a second
 #   run waits for the first one's end and says so;

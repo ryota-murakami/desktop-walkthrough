@@ -298,7 +298,8 @@ case "$command" in
     hold_vm
     bring_up || exit 125
     # cua's cp takes whole paths alone
-    runs=$(guest home)/qa
+    runs=$(guest home) && [ -n "$runs" ] || die "the VM did not name its home folder (the reason is above)"
+    runs="$runs/qa"
     child="" stopped=""
     mkdir -p "$results" || die "$results could not be made"
     # A run of the same second has the name already
