@@ -308,8 +308,6 @@ extension ActingCheck {
         w36.isTrue(!between.isEmpty, found: "frames seen in 0.3 s: \(Set(seen.map { "\($0)" }).count) different, none between \(before) and \(target)",
                    expected: "one or more frames between the old and the new place")
         w36.isTrue(arrived, found: "the bar not in Default Layout \(took) s after the choice", expected: "the bar in Default Layout")
-        // Value: detail=the choice closes the settings card, within 0.3 s the bar is seen between its old and its new
-        //   place, and it reaches the new place (U483 holds the move's 0.25 s)
         report.record("W36", "choosing a layout closes the settings card and moves the bar through places between the old and the new one", w36)
 
         // W37. Value: protects=issue 14: layout.json says where the bar is for dw: name, this HUD's pid, the screen's and

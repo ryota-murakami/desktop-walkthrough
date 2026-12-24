@@ -22,6 +22,8 @@ use warnings;
 use Cwd qw(abs_path);
 
 my @suites = qw(unit acting preview preview-pointer mirror-pointer);
+# The places of the calls whose id no reader of plain strings finds (cases_of)
+my @unread;
 
 # The text at the head of this file
 sub usage {
@@ -68,6 +70,8 @@ sub cases_of {
     my $bare = without_comments($code);
     my @named = grep { defined $_->[0] } values_in($code);
     my $after = 0;
+    # A call whose first argument was blanked out: an id in a raw string is none that this can read
+    while ($bare =~ /\breport\.(?:test|record)\(\s*,/g) { push @unread, "$file:" . (1 + (substr($code, 0, $-[0]) =~ tr/\n//)) }
     while ($bare =~ /(?:\breport\.(?:test|record)|^[ \t]*)\(\s*"([A-Z]\d+)"\s*,\s*(?:"((?:[^"\\\n]|\\.)*)"|([a-z]\w*))?/mg) {
       my ($id, $title, $name, $from, $at, $behind) = ($1, $2, $3, $-[0], $-[1], $+[0]);
       # A title that two calls share has a name: let p17Name = "…"
@@ -108,6 +112,7 @@ if (!defined $command) {
 } elsif ($command eq '--check') {
   my $wrong = 0;
   my $tell = sub { print "$_[0]\n"; $wrong = 1 };
+  $tell->("$_: write the id and the title in plain strings: a raw one is not read") for @unread;
   for my $suite (@suites) {
     # A suite with no case read means that this reads nothing there, which is no pass
     @{ $cases{$suite} } or $tell->("hud-tests/$suite/: no case read (no string id opens a call or a tuple)");

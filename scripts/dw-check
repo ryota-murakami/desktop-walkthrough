@@ -21802,14 +21802,15 @@ fi
 # Arrange
 cases_tree cases-wrong
 printf '%s\n' 'report.record("W1", "another case", expectation)' 'report.test("W3", "") { _ in }' 'report.test("W4", title(of: 4)) { _ in }' \
-  'report.record("S1", "a step", a)' 'report.record("S1", "a step", b)' > "$scratch/cases-wrong/hud-tests/acting/B.swift"
+  'report.record("S1", "a step", a)' 'report.record("S1", "a step", b)' 'report.test(#"W5"#, "a raw id") { _ in }' > "$scratch/cases-wrong/hud-tests/acting/B.swift"
 rm "$scratch/cases-wrong/hud-tests/preview/A.swift"
 # Act
 cases_wrong=$(cases cases-wrong --check)
 cases_fine=$(cases cases-read --check)
 cases_real=$(scripts/hud-cases --check | cut -d: -f1; echo "exit ${PIPESTATUS[0]}")
 # Assert
-if [ "$cases_wrong" = "hud-tests/acting/B.swift:1: W1 is the id of the case at hud-tests/acting/A.swift:2 too: scripts/hud-cases --free gives a new one
+if [ "$cases_wrong" = "hud-tests/acting/B.swift:6: write the id and the title in plain strings: a raw one is not read
+hud-tests/acting/B.swift:1: W1 is the id of the case at hud-tests/acting/A.swift:2 too: scripts/hud-cases --free gives a new one
 hud-tests/acting/B.swift:2: W3 has no title: say what a user sees, in the string behind the id
 hud-tests/acting/B.swift:3: W4 has no title: say what a user sees, in the string behind the id
 hud-tests/preview/: no case read (no string id opens a call or a tuple)
