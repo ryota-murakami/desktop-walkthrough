@@ -124,7 +124,7 @@ try? "60".write(toFile: heightPath, atomically: true, encoding: .utf8)
 try? "The acting check is running".write(toFile: statusPath, atomically: true, encoding: .utf8)
 Session.busy(false)
 
-// The app in front before the HUD starts: S4 gives it its place back
+// The app in front before the HUD starts: it stays there
 let frontAtStart = NSWorkspace.shared.frontmostApplication
 
 // The real HUD, started as hud/main.swift starts it, and kept for as long as the app runs
@@ -146,20 +146,13 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
     let uptimeAfter = ProcessInfo.processInfo.systemUptime
     s4.isTrue(uptimeBefore <= actingNow && actingNow <= uptimeAfter, found: "the HUD's clock reads \(actingNow)",
               expected: "the system's uptime in seconds, between \(uptimeBefore) and \(uptimeAfter)")
-    // Started from the shell of the app in front (a terminal), this program is made active by macOS a moment after its
-    // start, and W332 reads whether the HUD makes itself active: that app gets its place back first
-    if reach(within: 1, { NSApp.isActive }), let frontAtStart {
-        NSApp.yieldActivation(to: frontAtStart)
-        frontAtStart.activate()
-        // That it did is an event of the window server, and a wait inside this timer takes none by itself
-        let gaveBack = reach {
-            while let event = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
-            return !NSApp.isActive && NSWorkspace.shared.frontmostApplication == frontAtStart
-        }
-        s4.isTrue(gaveBack, found: "\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") in front, this program active: \(NSApp.isActive)",
-                  expected: "\(frontAtStart.localizedName ?? "the app of the start") in front again")
-    }
-    report.record("S4", "the scratch HUD draws its bar, holds no system-wide shortcut, and runs on the system's clock", s4)
+    // Started from the shell of the app in front (a terminal), as dw starts the HUD: that app stays in front (issue 261;
+    // W359 makes sure of an app in front). W332 reads later whether the HUD makes itself active
+    let tookFront = reach(within: 1) { NSApp.isActive }
+    s4.isTrue(!tookFront && NSWorkspace.shared.frontmostApplication == frontAtStart,
+              found: "\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nothing") in front, this program active: \(tookFront)",
+              expected: "\(frontAtStart?.localizedName ?? "nothing") in front, as before the start")
+    report.record("S4", "the scratch HUD draws its bar, leaves the app in front there, holds no system-wide shortcut, and runs on the system's clock", s4)
     guard drawn else { endRun() }
 
     // From here on the check holds the HUD's clock, voice, and Mirror activation: a scratch HUD says nothing to
