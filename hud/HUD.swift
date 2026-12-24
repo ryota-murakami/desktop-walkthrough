@@ -411,7 +411,7 @@ final class DragHandle: HoverCursorView {
 
 /// Prepare the app the HUD lives in and create the HUD.
 ///
-/// Why it exists: the launch has one order (the lock on the state folder, the accessory policy, the
+/// Why it exists: the launch has one order (the lock on the state folder, the activation policy, the
 /// appearance, the cursor, the edit menu, the activation observer, then the HUD), and two programs start a HUD: hud/main.swift,
 /// and the acting check, which runs the real HUD inside its own process (hud-tests/acting). Both
 /// call this, so a check never tests a HUD started another way.
@@ -428,7 +428,17 @@ func startHUD() -> HUD {
     // Before anything is written: a second HUD on the same state folder ends here
     claimStateFolder()
     let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
+    // macOS makes a program active that puts a window up while it launches, when the app in front started it: dw runs in
+    // the Terminal of the chat, and the keys the user types there would go to the HUD. So the HUD cannot come to the front
+    // before its launch is over (issue 261). Only a check can have finished it by now
+    if NSRunningApplication.current.isFinishedLaunching {
+        app.setActivationPolicy(.accessory)
+    } else {
+        app.setActivationPolicy(.prohibited)
+        NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: nil) { _ in
+            NSApplication.shared.setActivationPolicy(.accessory)
+        }
+    }
     // Launched from the shell, the HUD inherits default QoS. Give its event loop an app's main
     // thread QoS so the Input box and the input method can exchange replies under load (issue 108).
     // The command-line modes that never show a HUD do not enter startHUD.
