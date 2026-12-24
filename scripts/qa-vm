@@ -13,7 +13,8 @@
 #                                                     where). The copy goes with the run; --keep leaves it in the VM.
 #                                                     Another run is waited for
 #        scripts/qa-vm status                          what the VM is, has and still holds. Changes and wakes nothing
-#        scripts/qa-vm down                            take every copy away and stop the VM
+#        scripts/qa-vm down                            take every copy away and stop the VM. One that is stopped already
+#                                                     stays as it is, with the copies in it
 #        scripts/qa-vm rm --yes                        delete the VM. Without --yes: say what goes
 #        scripts/qa-vm -h | --help                     this text
 # Exit: 0 done; 1 it could not be done, and the last lines say why; 2 usage, and rm without --yes; 3 up needs a hand: the
@@ -97,13 +98,14 @@ end_processes() {
 clean() { end_processes "$1"; rm -rf "${runs:?}/$1"; }
 
 # The copies of runs that were cut off from this Mac, with what still runs of them: a HUD of theirs would be on the
-# screen of the next check. The lock on this Mac says that none of them is somebody's now. What --keep left stays
+# screen of the next check. The lock on this Mac says that none of them is somebody's now, but for the run ID that calls
+# this. A copy that is to stay (.keep: --keep, or out/ of a command that ended and did not reach this Mac) stays
 sweep() {
   local folder
-  for folder in "$runs"/*/; do
-    [ -d "$folder" ] || continue
+  for folder in "$runs"/*; do
     folder=$(basename "$folder")
-    [ -e "$runs/$folder/.keep" ] || clean "$folder"
+    case "$folder" in "${1:-}" | "${1:-}.tgz" | '*') continue ;; *.tgz) rm -f "$runs/$folder"; continue ;; esac
+    if [ -e "$runs/$folder/.keep" ]; then end_processes "$folder"; else clean "$folder"; fi
   done
 }
 
@@ -126,24 +128,28 @@ case "$part" in
     # Heard on this Mac, whoever sleeps beside it. The VM forgets it at a restart
     osascript -e 'set volume output muted true'
     [ "$(osascript -e 'output muted of (get volume settings)')" = true ] || { echo "qa-vm: the VM's sound could not be muted" >&2; exit 1; }
-    mkdir -p "$tools" ~/.config/desktop-walkthrough
+    mkdir -p "$tools" "$runs" ~/.config/desktop-walkthrough
     # scripts/dw-bench runs its sessions only on a Mac with this mark
     touch ~/.config/desktop-walkthrough/screen-checks-here
     # macOS lets a program capture the screen for 30 days at a time and then asks in a dialog over it. Every command here
     # runs under Cua Spacesd.app: it gets the 100 years that the image gives macOS's own screen sharing
-    python3 - << 'APPROVAL' && killall replayd 2> /dev/null
+    python3 - << 'APPROVAL'
 import datetime, os, plistlib, sys
 path = os.path.expanduser("~/Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist")
 approvals = plistlib.load(open(path, "rb")) if os.path.exists(path) else {}
 if approvals.get("com.trycua.cua-env-driver", {}).get("kScreenCapturePrivacyHintPolicy") == 3153600000:
-    sys.exit(1)
+    sys.exit(0)
 now = datetime.datetime.now()
 approvals["com.trycua.cua-env-driver"] = {
     "kScreenCaptureAlertableUsageCount": 0, "kScreenCaptureApprovalLastAlerted": now, "kScreenCaptureApprovalLastUsed": now,
     "kScreenCapturePrivacyHintDate": now + datetime.timedelta(days=36500), "kScreenCapturePrivacyHintPolicy": 3153600000}
 os.makedirs(os.path.dirname(path), exist_ok=True)
-plistlib.dump(approvals, open(path, "wb"))
+with open(path, "wb") as file:
+    plistlib.dump(approvals, file)
+sys.exit(10)
 APPROVAL
+    # 10: written now, and the program that reads it is started again. Any other status: a dialog would lie over the screen
+    case $? in 0) ;; 10) killall replayd 2> /dev/null ;; *) echo "qa-vm: the leave to capture the screen could not be written in the VM" >&2; exit 1 ;; esac
     if [ ! -x "$tools/display" ]; then
       cat > "$tools/display.swift" << 'SWIFT'
 import CoreGraphics
@@ -184,24 +190,30 @@ SWIFT
       }
     done ;;
   run)
-    id="$1" archive="$2"
+    id="$1" keep="$2"
     shift 2
-    sweep
+    sweep "$id"
     # A folder that is new: a copy somebody kept is not worked in, nor taken away
-    mkdir -p "$runs" && mkdir "$runs/$id" && tar -xzf "$archive" -C "$runs/$id" && rm "$archive" && cd "$runs/$id" || exit 125
+    mkdir "$runs/$id" && tar -xzf "$runs/$id.tgz" -C "$runs/$id" && rm "$runs/$id.tgz" && cd "$runs/$id" || exit 125
+    # Now, as the connection may be gone at the end
+    [ -z "$keep" ] || touch .keep
     # The checks ask Git which files there are
     { git init -q && git add -Af && git -c user.name=qa-vm -c user.email=qa-vm@example.invalid commit -qm "$id" && echo out/ >> .git/info/exclude && mkdir -p out; } || exit 125
     export QA_VM_RUN="$id"
     # scripts/tools holds this Mac's paths. The VM's programs are on PATH
     [ ! -f scripts/test-tools ] || export DW_TOOLS="$PWD/scripts/test-tools"
+    if ! command -v "$1" > /dev/null; then echo "qa-vm: the copy and the VM have no command $1" >&2; echo 125 > .status; exit 125; fi
     # Its standard input is this script otherwise. Its status goes with out/: the one of the connection can be its own
     "$@" < /dev/null
-    echo "$?" > .status ;;
+    echo "$?" > .status
+    # Until this Mac has out/ (clean)
+    touch .keep ;;
   out) cd "$runs/$1" && tar -cf - out $([ ! -e .status ] || echo .status) ;;
+  end) end_processes "$1" ;;
   # What the command started ends all the same
   keep) end_processes "$1"; touch "$runs/$1/.keep" ;;
   clean) clean "$1" ;;
-  empty) for folder in "$runs"/*/; do [ ! -d "$folder" ] || clean "$(basename "$folder")"; done; rm -rf "$runs" ;;
+  empty) for folder in "$runs"/*/; do [ ! -d "$folder" ] || clean "$(basename "$folder")"; done; rm -rf "${runs:?}" ;;
   status)
     echo "display:  $([ -x "$tools/display" ] && "$tools/display" || echo 'not set up')"
     echo "sound:    $([ "$(osascript -e 'output muted of (get volume settings)')" = true ] && echo muted || echo ON)"
@@ -265,7 +277,7 @@ case "$command" in
   down)
     hold_vm
     look
-    [ "$state" = running ] || { echo "$name does not run"; exit 0; }
+    [ "$state" = running ] || { echo "$name does not run. Copies that stayed in it stay: scripts/qa-vm up and then down takes them away"; exit 0; }
     guest empty && vm_tool suspend "$vm" > /dev/null || die "the VM could not be cleaned and stopped (the reason is above)"
     echo "$name is empty and stopped" ;;
   rm)
@@ -293,7 +305,7 @@ case "$command" in
     done
     archive="$results/$id/copy.tgz"
     # The commit itself: nothing of the checkout that is not committed goes in
-    git archive --format=tar.gz "$sha" > "$archive" && vm_tool cp "$archive" "$vm:/tmp/$id.tgz" > /dev/null || die "the copy of $commit did not get into the VM"
+    git archive --format=tar.gz "$sha" > "$archive" && vm_tool cp "$archive" "$vm:qa/$id.tgz" > /dev/null || die "the copy of $commit did not get into the VM"
     rm "$archive"
     began=$SECONDS
     # In the background, so that a signal is taken at once. Its end on this side ends the command in the VM alone, and
@@ -301,13 +313,15 @@ case "$command" in
     trap 'stopped=130; kill "$child" 2> /dev/null' INT
     trap 'stopped=143; kill "$child" 2> /dev/null' TERM HUP
     # The descriptor goes in a step of its own: bash 3.2 keeps a copy of one that exec closes
-    ( exec 9>&-; exec cua sb exec -i "$vm" -- /bin/bash -s -- run "$id" "/tmp/$id.tgz" "$@" < <(guest_script) ) &
+    ( exec 9>&-; exec cua sb exec -i "$vm" -- /bin/bash -s -- run "$id" "$keep" "$@" < <(guest_script) ) &
     child=$!
     wait "$child"
     # A signal ends the wait before the command is gone
     wait "$child" 2> /dev/null
     trap '' INT TERM HUP
     here="$results/$id"
+    # A command that writes on would give half a file
+    [ -z "$stopped" ] || guest end "$id"
     # What the command left is the evidence: a copy whose out/ did not come here stays in the VM
     status=125
     if guest out "$id" > "$here/out.tar" && tar -xf "$here/out.tar" -C "$here"; then

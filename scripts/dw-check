@@ -30578,9 +30578,11 @@ case "\$1" in
   suspend) state "\$2" stopped ;;
   resume) state "\$2" running ;;
   rm) jq --arg name "\${2#local:}" 'map(select(.name != \$name))' "\$vms" > "\$vms.new" && mv "\$vms.new" "\$vms" ;;
-  cp) cp "\$2" "\${3#local:dw-ui-check:}" ;;
+  cp) cp "\$2" "$qa_guest/home/\${3#local:dw-ui-check:}" ;;
   exec)
-    [ ! -e "$scratch/qa-no-guest" ] || [ "\$8" != run ] || exit 1
+    # Two connections that go: before the command ("run"), and at its end ("after")
+    [ "\$(cat "$scratch/qa-no-guest" 2>/dev/null)" != run ] || [ "\$8" != run ] || exit 1
+    [ "\$(cat "$scratch/qa-no-guest" 2>/dev/null)" != after ] || [ "\$8" = run ] || [ "\$8" = setup ] || exit 1
     shift 4; exec env -i HOME="$qa_guest/home" PATH="$qa_guest/bin:/usr/bin:/bin" "\$@" ;;
 esac
 STANDIN
@@ -30641,7 +30643,7 @@ fi
 # Value: protects=issue 263: qa-vm run copies the commit it was given and nothing that is not committed, as a repository of
 #   its own, ends with the command's own status, brings out/ to this Mac and leaves no copy in the VM; --keep leaves one
 #   that the next run lets be; a copy that an earlier run could not take away goes with the next one; a commit that is not
-#   there ends with 125;
+#   there, and a command that is not there, end with 125 (the command's own 127 stays 127);
 #   fails_when=a failed check passes for a good one, an edit that nobody committed is tested, a check that asks Git for its
 #   files finds none, the evidence stays in the VM, or copies pile up there (more than 500 did);
 #   seam=as above; no_claim=what a check shows in the VM
@@ -30658,16 +30660,18 @@ mkdir "$qa_guest/home/qa/cut-off"
 qa_vm run HEAD -- true > /dev/null 2>&1; swept="$? $(qa_held "$qa_kept")"
 qa_vm run no-such-commit -- true > /dev/null 2>&1; no_commit=$?
 qa_vm run HEAD true > /dev/null 2>&1; no_dashes=$?
+qa_vm run HEAD -- no-such-command > "$scratch/qa-row" 2>&1; no_command="$? $(grep -c 'have no command no-such-command' "$scratch/qa-row")"
+qa_vm run HEAD -- bash -c 'exit 127' > /dev/null 2>&1; no_command="$no_command $?"
 # Assert
-if [ "$ran" = "7 copies ''" ] && [ "$brought" = "committed,mine,two words,.gitignore,file,scripts/qa-vm, 1" ] && [ "$kept" = "0 1 there" ] && [ "$swept" = "0 1 there" ] && [ "$no_commit" = 125 ] && [ "$no_dashes" = 2 ]; then
+if [ "$ran" = "7 copies ''" ] && [ "$brought" = "committed,mine,two words,.gitignore,file,scripts/qa-vm, 1" ] && [ "$kept" = "0 1 there" ] && [ "$swept" = "0 1 there" ] && [ "$no_commit" = 125 ] && [ "$no_dashes" = 2 ] && [ "$no_command" = "125 1 127" ]; then
   pass "scripts/qa-vm run ends with the command's status, tests the commit alone, brings out/ here and leaves a copy only with --keep"
 else
-  fail "scripts/qa-vm run: '$ran', brought '$brought', kept '$kept', after the next run '$swept', without a commit $no_commit, without -- $no_dashes: $(tail -n 3 "$scratch/qa-run")"
+  fail "scripts/qa-vm run: '$ran', brought '$brought', kept '$kept', after the next run '$swept', without a commit $no_commit, without -- $no_dashes, without the command '$no_command': $(tail -n 3 "$scratch/qa-run")"
 fi
 
 # Value: protects=issue 263: when out/ does not come to this Mac, the copy stays in the VM, the run says where, and a command
 #   that passed ends with 125, as one does that never ran because cua did not reach the VM; a cua that cannot list the VMs ends up, down and rm with 1 and the reason, and no VM is
-#   made, stopped or taken for gone;
+#   made, stopped or taken for gone; an up that cannot give the leave to capture the screen fails;
 #   fails_when=the only copy of a check's evidence is deleted after a broken connection, a check passes for one whose
 #   result nobody has, or down says that nothing runs while a check goes on;
 #   seam=a guest without tar, and a cua whose ls fails; no_claim=which errors cua really gives
@@ -30678,9 +30682,19 @@ qa_vm run HEAD -- bash -c 'echo proof > out/proof' > "$scratch/qa-run" 2>&1; los
 rm "$qa_guest/bin/tar"
 qa_lost=$(sed -nE 's/^qa-vm: status 125 after [0-9]+ s, in .*\///p' "$scratch/qa-run")
 lost="$lost $(cat "$qa_guest/home/qa/$qa_lost/out/proof" 2>/dev/null) $(grep -c "out/ did not come here" "$scratch/qa-run")"
-touch "$scratch/qa-no-guest"
-qa_vm run HEAD -- true > "$scratch/qa-row" 2>&1; not_run="$? $(grep -c "did not come here" "$scratch/qa-row")"
+echo run > "$scratch/qa-no-guest"
+qa_vm run HEAD -- true > "$scratch/qa-row" 2>&1; not_run="$? $(grep -c "did not come here" "$scratch/qa-row") $(find "$qa_guest/home/qa" -name '*.tgz' | grep -c .)"
+# The connection goes while the command runs: it ends in the VM, and nothing can be said to the VM any more
+echo after > "$scratch/qa-no-guest"
+qa_vm run HEAD -- bash -c 'echo late > out/proof' > "$scratch/qa-row" 2>&1; cut_off=$?
+qa_cut_off=$(sed -nE 's/^qa-vm: status 125 after [0-9]+ s, in .*\///p' "$scratch/qa-row")
 rm "$scratch/qa-no-guest"
+qa_vm up > /dev/null 2>&1
+cut_off="$cut_off $(cat "$qa_guest/home/qa/$qa_cut_off/out/proof" 2>/dev/null), archives $(find "$qa_guest/home/qa" -name '*.tgz' | grep -c .)"
+# macOS would ask over the screen of the next check
+printf '#!/bin/bash\nexit 1\n' > "$qa_guest/bin/python3"; chmod +x "$qa_guest/bin/python3"
+qa_vm up > "$scratch/qa-row" 2>&1; no_leave="$? $(grep -c 'leave to capture the screen could not be written' "$scratch/qa-row")"
+rm "$qa_guest/bin/python3"
 touch "$scratch/qa-no-list"; : > "$scratch/qa-calls"
 unlisted=""
 for row in up down "rm --yes"; do
@@ -30690,12 +30704,12 @@ done
 unlisted="$unlisted$(grep -cvE '^sb ls ' "$scratch/qa-calls")"
 rm "$scratch/qa-no-list"
 # Assert
-if [ "$lost" = "125 proof 1" ] && [ "$not_run" = "125 1" ] && [ "$unlisted" = "1 1|1 1|1 1|0" ]; then
+if [ "$lost" = "125 proof 1" ] && [ "$not_run" = "125 1 1" ] && [ "$cut_off" = "125 late, archives 0" ] && [ "$no_leave" = "1 1" ] && [ "$unlisted" = "1 1|1 1|1 1|0" ]; then
   pass "scripts/qa-vm keeps the copy whose out/ did not come here, and does nothing to a VM when cua cannot list them"
 else
-  fail "scripts/qa-vm with a broken transfer '$lost' ($(tail -n 3 "$scratch/qa-run")), a command that did not run '$not_run', without a list '$unlisted'"
+  fail "scripts/qa-vm with a broken transfer '$lost' ($(tail -n 3 "$scratch/qa-run")), a command that did not run '$not_run', a connection that went '$cut_off', without the leave to capture '$no_leave', without a list '$unlisted'"
 fi
-rm -rf "$qa_guest/home/qa/$qa_lost"
+rm -rf "$qa_guest/home/qa/$qa_lost" "$qa_guest/home/qa/$qa_cut_off"
 
 # Value: protects=issue 263: a run that is stopped ends with the signal's status and leaves no copy in the VM; a second
 #   run waits for the first one's end and says so;
