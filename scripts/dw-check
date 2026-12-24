@@ -31023,15 +31023,20 @@ in_aqua yes 2> /dev/null | head -n 1 > /dev/null; aqua_ended reader "${PIPESTATU
 # A reader that stands still holds up neither the signal nor the walkthrough
 mkfifo "$aqua/still"; perl -e 'sleep 60' < "$aqua/still" & aqua_reader=$!
 HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "yes & touch '$aqua/full'; wait" > "$aqua/still" 2> /dev/null & aqua_run=$!
-until [ -e "$aqua/full" ]; do sleep 0.05; done; sleep 1; kill "$aqua_run"
+for _ in $(seq 1 200); do [ -e "$aqua/full" ] && break; sleep 0.05; done; sleep 1; kill "$aqua_run"
 aqua_over; aqua_status=$?; kill "$aqua_reader"; wait "$aqua_reader" 2> /dev/null; aqua_ended still "$aqua_status"
+# The same, with standard error in the pipe that is full, when a walkthrough begins
+rm -f "$aqua/full"; perl -e 'sleep 60' < "$aqua/still" & aqua_reader=$!
+HOME="$aqua/home" TMPDIR="$aqua/it's tmp" PATH="$aqua/bin:$PATH" DW_HOME="$aqua/home/state" "$DW_SKILL_DIR/scripts/in-aqua" /bin/bash -c "yes & touch '$aqua/full'; wait" > "$aqua/still" 2>&1 & aqua_run=$!
+for _ in $(seq 1 200); do [ -e "$aqua/full" ] && break; sleep 0.05; done; sleep 1; echo "$$" > "$aqua/home/state/hud.pid"
+aqua_over; aqua_status=$?; rm "$aqua/home/state/hud.pid"; kill "$aqua_reader"; wait "$aqua_reader" 2> /dev/null; aqua_ended still-walkthrough "$aqua_status"
 aqua_begins "$aqua_slow"; sleep 30 & aqua_hud=$!; echo "$aqua_hud" > "$aqua/home/state/hud.pid"; aqua_over; aqua_ended walkthrough "$?"
 : > "$aqua/calls"; in_aqua true > "$aqua/log" 2>&1; aqua_status=$?; in_aqua --probe; aqua_ended beside-one "$aqua_status $? $(grep -c bootstrap "$aqua/calls")"
 kill "$aqua_hud"; wait "$aqua_hud" 2> /dev/null; rm "$aqua/home/state/hud.pid"
 aqua_begins "$aqua_slow"; kill -KILL -- "-$(cat "$aqua/jobs"/*)"; aqua_over; aqua_ended killed "$?"
 touch "$aqua/stays"; in_aqua true > /dev/null 2> "$aqua/err"; aqua_status=$?; rm "$aqua/stays" "$aqua/jobs"/*; aqua_ended stays "$aqua_status $(grep -c 'End it by hand: launchctl bootout gui/' "$aqua/err")"
 touch "$aqua/refuses"; in_aqua true > /dev/null 2> "$aqua/err"; aqua_ended refused "$? $(grep -c 'launchd did not take the job' "$aqua/err")"; rm "$aqua/refuses"
-if [ "$aqua_ends" = "TERM 143 said|INT 130 said|HUP 129 said|twice 130|caller-killed gone|nohup 0|ignored 143|own-group 143|reader 141|still 143|walkthrough 7 said|beside-one 7 1 0|killed 1|stays 0 1|refused 2 1|" ]; then
+if [ "$aqua_ends" = "TERM 143 said|INT 130 said|HUP 129 said|twice 130|caller-killed gone|nohup 0|ignored 143|own-group 143|reader 141|still 143|still-walkthrough 7|walkthrough 7 said|beside-one 7 1 0|killed 1|stays 0 1|refused 2 1|" ]; then
   pass "scripts/in-aqua leaves no job, no file and no process, whichever way its command ends"
 else
   fail "scripts/in-aqua ended, as '<how> <status>' and what was left: $aqua_ends"

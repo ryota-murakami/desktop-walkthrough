@@ -103,8 +103,9 @@ if (@ARGV == 2 && $ARGV[0] eq '--job') {
     if (-e "$folder/$name") { undef $pipe; sysopen($pipe, "$folder/$name", O_RDWR) or exit 1 }
     open($handle, '>&', $pipe) or exit 1;
   }
-  my ($child, $stopped, $alone, @family);
+  my ($child, $wanted, $stopped, $alone, @family);
   my $stop = sub {
+    $wanted = 1;
     return if $stopped || !$child;
     $stopped = time;
     @family = descendants($child);
@@ -130,8 +131,11 @@ if (@ARGV == 2 && $ARGV[0] eq '--job') {
     POSIX::_exit($!{ENOENT} ? 127 : 126);
   }
   alarm(1);
+  # Asked to end before there was a command to end
+  $stop->() if $wanted;
   my $status = defined $child ? ended($child) : 256;
   alarm(0);
+  $alone ||= !kill(0, $caller);
   # launchd ends what is left of the job's process group. What the command started in groups of their own, as
   # scripts/at-once does, has to go here, and what that started meanwhile
   if ($stopped) {
@@ -180,6 +184,11 @@ if ($in_screen_session) {
 if (!$reachable) { print STDERR "in-aqua: no screen session: nobody is logged in at this Mac's screen as this user\n"; exit 2 }
 if (walkthrough_runs()) { print STDERR "in-aqua: a walkthrough's HUD runs: not started\n"; exit 7 }
 
+my $signalled;
+for my $name (keys %signal_number) {
+  # What the caller has this script ignore, as nohup does, stays ignored
+  $SIG{$name} = sub { $signalled = $signal_number{$_[0]} } unless ($SIG{$name} // '') eq 'IGNORE';
+}
 my $folder = tempdir('in-aqua.XXXXXXXX', TMPDIR => 1);
 my $service = "$domain/desktop-walkthrough.in-aqua.$$." . time;
 my $loaded = 0;
@@ -199,11 +208,6 @@ sub clean_up {
   remove_tree($folder) if $folder =~ m{/in-aqua\.\w+$};
 }
 END { my $status = $?; clean_up() if defined $folder && -d $folder; $? = $status }
-my $signalled;
-for my $name (keys %signal_number) {
-  # What the caller has this script ignore, as nohup does, stays ignored
-  $SIG{$name} = sub { $signalled = $signal_number{$_[0]} } unless ($SIG{$name} // '') eq 'IGNORE';
-}
 # Nobody reads what the command prints any more (a pipe to head): the write says so, and the job is ended below
 $SIG{PIPE} = 'IGNORE';
 
@@ -241,11 +245,12 @@ if (!$signalled && !quiet_launchctl('bootstrap', $domain, "$folder/job.plist")) 
 my $began = time;
 # $status: the command's own. $ending: the one this script ends with before the command came to its end, since $asked.
 # $deaf: nobody takes the output any more, and the rest of it is read and dropped, so that the command can end
-my ($status, $pid, $ending, $asked, $deaf);
+# $remark: what this script has to say of it, at the very end, as standard error may be the pipe whose reader stands still
+my ($status, $pid, $ending, $asked, $deaf, $remark);
 sub end_early {
-  my ($with) = @_;
+  my ($with, $why) = @_;
   return if defined $ending;
-  ($ending, $asked) = ($with, time);
+  ($ending, $asked, $remark) = ($with, time, $why);
   quiet_launchctl('bootout', $service);
 }
 # Asked before every wait: a signal, and once a second a walkthrough. True once a second
@@ -254,7 +259,7 @@ sub look_around {
   end_early(128 + $signalled) if defined $signalled;
   return 0 if time == $looked;
   $looked = time;
-  if (!defined $ending && walkthrough_runs()) { print STDERR "in-aqua: a walkthrough began: the command was ended\n"; end_early(7) }
+  end_early(7, "in-aqua: a walkthrough began: the command was ended\n") if !defined $ending && walkthrough_runs();
   return 1;
 }
 # Hand BYTES on to HANDLE. Its reader may stand still, and no write may wait for it: a pipe that has room takes 512 bytes
@@ -271,7 +276,7 @@ sub hand_on {
     next if $!{EINTR} || $!{EAGAIN};
     $deaf = 1;
     # As SIGPIPE would end the command
-    if ($!{EPIPE}) { end_early(141) } else { print STDERR "in-aqua: the output cannot be written: $!\n"; end_early(1) }
+    if ($!{EPIPE}) { end_early(141) } else { end_early(1, "in-aqua: the output cannot be written: $!\n") }
   }
 }
 my $pipes = IO::Select->new(map { $_->[0] } values %to);
@@ -309,5 +314,9 @@ while (1) {
     print STDERR "in-aqua: launchd did not start the job within 30 s\n";
     exit 2;
   }
+}
+if (defined $remark) {
+  ($deaf, $asked) = (0, time);
+  hand_on(\*STDERR, $remark);
 }
 exit($ending // $status);
