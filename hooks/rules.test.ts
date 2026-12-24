@@ -316,6 +316,7 @@ test('a text that no shell gets to run starts and acts in nothing', () => {
     `cat > notes.md <<'EOF'\n${PROSE}EOF\nbash other.sh > out.txt`,
     `cat <<\\EOF >> docs/notes.md 2>/dev/null\n${PROSE}EOF\n"$LOG" done`,
     `tee -a docs/notes.md <<"EOF"\n${PROSE}EOF\nbash other.sh > out.txt`,
+    `cat > "\${DOCS}/notes.md" <<'EOF'\n${PROSE}EOF\n"$LOG" "wrote $DOCS"`,
     `cat > "$DOCS/notes.md" <<'EOF'\n${PROSE}EOF\nfor f in *.sh; do bash -n "$f"; done; "$LOG" done`,
     `cat <<'EOF'\n${PROSE}EOF\n"$LOG" done`,
     `python3 - <<'PY'\nprint("""${PROSE}""")\nPY\nbash other.sh > out.txt`,
@@ -385,6 +386,7 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
     ...[
       'bash < one.sh',
       '"$SHELL" < one.sh',
+      'env "$SHELL" one.sh',
       'cat one.sh | "$SHELL"',
       "$SHELL <<'E'\nbash one.sh\nE",
       'cat one.sh | bash',
@@ -412,6 +414,9 @@ test('a text that reaches a shell by a side way still starts and acts', () => {
     `cat > d/one.md ${script}\nbash <<'E' > out\nfor f in d/*; do bash "$f"; done\nE`,
     `cat > a.md <<'A'\nsource b.md\nA\ncat > b.md ${script}\nbash a.md > out`,
     `cat > part1.txt ${script}\nbash -c "cat part* > all; bash all" > out`,
+    `part=part1; cat > part1.txt ${script}\ncat "$part.txt" > all.sh; bash all.sh`,
+    `part=part1; cat > part1.txt ${script}\ncat "$part"* > all.sh; bash all.sh`,
+    `tee -- -steps.sh ${script}\nbash ./-steps.sh > out`,
     // The code that writes the script stands among Python's words, and the here-document is its data
     `python3 -c 'open("one.sh", "w").write(sys.stdin.read())' ${script}\nbash one.sh > out`,
     `python3 tools/unpack.py ${script}\nbash one.sh > out`,

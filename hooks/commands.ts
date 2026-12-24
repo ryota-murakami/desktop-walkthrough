@@ -1378,9 +1378,11 @@ function filesWritten(command: ScannedCommand): string[] {
   const redirected = (command.writesTo ?? []).filter(
     (target) => !/^&[12]$|^\/dev\/(?:null|stdout|stderr)$/.test(target),
   )
-  return baseName(command.exe) === 'tee'
-    ? [...redirected, ...command.words.filter((word) => !word.startsWith('-'))]
-    : redirected
+  if (baseName(command.exe) !== 'tee') return redirected
+  // Behind `--` a word that begins with a dash is a file too
+  const optionsEnd = command.words.indexOf('--')
+  const isFile = (word: string, at: number) => !word.startsWith('-') || (optionsEnd !== -1 && at > optionsEnd)
+  return [...redirected, ...command.words.filter(isFile)]
 }
 
 /**
@@ -1427,12 +1429,14 @@ function proseBodies(command: string, line: Scanned): LiteralBody[] {
     const lines = [line, ...written.map((body) => scanned(command.slice(...body.range), 'all'))]
     const scripts = lines.map((one) => scriptsRun(one))
     if (scripts.includes(undefined)) return []
-    const runsAScript = scripts.some((names) => names !== undefined && names > 0)
-    const words = lines
-      .flatMap((one) => one.commands)
-      .flatMap((one) => [one.exe, ...one.words, ...(one.writesTo ?? [])])
-    // The words of a text that a shell gets (`bash -c "cat part* | bash"`) stand in one word there
-    const patterns = rest.split(/[\s'"`;|&()<>=]+/).filter((word) => /[*?[{]/.test(word))
+    const runsAScript = scripts.some((count) => count !== undefined && count > 0)
+    const words = lines.flatMap((one) => one.commands).flatMap((one) => [one.exe, ...one.words, ...(one.writesTo ?? [])])
+    // What may name the file without its name: a pattern, also in a text that a shell gets (`bash -c "cat part* | bash"`),
+    // which stands in one word there; and a variable among a command's words, when a shell runs a file at all
+    const patterns = [
+      ...words,
+      ...rest.split(/[\s'"`;|&()<>=]+/),
+    ].filter((word) => /[*?[{]/.test(baseName(word).replaceAll(/\$\{[^}]*\}/g, '')) || (runsAScript && /[$`]/.test(baseName(word))))
     prose = staying.filter(({ range, reader }) => {
       if (
         !filesWritten(reader).every((file) =>
@@ -1456,29 +1460,24 @@ function isNamedOnce(name: string, rest: string, words: string[], patterns: stri
   return (
     rest.split(name).length === 2 &&
     inWords.filter((word) => word.includes(name)).length === 1 &&
-    ![...words, ...patterns].some(
-      (word) => /[*?[{]/.test(word) && patternOf(baseName(word).toLowerCase()).test(name),
-    )
+    !patterns.some((word) => patternOf(baseName(word).toLowerCase()).test(name))
   )
 }
 
-/** A shell's pattern as a regular expression that matches at least what the pattern does. */
+/** A shell's pattern, or a word with a variable or a substitution in it, as a regular expression that matches at least what it may become. */
 function patternOf(word: string): RegExp {
-  const parts = word.split(/\[[^\]]*\]?|\{[^}]*\}?|[*?]+/)
+  const parts = word.split(/\$\{[^}]*\}?|\$\(…\)|\$\w+|`…`|\[[^\]]*\]?|\{[^}]*\}?|[*?$`]+/)
   return new RegExp(`^${parts.map((part) => part.replace(/[\\^$.|+()]/g, '\\$&')).join('.*')}$`)
 }
 
 /** True when a program in a variable gets a file that the text names, a script or an input: it may be a shell. */
 function handsAFileOn(line: Scanned, text: string): boolean {
-  return line.commands.some(
-    ({ exe, words, input, readsAFile }) =>
-      exe.includes('$') &&
-      (input !== undefined ||
-        readsAFile ||
-        words.some(
-          (word) => /\.(?:sh|bash|zsh|command)$/i.test(word) || text.includes(baseName(word) || word),
-        )),
-  )
+  return line.commands.some((command) => {
+    const { exe, words } = unwrapped(command)
+    if (!exe.includes('$')) return false
+    const isHanded = (word: string) => /\.(?:sh|bash|zsh|command)$/i.test(word) || text.includes(baseName(word) || word)
+    return command.input !== undefined || command.readsAFile === true || words.some(isHanded)
+  })
 }
 
 /**
