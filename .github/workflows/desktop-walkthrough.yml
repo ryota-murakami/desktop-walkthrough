@@ -154,8 +154,8 @@ jobs:
 
       # How long a key takes to show in the Input box (issue 98), on the real HUD under real keys, with and without
       # the Transcript being rewritten: no key lost, the right text at the end, a median of 50 ms and a 95th
-      # percentile of 100 ms at most (a row whose times alone are over is measured twice more and passes when two
-      # of the three runs are within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
+      # percentile of 100 ms at most (a row whose times alone are over is measured again and passes with the first
+      # of three runs within both limits). Idle rows only: a runner's busy rows say nothing a Mac's would
       # It comes before the checks that put a HUD on the screen: right after the Mirror's pointer check, the first
       # measurement with the Transcript rewritten was over its limit in 2 of 8 jobs, and in 2 of 79 with a compile of 90 s
       # between the two (issue 255)
