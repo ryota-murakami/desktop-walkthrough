@@ -224,6 +224,10 @@ test('dw act --full gives one window the whole width, and --as-is moves nothing'
   )
 })
 
+/** dw act with the shop on the left and the Explainer on the right. */
+const beside = (mac: PretendMac, right: string): ReturnType<typeof act> =>
+  act(mac.scratch, ['一覧を見せます', '--left', 'w-1', '--right', right])
+
 // Value: protects=issue 244: the Explainer takes the right half in front, or the width that a Diff Walkthrough gives it
 //   fails_when=the panel is placed alone and stays behind the app, or the percent is lost
 //   seam=a HUD that shows the panel once it was asked for both; no_claim=the HUD moving it
@@ -232,8 +236,6 @@ test('dw act --right explainer puts the Explainer beside the window and in front
   const [half, quarter] = [pretendMac(), pretendMac()]
   for (const { scratch } of [half, quarter])
     scratch.write('explain/index.json', '{"current":1,"pages":[{"n":1}]}')
-  const beside = (mac: PretendMac, right: string): ReturnType<typeof act> =>
-    act(mac.scratch, ['一覧を見せます', '--left', 'w-1', '--right', right])
   // Act
   const results = await Promise.all([beside(half, 'explainer'), beside(quarter, 'explainer:25')])
   // Assert
@@ -250,6 +252,15 @@ test('dw act --right explainer puts the Explainer beside the window and in front
   ])
 })
 
+/** A window over another one, as the HUD's program lists it. */
+const over = (id: string, app: string, pid: number, layer: number, share: number): object => ({
+  id,
+  app,
+  pid,
+  layer,
+  share,
+})
+
 // Value: protects=issue 244: the agent hears of what floats over its window and of the app's own dialog, and of nothing that is
 //   the user's HUD or a tooltip, while the Explainer or another app over it is wrong
 //   fails_when=a video in a small window ends the demonstration or goes unsaid, or the bar is told at each start
@@ -259,13 +270,6 @@ test("dw act tells a floating window and the app's own dialog as a note, leaves 
   const { scratch } = walkthrough()
   scratch.write('hud.pid', '500')
   const placed = [{ id: 'w-1', frame: { x: 0, y: 60, width: 864, height: 1040 } }]
-  const over = (id: string, app: string, pid: number, layer: number, share: number): object => ({
-    id,
-    app,
-    pid,
-    layer,
-    share,
-  })
   const look = async (...covers: object[]): Promise<unknown> => {
     const window = { id: 'w-1', onScreen: true, pid: 11, x: 0, y: 60, width: 864, height: 1040, over: covers }
     scratch.program('hud', `echo '${JSON.stringify(window)}'`)

@@ -304,15 +304,15 @@ test.each([
 test('a focused window on a desktop the user has left does not count as in front', async () => {
   // Arrange
   const { scratch } = demonstration()
-  const answer = (visible: boolean): void =>
+  const listsIt = (visible: boolean): void =>
     scratch.program(
       'agent-desktop',
       `case "$1" in list-windows) echo '${list({ ...TEXTEDIT, is_focused: true, visible })}' ;; *) echo '{"ok":true}' ;; esac`,
     )
   // Act
-  answer(false)
+  listsIt(false)
   const unseen = await scratch.dw('press', 'return', '--in', 'w-42')
-  answer(true)
+  listsIt(true)
   const seen = await scratch.dw('press', 'return', '--in', 'w-42')
   // Assert
   expect(unseen.status).toBe(1)
