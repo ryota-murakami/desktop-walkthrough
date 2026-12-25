@@ -9,6 +9,7 @@ import type { ShownPage } from '../explain/show.ts'
 import { runOnFile, runWith, stepperData, tooMuchText, type WrittenRun } from '../note/steps.ts'
 import { isFile, works } from '../os/files.ts'
 import { objectOf, textOf } from '../os/json.ts'
+import { readStandardInput } from '../os/stdin.ts'
 import { journal } from '../record/store.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { isAtPlace, type ExpectedPlace } from './pauseArguments.ts'
@@ -95,8 +96,8 @@ function showAsk(args: readonly string[]): ShowAsk {
  *
  * @param expected - The place that the explanation was written for: at another one nothing is shown, with status 4.
  */
-export async function showPause(dw: Dw, ask: ShowAsk, expected?: ExpectedPlace): Promise<ShownPause> {
-  if (!isFile(ask.meaning)) die(`no such file: ${ask.meaning}`)
+export async function showPause(dw: Dw, asked: ShowAsk, expected?: ExpectedPlace): Promise<ShownPause> {
+  if (!isFile(asked.meaning)) die(`no such file: ${asked.meaning}`)
   await gate(dw)
   if (!(await ensureHud(dw))) throw new Exit(3)
   // It holds the paused file's text: it goes with the command however that ends, by a signal too
@@ -106,6 +107,7 @@ export async function showPause(dw: Dw, ask: ShowAsk, expected?: ExpectedPlace):
   const drop = (): void => rmSync(folder, { recursive: true, force: true })
   const forget = dw.onExit(drop)
   try {
+    const ask = await withMeaningOnFile(asked, folder)
     // The position, the stack and the values, chosen and cut, each as it is and as a Handout shows it. In one word: a value
     // that begins with a dash is no option
     const values = ask.values === '' ? [] : [`--values=${ask.values}`]
@@ -125,6 +127,16 @@ export async function showPause(dw: Dw, ask: ShowAsk, expected?: ExpectedPlace):
     drop()
     forget()
   }
+}
+
+/** The same with a meaning that comes on standard input kept in FOLDER: the page and the Note each read it, once or twice. */
+async function withMeaningOnFile(ask: ShowAsk, folder: string): Promise<ShowAsk> {
+  if (ask.meaning !== '/dev/stdin' && ask.meaning !== '/dev/fd/0') return ask
+  const text = await readStandardInput()
+  if (text === undefined) return die(`${ask.meaning} could not be read: nothing changed`)
+  const meaning = path.join(folder, 'meaning.md')
+  writeFileSync(meaning, text)
+  return { ...ask, meaning }
 }
 
 function pauseIn(json: string): Pause {
@@ -221,9 +233,11 @@ async function pageOfPause(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): 
   // Only the page holds the picture: without a page it would lie in the Record unseen
   const picture =
     ask.picture && ask.page ? await takePicture(dw, pause.n, ask.session, ask.window) : undefined
-  // The gate or a failure can end this before the page is written. One that was written keeps its picture
+  // The gate or a failure can end this before the page is written. One that was written keeps its picture, also when a dw
+  // explain --clear has put the page into the archive of its Record since
+  let isShown = false
   const dropUnheld = (): void => {
-    if (picture !== undefined && !pagesHold(dw, picture)) dropPicture(dw, picture)
+    if (picture !== undefined && !isShown && !pagesHold(dw, picture)) dropPicture(dw, picture)
   }
   const forget = dw.onExit(dropUnheld)
   try {
@@ -247,6 +261,7 @@ async function pageOfPause(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): 
       page = await explainPause(dw, folder, ask.title)
       return page.status
     }, dw.err)
+    isShown = status === 0
     if (GAVE_WAY.includes(status)) throw new Exit(status)
     return {
       status,

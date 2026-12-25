@@ -84,6 +84,26 @@ test('dw debug status names the window of the Debug browser while it runs, and s
   expect([running.status, closed.status]).toEqual([0, 0])
 })
 
+// Value: protects=the agent hears that the Debug browser is not known any more, whatever is left of browser.json
+//   fails_when=the line is left out, as if there had been no Debug browser
+test.each([
+  ['', '?'],
+  ['{"port":41234}', '41234'],
+])(
+  'dw debug status says that the Debug browser is not running for a browser.json of %j',
+  async (text, port) => {
+    // Arrange
+    const debugging = await DebugWalkthrough.start({})
+    debugging.scratch.write('debug/browser.json', text)
+    // Act
+    const { stdout } = await debugging.debug('status')
+    // Assert
+    expect(stdout.split('\n')[0]).toBe(
+      `debug browser: not running (the IDE opened it on port ${port}; dw debug attach opens one again)`,
+    )
+  },
+)
+
 // Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own action
 //   fails_when=the subcommand is missing from the build (dw code then falls back to a click), sends no projectPath (the IDE
 //   takes another open project), or calls the IDE with nothing to do

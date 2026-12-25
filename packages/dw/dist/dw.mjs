@@ -3227,7 +3227,7 @@ async function readStandardInput() {
 */
 async function readInputLine() {
 	let text = Buffer.alloc(0);
-	for await (const chunk of process.stdin) {
+	for await (const chunk of process.stdin.iterator({ destroyOnReturn: false })) {
 		text = Buffer.concat([text, Buffer.from(chunk)]);
 		if (text.includes("\n")) break;
 	}
@@ -9928,8 +9928,8 @@ function showAsk$1(args) {
 *
 * @param expected - The place that the explanation was written for: at another one nothing is shown, with status 4.
 */
-async function showPause(dw, ask, expected) {
-	if (!isFile(ask.meaning)) die(`no such file: ${ask.meaning}`);
+async function showPause(dw, asked, expected) {
+	if (!isFile(asked.meaning)) die(`no such file: ${asked.meaning}`);
 	await gate(dw);
 	if (!await ensureHud(dw)) throw new Exit(3);
 	let folder = "";
@@ -9940,6 +9940,7 @@ async function showPause(dw, ask, expected) {
 	});
 	const forget = dw.onExit(drop);
 	try {
+		const ask = await withMeaningOnFile(asked, folder);
 		const values = ask.values === "" ? [] : [`--values=${ask.values}`];
 		const read = await runDebug(dw, [
 			"show",
@@ -9965,6 +9966,18 @@ async function showPause(dw, ask, expected) {
 		drop();
 		forget();
 	}
+}
+/** The same with a meaning that comes on standard input kept in FOLDER: the page and the Note each read it, once or twice. */
+async function withMeaningOnFile(ask, folder) {
+	if (ask.meaning !== "/dev/stdin" && ask.meaning !== "/dev/fd/0") return ask;
+	const text = await readStandardInput();
+	if (text === void 0) return die(`${ask.meaning} could not be read: nothing changed`);
+	const meaning = path.join(folder, "meaning.md");
+	writeFileSync(meaning, text);
+	return {
+		...ask,
+		meaning
+	};
 }
 function pauseIn(json) {
 	const { n, file, shownFile, line, since, holdUntil } = objectOf(JSON.parse(json)) ?? {};
@@ -10035,8 +10048,9 @@ async function surfaces(dw, ask, pause, folder) {
 /** Writes the page's and the Note's Markdown, with a picture of the browser, and shows the page. */
 async function pageOfPause(dw, ask, pause, folder) {
 	const picture = ask.picture && ask.page ? await takePicture(dw, pause.n, ask.session, ask.window) : void 0;
+	let isShown = false;
 	const dropUnheld = () => {
-		if (picture !== void 0 && !pagesHold(dw, picture)) dropPicture(dw, picture);
+		if (picture !== void 0 && !isShown && !pagesHold(dw, picture)) dropPicture(dw, picture);
 	};
 	const forget = dw.onExit(dropUnheld);
 	try {
@@ -10067,6 +10081,7 @@ async function pageOfPause(dw, ask, pause, folder) {
 			page = await explainPause(dw, folder, ask.title);
 			return page.status;
 		}, dw.err);
+		isShown = status === 0;
 		if (GAVE_WAY.includes(status)) throw new Exit(status);
 		return {
 			status,
@@ -10162,12 +10177,17 @@ async function setBreakpoints(dw, args) {
 	await gate(dw);
 	return (await runDebug(dw, ["break", ...args], { stdout: "inherit" })).status;
 }
+var notRunning = (port) => `debug browser: not running (the IDE opened it on port ${port}; dw debug attach opens one again)\n`;
 /** `dw debug status`: a line about the Debug browser, then one for each session. */
 async function status(dw) {
 	const browser = recordedBrowser(dw);
-	if (browser) {
+	const file = debugFile(dw, "browser.json");
+	if (!browser && isFile(file)) {
+		const { port } = readObject(file) ?? {};
+		dw.out(notRunning(typeof port === "number" ? String(port) : "?"));
+	} else if (browser) {
 		const { pid, port } = browser;
-		dw.out(await browserRuns(dw, browser) ? `debug browser: ${await windowOfProcess(dw, pid) ?? "w-?"} pid ${pid} port ${port}\n` : `debug browser: not running (the IDE opened it on port ${port}; dw debug attach opens one again)\n`);
+		dw.out(await browserRuns(dw, browser) ? `debug browser: ${await windowOfProcess(dw, pid) ?? "w-?"} pid ${pid} port ${port}\n` : notRunning(port));
 	}
 	return (await runDebug(dw, ["status"], { stdout: "inherit" })).status;
 }

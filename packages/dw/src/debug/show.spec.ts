@@ -473,3 +473,37 @@ test("dw debug show ended by a signal leaves no scratch folder with the paused f
   expect([hadPause, status, existsSync(folder)]).toEqual([true, 143, false])
   expect(debugging.kept('images')).toEqual([])
 })
+
+// Value: protects=what the agent wrote about the Pause, given as a heredoc: the page, the Note and their copies hold it
+//   fails_when=only the values are shown, with status 0 and no word about the missing text
+//   seam=a file as standard input, which is what a heredoc is; the step is refused, so the texts are written twice
+test('dw debug show shows the meaning that comes on standard input, also when it writes the texts a second time', async () => {
+  // Arrange
+  const debugging = await DebugWalkthrough.paused()
+  const { scratch } = debugging
+  const file = scratch.writeAt(path.join(scratch.folder, 'heredoc.md'), 'カートを送る所です。\n')
+  scratch.write('explain/run.json', 'not JSON')
+  const args = ['show', 's', '--title', '送信', '--meaning', '/dev/stdin', '--no-shot']
+  // Act
+  const { status } = await debugging.start(args, { inputFrom: { file } }).done
+  // Assert
+  expect(debugging.newestPage()).toContain('カートを送る所です。')
+  expect(noteText(debugging)).toContain('カートを送る所です。')
+  expect(status).toBe(0)
+})
+
+// Value: protects=the picture of a page that was shown: the page in the archive of the Record still names it
+//   fails_when=a dw explain --clear between the drawing and the end of dw debug show takes the picture out of the Record
+test('dw debug show keeps the picture of a page that dw explain --clear archives before the command ends', async () => {
+  // Arrange
+  const debugging = await pausedWithBrowser()
+  debugging.whenDrawn = async () => {
+    debugging.whenDrawn = undefined
+    await debugging.scratch.dw('explain', '--clear')
+  }
+  // Act
+  const { status } = await show(debugging, '送信', '--no-note')
+  // Assert
+  expect(status).toBe(0)
+  expect(debugging.kept('images')).toHaveLength(1)
+})
