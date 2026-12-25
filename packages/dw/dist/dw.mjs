@@ -1546,7 +1546,7 @@ async function prepareSounds(dw) {
 	}));
 	dw.err(`dw: note: the sounds could not be rendered (see ${log}): the HUD ${there() ? "plays the ones it had" : "stays silent"}\n`);
 }
-// src/hud/program.ts
+// src/hud/sources.ts
 /** swiftc's flags for the HUD. They count in its digest, so a `dw` with another target or flag builds it again. */
 var HUD_SWIFTC_FLAGS = [
 	"-O",
@@ -1575,6 +1575,7 @@ function swiftSourcesDigest(folder, flags) {
 		sums = names.map((name) => `${md5(readFileSync(path.join(folder, name)))} ${name}`).join("\n");
 	}) ? md5(`${flags.join(" ")}\n${sums}\n`) : void 0;
 }
+// src/hud/program.ts
 /** Where the HUD of this version's sources belongs; undefined when their digest cannot be taken. */
 function hudProgram(dw) {
 	const digest = swiftSourcesDigest(path.join(dw.paths.plugin, "hud"), HUD_SWIFTC_FLAGS);

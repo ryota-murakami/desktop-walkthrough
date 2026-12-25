@@ -4,7 +4,7 @@ import { ROOT } from '../lib/root.ts'
 import { stepOfCheck, tree } from '../testing/tree.ts'
 import { bashSyntax, multibyteAfterVariable, shellFiles } from './shell.ts'
 
-// Value: protects=every file of scripts/ whose first line names bash is parsed by macOS's bash 3.2 and read by shellcheck,
+// Value: protects=every file of scripts/ whose first line names sh or bash, and the VM's part of scripts/qa-vm, is parsed by macOS's bash 3.2 and read by shellcheck,
 //   a new one too; once the last is gone the steps find none and pass
 //   fails_when=a shell file is left out because a list of names was not extended (qa-vm was in some lists and not in others),
 //   or a file in another language is taken for one
@@ -13,11 +13,18 @@ test('scripts/check finds the shell files of scripts/ by their first line', () =
   const root = tree({
     'scripts/dw': ['#!/bin/bash', 'echo dw'],
     'scripts/sections': ['# shellcheck shell=bash', 'x=1'],
+    'scripts/in-aqua': ['#!/bin/sh', 'exec node in-aqua.ts'],
+    'packages/checks/src/vm/guest.sh': ['# shellcheck shell=bash', 'x=1'],
     'scripts/check': ['#!/usr/bin/env node', "import '../packages/checks/src/check.ts'"],
     'scripts/rules': ['# The rule files', '# bash reads none of them'],
   })
   // Act and assert
-  expect(shellFiles(root)).toEqual(['scripts/dw', 'scripts/sections'])
+  expect(shellFiles(root)).toEqual([
+    'scripts/dw',
+    'scripts/in-aqua',
+    'scripts/sections',
+    'packages/checks/src/vm/guest.sh',
+  ])
   expect(shellFiles(tree())).toEqual([])
 })
 

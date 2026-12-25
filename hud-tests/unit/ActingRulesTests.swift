@@ -116,7 +116,7 @@ func trailingSlotTests(_ report: TestReport) {
 func actingRuleTests(_ report: TestReport) {
     // Value: protects=issue 264: a check's HUD makes no sound, and the user's own HUD sounds as loud as their slider says;
     //   fails_when=the mute is not read, any value of the variable mutes, or an unmuted HUD gets another loudness than
-    //   before; seam=the environment passed in; no_claim=what a speaker plays, and that scripts/gui-lock sets the variable
+    //   before; seam=the environment passed in; no_claim=what a speaker plays, and that the lock of the GUI checks sets the variable
     //   (scripts/dw-check: "GUI checks: one at a time on a desktop")
     report.test("U587", "a HUD with DW_HUD_MUTE=1 plays at no loudness, and one without it at the slider's") { expect in
         // Arrange
