@@ -42,6 +42,15 @@ export function existsInGroup(pid: number | undefined): boolean {
   return pid !== undefined && exists(-pid)
 }
 
+/** The processes of the group that PID leads, itself among them; none when it leads none. */
+export function groupMembers(pid: number): number[] {
+  const { stdout } = spawnSync('/bin/ps', ['-A', '-o', 'pid=,pgid='], { encoding: 'utf8' })
+  return (stdout ?? '').split('\n').flatMap((line) => {
+    const [member, group] = line.trim().split(/\s+/).map(Number)
+    return member && group === pid ? [member] : []
+  })
+}
+
 /**
  * Adds every process below the ones in FOUND, as `ps` gives their parents now. One whose parent ended before the first
  * call is not found.

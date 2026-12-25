@@ -27,6 +27,11 @@ export interface RunOptions {
    * in the middle of a press.
    */
   finishes?: boolean
+  /**
+   * Told the program's id right before the program is ended: at its limit, by `stopWhen`, or with `dw`. What it started
+   * still runs then. For a program whose leftovers are known by the ids of its processes, as a session of agent-desktop.
+   */
+  beforeEnd?: (pid: number) => void
 }
 
 /** What a program left. */
@@ -96,9 +101,13 @@ export function run(
       withDescendants(found)
       signalAll(found, name)
     }
+    const announceEnd = (): void => {
+      if (child.pid !== undefined) options.beforeEnd?.(child.pid)
+    }
     const end = (why: NonNullable<RunResult['ended']>): void => {
       if (ended) return
       ended = why
+      announceEnd()
       signal('SIGTERM')
       kill = setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS)
     }
@@ -109,6 +118,7 @@ export function run(
         : setInterval(() => options.stopWhen?.() && end('stopped'), 50)
     // The end of dw reaches no group but its own: it is passed on, and what does not end at the TERM gets the KILL
     const passOn = async (): Promise<void> => {
+      if (!ended) announceEnd()
       signal('SIGTERM')
       const until = Date.now() + KILL_AFTER_MS
       while (Date.now() < until && (leads ? existsInGroup(child.pid) : [...found].some(isAlive))) {

@@ -4,11 +4,17 @@ import { diff } from './diff/command.ts'
 import type { Dw } from './dw.ts'
 import type { DemonstrationNeed } from './session/demonstration.ts'
 import type { Access } from './session/owner.ts'
+import { doctor } from './doctor/command.ts'
 import { ensureHud } from './hud/launch.ts'
 import { die } from './exit.ts'
 import { effort } from './session/effort.ts'
 import { explain } from './explain/command.ts'
 import { gate } from './session/gate.ts'
+import { build } from './lifecycle/build.ts'
+import { clear, clearNeeds, end, endNeeds } from './lifecycle/end.ts'
+import { go } from './lifecycle/go.ts'
+import { resume } from './lifecycle/resume.ts'
+import { start } from './lifecycle/start.ts'
 import { keycast, markAction } from './narration/status.ts'
 import { code } from './mark/command.ts'
 import { note } from './note/command.ts'
@@ -39,11 +45,14 @@ export interface Command {
 }
 
 const reads = (): Access => 'reads'
+const ends = (): Access => 'ends'
 const acts = (): DemonstrationNeed => 'acts'
 
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 export const COMMANDS: Record<string, Command> = {
   ad: { run: ad, demonstration: adDemonstration },
+  build: { run: build },
+  clear: { run: clear, access: ends, demonstration: clearNeeds },
   'click-xy': { run: clickXy, demonstration: acts },
   code: { run: code, demonstration: () => 'acts' },
   diff: {
@@ -54,13 +63,16 @@ export const COMMANDS: Record<string, Command> = {
     demonstration: (dw, [verb]) =>
       verb === 'show' && isFile(path.join(dw.paths.bridge, 'demonstration')) ? 'acts' : 'none',
   },
+  doctor: { run: doctor, access: reads },
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
+  end: { run: end, access: ends, demonstration: endNeeds },
   'focus-chat': { run: focusChat, demonstration: acts },
   front: { run: front, demonstration: acts },
   explain: {
     run: explain,
     access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
   },
+  go: { run: go },
   gate: { run: gateCommand, demonstration: () => 'ends' },
   keycast: { run: keycastCommand },
   layout: { run: layout, demonstration: acts },
@@ -73,10 +85,12 @@ export const COMMANDS: Record<string, Command> = {
   playground: { run: playground },
   record: { run: record, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   records: { run: records, access: reads },
+  resume: { run: resume },
   rules: { run: rules, access: reads },
   say: { run: say, demonstration: (_dw, args) => (args[0] === '--near' ? 'acts' : 'none') },
   shot: { run: shot, access: reads },
   stage: { run: stage, demonstration: acts },
+  start: { run: start },
   step: { run: step },
   term: { run: term, demonstration: termDemonstration },
   timing: { run: timing, access: reads },

@@ -198,7 +198,7 @@ source "$SKILL_DIR/scripts/tools" || exit 1
 # network. The bundle goes back to the caller's folder and gives every program it starts the caller's own environment
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${DW_IMPL:-}" != bash ]; then
   case "${1:-}" in
-    ad|click-xy|code|diff|effort|explain|focus-chat|front|gate|keycast|layout|note|playground|press|record|records|rules|say|shot|stage|step|term|timing|windows)
+    ad|build|clear|click-xy|code|diff|doctor|effort|end|explain|focus-chat|front|gate|go|keycast|layout|note|playground|press|record|records|resume|rules|say|shot|stage|start|step|term|timing|windows)
       # "=" and the value, or nothing for a variable that is not set: one that is set to nothing stays so
       export DW_CALLER_FOLDER="$PWD" DW_CALLER_PATH="${PATH+=$PATH}" DW_CALLER_NODE_VERSION="${VP_NODE_VERSION+=$VP_NODE_VERSION}" \
         DW_CALLER_VP_HOME="${VP_HOME+=$VP_HOME}" DW_CALLER_VP_TOOLS="${VP_PATH_INJECTED_TOOLS+=$VP_PATH_INJECTED_TOOLS}"
