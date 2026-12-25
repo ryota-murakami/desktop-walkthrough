@@ -68,7 +68,7 @@ jobs:
       # Three shell files are left: the launcher scripts/dw, scripts/in-aqua, and the part of scripts/qa-vm that runs inside
       # the VM. scripts/check finds them by their first line
       - name: shellcheck
-        run: scripts/check --only shellcheck
+        run: command -v shellcheck && scripts/check --only "shellcheck"
 
       # What is merged into main arrives under a new version (issue 223). Without the claude CLI the cases of the installed
       # plugin are skipped here: scripts/check runs them on the Mac
@@ -101,10 +101,10 @@ jobs:
         run: pnpm --filter @dw/dw exec vitest run --maxWorkers=4 --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
       # The checks and tools of scripts/ themselves: several start swiftc, a HUD or a program in the screen session, so they
-      # run on macOS. Here and not in the job hud, which is the longest one
+      # run on macOS. The one that needs the HUD's library runs in the job hud, which has built it
       - name: The checks' own tests
         if: ${{ !cancelled() }}
-        run: pnpm --filter @dw/checks exec vitest run --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
+        run: pnpm --filter @dw/checks exec vitest run --exclude src/gui/guards.spec.ts --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
   hud:
     name: HUD (Swift), part ${{ matrix.part }} of ${{ strategy.job-total }}
@@ -156,6 +156,14 @@ jobs:
       - name: The programs of the GUI checks build
         if: matrix.part == 1
         run: scripts/hud-library --keep acting preview preview-pointer mirror-pointer typing-bench
+
+      - name: Prepare environment
+        if: matrix.part == 1
+        uses: ./.github/actions/prepare-desktop-walkthrough
+
+      - name: The guards of the GUI checks' programs
+        if: matrix.part == 1
+        run: pnpm --filter @dw/checks exec vitest run src/gui/guards.spec.ts
 
       - name: Build what part 2 runs
         if: matrix.part == 2

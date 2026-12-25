@@ -97,9 +97,9 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
           },
         ]
       : []),
-    ...swiftSteps(root, machine),
-    ...shellcheckSteps(root, machine),
-    ...pluginSteps(machine, names),
+    ...swiftSteps(root, machine, strict),
+    ...shellcheckSteps(root, machine, strict),
+    ...pluginSteps(machine, names, strict),
     machine.has('python3')
       ? program('sounds: synth.py parses', 'python3', [
           '-I',
@@ -107,7 +107,11 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
           'import ast, sys; ast.parse(open(sys.argv[1]).read())',
           'sounds/synth.py',
         ])
-      : leftOut('sounds: synth.py parses', 'python3 is not installed'),
+      : leftOut(
+          'sounds: synth.py parses',
+          'python3 is not installed',
+          strict ? 'synth.py (python3)' : undefined,
+        ),
     ...SOURCES,
     ...DOCUMENTS,
     handoutStep(machine, strict, names),
@@ -152,9 +156,15 @@ function workspaceSteps(root: string, machine: Machine, strict: boolean): Step[]
   ]
 }
 
-function swiftSteps(root: string, machine: Machine): Step[] {
+function swiftSteps(root: string, machine: Machine, strict: boolean): Step[] {
   if (!machine.macos || !machine.has('swiftc')) {
-    return [leftOut('Swift: the checks that compile', 'they need macOS and swiftc: xcode-select --install')]
+    return [
+      leftOut(
+        'Swift: the checks that compile',
+        'they need macOS and swiftc: xcode-select --install',
+        strict ? 'the Swift files (swiftc: xcode-select --install)' : undefined,
+      ),
+    ]
   }
   const programs = ['acting', 'preview', 'preview-pointer', 'mirror-pointer', 'typing-bench']
   return [
@@ -170,15 +180,22 @@ function swiftSteps(root: string, machine: Machine): Step[] {
   ]
 }
 
-function shellcheckSteps(root: string, machine: Machine): Step[] {
+function shellcheckSteps(root: string, machine: Machine, strict: boolean): Step[] {
   const files = shellFiles(root)
   if (files.length === 0) return []
-  if (!machine.has('shellcheck')) return [leftOut('shellcheck', 'brew install shellcheck')]
+  if (!machine.has('shellcheck'))
+    return [
+      leftOut(
+        'shellcheck',
+        'brew install shellcheck',
+        strict ? 'the shell files (brew install shellcheck)' : undefined,
+      ),
+    ]
   return [program('shellcheck', 'shellcheck', ['-S', 'warning', ...files])]
 }
 
 /** @param workspace - The steps that write packages/<name>/dist anew. */
-function pluginSteps(machine: Machine, workspace: readonly string[]): Step[] {
+function pluginSteps(machine: Machine, workspace: readonly string[], strict: boolean): Step[] {
   return [
     ...(machine.has('claude')
       ? [
@@ -193,7 +210,13 @@ function pluginSteps(machine: Machine, workspace: readonly string[]): Step[] {
             after: workspace,
           },
         ]
-      : [leftOut('plugin validate and hooks tests', 'the claude CLI is not installed')]),
+      : [
+          leftOut(
+            'plugin validate and hooks tests',
+            'the claude CLI is not installed',
+            strict ? 'the plugin and the hooks (the claude CLI)' : undefined,
+          ),
+        ]),
     // From a merge to what a session loads, in scratch folders (issue 223). It copies the plugin with its builds: a file
     // that is written meanwhile would be missing or cut
     {

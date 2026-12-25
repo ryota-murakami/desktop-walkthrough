@@ -241,7 +241,7 @@ test('a program that its own time limit ends inside a prepared step goes with th
 
 // Value: protects=issue 193: a child that does not hear the TERM gets the KILL, also once the program that started it ended
 //   fails_when=what the program started is looked up anew at the KILL: launchd is the child's parent by then
-test('a child that ignores TERM goes 2 s after the time limit of its program inside a prepared step, also once that program has ended', async () => {
+test('a child that ignores TERM goes 1 s after the time limit of its program inside a prepared step, also once that program has ended', async () => {
   // Act
   const { status, child } = await ghPastItsLimit(`( trap '' TERM; exec /bin/sleep 30 )`)
   // Assert

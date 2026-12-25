@@ -8,12 +8,12 @@
 # downloads its npm first, so dw failed in some projects without a network (docs/adr/0003-dw-is-one-node-bundle.md). The
 # bundle goes back to the caller's folder and gives every program it starts the caller's own environment (backToCaller in
 # packages/dw/src/cli.ts).
-plugin="${DW_SKILL_DIR:-$(cd "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+dw_plugin="${DW_SKILL_DIR:-$(cd "$(/usr/bin/dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 # shellcheck source=/dev/null
-source "$plugin/scripts/tools" || exit 1
+source "$dw_plugin/scripts/tools" || exit 1
 [[ -f $NODE_BIN && -x $NODE_BIN ]] || { echo "dw: missing $NODE_BIN (NODE_BIN in scripts/tools)" >&2; exit 3; }
 # "=" and the value, or nothing for a variable that is not set: one that is set to nothing stays so
 export DW_CALLER_FOLDER="$PWD" DW_CALLER_PATH="${PATH+=$PATH}" DW_CALLER_NODE_VERSION="${VP_NODE_VERSION+=$VP_NODE_VERSION}" \
   DW_CALLER_VP_HOME="${VP_HOME+=$VP_HOME}" DW_CALLER_VP_TOOLS="${VP_PATH_INJECTED_TOOLS+=$VP_PATH_INJECTED_TOOLS}"
 unset VP_NODE_VERSION
-cd / && exec "$NODE_BIN" "$plugin/packages/dw/dist/dw.mjs" "$@"
+cd / && exec "$NODE_BIN" "$dw_plugin/packages/dw/dist/dw.mjs" "$@"

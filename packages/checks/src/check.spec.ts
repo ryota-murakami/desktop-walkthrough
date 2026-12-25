@@ -371,7 +371,7 @@ test('no check of scripts/check passes a repository that holds nothing of what t
 //   are no pass (issue 5); a step waits for the steps it names, so the builds are compared after the build
 //   fails_when=a missing program passes unseen, or scripts/handout-check starts while the build writes the files it reads
 //   why_new=nothing ran scripts/check on a machine without its programs
-test('scripts/check says why it leaves a step out, exits 3 with --strict when the tests cannot run, and starts a step after the ones it needs', async () => {
+test('scripts/check says why it leaves a step out, exits 3 with --strict and names each check that did not run, and starts a step after the ones it needs', async () => {
   // Arrange
   const root = tree({ 'scripts/dw': '#!/bin/bash\n' })
   const whole = { macos: true, atScreen: true, installed: true, cores: 16, has: () => true }
@@ -391,7 +391,7 @@ test('scripts/check says why it leaves a step out, exits 3 with --strict when th
     '== sounds: synth.py parses: skipped (python3 is not installed)',
     '== dw handout: renderer cases and the HUD golden: skipped (it needs a logged-in macOS session and the npm packages: pnpm install)',
     '== HUD acting check and HUD preview check: skipped (scripts/check --screen runs both; a second status bar, the screen border, the Explainer and code previews show for about three minutes)',
-    "- not checked: the tests of packages/ (run 'pnpm install' in this folder first) and scripts/handout-check (needs a logged-in macOS session and the npm packages: pnpm install). Every other check passed, and this is not a pass",
+    "- not checked: the tests of packages/ (run 'pnpm install' in this folder first) and the Swift files (swiftc: xcode-select --install) and the shell files (brew install shellcheck) and the plugin and the hooks (the claude CLI) and synth.py (python3) and scripts/handout-check (needs a logged-in macOS session and the npm packages: pnpm install). Every other check passed, and this is not a pass",
   ])
   expect(status).toBe(3)
   const after = Object.fromEntries(

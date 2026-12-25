@@ -62,7 +62,8 @@ export type HandoutCode = z.infer<typeof handoutCodeSchema>
  * (`<meta name="dw-handout" content="1">`, DX D11, D16). Before replacing a file, dw and the host
  * require it to start with exactly these bytes and never replace one that does not (eng D7): the
  * marker's text elsewhere near the top (a page about Handouts, a form field, a source file) is not a
- * Handout. scripts/check requires scripts/dw and handout/main.swift to carry the same literal.
+ * Handout. scripts/check requires packages/dw/src/handout/target.ts and
+ * handout/main.swift to carry the same literal.
  */
 export const HANDOUT_HEAD =
   '<!doctype html>\n<html lang="ja">\n<head>\n<meta charset="utf-8">\n<meta name="dw-handout" content="1">'

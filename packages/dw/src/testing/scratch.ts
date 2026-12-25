@@ -102,6 +102,9 @@ export class Scratch {
     // No test reaches the network: one that needs an answer puts its own stand-in there
     this.program('curl', 'exit 22')
     this.program('gh', 'exit 1')
+    // Nor the owner's screen or Claude Code: the real agent-desktop would open a session of its own
+    this.program('agent-desktop', 'exit 1')
+    this.program('claude', 'exit 1')
     // Nor builds the real HUD, which would then show on the screen of whoever runs the tests: `placeHud` gives a stand-in
     this.program('swiftc', 'exit 1')
   }

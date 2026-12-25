@@ -152,7 +152,8 @@ test('a dw that is ended while it builds the HUD ends its compiler and leaves no
 })
 
 // Value: protects=dw starts whatever Node the shell of its caller asks for, and gives nothing of that away
-//   fails_when=a VP_NODE_VERSION of the caller, or one set to nothing, picks the Node that dw runs in, or dw needs a PATH
+//   fails_when=a VP_NODE_VERSION of the caller, or one set to nothing, picks the Node that dw runs in, dw needs a PATH, or a
+//   variable that the caller exports gets a value of the launcher's
 //   seam=a stand-in node that notes its folder, its arguments and the variables of Vite+; no_claim=what Vite+ does with them
 test.each([
   ['set', '22.24.0'],
@@ -165,12 +166,13 @@ test.each([
     const scratch = makeScratch()
     const node = scratch.writeAt(
       path.join(scratch.folder, 'node'),
-      `#!/bin/bash\necho "$PWD|\${VP_NODE_VERSION-unset}|\${DW_CALLER_NODE_VERSION}|$DW_CALLER_FOLDER"\nprintf '%s\\n' "$@"\n`,
+      `#!/bin/bash\necho "$PWD|\${VP_NODE_VERSION-unset}|\${DW_CALLER_NODE_VERSION}|$DW_CALLER_FOLDER|$plugin"\nprintf '%s\\n' "$@"\n`,
     )
     chmodSync(node, 0o755)
     const env = {
       PATH: '',
       VP_NODE_VERSION: version,
+      plugin: "the caller's",
       DW_TOOLS: scratch.writeAt(path.join(scratch.folder, 'tools'), `NODE_BIN=${node}\n`),
     }
     // Act
@@ -178,9 +180,25 @@ test.each([
     // Assert
     const kept = version === undefined ? '' : `=${version}`
     const bundle = path.join(scratch.plugin, 'packages/dw/dist/dw.mjs')
-    expect([status, output]).toEqual([0, `/|unset|${kept}|${scratch.folder}\n${bundle}\nsay\n次の 手順\n\n`])
+    expect([status, output]).toEqual([
+      0,
+      `/|unset|${kept}|${scratch.folder}|the caller's\n${bundle}\nsay\n次の 手順\n\n`,
+    ])
   },
 )
+
+// Value: protects=no test reaches the owner's screen, their Claude Code or the network, whatever its author forgot
+//   fails_when=a scratch folder has no stand-in for one of these programs, and the real one on this Mac runs
+test('a scratch folder has stand-ins for the programs that reach the screen, Claude Code and the network', () => {
+  // Arrange
+  const scratch = makeScratch()
+  // Act
+  const { tools } = scratch.call().dw
+  // Assert
+  for (const program of ['AGENT_DESKTOP_BIN', 'CLAUDE_BIN', 'GH_BIN', 'SWIFTC_BIN'] as const) {
+    expect(tools[program]).toMatch(new RegExp(`^${scratch.bin}/`))
+  }
+})
 
 // Value: protects=the agent reads in one line which program is missing and where its path stands
 //   fails_when=bash's own words for a file that is not there, or status 127, which dw gives for nothing else

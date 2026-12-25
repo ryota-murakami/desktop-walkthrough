@@ -1,6 +1,6 @@
 # dw is TypeScript in one committed Node bundle; its launcher decides nothing
 
-`scripts/dw` was a bash script of 11,433 lines with 406 functions, and `scripts/dw-check` tested it in 26,753 more. We decided on 2026-12-26 to write `dw` in TypeScript (`packages/dw`), built into one committed file, `packages/dw/dist/dw.mjs`, that Node runs. `scripts/dw` is the shell that is left: it reads the path of Node from `scripts/tools`, starts the file, and has no `if`, no loop and no function.
+`scripts/dw` was a bash script of 11,433 lines with 406 functions, and `scripts/dw-check` tested it in 30,712 more. We decided on 2026-12-26 to write `dw` in TypeScript (`packages/dw`), built into one committed file, `packages/dw/dist/dw.mjs`, that Node runs. `scripts/dw` is the shell that is left: it reads the path of Node from `scripts/tools`, starts the file, and has no `if`, no loop and no function.
 
 Why TypeScript: the commands kept their state in global variables, in subshells that lose what they change, and in the output of `jq`, `perl` and `awk`. A test had to replace functions of the script to reach a case. Now every function takes the object of its call, the compiler reads every value, and a test starts `dw` itself with stand-ins for other programs alone.
 
