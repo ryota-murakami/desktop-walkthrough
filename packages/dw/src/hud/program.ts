@@ -113,15 +113,19 @@ export function runningHudDigest(dw: Dw): string {
 
 /**
  * A HUD program that is there now, for a caller that builds nothing in the middle of a demonstration: this version's, else
- * the one the HUD on screen runs. Undefined with neither.
+ * the one the HUD on screen runs, else this version's though a source changed while it was built. Undefined with none.
  *
  * Why the second: /reload-plugins brings a new `dw` and leaves the HUD and its program until dw go. The process itself says
  * which one: hud.sources has no line for a HUD whose source changed while it was built.
  */
 export async function hudProgramThere(dw: Dw): Promise<string | undefined> {
-  const built = builtHud(dw)
-  if (built) return built.file
-  if (!hudAlive(dw)) return undefined
+  const own = hudProgram(dw)
+  if (own && isBuiltFrom(own.file, own.digest)) return own.file
+  const running = hudAlive(dw) ? await programOfRunningHud(dw) : undefined
+  return running ?? (own && isProgram(own.file) ? own.file : undefined)
+}
+
+async function programOfRunningHud(dw: Dw): Promise<string | undefined> {
   const command = await processField(dw, 'command', readWord(path.join(dw.paths.home, 'hud.pid')))
   const bin = `${path.join(dw.paths.home, 'bin')}/`
   const [, name] = command.split(bin)

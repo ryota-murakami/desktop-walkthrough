@@ -29,9 +29,11 @@ export async function isFocused(dw: Dw, target: string): Promise<boolean> {
   return (await focusedWindow(dw, target)) !== undefined
 }
 
-/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has. */
+/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has, '' without a list of windows. */
 export async function focusedBrief(dw: Dw): Promise<string> {
-  const found = (await listWindows(dw))?.find(({ focused }) => focused)
+  const windows = await listWindows(dw)
+  if (!windows) return ''
+  const found = windows.find(({ focused }) => focused)
   return `${found?.id ?? 'none'} ${found?.app ?? ''}`
 }
 

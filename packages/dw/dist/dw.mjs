@@ -1,4 +1,4 @@
-import { accessSync, appendFileSync, closeSync, constants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { constants as constants$1, homedir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -926,7 +926,7 @@ async function ownerPid(dw) {
 }
 /** One field of `ps` for a process, '' when it is gone. */
 async function processField(dw, field, pid) {
-	const { stdout } = await dw.run("/bin/ps", [
+	const { stdout } = await dw.run("ps", [
 		"-o",
 		`${field}=`,
 		"-p",
@@ -993,6 +993,36 @@ function runningHudDigest(dw) {
 	if (found.kind !== "read") return "";
 	const [pid, digest = ""] = found.bytes.toString("utf8").split("\n", 1)[0].split(" ");
 	return pid === readWord(path.join(dw.paths.home, "hud.pid")) ? digest : "";
+}
+/**
+* A HUD program that is there now, for a caller that builds nothing in the middle of a demonstration: this version's, else
+* the one the HUD on screen runs, else this version's though a source changed while it was built. Undefined with none.
+*
+* Why the second: /reload-plugins brings a new `dw` and leaves the HUD and its program until dw go. The process itself says
+* which one: hud.sources has no line for a HUD whose source changed while it was built.
+*/
+async function hudProgramThere(dw) {
+	const own = hudProgram(dw);
+	if (own && isBuiltFrom(own.file, own.digest)) return own.file;
+	return (hudAlive(dw) ? await programOfRunningHud(dw) : void 0) ?? (own && isProgram(own.file) ? own.file : void 0);
+}
+async function programOfRunningHud(dw) {
+	const command = await processField(dw, "command", readWord(path.join(dw.paths.home, "hud.pid")));
+	const bin = `${path.join(dw.paths.home, "bin")}/`;
+	const [, name] = command.split(bin);
+	if (name === void 0 || !name.includes("StatusHUD")) return void 0;
+	const program = `${bin}${name.slice(0, name.indexOf("StatusHUD"))}StatusHUD`;
+	return isProgram(program) ? program : void 0;
+}
+/**
+* Whether a HUD program knows a windowless mode such as `--windows-over`.
+*
+* One built before the mode would take the flag for no state folder and start a second HUD, so it is never run with it.
+*/
+function knowsMode(program, mode) {
+	return works(() => {
+		if (!readFileSync(program).includes(mode)) throw new Error("unknown mode");
+	});
 }
 /**
 * Builds a program from a folder's *.swift, beside its digest. The log says why it did not.
@@ -1253,7 +1283,7 @@ var LEVELS = [
 	"high",
 	"session"
 ];
-var USAGE$1 = "usage: dw effort [low|medium|high|session]\n";
+var USAGE$2 = "usage: dw effort [low|medium|high|session]\n";
 /**
 * How hard the agent thinks during a walkthrough. The Bridge reads the same file at each model step and takes another
 * word, or no file, as medium too (`walkthroughEffort` in hooks/mirror.ts). Called by dw effort and by dw start's report.
@@ -1270,7 +1300,7 @@ function effortSetting(dw) {
 function effort(dw, args) {
 	const [level = ""] = args;
 	if (args.length > 1 || level !== "" && !LEVELS.includes(level)) {
-		dw.err(USAGE$1);
+		dw.err(USAGE$2);
 		return 2;
 	}
 	const file = path.join(dw.paths.home, "agent-effort");
@@ -1499,6 +1529,18 @@ function writeStatus(dw, _template, text) {
 	if (plainOrAbsent(file) && (!isThere(file) || isWritable(file)) && works(() => replaceFile(file, `${text}\n`, 384))) return true;
 	dw.err(`dw: the line was not shown (${file} could not be written)\n`);
 	return false;
+}
+/**
+* Sends the user to the question in the chat that comes next.
+*
+* bridge/after-question holds this line and the one that follows it: once the user has answered, the Bridge puts the
+* second in the place of the first (endChatQuestion in hooks/register.ts), as the agent can take many seconds to its next
+* command. dw step and dw say write over both. Called by dw go --ask and by dw focus-chat (issue 261).
+*/
+function showChatQuestion(dw) {
+	const line = "💬 チャットで質問しています。ターミナルで答えてください";
+	if (!writeStatus(dw, "chatQuestion", line)) return;
+	works(() => writeFileSync(path.join(dw.paths.bridge, "after-question"), `${line}\n準備中…\n`));
 }
 /** Says that the agent is at work, for the age the bar shows. Only `dw act` gives it the Mac. */
 function markAction(dw) {
@@ -1878,6 +1920,613 @@ function copyKept(from, to) {
 	const { atime, mtime } = statSync(from);
 	utimesSync(to, atime, mtime);
 }
+// src/windows/desktop.ts
+/**
+* Runs agent-desktop in the session of the walkthrough, which is what draws the cursor overlay.
+*
+* Its standard output comes back; standard error reaches the agent unless OPTIONS say otherwise. Called for everything
+* that reads or moves another app.
+*/
+function desktop(dw, args, options = {}) {
+	const session = readBody(path.join(dw.paths.home, "ad_session"));
+	const env = session === "" ? options.env : {
+		...options.env,
+		AGENT_DESKTOP_SESSION: session
+	};
+	return dw.run(dw.tools.AGENT_DESKTOP_BIN, args, env ? {
+		...options,
+		env
+	} : options);
+}
+/**
+* Runs agent-desktop for LIMIT ms at most, and no longer than until the user presses Stop or types.
+*
+* Prints nothing and says nothing of the end: whether it did what it should is the caller's to look at, who gives way to
+* the user next. Called where agent-desktop goes on looking after its work is done (issue 244).
+*/
+async function desktopFor(dw, limitMs, args) {
+	await desktop(dw, args, {
+		stdout: "ignore",
+		stderr: "ignore",
+		limitMs,
+		stopWhen: () => stopOn(dw) || isFile(path.join(dw.paths.home, "typing"))
+	});
+}
+/** The value of agent-desktop's answer, undefined when it is no single JSON object. */
+function answerOf(stdout) {
+	try {
+		const value = JSON.parse(stdout);
+		return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+	} catch {
+		return;
+	}
+}
+// src/windows/list.ts
+/** A window this low is a panel or a strip, and none that `dw` can show. */
+var LOWEST = 100;
+/**
+* The windows of the Mac; undefined when agent-desktop gave no whole list. A call that fails can still have written a part.
+*
+* @param options.short - Take low windows too, as an exact look at one window needs.
+* @param options.of - The window the caller asks about: while `dw act` places windows, that one's app alone is asked.
+*/
+async function listWindows(dw, options = {}) {
+	const app = options.of === void 0 ? void 0 : dw.call.appOfWindow.get(options.of);
+	const { status, stdout } = await desktop(dw, ["list-windows", ...app ? ["--app", app] : []], { stderr: "ignore" });
+	const answer = status === 0 ? answerOf(stdout) : void 0;
+	if (!answer || answer["ok"] === false || !Array.isArray(answer["data"])) return void 0;
+	return answer["data"].filter((one) => typeof one === "object" && one !== null).filter((one) => options.short || heightOf(one) > LOWEST).map(windowOf);
+}
+/** The height alone: a window whose origin is missing is still one that can have the focus. */
+function heightOf(value) {
+	const bounds = "bounds" in value ? value.bounds : void 0;
+	const height = typeof bounds === "object" && bounds !== null && "height" in bounds ? bounds.height : 0;
+	return typeof height === "number" ? height : 0;
+}
+function windowOf(value) {
+	const { id, app_name: app, pid, title, is_focused: focused, visible, bounds } = value;
+	return {
+		id: String(id ?? ""),
+		app: String(app ?? ""),
+		pid: typeof pid === "number" ? pid : void 0,
+		title: typeof title === "string" ? title : "",
+		focused: typeof focused === "boolean" ? focused : void 0,
+		visible: typeof visible === "boolean" ? visible : void 0,
+		frame: frameOf(bounds)
+	};
+}
+var isNumber = (one) => typeof one === "number" && Number.isFinite(one);
+/** A rectangle out of agent-desktop's JSON; undefined unless it has four finite numbers. */
+function frameOf(value) {
+	if (typeof value !== "object" || value === null) return void 0;
+	const { x, y, width, height } = value;
+	return isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height) ? {
+		x,
+		y,
+		width,
+		height
+	} : void 0;
+}
+/** Whether a text names a window (`w-12`), and no app. */
+function isWindowId(target) {
+	return /^w-[0-9]+$/.test(target);
+}
+// src/windows/place.ts
+/** Where windows begin without a Status bar over them: under the menu bar. */
+var UNDER_MENU_BAR = 33;
+/**
+* The layout of the HUD that runs; undefined when there is none, it is another HUD's or its numbers are odd.
+*
+* layout.json is never opened without a live HUD: the file of one that is gone says nothing.
+*/
+function layoutOf(dw) {
+	const pid = firstLine(path.join(dw.paths.home, "hud.pid"));
+	if (!/^[0-9]+$/.test(pid) || !isAlive(pid)) return void 0;
+	const text = readText(path.join(dw.paths.home, "layout.json")) ?? "";
+	const value = /"(?:top|bottom)"\s*:\s*-?[0-9]+[.eE]/.test(text) ? void 0 : answerOf(text);
+	if (value === void 0) return void 0;
+	const { top, bottom, primary, screen } = value;
+	if (String(value["pid"]) !== pid || typeof primary !== "boolean" || !isPoints(top)) return void 0;
+	if (!Array.isArray(screen)) return {
+		primary,
+		room: { top }
+	};
+	const [x, y, width, height] = screen;
+	if (screen.length !== 4 || typeof height !== "number" || top >= height) return void 0;
+	return {
+		primary,
+		room: x === 0 && y === 0 && isPoints(bottom) && bottom > top && bottom <= height && isSize(width) && isSize(height) ? {
+			top,
+			bottom,
+			width,
+			height
+		} : { top }
+	};
+}
+var isPoints = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1e5;
+var isSize = (value) => isPoints(value) && value > 0;
+/**
+* The room the HUD leaves on the primary display: under its Status bar while that is in Default Layout, else undefined.
+*
+* Why: in Default Layout the bar lies under the menu bar, where `dw` put the title bars of the windows (issue 14).
+*
+* @param displayHeight - The height of the display, when the caller has read it: a layout of another height does not count.
+*/
+function layoutRoom(dw, displayHeight) {
+	const layout = layoutOf(dw);
+	if (!layout?.primary) return void 0;
+	const { room } = layout;
+	if (displayHeight === void 0) return room;
+	if (room.top >= displayHeight) return void 0;
+	return room.height === void 0 || room.height === displayHeight ? room : { top: room.top };
+}
+/** Where a window begins that `dw` places: under the Status bar in Default Layout, else under the menu bar. */
+function topOf(room) {
+	return room?.top ?? UNDER_MENU_BAR;
+}
+/** Whether the bar is in Default Layout on another display than the primary one: dw stage then leaves it there. */
+function layoutIsOnOtherDisplay(dw) {
+	return layoutOf(dw)?.primary === false;
+}
+/** Whether the HUD has measured the room under its bar: windows are then placed exactly. */
+function isMeasured(room) {
+	return room?.bottom !== void 0 && room.width !== void 0 && room.height !== void 0;
+}
+/**
+* Moves a window to a frame and looks that it got there. Ends the command when it did not after three tries.
+*
+* It is made smaller before it moves: AppKit can refuse to shrink a window once a move put its lower edge behind the Dock.
+* The user can turn Default Layout off between any two calls, which ends the command. Called by `fitWindow`, dw layout,
+* dw stage, dw act and dw debug layout.
+*
+* @param room - The room that the frame was computed from; read again at each step.
+*/
+async function placeWindow(dw, id, frame, room, options = {}) {
+	const { match = "layout", command = "layout", fitBottom } = options;
+	const measured = isMeasured(room);
+	const fitHint = fitBottom === void 0 ? "" : ". Leave full screen or choose Layout > 解除（前の配置に戻す）, then retry.";
+	const moveHint = fitBottom === void 0 ? ` (on another desktop? run: dw front ${id})` : fitHint;
+	dw.call.placed.set(id, frame);
+	const noRoom = `no room for ${id} between the Status bar and the Dock${fitHint}`;
+	if (measured && frame.height <= 0) die(noRoom);
+	const checkLayout = () => {
+		if (measured && !sameRoom(layoutRoom(dw), room)) die(`Default Layout changed while placing ${id}`);
+	};
+	const size = [
+		"resize-window",
+		"--window-id",
+		id,
+		"--width",
+		String(frame.width),
+		"--height",
+		String(frame.height)
+	];
+	const quiet = {
+		stdout: "ignore",
+		stderr: "ignore"
+	};
+	const limit = fitBottom ?? frame.y + frame.height;
+	let { y } = frame;
+	let grows = false;
+	let seen;
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		checkLayout();
+		yieldToUser(dw);
+		if (measured) {
+			await desktop(dw, size, quiet);
+			let read = y;
+			if (fitBottom !== void 0 && frame.y > room.top) read = await upperEdge(dw, id, frame.y, fitBottom);
+			checkLayout();
+			yieldToUser(dw);
+			if (read === void 0) die(`cannot read the frame of ${id}`);
+			y = read;
+			if (y < room.top) die(noRoom);
+		}
+		if (!grows) {
+			if ((await desktop(dw, [
+				"move-window",
+				"--window-id",
+				id,
+				"--x",
+				String(frame.x),
+				"--y",
+				String(y)
+			], quiet)).status !== 0) die(`cannot move ${id}${moveHint}`);
+		}
+		if (!measured) {
+			yieldToUser(dw);
+			await desktop(dw, size, quiet);
+			if (match === "layout") return;
+		}
+		const found = (await listWindows(dw, {
+			short: true,
+			of: id
+		}))?.filter((one) => one.id === id && (!measured || one.visible === true)) ?? [];
+		seen = found.length === 1 && found[0].frame && isShown(found[0].frame) ? found[0].frame : void 0;
+		yieldToUser(dw);
+		if (seen && isPlaced(seen, {
+			...frame,
+			y
+		}, match, measured ? limit : void 0)) {
+			checkLayout();
+			return;
+		}
+		grows = attempt === 1 && fitBottom === void 0 && seen !== void 0 && Math.floor(seen.x) === frame.x && Math.floor(seen.y) === y;
+		if (!grows && attempt < 3) await dw.sleep(300);
+	}
+	if (!seen) die(`cannot read the frame of ${id}`);
+	throw new Exit(1, `${command}: ${id} is ${Math.floor(seen.width)}x${Math.floor(seen.height)} at ${Math.floor(seen.x)},${Math.floor(seen.y)}, not ${frame.width}x${frame.height} at ${frame.x},${y}: the app did not take that place and size${fitHint}`);
+}
+var isShown = (frame) => frame.width > 0 && frame.height > 0;
+/** Whether the room is still the one a frame was computed from. The user can move the bar at any time. */
+var sameRoom = (one, other) => one?.top === other.top && one.bottom === other.bottom && one.width === other.width && one.height === other.height;
+var near = (one, other, by) => Math.abs(one - other) <= by;
+function isPlaced(seen, want, match, limit) {
+	if (!near(seen.x, want.x, 2) || !near(seen.y, want.y, 2)) return false;
+	if (limit !== void 0 && (seen.y < want.y || seen.y + seen.height > limit)) return false;
+	return match === "layout" ? near(seen.width, want.width, 12) && seen.height >= want.height - 24 : near(seen.width, want.width, 2) && near(seen.height, want.height, 2);
+}
+/** Where a window that was made smaller has to begin to stay over the Dock, no lower than it was asked for. */
+async function upperEdge(dw, id, asked, bottom) {
+	const windows = (await listWindows(dw, {
+		short: true,
+		of: id
+	}))?.filter((one) => one.id === id) ?? [];
+	const [window] = windows;
+	if (windows.length !== 1 || window?.visible !== true || !window.frame || window.frame.height <= 0) return void 0;
+	return Math.min(asked, Math.floor(bottom - window.frame.height));
+}
+/**
+* Moves the one window that a demonstration shows out from under the Status bar and the Dock, and leaves any other alone.
+*
+* Without a measured layout, on another display, or in its room already, the window stays as it is. Called after a window
+* came to the front, by dw front, dw term, dw code and dw debug attach.
+*
+* @param target - A window id, or with `focused` an app's name too: then only its focused window counts.
+*/
+async function fitWindow(dw, target, which = "named") {
+	const room = layoutRoom(dw);
+	if (!isMeasured(room)) return;
+	const found = (await listWindows(dw, { short: true }))?.filter((one) => which === "focused" ? one.focused && (one.id === target || one.app === target) : one.id === target);
+	yieldToUser(dw);
+	const cannotRead = `cannot read the frame of ${target}`;
+	if (!found) die(cannotRead);
+	if (found.length !== 1) die(`cannot locate ${target} for Default Layout`);
+	const [window] = found;
+	if (window.visible === false) return;
+	const { id, frame, visible } = window;
+	if (visible !== true || !isWindowId(id) || !frame || frame.width < 1 || frame.height <= 0) die(cannotRead);
+	const middle = frame.x + frame.width / 2;
+	if (middle < 0 || middle >= room.width || frame.y < 0 || frame.y >= room.height || frame.y >= room.top && frame.y + frame.height <= room.bottom) return;
+	const y = Math.ceil(Math.max(frame.y, room.top));
+	const end = Math.floor(Math.min(frame.y + frame.height, room.bottom));
+	await placeWindow(dw, id, {
+		x: Math.floor(frame.x),
+		y,
+		width: Math.floor(frame.width),
+		height: end - y
+	}, room, { fitBottom: room.bottom });
+}
+/** The size of the primary display in points. Ends the command when agent-desktop does not say it. */
+async function primaryDisplay(dw) {
+	const { stdout } = await desktop(dw, ["list-displays"], { stderr: "ignore" });
+	const displays = answerOf(stdout)?.["data"];
+	const bounds = frameOf({
+		x: 0,
+		y: 0,
+		...(Array.isArray(displays) ? displays.find((one) => typeof one === "object" && one !== null && one.is_primary) : void 0)?.bounds
+	});
+	if (!bounds) die("could not read the display size");
+	return {
+		width: Math.floor(bounds.width),
+		height: Math.floor(bounds.height)
+	};
+}
+/**
+* Places windows side by side, each as wide as its share of the primary display. Gives that width in points.
+*
+* Called by dw layout and by dw act.
+*/
+async function tileWindows(dw, ids) {
+	const display = await primaryDisplay(dw);
+	const room = layoutRoom(dw, display.height);
+	const y = topOf(room);
+	yieldToUser(dw);
+	markAction(dw);
+	const width = Math.floor(display.width / ids.length);
+	const height = (room?.bottom ?? display.height) - y;
+	for (const [at, id] of ids.entries()) await placeWindow(dw, id, {
+		x: at * width,
+		y,
+		width,
+		height
+	}, room);
+	return width;
+}
+// src/term/terminal.ts
+/** Types into a window by its id: no focus, no clipboard and no input method takes part. */
+var SEND = `on run argv
+  tell application "Terminal" to do script ((ASCII character 21) & (item 2 of argv)) in window id ((item 1 of argv) as integer)
+end run
+`;
+/** The walkthrough's terminal of that name, whether or not its window is there. */
+function terminalNamed(dw, name) {
+	const folder = path.join(dw.paths.home, "term", name);
+	return {
+		name,
+		folder,
+		window: readBody(path.join(folder, "window"))
+	};
+}
+/** Whether a command runs in it: its shell then has a child process. */
+async function isBusy(dw, { folder }) {
+	const shell = readBody(path.join(folder, "shell_pid"));
+	if (shell === "") return false;
+	return (await dw.run(dw.tools.PGREP_BIN, ["-P", shell], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/**
+* Whether its window is still open. Asked only of a Terminal that runs: the question itself would start the app.
+*
+* `-a`: macOS's pgrep leaves out its own ancestors, and the agent itself runs inside Terminal.
+*/
+async function isOpen(dw, { window }) {
+	if ((await dw.run(dw.tools.PGREP_BIN, ["-axq", "Terminal"], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status !== 0) return false;
+	return await tell(dw, `return id of window id ${window}`) !== void 0;
+}
+/** Ends the command for a terminal that was never opened, or whose window the user has closed. */
+async function requireOpen(dw, terminal) {
+	requireRecord(terminal);
+	if (await isOpen(dw, terminal)) return;
+	die(`walkthrough terminal '${terminal.name}' (w-${terminal.window}) no longer exists (closed?): run dw term open again`);
+}
+/** Ends the command for a terminal that was never opened. */
+function requireRecord({ name, window }) {
+	if (window === "") die(`no walkthrough terminal '${name}': run dw term open first`);
+}
+/** The lines on its screen and above it that are not blank. */
+async function linesOf(dw, { window }) {
+	return (await tell(dw, `return history of (first tab of window id ${window})`) ?? "").split("\n").filter((line) => line.trim() !== "");
+}
+/** Asks Terminal one thing. Undefined when it answers with an error. */
+async function tell(dw, request) {
+	const script = `tell application "Terminal" to ${request}`;
+	const { status, stdout } = await dw.run("osascript", ["-e", script], { stderr: "ignore" });
+	return status === 0 ? stdout.replace(/\n+$/, "") : void 0;
+}
+/**
+* Types a line and Return into the terminal. False when its window cannot be reached.
+*
+* Control-U goes first: what already stands on the prompt line, which the user may have typed, never merges with it.
+*/
+async function send(dw, { window }, line) {
+	return (await dw.run("osascript", [
+		"-",
+		window,
+		line
+	], {
+		input: SEND,
+		stdout: "ignore"
+	})).status === 0;
+}
+// src/term/command.ts
+/** The shells a terminal can have. */
+var SHELL = /(?:^|[-/])(?:fish|zsh|bash|sh)$/;
+/**
+* `dw term open|run|check|text|close [-n NAME] …`: a window of the Terminal for the walkthrough, whose commands never hold
+* the session up.
+*/
+async function term(dw, args) {
+	const { sub, name, rest } = termArguments(args);
+	const terminal = terminalNamed(dw, name);
+	switch (sub) {
+		case "open": return open(dw, terminal, rest[0] || process.cwd());
+		case "run": return runLine(dw, terminal, rest.join(" "));
+		case "check": return check(dw, terminal, rest);
+		case "close": return close(dw, terminal, "asked");
+		case "text": {
+			await requireOpen(dw, terminal);
+			const lines = await linesOf(dw, terminal);
+			dw.out(lastLines(lines, count(rest[0], 20)));
+			return 0;
+		}
+		default: return die("usage: dw term open|run|check|text|close [-n NAME] ...");
+	}
+}
+function termArguments([sub = "", ...rest]) {
+	if (rest[0] !== "-n") return {
+		sub,
+		name: "main",
+		rest
+	};
+	return {
+		sub,
+		name: rest[1] || die("-n needs a name"),
+		rest: rest.slice(2)
+	};
+}
+var count = (text, standard) => {
+	if (!text) return standard;
+	return /^[0-9]+$/.test(text) ? Number(text) : die("usage: dw term check [-n NAME] [SECONDS] [LINES] | dw term text [-n NAME] [LINES]");
+};
+var lastLines = (lines, most) => (most === 0 ? [] : lines.slice(-most)).map((line) => `${line}\n`).join("");
+/**
+* Opens a window, has its shell write the exit status of every command into a file, and goes to the folder.
+*
+* The status is read from the shell itself, instead of being guessed from a prompt's theme.
+*/
+async function open(dw, { name, folder }, start) {
+	await gate(dw);
+	mkdirSync(folder, { recursive: true });
+	yieldToUser(dw);
+	const opened = await dw.run("osascript", ["-e", "tell application \"Terminal\" to do script \"\""], { stderr: "pipe" });
+	const said = `${opened.stdout}${opened.stderr}`.trimEnd();
+	if (opened.status !== 0) die(`cannot drive Terminal.app (grant Automation permission): ${said}`);
+	const [, window] = /window id ([0-9]+)/.exec(said) ?? [];
+	if (window === void 0) die(`unexpected answer from Terminal: ${said}`);
+	writeFileSync(path.join(folder, "window"), `${window}\n`);
+	await dw.sleep(1200);
+	yieldToUser(dw);
+	const tty = await tell(dw, `return tty of (first tab of window id ${window})`) ?? "";
+	const pid = await shellOn(dw, tty.replace(/^\/dev\//, ""));
+	if (pid === void 0) die(`no shell found on ${tty}`);
+	writeFileSync(path.join(folder, "shell_pid"), `${pid}\n`);
+	const shell = path.basename((await processField(dw, "comm", pid)).replace(/^-/, ""));
+	const hook = statusHook(shell, path.join(folder, "status"));
+	yieldToUser(dw);
+	const line = [
+		`cd ${quoted(start)}`,
+		...hook === "" ? [] : [hook],
+		"clear"
+	].join("; ");
+	await send(dw, {
+		name,
+		folder,
+		window
+	}, line);
+	await dw.sleep(800);
+	await fitWindow(dw, `w-${window}`);
+	const installed = hook === "" ? "" : " (exit-status hook installed)";
+	dw.out(`terminal[${name}]: w-${window} ${tty} shell=${shell} pid=${pid}${installed}\n`);
+	if (hook === "") dw.out(`note: unknown shell '${shell}': term check can report finished/running but not the exit status\n`);
+	return 0;
+}
+/** The first shell that runs on a tty. */
+async function shellOn(dw, tty) {
+	const { stdout } = await dw.run("ps", [
+		"-t",
+		tty,
+		"-o",
+		"pid=,comm="
+	]);
+	for (const line of stdout.split("\n")) {
+		const [pid, command = ""] = line.trim().split(/\s+/);
+		if (pid && SHELL.test(command)) return pid;
+	}
+}
+/** The line that has a shell write each command's exit status into a file; '' for a shell `dw` does not know. */
+function statusHook(shell, file) {
+	return {
+		fish: `function __dw_status --on-event fish_postexec; echo $status > ${file}; end`,
+		zsh: `__dw_status() { echo $? > ${file} }; precmd_functions=(__dw_status $precmd_functions)`,
+		bash: `PROMPT_COMMAND='echo $? > ${file};'"\${PROMPT_COMMAND:-}"`
+	}[shell] ?? "";
+}
+/** A path as one word of fish, zsh and bash. */
+var quoted = (text) => text.replace(/[^\p{L}\p{M}\p{N}_./:=@%+~-]/gu, "\\$&").replace(/^~/, "\\~");
+/** Starts a command and gives back at once. */
+async function runLine(dw, terminal, line) {
+	if (line === "") die("usage: dw term run [-n NAME] \"<command>\"");
+	await gate(dw);
+	await requireOpen(dw, terminal);
+	if (await isBusy(dw, terminal)) die(`terminal '${terminal.name}' is busy with a running command: dw term check`);
+	await fitWindow(dw, `w-${terminal.window}`);
+	yieldToUser(dw);
+	markAction(dw);
+	remove(path.join(terminal.folder, "status"), path.join(terminal.folder, "journaled"));
+	writeFileSync(path.join(terminal.folder, "last_cmd"), line);
+	if (!await send(dw, terminal, line)) die(`could not reach Terminal window ${terminal.window}`);
+	journal(dw, `\`$ ${line}\``);
+	dw.out(`started: ${line}\n`);
+	return 0;
+}
+/**
+* Says how the last command stands: OK (0), FAILED (1), RUNNING (2), or finished without a status (3).
+*
+* It looks for the seconds it was given alone, twice a second: a long command is checked again later.
+*/
+async function check(dw, terminal, [wait, most]) {
+	const looks = count(wait, 8) * 2;
+	const tail = count(most, 12);
+	await requireOpen(dw, terminal);
+	const line = readBody(path.join(terminal.folder, "last_cmd"));
+	const file = path.join(terminal.folder, "status");
+	for (let look = 0; look < looks; look++) {
+		if (!await isBusy(dw, terminal) && isFile(file)) break;
+		await dw.sleep(500);
+	}
+	const found = outputOf(line, await linesOf(dw, terminal));
+	const lines = found.length === 0 ? [""] : found;
+	if (await isBusy(dw, terminal)) {
+		dw.out(`${lastLines(lines, 5)}⏳ RUNNING: ${line}\n`);
+		return 2;
+	}
+	dw.out(lastLines(lines, tail));
+	if (!isFile(file)) {
+		dw.out("❓ finished, but no exit status was recorded: read the output above\n");
+		return 3;
+	}
+	const status = readBody(file).replace(/[^0-9]/g, "");
+	const journaled = path.join(terminal.folder, "journaled");
+	if (!isFile(journaled)) {
+		touch(journaled);
+		journal(dw, status === "0" ? "  → OK (exit 0)" : `  → FAILED (exit ${status})`);
+	}
+	if (status === "0") {
+		dw.out(`✅ OK (exit 0): ${line}\n`);
+		return 0;
+	}
+	dw.out(`❌ FAILED (exit ${status}): ${line}\n`);
+	return 1;
+}
+/** The lines from the last one that shows the command; all of them when no command was sent. */
+function outputOf(command, lines) {
+	if (command === "") return [...lines];
+	const [first] = command.split("\n").filter((line) => line.trim() !== "");
+	const at = lines.findLastIndex((line) => line.includes(first ?? command));
+	return at === -1 ? [] : lines.slice(at);
+}
+/**
+* Closes the terminal's window and forgets it. One that the user has closed already is only forgotten: its record would
+* answer every later dw clear with "no longer exists".
+*
+* @param why - `clearing` for dw clear, which closes nothing without a demonstration.
+*/
+async function close(dw, terminal, why) {
+	const { name, folder, window } = terminal;
+	const inDemonstration = dw.call.demonstration !== "";
+	if (why === "asked" || inDemonstration) await gate(dw);
+	requireRecord(terminal);
+	const forget = () => rmSync(folder, {
+		recursive: true,
+		force: true
+	});
+	if (!await isOpen(dw, terminal)) {
+		forget();
+		dw.out(`terminal '${name}' was already closed: its record is removed\n`);
+		return 0;
+	}
+	if (await isBusy(dw, terminal)) die(`terminal '${name}' is still running a command`);
+	if (why === "clearing" && !inDemonstration) {
+		dw.out(`terminal '${name}' stays open. You can close it in Terminal.\n`);
+		return 0;
+	}
+	if (!inDemonstration) die(`outside a demonstration. First run ${ACT_FORM}`);
+	yieldToUser(dw);
+	await tell(dw, `close window id ${window}`);
+	forget();
+	dw.out(`closed terminal '${name}'\n`);
+	return 0;
+}
+/**
+* What `dw term` does with the demonstration: a check hands the Mac back, a text is only read.
+*
+* A window that the user has closed is forgotten without a demonstration (issue 93). Called by the dispatcher.
+*/
+async function termDemonstration(dw, args) {
+	const [sub] = args;
+	if (sub === "open" || sub === "run") return "acts";
+	if (sub === "check") return "ends";
+	if (sub !== "close") return "none";
+	stopGate(dw);
+	const terminal = terminalNamed(dw, termArguments(args).name);
+	return terminal.window !== "" && !await isOpen(dw, terminal) ? "none" : "acts";
+}
 // src/timing/measure.ts
 var NOTHING = {
 	busy: 0,
@@ -2157,19 +2806,843 @@ function timingTable(measured) {
 	}
 	return table;
 }
+// src/windows/ad.ts
+/** Commands of agent-desktop that read in the background: they need no demonstration without `--headed` and modifiers. */
+var READS = /* @__PURE__ */ new Set([
+	"snapshot",
+	"find",
+	"get",
+	"is",
+	"screenshot",
+	"list-windows",
+	"list-displays",
+	"list-apps",
+	"list-surfaces",
+	"clipboard-get",
+	"status",
+	"version",
+	"help",
+	"--help"
+]);
+var isHeaded = (word) => word === "--headed" || word.startsWith("--headed=");
+var namesModifiers = (word) => word === "--modifiers" || word.startsWith("--modifiers=");
+/**
+* `dw ad <agent-desktop args>`: agent-desktop in the session of the walkthrough, after the gate. Gives its status.
+*
+* A key sent this way is shown like one of dw press, and the modifiers that an action names are released after it.
+*/
+async function ad(dw, args) {
+	await gate(dw);
+	if (!await ensureHud(dw)) return 3;
+	markAction(dw);
+	yieldToUser(dw);
+	const [name, combo = ""] = args;
+	if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
+	const { status } = await desktop(dw, args, { stdout: "inherit" });
+	if (name === "batch" || args.some(namesModifiers)) await releaseModifiers(dw);
+	return status;
+}
+/**
+* Releases the modifiers that an action of agent-desktop left set. False, with the reason said, when one stayed.
+*
+* Why: a mouse action with `--modifiers` posts its events with the modifier's flag and never the modifier's own release.
+* The flag stays in the system's state, and every later click and key on the Mac carries it: a Shift click selects from
+* the caret, a Command click leaves the HUD behind (issue 77; agent-desktop 1.4.0, macOS 26.7 and 27.0). `press` leaves
+* nothing, as it posts the key to the app's own process. The HUD's program releases what is set while neither of its keys
+* is down, so a key the user holds stays. The running HUD looks for such a flag too, a second later.
+*/
+async function releaseModifiers(dw) {
+	const mode = "--release-modifiers";
+	const program = await hudProgramThere(dw);
+	if (program !== void 0 && knowsMode(program, mode)) return (await dw.run(program, [mode], { stdout: "inherit" })).status === 0;
+	const place = program ?? hudProgram(dw)?.file ?? "the HUD's program";
+	const why = isFile(place) ? `was built before ${mode}` : "is missing";
+	dw.err(`dw: the modifiers of the action just sent were not released: ${place} ${why} (dw go builds it anew); a Shift or Command it left set changes every click and key until then\n`);
+	return false;
+}
+/**
+* What `dw ad` does with the demonstration: a wait hands the Mac back, a read in the background needs none.
+*
+* Even a click by reference can focus an app, and `--headed` always takes the Mac, wherever it stands. Called by the
+* dispatcher.
+*/
+async function adDemonstration(dw, args) {
+	const takesTheMac = args.some((word) => isHeaded(word) || namesModifiers(word));
+	if (args[commandAt(args)] === "wait") {
+		await endDemonstration(dw);
+		if (takesTheMac) die("dw ad wait gives the Mac back: remove --headed and --modifiers");
+		return "none";
+	}
+	return READS.has(args[0] ?? "") && !takesTheMac ? "none" : "acts";
+}
+/** Where the command stands behind the global options, so that an argument of a click is never taken for a wait. */
+function commandAt(args) {
+	let at = 0;
+	while (at < args.length) {
+		const word = args[at];
+		if (word === "--modifiers") at += 2;
+		else if (isHeaded(word) || namesModifiers(word)) at++;
+		else break;
+	}
+	return at;
+}
+// src/windows/focus.ts
+/**
+* The window that has the focus when it is the target, a window id or an app's name; undefined when it is not.
+*
+* On the desktop the user sees: an app keeps its focused window when the user goes to an empty desktop, and a key would
+* then go where nobody looks. The list can miss a window while an app is busy, so it is asked twice. Called before every
+* key and click.
+*/
+async function focusedWindow(dw, target) {
+	for (let look = 0; look < 2; look++) {
+		const found = (await listWindows(dw, { of: target }))?.find(({ id, app, focused, visible }) => focused && visible !== false && (id === target || app === target));
+		if (found) return found;
+		await dw.sleep(300);
+	}
+}
+/** Whether the target has the focus (`focusedWindow`). */
+async function isFocused(dw, target) {
+	return await focusedWindow(dw, target) !== void 0;
+}
+/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has, '' without a list of windows. */
+async function focusedBrief(dw) {
+	const windows = await listWindows(dw);
+	if (!windows) return "";
+	const found = windows.find(({ focused }) => focused);
+	return `${found?.id ?? "none"} ${found?.app ?? ""}`;
+}
+/** Whether a window is open but not where the user looks: on another desktop, or in the Dock. */
+async function isOnAnotherDesktop(dw, id) {
+	return (await listWindows(dw, { of: id }))?.some((one) => one.id === id && one.visible === false) ?? false;
+}
+/** Clicks an app's icon in the Dock, as a person goes to an app on another desktop. False without such an icon. */
+async function clickDock(dw, app) {
+	const { stdout } = await desktop(dw, [
+		"snapshot",
+		"--surface",
+		"dock",
+		"-i",
+		"--compact"
+	], { stderr: "ignore" });
+	const ref = refNamed(answerOf(stdout), app);
+	if (ref === void 0) return false;
+	yieldToUser(dw);
+	return (await desktop(dw, [
+		"click",
+		ref,
+		"--timeout-ms",
+		"1000"
+	], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/** The reference of the first element of that name in a snapshot, wherever it lies in it. */
+function refNamed(value, name) {
+	if (typeof value !== "object" || value === null) return void 0;
+	if ("name" in value && value.name === name && "ref_id" in value && typeof value.ref_id === "string") return value.ref_id;
+	for (const part of Object.values(value)) {
+		const found = refNamed(part, name);
+		if (found !== void 0) return found;
+	}
+}
+/**
+* Brings the process of a window to the front with that window, chosen in the process's own Window menu, which goes to its
+* desktop and takes it out of the Dock too. False when the menu does not name it: no entry has its title, or two have.
+*
+* Why first: it takes a tenth of a second, and the Dock knows an app by its name alone, while the user's Chrome beside the
+* demonstration's is a second process of that name (issue 244).
+*
+* @param known - The window's entry of a list just read, which saves reading another.
+*/
+async function showWindow(dw, id, known) {
+	const program = await hudProgramThere(dw);
+	if (program === void 0 || !knowsMode(program, "--show-window")) return false;
+	const window = known ?? (await listWindows(dw))?.find((one) => one.id === id);
+	if (!window) return false;
+	yieldToUser(dw);
+	const args = [
+		"--show-window",
+		String(window.pid ?? "null"),
+		window.title
+	];
+	return (await dw.run(program, args, {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/**
+* Has agent-desktop raise a window and give it the focus, for 1.5 s at most. Whether it came is `isFocused`'s to say.
+*
+* It raises the window at once and then looks for the focus: at a Chrome window it did so for its full 5 s though the
+* window had it, and Stop had to wait (issue 244). `--headed`: it refuses to raise a window without it.
+*/
+async function focusById(dw, id) {
+	yieldToUser(dw);
+	await desktopFor(dw, 1500, [
+		"--headed",
+		"focus-window",
+		"--window-id",
+		id
+	]);
+}
+/**
+* Gives a window or an app the focus, also from another desktop, from behind a full-screen app and out of the Dock. Ends
+* the command when it does not come. The window keeps its frame.
+*
+* @param app - The app's name in the Dock; looked up when it is needed and left out.
+* @param known - The window's entry of a list just read.
+*/
+async function bringToFront(dw, target, app = "", known) {
+	const came = target.startsWith("w-") ? await windowToFront(dw, target, app, known) : await isFocused(dw, target) || await appToFront(dw, target);
+	const focused = came ? "" : await focusedBrief(dw);
+	yieldToUser(dw);
+	if (!came) die(`could not bring ${target} to the front (focused: ${focused})`);
+}
+async function windowToFront(dw, id, name, known) {
+	yieldToUser(dw);
+	if (await showWindow(dw, id, known) && await isFocused(dw, id)) return true;
+	yieldToUser(dw);
+	await focusById(dw, id);
+	if (await isFocused(dw, id)) return true;
+	const app = name || ((await listWindows(dw, { short: true }))?.find((one) => one.id === id)?.app ?? "");
+	if (app !== "") await clickDock(dw, app);
+	for (let look = 1; look <= 8; look++) {
+		await dw.sleep(400);
+		yieldToUser(dw);
+		await focusById(dw, id);
+		if (await isFocused(dw, id)) return true;
+		if (app !== "" && look % 2 === 0 && look < 8 && await isOnAnotherDesktop(dw, id)) await clickDock(dw, app);
+	}
+	return false;
+}
+async function appToFront(dw, app) {
+	if (!await clickDock(dw, app)) {
+		const quiet = {
+			stdout: "ignore",
+			stderr: "ignore"
+		};
+		yieldToUser(dw);
+		await desktop(dw, ["launch", app], quiet);
+		yieldToUser(dw);
+		await desktop(dw, [
+			"--headed",
+			"launch",
+			app,
+			"--activate",
+			"--timeout",
+			"1000"
+		], quiet);
+	}
+	for (let look = 0; look < 10; look++) {
+		await dw.sleep(400);
+		yieldToUser(dw);
+		if (await isFocused(dw, app)) return true;
+	}
+	return false;
+}
+/**
+* The window that has the focus, for a command that ends with `--in <w-ID|App>`; ends the command when the target has not
+* got it. Keys and coordinates go to whatever is focused, so the target is always named.
+*/
+async function requireFocus(dw, args) {
+	const [flag, target = ""] = args;
+	if (flag !== "--in" || target === "") die("missing --in <w-ID|App>: keys and coordinates go to whatever is focused, so name the target");
+	const window = await focusedWindow(dw, target);
+	if (window) return window;
+	const focused = await focusedBrief(dw);
+	yieldToUser(dw);
+	die(`refused: ${target} is not focused (focused: ${focused}). Run: dw front ${target}`);
+}
+// src/windows/shot.ts
+/** The longer side of a picture, in pixels: more is lost on the agent. */
+var LONGEST_SIDE = 1300;
+/**
+* The window as it is on screen now; undefined when it is not, or when agent-desktop leaves out anything about it.
+*
+* The capture and the click compare what this gives. A missing origin is no zero: a click would go elsewhere.
+*
+* @param which - `focused` takes an app's name too, and only its window that has the focus.
+*/
+async function shownWindow(dw, target, which = "named") {
+	for (const { id, app, pid, visible, focused, frame } of await listWindows(dw) ?? []) {
+		if (!(which === "focused" ? focused === true && (id === target || app === target) : id === target) || visible !== true || focused === void 0 || !isWindowId(id)) continue;
+		if (pid === void 0 || !Number.isInteger(pid) || pid <= 0) continue;
+		if (frame && frame.width > 0 && frame.height > 0) return {
+			id,
+			pid,
+			bounds: frame,
+			focused
+		};
+	}
+}
+/** Whether nothing about a window changed between two looks. */
+function isSameWindow(one, other) {
+	return other !== void 0 && one.id === other.id && one.pid === other.pid && one.focused === other.focused && one.bounds.x === other.bounds.x && one.bounds.y === other.bounds.y && isSameSize(one.bounds, other.bounds);
+}
+var isSameSize = (one, other) => one.width === other.width && one.height === other.height;
+/**
+* `dw shot <w-ID>`: prints the path of a picture of the window without its shadow, at most 1300 pixels long.
+*
+* What the window was is kept beside it in a .json, which dw click-xy --shot measures on. The pictures are the user's
+* alone, stay while the walkthrough runs and go with it (`clearShots`), so none is taken outside one (issue 262).
+*/
+async function shot(dw, args) {
+	const [id = ""] = args;
+	if (!isWindowId(id) || args.length !== 1) die("usage: dw shot <w-ID>");
+	stopGate(dw);
+	const window = await shownWindow(dw, id);
+	if (!window) die(`${id} is not on screen`);
+	const generation = bridgeWord(dw, "watch.gen");
+	if (generation === "") die(`no walkthrough runs: nobody would take the picture of ${id} away again`);
+	const shots = path.join(dw.paths.home, "shots");
+	let folder = "";
+	if (!works(() => {
+		mkdirSync(shots, {
+			recursive: true,
+			mode: 448
+		});
+		folder = mkdtempSync(`${shots}/`);
+	})) die("cannot make the shot folder");
+	const png = path.join(folder, "window.png");
+	const keep = dw.onExit(() => {
+		works(() => remove(png, `${png}.json`));
+		works(() => rmdirSync(folder));
+		works(() => rmdirSync(shots));
+	});
+	if ((await dw.run("screencapture", [
+		"-x",
+		"-o",
+		"-l",
+		id.slice(2),
+		png
+	], { stdout: "inherit" })).status !== 0 || fileSize(png) === 0) die(`could not capture ${id}`);
+	works(() => chmodSync(png, 384));
+	if (!isSameWindow(window, await shownWindow(dw, id))) die(`${id} changed during capture: take another shot`);
+	let size = pictureSize(png);
+	if (!size) die(`cannot read ${png}`);
+	if (Math.max(size.width, size.height) > LONGEST_SIDE) {
+		const { status } = await dw.run("sips", [
+			"-Z",
+			String(LONGEST_SIDE),
+			png
+		], { stdout: "ignore" });
+		if (status !== 0) die(`cannot scale ${png}`);
+		size = pictureSize(png);
+		if (!size) die("cannot read the resized shot");
+	}
+	const { x, y, width, height } = window.bounds;
+	const kept = {
+		bounds: {
+			height,
+			width,
+			x,
+			y
+		},
+		id: window.id,
+		is_focused: window.focused,
+		pid: window.pid,
+		pixels: [size.width, size.height]
+	};
+	if (!works(() => writeFileSync(`${png}.json`, `${JSON.stringify(kept)}\n`, { mode: 384 }))) die("cannot save the shot dimensions");
+	if (bridgeWord(dw, "watch.gen") !== generation) die("the walkthrough ended meanwhile: no picture is kept");
+	keep();
+	dw.out(`${png}\n`);
+	return 0;
+}
+/** The pixels of a PNG, out of its header; undefined when the file is none. */
+function pictureSize(file) {
+	const found = readPlain(file);
+	if (found.kind !== "read") return void 0;
+	const { bytes } = found;
+	if (bytes.length < 24 || bytes.toString("latin1", 1, 4) !== "PNG" || bytes.toString("latin1", 12, 16) !== "IHDR") return void 0;
+	const size = {
+		width: bytes.readUInt32BE(16),
+		height: bytes.readUInt32BE(20)
+	};
+	return size.width > 0 && size.height > 0 ? size : void 0;
+}
+/**
+* Finds the point of the screen that a pixel of a shot shows now, wherever the window has moved since.
+*
+* Only while the window has the focus, its process and its size are the same, and the picture is as dw shot left it.
+* Ends the command otherwise. Called by dw click-xy --shot, before and after the look at the element there.
+*/
+async function shotPoint(dw, png, target, pixel) {
+	if (!isFile(png) || !isFile(`${png}.json`)) die("use the PNG from dw shot (keep its .json beside it)");
+	const size = pictureSize(png);
+	if (!size) die(`cannot read ${png}`);
+	const window = await shownWindow(dw, target);
+	if (!window) {
+		yieldToUser(dw);
+		die(`${target} is not on screen`);
+	}
+	const taken = keptShot(readJson(`${png}.json`));
+	if (!(taken !== void 0 && taken.id === window.id && taken.pid === window.pid && window.focused && isSameSize(taken.bounds, window.bounds) && isSameSize(taken.pixels, size) && pixel.x >= 0 && pixel.x < size.width && pixel.y >= 0 && pixel.y < size.height)) {
+		yieldToUser(dw);
+		die(`refused: point outside the shot, or image, focus or window changed. Run dw shot ${target} again`);
+	}
+	const { bounds } = window;
+	return {
+		window,
+		x: Math.floor(bounds.x + pixel.x * bounds.width / size.width),
+		y: Math.floor(bounds.y + pixel.y * bounds.height / size.height)
+	};
+}
+/** What dw shot kept beside a picture; undefined when anything of it is missing. */
+function keptShot(value) {
+	if (typeof value !== "object" || value === null) return void 0;
+	const { id, pid, bounds, pixels } = value;
+	const frame = frameOf(bounds);
+	const [width, height] = Array.isArray(pixels) ? pixels : [];
+	if (typeof id !== "string" || typeof pid !== "number" || !frame) return void 0;
+	if (typeof width !== "number" || typeof height !== "number") return void 0;
+	return {
+		id,
+		pid,
+		bounds: frame,
+		pixels: {
+			width,
+			height
+		}
+	};
+}
+// src/windows/click.ts
+var USAGE$1 = "usage: dw click-xy [--shot <file>] X,Y --in <window> [--expect <name>]";
+/**
+* `dw click-xy [--shot <png>] X,Y --in <w-ID|App> [--expect <name>]`: clicks a point after a look at the focus, the window
+* and the element there.
+*
+* The Mirror and the Notes float above every app, so they are off the screen while it clicks (the file mirror-suspend).
+*/
+async function clickXy(dw, args) {
+	const click = clickOf(args);
+	await gate(dw);
+	await requireFocus(dw, ["--in", click.target]);
+	const hud = click.expected === "" ? "" : await elementProgram(dw);
+	yieldToUser(dw);
+	markAction(dw);
+	const suspend = path.join(dw.paths.home, "mirror-suspend");
+	const resume = () => void works(() => remove(suspend));
+	const forget = dw.onExit(resume);
+	if (!works(() => touch(suspend))) die("could not suspend the Mirror");
+	try {
+		await dw.sleep(450);
+		yieldToUser(dw);
+		return await clickAt(dw, click.shot === "" ? await onScreen(dw, click, hud) : await onShot(dw, click, hud));
+	} finally {
+		resume();
+		forget();
+	}
+}
+function clickOf(args) {
+	let point = "";
+	const options = {
+		"--shot": "",
+		"--expect": "",
+		"--in": ""
+	};
+	const needs = {
+		"--shot": "--shot needs the PNG from dw shot",
+		"--expect": "--expect needs an element name",
+		"--in": "--in needs a window"
+	};
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		if (word === "--shot" || word === "--expect" || word === "--in") options[word] = args[++at] || die(needs[word]);
+		else if (point === "") point = word;
+		else die(`unexpected argument: ${word}`);
+	}
+	const [, x, y] = /^(-?[0-9]+),(-?[0-9]+)$/.exec(point) ?? [];
+	if (x === void 0 || y === void 0) die(USAGE$1);
+	const { "--shot": shot, "--expect": expected, "--in": target } = options;
+	if (shot !== "" && !isWindowId(target)) die("--shot needs --in <w-ID> from dw shot");
+	return {
+		x: Number(x),
+		y: Number(y),
+		target,
+		shot,
+		expected
+	};
+}
+/** The HUD's program for the look at the element. One built before that mode would start a second HUD. */
+async function elementProgram(dw) {
+	const program = await buildHud(dw);
+	if (!program) die("could not build the HUD for the Accessibility check");
+	if (!knowsMode(program.file, "--element-at")) die("the HUD has no --element-at mode: rebuild it before clicking");
+	return program.file;
+}
+/** The point to click for a pixel of a shot. The window is looked at again after the element, which can take seconds. */
+async function onShot(dw, click, hud) {
+	const point = await shotPoint(dw, click.shot, click.target, click);
+	if (click.expected === "") return point;
+	await expectElement(dw, hud, point, click.expected);
+	const again = await shotPoint(dw, click.shot, click.target, click);
+	if (!isSameWindow(point.window, again.window)) {
+		yieldToUser(dw);
+		die("the window changed during the Accessibility check: take another shot");
+	}
+	return point;
+}
+/** The point to click for a point of the screen: the same window has the focus, at the same place, after the look. */
+async function onScreen(dw, click, hud) {
+	if (click.expected === "") {
+		await requireFocus(dw, ["--in", click.target]);
+		return click;
+	}
+	const focused = async () => {
+		const window = await shownWindow(dw, click.target, "focused");
+		if (window) return window;
+		yieldToUser(dw);
+		die(`refused: ${click.target} is not focused`);
+	};
+	const window = await focused();
+	await expectElement(dw, hud, {
+		window,
+		x: click.x,
+		y: click.y
+	}, click.expected);
+	if (!isSameWindow(window, await focused())) {
+		yieldToUser(dw);
+		die("the window changed during the Accessibility check: check the screen point again");
+	}
+	return click;
+}
+/**
+* Ends the command unless the element at the point has the name, in this very window: a panel can cover it with another
+* element of the same name.
+*/
+async function expectElement(dw, hud, { window, x, y }, expected) {
+	const args = [
+		"--element-at",
+		String(x),
+		String(y),
+		window.id,
+		String(window.pid)
+	];
+	const { status, stdout } = await dw.run(hud, args);
+	yieldToUser(dw);
+	const at = `${x},${y}`;
+	if (status === 2) die(`refused: Accessibility could not confirm ${window.id} at ${at}. Check for a covering window`);
+	const name = stdout.replace(/\n+$/, "");
+	if (status !== 0 || name === "") die(`no accessible name at ${at}: check the target and Accessibility permission`);
+	if (name !== expected) die(`refused: expected '${expected}' at ${at}, found '${name}'`);
+}
+/** Clicks and prints agent-desktop's answer, a refusal too. Gives the status of the command. */
+async function clickAt(dw, { x, y }) {
+	yieldToUser(dw);
+	const { status, stdout } = await desktop(dw, [
+		"--headed",
+		"mouse-click",
+		"--xy",
+		`${x},${y}`
+	]);
+	await dw.sleep(300);
+	const answer = answerOf(stdout);
+	if (!answer) die("could not read the click result");
+	const { ok, error } = answer;
+	const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
+	dw.out(`${JSON.stringify({
+		ok: ok ?? null,
+		error: code
+	})}\n`);
+	if (status !== 0) return status;
+	return ok === true ? 0 : 1;
+}
+// src/windows/stage.ts
+/** The strip under the app's window that a Status bar out of Default Layout takes. */
+var BAR_STRIP = 68;
+/**
+* Arranges the screen for a walkthrough that explains as it goes: the app's window on the left, the Explainer on the
+* right, and nothing over anything.
+*
+* Out of Default Layout the Status bar goes into a strip under the app. In Default Layout on the primary display the two
+* start under it and reach down to the Dock, and it stays where it is (issue 14); in Default Layout on another display it
+* stays there (issue 22). The HUD moves the Explainer at its next look at place.json. Called by dw stage, and by dw act
+* with the Explainer on the right.
+*
+* @param percent - The Explainer's width in percent of the screen.
+*/
+async function placeStage(dw, window, percent) {
+	const { width, height } = await primaryDisplay(dw);
+	const room = layoutRoom(dw, height);
+	const top = topOf(room);
+	const elsewhere = room === void 0 && layoutIsOnOtherDisplay(dw);
+	const keepsBar = room !== void 0 || elsewhere;
+	const strip = keepsBar ? 0 : BAR_STRIP;
+	const dock = room?.bottom === void 0 ? await dockRoom(dw) : height - room.bottom;
+	const explainerWidth = Math.floor(width * percent / 100);
+	const appWidth = width - explainerWidth;
+	yieldToUser(dw);
+	markAction(dw);
+	const app = {
+		x: 0,
+		y: top,
+		width: appWidth,
+		height: height - top - strip - dock
+	};
+	await placeWindow(dw, window, app, room);
+	yieldToUser(dw);
+	const explainer = {
+		x: appWidth,
+		y: top,
+		width: explainerWidth,
+		height: height - top - dock
+	};
+	const request = {
+		...keepsBar ? {} : { bar: [
+			6,
+			dock + 4,
+			appWidth - 12
+		] },
+		explain: [
+			explainer.x,
+			dock,
+			explainer.width,
+			explainer.height
+		]
+	};
+	const file = path.join(dw.paths.home, "place.json");
+	const part = `${file}.part`;
+	if (!works(() => writeFileSync(part, `${JSON.stringify(request, null, 2)}\n`))) die("cannot prepare the Explainer placement");
+	if (isMeasured(room) && !sameRoom(layoutRoom(dw), room)) {
+		works(() => remove(part));
+		die(`Default Layout changed while placing ${window}`);
+	}
+	if (!works(() => renameSync(part, file))) die("cannot publish the Explainer placement");
+	return {
+		app,
+		explainer,
+		bar: elsewhere ? "status bar on another display" : `status bar under the ${room === void 0 ? "app" : "menu bar"}`
+	};
+}
+/**
+* The room, in points, that a Dock which stays on screen at the bottom takes: its tiles and 20 points. 0 for a Dock that
+* hides itself or stands at a side.
+*
+* Called where the HUD has not measured the Dock: by `placeStage` and by dw debug layout.
+*/
+async function dockRoom(dw) {
+	const setting = async (name) => {
+		const { status, stdout } = await dw.run("defaults", [
+			"read",
+			"com.apple.dock",
+			name
+		], { stderr: "ignore" });
+		return status === 0 ? stdout.trim() : void 0;
+	};
+	if (await setting("autohide") === "1") return 0;
+	if ((await setting("orientation") ?? "bottom") !== "bottom") return 0;
+	const tiles = await setting("tilesize") ?? "";
+	return (/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/.test(tiles) ? Math.round(Number(tiles)) : 64) + 20;
+}
+// src/windows/command.ts
+/** `dw windows [App]`: one line for each window, its id first. Prints nothing when agent-desktop gives no list. */
+async function windows(dw, [app = ""]) {
+	for (const one of await listWindows(dw) ?? []) {
+		if (app !== "" && one.app !== app) continue;
+		const focus = one.focused ? "FOCUSED" : "-";
+		const place = one.visible ? "visible" : "other-desktop/hidden";
+		dw.out(`${[
+			one.id,
+			one.app,
+			focus,
+			place,
+			[...one.title].slice(0, 70).join("")
+		].join("	")}\n`);
+	}
+	return 0;
+}
+/** `dw front <w-ID|App> [App]`: gives a window or an app the focus and fits it under the Status bar. */
+async function front(dw, [target = "", app = ""]) {
+	if (target === "") die("usage: dw front <w-ID|App> [App]");
+	await gate(dw);
+	markAction(dw);
+	await bringToFront(dw, target, app);
+	const focused = await focusedBrief(dw);
+	yieldToUser(dw);
+	await fitWindow(dw, target, "focused");
+	dw.out(`front: ${focused}\n`);
+	return 0;
+}
+/** `dw layout <left w-ID> <right w-ID>`: two windows side by side. */
+async function layout(dw, [left = "", right = ""]) {
+	if (left === "" || right === "") die("usage: dw layout <left w-ID> <right w-ID>");
+	await gate(dw);
+	const width = await tileWindows(dw, [left, right]);
+	dw.out(`layout: ${left} | ${right} (${width}pt each)\n`);
+	return 0;
+}
+/** `dw stage <w-ID> [PERCENT]`: the app's window on the left, the Explainer on the right. */
+async function stage(dw, [window = "", asked = ""]) {
+	const percent = asked || "42";
+	if (window === "" || !/^[0-9]+$/.test(percent)) die("usage: dw stage <w-ID> [explainer width in percent of the screen, default 42]");
+	await gate(dw);
+	const { app, explainer, bar } = await placeStage(dw, window, Number(percent));
+	dw.out(`stage: ${window} ${app.width}pt wide on the left | explainer ${explainer.width}pt on the right | ${bar}\n`);
+	return 0;
+}
+// src/windows/focusChat.ts
+/** Terminal's script: selects the tab of a tty, brings its window to the front and gives the window's id, else ''. */
+var SELECT_TAB = `on run argv
+  tell application "Terminal"
+    repeat with w in windows
+      try
+        repeat with t in tabs of w
+          if tty of t is (item 1 of argv) then
+            set selected of t to true
+            set index of w to 1
+            activate
+            return id of w
+          end if
+        end repeat
+      end try
+    end repeat
+  end tell
+  return ""
+end run
+`;
+/**
+* `dw focus-chat`: brings the Terminal tab that Claude Code runs in to the front, for a question that takes a longer
+* answer. The card goes, and the bar sends the user to the terminal.
+*
+* The tab is found by the tty of Claude Code's process (issue 165). Without one the card stays, and nothing is guessed.
+*/
+async function focusChat(dw) {
+	await gate(dw);
+	const owner = dw.env["CLAUDE_PID"] || readWord(path.join(dw.paths.home, "owner.pid"));
+	const tty = owner === "" ? "" : await processField(dw, "tty", owner);
+	if (tty === "" || tty === "??") die("cannot tell which terminal runs the chat");
+	yieldToUser(dw);
+	works(() => remove(path.join(dw.paths.home, "ask.json")));
+	showChatQuestion(dw);
+	const { stdout } = await dw.run("osascript", ["-", `/dev/${tty}`], {
+		input: SELECT_TAB,
+		stderr: "ignore"
+	});
+	const window = stdout.trim();
+	if (window === "") die(`the chat is not in Terminal.app (tty ${tty}): ask the user to switch to it`);
+	dw.out(`chat in front: Terminal window ${window} (${tty})\n`);
+	return 0;
+}
+// src/windows/press.ts
+/** The checks by which agent-desktop refuses a key because it cannot see where the keyboard is. */
+var FOCUS_CHECKS = /* @__PURE__ */ new Set(["window_active", "process_focus"]);
+/**
+* `dw press <combo> --in <w-ID|App>`: sends one key to the window or app that has the focus.
+*
+* It ends with 1 and the reason when the key did not go out: until issue 257 it ended with 0, and the agent went on as if
+* the key had arrived. A Chrome that has just started names no element with the keyboard, and agent-desktop then sends
+* nothing: the page is read once, which wakes that, and the key is sent again.
+*/
+async function press(dw, [combo = "", ...focus]) {
+	if (combo === "") die("usage: dw press <combo> --in <w-ID|App>");
+	await gate(dw);
+	const window = await requireFocus(dw, focus);
+	let target = focus[1];
+	yieldToUser(dw);
+	markAction(dw);
+	const send = async (to) => keyAnswer((await desktop(dw, [
+		"press",
+		combo,
+		to,
+		target
+	])).stdout);
+	let answer = await send(target.startsWith("w-") ? "--window-id" : "--app");
+	if (answer && hasNoKeyboardYet(answer)) {
+		target = window.id;
+		await desktopFor(dw, 5e3, [
+			"find",
+			"--window-id",
+			target,
+			"--role",
+			"button",
+			"--name",
+			"dw"
+		]);
+		yieldToUser(dw);
+		await requireFocus(dw, ["--in", target]);
+		yieldToUser(dw);
+		answer = await send("--window-id");
+	}
+	if (answer?.ok || answer?.delivery !== "not_delivered") keycast(dw, combo);
+	if (answer) dw.out(`${JSON.stringify({
+		ok: answer.ok,
+		error: answer.code ?? null
+	})}\n`);
+	if (answer?.ok) return 0;
+	if (answer?.delivery !== "not_delivered") die(`the key may have arrived or not (${answer?.message ?? "agent-desktop gave no answer"}). Look at the window before you press again`);
+	die(`the key did not go out (${answer.message ?? ""})${nextStep(answer, target)}`);
+}
+/**
+* Whether agent-desktop could not see where the keyboard is, and sent nothing. A shortcut to an app in the background is
+* refused too: no read of the page changes that.
+*/
+function hasNoKeyboardYet({ delivery, check, cause }) {
+	return delivery === "not_delivered" && FOCUS_CHECKS.has(check) && cause !== "background_chord";
+}
+function nextStep({ check, code }, target) {
+	if (FOCUS_CHECKS.has(check)) return `. Run dw front "${target}", click where the key belongs, then press again`;
+	return code === "AMBIGUOUS_TARGET" ? ". Name the window by its id (dw windows)" : "";
+}
+function keyAnswer(stdout) {
+	const answer = answerOf(stdout);
+	if (!answer) return void 0;
+	const error = part(answer, "error");
+	const details = part(error, "details");
+	return {
+		ok: answer["ok"] === true,
+		delivery: part(error, "disposition")["delivery"],
+		message: typeof error["message"] === "string" ? error["message"] : void 0,
+		code: error["code"],
+		check: details["check"],
+		cause: details["cause"]
+	};
+}
+/** An object inside an answer; an empty one when it is not there. */
+function part(value, name) {
+	const found = value[name];
+	return typeof found === "object" && found !== null ? found : {};
+}
 // src/commands.ts
 var reads = () => "reads";
+var acts = () => "acts";
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 var COMMANDS = {
+	ad: {
+		run: ad,
+		demonstration: adDemonstration
+	},
+	"click-xy": {
+		run: clickXy,
+		demonstration: acts
+	},
 	effort: {
 		run: effort,
 		access: (args) => args.length === 0 ? "reads" : "changes"
+	},
+	"focus-chat": {
+		run: focusChat,
+		demonstration: acts
+	},
+	front: {
+		run: front,
+		demonstration: acts
 	},
 	gate: {
 		run: gateCommand,
 		demonstration: () => "ends"
 	},
 	keycast: { run: keycastCommand },
+	layout: {
+		run: layout,
+		demonstration: acts
+	},
+	press: {
+		run: press,
+		demonstration: acts
+	},
 	records: {
 		run: records,
 		access: reads
@@ -2182,9 +3655,25 @@ var COMMANDS = {
 		run: say,
 		demonstration: (_dw, args) => args[0] === "--near" ? "acts" : "none"
 	},
+	shot: {
+		run: shot,
+		access: reads
+	},
+	stage: {
+		run: stage,
+		demonstration: acts
+	},
 	step: { run: step },
+	term: {
+		run: term,
+		demonstration: termDemonstration
+	},
 	timing: {
 		run: timing,
+		access: reads
+	},
+	windows: {
+		run: windows,
 		access: reads
 	}
 };
