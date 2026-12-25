@@ -69,7 +69,8 @@
       ]
     },
     "@dw/checks#test": {
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["HUD_LIBRARY"]
     },
     "@dw/hud#typecheck": {
       "cache": false
