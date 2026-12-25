@@ -17,6 +17,8 @@ import { eventually, SESSION, type Outcome, type Scratch } from './scratch.ts'
 export function readyToStart(scratch: Scratch, options: { windows?: string; hud?: string } = {}): void {
   scratch.env['CLAUDE_CODE_SESSION_ID'] = SESSION
   scratch.env['CLAUDE_PID'] = String(process.pid)
+  // The checks behind dw go ask for an IDE: nobody listens there
+  scratch.env['DW_DEBUG_MCP_URL'] = 'http://127.0.0.1:9/mcp'
   scratch.write('bridge/state.json', `{"sessionId":"${SESSION}","rules":true}`)
   scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
   scratch.program('claude', 'echo "[]"')
