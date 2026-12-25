@@ -226,9 +226,12 @@ test('a clone made with a filter is not made to fetch: what it lacks is read thr
   // Assert
   expect(before).toBe(atFirst - 1)
   expect(lacks()).toBe(before)
-  expect(
-    scratch.statuses(`acme/shop@${head}:`, 'src/a.ts', 'src/b.ts', 'missing.ts', 'src/dir'),
-  ).toEqual(['src/a.ts=ok', 'src/b.ts=ok', 'missing.ts=missing', 'src/dir=not-a-file'])
+  expect(scratch.statuses(`acme/shop@${head}:`, 'src/a.ts', 'src/b.ts', 'missing.ts', 'src/dir')).toEqual([
+    'src/a.ts=ok',
+    'src/b.ts=ok',
+    'missing.ts=missing',
+    'src/dir=not-a-file',
+  ])
   expect(scratch.index()[`acme/shop@${head}:src/a.ts`]?.source).toBe('gh')
   expect(scratch.index()[`acme/shop@${head}:src/b.ts`]?.source).toBe('clone')
   expect(scratch.endpoints()).toEqual([

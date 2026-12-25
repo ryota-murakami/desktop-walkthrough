@@ -222,7 +222,11 @@ test('the --local pairs of a page stand in its own table until it is written aga
   const key = `acme/shop@${world.commit}:src/a.ts`
   const text = linkPage(`${world.base}/src/a.ts#L1`, `${world.base}/src/a.ts#L2`)
   const own = (): string | undefined => scratch.read('explain/code/local/page-1.tsv')
-  const pairs = { origin: 'page-1', mode: 'pairs', locals: [pairWith('/one.ts'), pairWith('/two.ts')] } as const
+  const pairs = {
+    origin: 'page-1',
+    mode: 'pairs',
+    locals: [pairWith('/one.ts'), pairWith('/two.ts')],
+  } as const
   // Act
   await scratch.code(world.app, text, pairs)
   const given = [own(), scratch.read('explain/code/local.tsv'), scratch.calls('git')]
@@ -297,7 +301,11 @@ test.each([
   scratch.write('settings.json', settings)
   // Act
   const text = `${linkPage(`${world.base}/src/a.ts#L1`)}\`inner.ts\`\n`
-  const report = await scratch.code(world.app, text, { mode: 'names', origin: 'page-1', locals: [pairWith('/given.ts')] })
+  const report = await scratch.code(world.app, text, {
+    mode: 'names',
+    origin: 'page-1',
+    locals: [pairWith('/given.ts')],
+  })
   // Assert
   expect(report === '').toBe(!reads)
   expect(existsSync(scratch.at('explain/code'))).toBe(reads)

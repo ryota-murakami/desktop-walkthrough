@@ -320,11 +320,7 @@ test('worktrees at one commit each have a row, the one dw runs in first, and the
   expect(fromApp).toEqual(['co-stacked refs/heads/stacked', `co-twin ${top}`])
   expect(fromTwin).toEqual([`co-twin ${top}`, 'co-stacked refs/heads/stacked'])
   expect(ofClone).toEqual(['shop refs/heads/main', `co-twin ${world.commit}`])
-  expect(fromNested).toEqual([
-    `co-nested ${world.commit}`,
-    'shop refs/heads/main',
-    `co-twin ${world.commit}`,
-  ])
+  expect(fromNested).toEqual([`co-nested ${world.commit}`, 'shop refs/heads/main', `co-twin ${world.commit}`])
 })
 
 // Value: protects=issue 217: a bare repository has no files, and a branch without a commit has none to link: neither has a

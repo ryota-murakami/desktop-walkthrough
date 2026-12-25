@@ -137,7 +137,11 @@ test('the links read are those of the text the HUD shows: the table and the hud-
   // Assert
   const lines = report.trimEnd().split('\n')
   expect(lines[0]).toBe('explainer: page 1: 3 of 3 code links show no preview')
-  expect(lines.slice(1).map((line) => line.split(':')[0])).toEqual(['  - a.ts#L1', '  - b.ts#L1', '  - c.ts#L1'])
+  expect(lines.slice(1).map((line) => line.split(':')[0])).toEqual([
+    '  - a.ts#L1',
+    '  - b.ts#L1',
+    '  - c.ts#L1',
+  ])
   expect(Object.keys(scratch.index()).map((key) => key.split(':')[1])).toEqual(['a.ts', 'b.ts', 'c.ts'])
 })
 
@@ -212,13 +216,48 @@ explainer: page 1: 2 code links point past the end of their files
 //   fails_when=a pair that no link can use is taken, or a refusal names another reason
 test.each([
   ['no URL', undefined, 'a.ts', '--local needs a GitHub blob URL and a local file'],
-  ['a URL of a folder', 'https://github.com/acme/shop/tree/main/src', 'a.ts', '--local needs a GitHub blob URL and a local file'],
-  ['a tab in the file', 'https://github.com/acme/shop/blob/main/a.ts', 'a\tb.ts', '--local takes one URL and one path without control characters'],
-  ['a space in the URL', 'https://github.com/acme/shop/blob/main/a b.ts', 'a.ts', '--local needs a GitHub blob URL with spaces encoded as %20'],
-  ['a URL that is no code link', 'https://github.com/acme/shop/blob/main/../a.ts', 'a.ts', '--local needs a GitHub blob URL and a readable local file'],
-  ['no file', 'https://github.com/acme/shop/blob/main/a.ts', undefined, '--local needs a GitHub blob URL and a readable local file'],
-  ['a file that is not there', 'https://github.com/acme/shop/blob/main/a.ts', '/nonexistent/a.ts', '--local needs a GitHub blob URL and a readable local file'],
-  ['a folder', 'https://github.com/acme/shop/blob/main/a.ts', '/', '--local needs a GitHub blob URL and a readable local file'],
+  [
+    'a URL of a folder',
+    'https://github.com/acme/shop/tree/main/src',
+    'a.ts',
+    '--local needs a GitHub blob URL and a local file',
+  ],
+  [
+    'a tab in the file',
+    'https://github.com/acme/shop/blob/main/a.ts',
+    'a\tb.ts',
+    '--local takes one URL and one path without control characters',
+  ],
+  [
+    'a space in the URL',
+    'https://github.com/acme/shop/blob/main/a b.ts',
+    'a.ts',
+    '--local needs a GitHub blob URL with spaces encoded as %20',
+  ],
+  [
+    'a URL that is no code link',
+    'https://github.com/acme/shop/blob/main/../a.ts',
+    'a.ts',
+    '--local needs a GitHub blob URL and a readable local file',
+  ],
+  [
+    'no file',
+    'https://github.com/acme/shop/blob/main/a.ts',
+    undefined,
+    '--local needs a GitHub blob URL and a readable local file',
+  ],
+  [
+    'a file that is not there',
+    'https://github.com/acme/shop/blob/main/a.ts',
+    '/nonexistent/a.ts',
+    '--local needs a GitHub blob URL and a readable local file',
+  ],
+  [
+    'a folder',
+    'https://github.com/acme/shop/blob/main/a.ts',
+    '/',
+    '--local needs a GitHub blob URL and a readable local file',
+  ],
 ])('a --local pair with %s is refused', (_what, url, file, words) => {
   // Arrange
   const { dw } = makeCodeScratch().call()

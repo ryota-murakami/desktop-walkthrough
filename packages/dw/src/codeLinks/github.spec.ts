@@ -103,9 +103,7 @@ test.each([
   // Act
   const report = await scratch.code(world.empty, linkPage(`${LIB}/lib/Parser.php`))
   // Assert
-  expect(report).toBe(
-    `explainer: page 1: 1 of 1 code link shows no preview\n  - lib/Parser.php: ${reason}\n`,
-  )
+  expect(report).toBe(`explainer: page 1: 1 of 1 code link shows no preview\n  - lib/Parser.php: ${reason}\n`)
 })
 
 // Value: protects=GitHub's answers name the same kinds of file as a clone does; fails_when=a boundary differs, a folder (an
@@ -217,7 +215,9 @@ test('a gh that fails with a token on its error output leaves it in no printed l
     ),
   )
   expect(scratch.dwCall.printed()).toBe('')
-  const files = readdirSync(scratch.state, { recursive: true, withFileTypes: true }).filter((one) => one.isFile())
+  const files = readdirSync(scratch.state, { recursive: true, withFileTypes: true }).filter((one) =>
+    one.isFile(),
+  )
   const texts = files.map((one) => readFileSync(path.join(one.parentPath, one.name), 'utf8'))
   expect(files.length).toBeGreaterThan(0)
   expect(texts.filter((text) => text.includes(token))).toEqual([])

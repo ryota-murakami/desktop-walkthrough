@@ -42,6 +42,8 @@ export interface StartOptions {
   env?: Record<string, string | undefined>
   input?: string
   cwd?: string
+  /** It leads a process group of its own, as a prepared step does: the test ends the group with `-pid`. */
+  ownGroup?: boolean
 }
 
 /** A `dw` that runs. */
@@ -272,7 +274,11 @@ rm -f "$1/hud.pid"
   start(args: readonly string[], options: StartOptions = {}): Running {
     const env = { ...this.env, ...options.env } as NodeJS.ProcessEnv
     for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name]
-    const child = spawn(path.join(this.plugin, 'scripts/dw'), args, { env, cwd: options.cwd ?? this.folder })
+    const child = spawn(path.join(this.plugin, 'scripts/dw'), args, {
+      env,
+      cwd: options.cwd ?? this.folder,
+      detached: options.ownGroup ?? false,
+    })
     let stdout = ''
     let stderr = ''
     let output = ''
