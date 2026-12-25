@@ -6,7 +6,7 @@ import { onTestFinished } from 'vitest'
 
 import { notesAreShown } from '../note/testing.ts'
 import type { StandInHud } from '../testing/hud.ts'
-import { eventually, type Scratch } from '../testing/scratch.ts'
+import { eventually, type Outcome, type Scratch } from '../testing/scratch.ts'
 import type { IdeState, Scenario } from './standInIde.ts'
 
 /** The apps whose windows agent-desktop lists: a JetBrains IDE of the test's own, PhpStorm, and one that is no IDE. */
@@ -144,3 +144,16 @@ export function ideIsOpen(
 export function leftInTemporary(scratch: Scratch): string[] {
   return readdirSync(path.join(scratch.folder, 'tmp')).filter((name) => name.startsWith('dw-code'))
 }
+
+/** Runs dw code on lines 3 to 5 of Rule.php with an IDE that does as the scenario says. */
+export async function markIn(scenario: Scenario): Promise<Outcome & { ide: StandInIde }> {
+  const { scratch, ide } = ideIsOpen(scenario)
+  return { ...(await scratch.dw('code', `${ide.rule}:3-5`, '--in', 'w-21')), ide }
+}
+
+/** What dw code says when it ends with lines selected and leaves the keyboard where it is. */
+export const LEFT_ALONE =
+  'dw: dw code ended before it was done, with lines selected in w-21 and the keyboard maybe in its editor: a key typed there replaces them. Say so on the bar (dw say), and run dw code again once the user is ready\n'
+/** The same when it moved the keyboard out of the editor. */
+export const MOVED_OUT =
+  'dw: dw code ended before it was done: lines may still be selected in w-21; the keyboard was moved out of the editor\n'
