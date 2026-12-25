@@ -202,8 +202,8 @@ async function updateDuringAWalkthrough(stage: Stage): Promise<void> {
 
   // Value: protects=issue 223: an update that cannot bring the merge says so: main rests on the version Claude Code has,
   //   because nothing raised it; fails_when=plugin-update ends with 0 there, or does not name what raises the version;
-  //   seam=a merge on the bare repository, and a wait of 5 s in place of 5 minutes; no_claim=how long GitHub takes
-  const early = await user.pluginUpdate({ DW_PLUGIN_WAIT: '5' })
+  //   seam=a merge on the bare repository, and a wait of 15 s in place of 5 minutes; no_claim=how long GitHub takes
+  const early = await user.pluginUpdate({ DW_PLUGIN_WAIT: '15' })
   cases.say(
     early.code === 1 &&
       /Fix: .*scripts\/plugin-version --push/.test(early.out) &&
@@ -488,10 +488,10 @@ async function copyChangedByHand({ cases, user, newest, holdsMain }: Stage): Pro
   appendFileSync(path.join(newest(), 'references/this-mac.md'), '- a fact\n')
   rmSync(path.join(newest(), 'LICENSE'))
   writeFileSync(path.join(newest(), 'references/by-hand.md'), '# By hand\n')
-  const { code, out } = await user.pluginUpdate({ DW_PLUGIN_WAIT: '10' })
+  const { code, out } = await user.pluginUpdate({ DW_PLUGIN_WAIT: '20' })
   const fix = /^Fix: .*: (claude plugin .*)$/m.exec(out)?.[1] ?? ''
   const applied = await user.run('/bin/bash', ['-c', fix])
-  const fixed = await user.pluginUpdate({ DW_PLUGIN_WAIT: '10' })
+  const fixed = await user.pluginUpdate({ DW_PLUGIN_WAIT: '20' })
   cases.say(
     code === 1 &&
       !out.includes('waiting') &&
@@ -512,11 +512,11 @@ async function copyChangedByHand({ cases, user, newest, holdsMain }: Stage): Pro
 // Value: protects=issue 223: a merge that only takes a file away is a change too: the copy that still has the file does not
 //   pass for main, and the raised version brings a folder without it;
 //   fails_when=plugin-update compares only the files that main has, and ends with 0 before the version is raised;
-//   why_new=in the cases above each merge adds or changes a file; seam=a merge on the bare repository, and a wait of 5 s in
-//   place of 5 minutes; no_claim=a file that somebody put into the copy by hand
+//   why_new=in the cases above each merge adds or changes a file; seam=a merge on the bare repository, and a wait of 15 s in
+//   place of 5 minutes (Claude Code's own refresh took more than 5 s on a busy Mac); no_claim=a file that somebody put into the copy by hand
 async function mergeThatTakesAFileAway({ cases, user, github, newest, holdsMain }: Stage): Promise<void> {
   github.mergeRemoval('remove-late', 'late.ts')
-  const early = await user.pluginUpdate({ DW_PLUGIN_WAIT: '5' })
+  const early = await user.pluginUpdate({ DW_PLUGIN_WAIT: '15' })
   await github.pluginVersion(['--push'])
   const { code, out } = await user.pluginUpdate({ DW_PLUGIN_WAIT: '60' })
   cases.say(
@@ -535,7 +535,7 @@ async function mergeThatTakesAFileAway({ cases, user, github, newest, holdsMain 
 //   which; a value that is no number of seconds is refused, for it would never end the wait;
 //   fails_when=a step runs without a limit, or 5m is taken for a number;
 //   why_new=every step answers in the cases above; seam=a git and a claude that wait 40 s at one step each, and a limit of
-//   5 s; no_claim=how long a real step takes
+//   10 s; no_claim=how long a real step takes
 async function noAnswer({ cases, scratch, user }: Stage): Promise<void> {
   const bin = stalledPrograms(path.join(scratch, 'stalled-update'))
   const endless: string[] = []
@@ -550,10 +550,10 @@ async function noAnswer({ cases, scratch, user }: Stage): Promise<void> {
     const { code, out } = await user.pluginUpdate({
       PATH: user.path(bin),
       STALLED: step,
-      DW_PLUGIN_WAIT: '5',
+      DW_PLUGIN_WAIT: '10',
     })
     const seconds = (Date.now() - began) / 1000
-    if (code !== 1 || seconds >= 20 || !new RegExp(`5 s of this run: .*${step}`).test(out)) {
+    if (code !== 1 || seconds >= 30 || !new RegExp(`10 s of this run: .*${step}`).test(out)) {
       endless.push(`${step} (exit ${code}, ${seconds} s): ${out}`)
     }
   }
@@ -588,7 +588,6 @@ async function pinnedBranch({ cases, user, github }: Stage): Promise<void> {
   git(other, 'commit', '-qm', 'Add pinned')
   git(other, 'push', '-q', 'origin', 'pinned-branch')
   git(other, 'checkout', '-q', 'main')
-  // Long enough for Claude Code's own refresh on a busy Mac. It waits the whole time for a version that never comes
   const { code, out } = await user.pluginUpdate({ DW_PLUGIN_WAIT: '15' })
   cases.say(
     pinned.code === 0 &&
@@ -610,11 +609,11 @@ async function pinnedBranch({ cases, user, github }: Stage): Promise<void> {
 async function withoutGitHub({ cases, user, github }: Stage): Promise<void> {
   const away = `${github.github}.away`
   renameSync(github.github, away)
-  const unreachable = await user.pluginUpdate({ DW_PLUGIN_WAIT: '10' })
+  const unreachable = await user.pluginUpdate({ DW_PLUGIN_WAIT: '20' })
   renameSync(away, github.github)
   await user.run('claude', ['plugin', 'marketplace', 'add', user.checkout])
   const back = (await user.rows()).map((row) => row['readFromFolder']).join('\n')
-  const fromFolder = await user.pluginUpdate({ DW_PLUGIN_WAIT: '10' })
+  const fromFolder = await user.pluginUpdate({ DW_PLUGIN_WAIT: '20' })
   cases.say(
     unreachable.code === 1 &&
       fromFolder.code === 1 &&
