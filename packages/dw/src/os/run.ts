@@ -22,6 +22,11 @@ export interface RunOptions {
   limitMs?: number
   /** Asked every 50 ms while the program runs; true ends it as the limit does. */
   stopWhen?: () => boolean
+  /**
+   * A signal to `dw` does not end it: `dw` waits for its end. For a program that would leave a key down, as agent-desktop
+   * in the middle of a press.
+   */
+  finishes?: boolean
 }
 
 /** What a program left. */
@@ -112,7 +117,9 @@ export function run(
       signal('SIGKILL')
     }
     // A program without a limit goes too: a compiler would go on without its lock
-    const takeBack = onExit?.(bounded ? passOn : (): void => void child.kill('SIGTERM'))
+    const takeBack = options.finishes
+      ? undefined
+      : onExit?.(bounded ? passOn : (): void => void child.kill('SIGTERM'))
     const finish = (status: number): void => {
       clearTimeout(limit)
       clearInterval(look)

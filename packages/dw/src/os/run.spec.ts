@@ -94,7 +94,7 @@ test.each([
   const running = dw.run(startsAChild(scratch, { deafTo }), [], { limitMs: 60_000 })
   const pids = await pidsOf(scratch)
   // Act
-  for (const cleanup of dw.cleanups.splice(0)) await cleanup()
+  for (const cleanup of dw.cleanups.splice(0)) await cleanup(143)
   await running
   // Assert
   expect(await areGone(pids)).toBe(true)

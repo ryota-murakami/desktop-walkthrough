@@ -50,6 +50,9 @@ export interface CallState {
   timing: 'off' | 'running' | 'user'
 }
 
+/** What a call still does as it ends. */
+export type Cleanup = (status: number) => void | Promise<void>
+
 /**
  * One call of `dw`: where everything is, and the only way to what lies outside.
  *
@@ -69,10 +72,10 @@ export interface Dw {
   out: (text: string) => void
   /** Standard error, as it is. */
   err: (text: string) => void
-  /** Runs CLEANUP however the call ends. The function it gives takes that back. */
-  onExit: (cleanup: () => void | Promise<void>) => () => void
+  /** Runs CLEANUP however the call ends, with the status it ends with. The function it gives takes that back. */
+  onExit: (cleanup: Cleanup) => () => void
   /** What `onExit` holds, for the end of the call. */
-  cleanups: (() => void | Promise<void>)[]
+  cleanups: Cleanup[]
 }
 
 /**

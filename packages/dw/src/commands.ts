@@ -1,3 +1,6 @@
+import path from 'node:path'
+
+import { diff } from './diff/command.ts'
 import type { Dw } from './dw.ts'
 import type { DemonstrationNeed } from './session/demonstration.ts'
 import type { Access } from './session/owner.ts'
@@ -6,6 +9,11 @@ import { die } from './exit.ts'
 import { effort } from './session/effort.ts'
 import { gate } from './session/gate.ts'
 import { keycast, markAction } from './narration/status.ts'
+import { code } from './mark/command.ts'
+import { note } from './note/command.ts'
+import { opensCode } from './note/options.ts'
+import { isFile } from './os/files.ts'
+import { playground } from './playground/command.ts'
 import { records } from './record/records.ts'
 import { rules } from './rules/command.ts'
 import { say } from './narration/say.ts'
@@ -35,6 +43,15 @@ const acts = (): DemonstrationNeed => 'acts'
 export const COMMANDS: Record<string, Command> = {
   ad: { run: ad, demonstration: adDemonstration },
   'click-xy': { run: clickXy, demonstration: acts },
+  code: { run: code, demonstration: () => 'acts' },
+  diff: {
+    run: diff,
+    access: ([verb]) => (verb === 'progress' ? 'reads' : 'changes'),
+    // A Diff page takes no focus, so it needs no approval. Inside a demonstration it belongs to it: the wait for its files
+    // can outlast the 30 s after which the HUD ends one that no command renews
+    demonstration: (dw, [verb]) =>
+      verb === 'show' && isFile(path.join(dw.paths.bridge, 'demonstration')) ? 'acts' : 'none',
+  },
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   'focus-chat': { run: focusChat, demonstration: acts },
   front: { run: front, demonstration: acts },
@@ -42,6 +59,12 @@ export const COMMANDS: Record<string, Command> = {
   keycast: { run: keycastCommand },
   layout: { run: layout, demonstration: acts },
   press: { run: press, demonstration: acts },
+  note: {
+    run: note,
+    access: (args) => (args[0] === '--clear' && args.length <= 2 ? 'ends' : 'changes'),
+    demonstration: (_dw, args) => (opensCode(args) ? 'acts' : 'none'),
+  },
+  playground: { run: playground },
   records: { run: records, access: reads },
   rules: { run: rules, access: reads },
   say: { run: say, demonstration: (_dw, args) => (args[0] === '--near' ? 'acts' : 'none') },
