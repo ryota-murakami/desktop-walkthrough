@@ -6,7 +6,7 @@ import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { ensureHud } from '../hud/launch.ts'
 import { clockTime } from '../os/clock.ts'
-import { readBody, readJson, remove, works } from '../os/files.ts'
+import { readBody, readJson, remove, works, writes } from '../os/files.ts'
 import { journal } from '../record/store.ts'
 import { yieldToUser } from '../session/gate.ts'
 import { bridgeWord } from '../session/state.ts'
@@ -110,7 +110,8 @@ export async function say(dw: Dw, args: string[], options: SayOptions = {}): Pro
   const section = readBody(path.join(dw.paths.home, 'step'))
   const text = `${section === '' ? '' : `【${section}】 `}${sentence}`
   if (!writeStatus(dw, 'narration', text)) return 1
-  works(() => appendFileSync(path.join(dw.paths.home, 'narration.log'), `${clockTime(dw.now())} ${text}\n`))
+  const log = path.join(dw.paths.home, 'narration.log')
+  writes(log, dw.err, () => appendFileSync(log, `${clockTime(dw.now())} ${text}\n`))
   if (!options.forSection) journal(dw, `▶ ${sentence}`)
   if (anchor) await showCaption(dw, anchor, sentence)
   else works(() => remove(path.join(dw.paths.bridge, 'caption.json')))

@@ -1,11 +1,36 @@
 import { runCall } from './call.ts'
 import { createDw } from './dw.ts'
+import { works } from './os/files.ts'
 
-/** The environment as the caller of scripts/dw had it: the launcher names Node's version for this process alone. */
-function callerEnvironment(): Record<string, string | undefined> {
-  const { VP_NODE_VERSION: _pinned, DW_CALLER_NODE_VERSION: callers, ...env } = process.env
-  if (callers) env['VP_NODE_VERSION'] = callers
+/** What scripts/dw keeps of its caller before it starts Node, by the variable each belongs in. '' stands for unset. */
+const CALLERS = {
+  DW_CALLER_PATH: 'PATH',
+  DW_CALLER_NODE_VERSION: 'VP_NODE_VERSION',
+  DW_CALLER_VP_HOME: 'VP_HOME',
+  DW_CALLER_VP_TOOLS: 'VP_PATH_INJECTED_TOOLS',
+} as const
+
+/**
+ * Goes back to the folder `dw` was called in, and gives the environment as the caller had it.
+ *
+ * Why: scripts/dw starts Node in `/`, and Vite+'s node puts a Node and an npm of its own first on PATH. The HUD, an editor
+ * or a project's command that `dw` starts would inherit both.
+ */
+function backToCaller(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env }
+  const folder = env['DW_CALLER_FOLDER']
+  // A folder that is gone by now is no reason to end: only a relative path needs it
+  if (folder && works(() => process.chdir(folder))) env['PWD'] = folder
+  delete env['DW_CALLER_FOLDER']
+  for (const [kept, name] of Object.entries(CALLERS)) {
+    const value = env[kept]
+    delete env[kept]
+    // Started without scripts/dw: the environment is the caller's already
+    if (value === undefined) continue
+    if (value === '') delete env[name]
+    else env[name] = value
+  }
   return env
 }
 
-process.exit(await runCall(createDw(callerEnvironment()), process.argv.slice(2)))
+process.exit(await runCall(createDw(backToCaller()), process.argv.slice(2)))

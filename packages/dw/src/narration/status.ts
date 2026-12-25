@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { isThere, isWritable, plainOrAbsent, replaceFile, touch, works } from '../os/files.ts'
+import { isThere, isWritable, plainOrAbsent, replaceFile, touch, works, writes } from '../os/files.ts'
 
 /** The kinds of line `dw` writes on the Status bar. Each has its row in hud/NavigationRules.swift (scripts/check). */
 export type StatusTemplate = 'starting' | 'narration' | 'chatQuestion'
@@ -36,11 +36,11 @@ export function markNarration(dw: Dw): void {
  * Has the HUD draw the keys that the walkthrough sends, large at the bottom-left of the screen.
  *
  * Why: a key leaves no trace there, so the user could not tell a shortcut from a click. One line a combination; the HUD
- * only reads the file. `DW_KEYCAST=0` leaves it out. Called once a key went out.
+ * only reads the file. `DW_KEYCAST=0` leaves it out. False, with the reason said, when the line could not be written.
+ * Called once a key went out.
  */
-export function keycast(dw: Dw, combo: string): void {
-  if (dw.env['DW_KEYCAST'] === '0') return
-  works(() =>
-    appendFileSync(path.join(dw.paths.home, 'keycast'), `${Math.floor(dw.now() / 1000)}\t${combo}\n`),
-  )
+export function keycast(dw: Dw, combo: string): boolean {
+  if (dw.env['DW_KEYCAST'] === '0') return true
+  const file = path.join(dw.paths.home, 'keycast')
+  return writes(file, dw.err, () => appendFileSync(file, `${Math.floor(dw.now() / 1000)}\t${combo}\n`))
 }

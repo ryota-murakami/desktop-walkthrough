@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { clockTime } from '../os/clock.ts'
-import { isFile, isFolder, plainOrAbsent, readBody, works } from '../os/files.ts'
+import { isFile, isFolder, plainOrAbsent, readBody, works, writes } from '../os/files.ts'
 
 /** One page of a Record. */
 export interface RecordPage {
@@ -69,7 +69,8 @@ export function journal(dw: Dw, line: string): void {
  */
 export function journalTo(dw: Dw, record: string, line: string): void {
   if (!journalWritable(dw, record)) return
-  works(() => appendFileSync(path.join(record, 'journal.md'), `- ${clockTime(dw.now())} ${line}\n`))
+  const file = path.join(record, 'journal.md')
+  writes(file, dw.err, () => appendFileSync(file, `- ${clockTime(dw.now())} ${line}\n`))
 }
 
 /**
