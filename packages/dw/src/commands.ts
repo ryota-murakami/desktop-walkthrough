@@ -1,5 +1,7 @@
 import path from 'node:path'
 
+import { debug, debugAccess, debugDemonstration } from './debug/command.ts'
+import { pause } from './debug/pause.ts'
 import { diff } from './diff/command.ts'
 import type { Dw } from './dw.ts'
 import type { DemonstrationNeed } from './session/demonstration.ts'
@@ -44,6 +46,7 @@ export const COMMANDS: Record<string, Command> = {
   ad: { run: ad, demonstration: adDemonstration },
   'click-xy': { run: clickXy, demonstration: acts },
   code: { run: code, demonstration: () => 'acts' },
+  debug: { run: debug, access: debugAccess, demonstration: debugDemonstration },
   diff: {
     run: diff,
     access: ([verb]) => (verb === 'progress' ? 'reads' : 'changes'),
@@ -64,6 +67,7 @@ export const COMMANDS: Record<string, Command> = {
     access: (args) => (args[0] === '--clear' && args.length <= 2 ? 'ends' : 'changes'),
     demonstration: (_dw, args) => (opensCode(args) ? 'acts' : 'none'),
   },
+  pause: { run: (dw, args) => pause(dw, args), demonstration: () => 'ends' },
   playground: { run: playground },
   records: { run: records, access: reads },
   rules: { run: rules, access: reads },
