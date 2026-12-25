@@ -76,7 +76,9 @@ export async function arrangeScreen(
   // Asking every app for its windows takes 0.4 s, asking one 0.1 s, and dw act asks about ten times
   dw.call.appOfWindow = new Map(windows.map(({ id, app }) => [id, app]))
   try {
-    const [left, right] = windows as [ActWindow, ActWindow?]
+    const [left, right] = windows
+    // Every arrangement that comes here names a window
+    if (!left) return
     await bringWindows(dw, program, left, right)
     const { seen, now } = await untilSeen(dw, program, arrangement, left, right)
     dw.out(
