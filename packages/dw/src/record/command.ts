@@ -108,6 +108,8 @@ async function nameRecord(dw: Dw, name: string, began: string): Promise<number> 
       dw.err(`dw record: ${running} could not be renamed (check its permissions): nothing changed\n`)
       return 1
     }
+    // At once: whatever fails from here on, the walkthrough knows its Record by the new name
+    setRecordDir(dw, folder)
   }
   initRecord(dw, folder)
   setRecordDir(dw, folder)

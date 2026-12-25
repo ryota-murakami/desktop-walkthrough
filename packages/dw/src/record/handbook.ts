@@ -50,23 +50,25 @@ function handbookText(dw: Dw, record: string): Buffer {
         over.asked === '' ? `${over.page} に重ねた説明` : `${over.page} で選んだ「${over.asked}」の説明`
       parts.push(Buffer.from(`（解説 ${what}）\n\n`))
     }
-    works(() => parts.push(readFileSync(file)))
+    // One that cannot be read ends the rebuild: the handbook before still has that page
+    parts.push(readFileSync(file))
   }
   return Buffer.concat(parts)
 }
 
 /**
  * Puts TEXT into handbook.md. A plain file with one name is written in place: it keeps its owner, its permissions and its
- * access control list, which a new file renamed over it would not. A write cut short is repaired by the next save.
+ * access control list, which a new file renamed over it would not. The whole text is on the disk beside it first: a full
+ * disk leaves the handbook as it was. A write cut short is repaired by the next save.
  *
  * What is open is judged itself, so a link put there after a look is never written through. A link, a pipe or a second
  * name of another file is replaced by a new file; for a second name with that file's bits, so a private handbook stays
  * private. Throws when it is a folder or cannot be written.
  */
 function replaceHandbook(staged: string, file: string, text: Buffer): void {
+  writePrivate(staged, text)
   const bits = writeInPlace(file, text)
   if (bits === 'written') return
-  writePrivate(staged, text)
   chmodSync(staged, bits)
   if (isLink(file)) rmSync(file)
   if (isFolder(file)) throw new Error(`${file} is a folder`)

@@ -1,9 +1,9 @@
-import { mkdirSync, renameSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { folderTime } from '../os/clock.ts'
-import { errorCode, isFile, isFolder, isThere, readText, remove, sameBytes, works } from '../os/files.ts'
+import { errorCode, isFile, isFolder, isThere, remove, sameBytes, works } from '../os/files.ts'
 import { holdLock } from '../os/lock.ts'
 import { asideLeft, oddEntry, pagesWritable } from './entries.ts'
 import { rebuildHandbook } from './handbook.ts'
@@ -169,12 +169,15 @@ export function removeArchived(pages: string, archive: string, listed: readonly 
 /** Leaves the rows of the pages that stayed in sections.tsv, and says which pages they are. */
 function keepRows(dw: Dw, record: string, archive: string, stayed: readonly number[]): void {
   const archived = path.join(archive, 'sections.tsv')
-  const rows = readText(archived)
+  // One character for each byte: a row keeps bytes that are no UTF-8
+  let rows: string | undefined
+  works(() => (rows = readFileSync(archived, 'latin1')))
   const kept = (rows ?? '')
     .split('\n')
     .filter((line) => /^[0-9]+/.test(line) && stayed.includes(Number(line.split('\t', 1)[0])))
     .map((line) => `${line}\n`)
-  const written = rows === undefined || works(() => replaceIndex(record, kept.join('')))
+  const written =
+    rows === undefined || works(() => replaceIndex(record, Buffer.from(kept.join(''), 'latin1')))
   rebuildHandbook(dw, record)
   dw.err(
     `dw: explain --clear: page(s) ${stayed.join(' ')} could not be removed from pages/, or were saved again meanwhile (they stay, with their sections; pages/${path.basename(archive)}/ holds every page as it was archived)\n`,
@@ -186,7 +189,7 @@ function keepRows(dw: Dw, record: string, archive: string, stayed: readonly numb
 }
 
 /** Stages the text beside sections.tsv and renames it into place: no reader sees half an index. */
-function replaceIndex(record: string, rows: string): void {
+function replaceIndex(record: string, rows: string | Uint8Array): void {
   const staged = path.join(record, `pages/.sections.tsv.${process.pid}`)
   try {
     writePrivate(staged, rows)

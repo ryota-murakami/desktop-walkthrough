@@ -1468,7 +1468,7 @@ function filterMarkdown(source, audience, options = {}) {
 /** The first level-1 heading that an audience reads, '' when there is none or the markers do not pair. */
 function firstHeading(source, audience) {
 	const { text } = filterMarkdown(source, audience);
-	return /^# +(.*)$/m.exec(text)?.[1] ?? "";
+	return (text.split("\n").find((line) => /^# +/.test(line)) ?? "").replace(/^# +/, "").replace(/\r$/, "");
 }
 /**
 * One line for each marker error: `dw: <where>:<line>: …`. Warnings are not said here.
@@ -4137,22 +4137,23 @@ function handbookText(dw, record) {
 			const what = over.asked === "" ? `${over.page} に重ねた説明` : `${over.page} で選んだ「${over.asked}」の説明`;
 			parts.push(Buffer.from(`（解説 ${what}）\n\n`));
 		}
-		works(() => parts.push(readFileSync(file)));
+		parts.push(readFileSync(file));
 	}
 	return Buffer.concat(parts);
 }
 /**
 * Puts TEXT into handbook.md. A plain file with one name is written in place: it keeps its owner, its permissions and its
-* access control list, which a new file renamed over it would not. A write cut short is repaired by the next save.
+* access control list, which a new file renamed over it would not. The whole text is on the disk beside it first: a full
+* disk leaves the handbook as it was. A write cut short is repaired by the next save.
 *
 * What is open is judged itself, so a link put there after a look is never written through. A link, a pipe or a second
 * name of another file is replaced by a new file; for a second name with that file's bits, so a private handbook stays
 * private. Throws when it is a folder or cannot be written.
 */
 function replaceHandbook(staged, file, text) {
+	writePrivate(staged, text);
 	const bits = writeInPlace(file, text);
 	if (bits === "written") return;
-	writePrivate(staged, text);
 	chmodSync(staged, bits);
 	if (isLink(file)) rmSync(file);
 	if (isFolder(file)) throw new Error(`${file} is a folder`);
@@ -4299,13 +4300,14 @@ async function stagePage(dw, page) {
 	if (!plainOrAbsent(file)) return refuse(`: ${file} is not a plain file: move it away, then save the page again; the record was left as it was`);
 	const odd = oddEntry(record, number);
 	if (odd) return refuse(`: ${pages} holds that number as ${odd.what}: rename or remove it, then save the page again; the record was left as it was`);
-	const rows = M(readPlain(sections)).with({ kind: "read" }, ({ bytes }) => bytes.toString("utf8")).with({ kind: "absent" }, () => "").with({ kind: "notPlain" }, () => refuse(`: ${sections} is not a plain file (a link, a pipe or a folder): put the file dw wrote back, or remove it; the record was left as it was`)).with({ kind: "unreadable" }, () => refuse(`: ${sections} cannot be read: the record was left as it was`)).exhaustive();
+	const rows = M(readPlain(sections)).with({ kind: "read" }, ({ bytes }) => bytes.toString("latin1")).with({ kind: "absent" }, () => "").with({ kind: "notPlain" }, () => refuse(`: ${sections} is not a plain file (a link, a pipe or a folder): put the file dw wrote back, or remove it; the record was left as it was`)).with({ kind: "unreadable" }, () => refuse(`: ${sections} cannot be read: the record was left as it was`)).exhaustive();
 	if (rows === void 0) return void 0;
 	const listed = listedPage(readPanel(dw), number);
 	const row = [String(number), oneField(listed?.section ?? "")];
 	if (listed?.over !== void 0) row.push(oneField(page.given), String(listed.over), oneField(listed.asked ?? ""));
 	else if (page.given !== "") row.push(oneField(page.given));
-	if (!works(() => writePrivate(index, withRow(rows, number, row.join("	"))))) return refuse(": the record's sections.tsv could not be written: the record was left as it was");
+	const newRow = Buffer.from(row.join("	")).toString("latin1");
+	if (!works(() => writePrivate(index, Buffer.from(withRow(rows, number, newRow), "latin1")))) return refuse(": the record's sections.tsv could not be written: the record was left as it was");
 	if (!works(() => {
 		remove(part);
 		copyFileSync(page.source, part);
@@ -4399,9 +4401,10 @@ function clearedFolder(dw) {
 var pendingFile = (dw) => path.join(dw.paths.explain, ".recording");
 /** Whether a dw explain that was ended left its mark, or a save after dw end kept it. */
 var isPending = (dw) => isFile(pendingFile(dw));
-/** Writes the mark of a page. */
+/** Writes the mark of a page. One that cannot be written is said, and the page goes on. */
 function markPending(dw, { number, build, record }) {
-	writeFileSync(pendingFile(dw), `${number}\n${build}\n${record}\n`);
+	const file = pendingFile(dw);
+	writes(file, dw.err, () => writeFileSync(file, `${number}\n${build}\n${record}\n`));
 }
 /** Takes the mark away. */
 var unmarkPending = (dw) => void works(() => remove(pendingFile(dw)));
@@ -4866,6 +4869,7 @@ async function readSource(dw, source) {
 	if (standardInput) bytes = await readStandardInput();
 	else works(() => bytes = readFileSync(source));
 	if (bytes === void 0) return die(`${label} could not be read: nothing changed`);
+	if (!isUtf8(bytes)) die(`${label} is not UTF-8: nothing changed`);
 	const { problems, failed } = filterMarkdown(bytes.toString("utf8"), "hud");
 	if (failed) {
 		dw.err(problemLines(label, problems));
@@ -4902,10 +4906,13 @@ async function publishPage(dw, request, { text, build, began }) {
 	}
 	preparedStepGate(dw);
 	const markdown = pageSource(dw, number);
-	if (!works(() => replaceFile(markdown, text, 384))) die(`the page could not be written to ${markdown}: page ${number} stays as it was`);
+	if (!works(() => {
+		mkdirSync(path.dirname(markdown), { recursive: true });
+		replaceFile(markdown, text, 384);
+	})) die(`the page could not be written to ${markdown}: page ${number} stays as it was`);
 	const title = request.title ?? (firstHeading(text.toString("utf8"), "hud") || `解説 ${number}`);
 	markNarration(dw);
-	if (request.page === void 0 && under === void 0) clearUnkeptNote(dw);
+	if (request.page === void 0 && under === void 0) works(() => clearUnkeptNote(dw));
 	if (request.back) works(() => writeFileSync(path.join(explain, "visibility-request"), "back"));
 	await readCode(dw, {
 		text: number,
@@ -5655,9 +5662,11 @@ function removeArchived(pages, archive, listed) {
 }
 /** Leaves the rows of the pages that stayed in sections.tsv, and says which pages they are. */
 function keepRows(dw, record, archive, stayed) {
-	const rows = readText(path.join(archive, "sections.tsv"));
+	const archived = path.join(archive, "sections.tsv");
+	let rows;
+	works(() => rows = readFileSync(archived, "latin1"));
 	const kept = (rows ?? "").split("\n").filter((line) => /^[0-9]+/.test(line) && stayed.includes(Number(line.split("	", 1)[0]))).map((line) => `${line}\n`);
-	const written = rows === void 0 || works(() => replaceIndex(record, kept.join("")));
+	const written = rows === void 0 || works(() => replaceIndex(record, Buffer.from(kept.join(""), "latin1")));
 	rebuildHandbook(dw, record);
 	dw.err(`dw: explain --clear: page(s) ${stayed.join(" ")} could not be removed from pages/, or were saved again meanwhile (they stay, with their sections; pages/${path.basename(archive)}/ holds every page as it was archived)\n`);
 	if (written) return;
@@ -8022,7 +8031,7 @@ async function list(dw, record) {
 // src/record/init.ts
 /**
 * Makes a folder a Record: its pages/, its journal, and a README that says what it holds and how to perform the
-* walkthrough again. What is there already stays.
+* walkthrough again. What is there already stays. A journal or a README that cannot be written is said, and the pages go on.
 *
 * Called by dw go and dw start for the walkthrough they start, and by dw record for the name it gives.
 */
@@ -8032,10 +8041,10 @@ function initRecord(dw, record) {
 	const began = `${dayOf(now)} ${hourMinute(now)}`;
 	mkdirSync(path.join(record, "pages"), { recursive: true });
 	const journal = path.join(record, "journal.md");
-	if (!isFile(journal)) writeFileSync(journal, `# 記録：${name}\n\n開始 ${began}\n`);
+	if (!isFile(journal)) writes(journal, dw.err, () => writeFileSync(journal, `# 記録：${name}\n\n開始 ${began}\n`));
 	const readme = path.join(record, "README.md");
 	if (isFile(readme)) return;
-	writeFileSync(readme, `# ${name}
+	const text = `# ${name}
 
 desktop-walkthrough が記録したウォークスルーです（開始 ${began}）。
 
@@ -8052,7 +8061,8 @@ desktop-walkthrough が記録したウォークスルーです（開始 ${began}
 エージェントは journal.md の順に同じ操作を行い、pages/ のページを同じ順に表示します。
 
 <!-- ここから下に、このウォークスルーに固有の前提・準備・片付けをエージェントが書き足す -->
-`);
+`;
+	writes(readme, dw.err, () => writeFileSync(readme, text));
 }
 // src/record/names.ts
 /**
@@ -8198,6 +8208,7 @@ async function nameRecord(dw, name, began) {
 			dw.err(`dw record: ${running} could not be renamed (check its permissions): nothing changed\n`);
 			return 1;
 		}
+		setRecordDir(dw, folder);
 	}
 	initRecord(dw, folder);
 	setRecordDir(dw, folder);

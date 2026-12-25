@@ -127,7 +127,8 @@ export async function stagePage(dw: Dw, page: PageToSave): Promise<StagedPage | 
   }
   // Read before anything changes: the row of this page alone would else replace an index that cannot be read
   const rows = match(readPlain(sections))
-    .with({ kind: 'read' }, ({ bytes }) => bytes.toString('utf8'))
+    // One character for each byte: a row this save does not write keeps bytes that are no UTF-8
+    .with({ kind: 'read' }, ({ bytes }) => bytes.toString('latin1'))
     .with({ kind: 'absent' }, () => '')
     .with({ kind: 'notPlain' }, () =>
       refuse(
@@ -143,7 +144,8 @@ export async function stagePage(dw: Dw, page: PageToSave): Promise<StagedPage | 
     row.push(oneField(page.given), String(listed.over), oneField(listed.asked ?? ''))
   } else if (page.given !== '') row.push(oneField(page.given))
   // The new index is ready before the page changes: a page is never published without its row
-  if (!works(() => writePrivate(index, withRow(rows, number, row.join('\t'))))) {
+  const newRow = Buffer.from(row.join('\t')).toString('latin1')
+  if (!works(() => writePrivate(index, Buffer.from(withRow(rows, number, newRow), 'latin1')))) {
     return refuse(": the record's sections.tsv could not be written: the record was left as it was")
   }
   const staged = works(() => {
