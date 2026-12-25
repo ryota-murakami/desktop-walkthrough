@@ -85,6 +85,12 @@ report.record("W13", late, expectation)
   expect(cases('nonsense')).toBe('hud-cases: unknown argument: nonsenseexit 2')
 })
 
+/** The problems and the notes of the check. */
+function said(root: string): [string[], string[]] {
+  const notes: string[] = []
+  return [checkHudCases(root, (line) => notes.push(line)), notes]
+}
+
 // Value: protects=issue 66 and issue 266: an id that stands twice in a suite, in another file too, a case without a title and
 //   a suite in which no case is read fail, each with its place; one id in two suites, a step of the set-up at each place
 //   where it can fail, and a case without a comment pass
@@ -105,10 +111,6 @@ test('scripts/check names an id that stands twice in a suite, a case without a t
       '    (#"https://example.invalid"#, true),',
     ],
     'hud-tests/preview/A.swift': '',
-  }
-  const said = (root: string): [string[], string[]] => {
-    const notes: string[] = []
-    return [checkHudCases(root, (line) => notes.push(line)), notes]
   }
   const fine = tree(FIRST)
   write(fine, { 'hud-tests/acting/B.swift': ['    ("R0", "a capture"),'] })

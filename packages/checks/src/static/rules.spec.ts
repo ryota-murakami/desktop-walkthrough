@@ -212,21 +212,23 @@ test('no line of scripts/dw outside its comments tells the agent to run dw start
   expect(stepOfCheck('dw: no message tells the agent to run dw start or dw resume')).toBe(messagesNameDwGo)
 })
 
+/** A tree whose skill is a link to TARGET. */
+function linked(target: string, manual: string): string {
+  const root = tree({
+    'SKILL.md': manual,
+    'README.md': '# Readme\n',
+    'skills/desktop-walkthrough/other': '',
+  })
+  symlinkSync(target, path.join(root, 'skills/desktop-walkthrough/SKILL.md'))
+  return root
+}
+
 // Value: protects=Claude Code reads the one manual through skills/desktop-walkthrough/SKILL.md, and a question comes from
 //   the Mirror, not from a button of a card (issue 61)
 //   fails_when=the link is a copy or points elsewhere, or SKILL.md names such a button, and the step passes
 //   why_new=nothing ran this step on a broken tree
 test('scripts/check names a skill that is no link to SKILL.md, a link to another file and a button for questions', () => {
   // Arrange
-  const linked = (target: string, manual: string): string => {
-    const root = tree({
-      'SKILL.md': manual,
-      'README.md': '# Readme\n',
-      'skills/desktop-walkthrough/other': '',
-    })
-    symlinkSync(target, path.join(root, 'skills/desktop-walkthrough/SKILL.md'))
-    return root
-  }
   const copied = tree({ 'SKILL.md': '# Manual\n' })
   write(copied, { 'skills/desktop-walkthrough/SKILL.md': '# Manual\n' })
   // Act and assert

@@ -76,6 +76,9 @@ const SOURCES: readonly StaticStep[] = [
   sources('page templates: inline scripts parse', pageScripts),
 ]
 
+/** The HUD and the Handout renderer are built for macOS 26: an API newer than that stops the type check. */
+const FOR_MACOS_26 = ['-target', 'arm64-apple-macos26.0']
+
 /** What the caller of scripts/check asked for. */
 export interface Asked {
   strict: boolean
@@ -102,7 +105,10 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
     ...pluginSteps(machine),
     machine.has('python3')
       ? program('sounds: synth.py parses', 'python3', [
-          ...['-I', '-c', 'import ast, sys; ast.parse(open(sys.argv[1]).read())', 'sounds/synth.py'],
+          '-I',
+          '-c',
+          'import ast, sys; ast.parse(open(sys.argv[1]).read())',
+          'sounds/synth.py',
         ])
       : leftOut('sounds: synth.py parses', 'python3 is not installed'),
     ...SOURCES,
@@ -133,20 +139,17 @@ export function documentSteps(): Step[] {
 function workspaceSteps(root: string, machine: Machine): Step[] {
   const name = 'workspace: lint, formatting, types, tests, build'
   if (machine.installed && machine.has('pnpm')) {
-    return [
-      program(name, 'pnpm', [
-        ...['exec', 'turbo', 'run', 'lint', 'format:check', 'typecheck', 'test', 'build'],
-        ...['--filter=!@dw/bridge', '--continue=dependencies-successful'],
-      ]),
-    ]
+    const tasks = 'exec turbo run lint format:check typecheck test build'.split(' ')
+    return [program(name, 'pnpm', [...tasks, '--filter=!@dw/bridge', '--continue=dependencies-successful'])]
   }
   const without = leftOut(name, "run 'pnpm install' in this folder first")
   if (!machine.has('swiftc')) return [without]
   // The HUD's two need no npm package
   return [
     without,
-    program('HUD: swiftc -typecheck for macOS 26', 'swiftc', [
-      ...['-typecheck', '-wmo', '-target', 'arm64-apple-macos26.0'],
+    typecheck('HUD: swiftc -typecheck for macOS 26', [
+      '-wmo',
+      ...FOR_MACOS_26,
       ...filesIn(root, 'hud', '.swift'),
     ]),
     program('HUD: unit and render tests of the acting UI and the code preview', 'scripts/hud-unit'),
@@ -157,21 +160,17 @@ function swiftSteps(root: string, machine: Machine): Step[] {
   if (!machine.macos || !machine.has('swiftc')) {
     return [leftOut('Swift: the checks that compile', 'they need macOS and swiftc: xcode-select --install')]
   }
+  const programs = ['acting', 'preview', 'preview-pointer', 'mirror-pointer', 'typing-bench']
   return [
-    program('Handout renderer: swiftc -typecheck for macOS 26', 'swiftc', [
-      ...['-typecheck', '-target', 'arm64-apple-macos26.0'],
+    typecheck('Handout renderer: swiftc -typecheck for macOS 26', [
+      ...FOR_MACOS_26,
       ...filesIn(root, 'handout', '.swift'),
     ]),
     // The bench's hand (it clicks 次へ on the real HUD): it must build, though the bench itself runs only in the VM
-    program('dw-bench press helper: swiftc -typecheck', 'swiftc', [
-      '-typecheck',
-      'fixtures/bench/press.swift',
-    ]),
+    typecheck('dw-bench press helper: swiftc -typecheck', ['fixtures/bench/press.swift']),
     // A change under hud/ cannot break one unseen, though the checks themselves run only with --screen, in CI (the
     // Mirror's pointer check, the typing bench) or by hand (the preview pointer check)
-    program('HUD: the programs of the GUI checks build', 'scripts/hud-library', [
-      ...['--keep', 'acting', 'preview', 'preview-pointer', 'mirror-pointer', 'typing-bench'],
-    ]),
+    program('HUD: the programs of the GUI checks build', 'scripts/hud-library', ['--keep', ...programs]),
   ]
 }
 
@@ -186,10 +185,15 @@ function shellcheckSteps(root: string, machine: Machine): Step[] {
     // With the file it sources: shellcheck then knows what that one does with its variables
     ...long.map((file) =>
       program(`shellcheck ${file}`, 'shellcheck', [
-        ...['-S', 'warning', ...others.filter((other) => other === 'scripts/sections'), file],
+        '-S',
+        'warning',
+        ...others.filter((other) => other === 'scripts/sections'),
+        file,
       ]),
     ),
-    ...(others.length > 0 ? [program('shellcheck: the other shell files', 'shellcheck', ['-S', 'warning', ...others])] : []),
+    ...(others.length > 0
+      ? [program('shellcheck: the other shell files', 'shellcheck', ['-S', 'warning', ...others])]
+      : []),
   ]
 }
 
@@ -285,6 +289,10 @@ function document(name: string, find: StaticStep['find']): StaticStep {
 
 function sources(name: string, find: StaticStep['find']): StaticStep {
   return { kind: 'static', name, find }
+}
+
+function typecheck(name: string, args: readonly string[]): ProgramStep {
+  return program(name, 'swiftc', ['-typecheck', ...args])
 }
 
 function program(name: string, command: string, args: readonly string[] = []): ProgramStep {

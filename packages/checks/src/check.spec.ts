@@ -112,8 +112,17 @@ test('scripts/check --docs runs the checks of the documents and nothing else, fa
   // Arrange
   const root = tree()
   const places = [
-    ...['SKILL.md', 'references', 'skills', 'scripts', 'hud-tests', 'hooks', 'packages', 'package.json'],
-    ...['fixtures/skill-evals', 'handout', 'docs'],
+    'SKILL.md',
+    'references',
+    'skills',
+    'scripts',
+    'hud-tests',
+    'hooks',
+    'packages',
+    'package.json',
+    'fixtures/skill-evals',
+    'handout',
+    'docs',
   ]
   for (const file of gitIn(ROOT, 'ls-files', '-co', '--exclude-standard', '--', ...places).split('\n')) {
     if (!existsSync(path.join(ROOT, file))) continue
@@ -172,30 +181,47 @@ async function run(root: string, steps: readonly Step[]): Promise<{ status: numb
   return { status, lines }
 }
 
+/** A tree with a stand-in for each GUI check, which ends with the status and notes its call. */
+function checks(navigation: number, acting: number, preview: number): string {
+  const root = tree()
+  program(root, 'scripts/hud-acting-check', [
+    '#!/bin/bash',
+    'echo "$*" >> calls',
+    `case "$*" in *"--phase navigation"*) exit ${navigation} ;; esac`,
+    `exit ${acting}`,
+  ])
+  program(root, 'scripts/hud-preview-check', ['#!/bin/bash', 'echo preview >> calls', `exit ${preview}`])
+  return root
+}
+
+/** The steps of --screen alone. */
+function screen(root: string): ReturnType<typeof run> {
+  const steps = stepsOf(root, BARE, { strict: false, screen: true })
+  return run(
+    root,
+    steps.filter(({ name }) => /^HUD Navigation$|^HUD: the .* check$/.test(name)),
+  )
+}
+
+function shell(name: string, script: string): Step {
+  return {
+    kind: 'program',
+    name,
+    command: '/bin/bash',
+    args: ['-c', script],
+  }
+}
+
+/** Two programs with the same names wait for each other's file: one after another, the first would never see it. */
+const meet = (own: string, other: string): string =>
+  `touch ${own}; for _ in $(seq 200); do [ -e ${other} ] && break; sleep 0.05; done; [ -e ${other} ]`
+
 // Value: protects=scripts/check --screen: a GUI check that could not look (exit 3) is neither a failure nor a pass, the
 //   Navigation phase of the acting check too (issue 173); one that failed fails the run
 //   fails_when=exit 3 is taken for a pass or for a failure
 //   seam=the steps of --screen alone, with stand-ins for the two checks; no_claim=the real screen checks
 test("scripts/check --screen exits 3 with '- not checked:' when a screen check returns 3 (the Navigation phase alone too), and exits 1 on failure", async () => {
   // Arrange
-  const checks = (navigation: number, acting: number, preview: number): string => {
-    const root = tree()
-    program(root, 'scripts/hud-acting-check', [
-      '#!/bin/bash',
-      'echo "$*" >> calls',
-      `case "$*" in *"--phase navigation"*) exit ${navigation} ;; esac`,
-      `exit ${acting}`,
-    ])
-    program(root, 'scripts/hud-preview-check', ['#!/bin/bash', 'echo preview >> calls', `exit ${preview}`])
-    return root
-  }
-  const screen = (root: string) => {
-    const steps = stepsOf(root, BARE, { strict: false, screen: true })
-    return run(
-      root,
-      steps.filter(({ name }) => /^HUD Navigation$|^HUD: the .* check$/.test(name)),
-    )
-  }
   const actingAlone = checks(3, 3, 0)
   const rest = '. Every other check passed, and this is not a pass'
   // Act
@@ -236,15 +262,6 @@ test('scripts/check runs its steps at the same time, names each failed step with
   // Arrange
   const root = tree()
   program(root, 'scripts/dw-check', ['#!/bin/bash', 'echo "dw-check $*"', 'exit "$(cat status)"'])
-  const shell = (name: string, script: string): Step => ({
-    kind: 'program',
-    name,
-    command: '/bin/bash',
-    args: ['-c', script],
-  })
-  // Each waits for the other's file: one after another, the first would never see it
-  const meet = (own: string, other: string): string =>
-    `touch ${own}; for _ in $(seq 200); do [ -e ${other} ] && break; sleep 0.05; done; [ -e ${other} ]`
   const steps = [
     shell('a good step', `${meet('good', 'bad')} && sleep 0.5 && echo '  ✓ a good case'`),
     shell(

@@ -83,7 +83,10 @@ test.each([[INNER.join(' ')]])(
     expect(refused).toEqual([])
     expect(taken).toEqual([])
     expect([check(), check('term-open'), check('term_open'), check('click_xy')]).toEqual([
-      ...['usage', 'usage', 'usage', 'usage'],
+      'usage',
+      'usage',
+      'usage',
+      'usage',
     ])
     expect(filesUnder(home, 'state', () => true)).toEqual([])
   },

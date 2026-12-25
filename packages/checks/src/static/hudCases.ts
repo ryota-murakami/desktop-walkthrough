@@ -90,7 +90,6 @@ function valuesIn(text: string): { id: string | undefined; text: string }[] {
  * starts no comment.
  */
 function withoutComments(code: string): string {
-  const blank = (text: string): string => text.replaceAll(/[^\n]/g, ' ')
   const tokens = /"""(?:[^\\]|\\[\s\S])*?"""|(#+)"[\s\S]*?"\1|"(?:[^"\\\n]|\\[\s\S])*"|\/\/[^\n]*|\/\*/g
   let bare = ''
   let from = 0
@@ -99,7 +98,7 @@ function withoutComments(code: string): string {
     if (match[0] === '/*') end = blockCommentEnd(code, match.index)
     const plain = match[0].startsWith('"') && !match[0].startsWith('"""')
     const token = code.slice(match.index, end)
-    bare += code.slice(from, match.index) + (plain ? token : blank(token))
+    bare += code.slice(from, match.index) + (plain ? token : token.replaceAll(/[^\n]/g, ' '))
     from = end
     tokens.lastIndex = end
   }

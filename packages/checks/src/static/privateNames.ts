@@ -72,16 +72,15 @@ export function privateNames(root: string, note: (line: string) => void): string
     // Every commit since the base: its message and every line of its diff (a merge's against its first parent), each path
     // as it is: quoted, a path outside ASCII would hold its name in octal escapes
     const log = git(root, [
-      ...[
-        '-c',
-        'core.quotePath=false',
-        'log',
-        '--no-color',
-        '--no-ext-diff',
-        '-p',
-        '--diff-merges=first-parent',
-      ],
-      ...['--format=%x01%h%n%B', `${fork.stdout.trim()}..HEAD`],
+      '-c',
+      'core.quotePath=false',
+      'log',
+      '--no-color',
+      '--no-ext-diff',
+      '-p',
+      '--diff-merges=first-parent',
+      '--format=%x01%h%n%B',
+      `${fork.stdout.trim()}..HEAD`,
     ])
     if (log.status !== 0) return [`git log could not read the commits of ${root} since ${base}`]
     const commits = new Set<string>()
