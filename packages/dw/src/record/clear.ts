@@ -102,7 +102,7 @@ function saysOdd(dw: Dw, record: string): boolean {
  * Copies the pages and sections.tsv into a new folder of pages/ and compares each copy. Gives the folder; undefined, with
  * the reason said and no folder left, when one is not whole.
  */
-async function archivePages(
+export async function archivePages(
   dw: Dw,
   record: string,
   listed: readonly RecordPage[],
@@ -150,7 +150,7 @@ function newFolder(base: string): string | undefined {
  * with the archive. A page saved again since then goes back, or, when a newer save has its place, into the archive beside
  * the copy: no save is lost.
  */
-function removeArchived(pages: string, archive: string, listed: readonly RecordPage[]): number[] {
+export function removeArchived(pages: string, archive: string, listed: readonly RecordPage[]): number[] {
   const stayed: number[] = []
   for (const { number, file } of listed) {
     const out = path.join(pages, `.${number}.clearing.${process.pid}`)

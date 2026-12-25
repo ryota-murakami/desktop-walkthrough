@@ -4,36 +4,50 @@
 (* `dw explain` calls and the HUD's explainer panel run at the same time.  *)
 (*                                                                         *)
 (* Code it describes (paths from the repository's root):                   *)
-(*   scripts/dw  cmd_explain      the page path (hold_lock .dw-lock 7,     *)
-(*                                numbering, unique build_id,              *)
-(*                                explain_build, record_page, release,     *)
-(*                                the wait for (page, buildId) in          *)
-(*                                rendered/<buildId>.json or               *)
-(*                                rendered.json, own-file cleanup on exit) *)
-(*                                and the --clear path                     *)
-(*   scripts/dw  explain_build    pages/NNN.html with buildId in DW_DATA,  *)
-(*                                index.json rewritten through jq and mv:  *)
-(*                                pages gains N, .current is set           *)
-(*   scripts/dw  record_page      the record's pages/ (lock 8, nested      *)
-(*               record_clear     inside lock 7 on every explain path)     *)
-(*   scripts/dw  hold_lock        flock on a descriptor: one holder        *)
+(*   packages/dw/src/                                                      *)
+(*   explain/show.ts     showPage      the page path: holdLock on          *)
+(*                                     explain/.dw-lock ("lock 7"),        *)
+(*                                     publishPage under it, its release,  *)
+(*                                     then readCode and confirmPage; its  *)
+(*                                     own report goes at the end          *)
+(*                       publishPage   placePage, a unique build id,       *)
+(*                                     buildPage, savePage                 *)
+(*                       placePage     the page's number                   *)
+(*                       confirmPage   the wait for (page, buildId)        *)
+(*                       waitForReport in rendered/<buildId>.json or       *)
+(*                                     rendered.json                       *)
+(*   explain/clear.ts    clearPanel    the --clear path, under the same    *)
+(*                       emptyPanel    lock                                *)
+(*   explain/page.ts     buildPage     pages/NNN.html with buildId in its  *)
+(*   explain/panel.ts    listPage      data, then index.json, each by one  *)
+(*                                     rename: pages gains N, .current is  *)
+(*                                     set                                 *)
+(*   record/page.ts      savePage      the Record's pages/ (its own lock,  *)
+(*                       stagePage     "lock 8", always taken inside lock  *)
+(*                       installPage   7 on these paths)                   *)
+(*   record/clear.ts     clearRecord                                       *)
+(*                       archivePages                                      *)
+(*                       removeArchived                                    *)
+(*   os/lock.ts          holdLock      open with O_EXLOCK: one holder      *)
 (*   explainer/page.html          a loaded page posts                      *)
 (*                                {type:'rendered', page: data.n,          *)
 (*                                 buildId: data.buildId, ...}             *)
 (*   hud/Explainer.swift          case "rendered": atomically writes       *)
 (*                                rendered/<buildId>.json and              *)
 (*                                rendered.json                            *)
+(* The bash dw (scripts/dw with DW_IMPL=bash) takes the same steps in      *)
+(* cmd_explain, explain_build, record_page and record_clear.               *)
 (*                                                                         *)
 (* One step of this model is one step the code takes without another       *)
 (* process seeing a half-done state: each index.json and rendered report   *)
-(* write is an atomic rename, and everything between hold_lock 7 and       *)
-(* release_lock 7 is one critical section, while the panel still runs      *)
+(* write is an atomic rename, and everything between holdLock and the       *)
+(* release of lock 7 is one critical section, while the panel still runs   *)
 (* between its steps.                                                      *)
 (*                                                                         *)
-(* Left out, on purpose: explain_code_held and the code cache (lock 9):    *)
-(* explain_code_clear's own comment says a read that ends after a clear    *)
+(* Left out, on purpose: readCode and the code cache (lock 9): clearCode's *)
+(* own comment says a read that ends after a clear                         *)
 (* may put its entry back, and that this is harmless; file-system failures *)
-(* (a failing record_page leaves the page in the panel but not in the      *)
+(* (a failing savePage leaves the page in the panel but not in the         *)
 (* record and prints a retry, so RecordMatchesPanel is claimed only for    *)
 (* runs where no file operation fails); the page's diagram errors (a       *)
 (* confirmed page is exit 0 or 1). SKILL.md, Scope, has the full list.     *)
@@ -51,12 +65,12 @@ CONSTANTS
                 \*   shared rendered.json without buildId matching
 
 VARIABLES
-    lock7,          \* the call that holds $EXPLAIN/.dw-lock (fd 7), or NoCall
-    pages,          \* the page numbers $EXPLAIN/index.json lists (.pages[].n)
+    lock7,          \* the call that holds explain/.dw-lock, or NoCall
+    pages,          \* the page numbers explain/index.json lists (.pages[].n)
     current,        \* .current of index.json: the page the panel shows
     record,         \* the page numbers in the record's pages/ folder
-    rendered,       \* set of <<page, build>> files currently in $EXPLAIN/rendered/
-    renderedLatest, \* <<page, build>> in $EXPLAIN/rendered.json, or <<0, 0>> when absent
+    rendered,       \* set of <<page, build>> files currently in explain/rendered/
+    renderedLatest, \* <<page, build>> in explain/rendered.json, or <<0, 0>> when absent
     builds,         \* how many pages have been built: each build's unique id
     pageBuild,      \* pageBuild[p]: the id of the build page p was last written by
     loaded,         \* <<page, build>> the panel has loaded and not reported yet,
@@ -120,7 +134,7 @@ Matches(c, r) ==
       THEN r[1] = num[c]
       ELSE (r[1] = num[c] /\ r[2] = myBuild[c])
 
-(* hold_lock "$EXPLAIN/.dw-lock" 7 (cmd_explain, both paths) *)
+(* holdLock on explain/.dw-lock (showPage and clearPanel) *)
 TakeLock(c) ==
     /\ pc[c] = "lock" /\ lock7 = NoCall
     /\ lock7' = c
@@ -128,7 +142,7 @@ TakeLock(c) ==
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild, exitCode>>
 
-(* hold_lock gives up after DW_LOCK_WAIT: "being changed by another dw:
+(* holdLock gives up after DW_LOCK_WAIT: "being changed by another dw:
    nothing changed", exit 1 *)
 LockBusy(c) ==
     /\ pc[c] = "lock" /\ lock7 # NoCall
@@ -136,9 +150,10 @@ LockBusy(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, record, rendered, renderedLatest,
                    builds, pageBuild, loaded, reported, num, shown, myBuild>>
 
-(* n=$(jq .current); n = max(pages)+1 unless --replace; --page N takes N.
+(* placePage: .current; max(pages)+1 unless --replace; --page N takes N.
    A missing page or a changed Pause build can abort a rewrite under lock7.
-   Allow that refusal for any rewrite. dw-check tests the build comparison. *)
+   Allow that refusal for any rewrite. The tests of dw debug hold the build
+   comparison. *)
 Number(c) ==
     /\ pc[c] = "number"
     /\ shown' = [shown EXCEPT ![c] = current]
@@ -153,8 +168,8 @@ Number(c) ==
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, myBuild>>
 
-(* A --then command gives way before publishing a page. The page number was
-   computed locally: no page or record changed, and lock 7 is released. *)
+(* preparedStepGate: a --then command gives way before it writes a page.
+   The page number was computed locally: no page or record changed, and lock 7 is released. *)
 CancelPrepared(c) ==
     /\ pc[c] = "number"
     /\ \E reason \in {75, 76, 77, 130}: Finish(c, reason)
@@ -162,7 +177,7 @@ CancelPrepared(c) ==
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild>>
 
-(* The unlock-early mutant: release_lock 7 right after the number is taken *)
+(* The unlock-early mutant: lock 7 let go right after the number is taken *)
 UnlockEarly(c) ==
     /\ pc[c] = "unlockEarly"
     /\ lock7' = NoCall
@@ -170,7 +185,7 @@ UnlockEarly(c) ==
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild, exitCode>>
 
-(* The shared-rendered mutant (pre-#10): rm -f "$EXPLAIN/rendered.json" before explain_build *)
+(* The shared-rendered mutant (pre-#10): rendered.json removed before the build *)
 RmRendered(c) ==
     /\ pc[c] = "rmRendered"
     /\ renderedLatest' = <<0, 0>>
@@ -178,7 +193,7 @@ RmRendered(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, record, rendered, builds, pageBuild,
                    loaded, reported, num, shown, myBuild, exitCode>>
 
-(* explain_build: unique buildId embedded in pages/NNN.html, then index.json through jq and mv:
+(* buildPage: unique buildId embedded in pages/NNN.html, then index.json (listPage):
    pages gains N and .current becomes N, or the shown page for --page *)
 Build(c) ==
     /\ pc[c] = "build"
@@ -191,7 +206,7 @@ Build(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, record, rendered, renderedLatest, loaded, reported,
                    num, shown, exitCode>>
 
-(* record_page "$n" ... (lock 8 inside lock 7) *)
+(* savePage (lock 8 inside lock 7) *)
 Record(c) ==
     /\ pc[c] = "record"
     /\ record' = record \cup {num[c]}
@@ -199,7 +214,7 @@ Record(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild, exitCode>>
 
-(* release_lock 7 *)
+(* The release of lock 7, however publishPage ended *)
 Unlock(c) ==
     /\ pc[c] = "unlock"
     /\ lock7' = NoCall
@@ -207,9 +222,9 @@ Unlock(c) ==
     /\ UNCHANGED <<lostAck, staleAck, pages, current, record, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild, exitCode>>
 
-(* explain_code_held (time passes); a rewrite of a page the reader does not
+(* readCode (time passes); a rewrite of a page the reader does not
    have before them returns 0 here: "the reader sees it when they open it
-   again", and its EXIT trap removes only its own per-build report file if
+   again", and showPage removes only its own per-build report file if
    present. Which page that is the HUD writes into on-screen whenever the
    reader turns a page: to this model it can be any, so a rewrite may take
    either way *)
@@ -223,7 +238,7 @@ CodeRead(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, record, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild>>
 
-(* The loop of 20 x 0.5 s: rendered/<buildId>.json (or rendered.json)
+(* waitForReport, 200 pauses of 50 ms: rendered/<buildId>.json (or rendered.json)
    matches (page == N, buildId == myBuild); removes its own per-build file *)
 Confirmed(c) ==
     /\ pc[c] = "wait"
@@ -248,7 +263,7 @@ TimedOut(c) ==
     /\ UNCHANGED <<staleAck, lock7, pages, current, record, renderedLatest, builds, pageBuild,
                    loaded, reported, num, shown, myBuild>>
 
-(* --clear: record_clear (lock 8) *)
+(* --clear: clearRecord (lock 8) *)
 ClearRecord(c) ==
     /\ pc[c] = "clearRecord"
     /\ record' = {}
@@ -256,7 +271,7 @@ ClearRecord(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, pages, current, rendered, renderedLatest, builds,
                    pageBuild, loaded, reported, num, shown, myBuild, exitCode>>
 
-(* --clear: pages moved aside, the staged empty index renamed into place *)
+(* --clear: emptyPanel: pages moved aside, the staged empty index renamed into place *)
 ClearIndex(c) ==
     /\ pc[c] = "clearIndex"
     /\ pages' = {} /\ current' = 0
@@ -264,8 +279,8 @@ ClearIndex(c) ==
     /\ UNCHANGED <<lostAck, staleAck, lock7, record, rendered, renderedLatest, builds, pageBuild,
                    loaded, reported, num, shown, myBuild, exitCode>>
 
-(* --clear: rm -f rendered.json (per-build files in rendered/ stay for
-   in-flight waiters), release_lock 7. The shared code cache survives when
+(* --clear: rendered.json removed (per-build files in rendered/ stay for
+   in-flight waiters), lock 7 let go. The shared code cache survives when
    a Note links to code. Neither cache path touches the modeled state. *)
 ClearRendered(c) ==
     /\ pc[c] = "clearRendered"
@@ -311,7 +326,7 @@ Spec == Init /\ [][Next]_vars
 NoNumberCollision ==
     \A c \in Calls : (pc[c] = "build" /\ Kind[c] = "new") => num[c] \notin pages
 
-(* Whenever no dw explain is between hold_lock 7 and release_lock 7, the
+(* Whenever no dw explain holds lock 7, the
    record holds exactly the pages the panel lists. *)
 RecordMatchesPanel ==
     (lock7 = NoCall /\ \A c \in Calls : pc[c] \notin {"unlockEarly", "rmRendered", "build", "record"})

@@ -68,7 +68,7 @@ export async function clearPanel(dw: Dw, began: string): Promise<void> {
 }
 
 /** Moves the pages aside and renames the empty index into place. The pages come back when the index cannot be replaced. */
-function emptyPanel(dw: Dw, staged: string): void {
+export function emptyPanel(dw: Dw, staged: string): void {
   const { explain } = dw.paths
   const pages = path.join(explain, 'pages')
   const index = indexFile(dw)

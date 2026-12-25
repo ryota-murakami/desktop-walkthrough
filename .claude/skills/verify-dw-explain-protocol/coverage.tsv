@@ -1,9 +1,19 @@
 # sync	66e13c834df1
-scripts/dw	fn:cmd_explain	214d3a6e84ed5151
-scripts/dw	fn:explain_build	e5ade335f6d420b4
-scripts/dw	fn:record_page	1c8fd3deaa74fb38
-scripts/dw	fn:record_clear	deb19fc1e2df05ef
-scripts/dw	fn:hold_lock	f06f17bbc7c6ad12
-scripts/dw	fn:release_lock	d657b30fe222a762
+packages/dw/src/explain/show.ts	fn:showPage	none
+packages/dw/src/explain/show.ts	fn:publishPage	none
+packages/dw/src/explain/show.ts	fn:placePage	none
+packages/dw/src/explain/show.ts	fn:confirmPage	none
+packages/dw/src/explain/show.ts	fn:waitForReport	none
+packages/dw/src/explain/page.ts	fn:buildPage	none
+packages/dw/src/explain/panel.ts	fn:listPage	none
+packages/dw/src/explain/clear.ts	fn:clearPanel	none
+packages/dw/src/explain/clear.ts	fn:emptyPanel	none
+packages/dw/src/record/page.ts	fn:savePage	none
+packages/dw/src/record/page.ts	fn:stagePage	none
+packages/dw/src/record/page.ts	fn:installPage	none
+packages/dw/src/record/clear.ts	fn:clearRecord	none
+packages/dw/src/record/clear.ts	fn:archivePages	none
+packages/dw/src/record/clear.ts	fn:removeArchived	none
+packages/dw/src/os/lock.ts	fn:holdLock	none
 explainer/page.html	line:type: 'rendered'	049250e0ff870f26
 hud/Explainer.swift	case:case "rendered":	a77665cc4f3d1a73

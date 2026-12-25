@@ -63,7 +63,7 @@ export async function savePage(dw: Dw, page: PageToSave): Promise<boolean> {
     }
     const staged = await stagePage(dw, page)
     if (!staged) return false
-    const saved = publishPage(dw, page, staged)
+    const saved = installPage(dw, page, staged)
     if (saved === 'failed') return false
     // Said once: the next save finds a file that is its owner's alone already
     if (staged.leftBehind) {
@@ -99,7 +99,7 @@ interface StagedPage {
  *
  * All that takes time stands here: a signal still ends the command, with the Record as it was.
  */
-async function stagePage(dw: Dw, page: PageToSave): Promise<StagedPage | undefined> {
+export async function stagePage(dw: Dw, page: PageToSave): Promise<StagedPage | undefined> {
   const { number, record } = page
   const pages = path.join(record, 'pages')
   const file = path.join(pages, `${padded(number)}-${titleSlug(page.title)}.md`)
@@ -188,7 +188,7 @@ async function stagePage(dw: Dw, page: PageToSave): Promise<StagedPage | undefin
  * The files that had its number are set aside first, under hidden names that no list reads, and come back when any step
  * fails. The line is written with the page, so a Stop right after it loses no line.
  */
-function publishPage(
+export function installPage(
   dw: Dw,
   page: PageToSave,
   { file, part, index, earlier, over }: StagedPage,

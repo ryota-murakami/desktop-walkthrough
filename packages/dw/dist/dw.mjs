@@ -320,7 +320,7 @@ function readJson(file) {
 * What LOOK finds at a path, or undefined when nothing can be looked at there: no such entry, a folder that cannot be
 * searched, a link that leads back to itself. The tests of a shell answer false to each of them.
 */
-function found(look) {
+function statOf(look) {
 	try {
 		return look();
 	} catch {
@@ -328,9 +328,9 @@ function found(look) {
 	}
 }
 /** The entry at a path itself, a link too. */
-var entryAt = (file) => found(() => lstatSync(file, { throwIfNoEntry: false }));
+var entryAt = (file) => statOf(() => lstatSync(file, { throwIfNoEntry: false }));
 /** What a path leads to, through links. */
-var targetOf = (file) => found(() => statSync(file, { throwIfNoEntry: false }));
+var targetOf = (file) => statOf(() => statSync(file, { throwIfNoEntry: false }));
 /** Whether something is at the path, a link that points nowhere included. */
 function isThere(file) {
 	return entryAt(file) !== void 0;
@@ -1549,6 +1549,8 @@ function panelPage(entry) {
 function listedPage(panel, number) {
 	return panel?.entries.map(panelPage).find((page) => page?.number === number);
 }
+/** The number an entry of the index is sorted by. */
+var order$1 = (entry) => Number(fieldsOf(entry)["n"] ?? 0);
 /**
 * Lists a page in the index, in place of the entry of its number, and makes CURRENT the page the panel shows.
 *
@@ -1559,7 +1561,7 @@ function listPage(dw, page, current) {
 	if (!Array.isArray(index["pages"])) throw new Error(`${indexFile(dw)} is no index of pages`);
 	const entries = index["pages"].filter((entry) => fieldsOf(entry)["n"] !== page.number);
 	const { number: n, title, section: step, over, asked, selection } = page;
-	const pages = [...entries, {
+	const sorted = [...entries, {
 		n,
 		title,
 		step,
@@ -1567,9 +1569,7 @@ function listPage(dw, page, current) {
 		over,
 		asked,
 		selection
-	}];
-	const order = (entry) => Number(fieldsOf(entry)["n"] ?? 0);
-	const sorted = pages.toSorted((one, other) => order(one) - order(other));
+	}].toSorted((one, other) => order$1(one) - order$1(other));
 	replaceFile(indexFile(dw), `${JSON.stringify({
 		...index,
 		pages: sorted,
@@ -2332,7 +2332,7 @@ async function savePage(dw, page) {
 		if (!sweepRecord(dw, record)) dw.err(`dw: ${pages} holds a page a dw set aside (${asideLeft(record) ?? ""}) that could not be put back under its number: rename it to NN-<title>.md, or dw go cannot take up the Record\n`);
 		const staged = await stagePage(dw, page);
 		if (!staged) return false;
-		const saved = publishPage$1(dw, page, staged);
+		const saved = installPage(dw, page, staged);
 		if (saved === "failed") return false;
 		if (staged.leftBehind) dw.err(`dw: page ${number}: the file it took the place of was a link, or its group or its access control list was not the one a new file gets here: the new file is its owner's alone; set its group, its list or its permissions again if others should read it\n`);
 		rebuildHandbook(dw, record);
@@ -2403,7 +2403,7 @@ async function stagePage(dw, page) {
 * The files that had its number are set aside first, under hidden names that no list reads, and come back when any step
 * fails. The line is written with the page, so a Stop right after it loses no line.
 */
-function publishPage$1(dw, page, { file, part, index, earlier, over }) {
+function installPage(dw, page, { file, part, index, earlier, over }) {
 	const { number, title, record } = page;
 	const pages = path.join(record, "pages");
 	const aside = (at) => path.join(pages, `.${padded(number)}.aside.${process.pid}.${at}`);
@@ -2434,12 +2434,12 @@ function publishPage$1(dw, page, { file, part, index, earlier, over }) {
 var padded = (number) => String(number).padStart(2, "0");
 /** A text as one field of sections.tsv: a tab or a line break in it would break the row. */
 var oneField = (text) => text.replace(/[\t\r\n]/g, " ");
+/** The number a row begins with. */
+var order = (row) => Number(/^[0-9]+/.exec(row)?.[0] ?? 0);
 /** The rows of an index with the row of one page in place of its earlier one, in the order of their numbers. */
 function withRow(rows, number, row) {
 	const others = rows.replace(/\n$/, "").split("\n");
-	const kept = rows === "" ? [] : others.filter((line) => !line.startsWith(`${number}\t`));
-	const order = (line) => Number(/^[0-9]+/.exec(line)?.[0] ?? 0);
-	return [...kept, row].toSorted((one, other) => order(one) - order(other) || (one < other ? -1 : 1)).map((line) => `${line}\n`).join("");
+	return [...rows === "" ? [] : others.filter((line) => !line.startsWith(`${number}\t`)), row].toSorted((one, other) => order(one) - order(other) || (one < other ? -1 : 1)).map((line) => `${line}\n`).join("");
 }
 // src/record/pending.ts
 /**
@@ -3611,13 +3611,14 @@ function sayKeptPages(dw, record) {
 		dw.err(`dw record: a page shown for ${record} is not in it: dw kept it in ${kept}. ${keptPageBack(kept, record)}\n`);
 	}
 }
+/** The names in a folder, in order; none when it cannot be listed. */
+function namesIn(folder) {
+	let names = [];
+	works(() => names = readdirSync(folder));
+	return names.toSorted();
+}
 /** The files beside the kept pages that name their Records. */
 function keptMarks(cleared) {
-	const namesIn = (folder) => {
-		let names = [];
-		works(() => names = readdirSync(folder));
-		return names.toSorted();
-	};
 	return namesIn(cleared).filter((folder) => folder.startsWith("pages-")).flatMap((folder) => namesIn(path.join(cleared, folder)).map((name) => path.join(cleared, folder, name))).filter((file) => /^[0-9][^]*\.md\.record$/.test(path.basename(file)));
 }
 // src/record/command.ts

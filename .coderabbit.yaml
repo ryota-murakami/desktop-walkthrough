@@ -108,9 +108,10 @@ reviews:
         - Flag a command that prints the arguments of another process: they can hold tokens.
         - A new or changed `dw` subcommand needs a case in scripts/dw-check, and SKILL.md or a
           file in references/ must describe it as it now works.
-        - A change to `cmd_explain`, `explain_build`, `record_page`, `record_clear`, `hold_lock`
-          or `release_lock` must pass `.claude/skills/verify-dw-explain-protocol/check.sh`. You
-          cannot run it: ask whether it ran when the pull request does not say so.
+        - A change to a function of packages/dw/src that
+          `.claude/skills/verify-dw-explain-protocol/coverage.tsv` lists must pass
+          `.claude/skills/verify-dw-explain-protocol/check`. You cannot run it: ask whether it ran
+          when the pull request does not say so.
         - scripts/dw-check runs dw's functions against stand-ins. Flag a case that can reach the
           developer's real IDE, real Chrome or real screen, and a case that leaves a process
           running or a file outside its scratch folder.
