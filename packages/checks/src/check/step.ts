@@ -27,6 +27,11 @@ export interface ProgramStep extends Named {
   after?: readonly string[]
   /** The lines of its output to print; all when left out. */
   print?: RegExp
+  /**
+   * Its lines come while it runs, for whoever sits at the screen. Only for a step that runs alone: the lines of another one
+   * would stand between them.
+   */
+  live?: true
   /** The statuses with which the program says that it could not look: neither a failure nor a pass. */
   couldNotLook?: { statuses: readonly number[]; program: string }
 }
