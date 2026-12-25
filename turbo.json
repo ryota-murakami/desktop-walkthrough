@@ -2,6 +2,12 @@
   "$schema": "https://turborepo.com/schema.json",
   "ui": "stream",
   "tasks": {
+    "//#lint": {
+      "cache": false
+    },
+    "//#format:check": {
+      "cache": false
+    },
     "build": {
       "dependsOn": ["^build"],
       "env": ["NODE_ENV"],
@@ -61,6 +67,15 @@
         "$TURBO_ROOT$/packages/debug/dist/**",
         "$TURBO_ROOT$/packages/handout/dist/**"
       ]
+    },
+    "@dw/checks#test": {
+      "cache": false
+    },
+    "@dw/hud#typecheck": {
+      "cache": false
+    },
+    "@dw/hud#test": {
+      "cache": false
     },
     "@dw/codepreview#typecheck": {
       "dependsOn": ["^build"],
