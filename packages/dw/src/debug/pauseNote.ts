@@ -5,7 +5,7 @@ import type { Dw } from '../dw.ts'
 import { contained } from '../exit.ts'
 import { note } from '../note/command.ts'
 import type { WrittenRun } from '../note/steps.ts'
-import { objectOf, readObject, textIn } from '../os/json.ts'
+import { objectOf, readObject, textOf } from '../os/json.ts'
 import { notedPauseText } from './resume.ts'
 import { debugFile } from './state.ts'
 
@@ -49,7 +49,7 @@ export async function showPauseNote(dw: Dw, pause: PauseNote): Promise<{ status:
   return { status, id }
 }
 
-const idOnScreen = (dw: Dw): string => textIn(readObject(path.join(dw.paths.explain, 'note.json'))?.['id'])
+const idOnScreen = (dw: Dw): string => textOf(readObject(path.join(dw.paths.explain, 'note.json'))?.['id'])
 
 /** The place that dw debug layout left for the Note, in the words of dw note's options. */
 function noteStrip(dw: Dw): { anchor: string; width: string } | undefined {

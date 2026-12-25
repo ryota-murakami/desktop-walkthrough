@@ -123,3 +123,21 @@ test('a page that names Claude using Mac outside a hud-only block gets the HUD-w
   // Assert
   expect(problems).toEqual([{ kind: 'warning', line: 1, text: 'Claude using Mac' }])
 })
+
+test('a tab before a would-be closing fence counts four columns: the marker after it stays code', () => {
+  // Arrange
+  const page = '```text\n\t```\n<!-- hud-only -->\n```\n'
+  // Act
+  const { text, problems } = filterMarkdown(page, 'hud')
+  // Assert
+  expect([text, problems]).toEqual([page, []])
+})
+
+test('keep-lines keeps the empty lines at the end of a page whose last line has no line break', () => {
+  // Arrange
+  const page = 'a\n<!-- hud-only -->\nx\n<!-- /hud-only -->'
+  // Act
+  const { text } = filterMarkdown(page, 'handout', { keepLines: true })
+  // Assert: one line for each of the page's four
+  expect(text).toBe('a\n\n\n')
+})

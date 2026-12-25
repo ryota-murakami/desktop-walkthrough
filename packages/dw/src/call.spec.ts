@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
@@ -42,12 +43,12 @@ test('a program that dw starts gets the PATH, the folder and the Vite+ variables
   scratch.placeHud(
     `{ echo "$PATH"; echo "$PWD"; echo "\${VP_NODE_VERSION-unset} \${VP_HOME-unset} \${VP_PATH_INJECTED_TOOLS-unset}"; /usr/bin/env | grep -c DW_CALLER; } > "$1/given"`,
   )
-  const env = { VP_NODE_VERSION: '22.24.0', VP_HOME: undefined, VP_PATH_INJECTED_TOOLS: undefined }
+  const env = { VP_NODE_VERSION: '22.24.0', VP_HOME: undefined, VP_PATH_INJECTED_TOOLS: '' }
   // Act
   const { status } = await scratch.start(['say', '次の手順へ進みます'], { env }).done
   // Assert
   expect(status).toBe(0)
-  expect(scratch.read('given')).toBe(`${scratch.env['PATH']}\n${scratch.folder}\n22.24.0 unset unset\n0\n`)
+  expect(scratch.read('given')).toBe(`${scratch.env['PATH']}\n${scratch.folder}\n22.24.0 unset \n0\n`)
 })
 
 // Value: protects=a file that cannot be written ends no command that can go on, and never a line without a word
@@ -70,6 +71,23 @@ test('dw say shows its line and names the file when the pid of the owner, the jo
   expect(output).toContain('journal.md')
   expect(output).toContain('narration.log')
   expect(output).not.toContain('at ')
+})
+
+// Value: protects=whoever reads a rule through a file knows that it did not arrive
+//   fails_when=an error of standard output passes for a reader that has gone, and dw rules ends with 0
+//   seam=standard output that is open for reading alone, as a full disk cannot be made here
+test('dw rules <name> ends with 3 when its text cannot be written', () => {
+  // Arrange
+  const scratch = makeScratch()
+  const closedForWriting = openSync(scratch.write('output', ''), 'r')
+  // Act
+  const { status } = spawnSync(path.join(scratch.plugin, 'scripts/dw'), ['rules', 'skill'], {
+    env: scratch.env as NodeJS.ProcessEnv,
+    stdio: ['ignore', closedForWriting, 'ignore'],
+  })
+  closeSync(closedForWriting)
+  // Assert
+  expect(status).toBe(3)
 })
 
 test('dw keycast ends with 1 and names its file when the keys cannot be shown', async () => {

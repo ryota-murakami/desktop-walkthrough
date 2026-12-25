@@ -3,65 +3,23 @@ import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { filterMarkdown, type Audience } from '../explain/filter.ts'
-import { isFile, readJson, readText, replaceFile, works } from '../os/files.ts'
-import { objectOf } from '../os/json.ts'
+import { pageHoldsBuild, readPanel } from '../explain/panel.ts'
+import { showPage, type ShownPage } from '../explain/show.ts'
+import { isFile, readText, replaceFile, works } from '../os/files.ts'
 import { underLock } from '../os/lock.ts'
-
-/** A page of the Explainer as one dw explain made it. A correction, or a new count, can use the number again. */
-export interface PageBuild {
-  number: number
-  /** The id of that build */
-  build: string
-}
-
-/** How the page of a Pause came out. */
-export interface ExplainedPause {
-  /** The status of dw explain */
-  status: number
-  /** The page, when dw explain ended with 0 */
-  page: PageBuild | undefined
-}
 
 /**
  * Shows page.md of FOLDER as a page behind the app's window, or in the place of the page that CORRECTS names while it still
  * holds that build.
- *
- * The records lane's `showPage` takes this place once it is here: until then dw explain runs as a program, and which page it
- * made is read out of its line and the page's own data.
  */
-export async function explainPause(
+export function explainPause(
   dw: Dw,
   folder: string,
   title: string,
-  corrects?: PageBuild,
-): Promise<ExplainedPause> {
-  const place = corrects ? ['--page', String(corrects.number)] : ['--back']
-  const { status, stdout } = await dw.run(
-    path.join(dw.paths.plugin, 'scripts/dw'),
-    ['explain', path.join(folder, 'page.md'), '--title', title, ...place],
-    {
-      env: {
-        // The page is dw's own text around the agent's meaning: no name in it is reported
-        dw_wrote_the_text: '1',
-        ...(corrects ? { DW_EXPLAIN_EXPECT_BUILD: corrects.build } : {}),
-      },
-    },
-  )
-  if (!corrects) dw.out(stdout)
-  const [, number] = /^explainer: page ([0-9]+) /m.exec(stdout) ?? []
-  const build = number === undefined ? undefined : buildOf(dw, Number(number))
-  const page = build === undefined ? undefined : { number: Number(number), build }
-  return { status, page: status === 0 ? page : undefined }
-}
-
-/** The id of the build that page N holds now; undefined when it cannot be read. */
-function buildOf(dw: Dw, number: number): string | undefined {
-  const file = path.join(dw.paths.explain, 'pages', `${String(number).padStart(3, '0')}.html`)
-  const [, line = ''] = /<script id="dw-data"[^\n]*\n([^\n]*)/.exec(readText(file) ?? '') ?? []
-  let data: Record<string, unknown> | undefined
-  works(() => (data = objectOf(JSON.parse(line))))
-  const { n, buildId } = data ?? {}
-  return n === number && typeof buildId === 'string' ? buildId : undefined
+  corrects?: ShownPage,
+): Promise<ShownPage> {
+  const place = corrects ? { page: corrects.number, expectedBuild: corrects.build } : { back: true }
+  return showPage(dw, { source: path.join(folder, 'page.md'), title, byDw: true, ...place })
 }
 
 /**
@@ -108,12 +66,11 @@ function formOf(page: string, reader: Audience): string | undefined {
  * is meanwhile, and the HUD also looks at what the reader has chosen since (issues 116, 159). Called once the HUD has
  * acknowledged the page.
  */
-export async function hidePause(dw: Dw, { number, build }: PageBuild): Promise<boolean> {
+export async function hidePause(dw: Dw, { number, build }: ShownPage): Promise<boolean> {
   const { explain } = dw.paths
   const asked = await underLock(dw, path.join(explain, '.dw-lock'), {}, () => {
-    const isCurrent = objectOf(readJson(path.join(explain, 'index.json')))?.['current'] === number
     // Another page, or a newer build of this one, is in front: it stays
-    if (!isCurrent || buildOf(dw, number) !== build) return true
+    if (readPanel(dw)?.current !== number || !pageHoldsBuild(dw, number, build)) return true
     // In one rename, so that the HUD never reads a part of the line
     const request = `hide-pause ${number} ${build}\n`
     if (works(() => replaceFile(path.join(explain, 'visibility-request'), request))) return true

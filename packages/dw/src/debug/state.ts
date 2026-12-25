@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { objectOf, readObject, textIn } from '../os/json.ts'
+import { objectOf, readObject, textOf } from '../os/json.ts'
 
 /*
  * The files in the state folder's debug/ that dw itself reads. packages/debug writes sessions.json, browser.json and
@@ -34,10 +34,10 @@ export function sessionRecords(dw: Dw): ReadonlyMap<string, SessionRecord> {
     const session = objectOf(value)
     if (!session) continue
     records.set(name, {
-      ide: textIn(session['ide']),
-      project: textIn(session['project']),
-      pageUrl: textIn(session['pageUrl']),
-      browserProfile: textIn(session['ideBrowserProfile']),
+      ide: textOf(session['ide']),
+      project: textOf(session['project']),
+      pageUrl: textOf(session['pageUrl']),
+      browserProfile: textOf(session['ideBrowserProfile']),
       isWatched: (session['sessionId'] ?? null) !== null,
     })
   }

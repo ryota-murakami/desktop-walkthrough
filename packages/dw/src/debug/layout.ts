@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { Dw, Frame } from '../dw.ts'
 import { die } from '../exit.ts'
 import { markAction } from '../narration/status.ts'
-import { objectOf, textIn } from '../os/json.ts'
+import { objectOf, textOf } from '../os/json.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { layoutRoom, NotPlaced, placeWindow, primaryDisplay, topOf, type Room } from '../windows/place.ts'
 import { dockRoom } from '../windows/stage.ts'
@@ -93,7 +93,7 @@ function framesOf(json: string): DebugFrames {
   const { browser, ide, line } = objectOf(JSON.parse(json)) ?? {}
   const frames = { browser: frameIn(browser), ide: frameIn(ide) }
   if (!frames.browser || !frames.ide) return die('dw debug layout: packages/debug gave no frames')
-  return { browser: frames.browser, ide: frames.ide, line: textIn(line) }
+  return { browser: frames.browser, ide: frames.ide, line: textOf(line) }
 }
 
 /** A frame as packages/debug writes one: `[x, y, width, height]`. */

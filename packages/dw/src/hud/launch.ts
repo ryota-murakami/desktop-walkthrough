@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from 'node:fs'
+import { closeSync, copyFileSync, mkdirSync, openSync, utimesSync } from 'node:fs'
 import path from 'node:path'
 
 import { match } from 'ts-pattern'
@@ -13,6 +13,7 @@ import {
   readWord,
   remove,
   replaceFile,
+  sameBytes,
   touch,
   works,
 } from '../os/files.ts'
@@ -81,12 +82,6 @@ async function syncMirrorPage(dw: Dw): Promise<void> {
   } finally {
     lock.release()
   }
-}
-
-/** `cmp -s`: whether two files hold the same bytes. The sizes are compared first, as most calls find no difference. */
-export function sameBytes(one: string, other: string): boolean {
-  if (statSync(one).size !== statSync(other, { throwIfNoEntry: false })?.size) return false
-  return readFileSync(one).equals(readFileSync(other))
 }
 
 /**

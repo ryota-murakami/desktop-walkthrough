@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { objectOf, readObject, textIn } from '../os/json.ts'
+import { objectOf, readObject, textOf } from '../os/json.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { isAtPlace, pauseArguments } from './pauseArguments.ts'
 import { resumeSession } from './resume.ts'
@@ -37,10 +37,10 @@ export async function pause(dw: Dw, args: string[], times = WAIT_TIMES): Promise
     return status
   }
   const { name, place, project } = objectOf(JSON.parse(lines)) ?? {}
-  const paused = textIn(name)
-  const reported = textIn(place)
+  const paused = textOf(name)
+  const reported = textOf(place)
   // A place outside the session's project is reported in full already
-  const full = reported.startsWith('/') ? reported : `${textIn(project)}/${reported}`
+  const full = reported.startsWith('/') ? reported : `${textOf(project)}/${reported}`
   const expected = { at, atFull }
   if (!isAtPlace(dw, paused, { place: reported, full }, expected)) return 4
   // A reading card ends any demonstration: the Pause is shown without bringing the IDE to the front

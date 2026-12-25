@@ -2,7 +2,7 @@ import { runCall } from './call.ts'
 import { createDw } from './dw.ts'
 import { works } from './os/files.ts'
 
-/** What scripts/dw keeps of its caller before it starts Node, by the variable each belongs in. '' stands for unset. */
+/** What scripts/dw keeps of its caller before it starts Node, by the variable each belongs in: `=<value>`, or '' for unset. */
 const CALLERS = {
   DW_CALLER_PATH: 'PATH',
   DW_CALLER_NODE_VERSION: 'VP_NODE_VERSION',
@@ -28,7 +28,7 @@ function backToCaller(): Record<string, string | undefined> {
     // Started without scripts/dw: the environment is the caller's already
     if (value === undefined) continue
     if (value === '') delete env[name]
-    else env[name] = value
+    else env[name] = value.replace(/^=/, '')
   }
   return env
 }

@@ -5,14 +5,15 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { contained, die, Exit } from '../exit.ts'
 import { ensureHud } from '../hud/launch.ts'
+import type { ShownPage } from '../explain/show.ts'
 import { runOnFile, runWith, stepperData, tooMuchText, type WrittenRun } from '../note/steps.ts'
 import { isFile, works } from '../os/files.ts'
-import { objectOf, textIn } from '../os/json.ts'
+import { objectOf, textOf } from '../os/json.ts'
 import { journal } from '../record/store.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { isAtPlace, type ExpectedPlace } from './pauseArguments.ts'
 import { showPauseNote } from './pauseNote.ts'
-import { dividePage, explainPause, hidePause, pagesHold, type PageBuild } from './pausePage.ts'
+import { dividePage, explainPause, hidePause, pagesHold } from './pausePage.ts'
 import { dropPicture, takePicture } from './picture.ts'
 import { runDebug } from './program.ts'
 
@@ -141,8 +142,8 @@ function pauseIn(json: string): Pause {
   return {
     n,
     line,
-    file: textIn(file),
-    shownFile: textIn(shownFile),
+    file: textOf(file),
+    shownFile: textOf(shownFile),
     since: typeof since === 'number' ? since : 0,
     holdUntil: typeof holdUntil === 'number' ? holdUntil : undefined,
   }
@@ -182,48 +183,11 @@ function stepOf(dw: Dw, { session, title }: ShowAsk, pause: Pause): PauseStep | 
 
 /** Puts the Pause on its surfaces: the page, then the Note. */
 async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Promise<ShownPause> {
-  // Only the page holds the picture: without a page it would lie in the Record unseen
-  const picture =
-    ask.picture && ask.page ? await takePicture(dw, pause.n, ask.session, ask.window) : undefined
-  const markdown = (step?: PauseStep): Promise<PauseText | undefined> =>
-    writeMarkdown(dw, ask, folder, picture, step)
-  let step = ask.step && ask.note ? stepOf(dw, ask, pause) : undefined
-  let text: PauseText | undefined
-  let page: PageBuild | undefined
-  let status = 0
-  // Until the page holds it, the picture goes with whatever ends the command
-  const forget = dw.onExit(() => dropPicture(dw, picture))
-  try {
-    text = await markdown(step)
-    // The Note's text is known now. A step that the run cannot take is none, and the page does not count it
-    if (text && step && !canTake(dw, step.run, path.join(folder, 'note.md'))) {
-      dw.err('debug show: this Pause is shown without a step (see the line above)\n')
-      step = undefined
-      text = await markdown()
-    }
-    if (!text) return dropped(dw, picture, 1)
-    if (ask.page) {
-      yieldToUser(dw)
-      if (!dividePage(dw, folder)) return dropped(dw, picture, 1)
-      const explained = await contained(async () => {
-        const made = await explainPause(dw, folder, ask.title)
-        page = made.page
-        return made.status
-      }, dw.err)
-      // The user has sent a message or pressed Stop: nothing more is shown, and no Pause is in the journal
-      if (GAVE_WAY.includes(explained)) return dropped(dw, picture, explained)
-      status = explained
-      // A page that was written (the HUD closed, the Record not written) keeps its picture
-      if (status !== 0 && picture !== undefined && !pagesHold(dw, picture)) dropPicture(dw, picture)
-    }
-  } catch (error) {
-    dropPicture(dw, picture)
-    throw error
-  } finally {
-    forget()
-  }
-  if (page && !(await hidePause(dw, page))) status = 1
-  if (!ask.note) return { status }
+  const { status, text, step, page, picture } = await pageOfPause(dw, ask, pause, folder)
+  if (!text || GAVE_WAY.includes(status)) return { status }
+  const hidden = page === undefined || (await hidePause(dw, page))
+  const sofar = hidden ? status : 1
+  if (!ask.note) return { status: sofar }
   if (text.isLong) {
     dw.err(`debug show: the Note is long (${text.bytes} bytes): a Note is a few sentences\n`)
   }
@@ -237,15 +201,67 @@ async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Pro
   })
   if (GAVE_WAY.includes(shown.status)) return shown
   if (shown.status !== 0 && step && page && !holdsStep(dw, step)) {
-    if (await markdown()) await withoutList(dw, ask, folder, page)
+    // The Note could not add the step, and the Record must not count one that the run never got
+    if (await writeMarkdown(dw, ask, folder, { picture })) await correctPage(dw, ask.title, folder, page)
   }
-  return { ...shown, status: status || shown.status }
+  return { ...shown, status: sofar || shown.status }
 }
 
-/** Removes the picture of a page that was never made. */
-function dropped(dw: Dw, picture: string | undefined, status: number): ShownPause {
-  dropPicture(dw, picture)
-  return { status }
+/** The texts of a Pause, and its page. */
+interface PausePage {
+  /** 0 also when no page was asked for */
+  status: number
+  /** Undefined when they could not be written */
+  text?: PauseText
+  /** The step that the page lists and the Note will be */
+  step?: PauseStep
+  /** The page once the HUD has drawn it without a problem */
+  page?: ShownPage
+  /** The file name of the picture that the page holds */
+  picture?: string
+}
+
+/** Writes the page's and the Note's Markdown, with a picture of the browser, and shows the page. */
+async function pageOfPause(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Promise<PausePage> {
+  // Only the page holds the picture: without a page it would lie in the Record unseen
+  const picture =
+    ask.picture && ask.page ? await takePicture(dw, pause.n, ask.session, ask.window) : undefined
+  // The gate or a failure can end this before the page is written. One that was written keeps its picture
+  const dropUnheld = (): void => {
+    if (picture !== undefined && !pagesHold(dw, picture)) dropPicture(dw, picture)
+  }
+  const forget = dw.onExit(dropUnheld)
+  try {
+    const markdown = (of?: PauseStep): Promise<PauseText | undefined> =>
+      writeMarkdown(dw, ask, folder, { picture, step: of })
+    let step = ask.step && ask.note ? stepOf(dw, ask, pause) : undefined
+    let text = await markdown(step)
+    // The Note's text is known now. A step that the run cannot take is none, and the page does not count it
+    if (text && step && !canTake(dw, step.run, path.join(folder, 'note.md'))) {
+      dw.err('debug show: this Pause is shown without a step (see the line above)\n')
+      step = undefined
+      text = await markdown()
+    }
+    if (!text) return { status: 1 }
+    const made = { text, ...(step && { step }) }
+    if (!ask.page) return { status: 0, ...made }
+    yieldToUser(dw)
+    if (!dividePage(dw, folder)) return { status: 1 }
+    let page: ShownPage | undefined
+    const status = await contained(async () => {
+      page = await explainPause(dw, folder, ask.title)
+      return page.status
+    }, dw.err)
+    return {
+      status,
+      ...made,
+      ...(picture !== undefined && { picture }),
+      ...(status === 0 && page && { page }),
+    }
+  } finally {
+    forget()
+    dropUnheld()
+  }
 }
 
 /** What packages/debug says of the text that it wrote. */
@@ -260,8 +276,7 @@ async function writeMarkdown(
   dw: Dw,
   { title, meaning }: ShowAsk,
   folder: string,
-  picture: string | undefined,
-  step: PauseStep | undefined,
+  { picture, step }: { picture?: string | undefined; step?: PauseStep | undefined } = {},
 ): Promise<PauseText | undefined> {
   const steps = path.join(folder, 'steps.json')
   if (step) writeFileSync(steps, `${JSON.stringify(step.run)}\n`)
@@ -296,15 +311,16 @@ function holdsStep(dw: Dw, { key }: PauseStep): boolean {
 }
 
 /**
- * Shows the page of the Pause again without its list of steps: the Note could not add the step, and the Record must not
- * count one that the run never got.
+ * Shows the page of the Pause again as FOLDER has it now, without its list of steps.
  *
  * Only while the page still holds this Pause (issue 116). The correction leaves the panel as it is: another page may be in
  * front by now.
  */
-async function withoutList(dw: Dw, { title }: ShowAsk, folder: string, page: PageBuild): Promise<void> {
+async function correctPage(dw: Dw, title: string, folder: string, page: ShownPage): Promise<void> {
   if (!dividePage(dw, folder)) return
-  const status = await contained(async () => (await explainPause(dw, folder, title, page)).status, dw.err)
+  const quiet = { ...dw, out: (): void => {} }
+  const correct = async (): Promise<number> => (await explainPause(quiet, folder, title, page)).status
+  const status = await contained(correct, dw.err)
   if (status !== 0) return
   dw.err(
     "debug show: the Pause's step could not be added (see above): its page is shown again without the step list\n",

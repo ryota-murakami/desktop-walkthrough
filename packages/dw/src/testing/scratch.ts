@@ -95,6 +95,9 @@ export class Scratch {
       // Without it scripts/dw would ask the version manager of whoever runs the tests
       VP_NODE_VERSION: process.env['VP_NODE_VERSION'],
     }
+    // No test reaches the network: one that needs an answer puts its own stand-in there
+    this.program('curl', 'exit 22')
+    this.program('gh', 'exit 1')
   }
 
   /** The path of a file of the state folder. */
@@ -337,6 +340,7 @@ rm -f "$1/hud.pid"
     // A test may have locked a file as macOS does (chflags uchg): the folder could not go
     spawnSync('/usr/bin/chflags', ['-R', 'nouchg', this.folder], { stdio: 'ignore' })
     this.#endPlacedHuds()
+    // What a program of the test writes while its folder goes is removed at the next try
     rmSync(this.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }

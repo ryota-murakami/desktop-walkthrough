@@ -2,7 +2,7 @@ import { isatty } from 'node:tty'
 
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
-import { readInputLine } from '../os/input.ts'
+import { readInputLine } from '../os/stdin.ts'
 import { journal } from '../record/store.ts'
 import { gate } from '../session/gate.ts'
 import { browserIn, browserRuns } from './browser.ts'

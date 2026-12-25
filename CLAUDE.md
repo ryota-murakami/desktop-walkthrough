@@ -89,7 +89,7 @@ claude plugin validate . && claude plugin test .   # Claude Code plugin validati
 scripts/plugin-check                               # A merge's way to the installed plugin, with real Claude Code sessions in a scratch home (no sign-in)
 scripts/qa-vm run HEAD -- scripts/hud-preview-check  # A check that needs a screen, in the VM (up, status, down, rm: scripts/qa-vm -h)
 scripts/plugin-update                              # After a merge: bring main's new version into Claude Code's folder
-.claude/skills/verify-dw-explain-protocol/check.sh # TLA+ protocol verification for dw explain acks
+.claude/skills/verify-dw-explain-protocol/check    # TLA+ protocol verification for dw explain acks
 scripts/skill-eval.mjs run after . --out <dir>     # Ask a headless Claude the manual's questions (run on the old manual too, then `compare`)
 scripts/dw-bench --runs 10                         # The commands' share of a walkthrough's waits on the real HUD (VM or CI only), against issue 80's limits
 scripts/hud-typing-bench --check                   # How long a key takes to show in the Mirror's Input box on the real HUD (VM or CI only); --tree <checkout> measures another version
@@ -109,7 +109,7 @@ Run screen-dependent GUI suites (`scripts/hud-acting-check --no-screen`, `script
 - **`HUD.usableFrame(of:)`**: sole reader of `screen.visibleFrame` across `hud/*.swift` (enforced by `scripts/check` and CI).
 - **`*Rules.swift` sync**: any new `hud/*Rules.swift` added to `scripts/hud-unit` must also be added to both `*Rules.swift` lists in `scripts/dw-check`.
 - **The HUD builds for macOS 26 and draws for this Mac**: `hud_build` and the Handout renderer's build pass `-target arm64-apple-macos26.0`, and `scripts/check` and CI type-check `hud/*.swift` and `handout/*.swift` for it. Use macOS 26 APIs such as `NSGlassEffectView` directly. Draw for Dark Mode with Reduce motion and Increase contrast off; only `packages/handout` follows its readers' settings. The step "only this Mac: macOS 26 and Dark Mode only" of `scripts/check` fails on `#available(`, `#unavailable(`, `isOperatingSystemAtLeast` or a lookup of `NSGlassEffectView` by name, and on a read of Light Mode (with `NSApp.appearance = nil` and a `color-scheme` that names light, in CSS or a `<meta>`), Reduce motion or Increase contrast, comments included.
-- **TLA+ explain protocol**: changes to `scripts/dw` (`cmd_explain`, `explain_build`, `record_page`, `record_clear`, `hold_lock`, `release_lock`), `explainer/page.html` (`type: 'rendered'`), or `hud/Explainer.swift` (`case "rendered":`) must pass `.claude/skills/verify-dw-explain-protocol/check.sh` with `0 STALE`.
+- **TLA+ explain protocol**: changes to the functions of `packages/dw/src` that `.claude/skills/verify-dw-explain-protocol/coverage.tsv` lists, `explainer/page.html` (`type: 'rendered'`), or `hud/Explainer.swift` (`case "rendered":`) must pass `.claude/skills/verify-dw-explain-protocol/check` with `0 STALE`.
 - **Sections of `scripts/dw-check` and `scripts/handout-check`**: every case stands in a section (`if section "<heading>"; then … fi`), and a section uses no file, variable or function of another one: they run at the same time ("The sections of dw-check" in [docs/development/loop.md](docs/development/loop.md)).
 - **Unique test IDs**: take a new one from `scripts/hud-cases --free <letter> <suite>`; keep `U`/`V` IDs unique in `hud-tests/unit/` and `W` IDs unique per suite in `hud-tests/acting/` and `hud-tests/preview/`.
 
