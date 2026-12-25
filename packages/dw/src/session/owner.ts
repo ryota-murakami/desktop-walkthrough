@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { Exit } from '../exit.ts'
-import { firstLine, isFile } from '../os/files.ts'
+import { firstLine, isFile, writes } from '../os/files.ts'
 import { holdLock } from '../os/lock.ts'
 import { isAlive } from '../os/process.ts'
 
@@ -128,7 +128,7 @@ export async function noteOwner(dw: Dw): Promise<void> {
     quiet: true,
   })
   if (!lock) return
-  if (isMine()) writeFileSync(file, pid)
+  if (isMine()) writes(file, dw.err, () => writeFileSync(file, pid))
   lock.release()
 }
 

@@ -249,7 +249,10 @@ function turnFiles(folder: string, tag: string): string[] {
     const [, first, part] = /^([0-9]+-[0-9]+)(?:-([0-9]+))?$/.exec(turn) ?? []
     return first === undefined ? [turn, 0] : [first, Number(part ?? 0)]
   }
-  return readdirSync(folder)
+  // Another session's dw go can have moved the log into its Record since: there is then nothing to read here
+  let names: string[] = []
+  works(() => (names = readdirSync(folder)))
+  return names
     .filter((name) => name.startsWith(`turn-${tag}-`) && name.endsWith('.tsv'))
     .toSorted()
     .toSorted((one, other) => {

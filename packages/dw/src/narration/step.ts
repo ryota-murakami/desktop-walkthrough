@@ -13,8 +13,8 @@ import {
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { contained } from '../exit.ts'
-import { isFile, isFolder, plainOrAbsent, remove, works } from '../os/files.ts'
+import { contained, die } from '../exit.ts'
+import { isFile, isFolder, plainOrAbsent, remove, works, writes } from '../os/files.ts'
 import { holdLock } from '../os/lock.ts'
 import { journalWritable, recordDir } from '../record/store.ts'
 import { stopGate } from '../session/stop.ts'
@@ -52,8 +52,10 @@ export async function step(dw: Dw, args: string[]): Promise<number> {
     return 1
   }
   const { bridge, explain } = dw.paths
-  mkdirSync(bridge, { recursive: true })
-  mkdirSync(explain, { recursive: true })
+  for (const folder of [bridge, explain]) {
+    if (!works(() => mkdirSync(folder, { recursive: true })))
+      die(`the section was not changed (${folder} could not be made)`)
+  }
   // The lock of dw start and dw end: neither clears the flow or changes the owner between the two files
   const lifecycle = await holdLock(dw, path.join(bridge, 'bridge.lock'), { wait: 0 })
   if (!lifecycle) return 1
@@ -161,7 +163,8 @@ async function writeSection(dw: Dw, { name, flow }: Section): Promise<number> {
   }
   const record = recordDir(dw)
   if (record !== undefined && journalWritable(dw, record)) {
-    works(() => appendFileSync(path.join(record, 'journal.md'), `\n## ${name}\n\n`))
+    const file = path.join(record, 'journal.md')
+    writes(file, dw.err, () => appendFileSync(file, `\n## ${name}\n\n`))
   }
   if (flow !== '' && !works(() => renameSync(staged('new-flow'), flowFile))) {
     drop()
