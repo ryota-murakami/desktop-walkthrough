@@ -123,3 +123,12 @@ test('a page that names Claude using Mac outside a hud-only block gets the HUD-w
   // Assert
   expect(problems).toEqual([{ kind: 'warning', line: 1, text: 'Claude using Mac' }])
 })
+
+test('a tab before a would-be closing fence counts four columns: the marker after it stays code', () => {
+  // Arrange
+  const page = '```text\n\t```\n<!-- hud-only -->\n```\n'
+  // Act
+  const { text, problems } = filterMarkdown(page, 'hud')
+  // Assert
+  expect([text, problems]).toEqual([page, []])
+})
