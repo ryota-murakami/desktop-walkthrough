@@ -1,8 +1,10 @@
-import { filesUnder, readIn } from '../lib/files.ts'
+import { filesUnder, textOf } from '../lib/files.ts'
 import { DW_SOURCES } from './dwSources.ts'
 
 /** The lines `dw` writes on the Status bar: one that no command writes any more is a row that says nothing. */
 const TEMPLATES = ['starting', 'narration', 'chatQuestion']
+
+const isPage = (file: string): boolean => /\.(?:html|tsx?|jsx?)$/.test(file) && !file.includes('.spec.')
 
 /** The surface each page of explainer/ is; the Explainer when it is not here. */
 const PAGES: Record<string, string> = { 'explainer/note.html': 'note', 'explainer/code.html': 'preview' }
@@ -16,7 +18,7 @@ const PAGES: Record<string, string> = { 'explainer/note.html': 'note', 'explaine
  * pages).
  */
 export function navigationSources(root: string): string[] {
-  const rules = readIn(root, 'hud/NavigationRules.swift') ?? ''
+  const rules = textOf(root, 'hud/NavigationRules.swift')
   const row = (surface: string, id: string): string[] => {
     const rows = rules.split(`case .${surface}:`)[1]?.split('case .')[0] ?? ''
     return rows.includes(`.init("${id}"`) ? [] : [`${surface} Navigation row missing for ${id}`]
@@ -31,18 +33,19 @@ export function navigationSources(root: string): string[] {
     ),
   ]
   // The Answers area draws data-state={current.state}: its values are the schema's
-  const states = /state:\s*z\.enum\(\[([^\]]+)\]\)/.exec(
-    readIn(root, 'packages/protocol/src/index.ts') ?? '',
-  )?.[1]
+  const states = /state:\s*z\.enum\(\[([^\]]+)\]\)/.exec(textOf(root, 'packages/protocol/src/index.ts'))?.[1]
   if (states === undefined) problems.push('Missing Answer states')
   for (const [, id] of (states ?? '').matchAll(/'(\w+)'/g)) {
     problems.push(...row('mirror', id === 'empty' ? 'emptyAnswer' : id!))
   }
-  const pages = (folder: string): string[] =>
-    filesUnder(root, folder, (file) => /\.(?:html|tsx?|jsx?)$/.test(file) && !file.includes('.spec.'))
+  const pages = (folder: string): string[] => {
+    const files = filesUnder(root, folder, isPage)
+    if (files.length === 0) problems.push(`${folder}/ holds no page: no data-state was read there`)
+    return files
+  }
   for (const file of [...pages('explainer'), ...pages('packages/mirror/src')]) {
     const surface = file.startsWith('explainer/') ? (PAGES[file] ?? 'explainer') : 'mirror'
-    for (const [, id] of (readIn(root, file) ?? '').matchAll(
+    for (const [, id] of textOf(root, file).matchAll(
       /(?:data-state|dataset\.state)\s*=\s*["']([^"']+)["']/g,
     )) {
       problems.push(...row(surface, id!))

@@ -399,6 +399,31 @@ test('scripts/check names a lookup and a test of a fixed path in packages/dw, an
   expect(fixedTools(unread)).toEqual(['packages/dw/src/cli.ts must read scripts/tools'])
 })
 
+// Value: protects=pull request 312's review: the bench runs dw's own programs from scripts/tools, and stays under the rule
+//   since its code left scripts/dw-bench (issue 309); the other checks of packages/checks are CI's and may look around
+//   fails_when=the bench looks a program up, or tests a path of scripts/tools to pick another way, and the step passes: it
+//   then measures another jq or claude than the walkthrough runs
+//   why_new=the tree above holds the bench's code in scripts/dw-bench
+test('scripts/check names a lookup and a test of a fixed path in the sources of scripts/dw-bench, and none in another check', () => {
+  // Arrange
+  const bench = 'packages/checks/src/bench/bench.ts'
+  const root = repository({
+    ...TOOLS,
+    [bench]: [
+      'for (const program of [tools.JQ_BIN, tools.CLAUDE_BIN]) if (!isProgram(program)) notRun(program)',
+      "const claude = isProgram(tools.CLAUDE_BIN) ? tools.CLAUDE_BIN : onPath('claude')",
+      "spawnSync('/bin/sh', ['-c', 'command -v jq'])",
+    ],
+    'packages/checks/src/check/machine.ts': ["spawnSync('/bin/sh', ['-c', 'command -v swiftc'])"],
+  })
+  // Act and assert
+  expect(fixedTools(root)).toEqual([
+    `${bench}:3:spawnSync('/bin/sh', ['-c', 'command -v jq'])`,
+    `${bench}:2:const claude = isProgram(tools.CLAUDE_BIN) ? tools.CLAUDE_BIN : onPath('claude')`,
+    TOOLS_RULE,
+  ])
+})
+
 // Value: protects=issue 80: the built-in display is the only target
 //   fails_when=a file of hud/ goes through all screens and the step passes; no_claim=the place of any one surface
 //   why_new=nothing ran this step on a broken tree

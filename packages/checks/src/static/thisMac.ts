@@ -1,14 +1,17 @@
 /** The checks that hold the plugin to the one Mac it runs on (issue 80; references/this-mac.md). */
-import { existsSync, lstatSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
-import { filesIn, isTest, type Line, lineAsFound, lineAt, linesOf, readIn } from '../lib/files.ts'
+import { filesOf, isTest, type Line, lineAsFound, lineAt, linesOf, readIn, textOf } from '../lib/files.ts'
 import { trackedFiles } from '../lib/git.ts'
 import { isShellFile } from './shell.ts'
 import { codeLines, sourceWithImports, withoutShellComment } from './source.ts'
 
 /** The programs that run others from the paths of scripts/tools: the file each one begins with. */
 const LAUNCHERS = ['scripts/dw', 'packages/dw/src/cli.ts', 'scripts/dw-bench']
+
+/** The sources of scripts/dw-bench, which measures dw with dw's own programs. */
+const BENCH = 'packages/checks/src/bench'
 
 /** A lookup, in code: these words, or env run by its path. */
 const LOOKUP = /(?:^|[^A-Za-z0-9_])(?:command\s+-[vV]|type\s+-[pP])(?:\s|$)|\/usr\/bin\/env\b/
@@ -17,10 +20,10 @@ const LOOKUP = /(?:^|[^A-Za-z0-9_])(?:command\s+-[vV]|type\s+-[pP])(?:\s|$)|\/us
  * Finds code that looks a program up, or that tests a fixed path to pick another way.
  *
  * Why: a program runs from its path in scripts/tools, also when a GUI app strips the PATH of the shell; `need`, `dw go`
- * and `dw doctor` stop at a missing path and name it. Read are scripts/dw, scripts/dw-bench, hooks/, hud/, handout/,
- * explainer/ and packages/<name>/src, but not the tests, a package.json (CI's Ubuntu jobs have no swiftc) and
- * packages/checks, which runs in CI and in the VM with their own programs. A line of prose that names such a lookup in a
- * comment is none.
+ * and `dw doctor` stop at a missing path and name it. Read are scripts/dw, hooks/, hud/, handout/, explainer/,
+ * packages/<name>/src, and of packages/checks, which runs in CI and in the VM with their own programs, the bench alone:
+ * scripts/dw-bench and packages/checks/src/bench. Not the tests, and no package.json (CI's Ubuntu jobs have no swiftc). A
+ * line of prose that names such a lookup in a comment is none.
  */
 export function fixedTools(root: string): string[] {
   for (const file of LAUNCHERS) {
@@ -31,13 +34,14 @@ export function fixedTools(root: string): string[] {
       : sourceWithImports(root, file).includes('scripts/tools')
     if (!reads) return [`${file} must read scripts/tools`]
   }
-  const listed = trackedFiles(root, [
+  const listed = sourcesIn(root, [
     'scripts/dw',
     'scripts/dw-bench',
     'hooks',
     'hud',
     'handout',
     'explainer',
+    BENCH,
     ...packageSources(root, ['checks']),
   ])
   if (typeof listed === 'string') return linesOf(listed)
@@ -49,9 +53,7 @@ export function fixedTools(root: string): string[] {
       LOOKUP.test(code[at]!) ? [{ file, number: at + 1, text: line }] : [],
     )
   })
-  const names = [...(readIn(root, 'scripts/tools') ?? '').matchAll(/^([A-Z_]*_BIN)=/gm)].map(
-    ([, name]) => name,
-  )
+  const names = [...textOf(root, 'scripts/tools').matchAll(/^([A-Z_]*_BIN)=/gm)].map(([, name]) => name)
   readEach(root, files, found, (file, text) => pathTests(file, text, names.join('|')))
   if (found.length === 0) return []
   return [
@@ -60,7 +62,7 @@ export function fixedTools(root: string): string[] {
   ]
 }
 
-/** The lines of scripts/dw, scripts/dw-bench and packages/dw that test a path of scripts/tools. */
+/** The lines of scripts/dw, scripts/dw-bench, packages/dw and the bench that test a path of scripts/tools. */
 function pathTests(file: string, text: string, names: string): Line[] {
   if (names === '') return []
   const lines = linesOf(text)
@@ -69,7 +71,7 @@ function pathTests(file: string, text: string, names: string): Line[] {
       shellTestsPath(withoutShellComment(line), names) ? [{ file, number: at + 1, text: line }] : [],
     )
   }
-  if (!file.startsWith('packages/dw/src/')) return []
+  if (!file.startsWith('packages/dw/src/') && !file.startsWith(`${BENCH}/`)) return []
   // A question about the file at dw.tools.<NAME>. A function that is given the path (doctor's list) asks about any program
   const asked = new RegExp(
     `\\b(?:existsSync|(?:access|stat|lstat|readlink|realpath)Sync|is[A-Z]\\w*)\\(\\s*(?:\\w+\\.)*tools(?:\\.|\\[['"])(?:${names})\\b`,
@@ -105,8 +107,8 @@ function shellTestsPath(code: string, names: string): boolean {
 
 /** Finds a read of any screen but the main one: the built-in display is the only target. */
 export function oneDisplay(root: string): string[] {
-  const found = filesIn(root, 'hud', '.swift').flatMap((file) =>
-    linesOf(readIn(root, file) ?? '').flatMap((text, at) =>
+  const found = filesOf(root, 'hud', '.swift').flatMap((file) =>
+    linesOf(textOf(root, file)).flatMap((text, at) =>
       text.includes('NSScreen.screens') ? [lineAsFound({ file, number: at + 1, text })] : [],
     ),
   )
@@ -130,7 +132,7 @@ const SETTINGS = [
  * machines, so it keeps its readers' settings), packages/checks (it draws nothing) and the tests (issue 186).
  */
 export function macos26DarkModeOnly(root: string): string[] {
-  const listed = trackedFiles(root, [
+  const listed = sourcesIn(root, [
     'scripts/dw',
     'hooks',
     'hud',
@@ -168,6 +170,12 @@ export function macos26DarkModeOnly(root: string): string[] {
   ]
 }
 
+/** The files git tracks there, or why they cannot be read: also when there is none, as a check would pass over nothing. */
+function sourcesIn(root: string, places: readonly string[]): string[] | string {
+  const listed = trackedFiles(root, places)
+  return listed.length > 0 ? listed : `git tracks no file under ${places.join(', ')}: nothing was read`
+}
+
 /** `packages/<name>/src` of each package but those left out. */
 function packageSources(root: string, leftOut: readonly string[]): string[] {
   const packages = path.join(root, 'packages')
@@ -188,10 +196,13 @@ function readEach(
   find: (file: string, text: string) => Line[],
 ): void {
   for (const file of files) {
-    if (!lstatSync(path.join(root, file), { throwIfNoEntry: false })) continue
-    const text = readIn(root, file)
-    const unread = `${file}: cannot be read`
+    let text: string | undefined
+    try {
+      text = readIn(root, file)
+    } catch (error) {
+      const unread = String((error as Error).message)
+      if (!found.includes(unread)) found.push(unread)
+    }
     if (text !== undefined) found.push(...find(file, text).map(lineAsFound))
-    else if (!found.includes(unread)) found.push(unread)
   }
 }
