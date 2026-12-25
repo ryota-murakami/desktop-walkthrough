@@ -20,9 +20,15 @@ let bridge: string
 let onInitialize: (() => void) | undefined
 let onTool: ((name: string) => void) | undefined
 
-// Exercise the real dispatcher and a bundle built from this source, even when dist is being rebuilt.
+// Exercise the real dispatcher and bundles built from these sources, even when dist is being rebuilt.
 beforeAll(async () => {
   fs.symlinkSync(path.resolve(import.meta.dirname, '../../../scripts'), path.join(plugin, 'scripts'))
+  // scripts/dw runs dw debug out of the bundle of packages/dw
+  await build({
+    root: path.resolve(import.meta.dirname, '../../dw'),
+    logLevel: 'silent',
+    build: { outDir: path.join(plugin, 'packages/dw/dist'), emptyOutDir: true },
+  })
   await build({
     configFile: false,
     logLevel: 'silent',
@@ -72,7 +78,7 @@ afterEach(async () => {
   scratch.remove()
 })
 
-/** Run the shell and Node code with a scratch HUD, project, IDE and browser cache. */
+/** Run dw debug with a scratch HUD, project, IDE and browser cache. */
 function debug(...args: string[]): Promise<number | null> {
   return run(dw, ['debug', ...args])
 }

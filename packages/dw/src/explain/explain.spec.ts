@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
@@ -531,12 +531,8 @@ test('dw marks a page as in front or behind and a Note as a step, a kept answer 
   scratch.record()
   scratch.write('timing/walkthrough', 'd1ad5422')
   const file = page(scratch, 'page.md', '# 題\n')
-  drawPages(scratch)
-  const timer = setInterval(() => {
-    const { buildId } = existsSync(scratch.at('explain/pages/001.html')) ? htmlData(scratch, 1) : {}
-    if (typeof buildId === 'string') scratch.write(`timing/pages/${buildId}`, '')
-    showNotes(scratch)
-  }, 20)
+  drawPages(scratch, { marksTimes: true })
+  const timer = setInterval(() => showNotes(scratch), 20)
   onTestFinished(() => clearInterval(timer))
   const LOCAL = 'https://github.com/acme/shop/blob/main/a.ts'
   const forms = [
@@ -823,5 +819,62 @@ test.skipIf(process.env['DW_IMPL'] === 'bash')(
       `dw: nothing changed: the explainer's index (${scratch.at('explain/index.json')}) cannot be read.`,
     )
     expect(scratch.read('explain/pages/001.md')).toBe(shown)
+  },
+)
+
+// Value: protects=a page that is shown and recorded although a file of dw's own beside it cannot be written or removed
+//   fails_when=dw explain ends halfway, with the panel's Markdown replaced and the page in neither place, and so does every
+//   page after it
+test.each(['note.json', '.recording'])(
+  'dw explain shows and records its page when a folder has the place of explain/%s',
+  async (name) => {
+    // Arrange
+    const scratch = makePageScratch()
+    drawPages(scratch)
+    const record = scratch.record()
+    scratch.write(`explain/${name}/file`, '')
+    // Act
+    const { status, stdout } = await scratch.dw('explain', page(scratch, 'page.md', '# 題\n'))
+    // Assert
+    expect(status).toBe(0)
+    expect(stdout).toContain('explainer: page 1 shown (題;')
+    expect(namesIn(path.join(record, 'pages'))).toContain('01-題.md')
+  },
+)
+
+// Value: protects=no page with replacement characters in the panel, and the page before stays
+//   fails_when=a source in another encoding is shown as if it were UTF-8
+test('dw explain refuses a source that is not UTF-8 and changes nothing', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  const source = path.join(scratch.folder, 'sjis.md')
+  writeFileSync(source, Buffer.from([0x23, 0x20, 0x92, 0x8d, 0x95, 0xb6, 0x0a]))
+  // Act
+  const { status, output } = await scratch.dw('explain', source)
+  // Assert
+  expect(status).toBe(1)
+  expect(output).toContain('nothing changed')
+  expect(scratch.read('explain/index.json')).toBeUndefined()
+})
+
+// Value: protects=a page asked for while the panel is emptied is the first page of the empty panel
+//   fails_when=it ends because the folder of the pages has gone; no_claim=the bash dw, which ended there
+//   seam=the test holds the explainer's lock and takes the folder away, as dw explain --clear does
+test.skipIf(process.env['DW_IMPL'] === 'bash')(
+  'a dw explain that waited for a dw explain --clear shows its page',
+  async () => {
+    // Arrange
+    const scratch = makePageScratch()
+    drawPages(scratch)
+    const release = scratch.hold('explain/.dw-lock')
+    const showing = scratch.start(['explain', page(scratch, 'page.md', '# 題\n')])
+    await eventually(() => existsSync(scratch.at('explain/pages')))
+    // Act
+    rmSync(scratch.at('explain/pages'), { recursive: true })
+    release()
+    const { status, stdout } = await showing.done
+    // Assert
+    expect(status).toBe(0)
+    expect(stdout).toContain('explainer: page 1 shown (題;')
   },
 )

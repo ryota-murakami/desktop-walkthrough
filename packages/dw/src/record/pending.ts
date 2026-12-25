@@ -15,6 +15,7 @@ import {
   remove,
   sameBytes,
   works,
+  writes,
   writtenAt,
 } from '../os/files.ts'
 import { textOf } from '../os/json.ts'
@@ -41,9 +42,10 @@ export const pendingFile = (dw: Dw): string => path.join(dw.paths.explain, '.rec
 /** Whether a dw explain that was ended left its mark, or a save after dw end kept it. */
 export const isPending = (dw: Dw): boolean => isFile(pendingFile(dw))
 
-/** Writes the mark of a page. */
+/** Writes the mark of a page. One that cannot be written is said, and the page goes on. */
 export function markPending(dw: Dw, { number, build, record }: PendingMark): void {
-  writeFileSync(pendingFile(dw), `${number}\n${build}\n${record}\n`)
+  const file = pendingFile(dw)
+  writes(file, dw.err, () => writeFileSync(file, `${number}\n${build}\n${record}\n`))
 }
 
 /** Takes the mark away. */

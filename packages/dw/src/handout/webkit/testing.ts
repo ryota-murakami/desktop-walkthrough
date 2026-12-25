@@ -72,8 +72,6 @@ export function makeRendererScratch(): Scratch {
   })
   scratch.env['DW_HANDOUT_PAGE_LIMIT_MS'] = String(pageLimitMs())
   keepScratchFolders(scratch)
-  // The renderer is there: an export that wants to build one fails
-  scratch.program('swiftc', 'exit 1')
   return scratch
 }
 

@@ -4794,7 +4794,7 @@ STEP
       return ;;
   esac
   # A stub child shares scripts/tools but has no way to touch a real HUD.
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   local -x DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2
   local wait_for_press=(scripts/dw wait-user --read read --then)
   case "$action" in
@@ -5305,7 +5305,7 @@ step_file_kept_with_its_card() {
   echo first > "$next/bridge/watch.gen"
   printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" > "$DW_HOME/received"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   printf '# 次\n\n本文\n' > "$next/next.txt"
   # Arrange: the card is armed with the file, and its wait ends with no answer; the file goes; the step is armed again
   DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then note "$next/next.txt" \
@@ -5347,7 +5347,7 @@ step_file_kept_with_its_newline() {
   echo first > "$next/bridge/watch.gen"
   printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" > "$DW_HOME/received"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   source="$next/next.txt"$'\n'
   printf '# 次\n\n本文\n' > "$source"
   # Arrange: the card is armed with the file, and its wait ends with no answer; the file goes; the step is armed again
@@ -5586,7 +5586,7 @@ step_after_killed_wait() {
   echo first > "$next/bridge/watch.gen"
   printf '%s\n' '#!/bin/bash' 'echo "$$" > "$DW_HOME/step"' '/bin/sleep 10' 'touch "$DW_HOME/published"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   then_step_words "$next"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then "${then_words[@]}" >"$next/out" 2>&1 &
   waiter=$!
@@ -5742,7 +5742,7 @@ while (1) {
 }
 STEP
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
   for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
@@ -5816,7 +5816,7 @@ step_with_the_clock_set_back() {
   printf '%s\n' '#!/usr/bin/perl' '$SIG{TERM} = "IGNORE";' 'open(my $f, ">", "$ENV{DW_HOME}/step") or die $!;' \
     'print $f "$$\n"; close $f;' 'select(undef, undef, undef, 0.05) while 1;' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   PERL5LIB="$scratch/clock-back" PERL5OPT=-MDwCheckClockBack DW_HOME="$next" DW_SKILL_DIR="$next" \
     scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
@@ -5876,7 +5876,7 @@ step_with_a_limited_command() {
     "code_limited 30 perl -e '\$SIG{TERM} = \"IGNORE\"; open(my \$f, \">\", \$ARGV[0]) or die; print \$f \"\$\$\\n\"; close \$f; select(undef, undef, undef, 0.05) while 1;' \"\$DW_HOME/command\"" \
     > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
   for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
@@ -5941,7 +5941,7 @@ step_with_a_timed_out_command() {
   printf '%s\n' '#!/bin/bash' 'source "$DW_HOME/code_limited.sh"' "code_limited 1 /bin/bash -c '$command'" \
     'echo "$?" > "$DW_HOME/limited"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
   for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done

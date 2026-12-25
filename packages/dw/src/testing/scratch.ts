@@ -41,6 +41,8 @@ export interface StartOptions {
   /** Over the environment of the scratch folder; undefined takes a variable away. */
   env?: Record<string, string | undefined>
   input?: string
+  /** Its standard input is this file, as a heredoc is one, or stays open without a word (`open`). `input` counts for nothing */
+  inputFrom?: 'open' | { file: string }
   cwd?: string
   /** It leads a process group of its own, as a prepared step does: the test ends the group with `-pid`. */
   ownGroup?: boolean
@@ -99,6 +101,8 @@ export class Scratch {
     // No test reaches the network: one that needs an answer puts its own stand-in there
     this.program('curl', 'exit 22')
     this.program('gh', 'exit 1')
+    // Nor builds the real HUD, which would then show on the screen of whoever runs the tests: `placeHud` gives a stand-in
+    this.program('swiftc', 'exit 1')
   }
 
   /** The path of a file of the state folder. */
@@ -284,24 +288,28 @@ rm -f "$1/hud.pid"
   start(args: readonly string[], options: StartOptions = {}): Running {
     const env = { ...this.env, ...options.env } as NodeJS.ProcessEnv
     for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name]
+    const { inputFrom } = options
+    const file = typeof inputFrom === 'object' ? openSync(inputFrom.file, constants.O_RDONLY) : undefined
     const child = spawn(path.join(this.plugin, 'scripts/dw'), args, {
       env,
       cwd: options.cwd ?? this.folder,
       detached: options.ownGroup ?? false,
+      stdio: [file ?? 'pipe', 'pipe', 'pipe'],
     })
+    if (file !== undefined) closeSync(file)
     let stdout = ''
     let stderr = ''
     let output = ''
-    child.stdout.setEncoding('utf8').on('data', (text: string) => {
+    child.stdout!.setEncoding('utf8').on('data', (text: string) => {
       stdout += text
       output += text
     })
-    child.stderr.setEncoding('utf8').on('data', (text: string) => {
+    child.stderr!.setEncoding('utf8').on('data', (text: string) => {
       stderr += text
       output += text
     })
-    child.stdin.on('error', () => {})
-    child.stdin.end(options.input ?? '')
+    child.stdin?.on('error', () => {})
+    if (inputFrom !== 'open') child.stdin?.end(options.input ?? '')
     const done = new Promise<Outcome>((resolve, reject) => {
       child.on('error', reject)
       child.on('close', (code, signal) => resolve({ status: statusOf(code, signal), stdout, stderr, output }))
@@ -353,10 +361,10 @@ export function makeScratch(): Scratch {
   return scratch
 }
 
-/** Waits until LOOK gives something other than undefined or false, 5 s at most. For what a `dw` beside the test does. */
+/** Waits until LOOK gives something other than undefined or false, 15 s at most (a Mac under load). For what a `dw` beside the test does. */
 export async function eventually<Found>(
   look: () => Found | undefined | false,
-  limitMs = 5000,
+  limitMs = 15_000,
 ): Promise<Found> {
   const end = Date.now() + limitMs
   while (true) {

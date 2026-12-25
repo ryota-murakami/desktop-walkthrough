@@ -62,8 +62,6 @@ export function makeHandoutScratch(): Scratch {
   chmodSync(path.join(scratch.plugin, 'scripts/dw'), 0o755)
   for (const { name, text } of STAND_IN_LIBRARIES) scratch.write(`explain/vendor/${name}`, text)
   keepScratchFolders(scratch)
-  // Nothing of this Mac is built
-  scratch.program('swiftc', 'exit 1')
   placeRenderer(scratch)
   return scratch
 }

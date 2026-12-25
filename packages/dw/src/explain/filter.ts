@@ -167,7 +167,9 @@ export function filterMarkdown(
 /** The first level-1 heading that an audience reads, '' when there is none or the markers do not pair. */
 export function firstHeading(source: string, audience: Audience): string {
   const { text } = filterMarkdown(source, audience)
-  return /^# +(.*)$/m.exec(text)?.[1] ?? ''
+  // By its line breaks alone: a U+2028 or a lone carriage return stands inside a line
+  const heading = text.split('\n').find((line) => /^# +/.test(line)) ?? ''
+  return heading.replace(/^# +/, '').replace(/\r$/, '')
 }
 
 /**

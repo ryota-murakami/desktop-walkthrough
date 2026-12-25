@@ -11,6 +11,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
 
@@ -19,6 +20,7 @@ import { expect, onTestFinished, test } from 'vitest'
 import { holdLock } from '../os/lock.ts'
 import { makePageScratch, namesIn, said, savePageAgain, twoPageRecord } from '../testing/panel.ts'
 import type { Running, Scratch } from '../testing/scratch.ts'
+import { rebuildHandbook } from './handbook.ts'
 import { recordReady } from './names.ts'
 import { savePage, type PageToSave } from './page.ts'
 import { parseSections, recordedTitle } from './sections.ts'
@@ -959,3 +961,46 @@ test('an earlier file with a name near the length limit is replaced too', async 
   expect(status).toBe(0)
   expect(namesIn(pages)).toEqual(['01-新しい題.md', '02-二枚目.md', 'sections.tsv'])
 })
+
+// Value: protects=the handbook of a Record when the disk is full or a page cannot be read: the one before stays whole
+//   fails_when=the file is emptied before the new text is safe, or a page drops out of it without a word
+//   seam=a folder has the name the new text is staged under, as a disk without room refuses it
+test.each([
+  ['the new text has no place on the disk', (record: string) => blockStaging(record)],
+  ['a page cannot be read', (record: string) => chmodSync(path.join(record, 'pages/01-一枚目.md'), 0o000)],
+])('the handbook stays as it was, and that is said, when %s', (_why, breaks) => {
+  // Arrange
+  const scratch = makePageScratch()
+  const record = twoPageRecord(scratch)
+  const handbook = scratch.writeAt(path.join(record, 'handbook.md'), '# 前のハンドブック\n')
+  breaks(record)
+  const { dw, printed } = scratch.call()
+  // Act
+  rebuildHandbook(dw, record)
+  // Assert
+  expect(readFileSync(handbook, 'utf8')).toBe('# 前のハンドブック\n')
+  expect(printed()).toContain(`${handbook} could not be rebuilt`)
+})
+
+function blockStaging(record: string): void {
+  mkdirSync(path.join(record, `.handbook.md.${process.pid}/taken`), { recursive: true })
+}
+
+// Value: protects=the section names of a Record's other pages, whatever bytes someone's editor left in them
+//   fails_when=saving one page rewrites the rows of the others through a text; no_claim=the bash dw, which refused the save
+test.skipIf(process.env['DW_IMPL'] === 'bash')(
+  'a save keeps the bytes of the other rows of sections.tsv that are no UTF-8',
+  async () => {
+    // Arrange
+    const scratch = makePageScratch()
+    const record = twoPageRecord(scratch)
+    const sections = path.join(record, 'pages/sections.tsv')
+    const row = Buffer.from([0x31, 0x09, 0x8b, 0x4c, 0xe9, 0x0a])
+    writeFileSync(sections, Buffer.concat([row, Buffer.from('2\t\n')]))
+    // Act
+    const { status } = await savePageAgain(scratch, 2, '# 二枚目\n\n直した本文\n', { section: '注文' })
+    // Assert
+    expect(status).toBe(0)
+    expect(readFileSync(sections)).toEqual(Buffer.concat([row, Buffer.from('2\t注文\n')]))
+  },
+)
