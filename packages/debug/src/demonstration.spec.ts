@@ -17,7 +17,6 @@ let scratch: Scratch
 let ide: StandIn
 let state: DebugState
 let bridge: string
-let onInitialize: (() => void) | undefined
 let onTool: ((name: string) => void) | undefined
 
 // Exercise the real dispatcher and bundles built from these sources, even when dist is being rebuilt.
@@ -61,13 +60,11 @@ beforeEach(async () => {
   fs.writeFileSync(path.join(bridge, 'owner'), 'owner')
   fs.writeFileSync(path.join(bridge, 'watch.gen'), 'walkthrough')
   fs.writeFileSync(path.join(bridge, 'state.json'), '{"sessionId":"owner","turnId":"turn","busy":true}')
-  onInitialize = undefined
   onTool = undefined
   ide = await startStandInIde({
     sceneFile: scratch.sceneFile,
     requestsFile: scratch.requestsFile,
     toolsFile: TOOLS_FILE,
-    onInitialize: () => onInitialize?.(),
     onTool: (name) => onTool?.(name),
   })
   approve('original')
@@ -80,13 +77,8 @@ afterEach(async () => {
 
 /** Run dw debug with a scratch HUD, project, IDE and browser cache. */
 function debug(...args: string[]): Promise<number | null> {
-  return run(dw, ['debug', ...args])
-}
-
-/** Run a dispatcher command or the focus step with the same approved demonstration. */
-function run(command: string, args: string[]): Promise<number | null> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawn(dw, ['debug', ...args], {
       env: {
         DW_SKILL_DIR: plugin,
         PATH: process.env['PATH'],
@@ -104,42 +96,6 @@ function run(command: string, args: string[]): Promise<number | null> {
     child.on('close', resolve)
   })
 }
-
-// Value: protects=the user's keyboard if the IDE takes time to initialize (#93)
-//   fails_when=dw moves focus over MCP or Accessibility after the original demonstration ends
-//   seam=the IDE interrupts dw before answering initialize and the fallback records any attempt
-test.each([
-  ['Stop', 130],
-  ['replacement approval', 75],
-] as const)(
-  '%s while the IDE connects prevents both ways of moving focus to the Project tool window',
-  async (reason, expected) => {
-    // Arrange
-    fs.mkdirSync(path.join(scratch.dir, '.idea'))
-    onInitialize = () => {
-      if (reason === 'Stop') fs.writeFileSync(path.join(bridge, 'stop'), 'on')
-      else approve('replacement')
-    }
-
-    // Act. Source dw up to its dispatcher, just as scripts/dw-check does.
-    const status = await run('/bin/bash', [
-      '-c',
-      `sed '/^case "\${1:-}" in$/,$d' "$DW_SKILL_DIR/scripts/dw" > "$DW_HOME/dwlib" || exit 1
-     source "$DW_HOME/dwlib"
-     DW_DISPATCHED=1
-     DW_DEMONSTRATION=$(cat "$BRIDGE/demonstration")
-     CODE_IDE=com.jetbrains.PhpStorm CODE_FILE="$DW_HOME/app.php" CODE_PID=1 CODE_TITLE=project
-     record_fallback() { touch "$DW_HOME/fallback"; }
-     code_focus_out record_fallback`,
-    ])
-
-    // Assert
-    expect(scratch.requests().some((request) => request['method'] === 'initialize')).toBe(true)
-    expect(scratch.requests().some((request) => request['tool'] === 'invoke_ide_action')).toBe(false)
-    expect(fs.existsSync(path.join(scratch.dir, 'fallback'))).toBe(false)
-    expect(status).toBe(expected)
-  },
-)
 
 // Value: protects=Stop between an IDE read and the launch of the Debug browser (#93)
 //   fails_when=the IDE starts Chrome, dw loses the exit code or leaves its configuration and breakpoints

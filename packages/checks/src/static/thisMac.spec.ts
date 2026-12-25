@@ -191,6 +191,7 @@ const TOOLS: Record<string, readonly string[]> = {
     'PHPSTORM_BIN=/usr/local/bin/phpstorm',
     'AGENT_DESKTOP_BIN=/opt/tools/agent-desktop',
     'CLAUDE_BIN=/opt/tools/claude',
+    'NODE_BIN=/opt/tools/node',
   ],
   'scripts/dw': [
     '#!/bin/bash',
@@ -201,6 +202,8 @@ const TOOLS: Record<string, readonly string[]> = {
     'pgrep -f "$PHPSTORM_BIN" > /dev/null || echo "PhpStorm is not running"',
     'real=$(readlink -f "$AGENT_DESKTOP_BIN")',
     '[ -n "$JQ_BIN" ] || exit 2',
+    // The launcher's own look at Node, which ends the call
+    '[[ -f $NODE_BIN && -x $NODE_BIN ]] || { echo "dw: missing $NODE_BIN (NODE_BIN in scripts/tools)" >&2; exit 3; }',
   ],
   'scripts/dw-bench': [
     '#!/bin/bash',
@@ -246,10 +249,10 @@ const TOOLS: Record<string, readonly string[]> = {
 }
 
 const TOOLS_RULE =
-  'Run each program from its path in scripts/tools: never look one up, and test none to pick another way (need, dw go and dw doctor name a missing path)'
+  'Run each program from its path in scripts/tools: never look one up, and test none to pick another way (scripts/dw, dw go and dw doctor name a missing path)'
 
 // Value: protects=issue 80: a program runs from its path in scripts/tools: no product code looks one up, and none tests such
-//   a path to pick another way (dw go, dw doctor and need name a missing one)
+//   a path to pick another way (scripts/dw, dw go and dw doctor name a missing one)
 //   fails_when=a lookup put back as code passes, behind a # or // that opens no comment or a closed block comment too, in a
 //   file named in Japanese, with a quote or with a space at its end (issue 189); a test of a fixed path passes, wherever its
 //   command starts, bash's -a too; a launcher that reads no scripts/tools, a tree git cannot list or a file nobody can read
@@ -309,6 +312,8 @@ test('scripts/check passes a tree whose comments, tests, workspace tasks, option
     'case "$ide" in (zed)[ -x "$JQ_BIN" ] && echo zed ;; esac',
     // bash's -a, which asks whether a file exists
     '[[ -a "$JQ_BIN" ]] && echo there',
+    // Node too, but for the one line that ends the call
+    '[[ -x $NODE_BIN ]] || NODE_BIN=/usr/bin/node',
     'if [ ! -a "$GH_BIN" ]; then exit 1; fi',
     'test -a "$PHPSTORM_BIN" || exit 1',
   ]
@@ -330,17 +335,17 @@ test('scripts/check passes a tree whose comments, tests, workspace tasks, option
     'hud/表示"例.swift:1:let found = shell("command -v jq")',
     "packages/mirror/src/after.ts:1:/* the lookup */ run('command -v jq')",
     "packages/mirror/src/terminal.ts:6:const which = 'command -v node'",
-    'scripts/dw:9:jq_path=$(command -v jq)',
-    'scripts/dw:10:echo $# ; command -v jq',
-    'scripts/dw:11:echo ${#x} ; command -v jq',
-    'scripts/dw:12:curl https://a.example/b#c; command -v jq',
-    'scripts/dw:13:command -V jq',
-    'scripts/dw:14:gh_path=$(type -P gh)',
+    'scripts/dw:10:jq_path=$(command -v jq)',
+    'scripts/dw:11:echo $# ; command -v jq',
+    'scripts/dw:12:echo ${#x} ; command -v jq',
+    'scripts/dw:13:curl https://a.example/b#c; command -v jq',
+    'scripts/dw:14:command -V jq',
+    'scripts/dw:15:gh_path=$(type -P gh)',
     'scripts/dw-bench:4:command -v claude > /dev/null || exit 2',
     TOOLS_RULE,
   ])
   expect(fixedTools(tested)).toEqual([
-    ...tests.map((line, at) => `scripts/dw:${at + 9}:${line}`),
+    ...tests.map((line, at) => `scripts/dw:${at + 10}:${line}`),
     'scripts/dw-bench:4:[ -x "$CLAUDE_BIN" ] || exit 3',
     TOOLS_RULE,
   ])

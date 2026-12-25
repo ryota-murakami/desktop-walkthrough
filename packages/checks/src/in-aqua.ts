@@ -9,7 +9,7 @@ import { complain, writeAll } from './gui/print.ts'
 const USAGE = `in-aqua — run a command in the screen session (Aqua) of the user who is logged in, from a shell outside it.
 
 Why it exists: a shell that no window stands behind (an agent's, one over ssh) has the launchd session Background, and
-programs that need the screen refuse or fail there. Five cases of scripts/dw-check --strict failed in every such shell,
+programs that need the screen refuse or fail there. Five checks of dw failed in every such shell,
 on a tree without a fault too (issue 264). launchd starts a job of the session Aqua from any shell of the same user.
 
 It gives the command the way to the screen, not the leave to use it: a check that puts a HUD on the screen still runs in

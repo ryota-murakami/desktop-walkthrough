@@ -318,7 +318,7 @@ extension ActingCheck {
         //   why_new=nothing told dw where the bar was;
         //   seam=the file as the HUD writes it on its refresh; the drag is the window's origin set;
         //   no_claim=a drag by the real pointer, a bar on a display that is not the primary one (the VM has one display,
-        //   so primary is always true here), and what dw does with the file (scripts/dw-check)
+        //   so primary is always true here), and what dw does with the file (packages/dw)
         // W37. Act: the file the HUD keeps for dw, once the bar is in the layout
         reach { (self.layoutFile?["top"] as? Int) != nil }
         let file = layoutFile ?? [:]

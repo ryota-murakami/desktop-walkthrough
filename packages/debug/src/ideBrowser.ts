@@ -67,7 +67,7 @@ export function namesProfile(command: string, profileDir: string): boolean {
  * The real machine. Only the `--user-data-dir` flag of one process is looked at, and no argument of
  * any process is printed.
  *
- * @param cachesRoot - Where the IDEs keep their caches (the tests and `dw-check` name a scratch folder).
+ * @param cachesRoot - Where the IDEs keep their caches (the tests name a scratch folder).
  * @example
  * await closeLeftoverIdeBrowser(profileName, { host: realHost() })
  */
@@ -168,7 +168,7 @@ export async function closeLeftoverIdeBrowser(
  * Every folder named `name` among the debug profiles of one IDE (`<IDE><version>/JavaScriptDebugger/chrome-profiles/<id>/`,
  * of every version of that IDE): never another JetBrains product's, whose Chrome of the same name may be
  * one the user debugs in. Caches under a folder that is no product's (an IDE whose caches were moved)
- * may be this IDE's, and are looked through too. `debug_ide_browser` in `scripts/dw` finds a session's
+ * may be this IDE's, and are looked through too. `chromeOfIde` (packages/dw/src/debug/browser.ts) finds a session's
  * Chrome by the same rule.
  */
 function profileDirs({ name, ide }: { name: string; ide: IdeName }, cachesRoot: string): string[] {

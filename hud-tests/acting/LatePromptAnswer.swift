@@ -24,7 +24,7 @@ extension ActingCheck {
     /// Open a card from `ask.json`, press one of its two answers with the card's own button, and read
     /// what the press appended to the inbox.
     ///
-    /// @param json - The card's `ask.json`, as `cmd_ask` in scripts/dw writes it.
+    /// @param json - The card's `ask.json`, as `openCard` (packages/dw/src/ask/card.ts) writes it.
     /// @param id - The card's id, the same as in `json`.
     /// @param second - True to press the second answer, false to press the first.
     /// @returns Whether the card came up with both answers enabled, and the inbox lines the press appended.
@@ -77,7 +77,7 @@ extension ActingCheck {
         //   one, reach it as the plain message;
         //   fails_when=answerAsk keeps the plain message for 中断, passes the wrong answer or read flag to
         //   lateAnswerMessage, or a card without "read" inherits the flag of the reading card before it;
-        //   seam=ask.json written as cmd_ask writes it, the card's own buttons pressed, inbox.jsonl read back;
+        //   seam=ask.json written as dw ask writes it, the card's own buttons pressed, inbox.jsonl read back;
         //   no_claim=how the agent reads the line (no bridge runs here); the words of each case (U268 to U270)
         report.test("W86", "with no dw waiting, 中断 on a reading card reaches the inbox with the pause hint and other presses with the plain message") { expect in
             // Arrange: no dw process waits for the answer
@@ -105,7 +105,7 @@ extension ActingCheck {
         //   reaches the inbox, as before the hint;
         //   fails_when=answerAsk appends the late message while a waiter lives, or stops writing ask-answer.<id>;
         //   seam=ask-waiter holds this process's own pid and the card, and kill(pid, 0) finds the pid alive;
-        //   no_claim=the waiting dw process's reply to 中断 (scripts/dw-check holds its ⏸ line)
+        //   no_claim=the waiting dw process's reply to 中断 (packages/dw holds its ⏸ line)
         report.test("W87", "with dw waiting, 中断 on a reading card goes to ask-answer.<id> and nothing reaches the inbox") { expect in
             // Arrange: this process stands in for the dw process that waits for this card
             waitAsThisProcess(for: "late-4")
@@ -123,8 +123,8 @@ extension ActingCheck {
             expect.equal(answer, "late-4 no", "ask-answer.late-4 after 中断 with dw waiting")
         }
 
-        // Value: protects=issue 65: a reading card that dw withdraws (ask.json removed, as cmd_focus_chat or a stop in
-        //   cmd_ask does) leaves no read flag behind: the second answer of the card without "read" that comes next,
+        // Value: protects=issue 65: a reading card that dw withdraws (ask.json removed, as dw focus-chat or a stop in
+        //   dw ask does) leaves no read flag behind: the second answer of the card without "read" that comes next,
         //   pressed with no dw waiting, reaches the inbox as the plain message;
         //   fails_when=updateAsk never takes the card for a reading card, or keeps askIsReadingCard when ask.json goes away;
         //   why_new=W86 answers every card it opens, so answerAsk clears the flag before the next card arrives;
@@ -161,8 +161,8 @@ extension ActingCheck {
         //   card before it, or its call goes back to a cast that reads the number 1 as true;
         //   why_new=W86 and W88 clear the flag by a press or by removing ask.json before the next card arrives, and
         //   U272 holds the rule for 1 but not its call in updateAsk;
-        //   seam=ask.json rewritten in place as a second cmd_ask would, the card's own buttons pressed, inbox.jsonl read back;
-        //   no_claim=a writer that emits a number (cmd_ask writes true or no key at all)
+        //   seam=ask.json rewritten in place as a second dw ask would, the card's own buttons pressed, inbox.jsonl read back;
+        //   no_claim=a writer that emits a number (dw ask writes true or no key at all)
         report.test("W89", "a reading card replaced in place by a card whose read is the number 1 leaves no pause hint on that card's late second answer") { expect in
             // Arrange: no dw process waits; a reading card opens and stays until the next card overwrites ask.json
             try? FileManager.default.removeItem(atPath: askWaiterPath)
@@ -182,7 +182,7 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 68: a press on a Prompt card that dw has replaced since the HUD last read ask.json (a second
-        //   cmd_ask, its dw process waiting) reaches the inbox as a late answer to the card pressed, leaves the new card's
+        //   dw ask, its process waiting) reaches the inbox as a late answer to the card pressed, leaves the new card's
         //   ask.json in place and writes no answer file; the new card then comes up, and a press on it reaches the waiting dw;
         //   the pending press the bar shows follows the inbox after the first press and ask-answer.<id> after the second;
         //   a press right after the new card opened, as the rest of a double click, is no answer to it;

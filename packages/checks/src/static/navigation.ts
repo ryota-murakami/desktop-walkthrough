@@ -1,5 +1,5 @@
 import { filesUnder, textOf } from '../lib/files.ts'
-import { DW_SOURCES } from './dwSources.ts'
+import { statusLinesOfDw } from './dwSources.ts'
 
 /** The lines `dw` writes on the Status bar: one that no command writes any more is a row that says nothing. */
 const TEMPLATES = ['starting', 'narration', 'chatQuestion']
@@ -23,10 +23,10 @@ export function navigationSources(root: string): string[] {
     const rows = rules.split(`case .${surface}:`)[1]?.split('case .')[0] ?? ''
     return rows.includes(`.init("${id}"`) ? [] : [`${surface} Navigation row missing for ${id}`]
   }
-  const written = DW_SOURCES.map((source) => source.statusLines(root))
-  const templates = new Set(written.flatMap((lines) => lines.templates))
+  const written = statusLinesOfDw(root)
+  const templates = new Set(written.templates)
   const problems = [
-    ...written.flatMap((lines) => lines.problems),
+    ...written.problems,
     ...[...templates].flatMap((template) => row('bar', template)),
     ...TEMPLATES.filter((template) => !templates.has(template)).map(
       (template) => `Missing status template ${template}`,

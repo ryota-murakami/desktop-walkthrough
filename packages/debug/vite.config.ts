@@ -5,7 +5,7 @@ const nodeBuiltins = new Set([...builtinModules, ...builtinModules.map((mod) => 
 
 /**
  * Single-file Node ESM bundle for `dw debug`.
- * Committed under `dist/debug.mjs` so `scripts/dw` needs only `node`, not `node_modules`.
+ * Committed under `dist/debug.mjs` so `dw` needs only `node`, not `node_modules`.
  */
 export default defineConfig({
   build: {

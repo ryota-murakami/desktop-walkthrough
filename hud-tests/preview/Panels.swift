@@ -659,7 +659,7 @@ extension PreviewCheck {
         //   a click whose launcher answers false opens the browser, or says nothing; or the warning for rows that do not
         //   match is lost, or stands in place of the notice of an editor that did not start;
         //   why_new=W48 clicks the link while no editor runs and no row names a file, so its click can only open the browser;
-        //   U482 hands CodeLink.localFile its rows as text and dw-check reads the rows dw writes, so no case read
+        //   U482 hands CodeLink.localFile its rows as text and packages/dw reads the rows dw writes, so no case read
         //   worktrees.tsv through the HUD's own lookup;
         //   seam=CodePreviews.runningApps lists PhpStorm alone, with no icon, and CodePreviews.startEditor, Explainer.open
         //   and NotePopup.openLink keep what they were given (hold); every click is preceded by previews.mouseDown(), which
@@ -676,7 +676,7 @@ extension PreviewCheck {
         //   no_claim=that an editor starts or that PhpStorm is installed, a click of the real pointer (P20 of
         //   scripts/hud-preview-pointer-check clicks a code link of a page and of a Note with it), and the link a
         //   switch of the setting clears while the pointer stays on it (W10 holds that the previews close); that dw
-        //   writes the tables of a Note or a page (scripts/dw-check holds them) and what an editor button of a pinned
+        //   writes the tables of a Note or a page (packages/dw holds them) and what an editor button of a pinned
         //   preview opens (W62, W65); for the act of the worktree's file, that dw writes such rows of worktrees.tsv (the act
         //   writes both tables itself: W74 clicks through dw's own);
         //   detail=a click on a code link, in an Explainer page and in a Note, starts the first editor of the link's
@@ -1293,14 +1293,14 @@ extension PreviewCheck {
             (() => {
               const wrap = document.createElement('div');
               wrap.className = 'table-wrap';
-              wrap.id = 'dw-check-table';
+              wrap.id = 'check-table';
               wrap.innerHTML = '<table><thead><tr><th>行</th><th>名前</th></tr></thead><tbody><tr><td>105</td><td>\(identifier)</td></tr></tbody></table>';
               document.getElementById('content').appendChild(wrap);
               return '';
             })()
             """)
             let inPage = pageAnswer(measure).split(separator: ",").compactMap { Int($0) }
-            _ = pageAnswer("(document.getElementById('dw-check-table') || { remove() {} }).remove(), ''")
+            _ = pageAnswer("(document.getElementById('check-table') || { remove() {} }).remove(), ''")
             // Act: the table in a Note
             let shown = showNote("table-note", markdown: "| 行 | 名前 |\n| --- | --- |\n| 105 | \(identifier) |\n")
             let rendered = shown && reach(within: 5) { !self.noteAnswer(measure).isEmpty }

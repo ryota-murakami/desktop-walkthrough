@@ -304,7 +304,7 @@ func codeLinkTests(_ report: TestReport) {
     //   why_new=U482 has one row, and no folder there moves; before, a row was a folder's name alone; U503 is given both answers;
     //   seam=none; git's own files are written by hand, as `git worktree add`, `git commit`, `git switch` and `git pack-refs`
     //   leave them (W74 of the preview check reads folders that git made);
-    //   no_claim=which rows dw writes, and in which order (scripts/dw-check)
+    //   no_claim=which rows dw writes, and in which order (packages/dw)
     report.test("U502", "a worktree gives a link's file while it has the branch or the commit its row names, and the next row or the clone does once it has moved on") { expect in
         // Arrange: a clone on main, a worktree on the branch task and one with no branch; every folder has its own a.swift
         let files = FileManager.default
@@ -462,7 +462,7 @@ func codeLinkTests(_ report: TestReport) {
     //   why_new=W62's Notes give a pair for their only link, so no case had a table without the link (a Note linking its
     //   app's code and a --local dependency), and a row of a checkout, which has a third field, is read by the same function;
     //   seam=none;
-    //   no_claim=what dw writes (scripts/dw-check) and a press on a preview (W62); files of a temporary folder stand in
+    //   no_claim=what dw writes (packages/dw) and a press on a preview (W62); files of a temporary folder stand in
     //   for the cache;
     //   detail=the `--local` file of the Note or page a link was read from (`explain/code/local/<origin>.tsv`) before
     //   the last one given (`local.tsv`) and before the clone, also in a folder whose name holds a tab, and only an
@@ -514,7 +514,7 @@ func codeLinkTests(_ report: TestReport) {
     //   repository or ref with a character GitHub does not allow);
     //   fails_when=parseCodeLink takes a link the list refuses (a preview for a path outside the repository) or
     //   reads other parts than dw does (the preview then finds no entry for a file dw kept);
-    //   no_claim=that dw and the page read the list the same way (scripts/dw-check and packages/codepreview read
+    //   no_claim=that dw and the page read the list the same way (packages/dw and packages/codepreview read
     //   the same file); what GitHub itself accepts as a link;
     //   detail=a row of `links.tsv` and the HUD's reader disagree: decide which is right, and hold `dw`'s and the
     //   page's reader to the same answer
@@ -566,9 +566,9 @@ func codeLinkTests(_ report: TestReport) {
     }
 
     // Value: protects=a link finds the file dw kept: the key is the repository in lower case, the ref and the
-    //   decoded path, as scripts/dw writes it in explain/code/index.json;
+    //   decoded path, as dw writes it in explain/code/index.json;
     //   fails_when=the key keeps the link's case or its percent-escapes, so a kept file shows "not read yet";
-    //   no_claim=that dw writes this key (dw-check A1 and A9 read the index dw wrote)
+    //   no_claim=that dw writes this key (the tests of packages/dw read the index dw wrote)
     report.test("U28", "a file is looked up by its repository in lower case, its commit and its decoded path") { expect in
         // Arrange
         let hrefs = ["\(base)/pages/%5Bid%5D.tsx#L1-L3", "https://github.com/Acme/Shop/blob/v5.9.0/lib/Parser.php#L41-L58"]
@@ -631,7 +631,7 @@ func codeEntryTests(_ report: TestReport) {
     //   four digits and ".txt" shows the "could not be read" notice;
     //   fails_when=the name from the index is joined to the folder as it is, so an index edited by whoever can
     //   write the state folder makes a preview show settings.json or any other file;
-    //   no_claim=who can write the state folder (it is mode 0700, checked by dw-check A10)
+    //   no_claim=who can write the state folder (it is mode 0700, checked by packages/dw)
     report.test("U31", "a kept file's name that is not four digits and .txt is never read") { expect in
         // Arrange
         let prefix = "acme/shop@0123456789abcdef0123456789abcdef01234567:src/"

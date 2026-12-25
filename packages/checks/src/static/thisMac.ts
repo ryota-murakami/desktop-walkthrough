@@ -13,14 +13,18 @@ const LAUNCHERS = ['scripts/dw', 'packages/dw/src/cli.ts', 'scripts/dw-bench']
 /** The sources of scripts/dw-bench, which measures dw with dw's own programs. */
 const BENCH = 'packages/checks/src/bench'
 
+/** The one test of a path: scripts/dw ends the call and names the Node that is not there. */
+const NO_NODE =
+  '[[ -f $NODE_BIN && -x $NODE_BIN ]] || { echo "dw: missing $NODE_BIN (NODE_BIN in scripts/tools)" >&2; exit 3; }'
+
 /** A lookup, in code: these words, or env run by its path. */
 const LOOKUP = /(?:^|[^A-Za-z0-9_])(?:command\s+-[vV]|type\s+-[pP])(?:\s|$)|\/usr\/bin\/env\b/
 
 /**
  * Finds code that looks a program up, or that tests a fixed path to pick another way.
  *
- * Why: a program runs from its path in scripts/tools, also when a GUI app strips the PATH of the shell; `need`, `dw go`
- * and `dw doctor` stop at a missing path and name it. Read are scripts/dw, hooks/, hud/, handout/, explainer/,
+ * Why: a program runs from its path in scripts/tools, also when a GUI app strips the PATH of the shell; `scripts/dw`,
+ * `dw go` and `dw doctor` stop at a missing path and name it. Read are scripts/dw, hooks/, hud/, handout/, explainer/,
  * packages/<name>/src, and of packages/checks, which runs in CI and in the VM with their own programs, the bench alone:
  * scripts/dw-bench and packages/checks/src/bench. Not the tests, and no package.json (CI's Ubuntu jobs have no swiftc). A
  * line of prose that names such a lookup in a comment is none.
@@ -58,7 +62,7 @@ export function fixedTools(root: string): string[] {
   if (found.length === 0) return []
   return [
     ...found,
-    'Run each program from its path in scripts/tools: never look one up, and test none to pick another way (need, dw go and dw doctor name a missing path)',
+    'Run each program from its path in scripts/tools: never look one up, and test none to pick another way (scripts/dw, dw go and dw doctor name a missing path)',
   ]
 }
 
@@ -68,7 +72,9 @@ function pathTests(file: string, text: string, names: string): Line[] {
   const lines = linesOf(text)
   if (isShellFile(text)) {
     return lines.flatMap((line, at) =>
-      shellTestsPath(withoutShellComment(line), names) ? [{ file, number: at + 1, text: line }] : [],
+      line !== NO_NODE && shellTestsPath(withoutShellComment(line), names)
+        ? [{ file, number: at + 1, text: line }]
+        : [],
     )
   }
   if (!file.startsWith('packages/dw/src/') && !file.startsWith(`${BENCH}/`)) return []

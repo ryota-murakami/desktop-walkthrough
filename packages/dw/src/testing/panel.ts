@@ -114,7 +114,7 @@ export function htmlData(scratch: Scratch, number: number): Record<string, unkno
   return JSON.parse(lines[at + 1] ?? '{}') as Record<string, unknown>
 }
 
-/** The panel's index; no page while there is none or it cannot be read: the bash dw writes its first one in place. */
+/** The panel's index; no page while there is none or it cannot be read. */
 function readIndex(scratch: Scratch): { current: number; pages: Record<string, unknown>[] } {
   try {
     return JSON.parse(scratch.read('explain/index.json') ?? '') as {

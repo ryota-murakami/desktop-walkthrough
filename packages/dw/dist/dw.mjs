@@ -488,8 +488,8 @@ var LOOK_MS$2 = 15;
 * Holds the lock file while the caller changes what it guards; undefined, with the reason said, when it is not had.
 *
 * Why: two `dw` calls at the same time would take the same page number, delete each other's page or race on one file.
-* It is the lock that the bash `dw` takes with `flock`, so both kinds of `dw` and `perl` wait for each other. No child
-* inherits it: a program that `dw` starts never keeps it. Called by every command that changes a file others read.
+* It is the lock of `flock`, which an older version of this plugin takes too. No child inherits it: a program that `dw`
+* starts never keeps it. Called by every command that changes a file others read.
 */
 async function holdLock(dw, file, options = {}) {
 	const say = (reason) => {
@@ -531,7 +531,7 @@ async function underLock(dw, file, options, work) {
 		lock.release();
 	}
 }
-/** Whole seconds, or 10 for anything else, as the bash `dw` reads `DW_LOCK_WAIT`. */
+/** Whole seconds: `DW_LOCK_WAIT` stands over the caller's number, and counts as 10 when it is no number. */
 function seconds$1(dw, options) {
 	const asked = options.fixed ? void 0 : dw.env["DW_LOCK_WAIT"];
 	if (asked) return /^[0-9]+$/.test(asked) ? Number(asked) : 10;
@@ -5971,8 +5971,7 @@ var md5 = (bytes) => createHash("md5").update(bytes).digest("hex");
 * The digest of what a program is built from: the MD5 of its flags and of the names and contents of the folder's
 * *.swift. The folder's own path does not count. Undefined when a file cannot be read.
 *
-* The bash `dw` makes the same digest with `md5 -r`, so both find one program. Called for the HUD and for the Handout's
-* renderer (issues 178, 192).
+* Called for the HUD and for the Handout's renderer (issues 178, 192).
 */
 function swiftSourcesDigest(folder, flags) {
 	let sums = "";
@@ -6507,25 +6506,17 @@ function windowsOf(arrangement) {
 /**
 * Runs another command of `dw` as a part of this one and gives its status; what it prints goes where this one's goes.
 *
-* A command that is in TypeScript runs in this process, as a function call: this call's demonstration, gate and locks hold
-* for it. One that is still in bash runs as a program of its own. Called by the commands that are made of others: dw act
-* shows the Explainer, a Pause is a page and a Note.
+* It runs in this process, as a function call: this call's demonstration, gate and locks hold for it. Called by the commands
+* that are made of others: dw act shows the Explainer.
 *
 * @param options.quiet - Its standard output goes nowhere. What it complains about still reaches the agent.
 */
-async function runCommand(dw, name, args, options = {}) {
-	const command = COMMANDS[name];
-	if (command) {
-		const part = options.quiet ? {
-			...dw,
-			out: () => {}
-		} : dw;
-		return contained(() => command.run(part, args), dw.err);
-	}
-	const program = path.join(dw.paths.plugin, "scripts/dw");
-	const stdout = options.quiet ? "ignore" : "inherit";
-	const { status } = await dw.run(program, [name, ...args], { stdout });
-	return status;
+function runCommand(dw, name, args, options = {}) {
+	const part = options.quiet ? {
+		...dw,
+		out: () => {}
+	} : dw;
+	return contained(() => COMMANDS[name].run(part, args), dw.err);
 }
 /**
 * Starts a command of `dw` that goes on after this call has ended, in a process group of its own.
@@ -15694,7 +15685,7 @@ var reads = () => "reads";
 var endsWalkthrough = () => "ends";
 var acts = () => "acts";
 var ends = () => "ends";
-/** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
+/** Every command, by the word the agent types. */
 var COMMANDS = {
 	act: { run: act },
 	ad: {
@@ -15826,6 +15817,8 @@ var COMMANDS = {
 		access: reads
 	}
 };
+/** Whether a word is a command: `constructor`, which every object has, is none. Asked by the dispatcher first of all. */
+var isCommand = (word) => Object.hasOwn(COMMANDS, word);
 /** `dw gate`: only the Stop and typing check. Called by the agent before it acts by another way than `dw`. */
 async function gateCommand(dw) {
 	await gate(dw);
@@ -15881,11 +15874,11 @@ async function runCall(dw, argv) {
 async function dispatch(dw, name, args) {
 	try {
 		if (name === CHECK_DEMONSTRATION) return checkAgain(dw);
-		const command = COMMANDS[name];
-		if (!command) {
+		if (!isCommand(name)) {
 			dw.out(USAGE$11);
 			return 2;
 		}
+		const command = COMMANDS[name];
 		const { bridge, home } = dw.paths;
 		for (const folder of [
 			bridge,
@@ -15947,7 +15940,7 @@ function armsStep(name, args) {
 function createDw(env) {
 	const home = env["DW_HOME"] || path.join(env["HOME"] || homedir(), ".local/state/desktop-walkthrough");
 	const config = env["DW_CONFIG"] || path.join(env["HOME"] || homedir(), ".config/desktop-walkthrough");
-	const plugin = env["SKILL_DIR"] || env["DW_SKILL_DIR"] || pluginFolder(import.meta.dirname);
+	const plugin = env["DW_SKILL_DIR"] || pluginFolder(import.meta.dirname);
 	const cleanups = [];
 	const onExit = (cleanup) => {
 		cleanups.push(cleanup);

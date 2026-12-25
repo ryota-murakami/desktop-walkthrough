@@ -1,7 +1,7 @@
 // Limits — per-page/run timeout limit parsing and timeout diagnostic formatting for HandoutRenderer.
 //
-// Why it exists: kept separate from AppKit/WebKit startup in handout/main.swift so non-GUI checks
-// (scripts/dw-check) can compile and exercise limit parsing and load-average diagnostics directly
+// Why it exists: kept separate from AppKit/WebKit startup in handout/main.swift so a test
+// (packages/dw/src/handout) can compile and exercise limit parsing and load-average diagnostics directly
 // without opening a window on screen.
 import Darwin
 import Foundation

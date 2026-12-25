@@ -412,7 +412,7 @@ for (let round = 0; ; round++) {
 //   fails_when=the earlier owner's pid is written between that dw go's session and its pid; or each call of the owner is
 //   held up while another dw has the lock, whatever DW_LOCK_WAIT says; or a call keeps the lock
 //   seam=the function beside a dw go that lands at the same moment, forty times
-test("note_owner writes the pid under bridge.lock: another session's dw go waits for the write, and while another dw holds the lock the write is left to the next call", async () => {
+test("dw writes the owner's pid under bridge.lock: another session's dw go waits for the write, and while another dw holds the lock the write is left to the next call", async () => {
   // Arrange
   const race = makeScratch()
   race.own()

@@ -131,7 +131,7 @@ func noteRowTests(_ report: TestReport) {
     //   fails_when=the label joins the numbers otherwise or hides that nothing was read back;
     //   why_new=the line numbers were a part of the title the agent typed;
     //   seam=none, a pure function;
-    //   no_claim=dw's read-back (scripts/dw-check);
+    //   no_claim=dw's read-back (packages/dw);
     //   detail=the lines `dw note --code` marked: `L53-59`, `L53` for one line, with `未確認` when the IDE did not read
     //   them back (`NoteRule.linesLabel`, `NoteRule.linesText`)
     report.test("U315", "the marked lines show as L53-59 or L53, with 未確認 when the IDE did not read them back") { expect in

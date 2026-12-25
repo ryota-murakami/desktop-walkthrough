@@ -64,8 +64,7 @@ export const SESSION = 'session-of-the-test'
  * A state folder, a folder of Records and stand-ins for the programs, for one test. It goes with the test.
  *
  * Why it exists: a test starts the real `scripts/dw` and looks at its output, its exit status and its files. Only what
- * lies outside `dw` has a stand-in: the programs it starts (`program`) and the HUD (`hud`). `DW_IMPL=bash` in the
- * environment of vitest runs the same tests on the bash `dw`.
+ * lies outside `dw` has a stand-in: the programs it starts (`program`) and the HUD (`hud`).
  */
 export class Scratch {
   readonly folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'dw-test-')))
@@ -97,13 +96,15 @@ export class Scratch {
       DW_CONFIG: this.config,
       DW_SKILL_DIR: this.plugin,
       DW_TOOLS: path.join(this.plugin, 'scripts/test-tools'),
-      DW_IMPL: process.env['DW_IMPL'],
       // Without it scripts/dw would ask the version manager of whoever runs the tests
       VP_NODE_VERSION: process.env['VP_NODE_VERSION'],
     }
     // No test reaches the network: one that needs an answer puts its own stand-in there
     this.program('curl', 'exit 22')
     this.program('gh', 'exit 1')
+    // Nor the owner's screen or Claude Code: the real agent-desktop would open a session of its own
+    this.program('agent-desktop', 'exit 1')
+    this.program('claude', 'exit 1')
     // Nor builds the real HUD, which would then show on the screen of whoever runs the tests: `placeHud` gives a stand-in
     this.program('swiftc', 'exit 1')
   }
@@ -119,6 +120,8 @@ export class Scratch {
   }
 
   writeAt(file: string, text: string | Uint8Array): string {
+    // The files of the tree are the plugin's own, which every other test reads
+    if (!file.startsWith(`${this.folder}/`)) throw new Error(`a test may not write ${file}`)
     mkdirSync(path.dirname(file), { recursive: true })
     // By rename: a dw that runs meanwhile must not read an empty file. What is there, a link too, goes
     const part = path.join(this.folder, '.written')

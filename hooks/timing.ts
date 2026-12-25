@@ -142,8 +142,8 @@ export function isSkillCommand(command: { name: string } | undefined): boolean {
  * The tag of one walkthrough of one session in the names of its timing files: FNV-1a (32 bits) of
  * `<session id>\n<generation>`, as eight hex digits.
  *
- * `timing_tag` in scripts/dw computes the same for the walkthrough it starts, and `dw timing` reads
- * the files that carry it. Neither id is written as it is: the log holds times and words of closed
+ * `timingTag` (packages/dw/src/session/timing.ts) computes the same for the walkthrough it starts, and
+ * `dw timing` reads the files that carry it. Neither id is written as it is: the log holds times and words of closed
  * lists only. Both are ASCII (a UUID, and `dw start`'s `<seconds>-<pid>-<number>`); a character
  * beyond it would give a tag dw does not compute, and the file would not be read.
  *

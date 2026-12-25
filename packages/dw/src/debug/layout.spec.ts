@@ -97,7 +97,7 @@ esac`,
 //   84 when their size is no number
 //   fails_when=the sum fails on 35.4, and dw debug layout stops with a usage error whenever the Dock stays on screen
 //   seam=defaults is a stand-in; no_claim=the Dock's real height beyond its tiles and 20 points
-test('dock_room rounds a tile size with a fraction, and takes 64 for one that is no number', async () => {
+test('the room of the Dock is a whole number for a tile size with a fraction, and that of 64 for one that is no number', async () => {
   // Arrange
   const debugging = await DebugWalkthrough.start()
   const heightWithTiles = async (tiles: string): Promise<number> => {

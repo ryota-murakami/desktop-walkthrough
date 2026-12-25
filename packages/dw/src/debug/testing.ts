@@ -217,8 +217,6 @@ export class DebugWalkthrough {
     this.chrome = runningProcess('/bin/sleep', ['600']).pid!
     scratch.own()
     this.record = scratch.record('debug-check')
-    // As a walkthrough that has shown a page or a Note leaves it: the bash dw makes no step of a Pause without the folder
-    mkdirSync(scratch.at('explain'))
     scratch.env['DW_DEBUG_MCP_URL'] = ide.url
     scratch.env['DW_DEBUG_JETBRAINS_CACHES'] = this.caches()
     this.#standIns()
@@ -465,7 +463,7 @@ esac`,
     try {
       return (JSON.parse(this.scratch.read('explain/index.json') ?? '') as { current: number }).current
     } catch {
-      // None yet, or the bash dw writes its first one at this moment
+      // None yet
       return 0
     }
   }

@@ -1015,7 +1015,7 @@ extension ActingCheck {
         //   there, so two HUDs never write or remove the same Draft;
         //   fails_when=the HUD takes no lock, or a second HUD starts all the same (it writes hud.pid and exits 7 here);
         //   seam=the check holds the lock of a folder of its own, as a running HUD holds it; no_claim=what `dw` does
-        //   with a HUD that ended at once (scripts/dw-check)
+        //   with a HUD that ended at once (packages/dw)
         var w156 = Expectation()
         // Arrange: the lock of the check's own HUD, tried from another descriptor
         let probe = open(hudLockPath, O_RDWR)

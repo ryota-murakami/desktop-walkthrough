@@ -529,7 +529,7 @@ extension ActingCheck {
 
         // Value: protects=dw learns when the agent has turned to an app since the page came, so that a card about the app
         //   does not bring the page over it; fails_when=--back, --hide or a demonstration leaves no file, a new page or --show
-        //   leaves it there, or what the user does with the panel takes it away; no_claim=what dw does with it (scripts/dw-check);
+        //   leaves it there, or what the user does with the panel takes it away; no_claim=what dw does with it (packages/dw);
         //   detail=the book button and a click in the page leave it
         report.test("W333", "explain/aside says that the agent turned to an app, until the page is shown again") { expect in
             // Arrange

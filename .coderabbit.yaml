@@ -22,10 +22,10 @@ reviews:
     auto_incremental_review: false
 
   merge_risk_instructions: >-
-    High risk: scripts/dw (every command of the walkthrough runs through it, on macOS's bash 3.2),
+    High risk: scripts/dw and packages/dw (every command of the walkthrough runs through them),
     hooks/ (it runs inside the user's Claude Code session), hooks/secrets.ts (what it lets through
-    reaches a Handout, the one file that goes to other people), the lock code (hold_lock,
-    release_lock) and
+    reaches a Handout, the one file that goes to other people), the lock code
+    (packages/dw/src/os/lock.ts) and
     anything that quits a process or deletes a file outside dw's own state folder.
     Low risk: changes to documents only, to tests only, and to fixtures only.
 
@@ -52,7 +52,7 @@ reviews:
         lets an agent show its work on a Mac. It has one user, ryotamurakami, on one Mac: do not
         ask for support of other users, other machines or other setups. Its parts:
         - SKILL.md: the manual the agent follows. For this product it is code.
-        - scripts/dw: the `dw` CLI the agent calls (bash).
+        - packages/dw: the `dw` CLI the agent calls (TypeScript). scripts/dw is its launcher.
         - hud/: the native HUD the user sees (Swift, AppKit).
         - hooks/: TypeScript that runs inside Claude Code and mirrors the conversation to the HUD.
         - packages/: TypeScript whose built bundles (packages/*/dist) are committed.
@@ -85,7 +85,7 @@ reviews:
         Tests: many tests carry a `Value:` comment with `protects=`, `fails_when=` and
         `no_claim=`. It is wanted: do not ask to shorten or remove it. Where a test has one, check
         it against the test: flag a test that would still pass on the failure `fails_when` names.
-        Flag a change in behavior that comes with no test and no case in scripts/dw-check.
+        Flag a change in behavior that comes with no test.
 
         Functions carry a docstring that says why the function exists and what calls it. Flag a
         docstring or a comment that the change made untrue.
@@ -95,25 +95,33 @@ reviews:
 
     - path: 'scripts/**'
       instructions: |
-        These are bash scripts that run on macOS's own /bin/bash 3.2 under `set -u`.
-        - Flag bash 4 features: `declare -A`, `mapfile`, `readarray`, `${var,,}`, `${var^^}`,
-          `&>>`, `|&`, `coproc`, `wait -n`, a negative array index.
-        - Flag an expansion that fails under `set -u` in bash 3.2: an unset variable without a
-          default (`$1` where `${1:-}` is meant), and an empty array as `"${list[@]}"`.
-        - Flag GNU-only tools and flags: `readlink -f`, `date -d`, `sed -r`, `sed -i` without
-          its suffix argument, `grep -P`, `timeout`, `stat -c`. macOS has the BSD tools.
-        - `hold_lock` and `release_lock` hold `bridge.lock` on file descriptor 6. Flag a process
-          that outlives the command and inherits it (it needs `6>&-`), and a slow call (an IDE, the
-          network) made while the lock is held.
+        - scripts/dw is the one shell script a walkthrough runs: it starts packages/dw/dist/dw.mjs
+          with the Node of scripts/tools, on macOS's own /bin/bash 3.2, also where PATH is empty.
+          It decides nothing: flag an `if`, a loop, a function, or anything that a command of dw
+          could do itself.
+        - The other files are one line of Node that imports a program of packages/checks/src.
+          scripts/tools and scripts/test-tools hold one path a line: packages/dw/src/os/tools.ts
+          reads them too, so flag a line that it would not read.
+
+    - path: 'packages/dw/**'
+      instructions: |
+        The commands of `dw`, one Node process a call.
+        - A command ends by returning its status or by `die` / `Exit`. Clean-up that has to happen
+          however the call ends goes through `dw.onExit`. Flag `process.exit` in a command, and a
+          module-level variable that changes.
+        - `holdLock` and `underLock` (src/os/lock.ts) hold `bridge.lock` and the other locks. Flag a
+          slow call (an IDE, the network) made while `bridge.lock` is held, and a lock that a path
+          through an error keeps.
+        - It uses `node:` modules and `ts-pattern` alone. Flag another import, and a program such as
+          `jq`, `sed` or `perl` started for what TypeScript can do.
         - Flag a command that prints the arguments of another process: they can hold tokens.
-        - A new or changed `dw` subcommand needs a case in scripts/dw-check, and SKILL.md or a
+        - A new or changed `dw` subcommand needs a test, a line in src/usage.ts, and SKILL.md or a
           file in references/ must describe it as it now works.
-        - A change to a function of packages/dw/src that
-          `.claude/skills/verify-dw-explain-protocol/coverage.tsv` lists must pass
-          `.claude/skills/verify-dw-explain-protocol/check`. You cannot run it: ask whether it ran
-          when the pull request does not say so.
-        - scripts/dw-check runs dw's functions against stand-ins. Flag a case that can reach the
-          developer's real IDE, real Chrome or real screen, and a case that leaves a process
+        - A change to a function that `.claude/skills/verify-dw-explain-protocol/coverage.tsv` lists
+          must pass `.claude/skills/verify-dw-explain-protocol/check`. You cannot run it: ask whether
+          it ran when the pull request does not say so.
+        - Tests start scripts/dw against stand-ins for programs and for the HUD. Flag a test that can
+          reach the developer's real IDE, real Chrome or real screen, and one that leaves a process
           running or a file outside its scratch folder.
 
     - path: '{hud,handout}/**/*.swift'
@@ -124,8 +132,7 @@ reviews:
         - Use macOS 26 APIs such as `NSGlassEffectView` directly. Flag `#available(`,
           `#unavailable(` and a class looked up by name at run time.
         - `HUD.usableFrame(of:)` is the only reader of `screen.visibleFrame`. Flag another one.
-        - A new `hud/*Rules.swift` must be listed in scripts/hud-unit and in both lists of
-          `*Rules.swift` in scripts/dw-check.
+        - A new `hud/*Rules.swift` must be listed in packages/checks/src/gui/rules.ts.
         - The HUD's own windows must not take keyboard focus from the app the user works in:
           its panels are non-activating. Flag a window of the HUD that can become key or main
           without a reason given in the code.
@@ -158,13 +165,13 @@ reviews:
     - path: 'packages/**'
       instructions: |
         TypeScript, ESM, strict. A walkthrough runs without node_modules: what ships is the committed
-        bundle of each package (packages/mirror/dist/index.html, packages/handout/dist/*,
-        packages/debug/dist/debug.mjs).
-        - A change to the sources of packages/mirror, packages/handout,
-          packages/debug or packages/protocol must come with the rebuilt bundle. The bundles are
+        bundle of each package (packages/dw/dist/dw.mjs, packages/debug/dist/debug.mjs,
+        packages/mirror/dist/index.html, packages/handout/dist/*).
+        - A change to the sources of packages/dw, packages/debug, packages/mirror,
+          packages/handout or packages/protocol must come with the rebuilt bundle. The bundles are
           filtered from this review: look at the pull request's list of changed files, and flag a
           source change with no bundle change.
-        - The debug bundle runs on Node 22 with nothing installed. Flag an
+        - The bundles of dw and dw debug run on Node 22 with nothing installed. Flag an
           import that the bundler leaves for run time.
 
     - path: 'packages/debug/**'
@@ -187,7 +194,7 @@ reviews:
     - path: 'fixtures/debug/**'
       instructions: |
         Stand-ins for an IDE's MCP server, the debug bridge and Chrome, used by the tests of
-        packages/debug and by scripts/dw-check. Review them as test code. They must listen on
+        packages/debug and packages/dw. Review them as test code. They must listen on
         127.0.0.1 only, and answer as the real thing was seen to answer: ask what was observed
         when a stand-in's answer is new.
 
@@ -195,7 +202,7 @@ reviews:
       instructions: |
         SKILL.md is the manual an agent follows in Claude Code
         (skills/desktop-walkthrough/SKILL.md is its symlink). Review it as code.
-        - Every command, flag and file it names must exist as written in scripts/dw.
+        - Every command, flag and file it names must exist as written in packages/dw/src/usage.ts.
         - It is written to an agent: flag a step the agent cannot carry out, a step that
           depends on something the manual does not say, and two steps that contradict each other.
 
@@ -220,9 +227,9 @@ knowledge_base:
       - '**/CLAUDE.md'
       - GLOSSARY.md
       - files: docs/development/loop.md
-        applyTo: hud/**,hud-tests/**,hooks/**,scripts/**,handout/**,explainer/**
+        applyTo: hud/**,hud-tests/**,hooks/**,scripts/**,packages/**,handout/**,explainer/**
       - files: docs/development/pitfalls.md
-        applyTo: hud/**,hud-tests/**,hooks/**,scripts/**,handout/**,explainer/**
+        applyTo: hud/**,hud-tests/**,hooks/**,scripts/**,packages/**,handout/**,explainer/**
       - files: docs/development/acting-ui.md
         applyTo: hud/**,hud-tests/**,scripts/hud-*,scripts/dw-bench
       - files: docs/development/code-preview.md
@@ -232,10 +239,10 @@ knowledge_base:
       - files: docs/development/editing-the-manual.md
         applyTo: SKILL.md,references/**
       - files: references/debug.md
-        applyTo: packages/debug/**,fixtures/debug/**,scripts/dw,scripts/dw-check
+        applyTo: packages/debug/**,fixtures/debug/**,packages/dw/src/debug/**
       - files: references/handout.md
-        applyTo: packages/handout/**,handout/**,scripts/handout-check
+        applyTo: packages/handout/**,handout/**,packages/dw/src/handout/**
       - files: references/explainer-markup.md
-        applyTo: explainer/**,packages/codepreview/**,scripts/dw
+        applyTo: explainer/**,packages/codepreview/**,packages/dw/src/{explain,note,codeLinks}/**
       - files: references/records.md
-        applyTo: scripts/dw,scripts/dw-check
+        applyTo: packages/dw/src/{record,lifecycle}/**

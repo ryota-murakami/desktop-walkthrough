@@ -49,17 +49,8 @@ export interface SeenInput {
 export function makeHandoutScratch(): Scratch {
   const scratch = makeScratch()
   standInLibraries(scratch)
-  keepScratchFolders(scratch)
   placeRenderer(scratch)
   return scratch
-}
-
-/** Has the bash dw make its scratch folder in the test's own: macOS's mktemp does not look at TMPDIR. */
-export function keepScratchFolders(scratch: Scratch): void {
-  scratch.program(
-    'mktemp',
-    'if [ "$*" = -d ]; then exec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"',
-  )
 }
 
 /**

@@ -330,7 +330,7 @@ function soundsAreThere(): void {
 
 // Value: protects=the page the Code preview draws a file in is this version's; fails_when=the copy is dropped, and a HUD
 //   opens an empty page; no_claim=the page's contents (packages/codepreview)
-test("prepare_assets copies explainer/code.html to the explainer's folder", async () => {
+test("a start of the HUD copies explainer/code.html to the explainer's folder", async () => {
   // Arrange
   soundsAreThere()
   // Act
@@ -344,7 +344,7 @@ test("prepare_assets copies explainer/code.html to the explainer's folder", asyn
 // Value: protects=dw writes no page through a link, and the check of the committed builds is this repository's alone: a copy
 //   of the plugin inside another repository has no history of its own
 //   fails_when=the file that a link points at is written, or the check compares with the outer repository
-test('prepare_assets never writes through a symlink at code.html, and scripts/check skips committed_builds in an outer git repo', async () => {
+test('a start of the HUD never writes through a symlink at code.html, and scripts/check skips the committed builds in an outer git repo', async () => {
   // Arrange
   soundsAreThere()
   const outside = path.join(scratch.folder, 'outside.html')

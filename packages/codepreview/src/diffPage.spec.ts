@@ -94,7 +94,7 @@ describe('Diff page', () => {
   })
 
   // Value: protects=a resumed page and one paged back to show their end at once; fails_when=they play again from the first
-  //   file; no_claim=that dw brings the page back (scripts/dw-check)
+  //   file; no_claim=that dw brings the page back (packages/dw)
   test('opens in its final state when its time has passed', () => {
     // Arrange
     vi.setSystemTime(STARTED + 86_400_000)
@@ -135,7 +135,7 @@ describe('Diff page', () => {
   })
 
   // Value: protects=text of a diff never runs and never becomes an element; fails_when=it is set as HTML;
-  //   no_claim=the JSON's way through Markdown (scripts/dw-check)
+  //   no_claim=the JSON's way through Markdown (packages/dw)
   test('shows HTML in a diff as text', () => {
     // Arrange
     const line = '+<img src=x onerror="alert(1)"></script><b>`</b>```'

@@ -16,7 +16,7 @@ private func explainingLines() -> DimmingTracker {
 func dimmingRuleTests(_ report: TestReport) {
     // Value: protects=the bright place is what the card or the Note explains (issue 236);
     //   fails_when=a card without a place of its own hides the Note's target, or a place without a size darkens the whole
-    //   screen; no_claim=where the anchors come from (scripts/dw-check)
+    //   screen; no_claim=where the anchors come from (packages/dw)
     report.test("U506", "a card and a Note explain what they give a place for, and without a place nothing is dark") { expect in
         // Arrange
         let place = NSRect(x: 10, y: 20, width: 30, height: 40)
@@ -238,7 +238,7 @@ func dimmingRuleTests(_ report: TestReport) {
 
     // Value: protects=issue 243: a page that is read is lit where the Explainer is, and nothing lights an app's window for it;
     //   fails_when=the page's place is not taken in, or its light keeps the frame the Explainer had when the card came;
-    //   no_claim=which card is for the page (scripts/dw-check, "shown last")
+    //   no_claim=which card is for the page (cardIsForPage in packages/dw)
     report.test("U560", "the page a card is for is lit where the Explainer is, also after it was moved or resized") { expect in
         // Arrange
         let frame = NSRect(x: 1000, y: 0, width: 700, height: 1000), resized = NSRect(x: 900, y: 40, width: 800, height: 900)

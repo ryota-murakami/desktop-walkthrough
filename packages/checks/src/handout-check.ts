@@ -28,7 +28,6 @@ Usage: scripts/handout-check [--only <text>]
        scripts/handout-check -h | --help  this text
        DW_HANDOUT_CHECK_KEEP=1 scripts/handout-check   keep the scratch folders to look at a failure
        DW_HANDOUT_PAGE_LIMIT_MS=90000 scripts/handout-check   override the per-page render limit (default 90000 ms)
-       DW_IMPL=bash scripts/handout-check   the same cases on the bash dw
 
 Exit: 0 every case passed
       1 at least one case failed, or setup failed
@@ -110,8 +109,8 @@ async function runTests(vitest: string, args: readonly string[]): Promise<number
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'handout-check-')))
   const child = spawn(path.join(ROOT, 'scripts/in-aqua'), [process.execPath, vitest, ...args], {
     cwd: path.join(ROOT, 'packages/dw'),
-    // DW_STRICT: the screen was there a moment ago, so a test that cannot find it fails
-    env: { ...process.env, TMPDIR: `${folder}/`, DW_STRICT: '1' },
+    // The screen was there a moment ago: a test that cannot find it fails (cannotLook)
+    env: { ...process.env, TMPDIR: `${folder}/`, DW_CHECK_STRICT: '1' },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
   let isClean = false

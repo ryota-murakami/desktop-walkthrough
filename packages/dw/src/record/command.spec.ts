@@ -409,25 +409,23 @@ test("a page is saved in the record dw explain read under the panel's lock, its 
   expect([pagesOf(scratch, 'took-over'), scratch.journal('took-over')]).toEqual([[], '# 記録：took-over\n'])
 })
 
-// Differs from bash, which goes on with an empty new Record beside the old one
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  'dw record changes nothing when the folder of the running Record cannot get the new name',
-  async () => {
-    // Arrange
-    const scratch = twoPagesShown()
-    const running = scratch.record('2026-12-26-0100')
-    onTestFinished(lockFile(running))
-    // Act
-    const { status, output } = await scratch.dw('record', 'chosen')
-    // Assert
-    expect([status, output]).toEqual([
-      1,
-      `dw record: ${running} could not be renamed (check its permissions): nothing changed\n`,
-    ])
-    expect(existsSync(path.join(scratch.records, 'chosen'))).toBe(false)
-    expect(scratch.read('record_dir')).toBe(running)
-  },
-)
+// Value: protects=one Record for one walkthrough: a name that could not be given changes nothing
+//   fails_when=dw goes on with an empty new Record beside the old one
+test('dw record changes nothing when the folder of the running Record cannot get the new name', async () => {
+  // Arrange
+  const scratch = twoPagesShown()
+  const running = scratch.record('2026-12-26-0100')
+  onTestFinished(lockFile(running))
+  // Act
+  const { status, output } = await scratch.dw('record', 'chosen')
+  // Assert
+  expect([status, output]).toEqual([
+    1,
+    `dw record: ${running} could not be renamed (check its permissions): nothing changed\n`,
+  ])
+  expect(existsSync(path.join(scratch.records, 'chosen'))).toBe(false)
+  expect(scratch.read('record_dir')).toBe(running)
+})
 
 // Value: protects=a walkthrough whose Record got its name still knows it, though its README could not be written
 //   fails_when=the folder has the new name and record_dir the old one: the next page finds no Record

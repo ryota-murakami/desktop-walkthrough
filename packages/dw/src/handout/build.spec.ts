@@ -92,11 +92,8 @@ test('dw builds the Handout renderer again for a checkout whose handout/*.swift 
   await look(copy)
   await look(copy)
   // Act: a later version of dw, whose flags name macOS 27
-  for (const file of ['scripts/dw', 'packages/dw/dist/dw.mjs']) {
-    const place = path.join(scratch.plugin, file)
-    scratch.writeAt(place, readFileSync(place, 'utf8').replaceAll('apple-macos26.0', 'apple-macos27.0'))
-    chmodSync(place, 0o755)
-  }
+  const bundle = path.join(scratch.plugin, 'packages/dw/dist/dw.mjs')
+  scratch.writeAt(bundle, readFileSync(bundle, 'utf8').replaceAll('apple-macos26.0', 'apple-macos27.0'))
   await look(copy)
   await look(copy)
   // Assert
@@ -175,8 +172,11 @@ test("a folder at the renderer's path is no renderer: the build ends with 1, say
 test('handout-build.log says why there is no renderer: no swiftc at its path, or a renderer that cannot be copied', async () => {
   // Arrange
   const without = exporting()
-  const tools = without.env['DW_TOOLS']!
-  without.writeAt(tools, `${readFileSync(tools, 'utf8')}SWIFTC_BIN=/no/such/swiftc\n`)
+  const tools = readFileSync(without.env['DW_TOOLS']!, 'utf8')
+  without.env['DW_TOOLS'] = without.writeAt(
+    path.join(without.folder, 'tools'),
+    `${tools}SWIFTC_BIN=/no/such/swiftc\n`,
+  )
   const unreadable = exporting()
   await unreadable.dw('handout', 'demo')
   chmodSync(renderer(unreadable), 0o100)
@@ -191,16 +191,12 @@ test('handout-build.log says why there is no renderer: no swiftc at its path, or
   expect(unreadable.read('handout-build.log')).toMatch(/permission denied/i)
 })
 
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  // Why not on bash: its log is empty there
-  'handout-build.log names the exit status of a swiftc that ends without a word',
-  async () => {
-    // Arrange
-    const scratch = exporting('exit 3')
-    // Act
-    const { status } = await scratch.dw('handout', 'demo')
-    // Assert
-    expect(status).toBe(1)
-    expect(scratch.read('handout-build.log')).toMatch(/\/swiftc ended with status 3\n$/)
-  },
-)
+test('handout-build.log names the exit status of a swiftc that ends without a word', async () => {
+  // Arrange
+  const scratch = exporting('exit 3')
+  // Act
+  const { status } = await scratch.dw('handout', 'demo')
+  // Assert
+  expect(status).toBe(1)
+  expect(scratch.read('handout-build.log')).toMatch(/\/swiftc ended with status 3\n$/)
+})

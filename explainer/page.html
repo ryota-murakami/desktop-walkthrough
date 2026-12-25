@@ -1216,7 +1216,7 @@ function diffFilesOut(data, now) {
  * shows, so a record's Markdown is enough to bring it back. Called by the page's main script for that block. Every text
  * goes in as text: a diff can hold any HTML.
  *
- * @param source - The block's JSON, as `diff_page_data` of scripts/dw writes it.
+ * @param source - The block's JSON, as `diffPage` (packages/dw/src/diff/page.ts) makes it.
  * @param options.handout - A Handout has no clock and takes no press: every file is drawn with its diff.
  * @returns `section`: the element; `start()`: advance it by the clock, to call once it is in the document.
  * @throws When the JSON is not a Diff page's.

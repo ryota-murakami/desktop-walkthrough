@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import { hljs, vendoredHighlightDigest, type Hljs } from './hljs'
-import { DW_SCRIPT, readText } from './pages'
+import { DW_LIBRARIES, readText } from './pages'
 import { loadRules } from './rules'
 
 const { dragScrollStep, languageOf, rowsHtml, splitHighlighted } = loadRules()
@@ -681,11 +681,11 @@ describe('the highlight.js these specs run', () => {
   // says something about the web view's highlighter; fails_when=dw's pin moves to another release or
   // file and the devDependency stays (or the other way round); no_claim=that the copy in a state
   // folder on a given machine is intact (dw checks that when it fetches the libraries)
-  test('is the file dw pins in its EXPLAIN_VENDOR table', () => {
+  test('is the file dw pins in its LIBRARIES table', () => {
     // Arrange
     const pin =
-      /^highlight\.js\|[^|]*\/@highlightjs\/cdn-assets@([0-9.]+)\/highlight\.min\.js\|([0-9a-f]{64})$/m.exec(
-        readText(DW_SCRIPT),
+      /name: 'highlight\.js',\s*url: '[^']*\/@highlightjs\/cdn-assets@([0-9.]+)\/highlight\.min\.js',\s*sha256: '([0-9a-f]{64})'/.exec(
+        readText(DW_LIBRARIES),
       )
 
     // Act

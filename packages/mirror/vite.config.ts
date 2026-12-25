@@ -3,7 +3,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 import { defineConfig } from 'vitest/config'
 
 // One self-contained HTML file: the HUD loads it from disk into a web view, where a page may not
-// fetch sibling files. `scripts/dw` copies `dist/index.html` beside the HUD's other pages.
+// fetch sibling files. `dw` copies `dist/index.html` beside the HUD's other pages.
 export default defineConfig({
   plugins: [react(), viteSingleFile()],
   build: {

@@ -10,7 +10,7 @@ const FENCE_RUN = /^ {0,3}(`{3,}|~{3,})(.*)$/
  * Read an opening fence: the quote and list markers it follows on its line (`> `, `- `, `1. `, nested
  * `1. - `), up to 3 spaces, the run of ``` or ~~~, and the rest of the line. The markers are read one
  * at a time, each once: a long run of them that opens no fence costs one pass, never a try of every
- * way to split it. The same rule as dw's explain_filter.
+ * way to split it. The same rule as dw's `filterMarkdown`.
  *
  * @param text - One line of a page.
  * @returns The markers before the fence, its run and the rest of the line; null for a line that opens none.

@@ -2,7 +2,7 @@
  * The Markdown of one Pause: the Explainer page (what the line means, the code around it with its
  * run-time values, a picture of the browser) and the Note (the meaning and the values).
  *
- * `dw debug show` builds both from one {@link PauseSnapshot}; `scripts/dw` then shows them with
+ * `dw debug show` builds both from one {@link PauseSnapshot}; `packages/dw` then shows them with
  * `dw explain` and `dw note`. Nothing here talks to an IDE.
  */
 import path from 'node:path'
@@ -33,7 +33,7 @@ export type PauseSnapshot = {
 }
 
 /**
- * The run of steps a Pause is one step of, as `scripts/dw` keeps it (`explain/steps/run.json`): the steps
+ * The run of steps a Pause is one step of, as `packages/dw` keeps it (`explain/steps/run.json`): the steps
  * explained so far in running order, and the names of the steps the agent planned.
  */
 export type PauseSteps = {
@@ -141,8 +141,8 @@ function maskedLines(lines: string[]): string[] {
  * @returns The page for its two readers ({@link forTwoReaders}), with the two forms it was made of:
  * - `hud`: every block as it is, for the user at the HUD
  * - `handout`: the same page with the values, the code, the meaning and the step names masked
- * - `page`: both in one file. `scripts/dw` shows it only after its own filter gave each reader exactly their
- *   form back (`debug_page_for_readers`): a code fence or a marker line in the meaning or in the paused file can
+ * - `page`: both in one file. `packages/dw` shows it only after its own filter gave each reader exactly
+ *   their form back (`dividePage`): a code fence or a marker line in the meaning or in the paused file can
  *   change what the markers mean, and no rule written here could rule that out for every text
  *
  *   The blocks of a form, in order: with steps, the count and the list of steps ({@link stepsBlock}); the
@@ -219,7 +219,7 @@ export function pageMarkdown(page: Parameters<typeof pageForms>[0]): string {
  * the audience markers `dw explain` and `dw handout` already read. The whole page and not the block that
  * differs, with the first marker above all free text: a code fence the meaning leaves open then swallows
  * the closing marker, and `dw`'s filter refuses the page, where a marker further down would be taken for
- * code. That is the common case only: `scripts/dw` checks every such page with its filter before it shows
+ * code. That is the common case only: `packages/dw` checks every such page with its filter before it shows
  * it ({@link pageForms}). Called by {@link pageForms}.
  *
  * @param forms - The page as the HUD shows it, and as a Handout shows it, each ending in a line break.
@@ -296,7 +296,7 @@ export function noteMarkdown(note: { meaning: string; valueLines: string[] }): s
  * The steps of a run as the first block of a Pause's page: where this Pause is among what was explained.
  *
  * Why it exists: at the fifth Pause of a chapter the reader could not tell where the explanation was
- * (issue 81). The Note draws the same run as its Stepper; `scripts/dw` hands both the same run.
+ * (issue 81). The Note draws the same run as its Stepper; `packages/dw` hands both the same run.
  * Called by {@link pageMarkdown}.
  *
  * @param run - The run with this Pause's step in it.

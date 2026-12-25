@@ -270,7 +270,7 @@ test.each([
   },
 )
 
-/** The list of SHEET with one field changed, by the jq that made the change in scripts/dw-check. */
+/** The list of SHEET with one field changed, by the words of a `jq` that would make the change. */
 const CHANGES: [string, object][] = [
   ['del(.id)', { ...SHEET, id: undefined }],
   ['del(.pid)', { ...SHEET, pid: undefined }],

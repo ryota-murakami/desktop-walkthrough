@@ -112,7 +112,7 @@ test('plain HUD pages skip Mermaid and diagrams and Handout pages keep it', asyn
 // Value: protects=each build of dw explain has an id of its own in the page's data, and a page built without one (the HUD's
 //   golden pages, a Handout) keeps the data it always had
 //   fails_when=the id is always there, or is the same for two builds; no_claim=what WebKit draws of it
-test('explain_build omits buildId for golden/handout calls; cmd_explain embeds a unique buildId per build', async () => {
+test('a page built for the golden or a Handout has no buildId; dw explain embeds a unique buildId per build', async () => {
   // Arrange
   const scratch = makePageScratch()
   drawPages(scratch)
@@ -222,7 +222,7 @@ test('--replace ignores a late error report from the old build and confirms on i
 
 // Value: protects=a HUD from before issue 10, which writes rendered.json alone, still confirms its pages
 //   fails_when=dw explain looks at the build's own file only; no_claim=two calls at once under such a HUD
-test('cmd_explain confirms via rendered.json fallback when buildId matches (older running HUD)', async () => {
+test('dw explain confirms via rendered.json fallback when buildId matches (older running HUD)', async () => {
   // Arrange
   const scratch = makePageScratch()
   const explaining = scratch.start(['explain', page(scratch, 'a.md', '# 一枚目\n')])
@@ -795,23 +795,21 @@ test('a marker error from dw explain leaves the panel and the record as they wer
   expect(namesIn(path.join(record, 'pages'))).toEqual([])
 })
 
-// Differs from bash, which wrote the new page over page 1 and then said that the index could not be updated
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  "dw explain writes no page over another one when the panel's index cannot be read",
-  async () => {
-    // Arrange
-    const { scratch, shown } = await onePageShown()
-    scratch.write('explain/index.json', '{"current":1,"pages":[{"n":1,')
-    // Act
-    const { status, stderr } = await scratch.dw('explain', page(scratch, 'next.md', '# 次のページ\n'))
-    // Assert
-    expect(status).toBe(1)
-    expect(stderr).toContain(
-      `dw: nothing changed: the explainer's index (${scratch.at('explain/index.json')}) cannot be read.`,
-    )
-    expect(scratch.read('explain/pages/001.md')).toBe(shown)
-  },
-)
+// Value: protects=the pages of a panel whose index cannot be read: nothing says which numbers are taken
+//   fails_when=the new page is written over page 1, and only then dw says that the index could not be updated
+test("dw explain writes no page over another one when the panel's index cannot be read", async () => {
+  // Arrange
+  const { scratch, shown } = await onePageShown()
+  scratch.write('explain/index.json', '{"current":1,"pages":[{"n":1,')
+  // Act
+  const { status, stderr } = await scratch.dw('explain', page(scratch, 'next.md', '# 次のページ\n'))
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain(
+    `dw: nothing changed: the explainer's index (${scratch.at('explain/index.json')}) cannot be read.`,
+  )
+  expect(scratch.read('explain/pages/001.md')).toBe(shown)
+})
 
 // Value: protects=a page that is shown and recorded although a file of dw's own beside it cannot be written or removed
 //   fails_when=dw explain ends halfway, with the panel's Markdown replaced and the page in neither place, and so does every
@@ -849,23 +847,20 @@ test('dw explain refuses a source that is not UTF-8 and changes nothing', async 
 })
 
 // Value: protects=a page asked for while the panel is emptied is the first page of the empty panel
-//   fails_when=it ends because the folder of the pages has gone; no_claim=the bash dw, which ended there
+//   fails_when=it ends because the folder of the pages has gone
 //   seam=the test holds the explainer's lock and takes the folder away, as dw explain --clear does
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  'a dw explain that waited for a dw explain --clear shows its page',
-  async () => {
-    // Arrange
-    const scratch = makePageScratch()
-    drawPages(scratch)
-    const release = scratch.hold('explain/.dw-lock')
-    const showing = scratch.start(['explain', page(scratch, 'page.md', '# 題\n')])
-    await eventually(() => existsSync(scratch.at('explain/pages')))
-    // Act
-    rmSync(scratch.at('explain/pages'), { recursive: true })
-    release()
-    const { status, stdout } = await showing.done
-    // Assert
-    expect(status).toBe(0)
-    expect(stdout).toContain('explainer: page 1 shown (題;')
-  },
-)
+test('a dw explain that waited for a dw explain --clear shows its page', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  drawPages(scratch)
+  const release = scratch.hold('explain/.dw-lock')
+  const showing = scratch.start(['explain', page(scratch, 'page.md', '# 題\n')])
+  await eventually(() => existsSync(scratch.at('explain/pages')))
+  // Act
+  rmSync(scratch.at('explain/pages'), { recursive: true })
+  release()
+  const { status, stdout } = await showing.done
+  // Assert
+  expect(status).toBe(0)
+  expect(stdout).toContain('explainer: page 1 shown (題;')
+})

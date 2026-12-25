@@ -18,6 +18,7 @@ import path from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
 
 import { holdLock } from '../os/lock.ts'
+import { cannotLook } from '../testing/cannotLook.ts'
 import { makePageScratch, namesIn, said, savePageAgain, twoPageRecord } from '../testing/panel.ts'
 import type { Running, Scratch } from '../testing/scratch.ts'
 import { rebuildHandbook } from './handbook.ts'
@@ -674,24 +675,22 @@ function otherGroups(folder: string): string[] {
 
 // Why: bits name no group either: a page its own group read would be readable by the folder's group once replaced
 //   no_claim=an account in the folder's group alone, which has no other group to give the page to
-test.skipIf(otherGroups('/private/tmp').length === 0)(
-  "a page whose earlier file belonged to another group is its owner's alone once shown again: its bits named that group",
-  async () => {
-    // Arrange
-    const scratch = makePageScratch()
-    const pages = path.join(twoPageRecord(scratch), 'pages')
-    const page = path.join(pages, '01-一枚目.md')
-    chmodSync(page, 0o640)
-    const [group = ''] = otherGroups(pages)
-    execFileSync('/usr/bin/chgrp', [group, page])
-    // Act
-    const { status, stderr } = await savePageAgain(scratch, 1, '# 一枚目\n')
-    // Assert
-    expect(status).toBe(0)
-    expect([modeOf(page), statSync(page).gid]).toEqual(['600', statSync(pages).gid])
-    expect(stderr).toContain(LEFT_BEHIND)
-  },
-)
+test("a page whose earlier file belonged to another group is its owner's alone once shown again: its bits named that group", async (context) => {
+  // Arrange
+  const scratch = makePageScratch()
+  const pages = path.join(twoPageRecord(scratch), 'pages')
+  const page = path.join(pages, '01-一枚目.md')
+  chmodSync(page, 0o640)
+  const [group] = otherGroups(pages)
+  if (group === undefined) cannotLook(context, 'this account is in no second group')
+  execFileSync('/usr/bin/chgrp', [group, page])
+  // Act
+  const { status, stderr } = await savePageAgain(scratch, 1, '# 一枚目\n')
+  // Assert
+  expect(status).toBe(0)
+  expect([modeOf(page), statSync(page).gid]).toEqual(['600', statSync(pages).gid])
+  expect(stderr).toContain(LEFT_BEHIND)
+})
 
 test("a list handed down by the folder is the new page's too, so its bits are kept; a page made private there stays private, quietly", async () => {
   // Arrange
@@ -987,20 +986,17 @@ function blockStaging(record: string): void {
 }
 
 // Value: protects=the section names of a Record's other pages, whatever bytes someone's editor left in them
-//   fails_when=saving one page rewrites the rows of the others through a text; no_claim=the bash dw, which refused the save
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  'a save keeps the bytes of the other rows of sections.tsv that are no UTF-8',
-  async () => {
-    // Arrange
-    const scratch = makePageScratch()
-    const record = twoPageRecord(scratch)
-    const sections = path.join(record, 'pages/sections.tsv')
-    const row = Buffer.from([0x31, 0x09, 0x8b, 0x4c, 0xe9, 0x0a])
-    writeFileSync(sections, Buffer.concat([row, Buffer.from('2\t\n')]))
-    // Act
-    const { status } = await savePageAgain(scratch, 2, '# 二枚目\n\n直した本文\n', { section: '注文' })
-    // Assert
-    expect(status).toBe(0)
-    expect(readFileSync(sections)).toEqual(Buffer.concat([row, Buffer.from('2\t注文\n')]))
-  },
-)
+//   fails_when=saving one page rewrites the rows of the others through a text
+test('a save keeps the bytes of the other rows of sections.tsv that are no UTF-8', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  const record = twoPageRecord(scratch)
+  const sections = path.join(record, 'pages/sections.tsv')
+  const row = Buffer.from([0x31, 0x09, 0x8b, 0x4c, 0xe9, 0x0a])
+  writeFileSync(sections, Buffer.concat([row, Buffer.from('2\t\n')]))
+  // Act
+  const { status } = await savePageAgain(scratch, 2, '# 二枚目\n\n直した本文\n', { section: '注文' })
+  // Assert
+  expect(status).toBe(0)
+  expect(readFileSync(sections)).toEqual(Buffer.concat([row, Buffer.from('2\t注文\n')]))
+})

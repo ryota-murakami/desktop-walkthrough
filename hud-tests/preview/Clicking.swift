@@ -193,7 +193,7 @@ extension PreviewCheck {
         //   why_new=W68 clicks one link with a notice and W6 reads the notice's first row; no case saw the second row change;
         //   seam=CodePreviews.runningApps lists PhpStorm alone, or nothing; the launcher and the openers only record (hold);
         //   local.tsv names a file of five rows for both links; the entry of later.ts is taken out of the index for the case;
-        //   no_claim=that dw writes the rows while a notice is open (scripts/dw-check holds what it writes), and a click of
+        //   no_claim=that dw writes the rows while a notice is open (packages/dw holds what it writes), and a click of
         //   the real pointer;
         //   detail=a click on a link whose preview shows a notice in place of the code (`src/status/later.ts`, not read
         //   yet, and `too-large.ts`, over 1 MB) starts the editor when `local.tsv` names a file and PhpStorm runs, from
@@ -427,7 +427,7 @@ extension PreviewCheck {
     }
 
     private func opensTheWorktreesFileThroughDwsRows() {
-        // Value: protects=issues 216 and 217: the rows dw's own explain_code wrote for a real linked worktree reach an editor
+        // Value: protects=issues 216 and 217: the rows dw's own readCode wrote for a real linked worktree reach an editor
         //   start through the HUD: a click on a link at an earlier commit of the worktree's branch opens the worktree's file
         //   at the line its rows moved to, and a link to a whole file there opens without a word; once the worktree has another
         //   branch checked out, and dw has not run again, the first link opens GitHub (the clone has no such file) and the
@@ -438,10 +438,10 @@ extension PreviewCheck {
         //   itself), dw writes no row for a commit the branch has left behind, the HUD opens the file of a worktree that is
         //   on another branch now, a whole file of another version opens without a word, a line that needs no warning gets
         //   one until dw has read the code, or an open preview does not look at worktrees.tsv again;
-        //   why_new=W68 and U502 write the rows themselves, and scripts/dw-check reads them without the HUD;
+        //   why_new=W68 and U502 write the rows themselves, and the tests of packages/dw read them without the HUD;
         //   seam=scripts/hud-preview-check makes the clone and the worktree with git and runs dw's functions on them; the case
         //   moves the worktree with git; the launcher and the openers only record (hold); PhpStorm alone runs;
-        //   no_claim=that dw note calls explain_code (scripts/dw-check), and a repository of the owner's;
+        //   no_claim=that dw note calls readCode (packages/dw), and a repository of the owner's;
         //   detail=a preview that is open while the row is written takes its editor button (`CodePreviews.refresh`)
         report.test("W74", "through the rows dw itself wrote, a click on a link at an earlier commit of a worktree's branch opens the worktree's file; once the worktree is on another branch the link opens GitHub, and a whole file of the clone's says that it is another version") { expect in
             // Arrange: a Note with the two links that dw read

@@ -14,7 +14,7 @@ const FOCUSED = list({ ...CHROME, is_focused: true })
 
 // Value: protects=a user who begins to type while dw looks at the focus gets no key into their message
 //   fails_when=the key goes out, or is drawn, after the look alone
-test('dw press yields after require_focus without writing keycast or sending the key (exit 75)', async () => {
+test('dw press yields after its look at the focus without writing keycast or sending the key (exit 75)', async () => {
   // Arrange
   const { scratch } = demonstration()
   scratch.program('agent-desktop', `[ "$1" != list-windows ] || { ${user.types}; echo '${FOCUSED}'; }`)

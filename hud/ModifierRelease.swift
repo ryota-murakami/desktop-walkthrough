@@ -5,8 +5,9 @@
 // Measured with agent-desktop 1.4.0 on macOS 26.7 and 27.0 (2026-12-15): its mouse actions with `--modifiers` leave
 // the flag; its `press` does not (it posts the key to the app's own process). Which program left a flag on the
 // user's Mac when issue 77 was reported is not known.
-// The HUD looks for such a flag while it runs and releases it (`HUD.healStuckModifiers`); `scripts/dw` runs
-// `StatusHUD --release-modifiers` right after an agent-desktop action that names modifiers (`release_modifiers`).
+// The HUD looks for such a flag while it runs and releases it (`HUD.healStuckModifiers`); `dw` runs
+// `StatusHUD --release-modifiers` right after an agent-desktop action that names modifiers (`releaseModifiers` in
+// packages/dw/src/windows/ad.ts).
 // The rules are plain functions over the raw flags (tested by scripts/hud-unit, hud-tests/unit);
 // the posting is the last function.
 import CoreGraphics
@@ -179,7 +180,7 @@ func stickyKeysAreOn() -> Bool {
 /// Release the modifiers left set with no key down, and say whether the system took the releases.
 ///
 /// Why it exists: see the head of this file. No window, no state folder and no HUD: hud/main.swift calls it before
-/// anything else for `StatusHUD --release-modifiers`, which `scripts/dw` runs (`release_modifiers`), and the HUD calls
+/// anything else for `StatusHUD --release-modifiers`, which `dw` runs (`releaseModifiers`), and the HUD calls
 /// it from its own watch (`HUD.healStuckModifiers`). Nothing is released while Sticky Keys is on.
 ///
 /// @param only - When given, the modifiers that may be released (the watch names those that stayed set for its

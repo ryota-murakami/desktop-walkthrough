@@ -4,7 +4,7 @@
  * Debugger MCP Toolset (Streamable HTTP, the 16 `xdebug_*` tools, `get_run_configurations`,
  * `create_new_file` and `invoke_ide_action`).
  *
- * Why it exists: `scripts/dw-check` and the unit tests of `packages/debug` run `dw debug` against it,
+ * Why it exists: the tests of `packages/dw` and `packages/debug` run `dw debug` against it,
  * so no IDE has to run. What it stands in for and what it does not is said in each test's card.
  *
  * It is driven by one JSON file, the scene, read again for every request and written back when a

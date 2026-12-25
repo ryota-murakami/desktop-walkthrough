@@ -4,9 +4,9 @@ import path from 'node:path'
 
 import { describe, expect, onTestFinished, test } from 'vitest'
 
+import { cannotLook } from '../../../dw/src/testing/cannotLook.ts'
 import { ROOT } from '../lib/root.ts'
 import {
-  cannotLook,
   type Ended,
   eventually,
   gone,

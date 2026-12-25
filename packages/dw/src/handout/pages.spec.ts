@@ -284,7 +284,6 @@ test('an export without a scratch folder (mktemp -d fails) stops with HANDOUT_RE
   // Arrange
   const scratch = makeHandoutScratch()
   const record = twoPageRecord(scratch, 'no-scratch')
-  scratch.program('mktemp', 'exit 1')
   scratch.env['TMPDIR'] = path.join(scratch.folder, 'no-such-folder')
   // Act
   const { status, stdout } = await scratch.dw('handout', 'no-scratch')

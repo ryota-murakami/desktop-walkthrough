@@ -97,20 +97,11 @@ function beforeNode(scratch: Scratch, code: string): Record<string, string> {
 
 // Value: protects=issue 172: a wait that KILL ends as it starts its step, before the watcher could look, starts none
 //   fails_when=the watcher takes the parent it finds for the wait: that is launchd by then, which never goes
-//   seam=the watcher ends its wait by KILL and goes on once launchd is its parent; the bash dw has a watcher in Perl
+//   seam=the watcher ends its wait by KILL and goes on once launchd is its parent
 test('a step whose wait was ended by KILL as it started the step does not run', async () => {
   // Arrange
   const { scratch } = cardWalkthrough()
   stepIs(scratch)
-  scratch.program(
-    'perl',
-    `if [ "$1" = -MPOSIX ]; then
-  kill -KILL "$PPID"
-  until [ "$(ps -o ppid= -p $$ | tr -d ' ')" = 1 ]; do sleep 0.01; done
-  echo $$ > "$DW_HOME/watcher"
-fi
-exec /usr/bin/perl "$@"`,
-  )
   const env = beforeNode(
     scratch,
     `if (process.argv.includes('--watch-prepared-step')) {
@@ -168,24 +159,14 @@ test("a step that ignores TERM after its wait's KILL is ended with its group wit
   expect(Number(scratch.read('cycles') ?? 0)).toBeLessThanOrEqual(5)
 })
 
-/** Sets the clock of every program of the test back an hour at each look: Node's, and at the second one Perl's of the bash dw. */
+/** Sets the clock of every program of the test back an hour at each look. */
 function clockSetBack(scratch: Scratch): Record<string, string> {
-  scratch.writeAt(
-    path.join(scratch.folder, 'ClockBack.pm'),
-    `package ClockBack;
-use Time::HiRes ();
-my $reads = 0;
-sub import { no warnings 'redefine'; *main::time = sub { my $now = Time::HiRes::time(); return $reads++ ? $now - 3600 : $now } }
-1;
-`,
-  )
-  const node = beforeNode(
+  return beforeNode(
     scratch,
     `const now = Date.now
 let looks = 0
 Date.now = () => now() - 3_600_000 * looks++`,
   )
-  return { ...node, PERL5LIB: scratch.folder, PERL5OPT: '-MClockBack' }
 }
 
 // Value: protects=issue 172: the 100 ms before the KILL go by a clock that a change of the time does not move
@@ -220,7 +201,7 @@ function noteAsksGh(body: string): { scratch: Scratch; step: string[] } {
 // Value: protects=issue 193: a program with a time limit (git and gh for the Code previews) goes with the step that runs it,
 //   whose group gets KILL 100 ms after its TERM, dw among it
 //   fails_when=the program has a process group of its own there: nothing is left that ends it
-test("a command that code_limited runs inside a prepared step ends with the step, after Stop and after the wait's KILL, also when it ignores TERM", async () => {
+test("a program with a time limit inside a prepared step ends with the step, after Stop and after the wait's KILL, also when it ignores TERM", async () => {
   // Arrange
   const waits = await Promise.all(
     ENDS.map(async (end) => {
@@ -249,7 +230,7 @@ async function ghPastItsLimit(child: string): Promise<{ status: number; child: n
 // Value: protects=issue 193: a program that passes its limit inside a step goes with what it started
 //   fails_when=the program alone is ended: its child runs on after the step and its wait, and nothing ends it
 //   no_claim=a helper that a program leaves when it ends in time
-test("a command that code_limited's own limit ends inside a prepared step goes with the child it started, before the step ends", async () => {
+test('a program that its own time limit ends inside a prepared step goes with the child it started, before the step ends', async () => {
   // Act
   const { status, child, output } = await ghPastItsLimit('/bin/sleep 30')
   // Assert
@@ -260,7 +241,7 @@ test("a command that code_limited's own limit ends inside a prepared step goes w
 
 // Value: protects=issue 193: a child that does not hear the TERM gets the KILL, also once the program that started it ended
 //   fails_when=what the program started is looked up anew at the KILL: launchd is the child's parent by then
-test("a child that ignores TERM goes 2 s after code_limited's own limit inside a prepared step, also once the command that started it has ended", async () => {
+test('a child that ignores TERM goes 1 s after the time limit of its program inside a prepared step, also once that program has ended', async () => {
   // Act
   const { status, child } = await ghPastItsLimit(`( trap '' TERM; exec /bin/sleep 30 )`)
   // Assert

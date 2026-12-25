@@ -193,7 +193,7 @@ func windowMenuItem(for title: String, among items: [String]) -> Int? {
 ///
 /// Why it exists: accessibility gives no window of another desktop, so agent-desktop cannot focus one, and the Dock knows
 /// apps by name alone. Two Chrome processes, the user's and the demonstration's, have two icons of one name, and the
-/// first one is the user's. The menu belongs to the process. Called by `bring_front` of `dw`, for `dw act` and `dw front`.
+/// first one is the user's. The menu belongs to the process. Called by `bringToFront` of `dw`, for `dw act` and `dw front`.
 func showWindow(pid: pid_t, title: String) -> Int32 {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 2)

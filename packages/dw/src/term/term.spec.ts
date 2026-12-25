@@ -244,7 +244,7 @@ const flagsOf = (text: string): string[] =>
 //   without -a, and dw term run once answered that the terminal no longer exists with its window open
 //   fails_when=a look for a program by its exact name comes without -a
 //   seam=the sources of dw read as text, and a line that has such a look, so the reader is seen to find one
-test('every pgrep -x of scripts/dw carries -a, which finds a Terminal or an IDE the agent runs inside', () => {
+test('every pgrep -x of dw carries -a, which finds a Terminal or an IDE the agent runs inside', () => {
   // Arrange
   const wrong = (text: string): string[] =>
     flagsOf(text).filter((flags) => flags.includes('x') && !flags.includes('a'))

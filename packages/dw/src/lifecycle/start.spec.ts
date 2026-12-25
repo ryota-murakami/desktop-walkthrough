@@ -100,7 +100,7 @@ test('dw start without a Claude Code session leaves the owner empty and reports 
 // Value: protects=a new walkthrough begins with its own messages: the owner, the generation and the inbox's end are there
 //   fails_when=the session is lost, old messages are handed over again, or nobody hears of /reload-plugins
 //   no_claim=the Bridge's own timer
-test('cmd_start records the Claude Code session, generation and inbox offset and shows /reload-plugins', async () => {
+test('dw start records the Claude Code session, generation and inbox offset and shows /reload-plugins', async () => {
   // Arrange: a message of 33 bytes from before
   const scratch = ready({ bridge: 'none' })
   scratch.write('bridge/inbox.jsonl', '{"text":"前のメッセージ"}\n')
@@ -118,25 +118,21 @@ test('cmd_start records the Claude Code session, generation and inbox offset and
 
 // Value: protects=a walkthrough whose Record cannot be made still runs, and the agent knows that nothing is kept
 //   fails_when=the start ends in the middle, with a HUD and an owner and a panel that takes no page
-//   why_new=the TypeScript dw makes the Record itself; no_claim=the bash dw, which goes on with the errors of its programs
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  'a start whose Record cannot be made says so and goes on without one',
-  async () => {
-    // Arrange
-    const scratch = ready()
-    chmodSync(scratch.records, 0o555)
-    onTestFinished(() => chmodSync(scratch.records, 0o755))
-    // Act
-    const { status, stderr } = await start(scratch, 'refused')
-    const said = await scratch.dw('say', '進みます')
-    // Assert
-    expect([status, scratch.read('record_dir')]).toEqual([0, undefined])
-    expect(stderr).toContain(
-      `dw: the Record ${path.join(scratch.records, 'refused')} could not be made (check the folder's permissions): this walkthrough is not recorded\n`,
-    )
-    expect([said.status, scratch.read('explain/.walkthrough')]).toEqual([0, scratch.read('bridge/watch.gen')])
-  },
-)
+test('a start whose Record cannot be made says so and goes on without one', async () => {
+  // Arrange
+  const scratch = ready()
+  chmodSync(scratch.records, 0o555)
+  onTestFinished(() => chmodSync(scratch.records, 0o755))
+  // Act
+  const { status, stderr } = await start(scratch, 'refused')
+  const said = await scratch.dw('say', '進みます')
+  // Assert
+  expect([status, scratch.read('record_dir')]).toEqual([0, undefined])
+  expect(stderr).toContain(
+    `dw: the Record ${path.join(scratch.records, 'refused')} could not be made (check the folder's permissions): this walkthrough is not recorded\n`,
+  )
+  expect([said.status, scratch.read('explain/.walkthrough')]).toEqual([0, scratch.read('bridge/watch.gen')])
+})
 
 /** The calls of agent-desktop, each after the session it was made in. */
 const inSessions = (scratch: Scratch): string[] =>
@@ -178,7 +174,7 @@ case "$1 $2" in "session start") echo '{"data":{"session_id":"new-2"}}' ;; *) ec
 
 // Value: protects=no walkthrough is taken apart by a command that then cannot go on
 //   fails_when=pages, owner or generation change, or a HUD or a session comes or goes, before the lock is had
-test('cmd_start, cmd_resume, and cmd_end fail without dismantling state or mutating journal/ownership when bridge.lock is contended', async () => {
+test('dw start, dw resume and dw end fail without dismantling state or mutating journal/ownership when bridge.lock is contended', async () => {
   // Arrange: a walkthrough of this session with its HUD, and a Record that could be taken up
   const scratch = ready()
   scratch.own()
@@ -394,43 +390,6 @@ test('dw start begins the timing log afresh and names its walkthrough, dw end mo
   expect(scratch.stamps('timing/dw.tsv')).toEqual(stays)
 })
 
-// This test goes with the bash dw. Value: protects=the change from the bash dw to this one in the middle of a walkthrough: a
-//   session keeps its version of the plugin until /reload-plugins
-//   fails_when=one kind of dw does not find what the other left: its HUD stays, or the Record's pages do not come back
-test.each([
-  ['bash', undefined],
-  [undefined, 'bash'],
-])(
-  'a walkthrough that one kind of dw began is ended and resumed by the other (DW_IMPL=%s, then %s)',
-  async (first, second) => {
-    // Arrange
-    const scratch = ready()
-    const runs = (kind: string | undefined, ...args: string[]): Promise<Outcome> =>
-      scratch.start(args, { env: { DW_IMPL: kind } }).done
-    const page = scratch.writeAt(path.join(scratch.folder, 'page.md'), '# 一枚目\n\n本文\n')
-    // Act
-    const began = await runs(first, 'start', '--name', 'shared')
-    await runs(first, 'explain', page, '--back')
-    const hud = scratch.read('hud.pid')
-    const ended = await runs(second, 'end')
-    const left = ['bridge/owner', 'bridge/watch.gen', 'record_dir', 'hud.pid', 'ad_session', 'timing'].filter(
-      (name) => existsSync(scratch.at(name)),
-    )
-    const again = await runs(second, 'start', '--name', 'other')
-    const resumed = await runs(first, 'resume', 'shared')
-    const last = await runs(second, 'end')
-    // Assert
-    expect([began.status, ended.status, again.status, resumed.status, last.status]).toEqual([0, 0, 0, 0, 0])
-    expect(left).toEqual([])
-    expect(spawnSync('/bin/kill', ['-0', hud!]).status).not.toBe(0)
-    expect(resumed.stdout).toContain('resumed:  1 page(s) back in the explainer')
-    const journal = readFileSync(path.join(scratch.records, 'shared/journal.md'), 'utf8')
-    expect(journal.match(/■ ウォークスルーを終了/g)).toHaveLength(2)
-    expect(logsOf(path.join(scratch.records, 'shared'))).toHaveLength(2)
-  },
-  60_000,
-)
-
 /** Puts a cut-off binary in the place of a program: macOS refuses to start it. */
 function damage(file: string): void {
   writeFileSync(file, Buffer.from('cffaedfe0c000001', 'hex'))
@@ -485,24 +444,21 @@ test.each([
 // Value: protects=a start that fails once the walkthrough before has ended leaves nothing half-begun: pages of dw explain would
 //   go into a panel that no Record keeps
 //   fails_when=an error of the disk leaves bridge/owner, the mark of the panel or agent-desktop's session
-//   seam=a folder in the place of a file, as a locked file refuses; no_claim=the bash dw, which went on without the file
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  'dw go that fails once the walkthrough before has ended takes the start back: no owner, no mark of the panel, no session of agent-desktop',
-  async () => {
-    // Arrange
-    const scratch = ready()
-    mkdirSync(scratch.at('bridge/watch.gen/taken'), { recursive: true })
-    // Act
-    const { status, output } = await scratch.dw('go', 'half')
-    // Assert
-    expect(status).toBe(1)
-    expect(output).toContain('dw: go could not go on')
-    const names = ['bridge/owner', 'record_dir', 'explain/.walkthrough', 'ad_session']
-    expect(names.filter((name) => existsSync(scratch.at(name)))).toEqual([])
-    const asked = scratch.calls('agent-desktop').map((args) => args.slice(0, 2).join(' '))
-    expect(asked).toContain('session end')
-  },
-)
+//   seam=a folder in the place of a file, as a locked file refuses
+test('dw go that fails once the walkthrough before has ended takes the start back: no owner, no mark of the panel, no session of agent-desktop', async () => {
+  // Arrange
+  const scratch = ready()
+  mkdirSync(scratch.at('bridge/watch.gen/taken'), { recursive: true })
+  // Act
+  const { status, output } = await scratch.dw('go', 'half')
+  // Assert
+  expect(status).toBe(1)
+  expect(output).toContain('dw: go could not go on')
+  const names = ['bridge/owner', 'record_dir', 'explain/.walkthrough', 'ad_session']
+  expect(names.filter((name) => existsSync(scratch.at(name)))).toEqual([])
+  const asked = scratch.calls('agent-desktop').map((args) => args.slice(0, 2).join(' '))
+  expect(asked).toContain('session end')
+})
 
 // Value: protects=a file of the HUD's that cannot be written stops no walkthrough: the HUD goes on without it
 //   fails_when=the start ends, with the walkthrough before gone

@@ -12,7 +12,7 @@ test('scripts/check finds the shell files of scripts/ by their first line', () =
   // Arrange
   const root = tree({
     'scripts/dw': ['#!/bin/bash', 'echo dw'],
-    'scripts/sections': ['# shellcheck shell=bash', 'x=1'],
+    'scripts/part': ['# shellcheck shell=bash', 'x=1'],
     'scripts/in-aqua': ['#!/bin/sh', 'exec node in-aqua.ts'],
     'packages/checks/src/vm/guest.sh': ['# shellcheck shell=bash', 'x=1'],
     'scripts/check': ['#!/usr/bin/env node', "import '../packages/checks/src/check.ts'"],
@@ -22,7 +22,7 @@ test('scripts/check finds the shell files of scripts/ by their first line', () =
   expect(shellFiles(root)).toEqual([
     'scripts/dw',
     'scripts/in-aqua',
-    'scripts/sections',
+    'scripts/part',
     'packages/checks/src/vm/guest.sh',
   ])
   expect(shellFiles(tree())).toEqual([])

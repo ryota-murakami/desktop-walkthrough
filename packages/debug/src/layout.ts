@@ -2,7 +2,7 @@
  * The arithmetic of `dw debug layout`: the Debug browser on the left, the IDE on the right, and
  * under the browser a free strip where the Note goes.
  *
- * `scripts/dw` reads the screen and moves the windows; this file only computes the frames.
+ * `packages/dw` reads the screen and moves the windows; this file only computes the frames.
  */
 import {
   LAYOUT_BROWSER_DEFAULT_PERCENT,

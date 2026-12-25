@@ -4,17 +4,16 @@ import path from 'node:path'
 
 import { expect, onTestFinished, test, type TestContext, vi } from 'vitest'
 
+import { cannotLook } from '../../dw/src/testing/cannotLook.ts'
 import { runSteps } from './check/run.ts'
 import type { Step } from './check/step.ts'
 import { stepsOf } from './check/steps.ts'
 import { ROOT } from './lib/root.ts'
-import { cannotLook } from './testing/scripts.ts'
 import { copyOfScripts, gitIn, program, repository, runIn, tree, write } from './testing/tree.ts'
 
-/** The six checks that take options of their own, and the first line each one gives for one it does not know. */
+/** The five checks that take options of their own, and the first line each one gives for one it does not know. */
 const MISTYPED = {
   check: 'check: unknown argument: --screne (it takes --screen, --strict, --docs, --only and -h)',
-  'dw-check': 'dw-check: unknown argument: --screne (it takes --strict, --only, --shard and -h)',
   'hud-unit': 'hud-unit: unknown argument: --screne (it takes --write-navigation; -h prints this text)',
   'hud-acting-check':
     'hud-acting-check: unknown argument: --screne (it takes --phase navigation, --part, --no-screen, --keep and -h)',
@@ -26,7 +25,7 @@ const MISTYPED = {
 // Value: protects=a typo such as --screne stops a check, named on standard error, before anything runs
 //   fails_when=the check runs without what was asked for; no_claim=-h, and the exits of a run
 //   seam=the scripts in a folder of their own, where a check that ignored the option would find nothing to run
-test('a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and hud-preview-pointer-check with exit 2, named on standard error before anything runs', () => {
+test('a mistyped option stops scripts/check, hud-unit, hud-acting-check, hud-preview-check and hud-preview-pointer-check with exit 2, named on standard error before anything runs', () => {
   // Arrange
   const root = copyOfScripts()
   for (const [name, line] of Object.entries(MISTYPED)) {
@@ -40,32 +39,25 @@ test('a mistyped option stops scripts/check, dw-check, hud-unit, hud-acting-chec
 // Value: protects=every argument is read before anything runs
 //   fails_when=only the first one is read, so scripts/check --screen --screne runs every check and the typo goes unnoticed
 //   why_new=the test above gives each script one argument alone
-test('a mistyped option after --screen or --strict stops scripts/check and scripts/dw-check with exit 2 before anything runs', () => {
+test('a mistyped option after --screen or --strict stops scripts/check with exit 2 before anything runs', () => {
   // Arrange
   const root = copyOfScripts()
-  const calls = [
-    ['check', '--screen'],
-    ['check', '--strict'],
-    ['dw-check', '--strict'],
-  ] as const
-  for (const [name, first] of calls) {
+  for (const first of ['--screen', '--strict']) {
     // Act
-    const { status, stdout, stderr } = runIn('/', `${root}/scripts/${name}`, [first, '--screne'])
+    const { status, stdout, stderr } = runIn('/', `${root}/scripts/check`, [first, '--screne'])
     // Assert
-    expect([status, stdout, stderr.split('\n')[0]]).toEqual([2, '', MISTYPED[name]])
+    expect([status, stdout, stderr.split('\n')[0]]).toEqual([2, '', MISTYPED.check])
   }
 })
 
 // Value: protects=-h and --help print a check's own usage on standard output, and nothing runs
 //   fails_when=the help falls behind the refusal, a line cuts the text short, or it is read after the script changed its
 //   folder, so that a call by a relative path prints none; no_claim=the words between the first line and the one about -h
-test('-h and --help print the usage of scripts/check, dw-check, hud-unit, hud-acting-check, hud-preview-check and hud-preview-pointer-check on standard output and exit 0, called by a relative path from another folder', () => {
+test('-h and --help print the usage of scripts/check, hud-unit, hud-acting-check, hud-preview-check and hud-preview-pointer-check on standard output and exit 0, called by a relative path from another folder', () => {
   // Arrange
   const root = copyOfScripts()
   const first = {
     check: 'check — the checks of the desktop-walkthrough plugin; run before saving or committing it.',
-    'dw-check':
-      'dw-check — the plumbing of scripts/dw, case by case, without the HUD or WebKit: narration, dw front,',
     'hud-unit': "hud-unit — unit and render tests of the HUD's rules: the acting UI and the code preview.",
     'hud-acting-check':
       'hud-acting-check — the real HUD, made to act on a scratch state folder, read from inside its own process.',
@@ -291,15 +283,15 @@ test("scripts/check --screen prints a GUI check's lines while the check runs, on
 })
 
 // Value: protects=issue 234: the steps run side by side and each one's lines come together; the last lines name every step
-//   that failed with the failed cases of its output, and the run ends with 1; a scripts/dw-check --strict that ends with 3
-//   (or 7: a walkthrough took the Mac) makes it end with 3 and no failure
+//   that failed with the failed cases of its output, and the run ends with 1; a scripts/handout-check that ends with 3 (a
+//   locked screen) or 7 (a walkthrough took the Mac) makes it end with 3 and no failure
 //   fails_when=a failed step is lost because it ran beside others, the end names the step without its cases, or the 3 of
-//   dw-check counts as a failure or a pass
-//   seam=steps of the test's own, and the real step of scripts/dw-check with a stand-in for the script
-test('scripts/check runs its steps at the same time, names each failed step with its failed cases in its last lines, and exits 3 when dw-check --strict does', async () => {
+//   scripts/handout-check counts as a failure or a pass
+//   seam=steps of the test's own, and the real step of scripts/handout-check with a stand-in for the script
+test('scripts/check runs its steps at the same time, names each failed step with its failed cases in its last lines, and exits 3 when scripts/handout-check could not look', async () => {
   // Arrange
   const root = tree()
-  program(root, 'scripts/dw-check', ['#!/bin/bash', 'echo "dw-check $*"', 'exit "$(cat status)"'])
+  program(root, 'scripts/handout-check', ['#!/bin/bash', 'echo looked', 'exit "$(cat status)"'])
   const steps = [
     shell('a good step', `${meet('good', 'bad')} && sleep 0.5 && echo '  ✓ a good case'`),
     shell(
@@ -307,21 +299,21 @@ test('scripts/check runs its steps at the same time, names each failed step with
       `${meet('bad', 'good')} && echo '  ✓ another good case'; echo '  ✗ a bad case' >&2; echo '@dw/dw:test:  FAIL  src/a.spec.ts > a title'; echo 'bad_step: 1 case(s) failed'; exit 1`,
     ),
   ]
-  const machine = { ...BARE, macos: true, has: (name: string) => name === 'jq' }
-  const plumbing = (strict: boolean, status: number) => {
+  const handout = (status: number) => {
     writeFileSync(path.join(root, 'status'), `${status}`)
-    const all = stepsOf(root, machine, { strict, screen: false })
+    const machine = { ...BARE, macos: true, atScreen: true, installed: true }
+    const all = stepsOf(root, machine, { strict: false, screen: false })
     return run(
       root,
-      all.filter(({ name }) => name.startsWith('dw: narration')),
+      all.filter(({ name }) => name.startsWith('dw handout:')),
     )
   }
   // Act
   const bad = await run(root, steps)
-  const strict = await plumbing(true, 3)
-  const interrupted = await plumbing(false, 7)
-  const good = await plumbing(false, 0)
-  const failed = await plumbing(true, 1)
+  const locked = await handout(3)
+  const interrupted = await handout(7)
+  const good = await handout(0)
+  const failed = await handout(1)
   // Assert
   expect(bad).toEqual({
     status: 1,
@@ -340,9 +332,9 @@ test('scripts/check runs its steps at the same time, names each failed step with
     ],
   })
   const notChecked =
-    '- not checked: scripts/dw-check (its last line says why). Every other check passed, and this is not a pass'
-  expect([strict.status, strict.lines.slice(1)]).toEqual([3, ['dw-check --strict', notChecked]])
-  expect([interrupted.status, interrupted.lines.slice(1)]).toEqual([3, ['dw-check ', notChecked]])
+    '- not checked: scripts/handout-check (its last line says why). Every other check passed, and this is not a pass'
+  expect([locked.status, locked.lines.slice(1)]).toEqual([3, ['looked', notChecked]])
+  expect([interrupted.status, interrupted.lines.slice(1)]).toEqual([3, ['looked', notChecked]])
   expect([good.status, good.lines.at(-1)]).toEqual([0, '✓ all checks passed'])
   expect(failed.status).toBe(1)
 })
@@ -375,13 +367,13 @@ test('no check of scripts/check passes a repository that holds nothing of what t
   ])
 })
 
-// Value: protects=a check that this machine cannot run is left out with its reason, and with --strict a scripts/dw-check
-//   that never ran is no pass (issue 5); a step waits for the steps it names, so the builds are compared after the build
-//   fails_when=a missing program passes unseen, or dw-check starts while the build writes the files it reads
+// Value: protects=a check that this machine cannot run is left out with its reason, and with --strict tests that never ran
+//   are no pass (issue 5); a step waits for the steps it names, so the builds are compared after the build
+//   fails_when=a missing program passes unseen, or scripts/handout-check starts while the build writes the files it reads
 //   why_new=nothing ran scripts/check on a machine without its programs
-test('scripts/check says why it leaves a step out, exits 3 with --strict when dw-check cannot run, and starts a step after the ones it needs', async () => {
+test('scripts/check says why it leaves a step out, exits 3 with --strict and names each check that did not run, and starts a step after the ones it needs', async () => {
   // Arrange
-  const root = tree({ 'scripts/dw-check': '#!/bin/bash\n' })
+  const root = tree({ 'scripts/dw': '#!/bin/bash\n' })
   const whole = { macos: true, atScreen: true, installed: true, cores: 16, has: () => true }
   // Act
   const steps = stepsOf(root, BARE, { strict: true, screen: false })
@@ -398,30 +390,27 @@ test('scripts/check says why it leaves a step out, exits 3 with --strict when dw
     '== plugin validate and hooks tests: skipped (the claude CLI is not installed)',
     '== sounds: synth.py parses: skipped (python3 is not installed)',
     '== dw handout: renderer cases and the HUD golden: skipped (it needs a logged-in macOS session and the npm packages: pnpm install)',
-    '== dw: narration, dw front, records, resume, markers and the checks before the renderer: skipped (it needs macOS and jq)',
     '== HUD acting check and HUD preview check: skipped (scripts/check --screen runs both; a second status bar, the screen border, the Explainer and code previews show for about three minutes)',
-    '- not checked: scripts/dw-check (needs macOS and jq). Every other check passed, and this is not a pass',
+    "- not checked: the tests of packages/ (run 'pnpm install' in this folder first) and the Swift files (swiftc: xcode-select --install) and the shell files (brew install shellcheck) and the plugin and the hooks (the claude CLI) and synth.py (python3) and scripts/handout-check (needs a logged-in macOS session and the npm packages: pnpm install). Every other check passed, and this is not a pass",
   ])
   expect(status).toBe(3)
   const after = Object.fromEntries(
     everything.map((step) => [step.name, step.kind === 'leftOut' ? [] : (step.after ?? [])]),
   )
   const workspace = 'workspace: lint, formatting, types, tests, build'
-  const plumbing = 'dw: narration, dw front, records, resume, markers and the checks before the renderer'
   const handout = 'dw handout: renderer cases and the HUD golden'
   expect(after['committed builds match their sources (packages/*/dist)']).toEqual([workspace])
   expect(after[handout]).toEqual([workspace])
   expect(after['plugin: a merge into main reaches the installed plugin']).toEqual([workspace])
-  expect(after[plumbing]).toContain('HUD: the programs of the GUI checks build')
-  expect(after[plumbing]).not.toContain(handout)
-  expect(after['HUD Navigation']).toEqual(expect.arrayContaining([workspace, plumbing, handout]))
+  expect(after['hooks tests: claude plugin test']).toEqual([workspace])
+  expect(after['HUD Navigation']).toEqual(expect.arrayContaining([workspace, handout]))
 })
 
 // Value: protects=pull request 312's review: a test that needs the screen and cannot look fails where nothing may be left
 //   out, in CI and under scripts/check --strict; anywhere else it is skipped with the reason
 //   fails_when=CI's Mac loses its screen session and seven tests of the GUI checks are skipped under a green CI; or
-//   scripts/check --strict, whose scripts/dw-check ended with 3 for the same, passes
-//   seam=the context of a test, and the step of --strict; no_claim=that turbo hands the variables on (turbo.json's list is
+//   scripts/check --strict passes with them left out, or with a test of dw that turbo had skipped an earlier time
+//   seam=the context of a test, and the step of --strict; no_claim=that turbo hands the variables on (turbo.json's lists are
 //   read below)
 test('a test that cannot look at the screen fails in CI and under scripts/check --strict, and is skipped elsewhere', () => {
   // Arrange
@@ -431,7 +420,7 @@ test('a test that cannot look at the screen fails in CI and under scripts/check 
   const workspace = (strict: boolean) =>
     stepsOf(ROOT, whole, { strict, screen: false }).find(({ name }) => name.startsWith('workspace:'))
   const { tasks } = JSON.parse(readFileSync(path.join(ROOT, 'turbo.json'), 'utf8')) as {
-    tasks: Record<string, { passThroughEnv?: string[] }>
+    tasks: Record<string, { env?: string[]; passThroughEnv?: string[] }>
   }
   onTestFinished(() => void vi.unstubAllEnvs())
   // Act and assert
@@ -452,6 +441,8 @@ test('a test that cannot look at the screen fails in CI and under scripts/check 
   expect(workspace(true)).toMatchObject({ env: { DW_CHECK_STRICT: '1' } })
   expect(workspace(false)).not.toHaveProperty('env')
   expect(tasks['@dw/checks#test']?.passThroughEnv).toEqual(expect.arrayContaining(['CI', 'DW_CHECK_STRICT']))
+  // Its results are kept: a run where nothing may be left out does not take the one of a run where a test was skipped
+  expect(tasks['@dw/dw#test']?.env).toEqual(['CI', 'DW_CHECK_STRICT'])
 })
 
 // Value: protects=issue 234: a run of scripts/check that is ended (TERM, as a time limit ends it, or Ctrl-C) names the

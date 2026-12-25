@@ -24,8 +24,7 @@ const md5 = (bytes: string | Uint8Array): string => createHash('md5').update(byt
  * The digest of what a program is built from: the MD5 of its flags and of the names and contents of the folder's
  * *.swift. The folder's own path does not count. Undefined when a file cannot be read.
  *
- * The bash `dw` makes the same digest with `md5 -r`, so both find one program. Called for the HUD and for the Handout's
- * renderer (issues 178, 192).
+ * Called for the HUD and for the Handout's renderer (issues 178, 192).
  */
 export function swiftSourcesDigest(folder: string, flags: readonly string[]): string | undefined {
   let sums = ''

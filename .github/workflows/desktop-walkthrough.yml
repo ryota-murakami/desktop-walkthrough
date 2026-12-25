@@ -47,7 +47,7 @@ jobs:
       - name: Types, tests and build
         run: pnpm exec turbo run typecheck test build
 
-      # The Mirror's page, the Handout's builder and dw debug's IDE side are committed
+      # dw, dw debug's IDE side, the Mirror's page and the Handout's builder are committed
       # so the skill runs without node_modules: they must match the build of the sources beside them
       - name: The committed builds are the build of their sources
         run: git diff --exit-code -- packages/mirror/dist packages/handout/dist packages/debug/dist packages/dw/dist && test -z "$(git status --porcelain -- packages/*/dist)"
@@ -65,14 +65,10 @@ jobs:
         with:
           node-version: '24'
 
-      # scripts/dw-check goes without ShellCheck's dataflow analysis, as its manual says for a script of thousands of
-      # lines: that analysis needs more memory than this runner has (35 GiB of heap), and the job died or ran for half
-      # an hour. The checks that need it (SC2218, SC2318, SC2319, SC2320, SC2324) still run on it in scripts/check.
-      # scripts/check finds the other shell files by their first line
+      # Three shell files are left: the launcher scripts/dw, scripts/in-aqua, and the part of scripts/qa-vm that runs inside
+      # the VM. scripts/check finds them by their first line
       - name: shellcheck
-        run: |
-          shellcheck -S warning --extended-analysis=false scripts/sections scripts/dw-check
-          scripts/check --only "shellcheck: the other shell files"
+        run: command -v shellcheck && scripts/check --only "shellcheck"
 
       # What is merged into main arrives under a new version (issue 223). Without the claude CLI the cases of the installed
       # plugin are skipped here: scripts/check runs them on the Mac
@@ -80,39 +76,35 @@ jobs:
         run: scripts/plugin-check
 
   # The macOS jobs of a run are five and no more: an account runs at most five jobs on GitHub's standard macOS runners at
-  # once, and a sixth one waits (issue 255). Each of them builds the HUD's library once (scripts/hud-library)
+  # once, and a sixth one waits (issue 255). The three that need the HUD build its library once each (scripts/hud-library)
   #
-  # dw's plumbing, function by function (BSD stat and date: macOS). --strict exits 3 if any case could not be set up, so a
-  # missing prerequisite fails CI instead of passing quietly. Another shard is another entry of the matrix
-  plumbing:
-    name: dw plumbing (${{ matrix.shard }} of ${{ strategy.job-total }})
+  # dw's commands (packages/dw), each started as the agent starts it, on macOS alone: its locks and file flags are the
+  # system's. vitest cuts the files of tests into the shards: another shard is another entry of the matrix. The tests on
+  # dw handout's real renderer are not here: they run one after another in a VM, as these runners are, and took nearly nine
+  # minutes in the one of scripts/qa-vm. scripts/check runs them on a Mac (scripts/handout-check)
+  dw:
+    name: dw (${{ matrix.shard }} of ${{ strategy.job-total }})
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2]
     runs-on: macos-26
-    # Both the tests of packages/dw and what is left of scripts/dw-check: ten minutes again once that one is gone
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The commands of dw that are in TypeScript (packages/dw), on macOS alone: its locks and file flags are the system's.
-      # The same tests hold the bash commands with DW_IMPL=bash
       - name: Prepare environment
         uses: ./.github/actions/prepare-desktop-walkthrough
 
       # Four files at the same time on the runner's three cores: most tests wait for a program or a limit of dw
-      - name: dw in TypeScript
+      - name: dw's tests
         run: pnpm --filter @dw/dw exec vitest run --maxWorkers=4 --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
-      # Four sections at the same time on the runner's three cores: most of them wait. With five, a case that allows
-      # 500 ms from a message to the end of a wait took 510 ms
-      - name: dw plumbing checks
-        env:
-          DW_CHECK_JOBS: 4
-        run: |
-          command -v jq >/dev/null || { echo "jq is required to run scripts/dw-check" >&2; exit 1; }
-          scripts/dw-check --strict --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
+      # The checks and tools of scripts/ themselves: several start swiftc, a HUD or a program in the screen session, so they
+      # run on macOS. The one that needs the HUD's library runs in the job hud, which has built it
+      - name: The checks' own tests
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @dw/checks exec vitest run --exclude src/gui/guards.spec.ts --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
   hud:
     name: HUD (Swift), part ${{ matrix.part }} of ${{ strategy.job-total }}
@@ -132,7 +124,8 @@ jobs:
         name: One build of the HUD for the job
         run: echo "HUD_LIBRARY=$RUNNER_TEMP/hud-library" >> "$GITHUB_ENV"
 
-      # The HUD is built for macOS 26 (hud_build in scripts/dw): an API newer than that stops the type check
+      # The HUD is built for macOS 26 (HUD_SWIFTC_FLAGS in packages/dw/src/hud/sources.ts): an API newer than that stops
+      # the type check
       - name: The HUD type-checks for macOS 26
         if: matrix.part == 1
         run: swiftc -typecheck -wmo -target arm64-apple-macos26.0 hud/*.swift
@@ -147,7 +140,7 @@ jobs:
         if: matrix.part == 1
         run: swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 
-      # macOS ships bash 3.2: the shell files of scripts/ must parse there
+      # macOS ships bash 3.2: the shell files must parse there
       - name: The scripts parse under /bin/bash
         if: matrix.part == 1
         run: scripts/check --only "bash syntax"
@@ -164,15 +157,13 @@ jobs:
         if: matrix.part == 1
         run: scripts/hud-library --keep acting preview preview-pointer mirror-pointer typing-bench
 
-      # The checks and tools of scripts/ themselves (packages/checks): several start swiftc, a HUD or a program in the screen
-      # session, so they run on macOS. They find the HUD's build of this job
       - name: Prepare environment
         if: matrix.part == 1
         uses: ./.github/actions/prepare-desktop-walkthrough
 
-      - name: The checks' own tests
+      - name: The guards of the GUI checks' programs
         if: matrix.part == 1
-        run: pnpm --filter @dw/checks test
+        run: pnpm --filter @dw/checks exec vitest run src/gui/guards.spec.ts
 
       - name: Build what part 2 runs
         if: matrix.part == 2

@@ -1,5 +1,5 @@
 import { filesOf, textOf } from '../lib/files.ts'
-import { DW_SOURCES } from './dwSources.ts'
+import { DW_FOLDER, handoutCodesOfDw, handoutValuesOfDw } from './dwSources.ts'
 
 /** Words of the renderer and the builder that begin with HANDOUT_ and are no codes. */
 const NAMES = new Set([
@@ -37,7 +37,7 @@ export function handoutContract(root: string): string[] {
     ...[renderer, ...builder.map((file) => textOf(root, file))]
       .flatMap((text) => text.match(/(?<![A-Z_])HANDOUT_[A-Z][A-Z0-9_]*/g) ?? [])
       .filter((word) => !NAMES.has(word)),
-    ...DW_SOURCES.flatMap((source) => source.handoutCodes(root)),
+    ...handoutCodesOfDw(root),
   ]).filter((code) => !codes.includes(code))
   if (raised.length > 0) problems.push(`codes raised but not in contract.ts: ${raised.join(' ')}`)
 
@@ -56,22 +56,18 @@ export function handoutContract(root: string): string[] {
       ...heads(head, headOfRenderer),
     )
   }
-  const held = DW_SOURCES.map((source) => ({ name: source.name, ...source.handoutContract(root) }))
-  for (const { name, pageLimitMs, runLimitMs, head: headOfDw } of held) {
-    if ((pageLimitMs ?? page) !== page || (runLimitMs ?? run) !== run) {
-      problems.push(
-        `the time limits differ between ${name} (page ${pageLimitMs}, run ${runLimitMs}) and constants.ts (page ${page}, run ${run})`,
-      )
-    }
-    if ((headOfDw ?? head) !== head) {
-      problems.push(`the Handout head differs between contract.ts and ${name}:`, ...heads(head, headOfDw))
-    }
+  const { pageLimitMs, runLimitMs, head: headOfDw } = handoutValuesOfDw(root)
+  if (pageLimitMs === undefined || runLimitMs === undefined) {
+    problems.push(`${DW_FOLDER} names no HANDOUT_PAGE_LIMIT_MS and HANDOUT_RUN_LIMIT_MS`)
+  } else if (pageLimitMs !== page || runLimitMs !== run) {
+    problems.push(
+      `the time limits differ between ${DW_FOLDER} (page ${pageLimitMs}, run ${runLimitMs}) and constants.ts (page ${page}, run ${run})`,
+    )
   }
-  // While dw is in two languages, one of them may not have these yet
-  if (!held.some((source) => source.pageLimitMs !== undefined && source.runLimitMs !== undefined)) {
-    problems.push(`no source of dw names HANDOUT_PAGE_LIMIT_MS and HANDOUT_RUN_LIMIT_MS`)
+  if (headOfDw === undefined) problems.push(`${DW_FOLDER} names no HANDOUT_HEAD`)
+  else if (headOfDw !== head) {
+    problems.push(`the Handout head differs between contract.ts and ${DW_FOLDER}:`, ...heads(head, headOfDw))
   }
-  if (!held.some((source) => source.head !== undefined)) problems.push('no source of dw names HANDOUT_HEAD')
   return problems
 }
 

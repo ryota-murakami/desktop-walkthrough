@@ -1,6 +1,3 @@
-import { existsSync } from 'node:fs'
-import path from 'node:path'
-
 import { filesUnder, isTest, linesOf, readIn, textOf } from '../lib/files.ts'
 import { readHudCases } from './hudCases.ts'
 import { testTitles } from './testTitles.ts'
@@ -9,8 +6,6 @@ import { testTitles } from './testTitles.ts'
 interface Checks {
   /** The ids of the cases of hud-tests/. */
   ids: Set<string>
-  /** The sentences scripts/dw-check passes with, as long as it is there. */
-  sentences: RegExp[]
   /** The titles of the tests of hooks/ and packages/. */
   titles: RegExp[]
   /** The ids of the questions of fixtures/skill-evals/tasks.json. */
@@ -19,7 +14,6 @@ interface Checks {
 
 /** One reference of a cell. */
 type Reference =
-  | { kind: 'case'; sentence: string }
   | { kind: 'spec'; title: string }
   | { kind: 'question'; id: string }
   | { kind: 'id'; id: string }
@@ -31,10 +25,9 @@ type Reference =
  *
  * Why: references/pitfalls.md and references/incidents.md say what went wrong in real runs, and each row names the check
  * that fails when it comes back, or why no check can (issue 84). A cell holds checks separated by "; ": a test id of
- * hud-tests/ (`U318`); a case of scripts/dw-check by the sentence it passes with (`dw-check: "…"`), in which a variable
- * stands for any text; a test of hooks/ or packages/ by its title (`spec: "…"`); a question by its id
- * (`skill-eval: <id>`). Or the cell is `none: <why>`. `\|` is a pipe inside a cell, and `\"` a quote inside a sentence or
- * a title.
+ * hud-tests/ (`U318`); a test of hooks/ or packages/ by its title (`spec: "…"`), in which a variable stands for any text;
+ * a question by its id (`skill-eval: <id>`). Or the cell is `none: <why>`. `\|` is a pipe inside a cell, and `\"` a quote
+ * inside a title.
  *
  * @param file - The path of the tables, from the root.
  */
@@ -94,11 +87,6 @@ function problemsOfCell(cell: string, checks: Checks): string[] {
 
 function problemOf(reference: Reference, checks: Checks): string | undefined {
   switch (reference.kind) {
-    case 'case': {
-      const { sentence } = reference
-      if (checks.sentences.some((pattern) => pattern.test(sentence))) return undefined
-      return `no pass line of scripts/dw-check prints "${sentence}"`
-    }
     case 'spec':
       if (checks.titles.some((pattern) => pattern.test(reference.title))) return undefined
       return `no test of hooks/ or packages/ has the title "${reference.title}"`
@@ -108,7 +96,7 @@ function problemOf(reference: Reference, checks: Checks): string | undefined {
     case 'id':
       return checks.ids.has(reference.id) ? undefined : `no case of hud-tests/ has the id ${reference.id}`
     case 'unknown':
-      return `"${reference.text}" names no check: a test id, dw-check: "<pass sentence>", spec: "<test title>", skill-eval: <id>, or none: <why>`
+      return `"${reference.text}" names no check: a test id, spec: "<test title>", skill-eval: <id>, or none: <why>`
     default:
       return reference satisfies never
   }
@@ -116,17 +104,15 @@ function problemOf(reference: Reference, checks: Checks): string | undefined {
 
 /** The references of a cell, from its start. */
 function references(cell: string): Reference[] {
-  const one = /(?:(dw-check|spec): "((?:[^"\\]|\\.)*)"|skill-eval: ([A-Za-z0-9_-]+)|([A-Z]\d+))\s*(?:;\s*|$)/y
+  const one = /(?:spec: "((?:[^"\\]|\\.)*)"|skill-eval: ([A-Za-z0-9_-]+)|([A-Z]\d+))\s*(?:;\s*|$)/y
   const found: Reference[] = []
   while (one.lastIndex < cell.length) {
     const from = one.lastIndex
     const match = one.exec(cell)
     if (!match) return [...found, { kind: 'unknown', text: cell.slice(from) }]
-    const [, kind, written = '', question, id] = match
-    // A quote or a backslash inside the reference has a backslash before it: read as the check prints the sentence
-    const text = written.replaceAll(/\\(.)/g, '$1')
-    if (kind === 'dw-check') found.push({ kind: 'case', sentence: text })
-    else if (kind === 'spec') found.push({ kind: 'spec', title: text })
+    const [, title, question, id] = match
+    // A quote or a backslash inside a title has a backslash before it: read as the test runner prints the title
+    if (title !== undefined) found.push({ kind: 'spec', title: title.replaceAll(/\\(.)/g, '$1') })
     else if (question !== undefined) found.push({ kind: 'question', id: question })
     else if (id !== undefined) found.push({ kind: 'id', id })
   }
@@ -138,32 +124,7 @@ function readChecks(root: string): Checks {
   const questions: unknown = JSON.parse(readIn(root, 'fixtures/skill-evals/tasks.json') ?? '[]')
   return {
     ids: new Set(readHudCases(root).cases.map(({ id }) => id)),
-    sentences: passSentences(root),
     titles: tests.flatMap((file) => testTitles(textOf(root, file))),
     questions: new Set(Array.isArray(questions) ? questions.map((one: { id: string }) => one.id) : []),
   }
-}
-
-/**
- * The sentences scripts/dw-check passes with, each as a pattern: a variable or a command in it stands for any text.
- *
- * A `pass` in command position only: one inside quotes, in a comment or in the body of a here-document is text that a case
- * writes. None once the script is gone or is no bash any more.
- */
-function passSentences(root: string): RegExp[] {
-  const file = 'scripts/dw-check'
-  if (!existsSync(path.join(root, file))) return []
-  const cases = textOf(root, file)
-    .replaceAll(/(?<!<)<<(?!<)-?[ \t]*(["']?)(\w+)\1[^\n]*\n[\s\S]*?^[ \t]*\2[ \t]*$/gm, '')
-    .replaceAll(/^[ \t]*#[^\n]*$/gm, '')
-  const passes = /(?:^|[;&|)]|\bthen|\belse|\bdo)[ \t]*pass "((?:[^"\\\n]|\\.)*)"/gm
-  return [...cases.matchAll(passes)].map(([, sentence]) => {
-    const parts = sentence!.split(/(\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_][A-Za-z0-9_]*)/)
-    const pattern = parts.map((part, at) =>
-      at % 2 === 1
-        ? '.+'
-        : part.replaceAll(/\\(["\\$`])/g, '$1').replaceAll(/[.*+?^${}()|[\]\\/-]/g, String.raw`\$&`),
-    )
-    return new RegExp(`^${pattern.join('')}$`)
-  })
 }

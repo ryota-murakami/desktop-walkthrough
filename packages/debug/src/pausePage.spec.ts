@@ -29,7 +29,7 @@ const snapshot: PauseSnapshot = {
 
 /**
  * A page's text as one reader gets it: the other reader's blocks and the marker lines left out, as
- * `explain_filter` of scripts/dw leaves them out when it builds the page for the HUD or for a Handout.
+ * `filterMarkdown` of packages/dw leaves them out when it builds the page for the HUD or for a Handout.
  */
 function textFor(audience: 'hud' | 'handout', page: string): string {
   const other = audience === 'hud' ? 'handout' : 'hud'
@@ -444,7 +444,7 @@ test('code with hundreds of thousands of backtick runs still gets its page', () 
 
 // Value: protects=issue 81: the page of the second Pause of a chapter starts with where it is: the count, the first Pause's step, its own step marked, the planned steps still to come;
 //   fails_when=the list is missing, the current step is not marked, a planned step that was explained is listed twice, or the total is shown for a run that has no plan;
-//   no_claim=that scripts/dw hands the run over (scripts/dw-check), and how the Explainer draws the list
+//   no_claim=that dw hands the run over (packages/dw), and how the Explainer draws the list
 test('the page of a Pause that is step 2 of 3 starts with the count and the three steps, the second marked', () => {
   // Arrange
   const steps = {
@@ -544,7 +544,7 @@ test('a step name with a blank line in it is one line of the list', () => {
 //   fails_when=the markers are written around a page whose forms are equal (every page would double), a form shares
 //   a line with a marker (dw would read the marker as text and show both), or the Handout's form comes first;
 //   no_claim=that dw's filter gives each reader exactly their form for every text (scripts/dw checks each page it
-//   shows, `debug_page_for_readers`; scripts/dw-check holds that check)
+//   shows, `dividePage` in packages/dw, whose tests hold that check)
 test('a page is written once when both readers get the same, and as a marked pair when a mask changes it', () => {
   // Arrange / Act
   const once = forTwoReaders(['count = 3\n', 'count = 3\n'])

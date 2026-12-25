@@ -70,15 +70,10 @@ test("capture takes this tree's page.html, whatever plugin folder the environmen
   const golden = goldenCopy()
   const plugin = tree({ 'explainer/page.html': 'another template\n<!--DW_DATA-->\n' })
   // Act
-  const outcomes = ['SKILL_DIR', 'DW_SKILL_DIR'].map((name) => {
-    const { status } = capture(golden, { [name]: plugin })
-    return [status, Object.values(pagesOf(golden)).some((html) => html.includes('another template'))]
-  })
+  const { status } = capture(golden, { DW_SKILL_DIR: plugin })
   // Assert
-  expect(outcomes).toEqual([
-    [0, false],
-    [0, false],
-  ])
+  expect(status).toBe(0)
+  expect(Object.values(pagesOf(golden)).some((html) => html.includes('another template'))).toBe(false)
 })
 
 // Value: protects=the baseline is of one capture

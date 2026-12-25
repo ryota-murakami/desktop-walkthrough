@@ -39,7 +39,7 @@ const says = (text: string) => ({ status: 1, said: expect.stringContaining(text)
 
 /** The real programs of the checks, on folders that are not theirs. No HUD starts: each ends at its S3. */
 describe.runIf(process.platform === 'darwin')("the checks' programs", () => {
-  // One library of the HUD for the three. A job of CI has it already
+  // One library of the HUD for the three. Part 1 of CI's job hud runs this file, as it has built the library
   beforeAll(async () => {
     process.env['HUD_LIBRARY'] ||= path.join(folder, 'library')
     let said = ''

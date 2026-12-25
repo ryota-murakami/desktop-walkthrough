@@ -113,12 +113,12 @@ describe('exports: drawings that share an id, a view, metadata, a video and link
     // Arrange
     const scratch = makeRendererScratch()
     const record = goldenRecord(scratch, 'local-link')
-    addToPage(record, 1, '\n[手元のメモ](/Users/dw-check/notes.md)\n')
+    addToPage(record, 1, '\n[手元のメモ](/Users/acme/notes.md)\n')
     // Act
     const { status, stdout } = await exportRecord(scratch, 'local-link')
     // Assert
     expect(status).toBe(0)
-    expect(stdout).toContain('warning: page 1: links to /Users/dw-check/notes.md, a file on this Mac')
+    expect(stdout).toContain('warning: page 1: links to /Users/acme/notes.md, a file on this Mac')
     expect(existsSync(path.join(record, 'handout.html'))).toBe(true)
   })
 
@@ -128,12 +128,12 @@ describe('exports: drawings that share an id, a view, metadata, a video and link
     // Arrange
     const scratch = makeRendererScratch()
     const record = goldenRecord(scratch, 'file-link')
-    addToPage(record, 1, '\n[手元のメモ](file:///Users/dw-check/notes.md)\n')
+    addToPage(record, 1, '\n[手元のメモ](file:///Users/acme/notes.md)\n')
     // Act
     const { status, stdout } = await exportRecord(scratch, 'file-link')
     // Assert
     expect(status).toBe(0)
-    expect(stdout).toContain('warning: page 1: links to file:///Users/dw-check/notes.md, a file on this Mac')
+    expect(stdout).toContain('warning: page 1: links to file:///Users/acme/notes.md, a file on this Mac')
     expect(existsSync(path.join(record, 'handout.html'))).toBe(true)
   })
 })

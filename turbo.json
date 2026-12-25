@@ -69,6 +69,7 @@
     },
     "@dw/dw#test": {
       "dependsOn": ["^build"],
+      "env": ["CI", "DW_CHECK_STRICT"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/scripts/**",
@@ -110,7 +111,7 @@
         "$TURBO_ROOT$/explainer/note.html",
         "$TURBO_ROOT$/explainer/page.html",
         "$TURBO_ROOT$/fixtures/code-links/links.tsv",
-        "$TURBO_ROOT$/scripts/dw"
+        "$TURBO_ROOT$/packages/dw/src/explain/vendor.ts"
       ]
     },
     "@dw/codepreview#test": {
@@ -123,7 +124,7 @@
         "$TURBO_ROOT$/fixtures/code-links/links.tsv",
         "$TURBO_ROOT$/fixtures/values-blocks/pages.json",
         "$TURBO_ROOT$/packages/handout/src/controller/handout.css",
-        "$TURBO_ROOT$/scripts/dw"
+        "$TURBO_ROOT$/packages/dw/src/explain/vendor.ts"
       ]
     }
   }

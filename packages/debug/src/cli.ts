@@ -1,10 +1,10 @@
 /**
  * CLI entry point compiled into `packages/debug/dist/debug.mjs`: the part of `dw debug` that talks
- * to an IDE, keeps the state files and builds Markdown. `scripts/dw` (`cmd_debug`) runs it as
- * `node debug.mjs <subcommand> …` with `DW_DEBUG_STATE_DIR` set, after its own gate; the screen
- * (windows, `screencapture`, Chrome's launch) and the HUD (`dw explain`, `dw note`) stay in `scripts/dw`.
+ * to an IDE, keeps the state files and builds Markdown. `packages/dw` (`runDebug`, src/debug/program.ts) runs
+ * it as `node debug.mjs <subcommand> …` with `DW_DEBUG_STATE_DIR` set, after its own gate; the screen
+ * (windows, `screencapture`, Chrome's launch) and the HUD (`dw explain`, `dw note`) stay in `packages/dw`.
  *
- * Subcommands that `scripts/dw` reads print one JSON object: `tools`, `browser-plan`, `layout`,
+ * Subcommands that `packages/dw` reads print one JSON object: `tools`, `browser-plan`, `layout`,
  * `show`, `show-markdown`. The others print the lines the user sees. A failure prints
  * `dw: DEBUG_<CODE> <what and how to fix it>` on standard error and exits 1.
  */
@@ -80,7 +80,7 @@ class UsageError extends Error {}
 type Context = {
   state: DebugState
   env: Record<string, string | undefined>
-  /** One line for the user (or the JSON `scripts/dw` reads), on standard output. */
+  /** One line for the user (or the JSON `packages/dw` reads), on standard output. */
   print: (line: string) => void
   /** One line on standard error. */
   warn: (line: string) => void
@@ -222,7 +222,7 @@ async function browserRecord(context: Context, args: string[]): Promise<number> 
 
 /**
  * `cookie-target --url <url> [--session <name>]`: prints, once, the browser a cookie for `url` goes to
- * (`{"pid":…,"port":…,"profile":"…"}`). `scripts/dw` (`debug_cookie`) checks that this process still
+ * (`{"pid":…,"port":…,"profile":"…"}`). `packages/dw` (src/debug/cookie.ts) checks that this process still
  * listens on that port as a Chrome on that profile, then has {@link cookie} send to that port alone.
  *
  * @example
@@ -324,7 +324,7 @@ function cookieBrowser(
  * The Chrome a session's IDE opened, as dw knows it: the one in the session's record, else the one
  * `browser.json` names as an IDE's on the session's profile. A dw before this record kept an IDE's
  * Chrome in `browser.json` alone, so a session attached with it still takes its cookie after an
- * update. {@link cookieBrowser} asks it; `scripts/dw` then checks that the process still listens.
+ * update. {@link cookieBrowser} asks it; `packages/dw` then checks that the process still listens.
  *
  * @param session - The session's record.
  * @param recorded - What `browser.json` names, or `null` without one.
@@ -374,7 +374,7 @@ function webOrigin(address: string | null): string | null {
 
 /**
  * `cookie <name>[=<value>] --url <url> --port <port>`: sets one cookie in the Chrome on `port`, the one
- * `scripts/dw` checked after {@link cookieTarget} named it. No record is read again here. Without
+ * `packages/dw` checked after {@link cookieTarget} named it. No record is read again here. Without
  * `=<value>` the value is read from standard input, so a credential is no argument of this process.
  */
 async function cookie(context: Context, args: string[]): Promise<number> {
@@ -390,7 +390,7 @@ async function cookie(context: Context, args: string[]): Promise<number> {
     throw new UsageError('usage: dw debug cookie <name>[=<value>] --url <url> [--session <name>]')
   const url = requiredOption('cookie', values, 'url')
   const port = numberOption('cookie', values, 'port', { least: 1, most: 65535 })
-  // The name alone: the value comes on standard input, where `scripts/dw` hands it on
+  // The name alone: the value comes on standard input, where `packages/dw` hands it on
   const value = separator === -1 ? fs.readFileSync(0, 'utf8') : typed.slice(separator + 1)
   if (separator === -1 && value === '') throw new UsageError('debug cookie: no value came on standard input')
   // The process the shell checked on that port: the browser that answers there must be that one
@@ -409,7 +409,7 @@ async function cookie(context: Context, args: string[]): Promise<number> {
 /**
  * Plans the frames of `dw debug layout`, or records them once the windows took them.
  *
- * `scripts/dw` (`debug_layout`) runs it twice with the same screen: first without `--record`, for the
+ * `packages/dw` (src/debug/layout.ts) runs it twice with the same screen: first without `--record`, for the
  * frames it places the windows at; then with `--record` once every window took its frame, which keeps
  * them in `layout.json` (the Note's anchor). A layout that was not applied (the gate ended the
  * command, or a window kept its own size) never reaches `layout.json`: the one before stays.
@@ -1179,7 +1179,7 @@ async function reportPause(
 /**
  * `holdUntil`: when the Hold limit of this Pause is over, in seconds since 1970 (`null` without a limit).
  * `since`: when this Pause began, in seconds since 1970; with the session's name and the Pause's number
- * it names one Pause for good (`scripts/dw` keys the Pause's step by it: the numbers start over once
+ * it names one Pause for good (`packages/dw` keys the Pause's step by it: the numbers start over once
  * every session has ended).
  */
 type ShownPause = PauseSnapshot & { holdUntil: number | null; since: number }
@@ -1303,7 +1303,7 @@ function shownPause(scratch: string): PauseSnapshot & ShownSource {
 }
 
 /**
- * The run of steps `scripts/dw` worked out for a Pause (`dw debug show`), read from the file it wrote.
+ * The run of steps `packages/dw` worked out for a Pause (`dw debug show`), read from the file it wrote.
  *
  * @param file - A JSON file: `{current, steps: [{n, name, place?}], planned: [name]}`.
  * @returns The run, or `null` when the file does not hold one (the page then shows no step list:
@@ -1360,8 +1360,8 @@ async function showMarkdown(context: Context, args: string[]): Promise<number> {
     steps: stepsFile === undefined ? null : pauseSteps(stepsFile),
   })
   fs.writeFileSync(page, forms.page)
-  // The two forms beside the page, when a mask changes it: scripts/dw shows the page only after its own filter
-  // gave each reader exactly their form back, and else shows the Handout's form alone (debug_page_for_readers)
+  // The two forms beside the page, when a mask changes it: packages/dw shows the page only after its own filter
+  // gave each reader exactly their form back, and else shows the Handout's form alone (dividePage)
   for (const reader of ['hud', 'handout'] as const) {
     const form = path.join(scratch, `page.${reader}.md`)
     if (forms.hud === forms.handout) fs.rmSync(form, { force: true })

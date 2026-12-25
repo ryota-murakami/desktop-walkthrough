@@ -50,7 +50,7 @@ private func showFirstNote(in folder: String, hud: HUD) -> Bool {
     command.executableURL = URL(fileURLWithPath: "scripts/dw")
     command.arguments = ["note", "The first Note", "--title", "First"]
     try? FileManager.default.createSymbolicLink(atPath: "\(folder)/curl", withDestinationPath: "/usr/bin/false")
-    // The child has a fresh environment. Resolve jq from the test runner like the other dw checks.
+    // The child has a fresh environment. It finds node on the PATH of the test runner, as the other checks do.
     command.environment = ["PATH": "\(folder):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")",
                            "DW_TOOLS": URL(fileURLWithPath: "scripts/test-tools").path,
                            "HOME": folder, "DW_HOME": folder, "DW_CONFIG": "\(folder)/config"]
@@ -763,7 +763,7 @@ extension ActingCheck {
         //   why_new=no case started a HUD with pages already in the index;
         //   seam=a first launch of this program on a folder of its own (settings with explain.visible 0, layout.applied 1),
         //   an index and a page written as dw explain writes them, and the add-page action for the page added after;
-        //   no_claim=which desktop the panel opens on (no case switches desktops), and dw resume (scripts/dw-check)
+        //   no_claim=which desktop the panel opens on (no case switches desktops), and dw resume (packages/dw)
         report.test("W124", "a HUD that starts with pages in the index leaves the closed Explainer closed, and a page added afterwards opens it") { expect in
             // Arrange: a folder with page 1 in the index and the Explainer switched off
             let folder = firstLaunchFolder("pages-at-launch", appliedBefore: true, frames: [:])

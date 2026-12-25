@@ -14,7 +14,6 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { readJson, readText } from '../../../../dw/src/os/files.ts'
-import { onPath } from '../../gui/check.ts'
 import { ROOT } from '../../lib/root.ts'
 import { unlessEnded } from '../../lib/signals.ts'
 import { call, linesOf, type Outcome } from './cases.ts'
@@ -123,8 +122,6 @@ export class ScratchHome {
     )
     // node can be a launcher that reads the user's home: the program behind it is linked
     link(process.execPath, path.join(this.bin, 'node'))
-    const jq = onPath('jq')
-    if (jq !== undefined) link(jq, path.join(this.walkBin, 'jq'))
   }
 
   /** From here on a walkthrough's swiftc builds the HUD's stand-in. */

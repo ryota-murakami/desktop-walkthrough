@@ -1,12 +1,24 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
+import { COMMANDS } from './commands.ts'
 import { isAlive } from './os/process.ts'
 import { timingLines } from './session/timing.ts'
 import { eventually, makeScratch } from './testing/scratch.ts'
+import { USAGE } from './usage.ts'
 
 // Value: protects=dw works in every project: Node starts outside the folder dw is called in
 //   fails_when=Vite+'s node reads that folder's package.json, downloads the npm it names, and dw say ends with 1 without a
@@ -120,25 +132,146 @@ test('a command that cannot make its folder ends with one line and leaves the ti
 // Value: protects=one compiler at a time: a dw that a signal ends takes the compiler it started with it
 //   fails_when=the compiler goes on without the build's lock, so the next dw starts a second one beside it, or its half-made
 //   program stays in the folder
-//   no_claim=the bash dw: there the build goes on under the lock, and the next command takes its program
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  'a dw that is ended while it builds the HUD ends its compiler and leaves no part of the program',
-  async () => {
+test('a dw that is ended while it builds the HUD ends its compiler and leaves no part of the program', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  scratch.own()
+  scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
+  scratch.program('swiftc', `echo half > "\${!#}"; echo $$ > '${scratch.at('compiler')}'; exec sleep 30`)
+  const saying = scratch.start(['say', '次の手順へ進みます'])
+  const compiler = (await eventually(() => scratch.read('compiler'))).trim()
+  // Act
+  process.kill(saying.pid, 'SIGTERM')
+  const { status } = await saying.done
+  // Assert
+  expect(status).toBe(143)
+  await eventually(() => !isAlive(compiler))
+  const programs = readdirSync(scratch.at('bin')).filter((name) => /^[0-9a-f]{12}$/.test(name))
+  expect(programs).toHaveLength(1)
+  expect(readdirSync(scratch.at('bin', programs[0]!)).filter((name) => name.includes('.part.'))).toEqual([])
+})
+
+// Value: protects=dw starts whatever Node the shell of its caller asks for, and gives nothing of that away
+//   fails_when=a VP_NODE_VERSION of the caller, or one set to nothing, picks the Node that dw runs in, dw needs a PATH, or a
+//   variable that the caller exports gets a value of the launcher's
+//   seam=a stand-in node that notes its folder, its arguments and the variables of Vite+; no_claim=what Vite+ does with them
+test.each([
+  ['set', '22.24.0'],
+  ['set to nothing', ''],
+  ['not set', undefined],
+])(
+  'scripts/dw starts Node in / without a VP_NODE_VERSION when the caller has it %s, and needs no PATH',
+  async (_, version) => {
     // Arrange
     const scratch = makeScratch()
-    scratch.own()
-    scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
-    scratch.program('swiftc', `echo half > "\${!#}"; echo $$ > '${scratch.at('compiler')}'; exec sleep 30`)
-    const saying = scratch.start(['say', '次の手順へ進みます'])
-    const compiler = (await eventually(() => scratch.read('compiler'))).trim()
+    const node = scratch.writeAt(
+      path.join(scratch.folder, 'node'),
+      `#!/bin/bash\necho "$PWD|\${VP_NODE_VERSION-unset}|\${DW_CALLER_NODE_VERSION}|$DW_CALLER_FOLDER|$plugin"\nprintf '%s\\n' "$@"\n`,
+    )
+    chmodSync(node, 0o755)
+    const env = {
+      PATH: '',
+      VP_NODE_VERSION: version,
+      plugin: "the caller's",
+      DW_TOOLS: scratch.writeAt(path.join(scratch.folder, 'tools'), `NODE_BIN=${node}\n`),
+    }
     // Act
-    process.kill(saying.pid, 'SIGTERM')
-    const { status } = await saying.done
+    const { status, output } = await scratch.start(['say', '次の 手順', ''], { env }).done
     // Assert
-    expect(status).toBe(143)
-    await eventually(() => !isAlive(compiler))
-    const programs = readdirSync(scratch.at('bin')).filter((name) => /^[0-9a-f]{12}$/.test(name))
-    expect(programs).toHaveLength(1)
-    expect(readdirSync(scratch.at('bin', programs[0]!)).filter((name) => name.includes('.part.'))).toEqual([])
+    const kept = version === undefined ? '' : `=${version}`
+    const bundle = path.join(scratch.plugin, 'packages/dw/dist/dw.mjs')
+    expect([status, output]).toEqual([
+      0,
+      `/|unset|${kept}|${scratch.folder}|the caller's\n${bundle}\nsay\n次の 手順\n\n`,
+    ])
+  },
+)
+
+// Value: protects=no test reaches the owner's screen, their Claude Code or the network, whatever its author forgot
+//   fails_when=a scratch folder has no stand-in for one of these programs, and the real one on this Mac runs
+test('a scratch folder has stand-ins for the programs that reach the screen, Claude Code and the network', () => {
+  // Arrange
+  const scratch = makeScratch()
+  // Act
+  const { tools } = scratch.call().dw
+  // Assert
+  for (const program of ['AGENT_DESKTOP_BIN', 'CLAUDE_BIN', 'GH_BIN', 'SWIFTC_BIN'] as const) {
+    expect(tools[program]).toMatch(new RegExp(`^${scratch.bin}/`))
+  }
+})
+
+// Value: protects=the agent reads in one line which program is missing and where its path stands
+//   fails_when=bash's own words for a file that is not there, or status 127, which dw gives for nothing else
+test.each([
+  ['is not there', () => {}],
+  ['is a folder', (node: string) => mkdirSync(node)],
+  ['may not be run', (node: string) => writeFileSync(node, '')],
+])('dw ends with 3 and names the path and NODE_BIN when its Node %s', async (_, put) => {
+  // Arrange
+  const scratch = makeScratch()
+  const node = path.join(scratch.folder, 'node')
+  put(node)
+  scratch.env['DW_TOOLS'] = scratch.writeAt(path.join(scratch.folder, 'tools'), `NODE_BIN=${node}\n`)
+  // Act
+  const { status, output } = await scratch.dw('records')
+  // Assert
+  expect([status, output]).toEqual([3, `dw: missing ${node} (NODE_BIN in scripts/tools)\n`])
+})
+
+// Value: protects=dw runs from a link to the plugin's folder, as from the folder itself
+//   fails_when=it looks for scripts/tools or its bundle beside the link
+test('dw runs through a link to the folder of the plugin', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  const record = scratch.record()
+  const link = path.join(scratch.folder, 'link')
+  symlinkSync(scratch.plugin, link)
+  scratch.plugin = link
+  // Act
+  const { status, stdout } = await scratch.start(['record'], { env: { DW_SKILL_DIR: undefined } }).done
+  // Assert
+  expect([status, stdout]).toEqual([0, `recording: ${record}\n`])
+})
+
+// Value: protects=an unknown command prints the usage without touching the walkthrough (issue 165)
+//   fails_when=an obsolete call creates state, logs a command or changes a message that waits
+test('an unknown dw command prints usage, exits 2 and leaves the walkthrough unchanged', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  scratch.write('bridge/inbox.jsonl', '{"text":"still pending"}\n')
+  // Act
+  const { status, output } = await scratch.dw('unknown-command')
+  // Assert
+  expect(status).toBe(2)
+  expect(output).toMatch(/^Usage: dw <command>/m)
+  expect(readdirSync(scratch.state, { recursive: true })).toEqual(['bridge', 'bridge/inbox.jsonl'])
+  expect(scratch.read('bridge/inbox.jsonl')).toBe('{"text":"still pending"}\n')
+})
+
+/** Names of dw's own code, and of what every object of JavaScript has: none is a command. */
+const INNER = 'term-open debug-attach wait_user click_xy --watch constructor toString __proto__'
+
+// Value: protects=issue 165: the look at the first word, before any state is made, lets through every command that the usage
+//   lists, and answers no word at all and the names of inner functions with the usage and exit 2 (issue 179)
+//   fails_when=the usage lists a command that dw does not have, or dw has one that the usage leaves out; or an inner name is
+//   taken for a command and makes the state folder; no_claim=what a command does once through
+test.each([[INNER]])(
+  "dw lets every verb of its dispatcher through its first check, and gives the usage for no word and for each inner command's name (%s)",
+  async (inner) => {
+    // Arrange
+    const scratch = makeScratch()
+    rmSync(scratch.state, { recursive: true })
+    const listed = [...USAGE.matchAll(/^ {2}([a-z][a-z-]*)/gm)].map(([, name]) => name!)
+    // Act
+    const refused = await Promise.all(
+      [[], ...inner.split(' ').map((name) => [name])].map((words) => scratch.start(words).done),
+    )
+    // Assert
+    // dw timing is for whoever works on this repository: the agent's list leaves it out
+    expect([...new Set([...listed, 'timing'])].toSorted()).toEqual(Object.keys(COMMANDS).toSorted())
+    expect(refused.map(({ status, stdout, stderr }) => [status, stdout, stderr])).toEqual(
+      refused.map(() => [2, USAGE, '']),
+    )
+    expect(existsSync(scratch.state)).toBe(false)
   },
 )

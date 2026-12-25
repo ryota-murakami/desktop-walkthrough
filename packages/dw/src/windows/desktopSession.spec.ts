@@ -232,7 +232,7 @@ test('with no DW_AD_SESSION_LIMIT the session start has its 10 s and gives the i
 //   dw end has no id
 //   fails_when=the processes of the start are ended and their session is not, also when the start was past its limit already and
 //   its sessions were being listed; no_claim=a KILL of dw
-test("a TERM to start_ad_session's job ends the start's group at once, and the session it had made", async () => {
+test("a TERM to dw while agent-desktop's session starts ends the start's group at once, and the session it had made", async () => {
   // Arrange
   const cutOff = async (how: Hangs, limit: string, moment: string): Promise<unknown[]> => {
     const scratch = hangingStart({ makes: 'run-%d-%d-0', hearsTerm: true, ...how })

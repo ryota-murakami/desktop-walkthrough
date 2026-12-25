@@ -64,7 +64,7 @@ export type SessionRecord = {
   /** For a session whose IDE opens a Chrome of its own: the last folder of that Chrome's profile, from the attach's first write on. */
   ideBrowserProfile: string | null
   /**
-   * The Chrome this session's IDE opened, once `scripts/dw` found it (`profile` is the folder's full
+   * The Chrome this session's IDE opened, once `packages/dw` found it (`profile` is the folder's full
    * path): `dw debug cookie` sends a cookie for this session's page there, whichever Chrome
    * `browser.json` names.
    */

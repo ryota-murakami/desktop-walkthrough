@@ -161,7 +161,7 @@ describe('the Stepper says where the explanation is in the run', () => {
   // it, the current one marked, and the two still to come, each with its place in the code;
   // fails_when=a step is missing or out of order, the current step is not marked (class and aria-current), or
   // a step to come is offered as a button; no_claim=the colours and sizes (the stylesheet; the screenshots of
-  // the pull request), and that dw wrote these rows (scripts/dw-check)
+  // the pull request), and that dw wrote these rows (packages/dw)
   test('three explained of five planned: five rows in running order, the third marked current, the last two no buttons', () => {
     // Arrange
     const data = threeOfFive()
@@ -242,7 +242,7 @@ describe('the Stepper says where the explanation is in the run', () => {
 
   // Value: protects=a place whose lines the IDE did not read back is not shown as sure; fails_when=the row of
   // such a step shows the place alone, as for lines that were read back; no_claim=how dw decides it
-  // (code_mark's read-back, scripts/dw-check)
+  // (markLines' read-back, packages/dw)
   test('a place the IDE did not read back says 未確認', () => {
     // Arrange
     const data = threeOfFive()
@@ -390,7 +390,7 @@ describe('a press on an explained step shows that step again', () => {
   // that step's text, says so, and 理解した is for that text: it shows there, hides once the reader goes on to the
   // current step (whose text is not this Note's), and a press on it then says nothing to the HUD;
   // fails_when=it opens as if its text were the current step's, or 理解した pressed while step 12 shows marks the
-  // corrected Note of step 2 as understood; no_claim=that dw sets view (scripts/dw-check)
+  // corrected Note of step 2 as understood; no_claim=that dw sets view (packages/dw)
   test('a Note written for the second of twelve steps: 理解した is offered for the second, not for the twelfth', () => {
     // Arrange
     const data = runOf(12, 12, 2)

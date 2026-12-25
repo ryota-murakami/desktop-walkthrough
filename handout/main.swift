@@ -36,7 +36,8 @@ import Darwin
 import WebKit
 
 /// The first bytes of every Handout: a file is replaced only when it starts with exactly these.
-/// The same literal as HANDOUT_HEAD in packages/handout/src/contract.ts and scripts/dw (scripts/check compares them).
+/// The same literal as HANDOUT_HEAD in packages/handout/src/contract.ts and packages/dw/src/handout/target.ts
+/// (scripts/check compares them).
 let handoutHead = "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"dw-handout\" content=\"1\">"
 /// HANDOUT_PROTOCOL_VERSION in packages/handout/src/constants.ts.
 let protocolVersion = 1

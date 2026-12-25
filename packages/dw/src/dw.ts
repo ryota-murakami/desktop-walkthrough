@@ -89,7 +89,7 @@ export interface Dw {
 export function createDw(env: Record<string, string | undefined>): Dw {
   const home = env['DW_HOME'] || path.join(env['HOME'] || homedir(), '.local/state/desktop-walkthrough')
   const config = env['DW_CONFIG'] || path.join(env['HOME'] || homedir(), '.config/desktop-walkthrough')
-  const plugin = env['SKILL_DIR'] || env['DW_SKILL_DIR'] || pluginFolder(import.meta.dirname)
+  const plugin = env['DW_SKILL_DIR'] || pluginFolder(import.meta.dirname)
   const cleanups: Dw['cleanups'] = []
   const onExit: Dw['onExit'] = (cleanup) => {
     cleanups.push(cleanup)
