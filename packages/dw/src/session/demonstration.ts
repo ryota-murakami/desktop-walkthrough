@@ -70,7 +70,8 @@ export function demonstrationShown(dw: Dw): boolean {
 function isYoung(dw: Dw, file: string, limit: number): boolean {
   const written = writtenAt(file)
   if (written === undefined) return false
-  const age = Math.round(dw.now() - written)
+  // The clock gives whole ms and a file's time has a fraction: one written in this very ms would be from the future
+  const age = dw.now() - Math.floor(written)
   return age >= 0 && age <= limit
 }
 
