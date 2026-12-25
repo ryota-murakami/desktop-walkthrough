@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
@@ -159,4 +159,17 @@ test.each([
   const { status } = await dw.run(program, [])
   // Assert
   expect(status).toBe(wanted)
+})
+
+// Value: protects=a damaged program is a failed one for whoever starts it, as in a shell, and dw goes on or says why
+//   fails_when=Node's own error ends dw in the middle of its work: a dw go has ended the walkthrough before by then
+test('a program that macOS refuses to start gives 126 and the reason', async () => {
+  // Arrange: an empty file that may run
+  const scratch = makeScratch()
+  const empty = scratch.writeAt(path.join(scratch.folder, 'empty'), '')
+  chmodSync(empty, 0o755)
+  // Act
+  const { status, stderr } = await scratch.call().dw.run(empty, [], { stderr: 'pipe' })
+  // Assert
+  expect([status, stderr]).toEqual([126, expect.stringContaining('ENOEXEC')])
 })

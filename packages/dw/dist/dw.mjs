@@ -12,6 +12,13 @@ function errorCode(error) {
 	return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : void 0;
 }
 /**
+* Why a call of the file system failed, such as `ENOSPC: no space left on device`: the error's own text without the paths
+* behind it. The name of a page's file is made from its title, which is not printed everywhere.
+*/
+function reasonOf$1(error) {
+	return (error instanceof Error ? error.message : String(error)).split(", ", 1)[0];
+}
+/**
 * Reads a file that has to be a plain one: opened once, no link followed, no pipe waited for.
 *
 * Why: a look at the path and then an open can meet two different things. What is open is judged here. Called where
@@ -327,19 +334,32 @@ function run(program, args, options = {}, onExit) {
 		options.stdout ?? "pipe",
 		options.stderr ?? "inherit"
 	];
-	return new Promise((resolve) => {
-		const child = spawn(program, args, {
+	let child;
+	try {
+		child = spawn(program, args, {
 			env: options.env,
 			cwd: options.cwd,
 			stdio,
 			detached: leads
 		});
+	} catch (error) {
+		return Promise.resolve({
+			status: 126,
+			stdout: "",
+			stderr: `${String(error)}\n`,
+			ended: void 0
+		});
+	}
+	return new Promise((resolve) => {
 		const stdout = [];
 		const stderr = [];
 		const found = new Set(child.pid === void 0 ? [] : [child.pid]);
 		let ended;
 		let kill;
-		child.stdout?.on("data", (chunk) => stdout.push(chunk));
+		child.stdout?.on("data", (chunk) => {
+			stdout.push(chunk);
+			options.onStdout?.(Buffer.concat(stdout).toString("utf8"));
+		});
 		child.stderr?.on("data", (chunk) => stderr.push(chunk));
 		child.stdin?.on("error", () => {});
 		child.stdin?.end(options.input);
@@ -907,7 +927,7 @@ function closes$1(fence, line) {
 /** The code block that a line opens. "```x```" is code inside a line of text: it would hide every marker after it. */
 function opened(line) {
 	const prefix = CONTAINERS.exec(line)?.[0] ?? "";
-	const [, mark, info = ""] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.slice(prefix.length)) ?? [];
+	const [, mark, info = ""] = /^ {0,3}(`{3,}|~{3,})([^]*)$/.exec(line.slice(prefix.length)) ?? [];
 	if (mark === void 0 || mark.startsWith("`") && info.includes("`")) return void 0;
 	const quotes = [...prefix].filter((one) => one === ">").length;
 	return {
@@ -3604,7 +3624,7 @@ async function openCard(dw, card, step) {
 		const lock = await holdCardFiles(dw);
 		try {
 			if (step) refuseStepOfAnother(dw);
-			waiter = publish(dw, id, part, step);
+			waiter = publish$1(dw, id, part, step);
 		} finally {
 			lock.release();
 		}
@@ -3626,7 +3646,7 @@ async function openCard(dw, card, step) {
 	};
 }
 /** Puts the written card PART, its waiter and what goes with them in place. Gives the waiter's line. Under the lock. */
-function publish(dw, id, part, step) {
+function publish$1(dw, id, part, step) {
 	const { home, bridge } = dw.paths;
 	const isAct = dw.call.actContext !== "";
 	const pending = path.join(bridge, `demonstration-pending.${id}`);
@@ -6066,12 +6086,16 @@ async function buildSwift(dw, program, log, folder, flags) {
 			stdout: "inherit"
 		});
 		note(built.stderr);
-		if (built.status !== 0) return { kind: "failed" };
+		if (built.status !== 0) {
+			const what = `${dw.tools.SWIFTC_BIN || "swiftc"} ended with status ${built.status}`;
+			if (built.stderr === "") note(`${what}${built.status === 127 ? ": there is no such program" : ""}\n`);
+			return { kind: "failed" };
+		}
 		works(() => remove(sources));
 		try {
 			renameSync(part, program);
 		} catch (error) {
-			note(`${errorCode(error) ?? String(error)}: ${program} could not be put in place\n`);
+			note(`${reasonOf$1(error)}: ${program} could not be put in place\n`);
 			return { kind: "failed" };
 		}
 	} finally {
@@ -6104,7 +6128,7 @@ async function buildHud(dw) {
 	const folder = path.dirname(program.file);
 	const log = path.join(folder, "build.log");
 	dw.err("dw: this version's HUD is not built yet: building it first (about 30 s)\n");
-	mkdirSync(path.join(dw.paths.home, "bin"), { recursive: true });
+	works(() => mkdirSync(path.join(dw.paths.home, "bin"), { recursive: true }));
 	const tidy = await holdLock(dw, path.join(dw.paths.home, "bin/.tidy-lock"));
 	if (!tidy) return void 0;
 	const dated = works(() => {
@@ -6112,14 +6136,15 @@ async function buildHud(dw) {
 		utimesSync(folder, /* @__PURE__ */ new Date(), /* @__PURE__ */ new Date());
 	});
 	tidy.release();
-	if (!dated) return void 0;
+	if (!dated) return failed(`the folder of the HUD's program could not be made or dated: ${folder}`, "check its permissions and the space on the disk, then run dw build again.");
 	const lock = await holdLock(dw, path.join(folder, "build.lock"), { wait: 120 });
 	if (!lock) return void 0;
 	try {
 		if (isBuiltFrom(program.file, program.digest)) return program;
 		return M(await buildSwift(dw, program.file, log, sources, HUD_SWIFTC_FLAGS)).with({ kind: "built" }, () => program).with({ kind: "noDigest" }, () => failed(`the digest of ${sources}/*.swift could not be taken (md5)`, "check that the folder can be read, then run dw build again.")).with({ kind: "failed" }, () => {
 			const lines = (readText(log) ?? "").split("\n");
-			dw.err(`${lines.find((line) => line.includes("error:")) ?? lines[0]}\n`);
+			const why = lines.find((line) => line.includes("error:")) ?? lines[0] ?? "";
+			if (why !== "") dw.err(`${why}\n`);
 			return failed(`full log: ${log}`, "correct the source and run dw build again.");
 		}).with({ kind: "noDigestAfter" }, () => failed(`the HUD was built, but the digest of ${sources}/*.swift could not be taken again (md5)`, "check that the folder can be read, then run dw build again.")).with({ kind: "notPlain" }, () => failed(`${program.file} is not a plain file`, "remove it, then run dw build again.")).with({ kind: "digestNotWritten" }, () => failed(`the HUD was built, but ${program.file}.sources could not be written: every command would build it again`, "make that path a writable file, then run dw build again.")).exhaustive();
 	} finally {
@@ -6236,7 +6261,13 @@ async function launchHud(dw, why) {
 		const digest = firstLine$1(`${program.file}.sources`);
 		works(() => copyFileSync(path.join(plugin, "packages/mirror/dist/index.html"), state("mirror/index.html")));
 		works(() => remove(state("hud.alive"), state("place.json")));
-		const hud = startHud(dw, program.file);
+		let hud;
+		try {
+			hud = startHud(dw, program.file);
+		} catch (error) {
+			dw.err(`dw: the HUD could not be started: ${String(error)}\n`);
+			return { kind: "ended" };
+		}
 		if (!await hasHeartbeat(dw, hud)) {
 			if (hud.pid === void 0 || hud.exitCode !== null || hud.signalCode !== null) return { kind: "ended" };
 			hud.kill("SIGKILL");
@@ -11135,7 +11166,7 @@ async function desktopLines(dw) {
 	if (beginsWithScriptMark(real)) lines.push("✗ agent-desktop is the Node launcher: its postinstall did not run", `  fix: (cd "${path.dirname(real)}/.." && node scripts/postinstall.js)`);
 	else {
 		const { data } = await ask("version");
-		lines.push(`✓ agent-desktop native binary (${String(data["version"] ?? null)})`);
+		lines.push(`✓ agent-desktop native binary (${String(data["version"] ?? "")})`);
 	}
 	for (const [name, permission] of Object.entries((await ask("permissions")).data)) {
 		const state = String(fieldsOf(permission)["state"] ?? null);
@@ -13116,8 +13147,8 @@ function resumePoint(record) {
 	let isInside = false;
 	let point = "";
 	for (const line of found.bytes.toString("utf8").split("\n")) {
-		if (/^#{1,2}(?:\s|$)/.test(line)) {
-			isInside = /^##[ \t]+Resume\s*$/.test(line);
+		if (/^#{1,2}(?:[ \t\r]|$)/.test(line)) {
+			isInside = /^##[ \t]+Resume[ \t\r]*$/.test(line);
 			if (isInside) point = "";
 			continue;
 		}
@@ -13524,7 +13555,7 @@ function isTaken(dw, { command, name, restore }) {
 * Record, and the panel is not taken away under it (issue 172). The lock goes before anything starts in the background.
 */
 async function takePanel(dw, plan) {
-	const { explain, home, records } = dw.paths;
+	const { explain, records } = dw.paths;
 	const { name, restore } = plan;
 	mkdirSync(explain, { recursive: true });
 	return underLock(dw, path.join(explain, ".dw-lock"), {}, async () => {
@@ -13540,22 +13571,44 @@ async function takePanel(dw, plan) {
 			return;
 		}
 		timingArchive(dw);
-		await endDemonstration(dw);
-		if (hudAlive(dw)) await quitHud(dw);
-		takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START]);
-		const before = readBody(path.join(home, "record_dir"));
-		if (before !== "" && before !== restore) await putAway(dw, before, true);
-		takeAway(dw, ["record_dir", "explain/.walkthrough"]);
-		await clearCode(dw);
-		if (restore !== void 0) restorePictures(dw, restore);
-		const restored = restore === void 0 ? void 0 : await restorePanel(dw, restore);
-		const generation = `${Math.floor(dw.now() / 1e3)}-${process.pid}-${randomInt(32768)}`;
-		markPanel(dw, `${generation} starting`);
-		return {
-			generation,
-			restored
-		};
+		return orGiveUp(dw, () => replaceWalkthrough(dw, plan));
 	});
+}
+/** Ends the walkthrough before this one, empties its panel, and puts the pages of a Record to take up into it. */
+async function replaceWalkthrough(dw, { restore }) {
+	const { home } = dw.paths;
+	await endDemonstration(dw);
+	if (hudAlive(dw)) await quitHud(dw);
+	takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START]);
+	const before = readBody(path.join(home, "record_dir"));
+	if (before !== "" && before !== restore) await putAway(dw, before, true);
+	takeAway(dw, ["record_dir", "explain/.walkthrough"]);
+	await clearCode(dw);
+	if (restore !== void 0) restorePictures(dw, restore);
+	const restored = restore === void 0 ? void 0 : await restorePanel(dw, restore);
+	const generation = `${Math.floor(dw.now() / 1e3)}-${process.pid}-${randomInt(32768)}`;
+	markPanel(dw, `${generation} starting`);
+	return {
+		generation,
+		restored
+	};
+}
+/**
+* Runs a part of a start that comes after the walkthrough before it has ended, and takes the start back when that part
+* throws: a full disk or a locked file. Nothing half-begun stays: an owner without a HUD, a panel that no Record keeps.
+*
+* An `Exit` has been said and has put its own things in order.
+*/
+async function orGiveUp(dw, part, before) {
+	try {
+		return await part();
+	} catch (error) {
+		if (!(error instanceof Exit)) {
+			await before;
+			await giveUp(dw);
+		}
+		throw error;
+	}
 }
 var markPanel = (dw, line) => writeFileSync(path.join(dw.paths.explain, ".walkthrough"), `${line}\n`);
 /**
@@ -13574,13 +13627,16 @@ function whatStays(dw) {
 }
 /** Names the owner, starts the HUD with agent-desktop's session beside it, and opens the Record. A number is the status of a start that failed. */
 async function begin(dw, plan, panel) {
-	const { bridge, home, records } = dw.paths;
-	const { generation, restored } = panel;
 	await endDesktopSession(dw);
 	const starting = startDesktopSession(dw);
+	return orGiveUp(dw, () => beginWith(dw, plan, panel, starting), starting);
+}
+async function beginWith(dw, plan, { generation, restored }, starting) {
+	const { bridge, home, records } = dw.paths;
 	const owner = dw.env["CLAUDE_PID"] || await ownerPid(dw);
 	const chat = await chatWindow(dw, owner);
-	writeFileSync(path.join(bridge, "stop"), "off\n");
+	const write = (file, text) => void writes(file, dw.err, () => writeFileSync(file, text));
+	write(path.join(bridge, "stop"), "off\n");
 	if (!publishOffsets(dw)) {
 		takeAway(dw, ["explain/.walkthrough"]);
 		const [inbox, control] = [path.join(bridge, "inbox.offset"), path.join(bridge, "control.offset")];
@@ -13598,8 +13654,8 @@ async function begin(dw, plan, panel) {
 	if (plan.asks && !(plan.restore !== void 0 && isBegun(plan.restore))) showChatQuestion(dw);
 	else writeStatus(dw, "starting", "準備中…");
 	takeAway(dw, ["hud-closed-by-user"]);
-	writeFileSync(path.join(home, "owner.pid"), owner);
-	writeFileSync(path.join(home, "chat_window"), chat);
+	write(path.join(home, "owner.pid"), owner);
+	write(path.join(home, "chat_window"), chat);
 	const launch = await launchHud(dw, "own");
 	const session = await starting;
 	if (launch.kind === "notBuilt" || plan.command === "go" && launch.kind !== "up") {
@@ -13861,6 +13917,7 @@ function buildPages(dw, record, snapshot, scratch) {
 			staged.stacked.push(n);
 			continue;
 		}
+		if (!isUtf8(bytes)) stopExport(dw, "HANDOUT_RECORD", `page ${n} of ${record.name} could not be built for the Handout: it holds bytes that are no UTF-8 text. Save it as UTF-8, then export again`);
 		const text = bytes.toString("utf8");
 		const title = recordedTitle({
 			...page,
@@ -13938,10 +13995,14 @@ async function copyRenderer(dw, to) {
 			dw.err("handout: building the renderer (once, a few seconds)…\n");
 			if ((await buildSwift(dw, file, buildLog(dw), sources, HANDOUT_SWIFTC_FLAGS)).kind !== "built") return false;
 		}
-		if (works(() => copyFileSync(file, to))) return true;
-		const why = `the renderer could not be copied to ${to} for this export\n`;
-		works(() => appendFileSync(buildLog(dw), why));
-		return false;
+		try {
+			copyFileSync(file, to);
+			return true;
+		} catch (error) {
+			const why = `the renderer could not be copied to ${to} for this export: ${reasonOf$1(error)}\n`;
+			works(() => appendFileSync(buildLog(dw), why));
+			return false;
+		}
 	} finally {
 		lock.release();
 	}
@@ -13951,22 +14012,33 @@ async function copyRenderer(dw, to) {
 *
 * A signal that ends `dw` does not end the renderer: it looks whether `dw` is there (`parentPid`), and then takes away what
 * it wrote beside the target and publishes nothing. Killed, it would leave that behind.
+*
+* Its line is its result. It lives on for a second after it (`windDownMs` in handout/main.swift), which nobody waits for: a
+* signal in that second would end `dw` before it says that the Handout is there. The line comes through also after a signal,
+* where `dw.run` gives nothing any more: `publish` waits for it once the Handout is in its place.
 */
-async function render(dw, program, input, log) {
+function render(dw, program, input, log) {
 	const builder = path.join(dw.paths.plugin, "packages/handout/dist");
 	const words = openSync(log, "a");
-	try {
-		const { status, stdout } = await dw.run(program, [input, builder], {
+	return new Promise((resolve) => {
+		const onStdout = (said) => {
+			const result = resultOf(said);
+			if (result) resolve({
+				status: 0,
+				result
+			});
+		};
+		const running = dw.run(program, [input, builder], {
 			stderr: words,
-			goesOn: true
+			goesOn: true,
+			onStdout
 		});
-		return {
+		closeSync(words);
+		running.then(({ status, stdout }) => resolve({
 			status,
 			result: resultOf(stdout)
-		};
-	} finally {
-		closeSync(words);
-	}
+		}));
+	});
 }
 var listOf = (value) => Array.isArray(value) ? value.map(fieldsOf) : [];
 /** The renderer's line as a typed value; undefined for anything else on its standard output. */
@@ -14006,10 +14078,21 @@ function publishLog(dw, log) {
 		replaceFile(file, readFileSync(log), 384);
 	});
 }
-/** The target of an export: `--out`, from the folder of the caller, else handout.html in the Record. */
-function targetOf(record, out) {
+/**
+* The target of an export: `--out`, from the folder of the caller, else handout.html in the Record.
+*
+* That folder has the name the caller gave it (`PWD`): links stay in it, and the path that is said is one the caller knows.
+* A folder that is gone has its name still, and `refuseTarget` finds nothing there.
+*/
+function targetOf(dw, record, out) {
 	const asked = out ?? path.join(record, "handout.html");
-	const file = asked.startsWith("/") ? asked : `${process.cwd()}/${asked}`;
+	if (asked.startsWith("/")) return {
+		file: asked,
+		shown: printable(asked)
+	};
+	const folder = dw.env["PWD"] ?? process.cwd();
+	if (folder === "") stopExport(dw, "HANDOUT_OUT_EXISTS", `the folder dw was called in is gone, so ${printable(asked)} names no file: give --out a path from /`);
+	const file = `${folder}/${asked}`;
 	return {
 		file,
 		shown: printable(file)
@@ -14096,6 +14179,14 @@ function snapshotOf(file) {
 		digest: digestOf(file, before)
 	};
 }
+/**
+* Whether the target is another file than when the export began: its Handout took that place, or another program's file did.
+* Called when a signal ends the export.
+*/
+function isReplaced({ file }, snapshot) {
+	const now = entryOf(file);
+	return now !== void 0 && !(snapshot.existed && snapshot.ino === String(now.ino));
+}
 /** A save, and a file moved away and back, change the time of the entry (ctime): what was read is then not what is there. */
 function digestOf(file, before) {
 	if (before.size > DIGEST_LIMIT_BYTES) return null;
@@ -14121,6 +14212,8 @@ function entryOf(file) {
 	}
 }
 // src/handout/command.ts
+/** How long a signal waits for the line of a renderer that has put its Handout in place: it still compares and reads. */
+var LINE_WAIT_MS = 5e3;
 /** The renderer's time limit for one page. packages/handout/src/constants.ts has both; scripts/check compares them. */
 var HANDOUT_PAGE_LIMIT_MS = 3e4;
 /** The renderer's time limit for the whole export. */
@@ -14141,9 +14234,26 @@ async function handout(dw, args, libraries = LIBRARIES) {
 	const { name, out } = readArguments(args);
 	const record = exportedRecord(dw, name);
 	if (isLink(path.join(record.folder, "pages"))) stopExport(dw, "HANDOUT_RECORD", `${record.name}'s pages/ is a symbolic link: put the Record's own pages folder in its place, then export again`);
-	const target = targetOf(record.folder, out);
+	const target = targetOf(dw, record.folder, out);
 	dw.out(`${printable(`handout: record ${record.name} (${record.folder})`)}\n`);
 	refuseTarget(dw, target);
+	await withCode(dw, record, () => publish(dw, record, target, libraries));
+	return 0;
+}
+/**
+* Runs the work of an export. What ends it without a code, as a disk that is full, gets one: references/handout.md promises
+* a code for every export that stops. Of such an error the paths are left out, which can hold the title of a page.
+*/
+async function withCode(dw, record, work) {
+	try {
+		return await work();
+	} catch (error) {
+		if (error instanceof Exit) throw error;
+		return stopExport(dw, "HANDOUT_RECORD", `${record.name} could not be exported (${reasonOf$1(error)}): nothing was published. Put that right, then export again`);
+	}
+}
+/** Makes the Handout, puts it at the target and says so, one export of a Record and of a target at a time. */
+async function publish(dw, record, target, libraries) {
 	const locks = await lockExport(dw, record, target);
 	try {
 		refuseTarget(dw, target);
@@ -14154,11 +14264,15 @@ async function handout(dw, args, libraries = LIBRARIES) {
 			...dw,
 			err: () => {}
 		}, {}, libraries);
-		return await inScratchFolder(dw, async (scratch) => {
+		let written;
+		dw.onExit(async () => {
+			if (isReplaced(target, targetSnapshot)) await Promise.race([written, dw.sleep(LINE_WAIT_MS)]);
+		});
+		await inScratchFolder(dw, async (scratch) => {
 			copyLibraries(dw, scratch, libraries);
 			const staged = await stagePages(dw, record, scratch);
 			refuseMarkerErrors(dw, staged);
-			const result = await runRenderer(dw, scratch, {
+			written = runRenderer(dw, scratch, {
 				v: 1,
 				record: {
 					name: record.name,
@@ -14175,9 +14289,8 @@ async function handout(dw, args, libraries = LIBRARIES) {
 				parentPid: process.pid,
 				targetSnapshot,
 				pages: staged.pages
-			});
-			sayWritten(dw, record, target, staged, result);
-			return 0;
+			}).then((result) => sayWritten(dw, record, target, staged, result));
+			await written;
 		});
 	} finally {
 		for (const lock of locks) lock.release();
@@ -14271,7 +14384,9 @@ async function inScratchFolder(dw, work) {
 		if (isFile(log)) publishLog(dw, log);
 		works(() => rmSync(folder, {
 			recursive: true,
-			force: true
+			force: true,
+			maxRetries: 10,
+			retryDelay: 50
 		}));
 	};
 	const forget = dw.onExit(cleanUp);
@@ -15743,7 +15858,7 @@ async function runCall(dw, argv) {
 	const [name = "", ...args] = argv;
 	let isOver = false;
 	const signal = new Promise((resolve) => {
-		for (const one of ENDING_SIGNALS) process.once(one, () => {
+		for (const one of ENDING_SIGNALS) process.on(one, () => {
 			dw.call.ending ||= !isOver;
 			resolve(128 + constants.signals[one]);
 		});
@@ -15921,7 +16036,10 @@ var CALLERS = {
 function backToCaller() {
 	const env = { ...process.env };
 	const folder = env["DW_CALLER_FOLDER"];
-	if (folder && works(() => process.chdir(folder))) env["PWD"] = folder;
+	if (folder !== void 0) {
+		works(() => process.chdir(folder));
+		env["PWD"] = folder;
+	}
 	delete env["DW_CALLER_FOLDER"];
 	for (const [kept, name] of Object.entries(CALLERS)) {
 		const value = env[kept];

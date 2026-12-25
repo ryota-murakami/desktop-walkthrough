@@ -84,7 +84,8 @@ function capture(golden: string): number {
 
 /** Builds the pages into FOLDER/pages and gives how many; undefined, with each reason said, when one could not be built. */
 function buildPages(record: string, folder: string): number | undefined {
-  const call = createDw(process.env)
+  // This tree's template, whatever plugin folder the caller's environment names
+  const call = createDw({ ...process.env, SKILL_DIR: ROOT })
   const dw: Dw = { ...call, paths: { ...call.paths, explain: folder } }
   const index = path.join(folder, 'index.json')
   writeFileSync(index, EMPTY_INDEX)

@@ -30,6 +30,14 @@ export function errorCode(error: unknown): string | undefined {
 }
 
 /**
+ * Why a call of the file system failed, such as `ENOSPC: no space left on device`: the error's own text without the paths
+ * behind it. The name of a page's file is made from its title, which is not printed everywhere.
+ */
+export function reasonOf(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).split(', ', 1)[0]!
+}
+
+/**
  * Reads a file that has to be a plain one: opened once, no link followed, no pipe waited for.
  *
  * Why: a look at the path and then an open can meet two different things. What is open is judged here. Called where

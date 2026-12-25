@@ -44,8 +44,9 @@ export function resumePoint(record: string): string {
   let isInside = false
   let point = ''
   for (const line of found.bytes.toString('utf8').split('\n')) {
-    if (/^#{1,2}(?:\s|$)/.test(line)) {
-      isInside = /^##[ \t]+Resume\s*$/.test(line)
+    // Blanks as Markdown has them: `#` before a full-width space begins no heading
+    if (/^#{1,2}(?:[ \t\r]|$)/.test(line)) {
+      isInside = /^##[ \t]+Resume[ \t\r]*$/.test(line)
       if (isInside) point = ''
       continue
     }

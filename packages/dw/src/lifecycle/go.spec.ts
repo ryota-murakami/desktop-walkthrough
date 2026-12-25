@@ -369,3 +369,14 @@ test('dw go stops timing a closed Explainer when WebKit confirms the restored pa
   expect(readdirSync(scratch.at('timing/pages'))).toEqual([])
   expect(scratch.read('timing/dw.tsv')).toBeUndefined()
 })
+
+test('a line that begins with # and a full-width space is no heading: the Resume section goes on behind it', () => {
+  // Arrange
+  const scratch = makeScratch()
+  const record = path.join(scratch.records, 'wide')
+  scratch.writeAt(path.join(record, 'README.md'), '## Resume\n\n次は 3 章。\n#　注意\n先に DB を戻す。\n')
+  // Act
+  const point = resumePoint(record)
+  // Assert
+  expect(point).toBe('次は 3 章。 #　注意 先に DB を戻す。')
+})

@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -217,6 +218,13 @@ function buildPages(dw: Dw, record: ExportedRecord, snapshot: Snapshot, scratch:
     if (stackedOver(record.folder, snapshot.sections, n)) {
       staged.stacked.push(n)
       continue
+    }
+    if (!isUtf8(bytes)) {
+      stopExport(
+        dw,
+        'HANDOUT_RECORD',
+        `page ${n} of ${record.name} could not be built for the Handout: it holds bytes that are no UTF-8 text. Save it as UTF-8, then export again`,
+      )
     }
     const text = bytes.toString('utf8')
     const title = recordedTitle({ ...page, text }, snapshot.sections, 'handout')

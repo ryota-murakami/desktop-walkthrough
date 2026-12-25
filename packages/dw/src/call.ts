@@ -35,7 +35,8 @@ export async function runCall(dw: Dw, argv: string[]): Promise<number> {
   let isOver = false
   const signal = new Promise<number>((resolve) => {
     for (const one of ENDING_SIGNALS) {
-      process.once(one, () => {
+      // For every one that comes: a second TERM must not cut the clean-up off
+      process.on(one, () => {
         // Once the command is over, its clean-up runs and has to come to its end
         dw.call.ending ||= !isOver
         resolve(128 + constants.signals[one])

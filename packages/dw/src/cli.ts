@@ -20,8 +20,11 @@ const CALLERS = {
 function backToCaller(): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env }
   const folder = env['DW_CALLER_FOLDER']
-  // A folder that is gone by now is no reason to end: only a relative path needs it
-  if (folder && works(() => process.chdir(folder))) env['PWD'] = folder
+  if (folder !== undefined) {
+    // A folder that is gone by now is no reason to end: only a relative path needs it, and does not find it
+    works(() => process.chdir(folder))
+    env['PWD'] = folder
+  }
   delete env['DW_CALLER_FOLDER']
   for (const [kept, name] of Object.entries(CALLERS)) {
     const value = env[kept]

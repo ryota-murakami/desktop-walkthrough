@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
@@ -387,4 +388,87 @@ test('dw start begins the timing log afresh and names its walkthrough, dw end mo
   expect(printed().match(/could not be moved into the record/g)).toHaveLength(2)
   expect(printed()).toContain('this walkthrough keeps none')
   expect(scratch.stamps('timing/dw.tsv')).toEqual(stays)
+})
+
+/** Puts a cut-off binary in the place of a program: macOS refuses to start it. */
+function damage(file: string): void {
+  writeFileSync(file, Buffer.from('cffaedfe0c000001', 'hex'))
+  chmodSync(file, 0o755)
+}
+
+/** The same for the HUD's program, which still counts as built: its digest is the newer file. */
+function damageHud(scratch: Scratch): void {
+  const program = scratch.placeHud()
+  damage(program)
+  const later = new Date(Date.now() + 1000)
+  utimesSync(`${program}.sources`, later, later)
+}
+
+// Value: protects=the walkthrough goes on, starts and ends without agent-desktop when its program is damaged
+//   fails_when=dw go stops after it has ended the walkthrough before, or dw end leaves ad_session, at which every later start
+//   stops too
+test('dw go starts and dw end ends a walkthrough whose agent-desktop cannot be started', async () => {
+  // Arrange
+  const scratch = ready()
+  damage(path.join(scratch.bin, 'agent-desktop'))
+  scratch.write('ad_session', 'run-0-0-0')
+  // Act
+  const started = await scratch.dw('start', '--name', 'damaged')
+  const ended = await scratch.dw('end')
+  // Assert
+  expect([started.status, ended.status]).toEqual([0, 0])
+  expect(lineOf(started, 'session')).toContain('agent-desktop')
+  expect(scratch.read('ad_session') ?? '').toBe('')
+})
+
+// Value: protects=a HUD that cannot be started takes the start back, as one that ends at once does
+//   fails_when=dw go ends with a stack trace and leaves an owner without a HUD
+test.each([
+  ['its program is damaged', (scratch: Scratch) => damageHud(scratch)],
+  ['hud.log cannot be opened', (scratch: Scratch) => void mkdirSync(scratch.at('hud.log'))],
+])(
+  'dw go ends with 3 and leaves no owner and no Record when the HUD cannot start because %s',
+  async (_why, breaks) => {
+    // Arrange
+    const scratch = ready()
+    breaks(scratch)
+    // Act
+    const { status, output } = await scratch.dw('go', 'no-hud')
+    // Assert
+    expect(status).toBe(3)
+    expect(output).toContain('dw go: the HUD did not start.')
+    expect([scratch.read('bridge/owner'), scratch.read('record_dir')]).toEqual([undefined, undefined])
+  },
+)
+
+// Value: protects=a start that fails once the walkthrough before has ended leaves nothing half-begun: pages of dw explain would
+//   go into a panel that no Record keeps
+//   fails_when=an error of the disk leaves bridge/owner, the mark of the panel or agent-desktop's session
+//   seam=a folder in the place of a file, as a locked file refuses
+test('dw go that fails once the walkthrough before has ended takes the start back: no owner, no mark of the panel, no session of agent-desktop', async () => {
+  // Arrange
+  const scratch = ready()
+  mkdirSync(scratch.at('bridge/watch.gen/taken'), { recursive: true })
+  // Act
+  const { status, output } = await scratch.dw('go', 'half')
+  // Assert
+  expect(status).toBe(1)
+  expect(output).toContain('dw: go could not go on')
+  const names = ['bridge/owner', 'record_dir', 'explain/.walkthrough', 'ad_session']
+  expect(names.filter((name) => existsSync(scratch.at(name)))).toEqual([])
+  const asked = scratch.calls('agent-desktop').map((args) => args.slice(0, 2).join(' '))
+  expect(asked).toContain('session end')
+})
+
+// Value: protects=a file of the HUD's that cannot be written stops no walkthrough: the HUD goes on without it
+//   fails_when=the start ends, with the walkthrough before gone
+test.each(['owner.pid', 'chat_window'])('dw go goes on when %s cannot be written', async (name) => {
+  // Arrange
+  const scratch = ready()
+  mkdirSync(scratch.at(name, 'taken'), { recursive: true })
+  // Act
+  const { status } = await scratch.dw('go', 'goes-on')
+  // Assert
+  expect(status).toBe(0)
+  expect(scratch.read('bridge/owner')).toBe(SESSION)
 })

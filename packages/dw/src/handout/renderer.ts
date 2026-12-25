@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { buildSwift, isBuiltFrom } from '../hud/program.ts'
 import { swiftSourcesDigest } from '../hud/sources.ts'
-import { isFolder, isLink, remove, replaceFile, works } from '../os/files.ts'
+import { isFolder, isLink, reasonOf, remove, replaceFile, works } from '../os/files.ts'
 import { fieldsOf, textOf } from '../os/json.ts'
 import { holdLock } from '../os/lock.ts'
 
@@ -43,10 +43,14 @@ export async function copyRenderer(dw: Dw, to: string): Promise<boolean> {
       const build = await buildSwift(dw, file, buildLog(dw), sources, HANDOUT_SWIFTC_FLAGS)
       if (build.kind !== 'built') return false
     }
-    if (works(() => copyFileSync(file, to))) return true
-    const why = `the renderer could not be copied to ${to} for this export\n`
-    works(() => appendFileSync(buildLog(dw), why))
-    return false
+    try {
+      copyFileSync(file, to)
+      return true
+    } catch (error) {
+      const why = `the renderer could not be copied to ${to} for this export: ${reasonOf(error)}\n`
+      works(() => appendFileSync(buildLog(dw), why))
+      return false
+    }
   } finally {
     lock.release()
   }
@@ -69,16 +73,25 @@ export interface Rendered {
  *
  * A signal that ends `dw` does not end the renderer: it looks whether `dw` is there (`parentPid`), and then takes away what
  * it wrote beside the target and publishes nothing. Killed, it would leave that behind.
+ *
+ * Its line is its result. It lives on for a second after it (`windDownMs` in handout/main.swift), which nobody waits for: a
+ * signal in that second would end `dw` before it says that the Handout is there. The line comes through also after a signal,
+ * where `dw.run` gives nothing any more: `publish` waits for it once the Handout is in its place.
  */
-export async function render(dw: Dw, program: string, input: string, log: string): Promise<Rendered> {
+export function render(dw: Dw, program: string, input: string, log: string): Promise<Rendered> {
   const builder = path.join(dw.paths.plugin, 'packages/handout/dist')
   const words = openSync(log, 'a')
-  try {
-    const { status, stdout } = await dw.run(program, [input, builder], { stderr: words, goesOn: true })
-    return { status, result: resultOf(stdout) }
-  } finally {
+  return new Promise((resolve) => {
+    const onStdout = (said: string): void => {
+      const result = resultOf(said)
+      if (result) resolve({ status: 0, result })
+    }
+    const running = dw.run(program, [input, builder], { stderr: words, goesOn: true, onStdout })
+    // The renderer has it open itself
     closeSync(words)
-  }
+    // Without a line, how it ended is all there is to say
+    void running.then(({ status, stdout }) => resolve({ status, result: resultOf(stdout) }))
+  })
 }
 
 const listOf = (value: unknown): Record<string, unknown>[] =>

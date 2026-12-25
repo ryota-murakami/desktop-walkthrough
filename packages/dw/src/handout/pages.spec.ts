@@ -16,6 +16,7 @@ import { twoPageRecord } from '../testing/panel.ts'
 import type { Scratch } from '../testing/scratch.ts'
 import { handout } from './command.ts'
 import {
+  dwAfter,
   makeHandoutScratch,
   placeRenderer,
   PUBLISHED,
@@ -372,4 +373,90 @@ test('dw handout leaves stacked pages out and names them', async () => {
   expect(stdout).toContain(
     'handout: left out, as each explains a selection of another page: page 3, 5 (dw explain <its Markdown> makes it a page of its own)\n',
   )
+})
+
+// Value: protects=a colleague never reads a page whose letters were lost
+//   fails_when=the bytes that are no text become replacement characters, and the export says nothing
+test('a page that is no UTF-8 text stops the export (HANDOUT_RECORD) before the renderer starts', async () => {
+  // Arrange: a page as an editor saves it in Shift_JIS
+  const scratch = makeHandoutScratch()
+  const record = twoPageRecord(scratch, 'shift-jis')
+  const text = Buffer.from([0x23, 0x20, 0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x0a])
+  scratch.writeAt(path.join(record, 'pages/02-二枚目.md'), text)
+  // Act
+  const { status, stdout } = await scratch.dw('handout', 'shift-jis')
+  // Assert
+  expect(status).toBe(1)
+  expect(stdout).toContain('HANDOUT_RECORD page 2 of shift-jis could not be built for the Handout')
+  expect(seenInput(scratch)).toBeUndefined()
+})
+
+// Value: protects=a marker inside a code block is an example, also behind a line separator that a page got from a paste
+//   fails_when=the line that opens the block is not seen as one, and the export stops for a marker that never closes
+test('a code block whose first line holds U+2028, U+2029 or a lone carriage return is a code block: the marker in it stays an example', async () => {
+  // Arrange
+  const scratch = makeHandoutScratch()
+  const record = twoPageRecord(scratch, 'separators')
+  const page = (separator: string): string => `# 例\n\n\`\`\`html a${separator}b\n<!-- hud-only -->\n\`\`\`\n`
+  scratch.writeAt(path.join(record, 'pages/01-一枚目.md'), page('\u2028'))
+  scratch.writeAt(path.join(record, 'pages/02-二枚目.md'), page('\u2029'))
+  scratch.writeAt(path.join(record, 'pages/03-三枚目.md'), page('\r'))
+  // Act
+  const { stdout } = await scratch.dw('handout', 'separators')
+  // Assert
+  expect(stdout).not.toContain('HANDOUT_MARKER')
+  expect(seenInput(scratch)?.pages.map(({ markdown }) => markdown)).toEqual([
+    page('\u2028'),
+    page('\u2029'),
+    page('\r'),
+  ])
+})
+
+// Value: protects=words for the user at the HUD never reach a colleague, not as the title of a page either
+//   fails_when=the title is read as the HUD reads the page
+test('a page whose only heading is hud-only has its number for a title in the Handout, never that heading', async () => {
+  // Arrange
+  const scratch = makeHandoutScratch()
+  const record = twoPageRecord(scratch, 'hud-heading')
+  scratch.writeAt(
+    path.join(record, 'pages/02-二枚目.md'),
+    '<!-- hud-only -->\n# 取引先の名前\n<!-- /hud-only -->\n\n本文 2\n',
+  )
+  // Act
+  await scratch.dw('handout', 'hud-heading')
+  // Assert
+  const input = seenInput(scratch)
+  expect(input?.pages.map(({ title }) => title)).toEqual(['一枚目', '解説 2'])
+  expect(JSON.stringify(input)).not.toContain('取引先の名前')
+})
+
+// Value: protects=references/handout.md: every export that stops has a code, and a line that says what to do
+//   fails_when=the user reads "dw: handout could not go on" with a path of the scratch folder
+//   seam=a limit on the size of a file (ulimit -f), which stops a write as a full disk does, and a file in a folder's place
+test('a state folder that cannot be written, and a disk that is full while the pages are staged, stop the export with HANDOUT_RECORD', async () => {
+  // Arrange
+  const long = (kib: number): string => `# 題\n\n${'文字 '.repeat((kib * 1024) / 7)}\n`
+  const noLocks = makeHandoutScratch()
+  twoPageRecord(noLocks, 'demo')
+  noLocks.write('locks', 'a file\n')
+  const longPage = makeHandoutScratch()
+  longPage.writeAt(path.join(twoPageRecord(longPage, 'demo'), 'pages/02-二枚目.md'), long(200))
+  // Each page fits, and the three of input.json together do not
+  const longPages = makeHandoutScratch()
+  for (const name of ['01-一枚目', '02-二枚目', '03-三枚目']) {
+    longPages.writeAt(path.join(twoPageRecord(longPages, 'demo'), `pages/${name}.md`), long(60))
+  }
+  // Act: no file can grow past 160 KiB
+  const outcomes = [
+    await noLocks.dw('handout', 'demo'),
+    dwAfter(longPage, 'ulimit -f 160', ['handout', 'demo']),
+    dwAfter(longPages, 'ulimit -f 160', ['handout', 'demo']),
+  ]
+  // Assert
+  for (const { status, stdout, output } of outcomes) {
+    expect(status).toBe(1)
+    expect(stdout).toMatch(/^handout: HANDOUT_RECORD .*(?:demo|page \d).*$/m)
+    expect(output).not.toMatch(/could not go on|EFBIG.*(?:source|input\.json)/)
+  }
+  expect([noLocks, longPage, longPages].map(seenInput)).toEqual([undefined, undefined, undefined])
 })

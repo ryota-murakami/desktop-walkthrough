@@ -581,3 +581,16 @@ test('dw build --background returns while its build still runs, and leaves no st
   expect([status, output, isRunning]).toEqual([0, '', true])
   await eventually(() => scratch.read('build.log')?.includes('run dw build again.'))
 })
+
+test("a HUD whose program's folder cannot be made ends dw build with 3 and names the folder", async () => {
+  // Arrange
+  const scratch = makeScratch()
+  scratch.write('bin/.tidy-lock', '')
+  chmodSync(scratch.at('bin'), 0o555)
+  onTestFinished(() => chmodSync(scratch.at('bin'), 0o755))
+  // Act
+  const { status, output } = await scratch.dw('build')
+  // Assert
+  expect(status).toBe(3)
+  expect(output).toContain(`${scratch.state}/bin`)
+})
