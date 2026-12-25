@@ -145,6 +145,10 @@ const noteFails = ({ scratch }: DebugWalkthrough): void => {
   scratch.hold('explain/.note-lock')
 }
 
+/** Another dw explain, which waits for the page's lock as long as dw does by itself. */
+const explainNow = ({ scratch }: DebugWalkthrough, ...args: string[]): Promise<Outcome> =>
+  scratch.start(['explain', ...args], { env: { DW_LOCK_WAIT: undefined } }).done
+
 const otherPage = ({ scratch }: DebugWalkthrough): string =>
   scratch.writeAt(path.join(scratch.folder, 'other.md'), '別の説明です。\n')
 
@@ -171,7 +175,7 @@ test("dw debug show takes back only its own list and keeps the newer page and th
   noteFails(debugging)
   debugging.whenDrawn = async () => {
     debugging.whenDrawn = undefined
-    await scratch.dw('explain', other, '--title', '別のページ')
+    await explainNow(debugging, other, '--title', '別のページ')
     await scratch.dw('explain', '--show')
   }
   // Act
@@ -198,7 +202,7 @@ test('dw debug show keeps a later correction to the same Pause after its Note fa
   noteFails(debugging)
   debugging.whenDrawn = async (page) => {
     debugging.whenDrawn = undefined
-    await scratch.dw('explain', other, '--page', String(page), '--title', '訂正')
+    await explainNow(debugging, other, '--page', String(page), '--title', '訂正')
     await scratch.dw('explain', '--show')
   }
   // Act
@@ -260,7 +264,11 @@ test('dw debug show reports the busy page lock and leaves the rendered Pause vis
   // Arrange
   const debugging = await DebugWalkthrough.paused()
   debugging.scratch.env['DW_LOCK_WAIT'] = '1'
-  debugging.whenDrawn = () => void debugging.scratch.hold('explain/.dw-lock')
+  debugging.whenDrawn = async () => {
+    // dw explain still has it while it saves the page in the Record
+    await eventually(() => !debugging.scratch.isHeld('explain/.dw-lock'))
+    debugging.scratch.hold('explain/.dw-lock')
+  }
   // Act
   const { status, stderr } = await show(debugging, '停止の説明', '--no-shot', '--no-note')
   // Assert
@@ -429,19 +437,18 @@ test("dw debug show ended by a signal leaves no scratch folder with the paused f
   const debugging = await pausedWithBrowser()
   const { scratch } = debugging
   scratch.program('screencapture', 'sleep 20')
-  const temporary = path.join(scratch.folder, 'tmp')
-  const holdsPause = (): string[] =>
-    readdirSync(temporary).filter((name) => existsSync(path.join(temporary, name, 'pause.json')))
+  scratch.program('node', `exec '${process.execPath}' "$@"`)
   debugging.hud.approve()
   const args = ['debug', 'show', 's', '--title', '送信', '--meaning', debugging.meaning]
   const showing = scratch.start(args, { ownGroup: true })
   await eventually(() => scratch.calls('screencapture').length === 1, 15_000)
-  const before = holdsPause()
+  const read = scratch.calls('node').find((call) => call.includes('--scratch')) ?? []
+  const folder = read[read.indexOf('--scratch') + 1]!
+  const hadPause = existsSync(path.join(folder, 'pause.json'))
   // Act
   process.kill(-showing.pid, 'SIGTERM')
   const { status } = await showing.done
   // Assert
-  expect(before).toHaveLength(1)
-  expect([status, holdsPause(), readdirSync(temporary)]).toEqual([143, [], []])
+  expect([hadPause, status, existsSync(folder)]).toEqual([true, 143, false])
   expect(debugging.kept('images')).toEqual([])
 })
