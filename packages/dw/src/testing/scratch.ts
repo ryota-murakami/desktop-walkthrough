@@ -42,6 +42,8 @@ export interface StartOptions {
   env?: Record<string, string | undefined>
   input?: string
   cwd?: string
+  /** It leads a process group of its own, as a prepared step does: the test ends the group with `-pid`. */
+  ownGroup?: boolean
 }
 
 /** A `dw` that runs. */
@@ -196,7 +198,7 @@ export class Scratch {
     this.writeAt(
       file,
       `#!/bin/bash
-echo "$*" >> '${path.join(this.folder, 'huds')}'
+echo "$$ $*" >> '${path.join(this.folder, 'huds')}'
 ${body}
 printf '%s' "$$" > "$1/.pid" && mv "$1/.pid" "$1/hud.pid"
 while [ -d "$1" ] && [ ! -e "$1/quit" ]; do
@@ -211,10 +213,16 @@ rm -f "$1/hud.pid"
     return file
   }
 
+  /** The pid and the arguments of every start of the program that `placeHud` put there. */
+  #hudStarts(): [pid: number, args: string][] {
+    const log = path.join(this.folder, 'huds')
+    const lines = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []
+    return lines.map((line) => [Number(line.split(' ', 1)[0]), line.slice(line.indexOf(' ') + 1)])
+  }
+
   /** The arguments of every start of the program that `placeHud` put there. */
   hudStarts(): string[] {
-    const log = path.join(this.folder, 'huds')
-    return existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []
+    return this.#hudStarts().map(([, args]) => args)
   }
 
   /** The arguments of every call of a stand-in program so far. */
@@ -272,7 +280,11 @@ rm -f "$1/hud.pid"
   start(args: readonly string[], options: StartOptions = {}): Running {
     const env = { ...this.env, ...options.env } as NodeJS.ProcessEnv
     for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name]
-    const child = spawn(path.join(this.plugin, 'scripts/dw'), args, { env, cwd: options.cwd ?? this.folder })
+    const child = spawn(path.join(this.plugin, 'scripts/dw'), args, {
+      env,
+      cwd: options.cwd ?? this.folder,
+      detached: options.ownGroup ?? false,
+    })
     let stdout = ''
     let stderr = ''
     let output = ''
@@ -308,14 +320,14 @@ rm -f "$1/hud.pid"
     return { dw: { ...createDw(this.env), out: note, err: note, ...over }, printed: () => printed }
   }
 
-  /** A HUD that dw started from `placeHud`'s program writes into the folder until it ends. */
-  #endPlacedHud(): void {
-    const pid = Number(this.read('hud.pid'))
-    if (!pid || pid === process.pid || !existsSync(path.join(this.folder, 'huds'))) return
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      // It has ended by itself
+  /** Every HUD that dw started from `placeHud`'s program writes into the folder until it ends. */
+  #endPlacedHuds(): void {
+    for (const [pid] of this.#hudStarts()) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // It has ended by itself
+      }
     }
   }
 
@@ -324,7 +336,7 @@ rm -f "$1/hud.pid"
     for (const release of this.#releases) release()
     // A test may have locked a file as macOS does (chflags uchg): the folder could not go
     spawnSync('/usr/bin/chflags', ['-R', 'nouchg', this.folder], { stdio: 'ignore' })
-    this.#endPlacedHud()
+    this.#endPlacedHuds()
     rmSync(this.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }

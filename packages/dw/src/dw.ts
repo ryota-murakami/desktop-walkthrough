@@ -44,6 +44,8 @@ export interface CallState {
   inboxAtGate: number | undefined
   /** Whose panel it was as the call began (`panelOf`). */
   panelAtBegin: string
+  /** One gh call hit its limit: this call of `dw` asks GitHub for no further code (`readCode`). */
+  githubStopped: boolean
   /** Between its `dw.in` and its `dw.out` a call counts as running; `user` while a card waits for its answer. */
   timing: 'off' | 'running' | 'user'
 }
@@ -109,23 +111,13 @@ export function createDw(env: Record<string, string | undefined>): Dw {
       placed: new Map(),
       inboxAtGate: undefined,
       panelAtBegin: '',
+      githubStopped: false,
       timing: 'off',
     },
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    run: async (program, args, options) => {
-      // A program that still runs as a signal ends the call goes with it: a compiler would go on without its lock
-      let forget: (() => void) | undefined
-      try {
-        return await run(program, args, {
-          ...options,
-          env: { ...env, ...options?.env },
-          onStart: (end) => (forget = onExit(end)),
-        })
-      } finally {
-        forget?.()
-      }
-    },
+    run: (program, args, options) =>
+      run(program, args, { ...options, env: { ...env, ...options?.env } }, onExit),
     out: (text) => write(1, text),
     err: (text) => write(2, text),
     cleanups,
