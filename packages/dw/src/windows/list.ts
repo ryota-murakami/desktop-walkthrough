@@ -24,18 +24,20 @@ const LOWEST = 100
  * The windows of the Mac; undefined when agent-desktop gave no whole list. A call that fails can still have written a part.
  *
  * @param options.short - Take low windows too, as an exact look at one window needs.
+ * @param options.evenFailed - Take what a call that failed did write: enough to learn the app of a window.
  * @param options.of - The window the caller asks about: while `dw act` places windows, that one's app alone is asked.
  */
 export async function listWindows(
   dw: Dw,
-  options: { short?: boolean; of?: string } = {},
+  options: { short?: boolean; of?: string; evenFailed?: boolean } = {},
 ): Promise<DesktopWindow[] | undefined> {
   const app = options.of === undefined ? undefined : dw.call.appOfWindow.get(options.of)
   const { status, stdout } = await desktop(dw, ['list-windows', ...(app ? ['--app', app] : [])], {
     stderr: 'ignore',
   })
-  const answer = status === 0 ? answerOf(stdout) : undefined
-  if (!answer || answer['ok'] === false || !Array.isArray(answer['data'])) return undefined
+  const answer = status === 0 || options.evenFailed ? answerOf(stdout) : undefined
+  if (!answer || (answer['ok'] === false && !options.evenFailed) || !Array.isArray(answer['data']))
+    return undefined
   return answer['data']
     .filter((one) => typeof one === 'object' && one !== null)
     .filter((one) => options.short || heightOf(one) > LOWEST)

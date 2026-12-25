@@ -1040,13 +1040,14 @@ var LOWEST = 100;
 * The windows of the Mac; undefined when agent-desktop gave no whole list. A call that fails can still have written a part.
 *
 * @param options.short - Take low windows too, as an exact look at one window needs.
+* @param options.evenFailed - Take what a call that failed did write: enough to learn the app of a window.
 * @param options.of - The window the caller asks about: while `dw act` places windows, that one's app alone is asked.
 */
 async function listWindows(dw, options = {}) {
 	const app = options.of === void 0 ? void 0 : dw.call.appOfWindow.get(options.of);
 	const { status, stdout } = await desktop(dw, ["list-windows", ...app ? ["--app", app] : []], { stderr: "ignore" });
-	const answer = status === 0 ? answerOf(stdout) : void 0;
-	if (!answer || answer["ok"] === false || !Array.isArray(answer["data"])) return void 0;
+	const answer = status === 0 || options.evenFailed ? answerOf(stdout) : void 0;
+	if (!answer || answer["ok"] === false && !options.evenFailed || !Array.isArray(answer["data"])) return void 0;
 	return answer["data"].filter((one) => typeof one === "object" && one !== null).filter((one) => options.short || heightOf(one) > LOWEST).map(windowOf$1);
 }
 /** The height alone: a window whose origin is missing is still one that can have the focus. */
@@ -4492,7 +4493,7 @@ async function prepareSounds(dw) {
 	}));
 	dw.err(`dw: note: the sounds could not be rendered (see ${log}): the HUD ${there() ? "plays the ones it had" : "stays silent"}\n`);
 }
-// src/hud/program.ts
+// src/hud/sources.ts
 /** swiftc's flags for the HUD. They count in its digest, so a `dw` with another target or flag builds it again. */
 var HUD_SWIFTC_FLAGS = [
 	"-O",
@@ -4521,6 +4522,7 @@ function swiftSourcesDigest(folder, flags) {
 		sums = names.map((name) => `${md5(readFileSync(path.join(folder, name)))} ${name}`).join("\n");
 	}) ? md5(`${flags.join(" ")}\n${sums}\n`) : void 0;
 }
+// src/hud/program.ts
 /** Where the HUD of this version's sources belongs; undefined when their digest cannot be taken. */
 function hudProgram(dw) {
 	const digest = swiftSourcesDigest(path.join(dw.paths.plugin, "hud"), HUD_SWIFTC_FLAGS);
@@ -5551,40 +5553,6 @@ function opensCode(args) {
 	}
 	return false;
 }
-// src/os/stoppable.ts
-/**
-* Gives a view of the call for a piece of work that a clean-up has to be able to stop.
-*
-* Why it exists: a signal ends the call while a command is in the middle of its work, and `runCall` then runs the
-* clean-up beside that work. dw code would send its next key while its clean-up moves the keyboard away. A shell's trap
-* waits for the program in front and never goes back to the work. Called by `markLines`.
-*/
-function stoppable(dw) {
-	let stopped = false;
-	let running = Promise.resolve();
-	const never = new Promise(() => {});
-	const held = async (work) => {
-		if (stopped) return never;
-		const result = await work();
-		return stopped ? never : result;
-	};
-	const run = (...args) => held(() => {
-		const program = dw.run(...args);
-		running = program;
-		return program;
-	});
-	return {
-		dw: {
-			...dw,
-			run,
-			sleep: (ms) => held(() => dw.sleep(ms))
-		},
-		stop: async () => {
-			stopped = true;
-			await running;
-		}
-	};
-}
 // src/windows/focus.ts
 /**
 * The window that has the focus when it is the target, a window id or an app's name; undefined when it is not.
@@ -5705,7 +5673,11 @@ async function windowToFront(dw, id, name, known) {
 	yieldToUser(dw);
 	await focusById(dw, id);
 	if (await isFocused(dw, id)) return true;
-	const app = name || ((await listWindows(dw, { short: true }))?.find((one) => one.id === id)?.app ?? "");
+	const windows = name === "" ? await listWindows(dw, {
+		short: true,
+		evenFailed: true
+	}) : void 0;
+	const app = name || (windows?.find((one) => one.id === id)?.app ?? "");
 	if (app !== "") await clickDock(dw, app);
 	for (let look = 1; look <= 8; look++) {
 		await dw.sleep(400);
@@ -6081,22 +6053,20 @@ var TOOLBAR = 46;
 async function markLines(dw, lines) {
 	const program = await buildHud(dw);
 	if (!program) die("the HUD's program could not be built: dw code reads the selection back with it");
-	const work = stoppable(dw);
-	const title = await openLines(work.dw, lines);
+	const title = await openLines(dw, lines);
 	const editor = {
 		hud: program.file,
 		pid: lines.pid,
 		title
 	};
-	await waitForEditor(work.dw, lines, editor);
-	let ending;
-	const leave = (status) => ending ??= work.stop().then(() => leftSelected(dw, lines, editor, status));
+	await waitForEditor(dw, lines, editor);
+	const leave = (status) => leftSelected(dw, lines, editor, status);
 	const forget = dw.onExit(leave);
 	let read;
 	try {
-		const checked = await selectLines(work.dw, lines, editor);
-		await work.dw.sleep(300);
-		if (checked) read = await keyboardOut(work.dw, lines, editor);
+		const checked = await selectLines(dw, lines, editor);
+		await dw.sleep(300);
+		if (checked) read = await keyboardOut(dw, lines, editor);
 	} catch (error) {
 		if (error instanceof Exit && error.message !== "") dw.err(`${error.message}\n`);
 		await leave(error instanceof Exit ? error.status : 1);
@@ -7478,8 +7448,7 @@ async function showPage(dw, request) {
 			file: pageSource(dw, number),
 			mode: "names",
 			again: `page again (--page ${number})`,
-			...request.byDw && { byDw: true },
-			byDw: (dw.env["dw_wrote_the_text"] ?? "") !== ""
+			...request.byDw && { byDw: true }
 		});
 		const status = page.recorded ? await confirmPage(dw, page) : sayNotRecorded(dw, page, request);
 		dw.out(report);
@@ -8342,7 +8311,9 @@ function fileOf$1(value) {
 		patch: typeof patch === "string" ? patch : null
 	};
 }
-var refuse = (why) => die(`dw diff open: ${why}: ${NOTHING$2}`);
+var refuse = (why) => {
+	throw new Exit(1, `dw diff open: ${why}: ${NOTHING$2}`);
+};
 /** One GET of GitHub's API. Undefined for an answer that is no JSON; ends the command when gh fails. */
 async function readApi(dw, ...args) {
 	const gh = dw.tools.GH_BIN;
@@ -10243,7 +10214,7 @@ async function term(dw, args) {
 	const { sub, name, rest } = termArguments(args);
 	const terminal = terminalNamed(dw, name);
 	switch (sub) {
-		case "open": return open(dw, terminal, rest[0] || process.cwd());
+		case "open": return open(dw, terminal, rest[0] || dw.env["PWD"] || process.cwd());
 		case "run": return runLine(dw, terminal, rest.join(" "));
 		case "check": return check(dw, terminal, rest);
 		case "close": return close(dw, terminal, "asked");
@@ -10756,7 +10727,11 @@ async function ad(dw, args) {
 	yieldToUser(dw);
 	const [name, combo = ""] = args;
 	if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
-	const { status } = await desktop(dw, args, { stdout: "inherit" });
+	const { status } = await desktop(dw, args, {
+		stdin: "inherit",
+		stdout: "inherit",
+		finishes: true
+	});
 	if (name === "batch" || args.some(namesModifiers)) await releaseModifiers(dw);
 	return status;
 }
@@ -11086,7 +11061,7 @@ async function clickAt(dw, { x, y }) {
 		"mouse-click",
 		"--xy",
 		`${x},${y}`
-	]);
+	], { finishes: true });
 	await dw.sleep(300);
 	const answer = answerOf(stdout);
 	if (!answer) die("could not read the click result");
@@ -11210,7 +11185,7 @@ async function press(dw, [combo = "", ...focus]) {
 		combo,
 		to,
 		target
-	])).stdout);
+	], { finishes: true })).stdout);
 	let answer = await send(target.startsWith("w-") ? "--window-id" : "--app");
 	if (answer && hasNoKeyboardYet(answer)) {
 		target = window.id;
@@ -11516,11 +11491,16 @@ var ENDING_SIGNALS = [
 */
 async function runCall(dw, argv) {
 	const [name = "", ...args] = argv;
+	let isOver = false;
 	const signal = new Promise((resolve) => {
-		for (const one of ENDING_SIGNALS) process.once(one, () => resolve(128 + constants$1.signals[one]));
+		for (const one of ENDING_SIGNALS) process.once(one, () => {
+			dw.call.ending ||= !isOver;
+			resolve(128 + constants$1.signals[one]);
+		});
 	});
 	dw.onExit(() => timingCommandEnd(dw));
 	const status = await Promise.race([dispatch(dw, name, args), signal]);
+	isOver = true;
 	while (dw.cleanups.length > 0) try {
 		await dw.cleanups.pop()?.(status);
 	} catch {}
@@ -11571,19 +11551,20 @@ function armsStep(name, args) {
 	return false;
 }
 // src/os/run.ts
-/** How long a program that got TERM has before KILL. */
+/** How long a program that got TERM has before KILL, or before `dw` ends without it. */
 var KILL_AFTER_MS = 1e3;
 /**
 * Starts a program and waits for its end. Never throws for what the program does.
 *
 * The event loop runs meanwhile, so a signal to `dw` is heard at once. A program with a limit or a `stopWhen` goes with
-* everything it started: at its limit, and when `dw` itself is ended. Called through `dw.run`.
+* everything it started: at its limit, and when `dw` itself is ended. However `dw` ends, the program is waited for first:
+* a clean-up that was set up before it finds its work done. Called through `dw.run`.
 *
 * What it started is its process group, which it leads. In a prepared step (`DW_WAIT_OWNER`) it stays in the step's group
 * instead: the step's end KILLs that group 100 ms after its TERM, `dw` among it, and a group of its own would leave the
 * program running (issue 193). What it started is then every process below it, as `ps` gives their parents.
 *
-* @param onExit - Takes the end of a program with a limit into the clean-up of the call.
+* @param onExit - Takes the end of the program into the clean-up of the call.
 */
 function run(program, args, options = {}, onExit) {
 	if (program === "") return Promise.resolve({
@@ -11595,7 +11576,7 @@ function run(program, args, options = {}, onExit) {
 	const bounded = options.limitMs !== void 0 || options.stopWhen !== void 0;
 	const leads = bounded && !options.env?.["DW_WAIT_OWNER"];
 	const stdio = [
-		options.input === void 0 ? "ignore" : "pipe",
+		options.input === void 0 ? options.stdin ?? "ignore" : "pipe",
 		options.stdout ?? "pipe",
 		options.stderr ?? "inherit"
 	];
@@ -11634,7 +11615,15 @@ function run(program, args, options = {}, onExit) {
 			while (Date.now() < until && (leads ? existsInGroup(child.pid) : [...found].some(isAlive))) await new Promise((next) => setTimeout(next, 20));
 			signal("SIGKILL");
 		};
-		const takeBack = options.finishes ? void 0 : onExit?.(bounded ? passOn : () => void child.kill("SIGTERM"));
+		const gone = new Promise((resolveGone) => {
+			child.on("error", () => resolveGone());
+			child.on("exit", () => resolveGone());
+		});
+		const passOnToIt = async () => {
+			child.kill("SIGTERM");
+			await Promise.race([gone, new Promise((next) => setTimeout(next, KILL_AFTER_MS))]);
+		};
+		const takeBack = onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt);
 		const finish = (status) => {
 			clearTimeout(limit);
 			clearInterval(look);
@@ -11721,6 +11710,22 @@ function createDw(env) {
 			if (at !== -1) cleanups.splice(at, 1);
 		};
 	};
+	const call = {
+		demonstration: "",
+		actContext: "",
+		appOfWindow: /* @__PURE__ */ new Map(),
+		placed: /* @__PURE__ */ new Map(),
+		inboxAtGate: void 0,
+		panelAtBegin: "",
+		githubStopped: false,
+		ending: false,
+		timing: "off"
+	};
+	const unlessEnded = async (work) => {
+		const isCleanup = call.ending;
+		const result = await work;
+		return call.ending && !isCleanup ? new Promise(() => {}) : result;
+	};
 	return {
 		paths: {
 			home,
@@ -11733,25 +11738,16 @@ function createDw(env) {
 		env,
 		tools: readTools(plugin, env),
 		session: env["CLAUDE_CODE_SESSION_ID"] ?? "",
-		call: {
-			demonstration: "",
-			actContext: "",
-			appOfWindow: /* @__PURE__ */ new Map(),
-			placed: /* @__PURE__ */ new Map(),
-			inboxAtGate: void 0,
-			panelAtBegin: "",
-			githubStopped: false,
-			timing: "off"
-		},
+		call,
 		now: Date.now,
-		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-		run: (program, args, options) => run(program, args, {
+		sleep: (ms) => unlessEnded(new Promise((resolve) => setTimeout(resolve, ms))),
+		run: (program, args, options) => unlessEnded(run(program, args, {
 			...options,
 			env: {
 				...env,
 				...options?.env
 			}
-		}, onExit),
+		}, onExit)),
 		out: (text) => write(1, text),
 		err: (text) => write(2, text),
 		cleanups,

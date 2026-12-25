@@ -3,14 +3,15 @@ import { spawnSync } from 'node:child_process'
 
 import { filesIn, linesOf, readIn } from '../lib/files.ts'
 
-/** Whether a text is a shell script: its first line names bash (`#!/bin/bash`, `# shellcheck shell=bash`). */
+/** Whether a text is a shell script: its first line names sh or bash (`#!/bin/bash`, `# shellcheck shell=bash`). */
 export function isShellFile(text: string): boolean {
-  return /^#.*\bbash\b/.test(text)
+  return /^#(?:!.*\/| shellcheck shell=)(?:ba)?sh\b/.test(text)
 }
 
-/** The shell files of scripts/. */
+/** The shell files of scripts/, and the part of scripts/qa-vm that runs inside the VM. */
 export function shellFiles(root: string): string[] {
-  return filesIn(root, 'scripts', '').filter((file) => isShellFile(readIn(root, file) ?? ''))
+  const files = [...filesIn(root, 'scripts', ''), ...filesIn(root, 'packages/checks/src/vm', '.sh')]
+  return files.filter((file) => isShellFile(readIn(root, file) ?? ''))
 }
 
 /** Finds a shell file that macOS's /bin/bash 3.2 does not parse. */

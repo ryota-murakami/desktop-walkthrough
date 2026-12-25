@@ -32,6 +32,8 @@ const LOOKS = 8
  */
 export async function readyDemonstration(dw: Dw, screen: ActScreen): Promise<void> {
   const { arrangement } = screen
+  // A message sent while the screen is arranged names itself, as at every gate: the card's context ends with the size
+  dw.call.inboxAtGate = Number(dw.call.actContext.slice(dw.call.actContext.lastIndexOf('/') + 1))
   const status = await contained(async () => {
     if (arrangement.kind === 'asIs') {
       dw.out(

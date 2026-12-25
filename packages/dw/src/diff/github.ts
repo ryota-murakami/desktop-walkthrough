@@ -1,5 +1,5 @@
 import type { Dw } from '../dw.ts'
-import { die } from '../exit.ts'
+import { die, Exit } from '../exit.ts'
 import { objectOf } from '../os/json.ts'
 import { listOf, type DiffFile } from './store.ts'
 
@@ -71,7 +71,9 @@ function fileOf(value: unknown): DiffFile | undefined {
   }
 }
 
-const refuse = (why: string): never => die(`dw diff open: ${why}: ${NOTHING}`)
+const refuse = (why: string): never => {
+  throw new Exit(1, `dw diff open: ${why}: ${NOTHING}`)
+}
 
 /** One GET of GitHub's API. Undefined for an answer that is no JSON; ends the command when gh fails. */
 async function readApi(dw: Dw, ...args: string[]): Promise<unknown> {

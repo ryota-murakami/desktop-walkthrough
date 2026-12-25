@@ -214,6 +214,8 @@ export class DebugWalkthrough {
     this.chrome = runningProcess('/bin/sleep', ['600']).pid!
     scratch.own()
     this.record = scratch.record('debug-check')
+    // As a walkthrough that has shown a page or a Note leaves it: the bash dw makes no step of a Pause without the folder
+    mkdirSync(scratch.at('explain'))
     scratch.env['DW_DEBUG_MCP_URL'] = ide.url
     scratch.env['DW_DEBUG_JETBRAINS_CACHES'] = this.caches()
     this.#standIns()
@@ -451,7 +453,8 @@ esac`,
 esac`,
     )
     scratch.program('osascript', 'exit 1')
-    scratch.program('curl', 'exit 22')
+    // No HUD of the plugin is built, and so none shown, should dw ever miss the one of the test
+    scratch.program('swiftc', 'exit 1')
   }
 
   /** The page that the Explainer shows, 0 for none. */

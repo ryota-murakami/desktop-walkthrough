@@ -258,7 +258,7 @@ function bashChecks(
 
 /**
  * The real HUD, made to act: only when asked, because it shows on the screen of whoever runs this. One after another: a
- * desktop takes one GUI check at a time (scripts/gui-lock).
+ * desktop takes one GUI check at a time (gui/lock.ts).
  */
 function screenSteps(screen: boolean, before: readonly string[]): Step[] {
   if (!screen) {

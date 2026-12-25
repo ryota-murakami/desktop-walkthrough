@@ -72,6 +72,7 @@ const PAUSE = { status: 0, number: 3, build: 'abc-123' }
 /** A panel whose page 3 is a Pause, and that the user has just asked to show. */
 function pauseIsInFront(): Scratch {
   const scratch = makeScratch()
+  scratch.program('swiftc', 'exit 1')
   scratch.write('explain/index.json', '{"current":3,"pages":[{"n":3,"title":"停止の説明"}]}')
   writeHtml(scratch, 3, { buildId: 'abc-123' })
   scratch.write('explain/visibility-request', 'show')

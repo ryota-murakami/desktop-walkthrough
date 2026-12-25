@@ -46,6 +46,8 @@ export interface CallState {
   panelAtBegin: string
   /** One gh call hit its limit: this call of `dw` asks GitHub for no further code (`readCode`). */
   githubStopped: boolean
+  /** A signal ends this call: the command goes no further, and its clean-up runs. */
+  ending: boolean
   /** Between its `dw.in` and its `dw.out` a call counts as running; `user` while a card waits for its answer. */
   timing: 'off' | 'running' | 'user'
 }
@@ -66,6 +68,7 @@ export interface Dw {
   session: string
   call: CallState
   now: () => number
+  /** Like `run`, a wait of the command never comes back once a signal ends the call: only the clean-up goes on. */
   sleep: (ms: number) => Promise<void>
   run: (program: string, args: readonly string[], options?: RunOptions) => Promise<RunResult>
   /** Standard output, as it is: the caller writes the line break. */
@@ -95,6 +98,27 @@ export function createDw(env: Record<string, string | undefined>): Dw {
       if (at !== -1) cleanups.splice(at, 1)
     }
   }
+  const call: CallState = {
+    demonstration: '',
+    actContext: '',
+    appOfWindow: new Map(),
+    placed: new Map(),
+    inboxAtGate: undefined,
+    panelAtBegin: '',
+    githubStopped: false,
+    ending: false,
+    timing: 'off',
+  }
+  /*
+   * A shell's trap waits for the program in front and never goes back to the command. Here the clean-up runs beside it: what
+   * the command waited for as the signal came must not come back, or it takes a program that was ended for its answer, or
+   * sends the next key. What the clean-up starts itself comes back.
+   */
+  const unlessEnded = async <Result>(work: Promise<Result>): Promise<Result> => {
+    const isCleanup = call.ending
+    const result = await work
+    return call.ending && !isCleanup ? new Promise<never>(() => {}) : result
+  }
   return {
     paths: {
       home,
@@ -107,20 +131,11 @@ export function createDw(env: Record<string, string | undefined>): Dw {
     env,
     tools: readTools(plugin, env),
     session: env['CLAUDE_CODE_SESSION_ID'] ?? '',
-    call: {
-      demonstration: '',
-      actContext: '',
-      appOfWindow: new Map(),
-      placed: new Map(),
-      inboxAtGate: undefined,
-      panelAtBegin: '',
-      githubStopped: false,
-      timing: 'off',
-    },
+    call,
     now: Date.now,
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms) => unlessEnded(new Promise((resolve) => setTimeout(resolve, ms))),
     run: (program, args, options) =>
-      run(program, args, { ...options, env: { ...env, ...options?.env } }, onExit),
+      unlessEnded(run(program, args, { ...options, env: { ...env, ...options?.env } }, onExit)),
     out: (text) => write(1, text),
     err: (text) => write(2, text),
     cleanups,

@@ -127,7 +127,8 @@ async function windowToFront(dw: Dw, id: string, name: string, known?: DesktopWi
   await focusById(dw, id)
   if (await isFocused(dw, id)) return true
   // A window on another desktop is not reachable by its id: the Dock switches desktops first
-  const app = name || ((await listWindows(dw, { short: true }))?.find((one) => one.id === id)?.app ?? '')
+  const windows = name === '' ? await listWindows(dw, { short: true, evenFailed: true }) : undefined
+  const app = name || (windows?.find((one) => one.id === id)?.app ?? '')
   if (app !== '') await clickDock(dw, app)
   for (let look = 1; look <= 8; look++) {
     await dw.sleep(400)

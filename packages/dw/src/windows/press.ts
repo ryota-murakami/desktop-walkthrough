@@ -36,7 +36,7 @@ export async function press(dw: Dw, [combo = '', ...focus]: string[]): Promise<n
   yieldToUser(dw)
   markAction(dw)
   const send = async (to: '--window-id' | '--app'): Promise<KeyAnswer | undefined> =>
-    keyAnswer((await desktop(dw, ['press', combo, to, target])).stdout)
+    keyAnswer((await desktop(dw, ['press', combo, to, target], { finishes: true })).stdout)
   let answer = await send(target.startsWith('w-') ? '--window-id' : '--app')
   if (answer && hasNoKeyboardYet(answer)) {
     // From here on the window that had the keyboard, not any window of the app: the user may go to another one meanwhile
