@@ -112,6 +112,9 @@ test.each(WAYS)('dw front brings %s to the front', async (_way, coming, args, wa
   expect(actions(scratch)).toEqual(wanted)
 })
 
+const answer = (stdout: string, status = 0): Promise<RunResult> =>
+  Promise.resolve({ status, stdout, stderr: '', ended: undefined })
+
 /** What the user does at one moment of dw front. */
 type Doing = 'types' | 'stops' | 'types briefly' | 'types and quits the HUD'
 
@@ -144,8 +147,6 @@ async function frontWhile(
     else if (doing !== undefined) writeFileSync(scratch.at('typing'), '')
     if (doing === 'types and quits the HUD') rmSync(scratch.at('hud.pid'))
   }
-  const answer = (stdout: string, status = 0): Promise<RunResult> =>
-    Promise.resolve({ status, stdout, stderr: '', ended: undefined })
   const { dw, printed } = scratch.call({
     sleep: (ms) => {
       // The gate looks every 0.2 s, and leaves half a second to a user who has just finished
@@ -255,19 +256,28 @@ test('dw front waits a second pause for an app without taking focus again', asyn
   expect(actions(scratch)).toEqual([CLICK])
 })
 
-// Value: protects=dw front stops waiting for an app as soon as the user types or stops
-//   fails_when=it looks on ten times and gives way at the end only, or lets the gate wait and looks on
-test.each([
-  ['dw front stops waiting for an app when the user begins to type', 'types briefly', 75],
-  ['dw front stops waiting for an app when the user presses stop (exit 130)', 'stops', 130],
-] as const)('%s', async (_sentence, doing, wanted) => {
-  // Arrange: the first pause after the click
+/** dw front on an app that never comes, with DOING in the first pause after the click: its status and what came after. */
+async function frontUntilFirstPause(doing: Doing): Promise<{ status: number; later: string[] }> {
   const { moments } = await frontWhile(NEVER, ['TextEdit'])
   const firstPause = moments.indexOf('pause', moments.indexOf(CLICK)) + 1
-  // Act
   const { status, moments: made } = await frontWhile(NEVER, ['TextEdit'], doing, firstPause)
-  // Assert: nothing comes after that pause
-  expect([status, made.length]).toEqual([wanted, firstPause])
+  return { status, later: made.slice(firstPause) }
+}
+
+// Value: protects=dw front stops waiting for an app as soon as the user types or stops
+//   fails_when=it looks on ten times and gives way at the end only, or lets the gate wait and looks on
+test('dw front stops waiting for an app when the user begins to type', async () => {
+  // Act
+  const left = await frontUntilFirstPause('types briefly')
+  // Assert
+  expect(left).toEqual({ status: 75, later: [] })
+})
+
+test('dw front stops waiting for an app when the user presses stop (exit 130)', async () => {
+  // Act
+  const left = await frontUntilFirstPause('stops')
+  // Assert
+  expect(left).toEqual({ status: 130, later: [] })
 })
 
 // Value: protects=a target that did not come while the user typed is no failure of dw front, and Stop ends it as a stop

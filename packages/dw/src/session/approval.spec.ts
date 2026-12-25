@@ -512,23 +512,36 @@ test.each([
   if (command === 'shot') expect(output).toBe('dw: could not capture w-10\n')
 })
 
-// Value: protects=issue 93: the session that owns the HUD closes the Debug browser in a demonstration
-//   fails_when=the look at the owner refuses this very session; no_claim=the close of a real browser
-test.each([
-  ['clear', ['clear'], 'end'],
-  ['debug end', ['debug', 'end', 'demo'], 'end demo'],
-])('dw %s accepts the owning Claude Code session during a demonstration', async (_command, args, wanted) => {
-  // Arrange
+/** A Debug browser on record, and a demonstration on a HUD that is a process of its own: dw clear ends it. */
+async function closingInDemonstration(): Promise<Scratch> {
   const scratch = makeScratch()
   await hudBeside(scratch)
+  // The turn of the agent goes with the file
   rmSync(scratch.at('bridge/state.json'))
   debuggerProgram(scratch, ':')
   scratch.write('debug/browser.json', '{}')
   approveOnHud(scratch)
+  return scratch
+}
+
+// Value: protects=issue 93: the session that owns the HUD closes the Debug browser in a demonstration
+//   fails_when=the look at the owner refuses this very session; no_claim=the close of a real browser
+test('dw clear accepts the owning Claude Code session during a demonstration', async () => {
+  // Arrange
+  const scratch = await closingInDemonstration()
   // Act
-  const { status } = await scratch.dw(...args)
+  const { status } = await scratch.dw('clear')
   // Assert
-  expect([status, debuggerCalls(scratch)]).toEqual([0, [wanted]])
+  expect([status, debuggerCalls(scratch)]).toEqual([0, ['end']])
+})
+
+test('dw debug end accepts the owning Claude Code session during a demonstration', async () => {
+  // Arrange
+  const scratch = await closingInDemonstration()
+  // Act
+  const { status } = await scratch.dw('debug', 'end', 'demo')
+  // Assert
+  expect([status, debuggerCalls(scratch)]).toEqual([0, ['end demo']])
 })
 
 test.each([

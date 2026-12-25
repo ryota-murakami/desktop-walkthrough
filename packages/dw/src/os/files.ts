@@ -202,6 +202,18 @@ export function replaceFile(file: string, text: string | Uint8Array, mode = 0o66
   }
 }
 
+/**
+ * Runs WORK, which writes FILE, and says it when that fails: a line that is lost without a word looks like one that was
+ * written. Called for the journal, the narration's log and the key display, whose loss does not end the command.
+ *
+ * @param say - Standard error of the call.
+ */
+export function writes(file: string, say: (text: string) => void, work: () => unknown): boolean {
+  if (works(work)) return true
+  say(`dw: ${file} could not be written\n`)
+  return false
+}
+
 /** Runs WORK and says whether it threw no error: for a step whose failure the caller answers with words of its own. */
 export function works(work: () => unknown): boolean {
   try {

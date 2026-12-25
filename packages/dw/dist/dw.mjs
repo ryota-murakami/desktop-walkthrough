@@ -405,6 +405,17 @@ function replaceFile(file, text, mode = 438) {
 		throw error;
 	}
 }
+/**
+* Runs WORK, which writes FILE, and says it when that fails: a line that is lost without a word looks like one that was
+* written. Called for the journal, the narration's log and the key display, whose loss does not end the command.
+*
+* @param say - Standard error of the call.
+*/
+function writes(file, say, work) {
+	if (works(work)) return true;
+	say(`dw: ${file} could not be written\n`);
+	return false;
+}
 /** Runs WORK and says whether it threw no error: for a step whose failure the caller answers with words of its own. */
 function works(work) {
 	try {
@@ -586,7 +597,8 @@ function journal(dw, line) {
 */
 function journalTo(dw, record, line) {
 	if (!journalWritable(dw, record)) return;
-	works(() => appendFileSync(path.join(record, "journal.md"), `- ${clockTime(dw.now())} ${line}\n`));
+	const file = path.join(record, "journal.md");
+	writes(file, dw.err, () => appendFileSync(file, `- ${clockTime(dw.now())} ${line}\n`));
 }
 /**
 * Whether the journal of a Record can take a line: a plain file or none yet, never a link, as the line would land in
@@ -886,7 +898,7 @@ async function noteOwner(dw) {
 		quiet: true
 	});
 	if (!lock) return;
-	if (isMine()) writeFileSync(file, pid);
+	if (isMine()) writes(file, dw.err, () => writeFileSync(file, pid));
 	lock.release();
 }
 /**
@@ -1500,11 +1512,13 @@ function markNarration(dw) {
 * Has the HUD draw the keys that the walkthrough sends, large at the bottom-left of the screen.
 *
 * Why: a key leaves no trace there, so the user could not tell a shortcut from a click. One line a combination; the HUD
-* only reads the file. `DW_KEYCAST=0` leaves it out. Called once a key went out.
+* only reads the file. `DW_KEYCAST=0` leaves it out. False, with the reason said, when the line could not be written.
+* Called once a key went out.
 */
 function keycast(dw, combo) {
-	if (dw.env["DW_KEYCAST"] === "0") return;
-	works(() => appendFileSync(path.join(dw.paths.home, "keycast"), `${Math.floor(dw.now() / 1e3)}\t${combo}\n`));
+	if (dw.env["DW_KEYCAST"] === "0") return true;
+	const file = path.join(dw.paths.home, "keycast");
+	return writes(file, dw.err, () => appendFileSync(file, `${Math.floor(dw.now() / 1e3)}\t${combo}\n`));
 }
 // src/record/records.ts
 /** `dw records`: every recorded walkthrough, how many pages it holds and its folder. Called by the agent for a resume. */
@@ -1691,7 +1705,8 @@ async function say(dw, args, options = {}) {
 	const section = readBody(path.join(dw.paths.home, "step"));
 	const text = `${section === "" ? "" : `【${section}】 `}${sentence}`;
 	if (!writeStatus(dw, "narration", text)) return 1;
-	works(() => appendFileSync(path.join(dw.paths.home, "narration.log"), `${clockTime(dw.now())} ${text}\n`));
+	const log = path.join(dw.paths.home, "narration.log");
+	writes(log, dw.err, () => appendFileSync(log, `${clockTime(dw.now())} ${text}\n`));
 	if (!options.forSection) journal(dw, `▶ ${sentence}`);
 	if (anchor) await showCaption(dw, anchor, sentence);
 	else works(() => remove(path.join(dw.paths.bridge, "caption.json")));
@@ -1758,8 +1773,7 @@ async function step(dw, args) {
 		return 1;
 	}
 	const { bridge, explain } = dw.paths;
-	mkdirSync(bridge, { recursive: true });
-	mkdirSync(explain, { recursive: true });
+	for (const folder of [bridge, explain]) if (!works(() => mkdirSync(folder, { recursive: true }))) die(`the section was not changed (${folder} could not be made)`);
 	const lifecycle = await holdLock(dw, path.join(bridge, "bridge.lock"), { wait: 0 });
 	if (!lifecycle) return 1;
 	const notes = await holdLock(dw, path.join(explain, ".note-lock"));
@@ -1846,7 +1860,10 @@ async function writeSection(dw, { name, flow }) {
 		return 1;
 	}
 	const record = recordDir(dw);
-	if (record !== void 0 && journalWritable(dw, record)) works(() => appendFileSync(path.join(record, "journal.md"), `\n## ${name}\n\n`));
+	if (record !== void 0 && journalWritable(dw, record)) {
+		const file = path.join(record, "journal.md");
+		writes(file, dw.err, () => appendFileSync(file, `\n## ${name}\n\n`));
+	}
 	if (flow !== "" && !works(() => renameSync(staged("new-flow"), flowFile))) {
 		drop();
 		dw.err(`dw: the section is "${name}" but ${flowFile} could not be written: after two minutes the bar will not keep it\n`);
@@ -2182,8 +2199,7 @@ async function keycastCommand(dw, [combo = ""]) {
 	await gate(dw);
 	if (!await ensureHud(dw)) return 3;
 	markAction(dw);
-	keycast(dw, combo);
-	return 0;
+	return keycast(dw, combo) ? 0 : 1;
 }
 // src/session/notices.ts
 /** dw go's checks have written their report by then, or something ended them. */
@@ -2544,7 +2560,7 @@ async function dispatch(dw, name, args) {
 			bridge,
 			path.join(home, "bin"),
 			path.join(home, "term")
-		]) mkdirSync(folder, { recursive: true });
+		]) works(() => mkdirSync(folder, { recursive: true }));
 		if (!STARTS.has(name)) {
 			dw.call.panelAtBegin = panelOf(dw);
 			refuseAnotherSession(dw, name, command.access?.(args) ?? "changes", armsStep(name, args));
@@ -2555,9 +2571,12 @@ async function dispatch(dw, name, args) {
 		await checkDemonstration(dw, await command.demonstration?.(dw, args) ?? "none");
 		return await command.run(dw, args);
 	} catch (error) {
-		if (!(error instanceof Exit)) throw error;
-		if (error.message !== "") dw.err(`${error.message}\n`);
-		return error.status;
+		if (error instanceof Exit) {
+			if (error.message !== "") dw.err(`${error.message}\n`);
+			return error.status;
+		}
+		dw.err(`dw: ${name} could not go on: ${error instanceof Error ? error.message : String(error)}\n`);
+		return 1;
 	}
 }
 /** Whether a card is asked to run a step at 次へ. --ok, --no and --button take a value, which may read like an option. */
@@ -2622,6 +2641,10 @@ function run(program, args, options = {}) {
 				ended
 			});
 		};
+		options.onStart?.(() => {
+			if (bounded) signalGroup(child.pid, "SIGTERM");
+			else child.kill("SIGTERM");
+		});
 		child.on("error", (error) => finish(errorCode(error) === "ENOENT" ? 127 : 126));
 		child.on("exit", (code, signal) => {
 			if (ended) {
@@ -2688,6 +2711,13 @@ function createDw(env) {
 	const config = env["DW_CONFIG"] || path.join(env["HOME"] || homedir(), ".config/desktop-walkthrough");
 	const plugin = env["SKILL_DIR"] || env["DW_SKILL_DIR"] || pluginFolder(import.meta.dirname);
 	const cleanups = [];
+	const onExit = (cleanup) => {
+		cleanups.push(cleanup);
+		return () => {
+			const at = cleanups.indexOf(cleanup);
+			if (at !== -1) cleanups.splice(at, 1);
+		};
+	};
 	return {
 		paths: {
 			home,
@@ -2711,23 +2741,25 @@ function createDw(env) {
 		},
 		now: Date.now,
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-		run: (program, args, options) => run(program, args, {
-			...options,
-			env: {
-				...env,
-				...options?.env
+		run: async (program, args, options) => {
+			let forget;
+			try {
+				return await run(program, args, {
+					...options,
+					env: {
+						...env,
+						...options?.env
+					},
+					onStart: (end) => forget = onExit(end)
+				});
+			} finally {
+				forget?.();
 			}
-		}),
+		},
 		out: (text) => write(1, text),
 		err: (text) => write(2, text),
 		cleanups,
-		onExit: (cleanup) => {
-			cleanups.push(cleanup);
-			return () => {
-				const at = cleanups.indexOf(cleanup);
-				if (at !== -1) cleanups.splice(at, 1);
-			};
-		}
+		onExit
 	};
 }
 /** The nearest folder above that holds the plugin's manifest: the bundle and the sources lie at different depths. */
@@ -2755,10 +2787,31 @@ function write(stream, text) {
 	}
 }
 // src/cli.ts
-/** The environment as the caller of scripts/dw had it: the launcher names Node's version for this process alone. */
-function callerEnvironment() {
-	const { VP_NODE_VERSION: _pinned, DW_CALLER_NODE_VERSION: callers, ...env } = process.env;
-	if (callers) env["VP_NODE_VERSION"] = callers;
+/** What scripts/dw keeps of its caller before it starts Node, by the variable each belongs in. '' stands for unset. */
+var CALLERS = {
+	DW_CALLER_PATH: "PATH",
+	DW_CALLER_NODE_VERSION: "VP_NODE_VERSION",
+	DW_CALLER_VP_HOME: "VP_HOME",
+	DW_CALLER_VP_TOOLS: "VP_PATH_INJECTED_TOOLS"
+};
+/**
+* Goes back to the folder `dw` was called in, and gives the environment as the caller had it.
+*
+* Why: scripts/dw starts Node in `/`, and Vite+'s node puts a Node and an npm of its own first on PATH. The HUD, an editor
+* or a project's command that `dw` starts would inherit both.
+*/
+function backToCaller() {
+	const env = { ...process.env };
+	const folder = env["DW_CALLER_FOLDER"];
+	if (folder && works(() => process.chdir(folder))) env["PWD"] = folder;
+	delete env["DW_CALLER_FOLDER"];
+	for (const [kept, name] of Object.entries(CALLERS)) {
+		const value = env[kept];
+		delete env[kept];
+		if (value === void 0) continue;
+		if (value === "") delete env[name];
+		else env[name] = value;
+	}
 	return env;
 }
-process.exit(await runCall(createDw(callerEnvironment()), process.argv.slice(2)));
+process.exit(await runCall(createDw(backToCaller()), process.argv.slice(2)));

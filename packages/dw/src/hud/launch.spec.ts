@@ -232,42 +232,48 @@ test("a HUD starts with the Mirror's page of its own checkout: another checkout'
   expect([scratch.hudStarts().length, scratch.read('shared-started')]).toEqual([1, undefined])
 })
 
+/**
+ * dw go of an older version and then of a newer one, whose build a session start has begun: during that build, or after it.
+ *
+ * Gives the first status, whether the build was done by then, the second status, whose HUDs started, and the compilers.
+ */
+async function besideABuild(comes: 'during' | 'after'): Promise<unknown[]> {
+  // Arrange: the older version's program is there, and a session of the newer one starts
+  const scratch = makeScratch()
+  readyToStart(scratch)
+  const older = versionOf(scratch, 'older')
+  const program = scratch.placeHud('echo older >> "$1/started"')
+  const newer = versionOf(scratch, 'newer')
+  scratch.write('next-hud', readFileSync(program, 'utf8').replace('echo older', 'echo newer'))
+  scratch.program(
+    'swiftc',
+    `cd "$DW_HOME"; until [ -e may-end ]; do sleep 0.02; done; cp next-hud "\${!#}"; chmod +x "\${!#}"`,
+  )
+  const isBuilt = (): boolean => existsSync(`${hudProgram(scratch.call().dw)!.file}.sources`)
+  await scratch.start(['build', '--background'], ofVersion(newer)).done
+  await eventually(() => scratch.calls('swiftc').length === 1)
+  // Act
+  const first = await scratch.start(['go', 'by-the-older'], ofVersion(older)).done
+  const waited = isBuilt()
+  if (comes === 'after') {
+    scratch.write('may-end', '')
+    await eventually(isBuilt)
+  }
+  const second = scratch.start(['go', 'by-the-newer'], ofVersion(newer))
+  if (comes === 'during') {
+    await eventually(() => second.output().includes('not built yet'))
+    scratch.write('may-end', '')
+  }
+  const { status } = await second.done
+  return [first.status, waited, status, scratch.read('started'), scratch.calls('swiftc').length]
+}
+
 // Value: protects=issues 209 and 223: a session of a newer version starts with no HUD on screen, and its build of about 30 s
 //   goes on while walkthroughs start: the older version starts at once on its own program, the newer one takes what that
 //   build made, and the compiler runs once
 //   fails_when=the build holds the lock of a launch, replaces the older version's program, or is thrown away
 //   seam=a swiftc that ends when the test says so; no_claim=how long the real build takes
 test("a walkthrough that starts beside a session start's build waits for no other version's, keeps its program and uses its own version's, which is built once", async () => {
-  const besideABuild = async (comes: 'during' | 'after'): Promise<unknown[]> => {
-    // Arrange: the older version's program is there, and a session of the newer one starts
-    const scratch = makeScratch()
-    readyToStart(scratch)
-    const older = versionOf(scratch, 'older')
-    const program = scratch.placeHud('echo older >> "$1/started"')
-    const newer = versionOf(scratch, 'newer')
-    scratch.write('next-hud', readFileSync(program, 'utf8').replace('echo older', 'echo newer'))
-    scratch.program(
-      'swiftc',
-      `cd "$DW_HOME"; until [ -e may-end ]; do sleep 0.02; done; cp next-hud "\${!#}"; chmod +x "\${!#}"`,
-    )
-    const isBuilt = (): boolean => existsSync(`${hudProgram(scratch.call().dw)!.file}.sources`)
-    await scratch.start(['build', '--background'], ofVersion(newer)).done
-    await eventually(() => scratch.calls('swiftc').length === 1)
-    // Act
-    const first = await scratch.start(['go', 'by-the-older'], ofVersion(older)).done
-    const waited = isBuilt()
-    if (comes === 'after') {
-      scratch.write('may-end', '')
-      await eventually(isBuilt)
-    }
-    const second = scratch.start(['go', 'by-the-newer'], ofVersion(newer))
-    if (comes === 'during') {
-      await eventually(() => second.output().includes('not built yet'))
-      scratch.write('may-end', '')
-    }
-    const { status } = await second.done
-    return [first.status, waited, status, scratch.read('started'), scratch.calls('swiftc').length]
-  }
   // Act
   const [during, after] = await Promise.all([besideABuild('during'), besideABuild('after')])
   // Assert

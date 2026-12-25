@@ -23,6 +23,10 @@ const WINDOWS = list({
 })
 const CAPTURE = 'cp "$DW_HOME/pixel.png" "$5"'
 
+/** A capture during which another dw runs, and which comes after it. */
+const during = (command: string): string =>
+  `${CAPTURE}; "$DW_SKILL_DIR/scripts/dw" ${command} > /dev/null 2>&1; mkdir -p "\${5%/*}"; ${CAPTURE}`
+
 /** Everything for a walkthrough whose window can be pictured. */
 function readyForShots(capture = CAPTURE): Scratch {
   const scratch = makeScratch()
@@ -70,8 +74,6 @@ test("the pictures of dw shot are the user's alone, stay through the walkthrough
 //   seam=a capture that ends the walkthrough or starts the next one, and a picture that macOS has locked
 test('no picture is kept that comes after dw end or outside a walkthrough, and one that cannot be removed is said, by dw end with 1', async () => {
   // Arrange
-  const during = (command: string): string =>
-    `${CAPTURE}; "$DW_SKILL_DIR/scripts/dw" ${command} > /dev/null 2>&1; mkdir -p "\${5%/*}"; ${CAPTURE}`
   const [ended, restarted, outside, locked] = [
     readyForShots(during('end')),
     readyForShots(during('start --name next')),

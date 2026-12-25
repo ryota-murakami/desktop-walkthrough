@@ -237,6 +237,8 @@ test.each([
 })
 
 const SOURCES = path.resolve(import.meta.dirname, '..')
+const flagsOf = (text: string): string[] =>
+  [...text.matchAll(/PGREP_BIN,\s*\['(-[A-Za-z]+)'/g)].map(([, flags]) => flags!)
 
 // Value: protects=dw finds a Terminal or an IDE that the agent runs inside: macOS's pgrep leaves out its own ancestors
 //   without -a, and dw term run once answered that the terminal no longer exists with its window open
@@ -244,8 +246,6 @@ const SOURCES = path.resolve(import.meta.dirname, '..')
 //   seam=the sources of dw read as text, and a line that has such a look, so the reader is seen to find one
 test('every pgrep -x of scripts/dw carries -a, which finds a Terminal or an IDE the agent runs inside', () => {
   // Arrange
-  const flagsOf = (text: string): string[] =>
-    [...text.matchAll(/PGREP_BIN,\s*\['(-[A-Za-z]+)'/g)].map(([, flags]) => flags!)
   const wrong = (text: string): string[] =>
     flagsOf(text).filter((flags) => flags.includes('x') && !flags.includes('a'))
   const files = readdirSync(SOURCES, { recursive: true, encoding: 'utf8' }).filter(

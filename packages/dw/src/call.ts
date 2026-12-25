@@ -5,6 +5,7 @@ import path from 'node:path'
 import { COMMANDS } from './commands.ts'
 import type { Dw } from './dw.ts'
 import { Exit } from './exit.ts'
+import { works } from './os/files.ts'
 import { checkDemonstration } from './session/demonstration.ts'
 import { goNotice } from './session/notices.ts'
 import { noteOwner, refuseAnotherSession } from './session/owner.ts'
@@ -51,8 +52,10 @@ async function dispatch(dw: Dw, name: string, args: string[]): Promise<number> {
       return 2
     }
     const { bridge, home } = dw.paths
-    for (const folder of [bridge, path.join(home, 'bin'), path.join(home, 'term')])
-      mkdirSync(folder, { recursive: true })
+    for (const folder of [bridge, path.join(home, 'bin'), path.join(home, 'term')]) {
+      // A command that only reads goes on without them; one that writes there says itself that it cannot
+      works(() => mkdirSync(folder, { recursive: true }))
+    }
     if (!STARTS.has(name)) {
       // Before anything below takes its time: another session's dw go in between is then told by dw explain
       dw.call.panelAtBegin = panelOf(dw)
@@ -65,9 +68,13 @@ async function dispatch(dw: Dw, name: string, args: string[]): Promise<number> {
     await checkDemonstration(dw, (await command.demonstration?.(dw, args)) ?? 'none')
     return await command.run(dw, args)
   } catch (error) {
-    if (!(error instanceof Exit)) throw error
-    if (error.message !== '') dw.err(`${error.message}\n`)
-    return error.status
+    if (error instanceof Exit) {
+      if (error.message !== '') dw.err(`${error.message}\n`)
+      return error.status
+    }
+    // A file that cannot be written, for one: the agent reads one line, and the clean-up of the call still runs
+    dw.err(`dw: ${name} could not go on: ${error instanceof Error ? error.message : String(error)}\n`)
+    return 1
   }
 }
 

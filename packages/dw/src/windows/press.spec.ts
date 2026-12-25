@@ -290,12 +290,13 @@ test('dw press sends no second key after the user typed, pressed Stop or went to
   )
 })
 
+/** The user acts as the read of the page begins, which goes on for 3 s and then says so in a file. */
+const longRead = (doing: string): string => `${doing}; sleep 3; touch read-whole`
+
 // Value: protects=Stop and typing end dw press while it has the page read (/qa, 2026-12-24: 4 s after the click)
 //   fails_when=dw waits for agent-desktop to its end or to the limit
 //   seam=a read of 3 s that then says so in a file, so no clock is read; no_claim=how fast Stop is on the real HUD
 test('Stop and typing end dw press while it has the page read, not after it', async () => {
-  // Arrange
-  const longRead = (doing: string): string => `${doing}; sleep 3; touch read-whole`
   // Act
   const [typed, stopped] = await Promise.all(
     [user.types, user.stops].map((doing) =>
@@ -312,6 +313,8 @@ test('Stop and typing end dw press while it has the page read, not after it', as
 })
 
 const RELEASE = 'StatusHUD --release-modifiers'
+const notReleased = (program: string, why: string): string =>
+  `dw: the modifiers of the action just sent were not released: ${program} ${why} (dw go builds it anew); a Shift or Command it left set changes every click and key until then\n`
 
 // Value: protects=issue 77: an action that names modifiers is followed by the release, also when it failed, and so is a
 //   batch, which may hold such an action; any other action costs no release; agent-desktop's status stays the command's
@@ -358,8 +361,6 @@ test("a release that did not take is said in the program's words, an old or miss
   // Act
   const left = await Promise.all(clicks)
   // Assert
-  const notReleased = (program: string, why: string): string =>
-    `dw: the modifiers of the action just sent were not released: ${program} ${why} (dw go builds it anew); a Shift or Command it left set changes every click and key until then\n`
   expect(left.map(({ status, stdout, stderr }) => [status, stdout, stderr])).toEqual([
     [0, '{"ok":true}\n', 'StatusHUD --release-modifiers: Shift stays set (stand-in)\n'],
     [0, '{"ok":true}\n', notReleased(oldProgram, 'was built before --release-modifiers')],

@@ -65,6 +65,5 @@ async function keycastCommand(dw: Dw, [combo = '']: string[]): Promise<number> {
   await gate(dw)
   if (!(await ensureHud(dw))) return 3
   markAction(dw)
-  keycast(dw, combo)
-  return 0
+  return keycast(dw, combo) ? 0 : 1
 }

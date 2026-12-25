@@ -7,6 +7,7 @@ import { runCommand } from '../compose.ts'
 import type { Dw } from '../dw.ts'
 import { contained, die, Exit } from '../exit.ts'
 import { markAction } from '../narration/status.ts'
+import { works } from '../os/files.ts'
 import { ACT_FORM, endDemonstration } from '../session/demonstration.ts'
 import { yieldToUser } from '../session/gate.ts'
 import { bridgeWord } from '../session/state.ts'
@@ -39,7 +40,8 @@ export async function readyDemonstration(dw: Dw, screen: ActScreen): Promise<voi
     } else await arrangeScreen(dw, arrangement, screen.before)
     // Reading the titles took time: nothing may act for a user who stopped or types since
     yieldToUser(dw)
-    writeFileSync(path.join(dw.paths.bridge, 'demonstration-ready'), `${dw.call.demonstration}\n`)
+    const file = path.join(dw.paths.bridge, 'demonstration-ready')
+    if (!works(() => writeFileSync(file, `${dw.call.demonstration}\n`))) die(`cannot write ${file}`)
     return 0
   }, dw.err)
   if (status === 0) return
