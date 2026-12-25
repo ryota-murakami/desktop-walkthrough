@@ -26,10 +26,14 @@ export function navigationSources(root: string): string[] {
   const problems = [
     ...written.flatMap((lines) => lines.problems),
     ...[...templates].flatMap((template) => row('bar', template)),
-    ...TEMPLATES.filter((template) => !templates.has(template)).map((template) => `Missing status template ${template}`),
+    ...TEMPLATES.filter((template) => !templates.has(template)).map(
+      (template) => `Missing status template ${template}`,
+    ),
   ]
   // The Answers area draws data-state={current.state}: its values are the schema's
-  const states = /state:\s*z\.enum\(\[([^\]]+)\]\)/.exec(readIn(root, 'packages/protocol/src/index.ts') ?? '')?.[1]
+  const states = /state:\s*z\.enum\(\[([^\]]+)\]\)/.exec(
+    readIn(root, 'packages/protocol/src/index.ts') ?? '',
+  )?.[1]
   if (states === undefined) problems.push('Missing Answer states')
   for (const [, id] of (states ?? '').matchAll(/'(\w+)'/g)) {
     problems.push(...row('mirror', id === 'empty' ? 'emptyAnswer' : id!))
@@ -38,7 +42,9 @@ export function navigationSources(root: string): string[] {
     filesUnder(root, folder, (file) => /\.(?:html|tsx?|jsx?)$/.test(file) && !file.includes('.spec.'))
   for (const file of [...pages('explainer'), ...pages('packages/mirror/src')]) {
     const surface = file.startsWith('explainer/') ? (PAGES[file] ?? 'explainer') : 'mirror'
-    for (const [, id] of (readIn(root, file) ?? '').matchAll(/(?:data-state|dataset\.state)\s*=\s*["']([^"']+)["']/g)) {
+    for (const [, id] of (readIn(root, file) ?? '').matchAll(
+      /(?:data-state|dataset\.state)\s*=\s*["']([^"']+)["']/g,
+    )) {
       problems.push(...row(surface, id!))
     }
   }

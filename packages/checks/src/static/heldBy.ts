@@ -128,7 +128,8 @@ function references(cell: string): Reference[] {
     const [, kind, written = '', question, id] = match
     // A quote or a backslash inside the reference has a backslash before it: read as the check prints the sentence
     const text = written.replaceAll(/\\(.)/g, '$1')
-    if (kind === 'dw-check' || kind === 'handout-check') found.push({ kind: 'case', script: kind, sentence: text })
+    if (kind === 'dw-check' || kind === 'handout-check')
+      found.push({ kind: 'case', script: kind, sentence: text })
     else if (kind === 'spec') found.push({ kind: 'spec', title: text })
     else if (question !== undefined) found.push({ kind: 'question', id: question })
     else if (id !== undefined) found.push({ kind: 'id', id })
@@ -141,7 +142,10 @@ function readChecks(root: string): Checks {
   const questions: unknown = JSON.parse(readIn(root, 'fixtures/skill-evals/tasks.json') ?? '[]')
   return {
     ids: new Set(readHudCases(root).cases.map(({ id }) => id)),
-    sentences: { 'dw-check': passSentences(root, 'dw-check'), 'handout-check': passSentences(root, 'handout-check') },
+    sentences: {
+      'dw-check': passSentences(root, 'dw-check'),
+      'handout-check': passSentences(root, 'handout-check'),
+    },
     titles: tests.flatMap((file) => testTitles(readIn(root, file) ?? '')),
     questions: new Set(Array.isArray(questions) ? questions.map((one: { id: string }) => one.id) : []),
   }

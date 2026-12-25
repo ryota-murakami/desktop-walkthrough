@@ -43,9 +43,7 @@ export function privateNames(root: string, note: (line: string) => void): string
       .map((line) => line.trim())
       .filter((line) => line !== '' && !line.startsWith('#'))
   } catch {
-    return [
-      `the list of names to keep out, ${list}, holds a line that is not UTF-8: no name was looked for`,
-    ]
+    return [`the list of names to keep out, ${list}, holds a line that is not UTF-8: no name was looked for`]
   }
   if (names.length === 0) {
     note(`skipped: ${list} holds no name`)
@@ -74,8 +72,15 @@ export function privateNames(root: string, note: (line: string) => void): string
     // Every commit since the base: its message and every line of its diff (a merge's against its first parent), each path
     // as it is: quoted, a path outside ASCII would hold its name in octal escapes
     const log = git(root, [
-      ...['-c', 'core.quotePath=false', 'log', '--no-color', '--no-ext-diff', '-p', '--diff-merges=first-parent'],
-      ...['--format=%x01%h%n%B', `${fork.stdout.trim()}..HEAD`],
+      '-c',
+      'core.quotePath=false',
+      'log',
+      '--no-color',
+      '--no-ext-diff',
+      '-p',
+      '--diff-merges=first-parent',
+      '--format=%x01%h%n%B',
+      `${fork.stdout.trim()}..HEAD`,
     ])
     if (log.status !== 0) return [`git log could not read the commits of ${root} since ${base}`]
     const commits = new Set<string>()
@@ -87,10 +92,7 @@ export function privateNames(root: string, note: (line: string) => void): string
     problems.push(...[...commits].toSorted())
   }
   if (problems.length === 0) return []
-  return [
-    ...problems,
-    `This repository is public: take out each name ${list} lists (examples use acme/shop)`,
-  ]
+  return [...problems, `This repository is public: take out each name ${list} lists (examples use acme/shop)`]
 }
 
 /** A text with its letter case set aside, outside ASCII too, whatever the locale. */
@@ -108,7 +110,7 @@ function filesWithName(root: string, names: readonly string[]): { file: string; 
     // A UTF-8 locale: git sets letter case aside in ASCII alone under C
     const grep = (...where: string[]): ReturnType<typeof git> =>
       git(root, ['grep', ...where, '--no-color', '-z', '-n', '-I', '-i', '-F', '-f', patterns], {
-        LC_ALL: 'en_US.UTF-8',
+        LC_ALL: process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8',
       })
     const results = [grep(), grep('--cached')]
     if (results.some(({ status }) => status > 1)) return `git grep could not read the files of ${root}`

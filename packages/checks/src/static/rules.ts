@@ -159,7 +159,9 @@ export function skillManual(root: string): string[] {
   if (target !== '../../SKILL.md') return [`${skill} points to '${target}' (must be '../../SKILL.md')`]
   // The user writes questions in the Mirror: a button of a card for them costs a round trip through the chat (issue 61)
   if (/もっと詳しく|質問・中断/.test(readIn(root, 'SKILL.md') ?? '')) {
-    return ['SKILL.md names a button for questions (もっと詳しく, 質問・中断): questions come from the mirror']
+    return [
+      'SKILL.md names a button for questions (もっと詳しく, 質問・中断): questions come from the mirror',
+    ]
   }
   return []
 }

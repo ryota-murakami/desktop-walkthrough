@@ -34,7 +34,9 @@ export function withoutShellComment(line: string): string {
  */
 export function codeLines(text: string): string[] {
   let end = ''
-  return linesOf(text).map((line) => {
+  return linesOf(text).map((line, number) => {
+    // `#!/usr/bin/env node` starts the file itself
+    if (number === 0 && line.startsWith('#!')) return ''
     let rest = line
     let code = ''
     while (rest !== '') {

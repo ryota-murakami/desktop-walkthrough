@@ -47,7 +47,8 @@ function readSuiteFile(suite: Suite, file: string, code: string, all: HudCases):
   // when an id stands there: a row of other data may open with any raw string
   for (const match of bare.matchAll(/(\breport\.(?:test|record)|^[ \t]*)\(\s*,/gm)) {
     const first = code.slice(match.index + match[1]!.length, match.index + match[0].length)
-    if (match[1]!.trim() !== '' || /"[A-Z]\d+"/.test(first)) all.unread.push(`${file}:${lineAt(code, match.index)}`)
+    if (match[1]!.trim() !== '' || /"[A-Z]\d+"/.test(first))
+      all.unread.push(`${file}:${lineAt(code, match.index)}`)
   }
   const named = valuesIn(code).filter((value) => value.id !== undefined)
   let after = 0
@@ -89,7 +90,6 @@ function valuesIn(text: string): { id: string | undefined; text: string }[] {
  * starts no comment.
  */
 function withoutComments(code: string): string {
-  const blank = (text: string): string => text.replaceAll(/[^\n]/g, ' ')
   const tokens = /"""(?:[^\\]|\\[\s\S])*?"""|(#+)"[\s\S]*?"\1|"(?:[^"\\\n]|\\[\s\S])*"|\/\/[^\n]*|\/\*/g
   let bare = ''
   let from = 0
@@ -98,7 +98,7 @@ function withoutComments(code: string): string {
     if (match[0] === '/*') end = blockCommentEnd(code, match.index)
     const plain = match[0].startsWith('"') && !match[0].startsWith('"""')
     const token = code.slice(match.index, end)
-    bare += code.slice(from, match.index) + (plain ? token : blank(token))
+    bare += code.slice(from, match.index) + (plain ? token : token.replaceAll(/[^\n]/g, ' '))
     from = end
     tokens.lastIndex = end
   }
@@ -124,7 +124,9 @@ function blockCommentEnd(code: string, start: number): number {
  */
 export function checkHudCases(root: string, note: (line: string) => void): string[] {
   const { cases, unread } = readHudCases(root)
-  const problems = unread.map((place) => `${place}: write the id and the title in plain strings: a raw one is not read`)
+  const problems = unread.map(
+    (place) => `${place}: write the id and the title in plain strings: a raw one is not read`,
+  )
   for (const suite of SUITES) {
     const ofSuite = cases.filter((one) => one.suite === suite)
     // A suite with no case read means that this reads nothing there, which is no pass

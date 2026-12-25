@@ -1,5 +1,6 @@
 /** A `/` behind one of these signs or words begins a regular expression, and is no division. */
-const BEFORE_REGEXP = /(?:^|[(,=:[!&|?{};+\-*%~^<>]|\b(?:return|typeof|case|in|of|delete|void|throw|new|else|do|await))\s*$/
+const BEFORE_REGEXP =
+  /(?:^|[(,=:[!&|?{};+\-*%~^<>]|\b(?:return|typeof|case|in|of|delete|void|throw|new|else|do|await))\s*$/
 
 /**
  * TypeScript with what stands in its strings and comments blanked out, each character at its place. The quotes stay.
@@ -27,7 +28,10 @@ export function withoutTexts(code: string): string {
       } else if (sign === '`') {
         readTemplate()
       } else if (sign === "'" || sign === '"' || (sign === '/' && BEFORE_REGEXP.test(bare.slice(-20)))) {
-        const text = sign === '/' ? /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\//y : /(['"])(?:(?!\1)[^\\\n]|\\[\s\S])*\1/y
+        const text =
+          sign === '/'
+            ? /\/(?:[^/\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\//y
+            : /(['"])(?:(?!\1)[^\\\n]|\\[\s\S])*\1/y
         text.lastIndex = at
         const found = text.exec(code)?.[0].length ?? 1
         // An apostrophe in the text of a page (JSX) opens no string: nothing closes it on its line
@@ -112,7 +116,10 @@ function endOfText(code: string, from: number, quote: string): number {
   return at
 }
 
-function titlePattern(title: string, { each, template }: { each: boolean; template: boolean }): RegExp | undefined {
+function titlePattern(
+  title: string,
+  { each, template }: { each: boolean; template: boolean },
+): RegExp | undefined {
   const parts = [
     String.raw`\\[\s\S]`,
     ...(template ? [String.raw`\$\{[^}]*\}`] : []),

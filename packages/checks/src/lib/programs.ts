@@ -59,17 +59,20 @@ export function programs(options: { say?: (line: string) => void; quietMs?: numb
   const folder = mkdtempSync(path.join(tmpdir(), 'checks-'))
   const running = new Set<Running>()
   let count = 0
+  let isInterrupted = false
   const nameRunning = (): void => {
     if (running.size > 0) say(`(still running: ${[...running].map((one) => one.name).join('; ')})`)
   }
-  let quiet = setInterval(nameRunning, options.quietMs ?? QUIET_MS).unref()
-  const stop = async (): Promise<void> => {
+  const quiet = setInterval(nameRunning, options.quietMs ?? QUIET_MS).unref()
+  const close = async (): Promise<void> => {
     clearInterval(quiet)
     for (const [signal, listener] of listeners) process.off(signal, listener)
     await endTrees([...running].map((one) => one.pid))
     rmSync(folder, { recursive: true, force: true })
   }
   const interrupted = async (signal: NodeJS.Signals): Promise<void> => {
+    if (isInterrupted) return
+    isInterrupted = true
     clearInterval(quiet)
     sayLastLines(running, 'ended before it was done. Its last lines:', say)
     const ended = [...running]
@@ -101,6 +104,8 @@ export function programs(options: { say?: (line: string) => void; quietMs?: numb
         resolve({ status: error.code === 'ENOENT' ? 127 : 126, output: `${error.message}\n` })
       })
       child.on('exit', (code, signal) => {
+        // This process ends too: nobody waits for what the program left
+        if (isInterrupted) return
         // What it left running in its process group goes at once: a program that was killed ends nothing itself
         signalAll([-one.pid], 'SIGKILL')
         running.delete(one)
@@ -112,7 +117,7 @@ export function programs(options: { say?: (line: string) => void; quietMs?: numb
       })
     })
   }
-  return { run, close: stop }
+  return { run, close }
 }
 
 /** Prints, under WHAT, the last ten lines of each program; called again, the lines that came since. */

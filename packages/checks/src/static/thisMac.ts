@@ -49,7 +49,9 @@ export function fixedTools(root: string): string[] {
       LOOKUP.test(code[at]!) ? [{ file, number: at + 1, text: line }] : [],
     )
   })
-  const names = [...(readIn(root, 'scripts/tools') ?? '').matchAll(/^([A-Z_]*_BIN)=/gm)].map(([, name]) => name)
+  const names = [...(readIn(root, 'scripts/tools') ?? '').matchAll(/^([A-Z_]*_BIN)=/gm)].map(
+    ([, name]) => name,
+  )
   readEach(root, files, found, (file, text) => pathTests(file, text, names.join('|')))
   if (found.length === 0) return []
   return [
@@ -90,7 +92,11 @@ function shellTestsPath(code: string, names: string): boolean {
   for (const match of code.matchAll(fileTest)) {
     const before = code.slice(0, match.index + 1)
     if (match[1] === 'a' && !/(?:^|\s)(?:\[\[?|test|!|\\?\(|&&|\|\||-[ao])\s*$/.test(before)) continue
-    if (/(?:^|[\s;&|()`])(?:\[\[\s(?:(?!\]\]|\$\()[^`])*|\[\s(?:(?!\$\()[^\];&|`])*|test\s[^;&|()`]*)$/.test(before)) {
+    if (
+      /(?:^|[\s;&|()`])(?:\[\[\s(?:(?!\]\]|\$\()[^`])*|\[\s(?:(?!\$\()[^\];&|`])*|test\s[^;&|()`]*)$/.test(
+        before,
+      )
+    ) {
       return true
     }
   }
@@ -150,7 +156,9 @@ export function macos26DarkModeOnly(root: string): string[] {
       for (const { 0: tag, index } of text.matchAll(/<meta\b[^>]*>/gi)) {
         if (/color-scheme/i.test(tag) && /\blight\b/i.test(tag)) hits.add(lineAt(text, index))
       }
-      return [...hits].toSorted((one, other) => one - other).map((number) => ({ file, number, text: lines[number - 1]! }))
+      return [...hits]
+        .toSorted((one, other) => one - other)
+        .map((number) => ({ file, number, text: lines[number - 1]! }))
     },
   )
   if (found.length === 0) return []

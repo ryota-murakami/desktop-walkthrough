@@ -60,9 +60,10 @@ export function developmentPointers(root: string): string[] {
         ({ at, words: [guide, heading] }) => ({ at, guide, heading }),
       ),
       // A quoted $variable is no heading: case "$name" in …
-      ...matches(text, `"([^"\\n$][^"\\n]*)",?${GAP}(?:in|of)${GAP}(?:\\[[^\\]\\n]*\\]\\()?\`?(${GUIDE})`).map(
-        ({ at, words: [heading, guide] }) => ({ at, guide, heading }),
-      ),
+      ...matches(
+        text,
+        `"([^"\\n$][^"\\n]*)",?${GAP}(?:in|of)${GAP}(?:\\[[^\\]\\n]*\\]\\()?\`?(${GUIDE})`,
+      ).map(({ at, words: [heading, guide] }) => ({ at, guide, heading })),
     ]
     return pointers.flatMap(({ at, guide, heading }) => {
       const said = problem(guide!, heading)
@@ -72,5 +73,8 @@ export function developmentPointers(root: string): string[] {
 }
 
 function matches(text: string, pattern: string): { at: number; words: string[] }[] {
-  return [...text.matchAll(new RegExp(pattern, 'g'))].map((match) => ({ at: match.index, words: match.slice(1) }))
+  return [...text.matchAll(new RegExp(pattern, 'g'))].map((match) => ({
+    at: match.index,
+    words: match.slice(1),
+  }))
 }

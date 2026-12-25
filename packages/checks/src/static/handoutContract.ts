@@ -42,14 +42,19 @@ export function handoutContract(root: string): string[] {
   if (raised.length > 0) problems.push(`codes raised but not in contract.ts: ${raised.join(' ')}`)
 
   // The time limits (eng D3): dw sets them on every export, the contract names them
-  const page = Number(/^export const PAGE_RENDER_LIMIT_MS = ([\d_]+)$/m.exec(constants)?.[1]?.replaceAll('_', ''))
+  const page = Number(
+    /^export const PAGE_RENDER_LIMIT_MS = ([\d_]+)$/m.exec(constants)?.[1]?.replaceAll('_', ''),
+  )
   const run = Number(/^export const RUN_LIMIT_MS = ([\d_]+)$/m.exec(constants)?.[1]?.replaceAll('_', ''))
   // The first bytes of a Handout, as each side writes or requires them: one string, byte for byte
   const head = unescaped(/^export const HANDOUT_HEAD =\s*'(.*)'$/m.exec(contract)?.[1])
   const headOfRenderer = unescaped(/^let handoutHead = "(.*)"$/m.exec(renderer)?.[1])
   if (Number.isNaN(page) || Number.isNaN(run)) problems.push('constants.ts names no time limits')
   if (head === undefined || head !== headOfRenderer) {
-    problems.push('the Handout head differs between contract.ts and main.swift:', ...heads(head, headOfRenderer))
+    problems.push(
+      'the Handout head differs between contract.ts and main.swift:',
+      ...heads(head, headOfRenderer),
+    )
   }
   const held = DW_SOURCES.map((source) => ({ name: source.name, ...source.handoutContract(root) }))
   for (const { name, pageLimitMs, runLimitMs, head: headOfDw } of held) {
