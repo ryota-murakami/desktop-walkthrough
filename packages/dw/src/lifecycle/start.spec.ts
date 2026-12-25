@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -113,6 +114,28 @@ test('cmd_start records the Claude Code session, generation and inbox offset and
   expect(scratch.read('bridge/watch.gen')).toMatch(/^[0-9]+-[0-9]+-[0-9]+\n$/)
   expect(stdout).toContain('/reload-plugins')
 })
+
+// Value: protects=a walkthrough whose Record cannot be made still runs, and the agent knows that nothing is kept
+//   fails_when=the start ends in the middle, with a HUD and an owner and a panel that takes no page
+//   why_new=the TypeScript dw makes the Record itself; no_claim=the bash dw, which goes on with the errors of its programs
+test.skipIf(process.env['DW_IMPL'] === 'bash')(
+  'a start whose Record cannot be made says so and goes on without one',
+  async () => {
+    // Arrange
+    const scratch = ready()
+    chmodSync(scratch.records, 0o555)
+    onTestFinished(() => chmodSync(scratch.records, 0o755))
+    // Act
+    const { status, stderr } = await start(scratch, 'refused')
+    const said = await scratch.dw('say', '進みます')
+    // Assert
+    expect([status, scratch.read('record_dir')]).toEqual([0, undefined])
+    expect(stderr).toContain(
+      `dw: the Record ${path.join(scratch.records, 'refused')} could not be made (check the folder's permissions): this walkthrough is not recorded\n`,
+    )
+    expect([said.status, scratch.read('explain/.walkthrough')]).toEqual([0, scratch.read('bridge/watch.gen')])
+  },
+)
 
 /** The calls of agent-desktop, each after the session it was made in. */
 const inSessions = (scratch: Scratch): string[] =>

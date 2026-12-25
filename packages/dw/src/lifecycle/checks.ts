@@ -15,7 +15,7 @@ export type Checked = { status: number; output: string } | undefined
 /** Lines that the agent is warned of. */
 const WARNS = /^✗|^• permission/
 
-const textOf = (lines: readonly string[]): string => lines.map((line) => `${line}\n`).join('')
+const inLines = (lines: readonly string[]): string => lines.map((line) => `${line}\n`).join('')
 
 /** The checks' limit in whole seconds: `DW_GO_CHECK_LIMIT` from 1 to 15, else 15. */
 function limitOf(dw: Dw): number {
@@ -45,10 +45,10 @@ export async function checkBehind(dw: Dw, generation: string): Promise<void> {
     const warnings = report.filter((line) => WARNS.test(line))
     // The report comes last: who sees it can take the warning at once
     if (warnings.length > 0) {
-      const notice = textOf([`${generation} ${dw.session}`, ...warnings])
+      const notice = inLines([`${generation} ${dw.session}`, ...warnings])
       if (!works(() => replaceFile(path.join(home, 'go-notice'), notice))) return
     }
-    works(() => replaceFile(path.join(home, 'go-report'), textOf(report)))
+    works(() => replaceFile(path.join(home, 'go-report'), inLines(report)))
   })
 }
 

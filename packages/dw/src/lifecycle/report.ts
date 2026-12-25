@@ -15,7 +15,7 @@ import { focusedBrief } from '../windows/focus.ts'
 import { leaveBehind } from './behind.ts'
 import type { Started } from './start.ts'
 
-/** How long dw start waits for the Bridge: it is the report's only reader of it, and a session has just been told. */
+/** How often dw start looks whether the Bridge answers, 0.1 s apart: the next tick of a Bridge that is there comes within them. */
 const BRIDGE_LOOKS = 30
 
 /**
