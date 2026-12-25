@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+
 import { expect, test } from 'vitest'
 
 import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
@@ -285,6 +287,30 @@ test('another line changes the sentence while a second section waits for the fir
   expect(second.status).toBe(1)
   expect(second.output).toContain('being changed by another dw')
   expect([first.status, said.status]).toEqual([0, 0])
+  expect([scratch.read('status.txt'), scratch.read('flow.txt')]).toEqual(['【A】 later\n', '【A】 x → y\n'])
+})
+
+// Value: protects=the flow of a section when another line comes right behind the section's own
+//   fails_when=the line on the bar becomes the flow; why_new=the case above says its line after the step has ended
+//   seam=the step reads the clock once its own sentence is on the bar, and the other dw say runs at that moment
+test('a line that another dw say writes while dw step publishes its flow does not become the flow', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  let between: string | undefined
+  const { dw } = scratch.call({
+    now: () => {
+      if (between === undefined && scratch.read('status.txt') === '【A】 x → y\n') {
+        const say = [path.join(scratch.plugin, 'scripts/dw'), 'say', 'later']
+        spawnSync('/bin/bash', say, { env: scratch.env as NodeJS.ProcessEnv })
+        between = scratch.read('status.txt')
+      }
+      return Date.now()
+    },
+  })
+  // Act
+  const status = await step(dw, ['A', '--flow', 'x → y'])
+  // Assert
+  expect([status, between]).toEqual([0, '【A】 later\n'])
   expect([scratch.read('status.txt'), scratch.read('flow.txt')]).toEqual(['【A】 later\n', '【A】 x → y\n'])
 })
 

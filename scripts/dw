@@ -199,8 +199,9 @@ source "$SKILL_DIR/scripts/tools" || exit 1
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${DW_IMPL:-}" != bash ]; then
   case "${1:-}" in
     effort|gate|keycast|records|rules|say|step|timing)
-      export DW_CALLER_FOLDER="$PWD" DW_CALLER_PATH="$PATH" DW_CALLER_NODE_VERSION="${VP_NODE_VERSION:-}" \
-        DW_CALLER_VP_HOME="${VP_HOME:-}" DW_CALLER_VP_TOOLS="${VP_PATH_INJECTED_TOOLS:-}"
+      # "=" and the value, or nothing for a variable that is not set: one that is set to nothing stays so
+      export DW_CALLER_FOLDER="$PWD" DW_CALLER_PATH="${PATH+=$PATH}" DW_CALLER_NODE_VERSION="${VP_NODE_VERSION+=$VP_NODE_VERSION}" \
+        DW_CALLER_VP_HOME="${VP_HOME+=$VP_HOME}" DW_CALLER_VP_TOOLS="${VP_PATH_INJECTED_TOOLS+=$VP_PATH_INJECTED_TOOLS}"
       unset VP_NODE_VERSION
       cd / && exec "$NODE_BIN" "$SKILL_DIR/packages/dw/dist/dw.mjs" "$@" ;;
   esac

@@ -689,7 +689,9 @@ function turnFiles(folder, tag) {
 		const [, first, part] = /^([0-9]+-[0-9]+)(?:-([0-9]+))?$/.exec(turn) ?? [];
 		return first === void 0 ? [turn, 0] : [first, Number(part ?? 0)];
 	};
-	return readdirSync(folder).filter((name) => name.startsWith(`turn-${tag}-`) && name.endsWith(".tsv")).toSorted().toSorted((one, other) => {
+	let names = [];
+	works(() => names = readdirSync(folder));
+	return names.filter((name) => name.startsWith(`turn-${tag}-`) && name.endsWith(".tsv")).toSorted().toSorted((one, other) => {
 		const [a, partA] = order(one);
 		const [b, partB] = order(other);
 		return a < b ? -1 : a > b ? 1 : partA - partB;
@@ -2782,12 +2784,14 @@ function write(stream, text) {
 	while (rest.length > 0) try {
 		rest = rest.subarray(writeSync(stream, rest));
 	} catch (error) {
-		if (errorCode(error) === "EAGAIN") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-		else return;
+		const code = errorCode(error);
+		if (code === "EAGAIN") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+		else if (code === "EPIPE" || stream === 2) return;
+		else throw error;
 	}
 }
 // src/cli.ts
-/** What scripts/dw keeps of its caller before it starts Node, by the variable each belongs in. '' stands for unset. */
+/** What scripts/dw keeps of its caller before it starts Node, by the variable each belongs in: `=<value>`, or '' for unset. */
 var CALLERS = {
 	DW_CALLER_PATH: "PATH",
 	DW_CALLER_NODE_VERSION: "VP_NODE_VERSION",
@@ -2810,7 +2814,7 @@ function backToCaller() {
 		delete env[kept];
 		if (value === void 0) continue;
 		if (value === "") delete env[name];
-		else env[name] = value;
+		else env[name] = value.replace(/^=/, "");
 	}
 	return env;
 }

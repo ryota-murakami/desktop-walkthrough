@@ -157,8 +157,8 @@ export function filterMarkdown(
   }
   const text = kept.map((line) => `${line}\n`).join('')
   return {
-    // A source that ends without a line break keeps having none
-    text: endsWithBreak ? text : text.replace(/\n+$/, ''),
+    // A source that ends without a line break keeps having none. The lines that stand for others stay
+    text: endsWithBreak ? text : text.replace(options.keepLines ? /\n$/ : /\n+$/, ''),
     problems,
     failed: problems.some(({ kind }) => kind === 'error'),
   }
