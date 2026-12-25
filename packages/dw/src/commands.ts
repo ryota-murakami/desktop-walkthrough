@@ -10,7 +10,14 @@ import { records } from './record/records.ts'
 import { rules } from './rules/command.ts'
 import { say } from './narration/say.ts'
 import { step } from './narration/step.ts'
+import { term, termDemonstration } from './term/command.ts'
 import { timing } from './timing/command.ts'
+import { ad, adDemonstration } from './windows/ad.ts'
+import { clickXy } from './windows/click.ts'
+import { front, layout, stage, windows } from './windows/command.ts'
+import { focusChat } from './windows/focusChat.ts'
+import { press } from './windows/press.ts'
+import { shot } from './windows/shot.ts'
 
 /** One command of `dw`: what it does, and what the dispatcher has to know before it runs. */
 export interface Command {
@@ -22,17 +29,28 @@ export interface Command {
 }
 
 const reads = (): Access => 'reads'
+const acts = (): DemonstrationNeed => 'acts'
 
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 export const COMMANDS: Record<string, Command> = {
+  ad: { run: ad, demonstration: adDemonstration },
+  'click-xy': { run: clickXy, demonstration: acts },
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
+  'focus-chat': { run: focusChat, demonstration: acts },
+  front: { run: front, demonstration: acts },
   gate: { run: gateCommand, demonstration: () => 'ends' },
   keycast: { run: keycastCommand },
+  layout: { run: layout, demonstration: acts },
+  press: { run: press, demonstration: acts },
   records: { run: records, access: reads },
   rules: { run: rules, access: reads },
   say: { run: say, demonstration: (_dw, args) => (args[0] === '--near' ? 'acts' : 'none') },
+  shot: { run: shot, access: reads },
+  stage: { run: stage, demonstration: acts },
   step: { run: step },
+  term: { run: term, demonstration: termDemonstration },
   timing: { run: timing, access: reads },
+  windows: { run: windows, access: reads },
 }
 
 /** `dw gate`: only the Stop and typing check. Called by the agent before it acts by another way than `dw`. */

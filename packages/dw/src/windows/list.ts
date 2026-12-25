@@ -9,7 +9,8 @@ export interface DesktopWindow {
   /** Undefined for a window whose process agent-desktop does not name */
   pid: number | undefined
   title: string
-  focused: boolean
+  /** Undefined when agent-desktop does not say */
+  focused: boolean | undefined
   /** False on another desktop and in the Dock; undefined when agent-desktop does not say */
   visible: boolean | undefined
   /** Undefined when one of its four numbers is missing */
@@ -35,8 +36,17 @@ export async function listWindows(
   })
   const answer = status === 0 ? answerOf(stdout) : undefined
   if (!answer || answer['ok'] === false || !Array.isArray(answer['data'])) return undefined
-  const windows = answer['data'].filter((one) => typeof one === 'object' && one !== null).map(windowOf)
-  return options.short ? windows : windows.filter(({ frame }) => (frame?.height ?? 0) > LOWEST)
+  return answer['data']
+    .filter((one) => typeof one === 'object' && one !== null)
+    .filter((one) => options.short || heightOf(one) > LOWEST)
+    .map(windowOf)
+}
+
+/** The height alone: a window whose origin is missing is still one that can have the focus. */
+function heightOf(value: object): number {
+  const bounds = 'bounds' in value ? value.bounds : undefined
+  const height = typeof bounds === 'object' && bounds !== null && 'height' in bounds ? bounds.height : 0
+  return typeof height === 'number' ? height : 0
 }
 
 function windowOf(value: object): DesktopWindow {
@@ -54,7 +64,7 @@ function windowOf(value: object): DesktopWindow {
     app: String(app ?? ''),
     pid: typeof pid === 'number' ? pid : undefined,
     title: typeof title === 'string' ? title : '',
-    focused: focused === true,
+    focused: typeof focused === 'boolean' ? focused : undefined,
     visible: typeof visible === 'boolean' ? visible : undefined,
     frame: frameOf(bounds),
   }

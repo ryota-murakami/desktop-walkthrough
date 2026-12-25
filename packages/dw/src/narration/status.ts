@@ -1,4 +1,4 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
@@ -20,6 +20,19 @@ export function writeStatus(dw: Dw, _template: StatusTemplate, text: string): bo
   if (writable && works(() => replaceFile(file, `${text}\n`, 0o600))) return true
   dw.err(`dw: the line was not shown (${file} could not be written)\n`)
   return false
+}
+
+/**
+ * Sends the user to the question in the chat that comes next.
+ *
+ * bridge/after-question holds this line and the one that follows it: once the user has answered, the Bridge puts the
+ * second in the place of the first (endChatQuestion in hooks/register.ts), as the agent can take many seconds to its next
+ * command. dw step and dw say write over both. Called by dw go --ask and by dw focus-chat (issue 261).
+ */
+export function showChatQuestion(dw: Dw): void {
+  const line = '💬 チャットで質問しています。ターミナルで答えてください'
+  if (!writeStatus(dw, 'chatQuestion', line)) return
+  works(() => writeFileSync(path.join(dw.paths.bridge, 'after-question'), `${line}\n準備中…\n`))
 }
 
 /** Says that the agent is at work, for the age the bar shows. Only `dw act` gives it the Mac. */

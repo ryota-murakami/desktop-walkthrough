@@ -159,6 +159,6 @@ export async function processField(
   field: 'comm' | 'ppid' | 'tty' | 'command',
   pid: string,
 ): Promise<string> {
-  const { stdout } = await dw.run('/bin/ps', ['-o', `${field}=`, '-p', pid], { stderr: 'ignore' })
+  const { stdout } = await dw.run('ps', ['-o', `${field}=`, '-p', pid], { stderr: 'ignore' })
   return stdout.trim()
 }
