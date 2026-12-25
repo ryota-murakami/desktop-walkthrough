@@ -191,6 +191,17 @@ set -u
 SKILL_DIR="${SKILL_DIR:-${DW_SKILL_DIR:-$(cd "$(dirname "$0")/.." && pwd)}}"
 # shellcheck source=/dev/null
 source "$SKILL_DIR/scripts/tools" || exit 1
+# The commands that run in TypeScript, from the committed bundle of packages/dw (issue 301). DW_IMPL=bash runs the ones
+# below instead: the tests hold both to the same cases, and it is the way back when one is wrong. Only when this file is
+# the program: scripts/dw-check reads its functions. The bundle puts VP_NODE_VERSION back before it starts anything: it
+# names the version for the Node of dw alone, whatever version the folder it is called from asks for
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${DW_IMPL:-}" != bash ]; then
+  case "${1:-}" in
+    effort|gate|keycast|records|rules|say|step|timing)
+      DW_CALLER_NODE_VERSION="${VP_NODE_VERSION:-}" VP_NODE_VERSION=24.24.0 \
+        exec "$NODE_BIN" "$SKILL_DIR/packages/dw/dist/dw.mjs" "$@" ;;
+  esac
+fi
 # The HUD dw starts runs agent-desktop from this path too, when the user quits it (HUD.hideCursorOverlay)
 export AGENT_DESKTOP_BIN
 # Keep shell calls on the same path as the checks, also when a GUI app launches dw.

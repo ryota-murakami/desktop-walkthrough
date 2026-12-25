@@ -48,6 +48,20 @@
         "$TURBO_ROOT$/scripts/test-tools"
       ]
     },
+    "@dw/dw#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/explainer/**",
+        "$TURBO_ROOT$/fixtures/**",
+        "$TURBO_ROOT$/hud/*.swift",
+        "$TURBO_ROOT$/sounds/synth.py",
+        "$TURBO_ROOT$/packages/mirror/dist/**",
+        "$TURBO_ROOT$/packages/debug/dist/**",
+        "$TURBO_ROOT$/packages/handout/dist/**"
+      ]
+    },
     "@dw/codepreview#typecheck": {
       "dependsOn": ["^build"],
       "inputs": [

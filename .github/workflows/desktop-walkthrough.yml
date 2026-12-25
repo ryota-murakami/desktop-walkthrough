@@ -49,7 +49,7 @@ jobs:
       # The Mirror's page, the Handout's builder and dw debug's IDE side are committed
       # so the skill runs without node_modules: they must match the build of the sources beside them
       - name: The committed builds are the build of their sources
-        run: git diff --exit-code -- packages/mirror/dist packages/handout/dist packages/debug/dist && test -z "$(git status --porcelain -- packages/*/dist)"
+        run: git diff --exit-code -- packages/mirror/dist packages/handout/dist packages/debug/dist packages/dw/dist && test -z "$(git status --porcelain -- packages/*/dist)"
 
   shell:
     name: Shell scripts

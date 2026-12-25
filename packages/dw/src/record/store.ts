@@ -1,0 +1,86 @@
+import { appendFileSync, readdirSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+
+import type { Dw } from '../dw.ts'
+import { clockTime } from '../os/clock.ts'
+import { isFile, isFolder, plainOrAbsent, readBody, works } from '../os/files.ts'
+
+/** One page of a Record. */
+export interface RecordPage {
+  number: number
+  file: string
+}
+
+/** The folder of the Record this walkthrough is kept in; undefined when it is kept in none. */
+export function recordDir(dw: Dw): string | undefined {
+  const folder = readBody(path.join(dw.paths.home, 'record_dir'))
+  return folder !== '' && isFolder(folder) ? folder : undefined
+}
+
+/**
+ * Makes a folder the Record of the walkthrough that runs. It becomes the last one too, which dw handout takes when none
+ * is named; dw end keeps that pointer.
+ */
+export function setRecordDir(dw: Dw, folder: string): void {
+  writeFileSync(path.join(dw.paths.home, 'record_dir'), folder)
+  writeFileSync(path.join(dw.paths.home, 'last_record'), folder)
+}
+
+/** The number a page's file name begins with: 1 and up, nine digits at most; undefined for a name that has none. */
+export function pageNumber(name: string): number | undefined {
+  const [, digits] = /^([0-9]{1,9})-/.exec(name) ?? []
+  const number = Number(digits ?? 0)
+  return number >= 1 ? number : undefined
+}
+
+/**
+ * The pages of a Record in reading order. Folders (pages/cleared-*) hold no pages.
+ *
+ * The one lister for resume, the handbook, records and handout. A page file with a line break in its name is said and
+ * left out.
+ */
+export function recordPages(dw: Dw, record: string): RecordPage[] {
+  const folder = path.join(record, 'pages')
+  let names: string[] = []
+  works(() => (names = readdirSync(folder)))
+  const pages: RecordPage[] = []
+  for (const name of names.toSorted()) {
+    const file = path.join(folder, name)
+    if (!/^[0-9][^]*-[^]*\.md$/.test(name) || !isFile(file)) continue
+    if (name.includes('\n')) {
+      dw.err(`dw: a page file in ${folder} has a line break in its name: rename it\n`)
+      continue
+    }
+    const number = pageNumber(name)
+    if (number !== undefined) pages.push({ number, file })
+  }
+  return pages.toSorted((one, other) => one.number - other.number)
+}
+
+/** Writes one line into the journal of the walkthrough's Record; nothing when it is kept in none. */
+export function journal(dw: Dw, line: string): void {
+  const record = recordDir(dw)
+  if (record !== undefined) journalTo(dw, record, line)
+}
+
+/**
+ * Writes one line into the journal of a Record: for a writer that goes by the Record it read once, whatever the pointer
+ * to the walkthrough's Record says by then.
+ */
+export function journalTo(dw: Dw, record: string, line: string): void {
+  if (!journalWritable(dw, record)) return
+  works(() => appendFileSync(path.join(record, 'journal.md'), `- ${clockTime(dw.now())} ${line}\n`))
+}
+
+/**
+ * Whether the journal of a Record can take a line: a plain file or none yet, never a link, as the line would land in
+ * another file. Says why when it cannot. Called by every writer of journal.md.
+ */
+export function journalWritable(dw: Dw, record: string): boolean {
+  const file = path.join(record, 'journal.md')
+  if (plainOrAbsent(file)) return true
+  dw.err(
+    `dw: ${file} is a link or not a plain file: the journal line was not written (put the record's own journal.md there)\n`,
+  )
+  return false
+}
