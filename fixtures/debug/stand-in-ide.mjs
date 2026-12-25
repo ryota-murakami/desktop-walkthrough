@@ -80,8 +80,9 @@ function projectConfigurations(projectPath) {
 /**
  * Starts a stand-in IDE on a free port of 127.0.0.1.
  *
- * @param {{ sceneFile: string, requestsFile: string, toolsFile: string, onInitialize?: () => void, onTool?: (name: string) => void }} files - The scene,
- *   request log and `tools/list` answer. The callbacks let tests interrupt dw before the IDE answers.
+ * @param {{ sceneFile: string, requestsFile: string, toolsFile: string, onInitialize?: () => void, onTool?: (name: string) => void | Promise<void> }} files - The scene,
+ *   request log and `tools/list` answer. The callbacks let tests interrupt dw before the IDE answers, and a promise of
+ *   onTool holds the answer until the test lets it go.
  * @returns {Promise<{ url: string, port: number, close: () => Promise<void> }>} Its Streamable HTTP
  *   endpoint and how to stop it.
  *
@@ -96,12 +97,14 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile, onIn
   // The ids this server gave out and has not been told to end: a request with any other id is refused
   const liveMcpSessions = new Set()
   let breakpointsSet = 0
+  // A wait for a Pause goes on after its client has gone: it ends with the server, before a test removes the scene
+  let isOpen = true
   const readScene = () => JSON.parse(fs.readFileSync(sceneFile, 'utf8'))
   const writeScene = (scene) => fs.writeFileSync(sceneFile, `${JSON.stringify(scene, null, 2)}\n`)
 
   /** The answer of one tool: `{ value }`, `{ text }` for a tool that answers in text, or `{ error }`. */
   async function callTool(name, args) {
-    onTool?.(name)
+    await onTool?.(name)
     const scene = readScene()
     const session = (scene.sessions ?? {})[args.sessionId]
     switch (name) {
@@ -201,7 +204,7 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile, onIn
         }
         if (args.action === 'WAIT_FOR_PAUSE') {
           const deadline = Date.now() + (args.timeout ?? 30000)
-          for (;;) {
+          while (isOpen) {
             const now = readScene()
             const waited = (now.sessions ?? {})[args.sessionId] ?? { state: 'stopped' }
             if (waited.state !== 'running') {
@@ -221,6 +224,7 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile, onIn
             }
             await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS))
           }
+          return { error: 'The stand-in IDE has ended' }
         }
         return { error: `The stand-in IDE does not do ${args.action}` }
       }
@@ -449,6 +453,7 @@ export async function startStandInIde({ sceneFile, requestsFile, toolsFile, onIn
     port,
     close: () =>
       new Promise((resolve) => {
+        isOpen = false
         server.closeAllConnections()
         server.close(() => resolve())
       }),

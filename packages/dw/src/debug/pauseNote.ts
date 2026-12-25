@@ -9,6 +9,13 @@ import { objectOf, readObject, textOf } from '../os/json.ts'
 import { notedPauseText } from './resume.ts'
 import { debugFile } from './state.ts'
 
+/** How a Pause was shown. */
+export interface ShownPause {
+  status: number
+  /** The id of the Note that this call put on screen */
+  note?: string
+}
+
 /** The Note of a Pause. */
 export interface PauseNote {
   /** The Markdown that packages/debug wrote */
@@ -23,12 +30,12 @@ export interface PauseNote {
 
 /**
  * Shows the Note of a Pause, in the strip under the browser when dw debug layout left one. Gives the status of dw note, and
- * the id of the Note when this call wrote it.
+ * the Note when this call wrote it.
  *
  * Whose Pause it shows is kept for dw debug resume, which leaves the Note of another session. Only a Note of this call is
  * named (a Note's id holds the process that wrote it): another dw debug show that replaced it meanwhile names its own.
  */
-export async function showPauseNote(dw: Dw, pause: PauseNote): Promise<{ status: number; id?: string }> {
+export async function showPauseNote(dw: Dw, pause: PauseNote): Promise<ShownPause> {
   const { file, session, title, place, step } = pause
   const strip = noteStrip(dw)
   const args = [
@@ -46,7 +53,7 @@ export async function showPauseNote(dw: Dw, pause: PauseNote): Promise<{ status:
   const id = idOnScreen(dw)
   if (id === before || !id.includes(`-${process.pid}-`)) return { status }
   writeFileSync(debugFile(dw, 'note-pause'), notedPauseText({ session, note: id, place }), { mode: 0o600 })
-  return { status, id }
+  return { status, note: id }
 }
 
 const idOnScreen = (dw: Dw): string => textOf(readObject(path.join(dw.paths.explain, 'note.json'))?.['id'])

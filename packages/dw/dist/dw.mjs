@@ -6513,7 +6513,7 @@ async function clearNotes(dw, id) {
 // src/debug/pauseNote.ts
 /**
 * Shows the Note of a Pause, in the strip under the browser when dw debug layout left one. Gives the status of dw note, and
-* the id of the Note when this call wrote it.
+* the Note when this call wrote it.
 *
 * Whose Pause it shows is kept for dw debug resume, which leaves the Note of another session. Only a Note of this call is
 * named (a Note's id holds the process that wrote it): another dw debug show that replaced it meanwhile names its own.
@@ -6551,7 +6551,7 @@ async function showPauseNote(dw, pause) {
 	}), { mode: 384 });
 	return {
 		status,
-		id
+		note: id
 	};
 }
 var idOnScreen = (dw) => textOf(readObject(path.join(dw.paths.explain, "note.json"))?.["id"]);

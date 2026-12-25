@@ -12,7 +12,7 @@ import { objectOf, textOf } from '../os/json.ts'
 import { journal } from '../record/store.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { isAtPlace, type ExpectedPlace } from './pauseArguments.ts'
-import { showPauseNote } from './pauseNote.ts'
+import { showPauseNote, type ShownPause } from './pauseNote.ts'
 import { dividePage, explainPause, hidePause, pagesHold } from './pausePage.ts'
 import { dropPicture, takePicture } from './picture.ts'
 import { runDebug } from './program.ts'
@@ -39,13 +39,6 @@ export interface ShowAsk {
   note: boolean
   /** The Pause is a step of the section's run: a Stepper on its Note, the list of steps on its page */
   step: boolean
-}
-
-/** How dw debug show ended. */
-export interface ShownPause {
-  status: number
-  /** The id of the Note that it put on screen */
-  note?: string
 }
 
 /** The Pause as packages/debug read it from the IDE. */
