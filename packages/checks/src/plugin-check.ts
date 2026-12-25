@@ -2,11 +2,11 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { statusOf } from '../../dw/src/os/run.ts'
 import { onPath } from './gui/check.ts'
 import { ending } from './gui/ending.ts'
 import { complain, print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
+import { cleaningUp, endedBySignals } from './lib/signals.ts'
 import { Cases } from './plugin/check/cases.ts'
 import { installedCases } from './plugin/check/installedCases.ts'
 import { versionCases } from './plugin/check/versionCases.ts'
@@ -37,10 +37,13 @@ async function pluginCheck([other]: string[]): Promise<number> {
     complain('plugin-check: could not make a scratch folder')
     return 1
   }
-  process.on('exit', () => rmSync(scratch, { recursive: true, force: true }))
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => process.exit(statusOf(null, signal)))
-  }
+  return cleaningUp(
+    () => rmSync(scratch, { recursive: true, force: true }),
+    () => everyCase(scratch),
+  )
+}
+
+async function everyCase(scratch: string): Promise<number> {
   // No Git setting of the user reaches a case (a signing key, a hook folder, a name)
   const settings = path.join(scratch, 'gitconfig')
   writeFileSync(
@@ -65,6 +68,6 @@ async function pluginCheck([other]: string[]): Promise<number> {
   return 0
 }
 
-await start({ name: 'plugin-check', usage: USAGE, run: ending(pluginCheck) })
+await start({ name: 'plugin-check', usage: USAGE, run: ending(endedBySignals(pluginCheck)) })
 // The stand-in for the Messages API and its like end with this process
 process.exit(process.exitCode)

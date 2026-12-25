@@ -1,4 +1,4 @@
-import { filesIn, readIn } from '../lib/files.ts'
+import { filesOf, textOf } from '../lib/files.ts'
 import { DW_SOURCES } from './dwSources.ts'
 
 /** Words of the renderer and the builder that begin with HANDOUT_ and are no codes. */
@@ -16,15 +16,15 @@ const NAMES = new Set([
  * the first bytes of a Handout.
  */
 export function handoutContract(root: string): string[] {
-  const contract = readIn(root, 'packages/handout/src/contract.ts') ?? ''
-  const constants = readIn(root, 'packages/handout/src/constants.ts') ?? ''
-  const renderer = readIn(root, 'handout/main.swift') ?? ''
+  const contract = textOf(root, 'packages/handout/src/contract.ts')
+  const constants = textOf(root, 'packages/handout/src/constants.ts')
+  const renderer = textOf(root, 'handout/main.swift')
   const problems: string[] = []
 
   const codes = unique(
     /^export const handoutCodeSchema = z\.enum\(\[[\s\S]*?^\]/m.exec(contract)?.[0].match(/HANDOUT_[A-Z_]*/g),
   )
-  const table = unique(readIn(root, 'references/handout.md')?.match(/(?<=^\| `)HANDOUT_[A-Z_]*(?=`)/gm))
+  const table = unique(textOf(root, 'references/handout.md').match(/(?<=^\| `)HANDOUT_[A-Z_]*(?=`)/gm))
   if (codes.join() !== table.join()) {
     problems.push(
       "references/handout.md's code table and contract.ts differ:",
@@ -32,9 +32,9 @@ export function handoutContract(root: string): string[] {
       ...table.filter((code) => !codes.includes(code)).map((code) => `references/handout.md alone: ${code}`),
     )
   }
-  const builder = filesIn(root, 'packages/handout/src/builder', '.ts')
+  const builder = filesOf(root, 'packages/handout/src/builder', '.ts')
   const raised = unique([
-    ...[renderer, ...builder.map((file) => readIn(root, file) ?? '')]
+    ...[renderer, ...builder.map((file) => textOf(root, file))]
       .flatMap((text) => text.match(/(?<![A-Z_])HANDOUT_[A-Z][A-Z0-9_]*/g) ?? [])
       .filter((word) => !NAMES.has(word)),
     ...DW_SOURCES.flatMap((source) => source.handoutCodes(root)),

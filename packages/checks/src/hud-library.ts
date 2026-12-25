@@ -2,6 +2,7 @@ import { ending } from './gui/ending.ts'
 import { buildHudProgram, PROGRAMS, type ProgramName } from './gui/library.ts'
 import { complain, print, writeAll } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
+import { endedBySignals } from './lib/signals.ts'
 
 const USAGE = `hud-library — build the program of a GUI check: the HUD as a library, and the check's own sources against it.
 
@@ -108,4 +109,4 @@ async function keepAll(names: readonly ProgramName[]): Promise<number> {
   return builds.every(({ built }) => built) ? 0 : 1
 }
 
-await start({ name: 'hud-library', usage: USAGE, run: ending(hudLibrary) })
+await start({ name: 'hud-library', usage: USAGE, run: ending(endedBySignals(hudLibrary)) })

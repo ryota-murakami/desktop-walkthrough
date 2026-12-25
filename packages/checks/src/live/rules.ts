@@ -15,6 +15,7 @@ import { createInterface } from 'node:readline'
 
 import { isFile, readBody, readJson, readText } from '../../../dw/src/os/files.ts'
 import { ROOT } from '../lib/root.ts'
+import { unlessEnded } from '../lib/signals.ts'
 import { beat, type Findings, makePlugin, sessionArguments } from './plugin.ts'
 import {
   answersOf,
@@ -110,7 +111,7 @@ async function runSession(
     appendFileSync(stream, `${at}\t${line}\n`)
     events.push(readEvent(line, at))
   })
-  await ended
+  await unlessEnded(() => ended)
   stopBeat()
   writeFileSync(path.join(state, 'stderr.txt'), errors)
   return {

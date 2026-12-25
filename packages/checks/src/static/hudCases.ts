@@ -1,4 +1,4 @@
-import { filesIn, lineAt, readIn } from '../lib/files.ts'
+import { filesIn, lineAt, textOf } from '../lib/files.ts'
 
 /** The suites of hud-tests/. */
 export const SUITES = ['unit', 'acting', 'preview', 'preview-pointer', 'mirror-pointer'] as const
@@ -35,7 +35,7 @@ export function readHudCases(root: string): HudCases {
   const all: HudCases = { cases: [], unread: [] }
   for (const suite of SUITES) {
     for (const file of filesIn(root, `hud-tests/${suite}`, '.swift')) {
-      readSuiteFile(suite, file, readIn(root, file) ?? '', all)
+      readSuiteFile(suite, file, textOf(root, file), all)
     }
   }
   return all

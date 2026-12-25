@@ -19,6 +19,7 @@ import { clear, clearNeeds, end, endNeeds } from './lifecycle/end.ts'
 import { go } from './lifecycle/go.ts'
 import { resume } from './lifecycle/resume.ts'
 import { start } from './lifecycle/start.ts'
+import { handout } from './handout/command.ts'
 import { keycast, markAction } from './narration/status.ts'
 import { code } from './mark/command.ts'
 import { note } from './note/command.ts'
@@ -84,6 +85,7 @@ export const COMMANDS: Record<string, Command> = {
   },
   go: { run: go },
   gate: { run: gateCommand, demonstration: ends },
+  handout: { run: handout, access: reads },
   keycast: { run: keycastCommand },
   layout: { run: layout, demonstration: acts },
   press: { run: press, demonstration: acts },

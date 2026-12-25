@@ -22,6 +22,7 @@ export async function versionCases(cases: Cases, scratch: string): Promise<void>
   await versionByHand(cases, github('by-hand'))
   await manifestsWrittenOtherwise(cases, github)
   await mergeOfGitPull(cases, github)
+  await rewrittenMain(cases, github('rewritten'))
   await shallowClone(cases, github('shallow'))
   await noAnswer(cases, github('stalled'), scratch)
 }
@@ -297,6 +298,41 @@ async function mergeOfGitPull(cases: Cases, make: (name: string) => StandInGitHu
     wrong.length === 0,
     'a merge made in a clone that was behind main gets a version too, and a chosen version stays whoever committed it',
     () => `a git pull's merge on main / ${wrong.join(' / ')}`,
+  )
+}
+
+// Value: protects=pull request 312's review: after somebody has rewritten main, a version it had before is not given a
+//   second time: the workflow's clone fetches the commit that main was at; when GitHub has that commit no more, the run ends
+//   and raises nothing; the push that makes a branch, which GitHub names with zeros, has nothing before it;
+//   fails_when=a history that git cannot read counts as one without a version: 0.21.2 is raised again, and Claude Code keeps
+//   the copy of the first 0.21.2; why_new=in the case above main as it was is a parent of the merge, so every clone has it;
+//   seam=a bare repository whose main goes back, and a clone over file://, which copies no commit that nothing names;
+//   no_claim=how long GitHub keeps such a commit
+async function rewrittenMain(cases: Cases, github: StandInGitHub): Promise<void> {
+  github.mergeFile('first.ts', 'first')
+  const start = github.commit()
+  await github.pluginVersion(['--push'])
+  github.mergeFile('second.ts', 'second')
+  await github.pluginVersion(['--push'])
+  const was = github.commit()
+  const found = [github.mainVersion]
+  let said = ''
+  for (const before of ['f'.repeat(40), was]) {
+    git(github.github, 'update-ref', 'refs/heads/main', start)
+    github.mergeFile(`after-${before.slice(0, 4)}.ts`, 'after')
+    rmSync(github.work, { recursive: true })
+    git(github.folder, 'clone', '-q', `file://${github.github}`, github.work)
+    const { code, out } = await onPush(github, before)
+    found.push(`${code}:${github.mainVersion}${out.includes('Fix: git fetch --unshallow') ? ':unread' : ''}`)
+    said += out
+  }
+  const fresh = await onPush(github, '0'.repeat(40))
+  found.push(`${fresh.code}:${github.mainVersion}`)
+  cases.say(
+    found.join(' ') === '0.21.3 1:0.21.1:unread 0:0.21.4 0:0.21.4',
+    'a version that main had before it was rewritten is not given again, and a commit that GitHub has no more ends the run',
+    () =>
+      `a rewritten main (the versions before; a commit that is gone; main as it was; none): ${found.join(' ')}: ${said}`,
   )
 }
 

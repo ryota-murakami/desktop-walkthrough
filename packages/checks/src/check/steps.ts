@@ -87,7 +87,7 @@ export interface Asked {
 
 /** The steps of scripts/check on this machine, in the order they begin. A step waits for the ones it names. */
 export function stepsOf(root: string, machine: Machine, { strict, screen }: Asked): Step[] {
-  const workspace = workspaceSteps(root, machine)
+  const workspace = workspaceSteps(root, machine, strict)
   const names = workspace.map(({ name }) => name)
   const beside = [
     ...workspace,
@@ -102,7 +102,7 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
       : []),
     ...swiftSteps(root, machine),
     ...shellcheckSteps(root, machine),
-    ...pluginSteps(machine),
+    ...pluginSteps(machine, names),
     machine.has('python3')
       ? program('sounds: synth.py parses', 'python3', [
           '-I',
@@ -116,7 +116,7 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
   ]
   const before = [
     ...beside,
-    ...bashChecks(root, machine, strict, { workspace: names, all: beside.map(({ name }) => name) }),
+    ...dwChecks(root, machine, strict, { workspace: names, all: beside.map(({ name }) => name) }),
   ]
   return [
     ...before,
@@ -136,11 +136,17 @@ export function documentSteps(): Step[] {
  * Lint, formatting, and the types, the tests and the build of each package, the HUD's Swift among them. The bridge is left
  * out: its tests and types run below, without npm packages too.
  */
-function workspaceSteps(root: string, machine: Machine): Step[] {
+function workspaceSteps(root: string, machine: Machine, strict: boolean): Step[] {
   const name = 'workspace: lint, formatting, types, tests, build'
   if (machine.installed && machine.has('pnpm')) {
     const tasks = 'exec turbo run lint format:check typecheck test build'.split(' ')
-    return [program(name, 'pnpm', [...tasks, '--filter=!@dw/bridge', '--continue=dependencies-successful'])]
+    const turbo = program(name, 'pnpm', [
+      ...tasks,
+      '--filter=!@dw/bridge',
+      '--continue=dependencies-successful',
+    ])
+    // A test of packages/checks that cannot look at the screen then fails instead of being skipped (testing/scripts.ts)
+    return [strict ? { ...turbo, env: { DW_CHECK_STRICT: '1' } } : turbo]
   }
   const without = leftOut(name, "run 'pnpm install' in this folder first")
   if (!machine.has('swiftc')) return [without]
@@ -197,7 +203,8 @@ function shellcheckSteps(root: string, machine: Machine): Step[] {
   ]
 }
 
-function pluginSteps(machine: Machine): Step[] {
+/** @param workspace - The steps that write packages/<name>/dist anew. */
+function pluginSteps(machine: Machine, workspace: readonly string[]): Step[] {
   return [
     ...(machine.has('claude')
       ? [
@@ -209,14 +216,18 @@ function pluginSteps(machine: Machine): Step[] {
           program('hooks tests: claude plugin test', 'claude', ['plugin', 'test', '.']),
         ]
       : [leftOut('plugin validate and hooks tests', 'the claude CLI is not installed')]),
-    // From a merge to what a session loads, in scratch folders (issue 223)
-    program('plugin: a merge into main reaches the installed plugin', 'scripts/plugin-check'),
+    // From a merge to what a session loads, in scratch folders (issue 223). It copies the plugin with its builds: a file
+    // that is written meanwhile would be missing or cut
+    {
+      ...program('plugin: a merge into main reaches the installed plugin', 'scripts/plugin-check'),
+      after: workspace,
+    },
     program('hooks types: tsc', 'scripts/typecheck-hooks'),
   ]
 }
 
-/** What scripts/dw-check and scripts/handout-check hold. Each step goes with its file. */
-function bashChecks(
+/** What scripts/handout-check and scripts/dw-check hold. The second step goes with its file. */
+function dwChecks(
   root: string,
   machine: Machine,
   strict: boolean,
@@ -225,18 +236,18 @@ function bashChecks(
   const handout = 'dw handout: renderer cases and the HUD golden'
   const plumbing = 'dw: narration, dw front, records, resume, markers and the checks before the renderer'
   const steps: Step[] = []
-  if (existsSync(path.join(root, 'scripts/handout-check'))) {
-    steps.push(
-      machine.atScreen && machine.has('jq')
-        ? {
-            ...program(handout, 'scripts/handout-check'),
-            after: names.workspace,
-            // How many of its sections run at the same time: with more, the run ends no sooner
-            env: { DW_CHECK_JOBS: String(Math.max(1, Math.min(4, Math.floor(machine.cores / 4)))) },
-          }
-        : leftOut(handout, 'it needs a logged-in macOS session and jq'),
-    )
-  }
+  steps.push(
+    machine.atScreen && machine.installed
+      ? {
+          ...program(handout, 'scripts/handout-check'),
+          after: names.workspace,
+          // How many of its sections run at the same time: with more, the run ends no sooner
+          env: { DW_CHECK_JOBS: String(Math.max(1, Math.min(4, Math.floor(machine.cores / 4)))) },
+          // 3: the screen is locked; 7: a walkthrough began and ended the run (scripts/in-aqua)
+          couldNotLook: { statuses: [3, 7], program: 'scripts/handout-check' },
+        }
+      : leftOut(handout, 'it needs a logged-in macOS session and the npm packages: pnpm install'),
+  )
   if (existsSync(path.join(root, 'scripts/dw-check'))) {
     steps.push(
       machine.macos && machine.has('jq')
@@ -280,7 +291,8 @@ function screenSteps(screen: boolean, before: readonly string[]): Step[] {
     { ...program('HUD: the preview check', 'scripts/hud-preview-check'), couldNotLook: preview },
   ]
   const names = checks.map(({ name }) => name)
-  return checks.map((step, at) => ({ ...step, after: [...before, ...names.slice(0, at)] }))
+  // Each one's lines come as it prints them: the notice before a HUD shows, and that it waits for another GUI check
+  return checks.map((step, at) => ({ ...step, live: true, after: [...before, ...names.slice(0, at)] }))
 }
 
 function document(name: string, find: StaticStep['find']): StaticStep {

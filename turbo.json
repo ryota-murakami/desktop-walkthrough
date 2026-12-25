@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.com/schema.json",
   "ui": "stream",
+  "globalDependencies": ["tsconfig.base.json"],
   "tasks": {
     "//#lint": {
       "cache": false
@@ -58,7 +59,13 @@
     },
     "@dw/dw#typecheck": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/fixtures/debug/**"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/fixtures/debug/**",
+        "$TURBO_ROOT$/hooks/rules.ts",
+        "$TURBO_ROOT$/packages/checks/src/lib/**",
+        "$TURBO_ROOT$/packages/checks/src/static/**"
+      ]
     },
     "@dw/dw#test": {
       "dependsOn": ["^build"],
@@ -68,16 +75,26 @@
         "$TURBO_ROOT$/explainer/**",
         "$TURBO_ROOT$/fixtures/**",
         "$TURBO_ROOT$/hud/*.swift",
+        "$TURBO_ROOT$/handout/*.swift",
         "$TURBO_ROOT$/sounds/synth.py",
         "$TURBO_ROOT$/hooks/*.ts",
+        "$TURBO_ROOT$/SKILL.md",
+        "$TURBO_ROOT$/references/**",
+        "$TURBO_ROOT$/packages/checks/src/lib/**",
+        "$TURBO_ROOT$/packages/checks/src/static/**",
         "$TURBO_ROOT$/packages/mirror/dist/**",
         "$TURBO_ROOT$/packages/debug/dist/**",
         "$TURBO_ROOT$/packages/handout/dist/**"
       ]
     },
+    "@dw/checks#typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/dw/src/**"]
+    },
     "@dw/checks#test": {
+      "dependsOn": ["@dw/debug#build", "@dw/dw#build", "@dw/handout#build", "@dw/mirror#build"],
       "cache": false,
-      "passThroughEnv": ["HUD_LIBRARY"]
+      "passThroughEnv": ["HUD_LIBRARY", "CI", "DW_CHECK_STRICT"]
     },
     "@dw/hud#typecheck": {
       "cache": false

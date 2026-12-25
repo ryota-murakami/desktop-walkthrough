@@ -16,8 +16,11 @@ export interface RunOptions {
   env?: Record<string, string | undefined>
   cwd?: string
   stdout?: Stream
-  /** `inherit` when left out: what the program complains about reaches the agent. */
-  stderr?: Stream
+  /**
+   * `inherit` when left out: what the program complains about reaches the agent. A number is an open file: what the program
+   * writes there is kept also when `dw` is ended.
+   */
+  stderr?: Stream | number
   /** How its output becomes text. `latin1` keeps every byte as one character: for a file's bytes. `utf8` when left out. */
   encoding?: 'utf8' | 'latin1'
   /** End the program and everything it started after this many ms: TERM, and KILL one second later. */
@@ -34,6 +37,11 @@ export interface RunOptions {
    * still runs then. For a program whose leftovers are known by the ids of its processes, as a session of agent-desktop.
    */
   beforeEnd?: (pid: number) => void
+  /**
+   * A signal to `dw` neither ends it nor is held up by it: `dw` goes, and the program goes on. For one that looks itself
+   * whether `dw` is there and then stops in good order, as the Handout's renderer.
+   */
+  goesOn?: boolean
 }
 
 /** What a program left. */
@@ -142,7 +150,9 @@ export function run(
       child.kill('SIGTERM')
       await Promise.race([gone, new Promise((next) => setTimeout(next, KILL_AFTER_MS))])
     }
-    const takeBack = onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt)
+    const takeBack = options.goesOn
+      ? undefined
+      : onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt)
     const finish = (status: number): void => {
       clearTimeout(limit)
       clearInterval(look)

@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { Socket } from "node:net";
 import { constants, homedir, tmpdir } from "node:os";
-import { accessSync, appendFileSync, chmodSync, closeSync, constants as constants$1, copyFileSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { accessSync, appendFileSync, chmodSync, closeSync, constants as constants$1, copyFileSync, existsSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import path from "node:path";
 import { isUtf8 } from "node:buffer";
@@ -86,18 +86,18 @@ function statOf(look) {
 /** The entry at a path itself, a link too. */
 var entryAt = (file) => statOf(() => lstatSync(file, { throwIfNoEntry: false }));
 /** What a path leads to, through links. */
-var targetOf = (file) => statOf(() => statSync(file, { throwIfNoEntry: false }));
+var targetOf$1 = (file) => statOf(() => statSync(file, { throwIfNoEntry: false }));
 /** Whether something is at the path, a link that points nowhere included. */
 function isThere(file) {
 	return entryAt(file) !== void 0;
 }
 /** `[ -f file ]`: a plain file, or a link to one. */
 function isFile(file) {
-	return targetOf(file)?.isFile() ?? false;
+	return targetOf$1(file)?.isFile() ?? false;
 }
 /** `[ -d folder ]`: a folder, or a link to one. */
 function isFolder(folder) {
-	return targetOf(folder)?.isDirectory() ?? false;
+	return targetOf$1(folder)?.isDirectory() ?? false;
 }
 /** `[ -L file ]`. */
 function isLink(file) {
@@ -105,12 +105,12 @@ function isLink(file) {
 }
 /** `[ one -ef other ]`: whether two paths lead to one file or folder, as `Demo` and `demo` do on this disk. */
 function isSamePlace(one, other) {
-	const [a, b] = [targetOf(one), targetOf(other)];
+	const [a, b] = [targetOf$1(one), targetOf$1(other)];
 	return a !== void 0 && b !== void 0 && a.dev === b.dev && a.ino === b.ino;
 }
 /** `cmp -s`: whether two files hold the same bytes; false when one cannot be read. The sizes are compared first. */
 function sameBytes(one, other) {
-	const [a, b] = [targetOf(one), targetOf(other)];
+	const [a, b] = [targetOf$1(one), targetOf$1(other)];
 	if (!a?.isFile() || !b?.isFile() || a.size !== b.size) return false;
 	try {
 		return readFileSync(one).equals(readFileSync(other));
@@ -149,7 +149,7 @@ function plainOrAbsent(file) {
 }
 /** The size of a file in bytes, 0 when there is none. */
 function fileSize(file) {
-	const stat = targetOf(file);
+	const stat = targetOf$1(file);
 	return stat?.isFile() ? stat.size : 0;
 }
 /** When a plain file that is no link was last written, in ms since 1970; undefined for anything else. */
@@ -379,7 +379,7 @@ function run(program, args, options = {}, onExit) {
 			child.kill("SIGTERM");
 			await Promise.race([gone, new Promise((next) => setTimeout(next, KILL_AFTER_MS))]);
 		};
-		const takeBack = onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt);
+		const takeBack = options.goesOn ? void 0 : onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt);
 		const finish = (status) => {
 			clearTimeout(limit);
 			clearInterval(look);
@@ -4469,7 +4469,7 @@ async function earlierBits(dw, file, staged) {
 		return;
 	}
 	const bits = had.mode & 511;
-	const [hadList, nowList] = await Promise.all([listOf$1(dw, file), listOf$1(dw, staged)]);
+	const [hadList, nowList] = await Promise.all([listOf$2(dw, file), listOf$2(dw, staged)]);
 	const link = isLink(file);
 	if (!link && had.gid === now.gid && hadList !== void 0 && hadList === nowList) return {
 		bits,
@@ -4486,7 +4486,7 @@ async function earlierBits(dw, file, staged) {
 * The access control list of a file as `ls` prints it, its own entries and those its folder handed down; '' for none,
 * undefined when it cannot be listed. For a link it is the link's own.
 */
-async function listOf$1(dw, file) {
+async function listOf$2(dw, file) {
 	const { status, stdout } = await dw.run("/bin/ls", ["-leb", file], { stderr: "ignore" });
 	return status === 0 ? stdout.trimEnd().split("\n").slice(1).join("\n") : void 0;
 }
@@ -4555,7 +4555,7 @@ function parseSections(text) {
 	return rows;
 }
 /** The rows of a Record's own sections.tsv; none when it is not there, no plain file or not readable. */
-function readSections(record) {
+function readSections$1(record) {
 	const found = readPlain(path.join(record, "pages/sections.tsv"));
 	return parseSections(found.kind === "read" ? found.bytes.toString("utf8") : "");
 }
@@ -4596,7 +4596,7 @@ function rebuildHandbook(dw, record) {
 	works(() => remove(staged));
 }
 function handbookText(dw, record) {
-	const sections = readSections(record);
+	const sections = readSections$1(record);
 	const parts = [Buffer.from(`# ${path.basename(record)}\n\n解説パネルに表示したページを、読む順にまとめたものです（desktop-walkthrough の記録）。\n`)];
 	for (const { number, file } of recordPages(dw, record)) {
 		parts.push(Buffer.from("\n\n---\n\n"));
@@ -8320,7 +8320,7 @@ function librariesPresent(dw) {
 * @param libraries - Those of a test.
 */
 async function ensureLibraries(dw, options = {}, libraries = LIBRARIES) {
-	const lacks = ({ name, sha256 }) => digestOf$1(libraryFile(dw, name)) !== sha256;
+	const lacks = ({ name, sha256 }) => digestOf$2(libraryFile(dw, name)) !== sha256;
 	if (!libraries.some(lacks)) return;
 	if (!works(() => mkdirSync(path.join(dw.paths.explain, "vendor"), { recursive: true }))) return;
 	const lock = await holdLock(dw, path.join(dw.paths.explain, ".vendor-lock"), { wait: 120 });
@@ -8341,7 +8341,7 @@ async function ensureLibraries(dw, options = {}, libraries = LIBRARIES) {
 				works(() => remove(part));
 				return;
 			}
-			if (digestOf$1(part) === library.sha256 && works(() => replaceLibrary(part, file))) continue;
+			if (digestOf$2(part) === library.sha256 && works(() => replaceLibrary(part, file))) continue;
 			works(() => remove(part, file));
 			dw.err(`dw: note: could not fetch ${library.name} (or its digest changed): pages fall back to plain text or diagram sources\n`);
 		}
@@ -8353,8 +8353,8 @@ function replaceLibrary(part, file) {
 	if (isLink(file)) remove(file);
 	renameSync(part, file);
 }
-/** The SHA-256 of a plain file, undefined for anything else. */
-function digestOf$1(file) {
+/** The SHA-256 of a plain file, undefined for anything else. Called here, and for the copies that dw handout renders with. */
+function digestOf$2(file) {
 	const found = readPlain(file);
 	return found.kind === "read" ? createHash("sha256").update(found.bytes).digest("hex") : void 0;
 }
@@ -8476,7 +8476,7 @@ function rangeText({ from, to }) {
 // src/mark/prepare.ts
 var USAGE$8 = "usage: dw code <file>:<from>[-<to>] --in <w-ID> | dw code <file> --match <text file> --in <w-ID>";
 /** The SHA-256 of a file's bytes, '' when it cannot be read. */
-function digestOf(file) {
+function digestOf$1(file) {
 	let digest = "";
 	works(() => digest = createHash("sha256").update(readFileSync(file)).digest("hex"));
 	return digest;
@@ -8518,7 +8518,7 @@ async function linesToMark(dw, { target, window: id, match: paste }) {
 		pid: window.pid,
 		ide,
 		text: wanted,
-		digest: digestOf(file)
+		digest: digestOf$1(file)
 	};
 }
 /** The one place of a file that a pasted text is. */
@@ -8922,7 +8922,7 @@ async function markLines(dw, lines) {
 		forget();
 	}
 	const [x, y, width, height] = await stillRectangle(dw, lines, editor, read);
-	if (digestOf(lines.file) !== lines.digest) die(`${lines.file} changed while dw code ran: look at it in the IDE (Edit → Undo) before you go on`);
+	if (digestOf$1(lines.file) !== lines.digest) die(`${lines.file} changed while dw code ran: look at it in the IDE (Edit → Undo) before you go on`);
 	return {
 		rect: [
 			x,
@@ -10269,10 +10269,10 @@ function readDiff(file) {
 	if (typeof url !== "string" || typeof owner !== "string" || typeof repo !== "string") return void 0;
 	if (typeof number !== "number" || typeof head !== "string" || typeof pace !== "number") return void 0;
 	const read = {
-		files: listOf(files, diffFileOf),
-		excluded: listOf(excluded, stringOf),
-		steps: listOf(steps, actionOf),
-		shown: listOf(shown, stringOf)
+		files: listOf$1(files, diffFileOf),
+		excluded: listOf$1(excluded, stringOf),
+		steps: listOf$1(steps, actionOf),
+		shown: listOf$1(shown, stringOf)
 	};
 	if (!read.files || !read.excluded || !read.steps || !read.shown) return void 0;
 	return {
@@ -10293,7 +10293,7 @@ function readDiff(file) {
 	};
 }
 /** A list whose every entry READ knows; undefined otherwise. Called for diff.json and for GitHub's answers. */
-function listOf(value, read) {
+function listOf$1(value, read) {
 	if (!Array.isArray(value)) return void 0;
 	const entries = value.map(read);
 	return entries.every((entry) => entry !== void 0) ? entries : void 0;
@@ -10313,7 +10313,7 @@ function diffFileOf(value) {
 }
 function actionOf(value) {
 	const { title, spec, files } = objectOf(value) ?? {};
-	const read = listOf(files, actionFileOf);
+	const read = listOf$1(files, actionFileOf);
 	return typeof title === "string" && typeof spec === "string" && read ? {
 		title,
 		spec,
@@ -10351,7 +10351,7 @@ async function readPullRequest(dw, pr) {
 	const pages = await readApi(dw, "--paginate", "--slurp", `${at}/files?per_page=100`);
 	const head = commitOf(before, "head");
 	const count = objectOf(before)?.["changed_files"];
-	const files = listOf(Array.isArray(pages) ? pages.flat() : void 0, fileOf$1);
+	const files = listOf$1(Array.isArray(pages) ? pages.flat() : void 0, fileOf$1);
 	if (head === void 0 || typeof count !== "number" || !files) die(`dw diff open: GitHub's answer is not a pull request's: ${NOTHING$2}`);
 	const after = await readApi(dw, at);
 	if (head !== commitOf(after, "head") || commitOf(before, "base") !== commitOf(after, "base")) die(`dw diff open: the pull request changed while it was read: run the command again: ${NOTHING$2}`);
@@ -13711,6 +13711,613 @@ async function go(dw, args) {
 	const { status } = await startWalkthrough(dw, plan);
 	return status;
 }
+// src/handout/stop.ts
+/** Ends the export with one line on standard output: the code, and what to do about it. */
+function stopExport(dw, code, what) {
+	dw.out(`handout: ${code} ${what}\n`);
+	throw new Exit(1);
+}
+/** A text without control characters: a record's name, a path or a message that quotes a page goes to the terminal. */
+var printable = (text) => text.replace(/\p{Cc}/gu, "");
+// src/handout/pages.ts
+/**
+* Ends the export when pages/ holds an entry of a page's number that no list holds: a link whose file is gone, a folder.
+*
+* The Handout would be a page short without a word. Said is the number alone: a name comes from the page's title, and
+* nothing of a page is printed before the builder has looked for secrets. Called before a Record is taken for an empty one,
+* and with every list of its pages: such an entry is in neither of the two lists that the export compares.
+*/
+function refuseOddEntry(dw, { name, folder }) {
+	const odd = oddEntry(folder);
+	if (!odd) return;
+	stopExport(dw, "HANDOUT_RECORD", `page ${odd.number} of ${name} is ${odd.what}: put the page's own file in pages/ or remove the entry, then export again`);
+}
+/**
+* Reads every page of the Record and builds it for a Handout: `explain/pages/NNN.html` in the scratch folder of the export.
+* Pages that changed while they were read are read once more; the second time, the export ends.
+*
+* The title, the build and the scan for secrets all come from one read of a page: what is checked is what is shown,
+* however the page changes meanwhile.
+*/
+async function stagePages(dw, record, scratch) {
+	for (const folder of ["source", "explain/pages"]) mkdirSync(path.join(scratch, folder), { recursive: true });
+	writeFileSync(path.join(scratch, "explain/index.json"), EMPTY_INDEX);
+	const readings = 2;
+	for (let reading = 1; reading <= readings; reading++) {
+		const snapshot = await takeSnapshot(dw, record);
+		if (snapshot.kind === "duplicate") {
+			const { number } = snapshot;
+			if (reading === readings) stopExport(dw, "HANDOUT_RECORD", `${record.name} has two files for page ${number} in pages/: keep one, then export again`);
+			dw.err(`handout: two files for page ${number} (a page being rewritten?): reading the pages again\n`);
+			continue;
+		}
+		const staged = buildPages(dw, record, snapshot, scratch);
+		refuseOddEntry(dw, record);
+		if (listingOf(record, recordPages(dw, record.folder)) === snapshot.listing) return staged;
+		if (reading < readings) dw.err("handout: the pages changed while they were read: reading them again\n");
+	}
+	return stopExport(dw, "HANDOUT_RECORD", `the pages of ${record.name} changed while they were read, twice: export again once no page is being written`);
+}
+/** Reads the list, sections.tsv and every page while no `dw` writes them: under the Record's lock, when it can be locked. */
+async function takeSnapshot(dw, record) {
+	const folder = path.join(record.folder, "pages");
+	const canLock = isWritable(folder);
+	const lock = canLock ? await holdLock(dw, path.join(folder, ".dw-lock"), { quiet: true }) : void 0;
+	if (canLock && !lock) stopExport(dw, "HANDOUT_RECORD", `the pages of ${record.name} are being written by another dw: export again in a moment`);
+	try {
+		refuseOddEntry(dw, record);
+		const pages = recordPages(dw, record.folder);
+		const listing = listingOf(record, pages);
+		refuseHiddenPage(dw, record);
+		const sections = readSections(dw, record);
+		const twice = pages.find(({ number }, at) => pages[at + 1]?.number === number);
+		if (twice) return {
+			kind: "duplicate",
+			number: twice.number
+		};
+		return {
+			kind: "whole",
+			pages: pages.map((page) => ({
+				page,
+				bytes: readPage(dw, record, page)
+			})),
+			sections,
+			listing
+		};
+	} finally {
+		lock?.release();
+	}
+}
+/**
+* What the files of a list are right now: each one's inode, size and time to the nanosecond, sections.tsv too.
+*
+* `dw` saves a page as a new file under its name, and an editor's save changes the time: a page saved again differs.
+*/
+function listingOf(record, pages) {
+	return [...pages.map(({ file }) => file), path.join(record.folder, "pages/sections.tsv")].map((file) => {
+		const entry = lstatSync(file, {
+			bigint: true,
+			throwIfNoEntry: false
+		});
+		return entry ? `${file} ${entry.ino} ${entry.size} ${entry.mtimeNs}` : `gone: ${file}`;
+	}).join("\n");
+}
+/**
+* Ends the export for a page that a `dw` was replacing or clearing when it stopped: it has a hidden name that no list
+* reads, and the Handout would be a page short, or without that save.
+*/
+function refuseHiddenPage(dw, record) {
+	const hidden = pageNames(record.folder).find((name) => /^\.[0-9][^]*\.(?:aside|clearing)\./.test(name) && existsSync(path.join(record.folder, "pages", name)));
+	if (hidden === void 0) return;
+	stopExport(dw, "HANDOUT_RECORD", `a page of ${record.name} was being replaced or cleared when a dw stopped (pages/${hidden}): rename it back to pages/NN-title.md or delete it, then export again`);
+}
+/** The index of the Record's sections; none is a Record without sections. One that cannot be read would lose every title. */
+function readSections(dw, record) {
+	const found = readPlain(path.join(record.folder, "pages/sections.tsv"));
+	const refuse = (why) => stopExport(dw, "HANDOUT_RECORD", why);
+	return M(found).with({ kind: "read" }, ({ bytes }) => parseSections(bytes.toString("utf8"))).with({ kind: "absent" }, () => parseSections("")).with({ kind: "notPlain" }, () => refuse(`${record.name}'s pages/sections.tsv is not a plain file: replace it with the file dw wrote, then export again`)).with({ kind: "unreadable" }, () => refuse(`${record.name}'s pages/sections.tsv could not be read (check its permissions): the pages' sections and titles would be lost`)).exhaustive();
+}
+function readPage(dw, record, { number, file }) {
+	if (isLink(file)) stopExport(dw, "HANDOUT_RECORD", `page ${number} of ${record.name} is a symbolic link: put the page's own file in pages/, then export again`);
+	const found = readPlain(file);
+	if (found.kind === "read") return found.bytes;
+	return stopExport(dw, "HANDOUT_RECORD", `page ${number} of ${record.name} could not be read: check its permissions, then export again`);
+}
+function buildPages(dw, record, snapshot, scratch) {
+	const staging = {
+		...dw,
+		paths: {
+			...dw.paths,
+			explain: path.join(scratch, "explain")
+		}
+	};
+	const staged = {
+		pages: [],
+		stacked: [],
+		problems: []
+	};
+	for (const { page, bytes } of snapshot.pages) {
+		const { number: n } = page;
+		if (stackedOver(record.folder, snapshot.sections, n)) {
+			staged.stacked.push(n);
+			continue;
+		}
+		const text = bytes.toString("utf8");
+		const title = recordedTitle({
+			...page,
+			text
+		}, snapshot.sections, "handout");
+		const section = snapshot.sections.get(n)?.section ?? "";
+		const name = String(n).padStart(3, "0");
+		const source = path.join(scratch, "source", `${name}.md`);
+		writeFileSync(source, bytes);
+		const build = buildPage(staging, {
+			number: n,
+			title,
+			section,
+			source,
+			current: n,
+			audience: "handout"
+		});
+		if (build.kind === "htmlNotWritten" || build.kind === "indexNotWritten") stopExport(dw, "HANDOUT_RECORD", `page ${n} of ${record.name} could not be built for the Handout: export again`);
+		staged.problems.push(...build.problems.map((problem) => ({
+			page: n,
+			problem
+		})));
+		const read = filterMarkdown(text, "handout", { keepLines: true });
+		const markdown = read.failed ? text : read.text;
+		staged.pages.push({
+			n,
+			title,
+			section,
+			markdown,
+			built: `pages/${name}.html`
+		});
+	}
+	return staged;
+}
+// src/handout/renderer.ts
+/** swiftc's flags for the renderer. They count in its digest, as the HUD's do (issue 192). */
+var HANDOUT_SWIFTC_FLAGS = [
+	"-O",
+	"-target",
+	"arm64-apple-macos26.0",
+	"-swift-version",
+	"5"
+];
+/** The renderer that dw handout runs, and the digest that says of which sources it is; no digest when one cannot be read. */
+function rendererProgram(dw) {
+	const sources = path.join(dw.paths.plugin, "handout");
+	return {
+		file: path.join(dw.paths.home, "bin/HandoutRenderer"),
+		sources,
+		digest: swiftSourcesDigest(sources, HANDOUT_SWIFTC_FLAGS)
+	};
+}
+/** Where a build of the renderer that failed is explained. */
+var buildLog = (dw) => path.join(dw.paths.home, "handout-build.log");
+/** The log of the last export that ran the renderer. */
+var handoutLog = (dw) => path.join(dw.paths.home, "handout.log");
+/**
+* Copies the renderer of this version's sources to a file, building it first when it is missing or another version's;
+* false when it could not be built or copied (`buildLog` says why), or another export held the build for 120 s.
+*
+* Copied under the lock of the build: an export runs its own copy, never a renderer that another checkout's export put in
+* its place afterwards (issue 212). Called by dw handout.
+*/
+async function copyRenderer(dw, to) {
+	const { home } = dw.paths;
+	for (const folder of ["locks", "bin"]) mkdirSync(path.join(home, folder), { recursive: true });
+	const lock = await holdLock(dw, path.join(home, "locks/handout-build.lock"), {
+		wait: 120,
+		quiet: true
+	});
+	if (!lock) return false;
+	try {
+		const { file, sources, digest } = rendererProgram(dw);
+		if (digest === void 0 || !isBuiltFrom(file, digest)) {
+			dw.err("handout: building the renderer (once, a few seconds)…\n");
+			if ((await buildSwift(dw, file, buildLog(dw), sources, HANDOUT_SWIFTC_FLAGS)).kind !== "built") return false;
+		}
+		if (works(() => copyFileSync(file, to))) return true;
+		const why = `the renderer could not be copied to ${to} for this export\n`;
+		works(() => appendFileSync(buildLog(dw), why));
+		return false;
+	} finally {
+		lock.release();
+	}
+}
+/**
+* Runs the renderer on input.json. It adds its own lines to LOG, where its standard error goes too: what a crash says.
+*
+* A signal that ends `dw` does not end the renderer: it looks whether `dw` is there (`parentPid`), and then takes away what
+* it wrote beside the target and publishes nothing. Killed, it would leave that behind.
+*/
+async function render(dw, program, input, log) {
+	const builder = path.join(dw.paths.plugin, "packages/handout/dist");
+	const words = openSync(log, "a");
+	try {
+		const { status, stdout } = await dw.run(program, [input, builder], {
+			stderr: words,
+			goesOn: true
+		});
+		return {
+			status,
+			result: resultOf(stdout)
+		};
+	} finally {
+		closeSync(words);
+	}
+}
+var listOf = (value) => Array.isArray(value) ? value.map(fieldsOf) : [];
+/** The renderer's line as a typed value; undefined for anything else on its standard output. */
+function resultOf(line) {
+	let result = {};
+	if (!works(() => result = fieldsOf(JSON.parse(line))) || result["v"] !== 1) return void 0;
+	if (result["ok"] !== true) return {
+		ok: false,
+		diagnostics: listOf(result["diagnostics"]).map(({ code, message }) => ({
+			code: textOf(code),
+			message: textOf(message)
+		})),
+		log: textOf(result["log"])
+	};
+	const warnings = listOf(result["warnings"]).map(({ page, message }) => ({
+		page: typeof page === "number" ? page : void 0,
+		message: textOf(message)
+	}));
+	return {
+		ok: true,
+		pages: Number(result["pages"]),
+		diagrams: Number(result["diagrams"]),
+		warnings
+	};
+}
+/**
+* Makes the log of this export the one that `handoutLog` names; false when it cannot be written there.
+*
+* Each export writes a log of its own first, as two may run at the same time. A link there is replaced itself: what it
+* points to is never touched. The user alone can read it, as it quotes the pages.
+*/
+function publishLog(dw, log) {
+	const file = handoutLog(dw);
+	return works(() => {
+		if (isLink(file)) remove(file);
+		if (isFolder(file)) throw new Error(`${file} is a folder`);
+		replaceFile(file, readFileSync(log), 384);
+	});
+}
+/** The target of an export: `--out`, from the folder of the caller, else handout.html in the Record. */
+function targetOf(record, out) {
+	const asked = out ?? path.join(record, "handout.html");
+	const file = asked.startsWith("/") ? asked : `${process.cwd()}/${asked}`;
+	return {
+		file,
+		shown: printable(file)
+	};
+}
+/**
+* Ends the export for a target that can hold no Handout: a folder, a link, a pipe, or a file in a folder that is not there.
+*
+* Called before the locks of the export, so that a wrong path fails at once and leaves no lock file, and again under them:
+* another program may have put something there meanwhile. The renderer looks once more as it writes.
+*/
+function refuseTarget(dw, { file, shown }) {
+	const refuse = (why) => stopExport(dw, "HANDOUT_OUT_EXISTS", why);
+	if (isFolder(file)) refuse(`${shown} is a folder: name a file`);
+	if (!isFolder(path.dirname(file))) refuse(`the folder of ${shown} does not exist: create it, or choose another --out`);
+	if (isLink(file)) refuse(`${shown} is a symbolic link: name the file itself`);
+	if (isThere(file) && !isFile(file)) refuse(`${shown} is not a regular file: it was left as it is; choose another --out`);
+}
+/**
+* Ends the export when the target holds a file that is no Handout: such a file is never replaced.
+*
+* A Handout is a file that begins as one. The text of its marker somewhere else, in a page or a form, makes none. The file
+* is opened once, no link followed and no pipe waited for, and what is open is judged.
+*/
+function refuseForeignFile(dw, { file, shown }) {
+	if (!isThere(file) || firstBytes(file, 99) === "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"dw-handout\" content=\"1\">") return;
+	stopExport(dw, "HANDOUT_OUT_EXISTS", `${shown} holds a file that is not a Handout: it was left as it is; choose another --out`);
+}
+function firstBytes(file, length) {
+	let opened;
+	try {
+		opened = openSync(file, constants$1.O_RDONLY | constants$1.O_NONBLOCK | constants$1.O_NOFOLLOW);
+	} catch {
+		return;
+	}
+	try {
+		if (!fstatSync(opened).isFile()) return void 0;
+		const bytes = Buffer.alloc(length);
+		return bytes.toString("latin1", 0, readSync(opened, bytes, 0, length, 0));
+	} catch {
+		return;
+	} finally {
+		closeSync(opened);
+	}
+}
+/**
+* The lock file of an export for a Record or a target: two exports that write one file wait for each other, whatever path
+* leads there (`/tmp` and `/private/tmp`, a link to its folder). A link at the end of the path is not followed.
+*/
+function exportLock(dw, kind, file) {
+	const key = createHash("sha256").update(physicalPath(file)).digest("hex");
+	return path.join(dw.paths.home, "locks", `handout-${kind}-${key}.lock`);
+}
+function physicalPath(file) {
+	try {
+		if (isFolder(file) && !isLink(file)) return realpathSync(file);
+		return path.join(realpathSync(path.dirname(file)), path.basename(file));
+	} catch {
+		return file;
+	}
+}
+/** The largest Handout that is read for its digest: `digestLimitBytes` in handout/main.swift. */
+var DIGEST_LIMIT_BYTES = 512n * 1024n * 1024n;
+/**
+* Notes what the target holds before the pages are built and rendered: the renderer then keeps an edit made during the
+* export beside the new Handout, and does not write over it.
+*
+* Without a digest (a file too large, or one that changed while it was read) the renderer keeps the earlier Handout too.
+*/
+function snapshotOf(file) {
+	if (!isThere(file)) return { existed: false };
+	const before = entryOf(file);
+	if (!before) return {
+		existed: true,
+		digest: null
+	};
+	return {
+		existed: true,
+		dev: String(before.dev),
+		ino: String(before.ino),
+		size: String(before.size),
+		mtimeSec: String(before.mtimeNs / 1000000000n),
+		mtimeNsec: String(before.mtimeNs % 1000000000n).padStart(9, "0"),
+		digest: digestOf(file, before)
+	};
+}
+/** A save, and a file moved away and back, change the time of the entry (ctime): what was read is then not what is there. */
+function digestOf(file, before) {
+	if (before.size > DIGEST_LIMIT_BYTES) return null;
+	const found = readPlain(file);
+	const after = entryOf(file);
+	if (found.kind !== "read" || !after || BigInt(found.bytes.length) !== before.size) return null;
+	return [
+		"dev",
+		"ino",
+		"size",
+		"mtimeNs",
+		"ctimeNs"
+	].every((field) => before[field] === after[field]) ? createHash("sha256").update(found.bytes).digest("hex") : null;
+}
+function entryOf(file) {
+	try {
+		return lstatSync(file, {
+			bigint: true,
+			throwIfNoEntry: false
+		});
+	} catch {
+		return;
+	}
+}
+// src/handout/command.ts
+/** The renderer's time limit for one page. packages/handout/src/constants.ts has both; scripts/check compares them. */
+var HANDOUT_PAGE_LIMIT_MS = 3e4;
+/** The renderer's time limit for the whole export. */
+var HANDOUT_RUN_LIMIT_MS = 6e5;
+/**
+* `dw handout [<record>] [--out <path>]`: writes the pages of a Record as one HTML file to share, in the order and with
+* the look of the Explainer.
+*
+* Why it exists: a colleague who did not watch the walkthrough reads its pages in any browser, checked for secrets,
+* pictures that are missing and diagrams that did not draw. The way: the Record's pages, each built for a Handout in a
+* scratch folder (`stagePages`); input.json; the renderer (handout/main.swift) with the builder (packages/handout), which
+* checks and publishes the file; its result as lines for the agent. Whatever stops an export has one line with a code
+* (references/handout.md) and leaves the target as it was. Called by the agent.
+*
+* @param libraries - Those of a test.
+*/
+async function handout(dw, args, libraries = LIBRARIES) {
+	const { name, out } = readArguments(args);
+	const record = exportedRecord(dw, name);
+	if (isLink(path.join(record.folder, "pages"))) stopExport(dw, "HANDOUT_RECORD", `${record.name}'s pages/ is a symbolic link: put the Record's own pages folder in its place, then export again`);
+	const target = targetOf(record.folder, out);
+	dw.out(`${printable(`handout: record ${record.name} (${record.folder})`)}\n`);
+	refuseTarget(dw, target);
+	const locks = await lockExport(dw, record, target);
+	try {
+		refuseTarget(dw, target);
+		refuseForeignFile(dw, target);
+		const targetSnapshot = snapshotOf(target.file);
+		refuseUnlistedPages(dw, record);
+		await ensureLibraries({
+			...dw,
+			err: () => {}
+		}, {}, libraries);
+		return await inScratchFolder(dw, async (scratch) => {
+			copyLibraries(dw, scratch, libraries);
+			const staged = await stagePages(dw, record, scratch);
+			refuseMarkerErrors(dw, staged);
+			const result = await runRenderer(dw, scratch, {
+				v: 1,
+				record: {
+					name: record.name,
+					dir: record.folder
+				},
+				explainDir: path.join(scratch, "explain"),
+				template: path.join(dw.paths.plugin, "explainer/page.html"),
+				out: target.file,
+				log: path.join(scratch, "handout.log"),
+				limits: {
+					pageMs: pageLimitMs(dw),
+					runMs: HANDOUT_RUN_LIMIT_MS
+				},
+				parentPid: process.pid,
+				targetSnapshot,
+				pages: staged.pages
+			});
+			sayWritten(dw, record, target, staged, result);
+			return 0;
+		});
+	} finally {
+		for (const lock of locks) lock.release();
+	}
+}
+function readArguments(args) {
+	const asked = {
+		name: "",
+		out: void 0
+	};
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		if (word === "--out") asked.out = args[++at] || die("--out needs a path");
+		else if (word.startsWith("-")) die("usage: dw handout [<record>] [--out <path>]");
+		else asked.name = word;
+	}
+	return asked;
+}
+function exportedRecord(dw, name) {
+	if (name === "") {
+		const folder = defaultRecord(dw) ?? die("there is no record to export yet (dw records lists them)");
+		return {
+			name: path.basename(folder),
+			folder
+		};
+	}
+	if (name.includes("/") || name.startsWith(".")) die("a record name is a plain folder name (dw records lists them)");
+	const folder = path.join(dw.paths.records, name);
+	if (!isFile(path.join(folder, "journal.md"))) die(`no such record: ${folder} (dw records lists them)`);
+	return {
+		name,
+		folder
+	};
+}
+/**
+* The Record that is exported when none is named: the one of the walkthrough that runs, else the last one that was
+* started, resumed or named, else the one whose journal changed last (Records from before that pointer).
+*/
+function defaultRecord(dw) {
+	const running = recordDir(dw);
+	if (running !== void 0) return running;
+	const last = readBody(path.join(dw.paths.home, "last_record"));
+	if (last !== "" && isFolder(last)) return last;
+	let names = [];
+	works(() => names = readdirSync(dw.paths.records));
+	let newest;
+	for (const name of names.toSorted()) {
+		const folder = path.join(dw.paths.records, name);
+		const journal = path.join(folder, "journal.md");
+		if (name.startsWith(".") || !isFile(journal)) continue;
+		const at = statSync(journal).mtimeMs;
+		if (!newest || at > newest.at) newest = {
+			folder,
+			at
+		};
+	}
+	return newest?.folder;
+}
+/**
+* One export at a time for a Record and for a target: always the Record's lock first, so two exports never wait for each
+* other in a circle.
+*/
+async function lockExport(dw, record, target) {
+	mkdirSync(path.join(dw.paths.home, "locks"), { recursive: true });
+	const options = {
+		wait: 120,
+		quiet: true
+	};
+	const ofRecord = await holdLock(dw, exportLock(dw, "record", record.folder), options);
+	if (!ofRecord) stopExport(dw, "HANDOUT_RECORD", `another export of ${record.name} is already running: export again in a moment`);
+	const ofTarget = await holdLock(dw, exportLock(dw, "target", target.file), options);
+	if (!ofTarget) {
+		ofRecord.release();
+		stopExport(dw, "HANDOUT_OUT_EXISTS", `another export is already writing ${target.shown}: export again in a moment`);
+	}
+	return [ofTarget, ofRecord];
+}
+/** Ends the export for a page that no list holds, and for a Record without a page, in this order: one can hide the other. */
+function refuseUnlistedPages(dw, record) {
+	if (pageNames(record.folder).some((name) => /^[0-9][^]*-[^]*\.md$/.test(name) && name.includes("\n"))) stopExport(dw, "HANDOUT_RECORD", `a page file of ${record.name} has a line break in its name: rename it (pages/NN-title.md), then export again`);
+	refuseOddEntry(dw, record);
+	if (recordPages(dw, record.folder).length > 0) return;
+	stopExport(dw, "HANDOUT_EMPTY", `${record.name} has no pages: pages shown with dw explain while it records end up here`);
+}
+/** Runs WORK with a scratch folder, which goes however the call ends: it holds copies of the pages. */
+async function inScratchFolder(dw, work) {
+	let folder = "";
+	if (!works(() => folder = mkdtempSync(path.join(dw.env["TMPDIR"] || tmpdir(), "dw-handout.")))) stopExport(dw, "HANDOUT_RENDERER", "no scratch folder could be made (mktemp -d failed: is the disk full?): nothing was read or written");
+	const cleanUp = () => {
+		const log = path.join(folder, "handout.log");
+		if (isFile(log)) publishLog(dw, log);
+		works(() => rmSync(folder, {
+			recursive: true,
+			force: true
+		}));
+	};
+	const forget = dw.onExit(cleanUp);
+	try {
+		return await work(folder);
+	} finally {
+		cleanUp();
+		forget();
+	}
+}
+/**
+* Copies the libraries that draw the pages into the scratch folder: WebKit loads no script through a link that leads out of
+* the folder it may read. The digest is taken of the copy, which is what the renderer loads.
+*/
+function copyLibraries(dw, scratch, libraries) {
+	mkdirSync(path.join(scratch, "explain/vendor"), { recursive: true });
+	for (const { name, url, sha256 } of libraries) {
+		const copy = path.join(scratch, "explain/vendor", name);
+		works(() => copyFileSync(path.join(dw.paths.explain, "vendor", name), copy));
+		if (digestOf$2(copy) === sha256) continue;
+		stopExport(dw, "HANDOUT_VENDOR", `${name} is missing or not the version dw expects (from ${url}): check the network, then run dw doctor`);
+	}
+}
+/** Says every marker error of every page at once. A page is named by its number: its file name is made from its title. */
+function refuseMarkerErrors(dw, { problems }) {
+	const errors = problems.filter(({ problem }) => problem.kind === "error");
+	if (errors.length === 0) return;
+	for (const { page, problem } of errors) dw.out(`handout: HANDOUT_MARKER page ${page}:${problem.line}: ${problem.text}\n`);
+	throw new Exit(1);
+}
+/**
+* The time limit of one page. `DW_HANDOUT_PAGE_LIMIT_MS` stands over it for the checks, which render several at a time;
+* anything but a whole number from 1 with nine digits at most is no limit.
+*/
+function pageLimitMs(dw) {
+	const asked = dw.env["DW_HANDOUT_PAGE_LIMIT_MS"] ?? "";
+	return /^[0-9]{1,9}$/.test(asked) && Number(asked) > 0 ? Number(asked) : HANDOUT_PAGE_LIMIT_MS;
+}
+/** Hands the renderer its input and gives what it published. Ends the export, with its reasons said, when it did not. */
+async function runRenderer(dw, scratch, input) {
+	const file = path.join(scratch, "input.json");
+	writeFileSync(file, JSON.stringify(input));
+	const program = path.join(scratch, "HandoutRenderer");
+	if (!await copyRenderer(dw, program)) stopExport(dw, "HANDOUT_RENDERER", `the renderer could not be built or copied: see ${buildLog(dw)} (dw doctor checks swiftc)`);
+	dw.err(`handout: checking and rendering ${input.pages.length} page(s)…\n`);
+	const { status, result } = await render(dw, program, file, input.log);
+	const isPublished = publishLog(dw, input.log);
+	if (isPublished) works(() => rmSync(input.log));
+	if (!result) stopExport(dw, "HANDOUT_RENDERER", `the renderer ended without a result (exit ${status}): see ${handoutLog(dw)}`);
+	if (result.ok) return result;
+	for (const { code, message } of result.diagnostics) dw.out(`${printable(`handout: ${code} ${message}`)}\n`);
+	if (result.diagnostics.some(({ code }) => code === "HANDOUT_RENDERER")) dw.out(`  log: ${isPublished ? handoutLog(dw) : result.log}\n`);
+	throw new Exit(1);
+}
+/** Says what was written, with every warning, and writes the journal's line. The Handout is there by now: nothing fails. */
+function sayWritten(dw, record, { shown }, staged, result) {
+	const warnings = [...staged.problems.map(({ page, problem: { line, text } }) => `page ${page}:${line}: HUD wording in text a Handout shows: 「${text}」`), ...result.warnings.map(({ page, message }) => printable(page === void 0 ? message : `page ${page}: ${message}`))];
+	const journal = path.join(record.folder, "journal.md");
+	const line = `- ${clockTime(dw.now())} 📤 Handout → ${shown}\n`;
+	if (!(isFile(journal) && plainOrAbsent(journal) && works(() => appendFileSync(journal, line)))) warnings.push(`${journal} could not be written: the export is not in the journal`);
+	if (staged.stacked.length > 0) dw.out(`handout: left out, as each explains a selection of another page: page ${staged.stacked.join(", ")} (dw explain <its Markdown> makes it a page of its own)\n`);
+	const { pages, diagrams } = result;
+	dw.out(`handout: written ${shown} (${pages} pages, ${diagrams} diagrams, ${warnings.length} warnings)\n`);
+	for (const warning of warnings) dw.out(`  warning: ${warning}\n`);
+}
 // src/mark/command.ts
 /**
 * `dw code <file>:<from>[-<to>] --in <w-ID>`, or `<file> --match <text file> --in <w-ID>`: opens the file in that window
@@ -15008,6 +15615,10 @@ var COMMANDS = {
 	gate: {
 		run: gateCommand,
 		demonstration: ends
+	},
+	handout: {
+		run: handout,
+		access: reads
 	},
 	keycast: { run: keycastCommand },
 	layout: {

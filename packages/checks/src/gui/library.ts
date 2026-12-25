@@ -18,8 +18,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 import { HUD_SWIFTC_FLAGS, swiftSourcesDigest } from '../../../dw/src/hud/sources.ts'
 import { errorCode } from '../../../dw/src/os/files.ts'
-import { run } from '../../../dw/src/os/run.ts'
 import { ROOT } from '../lib/root.ts'
+import { run } from '../lib/run.ts'
+import { cleaningUp, unlessEnded } from '../lib/signals.ts'
 
 /** What `buildHudProgram` builds: the program of a GUI check (hud-tests/<name>), or StatusHUD, the HUD as dw builds it. */
 export const PROGRAMS = [
@@ -71,7 +72,15 @@ class Stopped extends Error {}
  */
 export async function buildHudProgram(build: HudBuild): Promise<boolean> {
   const kept = process.env['HUD_LIBRARY']
-  const store = kept || mkdtempSync(path.join(tmpdir(), 'tmp.'))
+  if (kept) return buildInto(kept, build)
+  const store = mkdtempSync(path.join(tmpdir(), 'tmp.'))
+  return cleaningUp(
+    () => rmSync(store, { recursive: true, force: true }),
+    () => buildInto(store, build),
+  )
+}
+
+async function buildInto(store: string, build: HudBuild): Promise<boolean> {
   try {
     const built = await makeProgram(build, store)
     if (build.program !== undefined) copyFileSync(path.join(built, 'program'), build.program)
@@ -80,8 +89,6 @@ export async function buildHudProgram(build: HudBuild): Promise<boolean> {
     if (!(error instanceof Error)) throw error
     if (error.message !== '') build.say(`hud-library: ${error.message}\n`)
     return false
-  } finally {
-    if (!kept) rmSync(store, { recursive: true, force: true })
   }
 }
 
@@ -211,7 +218,7 @@ async function takeLock(file: string): Promise<number> {
       return openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | O_EXLOCK, 0o666)
     } catch (error) {
       if (errorCode(error) !== 'EAGAIN') throw new Stopped(`the lock ${file} could not be taken`)
-      await sleep(50)
+      await unlessEnded(() => sleep(50))
     }
   }
 }

@@ -1,5 +1,5 @@
 /** What the checks read out of packages/dw, whose commands are in TypeScript. */
-import { filesUnder, isTest, type Line, lineAt, linesOf, readIn } from '../lib/files.ts'
+import { filesUnder, isTest, type Line, lineAt, linesOf, textOf } from '../lib/files.ts'
 import type { DwSource, HandoutContract, StatusLines } from './dwSources.ts'
 import { codeLines } from './source.ts'
 
@@ -19,7 +19,7 @@ export const dwInTypeScript: DwSource = {
 function sources(root: string): { file: string; code: string }[] {
   return filesUnder(root, FOLDER, (file) => file.endsWith('.ts') && !isTest(file))
     .filter((file) => !file.startsWith(`${FOLDER}/testing/`))
-    .map((file) => ({ file, code: codeLines(readIn(root, file) ?? '').join('\n') }))
+    .map((file) => ({ file, code: codeLines(textOf(root, file)).join('\n') }))
 }
 
 function linesOfCode(root: string): Line[] {

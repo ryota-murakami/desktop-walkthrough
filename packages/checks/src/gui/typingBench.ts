@@ -7,6 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 import { readBody, readText } from '../../../dw/src/os/files.ts'
 import { statusOf } from '../../../dw/src/os/run.ts'
+import { ROOT } from '../lib/root.ts'
+import { unlessEnded } from '../lib/signals.ts'
 import { buildHudProgram } from './library.ts'
 import { heldBy, type GuiLock } from './lock.ts'
 import { print, writeAll } from './print.ts'
@@ -68,16 +70,13 @@ export class TypingBench {
   readonly #work = mkdtempSync(path.join(tmpdir(), 'tmp.'))
   readonly #program = path.join(this.#work, 'hud-typing-bench')
   #load: ChildProcess | undefined
+  /** Where the run that is on leaves the id of the user's input source, until it has put it back. */
+  #inputSource = ''
   #count = 0
 
   constructor(bench: Bench, lock: GuiLock) {
     this.#bench = bench
     this.#lock = lock
-    // A bench that is ended leaves no load and no folder
-    process.on('exit', () => this.end())
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-      process.on(signal, () => process.exit(statusOf(null, signal)))
-    }
   }
 
   /** The HUD of the tree as a library, and the bench against it. False, with the compiler's errors said, when it fails. */
@@ -90,10 +89,18 @@ export class TypingBench {
     return false
   }
 
-  /** Ends the load and takes the scratch folders away, unless they are to stay. */
+  /** Ends the load and takes the scratch folders away, unless they are to stay. Also what a signal does to a run. */
   end(): void {
     this.#load?.kill()
+    this.#putInputSourceBack()
     if (!this.#bench.keep) rmSync(this.#work, { recursive: true, force: true })
+  }
+
+  /** A run that ended before it could put the input source back left its id. */
+  #putInputSourceBack(): void {
+    const source = this.#inputSource === '' ? '' : readBody(this.#inputSource)
+    if (source !== '') spawnSync(this.#program, ['--select-input', source], { stdio: 'inherit' })
+    this.#inputSource = ''
   }
 
   /** Measures the rows of the bench, idle and busy. Gives the status of the last one that failed, or 0. */
@@ -163,19 +170,18 @@ export class TypingBench {
       // The load of a Mac that many apps keep busy (runLoad in the program), up before the HUD starts
       const streams = heldBy(this.#lock, 'ignore', 'ignore')
       this.#load = spawn(this.#program, ['--load-only', String(busy)], { stdio: streams })
-      await sleep(1000)
+      await unlessEnded(() => sleep(1000))
     }
     const { DW_CLAUDE_WINDOW: _window, DW_OWNER_PID: _owner, ...env } = process.env
     const asked = Object.entries({ box, keys, updates, rows, shape, typing, label })
+    this.#inputSource = at('input-source')
     const said = await this.#output(
       [scratch, ...asked.flatMap(([option, value]) => [`--${option}`, String(value)])],
       { ...env, HUD_TYPING_BENCH_RUN: run },
       at('bench.log'),
     )
     print(said.line)
-    // A run that ended before it could put the input source back left its id here
-    const source = readBody(at('input-source'))
-    if (source !== '') spawnSync(this.#program, ['--select-input', source], { stdio: 'inherit' })
+    this.#putInputSourceBack()
     // The run's own notes (the HUD's windows as the window server counts them) follow its row when asked for
     if (notes) {
       for (const note of (readText(at('bench.log')) ?? '').split('\n').slice(0, -1)) print(`    ${note}`)
@@ -195,8 +201,9 @@ export class TypingBench {
 
   /** Runs the program and gives its status and what it printed; what it says on standard error goes into LOG. */
   #output(args: string[], env: NodeJS.ProcessEnv, log: string): Promise<{ status: number; line: string }> {
-    return new Promise((resolve) => {
-      const child = spawn(this.#program, args, { env, stdio: heldBy(this.#lock, 'pipe', 'pipe') })
+    const start = (resolve: (said: { status: number; line: string }) => void): void => {
+      const stdio = heldBy(this.#lock, 'pipe', 'pipe')
+      const child = spawn(this.#program, args, { cwd: ROOT, env, stdio })
       let line = ''
       let errors = ''
       child.stdout?.setEncoding('utf8').on('data', (text: string) => (line += text))
@@ -209,7 +216,8 @@ export class TypingBench {
         writeFileSync(log, errors)
         resolve({ status: statusOf(code, signal), line: line.trimEnd() })
       })
-    })
+    }
+    return unlessEnded(() => new Promise(start))
   }
 }
 

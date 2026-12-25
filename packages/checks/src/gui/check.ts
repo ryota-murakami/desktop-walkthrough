@@ -5,6 +5,8 @@ import path from 'node:path'
 
 import { firstLine, isProgram } from '../../../dw/src/os/files.ts'
 import { isAlive } from '../../../dw/src/os/process.ts'
+import { ROOT } from '../lib/root.ts'
+import { onSignal } from '../lib/signals.ts'
 import { becomeProgram } from './become.ts'
 import { Ended } from './ending.ts'
 import { buildHudProgram, type ProgramName } from './library.ts'
@@ -135,7 +137,9 @@ export class GuiCheck {
   scratchFolder(): string {
     try {
       // The name mktemp gives: a job of CI looks for the logs there
-      return mkdtempSync(path.join(tmpdir(), 'tmp.'))
+      const scratch = mkdtempSync(path.join(tmpdir(), 'tmp.'))
+      onSignal(() => rmSync(scratch, { recursive: true, force: true }))
+      return scratch
     } catch {
       return this.setupFailed('S2 build: no scratch folder could be made, expected mktemp -d to give one')
     }
@@ -168,7 +172,8 @@ export class GuiCheck {
    *
    * The folder is always the first argument: without one the HUD would fall back to the real state folder. A marker for
    * this run alone lies in it: the program refuses any folder that does not hold it, and uses it up. The owner and the
-   * chat window of a live walkthrough are not handed on.
+   * chat window of a live walkthrough are not handed on. It runs in the repository, wherever the check was called from: it
+   * reads files of the tree by relative paths.
    *
    * @param run - The name of the variable that tells the program this run's marker.
    */
@@ -180,6 +185,7 @@ export class GuiCheck {
     const marker = `${this.started}-${process.pid}-${Math.floor(Math.random() * 32768)}`
     writeFileSync(path.join(scratch, `.${this.name}`), `${marker}\n`)
     const { DW_CLAUDE_WINDOW: _window, DW_OWNER_PID: _owner, ...env } = process.env
+    process.chdir(ROOT)
     becomeProgram(lock, path.join(scratch, this.name), [scratch, ...options.flags], {
       env: { ...env, HUD_CHECK_STARTED: String(this.started), [options.run]: marker, ...options.env },
       errors: path.join(scratch, options.log),
