@@ -27,7 +27,7 @@ export interface ProgramStep extends Named {
   after?: readonly string[]
   /** The lines of its output to print; all when left out. */
   print?: RegExp
-  /** The program could look or not: the statuses with which it says that it could not. Neither a failure nor a pass. */
+  /** The statuses with which the program says that it could not look: neither a failure nor a pass. */
   couldNotLook?: { statuses: readonly number[]; program: string }
 }
 
