@@ -114,10 +114,16 @@ async function runTests(vitest: string, args: readonly string[]): Promise<number
     env: { ...process.env, TMPDIR: `${folder}/`, DW_STRICT: '1' },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
+  let isClean = false
+  // Ctrl-C reaches vitest too: its end and the signal can come in either order
+  const cleanUpOnce = (): void => {
+    if (!isClean) cleanUp(folder)
+    isClean = true
+  }
   let ending: Promise<never> | undefined
   const endedBy = async (signal: NodeJS.Signals): Promise<never> => {
     await endTrees(child.pid === undefined ? [] : [child.pid])
-    cleanUp(folder)
+    cleanUpOnce()
     process.exit(128 + constants.signals[signal])
   }
   // A second Ctrl-C leaves the clean-up alone
@@ -129,7 +135,7 @@ async function runTests(vitest: string, args: readonly string[]): Promise<number
     child.on('close', (code, signal) => resolve(code ?? 128 + (signal ? constants.signals[signal] : 0)))
   })
   if (ending) return ending
-  cleanUp(folder)
+  cleanUpOnce()
   // in-aqua's own 2: the session went between the look at it and the start
   return status === 2 ? 3 : status
 }
