@@ -1368,8 +1368,8 @@ function demonstrationShown(dw) {
 function isYoung(dw, file, limit) {
 	const written = writtenAt(file);
 	if (written === void 0) return false;
-	const age = Math.round(dw.now() - written);
-	return age >= 0 && age <= limit;
+	const age = dw.now() - written;
+	return age > -50 && age <= limit;
 }
 /** Whether ask.json is there and names the card. Called by the wait of a card and by what takes one away. */
 function askNames(dw, card) {
