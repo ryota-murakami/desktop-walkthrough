@@ -1,5 +1,7 @@
 import path from 'node:path'
 
+import { act } from './act/command.ts'
+import { ask, waitUser } from './ask/command.ts'
 import { debug, debugAccess, debugDemonstration } from './debug/command.ts'
 import { pause } from './debug/pause.ts'
 import { diff } from './diff/command.ts'
@@ -47,14 +49,19 @@ export interface Command {
 }
 
 const reads = (): Access => 'reads'
-const ends = (): Access => 'ends'
+const endsWalkthrough = (): Access => 'ends'
 const acts = (): DemonstrationNeed => 'acts'
+const ends = (): DemonstrationNeed => 'ends'
 
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 export const COMMANDS: Record<string, Command> = {
+  // It ends the demonstration before itself, once it has looked that the screen can come
+  act: { run: act },
   ad: { run: ad, demonstration: adDemonstration },
   build: { run: build },
-  clear: { run: clear, access: ends, demonstration: clearNeeds },
+  clear: { run: clear, access: endsWalkthrough, demonstration: clearNeeds },
+  // A wait for the user hands the Mac back
+  ask: { run: ask, demonstration: ends },
   'click-xy': { run: clickXy, demonstration: acts },
   code: { run: code, demonstration: () => 'acts' },
   debug: { run: debug, access: debugAccess, demonstration: debugDemonstration },
@@ -68,7 +75,7 @@ export const COMMANDS: Record<string, Command> = {
   },
   doctor: { run: doctor, access: reads },
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
-  end: { run: end, access: ends, demonstration: endNeeds },
+  end: { run: end, access: endsWalkthrough, demonstration: endNeeds },
   'focus-chat': { run: focusChat, demonstration: acts },
   front: { run: front, demonstration: acts },
   explain: {
@@ -76,7 +83,7 @@ export const COMMANDS: Record<string, Command> = {
     access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
   },
   go: { run: go },
-  gate: { run: gateCommand, demonstration: () => 'ends' },
+  gate: { run: gateCommand, demonstration: ends },
   keycast: { run: keycastCommand },
   layout: { run: layout, demonstration: acts },
   press: { run: press, demonstration: acts },
@@ -98,6 +105,7 @@ export const COMMANDS: Record<string, Command> = {
   step: { run: step },
   term: { run: term, demonstration: termDemonstration },
   timing: { run: timing, access: reads },
+  'wait-user': { run: waitUser, demonstration: ends },
   windows: { run: windows, access: reads },
 }
 

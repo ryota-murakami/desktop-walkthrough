@@ -17,6 +17,12 @@ export interface PreparedWait {
   inbox: number
 }
 
+/** The status of a wait whose card, walkthrough or session was replaced, and of its step. */
+export const SUPERSEDED = 77
+
+/** Why a prepared step gives way. */
+export type GivesWay = 75 | 76 | 130 | typeof SUPERSEDED
+
 /**
  * Whether the waiter may still run its prepared step: 0, or the status that says why not.
  *
@@ -28,7 +34,7 @@ export interface PreparedWait {
  *
  * @param waiting - The card is still open: a draft in the HUD then ends nothing until the press.
  */
-export function preparedStepStatus(dw: Dw, wait: PreparedWait, waiting = false): 0 | 75 | 76 | 77 | 130 {
+export function preparedStepStatus(dw: Dw, wait: PreparedWait, waiting = false): 0 | GivesWay {
   const { bridge, home } = dw.paths
   const owner = firstLine(path.join(home, 'ask-waiter'))
   const [waiter = '', card = ''] = splitOnce(owner)
@@ -39,7 +45,7 @@ export function preparedStepStatus(dw: Dw, wait: PreparedWait, waiting = false):
     !isAlive(waiter) ||
     holdsAnotherCard(dw, card)
   ) {
-    return 77
+    return SUPERSEDED
   }
   if (stopOn(dw)) return 130
   const typing = hudAlive(dw) && isFile(path.join(home, 'typing'))

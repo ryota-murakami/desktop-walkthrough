@@ -7,7 +7,7 @@ import { screenSeen } from './seen.ts'
 import { act, ask, EDITOR, FILM, pretendMac, SHOP, type PretendMac, type PretendWindow } from './standIns.ts'
 import { changedTitles } from './titles.ts'
 
-// These start the whole dw act: the bash one until `act` stands in COMMANDS, and the TypeScript one from then on
+// These start the whole dw act, card included
 
 /** The windows on the desktop the user sees, front to back: `w-1 0,60 864x1040`. */
 const inView = ({ windows }: PretendMac): string[] =>

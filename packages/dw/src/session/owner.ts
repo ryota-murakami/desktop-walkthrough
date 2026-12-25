@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { Exit } from '../exit.ts'
-import { firstLine, isFile, writes } from '../os/files.ts'
+import { firstLine, isFile, readText, writes } from '../os/files.ts'
 import { holdLock } from '../os/lock.ts'
 import { isAlive } from '../os/process.ts'
 
@@ -16,9 +16,10 @@ import { isAlive } from '../os/process.ts'
  * prepared step, and by dw end once it holds bridge.lock (issue 185).
  */
 export function ownerOfAnother(dw: Dw): string | undefined {
-  const file = path.join(dw.paths.bridge, 'owner')
-  if (!isFile(file)) return undefined
-  const owner = firstLine(file)
+  // One read decides: a dw end can take the file away at any moment, and nobody owns the walkthrough then
+  const text = readText(path.join(dw.paths.bridge, 'owner'))
+  if (text === undefined) return undefined
+  const owner = text.split('\n', 1)[0]!.replace(/\r$/, '')
   return owner === dw.session ? undefined : owner
 }
 

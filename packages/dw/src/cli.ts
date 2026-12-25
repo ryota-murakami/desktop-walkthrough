@@ -1,3 +1,4 @@
+import { WATCHER, watchStep } from './ask/watcher.ts'
 import { runCall } from './call.ts'
 import { createDw } from './dw.ts'
 import { works } from './os/files.ts'
@@ -33,4 +34,8 @@ function backToCaller(): Record<string, string | undefined> {
   return env
 }
 
-process.exit(await runCall(createDw(backToCaller()), process.argv.slice(2)))
+const [first, ...rest] = process.argv.slice(2)
+// The watcher is no call of dw: it hears no signal, and writes nothing into the walkthrough
+process.exit(
+  await (first === WATCHER ? watchStep(rest) : runCall(createDw(backToCaller()), process.argv.slice(2))),
+)
