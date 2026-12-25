@@ -7,11 +7,13 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -21,6 +23,7 @@ import path from 'node:path'
 import { inject, onTestFinished } from 'vitest'
 
 import { createDw, type Dw } from '../dw.ts'
+import { hudProgram } from '../hud/program.ts'
 import { statusOf } from '../os/run.ts'
 import { StandInHud } from './hud.ts'
 
@@ -155,6 +158,63 @@ export class Scratch {
     const log = path.join(this.folder, `calls-${name}`)
     writeFileSync(file, `#!/bin/bash\n{ printf '%s\\037' "$@"; printf '\\036'; } >> '${log}'\n${body}\n`)
     chmodSync(file, 0o755)
+  }
+
+  /**
+   * Gives `dw` a plugin folder of its own: this one's, by links, but for the files given. A folder of FILES holds them
+   * alone. Gives the folder.
+   *
+   * @param files - Texts by their paths in the plugin, such as `hud/HUD.swift`.
+   */
+  pluginWith(files: Record<string, string>, name = 'plugin'): string {
+    const folder = path.join(this.folder, name)
+    const own = new Set(Object.keys(files).map((file) => path.dirname(file)))
+    const link = (at: string): void => {
+      mkdirSync(path.join(folder, at), { recursive: true })
+      for (const entry of readdirSync(path.join(this.plugin, at))) {
+        const place = path.join(at, entry)
+        const holdsOwn = [...own].some((one) => one === place || one.startsWith(`${place}/`))
+        if (!holdsOwn) symlinkSync(path.join(this.plugin, place), path.join(folder, place))
+        else if (!own.has(place)) link(place)
+      }
+    }
+    link('.')
+    for (const [file, text] of Object.entries(files)) this.writeAt(path.join(folder, file), text)
+    this.env['DW_SKILL_DIR'] = folder
+    return folder
+  }
+
+  /**
+   * Puts a stand-in for the HUD's program where `dw` keeps the HUD of the plugin's sources, with its digest: `dw` takes it
+   * and builds nothing. It writes the files a HUD writes as it starts and ends when the quit file or its folder goes.
+   *
+   * @param body - Shell text it runs first: the windowless modes, for one. The arguments are in "$@".
+   */
+  placeHud(body = ''): string {
+    const { dw } = this.call()
+    const { file, digest } = hudProgram(dw)!
+    this.writeAt(
+      file,
+      `#!/bin/bash
+echo "$*" >> '${path.join(this.folder, 'huds')}'
+${body}
+printf '%s' "$$" > "$1/.pid" && mv "$1/.pid" "$1/hud.pid"
+while [ -d "$1" ] && [ ! -e "$1/quit" ]; do
+  printf '%s %s' "$(date +%s)" "$$" > "$1/.alive" && mv "$1/.alive" "$1/hud.alive"
+  sleep 0.05
+done
+rm -f "$1/hud.pid"
+`,
+    )
+    chmodSync(file, 0o755)
+    this.writeAt(`${file}.sources`, `${digest}\n`)
+    return file
+  }
+
+  /** The arguments of every start of the program that `placeHud` put there. */
+  hudStarts(): string[] {
+    const log = path.join(this.folder, 'huds')
+    return existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []
   }
 
   /** The arguments of every call of a stand-in program so far. */
