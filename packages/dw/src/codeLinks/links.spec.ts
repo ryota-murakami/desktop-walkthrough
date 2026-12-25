@@ -11,10 +11,8 @@ import { LIB_COMMIT, linkPage, makeCodeScratch, useCodeWorld } from './testing.t
 const world = useCodeWorld()
 
 /** A link's fields as a row of fixtures/code-links/links.tsv has them, after its url and its kind. */
-const fieldsOf = ({ owner, repo, ref, path: file, lines }: CodeLink): string[] => [
-  ...[owner, repo, ref, file],
-  ...(lines ? [String(lines.first), String(lines.last)] : ['-', '-']),
-]
+const fieldsOf = ({ owner, repo, ref, path: file, lines }: CodeLink): string[] =>
+  [owner, repo, ref, file, lines?.first ?? '-', lines?.last ?? '-'].map(String)
 
 /** The path and the lines of every link in a text. */
 const placesIn = (markdown: string): [string, CodeLink['lines']][] =>
@@ -44,7 +42,11 @@ test('dw reads every row of fixtures/code-links/links.tsv as the row says (28 co
   expect(rows.filter(([, kind]) => kind !== 'code')).toHaveLength(22)
   expect(inLink).toEqual(wanted)
   expect(inBrackets).toEqual(wanted)
-  expect(withLineZero).toEqual(Array(3).fill([['src/a.ts', undefined]]))
+  expect(withLineZero).toEqual([
+    [['src/a.ts', undefined]],
+    [['src/a.ts', undefined]],
+    [['src/a.ts', undefined]],
+  ])
 })
 
 // Value: protects=the links of a text are found whole: a path that holds ( ) or [ ], the end of a sentence, angle brackets,
@@ -107,30 +109,32 @@ test('a link that is its own text and a link alone in square brackets are read w
   ])
 })
 
+/** A link to a file that no one has: the report lists it. */
+const ghostLink = (name: string): string =>
+  `[${name}](https://github.com/acme/ghost/blob/${LIB_COMMIT}/${name}.ts#L1)`
+
 // Value: protects=the links dw reads are those of the text the HUD shows, each once
 //   fails_when=the scan reads the Markdown as written, or the text of a Handout, or reports a link twice
 //   seam=no one has the repository, so the report lists every link; no_claim=markers inside code (filter.spec.ts)
 test('the links read are those of the text the HUD shows: the table and the hud-only block, not the handout-only block, each once', async () => {
   // Arrange
   const scratch = makeCodeScratch()
-  const link = (name: string): string =>
-    `[${name}](https://github.com/acme/ghost/blob/${LIB_COMMIT}/${name}.ts#L1)`
   const text = [
     '# 読者ごとの頁',
     '| リンク | 説明 |',
     '| --- | --- |',
-    `| ${link('a')} | 表 |`,
-    `| ${link('b')} | 表 |`,
+    `| ${ghostLink('a')} | 表 |`,
+    `| ${ghostLink('b')} | 表 |`,
     '',
     '<!-- hud-only -->',
-    `HUD だけ: ${link('c')}`,
+    `HUD だけ: ${ghostLink('c')}`,
     '<!-- /hud-only -->',
     '',
     '<!-- handout-only -->',
-    `配布物だけ: ${link('d')}`,
+    `配布物だけ: ${ghostLink('d')}`,
     '<!-- /handout-only -->',
     '',
-    `もう一度 ${link('a')}`,
+    `もう一度 ${ghostLink('a')}`,
   ].join('\n')
   // Act
   const report = await scratch.code(world.app, text)

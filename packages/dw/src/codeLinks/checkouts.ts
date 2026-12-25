@@ -60,7 +60,9 @@ export async function rememberKeptCheckouts(reading: Reading, links: readonly Co
   const { deadline, dw, markedUrl } = reading
   const clones = rememberedKeys(dw, 'clones.tsv')
   const rows = rememberedKeys(dw, 'worktrees.tsv')
-  for (const link of links) {
+  // One question for each commit, however many of its files are linked
+  const commits = new Map(links.map((link) => [`${link.owner}/${link.repo}@${link.ref}`, link]))
+  for (const link of commits.values()) {
     if (!isCommit(link.ref)) continue
     const repository = `${link.owner}/${link.repo}`
     const isLost = clones.has(repository) && !rows.has(`${repository}@${link.ref.toLowerCase()}`)

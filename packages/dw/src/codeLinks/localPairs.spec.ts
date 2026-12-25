@@ -131,8 +131,14 @@ test('dw explain shares one dependency path across ranges and accepts a later co
   const page = scratch.text(linkPage(link()))
   // Act
   const { status } = await dw(
-    ...['explain', page, '--local', link(), 'vendor/one/a.ts'],
-    ...['--local', `${world.base}/src/a.ts#L2`, vendor('two')],
+    'explain',
+    page,
+    '--local',
+    link(),
+    'vendor/one/a.ts',
+    '--local',
+    `${world.base}/src/a.ts#L2`,
+    vendor('two'),
   )
   // Assert
   expect(status).toBe(0)
@@ -336,7 +342,12 @@ test('dw note reports an unused --local pair after showing a Note without links'
   showsNotes(scratch, scratch.hud())
   // Act
   const { status, stdout, stderr } = await dw(
-    ...['note', 'No source link.', '--no-anchor', '--local', link(), 'vendor/one/a.ts'],
+    'note',
+    'No source link.',
+    '--no-anchor',
+    '--local',
+    link(),
+    'vendor/one/a.ts',
   )
   // Assert
   expect(status).toBe(0)

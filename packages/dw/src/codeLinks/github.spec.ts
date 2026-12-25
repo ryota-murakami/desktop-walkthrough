@@ -111,10 +111,10 @@ test.each([
 test("gh's files are told apart the same way as a clone's, including missing when the commit exists", async () => {
   // Arrange
   const scratch = makeWithLib()
-  const files = [
-    ...['missing.ts', 'src/dir', 'big.txt', 'exact.txt', 'empty.txt', 'bin.dat', 'nul-at-7999.dat'],
-    ...['nul-at-8000.dat', 'latin1.txt', 'surrogate.txt', 'above-10ffff.txt', 'emoji.txt', 'linked.txt'],
-  ]
+  const files =
+    'missing.ts src/dir big.txt exact.txt empty.txt bin.dat nul-at-7999.dat nul-at-8000.dat latin1.txt surrogate.txt above-10ffff.txt emoji.txt linked.txt'.split(
+      ' ',
+    )
   // Act
   await scratch.code(world.empty, linkPage(...files.map((file) => `${LIB}/${file}`)))
   // Assert

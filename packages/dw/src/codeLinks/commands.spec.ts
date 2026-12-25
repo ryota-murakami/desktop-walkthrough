@@ -74,7 +74,8 @@ test('dw explain keeps its exit status and prints the code report last on every 
   // The reader is on page 2 as page 1 is written again
   const rewritten = makeCodeScratch()
   showsPages(rewritten, rewritten.hud())
-  for (const _page of [1, 2]) await explain(rewritten)
+  await explain(rewritten)
+  await explain(rewritten)
   const unkept = makeCodeScratch()
   showsPages(unkept, unkept.hud())
   unkept.record()
@@ -195,16 +196,18 @@ test('dw resume reads the code of each page it restored, not of the stand-in, th
   ])
 })
 
+/** The status of a command and how many lines of its output are about code links. */
+const counted = ({ status, output }: Outcome): [number, number] => [
+  status,
+  output.split('\n').filter((line) => line.includes('code link')).length,
+]
+
 // Value: protects=the reports of a rebuild and a resume change no status, and links that resolve print nothing
 //   fails_when=a failed read ends the command with another status
 test('dw explain --rebuild and dw resume keep their exit status with and without links that show no preview', async () => {
   // Arrange
   const resolved = [`${world.base}/README.md`, `${world.base}/src/b.ts`] as const
   const unresolved = [`${world.base}/src/Gone.tsx#L1`, `${world.base}/src/Gone2.tsx#L1`] as const
-  const counted = ({ status, output }: Outcome): [number, number] => [
-    status,
-    output.split('\n').filter((line) => line.includes('code link')).length,
-  ]
   // Act
   threePages(...resolved)
   const outcomes = [counted(await dw('explain', '--rebuild'))]

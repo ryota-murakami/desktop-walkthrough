@@ -162,10 +162,10 @@ test("a clone's files are told apart: missing, not a file, too large, empty, bin
   // Arrange
   const scratch = makeCodeScratch()
   const { app, base } = world
-  const files = [
-    ...['missing.ts', 'src/dir', 'big.txt', 'exact.txt', 'empty.txt', 'bin.dat', 'nul-at-7999.dat'],
-    ...['nul-at-8000.dat', 'latin1.txt', 'surrogate.txt', 'above-10ffff.txt', 'emoji.txt', 'linked.txt'],
-  ]
+  const files =
+    'missing.ts src/dir big.txt exact.txt empty.txt bin.dat nul-at-7999.dat nul-at-8000.dat latin1.txt surrogate.txt above-10ffff.txt emoji.txt linked.txt'.split(
+      ' ',
+    )
   // Act
   await scratch.code(app, linkPage(...files.map((file) => `${base}/${file}`)))
   // Assert

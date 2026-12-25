@@ -418,5 +418,9 @@ test('a commit whose own worktree is gone, or has a tab in its folder name, gets
   await readAnew(scratch, app, linkAt(tabbed))
   const ofTabbed = rowsFor(scratch, tabbed)
   // Assert
-  expect([ofLost, ofLocked, ofTabbed]).toEqual(Array(3).fill(['co-kept refs/heads/kept']))
+  expect([ofLost, ofLocked, ofTabbed]).toEqual([
+    ['co-kept refs/heads/kept'],
+    ['co-kept refs/heads/kept'],
+    ['co-kept refs/heads/kept'],
+  ])
 })

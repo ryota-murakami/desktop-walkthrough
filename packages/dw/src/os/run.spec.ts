@@ -6,10 +6,12 @@ import { expect, test } from 'vitest'
 import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
 import { isAlive } from './process.ts'
 
+/** Bash that does not hear these signals from here on. */
+const trap = (signals: string): string => (signals === '' ? ':' : `trap '' ${signals}`)
+
 /** A program that starts a child and waits for it. Both do not hear the signals in DEAF_TO; their ids go to `pids`. */
 function startsAChild(scratch: Scratch, deaf: { deafTo?: string; childDeafTo?: string } = {}): string {
   const { deafTo = '', childDeafTo = deafTo } = deaf
-  const trap = (signals: string): string => (signals === '' ? ':' : `trap '' ${signals}`)
   scratch.program(
     'starts-a-child',
     `${trap(deafTo)}

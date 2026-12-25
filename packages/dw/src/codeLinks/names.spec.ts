@@ -435,12 +435,14 @@ test('dw explain names what its page leaves plain; a rebuild, a Note of dw debug
   expect(scratch.gitCalls()).toEqual([])
 })
 
+/** One of the classes that each declare id() and save(). */
+const row = (_: unknown, at: number): string =>
+  `class Row${at + 1}\n{\n    public function id()\n    {\n    }\n    public function save()\n    {\n    }\n}\n`
+
 /** acme/app and a clone whose rows.php declares id() and save() a hundred times, and whose uses.php uses them. */
 function manyRows(): { app: string; shop: string; text: string } {
   const app = copy(world.app, path.join(scratch.folder, 'rows/app'))
   const shop = copy(world.shop, path.join(scratch.folder, 'rows/shop'))
-  const row = (_: unknown, at: number): string =>
-    `class Row${at + 1}\n{\n    public function id()\n    {\n    }\n    public function save()\n    {\n    }\n}\n`
   const use = '        $order->save($order->id(), $request->user()->name(), $orders->get()); // create\n'
   const head = commit(shop, {
     'src/rows.php': `<?php\n${Array.from({ length: 100 }, row).join('')}`,
@@ -520,7 +522,8 @@ test('a search for plain names that takes too long is ended whole, dw note goes 
     await heldAt('grep', '60', '1'),
   ]
   // Assert
-  expect(outcomes).toEqual(Array(3).fill([NOT_LOOKED_FOR('the time for it was over'), true]))
+  const ended = [NOT_LOOKED_FOR('the time for it was over'), true]
+  expect(outcomes).toEqual([ended, ended, ended])
 })
 
 // Value: protects=issues 193 and 203: the search ends with the dw that started it: with a prepared step that Stop or a
