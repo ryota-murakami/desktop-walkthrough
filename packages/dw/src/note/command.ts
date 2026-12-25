@@ -72,7 +72,7 @@ export async function note(dw: Dw, args: string[], context: NoteContext = {}): P
   dw.out(
     `note: shown (${titleOf(ask) || 'untitled'}) at ${shown.frame} (bottom-left origin) id=${shown.id}\n`,
   )
-  await reportLinks(dw, ask, shown)
+  await reportLinks(dw, ask, shown, context)
   return 0
 }
 

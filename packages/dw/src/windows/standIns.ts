@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import type { StandInHud } from '../testing/hud.ts'
@@ -68,12 +69,10 @@ export function terminalWindow(
 
 /** Terminal and pgrep. scripts/test-tools leaves pgrep where macOS has it, so these tests name the programs themselves. */
 export function terminalPrograms(scratch: Scratch, { busy = false, isOpen = 'true' } = {}): void {
+  const paths = readFileSync(path.join(scratch.plugin, 'scripts/test-tools'), 'utf8')
   scratch.env['DW_TOOLS'] = scratch.writeAt(
     path.join(scratch.folder, 'tools'),
-    ['AGENT_DESKTOP:agent-desktop', 'JQ:jq', 'NODE:node', 'GIT:git', 'PGREP:pgrep', 'PYTHON:python3']
-      .map((one) => one.split(':'))
-      .map(([tool, program]) => `${tool}_BIN=$(type -P ${program} || true)\n`)
-      .join(''),
+    `${paths}PGREP_BIN=${path.join(scratch.bin, 'pgrep')}\n`,
   )
   scratch.program('pgrep', `case "$1" in -P) ${busy ? 'true' : 'false'} ;; *) true ;; esac`)
   scratch.program(

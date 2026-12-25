@@ -27,6 +27,8 @@ const LOOKS = 80
 export interface NoteContext {
   /** The code the Note is about, for a Pause: its line, though the text is a sentence and a list of values */
   about?: string
+  /** The text is dw's own around the agent's words: no name in it is reported as one without a link */
+  byDw?: boolean
 }
 
 /**

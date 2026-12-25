@@ -305,3 +305,16 @@ test("dw note says which code its Note is about: a step's place, a text with cod
   // Assert
   expect(about).toEqual(['Cart.php:7-13', undefined, '-', undefined])
 })
+
+// Value: protects=the most common call: a Note whose text stands in the command
+//   fails_when=a text longer than a file's name can be is looked for as a file, and the command ends with ENAMETOOLONG
+test('a Note takes a text of more than 255 characters as its words', async () => {
+  // Arrange
+  const { scratch } = notesAreShown()
+  const text = 'この行は注文を保存します。'.repeat(100)
+  // Act
+  const { status } = await scratch.dw('note', text)
+  // Assert
+  expect(status).toBe(0)
+  expect(scratch.read('explain/note.html')).toContain(text)
+})

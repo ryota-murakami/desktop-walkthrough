@@ -11,6 +11,8 @@ type Stream = 'pipe' | 'inherit' | 'ignore'
 export interface RunOptions {
   /** Its standard input; none when left out. */
   input?: string | Uint8Array
+  /** `inherit`: it reads what `dw` was given. */
+  stdin?: 'inherit'
   env?: Record<string, string | undefined>
   cwd?: string
   stdout?: Stream
@@ -42,7 +44,7 @@ export interface RunResult {
   ended: 'limit' | 'stopped' | undefined
 }
 
-/** How long a program that got TERM has before KILL. */
+/** How long a program that got TERM has before KILL, or before `dw` ends without it. */
 const KILL_AFTER_MS = 1000
 
 /** Runs a clean-up however the call of `dw` ends (`Dw.onExit`). The function it gives takes that back. */
@@ -52,13 +54,14 @@ type OnExit = (cleanup: () => void | Promise<void>) => () => void
  * Starts a program and waits for its end. Never throws for what the program does.
  *
  * The event loop runs meanwhile, so a signal to `dw` is heard at once. A program with a limit or a `stopWhen` goes with
- * everything it started: at its limit, and when `dw` itself is ended. Called through `dw.run`.
+ * everything it started: at its limit, and when `dw` itself is ended. However `dw` ends, the program is waited for first:
+ * a clean-up that was set up before it finds its work done. Called through `dw.run`.
  *
  * What it started is its process group, which it leads. In a prepared step (`DW_WAIT_OWNER`) it stays in the step's group
  * instead: the step's end KILLs that group 100 ms after its TERM, `dw` among it, and a group of its own would leave the
  * program running (issue 193). What it started is then every process below it, as `ps` gives their parents.
  *
- * @param onExit - Takes the end of a program with a limit into the clean-up of the call.
+ * @param onExit - Takes the end of the program into the clean-up of the call.
  */
 export function run(
   program: string,
@@ -71,7 +74,7 @@ export function run(
   const bounded = options.limitMs !== undefined || options.stopWhen !== undefined
   const leads = bounded && !options.env?.['DW_WAIT_OWNER']
   const stdio: StdioOptions = [
-    options.input === undefined ? 'ignore' : 'pipe',
+    options.input === undefined ? (options.stdin ?? 'ignore') : 'pipe',
     options.stdout ?? 'pipe',
     options.stderr ?? 'inherit',
   ]
@@ -119,10 +122,16 @@ export function run(
       }
       signal('SIGKILL')
     }
+    const gone = new Promise<void>((resolveGone) => {
+      child.on('error', () => resolveGone())
+      child.on('exit', () => resolveGone())
+    })
     // A program without a limit goes too: a compiler would go on without its lock
-    const takeBack = options.finishes
-      ? undefined
-      : onExit?.(bounded ? passOn : (): void => void child.kill('SIGTERM'))
+    const passOnToIt = async (): Promise<void> => {
+      child.kill('SIGTERM')
+      await Promise.race([gone, new Promise((next) => setTimeout(next, KILL_AFTER_MS))])
+    }
+    const takeBack = onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt)
     const finish = (status: number): void => {
       clearTimeout(limit)
       clearInterval(look)

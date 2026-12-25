@@ -35,7 +35,7 @@ export async function term(dw: Dw, args: string[]): Promise<number> {
   const terminal = terminalNamed(dw, name)
   switch (sub) {
     case 'open':
-      return open(dw, terminal, rest[0] || process.cwd())
+      return open(dw, terminal, rest[0] || dw.env['PWD'] || process.cwd())
     case 'run':
       return runLine(dw, terminal, rest.join(' '))
     case 'check':

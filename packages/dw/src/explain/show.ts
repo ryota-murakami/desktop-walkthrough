@@ -115,8 +115,7 @@ export async function showPage(dw: Dw, request: PageRequest): Promise<ShownPage>
       file: pageSource(dw, number),
       mode: 'names',
       again: `page again (--page ${number})`,
-      // dw diff show and dw debug show write the text themselves: no name in it is reported as one without a link
-      byDw: (dw.env['dw_wrote_the_text'] ?? '') !== '',
+      ...(request.byDw && { byDw: true }),
     })
     const status = page.recorded ? await confirmPage(dw, page) : sayNotRecorded(dw, page, request)
     dw.out(report)
