@@ -22,7 +22,7 @@ test("the record's pages move to pages/cleared-<time>/: the Handout holds only t
   scratch.writeAt(path.join(record, 'pages/01-新しい.md'), '# 新しい 1 ページ目\n')
   await scratch.dw('handout', 'cleared')
   // Assert
-  const [archive = ''] = namesIn(path.join(record, 'pages')).filter((name) => /^cleared-/.test(name))
+  const [archive = ''] = namesIn(path.join(record, 'pages')).filter((name) => name.startsWith('cleared-'))
   expect(status).toBe(0)
   expect(sections).toBe('')
   expect(readdirSync(path.join(record, 'pages', archive)).filter((name) => name.endsWith('.md'))).toEqual([

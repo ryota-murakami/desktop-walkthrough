@@ -116,7 +116,7 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
   ]
   const before = [
     ...beside,
-    ...bashChecks(root, machine, strict, { workspace: names, all: beside.map(({ name }) => name) }),
+    ...dwChecks(root, machine, strict, { workspace: names, all: beside.map(({ name }) => name) }),
   ]
   return [
     ...before,
@@ -215,8 +215,8 @@ function pluginSteps(machine: Machine): Step[] {
   ]
 }
 
-/** What scripts/dw-check and scripts/handout-check hold. Each step goes with its file. */
-function bashChecks(
+/** What scripts/handout-check and scripts/dw-check hold. The second step goes with its file. */
+function dwChecks(
   root: string,
   machine: Machine,
   strict: boolean,
@@ -225,18 +225,18 @@ function bashChecks(
   const handout = 'dw handout: renderer cases and the HUD golden'
   const plumbing = 'dw: narration, dw front, records, resume, markers and the checks before the renderer'
   const steps: Step[] = []
-  if (existsSync(path.join(root, 'scripts/handout-check'))) {
-    steps.push(
-      machine.atScreen && machine.has('jq')
-        ? {
-            ...program(handout, 'scripts/handout-check'),
-            after: names.workspace,
-            // How many of its sections run at the same time: with more, the run ends no sooner
-            env: { DW_CHECK_JOBS: String(Math.max(1, Math.min(4, Math.floor(machine.cores / 4)))) },
-          }
-        : leftOut(handout, 'it needs a logged-in macOS session and jq'),
-    )
-  }
+  steps.push(
+    machine.atScreen && machine.installed
+      ? {
+          ...program(handout, 'scripts/handout-check'),
+          after: names.workspace,
+          // How many of its sections run at the same time: with more, the run ends no sooner
+          env: { DW_CHECK_JOBS: String(Math.max(1, Math.min(4, Math.floor(machine.cores / 4)))) },
+          // 3: the screen is locked; 7: a walkthrough began and ended the run (scripts/in-aqua)
+          couldNotLook: { statuses: [3, 7], program: 'scripts/handout-check' },
+        }
+      : leftOut(handout, 'it needs a logged-in macOS session and the npm packages: pnpm install'),
+  )
   if (existsSync(path.join(root, 'scripts/dw-check'))) {
     steps.push(
       machine.macos && machine.has('jq')

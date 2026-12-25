@@ -70,6 +70,8 @@ export function makeRendererScratch(): Scratch {
     mode: constants.COPYFILE_FICLONE,
   })
   scratch.env['DW_HANDOUT_PAGE_LIMIT_MS'] = String(pageLimitMs())
+  // The renderer is there: an export that wants to build one fails
+  scratch.program('swiftc', 'exit 1')
   return scratch
 }
 
@@ -403,7 +405,7 @@ export function aclOf(file: string): string[] {
 
 /**
  * A FAT disk image, mounted: a volume without exclusive renames, as some USB sticks and network shares are. It goes with the
- * test: scripts/handout-check detaches one that a killed run left.
+ * test; scripts/handout-check detaches the one of a run that is ended.
  */
 export function fatVolume(scratch: Scratch): string {
   const [image, folder] = [path.join(scratch.folder, 'fat.dmg'), path.join(scratch.folder, 'fat')]

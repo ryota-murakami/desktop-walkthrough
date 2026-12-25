@@ -62,6 +62,7 @@
         "$TURBO_ROOT$/explainer/**",
         "$TURBO_ROOT$/fixtures/**",
         "$TURBO_ROOT$/hud/*.swift",
+        "$TURBO_ROOT$/handout/*.swift",
         "$TURBO_ROOT$/sounds/synth.py",
         "$TURBO_ROOT$/hooks/*.ts",
         "$TURBO_ROOT$/packages/mirror/dist/**",

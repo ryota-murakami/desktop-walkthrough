@@ -32,6 +32,11 @@ export interface RunOptions {
    * in the middle of a press.
    */
   finishes?: boolean
+  /**
+   * A signal to `dw` neither ends it nor is held up by it: `dw` goes, and the program goes on. For one that looks itself
+   * whether `dw` is there and then stops in good order, as the Handout's renderer.
+   */
+  goesOn?: boolean
 }
 
 /** What a program left. */
@@ -131,7 +136,9 @@ export function run(
       child.kill('SIGTERM')
       await Promise.race([gone, new Promise((next) => setTimeout(next, KILL_AFTER_MS))])
     }
-    const takeBack = onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt)
+    const takeBack = options.goesOn
+      ? undefined
+      : onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt)
     const finish = (status: number): void => {
       clearTimeout(limit)
       clearInterval(look)

@@ -66,6 +66,8 @@ export function makeHandoutScratch(): Scratch {
     'mktemp',
     'if [ "$*" = -d ]; then exec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"',
   )
+  // Nothing of this Mac is built
+  scratch.program('swiftc', 'exit 1')
   placeRenderer(scratch)
   return scratch
 }

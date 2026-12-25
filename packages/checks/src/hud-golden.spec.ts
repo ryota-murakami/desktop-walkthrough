@@ -102,17 +102,20 @@ test('a baseline copied short fails capture, leaves the earlier one as it was an
 
 // Value: protects=a mistyped word never writes the baseline
 //   fails_when=anything but capture captures; no_claim=the text of -h
-test('scripts/hud-golden refuses any argument but capture and prints its usage', () => {
+test('scripts/hud-golden prints its usage on -h (exit 0) and on an unknown argument (exit 2) when called by a relative path from another folder', () => {
   // Arrange
   const golden = goldenCopy()
-  const program = path.join(ROOT, 'scripts/hud-golden')
+  const program = path.relative(golden, path.join(ROOT, 'scripts/hud-golden'))
+  const env = { DW_GOLDEN_DIR: golden }
   // Act
-  const wrong = runIn(ROOT, program, ['captrue'], { DW_GOLDEN_DIR: golden })
-  const none = runIn(ROOT, program, [], { DW_GOLDEN_DIR: golden })
-  const help = runIn(ROOT, program, ['--help'])
+  const wrong = runIn(golden, program, ['captrue'], env)
+  const none = runIn(golden, program, [], env)
+  const help = runIn(golden, program, ['-h'], env)
   // Assert
   expect([wrong.status, none.status, help.status]).toEqual([2, 2, 0])
   expect(wrong.stderr).toMatch(/^hud-golden: unknown argument: captrue \(it takes capture and -h\)\n/)
-  expect(help.stdout).toContain('Usage: scripts/hud-golden capture')
+  expect([wrong.stdout, help.stderr]).toEqual(['', ''])
+  expect(wrong.stderr).toContain('\nUsage: scripts/hud-golden capture')
+  expect(help.stdout).toMatch(/^hud-golden — the HUD Explainer's regression baseline/)
   expect(pagesOf(golden)).toEqual(pagesOf(FIXTURES))
 })

@@ -2,7 +2,8 @@ import { appendFileSync, closeSync, copyFileSync, mkdirSync, openSync, readFileS
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { buildSwift, isBuiltFrom, swiftSourcesDigest } from '../hud/program.ts'
+import { buildSwift, isBuiltFrom } from '../hud/program.ts'
+import { swiftSourcesDigest } from '../hud/sources.ts'
 import { isFolder, isLink, remove, replaceFile, works } from '../os/files.ts'
 import { fieldsOf, textOf } from '../os/json.ts'
 import { holdLock } from '../os/lock.ts'
@@ -73,7 +74,7 @@ export async function render(dw: Dw, program: string, input: string, log: string
   const builder = path.join(dw.paths.plugin, 'packages/handout/dist')
   const words = openSync(log, 'a')
   try {
-    const { status, stdout } = await dw.run(program, [input, builder], { stderr: words, finishes: true })
+    const { status, stdout } = await dw.run(program, [input, builder], { stderr: words, goesOn: true })
     return { status, result: resultOf(stdout) }
   } finally {
     closeSync(words)
@@ -83,11 +84,10 @@ export async function render(dw: Dw, program: string, input: string, log: string
 const listOf = (value: unknown): Record<string, unknown>[] =>
   Array.isArray(value) ? value.map(fieldsOf) : []
 
+/** The renderer's line as a typed value; undefined for anything else on its standard output. */
 function resultOf(line: string): RendererResult | undefined {
   let result: Record<string, unknown> = {}
   if (!works(() => (result = fieldsOf(JSON.parse(line)))) || result['v'] !== 1) return undefined
-  const list = (value: unknown): Record<string, unknown>[] =>
-    Array.isArray(value) ? value.map(fieldsOf) : []
   if (result['ok'] !== true) {
     const diagnostics = listOf(result['diagnostics']).map(({ code, message }) => ({
       code: textOf(code),
