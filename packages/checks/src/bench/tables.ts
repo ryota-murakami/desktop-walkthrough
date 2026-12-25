@@ -104,8 +104,8 @@ export function sessionTable(
       const firsts = names.flatMap(
         (name) => samples.find(({ run, sample }) => run === name && sample.row === row) ?? [],
       )
-      const times = firsts.map(({ sample }) => hundredths(sample.total)).join(' ')
-      lines.push(`      the first 次へ of each run, after Playground: ${times}`)
+      const after = firsts.map(({ sample }) => hundredths(sample.total)).join(' ')
+      lines.push(`      the first 次へ of each run, after Playground: ${after}`)
     }
   }
   if (samples.length === 0) {

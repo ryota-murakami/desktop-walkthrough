@@ -38,16 +38,12 @@ export function beat(state: string): () => void {
 
 /** The arguments that a headless session of both checks has: this plugin alone, and the Bash tool for its dw alone. */
 export function sessionArguments(plugin: string, model: string, id: string): string[] {
-  return [
-    ...['--model', model],
-    // No settings of the user's
-    ...['--setting-sources', ''],
-    ...['--plugin-dir', plugin],
-    // The session can read no file, whatever it tries
-    ...['--tools', 'Bash', '--allowedTools', `Bash(${plugin}/scripts/dw:*)`],
-    ...['--session-id', id],
-    ...['--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
-  ]
+  // No settings of the user's
+  const loaded = ['--setting-sources', '', '--plugin-dir', plugin]
+  // The session can read no file, whatever it tries
+  const allowed = ['--tools', 'Bash', '--allowedTools', `Bash(${plugin}/scripts/dw:*)`]
+  const output = ['--output-format', 'stream-json', '--verbose', '--no-session-persistence']
+  return ['--model', model, ...loaded, ...allowed, '--session-id', id, ...output]
 }
 
 /** The checks of a run: a line for each thing looked at, and how many were not as they should be. */

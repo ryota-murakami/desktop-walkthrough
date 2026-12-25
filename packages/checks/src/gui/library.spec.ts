@@ -60,7 +60,7 @@ function checkout() {
     at,
     run,
     build,
-    write: (files: Record<string, string>) => write(root, files),
+    change: (files: Record<string, string>) => write(root, files),
     builds: () => linesIn(at('builds')).length,
   }
 }
@@ -74,19 +74,19 @@ describe.runIf(process.platform === 'darwin')('scripts/hud-library', () => {
   //   seam=a compiler of the test's own; no_claim=what the real compiler builds (CI's HUD jobs run it)
   test("scripts/hud-library builds the HUD once for the checks that share HUD_LIBRARY, again when a source, a flag or the compiler changed, and the check's program again when its own source did", async () => {
     // Arrange
-    const { at, build, builds, write } = checkout()
+    const { at, build, builds, change } = checkout()
     const flags = 'packages/dw/src/hud/sources.ts'
     const built = async () => `${(await build()).holds} | ${builds()}`
     // Act and assert
     expect(await built()).toBe('check 1 -Onone against: compiler 1 -O HUD.swift=first | 1')
     expect(await built()).toBe('check 1 -Onone against: compiler 1 -O HUD.swift=first | 1')
-    write({ 'hud/HUD.swift': 'second\n' })
+    change({ 'hud/HUD.swift': 'second\n' })
     expect(await built()).toBe('check 1 -Onone against: compiler 1 -O HUD.swift=second | 2')
-    write({ [flags]: readFileSync(at(flags), 'utf8').replace("'-O'", "'-Osize'") })
+    change({ [flags]: readFileSync(at(flags), 'utf8').replace("'-O'", "'-Osize'") })
     expect(await built()).toBe('check 1 -Onone against: compiler 1 -Osize HUD.swift=second | 3')
-    write({ version: 'compiler 2\n' })
+    change({ version: 'compiler 2\n' })
     expect(await built()).toBe('check 1 -Onone against: compiler 2 -Osize HUD.swift=second | 4')
-    write({ 'hud-tests/acting/main.swift': 'check 2\n' })
+    change({ 'hud-tests/acting/main.swift': 'check 2\n' })
     expect(await built()).toBe('check 2 -Onone against: compiler 2 -Osize HUD.swift=second | 4')
   })
 
@@ -98,13 +98,13 @@ describe.runIf(process.platform === 'darwin')('scripts/hud-library', () => {
   //   no_claim=the lines each check prints then (build.spec.ts)
   test("a HUD that does not compile ends scripts/hud-library with 1 and the compiler's error, never with a program on an older library, and the next call builds it, also after a build that was killed", async () => {
     // Arrange
-    const { at, build, builds, write } = checkout()
+    const { at, build, builds, change } = checkout()
     await build()
-    write({ 'hud/HUD.swift': 'second\n', broken: '' })
+    change({ 'hud/HUD.swift': 'second\n', broken: '' })
     // Act
     const broken = await build()
     rmSync(at('broken'))
-    write({ killed: '' })
+    change({ killed: '' })
     const killed = await build()
     rmSync(at('killed'))
     const mended = await build()
@@ -126,8 +126,8 @@ describe.runIf(process.platform === 'darwin')('scripts/hud-library', () => {
   //   the job goes on; no_claim=that an older HUD builds
   test('scripts/hud-library --tree builds a check on the HUD of another checkout, and what it cannot build ends with 2 and says why', async () => {
     // Arrange
-    const { at, run, builds, write } = checkout()
-    write({ 'other/hud/HUD.swift': 'of the other checkout\n' })
+    const { at, run, builds, change } = checkout()
+    change({ 'other/hud/HUD.swift': 'of the other checkout\n' })
     const refused = {
       '--keep actng': 'hud-library: unknown argument: actng',
       '--keep acting': 'hud-library: --keep wants HUD_LIBRARY=<folder>, where it keeps what it builds',
@@ -159,8 +159,8 @@ describe.runIf(process.platform === 'darwin')('scripts/hud-library', () => {
   //   longer compiles would be green; no_claim=how long it takes
   test('scripts/hud-library --keep ends with 1 and names the program that does not build, and with 0 when all do', async () => {
     // Arrange
-    const { at, run, write } = checkout()
-    write({ 'hud-tests/preview/main.swift': 'does not compile\n' })
+    const { at, run, change } = checkout()
+    change({ 'hud-tests/preview/main.swift': 'does not compile\n' })
     const keep = async () => {
       const { status, output } = await run(['--keep', 'acting', 'preview'], at('kept'))
       return [status, output.replaceAll(/ after [0-9]+ s$/gm, '')]
@@ -182,8 +182,8 @@ describe.runIf(process.platform === 'darwin')('scripts/hud-library', () => {
   //   seam=a compiler that takes 1 s for a library; no_claim=two real builds
   test('two builds that need one library of the HUD at the same time make it once', async () => {
     // Arrange
-    const { build, builds, write } = checkout()
-    write({ slow: '' })
+    const { build, builds, change } = checkout()
+    change({ slow: '' })
     // Act
     const both = await Promise.all([build('left'), build('right')])
     // Assert

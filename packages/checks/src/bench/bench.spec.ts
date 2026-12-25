@@ -24,7 +24,60 @@ import { hundredths, whyNotCounted, type RunSamples } from './samples.ts'
 import { commandTable, sessionTable } from './tables.ts'
 
 const MARK = 'home/.config/desktop-walkthrough/screen-checks-here'
+const huds = (): string => runIn('/', 'pgrep', ['-x', 'StatusHUD']).stdout
 const bench = (args: string[], env: Record<string, string>) => runScript('dw-bench', args, { env })
+
+/** The state folder of a bench whose reading card is open and waited for by the process 4242. */
+function cardIsOpen(fingers?: (state: string) => Fingers) {
+  const root = tree({
+    'ask.json': '{"id":"card-7","text":"読んでください","read":true}\n',
+    'ask-waiter': '4242 card-7',
+  })
+  const read = (name: string) => readFileSync(path.join(root, name), 'utf8')
+  return { root, read, hand: new Hand(root, fingers?.(root)) }
+}
+
+/**
+ * A bench whose session never answers: a claude that writes the timing log of a walkthrough whose bar was shown after 2 s
+ * and then sleeps, on a marked Mac, with a limit of 3 s for the first card. No HUD is started: nothing of it calls dw go.
+ */
+async function neverAnswers(context: TestContext) {
+  await statusHudTurn()
+  const why = noScreen()
+  if (why) context.skip(why)
+  const root = tree({ [MARK]: '' })
+  program(root, 'bin/claude', [
+    '#!/bin/bash',
+    `echo $$ > "${root}/claude.pid"`,
+    '# The session may read the unexpanded diagnostic from scripts/dw before showing a page',
+    `echo 'echo "explainer: page $n written, but the panel did not confirm it rendered (HUD closed?)"'`,
+    'mkdir -p "$DW_HOME/timing" && cd "$DW_HOME/timing" || exit 1',
+    'printf d1ad5422 > walkthrough',
+    String.raw`printf '1797340000000\tprompt\tskill\n1797340000100\tturn.start\t\n' > turn-d1ad5422-1797340000000-1.tsv`,
+    String.raw`printf '1797340001000\tdw.start\t\n' > dw.tsv`,
+    String.raw`printf '1797340002000\thud.shown\t\n' > hud.tsv`,
+    'sleep 60',
+  ])
+  program(root, 'bin/agent-desktop', ['#!/bin/bash', 'exit 0'])
+  const before = huds()
+  const args = ['--session', '--runs', '1', '--press', 'file', '--model', 'test', '--effort', 'low']
+  const ended = await runScript('dw-bench', [...args, '--out', `${root}/out`], {
+    env: {
+      DW_HOME: undefined,
+      DW_CONFIG: undefined,
+      HOME: `${root}/home`,
+      PATH: `${root}/bin:${process.env['PATH']}`,
+      DW_TOOLS: `${ROOT}/scripts/test-tools`,
+      DW_GUI_LOCK_FILE: `${root}/gui.lock`,
+      DW_BENCH_NO_WARMUP: '1',
+      DW_BENCH_FIRST_S: '3',
+      DW_BENCH_LATER_S: '3',
+    },
+  })
+  expect(huds()).toBe(before)
+  const kept = (name: string) => readFileSync(`${root}/out/${name}`, 'utf8')
+  return { root, kept, ...ended }
+}
 
 describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
   // Value: protects=issue 80: scripts/dw-bench --session where the mark is missing ends with 2 and starts nothing (no
@@ -70,16 +123,6 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
     })
     expect(existsSync(`${root}/out`)).toBe(false)
   })
-
-  /** The state folder of a bench whose reading card is open and waited for by the process 4242. */
-  function cardIsOpen(fingers?: (state: string) => Fingers) {
-    const root = tree({
-      'ask.json': '{"id":"card-7","text":"読んでください","read":true}\n',
-      'ask-waiter': '4242 card-7',
-    })
-    const read = (name: string) => readFileSync(path.join(root, name), 'utf8')
-    return { root, read, hand: new Hand(root, fingers?.(root)) }
-  }
 
   // Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground measures 次へ after a Playground press:
   //   --playground without --session ends with 2 and makes no output folder; the bench's press writes, with --press file, the
@@ -146,10 +189,9 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
     // Act
     const { stdout: tsv } = runIn(root, `${ROOT}/scripts/dw`, ['timing', '--tsv'], env)
     const measured = [{ run: 'run-1', tsv }]
-    const pages = () => ''
-    const asked = { runs: 1, model: 'opus', effort: 'max', press: 'click', playground: false, pages } as const
+    const asked = { runs: 1, model: 'opus', effort: 'max', press: 'click', playground: false } as const
     const tables = [
-      sessionTable(measured, asked).lines,
+      sessionTable(measured, { ...asked, pages: () => '' }).lines,
       commandTable(measured, { runs: 1, press: 'click', pause: false }).lines,
     ]
     // Assert
@@ -241,49 +283,6 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
     expect(second.questionLeft()).toBe(true)
   })
 
-  /**
-   * A bench whose session never answers: a claude that writes the timing log of a walkthrough whose bar was shown after 2 s
-   * and then sleeps, on a marked Mac, with a limit of 3 s for the first card. No HUD is started: nothing of it calls dw go.
-   */
-  async function neverAnswers(context: TestContext) {
-    await statusHudTurn()
-    const why = noScreen()
-    if (why) context.skip(why)
-    const root = tree({ [MARK]: '' })
-    program(root, 'bin/claude', [
-      '#!/bin/bash',
-      `echo $$ > "${root}/claude.pid"`,
-      '# The session may read the unexpanded diagnostic from scripts/dw before showing a page',
-      `echo 'echo "explainer: page $n written, but the panel did not confirm it rendered (HUD closed?)"'`,
-      'mkdir -p "$DW_HOME/timing" && cd "$DW_HOME/timing" || exit 1',
-      'printf d1ad5422 > walkthrough',
-      String.raw`printf '1797340000000\tprompt\tskill\n1797340000100\tturn.start\t\n' > turn-d1ad5422-1797340000000-1.tsv`,
-      String.raw`printf '1797340001000\tdw.start\t\n' > dw.tsv`,
-      String.raw`printf '1797340002000\thud.shown\t\n' > hud.tsv`,
-      'sleep 60',
-    ])
-    program(root, 'bin/agent-desktop', ['#!/bin/bash', 'exit 0'])
-    const huds = () => runIn('/', 'pgrep', ['-x', 'StatusHUD']).stdout
-    const before = huds()
-    const args = ['--session', '--runs', '1', '--press', 'file', '--model', 'test', '--effort', 'low']
-    const ended = await runScript('dw-bench', [...args, '--out', `${root}/out`], {
-      env: {
-        DW_HOME: undefined,
-        DW_CONFIG: undefined,
-        HOME: `${root}/home`,
-        PATH: `${root}/bin:${process.env['PATH']}`,
-        DW_TOOLS: `${ROOT}/scripts/test-tools`,
-        DW_GUI_LOCK_FILE: `${root}/gui.lock`,
-        DW_BENCH_NO_WARMUP: '1',
-        DW_BENCH_FIRST_S: '3',
-        DW_BENCH_LATER_S: '3',
-      },
-    })
-    expect(huds()).toBe(before)
-    const kept = (name: string) => readFileSync(`${root}/out/${name}`, 'utf8')
-    return { root, kept, ...ended }
-  }
-
   // Value: protects=issue 80: a session that never answers is ended with its group when the first card's limit is hit, no HUD
   //   of the bench is left, and the bench ends with 1
   //   fails_when=the stand-in is still running after the bench, a StatusHUD the bench started is still running, or the bench
@@ -362,6 +361,13 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
   })
 })
 
+/** Why a session run with these samples of 次へ does not count. */
+const why = (playground: boolean, ...presses: string[]) =>
+  whyNotCounted(
+    ['hud', 'first-page', ...presses, 'question'].map((row) => `${row}\t1\n`).join(''),
+    playground,
+  )
+
 // Value: protects=issue 80 (acceptance 7): a session run of dw-bench counts only with one hud, one first-page, one question
 //   and two 次へ, and with --playground only when the first 次へ, the one after Playground, was prepared. A run that does not
 //   count names its reason; the second 次へ may be either row, as without --playground
@@ -370,11 +376,6 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
 //   other runs are lost; no_claim=a real session's run
 test('a session run of dw-bench counts with two 次へ, and with --playground only when the first one, after Playground, was prepared; else it names the reason', () => {
   // Arrange
-  const why = (playground: boolean, ...presses: string[]) =>
-    whyNotCounted(
-      ['hud', 'first-page', ...presses, 'question'].map((row) => `${row}\t1\n`).join(''),
-      playground,
-    )
   const few = 'dw timing --tsv did not have one hud, one first-page, one question and two next samples'
   // Act and assert
   expect(why(true, 'next', 'next-prepared')).toBe('the first 次へ, after Playground, was not prepared')

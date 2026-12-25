@@ -22,6 +22,9 @@ const IN_AQUA = path.join(ROOT, 'scripts/in-aqua')
 /** Each command of a test sleeps for this run's own number of seconds, so that a process it left is found by it. */
 const SLEEP = `97${process.pid}`
 
+/** How many processes of this run's commands are there. */
+const processes = (): number => runIn('/', 'pgrep', ['-f', `^sleep ${SLEEP}`]).stdout.split('\n').length - 1
+
 /**
  * A Mac of a test's own: a home, a temporary folder, and a stand-in for launchctl: a shell outside the screen session, a
  * screen session or none (`no-session`), and jobs that start without the caller's environment, in a process group of their
@@ -61,7 +64,6 @@ function mac() {
   }
   const start = (args: readonly string[], more: Record<string, string> = {}, cwd = root) =>
     startProgram(IN_AQUA, args, { env: { ...env, ...more }, cwd })
-  const processes = () => runIn('/', 'pgrep', ['-f', `^sleep ${SLEEP}`]).stdout.split('\n').length - 1
   return {
     at,
     env,

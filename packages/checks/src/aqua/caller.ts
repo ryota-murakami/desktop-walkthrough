@@ -162,22 +162,21 @@ export class AquaRun {
   /** Writes bytes to a stream whose reader may stand still: no write holds up a signal or a walkthrough's start. */
   async #handOn(to: NodeJS.WriteStream, bytes: Buffer): Promise<void> {
     if (this.#deaf) return
-    let left: { error?: Error | null | undefined } | undefined
-    to.write(bytes, (error) => (left = { error }))
-    while (!left) {
+    const written = once(to, bytes)
+    while (!written.over) {
       await sleep(this.#ending ? 50 : 1)
-      if (left) break
+      if (written.over) break
       this.#lookAround()
       if (this.#ending && Date.now() - this.#ending.since > DEAF_AFTER_MS) {
         this.#deaf = true
         return
       }
     }
-    if (!left.error) return
+    if (!written.error) return
     this.#deaf = true
     // As SIGPIPE would end the command
-    if (errorCode(left.error) === 'EPIPE') this.#endEarly(128 + system.signals.SIGPIPE)
-    else this.#endEarly(1, `in-aqua: the output cannot be written: ${left.error.message}\n`)
+    if (errorCode(written.error) === 'EPIPE') this.#endEarly(128 + system.signals.SIGPIPE)
+    else this.#endEarly(1, `in-aqua: the output cannot be written: ${written.error.message}\n`)
   }
 
   #endEarly(status: number, remark?: string): void {
@@ -234,9 +233,20 @@ function readNow(pipe: number): Buffer | undefined {
   }
 }
 
+/** Writes bytes to a stream. `over` once they are taken, or refused with `error`. */
+function once(to: NodeJS.WriteStream, bytes: Buffer): { over: boolean; error?: Error } {
+  const written: { over: boolean; error?: Error } = { over: false }
+  to.write(bytes, (error) => {
+    if (error) written.error = error
+    written.over = true
+  })
+  return written
+}
+
+const xml = (text: string): string =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+
 function propertyList(label: string, program: readonly string[]): string {
-  const xml = (text: string): string =>
-    text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>

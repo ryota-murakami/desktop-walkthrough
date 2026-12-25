@@ -55,8 +55,10 @@ export async function commandRun(stage: Stage, name: string): Promise<RunResult>
   return (await stage.endHud()) ? { status: 0, tsv } : FAILED
 }
 
+/** A file of the bench's walkthrough. */
+const fixture = (file: string): string => path.join(ROOT, 'fixtures/bench', file)
+
 async function walkthrough(stage: Stage, bridge: BridgeLines, name: string): Promise<number> {
-  const fixture = (file: string): string => path.join(ROOT, 'fixtures/bench', file)
   const pause = stage.options.mode === 'pause'
   bridge.mark('prompt', 'skill')
   bridge.mark('turn.start')
@@ -70,11 +72,9 @@ async function walkthrough(stage: Stage, bridge: BridgeLines, name: string): Pro
   const planned = ['--step', 'first', '--planned', fixture('planned.txt')]
   if ((await dw('note', fixture('step-1.md'), ...planned)) !== 0) return 1
   if (pause && !(await preparePause(stage, bridge))) return 1
+  const place = ['--at', 'a.ts:3', '--title', 'second', '--no-page', '--first']
   const prepared = pause
-    ? [
-        ...['pause', 'bench', '--at', 'a.ts:3', '--title', 'second'],
-        ...['--meaning', fixture('step-2.md'), '--no-page', '--first'],
-      ]
+    ? ['pause', 'bench', ...place, '--meaning', fixture('step-2.md')]
     : ['note', fixture('step-2.md'), '--step', 'second']
   // The prepared step: one tool call that waits for the press and shows the next Note behind it
   bridge.mark('tool.start', 'waiting')
@@ -112,20 +112,16 @@ export async function startIde(stage: Stage): Promise<boolean> {
   writeFileSync(sceneFile(stage), '{}')
   const port = path.join(stage.scratch, 'ide-port')
   stage.log = path.join(stage.out, 'ide.log')
-  const fixture = (name: string): string => path.join(ROOT, 'fixtures/debug', name)
-  const files = ['--requests', path.join(stage.scratch, 'requests.jsonl'), '--port-file', port]
-  const ide = stage.start(
-    process.execPath,
-    [
-      fixture('stand-in-ide.mjs'),
-      ...['--tools', fixture('tools-list.json'), '--scene', sceneFile(stage)],
-      ...files,
-    ],
-    // As long as the bench
-    { seconds: 24 * 60 * 60, lasting: true },
-  )
+  const ide = path.join(ROOT, 'fixtures/debug/stand-in-ide.mjs')
+  const plays = ['--tools', path.join(ROOT, 'fixtures/debug/tools-list.json'), '--scene', sceneFile(stage)]
+  const writes = ['--requests', path.join(stage.scratch, 'requests.jsonl'), '--port-file', port]
+  // It runs as long as the bench
+  const running = stage.start(process.execPath, [ide, ...plays, ...writes], {
+    seconds: 24 * 60 * 60,
+    lasting: true,
+  })
   for (let look = 0; look < 200 && !readText(port); look++) {
-    if (!ide.runs()) return false
+    if (!running.runs()) return false
     await sleep(50)
   }
   const number = (readText(port) ?? '').trim()

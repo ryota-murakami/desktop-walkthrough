@@ -138,6 +138,8 @@ function makeGuest(root: string): void {
   gitIn(path.join(root, 'archive'), 'archive', '--format=tar.gz', '-o', path.join(root, 'node.tgz'), 'HEAD')
 }
 
+const read = (file: string): string => readFileSync(file, 'utf8')
+
 /** The name of the run that said how it ended: the folder of its results, and of its copy in the guest. */
 const idOf = (output: string): string =>
   /^qa-vm: status [0-9]+ after [0-9]+ s, in .*\/([^/\n]+)$/m.exec(output)?.[1] ?? 'no run'
@@ -230,7 +232,6 @@ describe.runIf(process.platform === 'darwin')('scripts/qa-vm (issue 263)', () =>
   test('scripts/qa-vm keeps the copy whose out/ did not come here, and does nothing to a VM when cua cannot list them', async () => {
     // Arrange
     const { at, qaVm, copies, copy, calls, forgetCalls } = mac(ours('running'))
-    const read = (file: string) => readFileSync(file, 'utf8')
     const archives = () => copies().filter((name) => name.endsWith('.tgz'))
     const guest = path.dirname(at('guest/bin/tar'))
     // Act and assert: a guest that cannot pack out/

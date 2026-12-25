@@ -78,7 +78,7 @@ function groupRuns(pid: number): boolean {
   try {
     process.kill(-pid, 0)
     return true
-  } catch (error) {
+  } catch {
     // macOS answers EPERM for a group whose processes have all ended and were not reaped
     return false
   }

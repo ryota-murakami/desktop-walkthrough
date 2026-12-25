@@ -218,20 +218,20 @@ async function manifestsWrittenOtherwise(cases: Cases, make: (name: string) => S
   const oneLine = make('one-line')
   oneLine.mergeManifest('one-line', { version: '0.30.0' }, 'on one line')
   oneLine.mergeFile('next.ts', 'next')
-  const first = await oneLine.pluginVersion(['--push'])
+  const ofOneLine = await oneLine.pluginVersion(['--push'])
   const dependency = make('dependency')
   dependency.mergeManifest('dependency', {
     version: '0.30.0',
     dependencies: [{ name: 'other', version: '2.1.0' }],
   })
   dependency.mergeFile('next.ts', 'next')
-  const second = await dependency.pluginVersion(['--push'])
+  const ofDependency = await dependency.pluginVersion(['--push'])
   cases.say(
-    `${first.code}:${oneLine.mainVersion}` === '0:0.30.1' &&
-      `${second.code}:${dependency.mainVersion}` === '0:0.30.1',
+    `${ofOneLine.code}:${oneLine.mainVersion}` === '0:0.30.1' &&
+      `${ofDependency.code}:${dependency.mainVersion}` === '0:0.30.1',
     "the version before a merge is the manifest's own, on one line and beside a dependency's too",
     () =>
-      `after 0.30.0 on one line: ${first.code}:${oneLine.mainVersion}; after 0.30.0 beside a dependency's 2.1.0: ${second.code}:${dependency.mainVersion}: ${second.out}`,
+      `after 0.30.0 on one line: ${ofOneLine.code}:${oneLine.mainVersion}; after 0.30.0 beside a dependency's 2.1.0: ${ofDependency.code}:${dependency.mainVersion}: ${ofDependency.out}`,
   )
 }
 

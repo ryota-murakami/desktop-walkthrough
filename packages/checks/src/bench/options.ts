@@ -38,6 +38,10 @@ function refuse(line: string): never {
 const VALUES = ['--runs', '--out', '--press', '--model', '--effort', '--read'] as const
 const FLAGS = ['--pause', '--session', '--playground'] as const
 
+function matching(name: string, text: string, pattern: RegExp, what: string): string {
+  return pattern.test(text) ? text : refuse(`dw-bench: ${name} takes ${what}`)
+}
+
 /** Reads the arguments and the bench's variables. Ends the bench with 2 for one it does not take. */
 export function readOptions(args: readonly string[]): BenchOptions {
   const values = new Map<string, string>()
@@ -49,8 +53,6 @@ export function readOptions(args: readonly string[]): BenchOptions {
     } else if (FLAGS.some((one) => one === word)) flags.add(word)
     else refuse(USAGE)
   }
-  const matching = (name: string, text: string, pattern: RegExp, what: string): string =>
-    pattern.test(text) ? text : refuse(`dw-bench: ${name} takes ${what}`)
   const word = /^[A-Za-z0-9._-]+$/
   const seconds = (name: string, usual: string): number => {
     const text = process.env[name] || usual

@@ -25,6 +25,18 @@ const filesOf = (root: string): Files =>
       .map((name) => [name, readFileSync(path.join(root, name), 'utf8')]),
   )
 
+/** Runs a check's program on a folder with these files: its status, its first line, and the files afterwards. */
+const refusal = (name: ProgramName, files: Files, env: Record<string, string>, ...flags: string[]) => {
+  const root = tree(files)
+  const before = filesOf(root)
+  const { status, stdout, stderr } = runIn(root, path.join(folder, name), [root, ...flags], env)
+  const lines = `${stdout}${stderr}`.split('\n')
+  const said = lines.find((line) => line.startsWith('  ✗ S3 ')) ?? lines[0]!
+  expect(filesOf(root)).toEqual(before)
+  return { status, said: said.replaceAll(root, '<folder>') }
+}
+const says = (text: string) => ({ status: 1, said: expect.stringContaining(text) as string })
+
 /** The real programs of the checks, on folders that are not theirs. No HUD starts: each ends at its S3. */
 describe.runIf(process.platform === 'darwin')("the checks' programs", () => {
   // One library of the HUD for the three. A job of CI has it already
@@ -38,18 +50,6 @@ describe.runIf(process.platform === 'darwin')("the checks' programs", () => {
     )
     if (!built.every(Boolean)) throw new Error(said)
   }, 400_000)
-
-  /** Runs a check's program on a folder with these files: its status, its first line, and the files afterwards. */
-  const refusal = (name: ProgramName, files: Files, env: Record<string, string>, ...flags: string[]) => {
-    const root = tree(files)
-    const before = filesOf(root)
-    const { status, stdout, stderr } = runIn(root, path.join(folder, name), [root, ...flags], env)
-    const lines = `${stdout}${stderr}`.split('\n')
-    const said = lines.find((line) => line.startsWith('  ✗ S3 ')) ?? lines[0]!
-    expect(filesOf(root)).toEqual(before)
-    return { status, said: said.replaceAll(root, '<folder>') }
-  }
-  const says = (text: string) => ({ status: 1, said: expect.stringContaining(text) as string })
 
   // Value: protects=the acting check's program refuses a folder without this run's marker and a folder a live HUD uses: S3
   //   fails, exit 1, no HUD starts, and the folder is as it was

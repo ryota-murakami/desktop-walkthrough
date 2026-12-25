@@ -79,11 +79,10 @@ class BenchSession {
     this.#stream = stream
     writeFileSync(stream, '')
     const { model, effort, firstSeconds, readSeconds, laterSeconds } = stage.options
-    const args = [
-      ...['-p', '--model', model, '--setting-sources', '', '--plugin-dir', ROOT],
-      ...['--permission-mode', 'bypassPermissions', '--session-id', randomUUID()],
-      ...['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'],
-    ]
+    const plugin = ['--setting-sources', '', '--plugin-dir', ROOT]
+    const allowed = ['--permission-mode', 'bypassPermissions', '--session-id', randomUUID()]
+    const streams = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+    const args = ['-p', '--model', model, ...plugin, ...allowed, ...streams]
     this.#claude = stage.start(stage.tools.CLAUDE_BIN, args, {
       seconds: firstSeconds + readSeconds + laterSeconds * 4 + 120,
       env: { CLAUDE_CODE_EFFORT_LEVEL: effort },

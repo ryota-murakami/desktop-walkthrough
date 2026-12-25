@@ -93,6 +93,10 @@ const kill = (pid: number, signal: NodeJS.Signals = 'SIGTERM'): Promise<true> =>
 
 const lines = (output: string): string[] => output.split('\n').slice(0, -1)
 
+/** Waits until pgrep finds the process under the name StatusHUD. */
+const named = (pid: number) =>
+  eventually(() => runIn('/', 'pgrep', ['-x', 'StatusHUD']).stdout.split('\n').includes(String(pid)))
+
 /** Skips a test of programs that look for the screen where there is none. */
 async function needTheScreen(context: TestContext): Promise<void> {
   await statusHudTurn()
@@ -192,8 +196,6 @@ describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a de
       context.skip('another run holds the lock of the desktop')
     })
     const { at, run, holder, builds } = desktop()
-    const named = (pid: number) =>
-      eventually(() => runIn('/', 'pgrep', ['-x', 'StatusHUD']).stdout.split('\n').includes(String(pid)))
     const byHand = async (script: string, ...args: string[]) => {
       const { status, output } = await run(script, args, {
         DW_HOME: undefined,
@@ -318,17 +320,17 @@ describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a de
     // Act
     const { status, output } = await run('hud-acting-check', ['--no-screen'], { DW_GUI_LOCK_WAIT: '1' })
     // Assert
-    const named = `hud-preview-check \\(pid ${pid}, since .*, in ${ROOT}\\)`
+    const holding = `hud-preview-check \\(pid ${pid}, since .*, in ${ROOT}\\)`
     expect(status).toBe(3)
     expect(lines(output)).toEqual([
       expect.stringMatching(
         new RegExp(
-          `^hud-acting-check: waiting up to 1 s for another GUI check on this desktop to end: ${named}$`,
+          `^hud-acting-check: waiting up to 1 s for another GUI check on this desktop to end: ${holding}$`,
         ),
       ),
       expect.stringMatching(/^hud-acting-check: 0 passed in [0-9]+\.0 s$/),
       expect.stringMatching(
-        new RegExp(`^hud-acting-check: not checked: N5, another GUI check runs on this desktop: ${named}$`),
+        new RegExp(`^hud-acting-check: not checked: N5, another GUI check runs on this desktop: ${holding}$`),
       ),
     ])
     expect(process.kill(pid, 0)).toBe(true)

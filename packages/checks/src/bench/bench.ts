@@ -156,7 +156,10 @@ async function measure(stage: Stage): Promise<boolean> {
   const { lines, kept: withinLimits } =
     mode === 'session'
       ? sessionTable(measured, {
-          ...{ runs, effort, press, playground },
+          runs,
+          effort,
+          press,
+          playground,
           model: reportedModel(out, runs),
           pages: (run) => readText(path.join(out, `${run}-timing/dw.tsv`)) ?? '',
         })

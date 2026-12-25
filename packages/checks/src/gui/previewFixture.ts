@@ -127,15 +127,13 @@ export async function showNote(scratch: string, markdown: string, cwd?: string):
     if (existsSync(folder)) cpSync(folder, path.join(explain, name), { recursive: true })
   }
   const shown = dw(state, ['note', markdown], cwd)
-  let over = false
-  void shown.finally(() => (over = true))
-  while (!over) {
+  const call = { over: false }
+  void shown.finally(() => (call.over = true))
+  while (!call.over) {
     const note = readJson(path.join(explain, 'note.json'))
     if (typeof note === 'object' && note !== null && 'id' in note) {
-      writeFileSync(
-        path.join(explain, 'note-shown.json'),
-        JSON.stringify({ id: note.id, frame: [0, 0, 460, 200] }),
-      )
+      const report = { id: note.id, frame: [0, 0, 460, 200] }
+      writeFileSync(path.join(explain, 'note-shown.json'), JSON.stringify(report))
       break
     }
     await sleep(10)
@@ -288,6 +286,11 @@ export function writeCode(scratch: string, which: 'shown' | 'every answer'): voi
   chmodSync(path.join(code, 'index.json'), 0o600)
 }
 
+/** Writes a source file of a checkout. */
+function write(folder: string, name: string, ...lines: string[]): void {
+  writeFileSync(path.join(folder, 'src', name), `${lines.join('\n')}\n`)
+}
+
 /**
  * What dw itself keeps for the links of a Note into a scratch clone of acme/tree with a linked worktree (W74): the rows of
  * worktrees.tsv and clones.tsv and the code (files/0010.txt and 0011.txt, the first free numbers: a case that writes a
@@ -298,8 +301,6 @@ export function writeCode(scratch: string, which: 'shown' | 'every answer'): voi
 export async function keepTree(scratch: string): Promise<string | undefined> {
   const clone = path.join(scratch, 'repos/tree')
   const task = path.join(scratch, 'repos/tree-task')
-  const write = (folder: string, name: string, ...lines: string[]): void =>
-    writeFileSync(path.join(folder, 'src', name), `${lines.join('\n')}\n`)
   const head = (name: string): string => {
     const commit = git('-C', task, 'rev-parse', 'HEAD')
     writeFileSync(path.join(scratch, name), commit)

@@ -17,6 +17,17 @@ const swiftOf = (folder: string): string =>
     .map((name) => readFileSync(path.join(ROOT, folder, name), 'utf8'))
     .join('\n')
 
+const again = (label: string, runs: string): string =>
+  `hud-typing-bench: measured again (${label}), median/95th percentile in ms: ${runs} within both limits`
+
+/** What a check leaves whose build failed. */
+const failed = (name: string, what: string) => ({
+  status: 1,
+  first: `  ✗ S2 build: swiftc failed, expected ${what} to compile; the compiler's errors follow`,
+  shows: true,
+  last: expect.stringMatching(new RegExp(`^${name}: 1 of 1 failed in [0-9]+\\.0 s$`)) as string,
+})
+
 describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
   // Value: protects=issue 255: CI's two jobs run the two parts of the acting check: a --part that is none of them, or one
   //   beside --phase, ends with 2 before anything is built, and every phase of hud-tests/acting stands once in the two parts
@@ -37,7 +48,7 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
     // Act
     const refused = asked.map((args) => {
       const { status, stdout, stderr } = runIn(root, 'scripts/hud-acting-check', args.split(' '))
-      return [status, stdout, /^hud-acting-check: --part /.test(stderr)]
+      return [status, stdout, stderr.startsWith('hud-acting-check: --part ')]
     })
     const written = [...swiftOf('hud-tests/acting').matchAll(/func (phase[A-Za-z0-9]+)\(/g)]
       .map(([, name]) => name!)
@@ -129,8 +140,6 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
     }
     const idle = 'Input box, idle'
     const rewritten = 'Input box, Transcript rewritten 4 times a second'
-    const again = (label: string, runs: string): string =>
-      `hud-typing-bench: measured again (${label}), median/95th percentile in ms: ${runs} within both limits`
     const over = `hud-typing-bench: over the limit of an idle row (${idle}):`
     // Act and assert: each row over its limit, then within both
     expect(await bench('noisy', '11 177 0', '11 48 0', '10 103 0', '10 217 0', '8 65 0')).toEqual({
@@ -199,12 +208,6 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
         last: lines.at(-1),
       }
     }
-    const failed = (name: string, what: string) => ({
-      status: 1,
-      first: `  ✗ S2 build: swiftc failed, expected ${what} to compile; the compiler's errors follow`,
-      shows: true,
-      last: expect.stringMatching(new RegExp(`^${name}: 1 of 1 failed in [0-9]+\\.0 s$`)) as string,
-    })
     // Act
     const unit = await run('hud-unit')
     const acting = await run('hud-acting-check', '--no-screen')

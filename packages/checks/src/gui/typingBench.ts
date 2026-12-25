@@ -242,11 +242,12 @@ function broken({ lost, textIsRight }: Measured): string {
   return `${lost === 0 ? '' : ` lost=${lost ?? 'unread'}`}${textIsRight ? '' : ' text'}`
 }
 
+const overLimit = (name: string, value: number | undefined, limit: number): string =>
+  value !== undefined && value <= limit ? '' : ` ${name}=${value ?? 'unread'}>${limit}`
+
 /** The times of a run over their limits: 50 ms (median) and 100 ms (95th percentile). */
 function slow({ median, p95 }: Measured): string {
-  const over = (name: string, value: number | undefined, limit: number): string =>
-    value !== undefined && value <= limit ? '' : ` ${name}=${value ?? 'unread'}>${limit}`
-  return over('median', median, 50) + over('p95', p95, 100)
+  return overLimit('median', median, 50) + overLimit('p95', p95, 100)
 }
 
 /**

@@ -109,7 +109,7 @@ async function sendCopy(
  */
 async function runCommand(vm: Vm, args: readonly string[]): Promise<number | undefined> {
   let stopped: number | undefined
-  let end = (): void => {}
+  let end: (() => void) | undefined
   for (const [signal, status] of [
     ['SIGINT', 130],
     ['SIGTERM', 143],
@@ -117,12 +117,12 @@ async function runCommand(vm: Vm, args: readonly string[]): Promise<number | und
   ] as const) {
     process.on(signal, () => {
       stopped ??= status
-      end()
+      end?.()
     })
   }
   await vm.guest(['run', ...args], { onStart: (stop) => (end = stop) })
-  end = () => {}
-  // A signal that comes later is not heard any more
+  // A signal that comes later changes nothing
+  end = undefined
   return stopped
 }
 
