@@ -258,7 +258,10 @@ function slow({ median, p95 }: Measured): string {
  * (issue 276). A HUD that got slow is slow in every run. Each run is judged by its own pair of numbers: the median of one
  * run and the 95th percentile of another are no run anybody measured. A lost key or a wrong text is never measured again.
  */
-async function judge(first: Measured, again: () => Promise<Measured | number>): Promise<Verdict | number> {
+export async function judge(
+  first: Measured,
+  again: () => Promise<Measured | number>,
+): Promise<Verdict | number> {
   const pair = ({ median, p95 }: Measured): string => `${median}/${p95}`
   const unread = ({ median, p95 }: Measured): boolean => median === undefined || p95 === undefined
   const runs = [pair(first)]
