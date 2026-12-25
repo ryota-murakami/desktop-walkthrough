@@ -12,7 +12,7 @@ each time).
 
 It reads the tree itself (packages/checks/src/static) and hands what takes long to programs that run side by side:
 turbo for the workspace, the Swift compiler, shellcheck, claude, scripts/dw-check, scripts/handout-check. Each one's lines
-are printed together when it ends (issue 234). The last lines name every step that failed, with its failed cases.
+are printed together when it ends (issue 234), a GUI check's as they come. The last lines name every step that failed, with its failed cases.
 
 Usage: scripts/check              exit 0 when every check passed; a missing optional tool is reported and skipped
        scripts/check --screen     also run scripts/hud-acting-check and scripts/hud-preview-check: the real HUD
@@ -24,6 +24,7 @@ Usage: scripts/check              exit 0 when every check passed; a missing opti
                                   that is not a pass
        scripts/check --strict     pass --strict to scripts/dw-check: exit 3 when everything else passed and
                                   any dw-check case could not be set up ("not checked")
+                                  A test of packages/checks that cannot look at the screen fails, as in CI
        scripts/check --docs       only the checks of the documents: the rule files, the tables that name their checks,
                                   the manual's questions. About a second, on Linux too: it needs Node alone, and no Swift
                                   compiler, screen, claude or node_modules. CI runs it for every change with a document

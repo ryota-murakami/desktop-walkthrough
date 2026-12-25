@@ -3,7 +3,7 @@ import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, st
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { onTestFinished } from 'vitest'
+import { onTestFinished, type TestContext } from 'vitest'
 
 import { errorCode, readText } from '../../../dw/src/os/files.ts'
 import { statusOf } from '../../../dw/src/os/run.ts'
@@ -79,7 +79,7 @@ export async function eventually<Found>(look: () => Found | undefined | false, s
 /** Waits until a process is gone. */
 export const gone = (pid: number): Promise<true> => eventually(() => !isThere(pid))
 
-function isThere(pid: number): boolean {
+export function isThere(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
@@ -98,6 +98,26 @@ export function noScreen(): string | undefined {
   const { stdout } = spawnSync('launchctl', ['managername'], { encoding: 'utf8' })
   if (stdout.trim() !== 'Aqua') return 'no screen session'
   return spawnSync('pgrep', ['-x', 'StatusHUD']).status === 0 ? 'a StatusHUD runs' : undefined
+}
+
+/**
+ * Has a test of programs that look for the screen take its turn, and skips it where they cannot look.
+ *
+ * In CI, and under `scripts/check --strict`, it fails there: what such a test holds was not looked at, and a skipped test
+ * is no failure of the run.
+ */
+export async function needTheScreen(context: TestContext): Promise<void> {
+  await statusHudTurn()
+  const why = noScreen()
+  if (why) cannotLook(context, why)
+}
+
+/** Ends a test that cannot be set up here: skipped with the reason, or failed where nothing may be left out. */
+export function cannotLook(context: TestContext, why: string): never {
+  if (process.env['CI'] || process.env['DW_CHECK_STRICT']) {
+    throw new Error(`not checked, and nothing may be left out here (CI, scripts/check --strict): ${why}`)
+  }
+  return context.skip(why)
 }
 
 /**

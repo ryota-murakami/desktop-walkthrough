@@ -7,6 +7,7 @@ import { buildPages, showNote, writeCode } from './gui/previewFixture.ts'
 import { print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
 import { ROOT } from './lib/root.ts'
+import { endedBySignals } from './lib/signals.ts'
 
 const USAGE = `hud-preview-pointer-check — the real HUD on a scratch state folder, driven by the real pointer (CGEvent) over an inert backdrop.
 
@@ -117,4 +118,8 @@ async function previewPointerCheck(args: string[]): Promise<number> {
   })
 }
 
-await start({ name: 'hud-preview-pointer-check', usage: USAGE, run: ending(previewPointerCheck) })
+await start({
+  name: 'hud-preview-pointer-check',
+  usage: USAGE,
+  run: ending(endedBySignals(previewPointerCheck)),
+})

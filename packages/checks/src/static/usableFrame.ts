@@ -1,4 +1,4 @@
-import { filesIn, linesOf, readIn } from '../lib/files.ts'
+import { filesOf, linesOf, textOf } from '../lib/files.ts'
 
 /**
  * Finds a read of a screen's visible frame outside the definition of `HUD.usableFrame(of:)` in hud/HUD.swift.
@@ -7,11 +7,11 @@ import { filesIn, linesOf, readIn } from '../lib/files.ts'
  * (issue 14). A function of the same name in another file is no way around it (issue 22). A comment is no read.
  */
 export function usableFrameOnly(root: string): string[] {
-  const found = filesIn(root, 'hud', '.swift').flatMap((file) => {
+  const found = filesOf(root, 'hud', '.swift').flatMap((file) => {
     let inside = false
     let opened = false
     let depth = 0
-    return linesOf(readIn(root, file) ?? '').flatMap((line, at) => {
+    return linesOf(textOf(root, file)).flatMap((line, at) => {
       const code = line.replace(/\/\/.*/, '')
       if (file === 'hud/HUD.swift' && !inside && /func usableFrame\(of screen: NSScreen/.test(code)) {
         inside = true

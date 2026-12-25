@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { readJson, readText } from '../../../../dw/src/os/files.ts'
 import { onPath } from '../../gui/check.ts'
 import { ROOT } from '../../lib/root.ts'
+import { unlessEnded } from '../../lib/signals.ts'
 import { call, linesOf, type Outcome } from './cases.ts'
 import { link, writeProgram } from './github.ts'
 
@@ -194,7 +195,7 @@ cp "${hud}" "$2" && chmod +x "$2"
 
   /** Starts scripts/plugin-update with its output in a file, for a case that does something meanwhile. */
   startPluginUpdate(output: string): Promise<number> {
-    return new Promise((resolve) => {
+    const start = (resolve: (code: number) => void): void => {
       const command = ['-c', 'exec scripts/plugin-update > "$1" 2>&1', '_', output]
       const child = spawn('/bin/bash', command, { cwd: ROOT, env: this.#environment(), stdio: 'ignore' })
       this.#running.add(child)
@@ -202,7 +203,8 @@ cp "${hud}" "$2" && chmod +x "$2"
         this.#running.delete(child)
         resolve(code ?? 1)
       })
-    })
+    }
+    return unlessEnded(() => new Promise(start))
   }
 
   /** What Claude Code lists of this plugin. */
@@ -393,7 +395,7 @@ export async function waitUntil(seconds: number, look: () => boolean): Promise<b
   const end = Date.now() + seconds * 1000
   while (!look()) {
     if (Date.now() >= end) return false
-    await sleep(100)
+    await unlessEnded(() => sleep(100))
   }
   return true
 }

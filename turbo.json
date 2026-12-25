@@ -1,6 +1,7 @@
 {
   "$schema": "https://turborepo.com/schema.json",
   "ui": "stream",
+  "globalDependencies": ["tsconfig.base.json"],
   "tasks": {
     "//#lint": {
       "cache": false
@@ -58,7 +59,7 @@
     },
     "@dw/dw#typecheck": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/fixtures/debug/**"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/fixtures/debug/**", "$TURBO_ROOT$/hooks/rules.ts"]
     },
     "@dw/dw#test": {
       "dependsOn": ["^build"],
@@ -75,9 +76,14 @@
         "$TURBO_ROOT$/packages/handout/dist/**"
       ]
     },
+    "@dw/checks#typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/dw/src/**"]
+    },
     "@dw/checks#test": {
+      "dependsOn": ["@dw/debug#build", "@dw/dw#build", "@dw/handout#build", "@dw/mirror#build"],
       "cache": false,
-      "passThroughEnv": ["HUD_LIBRARY"]
+      "passThroughEnv": ["HUD_LIBRARY", "CI", "DW_CHECK_STRICT"]
     },
     "@dw/hud#typecheck": {
       "cache": false

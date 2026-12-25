@@ -2,19 +2,19 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { describe, expect, onTestFinished, test, type TestContext } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 
 import { ROOT } from '../lib/root.ts'
 import {
+  cannotLook,
   type Ended,
   eventually,
   gone,
   holdLock,
   linesIn,
-  noScreen,
+  needTheScreen,
   runScript,
   startProgram,
-  statusHudTurn,
 } from '../testing/scripts.ts'
 import { program, runIn, tree } from '../testing/tree.ts'
 
@@ -38,6 +38,7 @@ function desktop() {
   const at = (name: string): string => path.join(root, name)
   program(root, 'program', [
     '#!/bin/bash',
+    `pwd > "${root}/started-in"`,
     `cd "${root}" || exit 1`,
     `trap 'rm -rf "$1"' EXIT`,
     'echo "mute ${DW_HUD_MUTE:-}" > running',
@@ -96,13 +97,6 @@ const lines = (output: string): string[] => output.split('\n').slice(0, -1)
 /** Waits until pgrep finds the process under the name StatusHUD. */
 const named = (pid: number) =>
   eventually(() => runIn('/', 'pgrep', ['-x', 'StatusHUD']).stdout.split('\n').includes(String(pid)))
-
-/** Skips a test of programs that look for the screen where there is none. */
-async function needTheScreen(context: TestContext): Promise<void> {
-  await statusHudTurn()
-  const why = noScreen()
-  if (why) context.skip(why)
-}
 
 /** How each check says that another one holds the desktop. */
 const REFUSALS = {
@@ -193,7 +187,7 @@ describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a de
     // Arrange: a real GUI check of this desktop stops beside such a process too, and waits for this test instead
     await needTheScreen(context)
     await holdLock(`/tmp/desktop-walkthrough-gui-${process.getuid?.()}.lock`).catch(() => {
-      context.skip('another run holds the lock of the desktop')
+      cannotLook(context, 'another run holds the lock of the desktop')
     })
     const { at, run, holder, builds } = desktop()
     const byHand = async (script: string, ...args: string[]) => {
@@ -243,6 +237,21 @@ describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a de
     ])
     expect([builds(), existsSync(at('out'))]).toEqual([0, false])
   }, 90_000)
+
+  // Value: protects=pull request 312's review: the acting check's program runs in the repository, wherever the check was
+  //   called from: it reads files of the tree by relative paths (the block of CLAUDE.md that puts back the frames, W47)
+  //   fails_when=the program gets the caller's folder: a check called from a home folder fails with files that are missing
+  //   why_new=the shell script went to the repository in its first line; seam=a program that notes its folder
+  test('a GUI check that is called from another folder runs its program in the repository', async () => {
+    // Arrange
+    const { at, env } = desktop()
+    const check = `${ROOT}/scripts/hud-acting-check`
+    // Act
+    const { status } = await startProgram(check, ['--no-screen'], { env, cwd: at('home') }).ended
+    // Assert
+    expect(status).toBe(0)
+    expect(linesIn(at('started-in'))).toEqual([ROOT])
+  })
 
   // Value: protects=a lock never outlives its run: a holder killed with SIGKILL leaves the next run free to build; a run that
   //   waits says for whom, and builds once the holder ends; the program the acting check becomes holds the lock while it

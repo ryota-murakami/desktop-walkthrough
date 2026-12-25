@@ -5,10 +5,11 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { readJson } from '../../../dw/src/os/files.ts'
-import { run } from '../../../dw/src/os/run.ts'
 import { liveHud, liveState } from '../gui/check.ts'
 import { Ended } from '../gui/ending.ts'
 import { complain, print } from '../gui/print.ts'
+import { run } from '../lib/run.ts'
+import { unlessEnded } from '../lib/signals.ts'
 import { TimeLimit } from './limit.ts'
 import { versionOf } from './versions.ts'
 
@@ -82,7 +83,7 @@ export class PluginUpdate {
       }
       if (this.#limit.left <= 3000)
         die(`not within the ${this.#limit.seconds} s of this run: ${this.#waiting}`)
-      await sleep(3000)
+      await unlessEnded(() => sleep(3000))
     }
   }
 

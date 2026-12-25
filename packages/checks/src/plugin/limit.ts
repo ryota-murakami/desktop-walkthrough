@@ -1,6 +1,6 @@
-import { run, type RunResult } from '../../../dw/src/os/run.ts'
 import { Ended } from '../gui/ending.ts'
 import { complain } from '../gui/print.ts'
+import { run, type RunResult } from '../lib/run.ts'
 
 /**
  * The time a run of scripts/plugin-version or scripts/plugin-update has: `DW_PLUGIN_WAIT` seconds, 300 without it.

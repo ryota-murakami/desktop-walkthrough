@@ -6,6 +6,7 @@ import { ending } from './gui/ending.ts'
 import { print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
 import { ROOT } from './lib/root.ts'
+import { endedBySignals } from './lib/signals.ts'
 
 const USAGE = `hud-mirror-pointer-check — the real HUD and the Mirror's real page on a scratch state folder, under real clicks and
 keys (CGEvent at the HID event tap), with TextEdit in front (issue 77).
@@ -119,4 +120,8 @@ async function mirrorPointerCheck(args: string[]): Promise<number> {
   })
 }
 
-await start({ name: 'hud-mirror-pointer-check', usage: USAGE, run: ending(mirrorPointerCheck) })
+await start({
+  name: 'hud-mirror-pointer-check',
+  usage: USAGE,
+  run: ending(endedBySignals(mirrorPointerCheck)),
+})

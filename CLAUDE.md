@@ -70,7 +70,7 @@ Claude Code runs a copy of this repository, `~/.claude/plugins/cache/desktop-wal
 ## Commands
 
 ```sh
-scripts/check                                      # Every check, side by side (add --strict for dw-check --strict)
+scripts/check                                      # Every check, side by side (add --strict: a case that could not be set up is no pass)
 scripts/check --only "<part of a step's name>"     # Some of its steps; with words that no name holds it lists the names
 scripts/check --docs                               # The checks of the documents alone, about a second: what CI runs for a change of Markdown
 scripts/hud-unit                                   # Swift rule + offscreen render unit tests (no screen required)

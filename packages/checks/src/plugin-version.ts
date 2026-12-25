@@ -7,6 +7,7 @@ import { Ended, ending } from './gui/ending.ts'
 import { complain, print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
 import { ROOT } from './lib/root.ts'
+import { endedBySignals } from './lib/signals.ts'
 import { TimeLimit } from './plugin/limit.ts'
 import { compareVersions, readVersion, versionOf } from './plugin/versions.ts'
 
@@ -56,7 +57,8 @@ function read(args: string[]): Asked {
         complain(`plugin-version: --before takes a commit's whole id: '${commit}'`)
         throw new Ended(2)
       }
-      asked.before = commit
+      // GitHub's name for no commit: the branch is new
+      if (!/^0+$/.test(commit)) asked.before = commit
     } else if (word.startsWith('-')) throw new UsageError(`unknown argument: ${word}`)
     else asked.branch = word
   }
@@ -81,6 +83,10 @@ async function pluginVersion(args: string[]): Promise<number> {
     const text = versionAt(tip) ?? ''
     const version = readVersion(text)
     if (!version) die(`${MANIFEST} at ${tip} has no version of three numbers: '${text}'`)
+    // Where the branch was is on no way to its tip after somebody has rewritten it: no clone has that commit by itself
+    if (before !== undefined && git('cat-file', '-e', `${before}^{commit}`) === undefined) {
+      await limit.step('git', ['fetch', '-q', '--no-write-fetch-head', 'origin', before])
+    }
     const highest = highestBefore([`${tip}^`, ...(before === undefined ? [] : [before])])
     // Without every earlier version a merge would pass for a new one, or get a version that main had before
     if (!highest || git('rev-parse', '--is-shallow-repository')?.trim() !== 'false') {
@@ -115,11 +121,14 @@ const versionAt = (commit: string): string | undefined => {
 
 /**
  * The highest version the branch had: of every manifest it ever had on the first-parent way to each of the commits. One
- * that cannot be read (a merge broke it, a later one repaired it) had no version.
+ * that cannot be read (a merge broke it, a later one repaired it) had no version. Undefined when one of the ways cannot be
+ * read: a version on it would be given a second time.
  */
 function highestBefore(commits: readonly string[]): ReturnType<typeof readVersion> {
-  return commits
-    .flatMap((from) => (git('log', '--first-parent', '--format=%H', from, '--', MANIFEST) ?? '').split('\n'))
+  const ways = commits.map((from) => git('log', '--first-parent', '--format=%H', from, '--', MANIFEST))
+  if (ways.includes(undefined)) return undefined
+  return ways
+    .flatMap((way) => way!.split('\n'))
     .filter((commit) => commit !== '')
     .map((commit) => readVersion(versionAt(commit) ?? ''))
     .filter((version) => version !== undefined)
@@ -172,4 +181,4 @@ function git(...args: string[]): string | undefined {
   return status === 0 ? stdout : undefined
 }
 
-await start({ name: 'plugin-version', usage: USAGE, run: ending(pluginVersion) })
+await start({ name: 'plugin-version', usage: USAGE, run: ending(endedBySignals(pluginVersion)) })

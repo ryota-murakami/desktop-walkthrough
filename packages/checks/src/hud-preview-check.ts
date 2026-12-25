@@ -7,6 +7,7 @@ import { buildPages, keepTree, writeCode } from './gui/previewFixture.ts'
 import { print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
 import { ROOT } from './lib/root.ts'
+import { endedBySignals } from './lib/signals.ts'
 
 const USAGE = `hud-preview-check — the real HUD on a scratch state folder, with code links to rest on, read from inside its own process.
 
@@ -111,4 +112,4 @@ async function previewCheck(args: string[]): Promise<number> {
   return check.become(lock, scratch, { run: 'HUD_PREVIEW_CHECK_RUN', flags: args, log: 'preview.log' })
 }
 
-await start({ name: 'hud-preview-check', usage: USAGE, run: ending(previewCheck) })
+await start({ name: 'hud-preview-check', usage: USAGE, run: ending(endedBySignals(previewCheck)) })

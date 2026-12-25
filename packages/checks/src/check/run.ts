@@ -14,8 +14,8 @@ type Result = { kind: 'passed' } | { kind: 'failed'; cases: string[] } | { kind:
  * Runs the steps of scripts/check and gives its exit status: 0 for a pass, 1 for a failure, 3 when nothing failed and one
  * step could not look.
  *
- * The programs run side by side, each one's lines are printed whole when it ends, and the last lines name every step that
- * failed with its failed cases (issue 234).
+ * The programs run side by side, each one's lines are printed whole when it ends (a `live` step's as they come), and the
+ * last lines name every step that failed with its failed cases (issue 234).
  *
  * @param options.root - The tree to check: the folder the programs run in.
  * @param options.passed - The last line of a run that passed.
@@ -45,8 +45,19 @@ export async function runSteps(
         return runStatic(step, root, say)
       case 'program': {
         const program: Program = { ...step, cwd: root, env: { ...env, ...step.env } }
+        const isPrinted = (line: string): boolean => step.print?.test(line) ?? true
+        const print = (lines: readonly string[]): void => lines.filter(isPrinted).forEach(say)
+        if (step.live) {
+          say(`== ${step.name}`)
+          program.onLines = print
+        }
         const { status, output } = await beside.run(program)
-        return resultOf(step, status, output, say)
+        const lines = linesOf(output)
+        if (!step.live) {
+          say(`== ${step.name}`)
+          print(lines)
+        }
+        return resultOf(step, status, lines)
       }
       default:
         return step satisfies never
@@ -98,10 +109,7 @@ function runStatic(step: StaticStep, root: string, say: (line: string) => void):
   return problems.length === 0 ? { kind: 'passed' } : { kind: 'failed', cases: [] }
 }
 
-function resultOf(step: ProgramStep, status: number, output: string, say: (line: string) => void): Result {
-  const lines = linesOf(output)
-  const { print, couldNotLook } = step
-  ;[`== ${step.name}`, ...lines.filter((line) => print?.test(line) ?? true)].forEach(say)
+function resultOf({ couldNotLook }: ProgramStep, status: number, lines: readonly string[]): Result {
   if (status === 0) return { kind: 'passed' }
   if (couldNotLook?.statuses.includes(status)) {
     return { kind: 'notChecked', what: `${couldNotLook.program} (its last line says why)` }

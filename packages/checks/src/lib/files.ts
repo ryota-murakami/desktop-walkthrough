@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 /** A line of a file. */
@@ -29,13 +29,24 @@ export function lineAt(text: string, place: number): number {
   return line
 }
 
-/** The text of a file under the root; undefined when it is not there or cannot be read. */
+/**
+ * The text of a file under the root; undefined when it is not there. Throws for one that is there and cannot be read, as a
+ * link to a file that is gone: scripts/check names it, because a check that read nothing found nothing out.
+ */
 export function readIn(root: string, file: string): string | undefined {
   try {
     return readFileSync(path.join(root, file), 'utf8')
   } catch {
-    return undefined
+    if (!lstatSync(path.join(root, file), { throwIfNoEntry: false })) return undefined
+    throw new Error(`${file}: cannot be read`)
   }
+}
+
+/** The text of a file that a check is about. Throws when it is not there too: that check would pass with nothing read. */
+export function textOf(root: string, file: string): string {
+  const text = readIn(root, file)
+  if (text === undefined) throw new Error(`${file} is missing: this check reads it`)
+  return text
 }
 
 /** The files of a folder under the root whose names have the ending, in the order of their names. None without the folder. */
@@ -45,6 +56,13 @@ export function filesIn(root: string, folder: string, ending: string): string[] 
     .filter((entry) => !entry.isDirectory() && !entry.name.startsWith('.') && entry.name.endsWith(ending))
     .map((entry) => `${folder}/${entry.name}`)
     .toSorted()
+}
+
+/** The same for a folder that a check is about. Throws when it holds none: that check would pass with nothing read. */
+export function filesOf(root: string, folder: string, ending: string): string[] {
+  const files = filesIn(root, folder, ending)
+  if (files.length === 0) throw new Error(`${folder}/ holds no ${ending} file: this check reads them`)
+  return files
 }
 
 /** The files under a folder and its folders, in the order of their paths, without node_modules and dist. */

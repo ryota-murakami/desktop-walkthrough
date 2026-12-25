@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
-import { filesIn, filesUnder, isTest, lineAsFound, linesOf, readIn } from '../lib/files.ts'
+import { filesOf, filesUnder, isTest, lineAsFound, linesOf, readIn } from '../lib/files.ts'
 
 /** An import of hooks/secrets.ts, the masker. */
 const IMPORT = /from '[./]*\/hooks\/secrets(?:\.ts)?'|from '\.\/secrets(?:\.ts)?'/
@@ -29,8 +29,8 @@ export function masksOnlyForAHandout(root: string): string[] {
   const own = [
     'scripts/dw',
     ...filesUnder(root, 'packages/dw/src', (file) => !isTest(file)),
-    ...filesIn(root, 'hud', '.swift'),
-    ...filesIn(root, 'hooks', '.ts').filter((file) => !isTest(file)),
+    ...filesOf(root, 'hud', '.swift'),
+    ...filesOf(root, 'hooks', '.ts').filter((file) => !isTest(file)),
   ]
   const found = [...linesWith(root, imports, IMPORT), ...linesWith(root, own, OWN_MASKER)]
   if (found.length === 0) return []

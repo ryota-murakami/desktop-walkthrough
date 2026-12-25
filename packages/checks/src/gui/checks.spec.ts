@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import { ROOT } from '../lib/root.ts'
-import { linesIn, noScreen, runScript, startProgram, statusHudTurn } from '../testing/scripts.ts'
+import { linesIn, needTheScreen, runScript, startProgram } from '../testing/scripts.ts'
 import { copyOfScripts, program, runIn, tree, write } from '../testing/tree.ts'
 import { atTheScreen } from './check.ts'
 import { RULE_SOURCES } from './rules.ts'
@@ -101,9 +101,7 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
   //   no_claim=what the real program measures (CI's HUD job and the VM run it)
   test('hud-typing-bench --check measures an idle row over its time limit again and passes it with the first of three runs within both limits, and never measures a row with a lost key again', async (context) => {
     // Arrange
-    await statusHudTurn()
-    const why = noScreen()
-    if (why) return context.skip(why)
+    await needTheScreen(context)
     const root = tree()
     program(root, 'row', [
       '#!/bin/bash',

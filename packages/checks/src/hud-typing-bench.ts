@@ -11,6 +11,7 @@ import { complain, print } from './gui/print.ts'
 import { TypingBench, type Bench } from './gui/typingBench.ts'
 import { start } from './lib/command.ts'
 import { ROOT } from './lib/root.ts'
+import { cleaningUp, endedBySignals } from './lib/signals.ts'
 
 const USAGE = `hud-typing-bench — how long a key takes to show in the Mirror's Input box, on the real HUD, under real keys (issue 98).
 
@@ -165,16 +166,16 @@ async function typingBench(args: string[]): Promise<number> {
   }
   if (onPath('swiftc') === undefined) stop(1, 'swiftc not found: xcode-select --install')
   const run = new TypingBench(bench, lock)
-  try {
+  const measure = async (): Promise<number> => {
     if (!(await run.build())) return 1
     const { tree, cores, keys, rows, shape, typing, load, box } = bench
     print(
       `hud-typing-bench: tree ${commitOf(tree)}, macOS ${macOS()}, ${cores} cores, ${keys} keys a row, a Transcript of ${rows} Rows (${shape}), ${typing} typing, ${load} busy threads in the busy rows, box: ${box}`,
     )
-    return await run.everyRow()
-  } finally {
-    run.end()
+    return run.everyRow()
   }
+  // A bench that is ended leaves no load, no folder and the user's own input source
+  return cleaningUp(() => run.end(), measure)
 }
 
 /** The commit of a checkout, or its folder. */
@@ -185,4 +186,4 @@ function commitOf(tree: string): string {
 
 const macOS = (): string => spawnSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).stdout.trim()
 
-await start({ name: 'hud-typing-bench', usage: USAGE, run: ending(typingBench) })
+await start({ name: 'hud-typing-bench', usage: USAGE, run: ending(endedBySignals(typingBench)) })

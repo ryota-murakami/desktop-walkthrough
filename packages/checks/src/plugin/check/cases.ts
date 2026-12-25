@@ -1,5 +1,5 @@
-import { run } from '../../../../dw/src/os/run.ts'
 import { print } from '../../gui/print.ts'
+import { run } from '../../lib/run.ts'
 
 /** The cases of a run of scripts/plugin-check: a line for each, and how many failed. */
 export class Cases {

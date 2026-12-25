@@ -1,5 +1,6 @@
 import { ending } from './gui/ending.ts'
 import { start, UsageError } from './lib/command.ts'
+import { endedBySignals } from './lib/signals.ts'
 import { PluginUpdate } from './plugin/update.ts'
 
 const USAGE = `plugin-update — bring what main holds into Claude Code's own plugin folder, and end only once it is there (issue 223).
@@ -24,4 +25,4 @@ function pluginUpdate([other]: string[]): Promise<number> {
   return new PluginUpdate().run()
 }
 
-await start({ name: 'plugin-update', usage: USAGE, run: ending(pluginUpdate) })
+await start({ name: 'plugin-update', usage: USAGE, run: ending(endedBySignals(pluginUpdate)) })

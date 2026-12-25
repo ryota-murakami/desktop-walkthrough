@@ -16,8 +16,8 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { readJson, readText, works } from '../../../dw/src/os/files.ts'
-import { run } from '../../../dw/src/os/run.ts'
 import { ROOT } from '../lib/root.ts'
+import { run } from '../lib/run.ts'
 
 // The state folder of scripts/hud-preview-check and scripts/hud-preview-pointer-check, as a walkthrough leaves it.
 //

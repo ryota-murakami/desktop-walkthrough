@@ -2,7 +2,7 @@
 import { existsSync, lstatSync, readlinkSync } from 'node:fs'
 import path from 'node:path'
 
-import { filesIn, type Line, lineAsFound, linesOf, readIn } from '../lib/files.ts'
+import { filesIn, type Line, lineAsFound, linesOf, textOf } from '../lib/files.ts'
 import { DW_SOURCES } from './dwSources.ts'
 
 /** Guides under references/ that are no rule of a walkthrough. */
@@ -17,7 +17,7 @@ interface RuleFile {
 
 /** The lines of scripts/rules without their comments. */
 function ruleFiles(root: string): RuleFile[] {
-  return linesOf(readIn(root, 'scripts/rules') ?? '').flatMap((line) => {
+  return linesOf(textOf(root, 'scripts/rules')).flatMap((line) => {
     const [name = '', file = ''] = line.replace(/#.*/, '').trim().split(/\s+/)
     return name && file ? [{ name, file }] : []
   })
@@ -27,10 +27,7 @@ function ruleFiles(root: string): RuleFile[] {
 function pluginRules(root: string): { file: string; lines: string[] }[] {
   return ruleFiles(root)
     .filter(({ file }) => !file.startsWith('~') && !file.startsWith('/'))
-    .flatMap(({ file }) => {
-      const text = readIn(root, file)
-      return text === undefined ? [] : [{ file, lines: linesOf(text) }]
-    })
+    .map(({ file }) => ({ file, lines: linesOf(textOf(root, file)) }))
 }
 
 /**
@@ -51,7 +48,7 @@ export function rulesReachTheAgent(root: string): string[] {
     ...filesIn(root, 'references', '.md')
       .filter((guide) => !NO_RULES.includes(guide) && !rules.some(({ file }) => file === guide))
       .map((guide) => `${guide} is in no line of scripts/rules: the plugin hands it to no agent`),
-    ...linesOf(readIn(root, 'SKILL.md') ?? '').flatMap((text, at) =>
+    ...linesOf(textOf(root, 'SKILL.md')).flatMap((text, at) =>
       /(?:\b[Rr]ead\b|\b[Ss]ee\b|→).*references\//.test(text)
         ? [lineAsFound({ file: 'SKILL.md', number: at + 1, text })]
         : [],
@@ -133,7 +130,9 @@ export function factsOutliveAnUpdate(root: string): string[] {
  * comment is no message, and neither is the usage line of dw resume itself.
  */
 export function messagesNameDwGo(root: string): string[] {
-  const found = DW_SOURCES.flatMap((source) => source.linesOfCode(root)).filter(namesInnerStart)
+  const lines = DW_SOURCES.flatMap((source) => source.linesOfCode(root))
+  if (lines.length === 0) return ['no source of dw is there: no message was read']
+  const found = lines.filter(namesInnerStart)
   if (found.length === 0) return []
   return [
     ...found.map(lineAsFound),
@@ -158,7 +157,7 @@ export function skillManual(root: string): string[] {
   const target = readlinkSync(link)
   if (target !== '../../SKILL.md') return [`${skill} points to '${target}' (must be '../../SKILL.md')`]
   // The user writes questions in the Mirror: a button of a card for them costs a round trip through the chat (issue 61)
-  if (/もっと詳しく|質問・中断/.test(readIn(root, 'SKILL.md') ?? '')) {
+  if (/もっと詳しく|質問・中断/.test(textOf(root, 'SKILL.md'))) {
     return [
       'SKILL.md names a button for questions (もっと詳しく, 質問・中断): questions come from the mirror',
     ]
