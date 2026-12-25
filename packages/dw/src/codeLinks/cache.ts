@@ -257,7 +257,7 @@ function putFile(dw: Dw, folder: string, key: string, read: FileRead): KeptFile 
   if (isLink(folder) || isLink(files) || !plainOrAbsent(place)) return undefined
   if (!works(() => mkdirSync(files, { recursive: true, mode: PRIVATE_FOLDER }))) return undefined
   // A file that is no index is replaced by one
-  const index = readIndex(dw) ?? { files: {} }
+  const index = readIndex(dw) ?? { v: 1, files: {} }
   const before = keptFile(index.files[key])
   const earlier = before?.status === 'ok' && isKept(dw, before.file) ? before : undefined
   if (read.status === 'unread' && earlier) return earlier
