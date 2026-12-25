@@ -189,7 +189,12 @@ async function mcpServer(folder: string): Promise<{ url: string; calls: () => un
       path.join(fixtures, 'stand-in-ide.mjs'),
       '--tools',
       path.join(fixtures, 'tools-list.json'),
-      ...['--scene', at('scene.json'), '--requests', at('requests.jsonl'), '--port-file', at('port')],
+      '--scene',
+      at('scene.json'),
+      '--requests',
+      at('requests.jsonl'),
+      '--port-file',
+      at('port'),
     ],
     { stdio: 'ignore' },
   )

@@ -23,7 +23,7 @@ import { linesToMark, type LinesToMark } from '../mark/prepare.ts'
 import { rangeText } from '../mark/text.ts'
 import { markAction, markNarration } from '../narration/status.ts'
 import { clockTime } from '../os/clock.ts'
-import { isFile, partOf, remove, replaceFile, works } from '../os/files.ts'
+import { isFile, partOf, remove, replaceFile, works, writes } from '../os/files.ts'
 import { readInput } from '../os/input.ts'
 import { readObject } from '../os/json.ts'
 import { holdLock } from '../os/lock.ts'
@@ -470,9 +470,8 @@ function placeNote(dw: Dw, ask: NoteAsk, staged: StagedNote, hasPlace: boolean):
 /** Notes the Note in the narration log and keeps its text in the Record, in the order shown, so a repeat can show it. */
 function keepNote(dw: Dw, ask: NoteAsk, text: Buffer): void {
   const title = titleOf(ask) || text.toString('utf8').split('\n', 1)[0]!
-  works(() =>
-    appendFileSync(path.join(dw.paths.home, 'narration.log'), `${clockTime(dw.now())} note: ${title}\n`),
-  )
+  const log = path.join(dw.paths.home, 'narration.log')
+  writes(log, dw.err, () => appendFileSync(log, `${clockTime(dw.now())} note: ${title}\n`))
   const record = recordDir(dw)
   if (record === undefined) return
   const folder = path.join(record, 'notes')

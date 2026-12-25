@@ -199,7 +199,10 @@ async function selectNextLine(
     await requireFocus(dw, ['--in', window])
     yieldToUser(dw)
     keycast(dw, 'shift+down')
-    const { stdout } = await desktop(dw, ['press', 'shift+down', '--window-id', window], { stderr: 'ignore' })
+    const { stdout } = await desktop(dw, ['press', 'shift+down', '--window-id', window], {
+      stderr: 'ignore',
+      finishes: true,
+    })
     const answer = answerOf(stdout)
     if (answer?.['ok'] === true) return
     // agent-desktop may give up on a key that is already on its way: the selection is read once the IDE had time for it

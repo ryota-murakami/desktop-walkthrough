@@ -19,6 +19,13 @@ export interface RunOptions {
   limitMs?: number
   /** Asked every 50 ms while the program runs; true ends it as the limit does. */
   stopWhen?: () => boolean
+  /**
+   * A signal to `dw` does not end it: `dw` waits for its end. For a program that would leave a key down, as agent-desktop
+   * in the middle of a press.
+   */
+  finishes?: boolean
+  /** Gets, as the program starts, the function that ends it. */
+  onStart?: (end: () => void) => void
 }
 
 /** What a program left. */
@@ -87,6 +94,10 @@ export function run(program: string, args: readonly string[], options: RunOption
         ended,
       })
     }
+    options.onStart?.(() => {
+      if (bounded) signalGroup(child.pid, 'SIGTERM')
+      else child.kill('SIGTERM')
+    })
     child.on('error', (error) => finish(errorCode(error) === 'ENOENT' ? 127 : 126))
     child.on('exit', (code, signal) => {
       // What it started may hold its pipes: once it was ended, its output is not waited for

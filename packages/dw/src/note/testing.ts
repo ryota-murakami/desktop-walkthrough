@@ -22,22 +22,23 @@ export function notesAreShown(section = ''): { scratch: Scratch; hud: StandInHud
 
 /** The HUD reports the frame of each Note there is: 460x236 for the one without --keep, 460x300 for a kept one. */
 export function showsNotes(scratch: Scratch, hud: StandInHud): StandInHud {
-  const report = (json: string, frame: number[]): void => {
-    try {
-      const { id } = JSON.parse(readFileSync(json, 'utf8')) as { id: string }
-      const shown = json.replace(/\.json$/, '-shown.json')
-      if (existsSync(shown) && readFileSync(shown, 'utf8').includes(id)) return
-      writeFileSync(`${shown}.part`, JSON.stringify({ id, frame }))
-      renameSync(`${shown}.part`, shown)
-    } catch {
-      // dw is taking the Note away
-    }
-  }
   return hud.also(() => {
-    if (existsSync(scratch.at('explain/note.json')))
-      report(scratch.at('explain/note.json'), [10, 20, 460, 236])
-    for (const { file } of keptNotesOf(scratch)) report(file, [10, 20, 460, 300])
+    try {
+      if (existsSync(scratch.at('explain/note.json')))
+        reportFrame(scratch.at('explain/note.json'), [10, 20, 460, 236])
+      for (const { file } of keptNotesOf(scratch)) reportFrame(file, [10, 20, 460, 300])
+    } catch {
+      // dw takes a Note away at this moment: the next look finds what is left
+    }
   })
+}
+
+function reportFrame(json: string, frame: number[]): void {
+  const { id } = JSON.parse(readFileSync(json, 'utf8')) as { id: string }
+  const shown = json.replace(/\.json$/, '-shown.json')
+  if (existsSync(shown) && readFileSync(shown, 'utf8').includes(id)) return
+  writeFileSync(`${shown}.part`, JSON.stringify({ id, frame }))
+  renameSync(`${shown}.part`, shown)
 }
 
 /** What a Note's .json holds. */

@@ -86,6 +86,13 @@ export function createDw(env: Record<string, string | undefined>): Dw {
   const config = env['DW_CONFIG'] || path.join(env['HOME'] || homedir(), '.config/desktop-walkthrough')
   const plugin = env['SKILL_DIR'] || env['DW_SKILL_DIR'] || pluginFolder(import.meta.dirname)
   const cleanups: Dw['cleanups'] = []
+  const onExit: Dw['onExit'] = (cleanup) => {
+    cleanups.push(cleanup)
+    return () => {
+      const at = cleanups.indexOf(cleanup)
+      if (at !== -1) cleanups.splice(at, 1)
+    }
+  }
   return {
     paths: {
       home,
@@ -109,17 +116,23 @@ export function createDw(env: Record<string, string | undefined>): Dw {
     },
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    run: (program, args, options) => run(program, args, { ...options, env: { ...env, ...options?.env } }),
+    run: async (program, args, options) => {
+      // A program that still runs as a signal ends the call goes with it: a compiler would go on without its lock
+      let forget: (() => void) | undefined
+      try {
+        return await run(program, args, {
+          ...options,
+          env: { ...env, ...options?.env },
+          onStart: (end) => (forget = options?.finishes ? undefined : onExit(end)),
+        })
+      } finally {
+        forget?.()
+      }
+    },
     out: (text) => write(1, text),
     err: (text) => write(2, text),
     cleanups,
-    onExit: (cleanup) => {
-      cleanups.push(cleanup)
-      return () => {
-        const at = cleanups.indexOf(cleanup)
-        if (at !== -1) cleanups.splice(at, 1)
-      }
-    },
+    onExit,
   }
 }
 

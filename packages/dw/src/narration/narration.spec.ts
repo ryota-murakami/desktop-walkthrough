@@ -250,6 +250,8 @@ test.each(['start', 'end'])(
   async (lifecycle) => {
     // Arrange
     const scratch = makeScratch()
+    // The start looks for its programs before it asks for the lock
+    scratch.program('agent-desktop', 'exit 0')
     const before = sectionIsOn(scratch)
     const release = scratch.hold('explain/.note-lock')
     const stepping = scratch.start(['step', 'A', '--flow', 'x → y'])

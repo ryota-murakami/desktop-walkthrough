@@ -124,8 +124,15 @@ test('dw playground file makes one empty file where nothing is, and refuses a fi
   shop.git('--literal-pathspecs', 'add', 'tests/:(bad).php')
   rmSync(shop.at('tests/:(bad).php'))
   const refused = [
-    ...['tests/Old.php', 'tests/Link.php', 'none/New.php', 'tests', 'tests/Pipe.php', 'tests/:(bad).php'],
-    ...['tests/a\tb.php', 'tests/a\\tb.php', 'tests/New.php\n'],
+    'tests/Old.php',
+    'tests/Link.php',
+    'none/New.php',
+    'tests',
+    'tests/Pipe.php',
+    'tests/:(bad).php',
+    'tests/a\tb.php',
+    'tests/a\\tb.php',
+    'tests/New.php\n',
   ].map((name) => shop.at(name))
   // Act
   const said: [number, boolean][] = []
@@ -365,13 +372,15 @@ test('a reading card is about code beside a Note or a page with code, a code lin
   expect(seen.map(({ explained }) => explained ?? 'none')).toEqual(cards.map(([about]) => about))
 })
 
+/** A Note on screen that is about the code, or about none. */
+const about = (code?: string) => (scratch: Scratch) =>
+  writeNote(scratch, 'note', { id: 'n1', seq: 5, ...(code === undefined ? {} : { code }) })
+
 // Value: protects=issue 238: the card carries Playground and the place of the code only then; --playground and --no-playground
 //   decide otherwise
 //   fails_when=every reading card has the button, or the HUD is not told which code; no_claim=the message of a press (U284)
 test('Playground is on the reading card while code is explained, with the file and lines when dw knows them, and --playground and --no-playground decide otherwise', async () => {
   // Arrange
-  const about = (code?: string) => (scratch: Scratch) =>
-    writeNote(scratch, 'note', { id: 'n1', seq: 5, ...(code === undefined ? {} : { code }) })
   const { scratch } = new Shop()
   scratch.hud()
   // Act

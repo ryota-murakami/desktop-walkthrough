@@ -1,5 +1,3 @@
-import { onTestFinished } from 'vitest'
-
 import { isAlive } from '../os/process.ts'
 import { eventually, type Scratch } from './scratch.ts'
 
@@ -18,10 +16,9 @@ export function canStart(scratch: Scratch, hudBody = ''): void {
   scratch.program('osascript', 'exit 1')
   scratch.program('curl', 'exit 22')
   scratch.placeHud(hudBody)
-  onTestFinished(() => endHud(scratch))
 }
 
-/** Ends the HUD that the last start left: it writes its heartbeat into the folder that goes with the test. */
+/** Ends the HUD that the last start left, for a test that puts one of `scratch.hud()` in its place. */
 export async function endHud(scratch: Scratch): Promise<void> {
   const pid = Number(scratch.read('hud.pid') ?? 0)
   if (pid === 0 || pid === process.pid || !isAlive(pid)) return

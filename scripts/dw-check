@@ -22357,7 +22357,8 @@ verb_check() {
   said=$(
     mkdir() { echo "through the verb check"; exit 0; }
     export -f mkdir
-    env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID PATH="$verb_check_home/bin" HOME="$verb_check_home/home" \
+    # The bash commands: the ones in TypeScript never come to this check, and PATH has no node here
+    env -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID DW_IMPL=bash PATH="$verb_check_home/bin" HOME="$verb_check_home/home" \
       DW_HOME="$verb_check_home/state" DW_CONFIG="$verb_check_home/config" /bin/bash scripts/dw "$@" 2>&1
   )
   status=$?

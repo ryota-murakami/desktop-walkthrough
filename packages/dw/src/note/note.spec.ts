@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
+import { pagesAreShown } from '../diff/testing.ts'
 import { eventually, type Scratch } from '../testing/scratch.ts'
 import { keptIds, keptNotesOf, noteWalkthrough, notesAreShown, plainNoteOf, shownId } from './testing.ts'
 
@@ -192,6 +193,24 @@ test('dw note waits for another dw note: the lock is held for the whole command'
   expect(second.output).toContain('is being changed by another dw')
   expect(keptIds(scratch)).toEqual([])
   expect((await first.done).status).toBe(3)
+})
+
+// Value: protects=issue 78: a new Explainer page removes only the Note without --keep
+//   fails_when=dw explain removes kept/ with note.json; no_claim=the HUD
+test('a new Explainer page removes the Note without --keep and leaves the kept Notes', async () => {
+  // Arrange
+  const { scratch } = notesAreShown()
+  pagesAreShown(scratch)
+  await scratch.dw('note', '答え', '--keep', '--title', '残る')
+  await scratch.dw('note', '説明', '--title', '消える')
+  const page = scratch.writeAt(path.join(scratch.folder, 'next-page.md'), '# 次のページ\n\n本文\n')
+  // Act
+  const { status } = await scratch.dw('explain', page)
+  // Assert
+  expect(status).toBe(0)
+  expect(keptNotesOf(scratch).map(({ note }) => note.title)).toEqual(['残る'])
+  expect(plainNoteOf(scratch)).toBeUndefined()
+  expect(scratch.read('explain/note-shown.json')).toBeUndefined()
 })
 
 // Value: protects=issue 113: nothing is masked on the HUD. A Note's title and text reach its page, its file, the Record's copy

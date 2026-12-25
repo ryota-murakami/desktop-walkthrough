@@ -93,14 +93,16 @@ in an action, but excluded:
   expect(diffOf(scratch)).toEqual(before)
 })
 
+/** A file of an action, and a file of actions with one action, each right but for what OVER changes. */
+const file = (over: object): object => ({ path: 'a', role: 'r', ...over })
+const step = (over: object): object => ({ steps: [{ title: 't', spec: 's', files: [file({})], ...over }] })
+
 // Value: protects=the agent learns which part of its actions is wrong
 //   fails_when=a missing text, an empty list or a text that is no JSON is taken, or the message does not say where
 test('dw diff open says where the actions are wrong', async () => {
   // Arrange
   const { scratch } = await pullRequestIsOpen()
   const before = diffOf(scratch)
-  const file = (over: object): object => ({ path: 'a', role: 'r', ...over })
-  const step = (over: object): object => ({ steps: [{ title: 't', spec: 's', files: [file({})], ...over }] })
   const wrong: [unknown, string[]][] = [
     [{ steps: [] }, ['steps: a list with at least one action']],
     [
@@ -266,18 +268,9 @@ test('opening the same pull request again keeps the files that were shown', asyn
   const files = [{ path: 'src/gone.ts', role: '使わなくなった' }]
   const map = writeMap(scratch, { steps: [ACTIONS[0], ACTIONS[1], { ...ACTIONS[2], files }] })
   // Act
-  const { status, stdout } = await scratch.dw(
-    ...[
-      'diff',
-      'open',
-      'https://github.com/Acme/Shop/pull/42',
-      '--map',
-      map,
-      ...WITHOUT_SPECS,
-      '--exclude',
-      '**/*.png',
-    ],
-  )
+  const address = 'https://github.com/Acme/Shop/pull/42'
+  const globs = [...WITHOUT_SPECS, '--exclude', '**/*.png']
+  const { status, stdout } = await scratch.dw('diff', 'open', address, '--map', map, ...globs)
   // Assert
   expect(status).toBe(0)
   expect(stdout).toContain('4 files in 3 actions, 2 excluded, 4 shown so far\n')

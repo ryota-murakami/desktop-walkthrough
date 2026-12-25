@@ -281,9 +281,8 @@ test("dw step fails and changes nothing while the Notes' lock is held, and a Pau
   release()
   const free = await scratch.dw('step', '節 B')
   const after = [scratch.read('step'), runFiles(scratch).length]
-  const pause = await scratch.dw(
-    ...['note', '停止の説明', '--step', '停止', '--step-key', 'pause:s:1:1', '--step-expect', '9'],
-  )
+  const ofPause = ['--step-key', 'pause:s:1:1', '--step-expect', '9']
+  const pause = await scratch.dw('note', '停止の説明', '--step', '停止', ...ofPause)
   // Assert
   expect([held.status, ...whileHeld]).toEqual([1, '節 A', 1])
   expect([free.status, ...after]).toEqual([0, '節 B', 0])
@@ -351,23 +350,27 @@ test('a step whose run or Note could not be put in place is taken back whole, an
   )
 })
 
+/** A section in which no HUD confirms a Note, so that dw note waits once the Note is in place. */
+function noHudConfirms(): Scratch {
+  const scratch = noteWalkthrough()
+  scratch.write('hud-closed-by-user', '')
+  scratch.write('step', 'TERM の節')
+  return scratch
+}
+
+/** The numbers of the run's steps, and the step that the Note in place is. */
+const inPlace = (scratch: Scratch): unknown[] => [
+  runOf(scratch).steps.map(({ n }) => n),
+  plainNoteOf(scratch)?.['step'],
+]
+
 // Value: protects=issue 172: a prepared dw note --step whose watcher sends it TERM between the write of the run and the Note's
 //   goes on until both are in place; a KILL still ends it, and so does a TERM once both are there
 //   fails_when=dw note ends at that TERM: the run counts a step that no Note shows; or a Note that waits for its frame
 //   outlives a TERM; no_claim=a KILL between the two
 test("a prepared Note's step and its Note are both in place when TERM comes between them; KILL still ends it, and TERM does again after", async () => {
-  // Arrange: no HUD confirms the Note, so that dw note waits once it is in place
-  const waiting = (): Scratch => {
-    const scratch = noteWalkthrough()
-    scratch.write('hud-closed-by-user', '')
-    scratch.write('step', 'TERM の節')
-    return scratch
-  }
-  const inPlace = (scratch: Scratch): unknown[] => [
-    runOf(scratch).steps.map(({ n }) => n),
-    plainNoteOf(scratch)?.['step'],
-  ]
-  const [between, after] = [waiting(), waiting()]
+  // Arrange
+  const [between, after] = [noHudConfirms(), noHudConfirms()]
   // Act: TERM the moment the run is there, and a KILL once the Note is
   const noted = between.start(['note', '一つ目の説明', '--step', 'one'])
   const run = between.at('explain/steps/run.json')
@@ -399,9 +402,8 @@ test("a step's name and place are kept as one line", async () => {
   // Arrange
   const { scratch } = notesAreShown('一行')
   // Act
-  const { status } = await scratch.dw(
-    ...['note', '説明', '--step', 'alpha\n\n**beta**', '--place', 'A.php:1\tB'],
-  )
+  const step = ['--step', 'alpha\n\n**beta**', '--place', 'A.php:1\tB']
+  const { status } = await scratch.dw('note', '説明', ...step)
   // Assert
   expect(status).toBe(0)
   expect(runOf(scratch).steps[0]).toMatchObject({ name: 'alpha  **beta**', place: 'A.php:1 B' })

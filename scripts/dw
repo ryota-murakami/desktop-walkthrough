@@ -193,13 +193,16 @@ SKILL_DIR="${SKILL_DIR:-${DW_SKILL_DIR:-$(cd "$(dirname "$0")/.." && pwd)}}"
 source "$SKILL_DIR/scripts/tools" || exit 1
 # The commands that run in TypeScript, from the committed bundle of packages/dw (issue 301). DW_IMPL=bash runs the ones
 # below instead: the tests hold both to the same cases, and it is the way back when one is wrong. Only when this file is
-# the program: scripts/dw-check reads its functions. The bundle puts VP_NODE_VERSION back before it starts anything: it
-# names the version for the Node of dw alone, whatever version the folder it is called from asks for
+# the program: scripts/dw-check reads its functions. Node starts in /: Vite+'s node reads the package.json of the folder it
+# starts in, runs the version that one asks for and downloads its npm first, so dw failed in some projects without a
+# network. The bundle goes back to the caller's folder and gives every program it starts the caller's own environment
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${DW_IMPL:-}" != bash ]; then
   case "${1:-}" in
     code|diff|effort|gate|keycast|note|playground|records|rules|say|step|timing)
-      DW_CALLER_NODE_VERSION="${VP_NODE_VERSION:-}" VP_NODE_VERSION=24.24.0 \
-        exec "$NODE_BIN" "$SKILL_DIR/packages/dw/dist/dw.mjs" "$@" ;;
+      export DW_CALLER_FOLDER="$PWD" DW_CALLER_PATH="$PATH" DW_CALLER_NODE_VERSION="${VP_NODE_VERSION:-}" \
+        DW_CALLER_VP_HOME="${VP_HOME:-}" DW_CALLER_VP_TOOLS="${VP_PATH_INJECTED_TOOLS:-}"
+      unset VP_NODE_VERSION
+      cd / && exec "$NODE_BIN" "$SKILL_DIR/packages/dw/dist/dw.mjs" "$@" ;;
   esac
 fi
 # The HUD dw starts runs agent-desktop from this path too, when the user quits it (HUD.hideCursorOverlay)
@@ -832,6 +835,8 @@ yield_to_user() {
   fi
   if [ -n "$DW_DEMONSTRATION" ]; then
     if ! demonstration_shown; then
+      # Stop ends a demonstration too: pressed since the look above, it is what the agent has to hear
+      if stop_on; then echo "⏹ stopped by the user: do not continue, wait for their message" >&2; exit 130; fi
       echo "dw: the demonstration ended. For a new one run $ACT_FORM" >&2
       exit 75
     fi

@@ -46,6 +46,9 @@ test('dw code fails when the file changed meanwhile and names it', async () => {
   ])
 })
 
+const stillIn = ({ ide }: { ide: StandInIde }): string =>
+  `dw: the keyboard is still in an editor of w-21, or the IDE does not say where it is: a key the user types would replace the selected lines of ${ide.rule}; nothing more was done\n`
+
 // Value: protects=issue 76: when the keyboard is still in the editor after dw code moved it out, no way out worked, or the IDE
 //   names no focused element afterwards, dw code fails and says so: a key the user types would replace the selected lines;
 //   and when two editors hold the same lines as their selection the Note's place would be a guess
@@ -61,8 +64,6 @@ test('dw code fails when the keyboard is still in the editor, could not be moved
     markIn('both-panes'),
   ])
   // Assert
-  const stillIn = ({ ide }: { ide: StandInIde }): string =>
-    `dw: the keyboard is still in an editor of w-21, or the IDE does not say where it is: a key the user types would replace the selected lines of ${ide.rule}; nothing more was done\n`
   expect([stays.status, stays.stderr]).toEqual([1, `${stillIn(stays)}${MOVED_OUT}`])
   expect([unnamed.status, unnamed.stderr]).toEqual([1, `${stillIn(unnamed)}${MOVED_OUT}`])
   expect(stuck.status).toBe(1)
