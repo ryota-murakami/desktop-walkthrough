@@ -63,7 +63,7 @@ async function desktopLines(dw: Dw): Promise<string[]> {
     )
   } else {
     const { data } = await ask('version')
-    lines.push(`✓ agent-desktop native binary (${String(data['version'] ?? null)})`)
+    lines.push(`✓ agent-desktop native binary (${String(data['version'] ?? '')})`)
   }
   for (const [name, permission] of Object.entries((await ask('permissions')).data)) {
     const state = String(fieldsOf(permission)['state'] ?? null)

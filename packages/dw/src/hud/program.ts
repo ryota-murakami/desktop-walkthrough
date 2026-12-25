@@ -209,7 +209,7 @@ export async function buildHud(dw: Dw): Promise<HudProgram | undefined> {
   const log = path.join(folder, 'build.log')
   // Before the wait for another dw's build: nothing else is printed until it ends
   dw.err("dw: this version's HUD is not built yet: building it first (about 30 s)\n")
-  mkdirSync(path.join(dw.paths.home, 'bin'), { recursive: true })
+  works(() => mkdirSync(path.join(dw.paths.home, 'bin'), { recursive: true }))
   // Dated under the lock of `tidyHudPrograms`: another version's cleaning then leaves this folder alone
   const tidy = await holdLock(dw, path.join(dw.paths.home, 'bin/.tidy-lock'))
   if (!tidy) return undefined
@@ -218,7 +218,12 @@ export async function buildHud(dw: Dw): Promise<HudProgram | undefined> {
     utimesSync(folder, new Date(), new Date())
   })
   tidy.release()
-  if (!dated) return undefined
+  if (!dated) {
+    return failed(
+      `the folder of the HUD's program could not be made or dated: ${folder}`,
+      'check its permissions and the space on the disk, then run dw build again.',
+    )
+  }
   const lock = await holdLock(dw, path.join(folder, 'build.lock'), { wait: 120 })
   if (!lock) return undefined
   try {
@@ -235,7 +240,8 @@ export async function buildHud(dw: Dw): Promise<HudProgram | undefined> {
         )
         .with({ kind: 'failed' }, () => {
           const lines = (readText(log) ?? '').split('\n')
-          dw.err(`${lines.find((line) => line.includes('error:')) ?? lines[0]}\n`)
+          const why = lines.find((line) => line.includes('error:')) ?? lines[0] ?? ''
+          if (why !== '') dw.err(`${why}\n`)
           return failed(`full log: ${log}`, 'correct the source and run dw build again.')
         })
         .with({ kind: 'noDigestAfter' }, () =>

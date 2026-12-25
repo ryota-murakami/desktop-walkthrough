@@ -119,7 +119,14 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
     )
     // The sign of life and the request of an earlier HUD
     works(() => remove(state('hud.alive'), state('place.json')))
-    const hud = startHud(dw, program.file)
+    let hud: ReturnType<typeof spawn>
+    try {
+      hud = startHud(dw, program.file)
+    } catch (error) {
+      // A damaged program, or a hud.log that cannot be opened
+      dw.err(`dw: the HUD could not be started: ${String(error)}\n`)
+      return { kind: 'ended' }
+    }
     if (!(await hasHeartbeat(dw, hud))) {
       if (hud.pid === undefined || hud.exitCode !== null || hud.signalCode !== null) return { kind: 'ended' }
       // AppKit can hang before it writes hud.pid and open the HUD long after dw end. TERM can go unheard

@@ -1,4 +1,4 @@
-import { spawn, type StdioOptions } from 'node:child_process'
+import { spawn, type ChildProcess, type StdioOptions } from 'node:child_process'
 import { constants } from 'node:os'
 
 import { errorCode } from './files.ts'
@@ -88,14 +88,20 @@ export function run(
     options.stdout ?? 'pipe',
     options.stderr ?? 'inherit',
   ]
-  return new Promise((resolve) => {
-    const child = spawn(program, args, {
+  let child: ChildProcess
+  try {
+    child = spawn(program, args, {
       env: options.env as NodeJS.ProcessEnv,
       cwd: options.cwd,
       stdio,
       // A group of its own, so that an end reaches what the program started
       detached: leads,
     })
+  } catch (error) {
+    // Node gives some errors through the event and throws the others: a program that is empty or damaged (ENOEXEC)
+    return Promise.resolve({ status: 126, stdout: '', stderr: `${String(error)}\n`, ended: undefined })
+  }
+  return new Promise((resolve) => {
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     // In a step: the program and what is below it. One that was found stays: once its parent ends, launchd is its parent

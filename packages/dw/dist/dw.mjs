@@ -327,13 +327,23 @@ function run(program, args, options = {}, onExit) {
 		options.stdout ?? "pipe",
 		options.stderr ?? "inherit"
 	];
-	return new Promise((resolve) => {
-		const child = spawn(program, args, {
+	let child;
+	try {
+		child = spawn(program, args, {
 			env: options.env,
 			cwd: options.cwd,
 			stdio,
 			detached: leads
 		});
+	} catch (error) {
+		return Promise.resolve({
+			status: 126,
+			stdout: "",
+			stderr: `${String(error)}\n`,
+			ended: void 0
+		});
+	}
+	return new Promise((resolve) => {
 		const stdout = [];
 		const stderr = [];
 		const found = new Set(child.pid === void 0 ? [] : [child.pid]);
@@ -6105,7 +6115,7 @@ async function buildHud(dw) {
 	const folder = path.dirname(program.file);
 	const log = path.join(folder, "build.log");
 	dw.err("dw: this version's HUD is not built yet: building it first (about 30 s)\n");
-	mkdirSync(path.join(dw.paths.home, "bin"), { recursive: true });
+	works(() => mkdirSync(path.join(dw.paths.home, "bin"), { recursive: true }));
 	const tidy = await holdLock(dw, path.join(dw.paths.home, "bin/.tidy-lock"));
 	if (!tidy) return void 0;
 	const dated = works(() => {
@@ -6113,14 +6123,15 @@ async function buildHud(dw) {
 		utimesSync(folder, /* @__PURE__ */ new Date(), /* @__PURE__ */ new Date());
 	});
 	tidy.release();
-	if (!dated) return void 0;
+	if (!dated) return failed(`the folder of the HUD's program could not be made or dated: ${folder}`, "check its permissions and the space on the disk, then run dw build again.");
 	const lock = await holdLock(dw, path.join(folder, "build.lock"), { wait: 120 });
 	if (!lock) return void 0;
 	try {
 		if (isBuiltFrom(program.file, program.digest)) return program;
 		return M(await buildSwift(dw, program.file, log, sources, HUD_SWIFTC_FLAGS)).with({ kind: "built" }, () => program).with({ kind: "noDigest" }, () => failed(`the digest of ${sources}/*.swift could not be taken (md5)`, "check that the folder can be read, then run dw build again.")).with({ kind: "failed" }, () => {
 			const lines = (readText(log) ?? "").split("\n");
-			dw.err(`${lines.find((line) => line.includes("error:")) ?? lines[0]}\n`);
+			const why = lines.find((line) => line.includes("error:")) ?? lines[0] ?? "";
+			if (why !== "") dw.err(`${why}\n`);
 			return failed(`full log: ${log}`, "correct the source and run dw build again.");
 		}).with({ kind: "noDigestAfter" }, () => failed(`the HUD was built, but the digest of ${sources}/*.swift could not be taken again (md5)`, "check that the folder can be read, then run dw build again.")).with({ kind: "notPlain" }, () => failed(`${program.file} is not a plain file`, "remove it, then run dw build again.")).with({ kind: "digestNotWritten" }, () => failed(`the HUD was built, but ${program.file}.sources could not be written: every command would build it again`, "make that path a writable file, then run dw build again.")).exhaustive();
 	} finally {
@@ -6237,7 +6248,13 @@ async function launchHud(dw, why) {
 		const digest = firstLine$1(`${program.file}.sources`);
 		works(() => copyFileSync(path.join(plugin, "packages/mirror/dist/index.html"), state("mirror/index.html")));
 		works(() => remove(state("hud.alive"), state("place.json")));
-		const hud = startHud(dw, program.file);
+		let hud;
+		try {
+			hud = startHud(dw, program.file);
+		} catch (error) {
+			dw.err(`dw: the HUD could not be started: ${String(error)}\n`);
+			return { kind: "ended" };
+		}
 		if (!await hasHeartbeat(dw, hud)) {
 			if (hud.pid === void 0 || hud.exitCode !== null || hud.signalCode !== null) return { kind: "ended" };
 			hud.kill("SIGKILL");
@@ -11144,7 +11161,7 @@ async function desktopLines(dw) {
 	if (beginsWithScriptMark(real)) lines.push("✗ agent-desktop is the Node launcher: its postinstall did not run", `  fix: (cd "${path.dirname(real)}/.." && node scripts/postinstall.js)`);
 	else {
 		const { data } = await ask("version");
-		lines.push(`✓ agent-desktop native binary (${String(data["version"] ?? null)})`);
+		lines.push(`✓ agent-desktop native binary (${String(data["version"] ?? "")})`);
 	}
 	for (const [name, permission] of Object.entries((await ask("permissions")).data)) {
 		const state = String(fieldsOf(permission)["state"] ?? null);
@@ -13125,8 +13142,8 @@ function resumePoint(record) {
 	let isInside = false;
 	let point = "";
 	for (const line of found.bytes.toString("utf8").split("\n")) {
-		if (/^#{1,2}(?:\s|$)/.test(line)) {
-			isInside = /^##[ \t]+Resume\s*$/.test(line);
+		if (/^#{1,2}(?:[ \t\r]|$)/.test(line)) {
+			isInside = /^##[ \t]+Resume[ \t\r]*$/.test(line);
 			if (isInside) point = "";
 			continue;
 		}
@@ -13533,7 +13550,7 @@ function isTaken(dw, { command, name, restore }) {
 * Record, and the panel is not taken away under it (issue 172). The lock goes before anything starts in the background.
 */
 async function takePanel(dw, plan) {
-	const { explain, home, records } = dw.paths;
+	const { explain, records } = dw.paths;
 	const { name, restore } = plan;
 	mkdirSync(explain, { recursive: true });
 	return underLock(dw, path.join(explain, ".dw-lock"), {}, async () => {
@@ -13549,22 +13566,44 @@ async function takePanel(dw, plan) {
 			return;
 		}
 		timingArchive(dw);
-		await endDemonstration(dw);
-		if (hudAlive(dw)) await quitHud(dw);
-		takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START]);
-		const before = readBody(path.join(home, "record_dir"));
-		if (before !== "" && before !== restore) await putAway(dw, before, true);
-		takeAway(dw, ["record_dir", "explain/.walkthrough"]);
-		await clearCode(dw);
-		if (restore !== void 0) restorePictures(dw, restore);
-		const restored = restore === void 0 ? void 0 : await restorePanel(dw, restore);
-		const generation = `${Math.floor(dw.now() / 1e3)}-${process.pid}-${randomInt(32768)}`;
-		markPanel(dw, `${generation} starting`);
-		return {
-			generation,
-			restored
-		};
+		return orGiveUp(dw, () => replaceWalkthrough(dw, plan));
 	});
+}
+/** Ends the walkthrough before this one, empties its panel, and puts the pages of a Record to take up into it. */
+async function replaceWalkthrough(dw, { restore }) {
+	const { home } = dw.paths;
+	await endDemonstration(dw);
+	if (hudAlive(dw)) await quitHud(dw);
+	takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START]);
+	const before = readBody(path.join(home, "record_dir"));
+	if (before !== "" && before !== restore) await putAway(dw, before, true);
+	takeAway(dw, ["record_dir", "explain/.walkthrough"]);
+	await clearCode(dw);
+	if (restore !== void 0) restorePictures(dw, restore);
+	const restored = restore === void 0 ? void 0 : await restorePanel(dw, restore);
+	const generation = `${Math.floor(dw.now() / 1e3)}-${process.pid}-${randomInt(32768)}`;
+	markPanel(dw, `${generation} starting`);
+	return {
+		generation,
+		restored
+	};
+}
+/**
+* Runs a part of a start that comes after the walkthrough before it has ended, and takes the start back when that part
+* throws: a full disk or a locked file. Nothing half-begun stays: an owner without a HUD, a panel that no Record keeps.
+*
+* An `Exit` has been said and has put its own things in order.
+*/
+async function orGiveUp(dw, part, before) {
+	try {
+		return await part();
+	} catch (error) {
+		if (!(error instanceof Exit)) {
+			await before;
+			await giveUp(dw);
+		}
+		throw error;
+	}
 }
 var markPanel = (dw, line) => writeFileSync(path.join(dw.paths.explain, ".walkthrough"), `${line}\n`);
 /**
@@ -13583,13 +13622,16 @@ function whatStays(dw) {
 }
 /** Names the owner, starts the HUD with agent-desktop's session beside it, and opens the Record. A number is the status of a start that failed. */
 async function begin(dw, plan, panel) {
-	const { bridge, home, records } = dw.paths;
-	const { generation, restored } = panel;
 	await endDesktopSession(dw);
 	const starting = startDesktopSession(dw);
+	return orGiveUp(dw, () => beginWith(dw, plan, panel, starting), starting);
+}
+async function beginWith(dw, plan, { generation, restored }, starting) {
+	const { bridge, home, records } = dw.paths;
 	const owner = dw.env["CLAUDE_PID"] || await ownerPid(dw);
 	const chat = await chatWindow(dw, owner);
-	writeFileSync(path.join(bridge, "stop"), "off\n");
+	const write = (file, text) => void writes(file, dw.err, () => writeFileSync(file, text));
+	write(path.join(bridge, "stop"), "off\n");
 	if (!publishOffsets(dw)) {
 		takeAway(dw, ["explain/.walkthrough"]);
 		const [inbox, control] = [path.join(bridge, "inbox.offset"), path.join(bridge, "control.offset")];
@@ -13607,8 +13649,8 @@ async function begin(dw, plan, panel) {
 	if (plan.asks && !(plan.restore !== void 0 && isBegun(plan.restore))) showChatQuestion(dw);
 	else writeStatus(dw, "starting", "準備中…");
 	takeAway(dw, ["hud-closed-by-user"]);
-	writeFileSync(path.join(home, "owner.pid"), owner);
-	writeFileSync(path.join(home, "chat_window"), chat);
+	write(path.join(home, "owner.pid"), owner);
+	write(path.join(home, "chat_window"), chat);
 	const launch = await launchHud(dw, "own");
 	const session = await starting;
 	if (launch.kind === "notBuilt" || plan.command === "go" && launch.kind !== "up") {
@@ -15750,7 +15792,7 @@ async function runCall(dw, argv) {
 	const [name = "", ...args] = argv;
 	let isOver = false;
 	const signal = new Promise((resolve) => {
-		for (const one of ENDING_SIGNALS) process.once(one, () => {
+		for (const one of ENDING_SIGNALS) process.on(one, () => {
 			dw.call.ending ||= !isOver;
 			resolve(128 + constants.signals[one]);
 		});

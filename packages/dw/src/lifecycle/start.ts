@@ -4,13 +4,13 @@ import path from 'node:path'
 
 import { clearCode } from '../codeLinks/index.ts'
 import type { Dw } from '../dw.ts'
-import { die } from '../exit.ts'
+import { die, Exit } from '../exit.ts'
 import { readRestoredCode, restorePanel, restorePictures, type RestoredPanel } from '../explain/restore.ts'
 import { launchHud, quitHud, type Launch } from '../hud/launch.ts'
 import { buildHud } from '../hud/program.ts'
 import { showChatQuestion, writeStatus } from '../narration/status.ts'
 import { dayOf, hourMinute } from '../os/clock.ts'
-import { isProgram, isThere, isWritable, readBody, remove, replaceFile, works } from '../os/files.ts'
+import { isProgram, isThere, isWritable, readBody, remove, replaceFile, works, writes } from '../os/files.ts'
 import { holdLock, underLock } from '../os/lock.ts'
 import { putAway } from '../playground/away.ts'
 import { initRecord } from '../record/init.ts'
@@ -153,7 +153,7 @@ interface TakenPanel {
  * Record, and the panel is not taken away under it (issue 172). The lock goes before anything starts in the background.
  */
 async function takePanel(dw: Dw, plan: StartPlan): Promise<TakenPanel | undefined> {
-  const { explain, home, records } = dw.paths
+  const { explain, records } = dw.paths
   const { name, restore } = plan
   mkdirSync(explain, { recursive: true })
   return underLock(dw, path.join(explain, '.dw-lock'), {}, async () => {
@@ -177,23 +177,52 @@ async function takePanel(dw: Dw, plan: StartPlan): Promise<TakenPanel | undefine
       return undefined
     }
     timingArchive(dw)
-    await endDemonstration(dw)
-    if (hudAlive(dw)) await quitHud(dw)
-    takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START])
-    // What Playground put into the user's projects goes with its walkthrough. A resume of that one keeps it
-    const before = readBody(path.join(home, 'record_dir'))
-    if (before !== '' && before !== restore) await putAway(dw, before, true)
-    // The Record goes with its panel, under this lock: a page of the new panel would take its page's place there
-    takeAway(dw, ['record_dir', 'explain/.walkthrough'])
-    await clearCode(dw)
-    // Before the HUD starts: it takes the pages that are there for read, and leaves the panel as the user left it
-    if (restore !== undefined) restorePictures(dw, restore)
-    const restored = restore === undefined ? undefined : await restorePanel(dw, restore)
-    const generation = `${Math.floor(dw.now() / 1000)}-${process.pid}-${randomInt(32_768)}`
-    // Until the Record is named no page and no clear changes this panel (`panelRefusal`)
-    markPanel(dw, `${generation} starting`)
-    return { generation, restored }
+    return orGiveUp(dw, () => replaceWalkthrough(dw, plan))
   })
+}
+
+/** Ends the walkthrough before this one, empties its panel, and puts the pages of a Record to take up into it. */
+async function replaceWalkthrough(dw: Dw, { restore }: StartPlan): Promise<TakenPanel> {
+  const { home } = dw.paths
+  await endDemonstration(dw)
+  if (hudAlive(dw)) await quitHud(dw)
+  takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START])
+  // What Playground put into the user's projects goes with its walkthrough. A resume of that one keeps it
+  const before = readBody(path.join(home, 'record_dir'))
+  if (before !== '' && before !== restore) await putAway(dw, before, true)
+  // The Record goes with its panel, under this lock: a page of the new panel would take its page's place there
+  takeAway(dw, ['record_dir', 'explain/.walkthrough'])
+  await clearCode(dw)
+  // Before the HUD starts: it takes the pages that are there for read, and leaves the panel as the user left it
+  if (restore !== undefined) restorePictures(dw, restore)
+  const restored = restore === undefined ? undefined : await restorePanel(dw, restore)
+  const generation = `${Math.floor(dw.now() / 1000)}-${process.pid}-${randomInt(32_768)}`
+  // Until the Record is named no page and no clear changes this panel (`panelRefusal`)
+  markPanel(dw, `${generation} starting`)
+  return { generation, restored }
+}
+
+/**
+ * Runs a part of a start that comes after the walkthrough before it has ended, and takes the start back when that part
+ * throws: a full disk or a locked file. Nothing half-begun stays: an owner without a HUD, a panel that no Record keeps.
+ *
+ * An `Exit` has been said and has put its own things in order.
+ */
+async function orGiveUp<Result>(
+  dw: Dw,
+  part: () => Promise<Result>,
+  before?: Promise<unknown>,
+): Promise<Result> {
+  try {
+    return await part()
+  } catch (error) {
+    if (!(error instanceof Exit)) {
+      // agent-desktop's session may be on its way: it is ended once it is there
+      await before
+      await giveUp(dw)
+    }
+    throw error
+  }
 }
 
 const markPanel = (dw: Dw, line: string): void =>
@@ -219,15 +248,25 @@ function whatStays(dw: Dw): string | undefined {
 
 /** Names the owner, starts the HUD with agent-desktop's session beside it, and opens the Record. A number is the status of a start that failed. */
 async function begin(dw: Dw, plan: StartPlan, panel: TakenPanel): Promise<Started | number> {
-  const { bridge, home, records } = dw.paths
-  const { generation, restored } = panel
   // The one of a walkthrough that was closed from the HUD's settings is still open
   await endDesktopSession(dw)
   // Beside the launch, as each takes a moment. It ends by itself within its limit
   const starting = startDesktopSession(dw)
+  return orGiveUp(dw, () => beginWith(dw, plan, panel, starting), starting)
+}
+
+async function beginWith(
+  dw: Dw,
+  plan: StartPlan,
+  { generation, restored }: TakenPanel,
+  starting: ReturnType<typeof startDesktopSession>,
+): Promise<Started | number> {
+  const { bridge, home, records } = dw.paths
   const owner = dw.env['CLAUDE_PID'] || (await ownerPid(dw))
   const chat = await chatWindow(dw, owner)
-  writeFileSync(path.join(bridge, 'stop'), 'off\n')
+  const write = (file: string, text: string): void =>
+    void writes(file, dw.err, () => writeFileSync(file, text))
+  write(path.join(bridge, 'stop'), 'off\n')
   // Before the owner is named: its Bridge would begin at the place of an earlier walkthrough
   if (!publishOffsets(dw)) {
     takeAway(dw, ['explain/.walkthrough'])
@@ -251,8 +290,8 @@ async function begin(dw: Dw, plan: StartPlan, panel: TakenPanel): Promise<Starte
   if (asks) showChatQuestion(dw)
   else writeStatus(dw, 'starting', '準備中…')
   takeAway(dw, ['hud-closed-by-user'])
-  writeFileSync(path.join(home, 'owner.pid'), owner)
-  writeFileSync(path.join(home, 'chat_window'), chat)
+  write(path.join(home, 'owner.pid'), owner)
+  write(path.join(home, 'chat_window'), chat)
   const launch = await launchHud(dw, 'own')
   const session = await starting
   // dw go starts a walkthrough or nothing. dw start goes on without a HUD, but not when its program could not be built
