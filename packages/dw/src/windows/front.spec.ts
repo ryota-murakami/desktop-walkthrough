@@ -461,3 +461,25 @@ test('dw front does not give way to the draft of a HUD that is gone', async () =
   // Assert
   expect([status, printed]).toEqual([0, 'front: w-42 TextEdit\n'])
 })
+
+// Value: protects=a window on another desktop comes also when agent-desktop ends a list with an error it has written whole
+//   fails_when=the app's name is lost with that list, so no try clicks the Dock; seam=only the look for the name fails
+test('dw front takes the app of a window from a list that agent-desktop ended with an error', async () => {
+  // Arrange: the lists are whole and fail until the click on the Dock
+  const { scratch } = demonstration()
+  scratch.program(
+    'agent-desktop',
+    `cd "$DW_HOME"
+case "$*" in
+  snapshot*) echo '${DOCK}' ;;
+  *click*) touch came; echo '{"ok":true}' ;;
+  list-windows*) if [ -e came ]; then echo '${LIST_AFTER}'; else echo '${other('Terminal')}'; exit 1; fi ;;
+  *) echo '{"ok":true}' ;;
+esac`,
+  )
+  // Act
+  const { status } = await scratch.dw('front', 'w-42')
+  // Assert
+  expect(status).toBe(0)
+  expect(actions(scratch)).toContain(CLICK)
+})

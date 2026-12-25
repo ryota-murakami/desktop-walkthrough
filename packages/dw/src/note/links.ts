@@ -43,6 +43,7 @@ export async function reportLinks(
   dw: Dw,
   ask: NoteAsk,
   { id, links, step, marked }: ShownNote,
+  { byDw = false }: { byDw?: boolean } = {},
 ): Promise<void> {
   if (!links || links.file === '') return
   // The same command again would add a second step to the run, or leave a second kept Note beside this one
@@ -58,6 +59,7 @@ export async function reportLinks(
     ...(marked === undefined ? {} : { markedFile: marked }),
     locals: ask.locals,
     generation: links.generation,
+    byDw,
   })
   if (report !== '') dw.out(report.endsWith('\n') ? report : `${report}\n`)
 }

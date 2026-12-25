@@ -41,7 +41,11 @@ export async function ad(dw: Dw, args: string[]): Promise<number> {
   yieldToUser(dw)
   const [name, combo = ''] = args
   if (name === 'press' && combo !== '' && !combo.startsWith('-')) keycast(dw, combo)
-  const { status } = await desktop(dw, args, { stdout: 'inherit' })
+  const { status } = await desktop(dw, args, {
+    stdin: 'inherit',
+    stdout: 'inherit',
+    finishes: true,
+  })
   // Also when it failed: its events may have gone out. A batch may hold such an action
   if (name === 'batch' || args.some(namesModifiers)) await releaseModifiers(dw)
   return status
