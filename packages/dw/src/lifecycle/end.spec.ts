@@ -26,7 +26,7 @@ const isThere = (scratch: Scratch, ...names: string[]): string[] =>
   names.filter((name) => existsSync(scratch.at(name)))
 
 // Value: protects=nobody owns a walkthrough that has ended; fails_when=a file that names it stays
-test('cmd_end removes bridge/owner and bridge/watch.gen', async () => {
+test('dw end removes bridge/owner and bridge/watch.gen', async () => {
   // Arrange
   const scratch = makeScratch()
   await hudBeside(scratch)

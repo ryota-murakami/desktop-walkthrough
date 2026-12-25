@@ -314,7 +314,7 @@ test.each([
 
 // Value: protects=the time for code reads, shared by the pages of a rebuild: past it nothing is read and the report says how
 //   many; fails_when=the budget is looked at once at the start, or a link it skipped counts as one without a preview
-test('when the per-run code budget is reached, explain_code stops reading and prints how many links were skipped', async () => {
+test('when the per-run code budget is reached, dw reads no further link and prints how many were skipped', async () => {
   // Arrange
   const scratch = makeCodeScratch()
   const text = linkPage(`${world.base}/src/a.ts#L1`, `${world.base}/src/b.ts#L1`)

@@ -201,7 +201,7 @@ function noteAsksGh(body: string): { scratch: Scratch; step: string[] } {
 // Value: protects=issue 193: a program with a time limit (git and gh for the Code previews) goes with the step that runs it,
 //   whose group gets KILL 100 ms after its TERM, dw among it
 //   fails_when=the program has a process group of its own there: nothing is left that ends it
-test("a command that code_limited runs inside a prepared step ends with the step, after Stop and after the wait's KILL, also when it ignores TERM", async () => {
+test("a program with a time limit inside a prepared step ends with the step, after Stop and after the wait's KILL, also when it ignores TERM", async () => {
   // Arrange
   const waits = await Promise.all(
     ENDS.map(async (end) => {
@@ -230,7 +230,7 @@ async function ghPastItsLimit(child: string): Promise<{ status: number; child: n
 // Value: protects=issue 193: a program that passes its limit inside a step goes with what it started
 //   fails_when=the program alone is ended: its child runs on after the step and its wait, and nothing ends it
 //   no_claim=a helper that a program leaves when it ends in time
-test("a command that code_limited's own limit ends inside a prepared step goes with the child it started, before the step ends", async () => {
+test('a program that its own time limit ends inside a prepared step goes with the child it started, before the step ends', async () => {
   // Act
   const { status, child, output } = await ghPastItsLimit('/bin/sleep 30')
   // Assert
@@ -241,7 +241,7 @@ test("a command that code_limited's own limit ends inside a prepared step goes w
 
 // Value: protects=issue 193: a child that does not hear the TERM gets the KILL, also once the program that started it ended
 //   fails_when=what the program started is looked up anew at the KILL: launchd is the child's parent by then
-test("a child that ignores TERM goes 2 s after code_limited's own limit inside a prepared step, also once the command that started it has ended", async () => {
+test('a child that ignores TERM goes 2 s after the time limit of its program inside a prepared step, also once that program has ended', async () => {
   // Act
   const { status, child } = await ghPastItsLimit(`( trap '' TERM; exec /bin/sleep 30 )`)
   // Assert

@@ -6,7 +6,7 @@ import { filterMarkdown, firstHeading } from './filter.ts'
 //   value in a hud-only block is not in that text at all
 //   fails_when=the kept text is shorter than the page (a finding would name another line), or holds the other audience's
 //   no_claim=that the Handout's scan reads this text (the renderer's tests)
-test("explain_filter keep-lines prints the Handout's text with the page's own line numbers, and without it the lines the audience reads", () => {
+test("the filter of a page gives the Handout's text with the page's own line numbers when it keeps lines, and else the lines the audience reads", () => {
   // Arrange: a page of 12 lines with a block for each audience
   const page =
     'a\n<!-- hud-only -->\n\nfor the user\n\n<!-- /hud-only -->\n<!-- handout-only -->\n\nfor a Handout\n\n<!-- /handout-only -->\nz\n'

@@ -99,7 +99,7 @@ test('dw start without a Claude Code session leaves the owner empty and reports 
 // Value: protects=a new walkthrough begins with its own messages: the owner, the generation and the inbox's end are there
 //   fails_when=the session is lost, old messages are handed over again, or nobody hears of /reload-plugins
 //   no_claim=the Bridge's own timer
-test('cmd_start records the Claude Code session, generation and inbox offset and shows /reload-plugins', async () => {
+test('dw start records the Claude Code session, generation and inbox offset and shows /reload-plugins', async () => {
   // Arrange: a message of 33 bytes from before
   const scratch = ready({ bridge: 'none' })
   scratch.write('bridge/inbox.jsonl', '{"text":"前のメッセージ"}\n')
@@ -173,7 +173,7 @@ case "$1 $2" in "session start") echo '{"data":{"session_id":"new-2"}}' ;; *) ec
 
 // Value: protects=no walkthrough is taken apart by a command that then cannot go on
 //   fails_when=pages, owner or generation change, or a HUD or a session comes or goes, before the lock is had
-test('cmd_start, cmd_resume, and cmd_end fail without dismantling state or mutating journal/ownership when bridge.lock is contended', async () => {
+test('dw start, dw resume and dw end fail without dismantling state or mutating journal/ownership when bridge.lock is contended', async () => {
   // Arrange: a walkthrough of this session with its HUD, and a Record that could be taken up
   const scratch = ready()
   scratch.own()

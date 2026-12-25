@@ -81,7 +81,7 @@ printf '{"name":"Default Layout","pid":%s,"primary":true,"top":48}' "$$" > "$1/l
 
 // Value: protects=a HUD that a prepared step started again stays when Stop ends the step's process group
 //   fails_when=the HUD starts in its caller's process group; no_claim=the step's own end
-test("a HUD that ensure_hud relaunches inside a prepared step's process group starts in a process group of its own", async () => {
+test("a HUD that dw relaunches inside a prepared step's process group starts in a process group of its own", async () => {
   // Arrange
   const scratch = withoutHud()
   // Act
@@ -146,7 +146,7 @@ function ageFolder(folder: string): void {
 //   program has no digest
 //   seam=a swiftc that changes a source while it builds, and a HUD that ends at once; no_claim=how the real HUD turns a
 //   second one away
-test("launch_hud keeps the pid of the HUD it started and its program's digest in hud.sources and dates the program's folder, none for a program without a digest, and the line of the HUD that runs when the new one is turned away before its first heartbeat", async () => {
+test("a launch keeps the pid of the HUD it started and its program's digest in hud.sources and dates the program's folder, none for a program without a digest, and the line of the HUD that runs when the new one is turned away before its first heartbeat", async () => {
   // Arrange: a program with its digest, and the line of an earlier HUD
   const known = withoutHud()
   const { file, digest } = hudProgram(known.call().dw)!
@@ -334,7 +334,7 @@ async function launchOnAFastClock(scratch: Scratch): Promise<{ launch: Launch; p
 // Value: protects=issue 22: a HUD that lives for 10 s without a heartbeat did not start, and dw start says so
 //   fails_when=the launch goes by the process alone, or dw start reports a HUD that runs
 //   seam=the function on a fast clock for the 200 looks; dw start waits its 10 s
-test('launch_hud returns 1 after 200 × 0.05 s (10 s) without a heartbeat, and cmd_start reports NOT started', async () => {
+test('a launch gives up after 200 × 0.05 s (10 s) without a heartbeat, and dw start reports NOT started', async () => {
   // Arrange
   const hangs =
     'printf %s "$$" > "$1/hud.pid"; while [ ! -e "$1/quit" ] && [ -d "$1" ]; do sleep 0.05; done; exit'

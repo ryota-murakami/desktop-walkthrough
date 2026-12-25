@@ -49,7 +49,7 @@ Read every result with the pstack `/statechart` skill. For a violation it shows 
 
 `coverage.tsv` lists every covered unit (a function is an exported one of `packages/dw/src`, from its `export` line to its closing brace), its hash at the sync commit, and the sync commit itself (the `# sync` line). `check` compares the hashes on each run and prints `STALE` for a unit that changed.
 
-The files of `dw` below are in `packages/dw/src`. Lock 7 is `explain/.dw-lock`, lock 8 the Record's `pages/.dw-lock` and lock 9 `explain/.dw-code-lock`: the numbers are the descriptors the bash `dw` holds them on.
+The files of `dw` below are in `packages/dw/src`. Lock 7 is `explain/.dw-lock`, lock 8 the Record's `pages/.dw-lock` and lock 9 `explain/.dw-code-lock`: the numbers are the model's names for them.
 
 | Covered unit | What the model takes from it |
 |---|---|
@@ -94,7 +94,7 @@ None.
 
 ## Fixed findings
 
-Fixed in GitHub issue #10: each build of `dw explain` gets a unique `buildId` embedded in the page's data by `buildPage`, echoed in the `rendered` postMessage by `explainer/page.html`, and written atomically to `$EXPLAIN/rendered/<buildId>.json` (plus backwards-compatible `rendered.json`) by `hud/Explainer.swift`. `dw explain` no longer removes `rendered.json` before building, `--clear` removes only `rendered.json`, and the wait matches both `page` and `buildId` before removing only its own per-build file on exit.
+Fixed in GitHub issue #10: each build of `dw explain` gets a unique `buildId` embedded in the page's data by `buildPage`, echoed in the `rendered` postMessage by `explainer/page.html`, and written atomically to `explain/rendered/<buildId>.json` (plus backwards-compatible `rendered.json`) by `hud/Explainer.swift`. `dw explain` no longer removes `rendered.json` before building, `--clear` removes only `rendered.json`, and the wait matches both `page` and `buildId` before removing only its own per-build file on exit.
 
 **F1: a confirmation removed by another call (`AckSound`).**
 
@@ -112,7 +112,7 @@ Fixed in GitHub issue #10: each build of `dw explain` gets a unique `buildId` em
 ## Scope
 
 - **Verified:** every order of the steps of two new pages, one `--page` rewrite and one `--clear`, with the panel loading any listed page at any moment and reporting late. Page numbers go up to 4.
-- **Assumed:** holdLock excludes every other holder, also a bash `dw` (`flock`). Each index.json and rendered.json write is one rename (`replaceFile`, Swift `.atomic`).
+- **Assumed:** holdLock excludes every other holder, also a `dw` of an older version (`flock`). Each index.json and rendered.json write is one rename (`replaceFile`, Swift `.atomic`).
 - **Left out:**
   - File-system failures. A failing `savePage` leaves the page in the panel but not in the record and prints a retry command, so `RecordMatchesPanel` is claimed only for runs where no file operation fails.
   - A `dw explain` that is ended after the panel listed the page and before the record held it (Stop on a prepared page: TERM to its process group, KILL 100 ms later; Ctrl-C). The page is then in the panel and not in the record until its mark (`.recording` in the panel's folder: page, build, record) is read under lock 7 by the wait that ended the step, or by the next `dw explain`, `dw explain --rebuild`, `dw record`, `dw go` or `dw end`: `savePending` saves that one page when the panel lists it and shows the mark's build. It tries once: a page the record cannot take is named with the command that records it, and the mark goes, saved or not; only a save that fails after `dw end` (no record is being recorded) names `dw record <name>` and leaves the mark for it. `dw go`, and every one of them when the record's folder is gone or the panel's own files cannot be read, keeps a copy of the page in `explain/cleared/` instead, names it and takes the mark away; it stays only when no copy can be made. While that mark stays, `dw explain` and `dw explain --rebuild` let lock 7 go and change nothing, as `dw record` and `dw explain --clear` do after any save that fails. The next `savePage` or `dw explain --clear` clears what the step left in the record's folder. No signal ends the command between the renames of `installPage`: it does not wait for anything there. A Stop after them leaves handbook.md as it was until the next save. `CancelPrepared` is the step's own look before it writes; an end by force after it is not in the model.

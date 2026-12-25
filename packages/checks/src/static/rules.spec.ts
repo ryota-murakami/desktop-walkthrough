@@ -3,7 +3,6 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { lineAsFound } from '../lib/files.ts'
 import { ROOT } from '../lib/root.ts'
 import { stepOfCheck, tree, write } from '../testing/tree.ts'
 import {
@@ -178,17 +177,9 @@ test('scripts/check passes rule files that name dw go alone, and names a line th
 //   fails_when=a line outside a comment names one again, also glued to Japanese text or in one that holds "usage:"
 //   (issue 182); why_new=the message cases quote the messages they check, and the step of the Rule files reads no dw
 //   no_claim=the help text, which lists the two as commands in a comment, and a command named by a variable
-test('no line of scripts/dw outside its comments tells the agent to run dw start or dw resume, also glued to Japanese text', () => {
+test('no message of dw tells the agent to run dw start or dw resume, also glued to Japanese text', () => {
   // Arrange
-  const launcher = tree({
-    'scripts/dw': [
-      '  echo "まずdw startを実行してください" >&2',
-      '  die "usage: run dw resume first"',
-      '  # dw start writes the owner',
-      '  [ -n "$name" ] || die "usage: dw resume <record name> (dw records lists them)"',
-    ],
-  })
-  const sources = tree({
+  const root = tree({
     'packages/dw/src/go/command.ts': [
       '/** dw start writes the owner. */',
       "dw.err('まずdw startを実行してください') // not dw resume",
@@ -197,14 +188,8 @@ test('no line of scripts/dw outside its comments tells the agent to run dw start
     ],
     'packages/dw/src/go/go.spec.ts': ["expect(output).toContain('dw start')"],
   })
-  // Act
-  const found = [launcher, sources].map((root) => messagesNameDwGo(root))
-  // Assert
-  expect(found[0]?.slice(0, -1)).toEqual([
-    lineAsFound({ file: 'scripts/dw', number: 1, text: '  echo "まずdw startを実行してください" >&2' }),
-    lineAsFound({ file: 'scripts/dw', number: 2, text: '  die "usage: run dw resume first"' }),
-  ])
-  expect(found[1]?.slice(0, -1)).toEqual([
+  // Act and assert
+  expect(messagesNameDwGo(root).slice(0, -1)).toEqual([
     "packages/dw/src/go/command.ts:2:dw.err('まずdw startを実行してください') ",
     "packages/dw/src/go/command.ts:3:die('usage: run dw resume first')",
   ])

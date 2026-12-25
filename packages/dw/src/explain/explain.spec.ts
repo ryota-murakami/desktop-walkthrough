@@ -112,7 +112,7 @@ test('plain HUD pages skip Mermaid and diagrams and Handout pages keep it', asyn
 // Value: protects=each build of dw explain has an id of its own in the page's data, and a page built without one (the HUD's
 //   golden pages, a Handout) keeps the data it always had
 //   fails_when=the id is always there, or is the same for two builds; no_claim=what WebKit draws of it
-test('explain_build omits buildId for golden/handout calls; cmd_explain embeds a unique buildId per build', async () => {
+test('a page built for the golden or a Handout has no buildId; dw explain embeds a unique buildId per build', async () => {
   // Arrange
   const scratch = makePageScratch()
   drawPages(scratch)
@@ -222,7 +222,7 @@ test('--replace ignores a late error report from the old build and confirms on i
 
 // Value: protects=a HUD from before issue 10, which writes rendered.json alone, still confirms its pages
 //   fails_when=dw explain looks at the build's own file only; no_claim=two calls at once under such a HUD
-test('cmd_explain confirms via rendered.json fallback when buildId matches (older running HUD)', async () => {
+test('dw explain confirms via rendered.json fallback when buildId matches (older running HUD)', async () => {
   // Arrange
   const scratch = makePageScratch()
   const explaining = scratch.start(['explain', page(scratch, 'a.md', '# 一枚目\n')])

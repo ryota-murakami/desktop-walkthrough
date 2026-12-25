@@ -53,7 +53,7 @@ test('dw say and dw ad start a HUD that is gone, but not one the user quit', asy
 //   plays when they cannot be rendered
 //   fails_when=dw goes by file times, so another version's sounds stay and a touched script renders them again, or it says
 //   that the HUD stays silent while another version's sounds are there; no_claim=what the real synth.py renders
-test('prepare_assets renders the sounds again when another script rendered them, not when this one did though it is newer, and when they are missing, and says what the HUD plays when it cannot', async () => {
+test('dw renders the sounds again when another script rendered them, not when this one did though it is newer, and when they are missing, and says what the HUD plays when it cannot', async () => {
   // Arrange: sounds that another script rendered, dated after this version's script
   const script = '# the sounds of this version\n'
   const scratch = makeScratch()
@@ -170,7 +170,7 @@ test("a running HUD that hud.sources does not name, or with no hud.sources, keep
 
 // Value: protects=the search for Claude Code among the processes above the shell; fails_when=it misses Claude Code
 //   seam=ps answers for a chain of processes of the test's own
-test('owner_pid recognizes Claude Code in the ancestor chain', async () => {
+test('dw recognizes Claude Code in the ancestor chain', async () => {
   // Arrange: dw's parent is a zsh, and that one's parent is Claude Code
   const scratch = makeScratch()
   const chain: Record<string, string> = {

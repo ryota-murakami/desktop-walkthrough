@@ -1,9 +1,8 @@
 /** What the checks read out of the sources of `dw`. */
-import { filesUnder, isTest, type Line, lineAt, linesOf, readIn, textOf } from '../lib/files.ts'
+import { filesUnder, isTest, type Line, lineAt, linesOf, textOf } from '../lib/files.ts'
 import { codeLines } from './source.ts'
 
 export const DW_FOLDER = 'packages/dw/src'
-const LAUNCHER = 'scripts/dw'
 /** The module of `writeStatus`, the one writer of status.txt. */
 const PUBLISHER = `${DW_FOLDER}/narration/status.ts`
 
@@ -29,15 +28,11 @@ function sources(root: string): { file: string; code: string }[] {
     .map((file) => ({ file, code: codeLines(textOf(root, file)).join('\n') }))
 }
 
-/** The lines of `dw` outside comments: its launcher's, and those of the sources. */
+/** The lines of `dw` outside comments. */
 export function dwLines(root: string): Line[] {
-  const launcher = linesOf(readIn(root, LAUNCHER) ?? '').flatMap((text, at) =>
-    /^\s*(?:#|$)/.test(text) ? [] : [{ file: LAUNCHER, number: at + 1, text }],
-  )
-  const lines = sources(root).flatMap(({ file, code }) =>
+  return sources(root).flatMap(({ file, code }) =>
     linesOf(code).flatMap((text, at) => (text.trim() === '' ? [] : [{ file, number: at + 1, text }])),
   )
-  return [...launcher, ...lines]
 }
 
 /** Every HANDOUT_ code `dw` raises. A code stands in a string; a constant of the same form (HANDOUT_HEAD) outside one. */
