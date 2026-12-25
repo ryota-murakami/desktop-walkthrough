@@ -62,7 +62,7 @@ export function program(root: string, name: string, lines: readonly string[]): s
  */
 export function copyOfScripts(files: Files = {}): string {
   const root = tree(files)
-  for (const name of ['package.json', 'scripts', 'packages/checks/src']) {
+  for (const name of ['package.json', 'scripts', 'packages/checks/src', 'packages/dw/src']) {
     cpSync(path.join(ROOT, name), path.join(root, name), { recursive: true })
   }
   return root

@@ -525,7 +525,7 @@ test("a step that a message or typing keeps from running at 次へ says that 次
   const typed = await Promise.all(
     [0, 1, 2, 3].map((turn) => pressWith((one) => void one.write('typing', ''), turn)),
   )
-  const ended = await runStep(dw, dw, { step, wait, running: undefined }, 75)
+  const ended = await runStep(dw, { step, wait, running: undefined }, 75)
   // Assert
   expect(messages).toEqual(messages.map(() => [76, YES, ANSWER_FIRST, undefined]))
   expect(typed).toEqual(typed.map(() => [75, YES, WAIT_FIRST, undefined]))

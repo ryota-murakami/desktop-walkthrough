@@ -91,6 +91,8 @@ export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undef
   const part = partOf(file)
   const notWritten = `the question could not be written to ${home}`
   // Written under a name of its own first: a press must never find half a card, nor an empty one
+  const drop = (): void => void works(() => remove(part))
+  const forget = dw.onExit(drop)
   if (!works(() => writeFileSync(part, askJson(id, card)))) die(`${notWritten}/ask.json`)
   let waiter: string | undefined
   try {
@@ -124,7 +126,8 @@ export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undef
       lock.release()
     }
   } finally {
-    works(() => remove(part))
+    drop()
+    forget()
   }
   noteCard(dw, card)
   const { kind, ok, no, read } = card

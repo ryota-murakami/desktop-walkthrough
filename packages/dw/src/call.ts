@@ -32,11 +32,19 @@ const ENDING_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
  */
 export async function runCall(dw: Dw, argv: string[]): Promise<number> {
   const [name = '', ...args] = argv
+  let isOver = false
   const signal = new Promise<number>((resolve) => {
-    for (const one of ENDING_SIGNALS) process.once(one, () => resolve(128 + constants.signals[one]))
+    for (const one of ENDING_SIGNALS) {
+      process.once(one, () => {
+        // Once the command is over, its clean-up runs and has to come to its end
+        dw.call.ending ||= !isOver
+        resolve(128 + constants.signals[one])
+      })
+    }
   })
   dw.onExit(() => timingCommandEnd(dw))
   const status = await Promise.race([dispatch(dw, name, args), signal])
+  isOver = true
   // The last thing that was set up goes first. One that fails holds up none of the others
   while (dw.cleanups.length > 0) {
     try {

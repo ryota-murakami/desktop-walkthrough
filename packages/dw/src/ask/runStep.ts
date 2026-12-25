@@ -46,21 +46,15 @@ const isGivesWay = (status: number): status is GivesWay => [75, 76, 77, 130].inc
  * 次へ has answered the card by then: the agent is told to run the step itself, as one armed again would wait for a card that
  * is gone (issue 182).
  *
- * @param view - The call of the wait, which its clean-up can make to stand still.
  * @param atPress - What the look saw that found the press: typing can end before the look here, and the step must not run
  *   then either.
  */
-export async function runStep(
-  dw: Dw,
-  view: Dw,
-  armed: ArmedStep,
-  atPress: GivesWay | undefined,
-): Promise<number> {
+export async function runStep(dw: Dw, armed: ArmedStep, atPress: GivesWay | undefined): Promise<number> {
   const { step, wait } = armed
   const before = preparedStepStatus(dw, wait) || atPress
   if (before) return keptFromRunning(dw, step, before)
   // Its words once more: a file gone since the card opened is said, not shown as text
-  if ((await stepSource(view, step, { words: '', source: '' })) === undefined) {
+  if ((await stepSource(dw, step, { words: '', source: '' })) === undefined) {
     dw.err(
       '✗ it cannot run as given (above): the --then step did not run, and 次へ closed its card.\n' +
         `Fix: correct the step, then run it yourself now (dw ${step.kind} …).\n`,
@@ -69,7 +63,7 @@ export async function runStep(
   }
   const running = startStep(dw, wait, step)
   armed.running = running
-  const status = (await gaveWay(dw, view, armed, running)) ?? (await running.ended)
+  const status = (await gaveWay(dw, armed, running)) ?? (await running.ended)
   await running.end()
   if (status === 0) return 0
   if (isGivesWay(status)) givesWay(dw, status, 'was interrupted')
@@ -79,7 +73,7 @@ export async function runStep(
       `✗ the --then step ended with ${status} after 次へ: read its lines above, then check what the HUD shows.\n`,
     )
   }
-  if (step.kind !== 'note') await savePageLeft(view)
+  if (step.kind !== 'note') await savePageLeft(dw)
   return status
 }
 
@@ -98,20 +92,14 @@ function keptFromRunning(dw: Dw, { kind }: PreparedStep, status: GivesWay): Give
 }
 
 /** Waits until the step has ended by itself (undefined), or has to give way. */
-async function gaveWay(
-  dw: Dw,
-  view: Dw,
-  { wait }: ArmedStep,
-  running: StepGroup,
-): Promise<GivesWay | undefined> {
+async function gaveWay(dw: Dw, { wait }: ArmedStep, running: StepGroup): Promise<GivesWay | undefined> {
   while (!running.hasEnded()) {
     const status = preparedStepStatus(dw, wait)
     if (status !== 0) return status
-    await Promise.race([running.ended, view.sleep(LOOK_MS)])
+    await Promise.race([running.ended, dw.sleep(LOOK_MS)])
   }
-  // A clean-up that ends the step ends this wait with it
-  await view.sleep(0)
-  return undefined
+  // The clean-up of a signal ended the step: the command goes no further, as after `dw.run`
+  return dw.call.ending ? new Promise<never>(() => {}) : undefined
 }
 
 /**

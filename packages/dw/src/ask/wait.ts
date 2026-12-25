@@ -3,7 +3,6 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { isFile, readJson, remove, replaceFile, works } from '../os/files.ts'
 import { fieldsOf } from '../os/json.ts'
-import { stoppable } from '../os/stoppable.ts'
 import { ACT_FORM, askNames } from '../session/demonstration.ts'
 import { noteOwner } from '../session/owner.ts'
 import { type GivesWay, preparedStepStatus, SUPERSEDED } from '../session/preparedStep.ts'
@@ -34,15 +33,12 @@ export interface Wait {
   inbox: number
   step?: ArmedStep | undefined
   /** Runs once the user has said yes, before the command ends with 0. Its Exit ends the command */
-  onYes?: ((dw: Dw, card: string) => Promise<void>) | undefined
+  onYes?: ((card: string) => Promise<void>) | undefined
 }
 
 /** A wait that goes on. */
 interface Waiting extends Wait {
-  /** The call as the wait uses it: it stands still once a clean-up runs */
   dw: Dw
-  /** The call itself, for what still has to go on then */
-  call: Dw
   looks: Looks
 }
 
@@ -74,18 +70,15 @@ function looksOf(dw: Dw): Looks {
  *
  * However the call ends, its line of ask-waiter goes and its prepared step ends. Called by dw ask, dw wait-user and dw act.
  */
-export async function waitForAnswer(call: Dw, wait: Wait): Promise<number> {
-  const { dw, stop } = stoppable(call)
-  call.onExit(async () => {
-    // A signal's clean-up runs beside this work, which would start a step after its end
-    await stop()
+export async function waitForAnswer(dw: Dw, wait: Wait): Promise<number> {
+  dw.onExit(async () => {
     await wait.step?.running?.end()
-    await releaseWaiter(call, wait.waiter, true)
+    await releaseWaiter(dw, wait.waiter, true)
   })
   tellBridge(dw, wait)
   // Until the answer, Stop or the limit the user reads, and that time is not dw's
   timingUserAway(dw)
-  return untilOver({ ...wait, dw, call, looks: looksOf(dw) })
+  return untilOver({ ...wait, dw, looks: looksOf(dw) })
 }
 
 /**
@@ -100,7 +93,6 @@ export function answeredAlready(dw: Dw, card: OpenCard): Promise<number | undefi
     limit: undefined,
     inbox: 0,
     dw,
-    call: dw,
     looks: looksOf(dw),
   })
 }
@@ -157,7 +149,7 @@ async function untilOver(waiting: Waiting): Promise<number> {
 
 /** Does what follows the answer, and gives the status of the command; undefined while there is none. */
 async function afterAnswer(waiting: Waiting, atPress?: GivesWay): Promise<number | undefined> {
-  const { dw, call, card, step, onYes } = waiting
+  const { dw, card, step, onYes } = waiting
   const answer = takeAnswer(dw, card)
   if (answer === undefined) return undefined
   if (answer === 'no') {
@@ -167,7 +159,7 @@ async function afterAnswer(waiting: Waiting, atPress?: GivesWay): Promise<number
   const isReminded = sayYes(dw, card)
   // The wait is over: what follows is dw's own time again
   timingUserBack(dw)
-  await onYes?.(dw, card.id)
+  await onYes?.(card.id)
   if (!step) return 0
   const cameBack = isReminded || playgroundUsed(dw, card.id)
   // The agent checks the setup first: a Pause would resume the Debug session before it, and a Note's place may be gone. A
@@ -178,7 +170,7 @@ async function afterAnswer(waiting: Waiting, atPress?: GivesWay): Promise<number
     )
     return 0
   }
-  const status = await runStep(call, dw, step, atPress)
+  const status = await runStep(dw, step, atPress)
   if (status === 0 && cameBack) {
     dw.out(
       '↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now.\n',

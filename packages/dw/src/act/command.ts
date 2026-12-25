@@ -44,9 +44,9 @@ export async function act(dw: Dw, args: string[]): Promise<number> {
     ok: '実演を始める',
     no: '今はしない',
     text: `実演中は Mac を操作します。${text}`,
-    onYes: async (view, card) => {
-      await beginDemonstration(view, card)
-      await readyDemonstration(view, screen)
+    onYes: async (card) => {
+      await beginDemonstration(dw, card)
+      await readyDemonstration(dw, screen)
     },
   })
 }

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
@@ -257,4 +257,21 @@ test('every pgrep -x of scripts/dw carries -a, which finds a Terminal or an IDE 
   expect(wrong("dw.run(dw.tools.PGREP_BIN, ['-xq', 'Terminal'])")).toEqual(['-xq'])
   expect(flagsOf(text).length).toBeGreaterThan(1)
   expect(wrong(text)).toEqual([])
+})
+
+// Value: protects=the Terminal opens in the folder by the name the caller knows it by
+//   fails_when=the path of the folder behind a link is typed instead
+test('dw term open without a folder opens the folder of the caller by the name it has there, a link too', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  newTerminal(scratch, 'zsh')
+  const real = path.join(scratch.folder, 'real')
+  const link = path.join(scratch.folder, 'link')
+  mkdirSync(real)
+  symlinkSync(real, link)
+  // Act
+  const { status } = await scratch.start(['term', 'open'], { cwd: link, env: { PWD: link } }).done
+  // Assert
+  expect(status).toBe(0)
+  expect(sentTo(scratch)[0]![1]).toContain(`cd ${link}`)
 })

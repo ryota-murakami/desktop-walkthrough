@@ -80,7 +80,7 @@ async function askUser(dw: Dw, kind: CardKind, args: string[]): Promise<number> 
 /** A Prompt card with two answers, for a command of its own. */
 export interface TwoAnswers extends Pick<NewCard, 'text' | 'ok' | 'no'> {
   /** Runs once the user has said yes, in the wait for the card, before the command ends with 0. Its Exit ends the command */
-  onYes: (dw: Dw, card: string) => Promise<void>
+  onYes: (card: string) => Promise<void>
 }
 
 /**

@@ -147,7 +147,9 @@ async function expectElement(
 /** Clicks and prints agent-desktop's answer, a refusal too. Gives the status of the command. */
 async function clickAt(dw: Dw, { x, y }: { x: number; y: number }): Promise<number> {
   yieldToUser(dw)
-  const { status, stdout } = await desktop(dw, ['--headed', 'mouse-click', '--xy', `${x},${y}`])
+  const { status, stdout } = await desktop(dw, ['--headed', 'mouse-click', '--xy', `${x},${y}`], {
+    finishes: true,
+  })
   // The app gets the click before the Mirror comes back over it
   await dw.sleep(300)
   const answer = answerOf(stdout)
