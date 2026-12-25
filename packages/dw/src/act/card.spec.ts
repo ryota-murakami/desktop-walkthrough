@@ -7,7 +7,7 @@ import { readyToStart } from '../testing/walkthrough.ts'
 import { actions, walkthrough } from '../windows/standIns.ts'
 import { ask, press, type Asked } from './standIns.ts'
 
-// These start the whole dw act: the bash one until `act` stands in COMMANDS, and the TypeScript one from then on
+// These start the whole dw act, card included
 
 const AS_IS = ['--as-is', 'nothing to arrange']
 const FRESH = 'dw act "<what to show>"'

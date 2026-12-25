@@ -10,8 +10,7 @@ import { EDITOR, FILM, pretendMac, SHOP, type PretendMac } from './standIns.ts'
 /**
  * What dw act does around its card, as calls of the functions: the look before the card, and the screen after the yes.
  *
- * Why beside arrange.spec.ts, which starts the whole dw act: the card is in bash until its lane has moved it, and with it
- * dw act. These hold the TypeScript of the rest meanwhile.
+ * Why beside arrange.spec.ts, which starts the whole dw act: here a fault is one of the screen, never of the card.
  */
 async function arranged(
   mac: PretendMac,
