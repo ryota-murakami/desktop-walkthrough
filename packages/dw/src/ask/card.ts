@@ -81,7 +81,7 @@ async function holdCardFiles(dw: Dw): Promise<{ release: () => void }> {
  *
  * Its order is what the HUD relies on: the waiter before the card, as the HUD reads both without the lock; the marks of the
  * card before it go before the card is there, as a press on it writes them anew. A card that cannot go out leaves the open
- * one its marks and its kept file (issue 185). `ask-step-file` of the step is written into STEP too (`wasFile`).
+ * one its marks and its kept file (issue 185).
  */
 export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undefined): Promise<WaitedCard> {
   const { home, bridge } = dw.paths
@@ -103,7 +103,8 @@ export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undef
       if (step) refuseStepOfAnother(dw)
       const withdraw = (reason: string): never => {
         if (isAct) withdrawDemonstrationCard(dw, id)
-        withdrawWaiter(dw)
+        // Without a line of its own the one that is there is another dw's
+        if (waiter !== undefined) withdrawWaiter(dw)
         return die(reason)
       }
       const pending = path.join(bridge, `demonstration-pending.${id}`)
@@ -112,8 +113,8 @@ export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undef
       waiter = publishWaiter(dw, id) ?? withdraw(`${notWritten}/ask-waiter`)
       if (keepSource(dw, { id, isNew: true }, step) === 'not kept')
         withdraw(`the step's file could not be kept with its card in ${home}/ask-step-file`)
-      remove(path.join(home, 'ask-playground'), path.join(home, 'ask-playground-used'))
-      remove(path.join(bridge, 'answered.json'))
+      for (const mark of ['ask-playground', 'ask-playground-used']) works(() => remove(path.join(home, mark)))
+      works(() => remove(path.join(bridge, 'answered.json')))
       const isOut = works(() => {
         writeFileSync(path.join(bridge, 'status-card'), id)
         renameSync(part, file)

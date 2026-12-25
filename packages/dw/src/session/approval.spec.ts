@@ -563,3 +563,27 @@ test.each([
   expect(output).not.toContain('outside a demonstration')
   expect(scratch.read('bridge/demonstration')).toBeUndefined()
 })
+
+// Value: protects=dw debug, which waited for the IDE or for Chrome, moves the focus only while the demonstration it began in
+//   is on
+//   fails_when=a newer request passes for that one, an old one is renewed, or the look writes into the timing log
+//   seam=the internal form that packages/debug runs, with the request in its environment
+test('dw --check-demonstration lets the debugger act only in the demonstration it began in, and Stop ends it with 130', async () => {
+  // Arrange
+  const { scratch } = inTurnOne()
+  scratch.write('timing/walkthrough', '')
+  const request = scratch.read('bridge/demonstration')!
+  const check = (began: string | undefined): Promise<Outcome> =>
+    scratch.start(['--check-demonstration'], { env: { DW_DEBUG_DEMONSTRATION: began } }).done
+  // Act
+  const same = await check(request)
+  const newer = await check(request.replace('act-1', 'act-0'))
+  const none = await check(undefined)
+  scratch.write('bridge/stop', 'on\n')
+  const stopped = await check(request)
+  // Assert
+  expect([same, newer, none, stopped].map(({ status }) => status)).toEqual([0, 75, 75, 130])
+  expect(newer.output).toContain('the demonstration ended')
+  expect(none.output).toContain(ASK_FIRST)
+  expect(scratch.read('timing/dw.tsv')).toBeUndefined()
+})

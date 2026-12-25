@@ -236,6 +236,6 @@ export function keepSource(
   if (isNote && step.wasFile) {
     return works(() => replaceFile(file, line)) ? { wasFile: true } : 'not kept'
   }
-  if (card.isNew) remove(file)
+  if (card.isNew) works(() => remove(file))
   return { wasFile: !card.isNew && isNote && readText(file) === line }
 }
