@@ -19,7 +19,8 @@ export async function gate(dw: Dw): Promise<void> {
   dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw)
   // A new focus change ends the demonstration. Waiting here would act on a past approval
   if (dw.call.demonstration !== '') return yieldToUser(dw)
-  const limit = Number(dw.env['DW_GATE_WAIT'] || 100)
+  const asked = dw.env['DW_GATE_WAIT'] ?? ''
+  const limit = /^[0-9]+$/.test(asked) ? Number(asked) : 100
   let looks = 0
   while (userTypes(dw)) {
     if (looks === 0) dw.err('✍️ the user is typing a message in the HUD: waiting\n')
