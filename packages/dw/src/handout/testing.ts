@@ -84,13 +84,13 @@ const STOPPED = `printf '%s\\n' '{"v":1,"ok":false,"diagnostics":[{"code":"HANDO
 /**
  * Puts a stand-in for the renderer where `dw` keeps it, with the digest of this plugin's sources: `dw` builds nothing.
  *
- * It keeps input.json (`seenInput`) and then runs BODY.
+ * It keeps input.json (`seenInput`; there is none with `--hud`) and then runs BODY.
  *
  * @param body - Shell text that prints the renderer's line. An export that the renderer stopped, when left out.
  */
 export function placeRenderer(scratch: Scratch, body = STOPPED): string {
   const { file, digest } = rendererProgram(scratch.call().dw)
-  scratch.writeAt(file, `#!/bin/bash\ncp "$1" '${seenFile(scratch)}'\n${body}\n`)
+  scratch.writeAt(file, `#!/bin/bash\n[ "$1" = --hud ] || cp "$1" '${seenFile(scratch)}'\n${body}\n`)
   chmodSync(file, 0o755)
   scratch.writeAt(`${file}.sources`, `${digest}\n`)
   return file

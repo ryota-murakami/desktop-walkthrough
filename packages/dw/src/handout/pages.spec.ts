@@ -248,9 +248,12 @@ test("an entry that is no page file, put there after the export's first look, st
 while [ "$1" != -o ]; do shift; done
 cp '${fetched}' "$2"`,
   )
+  let built = 0
+  whileBuilding(scratch, () => void built++)
   // Act
   const { status, stdout } = await scratch.dw('handout', 'odd-snapshot')
   // Assert
+  expect(built).toBe(0)
   expect(status).toBe(1)
   expect(stdout).toContain('HANDOUT_RECORD page 3 of odd-snapshot is a link whose file is gone')
   expect(seenInput(scratch)).toBeUndefined()
@@ -308,12 +311,15 @@ test('a record name with a slash or a leading dot is refused before anything is 
 })
 
 // Value: protects=the pages are drawn by the very libraries that dw expects
-//   fails_when=a file of another version reaches the renderer
+//   fails_when=a file of another version reaches the renderer; seam=another dw that repairs the libraries for longer than
+//   the export waits: the wrong file is still there
 test('a library that is not the version dw expects stops the export (HANDOUT_VENDOR) before the renderer starts', async () => {
-  // Arrange: another file, and no network to repair it
+  // Arrange
   const scratch = makeHandoutScratch()
   twoPageRecord(scratch, 'vendored')
   scratch.write('explain/vendor/mermaid.js', 'changed\n')
+  scratch.hold('explain/.vendor-lock')
+  scratch.env['DW_LOCK_WAIT'] = '1'
   // Act
   const { status, stdout } = await scratch.dw('handout', 'vendored')
   // Assert
