@@ -413,9 +413,6 @@ test('a resume brings a stacked page back over its page, and as a page of its ow
   ])
 })
 
-// The Handout's libraries come from the network, and dw handout checks each digest: the lane of dw handout has the seam
-test.todo('dw handout leaves stacked pages out and names them')
-
 // Value: protects=次へ on a card about a page says how much of that page was read, not of one stacked over it; with no page on
 //   screen the one the panel would show counts
 //   fails_when=the brief follows the newest page while an earlier one is before the reader

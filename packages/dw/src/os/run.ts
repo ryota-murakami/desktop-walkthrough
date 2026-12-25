@@ -14,8 +14,11 @@ export interface RunOptions {
   env?: Record<string, string | undefined>
   cwd?: string
   stdout?: Stream
-  /** `inherit` when left out: what the program complains about reaches the agent. */
-  stderr?: Stream
+  /**
+   * `inherit` when left out: what the program complains about reaches the agent. A number is an open file: what the program
+   * writes there is kept also when `dw` is ended.
+   */
+  stderr?: Stream | number
   /** How its output becomes text. `latin1` keeps every byte as one character: for a file's bytes. `utf8` when left out. */
   encoding?: 'utf8' | 'latin1'
   /** End the program and everything it started after this many ms: TERM, and KILL one second later. */

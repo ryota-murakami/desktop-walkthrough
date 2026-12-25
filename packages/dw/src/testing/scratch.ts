@@ -73,7 +73,8 @@ export class Scratch {
   readonly bin = path.join(this.folder, 'bin')
   /** The home folder `dw` sees: nothing of this Mac's user is read. */
   readonly home = path.join(this.folder, 'home')
-  readonly plugin = inject('plugin')
+  /** The plugin whose scripts/dw a test starts. One that needs another folder than `pluginWith`'s links puts it here */
+  plugin = inject('plugin')
   env: Record<string, string | undefined>
   readonly #huds: StandInHud[] = []
   readonly #releases: (() => void)[] = []

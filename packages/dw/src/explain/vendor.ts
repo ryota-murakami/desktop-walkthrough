@@ -102,8 +102,8 @@ function replaceLibrary(part: string, file: string): void {
   renameSync(part, file)
 }
 
-/** The SHA-256 of a plain file, undefined for anything else. */
-function digestOf(file: string): string | undefined {
+/** The SHA-256 of a plain file, undefined for anything else. Called here, and for the copies that dw handout renders with. */
+export function digestOf(file: string): string | undefined {
   const found = readPlain(file)
   return found.kind === 'read' ? createHash('sha256').update(found.bytes).digest('hex') : undefined
 }

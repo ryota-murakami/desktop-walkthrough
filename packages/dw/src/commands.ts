@@ -9,6 +9,7 @@ import { die } from './exit.ts'
 import { effort } from './session/effort.ts'
 import { explain } from './explain/command.ts'
 import { gate } from './session/gate.ts'
+import { handout } from './handout/command.ts'
 import { keycast, markAction } from './narration/status.ts'
 import { code } from './mark/command.ts'
 import { note } from './note/command.ts'
@@ -62,6 +63,7 @@ export const COMMANDS: Record<string, Command> = {
     access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
   },
   gate: { run: gateCommand, demonstration: () => 'ends' },
+  handout: { run: handout, access: reads },
   keycast: { run: keycastCommand },
   layout: { run: layout, demonstration: acts },
   press: { run: press, demonstration: acts },
