@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { firstLine, remove, replaceFile, works } from '../os/files.ts'
+import { firstLine, isProgram, remove, replaceFile, works } from '../os/files.ts'
 import { existsInGroup } from '../os/process.ts'
 import { signalGroup, statusOf } from '../os/run.ts'
 import type { PreparedWait } from '../session/preparedStep.ts'
@@ -35,21 +35,19 @@ export function startStep(dw: Dw, wait: PreparedWait, step: PreparedStep): StepG
     DW_INBOX_BASE: String(wait.inbox),
   }
   const { input } = step
-  const watcher = spawn(
-    process.execPath,
-    [bundle, WATCHER, String(process.pid), program, step.kind, ...step.args],
-    {
-      env,
-      detached: true,
-      // The last one is held until this process ends: its end is the watcher's sign
-      stdio: [
-        Buffer.isBuffer(input) ? 'pipe' : input === 'given' ? 'inherit' : 'ignore',
-        'inherit',
-        'inherit',
-        'pipe',
-      ],
-    },
-  )
+  // A wait can last for hours, and the version manager may have removed the Node that it runs on
+  const node = isProgram(process.execPath) ? process.execPath : dw.tools.NODE_BIN
+  const watcher = spawn(node, [bundle, WATCHER, String(process.pid), program, step.kind, ...step.args], {
+    env,
+    detached: true,
+    // The last one is held until this process ends: its end is the watcher's sign
+    stdio: [
+      Buffer.isBuffer(input) ? 'pipe' : input === 'given' ? 'inherit' : 'ignore',
+      'inherit',
+      'inherit',
+      'pipe',
+    ],
+  })
   // A step that ends before it has read its input is no error of the wait's
   watcher.stdin?.on('error', () => {})
   if (Buffer.isBuffer(input)) watcher.stdin?.end(input)
@@ -60,7 +58,12 @@ export function startStep(dw: Dw, wait: PreparedWait, step: PreparedStep): StepG
       over = true
       resolve(status)
     }
-    watcher.on('error', () => finish(126))
+    watcher.on('error', (error) => {
+      dw.err(
+        `dw: the --then step did not start (${error.message}).\nFix: 次へ closed its card: run the step yourself (dw ${step.kind} …).\n`,
+      )
+      finish(126)
+    })
     watcher.on('exit', (code, signal) => finish(statusOf(code, signal)))
   })
   const { pid } = watcher

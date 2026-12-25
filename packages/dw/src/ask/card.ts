@@ -132,11 +132,9 @@ function publish(dw: Dw, id: string, part: string, step: PreparedStep | undefine
   for (const mark of ['ask-playground', 'ask-playground-used']) works(() => remove(path.join(home, mark)))
   works(() => remove(path.join(bridge, 'answered.json')))
   const statusCard = path.join(bridge, 'status-card')
-  const isOut = works(() => {
-    writeFileSync(statusCard, id)
-    renameSync(part, path.join(home, 'ask.json'))
-  })
-  if (!isOut) {
+  // Without it the bar shows no receipt of the press, and the card is there all the same
+  works(() => writeFileSync(statusCard, id))
+  if (!works(() => renameSync(part, path.join(home, 'ask.json')))) {
     works(() => remove(statusCard))
     giveUp(`the question could not be published to ${home}/ask.json`)
   }

@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
@@ -194,3 +194,26 @@ test.each([
   expect(received(scratch)).toEqual(['note', 'one; two'])
   expect(existsSync(scratch.at('bridge/acting'))).toBe(false)
 })
+
+// Value: protects=the step of a card that waited for hours: the version manager removes old versions of Node meanwhile
+//   fails_when=the step is started with the Node that the wait runs on, which is gone, and ends with 126 and no reason
+//   seam=NODE_BIN runs a copy of Node while there is one, as Vite+'s node runs the version it has; no_claim=the bash dw,
+//   which has no Node of its own
+test.skipIf(process.env['DW_IMPL'] === 'bash')(
+  'a prepared step runs when the Node of its wait was removed meanwhile',
+  async () => {
+    // Arrange
+    const { scratch } = cardWalkthrough()
+    stepIs(scratch)
+    const copy = path.join(scratch.folder, 'old-node')
+    copyFileSync(process.execPath, copy, constants.COPYFILE_FICLONE)
+    scratch.program('node', `[ ! -x '${copy}' ] || exec '${copy}' "$@"; exec '${process.execPath}' "$@"`)
+    const { card, done } = await arm(scratch, ['note', '次の説明'])
+    // Act
+    rmSync(copy)
+    press(scratch, card)
+    // Assert
+    expect((await done).status).toBe(0)
+    expect(received(scratch)).toEqual(['note', '次の説明'])
+  },
+)

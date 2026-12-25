@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
 
+import { contained } from '../exit.ts'
+import { gate } from '../session/gate.ts'
 import { eventually, makeScratch, SESSION, type Scratch } from '../testing/scratch.ts'
 import { type OpenCard, takeAnswer } from './answer.ts'
 import { ask as askCommand } from './command.ts'
@@ -540,4 +542,61 @@ test('an answer the HUD took back in the same instant is not taken by dw too: dw
   // Assert: each answer went to one of the two
   const byHud = readdirSync(scratch.folder).filter((name) => /^taken-back-[0-9]+$/.test(name)).length
   expect(byDw + byHud).toBe(300)
+})
+
+// Value: protects=a yes stays a yes when the line about it cannot be printed: a full disk under the output's file
+//   fails_when=the answer is used up and the command ends with 1, which the agent reads as キャンセル
+//   seam=the call's own output refuses the text
+test('dw ask ends with 0 for a yes, and says so on standard error, when standard output takes no line', async () => {
+  // Arrange
+  const { scratch } = cardWalkthrough()
+  const said: string[] = []
+  const { dw } = scratch.call({
+    out: () => {
+      throw new Error('ENOSPC: no space left on device, write')
+    },
+    err: (text) => void said.push(text),
+  })
+  const asked = askCommand(dw, ['続けますか'])
+  // Act
+  press(scratch, await eventually(() => cardOf(scratch)))
+  // Assert
+  expect(await asked).toBe(0)
+  expect(said.join('')).toContain('dw: standard output could not be written\n')
+})
+
+// Value: protects=a question reaches the user although the bar's own file cannot be written
+//   fails_when=no card opens, and the message names ask.json, which could be written
+test('dw ask shows its card when bridge/status-card cannot be written', async () => {
+  // Arrange
+  const { scratch } = cardWalkthrough()
+  scratch.write('bridge/status-card', 'an older card')
+  chmodSync(scratch.at('bridge/status-card'), 0o444)
+  // Act
+  const { status } = await scratch.start(['ask', '続けますか'], { env: { DW_ASK_WAIT: '1' } }).done
+  // Assert
+  expect(status).toBe(75)
+  expect(cardOf(scratch)?.text).toBe('続けますか')
+})
+
+// Value: protects=a command never hangs behind a user who types, whatever DW_GATE_WAIT holds
+//   fails_when=a value that is no number takes the limit away; seam=time is counted, not waited for
+test('gate keeps its limit of 100 s for a DW_GATE_WAIT that is no number', async () => {
+  // Arrange
+  const { scratch, hud } = cardWalkthrough()
+  hud.typing(true)
+  scratch.env['DW_GATE_WAIT'] = 'abc'
+  let waited = 0
+  const { dw, printed } = scratch.call({
+    sleep: (ms) => {
+      waited += ms
+      if (waited > 200_000) throw new Error('the gate waits on')
+      return Promise.resolve()
+    },
+  })
+  // Act
+  const status = await contained(async () => (await gate(dw), 0), dw.err)
+  // Assert
+  expect([status, waited]).toEqual([75, 100_000])
+  expect(printed()).toContain('still typing after 100s')
 })

@@ -3645,10 +3645,8 @@ function publish(dw, id, part, step) {
 	for (const mark of ["ask-playground", "ask-playground-used"]) works(() => remove(path.join(home, mark)));
 	works(() => remove(path.join(bridge, "answered.json")));
 	const statusCard = path.join(bridge, "status-card");
-	if (!works(() => {
-		writeFileSync(statusCard, id);
-		renameSync(part, path.join(home, "ask.json"));
-	})) {
+	works(() => writeFileSync(statusCard, id));
+	if (!works(() => renameSync(part, path.join(home, "ask.json")))) {
 		works(() => remove(statusCard));
 		giveUp(`the question could not be published to ${home}/ask.json`);
 	}
@@ -5063,7 +5061,8 @@ function startStep(dw, wait, step) {
 		DW_INBOX_BASE: String(wait.inbox)
 	};
 	const { input } = step;
-	const watcher = spawn(process.execPath, [
+	const node = isProgram(process.execPath) ? process.execPath : dw.tools.NODE_BIN;
+	const watcher = spawn(node, [
 		bundle,
 		WATCHER,
 		String(process.pid),
@@ -5089,7 +5088,10 @@ function startStep(dw, wait, step) {
 			over = true;
 			resolve(status);
 		};
-		watcher.on("error", () => finish(126));
+		watcher.on("error", (error) => {
+			dw.err(`dw: the --then step did not start (${error.message}).\nFix: 次へ closed its card: run the step yourself (dw ${step.kind} …).\n`);
+			finish(126);
+		});
 		watcher.on("exit", (code, signal) => finish(statusOf(code, signal)));
 	});
 	const { pid } = watcher;
@@ -5495,13 +5497,18 @@ function writeReceipt(dw, { id, ok, no, read }, isYes, taken) {
 		renameSync(part, file);
 	})) works(() => remove(part));
 }
+/**
+* Prints a line about an answer. One that standard output does not take is said on standard error, and the command goes on:
+* the answer is used up by then, and an error's status 1 would read as the user's no.
+*/
+var say$1 = (dw, text) => void writes("standard output", dw.err, () => dw.out(text));
 /** Tells the agent that the user said yes, or has finished. Gives whether the line about Playground stands among it. */
 function sayYes(dw, { id, kind, ok }) {
 	journal(dw, `  → 「${ok}」`);
-	dw.out(`✅ ${ok}: the user answered yes / finished\n`);
+	say$1(dw, `✅ ${ok}: the user answered yes / finished\n`);
 	const isReminded = remindOfPlayground(dw, id);
 	const brief = kind === "wait-user" ? readingBrief(dw) : "";
-	if (brief !== "") dw.out(`${brief}\n`);
+	if (brief !== "") say$1(dw, `${brief}\n`);
 	return isReminded;
 }
 /** Tells the agent that the user said no, and what that asks of it. */
@@ -5509,9 +5516,9 @@ function sayNo(dw, { id, no, read }) {
 	journal(dw, `  → 「${no}」`);
 	if (dw.call.actContext !== "") {
 		works(() => remove(path.join(dw.paths.bridge, `demonstration-pending.${id}`)));
-		dw.out(`⏸ ${no}: the user declined this demonstration. Leave the Mac with them\n`);
-	} else if (read && no !== "") dw.out(`⏸ ${no}: the user paused the reading: ask nothing. Say it on the bar and wait for their message\n`);
-	else dw.out(`❌ ${no}: the user declined / could not do it: ask on the HUD what happened\n`);
+		say$1(dw, `⏸ ${no}: the user declined this demonstration. Leave the Mac with them\n`);
+	} else if (read && no !== "") say$1(dw, `⏸ ${no}: the user paused the reading: ask nothing. Say it on the bar and wait for their message\n`);
+	else say$1(dw, `❌ ${no}: the user declined / could not do it: ask on the HUD what happened\n`);
 	remindOfPlayground(dw, id);
 }
 /**
@@ -5525,7 +5532,7 @@ function remindOfPlayground(dw, card) {
 	const file = path.join(dw.paths.home, "ask-playground");
 	const [marked, since = ""] = firstLine$1(file).trim().split(/\s+/);
 	if (marked !== card || !/^[0-9]+$/.test(since)) return false;
-	dw.out(`↩ Playground since ${hourMinute(Number(since) * 1e3)}: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n`);
+	say$1(dw, `↩ Playground since ${hourMinute(Number(since) * 1e3)}: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n`);
 	works(() => remove(file));
 	return true;
 }
@@ -6561,7 +6568,8 @@ async function gate(dw) {
 	const base = dw.env["DW_INBOX_BASE"];
 	dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw);
 	if (dw.call.demonstration !== "") return yieldToUser(dw);
-	const limit = Number(dw.env["DW_GATE_WAIT"] || 100);
+	const asked = dw.env["DW_GATE_WAIT"] ?? "";
+	const limit = /^[0-9]+$/.test(asked) ? Number(asked) : 100;
 	let looks = 0;
 	while (userTypes(dw)) {
 		if (looks === 0) dw.err("✍️ the user is typing a message in the HUD: waiting\n");

@@ -5,7 +5,7 @@ import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { readingBrief } from '../explain/reading.ts'
 import { hourMinute } from '../os/clock.ts'
-import { firstLine, isFile, partOf, readWord, remove, works } from '../os/files.ts'
+import { firstLine, isFile, partOf, readWord, remove, works, writes } from '../os/files.ts'
 import { journal } from '../record/store.ts'
 import { ACT_FORM } from '../session/demonstration.ts'
 import { timingUserBack } from '../session/timing.ts'
@@ -67,14 +67,20 @@ function writeReceipt(dw: Dw, { id, ok, no, read }: OpenCard, isYes: boolean, ta
   if (!isWritten) works(() => remove(part))
 }
 
+/**
+ * Prints a line about an answer. One that standard output does not take is said on standard error, and the command goes on:
+ * the answer is used up by then, and an error's status 1 would read as the user's no.
+ */
+const say = (dw: Dw, text: string): void => void writes('standard output', dw.err, () => dw.out(text))
+
 /** Tells the agent that the user said yes, or has finished. Gives whether the line about Playground stands among it. */
 export function sayYes(dw: Dw, { id, kind, ok }: OpenCard): boolean {
   journal(dw, `  → 「${ok}」`)
-  dw.out(`✅ ${ok}: the user answered yes / finished\n`)
+  say(dw, `✅ ${ok}: the user answered yes / finished\n`)
   const isReminded = remindOfPlayground(dw, id)
   // After a hand-over the agent learns how much of the page was marked as read
   const brief = kind === 'wait-user' ? readingBrief(dw) : ''
-  if (brief !== '') dw.out(`${brief}\n`)
+  if (brief !== '') say(dw, `${brief}\n`)
   return isReminded
 }
 
@@ -83,13 +89,14 @@ export function sayNo(dw: Dw, { id, no, read }: OpenCard): void {
   journal(dw, `  → 「${no}」`)
   if (dw.call.actContext !== '') {
     works(() => remove(path.join(dw.paths.bridge, `demonstration-pending.${id}`)))
-    dw.out(`⏸ ${no}: the user declined this demonstration. Leave the Mac with them\n`)
+    say(dw, `⏸ ${no}: the user declined this demonstration. Leave the Mac with them\n`)
   } else if (read && no !== '') {
     // A reading card that an earlier HUD left has 中断
-    dw.out(
+    say(
+      dw,
       `⏸ ${no}: the user paused the reading: ask nothing. Say it on the bar and wait for their message\n`,
     )
-  } else dw.out(`❌ ${no}: the user declined / could not do it: ask on the HUD what happened\n`)
+  } else say(dw, `❌ ${no}: the user declined / could not do it: ask on the HUD what happened\n`)
   remindOfPlayground(dw, id)
 }
 
@@ -104,7 +111,8 @@ function remindOfPlayground(dw: Dw, card: string): boolean {
   const file = path.join(dw.paths.home, 'ask-playground')
   const [marked, since = ''] = firstLine(file).trim().split(/\s+/)
   if (marked !== card || !/^[0-9]+$/.test(since)) return false
-  dw.out(
+  say(
+    dw,
     `↩ Playground since ${hourMinute(Number(since) * 1000)}: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n`,
   )
   works(() => remove(file))
