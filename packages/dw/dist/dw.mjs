@@ -1,52 +1,11 @@
-import { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
-import { constants as constants$1, homedir, tmpdir } from "node:os";
-import path from "node:path";
-import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
+import { Socket } from "node:net";
+import { constants, homedir, tmpdir } from "node:os";
+import { accessSync, appendFileSync, chmodSync, closeSync, constants as constants$1, copyFileSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import path from "node:path";
 import { isUtf8 } from "node:buffer";
-// src/exit.ts
-/**
-* Ends the call of `dw` with a status, from however deep: what `exit` is to a shell.
-*
-* Thrown by `die`, by the Stop and typing checks and by refusals. `runCall` (call.ts) catches it at the top, and
-* `contained` catches it where a caller goes on after a command that ended.
-*/
-var Exit = class extends Error {
-	name = "Exit";
-	status;
-	/**
-	* @param status - The exit status of `dw`.
-	* @param message - Printed on standard error as it is; left out, nothing is printed.
-	*/
-	constructor(status, message = "") {
-		super(message);
-		this.status = status;
-	}
-};
-/**
-* Ends the call with status 1 and one line that begins with `dw: `.
-*
-* Called wherever a command cannot go on and the agent has to read why.
-*/
-function die(message) {
-	throw new Exit(1, `dw: ${message}`);
-}
-/**
-* Runs WORK and gives its status, also when it ended the call: what `( … )` is to a shell.
-*
-* Called where a command runs another one and has to clean up or go on after it (dw step after dw say).
-*
-* @param print - Where the message of an Exit goes; standard error of the call.
-*/
-async function contained(work, print) {
-	try {
-		return await work();
-	} catch (error) {
-		if (!(error instanceof Exit)) throw error;
-		if (error.message !== "") print(`${error.message}\n`);
-		return error.status;
-	}
-}
+import { isatty } from "node:tty";
 // src/os/files.ts
 /** The code of a file system error, such as `ENOENT`. Called by every catch that tells one failure from another. */
 function errorCode(error) {
@@ -59,7 +18,7 @@ function errorCode(error) {
 * `dw` reads a Record's index, a Note's files and what the HUD or the user could have replaced.
 */
 function readPlain(file) {
-	return readOpened(file, constants.O_NOFOLLOW);
+	return readOpened(file, constants$1.O_NOFOLLOW);
 }
 /**
 * The text of a file, or undefined when no plain file can be read there. A link is followed; a pipe is not waited for.
@@ -73,7 +32,7 @@ function readText(file) {
 function readOpened(file, flags) {
 	let opened;
 	try {
-		opened = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | flags);
+		opened = openSync(file, constants$1.O_RDONLY | constants$1.O_NONBLOCK | flags);
 	} catch (error) {
 		const code = errorCode(error);
 		if (code === "ENOENT" || code === "ENOTDIR") return { kind: "absent" };
@@ -161,15 +120,15 @@ function sameBytes(one, other) {
 }
 /** `[ -f file ] && [ -x file ]`: a program that can be started. */
 function isProgram(file) {
-	return isFile(file) && allows(file, constants.X_OK);
+	return isFile(file) && allows(file, constants$1.X_OK);
 }
 /** `[ -r file ]`. */
 function isReadable(file) {
-	return allows(file, constants.R_OK);
+	return allows(file, constants$1.R_OK);
 }
 /** `[ -w file ]`. */
 function isWritable(file) {
-	return allows(file, constants.W_OK);
+	return allows(file, constants$1.W_OK);
 }
 function allows(file, mode) {
 	try {
@@ -200,7 +159,7 @@ function writtenAt(file) {
 }
 /** `touch file`: its time becomes now, and it is made when it is not there. */
 function touch(file) {
-	if (!touchExisting(file)) closeSync(openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, 438));
+	if (!touchExisting(file)) closeSync(openSync(file, constants$1.O_WRONLY | constants$1.O_CREAT | constants$1.O_NONBLOCK, 438));
 }
 /** `touch -c file`: its time becomes now. Never makes the file, so a request the HUD withdrew does not come back. */
 function touchExisting(file) {
@@ -259,168 +218,6 @@ function works(work) {
 	} catch {
 		return false;
 	}
-}
-// src/os/lock.ts
-/** `open(2)` takes the file's advisory lock with this flag on macOS, the lock `flock(2)` takes. Node has no name for it. */
-var O_EXLOCK = 32;
-/** How often a lock that another `dw` holds is asked for again. */
-var LOOK_MS = 15;
-/**
-* Holds the lock file while the caller changes what it guards; undefined, with the reason said, when it is not had.
-*
-* Why: two `dw` calls at the same time would take the same page number, delete each other's page or race on one file.
-* It is the lock that the bash `dw` takes with `flock`, so both kinds of `dw` and `perl` wait for each other. No child
-* inherits it: a program that `dw` starts never keeps it. Called by every command that changes a file others read.
-*/
-async function holdLock(dw, file, options = {}) {
-	const say = (reason) => {
-		if (!options.quiet) dw.err(`dw: ${reason}\n`);
-	};
-	const notPlain = `${file} is not a plain file (dw makes it): remove it, then run the command again`;
-	if (!plainOrAbsent(file)) return say(notPlain);
-	const end = dw.now() + seconds$1(dw, options) * 1e3;
-	while (true) {
-		let held;
-		try {
-			held = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | constants.O_NOFOLLOW | O_EXLOCK, 438);
-		} catch (error) {
-			if (errorCode(error) !== "EAGAIN") return say(plainOrAbsent(file) ? `${file} cannot be opened (check the folder's permissions): nothing changed` : notPlain);
-		}
-		if (held !== void 0) {
-			if (!isNamed(held, file)) {
-				closeSync(held);
-				return say(notPlain);
-			}
-			const opened = held;
-			let released = false;
-			return { release: () => {
-				if (!released) closeSync(opened);
-				released = true;
-			} };
-		}
-		if (dw.now() >= end) return say(`${path.dirname(file)} is being changed by another dw: nothing changed; run the command again`);
-		await dw.sleep(LOOK_MS);
-	}
-}
-/** Runs WORK under the lock, and lets the lock go however WORK ends. Undefined when the lock is not had. */
-async function underLock(dw, file, options, work) {
-	const lock = await holdLock(dw, file, options);
-	if (!lock) return void 0;
-	try {
-		return await work();
-	} finally {
-		lock.release();
-	}
-}
-/** Whole seconds, or 10 for anything else, as the bash `dw` reads `DW_LOCK_WAIT`. */
-function seconds$1(dw, options) {
-	const asked = options.fixed ? void 0 : dw.env["DW_LOCK_WAIT"];
-	if (asked) return /^[0-9]+$/.test(asked) ? Number(asked) : 10;
-	return options.wait ?? 10;
-}
-function isNamed(opened, file) {
-	const open = fstatSync(opened);
-	const named = lstatSync(file, { throwIfNoEntry: false });
-	return open.isFile() && named?.isFile() === true && open.dev === named.dev && open.ino === named.ino;
-}
-// src/os/clock.ts
-var two = (value) => String(value).padStart(2, "0");
-/** `HH:MM:SS` in this Mac's time zone, as the journal and narration.log write it. */
-function clockTime(ms) {
-	const at = new Date(ms);
-	return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
-}
-/** `HH:MM` in this Mac's time zone. */
-function hourMinute(ms) {
-	return clockTime(ms).slice(0, 5);
-}
-/** `YYYY-MM-DD` in this Mac's time zone. */
-function dayOf(ms) {
-	const at = new Date(ms);
-	return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
-}
-/** `YYYYMMDD-HHMMSS` in this Mac's time zone: the name of a folder made at that moment. */
-function folderTime(ms) {
-	return `${dayOf(ms).replaceAll("-", "")}-${clockTime(ms).replaceAll(":", "")}`;
-}
-// src/record/store.ts
-/** The folder of the Record this walkthrough is kept in; undefined when it is kept in none. */
-function recordDir(dw) {
-	const folder = readBody(path.join(dw.paths.home, "record_dir"));
-	return folder !== "" && isFolder(folder) ? folder : void 0;
-}
-/**
-* Makes a folder the Record of the walkthrough that runs. It becomes the last one too, which dw handout takes when none
-* is named; dw end keeps that pointer.
-*/
-function setRecordDir(dw, folder) {
-	writeFileSync(path.join(dw.paths.home, "record_dir"), folder);
-	writeFileSync(path.join(dw.paths.home, "last_record"), folder);
-}
-/** The number a page's file name begins with: 1 and up, nine digits at most; undefined for a name that has none. */
-function pageNumber(name) {
-	const [, digits] = /^([0-9]{1,9})-/.exec(name) ?? [];
-	const number = Number(digits ?? 0);
-	return number >= 1 ? number : void 0;
-}
-/** Whether a number can be a page's: a whole one from 1, with nine digits at most. */
-function isPageNumber(number) {
-	return Number.isInteger(number) && number >= 1 && number <= 999999999;
-}
-/**
-* The pages of a Record in reading order. Folders (pages/cleared-*) hold no pages.
-*
-* The one lister for resume, the handbook, records and handout. A page file with a line break in its name is said and
-* left out.
-*
-* @param options.quiet - Say nothing of such a file: for a caller that only looks.
-*/
-function recordPages(dw, record, options = {}) {
-	const folder = path.join(record, "pages");
-	let names = [];
-	works(() => names = readdirSync(folder));
-	const pages = [];
-	for (const name of names.toSorted()) {
-		const file = path.join(folder, name);
-		if (!/^[0-9][^]*-[^]*\.md$/.test(name) || !isFile(file)) continue;
-		if (name.includes("\n")) {
-			if (!options.quiet) dw.err(`dw: a page file in ${folder} has a line break in its name: rename it\n`);
-			continue;
-		}
-		const number = pageNumber(name);
-		if (number !== void 0) pages.push({
-			number,
-			file
-		});
-	}
-	return pages.toSorted((one, other) => one.number - other.number);
-}
-/** Writes one line into the journal of the walkthrough's Record; nothing when it is kept in none. */
-function journal(dw, line) {
-	const record = recordDir(dw);
-	if (record !== void 0) journalTo(dw, record, line);
-}
-/**
-* Writes one line into the journal of a Record: for a writer that goes by the Record it read once, whatever the pointer
-* to the walkthrough's Record says by then.
-*
-* False, with the reason said, when the journal is there and cannot take the line. A journal that is a link is said too,
-* and is no failure: nothing can write that line until someone puts the file back.
-*/
-function journalTo(dw, record, line) {
-	if (!journalWritable(dw, record)) return true;
-	const file = path.join(record, "journal.md");
-	return writes(file, dw.err, () => appendFileSync(file, `- ${clockTime(dw.now())} ${line}\n`));
-}
-/**
-* Whether the journal of a Record can take a line: a plain file or none yet, never a link, as the line would land in
-* another file. Says why when it cannot. Called by every writer of journal.md.
-*/
-function journalWritable(dw, record) {
-	const file = path.join(record, "journal.md");
-	if (plainOrAbsent(file)) return true;
-	dw.err(`dw: ${file} is a link or not a plain file: the journal line was not written (put the record's own journal.md there)\n`);
-	return false;
 }
 // src/os/process.ts
 /** `kill -0 pid`: whether a process of this user runs under the id, given as text out of a state file. */
@@ -485,6 +282,220 @@ function signalAll(pids, signal) {
 		process.kill(pid, signal);
 	} catch {}
 }
+// src/os/run.ts
+/** How long a program that got TERM has before KILL, or before `dw` ends without it. */
+var KILL_AFTER_MS = 1e3;
+/**
+* Starts a program and waits for its end. Never throws for what the program does.
+*
+* The event loop runs meanwhile, so a signal to `dw` is heard at once. A program with a limit or a `stopWhen` goes with
+* everything it started: at its limit, and when `dw` itself is ended. However `dw` ends, the program is waited for first:
+* a clean-up that was set up before it finds its work done. Called through `dw.run`.
+*
+* What it started is its process group, which it leads. In a prepared step (`DW_WAIT_OWNER`) it stays in the step's group
+* instead: the step's end KILLs that group 100 ms after its TERM, `dw` among it, and a group of its own would leave the
+* program running (issue 193). What it started is then every process below it, as `ps` gives their parents.
+*
+* @param onExit - Takes the end of the program into the clean-up of the call.
+*/
+function run(program, args, options = {}, onExit) {
+	if (program === "") return Promise.resolve({
+		status: 127,
+		stdout: "",
+		stderr: "",
+		ended: void 0
+	});
+	const bounded = options.limitMs !== void 0 || options.stopWhen !== void 0;
+	const leads = bounded && !options.env?.["DW_WAIT_OWNER"];
+	const stdio = [
+		options.input === void 0 ? options.stdin ?? "ignore" : "pipe",
+		options.stdout ?? "pipe",
+		options.stderr ?? "inherit"
+	];
+	return new Promise((resolve) => {
+		const child = spawn(program, args, {
+			env: options.env,
+			cwd: options.cwd,
+			stdio,
+			detached: leads
+		});
+		const stdout = [];
+		const stderr = [];
+		const found = new Set(child.pid === void 0 ? [] : [child.pid]);
+		let ended;
+		let kill;
+		child.stdout?.on("data", (chunk) => stdout.push(chunk));
+		child.stderr?.on("data", (chunk) => stderr.push(chunk));
+		child.stdin?.on("error", () => {});
+		child.stdin?.end(options.input);
+		const signal = (name) => {
+			if (leads) return signalGroup(child.pid, name);
+			withDescendants(found);
+			signalAll(found, name);
+		};
+		const end = (why) => {
+			if (ended) return;
+			ended = why;
+			signal("SIGTERM");
+			kill = setTimeout(() => signal("SIGKILL"), KILL_AFTER_MS);
+		};
+		const limit = options.limitMs === void 0 ? void 0 : setTimeout(() => end("limit"), options.limitMs);
+		const look = options.stopWhen === void 0 ? void 0 : setInterval(() => options.stopWhen?.() && end("stopped"), 50);
+		const passOn = async () => {
+			signal("SIGTERM");
+			const until = Date.now() + KILL_AFTER_MS;
+			while (Date.now() < until && (leads ? existsInGroup(child.pid) : [...found].some(isAlive))) await new Promise((next) => setTimeout(next, 20));
+			signal("SIGKILL");
+		};
+		const gone = new Promise((resolveGone) => {
+			child.on("error", () => resolveGone());
+			child.on("exit", () => resolveGone());
+		});
+		const passOnToIt = async () => {
+			child.kill("SIGTERM");
+			await Promise.race([gone, new Promise((next) => setTimeout(next, KILL_AFTER_MS))]);
+		};
+		const takeBack = onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt);
+		const finish = (status) => {
+			clearTimeout(limit);
+			clearInterval(look);
+			clearTimeout(kill);
+			takeBack?.();
+			const encoding = options.encoding ?? "utf8";
+			resolve({
+				status,
+				stdout: Buffer.concat(stdout).toString(encoding),
+				stderr: Buffer.concat(stderr).toString(encoding),
+				ended
+			});
+		};
+		child.on("error", (error) => finish(errorCode(error) === "ENOENT" ? 127 : 126));
+		child.on("exit", (code, name) => {
+			if (ended) {
+				signal("SIGKILL");
+				finish(statusOf(code, name));
+			}
+		});
+		child.on("close", (code, name) => finish(statusOf(code, name)));
+	});
+}
+/** The status a shell gives for how a program ended. */
+function statusOf(code, signal) {
+	return code ?? 128 + (signal ? constants.signals[signal] : 0);
+}
+/** Sends a signal to the process group that PID leads; to the process alone when it leads none. */
+function signalGroup(pid, signal) {
+	if (pid === void 0) return;
+	try {
+		process.kill(-pid, signal);
+	} catch {}
+}
+// src/exit.ts
+/**
+* Ends the call of `dw` with a status, from however deep: what `exit` is to a shell.
+*
+* Thrown by `die`, by the Stop and typing checks and by refusals. `runCall` (call.ts) catches it at the top, and
+* `contained` catches it where a caller goes on after a command that ended.
+*/
+var Exit = class extends Error {
+	name = "Exit";
+	status;
+	/**
+	* @param status - The exit status of `dw`.
+	* @param message - Printed on standard error as it is; left out, nothing is printed.
+	*/
+	constructor(status, message = "") {
+		super(message);
+		this.status = status;
+	}
+};
+/**
+* Ends the call with status 1 and one line that begins with `dw: `.
+*
+* Called wherever a command cannot go on and the agent has to read why.
+*/
+function die(message) {
+	throw new Exit(1, `dw: ${message}`);
+}
+/**
+* Runs WORK and gives its status, also when it ended the call: what `( … )` is to a shell.
+*
+* Called where a command runs another one and has to clean up or go on after it (dw step after dw say).
+*
+* @param print - Where the message of an Exit goes; standard error of the call.
+*/
+async function contained(work, print) {
+	try {
+		return await work();
+	} catch (error) {
+		if (!(error instanceof Exit)) throw error;
+		if (error.message !== "") print(`${error.message}\n`);
+		return error.status;
+	}
+}
+// src/os/lock.ts
+/** `open(2)` takes the file's advisory lock with this flag on macOS, the lock `flock(2)` takes. Node has no name for it. */
+var O_EXLOCK = 32;
+/** How often a lock that another `dw` holds is asked for again. */
+var LOOK_MS$2 = 15;
+/**
+* Holds the lock file while the caller changes what it guards; undefined, with the reason said, when it is not had.
+*
+* Why: two `dw` calls at the same time would take the same page number, delete each other's page or race on one file.
+* It is the lock that the bash `dw` takes with `flock`, so both kinds of `dw` and `perl` wait for each other. No child
+* inherits it: a program that `dw` starts never keeps it. Called by every command that changes a file others read.
+*/
+async function holdLock(dw, file, options = {}) {
+	const say = (reason) => {
+		if (!options.quiet) dw.err(`dw: ${reason}\n`);
+	};
+	const notPlain = `${file} is not a plain file (dw makes it): remove it, then run the command again`;
+	if (!plainOrAbsent(file)) return say(notPlain);
+	const end = dw.now() + seconds$1(dw, options) * 1e3;
+	while (true) {
+		let held;
+		try {
+			held = openSync(file, constants$1.O_RDWR | constants$1.O_CREAT | constants$1.O_NONBLOCK | constants$1.O_NOFOLLOW | O_EXLOCK, 438);
+		} catch (error) {
+			if (errorCode(error) !== "EAGAIN") return say(plainOrAbsent(file) ? `${file} cannot be opened (check the folder's permissions): nothing changed` : notPlain);
+		}
+		if (held !== void 0) {
+			if (!isNamed(held, file)) {
+				closeSync(held);
+				return say(notPlain);
+			}
+			const opened = held;
+			let released = false;
+			return { release: () => {
+				if (!released) closeSync(opened);
+				released = true;
+			} };
+		}
+		if (dw.now() >= end) return say(`${path.dirname(file)} is being changed by another dw: nothing changed; run the command again`);
+		await dw.sleep(LOOK_MS$2);
+	}
+}
+/** Runs WORK under the lock, and lets the lock go however WORK ends. Undefined when the lock is not had. */
+async function underLock(dw, file, options, work) {
+	const lock = await holdLock(dw, file, options);
+	if (!lock) return void 0;
+	try {
+		return await work();
+	} finally {
+		lock.release();
+	}
+}
+/** Whole seconds, or 10 for anything else, as the bash `dw` reads `DW_LOCK_WAIT`. */
+function seconds$1(dw, options) {
+	const asked = options.fixed ? void 0 : dw.env["DW_LOCK_WAIT"];
+	if (asked) return /^[0-9]+$/.test(asked) ? Number(asked) : 10;
+	return options.wait ?? 10;
+}
+function isNamed(opened, file) {
+	const open = fstatSync(opened);
+	const named = lstatSync(file, { throwIfNoEntry: false });
+	return open.isFile() && named?.isFile() === true && open.dev === named.dev && open.ino === named.ino;
+}
 // src/session/owner.ts
 /**
 * The session that owns the walkthrough when it is another one than this call's; undefined when it is this one's or
@@ -495,9 +506,9 @@ function signalAll(pids, signal) {
 * prepared step, and by dw end once it holds bridge.lock (issue 185).
 */
 function ownerOfAnother(dw) {
-	const file = path.join(dw.paths.bridge, "owner");
-	if (!isFile(file)) return void 0;
-	const owner = firstLine$1(file);
+	const text = readText(path.join(dw.paths.bridge, "owner"));
+	if (text === void 0) return void 0;
+	const owner = text.split("\n", 1)[0].replace(/\r$/, "");
 	return owner === dw.session ? void 0 : owner;
 }
 /**
@@ -642,7 +653,6 @@ function hiddenNote(dw, what) {
 function bridgeWord(dw, name) {
 	return readWord(path.join(dw.paths.bridge, name));
 }
-// src/session/preparedStep.ts
 /**
 * Whether the waiter may still run its prepared step: 0, or the status that says why not.
 *
@@ -683,663 +693,41 @@ function splitOnce(line) {
 	const at = line.indexOf(" ");
 	return at === -1 ? [line, line] : [line.slice(0, at), line.slice(at + 1)];
 }
-// src/session/stop.ts
-/** What a command that Stop ends says. */
-var STOPPED = "⏹ stopped by the user: do not continue, wait for their message";
+// src/ask/watcher.ts
+/** The first argument that makes the bundle of dw the watcher of a prepared step instead of a command. */
+var WATCHER = "--watch-prepared-step";
+/** The end of the socket whose other end the wait alone holds. */
+var WAITER_SOCKET = 3;
 /**
-* The Stop check alone, for a command that only shows something: a line on the bar, a page, a Note.
+* Runs a prepared step as its child, and ends the step's whole process group once the wait that started it is gone.
 *
-* Such a command takes no keyboard and moves nothing, so a message the user types does not make it wait, and it never
-* ends without showing what it was given (issue 96). Stop still ends it, with 130. Called by dw say, step, explain and
-* by dw note without --code.
+* Why it exists: a wait that KILL ends runs no clean-up, and its step would run on, through a wait for an IDE, a lock or a
+* read of its input (issue 172). The system closes the wait's end of the socket however the wait ends, so this needs no
+* look at a clock. It leads the group, leaves the TERM of the wait's own end to the step, and gives the step's status.
+* Started by `startStep` alone, as `node dw.mjs --watch-prepared-step <pid of the wait> <program> <arguments>`.
 */
-function stopGate(dw) {
-	preparedStepGate(dw);
-	if (stopOn(dw)) throw new Exit(130, STOPPED);
-}
-// src/os/json.ts
-/** A JSON value as an object whose fields the caller checks; undefined when it is none (a list, a text, null). */
-function objectOf(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
-}
-/** The fields of a JSON object, none for any other value: the caller checks each field it takes. */
-function fieldsOf(value) {
-	return objectOf(value) ?? {};
-}
-/** The JSON object of a file; undefined when the file cannot be read or holds anything else. */
-function readObject(file) {
-	return objectOf(readJson(file));
-}
-/** A field that is a text, '' for any other. */
-function textOf(value) {
-	return typeof value === "string" ? value : "";
-}
-// src/diff/store.ts
-/** The path of the running walkthrough's diff.json. Ends the command when none is being recorded. */
-function diffFile(dw) {
-	const record = recordDir(dw);
-	if (record === void 0) throw new Exit(1, "dw diff: no walkthrough is being recorded: start one with dw go <name>");
-	return path.join(record, "diff.json");
-}
-/** The lock that guards the count of files shown. */
-var diffLock = (dw) => path.join(dw.paths.home, ".diff-lock");
-/** Reads a diff.json; undefined when it is none that dw wrote. */
-function readDiff(file) {
-	const value = readObject(file);
-	const pr = objectOf(value?.["pr"]);
-	if (!value || !pr) return void 0;
-	const { files, excluded, steps, shown, pace } = value;
-	const { url, owner, repo, number, title, head } = pr;
-	if (typeof url !== "string" || typeof owner !== "string" || typeof repo !== "string") return void 0;
-	if (typeof number !== "number" || typeof head !== "string" || typeof pace !== "number") return void 0;
-	const read = {
-		files: listOf$1(files, diffFileOf),
-		excluded: listOf$1(excluded, stringOf),
-		steps: listOf$1(steps, actionOf),
-		shown: listOf$1(shown, stringOf)
-	};
-	if (!read.files || !read.excluded || !read.steps || !read.shown) return void 0;
-	return {
-		version: 1,
-		pr: {
-			url,
-			owner,
-			repo,
-			number,
-			title: typeof title === "string" ? title : null,
-			head
-		},
-		pace,
-		files: read.files,
-		excluded: read.excluded,
-		steps: read.steps,
-		shown: read.shown
-	};
-}
-/** A list whose every entry READ knows; undefined otherwise. Called for diff.json and for GitHub's answers. */
-function listOf$1(value, read) {
-	if (!Array.isArray(value)) return void 0;
-	const entries = value.map(read);
-	return entries.every((entry) => entry !== void 0) ? entries : void 0;
-}
-var stringOf = (value) => typeof value === "string" ? value : void 0;
-function diffFileOf(value) {
-	const { path: name, status, previous, additions, deletions, patch } = objectOf(value) ?? {};
-	if (typeof name !== "string" || typeof status !== "string") return void 0;
-	return {
-		path: name,
-		status,
-		previous: stringOf(previous) ?? null,
-		additions: typeof additions === "number" ? additions : 0,
-		deletions: typeof deletions === "number" ? deletions : 0,
-		patch: stringOf(patch) ?? null
-	};
-}
-function actionOf(value) {
-	const { title, spec, files } = objectOf(value) ?? {};
-	const read = listOf$1(files, actionFileOf);
-	return typeof title === "string" && typeof spec === "string" && read ? {
-		title,
-		spec,
-		files: read
-	} : void 0;
-}
-function actionFileOf(value) {
-	const { path: name, role, at } = objectOf(value) ?? {};
-	if (typeof name !== "string" || typeof role !== "string") return void 0;
-	return {
-		path: name,
-		role,
-		...typeof at === "string" ? { at } : {}
-	};
-}
-/** `20/54 files`: how many of the pull request's files were shown. */
-function shownCount({ shown, files }) {
-	return `${shown.length}/${files.length} files`;
-}
-/** Whether a text is a pace a page can take: 0.5 to 30 seconds. */
-function isPace(text) {
-	return /^[0-9]+(?:\.[0-9]+)?$/.test(text) && Number(text) >= .5 && Number(text) <= 30;
-}
-// src/diff/github.ts
-/** The seconds one read of GitHub may take: a page of 100 files with their diffs is up to a megabyte. */
-var READ_S = 60;
-var NOTHING$2 = "nothing changed";
-/**
-* Reads a pull request and every file of its Diff, as the account that gh uses. Ends the command, with nothing changed, when
-* a part of it cannot be read whole.
-*/
-async function readPullRequest(dw, pr) {
-	const at = `repos/${pr.owner}/${pr.repo}/pulls/${pr.number}`;
-	const before = await readApi(dw, at);
-	const pages = await readApi(dw, "--paginate", "--slurp", `${at}/files?per_page=100`);
-	const head = commitOf(before, "head");
-	const count = objectOf(before)?.["changed_files"];
-	const files = listOf$1(Array.isArray(pages) ? pages.flat() : void 0, fileOf$1);
-	if (head === void 0 || typeof count !== "number" || !files) die(`dw diff open: GitHub's answer is not a pull request's: ${NOTHING$2}`);
-	const after = await readApi(dw, at);
-	if (head !== commitOf(after, "head") || commitOf(before, "base") !== commitOf(after, "base")) die(`dw diff open: the pull request changed while it was read: run the command again: ${NOTHING$2}`);
-	if (files.length !== count) die(`dw diff open: GitHub listed ${files.length} of the ${count} changed files: run the command again (a pull request of more than 3,000 files cannot be shown): ${NOTHING$2}`);
-	const title = objectOf(before)?.["title"];
-	return {
-		title: typeof title === "string" ? title : null,
-		head,
-		files
-	};
-}
-var commitOf = (pr, side) => {
-	const sha = objectOf(objectOf(pr)?.[side])?.["sha"];
-	return typeof sha === "string" ? sha : void 0;
-};
-function fileOf$1(value) {
-	const { filename, status, previous_filename: previous, additions, deletions, patch } = objectOf(value) ?? {};
-	if (typeof filename !== "string" || typeof status !== "string") return void 0;
-	if (typeof additions !== "number" || typeof deletions !== "number") return void 0;
-	return {
-		path: filename,
-		status,
-		previous: typeof previous === "string" ? previous : null,
-		additions,
-		deletions,
-		patch: typeof patch === "string" ? patch : null
-	};
-}
-var refuse = (why) => {
-	throw new Exit(1, `dw diff open: ${why}: ${NOTHING$2}`);
-};
-/** One GET of GitHub's API. Undefined for an answer that is no JSON; ends the command when gh fails. */
-async function readApi(dw, ...args) {
-	const gh = dw.tools.GH_BIN;
-	const { status, stdout, stderr, ended } = await dw.run(gh, ["api", ...args], {
-		env: {
-			GH_PROMPT_DISABLED: "1",
-			GH_NO_UPDATE_NOTIFIER: "1",
-			GH_HOST: "github.com"
-		},
-		stderr: "pipe",
-		limitMs: READ_S * 1e3
+function watchStep([waiter = "", program = "", ...args]) {
+	process.on("SIGTERM", () => {});
+	if (String(process.ppid) !== waiter) return Promise.resolve(77);
+	const socket = new Socket({
+		fd: WAITER_SOCKET,
+		readable: true,
+		writable: false
 	});
-	if (ended) refuse(`GitHub did not answer within ${READ_S} s`);
-	if (status === 126 || status === 127) refuse(`${gh} is missing or cannot run (GH_BIN in scripts/tools)`);
-	if (status !== 0) refuse(stderr.includes("HTTP 404") ? "GitHub answered 404: there is no such pull request, or the account gh uses cannot read the repository (gh auth status)" : "gh could not read the pull request: check gh auth status and the network");
-	try {
-		return JSON.parse(stdout);
-	} catch {
-		return;
-	}
-}
-// src/diff/glob.ts
-/**
-* Whether a path matches a glob of --exclude, as a shell matches one: `*` stands for any text, `/` too, `?` for one
-* character, `[a-z]` and `[!a-z]` for one of a set, and a backslash takes the next character as it is.
-*
-* Two stars and a slash at the start also stand for no folder at all. Called by dw diff open for each file of the pull
-* request.
-*/
-function matchesGlob(file, glob) {
-	if (globPattern(glob).test(file)) return true;
-	return glob.startsWith("**/") && globPattern(glob.slice(3)).test(file);
-}
-var literal = (text) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`);
-function globPattern(glob) {
-	const pattern = glob.replace(/\\([^])|\*+|\?|\[([!^]?)(\]?[^\]]*)\]|([^])/g, (part, escaped, not, set) => {
-		if (escaped !== void 0) return literal(escaped);
-		if (part.startsWith("*")) return "[^]*";
-		if (part === "?") return "[^]";
-		if (set !== void 0) return `[${not ? "^" : ""}${set.replace(/[\\\][^]/g, String.raw`\$&`)}]`;
-		return literal(part);
-	});
-	try {
-		return new RegExp(`^${pattern}$`);
-	} catch {
-		return /(?!)/;
-	}
-}
-// src/diff/map.ts
-var isText = (value) => typeof value === "string" && /\S/.test(value);
-/** A path and a title stand in lists of lines. The other texts may hold a tab or a line break. */
-var isLine = (value) => isText(value) && !/\p{Cc}/u.test(value);
-/** Reads the file of actions that the agent wrote. Every mistake is named with its place, so that one round corrects all. */
-function readActions(text) {
-	const values = jsonValues(text);
-	if (!values) return { problems: ["not JSON"] };
-	if (values.length !== 1) return { problems: [`one JSON object, not ${values.length}`] };
-	const steps = objectOf(values[0])?.["steps"];
-	if (!Array.isArray(steps) || steps.length === 0) return { problems: ["steps: a list with at least one action"] };
-	const problems = [];
-	const actions = steps.map((step, at) => readAction(step, `steps[${at}]`, problems));
-	return problems.length > 0 ? { problems } : { actions };
-}
-function readAction(value, at, problems) {
-	const action = {
-		title: "",
-		spec: "",
-		files: []
-	};
-	const step = objectOf(value);
-	if (!step) {
-		problems.push(`${at}: an object`);
-		return action;
-	}
-	const { title, spec, files } = step;
-	if (isLine(title)) action.title = title;
-	else problems.push(`${at}.title: a text on one line`);
-	if (isText(spec)) action.spec = spec;
-	else problems.push(`${at}.spec: a text`);
-	if (!Array.isArray(files) || files.length === 0) {
-		problems.push(`${at}.files: a list with at least one file`);
-		return action;
-	}
-	action.files = files.map((file, index) => readFile$1(file, `${at}.files[${index}]`, problems));
-	const paths = files.map((file) => objectOf(file)?.["path"]).filter((one) => typeof one === "string");
-	for (const twice of new Set(paths.filter((one, index) => paths.indexOf(one) !== index))) problems.push(`${at}.files: ${twice} is there twice`);
-	return action;
-}
-function readFile$1(value, at, problems) {
-	const file = {
-		path: "",
-		role: ""
-	};
-	const given = objectOf(value);
-	if (!given) {
-		problems.push(`${at}: an object`);
-		return file;
-	}
-	if (isLine(given["path"])) file.path = given["path"];
-	else problems.push(`${at}.path: a text on one line`);
-	if (isText(given["role"])) file.role = given["role"];
-	else problems.push(`${at}.role: a text`);
-	if (isText(given["at"])) file.at = given["at"];
-	else if ("at" in given) problems.push(`${at}.at: a text, or left out`);
-	return file;
-}
-/** The JSON values that stand one after another in a text; undefined when something in it is no JSON. */
-function jsonValues(text) {
-	const values = [];
-	for (const part of topLevelParts(text)) try {
-		values.push(JSON.parse(part));
-	} catch {
-		return;
-	}
-	return values;
-}
-/** Cuts a text behind each object or list that closes at its outermost level. */
-function topLevelParts(text) {
-	const parts = [];
-	let depth = 0;
-	let start = 0;
-	for (const { 0: token, index } of text.matchAll(/"(?:[^"\\]|\\[^])*"|[[\]{}]/g)) {
-		if (token === "{" || token === "[") depth++;
-		else if (token === "}" || token === "]") depth--;
-		else continue;
-		if (depth !== 0 || token === "{" || token === "[") continue;
-		parts.push(text.slice(start, index + 1));
-		start = index + 1;
-	}
-	return [...parts, text.slice(start)].filter((part) => part.trim() !== "");
-}
-// src/diff/open.ts
-var USAGE$8 = "usage: dw diff open <pull request URL> --map <file.json> [--exclude \"<glob>\"]... [--pace <seconds>]";
-var NOTHING$1 = "nothing changed";
-/** How many excluded files are named. */
-var MOST_NAMED = 20;
-/**
-* `dw diff open <pull request URL> --map <file.json> [--exclude "<glob>"]... [--pace <seconds>]`: reads the pull request,
-* checks the actions against its files and keeps both in the Record's diff.json. Shows no page.
-*
-* Nothing changes unless everything fits. The files already shown stay counted when the same pull request is opened again:
-* its actions corrected, or new commits.
-*/
-async function openDiff(dw, args) {
-	const ask = openAsk(args);
-	const pr = pullRequestOf(ask.url);
-	if (!isPace(ask.pace)) die(`dw diff open: --pace takes 0.5 to 30 seconds: ${NOTHING$1}`);
-	if (!isFile(ask.map)) die(`no such file: ${ask.map}`);
-	const target = diffFile(dw);
-	if (!plainOrAbsent(target)) die(`dw diff open: ${target} is not a plain file: ${NOTHING$1}`);
-	const map = readActions(readText(ask.map) ?? "");
-	if ("problems" in map) die(`dw diff open: ${ask.map} cannot be used: ${NOTHING$1}\n${map.problems.join("\n")}`);
-	const { actions } = map;
-	stopGate(dw);
-	const read = await readPullRequest(dw, pr);
-	const paths = read.files.map((file) => file.path);
-	const excluded = paths.filter((file) => ask.globs.some((glob) => matchesGlob(file, glob)));
-	if (!fits(dw, actions, paths, excluded)) return 1;
-	const url = `https://github.com/${pr.owner}/${pr.repo}/pull/${pr.number}`;
-	const diff = await underLock(dw, diffLock(dw), {}, () => {
-		const before = readDiff(target);
-		const isSame = before?.pr.url.toLowerCase() === url.toLowerCase();
-		const files = read.files.filter((file) => !excluded.includes(file.path));
-		const kept = {
-			version: 1,
-			pr: {
-				url,
-				...pr,
-				title: read.title,
-				head: read.head
-			},
-			pace: Number(ask.pace),
-			files,
-			excluded,
-			steps: actions,
-			shown: isSame ? before.shown.filter((one) => files.some((file) => file.path === one)) : []
+	return new Promise((resolve) => {
+		const step = spawn(program, args, { stdio: "inherit" });
+		step.on("error", () => resolve(127));
+		step.on("exit", (code, signal) => resolve(statusOf(code, signal)));
+		const end = () => {
+			signalGroup(process.pid, "SIGTERM");
+			step.removeAllListeners("exit").on("exit", killOwnGroup);
+			setTimeout(killOwnGroup, 100);
 		};
-		if (!works(() => replaceFile(target, `${JSON.stringify(kept, null, 2)}\n`))) die(`dw diff open: ${target} could not be written: ${NOTHING$1}`);
-		return kept;
-	});
-	if (!diff) return 1;
-	journal(dw, `dw diff open: ${url} (${diff.files.length} files, ${actions.length} actions)`);
-	dw.out(openedLines(diff));
-	return 0;
-}
-function openAsk(args) {
-	const ask = {
-		url: "",
-		map: "",
-		globs: [],
-		pace: "2"
-	};
-	for (let at = 0; at < args.length; at++) {
-		const [word = "", next = ""] = args.slice(at, at + 2);
-		if (word === "--map") ask.map = next || die("--map needs a file");
-		else if (word === "--exclude") ask.globs.push(next || die("--exclude needs a glob"));
-		else if (word === "--pace") ask.pace = next || die("--pace needs seconds");
-		else if (word.startsWith("-")) die(`dw diff open: unknown option ${word}`);
-		else {
-			if (ask.url !== "") die("dw diff open: one pull request at a time");
-			ask.url = word;
-			continue;
-		}
-		at++;
-	}
-	if (ask.url === "" || ask.map === "") die(USAGE$8);
-	return ask;
-}
-/** The pull request that an address names. A tab of it (…/files) names the same one. */
-function pullRequestOf(address) {
-	const [, owner, repo, number] = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:[/?#][^]*)?$/.exec(address) ?? [];
-	if (owner === void 0 || repo === void 0) die(`dw diff open: not the address of a pull request (https://github.com/<owner>/<repo>/pull/<number>): ${NOTHING$1}`);
-	return {
-		owner,
-		repo,
-		number: Number(number)
-	};
-}
-/**
-* Whether every file of the Diff that is not excluded is in an action, and the actions name no other one.
-*
-* Each of the three ways a file can be in the wrong place is said in full: the agent corrects them in one go.
-*/
-function fits(dw, actions, paths, excluded) {
-	const mapped = [...new Set(actions.flatMap(({ files }) => files.map((file) => file.path)))].toSorted();
-	const said = [
-		["in the Diff, in no action", paths.filter((file) => !mapped.includes(file) && !excluded.includes(file))],
-		["in an action, not in the Diff", mapped.filter((file) => !paths.includes(file))],
-		["in an action, but excluded", mapped.filter((file) => excluded.includes(file))]
-	].filter(([, files]) => files.length > 0);
-	if (said.length === 0) return true;
-	dw.err(`dw diff open: the actions and the Diff do not fit: ${NOTHING$1}\n`);
-	for (const [where, files] of said) dw.err(`${where}:\n${files.map((file) => `  ${file}\n`).join("")}`);
-	return false;
-}
-/** What dw diff open prints of what it kept. */
-function openedLines({ pr, files, steps, excluded, shown }) {
-	const lines = [`diff: ${pr.url} at ${pr.head.slice(0, 9)}: ${files.length} files in ${steps.length} actions, ${excluded.length} excluded, ${shown.length} shown so far`, ...excluded.slice(0, MOST_NAMED).map((file) => `  excluded: ${file}`)];
-	if (excluded.length > MOST_NAMED) lines.push(`  … and ${excluded.length - MOST_NAMED} more`);
-	const lost = steps.flatMap((step, at) => step.files.flatMap((file) => {
-		const patch = files.find((one) => one.path === file.path)?.patch ?? "";
-		return file.at === void 0 || patch.split("\n").some((line) => line.includes(file.at)) ? [] : [`  action ${at + 1}, ${file.path}: ${file.at}`];
-	}));
-	if (lost.length > 0) lines.push("not in the diff (at), so the page begins at the first change:", ...lost);
-	return `${lines.join("\n")}\n`;
-}
-// ../../node_modules/.pnpm/ts-pattern@5.9.2/node_modules/ts-pattern/dist/index.js
-var t = Symbol.for("@ts-pattern/matcher");
-var e = Symbol.for("@ts-pattern/isVariadic");
-var n = "@ts-pattern/anonymous-select-key";
-var r = (t) => Boolean(t && "object" == typeof t);
-var i = (e) => e && !!e[t];
-var o = (n, s, c) => {
-	if (i(n)) {
-		const { matched: r, selections: i } = n[t]().match(s);
-		return r && i && Object.keys(i).forEach((t) => c(t, i[t])), r;
-	}
-	if (r(n)) {
-		if (!r(s)) return !1;
-		if (Array.isArray(n)) {
-			if (!Array.isArray(s)) return !1;
-			let t = [], r = [], u = [];
-			for (const o of n.keys()) {
-				const s = n[o];
-				i(s) && s[e] ? u.push(s) : u.length ? r.push(s) : t.push(s);
-			}
-			if (u.length) {
-				if (u.length > 1) throw new Error("Pattern error: Using `...P.array(...)` several times in a single pattern is not allowed.");
-				if (s.length < t.length + r.length) return !1;
-				const e = s.slice(0, t.length), n = 0 === r.length ? [] : s.slice(-r.length), i = s.slice(t.length, 0 === r.length ? Infinity : -r.length);
-				return t.every((t, n) => o(t, e[n], c)) && r.every((t, e) => o(t, n[e], c)) && (0 === u.length || o(u[0], i, c));
-			}
-			return n.length === s.length && n.every((t, e) => o(t, s[e], c));
-		}
-		return Reflect.ownKeys(n).every((e) => {
-			const r = n[e];
-			return (e in s || i(u = r) && "optional" === u[t]().matcherType) && o(r, s[e], c);
-			var u;
-		});
-	}
-	return Object.is(s, n);
-};
-var s = (e) => {
-	var n, o, u;
-	return r(e) ? i(e) ? null != (n = null == (o = (u = e[t]()).getSelectionKeys) ? void 0 : o.call(u)) ? n : [] : Array.isArray(e) ? c(e, s) : c(Object.values(e), s) : [];
-};
-var c = (t, e) => t.reduce((t, n) => t.concat(e(n)), []);
-function a(t) {
-	return Object.assign(t, {
-		optional: () => h(t),
-		and: (e) => d(t, e),
-		or: (e) => y(t, e),
-		select: (e) => void 0 === e ? v(t) : v(e, t)
+		socket.on("error", () => {}).on("close", end);
+		socket.resume();
 	});
 }
-function h(e) {
-	return a({ [t]: () => ({
-		match: (t) => {
-			let n = {};
-			const r = (t, e) => {
-				n[t] = e;
-			};
-			return void 0 === t ? (s(e).forEach((t) => r(t, void 0)), {
-				matched: !0,
-				selections: n
-			}) : {
-				matched: o(e, t, r),
-				selections: n
-			};
-		},
-		getSelectionKeys: () => s(e),
-		matcherType: "optional"
-	}) });
-}
-function d(...e) {
-	return a({ [t]: () => ({
-		match: (t) => {
-			let n = {};
-			const r = (t, e) => {
-				n[t] = e;
-			};
-			return {
-				matched: e.every((e) => o(e, t, r)),
-				selections: n
-			};
-		},
-		getSelectionKeys: () => c(e, s),
-		matcherType: "and"
-	}) });
-}
-function y(...e) {
-	return a({ [t]: () => ({
-		match: (t) => {
-			let n = {};
-			const r = (t, e) => {
-				n[t] = e;
-			};
-			return c(e, s).forEach((t) => r(t, void 0)), {
-				matched: e.some((e) => o(e, t, r)),
-				selections: n
-			};
-		},
-		getSelectionKeys: () => c(e, s),
-		matcherType: "or"
-	}) });
-}
-function p(e) {
-	return { [t]: () => ({ match: (t) => ({ matched: Boolean(e(t)) }) }) };
-}
-function v(...e) {
-	const r = "string" == typeof e[0] ? e[0] : void 0, i = 2 === e.length ? e[1] : "string" == typeof e[0] ? void 0 : e[0];
-	return a({ [t]: () => ({
-		match: (t) => {
-			let e = { [null != r ? r : n]: t };
-			return {
-				matched: void 0 === i || o(i, t, (t, n) => {
-					e[t] = n;
-				}),
-				selections: e
-			};
-		},
-		getSelectionKeys: () => [null != r ? r : n].concat(void 0 === i ? [] : s(i))
-	}) });
-}
-function b(t) {
-	return !0;
-}
-function w(t) {
-	return "number" == typeof t;
-}
-function S(t) {
-	return "string" == typeof t;
-}
-function j(t) {
-	return "bigint" == typeof t;
-}
-a(p(b));
-a(p(b));
-var x = (t) => Object.assign(a(t), {
-	startsWith: (e) => {
-		return x(d(t, (n = e, p((t) => S(t) && t.startsWith(n)))));
-		var n;
-	},
-	endsWith: (e) => {
-		return x(d(t, (n = e, p((t) => S(t) && t.endsWith(n)))));
-		var n;
-	},
-	minLength: (e) => x(d(t, ((t) => p((e) => S(e) && e.length >= t))(e))),
-	length: (e) => x(d(t, ((t) => p((e) => S(e) && e.length === t))(e))),
-	maxLength: (e) => x(d(t, ((t) => p((e) => S(e) && e.length <= t))(e))),
-	includes: (e) => {
-		return x(d(t, (n = e, p((t) => S(t) && t.includes(n)))));
-		var n;
-	},
-	regex: (e) => {
-		return x(d(t, (n = e, p((t) => S(t) && Boolean(t.match(n))))));
-		var n;
-	}
-});
-x(p(S));
-var N = (t) => Object.assign(a(t), {
-	between: (e, n) => N(d(t, ((t, e) => p((n) => w(n) && t <= n && e >= n))(e, n))),
-	lt: (e) => N(d(t, ((t) => p((e) => w(e) && e < t))(e))),
-	gt: (e) => N(d(t, ((t) => p((e) => w(e) && e > t))(e))),
-	lte: (e) => N(d(t, ((t) => p((e) => w(e) && e <= t))(e))),
-	gte: (e) => N(d(t, ((t) => p((e) => w(e) && e >= t))(e))),
-	int: () => N(d(t, p((t) => w(t) && Number.isInteger(t)))),
-	finite: () => N(d(t, p((t) => w(t) && Number.isFinite(t)))),
-	positive: () => N(d(t, p((t) => w(t) && t > 0))),
-	negative: () => N(d(t, p((t) => w(t) && t < 0)))
-});
-N(p(w));
-var k = (t) => Object.assign(a(t), {
-	between: (e, n) => k(d(t, ((t, e) => p((n) => j(n) && t <= n && e >= n))(e, n))),
-	lt: (e) => k(d(t, ((t) => p((e) => j(e) && e < t))(e))),
-	gt: (e) => k(d(t, ((t) => p((e) => j(e) && e > t))(e))),
-	lte: (e) => k(d(t, ((t) => p((e) => j(e) && e <= t))(e))),
-	gte: (e) => k(d(t, ((t) => p((e) => j(e) && e >= t))(e))),
-	positive: () => k(d(t, p((t) => j(t) && t > 0))),
-	negative: () => k(d(t, p((t) => j(t) && t < 0)))
-});
-k(p(j)), a(p(function(t) {
-	return "boolean" == typeof t;
-})), a(p(function(t) {
-	return "symbol" == typeof t;
-})), a(p(function(t) {
-	return null == t;
-})), a(p(function(t) {
-	return null != t;
-}));
-var I = class extends Error {
-	constructor(t) {
-		let e;
-		try {
-			e = JSON.stringify(t);
-		} catch (n) {
-			e = t;
-		}
-		super(`Pattern matching error: no pattern matches value ${e}`), this.input = void 0, this.input = t;
-	}
-};
-var L = {
-	matched: !1,
-	value: void 0
-};
-function M(t) {
-	return new R(t, L);
-}
-var R = class R {
-	constructor(t, e) {
-		this.input = void 0, this.state = void 0, this.input = t, this.state = e;
-	}
-	with(...t) {
-		if (this.state.matched) return this;
-		const e = t[t.length - 1], r = [t[0]];
-		let i;
-		3 === t.length && "function" == typeof t[1] ? i = t[1] : t.length > 2 && r.push(...t.slice(1, t.length - 1));
-		let s = !1, c = {};
-		const u = (t, e) => {
-			s = !0, c[t] = e;
-		}, a = !r.some((t) => o(t, this.input, u)) || i && !Boolean(i(this.input)) ? L : {
-			matched: !0,
-			value: e(s ? n in c ? c[n] : c : this.input, this.input)
-		};
-		return new R(this.input, a);
-	}
-	when(t, e) {
-		if (this.state.matched) return this;
-		const n = Boolean(t(this.input));
-		return new R(this.input, n ? {
-			matched: !0,
-			value: e(this.input, this.input)
-		} : L);
-	}
-	otherwise(t) {
-		return this.state.matched ? this.state.value : t(this.input);
-	}
-	exhaustive(t = F) {
-		return this.state.matched ? this.state.value : t(this.input);
-	}
-	run() {
-		return this.exhaustive();
-	}
-	returnType() {
-		return this;
-	}
-	narrow() {
-		return this;
-	}
-};
-function F(t) {
-	throw new I(t);
-}
+var killOwnGroup = () => signalGroup(process.pid, "SIGKILL");
 // src/explain/filter.ts
 /**
 * Words a page uses for the HUD itself. They mean nothing to a reader of a Handout: outside a hud-only block they give a
@@ -1412,7 +800,7 @@ function filterMarkdown(source, audience, options = {}) {
 		});
 		if (fence && hasLeft(fence, line)) fence = void 0;
 		if (fence) {
-			if (closes(fence, line)) fence = void 0;
+			if (closes$1(fence, line)) fence = void 0;
 			put(line);
 			return;
 		}
@@ -1483,7 +871,7 @@ function hasLeft(fence, line) {
 	if (fence.quotes > 0) return quoteDepth(line) < fence.quotes;
 	return fence.indent > 0 && !/^[ \t]*$/.test(line) && columns$1(/^[ \t]*/.exec(line)[0]) < fence.indent;
 }
-function closes(fence, line) {
+function closes$1(fence, line) {
 	let inner = line;
 	for (let quote = 0; quote < fence.quotes; quote++) inner = inner.replace(/^ {0,3}>[ ]?/, "");
 	const [, lead, mark] = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(inner) ?? [];
@@ -2331,7 +1719,7 @@ var FAILED = unread("gh could not read it: check gh auth status and the network"
 * Once a call hit the limit, this call of `dw` asks no more, also for its other pages. What gh says on its error output is
 * read here and never shown or kept: it can hold a token.
 */
-async function ask(reading, endpoint) {
+async function ask$1(reading, endpoint) {
 	const { dw } = reading;
 	const result = await runFor(reading, dw.tools.GH_BIN, ["api", endpoint], {
 		env: {
@@ -2350,7 +1738,7 @@ var repositoryPath = ({ owner, repo }) => `repos/${percentEncoded(owner)}/${perc
 async function readFromGithub(reading, link) {
 	const { dw } = reading;
 	if (dw.call.githubStopped) return NO_ANSWER;
-	const answer = await ask(reading, `${repositoryPath(link)}/contents/${percentEncoded(link.path)}?ref=${percentEncoded(link.ref)}`);
+	const answer = await ask$1(reading, `${repositoryPath(link)}/contents/${percentEncoded(link.path)}?ref=${percentEncoded(link.ref)}`);
 	if (answer.ended) return NO_ANSWER;
 	if (answer.status === 127) return unread(`missing ${dw.tools.GH_BIN} (GH_BIN in scripts/tools)`);
 	if (answer.status === 126) return unread(`cannot run ${dw.tools.GH_BIN} (GH_BIN in scripts/tools)`);
@@ -2373,7 +1761,7 @@ async function isOnGithub(reading, link) {
 	const key = `${link.owner}/${link.repo}@${link.ref}`;
 	const known = reading.commits.get(key);
 	if (known !== void 0) return known;
-	const { status } = await ask(reading, `${repositoryPath(link)}/commits/${percentEncoded(link.ref)}`);
+	const { status } = await ask$1(reading, `${repositoryPath(link)}/commits/${percentEncoded(link.ref)}`);
 	reading.commits.set(key, status === 0);
 	return status === 0;
 }
@@ -2403,7 +1791,7 @@ function fileIn(answer) {
 * Called by `readCode` for each file it does not have. Gives the clone too when it has the commit, whether or not it has
 * the path: its checkouts are looked for (`rememberCheckouts`).
 */
-async function readFile(reading, link) {
+async function readFile$1(reading, link) {
 	const clone = await cloneOf(reading, link.owner, link.repo);
 	const commit = clone === void 0 ? "" : await commitIn(reading, clone, link.ref);
 	if (clone === void 0 || commit === "") return {
@@ -2659,7 +2047,7 @@ var LINE_START = 400;
 *
 * Called by `plainNamesReport` for each commit the text links. Throws `SearchEnded` when git fails or the time is over.
 */
-async function lookFor(reading, names, at) {
+async function lookFor$1(reading, names, at) {
 	const declared = await declarationsOf(reading, names, at);
 	const paths = names.some(({ kind }) => kind === "file") ? await pathsOf(reading, at) : [];
 	const found = {
@@ -2839,7 +2227,7 @@ async function search(reading, names, links, asked) {
 		notAsked.delete(key);
 		const repository = `${link.owner}/${link.repo}`;
 		const linked = new Set(links.filter((one) => `${one.owner}/${one.repo}` === repository).map((one) => one.path));
-		const found = await lookFor(reading, left, {
+		const found = await lookFor$1(reading, left, {
 			clone,
 			repository,
 			commit,
@@ -2865,7 +2253,7 @@ async function searchCheckedOut(reading, names, asked) {
 	]);
 	if (commit === "") return "";
 	const repository = `${owner}/${repo}`.toLowerCase();
-	return reportOf(await lookFor(reading, names, {
+	return reportOf(await lookFor$1(reading, names, {
 		clone,
 		repository,
 		commit,
@@ -3061,7 +2449,7 @@ async function readFiles(reading, links) {
 		if (known && stays(dw, link, known)) outcomes.set(link.key, known);
 		else if (dw.now() >= deadline) outcomes.set(link.key, "budget");
 		else {
-			const { read, clone } = await readFile(reading, link);
+			const { read, clone } = await readFile$1(reading, link);
 			if (clone !== void 0) await rememberCheckouts(reading, clone, link);
 			outcomes.set(link.key, await keepFile(reading, link.key, read));
 		}
@@ -3072,6 +2460,2641 @@ async function readFiles(reading, links) {
 function stays(dw, { ref }, { status, file }) {
 	if (!isCommit(ref) || status === "unread" || status === "") return false;
 	return status !== "ok" || isKept(dw, file);
+}
+// src/os/json.ts
+/** A JSON value as an object whose fields the caller checks; undefined when it is none (a list, a text, null). */
+function objectOf(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+/** The fields of a JSON object, none for any other value: the caller checks each field it takes. */
+function fieldsOf(value) {
+	return objectOf(value) ?? {};
+}
+/** The JSON object of a file; undefined when the file cannot be read or holds anything else. */
+function readObject(file) {
+	return objectOf(readJson(file));
+}
+/** A field that is a text, '' for any other. */
+function textOf(value) {
+	return typeof value === "string" ? value : "";
+}
+// src/note/files.ts
+/** The files of the Note without --keep. */
+function plainNote(dw) {
+	const at = (name) => path.join(dw.paths.explain, name);
+	return {
+		json: at("note.json"),
+		page: at("note.html"),
+		shown: at("note-shown.json")
+	};
+}
+var keptFolder = (dw) => path.join(dw.paths.explain, "kept");
+/** The files of the kept Note ID. */
+function keptNote(dw, id) {
+	const at = (end) => path.join(keptFolder(dw), `${id}${end}`);
+	return {
+		json: at(".json"),
+		page: at(".html"),
+		shown: at("-shown.json")
+	};
+}
+/** What a Note's .json says; undefined when there is none. One that cannot be read counts as the oldest. */
+function noteEntry(file) {
+	if (!isFile(file)) return void 0;
+	const note = readObject(file) ?? {};
+	return {
+		file,
+		id: textOf(note["id"]),
+		title: textOf(note["title"]),
+		seq: typeof note["seq"] === "number" ? note["seq"] : 0,
+		code: textOf(note["code"]),
+		namesPlace: (note["anchor"] ?? null) !== null || note["noAnchor"] === true
+	};
+}
+/** The kept Notes, oldest first. */
+function keptNotes(dw) {
+	let names = [];
+	works(() => names = readdirSync(keptFolder(dw)));
+	return names.filter((name) => /^[^.].*\.json$/.test(name) && !name.endsWith("-shown.json")).toSorted().flatMap((name) => noteEntry(path.join(keptFolder(dw), name)) ?? []).toSorted((one, other) => one.seq - other.seq);
+}
+/** Every Note there is, kept or not. */
+function everyNote(dw) {
+	const plain = noteEntry(plainNote(dw).json);
+	return [...plain ? [plain] : [], ...keptNotes(dw)];
+}
+/** Whether the text is an id dw note made (<epoch>-<pid>-<random>). It becomes a part of a path: `../../settings` is none. */
+function isNoteId(id) {
+	return /^[0-9]+(?:-[0-9]+)+$/.test(id);
+}
+/** Removes the kept Note ID: its file, its page and the frame the HUD reported. False when there is no such Note. */
+function removeKept(dw, id) {
+	if (!isNoteId(id) || !isFile(keptNote(dw, id).json)) return false;
+	const { json, page, shown } = keptNote(dw, id);
+	remove(json, page, shown);
+	return true;
+}
+// src/note/shown.ts
+/** Languages of a fenced block that holds no code to run: a diagram, values, a recorded log, a command's output. */
+var NO_CODE = new Set("mermaid values record text txt plain plaintext output console log".split(" ").concat(""));
+/**
+* What the agent showed last, which is what a reading card that opens now is about: the file of the newest Note on screen
+* (.json), or the Markdown of the newest page (.md); undefined for neither.
+*
+* It goes by what was shown last also when the user has gone back to an earlier page. Called once for a card, whose
+* buttons and light then never speak of two things, and by dw note.
+*/
+function shownLast(dw) {
+	const plain = plainNote(dw).json;
+	const note = everyNote(dw).filter(({ file, id }) => id !== "" && isOnScreen(file, id)).toSorted((one, other) => one.seq - other.seq).at(-1)?.file;
+	const page = newestPage(dw);
+	if (note === void 0 || note === plain || page === void 0) return note ?? page;
+	return (writtenAt(note) ?? 0) > (writtenAt(page) ?? 0) ? note : page;
+}
+/** The HUD writes the frame of a Note on screen, and takes that file away when the user closes the Note. */
+function isOnScreen(file, id) {
+	return readObject(file.replace(/\.json$/, "-shown.json"))?.["id"] === id;
+}
+/** The Markdown of the Explainer's newest page. */
+function newestPage(dw) {
+	const folder = path.join(dw.paths.explain, "pages");
+	let names = [];
+	works(() => names = readdirSync(folder));
+	const newest = names.filter((name) => /^[0-9]+\.md$/.test(name)).toSorted((one, other) => Number.parseInt(one, 10) - Number.parseInt(other, 10)).at(-1);
+	return newest === void 0 ? void 0 : path.join(folder, newest);
+}
+/**
+* Whether the Markdown, as the HUD shows it, holds code that can run: a code link, or a fenced block that names a language.
+*
+* A page of dw diff show has a block of its own, which counts. Called for the reading card's Playground (issue 238) and for
+* what a Note's file says of its text.
+*/
+function hasCode(markdownFile) {
+	const source = readText(markdownFile);
+	if (source === void 0) return false;
+	let open = "";
+	for (const raw of filterMarkdown(source, "hud").text.split("\n")) {
+		const line = raw.replace(/\r$/, "").replace(/^[ \t>]*(?:[-*+]|[0-9]+[.)])?[ \t>]*/, "");
+		if (open !== "") {
+			if (line.startsWith(open) && /^(?:`{3,}|~{3,})[ \t]*$/.test(line)) open = "";
+			continue;
+		}
+		const [, fence, info = ""] = /^(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+		if (fence !== void 0) {
+			open = fence;
+			const language = info.toLowerCase().replace(/^[ \t]+/, "");
+			if (!NO_CODE.has(language.replace(/[ \t{,].*$/, ""))) return true;
+		} else if (/https:\/\/github\.com\/[^/ \t]+\/[^/ \t]+\/blob\//.test(line)) return true;
+	}
+	return false;
+}
+/**
+* What a reading card about to open explains, when it is code: `src/Cart.php:7-13` as dw note --code marked it, `-` for
+* code dw cannot name; undefined when it is no code.
+*
+* Called by the reading card, which has a Playground button only then (issue 238).
+*/
+function explainedCode(dw, shown = shownLast(dw)) {
+	if (shown === void 0) return void 0;
+	if (shown.endsWith(".json")) return noteEntry(shown)?.code || void 0;
+	return hasCode(shown) ? "-" : void 0;
+}
+/**
+* Whether a reading card opened now is for the Explainer's page: the page is what the agent showed last, and the agent has
+* not turned to an app since (issue 243).
+*
+* explain/aside says that it has: there from dw explain --back or --hide, from the start of a demonstration and from a Note
+* with a place, also once the user has closed it; gone with a new page and dw explain --show. `Explainer.isAside` in the
+* HUD reads it too. Called by the reading card and by dw note.
+*/
+function cardIsForPage(dw, shown = shownLast(dw)) {
+	if (!shown?.endsWith(".md")) return false;
+	const asked = readWord(path.join(dw.paths.explain, "visibility-request"));
+	if (asked === "back" || asked.startsWith("hide")) return false;
+	return asked === "show" || !isThere(path.join(dw.paths.explain, "aside"));
+}
+/**
+* Whether the Note a card stands beside names what it explains, or says that this is nothing on the screen: the card then
+* has nothing to add. Called by the reading card.
+*/
+function noteNamesPlace(dw, shown = shownLast(dw)) {
+	return shown !== void 0 && shown.endsWith(".json") && noteEntry(shown)?.namesPlace === true;
+}
+/**
+* Says that the screen stays bright around WHAT (`this Note`), and HOW to give the place.
+*
+* No refusal: a place the agent forgot went unseen in 13 of 156 cards. Silent with the user's switch off, when a place would
+* change nothing. Called by a card and by dw note.
+*/
+function noPlaceNote(dw, what, how) {
+	const settings = readPlain(path.join(dw.paths.home, "settings.json"));
+	if (settings.kind === "read" && dimmingIsOff(settings.bytes.toString("utf8"))) return;
+	dw.err(`note: nothing is dark around ${what}: it names no place on the screen. Give the place with ${how}. --no-anchor: the text is about nothing on the screen.\n`);
+}
+function dimmingIsOff(settings) {
+	try {
+		return objectOf(JSON.parse(settings))?.["explain.dimming"] === 0;
+	} catch {
+		return false;
+	}
+}
+/**
+* Removes the Note shown without --keep, and leaves the kept ones.
+*
+* Called by a new Explainer page and by dw debug resume: both are about what that Note explained, and an answer the reader
+* keeps outlives them.
+*/
+function clearUnkeptNote(dw) {
+	const { json, shown } = plainNote(dw);
+	remove(json, shown);
+}
+/**
+* Whether a Note that is there has a code link, those of the earlier steps in its page too.
+*
+* Only the Note's data counts: the script it shares with the pages names GitHub itself. Called by dw explain --clear, which
+* leaves the code cache for such a link.
+*/
+function notesHaveCodeLinks(dw) {
+	return everyNote(dw).some(({ file }) => {
+		const page = readText(file.replace(/\.json$/, ".html")) ?? "";
+		return codeLinks(/<script id="dw-data"[^\n]*\n([^\n]*)/.exec(page)?.[1] ?? "").length > 0;
+	});
+}
+// src/session/stop.ts
+/** What a command that Stop ends says. */
+var STOPPED = "⏹ stopped by the user: do not continue, wait for their message";
+/**
+* The Stop check alone, for a command that only shows something: a line on the bar, a page, a Note.
+*
+* Such a command takes no keyboard and moves nothing, so a message the user types does not make it wait, and it never
+* ends without showing what it was given (issue 96). Stop still ends it, with 130. Called by dw say, step, explain and
+* by dw note without --code.
+*/
+function stopGate(dw) {
+	preparedStepGate(dw);
+	if (stopOn(dw)) throw new Exit(130, STOPPED);
+}
+// src/ask/arguments.ts
+/** What is said for an option without its value. */
+var VALUED$2 = {
+	"--ok": "--ok needs a label",
+	"--no": "--no needs a label",
+	"--button": "--button needs a label",
+	"--anchor": "--anchor needs X,Y,W,H"
+};
+var isValued$1 = (word) => Object.hasOwn(VALUED$2, word);
+/**
+* Reads the arguments of dw ask and dw wait-user. Ends the command for an option without its value.
+*
+* Everything behind --then belongs to the step. A word that is no option is a word of the card.
+*/
+function cardArguments(args) {
+	const flags = /* @__PURE__ */ new Set();
+	const values = {};
+	const buttons = [];
+	let text = "";
+	let playground;
+	let stepWords;
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		if (word === "--then") {
+			stepWords = args.slice(at + 1);
+			break;
+		}
+		if (isValued$1(word)) {
+			const value = args[++at] || die(VALUED$2[word]);
+			if (word === "--button") buttons.push(...value.split("\n"));
+			else values[word] = value;
+		} else if (word === "--playground" || word === "--no-playground") playground = word === "--playground";
+		else if ([
+			"--no-anchor",
+			"--read",
+			"--until-answered",
+			"--step"
+		].includes(word)) flags.add(word);
+		else text = text === "" ? word : `${text} ${word}`;
+	}
+	return {
+		text,
+		again: text === "--wait",
+		ok: values["--ok"],
+		no: values["--no"],
+		buttons,
+		anchor: values["--anchor"] ?? "",
+		noAnchor: flags.has("--no-anchor"),
+		read: flags.has("--read"),
+		ofStep: flags.has("--step"),
+		playground,
+		untilAnswered: flags.has("--until-answered"),
+		stepWords
+	};
+}
+// src/os/clock.ts
+var two = (value) => String(value).padStart(2, "0");
+/** `HH:MM:SS` in this Mac's time zone, as the journal and narration.log write it. */
+function clockTime(ms) {
+	const at = new Date(ms);
+	return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+}
+/** `HH:MM` in this Mac's time zone. */
+function hourMinute(ms) {
+	return clockTime(ms).slice(0, 5);
+}
+/** `YYYY-MM-DD` in this Mac's time zone. */
+function dayOf(ms) {
+	const at = new Date(ms);
+	return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+}
+/** `YYYYMMDD-HHMMSS` in this Mac's time zone: the name of a folder made at that moment. */
+function folderTime(ms) {
+	return `${dayOf(ms).replaceAll("-", "")}-${clockTime(ms).replaceAll(":", "")}`;
+}
+// src/record/store.ts
+/** The folder of the Record this walkthrough is kept in; undefined when it is kept in none. */
+function recordDir(dw) {
+	const folder = readBody(path.join(dw.paths.home, "record_dir"));
+	return folder !== "" && isFolder(folder) ? folder : void 0;
+}
+/**
+* Makes a folder the Record of the walkthrough that runs. It becomes the last one too, which dw handout takes when none
+* is named; dw end keeps that pointer.
+*/
+function setRecordDir(dw, folder) {
+	writeFileSync(path.join(dw.paths.home, "record_dir"), folder);
+	writeFileSync(path.join(dw.paths.home, "last_record"), folder);
+}
+/** The number a page's file name begins with: 1 and up, nine digits at most; undefined for a name that has none. */
+function pageNumber(name) {
+	const [, digits] = /^([0-9]{1,9})-/.exec(name) ?? [];
+	const number = Number(digits ?? 0);
+	return number >= 1 ? number : void 0;
+}
+/** Whether a number can be a page's: a whole one from 1, with nine digits at most. */
+function isPageNumber(number) {
+	return Number.isInteger(number) && number >= 1 && number <= 999999999;
+}
+/**
+* The pages of a Record in reading order. Folders (pages/cleared-*) hold no pages.
+*
+* The one lister for resume, the handbook, records and handout. A page file with a line break in its name is said and
+* left out.
+*
+* @param options.quiet - Say nothing of such a file: for a caller that only looks.
+*/
+function recordPages(dw, record, options = {}) {
+	const folder = path.join(record, "pages");
+	let names = [];
+	works(() => names = readdirSync(folder));
+	const pages = [];
+	for (const name of names.toSorted()) {
+		const file = path.join(folder, name);
+		if (!/^[0-9][^]*-[^]*\.md$/.test(name) || !isFile(file)) continue;
+		if (name.includes("\n")) {
+			if (!options.quiet) dw.err(`dw: a page file in ${folder} has a line break in its name: rename it\n`);
+			continue;
+		}
+		const number = pageNumber(name);
+		if (number !== void 0) pages.push({
+			number,
+			file
+		});
+	}
+	return pages.toSorted((one, other) => one.number - other.number);
+}
+/** Writes one line into the journal of the walkthrough's Record; nothing when it is kept in none. */
+function journal(dw, line) {
+	const record = recordDir(dw);
+	if (record !== void 0) journalTo(dw, record, line);
+}
+/**
+* Writes one line into the journal of a Record: for a writer that goes by the Record it read once, whatever the pointer
+* to the walkthrough's Record says by then.
+*
+* False, with the reason said, when the journal is there and cannot take the line. A journal that is a link is said too,
+* and is no failure: nothing can write that line until someone puts the file back.
+*/
+function journalTo(dw, record, line) {
+	if (!journalWritable(dw, record)) return true;
+	const file = path.join(record, "journal.md");
+	return writes(file, dw.err, () => appendFileSync(file, `- ${clockTime(dw.now())} ${line}\n`));
+}
+/**
+* Whether the journal of a Record can take a line: a plain file or none yet, never a link, as the line would land in
+* another file. Says why when it cannot. Called by every writer of journal.md.
+*/
+function journalWritable(dw, record) {
+	const file = path.join(record, "journal.md");
+	if (plainOrAbsent(file)) return true;
+	dw.err(`dw: ${file} is a link or not a plain file: the journal line was not written (put the record's own journal.md there)\n`);
+	return false;
+}
+// src/session/demonstration.ts
+/** How every message tells the agent to ask for a demonstration. */
+var ACT_FORM = "dw act \"<what to show>\" --left <w-ID> --right <w-ID>|explainer (one window: --full <w-ID>, nothing to arrange: --as-is \"<reason>\")";
+/** The HUD renews its acknowledgment every quarter second. An older one is a HUD that hangs. */
+var SHOWN_MS = 2e3;
+/**
+* What one press of 実演を始める covers: this HUD, walkthrough, turn and inbox. Undefined outside a walkthrough of this
+* session with a HUD.
+*
+* `dw act` keeps it with its card, and each later command compares: a Bridge can queue another turn without an idle
+* moment in between.
+*/
+function demonstrationContext(dw) {
+	const { bridge, home } = dw.paths;
+	if (!hudAlive(dw) || !isFile(path.join(bridge, "owner")) || !isFile(path.join(bridge, "watch.gen"))) return void 0;
+	const pid = firstLine$1(path.join(home, "hud.pid"));
+	const generation = firstLine$1(path.join(bridge, "watch.gen"));
+	if (firstLine$1(path.join(bridge, "owner")) !== dw.session || pid === "" || generation === "") return void 0;
+	const turn = isThere(path.join(bridge, "state.json")) ? busyTurn(dw) : "none";
+	return turn === void 0 ? void 0 : `${pid}/${generation}/${turn}/${inboxSize(dw)}`;
+}
+/** The id of the turn that this session is in, as bridge/state.json has it; undefined when it is in none. */
+function busyTurn(dw) {
+	const state = readJson(path.join(dw.paths.bridge, "state.json"));
+	if (typeof state !== "object" || state === null) return void 0;
+	const { busy, sessionId, turnId } = state;
+	if (!busy || (sessionId ?? dw.session) !== dw.session) return void 0;
+	return turnId === void 0 || turnId === null || turnId === false ? "busy" : String(turnId);
+}
+/**
+* Whether the demonstration this call acts in is still on: the same request, renewed, and shown by the HUD just now.
+*
+* Called before every key, click and window that moves. A living HUD can still hang, so its acknowledgment has an age.
+*/
+function demonstrationShown(dw) {
+	const { demonstration } = dw.call;
+	const typing = path.join(dw.paths.home, "typing");
+	if (demonstration === "" || isThere(typing) || stopOn(dw)) return false;
+	if (demonstration.slice(0, demonstration.lastIndexOf("/")) !== demonstrationContext(dw)) return false;
+	const request = path.join(dw.paths.bridge, "demonstration");
+	const shown = path.join(dw.paths.bridge, "demonstration-shown");
+	if (!isYoung(dw, request, 29999) || !isYoung(dw, shown, SHOWN_MS)) return false;
+	return firstLine$1(shown) === demonstration && firstLine$1(request) === demonstration && !isThere(typing) && !stopOn(dw);
+}
+function isYoung(dw, file, limit) {
+	const written = writtenAt(file);
+	if (written === void 0) return false;
+	const age = dw.now() - written;
+	return age > -50 && age <= limit;
+}
+/** Whether ask.json is there and names the card. Called by the wait of a card and by what takes one away. */
+function askNames(dw, card) {
+	const ask = readJson(path.join(dw.paths.home, "ask.json"));
+	return typeof ask === "object" && ask !== null && "id" in ask && ask.id === card;
+}
+/**
+* Takes the card of a demonstration away: its request, and the card and the waiter if they are still this one's.
+*
+* Called under .ask-lock, by `endDemonstration` and by the waiter of the card as it ends.
+*/
+function withdrawDemonstrationCard(dw, card) {
+	const { bridge, home } = dw.paths;
+	remove(path.join(bridge, `demonstration-pending.${card}`));
+	if (askNames(dw, card)) remove(path.join(home, "ask.json"));
+	const waiter = path.join(home, "ask-waiter");
+	if (firstLine$1(waiter).endsWith(` ${card}`)) remove(waiter);
+}
+/** Ends the demonstration, and a question for one that is still open: a late answer cannot start it again. */
+async function endDemonstration(dw) {
+	const { bridge, home } = dw.paths;
+	for (const name of readdirSync(bridge).toSorted()) {
+		if (!name.startsWith("demonstration-pending.act-") || !isFile(path.join(bridge, name))) continue;
+		const lock = await holdLock(dw, path.join(home, ".ask-lock"), { wait: 5 });
+		const gone = lock !== void 0 && works(() => withdrawDemonstrationCard(dw, name.slice(name.lastIndexOf(".") + 1)));
+		lock?.release();
+		if (!gone) die("cannot withdraw the demonstration request");
+	}
+	const files = [
+		"demonstration",
+		"demonstration-ready",
+		"caption.json",
+		"caption-shown"
+	];
+	if (!works(() => remove(...files.map((name) => path.join(bridge, name))))) die("cannot end the demonstration");
+}
+/**
+* Starts the demonstration the user has just said yes to, and waits until the HUD shows it.
+*
+* It waits through the border's fade, so that a command chained to `dw act` finds the display there. Called by the
+* waiter of the card `dw act` opened, for an affirmative answer alone.
+*/
+async function beginDemonstration(dw, card) {
+	const { bridge } = dw.paths;
+	const request = `${dw.call.actContext}/${card}`;
+	const pending = path.join(bridge, `demonstration-pending.${card}`);
+	stopGate(dw);
+	if (!(demonstrationContext(dw) === dw.call.actContext && touchExisting(pending) && works(() => renameSync(pending, path.join(bridge, "demonstration"))))) die(`the demonstration is no longer current. For a new one run ${ACT_FORM}`);
+	dw.call.demonstration = request;
+	for (let look = 0; look < 50; look++) {
+		stopGate(dw);
+		if (bridgeWord(dw, "demonstration") !== request) break;
+		if (bridgeWord(dw, "demonstration-shown") === request && demonstrationShown(dw)) return;
+		await dw.sleep(100);
+	}
+	if (bridgeWord(dw, "demonstration") === request) await endDemonstration(dw);
+	die("the HUD did not confirm the demonstration. Check the bar, the screen border setting and the Input box");
+}
+/** A failed close of the Debug browser leaves its records, and dw end takes the HUD away: where the next approval is had. */
+var DEBUG_CLOSE_RETRY = "The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act \"デバッグ用のブラウザを閉じます\" --as-is \"閉じるだけ\". After approval, retry the command.";
+/** Whether no HUD is there to approve a close: only a HUD that crashed comes back at `dw act`. */
+function approvalNeedsStart(dw) {
+	return (!isFile(path.join(dw.paths.bridge, "owner")) || isFile(path.join(dw.paths.home, "hud-closed-by-user"))) && !hudAlive(dw);
+}
+/**
+* Lets a command that acts through only inside a demonstration the user approved, whose screen is arranged.
+*
+* Even a click by reference can focus an app. Called by the dispatcher with what the command says of its own arguments.
+*/
+async function checkDemonstration(dw, need) {
+	const { bridge, home } = dw.paths;
+	if (need === "none") return;
+	if (need === "ends") return endDemonstration(dw);
+	stopGate(dw);
+	if (need === "closesBrowser" && approvalNeedsStart(dw)) die(DEBUG_CLOSE_RETRY);
+	if (isFile(path.join(home, "hud-closed-by-user")) && !hudAlive(dw)) die("outside a demonstration. The user quit the HUD. Continue in chat until the user requests a new walkthrough.");
+	const owner = path.join(bridge, "owner");
+	if (need !== "acts" && isFile(owner) && bridgeWord(dw, "owner") !== dw.session) die("Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act … --as-is \"<reason>\" and retry after approval.");
+	dw.call.demonstration = bridgeWord(dw, "demonstration");
+	if (!demonstrationShown(dw)) die(`outside a demonstration. First run ${ACT_FORM}`);
+	if (bridgeWord(dw, "demonstration-ready") !== dw.call.demonstration) die("dw act still arranges the screen: wait until it ends. If it has ended, run dw act again");
+	touchExisting(path.join(bridge, "demonstration"));
+}
+// src/debug/pauseArguments.ts
+var FORM = "Fix: dw pause <session> --at <file>:<line> --title \"<name>\" --meaning <file>.";
+/** The words that a session's name may have, as packages/debug takes them (SESSION_NAME). */
+var SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+var refuse$1 = (reason, fix) => {
+	throw new Exit(2, `dw pause: ${reason}\n${fix}`);
+};
+/**
+* Reads and checks what stands after `dw pause`, before anything is asked of the IDE. Ends the command with 2, and the line
+* that says what to fix, for arguments that dw pause cannot run with.
+*
+* One check for dw pause, and for a card that is asked to run a prepared Pause at 次へ (issue 172).
+*/
+function pauseArguments(dw, args) {
+	const [session = "", ...rest] = args;
+	if (session !== "" && !SESSION_NAME.test(session)) refuse$1(`"${session}" is no session's name: the session comes first.`, FORM);
+	const values = {
+		"--at": "",
+		"--title": "",
+		"--meaning": ""
+	};
+	const flags = /* @__PURE__ */ new Set();
+	for (let at = 0; at < rest.length; at++) {
+		const word = rest[at];
+		if (word === "--first" || word === "--no-page") flags.add(word);
+		else if (word === "--at" || word === "--title" || word === "--meaning") {
+			if (at + 1 >= rest.length) throw new Exit(2, `dw pause: ${word} needs a value. Fix: supply it before continuing.`);
+			values[word] = rest[++at];
+		} else throw new Exit(2, `dw pause: unexpected argument ${word}. Fix: run dw for usage.`);
+	}
+	const { "--at": at, "--title": title, "--meaning": meaning } = values;
+	if (session === "" || title === "" || meaning === "") refuse$1("--title and --meaning are needed (dw debug show needs both).", FORM);
+	if (!/^.+:[1-9][0-9]*$/.test(at) || !isFile(meaning) || fileSize(meaning) === 0) throw new Exit(2, `dw pause: invalid place (${at}) or empty meaning file (${meaning}). Fix: check --at <file>:<line> and --meaning <file>.`);
+	const flagged = {
+		first: flags.has("--first"),
+		noPage: flags.has("--no-page")
+	};
+	return {
+		session,
+		title,
+		meaning,
+		at,
+		atFull: fullPlace(dw, at),
+		...flagged
+	};
+}
+/**
+* The place with the file's full path: as it is given, or in the one watched project whose folder holds the file.
+*
+* Undefined when no folder holds it: the IDE can report a file that is not on this Mac. Refused when the folders of two
+* projects do, as --at then cannot tell which.
+*/
+function fullPlace(dw, at) {
+	if (at.startsWith("/")) return at;
+	const file = at.slice(0, at.lastIndexOf(":"));
+	const holders = /* @__PURE__ */ new Map();
+	for (const [session, project] of watchedProjects(dw)) if (!holders.has(project) && isFile(`${project}/${file}`)) holders.set(project, session);
+	const [first] = holders.keys();
+	if (first === void 0) return void 0;
+	if (holders.size > 1) refuse$1(`${file} is a file of more than one watched project (${[...holders].map(([project, session]) => `${session}: ${project}`).join(", ")}): --at cannot tell which.`, `Fix: give its full path: --at ${first}/${at}, or the other project's.`);
+	return `${first}/${at}`;
+}
+/**
+* The project of each watched session, in the order they were attached. A record without a debugger session (an attach that
+* did not finish, an end that left something) watches nothing: dw debug wait passes over it too.
+*/
+function watchedProjects(dw) {
+	const records = readObject(path.join(dw.paths.home, "debug/sessions.json")) ?? {};
+	return Object.entries(records).flatMap(([session, value]) => {
+		const { sessionId, project } = objectOf(value) ?? {};
+		return (sessionId ?? null) !== null && textOf(project) !== "" ? [[session, textOf(project)]] : [];
+	});
+}
+// src/note/options.ts
+/** The options of dw note that take a value: what is said when it is missing. */
+var VALUED$1 = {
+	"--title": "--title needs a value",
+	"--anchor": "--anchor needs X,Y,W,H",
+	"--width": "--width needs a number",
+	"--code": "--code needs <file>[:<from>[-<to>]]",
+	"--in": "--in needs a w-ID",
+	"--match": "--match needs a text file",
+	"--step": "--step needs the step's name",
+	"--replace": "--replace needs the number of a step",
+	"--place": "--place needs where the code is (File.php:74)",
+	"--planned": "--planned needs a file with the step names",
+	"--step-key": "--step-key needs a key",
+	"--step-expect": "--step-expect needs a number"
+};
+/** Reads the arguments of dw note. Ends the command for an option without its value. */
+function noteAsk(dw, args) {
+	const values = {
+		"--title": "",
+		"--anchor": "",
+		"--width": "",
+		"--code": "",
+		"--in": "",
+		"--match": "",
+		"--step": "",
+		"--replace": "",
+		"--place": "",
+		"--planned": "",
+		"--step-key": "",
+		"--step-expect": ""
+	};
+	const flags = /* @__PURE__ */ new Set();
+	const locals = [];
+	let source = "";
+	let clear;
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		const next = args[at + 1];
+		if (isValued(word)) {
+			if (!next) die(VALUED$1[word]);
+			values[word] = next;
+			at++;
+		} else if (word === "--local") {
+			locals.push(localPair(dw, next, args[at + 2]));
+			at += 2;
+		} else if (word === "--clear") {
+			const hasId = next !== void 0 && !next.startsWith("--");
+			clear = hasId ? next : "";
+			if (hasId) at++;
+		} else if ([
+			"--keep",
+			"--first",
+			"--no-anchor"
+		].includes(word)) flags.add(word);
+		else source = word;
+	}
+	return {
+		source,
+		title: values["--title"],
+		anchor: values["--anchor"],
+		noAnchor: flags.has("--no-anchor"),
+		width: values["--width"],
+		keep: flags.has("--keep"),
+		code: values["--code"],
+		in: values["--in"],
+		match: values["--match"],
+		step: oneLine(values["--step"]),
+		first: flags.has("--first"),
+		replace: values["--replace"],
+		place: oneLine(values["--place"]),
+		planned: values["--planned"],
+		stepKey: values["--step-key"],
+		stepExpect: values["--step-expect"],
+		locals,
+		clear
+	};
+}
+var isValued = (word) => Object.hasOwn(VALUED$1, word);
+/** A step's name and place show in a row, on the reading card and in a list on a Pause's page. */
+var oneLine = (text) => text.replace(/[\r\n\t]/g, " ");
+/** A step's name is its Note's title unless one is given. */
+var titleOf = (ask) => ask.title || ask.step;
+/**
+* What dw note refuses among its options before it reads anything; undefined when they can go together.
+*
+* One rule for dw note, and for the check of a prepared Note before its card opens (issue 172).
+*/
+function noteOptionsRefusal(options) {
+	const { step, keep, first, replace, place, planned, stepKey, stepExpect, anchor, width, code } = options;
+	if (anchor !== "" && !/^-?[0-9]+(?:\.[0-9]+)?(?:,-?[0-9]+(?:\.[0-9]+)?){3}$/.test(anchor)) return "--anchor takes X,Y,W,H: screen points from the top-left corner";
+	if (options.noAnchor && (anchor !== "" || code !== "")) return "--no-anchor says that the text is about nothing on the screen: leave out --anchor and --code, or leave out --no-anchor";
+	if (width !== "" && !/^[0-9]{1,5}$/.test(width)) return "--width takes a number of points";
+	if (step === "") return first || [
+		replace,
+		place,
+		planned,
+		stepKey,
+		stepExpect
+	].some((value) => value !== "") ? "--first, --replace, --place and --planned go with --step \"<the step's name>\"" : void 0;
+	if (keep) return "--step and --keep do not go together: a step gives way to the next step (the Stepper shows it again), an answer to a question is kept";
+	if (place !== "" && code !== "") return "--code gives the step its place (the lines dw marks): leave out --place";
+	if (replace !== "" && !/^[1-9][0-9]?$/.test(replace)) return `--replace takes the number of a step of this run, not "${replace}"`;
+	if (replace !== "" && first) return "--first starts a new run, which has no step to --replace";
+	if (replace !== "" && planned !== "") return "--planned goes with the first step of a run, which has no step to --replace";
+}
+/**
+* Whether this dw note marks lines in an IDE, which takes the keyboard and needs a demonstration.
+*
+* It reads the words as `noteAsk` does: a title that says `--code` is a title. Called by the dispatcher and by a card that
+* is asked to run a prepared Note.
+*
+* @param args - What stands after `note`.
+*/
+function opensCode(args) {
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		if (word === "--code") return true;
+		if (word === "--local") at += 2;
+		else if (isValued(word)) at++;
+	}
+	return false;
+}
+// src/os/stdin.ts
+/**
+* Everything on standard input, to its end; undefined when it cannot be read.
+*
+* Read as it comes, so that Stop's signal is heard while the writer takes its time. Called by the commands whose source
+* may be `-`.
+*/
+async function readStandardInput() {
+	const chunks = [];
+	try {
+		for await (const chunk of process.stdin) chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+	} catch {
+		return;
+	}
+	return Buffer.concat(chunks);
+}
+// src/ask/values.ts
+/** The values a page takes at most (VALUE_PAGE_LIMIT of explainer/page.html). */
+var MOST_VALUES = 500;
+/** Bytes and line ends that the page's JavaScript reads in another way than this check does. */
+var READ_ANOTHER_WAY = /[\0\r\u{85}\u{2028}\u{2029}\u{feff}\u{fffd}]/u;
+/** Languages whose block is drawn as something else than code. */
+var DRAWN = /^(?:mermaid|record|diff-page)$/;
+var BLOB_URL = /^https:\/\/github\.com\/[^/\s#?]+\/[^/\s#?]+\/blob\/[^/\s#?]+\/[^\s#?]+$/i;
+/**
+* The faults of the ```values blocks of a page, in the words and the order in which explainer/page.html reports them.
+*
+* Why it exists: a page prepared for 次へ came up wrong in four of twelve cases, and the user waited half a minute more for
+* the right one (issue 80). Called before the reading card opens; not again at 次へ, where a page with a problem is better
+* than none.
+*
+* The rules are the page's own (parseValues and drawValues): fixtures/values-blocks/pages.json holds both to them. Only
+* fences of backticks at column 0 are read, each with the last line before it: such a fence ends every list, quote and
+* paragraph above it. The reading ends at the first line that could take such a fence in: any other fence, a tag, a link
+* definition. So a right page is never refused, and what is not read here the page still reports at 次へ.
+*
+* @param page - What the HUD reads of it (`filterMarkdown`).
+*/
+function valuesProblems(page) {
+	if (!page.includes("values") || READ_ANOTHER_WAY.test(page)) return [];
+	const problems = [];
+	const room = {
+		left: MOST_VALUES,
+		isSaid: false
+	};
+	let before = { kind: "none" };
+	let block;
+	for (const line of [...page.replace(/\n+$/, "").split("\n"), void 0]) {
+		if (block) {
+			if (line !== void 0 && !closes(block, line)) {
+				block.lines.push(line);
+				continue;
+			}
+			if (block.language === "values") problems.push(...blockProblems(block.lines, before, room));
+			else before = asBefore(block);
+			block = void 0;
+			continue;
+		}
+		if (line === void 0) break;
+		if (!/[^ \t]/.test(line)) continue;
+		const [, mark, info = ""] = /^(`{3,})([^`]*)$/.exec(line) ?? [];
+		if (mark !== void 0) {
+			block = {
+				mark,
+				language: /^\s*(\S*)/.exec(info)?.[1] ?? "",
+				lines: []
+			};
+			continue;
+		}
+		if (mayTakeFencesIn(line)) break;
+		before = /^\S/.test(line) ? { kind: "none" } : { kind: "unknown" };
+	}
+	return problems;
+}
+/** Another fence, a tag outside of a code span or a link definition: what stands at column 0 below may be a part of it. */
+function mayTakeFencesIn(line) {
+	if (/`{3}|~{3}|\\`|^\s*\[(?:[^\]]*$|.*\]:)/.test(line)) return true;
+	return /<[A-Za-z!?/]/.test(line.replace(/`[^`]*`/g, ""));
+}
+function closes(block, line) {
+	const [, mark] = /^ {0,3}(`{3,}) *$/.exec(line) ?? [];
+	return mark !== void 0 && mark.length >= block.mark.length;
+}
+function asBefore({ language, lines }) {
+	if (DRAWN.test(language)) return { kind: "unknown" };
+	const code = lines.join("\n");
+	return {
+		kind: "code",
+		rows: code === "" ? 0 : code.replace(/\n$/, "").split("\n").length
+	};
+}
+/** The faults of one values block. ROOM: how many values the page still takes, and whether it said that there are more. */
+function blockProblems(lines, before, room) {
+	const problems = [];
+	const rows = [];
+	let target;
+	let hasSource = false;
+	let isWrong = false;
+	let isFirst = true;
+	for (const [at, raw] of lines.entries()) {
+		const entry = raw.trim();
+		if (entry === "") continue;
+		const [, link] = isFirst && /^@\s+(.+)$/.exec(entry) || [];
+		isFirst = false;
+		const [, row] = /^([0-9]+):[ \t]+./.exec(entry) ?? [];
+		if (link !== void 0) {
+			target = link.replace(/[?#].*$/, "");
+			isWrong = !BLOB_URL.test(target);
+			if (isWrong) problems.push(`values: "@ ${target}" is not a GitHub blob URL`);
+		} else if (/^source:\s*(?:run|test|example)$/.test(entry)) hasSource = true;
+		else if (row === void 0 || Number(row) > Number.MAX_SAFE_INTEGER) problems.push(`values: line ${at + 1} is not "<row>: <text>"`);
+		else if (Number(row) === 0) problems.push("values: row 0 is not a row (rows count from 1)");
+		else rows.push(Number(row));
+	}
+	if (rows.length > 0 && !hasSource) problems.push("values: no source line (source: run | test | example)");
+	if (target === void 0 && before.kind === "none") problems.push("values: no code block before it");
+	if (isWrong || target === void 0 && before.kind !== "code") return problems;
+	if (rows.length > room.left && !room.isSaid) {
+		problems.push(`values: more than ${MOST_VALUES} entries`);
+		room.isSaid = true;
+	}
+	const taken = rows.slice(0, room.left);
+	room.left -= taken.length;
+	if (target === void 0 && before.kind === "code") {
+		for (const row of taken) if (row > before.rows) problems.push(`values: row ${row} is past the block's ${before.rows} rows`);
+	}
+	return problems;
+}
+// src/ask/step.ts
+var isStepKind = (word) => word === "pause" || word === "note" || word === "explain";
+/** The words of the step, as the user would type them behind `dw`. */
+var wordsOf = ({ kind, args }) => [kind, ...args].join(" ");
+/**
+* Reads the words behind --then before the card opens. Ends the command with 2 for a step that 次へ could not run: said now,
+* while the user has not read for it (issue 172).
+*/
+async function preparedStep(dw, command, words) {
+	const [kind, ...args] = words;
+	if (kind === "note" && opensCode(args)) throw new Exit(2, "dw wait-user: --then note cannot open code. Fix: after the wait, run dw act before dw note --code.");
+	if (command !== "wait-user" || !isStepKind(kind)) throw new Exit(2, notAStep(words.join(" ")));
+	const source = await stepSource(dw, {
+		kind,
+		args,
+		wasFile: false
+	}, {
+		words: "Fix: correct the step.\n",
+		source: `Fix: correct the step, or give its text inline: --then ${kind} - <<'MD'.\n`
+	});
+	if (source === void 0) throw new Exit(2);
+	if (source === "-" && isatty(0)) throw new Exit(2, `dw wait-user: --then ${kind} - needs redirected input. Fix: use a pipe, a heredoc or a Markdown file.`);
+	const input = source === "-" ? await stepInput(kind) : "none";
+	if (kind === "explain") checkPage(dw, source, input);
+	return {
+		kind,
+		args,
+		source,
+		wasFile: isFile(source),
+		input
+	};
+}
+var notAStep = (words) => `dw wait-user: --then takes pause, note or explain, not "${words}".\nFix: run it after the answer yourself.`;
+/**
+* What the step gets on its standard input.
+*
+* A page that comes from a file (a heredoc is one in zsh and in macOS's bash) is read now, for `checkPage`, and handed on.
+* A pipe is left to the step: its writer may never end.
+*/
+async function stepInput(kind) {
+	let isFileGiven = false;
+	works(() => isFileGiven = fstatSync(0).isFile());
+	return kind === "explain" && isFileGiven ? await readStandardInput() ?? "given" : "given";
+}
+/** Options that clear, rebuild, hide, show or read progress, and a second --then: no prepared step takes them. */
+var NOT_PREPARED = /* @__PURE__ */ new Set([
+	"--clear",
+	"--clear-code",
+	"--rebuild",
+	"--hide",
+	"--show",
+	"--then",
+	"--progress"
+]);
+/** The options that take a value, by the command they belong to. */
+var VALUED = {
+	note: /* @__PURE__ */ new Set([
+		"--title",
+		"--anchor",
+		"--width",
+		"--step",
+		"--replace",
+		"--place",
+		"--planned",
+		"--step-key",
+		"--step-expect"
+	]),
+	explain: /* @__PURE__ */ new Set([
+		"--title",
+		"--page",
+		"--record",
+		"--over"
+	])
+};
+var FLAGS = {
+	note: /* @__PURE__ */ new Set([
+		"--keep",
+		"--no-anchor",
+		"--first"
+	]),
+	explain: /* @__PURE__ */ new Set(["--replace", "--back"])
+};
+/**
+* Checks a step's own words, and gives its source: `-`, a file, a Note's text, '' for a Pause. Undefined for a step that
+* cannot run as given, once that was said.
+*
+* The words are read as dw note and dw explain read them: a word an option takes as its value is never an option or the
+* source. The form of a page's --page is left to dw explain. Called before the card opens, and again at 次へ, right before
+* the step starts: a file gone since then is no Note that shows its name (issue 172).
+*
+* @param fix - The line that says what to do: for a step whose words cannot run, and for one whose source cannot.
+*/
+async function stepSource(dw, step, fix) {
+	const { kind, args } = step;
+	if (kind === "pause") return await isTaken(dw, () => pauseArguments(dw, args)) ? "" : void 0;
+	const refuse = (why, what) => {
+		dw.err(`dw wait-user: --then ${kind} cannot run as given: ${why}.\n${what}`);
+	};
+	let source = "";
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		if (NOT_PREPARED.has(word)) {
+			dw.err(`${notAStep(wordsOf(step))}\n`);
+			return;
+		}
+		if (word === "--local") {
+			const [url, file] = [args[at + 1], args[at + 2]];
+			if (file === void 0) return refuse("--local needs a GitHub blob URL and a local file", fix.words);
+			if (!await isTaken(dw, () => localPair(dw, url, file))) return refuse("the --local pair above cannot be read", fix.words);
+			at += 2;
+		} else if (kind === "note" && (word === "--in" || word === "--match")) return refuse(`${word} goes with --code, which a prepared Note does not take`, fix.words);
+		else if (VALUED[kind].has(word)) {
+			const value = args[++at];
+			if (!value) return refuse(`${word} needs a value`, fix.words);
+			if (word === "--planned" && !isFile(value)) return refuse(`no such file: ${value}`, fix.words);
+		} else if (!FLAGS[kind].has(word)) source = word;
+	}
+	const refusal = kind === "note" ? noteOptionsRefusal(noteAsk(dw, args)) : void 0;
+	if (refusal !== void 0) return refuse(refusal, fix.words);
+	if (source === "") return refuse("no source: neither its text, a file nor -", fix.source);
+	if (source !== "-" && !isFile(source) && (kind === "explain" || step.wasFile || looksLikeFile(source))) return refuse(`no such file: ${source}`, fix.source);
+	return source;
+}
+/** Whether a check lets the words through. What it refuses them with is said. */
+async function isTaken(dw, check) {
+	return await contained(() => {
+		check();
+		return 0;
+	}, dw.err) === 0;
+}
+/**
+* Whether a Note's source that is no file names one: a line that ends in .md and holds no white space (next.md), or begins
+* with / (drafts are kept in a Record's folder, whose name has spaces). Any other source is the Note's text, as dw note
+* reads it, also a line such as `# README.md`.
+*/
+var looksLikeFile = (source) => !source.includes("\n") && source.endsWith(".md") && (!/\s/.test(source) || source.startsWith("/"));
+/**
+* Reads the audience markers and the values blocks of a prepared page, and ends the command with 2 for a page that dw
+* explain would refuse or that would show with a problem (issue 80).
+*/
+function checkPage(dw, source, input) {
+	const file = source === "-" ? void 0 : readText(source);
+	const text = Buffer.isBuffer(input) ? input.toString("utf8") : file;
+	if (text === void 0) return;
+	const page = filterMarkdown(text, "hud");
+	if (page.failed) {
+		dw.err(problemLines("the page of --then explain", page.problems));
+		throw new Exit(2, "Fix: correct the audience markers, then run the command again.");
+	}
+	const problems = valuesProblems(page.text);
+	if (problems.length === 0) return;
+	throw new Exit(2, `dw wait-user: the page of --then explain would show with ${problems.length} problem(s):\n${problems.map((one) => `  - ${one}\n`).join("")}Fix: correct the page, then run the command again. A values block stands right after its code block, and its rows count from 1 in that block; for a code link it starts with "@ <GitHub blob URL>".`);
+}
+/**
+* Keeps a prepared Note's source that is a file with its card, in ask-step-file (`<card id> <source>`).
+*
+* Why: armed again with --wait after a message, the step still needs that file at 次へ, gone or not by then. A new card
+* without such a file removes the line of the card it replaces; dw start and dw end remove the file. Called under
+* .ask-lock by the dw that holds the open card, before its card or its waiter goes out, so a dw whose card a newer one
+* replaced never writes over the newer card's line.
+*/
+function keepSource(dw, card, step) {
+	const file = path.join(dw.paths.home, "ask-step-file");
+	const line = `${card.id} ${step?.source ?? ""}`;
+	const isNote = step?.kind === "note";
+	if (isNote && step.wasFile) return works(() => replaceFile(file, line)) ? { wasFile: true } : "not kept";
+	if (card.isNew) works(() => remove(file));
+	return { wasFile: !card.isNew && isNote && readText(file) === line };
+}
+// src/ask/waiter.ts
+var waiterFile = (dw) => path.join(dw.paths.home, "ask-waiter");
+/**
+* Says that this process waits for the card. Gives the line it wrote; undefined when it cannot.
+*
+* Called under .ask-lock, for a new card before the card itself goes out: a card the HUD showed before its waiter was there
+* would find nobody waiting.
+*/
+function publishWaiter(dw, card) {
+	const line = `${process.pid} ${card}`;
+	return works(() => replaceFile(waiterFile(dw), line)) ? line : void 0;
+}
+/** Takes the line away again, for a card that could not go out. Called under .ask-lock. */
+var withdrawWaiter = (dw) => void works(() => remove(waiterFile(dw)));
+/**
+* Takes this process's own line away: from here on the HUD sends a press as a message. The caller looks for the answer once
+* more after it, so a press that came while the line was there is never lost.
+*
+* Under the lock that a dw publishes its card and its line under: without it, the line could be another dw's by the time it
+* is removed. A lock that is not had leaves the line: the HUD takes a line whose process is gone for nobody waiting.
+*
+* @param line - What `publishWaiter` gave; undefined for a wait whose card was replaced before it began.
+* @param isOver - The call of dw ends: the request of a demonstration goes too, as no waiter can take it up. Until then it
+*   stays for the last look for the answer.
+*/
+async function releaseWaiter(dw, line, isOver = false) {
+	if (line === void 0) return;
+	const lock = await holdLock(dw, path.join(dw.paths.home, ".ask-lock"), {
+		wait: 2,
+		quiet: true
+	});
+	if (!lock) return;
+	try {
+		if (isOver && dw.call.actContext !== "") withdrawDemonstrationCard(dw, line.slice(line.indexOf(" ") + 1));
+		else if (firstLine$1(waiterFile(dw)) === line) withdrawWaiter(dw);
+	} finally {
+		lock.release();
+	}
+}
+// src/ask/card.ts
+/** How long a dw waits for another one that opens a card. */
+var LOCK_S = 5;
+/** The card as the HUD reads it from ask.json. */
+function askJson(id, card) {
+	const { text, ok, no, icon, buttons, anchor = null, read, forPage, code } = card;
+	const shown = {
+		id,
+		text,
+		ok,
+		no,
+		icon,
+		buttons,
+		line: card.kind === "ask" ? `${icon} 確認待ち：${text}（HUDの ${ok}／${no} で答えてください）` : `${icon} あなたの番：${text}（終わったらHUDの「${ok}」）`,
+		anchor,
+		...read && { read },
+		...forPage && { page: true },
+		...code !== "" && { code }
+	};
+	return `${JSON.stringify(shown, null, 2)}\n`;
+}
+/** Ends the command for a card of a step whose session does not own the walkthrough (issue 185). */
+function refuseStepOfAnother(dw) {
+	const owner = ownerOfAnother(dw);
+	if (owner !== void 0) throw new Exit(2, anotherSessionRefused("wait-user", "--then", owner, { letGo: false }));
+}
+/** Holds the lock of the Prompt card's files, or ends the command: a dw opens its card, its waiter and their marks at once. */
+async function holdCardFiles(dw) {
+	const lock = await holdLock(dw, path.join(dw.paths.home, ".ask-lock"), { wait: LOCK_S });
+	if (!lock) throw new Exit(1);
+	return lock;
+}
+/**
+* Puts a new card on the HUD, with this process as its waiter.
+*
+* Its order is what the HUD relies on: the waiter before the card, as the HUD reads both without the lock; the marks of the
+* card before it go before the card is there, as a press on it writes them anew. A card that cannot go out leaves the open
+* one its marks and its kept file (issue 185).
+*/
+async function openCard(dw, card, step) {
+	const { home } = dw.paths;
+	const id = `${dw.call.actContext === "" ? "" : "act-"}${Math.floor(dw.now() / 1e3)}-${process.pid}`;
+	const part = partOf(path.join(home, "ask.json"));
+	const drop = () => void works(() => remove(part));
+	const forget = dw.onExit(drop);
+	let waiter;
+	try {
+		if (!works(() => writeFileSync(part, askJson(id, card)))) die(`the question could not be written to ${home}/ask.json`);
+		const lock = await holdCardFiles(dw);
+		try {
+			if (step) refuseStepOfAnother(dw);
+			waiter = publish(dw, id, part, step);
+		} finally {
+			lock.release();
+		}
+	} finally {
+		drop();
+		forget();
+	}
+	noteCard(dw, card);
+	const { kind, ok, no, read } = card;
+	return {
+		card: {
+			id,
+			kind,
+			ok,
+			no,
+			read
+		},
+		waiter
+	};
+}
+/** Puts the written card PART, its waiter and what goes with them in place. Gives the waiter's line. Under the lock. */
+function publish(dw, id, part, step) {
+	const { home, bridge } = dw.paths;
+	const isAct = dw.call.actContext !== "";
+	const pending = path.join(bridge, `demonstration-pending.${id}`);
+	if (isAct && !works(() => writeFileSync(pending, `${dw.call.actContext}/${id}\n`))) die("cannot request a demonstration");
+	const waiter = publishWaiter(dw, id);
+	const giveUp = (reason) => {
+		if (isAct) withdrawDemonstrationCard(dw, id);
+		if (waiter !== void 0) withdrawWaiter(dw);
+		return die(reason);
+	};
+	if (waiter === void 0) return giveUp(`the question could not be written to ${home}/ask-waiter`);
+	if (keepSource(dw, {
+		id,
+		isNew: true
+	}, step) === "not kept") giveUp(`the step's file could not be kept with its card in ${home}/ask-step-file`);
+	for (const mark of ["ask-playground", "ask-playground-used"]) works(() => remove(path.join(home, mark)));
+	works(() => remove(path.join(bridge, "answered.json")));
+	const statusCard = path.join(bridge, "status-card");
+	if (!works(() => {
+		writeFileSync(statusCard, id);
+		renameSync(part, path.join(home, "ask.json"));
+	})) {
+		works(() => remove(statusCard));
+		giveUp(`the question could not be published to ${home}/ask.json`);
+	}
+	return waiter;
+}
+/** Writes the card into the narration's log and the Record's journal. */
+function noteCard(dw, { kind, text, icon, ok, no, buttons }) {
+	const log = path.join(dw.paths.home, "narration.log");
+	writes(log, dw.err, () => appendFileSync(log, `${clockTime(dw.now())} ${kind}: ${text}\n`));
+	const feedback = buttons.map((label) => `／${label}`).join("");
+	journal(dw, `${icon} ${text}（${ok}／${no || "質問"}${feedback}）`);
+}
+/**
+* Makes this process the waiter of the card that is open (--wait).
+*
+* Another dw may have opened its own card since this one was read: that one keeps its waiter and its kept file. What the
+* open card kept of a prepared Note's file is read back into STEP.
+*/
+async function takeUpCard(dw, card, isOpen, step) {
+	const { home } = dw.paths;
+	const lock = await holdCardFiles(dw);
+	try {
+		if (step) refuseStepOfAnother(dw);
+		if (!isOpen()) return {
+			card,
+			waiter: void 0
+		};
+		const kept = keepSource(dw, {
+			id: card.id,
+			isNew: false
+		}, step);
+		if (kept === "not kept") die(`the step's file could not be kept with its card in ${home}/ask-step-file`);
+		if (step) step.wasFile = kept.wasFile;
+		return {
+			card,
+			waiter: publishWaiter(dw, card.id) ?? die(`the question could not be written to ${home}/ask-waiter`)
+		};
+	} finally {
+		lock.release();
+	}
+}
+// src/note/steps.ts
+var MOST_STEPS = 40;
+/** The bytes that the text of one step may have, and those of a run's steps together. */
+var MOST_TEXT = 32768;
+var MOST_TEXTS = 409600;
+var stepsFolder = (dw) => path.join(dw.paths.explain, "steps");
+var runFile = (dw) => path.join(stepsFolder(dw), "run.json");
+var textFile = (dw, n) => path.join(stepsFolder(dw), `${n}.md`);
+/** Reads the run of the current section. Called by dw note, and by the reading card that names its step. */
+function runOnFile(dw) {
+	const file = runFile(dw);
+	if (!isFile(file)) return { kind: "none" };
+	const run = runOf(readObject(file));
+	if (!run) return {
+		kind: "unreadable",
+		reason: `dw: the run of steps on file cannot be read (${file}): nothing was changed. Start the run over with --first, or remove the folder ${stepsFolder(dw)}`
+	};
+	return run.section === sectionNow(dw) ? {
+		kind: "run",
+		run
+	} : { kind: "none" };
+}
+var sectionNow = (dw) => readBody(path.join(dw.paths.home, "step"));
+function runOf(value) {
+	if (!value) return void 0;
+	const { section, planned = [], steps, current } = value;
+	if (typeof section !== "string" || typeof current !== "number") return void 0;
+	if (!Array.isArray(planned) || !planned.every((one) => typeof one === "string")) return void 0;
+	if (!Array.isArray(steps)) return void 0;
+	const read = steps.map(stepOf$1);
+	return read.every((one) => one !== void 0) ? {
+		section,
+		planned,
+		steps: read,
+		current
+	} : void 0;
+}
+function stepOf$1(value) {
+	const { n, name, place, checked, key } = objectOf(value) ?? {};
+	if (typeof n !== "number" || typeof name !== "string") return void 0;
+	return {
+		n,
+		name,
+		...typeof place === "string" ? { place } : {},
+		...typeof checked === "boolean" ? { checked } : {},
+		...typeof key === "string" ? { key } : {}
+	};
+}
+/**
+* The run as it would be with the step that was asked for. Writes nothing.
+*
+* Called by dw note, which writes it with `commitStep`, and by dw debug show for the page of a Pause, before the Note.
+*/
+function runWith(dw, ask) {
+	const found = ask.first ? { kind: "none" } : runOnFile(dw);
+	if (found.kind === "unreadable") return { refused: found.reason };
+	const run = found.kind === "run" ? found.run : {
+		section: "",
+		planned: [],
+		steps: [],
+		current: 0
+	};
+	const plan = ask.planned === "" ? { value: run.planned } : plannedNames(ask.planned, run);
+	if ("refused" in plan) return plan;
+	const base = {
+		...run,
+		section: sectionNow(dw),
+		planned: plan.value
+	};
+	const { steps } = run;
+	const step = {
+		name: ask.name,
+		...ask.place === "" ? {} : {
+			place: ask.place,
+			checked: ask.marked !== "unread"
+		},
+		...ask.key === "" ? {} : { key: ask.key }
+	};
+	const wrote = (n, all, current) => ({ value: {
+		...base,
+		steps: all,
+		current,
+		written: n,
+		selection: ask.marked === void 0 ? null : n
+	} });
+	if (ask.replace !== "") {
+		const n = Number(ask.replace);
+		const old = steps.find((one) => one.n === n);
+		if (!old) return { refused: `dw: there is no step ${n} in this run (it has ${steps.length})` };
+		const { name: _name, ...kept } = old;
+		return wrote(n, steps.map((one) => one === old ? {
+			...kept,
+			...step,
+			n
+		} : one), run.current);
+	}
+	const same = ask.key === "" ? void 0 : steps.find(({ key }) => key === ask.key);
+	if (same) return wrote(same.n, steps.map((one) => one === same ? {
+		...step,
+		n: same.n
+	} : one), same.n);
+	if (steps.length >= MOST_STEPS) return { refused: `dw: a run holds ${MOST_STEPS} steps at most: start a new section (dw step), or a new run with --first` };
+	const n = steps.length + 1;
+	return wrote(n, [...steps, {
+		...step,
+		n
+	}], n);
+}
+/** The names of a plan, one a line. It goes with the first step of a run. */
+function plannedNames(file, run) {
+	if (!isFile(file)) return { refused: `dw: no such file: ${file} (--planned takes a file with the run's step names, one a line)` };
+	if (run.steps.length > 0) return { refused: "dw: --planned goes with the first step of a run (this run has steps already): start a new one with --first, or leave it out" };
+	const text = readText(file);
+	if (text === void 0) return { refused: `dw: ${file} could not be read: the run got no plan, and no step was added` };
+	const names = text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+	return names.length > 0 ? { value: names } : { refused: `dw: ${file} names no step (one name a line, every step of the run in order)` };
+}
+/**
+* Why the run cannot hold the Markdown file as the text of the step it was written for; undefined when it can.
+*
+* Only the texts that the run keeps count: those of a run that is over go when this one is written. Called by dw note
+* before it marks anything in the IDE, and by dw debug show before it shows a page that lists the step.
+*/
+function tooMuchText(dw, run, markdownFile) {
+	const size = fileSize(markdownFile);
+	if (size > MOST_TEXT) return `dw: the text of a step is ${size} bytes: ${MOST_TEXT} at most (a Note is a few sentences; the long version goes on a page)`;
+	let all = size;
+	for (const { n } of run.steps) if (n !== run.written) all += fileSize(textFile(dw, n));
+	return all <= MOST_TEXTS ? void 0 : `dw: the steps of this run hold ${all} bytes of text: ${MOST_TEXTS} at most; start a new section (dw step), or a new run with --first`;
+}
+/**
+* What a Note's page draws of the run: a row for each step that was explained, with its text, and the planned ones after.
+*
+* @param markdownFile - The text of the step that is written: it is not in the run's folder yet.
+*/
+function stepperData(dw, run, markdownFile) {
+	const rows = [];
+	for (const { n, name, place = "", checked = true } of run.steps) {
+		const file = n === run.written ? markdownFile : textFile(dw, n);
+		const markdown = readText(file);
+		if (markdown === void 0) return { refused: `dw: the text of step ${n} is missing (${file}): start the run over with --first` };
+		rows.push({
+			n,
+			name,
+			place,
+			checked,
+			state: n === run.current ? "current" : "explained",
+			markdown
+		});
+	}
+	const done = rows.length;
+	for (const [at, name] of run.planned.slice(done).entries()) rows.push({
+		n: done + at + 1,
+		name,
+		place: "",
+		checked: true,
+		state: "planned"
+	});
+	return { value: {
+		current: run.current,
+		view: run.written,
+		selection: run.selection,
+		total: run.planned.length >= done && run.planned.length > 0 ? run.planned.length : null,
+		rows
+	} };
+}
+/**
+* Writes the run and the step's text. Undefined, with nothing changed, when they cannot be written.
+*
+* What was there stays beside them under another name until the Note is in place. Called by dw note under the Notes' lock.
+*/
+function commitStep(dw, run, text) {
+	const folder = stepsFolder(dw);
+	const swaps = [];
+	const undo = () => {
+		for (const swap of swaps.toReversed()) works(swap.undo);
+		works(() => rmdirSync(folder));
+	};
+	if (!works(() => {
+		mkdirSync(folder, {
+			recursive: true,
+			mode: 448
+		});
+		chmodSync(folder, 448);
+		for (const name of readdirSync(folder)) if (name.startsWith(".")) remove(path.join(folder, name));
+		swaps.push(swapIn(textFile(dw, run.written), text));
+		swaps.push(swapIn(runFile(dw), `${JSON.stringify(run, null, 2)}\n`));
+	})) {
+		undo();
+		return;
+	}
+	const settle = () => {
+		for (const swap of swaps) works(swap.settle);
+		const kept = new Set(run.steps.map(({ n }) => `${n}.md`));
+		works(() => {
+			for (const name of readdirSync(folder)) if (/^[0-9].*\.md$/.test(name) && !kept.has(name)) remove(path.join(folder, name));
+		});
+	};
+	return {
+		undo,
+		settle
+	};
+}
+/** Puts TEXT in the place of a file, for the owner alone. What was there keeps a second name. Throws with nothing changed. */
+function swapIn(file, text) {
+	const old = `${partOf(file)}.old`;
+	const part = partOf(file);
+	const had = isFile(file);
+	try {
+		if (had) linkSync(file, old);
+		writeFileSync(part, text, {
+			flag: "wx",
+			mode: 384
+		});
+		renameSync(part, file);
+	} catch (error) {
+		remove(old, part);
+		throw error;
+	}
+	return {
+		undo: () => had ? renameSync(old, file) : remove(file),
+		settle: () => remove(old)
+	};
+}
+// src/ask/newCard.ts
+/** What a card has when its caller says nothing else. */
+var DEFAULTS = {
+	ask: {
+		ok: "続ける",
+		no: "キャンセル",
+		icon: "❓"
+	},
+	"wait-user": {
+		ok: "完了しました",
+		no: "できない・中断",
+		icon: "🙋"
+	}
+};
+/** The feedback buttons that a reading card has of its own. */
+var READING = "読んでいます";
+var PLAYGROUND = "Playground";
+var ANCHOR = /^-?[0-9]+(?:\.[0-9]+)?(?:,-?[0-9]+(?:\.[0-9]+)?){3}$/;
+/** The place of --anchor; undefined without one. Ends the command for a text that is no place. */
+function placeOf$2(kind, anchor) {
+	if (anchor === "") return void 0;
+	const place = anchor.split(",").map(Number);
+	const [, , width = 0, height = 0] = place;
+	if (!ANCHOR.test(anchor) || width <= 0 || height <= 0) die(`dw ${kind}: --anchor takes X,Y,W,H: screen points from the top-left corner, with a width and a height above 0`);
+	return place;
+}
+/** Refuses options about the place of what the card explains that cannot go together. The open card keeps its own place. */
+function checkPlace(kind, { anchor, noAnchor, read, again }) {
+	if (anchor !== "" && again) die(`dw ${kind}: --anchor goes with a new card, not with --wait`);
+	placeOf$2(kind, anchor);
+	if (!noAnchor) return;
+	if (!read || again) die(`dw ${kind}: --no-anchor goes with --read, on a new card`);
+	if (anchor !== "") die(`dw ${kind}: --no-anchor says that the text is about nothing on the screen: leave out --anchor, or leave out --no-anchor`);
+}
+/** Refuses options that only a reading card takes, and those that it does not take. */
+function checkReading(kind, asked) {
+	const { read, playground, no, buttons, ofStep } = asked;
+	if (playground !== void 0 && !read) die(`dw ${kind}: --playground and --no-playground go with --read, on a new card`);
+	if (read) {
+		if (kind !== "wait-user") die(`dw ${kind} takes no --read`);
+		if (no !== void 0) die("--no does not go with --read: a reading card has one answer, 次へ. Ask a question with 質問");
+		if (buttons.includes(PLAYGROUND)) die(`dw ${kind}: Playground is a button of the reading card itself: --playground puts it on, --no-playground leaves it out`);
+	}
+	if (ofStep && !read) die("--step goes with --read: dw wait-user --read --step [\"<text>\"]");
+}
+/**
+* Describes the card that the arguments ask for.
+*
+* A reading card has 次へ alone, and Playground while the text explains code (issue 238). Without --anchor it is about the
+* page when the page is what the agent showed last, and else it goes by the place of the Note on screen: the HUD keeps that
+* lit and the rest dark (issues 236 and 243). Called by dw ask and dw wait-user once the options were checked.
+*/
+function describeCard(dw, kind, asked) {
+	const { read, playground, noAnchor } = asked;
+	const { DW_ASK_OK, DW_ASK_NO, DW_ASK_ICON } = dw.env;
+	const usual = DEFAULTS[kind];
+	const place = placeOf$2(kind, asked.anchor);
+	const shown = read ? shownLast(dw) : void 0;
+	const explained = read ? explainedCode(dw, shown) : void 0;
+	const code = playground === void 0 ? explained : playground ? explained ?? "-" : void 0;
+	const forPage = read && !place && !noAnchor && cardIsForPage(dw, shown);
+	const isPlaceless = read && !place && !noAnchor && !forPage && !noteNamesPlace(dw, shown);
+	const orPage = shown?.endsWith(".md") ? ", or run dw explain --show before a card for the page" : "";
+	return {
+		card: {
+			kind,
+			read,
+			forPage,
+			text: asked.ofStep ? stepText(dw, asked.text) : asked.text,
+			ok: asked.ok ?? (read ? "次へ" : DW_ASK_OK || usual.ok),
+			no: asked.no ?? (read ? "" : DW_ASK_NO || usual.no),
+			icon: DW_ASK_ICON || usual.icon,
+			buttons: [
+				...read ? [READING] : [],
+				...code === void 0 ? [] : [PLAYGROUND],
+				...asked.buttons
+			],
+			anchor: place,
+			code: code === void 0 || code === "-" ? "" : code
+		},
+		missingPlace: isPlaceless ? `--anchor X,Y,W,H${orPage}` : void 0
+	};
+}
+/**
+* The words of a card for the step on screen: `ステップ 3/5「RuleC」のメモを読んでください`, then TEXT.
+*
+* From the run that dw note --step wrote, so the agent never types a count (issue 81); the total only for a planned run that
+* still fits its plan. Ends the command when the Note on screen is no step of this section's run: an aside took its place,
+* or the user closed it, and the HUD then takes note-shown.json away.
+*/
+function stepText(dw, text) {
+	const { json, shown } = plainNote(dw);
+	const note = readObject(json);
+	const found = runOnFile(dw);
+	const run = found.kind === "run" ? found.run : void 0;
+	const step = run?.steps.find(({ n }) => n === note?.["step"]);
+	const isShown = (note?.["id"] ?? null) !== null && readObject(shown)?.["id"] === note?.["id"];
+	if (!run || !step || step.name === "" || !isShown) die("the Note on screen is no step of this section's run (an aside took its place, the user closed it, or the section is new): show the step first (dw note <file.md> --step \"<name>\"), or wait with dw wait-user --read \"<what to read>\"");
+	const { planned, steps } = run;
+	const total = planned.length > 0 && planned.length >= steps.length ? `/${planned.length}` : "";
+	return `ステップ ${step.n}${total}「${step.name}」のメモを読んでください${text === "" ? "" : ` ${text}`}`;
+}
+// ../../node_modules/.pnpm/ts-pattern@5.9.2/node_modules/ts-pattern/dist/index.js
+var t = Symbol.for("@ts-pattern/matcher");
+var e = Symbol.for("@ts-pattern/isVariadic");
+var n = "@ts-pattern/anonymous-select-key";
+var r = (t) => Boolean(t && "object" == typeof t);
+var i = (e) => e && !!e[t];
+var o = (n, s, c) => {
+	if (i(n)) {
+		const { matched: r, selections: i } = n[t]().match(s);
+		return r && i && Object.keys(i).forEach((t) => c(t, i[t])), r;
+	}
+	if (r(n)) {
+		if (!r(s)) return !1;
+		if (Array.isArray(n)) {
+			if (!Array.isArray(s)) return !1;
+			let t = [], r = [], u = [];
+			for (const o of n.keys()) {
+				const s = n[o];
+				i(s) && s[e] ? u.push(s) : u.length ? r.push(s) : t.push(s);
+			}
+			if (u.length) {
+				if (u.length > 1) throw new Error("Pattern error: Using `...P.array(...)` several times in a single pattern is not allowed.");
+				if (s.length < t.length + r.length) return !1;
+				const e = s.slice(0, t.length), n = 0 === r.length ? [] : s.slice(-r.length), i = s.slice(t.length, 0 === r.length ? Infinity : -r.length);
+				return t.every((t, n) => o(t, e[n], c)) && r.every((t, e) => o(t, n[e], c)) && (0 === u.length || o(u[0], i, c));
+			}
+			return n.length === s.length && n.every((t, e) => o(t, s[e], c));
+		}
+		return Reflect.ownKeys(n).every((e) => {
+			const r = n[e];
+			return (e in s || i(u = r) && "optional" === u[t]().matcherType) && o(r, s[e], c);
+			var u;
+		});
+	}
+	return Object.is(s, n);
+};
+var s = (e) => {
+	var n, o, u;
+	return r(e) ? i(e) ? null != (n = null == (o = (u = e[t]()).getSelectionKeys) ? void 0 : o.call(u)) ? n : [] : Array.isArray(e) ? c(e, s) : c(Object.values(e), s) : [];
+};
+var c = (t, e) => t.reduce((t, n) => t.concat(e(n)), []);
+function a(t) {
+	return Object.assign(t, {
+		optional: () => h(t),
+		and: (e) => d(t, e),
+		or: (e) => y(t, e),
+		select: (e) => void 0 === e ? v(t) : v(e, t)
+	});
+}
+function h(e) {
+	return a({ [t]: () => ({
+		match: (t) => {
+			let n = {};
+			const r = (t, e) => {
+				n[t] = e;
+			};
+			return void 0 === t ? (s(e).forEach((t) => r(t, void 0)), {
+				matched: !0,
+				selections: n
+			}) : {
+				matched: o(e, t, r),
+				selections: n
+			};
+		},
+		getSelectionKeys: () => s(e),
+		matcherType: "optional"
+	}) });
+}
+function d(...e) {
+	return a({ [t]: () => ({
+		match: (t) => {
+			let n = {};
+			const r = (t, e) => {
+				n[t] = e;
+			};
+			return {
+				matched: e.every((e) => o(e, t, r)),
+				selections: n
+			};
+		},
+		getSelectionKeys: () => c(e, s),
+		matcherType: "and"
+	}) });
+}
+function y(...e) {
+	return a({ [t]: () => ({
+		match: (t) => {
+			let n = {};
+			const r = (t, e) => {
+				n[t] = e;
+			};
+			return c(e, s).forEach((t) => r(t, void 0)), {
+				matched: e.some((e) => o(e, t, r)),
+				selections: n
+			};
+		},
+		getSelectionKeys: () => c(e, s),
+		matcherType: "or"
+	}) });
+}
+function p(e) {
+	return { [t]: () => ({ match: (t) => ({ matched: Boolean(e(t)) }) }) };
+}
+function v(...e) {
+	const r = "string" == typeof e[0] ? e[0] : void 0, i = 2 === e.length ? e[1] : "string" == typeof e[0] ? void 0 : e[0];
+	return a({ [t]: () => ({
+		match: (t) => {
+			let e = { [null != r ? r : n]: t };
+			return {
+				matched: void 0 === i || o(i, t, (t, n) => {
+					e[t] = n;
+				}),
+				selections: e
+			};
+		},
+		getSelectionKeys: () => [null != r ? r : n].concat(void 0 === i ? [] : s(i))
+	}) });
+}
+function b(t) {
+	return !0;
+}
+function w(t) {
+	return "number" == typeof t;
+}
+function S(t) {
+	return "string" == typeof t;
+}
+function j(t) {
+	return "bigint" == typeof t;
+}
+a(p(b));
+a(p(b));
+var x = (t) => Object.assign(a(t), {
+	startsWith: (e) => {
+		return x(d(t, (n = e, p((t) => S(t) && t.startsWith(n)))));
+		var n;
+	},
+	endsWith: (e) => {
+		return x(d(t, (n = e, p((t) => S(t) && t.endsWith(n)))));
+		var n;
+	},
+	minLength: (e) => x(d(t, ((t) => p((e) => S(e) && e.length >= t))(e))),
+	length: (e) => x(d(t, ((t) => p((e) => S(e) && e.length === t))(e))),
+	maxLength: (e) => x(d(t, ((t) => p((e) => S(e) && e.length <= t))(e))),
+	includes: (e) => {
+		return x(d(t, (n = e, p((t) => S(t) && t.includes(n)))));
+		var n;
+	},
+	regex: (e) => {
+		return x(d(t, (n = e, p((t) => S(t) && Boolean(t.match(n))))));
+		var n;
+	}
+});
+x(p(S));
+var N = (t) => Object.assign(a(t), {
+	between: (e, n) => N(d(t, ((t, e) => p((n) => w(n) && t <= n && e >= n))(e, n))),
+	lt: (e) => N(d(t, ((t) => p((e) => w(e) && e < t))(e))),
+	gt: (e) => N(d(t, ((t) => p((e) => w(e) && e > t))(e))),
+	lte: (e) => N(d(t, ((t) => p((e) => w(e) && e <= t))(e))),
+	gte: (e) => N(d(t, ((t) => p((e) => w(e) && e >= t))(e))),
+	int: () => N(d(t, p((t) => w(t) && Number.isInteger(t)))),
+	finite: () => N(d(t, p((t) => w(t) && Number.isFinite(t)))),
+	positive: () => N(d(t, p((t) => w(t) && t > 0))),
+	negative: () => N(d(t, p((t) => w(t) && t < 0)))
+});
+N(p(w));
+var k = (t) => Object.assign(a(t), {
+	between: (e, n) => k(d(t, ((t, e) => p((n) => j(n) && t <= n && e >= n))(e, n))),
+	lt: (e) => k(d(t, ((t) => p((e) => j(e) && e < t))(e))),
+	gt: (e) => k(d(t, ((t) => p((e) => j(e) && e > t))(e))),
+	lte: (e) => k(d(t, ((t) => p((e) => j(e) && e <= t))(e))),
+	gte: (e) => k(d(t, ((t) => p((e) => j(e) && e >= t))(e))),
+	positive: () => k(d(t, p((t) => j(t) && t > 0))),
+	negative: () => k(d(t, p((t) => j(t) && t < 0)))
+});
+k(p(j)), a(p(function(t) {
+	return "boolean" == typeof t;
+})), a(p(function(t) {
+	return "symbol" == typeof t;
+})), a(p(function(t) {
+	return null == t;
+})), a(p(function(t) {
+	return null != t;
+}));
+var I = class extends Error {
+	constructor(t) {
+		let e;
+		try {
+			e = JSON.stringify(t);
+		} catch (n) {
+			e = t;
+		}
+		super(`Pattern matching error: no pattern matches value ${e}`), this.input = void 0, this.input = t;
+	}
+};
+var L = {
+	matched: !1,
+	value: void 0
+};
+function M(t) {
+	return new R(t, L);
+}
+var R = class R {
+	constructor(t, e) {
+		this.input = void 0, this.state = void 0, this.input = t, this.state = e;
+	}
+	with(...t) {
+		if (this.state.matched) return this;
+		const e = t[t.length - 1], r = [t[0]];
+		let i;
+		3 === t.length && "function" == typeof t[1] ? i = t[1] : t.length > 2 && r.push(...t.slice(1, t.length - 1));
+		let s = !1, c = {};
+		const u = (t, e) => {
+			s = !0, c[t] = e;
+		}, a = !r.some((t) => o(t, this.input, u)) || i && !Boolean(i(this.input)) ? L : {
+			matched: !0,
+			value: e(s ? n in c ? c[n] : c : this.input, this.input)
+		};
+		return new R(this.input, a);
+	}
+	when(t, e) {
+		if (this.state.matched) return this;
+		const n = Boolean(t(this.input));
+		return new R(this.input, n ? {
+			matched: !0,
+			value: e(this.input, this.input)
+		} : L);
+	}
+	otherwise(t) {
+		return this.state.matched ? this.state.value : t(this.input);
+	}
+	exhaustive(t = F) {
+		return this.state.matched ? this.state.value : t(this.input);
+	}
+	run() {
+		return this.exhaustive();
+	}
+	returnType() {
+		return this;
+	}
+	narrow() {
+		return this;
+	}
+};
+function F(t) {
+	throw new I(t);
+}
+// src/explain/cleared.ts
+/**
+* A folder of explain/cleared/ that is not there yet, for pages kept aside. dw deletes nothing in explain/cleared/.
+*
+* Two in one second and one `dw` (a page whose Record is gone, then the panel's own pages at a clear) get two. Called by
+* dw explain --clear and by the save of a page that an ended dw explain left.
+*/
+function clearedFolder(dw) {
+	const base = path.join(dw.paths.explain, "cleared", `pages-${folderTime(dw.now())}-${process.pid}`);
+	let folder = base;
+	for (let tries = 1; isThere(folder); tries++) folder = `${base}-${tries}`;
+	return folder;
+}
+// src/explain/panel.ts
+/** The index of the Explainer's pages. The HUD reads it. */
+var indexFile = (dw) => path.join(dw.paths.explain, "index.json");
+/** The name of a page's file without its ending, as the index and the HUD spell it: `pages/007`. */
+var pageName = (number) => `pages/${String(number).padStart(3, "0")}`;
+/** The Markdown of page N, kept beside its HTML. */
+var pageSource = (dw, number) => path.join(dw.paths.explain, `${pageName(number)}.md`);
+/** The page N that the HUD loads. */
+var pageHtml = (dw, number) => path.join(dw.paths.explain, `${pageName(number)}.html`);
+/** The index of the Explainer; undefined when it is not there or cannot be read as one. */
+function readPanel(dw) {
+	const { current, pages } = fieldsOf(readJson(indexFile(dw)));
+	if (!Array.isArray(pages)) return void 0;
+	return {
+		current: typeof current === "number" ? current : 0,
+		entries: pages
+	};
+}
+/** An index without a page, as dw explain --clear and a first page write it. */
+var EMPTY_INDEX = "{\"current\":0,\"pages\":[]}\n";
+/** The page that an entry of the index names, or undefined for an entry without a page number. */
+function panelPage(entry) {
+	const { n, title, step, over, asked, selection } = fieldsOf(entry);
+	if (typeof n !== "number" || !isPageNumber(n)) return void 0;
+	return {
+		number: n,
+		title: textOf(title),
+		section: textOf(step),
+		...typeof over === "number" && { over },
+		...typeof asked === "string" && { asked },
+		...typeof selection === "string" && { selection }
+	};
+}
+/** Page N as the index lists it. */
+function listedPage(panel, number) {
+	return panel?.entries.map(panelPage).find((page) => page?.number === number);
+}
+/** The number an entry of the index is sorted by. */
+var order$1 = (entry) => Number(fieldsOf(entry)["n"] ?? 0);
+/**
+* Lists a page in the index, in place of the entry of its number, and makes CURRENT the page the panel shows.
+*
+* What else the file holds stays. Throws when the index cannot be read or written: the caller says which page it was.
+*/
+function listPage(dw, page, current) {
+	const index = fieldsOf(readJson(indexFile(dw)));
+	if (!Array.isArray(index["pages"])) throw new Error(`${indexFile(dw)} is no index of pages`);
+	const entries = index["pages"].filter((entry) => fieldsOf(entry)["n"] !== page.number);
+	const { number: n, title, section: step, over, asked, selection } = page;
+	const sorted = [...entries, {
+		n,
+		title,
+		step,
+		file: `${pageName(n)}.html`,
+		over,
+		asked,
+		selection
+	}].toSorted((one, other) => order$1(one) - order$1(other));
+	replaceFile(indexFile(dw), `${JSON.stringify({
+		...index,
+		pages: sorted,
+		current
+	}, null, 2)}\n`);
+}
+/**
+* The data that dw wrote into the HTML of page N: its number, title, text and build. No fields when it cannot be read.
+*
+* It says what the HUD draws, also while the index still lists the page as it was before.
+*/
+function pageData(dw, number) {
+	return fieldsOf(parsed(dataLine(pageHtml(dw, number))));
+}
+/** The line of JSON in the `dw-data` element of a page of the Explainer or a Note, '' when there is none. */
+function dataLine(html) {
+	const lines = (readText(html) ?? "").split("\n");
+	const at = lines.findIndex((line) => line.includes("<script id=\"dw-data\""));
+	return at === -1 ? "" : lines[at + 1] ?? "";
+}
+function parsed(line) {
+	try {
+		return JSON.parse(line);
+	} catch {
+		return;
+	}
+}
+/**
+* Whether page N still holds the build of that id. A later dw explain can use the number again.
+*
+* Called under the explainer's lock before a Pause is corrected, and before the page of a mark is saved.
+*/
+function pageHoldsBuild(dw, number, build) {
+	const { n, buildId } = pageData(dw, number);
+	return n === number && buildId === build;
+}
+// src/os/shell.ts
+/** A text as one word of a shell, in single quotes: for a command that a message tells the agent to run. */
+function shellWord(text) {
+	return `'${text.replaceAll("'", String.raw`'\''`)}'`;
+}
+// src/record/entries.ts
+/** The names in a Record's pages/, in order; none when the folder cannot be listed. */
+function pageNames(record) {
+	let names = [];
+	works(() => names = readdirSync(path.join(record, "pages")));
+	return names.toSorted();
+}
+/**
+* The first entry of a Record's pages/ that `recordPages` leaves out: a link whose file is gone, a folder, something
+* else that is no plain file, a name with a line break, or one that ends in .MD (this disk takes it for the .md file of
+* that name, issue 207).
+*
+* Its name is never said: it comes from the page's title, which no scan for secrets has read. Called by dw handout, a
+* clear, a resume and a start, which would else go on a page short without a word, and with a number by the save of that
+* page, which could go through such a file.
+*
+* @param only - The page number to look at; any when left out.
+*/
+function oddEntry(record, only) {
+	for (const name of pageNames(record)) {
+		const number = pageNumber(name);
+		if (number === void 0 || !/^[0-9][^]*-[^]*\.md$/i.test(name)) continue;
+		if (only !== void 0 && number !== only) continue;
+		const what = oddKind(path.join(record, "pages", name), name);
+		if (what !== void 0) return {
+			number,
+			what
+		};
+	}
+}
+function oddKind(file, name) {
+	if (name.includes("\n")) return "a file with a line break in its name";
+	if (!name.endsWith(".md")) return "a page whose name does not end in .md (rename it to end in .md)";
+	if (isFile(file)) return void 0;
+	if (isFolder(file)) return "a folder";
+	return isLink(file) ? "a link whose file is gone" : "not a plain file";
+}
+/**
+* Whether anything in a Record's pages/ has page N's number, however it is spelt (1-, 01-, 001-) and whatever it is: a
+* save of that page would replace it. Called by dw record, which never puts the panel's copy over a page of the Record.
+*/
+function hasPage$1(record, number) {
+	return pageNames(record).some((name) => /^[0-9][^]*-[^]*\.md$/.test(name) && pageNumber(name) === number);
+}
+/**
+* Whether page N is in place as `dw` writes a page: a plain file that is no link and can be read, under a name every list
+* reads. `hasPage` counts more. Called by the sweep, which removes a page set aside only then (issue 206).
+*/
+function holdsPage(dw, record, number) {
+	return recordPages(dw, record, { quiet: true }).some((page) => page.number === number && !isLink(page.file) && isReadable(page.file));
+}
+/**
+* Whether a Record's pages may be written: a pages/ that is a link would change another folder's pages.
+*
+* Called by the save and the clear before they list, lock or write anything, and before a resume.
+*/
+function pagesWritable(dw, record) {
+	if (!isLink(path.join(record, "pages"))) return true;
+	dw.err(`dw: ${record}/pages is a symbolic link: put the record's own pages folder in its place; nothing was changed\n`);
+	return false;
+}
+/** A page that a save moves out of the way: its number, the pid of that `dw` and a count. */
+var ASIDE = /^\.[0-9][^]*\.aside\.[^]*\.[^]*$/;
+/**
+* The name of the first page a `dw` set aside that is still in pages/: after a sweep, one it could not put back under its
+* number (issue 206). Called after each sweep, and before a resume.
+*/
+function asideLeft(record) {
+	return pageNames(record).find((name) => ASIDE.test(name));
+}
+/** Whether a name in pages/ is a page that a save set aside. */
+var isAside = (name) => ASIDE.test(name);
+// src/record/permissions.ts
+/** The permission bits a file has for its owner, its group and others. */
+var bitsOf = (file) => statSync(file).mode & 511;
+/** The bits a plain write gives a new file. */
+var usualBits = () => 438 & ~process.umask();
+/**
+* The permission bits that the new file STAGED may take from FILE, whose place it takes.
+*
+* Bits name no group and hold no access control list: they mean for STAGED what they meant for FILE only when both have
+* the same group and the same list. Where they do not, or where FILE is a link, others could get through STAGED what
+* FILE kept from them: only the owner's part is given. Undefined when FILE's bits cannot be read. Called by the save.
+*/
+async function earlierBits(dw, file, staged) {
+	let had;
+	let now;
+	try {
+		had = statSync(file);
+		now = statSync(staged);
+	} catch {
+		return;
+	}
+	const bits = had.mode & 511;
+	const [hadList, nowList] = await Promise.all([listOf$1(dw, file), listOf$1(dw, staged)]);
+	const link = isLink(file);
+	if (!link && had.gid === now.gid && hadList !== void 0 && hadList === nowList) return {
+		bits,
+		ownerOnly: false,
+		leftBehind: false
+	};
+	return {
+		bits: bits & 448,
+		ownerOnly: true,
+		leftBehind: link || (bits & 63) !== 0 || hadList !== ""
+	};
+}
+/**
+* The access control list of a file as `ls` prints it, its own entries and those its folder handed down; '' for none,
+* undefined when it cannot be listed. For a link it is the link's own.
+*/
+async function listOf$1(dw, file) {
+	const { status, stdout } = await dw.run("/bin/ls", ["-leb", file], { stderr: "ignore" });
+	return status === 0 ? stdout.trimEnd().split("\n").slice(1).join("\n") : void 0;
+}
+/**
+* Gives a staged page its permission bits before it takes its name; false when it cannot have them.
+*
+* @param ownerOnly - Its folder's list goes too: an entry there could let in who the earlier file kept out.
+*/
+async function givePermissions(dw, staged, bits, ownerOnly) {
+	if (ownerOnly) {
+		const { status } = await dw.run("/bin/chmod", ["-N", staged], { stderr: "ignore" });
+		if (status !== 0) return false;
+	}
+	try {
+		chmodSync(staged, bits);
+		return true;
+	} catch {
+		return false;
+	}
+}
+/**
+* Writes a file that its owner alone can read, for what `dw` stages beside a Record's index: its rows may be those of an
+* index made private. What was under the name goes first; a link there is never written through. Throws when it cannot.
+*/
+function writePrivate(file, text) {
+	rmSync(file, { force: true });
+	writeFileSync(file, text, {
+		flag: "wx",
+		mode: 384
+	});
+}
+/**
+* Puts a staged file in place of a Record's sections.tsv by a rename: a reader sees the old index or the new one, never
+* half of one.
+*
+* It gets the bits of the file it replaces, so a private index stays private whichever command rewrote it, else those of
+* a plain write. A link is replaced itself, never followed. Throws, with the index as it was, when the bits cannot be
+* given or the index cannot be replaced. Called by the save and the clear under the Record's lock.
+*/
+function installEntry(staged, file) {
+	chmodSync(staged, isFile(file) && !isLink(file) ? bitsOf(file) : usualBits());
+	if (isLink(file)) rmSync(file);
+	if (isFolder(file)) throw new Error(`${file} is a folder`);
+	renameSync(staged, file);
+}
+// src/record/sections.ts
+/**
+* Reads the text of a sections.tsv: `N<TAB>section[<TAB>title[<TAB>page it lies over<TAB>selected text]]`.
+*
+* The first row of a number counts. A blank section, as Records from before the first dw step had it, is no section.
+* Called with the copy that dw handout and a resume read once, and by `readSections`.
+*/
+function parseSections(text) {
+	const rows = /* @__PURE__ */ new Map();
+	for (const line of text.split("\n")) {
+		const [number = "", section = "", given = "", over = "", asked = ""] = line.split("	");
+		if (!/^[0-9]+$/.test(number) || rows.has(Number(number))) continue;
+		const under = /^[1-9][0-9]*$/.test(over) ? Number(over) : void 0;
+		rows.set(Number(number), {
+			section: section.trim() === "" ? "" : section,
+			given,
+			...under !== void 0 && under !== Number(number) && { over: under },
+			asked
+		});
+	}
+	return rows;
+}
+/** The rows of a Record's own sections.tsv; none when it is not there, no plain file or not readable. */
+function readSections(record) {
+	const found = readPlain(path.join(record, "pages/sections.tsv"));
+	return parseSections(found.kind === "read" ? found.bytes.toString("utf8") : "");
+}
+/**
+* The page that page N was stacked over and what was selected there; undefined for a page of its own, and for one whose
+* source the Record does not hold any more. Called by the handbook, a resume and dw handout.
+*/
+function stackedOver(record, sections, number) {
+	const row = sections.get(number);
+	if (row?.over === void 0 || !hasPage$1(record, row.over)) return void 0;
+	return {
+		page: row.over,
+		asked: row.asked
+	};
+}
+// src/record/handbook.ts
+/**
+* Writes handbook.md of a Record anew: every page in reading order, as it was written, both audiences' blocks included.
+*
+* One that cannot be written is said, and the pages stand. Called by the save and the clear under the Record's lock.
+*/
+function rebuildHandbook(dw, record) {
+	const file = path.join(record, "handbook.md");
+	const staged = path.join(record, `.handbook.md.${process.pid}`);
+	if (!works(() => replaceHandbook(staged, file, handbookText(dw, record)))) dw.err(`dw: ${file} could not be rebuilt (check its permissions): it does not show the pages as they are now; the pages themselves are saved\n`);
+	works(() => remove(staged));
+}
+function handbookText(dw, record) {
+	const sections = readSections(record);
+	const parts = [Buffer.from(`# ${path.basename(record)}\n\n解説パネルに表示したページを、読む順にまとめたものです（desktop-walkthrough の記録）。\n`)];
+	for (const { number, file } of recordPages(dw, record)) {
+		parts.push(Buffer.from("\n\n---\n\n"));
+		const over = stackedOver(record, sections, number);
+		if (over) {
+			const what = over.asked === "" ? `${over.page} に重ねた説明` : `${over.page} で選んだ「${over.asked}」の説明`;
+			parts.push(Buffer.from(`（解説 ${what}）\n\n`));
+		}
+		works(() => parts.push(readFileSync(file)));
+	}
+	return Buffer.concat(parts);
+}
+/**
+* Puts TEXT into handbook.md. A plain file with one name is written in place: it keeps its owner, its permissions and its
+* access control list, which a new file renamed over it would not. A write cut short is repaired by the next save.
+*
+* What is open is judged itself, so a link put there after a look is never written through. A link, a pipe or a second
+* name of another file is replaced by a new file; for a second name with that file's bits, so a private handbook stays
+* private. Throws when it is a folder or cannot be written.
+*/
+function replaceHandbook(staged, file, text) {
+	const bits = writeInPlace(file, text);
+	if (bits === "written") return;
+	writePrivate(staged, text);
+	chmodSync(staged, bits);
+	if (isLink(file)) rmSync(file);
+	if (isFolder(file)) throw new Error(`${file} is a folder`);
+	renameSync(staged, file);
+}
+/** Writes a plain file that has one name; else gives the bits for the file that takes its place. */
+function writeInPlace(file, text) {
+	let opened;
+	try {
+		opened = openSync(file, constants$1.O_WRONLY | constants$1.O_NONBLOCK | constants$1.O_NOFOLLOW);
+	} catch (error) {
+		if ([
+			"ENOENT",
+			"ELOOP",
+			"ENXIO",
+			"EISDIR"
+		].includes(errorCode(error) ?? "")) return usualBits();
+		throw error;
+	}
+	try {
+		const stat = fstatSync(opened);
+		if (!stat.isFile()) return usualBits();
+		if (stat.nlink !== 1) return stat.mode & 511;
+		ftruncateSync(opened, 0);
+		for (let at = 0; at < text.length;) at += writeSync(opened, text, at);
+		return "written";
+	} finally {
+		closeSync(opened);
+	}
+}
+// src/record/slug.ts
+/** The most bytes a title gives to a file name. APFS takes 255 characters, most other disks 255 bytes. */
+var SLUG_BYTES = 200;
+/**
+* The part of a file name that comes from a title: no path separators, backticks or control characters, blanks as
+* hyphens, never two in a row, and 200 bytes at most, cut at a character's end.
+*
+* Why the cut: a page with a name past the disk's limit can never be written, so it would be missing from the Record and
+* from every Handout for good. The whole title stays in sections.tsv and in the page's heading. Called by the save of a
+* page and by dw note.
+*/
+function titleSlug(title) {
+	const slug = title.replaceAll("`", "").replace(/[/:\t]/g, "-").replace(/\p{Cc}/gu, "").replace(/[ -]+/g, "-");
+	let bytes = 0;
+	let cut = "";
+	for (const character of slug) {
+		bytes += Buffer.byteLength(character);
+		if (bytes > SLUG_BYTES) break;
+		cut += character;
+	}
+	return cut;
+}
+// src/record/sweep.ts
+/** What a save stages in pages/ under a name of its process. */
+var STAGED = [
+	/^\.sections\.rows\./,
+	/^sections\.tsv\.part\./,
+	/^\.[0-9].*\.md\.part\./
+];
+/**
+* Clears what a `dw` that was ended inside a save left in a Record. False when a page it had set aside stays where it is.
+*
+* Staged files go. A page set aside goes only when the page of its number is in place, and else comes back under its
+* number, titled by its own heading: an entry under the number that is no such page (a link, a folder, a page that cannot
+* be read) is no reason to remove what could be the page's only copy (issue 206). One that cannot come back stays, and
+* each caller says so: the save goes on, the clear removes nothing, and a resume refuses the Record. Called by them under
+* the Record's lock, before they stage anything.
+*/
+function sweepRecord(dw, record) {
+	const pages = path.join(record, "pages");
+	for (const name of pageNames(record)) if (STAGED.some((staged) => staged.test(name)) && isFile(path.join(pages, name))) works(() => remove(path.join(pages, name)));
+	works(() => {
+		for (const name of readdirSync(record)) if (name.startsWith(".handbook.md.")) remove(path.join(record, name));
+	});
+	let whole = true;
+	for (const name of pageNames(record).filter(isAside)) {
+		const file = path.join(pages, name);
+		const [, digits] = /^\.([0-9]+)\./.exec(name) ?? [];
+		if (digits === void 0 || !isFile(file)) continue;
+		if (digits.length > 9 || holdsPage(dw, record, Number(digits))) works(() => remove(file));
+		else if (!putBack(pages, name, digits)) whole = false;
+	}
+	return whole;
+}
+/** Gives a page set aside its name again. Never over anything that has the name. */
+function putBack(pages, name, digits) {
+	const file = path.join(pages, name);
+	const heading = firstHeading(readText(file) ?? "", "hud") || `解説 ${Number(digits)}`;
+	const place = path.join(pages, `${digits}-${titleSlug(heading)}.md`);
+	return !isThere(place) && works(() => renameSync(file, place));
+}
+// src/record/page.ts
+/**
+* Keeps a page of the Explainer in a Record as pages/NN-title.md, with its row in sections.tsv and its line in the
+* journal, and writes the handbook anew.
+*
+* A save that cannot go on leaves the Record as it was and says why. The page that had the number is set aside until the
+* new one and its row are both in place. False when the page is not saved, or when the journal could not take its line:
+* the caller then says how to save it again. Called by dw explain under the explainer's lock, by dw record, and by the
+* save of a page that an ended dw explain left.
+*/
+async function savePage(dw, page) {
+	const { number, record } = page;
+	if (!isPageNumber(number)) {
+		dw.err("dw: a page whose number is not between 1 and 999999999 cannot be kept in the record: the record was left as it was\n");
+		return false;
+	}
+	if (!pagesWritable(dw, record)) return false;
+	const pages = path.join(record, "pages");
+	works(() => mkdirSync(pages, { recursive: true }));
+	const lock = await holdLock(dw, path.join(pages, ".dw-lock"), { wait: page.wait ?? 10 });
+	if (!lock) return false;
+	try {
+		if (!sweepRecord(dw, record)) dw.err(`dw: ${pages} holds a page a dw set aside (${asideLeft(record) ?? ""}) that could not be put back under its number: rename it to NN-<title>.md, or dw go cannot take up the Record\n`);
+		const staged = await stagePage(dw, page);
+		if (!staged) return false;
+		const saved = installPage(dw, page, staged);
+		if (saved === "failed") return false;
+		if (staged.leftBehind) dw.err(`dw: page ${number}: the file it took the place of was a link, or its group or its access control list was not the one a new file gets here: the new file is its owner's alone; set its group, its list or its permissions again if others should read it\n`);
+		rebuildHandbook(dw, record);
+		return saved === "saved";
+	} finally {
+		lock.release();
+	}
+}
+/**
+* Makes everything a save needs, and changes nothing that a reader sees. Undefined, with the reason said, when one part
+* cannot be made: what was staged goes.
+*
+* All that takes time stands here: a signal still ends the command, with the Record as it was.
+*/
+async function stagePage(dw, page) {
+	const { number, record } = page;
+	const pages = path.join(record, "pages");
+	const file = path.join(pages, `${padded(number)}-${titleSlug(page.title)}.md`);
+	const part = path.join(pages, `.${padded(number)}.md.part.${process.pid}`);
+	const sections = path.join(pages, "sections.tsv");
+	const index = `${sections}.part.${process.pid}`;
+	const refuse = (why) => {
+		works(() => remove(part));
+		works(() => remove(index));
+		dw.err(`dw: page ${number}${why}\n`);
+	};
+	if (!plainOrAbsent(file)) return refuse(`: ${file} is not a plain file: move it away, then save the page again; the record was left as it was`);
+	const odd = oddEntry(record, number);
+	if (odd) return refuse(`: ${pages} holds that number as ${odd.what}: rename or remove it, then save the page again; the record was left as it was`);
+	const rows = M(readPlain(sections)).with({ kind: "read" }, ({ bytes }) => bytes.toString("utf8")).with({ kind: "absent" }, () => "").with({ kind: "notPlain" }, () => refuse(`: ${sections} is not a plain file (a link, a pipe or a folder): put the file dw wrote back, or remove it; the record was left as it was`)).with({ kind: "unreadable" }, () => refuse(`: ${sections} cannot be read: the record was left as it was`)).exhaustive();
+	if (rows === void 0) return void 0;
+	const listed = listedPage(readPanel(dw), number);
+	const row = [String(number), oneField(listed?.section ?? "")];
+	if (listed?.over !== void 0) row.push(oneField(page.given), String(listed.over), oneField(listed.asked ?? ""));
+	else if (page.given !== "") row.push(oneField(page.given));
+	if (!works(() => writePrivate(index, withRow(rows, number, row.join("	"))))) return refuse(": the record's sections.tsv could not be written: the record was left as it was");
+	if (!works(() => {
+		remove(part);
+		copyFileSync(page.source, part);
+		chmodSync(part, 384);
+	})) return refuse(` could not be kept in the record (${pages}): its earlier version stays`);
+	const earlier = pageNames(record).filter((name) => pageNumber(name) === number && /^[0-9][^]*-[^]*\.md$/.test(name)).map((name) => path.join(pages, name)).filter(isFile);
+	let bits = 511;
+	let ownerOnly = false;
+	let leftBehind = false;
+	for (const old of earlier) {
+		const had = await earlierBits(dw, old, part);
+		if (!had) return refuse(`: the permissions of its earlier file ${path.basename(old)} could not be read: the record was left as it was`);
+		bits &= had.bits;
+		ownerOnly ||= had.ownerOnly;
+		leftBehind ||= had.leftBehind;
+	}
+	if (!await givePermissions(dw, part, earlier.length > 0 ? bits : usualBits(), ownerOnly)) return refuse(` could not be given its permissions in the record (${pages}): its earlier version stays`);
+	return {
+		file,
+		part,
+		index,
+		earlier,
+		over: listed?.over,
+		leftBehind
+	};
+}
+/**
+* Puts a staged page and its row in place, and its line into the journal, in one go: no `await` stands in here, so no
+* signal ends the command between two of the renames, which would leave the Record without the page. Nothing slow
+* belongs here: Stop's KILL follows its TERM by 100 ms.
+*
+* The files that had its number are set aside first, under hidden names that no list reads, and come back when any step
+* fails. The line is written with the page, so a Stop right after it loses no line.
+*/
+function installPage(dw, page, { file, part, index, earlier, over }) {
+	const { number, title, record } = page;
+	const pages = path.join(record, "pages");
+	const aside = (at) => path.join(pages, `.${padded(number)}.aside.${process.pid}.${at}`);
+	let moved = 0;
+	const undo = (why) => {
+		earlier.slice(0, moved).forEach((old, at) => {
+			if (works(() => renameSync(aside(at), old))) return;
+			dw.err(`dw: ${path.basename(old)} could not be put back: it is at ${aside(at)}\n`);
+		});
+		works(() => remove(part));
+		works(() => remove(index));
+		dw.err(`dw: page ${number}${why}\n`);
+		return "failed";
+	};
+	for (const old of earlier) {
+		if (!works(() => renameSync(old, aside(moved)))) return undo(`: its earlier file ${path.basename(old)} could not be replaced (check its permissions): the record was left as it was`);
+		moved++;
+	}
+	if (!works(() => renameSync(part, file))) return undo(` could not be kept in the record (${pages}): its earlier version stays`);
+	if (!works(() => installEntry(index, path.join(pages, "sections.tsv")))) {
+		works(() => remove(file));
+		return undo(": its row in the record's sections.tsv could not be saved (check the file's permissions): the record was left as it was");
+	}
+	for (let at = 0; at < moved; at++) works(() => remove(aside(at)));
+	if (page.quiet) return "saved";
+	return journalTo(dw, record, `📖 解説 ${number}「${title}」${over === void 0 ? "" : `（解説 ${over} に重ねた）`} → pages/${path.basename(file)}`) ? "saved" : "journalFailed";
+}
+var padded = (number) => String(number).padStart(2, "0");
+/** A text as one field of sections.tsv: a tab or a line break in it would break the row. */
+var oneField = (text) => text.replace(/[\t\r\n]/g, " ");
+/** The number a row begins with. */
+var order = (row) => Number(/^[0-9]+/.exec(row)?.[0] ?? 0);
+/** The rows of an index with the row of one page in place of its earlier one, in the order of their numbers. */
+function withRow(rows, number, row) {
+	const others = rows.replace(/\n$/, "").split("\n");
+	return [...rows === "" ? [] : others.filter((line) => !line.startsWith(`${number}\t`)), row].toSorted((one, other) => order(one) - order(other) || (one < other ? -1 : 1)).map((line) => `${line}\n`).join("");
+}
+// src/record/pending.ts
+/**
+* The file that holds the mark, its parts one a line. dw explain writes it under the explainer's lock before the page is
+* built and removes it once the Record took the page, or once it said that the Record could not.
+*/
+var pendingFile = (dw) => path.join(dw.paths.explain, ".recording");
+/** Whether a dw explain that was ended left its mark, or a save after dw end kept it. */
+var isPending = (dw) => isFile(pendingFile(dw));
+/** Writes the mark of a page. */
+function markPending(dw, { number, build, record }) {
+	writeFileSync(pendingFile(dw), `${number}\n${build}\n${record}\n`);
+}
+/** Takes the mark away. */
+var unmarkPending = (dw) => void works(() => remove(pendingFile(dw)));
+/** The mark; undefined for one that is not whole, as its writer was ended inside it: it names no page. */
+function readPending(dw) {
+	const lines = (readText(pendingFile(dw)) ?? "").split("\n");
+	const [number = "", build = "", record = ""] = lines;
+	if (lines.length < 4 || !/^[0-9]{1,9}$/.test(number)) return void 0;
+	return {
+		number: Number(number),
+		build,
+		record
+	};
+}
+/**
+* Saves the page of the mark that a dw explain left when it was ended between the panel and the Record (Stop on a prepared
+* page, Ctrl-C). That page alone, and only while the panel lists it and shows the build that the mark names.
+*
+* - The Record lacks the page, or holds an earlier text of it: it is saved with its journal line.
+* - The Record holds the same text, written after the mark: saved again without a second line, for its row and the
+*   handbook. The same text from before the mark is an earlier showing, and the page gets its line. So does one that the
+*   journal does not name.
+* - The Record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
+*
+* One attempt: the mark goes when it ends, and a page the Record could not take is named with the command that records it.
+* After dw end that command would be refused, so the mark stays then and dw record is named; while it stays, the commands
+* that change the panel stop. A copy goes into explain/cleared/, where dw deletes nothing, for a start, when the Record's
+* folder is gone and when the panel's own files cannot be read; a page that cannot be copied keeps its mark.
+*
+* Called with the explainer's lock held, by every command that takes it, before it changes the panel or the Record: dw
+* explain, dw record, a start, dw end, and a wait whose prepared step it ended.
+*/
+async function savePending(dw, options = {}) {
+	if (!isPending(dw)) return "none";
+	const mark = readPending(dw);
+	if (!mark) {
+		unmarkPending(dw);
+		return "none";
+	}
+	const { number, record } = mark;
+	const source = pageSource(dw, number);
+	const shown = judgeShown(dw, mark);
+	if (shown === "no") {
+		unmarkPending(dw);
+		return "none";
+	}
+	const held = heldByRecord(dw, mark);
+	if (held === "edited") {
+		unmarkPending(dw);
+		return "none";
+	}
+	const { title, given } = panelTitle(pageData(dw, number)["title"], number, source);
+	if (shown === "unknown") dw.err(`dw: the panel's own files of page ${number} cannot be read (check their permissions in ${dw.paths.explain})\n`);
+	else if (!isFolder(record)) dw.err(`dw: page ${number} belongs to the Record ${record}, which is gone\n`);
+	else {
+		if (await savePage(dw, {
+			number,
+			title,
+			source,
+			given,
+			record,
+			quiet: held === "saved",
+			wait: options.wait
+		})) {
+			unmarkPending(dw);
+			return "saved";
+		}
+		if (!options.keep) return nameRetry(dw, mark, source, given);
+	}
+	return keepCopy(dw, mark, source, given);
+}
+/** Whether the panel shows the build that the mark names; `unknown` when the panel's own files cannot say so. */
+function judgeShown(dw, { number, build }) {
+	if (build === "" || !isFile(pageSource(dw, number))) return "no";
+	const html = pageHtml(dw, number);
+	const panel = readPanel(dw);
+	if (isThere(html) && (!isReadable(html) || !panel)) return "unknown";
+	return pageHoldsBuild(dw, number, build) && listedPage(panel, number) ? "yes" : "no";
+}
+/** What the Record holds under the number of the mark's page. */
+function heldByRecord(dw, { number, record }) {
+	const kept = recordPages(dw, record, { quiet: true }).find((page) => page.number === number)?.file;
+	if (kept === void 0) return "other";
+	let keptAt = 0;
+	works(() => keptAt = statSync(kept).mtimeMs);
+	const markedAt = writtenAt(pendingFile(dw)) ?? 0;
+	if (!sameBytes(pageSource(dw, number), kept)) return keptAt > markedAt ? "edited" : "other";
+	if (keptAt < markedAt) return "other";
+	const journal = readPlain(path.join(record, "journal.md"));
+	return journal.kind === "read" && journal.bytes.toString("utf8").includes(`→ pages/${path.basename(kept)}`) ? "saved" : "other";
+}
+/**
+* The title of page N of the panel, and the one given with --title ('' for a page titled by its heading), as dw explain
+* titled it. Called for the page of a mark and by dw record.
+*
+* @param listed - The title in the index or in the page's data, whatever stands there.
+*/
+function panelTitle(listed, number, source) {
+	const heading = firstHeading(readText(source) ?? "", "hud");
+	const numbered = `解説 ${number}`;
+	const title = (typeof listed === "number" || typeof listed === "boolean" ? String(listed) : textOf(listed)) || heading || numbered;
+	return {
+		title,
+		given: title !== heading && (heading !== "" || title !== numbered) ? title : ""
+	};
+}
+/** Copies the page into a folder of explain/cleared/ made for it alone, and says how it comes back. */
+function keepCopy(dw, { number, record }, source, given) {
+	const cleared = path.join(dw.paths.explain, "cleared");
+	const folder = clearedFolder(dw);
+	const copy = path.join(folder, path.basename(source));
+	const made = works(() => {
+		mkdirSync(cleared, { recursive: true });
+		mkdirSync(folder);
+	});
+	const text = readPlain(source);
+	if (made && text.kind === "read" && works(() => writeFileSync(copy, text.bytes, {
+		flag: "wx",
+		mode: 384
+	})) && sameBytes(source, copy)) {
+		works(() => writeFileSync(`${copy}.record`, `${record}\n`));
+		dw.err(`explainer: page ${number} is shown, but the record could not keep it (see above): it is kept in ${copy}. ${keptPageBack(copy, record, given)}\n`);
+		unmarkPending(dw);
+		return "kept";
+	}
+	if (made) works(() => rmSync(folder, {
+		recursive: true,
+		force: true
+	}));
+	dw.err(`explainer: page ${number} is shown, but the record could not keep it (see above), and no copy of it could be kept in ${cleared} (check that folder's permissions)\n`);
+	return "unsaved";
+}
+/**
+* How a page kept in explain/cleared/ comes back into its Record: shown again.
+*
+* Never as a copy by hand under the old number, which the Record's next walkthrough gives to another page: dw explain
+* gives it a free one, and no page of the Record goes (issue 172).
+*
+* @param given - The title given with --title, '' for none.
+*/
+function keptPageBack(copy, record, given = "") {
+	const title = given === "" ? "" : ` --title ${shellWord(given)}`;
+	return `dw explain ${shellWord(copy)}${title} shows it again as a new page and records it, while ${record} is being recorded (dw go ${shellWord(path.basename(record))} takes it up)`;
+}
+/** Names the command that saves the page: the mark stays when that is dw record. */
+function nameRetry(dw, { number, record }, source, given) {
+	const name = shellWord(path.basename(record));
+	const failed = `explainer: page ${number} is shown, but the record could not keep it (see above)`;
+	if (recordDir(dw) === void 0) dw.err(`${failed}: run dw record ${name} to save it\n`);
+	else {
+		dw.err(`${failed}: record it with: ${recordAgain(source, number, record, given)}\n`);
+		unmarkPending(dw);
+	}
+	return "unsaved";
+}
+/**
+* The command that records a page of the panel again, in place, and only while its Record is still the one being recorded.
+*/
+function recordAgain(source, number, record, given) {
+	const title = given === "" ? "" : ` --title ${shellWord(given)}`;
+	return `dw explain ${shellWord(source)} --page ${number} --record ${shellWord(path.basename(record))}${title}`;
+}
+// src/ask/stepGroup.ts
+/**
+* Starts the step in a process group of its own, and tells the HUD so in bridge/acting: Stop stays on the bar until the
+* step has ended (`preparedStepIsActing` in hud/Pending.swift).
+*
+* Why not `dw.run`: Stop has to end what the step started too, also a wait for an IDE that has many seconds left, and the
+* step has to go with this process however it goes. `watchStep` leads the group. Called at 次へ alone.
+*/
+function startStep(dw, wait, step) {
+	const bundle = path.join(dw.paths.plugin, "packages/dw/dist/dw.mjs");
+	const program = path.join(dw.paths.plugin, "scripts/dw");
+	const env = {
+		...dw.env,
+		DW_WAIT_OWNER: wait.owner,
+		DW_WAIT_GENERATION: wait.generation,
+		DW_INBOX_BASE: String(wait.inbox)
+	};
+	const { input } = step;
+	const watcher = spawn(process.execPath, [
+		bundle,
+		WATCHER,
+		String(process.pid),
+		program,
+		step.kind,
+		...step.args
+	], {
+		env,
+		detached: true,
+		stdio: [
+			Buffer.isBuffer(input) ? "pipe" : input === "given" ? "inherit" : "ignore",
+			"inherit",
+			"inherit",
+			"pipe"
+		]
+	});
+	watcher.stdin?.on("error", () => {});
+	if (Buffer.isBuffer(input)) watcher.stdin?.end(input);
+	watcher.stdio[3]?.on("error", () => {});
+	let over = false;
+	const ended = new Promise((resolve) => {
+		const finish = (status) => {
+			over = true;
+			resolve(status);
+		};
+		watcher.on("error", () => finish(126));
+		watcher.on("exit", (code, signal) => finish(statusOf(code, signal)));
+	});
+	const { pid } = watcher;
+	const acting = path.join(dw.paths.bridge, "acting");
+	if (pid !== void 0) works(() => replaceFile(acting, `${pid}\n`));
+	ended.then(() => {
+		if (firstLine$1(acting) === String(pid)) works(() => remove(acting));
+	});
+	const end = async () => {
+		if (over) return;
+		signalGroup(pid, "SIGTERM");
+		const limit = performance.now() + 100;
+		while (existsInGroup(pid) && performance.now() < limit) await dw.sleep(5);
+		signalGroup(pid, "SIGKILL");
+		await ended;
+	};
+	return {
+		ended,
+		hasEnded: () => over,
+		end
+	};
+}
+// src/ask/runStep.ts
+/** How often the wait looks whether its step has to give way. */
+var LOOK_MS$1 = 50;
+/**
+* Says why a prepared step gives way, and gives the status of the wait.
+*
+* @param what - `did not run`, or `was interrupted` for one that ran: it may have acted already.
+*/
+function givesWay(dw, status, what = "did not run") {
+	const reason = M(status).with(77, () => "⏭ superseded (newer card, another walkthrough or dw end)").with(130, () => "⏹ stopped by the user").with(75, () => "✍️ the user is typing in the HUD").with(76, () => "✍️ a new HUD message arrived").exhaustive();
+	dw.err(`${reason}: the --then step ${what}.\n`);
+	return status;
+}
+var isGivesWay = (status) => [
+	75,
+	76,
+	77,
+	130
+].includes(status);
+/**
+* Runs the step that 次へ was asked to run, and gives its status.
+*
+* It gives way to Stop, typing, a message, a newer card and another walkthrough, right before it starts and while it runs.
+* 次へ has answered the card by then: the agent is told to run the step itself, as one armed again would wait for a card that
+* is gone (issue 182).
+*
+* @param atPress - What the look saw that found the press: typing can end before the look here, and the step must not run
+*   then either.
+*/
+async function runStep(dw, armed, atPress) {
+	const { step, wait } = armed;
+	const before = preparedStepStatus(dw, wait) || atPress;
+	if (before) return keptFromRunning(dw, step, before);
+	if (await stepSource(dw, step, {
+		words: "",
+		source: ""
+	}) === void 0) {
+		dw.err(`✗ it cannot run as given (above): the --then step did not run, and 次へ closed its card.
+Fix: correct the step, then run it yourself now (dw ${step.kind} …).\n`);
+		return 2;
+	}
+	const running = startStep(dw, wait, step);
+	armed.running = running;
+	const status = await gaveWay(dw, armed, running) ?? await running.ended;
+	await running.end();
+	if (status === 0) return 0;
+	if (isGivesWay(status)) givesWay(dw, status, "was interrupted");
+	else dw.err(`✗ the --then step ended with ${status} after 次へ: read its lines above, then check what the HUD shows.\n`);
+	if (step.kind !== "note") await savePageLeft(dw);
+	return status;
+}
+function keptFromRunning(dw, { kind }, status) {
+	givesWay(dw, status);
+	if (status === 76) dw.err(`Fix: 次へ closed its card: answer the message first, then run the step yourself (dw ${kind} …).\n`);
+	else if (status === 75) dw.err(`Fix: 次へ closed its card: wait for the user (dw gate) and read their message, then run the step yourself (dw ${kind} …).\n`);
+	return status;
+}
+/** Waits until the step has ended by itself (undefined), or has to give way. */
+async function gaveWay(dw, { wait }, running) {
+	while (!running.hasEnded()) {
+		const status = preparedStepStatus(dw, wait);
+		if (status !== 0) return status;
+		await Promise.race([running.ended, dw.sleep(LOOK_MS$1)]);
+	}
+	return dw.call.ending ? new Promise(() => {}) : void 0;
+}
+/**
+* Saves the page that a step left between the panel and the Record when it was ended.
+*
+* Neither lock is waited for as long as usual: 10 s would read as a Stop that did nothing. While another dw holds the
+* explainer's lock the mark stays, and that command saves the page.
+*/
+async function savePageLeft(dw) {
+	const lock = await holdLock(dw, path.join(dw.paths.explain, ".dw-lock"), {
+		wait: 2,
+		quiet: true
+	});
+	if (!lock) return;
+	try {
+		await savePending(dw, { wait: 2 });
+	} finally {
+		lock.release();
+	}
 }
 // src/session/timing.ts
 var EVENTS = new Set("dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first".split(" "));
@@ -3098,7 +5121,7 @@ var DETAILS = /* @__PURE__ */ new Set([
 */
 function timingMark(dw, event, detail = "", at) {
 	if (!isFolder(dw.paths.timing)) return;
-	const { O_WRONLY, O_APPEND, O_CREAT, O_NONBLOCK, O_NOFOLLOW } = constants;
+	const { O_WRONLY, O_APPEND, O_CREAT, O_NONBLOCK, O_NOFOLLOW } = constants$1;
 	works(() => {
 		const flags = O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK | O_NOFOLLOW;
 		const file = openSync(path.join(dw.paths.timing, "dw.tsv"), flags, 384);
@@ -3120,6 +5143,18 @@ function timingCommandEnd(dw) {
 	if (dw.call.timing !== "running") return;
 	dw.call.timing = "off";
 	timingMark(dw, "dw.out");
+}
+/** A card is on screen: `dw` does not run while the user reads. Called once the card is there. */
+function timingUserAway(dw) {
+	if (dw.call.timing !== "running") return;
+	dw.call.timing = "user";
+	timingMark(dw, "dw.out");
+}
+/** The user answered, pressed Stop, or the time limit came: `dw` runs again until the command ends. */
+function timingUserBack(dw) {
+	if (dw.call.timing !== "user") return;
+	dw.call.timing = "running";
+	timingMark(dw, "dw.in");
 }
 /**
 * Writes that the page of a dw explain came on screen, at the moment the HUD left as the time of a mark.
@@ -3184,6 +5219,468 @@ function turnFiles(folder, tag) {
 		return a < b ? -1 : a > b ? 1 : partA - partB;
 	});
 }
+// src/explain/reading.ts
+/**
+* The page the reader has before them (`top`), or the one under every stacked page (`base`), as the HUD wrote it into
+* explain/on-screen (`7 4`); undefined when no HUD said it.
+*
+* Called by dw explain, which waits for a page only where the reader sees it, and by the two briefs below.
+*/
+function pageOnScreen(dw, which) {
+	const [top = "", ...rest] = firstLine$1(path.join(dw.paths.explain, "on-screen")).trim().split(/ +/);
+	const page = which === "top" ? top : rest.join(" ");
+	return /^[1-9][0-9]{0,8}$/.test(page) ? Number(page) : void 0;
+}
+/** What the HUD keeps in progress.json: the blocks the reader marked as read, the Notes and the achievements. */
+function readProgress(dw) {
+	return fieldsOf(readJson(path.join(dw.paths.explain, "progress.json")));
+}
+/** How much of one page is marked as read. */
+function marksOf(entry) {
+	const { read, total, cleared } = fieldsOf(entry);
+	return {
+		read: Array.isArray(read) ? read.length : 0,
+		total: typeof total === "number" ? total : 0,
+		cleared: Boolean(cleared)
+	};
+}
+/** `dw explain --progress`: one line for each page the reader marked, then the Notes understood and the achievements. */
+function printProgress(dw) {
+	if (!isFile(path.join(dw.paths.explain, "progress.json"))) {
+		dw.out("reading: nothing marked yet\n");
+		return;
+	}
+	const panel = readPanel(dw);
+	const titles = new Map((panel?.entries ?? []).map(panelPage).map((page) => [page?.number, page?.title]));
+	const current = pageOnScreen(dw, "top") ?? panel?.current ?? 0;
+	const { pages, notes, achievements, points } = readProgress(dw);
+	for (const [key, entry] of Object.entries(fieldsOf(pages)).toSorted(([a], [b]) => Number(a) - Number(b))) {
+		const { read, total, cleared } = marksOf(entry);
+		const here = Number(key) === current ? " (on screen)" : "";
+		dw.out(`page ${key}${here} [${titles.get(Number(key)) ?? ""}]: ${read}/${total} blocks marked as read${cleared ? ", cleared" : ""}\n`);
+	}
+	dw.out(`notes understood: ${Number(notes ?? 0)}\n`);
+	const count = Array.isArray(achievements) ? achievements.length : 0;
+	dw.out(`achievements: ${count} (${Number(points ?? 0)} G)\n`);
+}
+/**
+* One line for the agent when the user has finished a hand-over: how much of the page on screen they marked as read; ''
+* when there is nothing to say.
+*
+* The page under every stacked one counts: a Stacked page answers a question on the way, and the card was about the page
+* under it. Called after 次へ on a reading card.
+*/
+function readingBrief(dw) {
+	if (!isFile(path.join(dw.paths.explain, "progress.json")) || !isFile(indexFile(dw))) return "";
+	const current = pageOnScreen(dw, "base") ?? readPanel(dw)?.current ?? 0;
+	const { read, total } = marksOf(fieldsOf(readProgress(dw)["pages"])[String(current)]);
+	if (total <= 0) return "";
+	return `📖 page ${current}: ${read}/${total} blocks marked as read (dw explain --progress shows every page)`;
+}
+// src/ask/answer.ts
+/** The file that the HUD leaves the answer to a card in: `<id> ok` or `<id> no`. */
+var answerFile = (dw, card) => path.join(dw.paths.home, `ask-answer.${card}`);
+/**
+* Takes the answer to a card; undefined while there is none.
+*
+* By rename, as the HUD takes one back whose waiter looks gone: exactly one of the two has it, and an answer is never
+* delivered twice (issue 71). Ends the command for a demonstration that was withdrawn: dw act --end wakes the waiter though
+* the user pressed nothing. Called at every look of a wait, and once more after `releaseWaiter`.
+*/
+function takeAnswer(dw, card) {
+	if (dw.call.actContext !== "" && !isFile(path.join(dw.paths.bridge, `demonstration-pending.${card.id}`))) {
+		timingUserBack(dw);
+		die(`the demonstration is no longer current. For a new one run ${ACT_FORM}`);
+	}
+	const file = answerFile(dw, card.id);
+	const taken = path.join(dw.paths.home, `.ask-answer.${card.id}.${process.pid}`);
+	if (!isFile(file) || !works(() => renameSync(file, taken))) return void 0;
+	const words = firstLine$1(taken).split(" ");
+	const isYes = words.at(-1) === "ok";
+	if (words[0] === card.id) writeReceipt(dw, card, isYes, taken);
+	works(() => remove(taken));
+	if (words[0] !== card.id) return void 0;
+	return isYes ? "ok" : "no";
+}
+/**
+* Has the bar say which answer was given, while it still shows this card: bridge/answered.json, dated as the press, so that
+* newer narration wins (`navigationReceipt` in hud/Pending.swift).
+*/
+function writeReceipt(dw, { id, ok, no, read }, isYes, taken) {
+	if (readWord(path.join(dw.paths.bridge, "status-card")) !== id) return;
+	const receipt = {
+		id,
+		label: isYes ? ok : no,
+		paused: !isYes && (read || dw.call.actContext !== "")
+	};
+	const file = path.join(dw.paths.bridge, "answered.json");
+	const part = partOf(file);
+	if (!works(() => {
+		writeFileSync(part, `${JSON.stringify(receipt, null, 2)}\n`);
+		const { atime, mtime } = statSync(taken);
+		utimesSync(part, atime, mtime);
+		renameSync(part, file);
+	})) works(() => remove(part));
+}
+/** Tells the agent that the user said yes, or has finished. Gives whether the line about Playground stands among it. */
+function sayYes(dw, { id, kind, ok }) {
+	journal(dw, `  → 「${ok}」`);
+	dw.out(`✅ ${ok}: the user answered yes / finished\n`);
+	const isReminded = remindOfPlayground(dw, id);
+	const brief = kind === "wait-user" ? readingBrief(dw) : "";
+	if (brief !== "") dw.out(`${brief}\n`);
+	return isReminded;
+}
+/** Tells the agent that the user said no, and what that asks of it. */
+function sayNo(dw, { id, no, read }) {
+	journal(dw, `  → 「${no}」`);
+	if (dw.call.actContext !== "") {
+		works(() => remove(path.join(dw.paths.bridge, `demonstration-pending.${id}`)));
+		dw.out(`⏸ ${no}: the user declined this demonstration. Leave the Mac with them\n`);
+	} else if (read && no !== "") dw.out(`⏸ ${no}: the user paused the reading: ask nothing. Say it on the bar and wait for their message\n`);
+	else dw.out(`❌ ${no}: the user declined / could not do it: ask on the HUD what happened\n`);
+	remindOfPlayground(dw, id);
+}
+/**
+* Reminds the agent that the user pressed Playground on this card: something was prepared that runs the code explained, and
+* what the walkthrough set up may be changed or gone (issue 74). False when they did not.
+*
+* The HUD writes ask-playground (`<card id> <seconds since 1970>`) at the first press. It is used up here. The mark of
+* another card stays.
+*/
+function remindOfPlayground(dw, card) {
+	const file = path.join(dw.paths.home, "ask-playground");
+	const [marked, since = ""] = firstLine$1(file).trim().split(/\s+/);
+	if (marked !== card || !/^[0-9]+$/.test(since)) return false;
+	dw.out(`↩ Playground since ${hourMinute(Number(since) * 1e3)}: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n`);
+	works(() => remove(file));
+	return true;
+}
+/**
+* Whether a message already carried that reminder: the HUD then moves the mark to ask-playground-used
+* (`HUD.submitPrompt`). A Note or a Pause armed again on the card waits for the agent all the same (issue 185).
+*/
+var playgroundUsed = (dw, card) => firstLine$1(path.join(dw.paths.home, "ask-playground-used")).trim().split(/\s+/)[0] === card;
+// src/ask/wait.ts
+/** How often a wait looks for its answer. */
+var LOOK_MS = 50;
+/** A HUD that a new build replaces is back within seconds, with the card still open. One that stays away this long is gone. */
+var HUD_GONE_MS = 15e3;
+/** How long a message has to reach the session. The wait then ends without that word. */
+var DELIVERY_MS = 2e3;
+/** Looks for the card, one a second, that miss it before it counts as gone: a press takes it away for one call. */
+var LOST_LOOKS = 3;
+function looksOf(dw) {
+	let last = dw.now();
+	const looks = {
+		passed: 0,
+		next: async () => {
+			await dw.sleep(LOOK_MS);
+			const now = dw.now();
+			looks.passed += Math.min(Math.max(now - last, 0), 1e3);
+			last = now;
+		}
+	};
+	return looks;
+}
+/**
+* Waits for the answer to a card, does what follows it, and gives the status of the command: 0 for yes, 1 for no, 75 for no
+* answer yet, 76 for a message, 77 for a card that is gone, 3 for a HUD that is gone, 130 for Stop.
+*
+* However the call ends, its line of ask-waiter goes and its prepared step ends. Called by dw ask, dw wait-user and dw act.
+*/
+async function waitForAnswer(dw, wait) {
+	dw.onExit(async () => {
+		await wait.step?.running?.end();
+		await releaseWaiter(dw, wait.waiter, true);
+	});
+	tellBridge(dw, wait);
+	timingUserAway(dw);
+	return untilOver({
+		...wait,
+		dw,
+		looks: looksOf(dw)
+	});
+}
+/**
+* Does what follows an answer that is there already, and gives the status of the command; undefined while there is none.
+*
+* Called by `--wait`, before this process says that it waits: the Bridge then sees no wait begin.
+*/
+function answeredAlready(dw, card) {
+	return afterAnswer({
+		card,
+		waiter: void 0,
+		limit: void 0,
+		inbox: 0,
+		dw,
+		looks: looksOf(dw)
+	});
+}
+/**
+* Shows the Bridge that a wait began, in bridge/ask-started: a command that was refused must not end an Answer. Written also
+* for a reply that comes before the Bridge's next look.
+*/
+function tellBridge(dw, { waiter, limit }) {
+	if (dw.session === "" || waiter === void 0) return;
+	const file = path.join(dw.paths.bridge, "ask-started");
+	works(() => replaceFile(file, `${dw.session} ${waiter} ${limit === void 0 ? 1 : 0}`));
+}
+async function untilOver(waiting) {
+	const { dw, card, limit, step, looks } = waiting;
+	let { inbox } = waiting;
+	let hudSeen = 0;
+	let missed = 0;
+	let nextSecond = 1e3;
+	while (true) {
+		const look = step ? preparedStepStatus(dw, step.wait, true) : 0;
+		const atPress = (look === 75 || look === 76) && isFile(answerFile(dw, card.id)) ? look : void 0;
+		if (look === 130) return stopped(waiting);
+		if (look !== 0 && !atPress) return over(waiting, () => givesWay(dw, look));
+		const answered = await afterAnswer(waiting, atPress);
+		if (answered !== void 0) return answered;
+		if (stopOn(dw)) return stopped(waiting);
+		const size = inboxSize(dw);
+		if (size < inbox) inbox = size;
+		if (size > inbox && !step) return messageCame(waiting, inbox, size);
+		if (hudAlive(dw)) hudSeen = looks.passed;
+		else if (looks.passed - hudSeen >= HUD_GONE_MS) return lastLook(waiting, () => {
+			dw.err("❓ the HUD closed before an answer: ask in the chat instead\n");
+			return 3;
+		});
+		if (looks.passed >= nextSecond) {
+			nextSecond += 1e3;
+			await noteOwner(dw);
+			missed = askNames(dw, card.id) ? 0 : missed + 1;
+			if (limit === void 0 && missed >= LOST_LOOKS) return lastLook(waiting, () => cardIsGone(dw));
+		}
+		if (limit !== void 0 && looks.passed >= limit * 1e3) return noAnswer(waiting, limit);
+		await looks.next();
+	}
+}
+/** Does what follows the answer, and gives the status of the command; undefined while there is none. */
+async function afterAnswer(waiting, atPress) {
+	const { dw, card, step, onYes } = waiting;
+	const answer = takeAnswer(dw, card);
+	if (answer === void 0) return void 0;
+	if (answer === "no") {
+		sayNo(dw, card);
+		return over(waiting, () => 1);
+	}
+	const isReminded = sayYes(dw, card);
+	timingUserBack(dw);
+	await onYes?.(card.id);
+	if (!step) return 0;
+	const cameBack = isReminded || playgroundUsed(dw, card.id);
+	if (cameBack && step.step.kind !== "explain") {
+		dw.err("↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself.\n");
+		return 0;
+	}
+	const status = await runStep(dw, step, atPress);
+	if (status === 0 && cameBack) dw.out("↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now.\n");
+	return status;
+}
+/** Ends the wait: the time from here on is dw's. */
+function over({ dw }, say) {
+	timingUserBack(dw);
+	return say();
+}
+/**
+* Ends the wait without an answer. The line of ask-waiter goes first and the answer is looked for once more: a press that
+* came while the line was there is never lost.
+*/
+async function lastLook(waiting, say) {
+	await releaseWaiter(waiting.dw, waiting.waiter);
+	return await afterAnswer(waiting) ?? over(waiting, say);
+}
+/** Stop wins over the card, which goes. */
+function stopped(waiting) {
+	const { dw, card, step } = waiting;
+	if (!step || askNames(dw, card.id)) works(() => remove(path.join(dw.paths.home, "ask.json")));
+	return over(waiting, () => {
+		if (step) return givesWay(dw, 130);
+		dw.err(`${STOPPED}\n`);
+		return 130;
+	});
+}
+function cardIsGone(dw) {
+	dw.err("⏭ the card of this wait is gone (another dw go, dw end or a newer card took its place): do not wait for it again\n");
+	return 77;
+}
+/**
+* A message of the user ends the wait, so that the agent answers it right away; the card stays open.
+*
+* It waits until the Bridge has handed the message to the session, 2 s at most: the agent is told to read it.
+*/
+async function messageCame(waiting, before, size) {
+	const { dw, looks } = waiting;
+	const end = looks.passed + DELIVERY_MS;
+	let isDelivered = isMessageDelivered(dw, before, size);
+	while (!isDelivered && looks.passed < end) {
+		const answered = await afterAnswer(waiting);
+		if (answered !== void 0) return answered;
+		if (stopOn(dw)) return stopped(waiting);
+		await looks.next();
+		isDelivered = isMessageDelivered(dw, before, size);
+	}
+	return lastLook(waiting, () => {
+		sayMessage(waiting, isDelivered);
+		return 76;
+	});
+}
+/** Whether bridge/ack speaks of the message that made the inbox grow from BEFORE to SIZE, not of a later one alone. */
+function isMessageDelivered(dw, before, size) {
+	const { kind, offset, startOffset } = fieldsOf(readJson(path.join(dw.paths.bridge, "ack")));
+	if (kind !== "inbox" || typeof offset !== "number" || offset < size) return false;
+	return typeof startOffset !== "number" || startOffset <= before;
+}
+function sayMessage({ dw, card }, isDelivered) {
+	if (dw.call.actContext !== "") {
+		dw.err(isDelivered ? "✉️ the user sent a message from the HUD. Read and answer it first.\n" : "✉️ a HUD message was queued. Check whether it arrived in the session before continuing.\n");
+		dw.err(`The demonstration request ended. For a new one run ${ACT_FORM}\n`);
+		return;
+	}
+	const said = isDelivered ? "✉️ the user sent a message from the HUD while the question was open: read it and answer it first." : "✉️ a HUD message was queued while the question was open, but delivery was not confirmed within 2 s: check whether it arrived in the session (or inspect bridge/errors.txt).";
+	dw.err(`${said} The question stays on the HUD: run 'dw ${card.kind} --wait' afterwards to wait for it again\n`);
+}
+function noAnswer(waiting, limit) {
+	const { dw, card } = waiting;
+	return lastLook(waiting, () => {
+		dw.err(dw.call.actContext === "" ? `⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw ${card.kind} --wait' to keep waiting, or end the turn\n` : `⏳ no answer after ${limit}s. The demonstration request ended. For a new one run ${ACT_FORM}\n`);
+		return 75;
+	});
+}
+// src/ask/command.ts
+/** Seconds a wait lasts without --until-answered. */
+var LIMIT = {
+	ask: 90,
+	"wait-user": 100
+};
+function limitOf(dw, kind) {
+	const asked = dw.env["DW_ASK_WAIT"] ?? "";
+	return /^[0-9]+$/.test(asked) ? Number(asked) : LIMIT[kind];
+}
+/**
+* `dw ask "<question>"`: an approval that the user gives with one click on the HUD, 続ける or キャンセル.
+*
+* After a timeout (75) or a message (76) the card stays on the HUD, and `dw ask --wait` waits for it again.
+*/
+var ask = (dw, args) => askUser(dw, "ask", args);
+/**
+* `dw wait-user "<what to do>"`: the user does a step themselves, or reads (--read), and says on the HUD when they are done.
+*
+* With --then, 次へ runs the next Note, page or Pause without a new turn of the agent. With --until-answered the wait has no
+* limit of its own: for a background task, which wakes the agent only when it ends.
+*/
+var waitUser = (dw, args) => askUser(dw, "wait-user", args);
+async function askUser(dw, kind, args) {
+	const asked = cardArguments(args);
+	const step = asked.stepWords && await preparedStep(dw, kind, asked.stepWords);
+	checkPlace(kind, asked);
+	if (step) {
+		if (!asked.read && !asked.again) throw new Exit(2, "dw wait-user: --then needs a reading card. Fix: use --read before --then, or --wait for the card that is open.");
+		refuseStepOfAnother(dw);
+	}
+	checkReading(kind, asked);
+	const described = asked.again ? void 0 : describeCard(dw, kind, asked);
+	if (step && stopOn(dw)) return givesWay(dw, 130);
+	if (described?.card.text === "") die(`usage: dw ${kind} "<text>" | dw ${kind} --wait`);
+	const now = stateBefore(dw);
+	const limit = asked.untilAnswered ? void 0 : limitOf(dw, kind);
+	if (described) {
+		const waited = await openCard(dw, described.card, step);
+		hiddenNote(dw, "the question");
+		if (described.missingPlace !== void 0) noPlaceNote(dw, "this card", described.missingPlace);
+		return waitForAnswer(dw, {
+			...waited,
+			limit,
+			inbox: now.inbox,
+			step: armed(waited, now, step)
+		});
+	}
+	const card = await cardOnHud(dw, kind);
+	if (step && !card.read) throw new Exit(2, "dw wait-user: --then needs a reading card, and the card that is open is none. Fix: run the step after the answer yourself.");
+	const answered = step ? void 0 : await answeredAlready(dw, card);
+	if (answered !== void 0) return answered;
+	hiddenNote(dw, "the question");
+	const waited = await takeUpCard(dw, card, () => idOnHud(dw) === card.id, step);
+	return waitForAnswer(dw, {
+		...waited,
+		limit,
+		inbox: now.inbox,
+		step: armed(waited, now, step)
+	});
+}
+/**
+* Shows a Prompt card, waits for its answer and gives the exit status of the command that asked.
+*
+* With `dw.call.actContext` set it is the card of a demonstration: its request goes with the waiter. Called by dw act.
+*/
+async function askWith(dw, { onYes, ...answers }) {
+	const { inbox } = stateBefore(dw);
+	const icon = dw.env["DW_ASK_ICON"] || "❓";
+	const waited = await openCard(dw, {
+		read: false,
+		forPage: false,
+		buttons: [],
+		anchor: void 0,
+		code: "",
+		...answers,
+		kind: "ask",
+		icon
+	}, void 0);
+	hiddenNote(dw, "the question");
+	return waitForAnswer(dw, {
+		...waited,
+		limit: limitOf(dw, "ask"),
+		inbox,
+		onYes
+	});
+}
+/** Looks at the walkthrough right before a card goes out. Ends the command after Stop, and without a HUD. */
+function stateBefore(dw) {
+	if (stopOn(dw)) throw new Exit(130, STOPPED);
+	if (!hudAlive(dw)) throw new Exit(3, "❓ the HUD is not running: ask in the chat instead");
+	return {
+		inbox: inboxSize(dw),
+		generation: readBody(path.join(dw.paths.bridge, "watch.gen"))
+	};
+}
+function armed({ waiter = "" }, { inbox, generation }, step) {
+	return step && {
+		step,
+		wait: {
+			owner: waiter,
+			generation,
+			inbox
+		},
+		running: void 0
+	};
+}
+var idOnHud = (dw) => textOf(readObject(path.join(dw.paths.home, "ask.json"))?.["id"]);
+/**
+* The card that is open. Ends the command when there is none.
+*
+* The words on its answers, and whether it is a reading card, belong to it and not to this call. A press takes ask.json by
+* rename for the length of one call and puts back a card it did not answer: one that is not there now may be 50 ms later
+* (issue 71).
+*/
+async function cardOnHud(dw, kind) {
+	if (idOnHud(dw) === "") await dw.sleep(50);
+	const card = readObject(path.join(dw.paths.home, "ask.json")) ?? {};
+	const id = textOf(card["id"]);
+	if (id === "") die("no pending question to wait for");
+	const { ok, no, read } = card;
+	return {
+		id,
+		kind,
+		ok: labelOf(ok, "続ける"),
+		no: labelOf(no, "キャンセル"),
+		read: read === true
+	};
+}
+/** The label of an answer. A reading card has '' for the second one. */
+var labelOf = (value, usual) => typeof value === "string" ? value : usual;
 // src/hud/assets.ts
 /**
 * Puts in place what the HUD shows and plays besides its own code: the effects page, the Note's warm page, the page the
@@ -3595,6 +6092,185 @@ async function quitHud(dw, limitMs = 1500) {
 	if (!(pid === "" || !isAlive(pid) || await waitGone(dw, limitMs, Number(pid)))) works(() => process.kill(Number(pid)));
 	works(() => remove(quit));
 }
+// src/windows/desktop.ts
+/**
+* Runs agent-desktop in the session of the walkthrough, which is what draws the cursor overlay.
+*
+* Its standard output comes back; standard error reaches the agent unless OPTIONS say otherwise. Called for everything
+* that reads or moves another app.
+*/
+function desktop(dw, args, options = {}) {
+	const session = readBody(path.join(dw.paths.home, "ad_session"));
+	const env = session === "" ? options.env : {
+		...options.env,
+		AGENT_DESKTOP_SESSION: session
+	};
+	return dw.run(dw.tools.AGENT_DESKTOP_BIN, args, env ? {
+		...options,
+		env
+	} : options);
+}
+/**
+* Runs agent-desktop for LIMIT ms at most, and no longer than until the user presses Stop or types.
+*
+* Prints nothing and says nothing of the end: whether it did what it should is the caller's to look at, who gives way to
+* the user next. Called where agent-desktop goes on looking after its work is done (issue 244).
+*/
+async function desktopFor(dw, limitMs, args) {
+	await desktop(dw, args, {
+		stdout: "ignore",
+		stderr: "ignore",
+		limitMs,
+		stopWhen: () => stopOn(dw) || isFile(path.join(dw.paths.home, "typing"))
+	});
+}
+/** The value of agent-desktop's answer, undefined when it is no single JSON object. */
+function answerOf(stdout) {
+	try {
+		const value = JSON.parse(stdout);
+		return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+	} catch {
+		return;
+	}
+}
+// src/windows/list.ts
+/** A window this low is a panel or a strip, and none that `dw` can show. */
+var LOWEST = 100;
+/**
+* The windows of the Mac; undefined when agent-desktop gave no whole list. A call that fails can still have written a part.
+*
+* @param options.short - Take low windows too, as an exact look at one window needs.
+* @param options.evenFailed - Take what a call that failed did write: enough to learn the app of a window.
+* @param options.of - The window the caller asks about: while `dw act` places windows, that one's app alone is asked.
+*/
+async function listWindows(dw, options = {}) {
+	const app = options.of === void 0 ? void 0 : dw.call.appOfWindow.get(options.of);
+	const { status, stdout } = await desktop(dw, ["list-windows", ...app ? ["--app", app] : []], { stderr: "ignore" });
+	const answer = status === 0 || options.evenFailed ? answerOf(stdout) : void 0;
+	if (!answer || answer["ok"] === false && !options.evenFailed || !Array.isArray(answer["data"])) return void 0;
+	return answer["data"].filter((one) => typeof one === "object" && one !== null).filter((one) => options.short || heightOf(one) > LOWEST).map(windowOf$1);
+}
+/** The height alone: a window whose origin is missing is still one that can have the focus. */
+function heightOf(value) {
+	const bounds = "bounds" in value ? value.bounds : void 0;
+	const height = typeof bounds === "object" && bounds !== null && "height" in bounds ? bounds.height : 0;
+	return typeof height === "number" ? height : 0;
+}
+function windowOf$1(value) {
+	const { id, app_name: app, pid, title, is_focused: focused, visible, bounds } = value;
+	return {
+		id: String(id ?? ""),
+		app: String(app ?? ""),
+		pid: typeof pid === "number" ? pid : void 0,
+		title: typeof title === "string" ? title : "",
+		focused: typeof focused === "boolean" ? focused : void 0,
+		visible: typeof visible === "boolean" ? visible : void 0,
+		frame: frameOf(bounds)
+	};
+}
+var isNumber = (one) => typeof one === "number" && Number.isFinite(one);
+/** A rectangle out of agent-desktop's JSON; undefined unless it has four finite numbers. */
+function frameOf(value) {
+	if (typeof value !== "object" || value === null) return void 0;
+	const { x, y, width, height } = value;
+	return isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height) ? {
+		x,
+		y,
+		width,
+		height
+	} : void 0;
+}
+/** Whether a text names a window (`w-12`), and no app. */
+function isWindowId(target) {
+	return /^w-[0-9]+$/.test(target);
+}
+// src/act/arguments.ts
+var isOption = (word) => [
+	"--left",
+	"--right",
+	"--full",
+	"--as-is"
+].includes(word);
+/**
+* Reads the arguments of dw act. Ends the command for a call that names no screen.
+*
+* Why the screen is asked for: the user watches a video or reads mail until the card comes, so whatever the agent saw
+* before is gone, and a demonstration began over another app (issue 244). Called by `act` before a card is shown and
+* before an earlier demonstration ends.
+*/
+function actArguments(args) {
+	let text = "";
+	const named = /* @__PURE__ */ new Map();
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		if (isOption(word)) named.set(word, args[++at] || die(`dw act: ${word} needs a value. Usage: dw act "<what to show>" --left <w-ID> --right <w-ID>|explainer (one window: --full <w-ID>, nothing to arrange: --as-is "<reason>")`));
+		else if (word.startsWith("--")) die(`dw act: no such option: ${word}. Usage: ${ACT_FORM}, or dw act --end`);
+		else if (word === "" || text !== "") die(`dw act takes one text for the card. Usage: ${ACT_FORM}, or dw act --end`);
+		else text = word;
+	}
+	if (text === "") die(`usage: ${ACT_FORM}, or dw act --end`);
+	const arrangement = arrangementOf(named);
+	if (arrangement.kind === "halves" && arrangement.left === arrangement.right) die("dw act: --left and --right name the same window");
+	for (const id of windowsOf(arrangement)) if (!isWindowId(id)) die(`dw act: ${id} is no window id (dw windows lists them). Usage: ${ACT_FORM}`);
+	return {
+		text,
+		arrangement
+	};
+}
+function arrangementOf(named) {
+	const left = named.get("--left");
+	const right = named.get("--right");
+	const full = named.get("--full");
+	const reason = named.get("--as-is");
+	if (named.size === 0) die(`dw act: name the screen the demonstration starts from, no card was shown. Usage: ${ACT_FORM}`);
+	if (named.size === 1 && full !== void 0) return {
+		kind: "full",
+		window: full
+	};
+	if (named.size === 1 && reason !== void 0) return {
+		kind: "asIs",
+		reason
+	};
+	if (named.size !== 2 || left === void 0 || right === void 0) die(`dw act takes --left with --right, or --full, or --as-is. Usage: ${ACT_FORM}`);
+	const explainer = /^explainer(?::([1-9][0-9]))?$/.exec(right);
+	return explainer ? {
+		kind: "explainer",
+		left,
+		percent: Number(explainer[1] ?? 50)
+	} : {
+		kind: "halves",
+		left,
+		right
+	};
+}
+/** The windows that an arrangement names, the one that keeps the keyboard first. */
+function windowsOf(arrangement) {
+	return M(arrangement).with({ kind: "halves" }, ({ left, right }) => [left, right]).with({ kind: "explainer" }, ({ left }) => [left]).with({ kind: "full" }, ({ window }) => [window]).with({ kind: "asIs" }, () => []).exhaustive();
+}
+// src/compose.ts
+/**
+* Runs another command of `dw` as a part of this one and gives its status; what it prints goes where this one's goes.
+*
+* A command that is in TypeScript runs in this process, as a function call: this call's demonstration, gate and locks hold
+* for it. One that is still in bash runs as a program of its own. Called by the commands that are made of others: dw act
+* shows the Explainer, a Pause is a page and a Note.
+*
+* @param options.quiet - Its standard output goes nowhere. What it complains about still reaches the agent.
+*/
+async function runCommand(dw, name, args, options = {}) {
+	const command = COMMANDS[name];
+	if (command) {
+		const part = options.quiet ? {
+			...dw,
+			out: () => {}
+		} : dw;
+		return contained(() => command.run(part, args), dw.err);
+	}
+	const program = path.join(dw.paths.plugin, "scripts/dw");
+	const stdout = options.quiet ? "ignore" : "inherit";
+	const { status } = await dw.run(program, [name, ...args], { stdout });
+	return status;
+}
 // src/narration/status.ts
 /**
 * Writes the line of the Status bar. False, with the reason said, when it cannot.
@@ -3641,928 +6317,1300 @@ function keycast(dw, combo) {
 	const file = path.join(dw.paths.home, "keycast");
 	return writes(file, dw.err, () => appendFileSync(file, `${Math.floor(dw.now() / 1e3)}\t${combo}\n`));
 }
-// src/note/files.ts
-/** The files of the Note without --keep. */
-function plainNote(dw) {
-	const at = (name) => path.join(dw.paths.explain, name);
-	return {
-		json: at("note.json"),
-		page: at("note.html"),
-		shown: at("note-shown.json")
-	};
-}
-var keptFolder = (dw) => path.join(dw.paths.explain, "kept");
-/** The files of the kept Note ID. */
-function keptNote(dw, id) {
-	const at = (end) => path.join(keptFolder(dw), `${id}${end}`);
-	return {
-		json: at(".json"),
-		page: at(".html"),
-		shown: at("-shown.json")
-	};
-}
-/** What a Note's .json says; undefined when there is none. One that cannot be read counts as the oldest. */
-function noteEntry(file) {
-	if (!isFile(file)) return void 0;
-	const note = readObject(file) ?? {};
-	return {
-		file,
-		id: textOf(note["id"]),
-		title: textOf(note["title"]),
-		seq: typeof note["seq"] === "number" ? note["seq"] : 0,
-		code: textOf(note["code"]),
-		namesPlace: (note["anchor"] ?? null) !== null || note["noAnchor"] === true
-	};
-}
-/** The kept Notes, oldest first. */
-function keptNotes(dw) {
-	let names = [];
-	works(() => names = readdirSync(keptFolder(dw)));
-	return names.filter((name) => /^[^.].*\.json$/.test(name) && !name.endsWith("-shown.json")).toSorted().flatMap((name) => noteEntry(path.join(keptFolder(dw), name)) ?? []).toSorted((one, other) => one.seq - other.seq);
-}
-/** Every Note there is, kept or not. */
-function everyNote(dw) {
-	const plain = noteEntry(plainNote(dw).json);
-	return [...plain ? [plain] : [], ...keptNotes(dw)];
-}
-/** Whether the text is an id dw note made (<epoch>-<pid>-<random>). It becomes a part of a path: `../../settings` is none. */
-function isNoteId(id) {
-	return /^[0-9]+(?:-[0-9]+)+$/.test(id);
-}
-/** Removes the kept Note ID: its file, its page and the frame the HUD reported. False when there is no such Note. */
-function removeKept(dw, id) {
-	if (!isNoteId(id) || !isFile(keptNote(dw, id).json)) return false;
-	const { json, page, shown } = keptNote(dw, id);
-	remove(json, page, shown);
-	return true;
-}
-// src/note/shown.ts
-/** Languages of a fenced block that holds no code to run: a diagram, values, a recorded log, a command's output. */
-var NO_CODE = new Set("mermaid values record text txt plain plaintext output console log".split(" ").concat(""));
+// src/session/gate.ts
 /**
-* What the agent showed last, which is what a reading card that opens now is about: the file of the newest Note on screen
-* (.json), or the Markdown of the newest page (.md); undefined for neither.
+* Honors the HUD before a command acts: Stop ends it (130), a message that is being typed is waited for.
 *
-* It goes by what was shown last also when the user has gone back to an earlier page. Called once for a card, whose
-* buttons and light then never speak of two things, and by dw note.
+* The wait has a limit, so a tool call never hangs the session: 75 means "still typing". Called first by every command
+* that takes the keyboard or moves a window, and by dw gate.
 */
-function shownLast(dw) {
-	const plain = plainNote(dw).json;
-	const note = everyNote(dw).filter(({ file, id }) => id !== "" && isOnScreen(file, id)).toSorted((one, other) => one.seq - other.seq).at(-1)?.file;
-	const page = newestPage(dw);
-	if (note === void 0 || note === plain || page === void 0) return note ?? page;
-	return (writtenAt(note) ?? 0) > (writtenAt(page) ?? 0) ? note : page;
-}
-/** The HUD writes the frame of a Note on screen, and takes that file away when the user closes the Note. */
-function isOnScreen(file, id) {
-	return readObject(file.replace(/\.json$/, "-shown.json"))?.["id"] === id;
-}
-/** The Markdown of the Explainer's newest page. */
-function newestPage(dw) {
-	const folder = path.join(dw.paths.explain, "pages");
-	let names = [];
-	works(() => names = readdirSync(folder));
-	const newest = names.filter((name) => /^[0-9]+\.md$/.test(name)).toSorted((one, other) => Number.parseInt(one, 10) - Number.parseInt(other, 10)).at(-1);
-	return newest === void 0 ? void 0 : path.join(folder, newest);
+async function gate(dw) {
+	stopGate(dw);
+	const base = dw.env["DW_INBOX_BASE"];
+	dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw);
+	if (dw.call.demonstration !== "") return yieldToUser(dw);
+	const limit = Number(dw.env["DW_GATE_WAIT"] || 100);
+	let looks = 0;
+	while (userTypes(dw)) {
+		if (looks === 0) dw.err("✍️ the user is typing a message in the HUD: waiting\n");
+		await dw.sleep(200);
+		looks++;
+		if (stopOn(dw)) throw new Exit(130, STOPPED);
+		if (looks >= limit * 5) throw new Exit(75, `✍️ the user is still typing after ${limit}s: do nothing else; run 'dw gate' again to keep waiting`);
+	}
+	if (looks === 0) return;
+	dw.err("▶ resumed\n");
+	await dw.sleep(500);
+	yieldToUser(dw);
 }
 /**
-* Whether the Markdown, as the HUD shows it, holds code that can run: a code link, or a fenced block that names a language.
+* Gives way to the user in the middle of a command: typing in the HUD or a new message ends it (75), Stop too (130).
 *
-* A page of dw diff show has a block of its own, which counts. Called for the reading card's Playground (issue 238) and for
-* what a Note's file says of its text.
+* Why: `gate` asks once, before the command starts. An acting command then calls programs that take up to seconds, and
+* a user who starts to type meanwhile must not lose the focus. Called right before each such step.
 */
-function hasCode(markdownFile) {
-	const source = readText(markdownFile);
-	if (source === void 0) return false;
-	let open = "";
-	for (const raw of filterMarkdown(source, "hud").text.split("\n")) {
-		const line = raw.replace(/\r$/, "").replace(/^[ \t>]*(?:[-*+]|[0-9]+[.)])?[ \t>]*/, "");
-		if (open !== "") {
-			if (line.startsWith(open) && /^(?:`{3,}|~{3,})[ \t]*$/.test(line)) open = "";
+function yieldToUser(dw) {
+	stopGate(dw);
+	if (userTypes(dw)) throw new Exit(75, "✍️ the user has begun to type a message in the HUD, so this ends here: do nothing else; run 'dw gate' to wait for them, read their message (if they sent one), then run this command again");
+	if (dw.call.inboxAtGate !== void 0 && inboxSize(dw) > dw.call.inboxAtGate) throw new Exit(75, "✍️ the user sent a message in the HUD, so this ends here: read their message before you go on");
+	if (dw.call.demonstration === "") return;
+	if (!demonstrationShown(dw)) {
+		stopGate(dw);
+		throw new Exit(75, `dw: the demonstration ended. For a new one run ${ACT_FORM}`);
+	}
+	touchExisting(path.join(dw.paths.bridge, "demonstration"));
+}
+// src/windows/focus.ts
+/**
+* The window that has the focus when it is the target, a window id or an app's name; undefined when it is not.
+*
+* On the desktop the user sees: an app keeps its focused window when the user goes to an empty desktop, and a key would
+* then go where nobody looks. The list can miss a window while an app is busy, so it is asked twice. Called before every
+* key and click.
+*/
+async function focusedWindow(dw, target) {
+	for (let look = 0; look < 2; look++) {
+		const found = (await listWindows(dw, { of: target }))?.find(({ id, app, focused, visible }) => focused && visible !== false && (id === target || app === target));
+		if (found) return found;
+		await dw.sleep(300);
+	}
+}
+/** Whether the target has the focus (`focusedWindow`). */
+async function isFocused(dw, target) {
+	return await focusedWindow(dw, target) !== void 0;
+}
+/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has, '' without a list of windows. */
+async function focusedBrief(dw) {
+	const windows = await listWindows(dw);
+	if (!windows) return "";
+	const found = windows.find(({ focused }) => focused);
+	return `${found?.id ?? "none"} ${found?.app ?? ""}`;
+}
+/** Whether a window is open but not where the user looks: on another desktop, or in the Dock. */
+async function isOnAnotherDesktop(dw, id) {
+	return (await listWindows(dw, { of: id }))?.some((one) => one.id === id && one.visible === false) ?? false;
+}
+/** Clicks an app's icon in the Dock, as a person goes to an app on another desktop. False without such an icon. */
+async function clickDock(dw, app) {
+	const { stdout } = await desktop(dw, [
+		"snapshot",
+		"--surface",
+		"dock",
+		"-i",
+		"--compact"
+	], { stderr: "ignore" });
+	const ref = refNamed(answerOf(stdout), app);
+	if (ref === void 0) return false;
+	yieldToUser(dw);
+	return (await desktop(dw, [
+		"click",
+		ref,
+		"--timeout-ms",
+		"1000"
+	], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/** The reference of the first element of that name in a snapshot, wherever it lies in it. */
+function refNamed(value, name) {
+	if (typeof value !== "object" || value === null) return void 0;
+	if ("name" in value && value.name === name && "ref_id" in value && typeof value.ref_id === "string") return value.ref_id;
+	for (const part of Object.values(value)) {
+		const found = refNamed(part, name);
+		if (found !== void 0) return found;
+	}
+}
+/**
+* Brings the process of a window to the front with that window, chosen in the process's own Window menu, which goes to its
+* desktop and takes it out of the Dock too. False when the menu does not name it: no entry has its title, or two have.
+*
+* Why first: it takes a tenth of a second, and the Dock knows an app by its name alone, while the user's Chrome beside the
+* demonstration's is a second process of that name (issue 244).
+*
+* @param known - The window's entry of a list just read, which saves reading another.
+*/
+async function showWindow(dw, id, known) {
+	const program = await hudProgramThere(dw);
+	if (program === void 0 || !knowsMode(program, "--show-window")) return false;
+	const window = known ?? (await listWindows(dw))?.find((one) => one.id === id);
+	if (!window) return false;
+	yieldToUser(dw);
+	const args = [
+		"--show-window",
+		String(window.pid ?? "null"),
+		window.title
+	];
+	return (await dw.run(program, args, {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/**
+* Has agent-desktop raise a window and give it the focus, for 1.5 s at most. Whether it came is `isFocused`'s to say.
+*
+* It raises the window at once and then looks for the focus: at a Chrome window it did so for its full 5 s though the
+* window had it, and Stop had to wait (issue 244). `--headed`: it refuses to raise a window without it.
+*/
+async function focusById(dw, id) {
+	yieldToUser(dw);
+	await desktopFor(dw, 1500, [
+		"--headed",
+		"focus-window",
+		"--window-id",
+		id
+	]);
+}
+/**
+* Gives a window or an app the focus, also from another desktop, from behind a full-screen app and out of the Dock. Ends
+* the command when it does not come. The window keeps its frame.
+*
+* @param app - The app's name in the Dock; looked up when it is needed and left out.
+* @param known - The window's entry of a list just read.
+*/
+async function bringToFront(dw, target, app = "", known) {
+	const came = target.startsWith("w-") ? await windowToFront(dw, target, app, known) : await isFocused(dw, target) || await appToFront(dw, target);
+	const focused = came ? "" : await focusedBrief(dw);
+	yieldToUser(dw);
+	if (!came) die(`could not bring ${target} to the front (focused: ${focused})`);
+}
+async function windowToFront(dw, id, name, known) {
+	yieldToUser(dw);
+	if (await showWindow(dw, id, known) && await isFocused(dw, id)) return true;
+	yieldToUser(dw);
+	await focusById(dw, id);
+	if (await isFocused(dw, id)) return true;
+	const windows = name === "" ? await listWindows(dw, {
+		short: true,
+		evenFailed: true
+	}) : void 0;
+	const app = name || (windows?.find((one) => one.id === id)?.app ?? "");
+	if (app !== "") await clickDock(dw, app);
+	for (let look = 1; look <= 8; look++) {
+		await dw.sleep(400);
+		yieldToUser(dw);
+		await focusById(dw, id);
+		if (await isFocused(dw, id)) return true;
+		if (app !== "" && look % 2 === 0 && look < 8 && await isOnAnotherDesktop(dw, id)) await clickDock(dw, app);
+	}
+	return false;
+}
+async function appToFront(dw, app) {
+	if (!await clickDock(dw, app)) {
+		const quiet = {
+			stdout: "ignore",
+			stderr: "ignore"
+		};
+		yieldToUser(dw);
+		await desktop(dw, ["launch", app], quiet);
+		yieldToUser(dw);
+		await desktop(dw, [
+			"--headed",
+			"launch",
+			app,
+			"--activate",
+			"--timeout",
+			"1000"
+		], quiet);
+	}
+	for (let look = 0; look < 10; look++) {
+		await dw.sleep(400);
+		yieldToUser(dw);
+		if (await isFocused(dw, app)) return true;
+	}
+	return false;
+}
+/**
+* The window that has the focus, for a command that ends with `--in <w-ID|App>`; ends the command when the target has not
+* got it. Keys and coordinates go to whatever is focused, so the target is always named.
+*/
+async function requireFocus(dw, args) {
+	const [flag, target = ""] = args;
+	if (flag !== "--in" || target === "") die("missing --in <w-ID|App>: keys and coordinates go to whatever is focused, so name the target");
+	const window = await focusedWindow(dw, target);
+	if (window) return window;
+	const focused = await focusedBrief(dw);
+	yieldToUser(dw);
+	die(`refused: ${target} is not focused (focused: ${focused}). Run: dw front ${target}`);
+}
+// src/windows/place.ts
+/** Where windows begin without a Status bar over them: under the menu bar. */
+var UNDER_MENU_BAR = 33;
+/**
+* The layout of the HUD that runs; undefined when there is none, it is another HUD's or its numbers are odd.
+*
+* layout.json is never opened without a live HUD: the file of one that is gone says nothing.
+*/
+function layoutOf(dw) {
+	const pid = firstLine$1(path.join(dw.paths.home, "hud.pid"));
+	if (!/^[0-9]+$/.test(pid) || !isAlive(pid)) return void 0;
+	const text = readText(path.join(dw.paths.home, "layout.json")) ?? "";
+	const value = /"(?:top|bottom)"\s*:\s*-?[0-9]+[.eE]/.test(text) ? void 0 : answerOf(text);
+	if (value === void 0) return void 0;
+	const { top, bottom, primary, screen } = value;
+	if (String(value["pid"]) !== pid || typeof primary !== "boolean" || !isPoints(top)) return void 0;
+	if (!Array.isArray(screen)) return {
+		primary,
+		room: { top }
+	};
+	const [x, y, width, height] = screen;
+	if (screen.length !== 4 || typeof height !== "number" || top >= height) return void 0;
+	return {
+		primary,
+		room: x === 0 && y === 0 && isPoints(bottom) && bottom > top && bottom <= height && isSize(width) && isSize(height) ? {
+			top,
+			bottom,
+			width,
+			height
+		} : { top }
+	};
+}
+var isPoints = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1e5;
+var isSize = (value) => isPoints(value) && value > 0;
+/**
+* The room the HUD leaves on the primary display: under its Status bar while that is in Default Layout, else undefined.
+*
+* Why: in Default Layout the bar lies under the menu bar, where `dw` put the title bars of the windows (issue 14).
+*
+* @param displayHeight - The height of the display, when the caller has read it: a layout of another height does not count.
+*/
+function layoutRoom(dw, displayHeight) {
+	const layout = layoutOf(dw);
+	if (!layout?.primary) return void 0;
+	const { room } = layout;
+	if (displayHeight === void 0) return room;
+	if (room.top >= displayHeight) return void 0;
+	return room.height === void 0 || room.height === displayHeight ? room : { top: room.top };
+}
+/** Where a window begins that `dw` places: under the Status bar in Default Layout, else under the menu bar. */
+function topOf(room) {
+	return room?.top ?? UNDER_MENU_BAR;
+}
+/** Whether the bar is in Default Layout on another display than the primary one: dw stage then leaves it there. */
+function layoutIsOnOtherDisplay(dw) {
+	return layoutOf(dw)?.primary === false;
+}
+/** Whether the HUD has measured the room under its bar: windows are then placed exactly. */
+function isMeasured(room) {
+	return room?.bottom !== void 0 && room.width !== void 0 && room.height !== void 0;
+}
+/**
+* Moves a window to a frame and looks that it got there. Ends the command when it did not after three tries.
+*
+* It is made smaller before it moves: AppKit can refuse to shrink a window once a move put its lower edge behind the Dock.
+* The user can turn Default Layout off between any two calls, which ends the command. Called by `fitWindow`, dw layout,
+* dw stage, dw act and dw debug layout.
+*
+* @param room - The room that the frame was computed from; read again at each step.
+*/
+async function placeWindow(dw, id, frame, room, options = {}) {
+	const { match = "layout", command = "layout", fitBottom } = options;
+	const measured = isMeasured(room);
+	const fitHint = fitBottom === void 0 ? "" : ". Leave full screen or choose Layout > 解除（前の配置に戻す）, then retry.";
+	const moveHint = fitBottom === void 0 ? ` (on another desktop? run: dw front ${id})` : fitHint;
+	dw.call.placed.set(id, frame);
+	const noRoom = `no room for ${id} between the Status bar and the Dock${fitHint}`;
+	if (measured && frame.height <= 0) die(noRoom);
+	const checkLayout = () => {
+		if (measured && !sameRoom(layoutRoom(dw), room)) die(`Default Layout changed while placing ${id}`);
+	};
+	const size = [
+		"resize-window",
+		"--window-id",
+		id,
+		"--width",
+		String(frame.width),
+		"--height",
+		String(frame.height)
+	];
+	const quiet = {
+		stdout: "ignore",
+		stderr: "ignore"
+	};
+	const limit = fitBottom ?? frame.y + frame.height;
+	let { y } = frame;
+	let grows = false;
+	let seen;
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		checkLayout();
+		yieldToUser(dw);
+		if (measured) {
+			await desktop(dw, size, quiet);
+			let read = y;
+			if (fitBottom !== void 0 && frame.y > room.top) read = await upperEdge(dw, id, frame.y, fitBottom);
+			checkLayout();
+			yieldToUser(dw);
+			if (read === void 0) die(`cannot read the frame of ${id}`);
+			y = read;
+			if (y < room.top) die(noRoom);
+		}
+		if (!grows) {
+			if ((await desktop(dw, [
+				"move-window",
+				"--window-id",
+				id,
+				"--x",
+				String(frame.x),
+				"--y",
+				String(y)
+			], quiet)).status !== 0) die(`cannot move ${id}${moveHint}`);
+		}
+		if (!measured) {
+			yieldToUser(dw);
+			await desktop(dw, size, quiet);
+			if (match === "layout") return;
+		}
+		const found = (await listWindows(dw, {
+			short: true,
+			of: id
+		}))?.filter((one) => one.id === id && (!measured || one.visible === true)) ?? [];
+		seen = found.length === 1 && found[0].frame && isShown(found[0].frame) ? found[0].frame : void 0;
+		yieldToUser(dw);
+		if (seen && isPlaced(seen, {
+			...frame,
+			y
+		}, match, measured ? limit : void 0)) {
+			checkLayout();
+			return;
+		}
+		grows = attempt === 1 && fitBottom === void 0 && seen !== void 0 && Math.floor(seen.x) === frame.x && Math.floor(seen.y) === y;
+		if (!grows && attempt < 3) await dw.sleep(300);
+	}
+	if (!seen) die(`cannot read the frame of ${id}`);
+	throw new Exit(1, `${command}: ${id} is ${Math.floor(seen.width)}x${Math.floor(seen.height)} at ${Math.floor(seen.x)},${Math.floor(seen.y)}, not ${frame.width}x${frame.height} at ${frame.x},${y}: the app did not take that place and size${fitHint}`);
+}
+var isShown = (frame) => frame.width > 0 && frame.height > 0;
+/** Whether the room is still the one a frame was computed from. The user can move the bar at any time. */
+var sameRoom = (one, other) => one?.top === other.top && one.bottom === other.bottom && one.width === other.width && one.height === other.height;
+var near = (one, other, by) => Math.abs(one - other) <= by;
+function isPlaced(seen, want, match, limit) {
+	if (!near(seen.x, want.x, 2) || !near(seen.y, want.y, 2)) return false;
+	if (limit !== void 0 && (seen.y < want.y || seen.y + seen.height > limit)) return false;
+	return match === "layout" ? near(seen.width, want.width, 12) && seen.height >= want.height - 24 : near(seen.width, want.width, 2) && near(seen.height, want.height, 2);
+}
+/** Where a window that was made smaller has to begin to stay over the Dock, no lower than it was asked for. */
+async function upperEdge(dw, id, asked, bottom) {
+	const windows = (await listWindows(dw, {
+		short: true,
+		of: id
+	}))?.filter((one) => one.id === id) ?? [];
+	const [window] = windows;
+	if (windows.length !== 1 || window?.visible !== true || !window.frame || window.frame.height <= 0) return void 0;
+	return Math.min(asked, Math.floor(bottom - window.frame.height));
+}
+/**
+* Moves the one window that a demonstration shows out from under the Status bar and the Dock, and leaves any other alone.
+*
+* Without a measured layout, on another display, or in its room already, the window stays as it is. Called after a window
+* came to the front, by dw front, dw term, dw code and dw debug attach.
+*
+* @param target - A window id, or with `focused` an app's name too: then only its focused window counts.
+*/
+async function fitWindow(dw, target, which = "named") {
+	const room = layoutRoom(dw);
+	if (!isMeasured(room)) return;
+	const found = (await listWindows(dw, { short: true }))?.filter((one) => which === "focused" ? one.focused && (one.id === target || one.app === target) : one.id === target);
+	yieldToUser(dw);
+	const cannotRead = `cannot read the frame of ${target}`;
+	if (!found) die(cannotRead);
+	if (found.length !== 1) die(`cannot locate ${target} for Default Layout`);
+	const [window] = found;
+	if (window.visible === false) return;
+	const { id, frame, visible } = window;
+	if (visible !== true || !isWindowId(id) || !frame || frame.width < 1 || frame.height <= 0) die(cannotRead);
+	const middle = frame.x + frame.width / 2;
+	if (middle < 0 || middle >= room.width || frame.y < 0 || frame.y >= room.height || frame.y >= room.top && frame.y + frame.height <= room.bottom) return;
+	const y = Math.ceil(Math.max(frame.y, room.top));
+	const end = Math.floor(Math.min(frame.y + frame.height, room.bottom));
+	await placeWindow(dw, id, {
+		x: Math.floor(frame.x),
+		y,
+		width: Math.floor(frame.width),
+		height: end - y
+	}, room, { fitBottom: room.bottom });
+}
+/** The size of the primary display in points. Ends the command when agent-desktop does not say it. */
+async function primaryDisplay(dw) {
+	const { stdout } = await desktop(dw, ["list-displays"], { stderr: "ignore" });
+	const displays = answerOf(stdout)?.["data"];
+	const bounds = frameOf({
+		x: 0,
+		y: 0,
+		...(Array.isArray(displays) ? displays.find((one) => typeof one === "object" && one !== null && one.is_primary) : void 0)?.bounds
+	});
+	if (!bounds) die("could not read the display size");
+	return {
+		width: Math.floor(bounds.width),
+		height: Math.floor(bounds.height)
+	};
+}
+/**
+* Places windows side by side, each as wide as its share of the primary display. Gives that width in points.
+*
+* Called by dw layout and by dw act.
+*/
+async function tileWindows(dw, ids) {
+	const display = await primaryDisplay(dw);
+	const room = layoutRoom(dw, display.height);
+	const y = topOf(room);
+	yieldToUser(dw);
+	markAction(dw);
+	const width = Math.floor(display.width / ids.length);
+	const height = (room?.bottom ?? display.height) - y;
+	for (const [at, id] of ids.entries()) await placeWindow(dw, id, {
+		x: at * width,
+		y,
+		width,
+		height
+	}, room);
+	return width;
+}
+// src/windows/stage.ts
+/** The strip under the app's window that a Status bar out of Default Layout takes. */
+var BAR_STRIP = 68;
+/**
+* Arranges the screen for a walkthrough that explains as it goes: the app's window on the left, the Explainer on the
+* right, and nothing over anything.
+*
+* Out of Default Layout the Status bar goes into a strip under the app. In Default Layout on the primary display the two
+* start under it and reach down to the Dock, and it stays where it is (issue 14); in Default Layout on another display it
+* stays there (issue 22). The HUD moves the Explainer at its next look at place.json. Called by dw stage, and by dw act
+* with the Explainer on the right.
+*
+* @param percent - The Explainer's width in percent of the screen.
+*/
+async function placeStage(dw, window, percent) {
+	const { width, height } = await primaryDisplay(dw);
+	const room = layoutRoom(dw, height);
+	const top = topOf(room);
+	const elsewhere = room === void 0 && layoutIsOnOtherDisplay(dw);
+	const keepsBar = room !== void 0 || elsewhere;
+	const strip = keepsBar ? 0 : BAR_STRIP;
+	const dock = room?.bottom === void 0 ? await dockRoom(dw) : height - room.bottom;
+	const explainerWidth = Math.floor(width * percent / 100);
+	const appWidth = width - explainerWidth;
+	yieldToUser(dw);
+	markAction(dw);
+	const app = {
+		x: 0,
+		y: top,
+		width: appWidth,
+		height: height - top - strip - dock
+	};
+	await placeWindow(dw, window, app, room);
+	yieldToUser(dw);
+	const explainer = {
+		x: appWidth,
+		y: top,
+		width: explainerWidth,
+		height: height - top - dock
+	};
+	const request = {
+		...keepsBar ? {} : { bar: [
+			6,
+			dock + 4,
+			appWidth - 12
+		] },
+		explain: [
+			explainer.x,
+			dock,
+			explainer.width,
+			explainer.height
+		]
+	};
+	const file = path.join(dw.paths.home, "place.json");
+	const part = `${file}.part`;
+	if (!works(() => writeFileSync(part, `${JSON.stringify(request, null, 2)}\n`))) die("cannot prepare the Explainer placement");
+	if (isMeasured(room) && !sameRoom(layoutRoom(dw), room)) {
+		works(() => remove(part));
+		die(`Default Layout changed while placing ${window}`);
+	}
+	if (!works(() => renameSync(part, file))) die("cannot publish the Explainer placement");
+	return {
+		app,
+		explainer,
+		bar: elsewhere ? "status bar on another display" : `status bar under the ${room === void 0 ? "app" : "menu bar"}`
+	};
+}
+/**
+* The room, in points, that a Dock which stays on screen at the bottom takes: its tiles and 20 points. 0 for a Dock that
+* hides itself or stands at a side.
+*
+* Called where the HUD has not measured the Dock: by `placeStage` and by dw debug layout.
+*/
+async function dockRoom(dw) {
+	const setting = async (name) => {
+		const { status, stdout } = await dw.run("defaults", [
+			"read",
+			"com.apple.dock",
+			name
+		], { stderr: "ignore" });
+		return status === 0 ? stdout.trim() : void 0;
+	};
+	if (await setting("autohide") === "1") return 0;
+	if ((await setting("orientation") ?? "bottom") !== "bottom") return 0;
+	const tiles = await setting("tilesize") ?? "";
+	return (/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/.test(tiles) ? Math.round(Number(tiles)) : 64) + 20;
+}
+// src/act/seen.ts
+/**
+* Looks at the windows that dw act placed: whether each stands in its place, in sight, with nothing of another app over it.
+*
+* What floats of the HUD (its bar, the Mirror, a Note) is the user's and counts for nothing. A dialog of the window's own
+* app, or a window that floats above every other one (a video in a small window), is a note. Undefined when the HUD's
+* program gives no answer. Called by `arrangeScreen`.
+*/
+async function screenSeen(dw, program, placed) {
+	const hud = readWord(path.join(dw.paths.home, "hud.pid"));
+	const targets = placed.map(({ id, frame: { x, y, width, height } }) => id === "explainer" ? `${hud}:${x},${y},${width},${height}` : id);
+	const { status, stdout } = await dw.run(program, ["--windows-over", ...targets]);
+	if (status !== 0) return void 0;
+	const answers = stdout.split("\n").filter((line) => line.trim() !== "").map(answerOf);
+	const seen = {
+		wrong: [],
+		misplaced: false,
+		covered: false,
+		notes: []
+	};
+	for (const [at, asked] of placed.entries()) {
+		const answer = answers[at];
+		if (!answer) return void 0;
+		judge(asked, onScreen$1(answer), Number(hud), seen);
+	}
+	return seen;
+}
+var ordinary = ({ layer }) => layer === 0;
+/** Adds to SEEN what is wrong with one window, and the notes about it. */
+function judge({ id, frame }, window, hud, seen) {
+	const name = id === "explainer" ? "the Explainer" : id;
+	if (!window) {
+		seen.wrong.push(`${name} did not come to its place on this desktop`);
+		seen.covered = true;
+		return;
+	}
+	const ofItsApp = ({ pid }) => pid === window.pid;
+	let dialogs = 0;
+	for (const one of window.over) if (ofItsApp(one) && ordinary(one)) dialogs += one.share;
+	const isDialog = (one) => ofItsApp(one) && dialogs < 50;
+	const nameOf = (one) => one.pid === hud ? "the Explainer" : `${one.app} ${one.id}`;
+	const over = window.over.filter((one) => one.pid !== hud || ordinary(one));
+	const inTheWay = over.filter((one) => ordinary(one) && !isDialog(one)).map(nameOf);
+	if (over.some(ordinary)) seen.covered = true;
+	if (!stands(window.frame, frame)) {
+		seen.misplaced = true;
+		seen.wrong.push(`${name} is ${inWords$1(floored(window.frame))}, not ${inWords$1(frame)}: the app did not take that place and size`);
+	} else if (inTheWay.length > 0) seen.wrong.push(`${inTheWay.join(", ")} lies over ${name}`);
+	for (const one of over) if (isDialog(one) && one.share >= 5 || one.layer > 0) seen.notes.push(`note: ${nameOf(one)} lies over ${one.share}% of ${name} and stays there`);
+}
+var stands = (seen, asked) => Math.abs(seen.x - asked.x) <= 2 && Math.abs(seen.y - asked.y) <= 2 && Math.abs(seen.width - asked.width) <= 12 && Math.abs(seen.height - asked.height) <= 24;
+var inWords$1 = ({ x, y, width, height }) => `${width}x${height} at ${x},${y}`;
+var floored = ({ x, y, width, height }) => ({
+	x: Math.floor(x),
+	y: Math.floor(y),
+	width: Math.floor(width),
+	height: Math.floor(height)
+});
+function onScreen$1(answer) {
+	const { onScreen: isShown, pid, over } = answer;
+	const frame = frameOf(answer);
+	if (isShown !== true || !frame) return void 0;
+	return {
+		pid: Number(pid),
+		frame,
+		over: Array.isArray(over) ? over.map(coverOf).filter((one) => one !== void 0) : []
+	};
+}
+function coverOf(value) {
+	if (typeof value !== "object" || value === null) return void 0;
+	const { id, app, pid, layer, share } = value;
+	return {
+		id: String(id),
+		app: String(app),
+		pid: Number(pid),
+		layer: Number(layer),
+		share: Number(share)
+	};
+}
+// src/act/titles.ts
+/** A title from before that says nothing about the page: empty, or a word for loading. */
+var LOADING = /^(?:loading|untitled|読み込み中|無題)?[.…]*$/u;
+/** The address of a page, which its title takes the place of once the page has loaded. */
+var ADDRESS = /^(?:[a-z]+:\/\/\S+|(?:localhost|[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+)(?::[0-9]+)?\/\S*|(?:localhost|[0-9]+(?:\.[0-9]+){3})(?::[0-9]+)?)$/iu;
+/**
+* One line for each window that shows something else than when the card came: the user looked at another tab or file in
+* it, and the agent's first action would go there (issue 244).
+*
+* What a title changes by itself does not count (`plain`), and a title from before that was an address or a word for
+* loading says nothing about the page. Called by `arrangeScreen` once the screen is as asked.
+*/
+function changedTitles(before, now) {
+	const lines = [];
+	for (const [at, was] of before.entries()) {
+		const is = now[at];
+		const old = plain(was);
+		if (!is || LOADING.test(old) || ADDRESS.test(was.title) || old === plain(is)) continue;
+		const line = `note: ${was.id} shows something else than when the card came: 「${was.title}」 → 「${is.title}」. Bring it back before the first action`;
+		lines.push(line.replace(/[\n\r]+/g, " "));
+	}
+	return lines;
+}
+var upTo = (text, end) => text.split(end, 1)[0];
+/**
+* A title without what it changes by itself: a count of unread messages, Terminal's program and size, a mark in front
+* (unsaved, a spinner), TextEdit's Edited, the app's name at the end.
+*/
+function plain({ app, title }) {
+	let text = upTo(upTo(upTo(title, ` - ${app}`), ` — ${app}`), " — Edited");
+	if (app === "Terminal") text = upTo(text, " — ");
+	return text.replace(/(^|\s)\([0-9][0-9,.]*\+?\)(?=\s|$)/gu, "$1").replace(/[0-9]+ ?[×✕] ?[0-9]+/gu, "").replace(/[0-9]+\+? (?:new|unread) (?:item|message|notification)s?|(?:新着|未読) ?[0-9]+ ?件/giu, "").replace(/^(?:[^\p{L}\p{N}]+\s+|[•●*✱]+)/u, "").replace(/(?:^|\s)[-–—|·•●*!✱]+(?=\s|$)/gu, " ").replace(/\s+/gu, " ").replace(/[A-Z]/g, (letter) => letter.toLowerCase()).replace(/^ /, "").replace(/ $/, "");
+}
+// src/act/windows.ts
+/**
+* The windows with these ids as they are now, in their order. Ends the command when one is closed, or without a list.
+*
+* Asked twice: while an app is busy the list can fail or leave its windows out. Called by `act` before the card and by
+* `arrangeScreen` after the press.
+*
+* @param consequence - What does not happen for it, for the message: `no card was shown`.
+*/
+async function openWindows(dw, ids, consequence) {
+	let found = await lookFor(dw, ids);
+	if (!found || found.gone.length > 0) {
+		await dw.sleep(300);
+		found = await lookFor(dw, ids);
+	}
+	if (!found) die(`dw act: agent-desktop gave no list of the windows: ${consequence}`);
+	if (found.gone.length > 0) die(`dw act: ${found.gone.join(", ")} is not open (dw windows lists the windows): ${consequence}`);
+	return found.windows;
+}
+async function lookFor(dw, ids) {
+	const all = await listWindows(dw);
+	if (!all) return void 0;
+	const windows = [];
+	const gone = [];
+	for (const id of ids) {
+		const [window, ...others] = all.filter((one) => one.id === id);
+		if (window && others.length === 0) windows.push(window);
+		else gone.push(id);
+	}
+	return {
+		windows,
+		gone
+	};
+}
+/**
+* The HUD's program for the windowless modes of dw act. Ends the command when it has none.
+*
+* One built before them would take the flag for no state folder and start a second HUD: /reload-plugins brings a new `dw`
+* and leaves the program until dw go. Called before the card and before the first window moves.
+*/
+async function actProgram(dw, consequence) {
+	const program = await hudProgramThere(dw);
+	if (program === void 0 || !knowsMode(program, "--windows-over")) die(`dw act: the HUD's program is older than this dw: ${consequence}. Run dw go`);
+	return program;
+}
+// src/act/arrange.ts
+/** How often the screen is looked over before dw act gives up. */
+var LOOKS$1 = 8;
+/**
+* Arranges the screen that dw act named, once the HUD shows the demonstration, then writes demonstration-ready: only then
+* does another command act.
+*
+* A screen that does not come ends the demonstration, and what refused it has said why. Stop (130), typing (75) and a
+* refusal (1) end it alike and are the status of the command. Called by the waiter of the card after `beginDemonstration`.
+*/
+async function readyDemonstration(dw, screen) {
+	const { arrangement } = screen;
+	dw.call.inboxAtGate = Number(dw.call.actContext.slice(dw.call.actContext.lastIndexOf("/") + 1));
+	const status = await contained(async () => {
+		if (arrangement.kind === "asIs") dw.out(`demonstration started, the screen as it is (${arrangement.reason}). Run dw act --end after the last action\n`);
+		else await arrangeScreen(dw, arrangement, screen.before);
+		yieldToUser(dw);
+		const file = path.join(dw.paths.bridge, "demonstration-ready");
+		if (!works(() => writeFileSync(file, `${dw.call.demonstration}\n`))) die(`cannot write ${file}`);
+		return 0;
+	}, dw.err);
+	if (status === 0) return;
+	if (bridgeWord(dw, "demonstration") === dw.call.demonstration) await endDemonstration(dw);
+	if (status === 1) dw.err(`The demonstration ended before the first action. Correct what the line above names, then ask again: ${ACT_FORM}\n`);
+	throw new Exit(status);
+}
+/**
+* Brings the windows to the front, places them, and looks that the user sees them: the whole of each, and nothing of
+* another app over it. Prints what the agent needs for its first action; ends the command when the screen does not come.
+*
+* The windows come first and are placed then, as a window of another desktop takes no frame.
+*/
+async function arrangeScreen(dw, arrangement, before) {
+	const ids = windowsOf(arrangement);
+	const nothingMoved = "nothing was moved";
+	yieldToUser(dw);
+	const windows = await openWindows(dw, ids, nothingMoved);
+	const program = await actProgram(dw, nothingMoved);
+	markAction(dw);
+	dw.call.appOfWindow = new Map(windows.map(({ id, app }) => [id, app]));
+	try {
+		const [left, right] = windows;
+		if (!left) return;
+		await bringWindows(dw, program, left, right);
+		const { seen, now } = await untilSeen(dw, program, arrangement, left, right);
+		dw.out(`demonstration started: ${inWords(arrangement)} in front, nothing of another app over it. Run dw act --end after the last action\n`);
+		for (const note of seen.notes) dw.out(`${note}\n`);
+		let changed = changedTitles(before, now);
+		if (changed.length > 0) {
+			await dw.sleep(500);
+			changed = changedTitles(before, await openWindows(dw, ids, NOT_WITHOUT_IT));
+		}
+		for (const line of changed) dw.out(`${line}\n`);
+	} finally {
+		dw.call.appOfWindow = /* @__PURE__ */ new Map();
+	}
+}
+var NOT_WITHOUT_IT = "the demonstration does not start without it";
+function inWords(arrangement) {
+	return M(arrangement).with({ kind: "halves" }, ({ left, right }) => `${left} on the left, ${right} on the right,`).with({ kind: "explainer" }, ({ left }) => `${left} on the left, the Explainer on the right,`).with({ kind: "full" }, ({ window }) => `${window} alone,`).exhaustive();
+}
+/** Brings the windows onto this desktop, out of full screen, the left one last: it keeps the keyboard. */
+async function bringWindows(dw, program, left, right) {
+	for (const window of right ? [right, left] : [left]) {
+		await bringToFront(dw, window.id, "", window);
+		const args = [
+			"--leave-full-screen",
+			window.id,
+			String(window.pid ?? "null")
+		];
+		if ((await dw.run(program, args, { stdout: "ignore" })).status !== 0) die(`${window.id} stays in full screen`);
+	}
+	if (!right) return;
+	await raiseRight(dw, program, right, left);
+	if (await isOnAnotherDesktop(dw, right.id)) die(`${right.id} is on another desktop than ${left.id}: the two cannot stand side by side. Open both on one desktop, or show one with --full`);
+}
+/**
+* Puts the right window over every other one but the left one, which keeps the keyboard.
+*
+* Bringing the left one's app to the front brought all of its windows, and one of them may lie over the right one.
+* Whether it helped is `screenSeen`'s to say.
+*/
+async function raiseRight(dw, program, right, left) {
+	yieldToUser(dw);
+	const args = [
+		"--raise-window",
+		right.id,
+		String(right.pid ?? "null"),
+		right.title
+	];
+	await dw.run(program, args, {
+		stdout: "ignore",
+		stderr: "ignore"
+	});
+	if (right.pid === left.pid) await focusLeft(dw, left);
+}
+async function focusLeft(dw, left) {
+	if (!await showWindow(dw, left.id, left)) await focusById(dw, left.id);
+}
+/** Places the windows and looks the screen over until it is as asked. Ends the command, with what is wrong, when not. */
+async function untilSeen(dw, program, arrangement, left, right) {
+	let placed = [];
+	let seen;
+	let lost = [];
+	for (let look = 0; look < LOOKS$1; look++) {
+		if (look === 0 || look <= 2 && seen?.misplaced) placed = await place(dw, arrangement);
+		yieldToUser(dw);
+		lost = [];
+		seen = await screenSeen(dw, program, placed);
+		if (!seen) die("the HUD's program could not say what lies over the windows");
+		if (seen.wrong.length === 0 && !(look === 0 && seen.covered)) {
+			const now = await openWindows(dw, windowsOf(arrangement), NOT_WITHOUT_IT);
+			lost = lostSince(now);
+			if (lost.length === 0) {
+				yieldToUser(dw);
+				return {
+					seen,
+					now
+				};
+			}
+		}
+		if (lost.length > 0 || seen.covered) {
+			yieldToUser(dw);
+			await focusLeft(dw, left);
+			if (right) await raiseRight(dw, program, right, left);
+			if (arrangement.kind === "explainer") await runCommand(dw, "explain", ["--show"], { quiet: true });
+		}
+		await dw.sleep(250);
+	}
+	yieldToUser(dw);
+	die((seen && seen.wrong.length > 0 ? seen.wrong : lost).join("; "));
+}
+/** What went wrong after the windows stood: one that went out of view, or the left one without the keyboard. */
+function lostSince(now) {
+	const lost = now.filter(({ visible }) => !visible).map(({ id }) => `${id} went out of view`);
+	const [left] = now;
+	return left && !left.focused ? [...lost, `${left.id} did not keep the keyboard`] : lost;
+}
+/** Gives the windows their places. Gives back the frames they were asked to take. */
+async function place(dw, arrangement) {
+	if (arrangement.kind === "explainer") {
+		const { left, percent } = arrangement;
+		yieldToUser(dw);
+		const { app, explainer } = await placeStage(dw, left, percent);
+		if (await runCommand(dw, "explain", ["--show"], { quiet: true }) !== 0) die("the Explainer could not be asked to the front");
+		return [{
+			id: left,
+			frame: app
+		}, {
+			id: "explainer",
+			frame: explainer
+		}];
+	}
+	const ids = windowsOf(arrangement);
+	await tileWindows(dw, ids);
+	return ids.map((id) => ({
+		id,
+		frame: dw.call.placed.get(id)
+	}));
+}
+// src/act/command.ts
+var NO_CARD = "no card was shown";
+/**
+* `dw act "<what to show>" …`: asks the user for the Mac on a card, and arranges the screen once they said yes. `dw act
+* --end` gives the Mac back.
+*
+* Asked before every demonstration: a pointer that rests does not say that the app in front is free. What can never come
+* is said before a card is shown, and before an earlier demonstration ends (issue 244).
+*/
+async function act(dw, args) {
+	if (args.length === 1 && args[0] === "--end") return actEnd(dw);
+	const { text, arrangement } = actArguments(args);
+	stopGate(dw);
+	const isMine = isFile(path.join(dw.paths.bridge, "owner")) && ownerOfAnother(dw) === void 0;
+	if (!hudAlive(dw) && isMine) {
+		if (!await ensureHud(dw)) return 3;
+		stopGate(dw);
+	}
+	const context = demonstrationContext(dw);
+	if (context === void 0) die("dw act needs a running HUD in the current walkthrough. Run dw go first, then check the current turn");
+	dw.call.actContext = context;
+	const screen = await screenBefore(dw, arrangement);
+	await endDemonstration(dw);
+	return askWith(dw, {
+		ok: "実演を始める",
+		no: "今はしない",
+		text: `実演中は Mac を操作します。${text}`,
+		onYes: async (card) => {
+			await beginDemonstration(dw, card);
+			await readyDemonstration(dw, screen);
+		}
+	});
+}
+/** Looks, before a card is shown, that the screen can come: the program's modes, the windows, a page to show. */
+async function screenBefore(dw, arrangement) {
+	if (arrangement.kind === "asIs") return {
+		arrangement,
+		before: []
+	};
+	await actProgram(dw, NO_CARD);
+	const before = await openWindows(dw, windowsOf(arrangement), NO_CARD);
+	if (arrangement.kind === "explainer" && !hasPage(dw)) die(`dw act: the Explainer has no page to show on the right, ${NO_CARD}. Run dw explain <file.md> first`);
+	return {
+		arrangement,
+		before
+	};
+}
+function hasPage(dw) {
+	const index = readJson(path.join(dw.paths.explain, "index.json"));
+	if (typeof index !== "object" || index === null || !("current" in index)) return false;
+	return typeof index.current === "number" && index.current > 0;
+}
+/** Ends the demonstration, and waits up to 3 s until the HUD has taken its sign off the screen. */
+async function actEnd(dw) {
+	await endDemonstration(dw);
+	for (let look = 0; look < 30; look++) {
+		if (!isThere(path.join(dw.paths.bridge, "demonstration-shown")) || !hudAlive(dw)) {
+			dw.out("demonstration ended\n");
+			return 0;
+		}
+		await dw.sleep(100);
+	}
+	die("the demonstration ended but the HUD has not confirmed it");
+}
+// src/diff/store.ts
+/** The path of the running walkthrough's diff.json. Ends the command when none is being recorded. */
+function diffFile(dw) {
+	const record = recordDir(dw);
+	if (record === void 0) throw new Exit(1, "dw diff: no walkthrough is being recorded: start one with dw go <name>");
+	return path.join(record, "diff.json");
+}
+/** The lock that guards the count of files shown. */
+var diffLock = (dw) => path.join(dw.paths.home, ".diff-lock");
+/** Reads a diff.json; undefined when it is none that dw wrote. */
+function readDiff(file) {
+	const value = readObject(file);
+	const pr = objectOf(value?.["pr"]);
+	if (!value || !pr) return void 0;
+	const { files, excluded, steps, shown, pace } = value;
+	const { url, owner, repo, number, title, head } = pr;
+	if (typeof url !== "string" || typeof owner !== "string" || typeof repo !== "string") return void 0;
+	if (typeof number !== "number" || typeof head !== "string" || typeof pace !== "number") return void 0;
+	const read = {
+		files: listOf(files, diffFileOf),
+		excluded: listOf(excluded, stringOf),
+		steps: listOf(steps, actionOf),
+		shown: listOf(shown, stringOf)
+	};
+	if (!read.files || !read.excluded || !read.steps || !read.shown) return void 0;
+	return {
+		version: 1,
+		pr: {
+			url,
+			owner,
+			repo,
+			number,
+			title: typeof title === "string" ? title : null,
+			head
+		},
+		pace,
+		files: read.files,
+		excluded: read.excluded,
+		steps: read.steps,
+		shown: read.shown
+	};
+}
+/** A list whose every entry READ knows; undefined otherwise. Called for diff.json and for GitHub's answers. */
+function listOf(value, read) {
+	if (!Array.isArray(value)) return void 0;
+	const entries = value.map(read);
+	return entries.every((entry) => entry !== void 0) ? entries : void 0;
+}
+var stringOf = (value) => typeof value === "string" ? value : void 0;
+function diffFileOf(value) {
+	const { path: name, status, previous, additions, deletions, patch } = objectOf(value) ?? {};
+	if (typeof name !== "string" || typeof status !== "string") return void 0;
+	return {
+		path: name,
+		status,
+		previous: stringOf(previous) ?? null,
+		additions: typeof additions === "number" ? additions : 0,
+		deletions: typeof deletions === "number" ? deletions : 0,
+		patch: stringOf(patch) ?? null
+	};
+}
+function actionOf(value) {
+	const { title, spec, files } = objectOf(value) ?? {};
+	const read = listOf(files, actionFileOf);
+	return typeof title === "string" && typeof spec === "string" && read ? {
+		title,
+		spec,
+		files: read
+	} : void 0;
+}
+function actionFileOf(value) {
+	const { path: name, role, at } = objectOf(value) ?? {};
+	if (typeof name !== "string" || typeof role !== "string") return void 0;
+	return {
+		path: name,
+		role,
+		...typeof at === "string" ? { at } : {}
+	};
+}
+/** `20/54 files`: how many of the pull request's files were shown. */
+function shownCount({ shown, files }) {
+	return `${shown.length}/${files.length} files`;
+}
+/** Whether a text is a pace a page can take: 0.5 to 30 seconds. */
+function isPace(text) {
+	return /^[0-9]+(?:\.[0-9]+)?$/.test(text) && Number(text) >= .5 && Number(text) <= 30;
+}
+// src/diff/github.ts
+/** The seconds one read of GitHub may take: a page of 100 files with their diffs is up to a megabyte. */
+var READ_S = 60;
+var NOTHING$2 = "nothing changed";
+/**
+* Reads a pull request and every file of its Diff, as the account that gh uses. Ends the command, with nothing changed, when
+* a part of it cannot be read whole.
+*/
+async function readPullRequest(dw, pr) {
+	const at = `repos/${pr.owner}/${pr.repo}/pulls/${pr.number}`;
+	const before = await readApi(dw, at);
+	const pages = await readApi(dw, "--paginate", "--slurp", `${at}/files?per_page=100`);
+	const head = commitOf(before, "head");
+	const count = objectOf(before)?.["changed_files"];
+	const files = listOf(Array.isArray(pages) ? pages.flat() : void 0, fileOf$1);
+	if (head === void 0 || typeof count !== "number" || !files) die(`dw diff open: GitHub's answer is not a pull request's: ${NOTHING$2}`);
+	const after = await readApi(dw, at);
+	if (head !== commitOf(after, "head") || commitOf(before, "base") !== commitOf(after, "base")) die(`dw diff open: the pull request changed while it was read: run the command again: ${NOTHING$2}`);
+	if (files.length !== count) die(`dw diff open: GitHub listed ${files.length} of the ${count} changed files: run the command again (a pull request of more than 3,000 files cannot be shown): ${NOTHING$2}`);
+	const title = objectOf(before)?.["title"];
+	return {
+		title: typeof title === "string" ? title : null,
+		head,
+		files
+	};
+}
+var commitOf = (pr, side) => {
+	const sha = objectOf(objectOf(pr)?.[side])?.["sha"];
+	return typeof sha === "string" ? sha : void 0;
+};
+function fileOf$1(value) {
+	const { filename, status, previous_filename: previous, additions, deletions, patch } = objectOf(value) ?? {};
+	if (typeof filename !== "string" || typeof status !== "string") return void 0;
+	if (typeof additions !== "number" || typeof deletions !== "number") return void 0;
+	return {
+		path: filename,
+		status,
+		previous: typeof previous === "string" ? previous : null,
+		additions,
+		deletions,
+		patch: typeof patch === "string" ? patch : null
+	};
+}
+var refuse = (why) => {
+	throw new Exit(1, `dw diff open: ${why}: ${NOTHING$2}`);
+};
+/** One GET of GitHub's API. Undefined for an answer that is no JSON; ends the command when gh fails. */
+async function readApi(dw, ...args) {
+	const gh = dw.tools.GH_BIN;
+	const { status, stdout, stderr, ended } = await dw.run(gh, ["api", ...args], {
+		env: {
+			GH_PROMPT_DISABLED: "1",
+			GH_NO_UPDATE_NOTIFIER: "1",
+			GH_HOST: "github.com"
+		},
+		stderr: "pipe",
+		limitMs: READ_S * 1e3
+	});
+	if (ended) refuse(`GitHub did not answer within ${READ_S} s`);
+	if (status === 126 || status === 127) refuse(`${gh} is missing or cannot run (GH_BIN in scripts/tools)`);
+	if (status !== 0) refuse(stderr.includes("HTTP 404") ? "GitHub answered 404: there is no such pull request, or the account gh uses cannot read the repository (gh auth status)" : "gh could not read the pull request: check gh auth status and the network");
+	try {
+		return JSON.parse(stdout);
+	} catch {
+		return;
+	}
+}
+// src/diff/glob.ts
+/**
+* Whether a path matches a glob of --exclude, as a shell matches one: `*` stands for any text, `/` too, `?` for one
+* character, `[a-z]` and `[!a-z]` for one of a set, and a backslash takes the next character as it is.
+*
+* Two stars and a slash at the start also stand for no folder at all. Called by dw diff open for each file of the pull
+* request.
+*/
+function matchesGlob(file, glob) {
+	if (globPattern(glob).test(file)) return true;
+	return glob.startsWith("**/") && globPattern(glob.slice(3)).test(file);
+}
+var literal = (text) => text.replace(/[\\^$.*+?()[\]{}|/-]/g, String.raw`\$&`);
+function globPattern(glob) {
+	const pattern = glob.replace(/\\([^])|\*+|\?|\[([!^]?)(\]?[^\]]*)\]|([^])/g, (part, escaped, not, set) => {
+		if (escaped !== void 0) return literal(escaped);
+		if (part.startsWith("*")) return "[^]*";
+		if (part === "?") return "[^]";
+		if (set !== void 0) return `[${not ? "^" : ""}${set.replace(/[\\\][^]/g, String.raw`\$&`)}]`;
+		return literal(part);
+	});
+	try {
+		return new RegExp(`^${pattern}$`);
+	} catch {
+		return /(?!)/;
+	}
+}
+// src/diff/map.ts
+var isText = (value) => typeof value === "string" && /\S/.test(value);
+/** A path and a title stand in lists of lines. The other texts may hold a tab or a line break. */
+var isLine = (value) => isText(value) && !/\p{Cc}/u.test(value);
+/** Reads the file of actions that the agent wrote. Every mistake is named with its place, so that one round corrects all. */
+function readActions(text) {
+	const values = jsonValues(text);
+	if (!values) return { problems: ["not JSON"] };
+	if (values.length !== 1) return { problems: [`one JSON object, not ${values.length}`] };
+	const steps = objectOf(values[0])?.["steps"];
+	if (!Array.isArray(steps) || steps.length === 0) return { problems: ["steps: a list with at least one action"] };
+	const problems = [];
+	const actions = steps.map((step, at) => readAction(step, `steps[${at}]`, problems));
+	return problems.length > 0 ? { problems } : { actions };
+}
+function readAction(value, at, problems) {
+	const action = {
+		title: "",
+		spec: "",
+		files: []
+	};
+	const step = objectOf(value);
+	if (!step) {
+		problems.push(`${at}: an object`);
+		return action;
+	}
+	const { title, spec, files } = step;
+	if (isLine(title)) action.title = title;
+	else problems.push(`${at}.title: a text on one line`);
+	if (isText(spec)) action.spec = spec;
+	else problems.push(`${at}.spec: a text`);
+	if (!Array.isArray(files) || files.length === 0) {
+		problems.push(`${at}.files: a list with at least one file`);
+		return action;
+	}
+	action.files = files.map((file, index) => readFile(file, `${at}.files[${index}]`, problems));
+	const paths = files.map((file) => objectOf(file)?.["path"]).filter((one) => typeof one === "string");
+	for (const twice of new Set(paths.filter((one, index) => paths.indexOf(one) !== index))) problems.push(`${at}.files: ${twice} is there twice`);
+	return action;
+}
+function readFile(value, at, problems) {
+	const file = {
+		path: "",
+		role: ""
+	};
+	const given = objectOf(value);
+	if (!given) {
+		problems.push(`${at}: an object`);
+		return file;
+	}
+	if (isLine(given["path"])) file.path = given["path"];
+	else problems.push(`${at}.path: a text on one line`);
+	if (isText(given["role"])) file.role = given["role"];
+	else problems.push(`${at}.role: a text`);
+	if (isText(given["at"])) file.at = given["at"];
+	else if ("at" in given) problems.push(`${at}.at: a text, or left out`);
+	return file;
+}
+/** The JSON values that stand one after another in a text; undefined when something in it is no JSON. */
+function jsonValues(text) {
+	const values = [];
+	for (const part of topLevelParts(text)) try {
+		values.push(JSON.parse(part));
+	} catch {
+		return;
+	}
+	return values;
+}
+/** Cuts a text behind each object or list that closes at its outermost level. */
+function topLevelParts(text) {
+	const parts = [];
+	let depth = 0;
+	let start = 0;
+	for (const { 0: token, index } of text.matchAll(/"(?:[^"\\]|\\[^])*"|[[\]{}]/g)) {
+		if (token === "{" || token === "[") depth++;
+		else if (token === "}" || token === "]") depth--;
+		else continue;
+		if (depth !== 0 || token === "{" || token === "[") continue;
+		parts.push(text.slice(start, index + 1));
+		start = index + 1;
+	}
+	return [...parts, text.slice(start)].filter((part) => part.trim() !== "");
+}
+// src/diff/open.ts
+var USAGE$8 = "usage: dw diff open <pull request URL> --map <file.json> [--exclude \"<glob>\"]... [--pace <seconds>]";
+var NOTHING$1 = "nothing changed";
+/** How many excluded files are named. */
+var MOST_NAMED = 20;
+/**
+* `dw diff open <pull request URL> --map <file.json> [--exclude "<glob>"]... [--pace <seconds>]`: reads the pull request,
+* checks the actions against its files and keeps both in the Record's diff.json. Shows no page.
+*
+* Nothing changes unless everything fits. The files already shown stay counted when the same pull request is opened again:
+* its actions corrected, or new commits.
+*/
+async function openDiff(dw, args) {
+	const ask = openAsk(args);
+	const pr = pullRequestOf(ask.url);
+	if (!isPace(ask.pace)) die(`dw diff open: --pace takes 0.5 to 30 seconds: ${NOTHING$1}`);
+	if (!isFile(ask.map)) die(`no such file: ${ask.map}`);
+	const target = diffFile(dw);
+	if (!plainOrAbsent(target)) die(`dw diff open: ${target} is not a plain file: ${NOTHING$1}`);
+	const map = readActions(readText(ask.map) ?? "");
+	if ("problems" in map) die(`dw diff open: ${ask.map} cannot be used: ${NOTHING$1}\n${map.problems.join("\n")}`);
+	const { actions } = map;
+	stopGate(dw);
+	const read = await readPullRequest(dw, pr);
+	const paths = read.files.map((file) => file.path);
+	const excluded = paths.filter((file) => ask.globs.some((glob) => matchesGlob(file, glob)));
+	if (!fits(dw, actions, paths, excluded)) return 1;
+	const url = `https://github.com/${pr.owner}/${pr.repo}/pull/${pr.number}`;
+	const diff = await underLock(dw, diffLock(dw), {}, () => {
+		const before = readDiff(target);
+		const isSame = before?.pr.url.toLowerCase() === url.toLowerCase();
+		const files = read.files.filter((file) => !excluded.includes(file.path));
+		const kept = {
+			version: 1,
+			pr: {
+				url,
+				...pr,
+				title: read.title,
+				head: read.head
+			},
+			pace: Number(ask.pace),
+			files,
+			excluded,
+			steps: actions,
+			shown: isSame ? before.shown.filter((one) => files.some((file) => file.path === one)) : []
+		};
+		if (!works(() => replaceFile(target, `${JSON.stringify(kept, null, 2)}\n`))) die(`dw diff open: ${target} could not be written: ${NOTHING$1}`);
+		return kept;
+	});
+	if (!diff) return 1;
+	journal(dw, `dw diff open: ${url} (${diff.files.length} files, ${actions.length} actions)`);
+	dw.out(openedLines(diff));
+	return 0;
+}
+function openAsk(args) {
+	const ask = {
+		url: "",
+		map: "",
+		globs: [],
+		pace: "2"
+	};
+	for (let at = 0; at < args.length; at++) {
+		const [word = "", next = ""] = args.slice(at, at + 2);
+		if (word === "--map") ask.map = next || die("--map needs a file");
+		else if (word === "--exclude") ask.globs.push(next || die("--exclude needs a glob"));
+		else if (word === "--pace") ask.pace = next || die("--pace needs seconds");
+		else if (word.startsWith("-")) die(`dw diff open: unknown option ${word}`);
+		else {
+			if (ask.url !== "") die("dw diff open: one pull request at a time");
+			ask.url = word;
 			continue;
 		}
-		const [, fence, info = ""] = /^(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
-		if (fence !== void 0) {
-			open = fence;
-			const language = info.toLowerCase().replace(/^[ \t]+/, "");
-			if (!NO_CODE.has(language.replace(/[ \t{,].*$/, ""))) return true;
-		} else if (/https:\/\/github\.com\/[^/ \t]+\/[^/ \t]+\/blob\//.test(line)) return true;
+		at++;
 	}
+	if (ask.url === "" || ask.map === "") die(USAGE$8);
+	return ask;
+}
+/** The pull request that an address names. A tab of it (…/files) names the same one. */
+function pullRequestOf(address) {
+	const [, owner, repo, number] = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:[/?#][^]*)?$/.exec(address) ?? [];
+	if (owner === void 0 || repo === void 0) die(`dw diff open: not the address of a pull request (https://github.com/<owner>/<repo>/pull/<number>): ${NOTHING$1}`);
+	return {
+		owner,
+		repo,
+		number: Number(number)
+	};
+}
+/**
+* Whether every file of the Diff that is not excluded is in an action, and the actions name no other one.
+*
+* Each of the three ways a file can be in the wrong place is said in full: the agent corrects them in one go.
+*/
+function fits(dw, actions, paths, excluded) {
+	const mapped = [...new Set(actions.flatMap(({ files }) => files.map((file) => file.path)))].toSorted();
+	const said = [
+		["in the Diff, in no action", paths.filter((file) => !mapped.includes(file) && !excluded.includes(file))],
+		["in an action, not in the Diff", mapped.filter((file) => !paths.includes(file))],
+		["in an action, but excluded", mapped.filter((file) => excluded.includes(file))]
+	].filter(([, files]) => files.length > 0);
+	if (said.length === 0) return true;
+	dw.err(`dw diff open: the actions and the Diff do not fit: ${NOTHING$1}\n`);
+	for (const [where, files] of said) dw.err(`${where}:\n${files.map((file) => `  ${file}\n`).join("")}`);
 	return false;
 }
-/**
-* Whether a reading card opened now is for the Explainer's page: the page is what the agent showed last, and the agent has
-* not turned to an app since (issue 243).
-*
-* explain/aside says that it has: there from dw explain --back or --hide, from the start of a demonstration and from a Note
-* with a place, also once the user has closed it; gone with a new page and dw explain --show. `Explainer.isAside` in the
-* HUD reads it too. Called by the reading card and by dw note.
-*/
-function cardIsForPage(dw, shown = shownLast(dw)) {
-	if (!shown?.endsWith(".md")) return false;
-	const asked = readWord(path.join(dw.paths.explain, "visibility-request"));
-	if (asked === "back" || asked.startsWith("hide")) return false;
-	return asked === "show" || !isThere(path.join(dw.paths.explain, "aside"));
-}
-/**
-* Says that the screen stays bright around WHAT (`this Note`), and HOW to give the place.
-*
-* No refusal: a place the agent forgot went unseen in 13 of 156 cards. Silent with the user's switch off, when a place would
-* change nothing. Called by a card and by dw note.
-*/
-function noPlaceNote(dw, what, how) {
-	const settings = readPlain(path.join(dw.paths.home, "settings.json"));
-	if (settings.kind === "read" && dimmingIsOff(settings.bytes.toString("utf8"))) return;
-	dw.err(`note: nothing is dark around ${what}: it names no place on the screen. Give the place with ${how}. --no-anchor: the text is about nothing on the screen.\n`);
-}
-function dimmingIsOff(settings) {
-	try {
-		return objectOf(JSON.parse(settings))?.["explain.dimming"] === 0;
-	} catch {
-		return false;
-	}
-}
-/**
-* Removes the Note shown without --keep, and leaves the kept ones.
-*
-* Called by a new Explainer page and by dw debug resume: both are about what that Note explained, and an answer the reader
-* keeps outlives them.
-*/
-function clearUnkeptNote(dw) {
-	const { json, shown } = plainNote(dw);
-	remove(json, shown);
-}
-/**
-* Whether a Note that is there has a code link, those of the earlier steps in its page too.
-*
-* Only the Note's data counts: the script it shares with the pages names GitHub itself. Called by dw explain --clear, which
-* leaves the code cache for such a link.
-*/
-function notesHaveCodeLinks(dw) {
-	return everyNote(dw).some(({ file }) => {
-		const page = readText(file.replace(/\.json$/, ".html")) ?? "";
-		return codeLinks(/<script id="dw-data"[^\n]*\n([^\n]*)/.exec(page)?.[1] ?? "").length > 0;
-	});
-}
-// src/os/shell.ts
-/** A text as one word of a shell, in single quotes: for a command that a message tells the agent to run. */
-function shellWord(text) {
-	return `'${text.replaceAll("'", String.raw`'\''`)}'`;
-}
-// src/os/stdin.ts
-/**
-* Everything on standard input, to its end; undefined when it cannot be read.
-*
-* Read as it comes, so that Stop's signal is heard while the writer takes its time. Called by the commands whose source
-* may be `-`.
-*/
-async function readStandardInput() {
-	const chunks = [];
-	try {
-		for await (const chunk of process.stdin) chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
-	} catch {
-		return;
-	}
-	return Buffer.concat(chunks);
-}
-// src/explain/panel.ts
-/** The index of the Explainer's pages. The HUD reads it. */
-var indexFile = (dw) => path.join(dw.paths.explain, "index.json");
-/** The name of a page's file without its ending, as the index and the HUD spell it: `pages/007`. */
-var pageName = (number) => `pages/${String(number).padStart(3, "0")}`;
-/** The Markdown of page N, kept beside its HTML. */
-var pageSource = (dw, number) => path.join(dw.paths.explain, `${pageName(number)}.md`);
-/** The page N that the HUD loads. */
-var pageHtml = (dw, number) => path.join(dw.paths.explain, `${pageName(number)}.html`);
-/** The index of the Explainer; undefined when it is not there or cannot be read as one. */
-function readPanel(dw) {
-	const { current, pages } = fieldsOf(readJson(indexFile(dw)));
-	if (!Array.isArray(pages)) return void 0;
-	return {
-		current: typeof current === "number" ? current : 0,
-		entries: pages
-	};
-}
-/** An index without a page, as dw explain --clear and a first page write it. */
-var EMPTY_INDEX = "{\"current\":0,\"pages\":[]}\n";
-/** The page that an entry of the index names, or undefined for an entry without a page number. */
-function panelPage(entry) {
-	const { n, title, step, over, asked, selection } = fieldsOf(entry);
-	if (typeof n !== "number" || !isPageNumber(n)) return void 0;
-	return {
-		number: n,
-		title: textOf(title),
-		section: textOf(step),
-		...typeof over === "number" && { over },
-		...typeof asked === "string" && { asked },
-		...typeof selection === "string" && { selection }
-	};
-}
-/** Page N as the index lists it. */
-function listedPage(panel, number) {
-	return panel?.entries.map(panelPage).find((page) => page?.number === number);
-}
-/** The number an entry of the index is sorted by. */
-var order$1 = (entry) => Number(fieldsOf(entry)["n"] ?? 0);
-/**
-* Lists a page in the index, in place of the entry of its number, and makes CURRENT the page the panel shows.
-*
-* What else the file holds stays. Throws when the index cannot be read or written: the caller says which page it was.
-*/
-function listPage(dw, page, current) {
-	const index = fieldsOf(readJson(indexFile(dw)));
-	if (!Array.isArray(index["pages"])) throw new Error(`${indexFile(dw)} is no index of pages`);
-	const entries = index["pages"].filter((entry) => fieldsOf(entry)["n"] !== page.number);
-	const { number: n, title, section: step, over, asked, selection } = page;
-	const sorted = [...entries, {
-		n,
-		title,
-		step,
-		file: `${pageName(n)}.html`,
-		over,
-		asked,
-		selection
-	}].toSorted((one, other) => order$1(one) - order$1(other));
-	replaceFile(indexFile(dw), `${JSON.stringify({
-		...index,
-		pages: sorted,
-		current
-	}, null, 2)}\n`);
-}
-/**
-* The data that dw wrote into the HTML of page N: its number, title, text and build. No fields when it cannot be read.
-*
-* It says what the HUD draws, also while the index still lists the page as it was before.
-*/
-function pageData(dw, number) {
-	return fieldsOf(parsed(dataLine(pageHtml(dw, number))));
-}
-/** The line of JSON in the `dw-data` element of a page of the Explainer or a Note, '' when there is none. */
-function dataLine(html) {
-	const lines = (readText(html) ?? "").split("\n");
-	const at = lines.findIndex((line) => line.includes("<script id=\"dw-data\""));
-	return at === -1 ? "" : lines[at + 1] ?? "";
-}
-function parsed(line) {
-	try {
-		return JSON.parse(line);
-	} catch {
-		return;
-	}
-}
-/**
-* Whether page N still holds the build of that id. A later dw explain can use the number again.
-*
-* Called under the explainer's lock before a Pause is corrected, and before the page of a mark is saved.
-*/
-function pageHoldsBuild(dw, number, build) {
-	const { n, buildId } = pageData(dw, number);
-	return n === number && buildId === build;
-}
-// src/record/entries.ts
-/** The names in a Record's pages/, in order; none when the folder cannot be listed. */
-function pageNames(record) {
-	let names = [];
-	works(() => names = readdirSync(path.join(record, "pages")));
-	return names.toSorted();
-}
-/**
-* The first entry of a Record's pages/ that `recordPages` leaves out: a link whose file is gone, a folder, something
-* else that is no plain file, a name with a line break, or one that ends in .MD (this disk takes it for the .md file of
-* that name, issue 207).
-*
-* Its name is never said: it comes from the page's title, which no scan for secrets has read. Called by dw handout, a
-* clear, a resume and a start, which would else go on a page short without a word, and with a number by the save of that
-* page, which could go through such a file.
-*
-* @param only - The page number to look at; any when left out.
-*/
-function oddEntry(record, only) {
-	for (const name of pageNames(record)) {
-		const number = pageNumber(name);
-		if (number === void 0 || !/^[0-9][^]*-[^]*\.md$/i.test(name)) continue;
-		if (only !== void 0 && number !== only) continue;
-		const what = oddKind(path.join(record, "pages", name), name);
-		if (what !== void 0) return {
-			number,
-			what
-		};
-	}
-}
-function oddKind(file, name) {
-	if (name.includes("\n")) return "a file with a line break in its name";
-	if (!name.endsWith(".md")) return "a page whose name does not end in .md (rename it to end in .md)";
-	if (isFile(file)) return void 0;
-	if (isFolder(file)) return "a folder";
-	return isLink(file) ? "a link whose file is gone" : "not a plain file";
-}
-/**
-* Whether anything in a Record's pages/ has page N's number, however it is spelt (1-, 01-, 001-) and whatever it is: a
-* save of that page would replace it. Called by dw record, which never puts the panel's copy over a page of the Record.
-*/
-function hasPage(record, number) {
-	return pageNames(record).some((name) => /^[0-9][^]*-[^]*\.md$/.test(name) && pageNumber(name) === number);
-}
-/**
-* Whether page N is in place as `dw` writes a page: a plain file that is no link and can be read, under a name every list
-* reads. `hasPage` counts more. Called by the sweep, which removes a page set aside only then (issue 206).
-*/
-function holdsPage(dw, record, number) {
-	return recordPages(dw, record, { quiet: true }).some((page) => page.number === number && !isLink(page.file) && isReadable(page.file));
-}
-/**
-* Whether a Record's pages may be written: a pages/ that is a link would change another folder's pages.
-*
-* Called by the save and the clear before they list, lock or write anything, and before a resume.
-*/
-function pagesWritable(dw, record) {
-	if (!isLink(path.join(record, "pages"))) return true;
-	dw.err(`dw: ${record}/pages is a symbolic link: put the record's own pages folder in its place; nothing was changed\n`);
-	return false;
-}
-/** A page that a save moves out of the way: its number, the pid of that `dw` and a count. */
-var ASIDE = /^\.[0-9][^]*\.aside\.[^]*\.[^]*$/;
-/**
-* The name of the first page a `dw` set aside that is still in pages/: after a sweep, one it could not put back under its
-* number (issue 206). Called after each sweep, and before a resume.
-*/
-function asideLeft(record) {
-	return pageNames(record).find((name) => ASIDE.test(name));
-}
-/** Whether a name in pages/ is a page that a save set aside. */
-var isAside = (name) => ASIDE.test(name);
-// src/record/permissions.ts
-/** The permission bits a file has for its owner, its group and others. */
-var bitsOf = (file) => statSync(file).mode & 511;
-/** The bits a plain write gives a new file. */
-var usualBits = () => 438 & ~process.umask();
-/**
-* The permission bits that the new file STAGED may take from FILE, whose place it takes.
-*
-* Bits name no group and hold no access control list: they mean for STAGED what they meant for FILE only when both have
-* the same group and the same list. Where they do not, or where FILE is a link, others could get through STAGED what
-* FILE kept from them: only the owner's part is given. Undefined when FILE's bits cannot be read. Called by the save.
-*/
-async function earlierBits(dw, file, staged) {
-	let had;
-	let now;
-	try {
-		had = statSync(file);
-		now = statSync(staged);
-	} catch {
-		return;
-	}
-	const bits = had.mode & 511;
-	const [hadList, nowList] = await Promise.all([listOf(dw, file), listOf(dw, staged)]);
-	const link = isLink(file);
-	if (!link && had.gid === now.gid && hadList !== void 0 && hadList === nowList) return {
-		bits,
-		ownerOnly: false,
-		leftBehind: false
-	};
-	return {
-		bits: bits & 448,
-		ownerOnly: true,
-		leftBehind: link || (bits & 63) !== 0 || hadList !== ""
-	};
-}
-/**
-* The access control list of a file as `ls` prints it, its own entries and those its folder handed down; '' for none,
-* undefined when it cannot be listed. For a link it is the link's own.
-*/
-async function listOf(dw, file) {
-	const { status, stdout } = await dw.run("/bin/ls", ["-leb", file], { stderr: "ignore" });
-	return status === 0 ? stdout.trimEnd().split("\n").slice(1).join("\n") : void 0;
-}
-/**
-* Gives a staged page its permission bits before it takes its name; false when it cannot have them.
-*
-* @param ownerOnly - Its folder's list goes too: an entry there could let in who the earlier file kept out.
-*/
-async function givePermissions(dw, staged, bits, ownerOnly) {
-	if (ownerOnly) {
-		const { status } = await dw.run("/bin/chmod", ["-N", staged], { stderr: "ignore" });
-		if (status !== 0) return false;
-	}
-	try {
-		chmodSync(staged, bits);
-		return true;
-	} catch {
-		return false;
-	}
-}
-/**
-* Writes a file that its owner alone can read, for what `dw` stages beside a Record's index: its rows may be those of an
-* index made private. What was under the name goes first; a link there is never written through. Throws when it cannot.
-*/
-function writePrivate(file, text) {
-	rmSync(file, { force: true });
-	writeFileSync(file, text, {
-		flag: "wx",
-		mode: 384
-	});
-}
-/**
-* Puts a staged file in place of a Record's sections.tsv by a rename: a reader sees the old index or the new one, never
-* half of one.
-*
-* It gets the bits of the file it replaces, so a private index stays private whichever command rewrote it, else those of
-* a plain write. A link is replaced itself, never followed. Throws, with the index as it was, when the bits cannot be
-* given or the index cannot be replaced. Called by the save and the clear under the Record's lock.
-*/
-function installEntry(staged, file) {
-	chmodSync(staged, isFile(file) && !isLink(file) ? bitsOf(file) : usualBits());
-	if (isLink(file)) rmSync(file);
-	if (isFolder(file)) throw new Error(`${file} is a folder`);
-	renameSync(staged, file);
-}
-// src/record/sections.ts
-/**
-* Reads the text of a sections.tsv: `N<TAB>section[<TAB>title[<TAB>page it lies over<TAB>selected text]]`.
-*
-* The first row of a number counts. A blank section, as Records from before the first dw step had it, is no section.
-* Called with the copy that dw handout and a resume read once, and by `readSections`.
-*/
-function parseSections(text) {
-	const rows = /* @__PURE__ */ new Map();
-	for (const line of text.split("\n")) {
-		const [number = "", section = "", given = "", over = "", asked = ""] = line.split("	");
-		if (!/^[0-9]+$/.test(number) || rows.has(Number(number))) continue;
-		const under = /^[1-9][0-9]*$/.test(over) ? Number(over) : void 0;
-		rows.set(Number(number), {
-			section: section.trim() === "" ? "" : section,
-			given,
-			...under !== void 0 && under !== Number(number) && { over: under },
-			asked
-		});
-	}
-	return rows;
-}
-/** The rows of a Record's own sections.tsv; none when it is not there, no plain file or not readable. */
-function readSections(record) {
-	const found = readPlain(path.join(record, "pages/sections.tsv"));
-	return parseSections(found.kind === "read" ? found.bytes.toString("utf8") : "");
-}
-/**
-* The page that page N was stacked over and what was selected there; undefined for a page of its own, and for one whose
-* source the Record does not hold any more. Called by the handbook, a resume and dw handout.
-*/
-function stackedOver(record, sections, number) {
-	const row = sections.get(number);
-	if (row?.over === void 0 || !hasPage(record, row.over)) return void 0;
-	return {
-		page: row.over,
-		asked: row.asked
-	};
-}
-// src/record/handbook.ts
-/**
-* Writes handbook.md of a Record anew: every page in reading order, as it was written, both audiences' blocks included.
-*
-* One that cannot be written is said, and the pages stand. Called by the save and the clear under the Record's lock.
-*/
-function rebuildHandbook(dw, record) {
-	const file = path.join(record, "handbook.md");
-	const staged = path.join(record, `.handbook.md.${process.pid}`);
-	if (!works(() => replaceHandbook(staged, file, handbookText(dw, record)))) dw.err(`dw: ${file} could not be rebuilt (check its permissions): it does not show the pages as they are now; the pages themselves are saved\n`);
-	works(() => remove(staged));
-}
-function handbookText(dw, record) {
-	const sections = readSections(record);
-	const parts = [Buffer.from(`# ${path.basename(record)}\n\n解説パネルに表示したページを、読む順にまとめたものです（desktop-walkthrough の記録）。\n`)];
-	for (const { number, file } of recordPages(dw, record)) {
-		parts.push(Buffer.from("\n\n---\n\n"));
-		const over = stackedOver(record, sections, number);
-		if (over) {
-			const what = over.asked === "" ? `${over.page} に重ねた説明` : `${over.page} で選んだ「${over.asked}」の説明`;
-			parts.push(Buffer.from(`（解説 ${what}）\n\n`));
-		}
-		works(() => parts.push(readFileSync(file)));
-	}
-	return Buffer.concat(parts);
-}
-/**
-* Puts TEXT into handbook.md. A plain file with one name is written in place: it keeps its owner, its permissions and its
-* access control list, which a new file renamed over it would not. A write cut short is repaired by the next save.
-*
-* What is open is judged itself, so a link put there after a look is never written through. A link, a pipe or a second
-* name of another file is replaced by a new file; for a second name with that file's bits, so a private handbook stays
-* private. Throws when it is a folder or cannot be written.
-*/
-function replaceHandbook(staged, file, text) {
-	const bits = writeInPlace(file, text);
-	if (bits === "written") return;
-	writePrivate(staged, text);
-	chmodSync(staged, bits);
-	if (isLink(file)) rmSync(file);
-	if (isFolder(file)) throw new Error(`${file} is a folder`);
-	renameSync(staged, file);
-}
-/** Writes a plain file that has one name; else gives the bits for the file that takes its place. */
-function writeInPlace(file, text) {
-	let opened;
-	try {
-		opened = openSync(file, constants.O_WRONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-	} catch (error) {
-		if ([
-			"ENOENT",
-			"ELOOP",
-			"ENXIO",
-			"EISDIR"
-		].includes(errorCode(error) ?? "")) return usualBits();
-		throw error;
-	}
-	try {
-		const stat = fstatSync(opened);
-		if (!stat.isFile()) return usualBits();
-		if (stat.nlink !== 1) return stat.mode & 511;
-		ftruncateSync(opened, 0);
-		for (let at = 0; at < text.length;) at += writeSync(opened, text, at);
-		return "written";
-	} finally {
-		closeSync(opened);
-	}
-}
-// src/record/slug.ts
-/** The most bytes a title gives to a file name. APFS takes 255 characters, most other disks 255 bytes. */
-var SLUG_BYTES = 200;
-/**
-* The part of a file name that comes from a title: no path separators, backticks or control characters, blanks as
-* hyphens, never two in a row, and 200 bytes at most, cut at a character's end.
-*
-* Why the cut: a page with a name past the disk's limit can never be written, so it would be missing from the Record and
-* from every Handout for good. The whole title stays in sections.tsv and in the page's heading. Called by the save of a
-* page and by dw note.
-*/
-function titleSlug(title) {
-	const slug = title.replaceAll("`", "").replace(/[/:\t]/g, "-").replace(/\p{Cc}/gu, "").replace(/[ -]+/g, "-");
-	let bytes = 0;
-	let cut = "";
-	for (const character of slug) {
-		bytes += Buffer.byteLength(character);
-		if (bytes > SLUG_BYTES) break;
-		cut += character;
-	}
-	return cut;
-}
-// src/record/sweep.ts
-/** What a save stages in pages/ under a name of its process. */
-var STAGED = [
-	/^\.sections\.rows\./,
-	/^sections\.tsv\.part\./,
-	/^\.[0-9].*\.md\.part\./
-];
-/**
-* Clears what a `dw` that was ended inside a save left in a Record. False when a page it had set aside stays where it is.
-*
-* Staged files go. A page set aside goes only when the page of its number is in place, and else comes back under its
-* number, titled by its own heading: an entry under the number that is no such page (a link, a folder, a page that cannot
-* be read) is no reason to remove what could be the page's only copy (issue 206). One that cannot come back stays, and
-* each caller says so: the save goes on, the clear removes nothing, and a resume refuses the Record. Called by them under
-* the Record's lock, before they stage anything.
-*/
-function sweepRecord(dw, record) {
-	const pages = path.join(record, "pages");
-	for (const name of pageNames(record)) if (STAGED.some((staged) => staged.test(name)) && isFile(path.join(pages, name))) works(() => remove(path.join(pages, name)));
-	works(() => {
-		for (const name of readdirSync(record)) if (name.startsWith(".handbook.md.")) remove(path.join(record, name));
-	});
-	let whole = true;
-	for (const name of pageNames(record).filter(isAside)) {
-		const file = path.join(pages, name);
-		const [, digits] = /^\.([0-9]+)\./.exec(name) ?? [];
-		if (digits === void 0 || !isFile(file)) continue;
-		if (digits.length > 9 || holdsPage(dw, record, Number(digits))) works(() => remove(file));
-		else if (!putBack(pages, name, digits)) whole = false;
-	}
-	return whole;
-}
-/** Gives a page set aside its name again. Never over anything that has the name. */
-function putBack(pages, name, digits) {
-	const file = path.join(pages, name);
-	const heading = firstHeading(readText(file) ?? "", "hud") || `解説 ${Number(digits)}`;
-	const place = path.join(pages, `${digits}-${titleSlug(heading)}.md`);
-	return !isThere(place) && works(() => renameSync(file, place));
-}
-// src/record/page.ts
-/**
-* Keeps a page of the Explainer in a Record as pages/NN-title.md, with its row in sections.tsv and its line in the
-* journal, and writes the handbook anew.
-*
-* A save that cannot go on leaves the Record as it was and says why. The page that had the number is set aside until the
-* new one and its row are both in place. False when the page is not saved, or when the journal could not take its line:
-* the caller then says how to save it again. Called by dw explain under the explainer's lock, by dw record, and by the
-* save of a page that an ended dw explain left.
-*/
-async function savePage(dw, page) {
-	const { number, record } = page;
-	if (!isPageNumber(number)) {
-		dw.err("dw: a page whose number is not between 1 and 999999999 cannot be kept in the record: the record was left as it was\n");
-		return false;
-	}
-	if (!pagesWritable(dw, record)) return false;
-	const pages = path.join(record, "pages");
-	works(() => mkdirSync(pages, { recursive: true }));
-	const lock = await holdLock(dw, path.join(pages, ".dw-lock"), { wait: page.wait ?? 10 });
-	if (!lock) return false;
-	try {
-		if (!sweepRecord(dw, record)) dw.err(`dw: ${pages} holds a page a dw set aside (${asideLeft(record) ?? ""}) that could not be put back under its number: rename it to NN-<title>.md, or dw go cannot take up the Record\n`);
-		const staged = await stagePage(dw, page);
-		if (!staged) return false;
-		const saved = installPage(dw, page, staged);
-		if (saved === "failed") return false;
-		if (staged.leftBehind) dw.err(`dw: page ${number}: the file it took the place of was a link, or its group or its access control list was not the one a new file gets here: the new file is its owner's alone; set its group, its list or its permissions again if others should read it\n`);
-		rebuildHandbook(dw, record);
-		return saved === "saved";
-	} finally {
-		lock.release();
-	}
-}
-/**
-* Makes everything a save needs, and changes nothing that a reader sees. Undefined, with the reason said, when one part
-* cannot be made: what was staged goes.
-*
-* All that takes time stands here: a signal still ends the command, with the Record as it was.
-*/
-async function stagePage(dw, page) {
-	const { number, record } = page;
-	const pages = path.join(record, "pages");
-	const file = path.join(pages, `${padded(number)}-${titleSlug(page.title)}.md`);
-	const part = path.join(pages, `.${padded(number)}.md.part.${process.pid}`);
-	const sections = path.join(pages, "sections.tsv");
-	const index = `${sections}.part.${process.pid}`;
-	const refuse = (why) => {
-		works(() => remove(part));
-		works(() => remove(index));
-		dw.err(`dw: page ${number}${why}\n`);
-	};
-	if (!plainOrAbsent(file)) return refuse(`: ${file} is not a plain file: move it away, then save the page again; the record was left as it was`);
-	const odd = oddEntry(record, number);
-	if (odd) return refuse(`: ${pages} holds that number as ${odd.what}: rename or remove it, then save the page again; the record was left as it was`);
-	const rows = M(readPlain(sections)).with({ kind: "read" }, ({ bytes }) => bytes.toString("utf8")).with({ kind: "absent" }, () => "").with({ kind: "notPlain" }, () => refuse(`: ${sections} is not a plain file (a link, a pipe or a folder): put the file dw wrote back, or remove it; the record was left as it was`)).with({ kind: "unreadable" }, () => refuse(`: ${sections} cannot be read: the record was left as it was`)).exhaustive();
-	if (rows === void 0) return void 0;
-	const listed = listedPage(readPanel(dw), number);
-	const row = [String(number), oneField(listed?.section ?? "")];
-	if (listed?.over !== void 0) row.push(oneField(page.given), String(listed.over), oneField(listed.asked ?? ""));
-	else if (page.given !== "") row.push(oneField(page.given));
-	if (!works(() => writePrivate(index, withRow(rows, number, row.join("	"))))) return refuse(": the record's sections.tsv could not be written: the record was left as it was");
-	if (!works(() => {
-		remove(part);
-		copyFileSync(page.source, part);
-		chmodSync(part, 384);
-	})) return refuse(` could not be kept in the record (${pages}): its earlier version stays`);
-	const earlier = pageNames(record).filter((name) => pageNumber(name) === number && /^[0-9][^]*-[^]*\.md$/.test(name)).map((name) => path.join(pages, name)).filter(isFile);
-	let bits = 511;
-	let ownerOnly = false;
-	let leftBehind = false;
-	for (const old of earlier) {
-		const had = await earlierBits(dw, old, part);
-		if (!had) return refuse(`: the permissions of its earlier file ${path.basename(old)} could not be read: the record was left as it was`);
-		bits &= had.bits;
-		ownerOnly ||= had.ownerOnly;
-		leftBehind ||= had.leftBehind;
-	}
-	if (!await givePermissions(dw, part, earlier.length > 0 ? bits : usualBits(), ownerOnly)) return refuse(` could not be given its permissions in the record (${pages}): its earlier version stays`);
-	return {
-		file,
-		part,
-		index,
-		earlier,
-		over: listed?.over,
-		leftBehind
-	};
-}
-/**
-* Puts a staged page and its row in place, and its line into the journal, in one go: no `await` stands in here, so no
-* signal ends the command between two of the renames, which would leave the Record without the page. Nothing slow
-* belongs here: Stop's KILL follows its TERM by 100 ms.
-*
-* The files that had its number are set aside first, under hidden names that no list reads, and come back when any step
-* fails. The line is written with the page, so a Stop right after it loses no line.
-*/
-function installPage(dw, page, { file, part, index, earlier, over }) {
-	const { number, title, record } = page;
-	const pages = path.join(record, "pages");
-	const aside = (at) => path.join(pages, `.${padded(number)}.aside.${process.pid}.${at}`);
-	let moved = 0;
-	const undo = (why) => {
-		earlier.slice(0, moved).forEach((old, at) => {
-			if (works(() => renameSync(aside(at), old))) return;
-			dw.err(`dw: ${path.basename(old)} could not be put back: it is at ${aside(at)}\n`);
-		});
-		works(() => remove(part));
-		works(() => remove(index));
-		dw.err(`dw: page ${number}${why}\n`);
-		return "failed";
-	};
-	for (const old of earlier) {
-		if (!works(() => renameSync(old, aside(moved)))) return undo(`: its earlier file ${path.basename(old)} could not be replaced (check its permissions): the record was left as it was`);
-		moved++;
-	}
-	if (!works(() => renameSync(part, file))) return undo(` could not be kept in the record (${pages}): its earlier version stays`);
-	if (!works(() => installEntry(index, path.join(pages, "sections.tsv")))) {
-		works(() => remove(file));
-		return undo(": its row in the record's sections.tsv could not be saved (check the file's permissions): the record was left as it was");
-	}
-	for (let at = 0; at < moved; at++) works(() => remove(aside(at)));
-	if (page.quiet) return "saved";
-	return journalTo(dw, record, `📖 解説 ${number}「${title}」${over === void 0 ? "" : `（解説 ${over} に重ねた）`} → pages/${path.basename(file)}`) ? "saved" : "journalFailed";
-}
-var padded = (number) => String(number).padStart(2, "0");
-/** A text as one field of sections.tsv: a tab or a line break in it would break the row. */
-var oneField = (text) => text.replace(/[\t\r\n]/g, " ");
-/** The number a row begins with. */
-var order = (row) => Number(/^[0-9]+/.exec(row)?.[0] ?? 0);
-/** The rows of an index with the row of one page in place of its earlier one, in the order of their numbers. */
-function withRow(rows, number, row) {
-	const others = rows.replace(/\n$/, "").split("\n");
-	return [...rows === "" ? [] : others.filter((line) => !line.startsWith(`${number}\t`)), row].toSorted((one, other) => order(one) - order(other) || (one < other ? -1 : 1)).map((line) => `${line}\n`).join("");
-}
-// src/explain/cleared.ts
-/**
-* A folder of explain/cleared/ that is not there yet, for pages kept aside. dw deletes nothing in explain/cleared/.
-*
-* Two in one second and one `dw` (a page whose Record is gone, then the panel's own pages at a clear) get two. Called by
-* dw explain --clear and by the save of a page that an ended dw explain left.
-*/
-function clearedFolder(dw) {
-	const base = path.join(dw.paths.explain, "cleared", `pages-${folderTime(dw.now())}-${process.pid}`);
-	let folder = base;
-	for (let tries = 1; isThere(folder); tries++) folder = `${base}-${tries}`;
-	return folder;
-}
-// src/record/pending.ts
-/**
-* The file that holds the mark, its parts one a line. dw explain writes it under the explainer's lock before the page is
-* built and removes it once the Record took the page, or once it said that the Record could not.
-*/
-var pendingFile = (dw) => path.join(dw.paths.explain, ".recording");
-/** Whether a dw explain that was ended left its mark, or a save after dw end kept it. */
-var isPending = (dw) => isFile(pendingFile(dw));
-/** Writes the mark of a page. */
-function markPending(dw, { number, build, record }) {
-	writeFileSync(pendingFile(dw), `${number}\n${build}\n${record}\n`);
-}
-/** Takes the mark away. */
-var unmarkPending = (dw) => void works(() => remove(pendingFile(dw)));
-/** The mark; undefined for one that is not whole, as its writer was ended inside it: it names no page. */
-function readPending(dw) {
-	const lines = (readText(pendingFile(dw)) ?? "").split("\n");
-	const [number = "", build = "", record = ""] = lines;
-	if (lines.length < 4 || !/^[0-9]{1,9}$/.test(number)) return void 0;
-	return {
-		number: Number(number),
-		build,
-		record
-	};
-}
-/**
-* Saves the page of the mark that a dw explain left when it was ended between the panel and the Record (Stop on a prepared
-* page, Ctrl-C). That page alone, and only while the panel lists it and shows the build that the mark names.
-*
-* - The Record lacks the page, or holds an earlier text of it: it is saved with its journal line.
-* - The Record holds the same text, written after the mark: saved again without a second line, for its row and the
-*   handbook. The same text from before the mark is an earlier showing, and the page gets its line. So does one that the
-*   journal does not name.
-* - The Record's page was changed after the mark and is not the panel's text: someone's edit, which stays.
-*
-* One attempt: the mark goes when it ends, and a page the Record could not take is named with the command that records it.
-* After dw end that command would be refused, so the mark stays then and dw record is named; while it stays, the commands
-* that change the panel stop. A copy goes into explain/cleared/, where dw deletes nothing, for a start, when the Record's
-* folder is gone and when the panel's own files cannot be read; a page that cannot be copied keeps its mark.
-*
-* Called with the explainer's lock held, by every command that takes it, before it changes the panel or the Record: dw
-* explain, dw record, a start, dw end, and a wait whose prepared step it ended.
-*/
-async function savePending(dw, options = {}) {
-	if (!isPending(dw)) return "none";
-	const mark = readPending(dw);
-	if (!mark) {
-		unmarkPending(dw);
-		return "none";
-	}
-	const { number, record } = mark;
-	const source = pageSource(dw, number);
-	const shown = judgeShown(dw, mark);
-	if (shown === "no") {
-		unmarkPending(dw);
-		return "none";
-	}
-	const held = heldByRecord(dw, mark);
-	if (held === "edited") {
-		unmarkPending(dw);
-		return "none";
-	}
-	const { title, given } = panelTitle(pageData(dw, number)["title"], number, source);
-	if (shown === "unknown") dw.err(`dw: the panel's own files of page ${number} cannot be read (check their permissions in ${dw.paths.explain})\n`);
-	else if (!isFolder(record)) dw.err(`dw: page ${number} belongs to the Record ${record}, which is gone\n`);
-	else {
-		if (await savePage(dw, {
-			number,
-			title,
-			source,
-			given,
-			record,
-			quiet: held === "saved",
-			wait: options.wait
-		})) {
-			unmarkPending(dw);
-			return "saved";
-		}
-		if (!options.keep) return nameRetry(dw, mark, source, given);
-	}
-	return keepCopy(dw, mark, source, given);
-}
-/** Whether the panel shows the build that the mark names; `unknown` when the panel's own files cannot say so. */
-function judgeShown(dw, { number, build }) {
-	if (build === "" || !isFile(pageSource(dw, number))) return "no";
-	const html = pageHtml(dw, number);
-	const panel = readPanel(dw);
-	if (isThere(html) && (!isReadable(html) || !panel)) return "unknown";
-	return pageHoldsBuild(dw, number, build) && listedPage(panel, number) ? "yes" : "no";
-}
-/** What the Record holds under the number of the mark's page. */
-function heldByRecord(dw, { number, record }) {
-	const kept = recordPages(dw, record, { quiet: true }).find((page) => page.number === number)?.file;
-	if (kept === void 0) return "other";
-	let keptAt = 0;
-	works(() => keptAt = statSync(kept).mtimeMs);
-	const markedAt = writtenAt(pendingFile(dw)) ?? 0;
-	if (!sameBytes(pageSource(dw, number), kept)) return keptAt > markedAt ? "edited" : "other";
-	if (keptAt < markedAt) return "other";
-	const journal = readPlain(path.join(record, "journal.md"));
-	return journal.kind === "read" && journal.bytes.toString("utf8").includes(`→ pages/${path.basename(kept)}`) ? "saved" : "other";
-}
-/**
-* The title of page N of the panel, and the one given with --title ('' for a page titled by its heading), as dw explain
-* titled it. Called for the page of a mark and by dw record.
-*
-* @param listed - The title in the index or in the page's data, whatever stands there.
-*/
-function panelTitle(listed, number, source) {
-	const heading = firstHeading(readText(source) ?? "", "hud");
-	const numbered = `解説 ${number}`;
-	const title = (typeof listed === "number" || typeof listed === "boolean" ? String(listed) : textOf(listed)) || heading || numbered;
-	return {
-		title,
-		given: title !== heading && (heading !== "" || title !== numbered) ? title : ""
-	};
-}
-/** Copies the page into a folder of explain/cleared/ made for it alone, and says how it comes back. */
-function keepCopy(dw, { number, record }, source, given) {
-	const cleared = path.join(dw.paths.explain, "cleared");
-	const folder = clearedFolder(dw);
-	const copy = path.join(folder, path.basename(source));
-	const made = works(() => {
-		mkdirSync(cleared, { recursive: true });
-		mkdirSync(folder);
-	});
-	const text = readPlain(source);
-	if (made && text.kind === "read" && works(() => writeFileSync(copy, text.bytes, {
-		flag: "wx",
-		mode: 384
-	})) && sameBytes(source, copy)) {
-		works(() => writeFileSync(`${copy}.record`, `${record}\n`));
-		dw.err(`explainer: page ${number} is shown, but the record could not keep it (see above): it is kept in ${copy}. ${keptPageBack(copy, record, given)}\n`);
-		unmarkPending(dw);
-		return "kept";
-	}
-	if (made) works(() => rmSync(folder, {
-		recursive: true,
-		force: true
+/** What dw diff open prints of what it kept. */
+function openedLines({ pr, files, steps, excluded, shown }) {
+	const lines = [`diff: ${pr.url} at ${pr.head.slice(0, 9)}: ${files.length} files in ${steps.length} actions, ${excluded.length} excluded, ${shown.length} shown so far`, ...excluded.slice(0, MOST_NAMED).map((file) => `  excluded: ${file}`)];
+	if (excluded.length > MOST_NAMED) lines.push(`  … and ${excluded.length - MOST_NAMED} more`);
+	const lost = steps.flatMap((step, at) => step.files.flatMap((file) => {
+		const patch = files.find((one) => one.path === file.path)?.patch ?? "";
+		return file.at === void 0 || patch.split("\n").some((line) => line.includes(file.at)) ? [] : [`  action ${at + 1}, ${file.path}: ${file.at}`];
 	}));
-	dw.err(`explainer: page ${number} is shown, but the record could not keep it (see above), and no copy of it could be kept in ${cleared} (check that folder's permissions)\n`);
-	return "unsaved";
-}
-/**
-* How a page kept in explain/cleared/ comes back into its Record: shown again.
-*
-* Never as a copy by hand under the old number, which the Record's next walkthrough gives to another page: dw explain
-* gives it a free one, and no page of the Record goes (issue 172).
-*
-* @param given - The title given with --title, '' for none.
-*/
-function keptPageBack(copy, record, given = "") {
-	const title = given === "" ? "" : ` --title ${shellWord(given)}`;
-	return `dw explain ${shellWord(copy)}${title} shows it again as a new page and records it, while ${record} is being recorded (dw go ${shellWord(path.basename(record))} takes it up)`;
-}
-/** Names the command that saves the page: the mark stays when that is dw record. */
-function nameRetry(dw, { number, record }, source, given) {
-	const name = shellWord(path.basename(record));
-	const failed = `explainer: page ${number} is shown, but the record could not keep it (see above)`;
-	if (recordDir(dw) === void 0) dw.err(`${failed}: run dw record ${name} to save it\n`);
-	else {
-		dw.err(`${failed}: record it with: ${recordAgain(source, number, record, given)}\n`);
-		unmarkPending(dw);
-	}
-	return "unsaved";
-}
-/**
-* The command that records a page of the panel again, in place, and only while its Record is still the one being recorded.
-*/
-function recordAgain(source, number, record, given) {
-	const title = given === "" ? "" : ` --title ${shellWord(given)}`;
-	return `dw explain ${shellWord(source)} --page ${number} --record ${shellWord(path.basename(record))}${title}`;
+	if (lost.length > 0) lines.push("not in the diff (at), so the page begins at the first change:", ...lost);
+	return `${lines.join("\n")}\n`;
 }
 // src/session/panel.ts
 /**
@@ -4673,50 +7721,6 @@ function definedOf(stack) {
 		...asked !== void 0 && { asked },
 		...selection !== void 0 && { selection }
 	};
-}
-// src/explain/reading.ts
-/**
-* The page the reader has before them (`top`), or the one under every stacked page (`base`), as the HUD wrote it into
-* explain/on-screen (`7 4`); undefined when no HUD said it.
-*
-* Called by dw explain, which waits for a page only where the reader sees it, and by the two briefs below.
-*/
-function pageOnScreen(dw, which) {
-	const [top = "", ...rest] = firstLine$1(path.join(dw.paths.explain, "on-screen")).trim().split(/ +/);
-	const page = which === "top" ? top : rest.join(" ");
-	return /^[1-9][0-9]{0,8}$/.test(page) ? Number(page) : void 0;
-}
-/** What the HUD keeps in progress.json: the blocks the reader marked as read, the Notes and the achievements. */
-function readProgress(dw) {
-	return fieldsOf(readJson(path.join(dw.paths.explain, "progress.json")));
-}
-/** How much of one page is marked as read. */
-function marksOf(entry) {
-	const { read, total, cleared } = fieldsOf(entry);
-	return {
-		read: Array.isArray(read) ? read.length : 0,
-		total: typeof total === "number" ? total : 0,
-		cleared: Boolean(cleared)
-	};
-}
-/** `dw explain --progress`: one line for each page the reader marked, then the Notes understood and the achievements. */
-function printProgress(dw) {
-	if (!isFile(path.join(dw.paths.explain, "progress.json"))) {
-		dw.out("reading: nothing marked yet\n");
-		return;
-	}
-	const panel = readPanel(dw);
-	const titles = new Map((panel?.entries ?? []).map(panelPage).map((page) => [page?.number, page?.title]));
-	const current = pageOnScreen(dw, "top") ?? panel?.current ?? 0;
-	const { pages, notes, achievements, points } = readProgress(dw);
-	for (const [key, entry] of Object.entries(fieldsOf(pages)).toSorted(([a], [b]) => Number(a) - Number(b))) {
-		const { read, total, cleared } = marksOf(entry);
-		const here = Number(key) === current ? " (on screen)" : "";
-		dw.out(`page ${key}${here} [${titles.get(Number(key)) ?? ""}]: ${read}/${total} blocks marked as read${cleared ? ", cleared" : ""}\n`);
-	}
-	dw.out(`notes understood: ${Number(notes ?? 0)}\n`);
-	const count = Array.isArray(achievements) ? achievements.length : 0;
-	dw.out(`achievements: ${count} (${Number(points ?? 0)} G)\n`);
 }
 // src/explain/vendor.ts
 /**
@@ -5051,159 +8055,6 @@ async function waitForReport(dw, number, build) {
 			if (report["page"] === number && report["buildId"] === build) return report;
 		}
 	}
-}
-// src/session/demonstration.ts
-/** How every message tells the agent to ask for a demonstration. */
-var ACT_FORM = "dw act \"<what to show>\" --left <w-ID> --right <w-ID>|explainer (one window: --full <w-ID>, nothing to arrange: --as-is \"<reason>\")";
-/** The HUD renews its acknowledgment every quarter second. An older one is a HUD that hangs. */
-var SHOWN_MS = 2e3;
-/**
-* What one press of 実演を始める covers: this HUD, walkthrough, turn and inbox. Undefined outside a walkthrough of this
-* session with a HUD.
-*
-* `dw act` keeps it with its card, and each later command compares: a Bridge can queue another turn without an idle
-* moment in between.
-*/
-function demonstrationContext(dw) {
-	const { bridge, home } = dw.paths;
-	if (!hudAlive(dw) || !isFile(path.join(bridge, "owner")) || !isFile(path.join(bridge, "watch.gen"))) return void 0;
-	const pid = firstLine$1(path.join(home, "hud.pid"));
-	const generation = firstLine$1(path.join(bridge, "watch.gen"));
-	if (firstLine$1(path.join(bridge, "owner")) !== dw.session || pid === "" || generation === "") return void 0;
-	const turn = isThere(path.join(bridge, "state.json")) ? busyTurn(dw) : "none";
-	return turn === void 0 ? void 0 : `${pid}/${generation}/${turn}/${inboxSize(dw)}`;
-}
-/** The id of the turn that this session is in, as bridge/state.json has it; undefined when it is in none. */
-function busyTurn(dw) {
-	const state = readJson(path.join(dw.paths.bridge, "state.json"));
-	if (typeof state !== "object" || state === null) return void 0;
-	const { busy, sessionId, turnId } = state;
-	if (!busy || (sessionId ?? dw.session) !== dw.session) return void 0;
-	return turnId === void 0 || turnId === null || turnId === false ? "busy" : String(turnId);
-}
-/**
-* Whether the demonstration this call acts in is still on: the same request, renewed, and shown by the HUD just now.
-*
-* Called before every key, click and window that moves. A living HUD can still hang, so its acknowledgment has an age.
-*/
-function demonstrationShown(dw) {
-	const { demonstration } = dw.call;
-	const typing = path.join(dw.paths.home, "typing");
-	if (demonstration === "" || isThere(typing) || stopOn(dw)) return false;
-	if (demonstration.slice(0, demonstration.lastIndexOf("/")) !== demonstrationContext(dw)) return false;
-	const request = path.join(dw.paths.bridge, "demonstration");
-	const shown = path.join(dw.paths.bridge, "demonstration-shown");
-	if (!isYoung(dw, request, 29999) || !isYoung(dw, shown, SHOWN_MS)) return false;
-	return firstLine$1(shown) === demonstration && firstLine$1(request) === demonstration && !isThere(typing) && !stopOn(dw);
-}
-function isYoung(dw, file, limit) {
-	const written = writtenAt(file);
-	if (written === void 0) return false;
-	const age = dw.now() - written;
-	return age > -50 && age <= limit;
-}
-/** Whether ask.json is there and names the card. Called by the wait of a card and by what takes one away. */
-function askNames(dw, card) {
-	const ask = readJson(path.join(dw.paths.home, "ask.json"));
-	return typeof ask === "object" && ask !== null && "id" in ask && ask.id === card;
-}
-/**
-* Takes the card of a demonstration away: its request, and the card and the waiter if they are still this one's.
-*
-* Called under .ask-lock, by `endDemonstration` and by the waiter of the card as it ends.
-*/
-function withdrawDemonstrationCard(dw, card) {
-	const { bridge, home } = dw.paths;
-	remove(path.join(bridge, `demonstration-pending.${card}`));
-	if (askNames(dw, card)) remove(path.join(home, "ask.json"));
-	const waiter = path.join(home, "ask-waiter");
-	if (firstLine$1(waiter).endsWith(` ${card}`)) remove(waiter);
-}
-/** Ends the demonstration, and a question for one that is still open: a late answer cannot start it again. */
-async function endDemonstration(dw) {
-	const { bridge, home } = dw.paths;
-	for (const name of readdirSync(bridge).toSorted()) {
-		if (!name.startsWith("demonstration-pending.act-") || !isFile(path.join(bridge, name))) continue;
-		const lock = await holdLock(dw, path.join(home, ".ask-lock"), { wait: 5 });
-		const gone = lock !== void 0 && works(() => withdrawDemonstrationCard(dw, name.slice(name.lastIndexOf(".") + 1)));
-		lock?.release();
-		if (!gone) die("cannot withdraw the demonstration request");
-	}
-	const files = [
-		"demonstration",
-		"demonstration-ready",
-		"caption.json",
-		"caption-shown"
-	];
-	if (!works(() => remove(...files.map((name) => path.join(bridge, name))))) die("cannot end the demonstration");
-}
-/** A failed close of the Debug browser leaves its records, and dw end takes the HUD away: where the next approval is had. */
-var DEBUG_CLOSE_RETRY = "The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act \"デバッグ用のブラウザを閉じます\" --as-is \"閉じるだけ\". After approval, retry the command.";
-/** Whether no HUD is there to approve a close: only a HUD that crashed comes back at `dw act`. */
-function approvalNeedsStart(dw) {
-	return (!isFile(path.join(dw.paths.bridge, "owner")) || isFile(path.join(dw.paths.home, "hud-closed-by-user"))) && !hudAlive(dw);
-}
-/**
-* Lets a command that acts through only inside a demonstration the user approved, whose screen is arranged.
-*
-* Even a click by reference can focus an app. Called by the dispatcher with what the command says of its own arguments.
-*/
-async function checkDemonstration(dw, need) {
-	const { bridge, home } = dw.paths;
-	if (need === "none") return;
-	if (need === "ends") return endDemonstration(dw);
-	stopGate(dw);
-	if (need === "closesBrowser" && approvalNeedsStart(dw)) die(DEBUG_CLOSE_RETRY);
-	if (isFile(path.join(home, "hud-closed-by-user")) && !hudAlive(dw)) die("outside a demonstration. The user quit the HUD. Continue in chat until the user requests a new walkthrough.");
-	const owner = path.join(bridge, "owner");
-	if (need !== "acts" && isFile(owner) && bridgeWord(dw, "owner") !== dw.session) die("Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act … --as-is \"<reason>\" and retry after approval.");
-	dw.call.demonstration = bridgeWord(dw, "demonstration");
-	if (!demonstrationShown(dw)) die(`outside a demonstration. First run ${ACT_FORM}`);
-	if (bridgeWord(dw, "demonstration-ready") !== dw.call.demonstration) die("dw act still arranges the screen: wait until it ends. If it has ended, run dw act again");
-	touchExisting(path.join(bridge, "demonstration"));
-}
-// src/session/gate.ts
-/**
-* Honors the HUD before a command acts: Stop ends it (130), a message that is being typed is waited for.
-*
-* The wait has a limit, so a tool call never hangs the session: 75 means "still typing". Called first by every command
-* that takes the keyboard or moves a window, and by dw gate.
-*/
-async function gate(dw) {
-	stopGate(dw);
-	const base = dw.env["DW_INBOX_BASE"];
-	dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw);
-	if (dw.call.demonstration !== "") return yieldToUser(dw);
-	const limit = Number(dw.env["DW_GATE_WAIT"] || 100);
-	let looks = 0;
-	while (userTypes(dw)) {
-		if (looks === 0) dw.err("✍️ the user is typing a message in the HUD: waiting\n");
-		await dw.sleep(200);
-		looks++;
-		if (stopOn(dw)) throw new Exit(130, STOPPED);
-		if (looks >= limit * 5) throw new Exit(75, `✍️ the user is still typing after ${limit}s: do nothing else; run 'dw gate' again to keep waiting`);
-	}
-	if (looks === 0) return;
-	dw.err("▶ resumed\n");
-	await dw.sleep(500);
-	yieldToUser(dw);
-}
-/**
-* Gives way to the user in the middle of a command: typing in the HUD or a new message ends it (75), Stop too (130).
-*
-* Why: `gate` asks once, before the command starts. An acting command then calls programs that take up to seconds, and
-* a user who starts to type meanwhile must not lose the focus. Called right before each such step.
-*/
-function yieldToUser(dw) {
-	stopGate(dw);
-	if (userTypes(dw)) throw new Exit(75, "✍️ the user has begun to type a message in the HUD, so this ends here: do nothing else; run 'dw gate' to wait for them, read their message (if they sent one), then run this command again");
-	if (dw.call.inboxAtGate !== void 0 && inboxSize(dw) > dw.call.inboxAtGate) throw new Exit(75, "✍️ the user sent a message in the HUD, so this ends here: read their message before you go on");
-	if (dw.call.demonstration === "") return;
-	if (!demonstrationShown(dw)) {
-		stopGate(dw);
-		throw new Exit(75, `dw: the demonstration ended. For a new one run ${ACT_FORM}`);
-	}
-	touchExisting(path.join(dw.paths.bridge, "demonstration"));
 }
 // src/diff/page.ts
 /** The lines of a file's diff that a page holds at most. */
@@ -5909,271 +8760,6 @@ async function runDebug(dw, args, options = {}) {
 		env
 	});
 }
-// src/windows/desktop.ts
-/**
-* Runs agent-desktop in the session of the walkthrough, which is what draws the cursor overlay.
-*
-* Its standard output comes back; standard error reaches the agent unless OPTIONS say otherwise. Called for everything
-* that reads or moves another app.
-*/
-function desktop(dw, args, options = {}) {
-	const session = readBody(path.join(dw.paths.home, "ad_session"));
-	const env = session === "" ? options.env : {
-		...options.env,
-		AGENT_DESKTOP_SESSION: session
-	};
-	return dw.run(dw.tools.AGENT_DESKTOP_BIN, args, env ? {
-		...options,
-		env
-	} : options);
-}
-/**
-* Runs agent-desktop for LIMIT ms at most, and no longer than until the user presses Stop or types.
-*
-* Prints nothing and says nothing of the end: whether it did what it should is the caller's to look at, who gives way to
-* the user next. Called where agent-desktop goes on looking after its work is done (issue 244).
-*/
-async function desktopFor(dw, limitMs, args) {
-	await desktop(dw, args, {
-		stdout: "ignore",
-		stderr: "ignore",
-		limitMs,
-		stopWhen: () => stopOn(dw) || isFile(path.join(dw.paths.home, "typing"))
-	});
-}
-/** The value of agent-desktop's answer, undefined when it is no single JSON object. */
-function answerOf(stdout) {
-	try {
-		const value = JSON.parse(stdout);
-		return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
-	} catch {
-		return;
-	}
-}
-// src/windows/list.ts
-/** A window this low is a panel or a strip, and none that `dw` can show. */
-var LOWEST = 100;
-/**
-* The windows of the Mac; undefined when agent-desktop gave no whole list. A call that fails can still have written a part.
-*
-* @param options.short - Take low windows too, as an exact look at one window needs.
-* @param options.evenFailed - Take what a call that failed did write: enough to learn the app of a window.
-* @param options.of - The window the caller asks about: while `dw act` places windows, that one's app alone is asked.
-*/
-async function listWindows(dw, options = {}) {
-	const app = options.of === void 0 ? void 0 : dw.call.appOfWindow.get(options.of);
-	const { status, stdout } = await desktop(dw, ["list-windows", ...app ? ["--app", app] : []], { stderr: "ignore" });
-	const answer = status === 0 || options.evenFailed ? answerOf(stdout) : void 0;
-	if (!answer || answer["ok"] === false && !options.evenFailed || !Array.isArray(answer["data"])) return void 0;
-	return answer["data"].filter((one) => typeof one === "object" && one !== null).filter((one) => options.short || heightOf(one) > LOWEST).map(windowOf$1);
-}
-/** The height alone: a window whose origin is missing is still one that can have the focus. */
-function heightOf(value) {
-	const bounds = "bounds" in value ? value.bounds : void 0;
-	const height = typeof bounds === "object" && bounds !== null && "height" in bounds ? bounds.height : 0;
-	return typeof height === "number" ? height : 0;
-}
-function windowOf$1(value) {
-	const { id, app_name: app, pid, title, is_focused: focused, visible, bounds } = value;
-	return {
-		id: String(id ?? ""),
-		app: String(app ?? ""),
-		pid: typeof pid === "number" ? pid : void 0,
-		title: typeof title === "string" ? title : "",
-		focused: typeof focused === "boolean" ? focused : void 0,
-		visible: typeof visible === "boolean" ? visible : void 0,
-		frame: frameOf(bounds)
-	};
-}
-var isNumber = (one) => typeof one === "number" && Number.isFinite(one);
-/** A rectangle out of agent-desktop's JSON; undefined unless it has four finite numbers. */
-function frameOf(value) {
-	if (typeof value !== "object" || value === null) return void 0;
-	const { x, y, width, height } = value;
-	return isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height) ? {
-		x,
-		y,
-		width,
-		height
-	} : void 0;
-}
-/** Whether a text names a window (`w-12`), and no app. */
-function isWindowId(target) {
-	return /^w-[0-9]+$/.test(target);
-}
-// src/windows/focus.ts
-/**
-* The window that has the focus when it is the target, a window id or an app's name; undefined when it is not.
-*
-* On the desktop the user sees: an app keeps its focused window when the user goes to an empty desktop, and a key would
-* then go where nobody looks. The list can miss a window while an app is busy, so it is asked twice. Called before every
-* key and click.
-*/
-async function focusedWindow(dw, target) {
-	for (let look = 0; look < 2; look++) {
-		const found = (await listWindows(dw, { of: target }))?.find(({ id, app, focused, visible }) => focused && visible !== false && (id === target || app === target));
-		if (found) return found;
-		await dw.sleep(300);
-	}
-}
-/** Whether the target has the focus (`focusedWindow`). */
-async function isFocused(dw, target) {
-	return await focusedWindow(dw, target) !== void 0;
-}
-/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has, '' without a list of windows. */
-async function focusedBrief(dw) {
-	const windows = await listWindows(dw);
-	if (!windows) return "";
-	const found = windows.find(({ focused }) => focused);
-	return `${found?.id ?? "none"} ${found?.app ?? ""}`;
-}
-/** Whether a window is open but not where the user looks: on another desktop, or in the Dock. */
-async function isOnAnotherDesktop(dw, id) {
-	return (await listWindows(dw, { of: id }))?.some((one) => one.id === id && one.visible === false) ?? false;
-}
-/** Clicks an app's icon in the Dock, as a person goes to an app on another desktop. False without such an icon. */
-async function clickDock(dw, app) {
-	const { stdout } = await desktop(dw, [
-		"snapshot",
-		"--surface",
-		"dock",
-		"-i",
-		"--compact"
-	], { stderr: "ignore" });
-	const ref = refNamed(answerOf(stdout), app);
-	if (ref === void 0) return false;
-	yieldToUser(dw);
-	return (await desktop(dw, [
-		"click",
-		ref,
-		"--timeout-ms",
-		"1000"
-	], {
-		stdout: "ignore",
-		stderr: "ignore"
-	})).status === 0;
-}
-/** The reference of the first element of that name in a snapshot, wherever it lies in it. */
-function refNamed(value, name) {
-	if (typeof value !== "object" || value === null) return void 0;
-	if ("name" in value && value.name === name && "ref_id" in value && typeof value.ref_id === "string") return value.ref_id;
-	for (const part of Object.values(value)) {
-		const found = refNamed(part, name);
-		if (found !== void 0) return found;
-	}
-}
-/**
-* Brings the process of a window to the front with that window, chosen in the process's own Window menu, which goes to its
-* desktop and takes it out of the Dock too. False when the menu does not name it: no entry has its title, or two have.
-*
-* Why first: it takes a tenth of a second, and the Dock knows an app by its name alone, while the user's Chrome beside the
-* demonstration's is a second process of that name (issue 244).
-*
-* @param known - The window's entry of a list just read, which saves reading another.
-*/
-async function showWindow(dw, id, known) {
-	const program = await hudProgramThere(dw);
-	if (program === void 0 || !knowsMode(program, "--show-window")) return false;
-	const window = known ?? (await listWindows(dw))?.find((one) => one.id === id);
-	if (!window) return false;
-	yieldToUser(dw);
-	const args = [
-		"--show-window",
-		String(window.pid ?? "null"),
-		window.title
-	];
-	return (await dw.run(program, args, {
-		stdout: "ignore",
-		stderr: "ignore"
-	})).status === 0;
-}
-/**
-* Has agent-desktop raise a window and give it the focus, for 1.5 s at most. Whether it came is `isFocused`'s to say.
-*
-* It raises the window at once and then looks for the focus: at a Chrome window it did so for its full 5 s though the
-* window had it, and Stop had to wait (issue 244). `--headed`: it refuses to raise a window without it.
-*/
-async function focusById(dw, id) {
-	yieldToUser(dw);
-	await desktopFor(dw, 1500, [
-		"--headed",
-		"focus-window",
-		"--window-id",
-		id
-	]);
-}
-/**
-* Gives a window or an app the focus, also from another desktop, from behind a full-screen app and out of the Dock. Ends
-* the command when it does not come. The window keeps its frame.
-*
-* @param app - The app's name in the Dock; looked up when it is needed and left out.
-* @param known - The window's entry of a list just read.
-*/
-async function bringToFront(dw, target, app = "", known) {
-	const came = target.startsWith("w-") ? await windowToFront(dw, target, app, known) : await isFocused(dw, target) || await appToFront(dw, target);
-	const focused = came ? "" : await focusedBrief(dw);
-	yieldToUser(dw);
-	if (!came) die(`could not bring ${target} to the front (focused: ${focused})`);
-}
-async function windowToFront(dw, id, name, known) {
-	yieldToUser(dw);
-	if (await showWindow(dw, id, known) && await isFocused(dw, id)) return true;
-	yieldToUser(dw);
-	await focusById(dw, id);
-	if (await isFocused(dw, id)) return true;
-	const windows = name === "" ? await listWindows(dw, {
-		short: true,
-		evenFailed: true
-	}) : void 0;
-	const app = name || (windows?.find((one) => one.id === id)?.app ?? "");
-	if (app !== "") await clickDock(dw, app);
-	for (let look = 1; look <= 8; look++) {
-		await dw.sleep(400);
-		yieldToUser(dw);
-		await focusById(dw, id);
-		if (await isFocused(dw, id)) return true;
-		if (app !== "" && look % 2 === 0 && look < 8 && await isOnAnotherDesktop(dw, id)) await clickDock(dw, app);
-	}
-	return false;
-}
-async function appToFront(dw, app) {
-	if (!await clickDock(dw, app)) {
-		const quiet = {
-			stdout: "ignore",
-			stderr: "ignore"
-		};
-		yieldToUser(dw);
-		await desktop(dw, ["launch", app], quiet);
-		yieldToUser(dw);
-		await desktop(dw, [
-			"--headed",
-			"launch",
-			app,
-			"--activate",
-			"--timeout",
-			"1000"
-		], quiet);
-	}
-	for (let look = 0; look < 10; look++) {
-		await dw.sleep(400);
-		yieldToUser(dw);
-		if (await isFocused(dw, app)) return true;
-	}
-	return false;
-}
-/**
-* The window that has the focus, for a command that ends with `--in <w-ID|App>`; ends the command when the target has not
-* got it. Keys and coordinates go to whatever is focused, so the target is always named.
-*/
-async function requireFocus(dw, args) {
-	const [flag, target = ""] = args;
-	if (flag !== "--in" || target === "") die("missing --in <w-ID|App>: keys and coordinates go to whatever is focused, so name the target");
-	const window = await focusedWindow(dw, target);
-	if (window) return window;
-	const focused = await focusedBrief(dw);
-	yieldToUser(dw);
-	die(`refused: ${target} is not focused (focused: ${focused}). Run: dw front ${target}`);
-}
 // src/mark/editor.ts
 var TEXT_AREA = "AXTextArea";
 /** Asks the IDE about its editors. Undefined when the program gave no answer that can be read. */
@@ -6387,238 +8973,6 @@ async function keyboardOut(dw, lines, editor) {
 	const second = await editorState(dw, editor);
 	if (!keyboardIsOut(first) || !keyboardIsOut(second)) die(`the keyboard is still in an editor of ${lines.window}, or the IDE does not say where it is: a key the user types would replace the selected lines of ${lines.file}; nothing more was done`);
 	return [first, second];
-}
-// src/windows/place.ts
-/** Where windows begin without a Status bar over them: under the menu bar. */
-var UNDER_MENU_BAR = 33;
-/**
-* The layout of the HUD that runs; undefined when there is none, it is another HUD's or its numbers are odd.
-*
-* layout.json is never opened without a live HUD: the file of one that is gone says nothing.
-*/
-function layoutOf(dw) {
-	const pid = firstLine$1(path.join(dw.paths.home, "hud.pid"));
-	if (!/^[0-9]+$/.test(pid) || !isAlive(pid)) return void 0;
-	const text = readText(path.join(dw.paths.home, "layout.json")) ?? "";
-	const value = /"(?:top|bottom)"\s*:\s*-?[0-9]+[.eE]/.test(text) ? void 0 : answerOf(text);
-	if (value === void 0) return void 0;
-	const { top, bottom, primary, screen } = value;
-	if (String(value["pid"]) !== pid || typeof primary !== "boolean" || !isPoints(top)) return void 0;
-	if (!Array.isArray(screen)) return {
-		primary,
-		room: { top }
-	};
-	const [x, y, width, height] = screen;
-	if (screen.length !== 4 || typeof height !== "number" || top >= height) return void 0;
-	return {
-		primary,
-		room: x === 0 && y === 0 && isPoints(bottom) && bottom > top && bottom <= height && isSize(width) && isSize(height) ? {
-			top,
-			bottom,
-			width,
-			height
-		} : { top }
-	};
-}
-var isPoints = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1e5;
-var isSize = (value) => isPoints(value) && value > 0;
-/**
-* The room the HUD leaves on the primary display: under its Status bar while that is in Default Layout, else undefined.
-*
-* Why: in Default Layout the bar lies under the menu bar, where `dw` put the title bars of the windows (issue 14).
-*
-* @param displayHeight - The height of the display, when the caller has read it: a layout of another height does not count.
-*/
-function layoutRoom(dw, displayHeight) {
-	const layout = layoutOf(dw);
-	if (!layout?.primary) return void 0;
-	const { room } = layout;
-	if (displayHeight === void 0) return room;
-	if (room.top >= displayHeight) return void 0;
-	return room.height === void 0 || room.height === displayHeight ? room : { top: room.top };
-}
-/** Where a window begins that `dw` places: under the Status bar in Default Layout, else under the menu bar. */
-function topOf(room) {
-	return room?.top ?? UNDER_MENU_BAR;
-}
-/** Whether the bar is in Default Layout on another display than the primary one: dw stage then leaves it there. */
-function layoutIsOnOtherDisplay(dw) {
-	return layoutOf(dw)?.primary === false;
-}
-/** Whether the HUD has measured the room under its bar: windows are then placed exactly. */
-function isMeasured(room) {
-	return room?.bottom !== void 0 && room.width !== void 0 && room.height !== void 0;
-}
-/**
-* Moves a window to a frame and looks that it got there. Ends the command when it did not after three tries.
-*
-* It is made smaller before it moves: AppKit can refuse to shrink a window once a move put its lower edge behind the Dock.
-* The user can turn Default Layout off between any two calls, which ends the command. Called by `fitWindow`, dw layout,
-* dw stage, dw act and dw debug layout.
-*
-* @param room - The room that the frame was computed from; read again at each step.
-*/
-async function placeWindow(dw, id, frame, room, options = {}) {
-	const { match = "layout", command = "layout", fitBottom } = options;
-	const measured = isMeasured(room);
-	const fitHint = fitBottom === void 0 ? "" : ". Leave full screen or choose Layout > 解除（前の配置に戻す）, then retry.";
-	const moveHint = fitBottom === void 0 ? ` (on another desktop? run: dw front ${id})` : fitHint;
-	dw.call.placed.set(id, frame);
-	const noRoom = `no room for ${id} between the Status bar and the Dock${fitHint}`;
-	if (measured && frame.height <= 0) die(noRoom);
-	const checkLayout = () => {
-		if (measured && !sameRoom(layoutRoom(dw), room)) die(`Default Layout changed while placing ${id}`);
-	};
-	const size = [
-		"resize-window",
-		"--window-id",
-		id,
-		"--width",
-		String(frame.width),
-		"--height",
-		String(frame.height)
-	];
-	const quiet = {
-		stdout: "ignore",
-		stderr: "ignore"
-	};
-	const limit = fitBottom ?? frame.y + frame.height;
-	let { y } = frame;
-	let grows = false;
-	let seen;
-	for (let attempt = 1; attempt <= 3; attempt++) {
-		checkLayout();
-		yieldToUser(dw);
-		if (measured) {
-			await desktop(dw, size, quiet);
-			let read = y;
-			if (fitBottom !== void 0 && frame.y > room.top) read = await upperEdge(dw, id, frame.y, fitBottom);
-			checkLayout();
-			yieldToUser(dw);
-			if (read === void 0) die(`cannot read the frame of ${id}`);
-			y = read;
-			if (y < room.top) die(noRoom);
-		}
-		if (!grows) {
-			if ((await desktop(dw, [
-				"move-window",
-				"--window-id",
-				id,
-				"--x",
-				String(frame.x),
-				"--y",
-				String(y)
-			], quiet)).status !== 0) die(`cannot move ${id}${moveHint}`);
-		}
-		if (!measured) {
-			yieldToUser(dw);
-			await desktop(dw, size, quiet);
-			if (match === "layout") return;
-		}
-		const found = (await listWindows(dw, {
-			short: true,
-			of: id
-		}))?.filter((one) => one.id === id && (!measured || one.visible === true)) ?? [];
-		seen = found.length === 1 && found[0].frame && isShown(found[0].frame) ? found[0].frame : void 0;
-		yieldToUser(dw);
-		if (seen && isPlaced(seen, {
-			...frame,
-			y
-		}, match, measured ? limit : void 0)) {
-			checkLayout();
-			return;
-		}
-		grows = attempt === 1 && fitBottom === void 0 && seen !== void 0 && Math.floor(seen.x) === frame.x && Math.floor(seen.y) === y;
-		if (!grows && attempt < 3) await dw.sleep(300);
-	}
-	if (!seen) die(`cannot read the frame of ${id}`);
-	throw new Exit(1, `${command}: ${id} is ${Math.floor(seen.width)}x${Math.floor(seen.height)} at ${Math.floor(seen.x)},${Math.floor(seen.y)}, not ${frame.width}x${frame.height} at ${frame.x},${y}: the app did not take that place and size${fitHint}`);
-}
-var isShown = (frame) => frame.width > 0 && frame.height > 0;
-/** Whether the room is still the one a frame was computed from. The user can move the bar at any time. */
-var sameRoom = (one, other) => one?.top === other.top && one.bottom === other.bottom && one.width === other.width && one.height === other.height;
-var near = (one, other, by) => Math.abs(one - other) <= by;
-function isPlaced(seen, want, match, limit) {
-	if (!near(seen.x, want.x, 2) || !near(seen.y, want.y, 2)) return false;
-	if (limit !== void 0 && (seen.y < want.y || seen.y + seen.height > limit)) return false;
-	return match === "layout" ? near(seen.width, want.width, 12) && seen.height >= want.height - 24 : near(seen.width, want.width, 2) && near(seen.height, want.height, 2);
-}
-/** Where a window that was made smaller has to begin to stay over the Dock, no lower than it was asked for. */
-async function upperEdge(dw, id, asked, bottom) {
-	const windows = (await listWindows(dw, {
-		short: true,
-		of: id
-	}))?.filter((one) => one.id === id) ?? [];
-	const [window] = windows;
-	if (windows.length !== 1 || window?.visible !== true || !window.frame || window.frame.height <= 0) return void 0;
-	return Math.min(asked, Math.floor(bottom - window.frame.height));
-}
-/**
-* Moves the one window that a demonstration shows out from under the Status bar and the Dock, and leaves any other alone.
-*
-* Without a measured layout, on another display, or in its room already, the window stays as it is. Called after a window
-* came to the front, by dw front, dw term, dw code and dw debug attach.
-*
-* @param target - A window id, or with `focused` an app's name too: then only its focused window counts.
-*/
-async function fitWindow(dw, target, which = "named") {
-	const room = layoutRoom(dw);
-	if (!isMeasured(room)) return;
-	const found = (await listWindows(dw, { short: true }))?.filter((one) => which === "focused" ? one.focused && (one.id === target || one.app === target) : one.id === target);
-	yieldToUser(dw);
-	const cannotRead = `cannot read the frame of ${target}`;
-	if (!found) die(cannotRead);
-	if (found.length !== 1) die(`cannot locate ${target} for Default Layout`);
-	const [window] = found;
-	if (window.visible === false) return;
-	const { id, frame, visible } = window;
-	if (visible !== true || !isWindowId(id) || !frame || frame.width < 1 || frame.height <= 0) die(cannotRead);
-	const middle = frame.x + frame.width / 2;
-	if (middle < 0 || middle >= room.width || frame.y < 0 || frame.y >= room.height || frame.y >= room.top && frame.y + frame.height <= room.bottom) return;
-	const y = Math.ceil(Math.max(frame.y, room.top));
-	const end = Math.floor(Math.min(frame.y + frame.height, room.bottom));
-	await placeWindow(dw, id, {
-		x: Math.floor(frame.x),
-		y,
-		width: Math.floor(frame.width),
-		height: end - y
-	}, room, { fitBottom: room.bottom });
-}
-/** The size of the primary display in points. Ends the command when agent-desktop does not say it. */
-async function primaryDisplay(dw) {
-	const { stdout } = await desktop(dw, ["list-displays"], { stderr: "ignore" });
-	const displays = answerOf(stdout)?.["data"];
-	const bounds = frameOf({
-		x: 0,
-		y: 0,
-		...(Array.isArray(displays) ? displays.find((one) => typeof one === "object" && one !== null && one.is_primary) : void 0)?.bounds
-	});
-	if (!bounds) die("could not read the display size");
-	return {
-		width: Math.floor(bounds.width),
-		height: Math.floor(bounds.height)
-	};
-}
-/**
-* Places windows side by side, each as wide as its share of the primary display. Gives that width in points.
-*
-* Called by dw layout and by dw act.
-*/
-async function tileWindows(dw, ids) {
-	const display = await primaryDisplay(dw);
-	const room = layoutRoom(dw, display.height);
-	const y = topOf(room);
-	yieldToUser(dw);
-	markAction(dw);
-	const width = Math.floor(display.width / ids.length);
-	const height = (room?.bottom ?? display.height) - y;
-	for (const [at, id] of ids.entries()) await placeWindow(dw, id, {
-		x: at * width,
-		y,
-		width,
-		height
-	}, room);
-	return width;
 }
 // src/mark/open.ts
 /** The window of the IDE as agent-desktop lists it now. */
@@ -7029,129 +9383,6 @@ async function reportLinks(dw, ask, { id, links, step, marked }, { byDw = false 
 	});
 	if (report !== "") dw.out(report.endsWith("\n") ? report : `${report}\n`);
 }
-// src/note/options.ts
-/** The options of dw note that take a value: what is said when it is missing. */
-var VALUED = {
-	"--title": "--title needs a value",
-	"--anchor": "--anchor needs X,Y,W,H",
-	"--width": "--width needs a number",
-	"--code": "--code needs <file>[:<from>[-<to>]]",
-	"--in": "--in needs a w-ID",
-	"--match": "--match needs a text file",
-	"--step": "--step needs the step's name",
-	"--replace": "--replace needs the number of a step",
-	"--place": "--place needs where the code is (File.php:74)",
-	"--planned": "--planned needs a file with the step names",
-	"--step-key": "--step-key needs a key",
-	"--step-expect": "--step-expect needs a number"
-};
-/** Reads the arguments of dw note. Ends the command for an option without its value. */
-function noteAsk(dw, args) {
-	const values = {
-		"--title": "",
-		"--anchor": "",
-		"--width": "",
-		"--code": "",
-		"--in": "",
-		"--match": "",
-		"--step": "",
-		"--replace": "",
-		"--place": "",
-		"--planned": "",
-		"--step-key": "",
-		"--step-expect": ""
-	};
-	const flags = /* @__PURE__ */ new Set();
-	const locals = [];
-	let source = "";
-	let clear;
-	for (let at = 0; at < args.length; at++) {
-		const word = args[at];
-		const next = args[at + 1];
-		if (isValued(word)) {
-			if (!next) die(VALUED[word]);
-			values[word] = next;
-			at++;
-		} else if (word === "--local") {
-			locals.push(localPair(dw, next, args[at + 2]));
-			at += 2;
-		} else if (word === "--clear") {
-			const hasId = next !== void 0 && !next.startsWith("--");
-			clear = hasId ? next : "";
-			if (hasId) at++;
-		} else if ([
-			"--keep",
-			"--first",
-			"--no-anchor"
-		].includes(word)) flags.add(word);
-		else source = word;
-	}
-	return {
-		source,
-		title: values["--title"],
-		anchor: values["--anchor"],
-		noAnchor: flags.has("--no-anchor"),
-		width: values["--width"],
-		keep: flags.has("--keep"),
-		code: values["--code"],
-		in: values["--in"],
-		match: values["--match"],
-		step: oneLine(values["--step"]),
-		first: flags.has("--first"),
-		replace: values["--replace"],
-		place: oneLine(values["--place"]),
-		planned: values["--planned"],
-		stepKey: values["--step-key"],
-		stepExpect: values["--step-expect"],
-		locals,
-		clear
-	};
-}
-var isValued = (word) => Object.hasOwn(VALUED, word);
-/** A step's name and place show in a row, on the reading card and in a list on a Pause's page. */
-var oneLine = (text) => text.replace(/[\r\n\t]/g, " ");
-/** A step's name is its Note's title unless one is given. */
-var titleOf = (ask) => ask.title || ask.step;
-/**
-* What dw note refuses among its options before it reads anything; undefined when they can go together.
-*
-* One rule for dw note, and for the check of a prepared Note before its card opens (issue 172).
-*/
-function noteOptionsRefusal(options) {
-	const { step, keep, first, replace, place, planned, stepKey, stepExpect, anchor, width, code } = options;
-	if (anchor !== "" && !/^-?[0-9]+(?:\.[0-9]+)?(?:,-?[0-9]+(?:\.[0-9]+)?){3}$/.test(anchor)) return "--anchor takes X,Y,W,H: screen points from the top-left corner";
-	if (options.noAnchor && (anchor !== "" || code !== "")) return "--no-anchor says that the text is about nothing on the screen: leave out --anchor and --code, or leave out --no-anchor";
-	if (width !== "" && !/^[0-9]{1,5}$/.test(width)) return "--width takes a number of points";
-	if (step === "") return first || [
-		replace,
-		place,
-		planned,
-		stepKey,
-		stepExpect
-	].some((value) => value !== "") ? "--first, --replace, --place and --planned go with --step \"<the step's name>\"" : void 0;
-	if (keep) return "--step and --keep do not go together: a step gives way to the next step (the Stepper shows it again), an answer to a question is kept";
-	if (place !== "" && code !== "") return "--code gives the step its place (the lines dw marks): leave out --place";
-	if (replace !== "" && !/^[1-9][0-9]?$/.test(replace)) return `--replace takes the number of a step of this run, not "${replace}"`;
-	if (replace !== "" && first) return "--first starts a new run, which has no step to --replace";
-	if (replace !== "" && planned !== "") return "--planned goes with the first step of a run, which has no step to --replace";
-}
-/**
-* Whether this dw note marks lines in an IDE, which takes the keyboard and needs a demonstration.
-*
-* It reads the words as `noteAsk` does: a title that says `--code` is a title. Called by the dispatcher and by a card that
-* is asked to run a prepared Note.
-*
-* @param args - What stands after `note`.
-*/
-function opensCode(args) {
-	for (let at = 0; at < args.length; at++) {
-		const word = args[at];
-		if (word === "--code") return true;
-		if (word === "--local") at += 2;
-		else if (isValued(word)) at++;
-	}
-	return false;
-}
 // src/note/page.ts
 var LINKS_BEGIN = "<!-- hud: code links begin -->";
 var LINKS_END = "<!-- hud: code links end -->";
@@ -7175,230 +9406,6 @@ function notePage(dw, note, kept) {
 		if (line.includes("<!--DW_DATA-->")) return [data];
 		return kept && line.includes("<meta charset=\"utf-8\">") ? [line, "<base href=\"../\">"] : [line];
 	}).join("\n");
-}
-// src/note/steps.ts
-var MOST_STEPS = 40;
-/** The bytes that the text of one step may have, and those of a run's steps together. */
-var MOST_TEXT = 32768;
-var MOST_TEXTS = 409600;
-var stepsFolder = (dw) => path.join(dw.paths.explain, "steps");
-var runFile = (dw) => path.join(stepsFolder(dw), "run.json");
-var textFile = (dw, n) => path.join(stepsFolder(dw), `${n}.md`);
-/** Reads the run of the current section. Called by dw note, and by the reading card that names its step. */
-function runOnFile(dw) {
-	const file = runFile(dw);
-	if (!isFile(file)) return { kind: "none" };
-	const run = runOf(readObject(file));
-	if (!run) return {
-		kind: "unreadable",
-		reason: `dw: the run of steps on file cannot be read (${file}): nothing was changed. Start the run over with --first, or remove the folder ${stepsFolder(dw)}`
-	};
-	return run.section === sectionNow(dw) ? {
-		kind: "run",
-		run
-	} : { kind: "none" };
-}
-var sectionNow = (dw) => readBody(path.join(dw.paths.home, "step"));
-function runOf(value) {
-	if (!value) return void 0;
-	const { section, planned = [], steps, current } = value;
-	if (typeof section !== "string" || typeof current !== "number") return void 0;
-	if (!Array.isArray(planned) || !planned.every((one) => typeof one === "string")) return void 0;
-	if (!Array.isArray(steps)) return void 0;
-	const read = steps.map(stepOf$1);
-	return read.every((one) => one !== void 0) ? {
-		section,
-		planned,
-		steps: read,
-		current
-	} : void 0;
-}
-function stepOf$1(value) {
-	const { n, name, place, checked, key } = objectOf(value) ?? {};
-	if (typeof n !== "number" || typeof name !== "string") return void 0;
-	return {
-		n,
-		name,
-		...typeof place === "string" ? { place } : {},
-		...typeof checked === "boolean" ? { checked } : {},
-		...typeof key === "string" ? { key } : {}
-	};
-}
-/**
-* The run as it would be with the step that was asked for. Writes nothing.
-*
-* Called by dw note, which writes it with `commitStep`, and by dw debug show for the page of a Pause, before the Note.
-*/
-function runWith(dw, ask) {
-	const found = ask.first ? { kind: "none" } : runOnFile(dw);
-	if (found.kind === "unreadable") return { refused: found.reason };
-	const run = found.kind === "run" ? found.run : {
-		section: "",
-		planned: [],
-		steps: [],
-		current: 0
-	};
-	const plan = ask.planned === "" ? { value: run.planned } : plannedNames(ask.planned, run);
-	if ("refused" in plan) return plan;
-	const base = {
-		...run,
-		section: sectionNow(dw),
-		planned: plan.value
-	};
-	const { steps } = run;
-	const step = {
-		name: ask.name,
-		...ask.place === "" ? {} : {
-			place: ask.place,
-			checked: ask.marked !== "unread"
-		},
-		...ask.key === "" ? {} : { key: ask.key }
-	};
-	const wrote = (n, all, current) => ({ value: {
-		...base,
-		steps: all,
-		current,
-		written: n,
-		selection: ask.marked === void 0 ? null : n
-	} });
-	if (ask.replace !== "") {
-		const n = Number(ask.replace);
-		const old = steps.find((one) => one.n === n);
-		if (!old) return { refused: `dw: there is no step ${n} in this run (it has ${steps.length})` };
-		const { name: _name, ...kept } = old;
-		return wrote(n, steps.map((one) => one === old ? {
-			...kept,
-			...step,
-			n
-		} : one), run.current);
-	}
-	const same = ask.key === "" ? void 0 : steps.find(({ key }) => key === ask.key);
-	if (same) return wrote(same.n, steps.map((one) => one === same ? {
-		...step,
-		n: same.n
-	} : one), same.n);
-	if (steps.length >= MOST_STEPS) return { refused: `dw: a run holds ${MOST_STEPS} steps at most: start a new section (dw step), or a new run with --first` };
-	const n = steps.length + 1;
-	return wrote(n, [...steps, {
-		...step,
-		n
-	}], n);
-}
-/** The names of a plan, one a line. It goes with the first step of a run. */
-function plannedNames(file, run) {
-	if (!isFile(file)) return { refused: `dw: no such file: ${file} (--planned takes a file with the run's step names, one a line)` };
-	if (run.steps.length > 0) return { refused: "dw: --planned goes with the first step of a run (this run has steps already): start a new one with --first, or leave it out" };
-	const text = readText(file);
-	if (text === void 0) return { refused: `dw: ${file} could not be read: the run got no plan, and no step was added` };
-	const names = text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
-	return names.length > 0 ? { value: names } : { refused: `dw: ${file} names no step (one name a line, every step of the run in order)` };
-}
-/**
-* Why the run cannot hold the Markdown file as the text of the step it was written for; undefined when it can.
-*
-* Only the texts that the run keeps count: those of a run that is over go when this one is written. Called by dw note
-* before it marks anything in the IDE, and by dw debug show before it shows a page that lists the step.
-*/
-function tooMuchText(dw, run, markdownFile) {
-	const size = fileSize(markdownFile);
-	if (size > MOST_TEXT) return `dw: the text of a step is ${size} bytes: ${MOST_TEXT} at most (a Note is a few sentences; the long version goes on a page)`;
-	let all = size;
-	for (const { n } of run.steps) if (n !== run.written) all += fileSize(textFile(dw, n));
-	return all <= MOST_TEXTS ? void 0 : `dw: the steps of this run hold ${all} bytes of text: ${MOST_TEXTS} at most; start a new section (dw step), or a new run with --first`;
-}
-/**
-* What a Note's page draws of the run: a row for each step that was explained, with its text, and the planned ones after.
-*
-* @param markdownFile - The text of the step that is written: it is not in the run's folder yet.
-*/
-function stepperData(dw, run, markdownFile) {
-	const rows = [];
-	for (const { n, name, place = "", checked = true } of run.steps) {
-		const file = n === run.written ? markdownFile : textFile(dw, n);
-		const markdown = readText(file);
-		if (markdown === void 0) return { refused: `dw: the text of step ${n} is missing (${file}): start the run over with --first` };
-		rows.push({
-			n,
-			name,
-			place,
-			checked,
-			state: n === run.current ? "current" : "explained",
-			markdown
-		});
-	}
-	const done = rows.length;
-	for (const [at, name] of run.planned.slice(done).entries()) rows.push({
-		n: done + at + 1,
-		name,
-		place: "",
-		checked: true,
-		state: "planned"
-	});
-	return { value: {
-		current: run.current,
-		view: run.written,
-		selection: run.selection,
-		total: run.planned.length >= done && run.planned.length > 0 ? run.planned.length : null,
-		rows
-	} };
-}
-/**
-* Writes the run and the step's text. Undefined, with nothing changed, when they cannot be written.
-*
-* What was there stays beside them under another name until the Note is in place. Called by dw note under the Notes' lock.
-*/
-function commitStep(dw, run, text) {
-	const folder = stepsFolder(dw);
-	const swaps = [];
-	const undo = () => {
-		for (const swap of swaps.toReversed()) works(swap.undo);
-		works(() => rmdirSync(folder));
-	};
-	if (!works(() => {
-		mkdirSync(folder, {
-			recursive: true,
-			mode: 448
-		});
-		chmodSync(folder, 448);
-		for (const name of readdirSync(folder)) if (name.startsWith(".")) remove(path.join(folder, name));
-		swaps.push(swapIn(textFile(dw, run.written), text));
-		swaps.push(swapIn(runFile(dw), `${JSON.stringify(run, null, 2)}\n`));
-	})) {
-		undo();
-		return;
-	}
-	const settle = () => {
-		for (const swap of swaps) works(swap.settle);
-		const kept = new Set(run.steps.map(({ n }) => `${n}.md`));
-		works(() => {
-			for (const name of readdirSync(folder)) if (/^[0-9].*\.md$/.test(name) && !kept.has(name)) remove(path.join(folder, name));
-		});
-	};
-	return {
-		undo,
-		settle
-	};
-}
-/** Puts TEXT in the place of a file, for the owner alone. What was there keeps a second name. Throws with nothing changed. */
-function swapIn(file, text) {
-	const old = `${partOf(file)}.old`;
-	const part = partOf(file);
-	const had = isFile(file);
-	try {
-		if (had) linkSync(file, old);
-		writeFileSync(part, text, {
-			flag: "wx",
-			mode: 384
-		});
-		renameSync(part, file);
-	} catch (error) {
-		remove(old, part);
-		throw error;
-	}
-	return {
-		undo: () => had ? renameSync(old, file) : remove(file),
-		settle: () => remove(old)
-	};
 }
 // src/note/place.ts
 /** The kept Notes there are at most: a sixth one closes the oldest. */
@@ -7895,7 +9902,7 @@ function moveFile(from, to) {
 		renameSync(from, to);
 	} catch (error) {
 		if (errorCode(error) !== "EXDEV") throw error;
-		copyFileSync(from, to, constants.COPYFILE_EXCL);
+		copyFileSync(from, to, constants$1.COPYFILE_EXCL);
 		rmSync(from);
 	}
 }
@@ -8067,7 +10074,7 @@ var printableName = (name) => name.replace(/\p{Cc}/gu, "?");
 /** A pages/ that cannot be listed hides whatever pages it holds (issue 207). */
 function hidesPages(record) {
 	const pages = path.join(record, "pages");
-	return isFolder(pages) && !works(() => accessSync(pages, constants.R_OK | constants.X_OK));
+	return isFolder(pages) && !works(() => accessSync(pages, constants$1.R_OK | constants$1.X_OK));
 }
 /**
 * Why the folder of that name cannot be given to a new walkthrough: it holds pages, and each new page would take the
@@ -8232,7 +10239,7 @@ async function savePages(dw, folder, panel) {
 			unnumbered++;
 			continue;
 		}
-		if (hasPage(folder, number)) continue;
+		if (hasPage$1(folder, number)) continue;
 		const source = pageSource(dw, number);
 		if (!isFile(source)) {
 			lost.push(number);
@@ -8608,7 +10615,7 @@ async function writeSection(dw, { name, flow }) {
 }
 /** `cp -p`: the copy that goes back in place of the file has the file's own bits and time. */
 function copyKept(from, to) {
-	copyFileSync(from, to, constants.COPYFILE_FICLONE);
+	copyFileSync(from, to, constants$1.COPYFILE_FICLONE);
 	const { atime, mtime } = statSync(from);
 	utimesSync(to, atime, mtime);
 }
@@ -9554,93 +11561,6 @@ async function clickAt(dw, { x, y }) {
 	if (status !== 0) return status;
 	return ok === true ? 0 : 1;
 }
-// src/windows/stage.ts
-/** The strip under the app's window that a Status bar out of Default Layout takes. */
-var BAR_STRIP = 68;
-/**
-* Arranges the screen for a walkthrough that explains as it goes: the app's window on the left, the Explainer on the
-* right, and nothing over anything.
-*
-* Out of Default Layout the Status bar goes into a strip under the app. In Default Layout on the primary display the two
-* start under it and reach down to the Dock, and it stays where it is (issue 14); in Default Layout on another display it
-* stays there (issue 22). The HUD moves the Explainer at its next look at place.json. Called by dw stage, and by dw act
-* with the Explainer on the right.
-*
-* @param percent - The Explainer's width in percent of the screen.
-*/
-async function placeStage(dw, window, percent) {
-	const { width, height } = await primaryDisplay(dw);
-	const room = layoutRoom(dw, height);
-	const top = topOf(room);
-	const elsewhere = room === void 0 && layoutIsOnOtherDisplay(dw);
-	const keepsBar = room !== void 0 || elsewhere;
-	const strip = keepsBar ? 0 : BAR_STRIP;
-	const dock = room?.bottom === void 0 ? await dockRoom(dw) : height - room.bottom;
-	const explainerWidth = Math.floor(width * percent / 100);
-	const appWidth = width - explainerWidth;
-	yieldToUser(dw);
-	markAction(dw);
-	const app = {
-		x: 0,
-		y: top,
-		width: appWidth,
-		height: height - top - strip - dock
-	};
-	await placeWindow(dw, window, app, room);
-	yieldToUser(dw);
-	const explainer = {
-		x: appWidth,
-		y: top,
-		width: explainerWidth,
-		height: height - top - dock
-	};
-	const request = {
-		...keepsBar ? {} : { bar: [
-			6,
-			dock + 4,
-			appWidth - 12
-		] },
-		explain: [
-			explainer.x,
-			dock,
-			explainer.width,
-			explainer.height
-		]
-	};
-	const file = path.join(dw.paths.home, "place.json");
-	const part = `${file}.part`;
-	if (!works(() => writeFileSync(part, `${JSON.stringify(request, null, 2)}\n`))) die("cannot prepare the Explainer placement");
-	if (isMeasured(room) && !sameRoom(layoutRoom(dw), room)) {
-		works(() => remove(part));
-		die(`Default Layout changed while placing ${window}`);
-	}
-	if (!works(() => renameSync(part, file))) die("cannot publish the Explainer placement");
-	return {
-		app,
-		explainer,
-		bar: elsewhere ? "status bar on another display" : `status bar under the ${room === void 0 ? "app" : "menu bar"}`
-	};
-}
-/**
-* The room, in points, that a Dock which stays on screen at the bottom takes: its tiles and 20 points. 0 for a Dock that
-* hides itself or stands at a side.
-*
-* Called where the HUD has not measured the Dock: by `placeStage` and by dw debug layout.
-*/
-async function dockRoom(dw) {
-	const setting = async (name) => {
-		const { status, stdout } = await dw.run("defaults", [
-			"read",
-			"com.apple.dock",
-			name
-		], { stderr: "ignore" });
-		return status === 0 ? stdout.trim() : void 0;
-	};
-	if (await setting("autohide") === "1") return 0;
-	if ((await setting("orientation") ?? "bottom") !== "bottom") return 0;
-	const tiles = await setting("tilesize") ?? "";
-	return (/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/.test(tiles) ? Math.round(Number(tiles)) : 64) + 20;
-}
 // src/windows/command.ts
 /** `dw windows [App]`: one line for each window, its id first. Prints nothing when agent-desktop gives no list. */
 async function windows(dw, [app = ""]) {
@@ -9812,11 +11732,17 @@ function part(value, name) {
 // src/commands.ts
 var reads = () => "reads";
 var acts = () => "acts";
+var ends = () => "ends";
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 var COMMANDS = {
+	act: { run: act },
 	ad: {
 		run: ad,
 		demonstration: adDemonstration
+	},
+	ask: {
+		run: ask,
+		demonstration: ends
 	},
 	"click-xy": {
 		run: clickXy,
@@ -9849,7 +11775,7 @@ var COMMANDS = {
 	},
 	gate: {
 		run: gateCommand,
-		demonstration: () => "ends"
+		demonstration: ends
 	},
 	keycast: { run: keycastCommand },
 	layout: {
@@ -9898,6 +11824,10 @@ var COMMANDS = {
 	timing: {
 		run: timing,
 		access: reads
+	},
+	"wait-user": {
+		run: waitUser,
+		demonstration: ends
 	},
 	windows: {
 		run: windows,
@@ -10229,6 +12159,8 @@ var STARTS = /* @__PURE__ */ new Set([
 	"go",
 	"build"
 ]);
+/** The internal form with which packages/debug looks at the demonstration again. */
+var CHECK_DEMONSTRATION = "--check-demonstration";
 /** Signals that end a call. Its clean-up runs first. */
 var ENDING_SIGNALS = [
 	"SIGTERM",
@@ -10247,7 +12179,7 @@ async function runCall(dw, argv) {
 	const signal = new Promise((resolve) => {
 		for (const one of ENDING_SIGNALS) process.once(one, () => {
 			dw.call.ending ||= !isOver;
-			resolve(128 + constants$1.signals[one]);
+			resolve(128 + constants.signals[one]);
 		});
 	});
 	dw.onExit(() => timingCommandEnd(dw));
@@ -10260,6 +12192,7 @@ async function runCall(dw, argv) {
 }
 async function dispatch(dw, name, args) {
 	try {
+		if (name === CHECK_DEMONSTRATION) return checkAgain(dw);
 		const command = COMMANDS[name];
 		if (!command) {
 			dw.out(USAGE);
@@ -10289,6 +12222,21 @@ async function dispatch(dw, name, args) {
 		return 1;
 	}
 }
+/**
+* Looks at the demonstration again for packages/debug, after it waited for the IDE or for Chrome: 0 while the one that dw
+* debug began in is still on, else 75, or 130 for Stop.
+*
+* A newer request is never taken for that one. Outside the timing log: this is a part of the command that goes on.
+*/
+function checkAgain(dw) {
+	dw.call.demonstration = dw.env["DW_DEBUG_DEMONSTRATION"] ?? "";
+	if (dw.call.demonstration === "") {
+		stopGate(dw);
+		throw new Exit(75, `dw: outside a demonstration. First run ${ACT_FORM}`);
+	}
+	yieldToUser(dw);
+	return 0;
+}
 /** Whether a card is asked to run a step at 次へ. --ok, --no and --button take a value, which may read like an option. */
 function armsStep(name, args) {
 	if (name !== "wait-user") return false;
@@ -10301,114 +12249,6 @@ function armsStep(name, args) {
 		].includes(args[at])) at++;
 	}
 	return false;
-}
-// src/os/run.ts
-/** How long a program that got TERM has before KILL, or before `dw` ends without it. */
-var KILL_AFTER_MS = 1e3;
-/**
-* Starts a program and waits for its end. Never throws for what the program does.
-*
-* The event loop runs meanwhile, so a signal to `dw` is heard at once. A program with a limit or a `stopWhen` goes with
-* everything it started: at its limit, and when `dw` itself is ended. However `dw` ends, the program is waited for first:
-* a clean-up that was set up before it finds its work done. Called through `dw.run`.
-*
-* What it started is its process group, which it leads. In a prepared step (`DW_WAIT_OWNER`) it stays in the step's group
-* instead: the step's end KILLs that group 100 ms after its TERM, `dw` among it, and a group of its own would leave the
-* program running (issue 193). What it started is then every process below it, as `ps` gives their parents.
-*
-* @param onExit - Takes the end of the program into the clean-up of the call.
-*/
-function run(program, args, options = {}, onExit) {
-	if (program === "") return Promise.resolve({
-		status: 127,
-		stdout: "",
-		stderr: "",
-		ended: void 0
-	});
-	const bounded = options.limitMs !== void 0 || options.stopWhen !== void 0;
-	const leads = bounded && !options.env?.["DW_WAIT_OWNER"];
-	const stdio = [
-		options.input === void 0 ? options.stdin ?? "ignore" : "pipe",
-		options.stdout ?? "pipe",
-		options.stderr ?? "inherit"
-	];
-	return new Promise((resolve) => {
-		const child = spawn(program, args, {
-			env: options.env,
-			cwd: options.cwd,
-			stdio,
-			detached: leads
-		});
-		const stdout = [];
-		const stderr = [];
-		const found = new Set(child.pid === void 0 ? [] : [child.pid]);
-		let ended;
-		let kill;
-		child.stdout?.on("data", (chunk) => stdout.push(chunk));
-		child.stderr?.on("data", (chunk) => stderr.push(chunk));
-		child.stdin?.on("error", () => {});
-		child.stdin?.end(options.input);
-		const signal = (name) => {
-			if (leads) return signalGroup(child.pid, name);
-			withDescendants(found);
-			signalAll(found, name);
-		};
-		const end = (why) => {
-			if (ended) return;
-			ended = why;
-			signal("SIGTERM");
-			kill = setTimeout(() => signal("SIGKILL"), KILL_AFTER_MS);
-		};
-		const limit = options.limitMs === void 0 ? void 0 : setTimeout(() => end("limit"), options.limitMs);
-		const look = options.stopWhen === void 0 ? void 0 : setInterval(() => options.stopWhen?.() && end("stopped"), 50);
-		const passOn = async () => {
-			signal("SIGTERM");
-			const until = Date.now() + KILL_AFTER_MS;
-			while (Date.now() < until && (leads ? existsInGroup(child.pid) : [...found].some(isAlive))) await new Promise((next) => setTimeout(next, 20));
-			signal("SIGKILL");
-		};
-		const gone = new Promise((resolveGone) => {
-			child.on("error", () => resolveGone());
-			child.on("exit", () => resolveGone());
-		});
-		const passOnToIt = async () => {
-			child.kill("SIGTERM");
-			await Promise.race([gone, new Promise((next) => setTimeout(next, KILL_AFTER_MS))]);
-		};
-		const takeBack = onExit?.(options.finishes ? () => gone : bounded ? passOn : passOnToIt);
-		const finish = (status) => {
-			clearTimeout(limit);
-			clearInterval(look);
-			clearTimeout(kill);
-			takeBack?.();
-			const encoding = options.encoding ?? "utf8";
-			resolve({
-				status,
-				stdout: Buffer.concat(stdout).toString(encoding),
-				stderr: Buffer.concat(stderr).toString(encoding),
-				ended
-			});
-		};
-		child.on("error", (error) => finish(errorCode(error) === "ENOENT" ? 127 : 126));
-		child.on("exit", (code, name) => {
-			if (ended) {
-				signal("SIGKILL");
-				finish(statusOf(code, name));
-			}
-		});
-		child.on("close", (code, name) => finish(statusOf(code, name)));
-	});
-}
-/** The status a shell gives for how a program ended. */
-function statusOf(code, signal) {
-	return code ?? 128 + (signal ? constants$1.signals[signal] : 0);
-}
-/** Sends a signal to the process group that PID leads; to the process alone when it leads none. */
-function signalGroup(pid, signal) {
-	if (pid === void 0) return;
-	try {
-		process.kill(-pid, signal);
-	} catch {}
 }
 // src/os/tools.ts
 /**
@@ -10560,4 +12400,5 @@ function backToCaller() {
 	}
 	return env;
 }
-process.exit(await runCall(createDw(backToCaller()), process.argv.slice(2)));
+var [first, ...rest] = process.argv.slice(2);
+process.exit(await (first === "--watch-prepared-step" ? watchStep(rest) : runCall(createDw(backToCaller()), process.argv.slice(2))));
