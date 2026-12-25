@@ -25,6 +25,11 @@ interface RunningStep extends Asking {
 
 const NOTE = ['note', 'one; two']
 
+/** A step that does not hear TERM and runs until it is KILLed. */
+const DEAF = `trap '' TERM
+echo "$$" > "$DW_HOME/step"
+while :; do /bin/sleep 0.05; done`
+
 /** Arms STEP, presses 次へ, and waits until the stand-in has written its file `step`. What is left goes with the test. */
 async function running(scratch: Scratch, step = NOTE, options: StartOptions = {}): Promise<RunningStep> {
   const armed = await arm(scratch, step, options)
@@ -65,6 +70,23 @@ test('a step (a Note, a page or a Pause) whose wait was ended by KILL while it r
   await Promise.all(waits.map(({ wait }) => isGone(wait.group)))
   // Assert: no process of the step is left to write
   expect(waits.map(({ scratch }) => scratch.read('published'))).toEqual([undefined, undefined, undefined])
+})
+
+// Value: protects=a signal that ends dw (Claude Code ends a background task) leaves no step, no waiter and no marker behind
+//   fails_when=the clean-up ends the step and the wait goes on beside it: it says more, or starts another step
+test('a wait that TERM ends takes its step, its line of ask-waiter and the marker with it, and says nothing more', async () => {
+  // Arrange
+  const { scratch } = cardWalkthrough()
+  stepIs(scratch, DEAF)
+  const wait = await running(scratch)
+  const said = wait.output()
+  // Act
+  process.kill(wait.pid, 'SIGTERM')
+  const { status, output } = await wait.done
+  // Assert
+  expect([status, output]).toEqual([143, said])
+  await isGone(wait.group)
+  expect([scratch.read('ask-waiter'), scratch.read('bridge/acting')]).toEqual([undefined, undefined])
 })
 
 /** Runs first in every program of Node that a dw starts, of this test alone. */
@@ -145,11 +167,6 @@ test("a step that ignores TERM after its wait's KILL is ended with its group wit
   // Assert
   expect(Number(scratch.read('cycles') ?? 0)).toBeLessThanOrEqual(5)
 })
-
-/** A step that does not hear TERM and runs until it is KILLed. */
-const DEAF = `trap '' TERM
-echo "$$" > "$DW_HOME/step"
-while :; do /bin/sleep 0.05; done`
 
 /** Sets the clock of every program of the test back an hour at each look: Node's, and at the second one Perl's of the bash dw. */
 function clockSetBack(scratch: Scratch): Record<string, string> {
