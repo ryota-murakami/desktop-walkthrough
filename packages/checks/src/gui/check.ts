@@ -1,7 +1,6 @@
-import { statSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { firstLine, isProgram } from '../../../dw/src/os/files.ts'

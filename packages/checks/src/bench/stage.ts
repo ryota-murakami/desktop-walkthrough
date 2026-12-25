@@ -46,6 +46,9 @@ export class Stage {
   /** The folder of the results. It stays. */
   readonly out: string
   readonly hand: Hand
+  readonly dwProgram = path.join(ROOT, 'scripts/dw')
+  /** The log of the run that is on. What its programs print goes there. */
+  log = ''
   /** The records folder of the bench's dw. A session run has one of its own. */
   config: string
   /** Variables that a mode adds for every program (the stand-in IDE of --pause). */
@@ -84,9 +87,6 @@ export class Stage {
     if (hud === undefined) return false
     return (await this.run(this.helper, [hud, ...args], { seconds })) === 0
   }
-
-  /** The log of the run that is on. What its programs print goes there. */
-  log = ''
 
   /** Writes a line into the log of the run. */
   note(line: string): void {
@@ -148,8 +148,6 @@ export class Stage {
   ): Promise<number> {
     return this.start(program, args, options).done
   }
-
-  readonly dwProgram = path.join(ROOT, 'scripts/dw')
 
   dw(...args: string[]): Promise<number> {
     return this.run(this.dwProgram, args)
