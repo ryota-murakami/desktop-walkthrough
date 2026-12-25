@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
-import { debugNode, runDebug } from '../debug/program.ts'
+import { debugDoctor } from '../debug/doctor.ts'
 import type { Dw } from '../dw.ts'
 import { isFile, works } from '../os/files.ts'
 import { fieldsOf } from '../os/json.ts'
@@ -38,7 +38,7 @@ export async function examine(dw: Dw, which: 'with the IDE' | 'without the IDE')
       : '✗ handout builder missing: run pnpm build in the checkout',
   )
   say('✓ python3 (sound effects can be rendered)')
-  if (which === 'with the IDE' && (await debuggerLines(dw)) !== 0) failed = true
+  if (which === 'with the IDE' && !(await debugDoctor(dw))) failed = true
   for (const line of ruleLines(dw)) say(line)
   say(await installLine(dw))
   for (const line of clearedLines(dw)) say(line)
@@ -93,34 +93,4 @@ function beginsWithScriptMark(program: string): boolean {
     }
   })
   return start.toString('latin1') === '#!'
-}
-
-/**
- * Prints the lines for dw debug: Node and the committed build, then whether the debugger of an IDE answers right now. Gives
- * 1 when the build is missing, the plugin's own fault.
- *
- * No Node and no IDE are said and fail nothing: a walkthrough without dw debug needs neither. Called by the doctor, and
- * behind dw go.
- */
-export async function debuggerLines(dw: Dw): Promise<number> {
-  const node = await debugNode(dw)
-  if (node === undefined) dw.out('• node 22 or newer missing: dw debug is unavailable\n')
-  else {
-    const { stdout } = await dw.run(node, ['--version'], { stderr: 'ignore' })
-    dw.out(`✓ node ${stdout.trim().replace(/^v/, '')} (dw debug)\n`)
-  }
-  const isBuilt = isFile(path.join(dw.paths.plugin, 'packages/debug/dist/debug.mjs'))
-  dw.out(
-    isBuilt
-      ? '✓ debug build (packages/debug/dist)\n'
-      : '✗ debug build missing: run pnpm build in the checkout\n',
-  )
-  if (node === undefined || !isBuilt) {
-    dw.out('• PhpStorm debugger: not checked (it takes node and the debug build)\n')
-    return isBuilt ? 0 : 1
-  }
-  const { stdout, stderr } = await runDebug(dw, ['doctor'], { stderr: 'pipe' })
-  dw.out(stdout)
-  if (stderr !== '') dw.err(stderr)
-  return 0
 }

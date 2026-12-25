@@ -1,6 +1,7 @@
 import path from 'node:path'
 
-import { debuggerLines, examine } from '../doctor/command.ts'
+import { debugDoctor } from '../debug/doctor.ts'
+import { examine } from '../doctor/command.ts'
 import type { Dw } from '../dw.ts'
 import { contained } from '../exit.ts'
 import { readWord, replaceFile, works } from '../os/files.ts'
@@ -33,7 +34,7 @@ export async function checkBehind(dw: Dw, generation: string): Promise<void> {
   const [doctor, list, ide] = await Promise.all([
     within(dw, limit * 1000, (part) => examine(part, 'without the IDE')),
     within(dw, limit * 1000, (part) => windows(part, [])),
-    within(dw, limit * 1000, (part) => debuggerLines(part)),
+    within(dw, limit * 1000, async (part) => ((await debugDoctor(part)) ? 0 : 1)),
   ])
   const report = checksReport({ doctor, windows: list, ide }, limit)
   const { bridge, home } = dw.paths

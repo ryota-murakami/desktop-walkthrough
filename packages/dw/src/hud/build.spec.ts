@@ -570,3 +570,19 @@ test('dw start exits 3 on build.lock contention and keeps the current walkthroug
   expect(leftAlone(scratch)).toEqual(NOTHING_DONE)
   expect([scratch.calls('agent-desktop'), scratch.read('bridge/owner')]).toEqual([[], 'previous'])
 })
+
+// Value: protects=hooks/hooks.json runs dw build at each session start: Claude Code waits for the hook's end and for its streams
+//   fails_when=the build in the background holds the hook's output, or dw build waits for it
+test('dw build --background returns while its build still runs, and leaves no stream of the hook open', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  scratch.program('swiftc', 'until [ -e "$DW_HOME/may-end" ]; do sleep 0.02; done; exit 1')
+  // Act: done comes once both streams are closed
+  const { status, output } = await scratch.dw('build', '--background')
+  await eventually(() => scratch.calls('swiftc').length === 1)
+  const isRunning = !/could not|full log/.test(scratch.read('build.log') ?? '')
+  scratch.write('may-end', '')
+  // Assert
+  expect([status, output, isRunning]).toEqual([0, '', true])
+  await eventually(() => scratch.read('build.log')?.includes('run dw build again.'))
+})

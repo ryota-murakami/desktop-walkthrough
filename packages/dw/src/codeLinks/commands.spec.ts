@@ -5,6 +5,7 @@ import { beforeEach, expect, test } from 'vitest'
 
 import { committedBuilds } from '../../../checks/src/static/builds.ts'
 import { prepareAssets } from '../hud/assets.ts'
+import { timingLines } from '../session/timing.ts'
 import { eventually, type Outcome } from '../testing/scratch.ts'
 import { readyToStart } from '../testing/walkthrough.ts'
 import {
@@ -109,6 +110,25 @@ test('dw explain keeps its exit status and prints the code report last on every 
   expect(stdout).toMatch(/^explainer: page 1 is shown, but the record could not keep it /)
   expect(stdout.endsWith(`\n${report}`)).toBe(true)
 }, 60_000)
+
+// Value: protects=issue 80: dw timing counts a command from its dw.in to its one dw.out, the code it reads included
+//   fails_when=the read of the code writes a dw.out as it ends: the rest of the command counts as other tools
+//   seam=git waits until the test has read the log; no_claim=what a read finds
+test("a code read inside a command leaves the command's dw.out to the command", async () => {
+  // Arrange
+  scratch.write('timing/walkthrough', '00000000')
+  scratch.git('touch "$DW_HOME/reads"; until [ -e "$DW_HOME/may-read" ]; do sleep 0.02; done')
+  const events = (): string[] =>
+    timingLines(scratch.at('timing')).flatMap(({ event }) => (/^dw\.(?:in|out)$/.test(event) ? [event] : []))
+  // Act
+  const explaining = scratch.start(['explain', scratch.text(linkPage(link())), '--back'], { cwd: app })
+  await eventually(() => scratch.read('reads') !== undefined)
+  const during = events()
+  scratch.write('may-read', '')
+  await explaining.done
+  // Assert
+  expect([during, events()]).toEqual([['dw.in'], ['dw.in', 'dw.out']])
+})
 
 /** The text of a page whose marker has no partner: it cannot be built. */
 const brokenPage = (): string => `# 三枚目\n\n<!-- hud-only -->\n[x](${world.base}/docs/my%20file.md#L1)\n`

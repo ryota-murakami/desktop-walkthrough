@@ -167,6 +167,8 @@ export class Scratch {
   program(name: string, body: string): void {
     const file = path.join(this.bin, name)
     const log = path.join(this.folder, `calls-${name}`)
+    // A link to a program of this Mac must not be written through
+    rmSync(file, { force: true })
     writeFileSync(file, `#!/bin/bash\n{ printf '%s\\037' "$@"; printf '\\036'; } >> '${log}'\n${body}\n`)
     chmodSync(file, 0o755)
   }
