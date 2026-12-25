@@ -7,7 +7,7 @@ import { contained } from '../exit.ts'
 import type { Scratch } from '../testing/scratch.ts'
 import { stage } from './command.ts'
 import { layoutRoom, placeWindow } from './place.ts'
-import { actions, demonstration, sentTo, terminalWindow } from './standIns.ts'
+import { actions, demonstration, sentTo, terminalWindow, user } from './standIns.ts'
 
 /** A primary display of 1728 × 1117 pt beside another one, windows that go where they are sent, and a Dock. */
 function stageOn(dock: 'hidden' | 'on screen' = 'hidden'): Scratch {
@@ -215,6 +215,37 @@ test('dw stage under a Status bar in Default Layout keeps the room of a Dock tha
     { explain: [1003, 84, 725, 957] },
     placed('w-42', 0, 76, 1003, 957),
   ])
+})
+
+// The size of the display takes its time to read, and so does the first window
+test('dw layout yields after list-displays without moving any window (exit 75)', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  scratch.program(
+    'agent-desktop',
+    `[ "$1" != list-displays ] || { ${user.types}; echo '{"data":[{"is_primary":true,"bounds":{"width":1440,"height":900}}]}'; }`,
+  )
+  // Act
+  const { status } = await scratch.dw('layout', 'w-1', 'w-2')
+  // Assert
+  expect([status, actions(scratch)]).toEqual([75, []])
+})
+
+test('dw stage yields before writing place.json when the user begins typing (exit 75)', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  scratch.program('defaults', 'echo 1')
+  scratch.program(
+    'agent-desktop',
+    `case "$1" in
+  list-displays) echo '{"data":[{"is_primary":true,"bounds":{"width":1440,"height":900}}]}' ;;
+  resize-window) ${user.types} ;;
+esac`,
+  )
+  // Act
+  const { status } = await scratch.dw('stage', 'w-1')
+  // Assert
+  expect([status, scratch.read('place.json')]).toEqual([75, undefined])
 })
 
 /** What agent-desktop, the app or the user does in a case with a measured Default Layout: shell text of the stand-in. */
@@ -428,9 +459,9 @@ test('dw layout and dw stage place both sides from the Status bar to the measure
   const both = measured('active')
   const beside = measured('active')
   // Act
-  const [layout, stage] = await Promise.all([both.dw('layout', 'w-42', 'w-7'), beside.dw('stage', 'w-42')])
+  const [tiled, arranged] = await Promise.all([both.dw('layout', 'w-42', 'w-7'), beside.dw('stage', 'w-42')])
   // Assert
-  expect([layout.status, stage.status]).toEqual([0, 0])
+  expect([tiled.status, arranged.status]).toEqual([0, 0])
   expect(framesOf(both)).toEqual([
     [864, 60, 864, 967],
     [0, 60, 864, 967],
