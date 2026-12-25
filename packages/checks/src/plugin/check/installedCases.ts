@@ -588,7 +588,8 @@ async function pinnedBranch({ cases, user, github }: Stage): Promise<void> {
   git(other, 'commit', '-qm', 'Add pinned')
   git(other, 'push', '-q', 'origin', 'pinned-branch')
   git(other, 'checkout', '-q', 'main')
-  const { code, out } = await user.pluginUpdate({ DW_PLUGIN_WAIT: '5' })
+  // Long enough for Claude Code's own refresh on a busy Mac. It waits the whole time for a version that never comes
+  const { code, out } = await user.pluginUpdate({ DW_PLUGIN_WAIT: '15' })
   cases.say(
     pinned.code === 0 &&
       /^\(pinned-branch at /m.test(pinned.out) &&

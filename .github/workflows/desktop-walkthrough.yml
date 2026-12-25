@@ -100,6 +100,12 @@ jobs:
       - name: dw's tests
         run: pnpm --filter @dw/dw exec vitest run --maxWorkers=4 --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
+      # The checks and tools of scripts/ themselves: several start swiftc, a HUD or a program in the screen session, so they
+      # run on macOS. Here and not in the job hud, which is the longest one
+      - name: The checks' own tests
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @dw/checks exec vitest run --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
+
   hud:
     name: HUD (Swift), part ${{ matrix.part }} of ${{ strategy.job-total }}
     strategy:
@@ -150,16 +156,6 @@ jobs:
       - name: The programs of the GUI checks build
         if: matrix.part == 1
         run: scripts/hud-library --keep acting preview preview-pointer mirror-pointer typing-bench
-
-      # The checks and tools of scripts/ themselves (packages/checks): several start swiftc, a HUD or a program in the screen
-      # session, so they run on macOS. They find the HUD's build of this job
-      - name: Prepare environment
-        if: matrix.part == 1
-        uses: ./.github/actions/prepare-desktop-walkthrough
-
-      - name: The checks' own tests
-        if: matrix.part == 1
-        run: pnpm --filter @dw/checks test
 
       - name: Build what part 2 runs
         if: matrix.part == 2

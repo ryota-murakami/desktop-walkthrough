@@ -172,8 +172,11 @@ test("a folder at the renderer's path is no renderer: the build ends with 1, say
 test('handout-build.log says why there is no renderer: no swiftc at its path, or a renderer that cannot be copied', async () => {
   // Arrange
   const without = exporting()
-  const tools = without.env['DW_TOOLS']!
-  without.writeAt(tools, `${readFileSync(tools, 'utf8')}SWIFTC_BIN=/no/such/swiftc\n`)
+  const tools = readFileSync(without.env['DW_TOOLS']!, 'utf8')
+  without.env['DW_TOOLS'] = without.writeAt(
+    path.join(without.folder, 'tools'),
+    `${tools}SWIFTC_BIN=/no/such/swiftc\n`,
+  )
   const unreadable = exporting()
   await unreadable.dw('handout', 'demo')
   chmodSync(renderer(unreadable), 0o100)

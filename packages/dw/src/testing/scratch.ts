@@ -117,6 +117,8 @@ export class Scratch {
   }
 
   writeAt(file: string, text: string | Uint8Array): string {
+    // The files of the tree are the plugin's own, which every other test reads
+    if (!file.startsWith(`${this.folder}/`)) throw new Error(`a test may not write ${file}`)
     mkdirSync(path.dirname(file), { recursive: true })
     // By rename: a dw that runs meanwhile must not read an empty file. What is there, a link too, goes
     const part = path.join(this.folder, '.written')
