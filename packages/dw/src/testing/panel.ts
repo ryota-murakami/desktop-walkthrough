@@ -116,13 +116,15 @@ export function htmlData(scratch: Scratch, number: number): Record<string, unkno
   return JSON.parse(lines[at + 1] ?? '{}') as Record<string, unknown>
 }
 
-/** The entries of the panel's index. */
-export function listedPages(scratch: Scratch): Record<string, unknown>[] {
-  const index = JSON.parse(scratch.read('explain/index.json') ?? '{"pages":[]}') as {
-    pages: Record<string, unknown>[]
-  }
-  return index.pages
+/** The panel's index; no page while there is none, or while the bash dw is in the middle of its first one. */
+function readIndex(scratch: Scratch): { current: number; pages: Record<string, unknown>[] } {
+  const text = scratch.read('explain/index.json') ?? ''
+  if (text === '') return { current: 0, pages: [] }
+  return JSON.parse(text) as { current: number; pages: Record<string, unknown>[] }
 }
+
+/** The entries of the panel's index. */
+export const listedPages = (scratch: Scratch): Record<string, unknown>[] => readIndex(scratch).pages
 
 /** Writes the panel's report of a build, as hud/Explainer.swift does: into the build's own file and into rendered.json. */
 export function report(
@@ -143,9 +145,7 @@ export function report(
 export function drawPages(scratch: Scratch): void {
   const drawn = new Set<unknown>()
   const timer = setInterval(() => {
-    const { current } = JSON.parse(scratch.read('explain/index.json') ?? '{"current":0}') as {
-      current: number
-    }
+    const { current } = readIndex(scratch)
     if (current === 0 || !existsSync(scratch.at(`explain/pages/${padded(current)}.html`))) return
     const { buildId } = htmlData(scratch, current)
     if (buildId === undefined || drawn.has(buildId)) return
