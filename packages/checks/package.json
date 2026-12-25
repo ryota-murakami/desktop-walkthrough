@@ -1,0 +1,16 @@
+{
+  "name": "@dw/checks",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The checks of this repository: what scripts/check and the other programs of scripts/ run. Node reads the sources as they are: no build, no npm package at run time",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}
