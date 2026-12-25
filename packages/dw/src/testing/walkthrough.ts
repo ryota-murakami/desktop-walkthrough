@@ -34,8 +34,8 @@ export function readyToStart(scratch: Scratch, around: Around = {}): void {
   scratch.env['DW_DEBUG_MCP_URL'] = 'http://127.0.0.1:9/mcp'
   scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
   scratch.program('claude', 'echo "[]"')
-  // Nothing of this Mac's is read, and nothing is compiled
-  for (const program of ['osascript', 'defaults', 'swiftc']) scratch.program(program, 'exit 1')
+  // Nothing of this Mac's is read
+  for (const program of ['osascript', 'defaults']) scratch.program(program, 'exit 1')
   scratch.program(
     'agent-desktop',
     `case "$1 $2" in

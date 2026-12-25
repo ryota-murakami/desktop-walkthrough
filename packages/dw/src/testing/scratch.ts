@@ -101,6 +101,8 @@ export class Scratch {
     // No test reaches the network: one that needs an answer puts its own stand-in there
     this.program('curl', 'exit 22')
     this.program('gh', 'exit 1')
+    // Nor builds and shows the real HUD on the screen of whoever runs the tests: `placeHud` puts a stand-in in its place
+    this.program('swiftc', 'exit 1')
   }
 
   /** The path of a file of the state folder. */
