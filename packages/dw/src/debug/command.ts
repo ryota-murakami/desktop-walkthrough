@@ -1,4 +1,6 @@
 import type { Dw } from '../dw.ts'
+import { isFile } from '../os/files.ts'
+import { readObject } from '../os/json.ts'
 import type { DemonstrationNeed } from '../session/demonstration.ts'
 import { gate } from '../session/gate.ts'
 import type { Access } from '../session/owner.ts'
@@ -11,6 +13,7 @@ import { layout } from './layout.ts'
 import { runDebug } from './program.ts'
 import { resume } from './resume.ts'
 import { show } from './show.ts'
+import { debugFile } from './state.ts'
 import { wait } from './wait.ts'
 
 /** The subcommands of dw debug, by the word the agent types. */
@@ -49,15 +52,23 @@ async function setBreakpoints(dw: Dw, args: string[]): Promise<number> {
   return (await runDebug(dw, ['break', ...args], { stdout: 'inherit' })).status
 }
 
+const notRunning = (port: string): string =>
+  `debug browser: not running (the IDE opened it on port ${port}; dw debug attach opens one again)\n`
+
 /** `dw debug status`: a line about the Debug browser, then one for each session. */
 async function status(dw: Dw): Promise<number> {
   const browser = recordedBrowser(dw)
-  if (browser) {
+  const file = debugFile(dw, 'browser.json')
+  if (!browser && isFile(file)) {
+    // Written halfway, or by hand: dw debug attach opens a browser that is known again
+    const { port } = readObject(file) ?? {}
+    dw.out(notRunning(typeof port === 'number' ? String(port) : '?'))
+  } else if (browser) {
     const { pid, port } = browser
     dw.out(
       (await browserRuns(dw, browser))
         ? `debug browser: ${(await windowOfProcess(dw, pid)) ?? 'w-?'} pid ${pid} port ${port}\n`
-        : `debug browser: not running (the IDE opened it on port ${port}; dw debug attach opens one again)\n`,
+        : notRunning(port),
     )
   }
   return (await runDebug(dw, ['status'], { stdout: 'inherit' })).status

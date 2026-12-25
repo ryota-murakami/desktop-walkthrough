@@ -23,7 +23,9 @@ export async function readStandardInput(): Promise<Buffer | undefined> {
  */
 export async function readInputLine(): Promise<string> {
   let text = Buffer.alloc(0)
-  for await (const chunk of process.stdin) {
+  // Left alone after the line: a stream that is destroyed closes descriptor 0 of a file, and the next program that dw starts
+  // gets it for a pipe, which ends Node
+  for await (const chunk of process.stdin.iterator({ destroyOnReturn: false })) {
     text = Buffer.concat([text, Buffer.from(chunk as Uint8Array)])
     if (text.includes('\n')) break
   }

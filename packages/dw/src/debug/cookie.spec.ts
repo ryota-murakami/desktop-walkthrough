@@ -120,6 +120,22 @@ test('dw debug cookie <name> takes the value from standard input, passes it to N
   expect(chrome.heard()).toEqual([])
 })
 
+// Value: protects=the way of giving a value that the command's own message names: `< file`, and a here-string
+//   fails_when=Node ends with a failed assertion, no cookie is set, and macOS writes a crash report
+//   why_new=the test above gives a pipe, which does not show it: the descriptor of a file is closed with the stream
+test('dw debug cookie <name> takes the first line of a file as the value', async () => {
+  // Arrange
+  const { debugging, chrome } = await shopIsDebugged()
+  const { scratch } = debugging
+  const file = scratch.writeAt(path.join(scratch.folder, 'value.txt'), 'value-f1\nanother line\n')
+  // Act
+  const { status, output } = await debugging.start(['cookie', 'SID', '--url', SHOP], { inputFrom: { file } })
+    .done
+  // Assert
+  expect([status, output]).toEqual([0, `debug cookie: SID set for ${SHOP}\n`])
+  expect(chrome.heard()).toContainEqual(['Storage.setCookies', { name: 'SID', value: 'value-f1', url: SHOP }])
+})
+
 // Value: protects=issue 59: dw debug cookie <name> never waits at a terminal for typing
 //   fails_when=the command stands there until a line is typed, and a credential typed there is shown
 //   seam=script(1) gives dw a terminal as its standard input; no_claim=the terminal of a real session
