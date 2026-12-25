@@ -1,20 +1,56 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
-import type { StandInHud } from './hud.ts'
-import { makeScratch, SESSION, type Outcome, type Scratch } from './scratch.ts'
+import { onTestFinished } from 'vitest'
+
+import { eventually, makeScratch, SESSION, type Outcome, type Scratch } from './scratch.ts'
 
 /*
  * What the tests of the Explainer and of the Records share: a state folder without a network, the panel of a dw explain
  * that was ended, a Record of two pages, and a HUD that draws.
  */
 
-/** A scratch folder whose `dw` reaches no network: its libraries cannot be fetched, which it says and goes on. */
+/**
+ * A scratch folder whose `dw` reaches no network: its libraries cannot be fetched, which it says and goes on.
+ *
+ * `curl` also stands still while the file that HOLD names is there (`pauseAt`): a dw explain asks for its libraries after
+ * it has read its source and before it takes the explainer's lock.
+ */
 export function makePageScratch(): Scratch {
   const scratch = makeScratch()
-  scratch.program('curl', 'exit 22')
+  scratch.program(
+    'curl',
+    `if [ -n "$HOLD" ] && [ -e "$HOLD" ] && { [ -z "$HOLD_WITHOUT" ] || [ ! -e "$HOLD_WITHOUT" ]; }; then
+  : > "$HOLD.reached"
+  while [ -e "$HOLD" ]; do sleep 0.02; done
+fi
+exit 22`,
+  )
   return scratch
+}
+
+/** A place where a program that a `dw` started stands still. */
+export interface Pause {
+  /** For the environment of that `dw` */
+  env: Record<string, string>
+  /** Ends once it stands there */
+  reached: () => Promise<unknown>
+  goOn: () => void
+}
+
+/**
+ * Has a `dw` stand still where it fetches its libraries.
+ *
+ * @param without - Only once this file of the state folder is gone.
+ */
+export function pauseAt(scratch: Scratch, name: string, without?: string): Pause {
+  const hold = scratch.writeAt(path.join(scratch.folder, `hold-${name}`), '')
+  return {
+    env: { HOLD: hold, ...(without !== undefined && { HOLD_WITHOUT: scratch.at(without) }) },
+    reached: () => eventually(() => existsSync(`${hold}.reached`), 20_000),
+    goOn: () => rmSync(hold, { force: true }),
+  }
 }
 
 /** Everything `dw` said, without the lines about the libraries that `makePageScratch` keeps from it. */
@@ -44,7 +80,7 @@ export function namesIn(folder: string): string[] {
 /** Writes the HTML of page N as far as `dw` reads it: its data with the id of its build. */
 export function writeHtml(scratch: Scratch, number: number, data: Record<string, unknown>): void {
   scratch.write(
-    `explain/pages/${String(number).padStart(3, '0')}.html`,
+    `explain/pages/${padded(number)}.html`,
     `<script id="dw-data" type="application/json">\n${JSON.stringify({ n: number, ...data })}\n</script>\n`,
   )
 }
@@ -73,7 +109,7 @@ export const isMarked = (scratch: Scratch): boolean => existsSync(scratch.at('ex
 
 /** The data in the HTML of page N. */
 export function htmlData(scratch: Scratch, number: number): Record<string, unknown> {
-  const html = scratch.read(`explain/pages/${String(number).padStart(3, '0')}.html`) ?? ''
+  const html = scratch.read(`explain/pages/${padded(number)}.html`) ?? ''
   const lines = html.split('\n')
   const at = lines.findIndex((line) => line.includes('<script id="dw-data"'))
   return JSON.parse(lines[at + 1] ?? '{}') as Record<string, unknown>
@@ -99,21 +135,26 @@ export function report(
   scratch.write('explain/rendered.json', text)
 }
 
-/** Has the stand-in HUD draw the page that the panel shows: it reports each build once. */
-export function drawPages(scratch: Scratch, hud: StandInHud = scratch.hud()): StandInHud {
+/**
+ * Draws the page that the panel shows, as the HUD does: it reports each build once, until the test ends. It is no process
+ * that `dw` looks for: a test whose `dw` needs a HUD that runs has one of its own (`scratch.hud`, `readyToStart`).
+ */
+export function drawPages(scratch: Scratch): void {
   const drawn = new Set<unknown>()
-  return hud.also(() => {
-    const index = scratch.read('explain/index.json')
-    if (index === undefined) return
-    const { current } = JSON.parse(index) as { current: number }
-    const file = scratch.at(`explain/pages/${String(current).padStart(3, '0')}.html`)
-    if (current === 0 || !existsSync(file)) return
+  const timer = setInterval(() => {
+    const { current } = JSON.parse(scratch.read('explain/index.json') ?? '{"current":0}') as {
+      current: number
+    }
+    if (current === 0 || !existsSync(scratch.at(`explain/pages/${padded(current)}.html`))) return
     const { buildId } = htmlData(scratch, current)
     if (buildId === undefined || drawn.has(buildId)) return
     drawn.add(buildId)
     report(scratch, current, buildId)
-  })
+  }, 20)
+  onTestFinished(() => clearInterval(timer))
 }
+
+const padded = (number: number): string => String(number).padStart(3, '0')
 
 /**
  * Has dw explain write page N of the panel again, and so save it in the Record. The reader is on page 900, so `dw` waits
@@ -129,7 +170,7 @@ export function savePageAgain(
 ): Promise<Outcome> {
   const n = Number(number)
   const listed = [
-    { n, title: '', step: options.section ?? '', file: `pages/${String(n).padStart(3, '0')}.html` },
+    { n, title: '', step: options.section ?? '', file: `pages/${padded(n)}.html` },
     { n: 900, title: '読んでいるページ', step: '', file: 'pages/900.html' },
   ]
   scratch.write('explain/index.json', JSON.stringify({ current: 900, pages: listed }))
@@ -151,4 +192,11 @@ export function readyToStart(scratch: Scratch): void {
   scratch.write('sounds/synth.sources', `${createHash('md5').update(script).digest('hex')}\n`)
   scratch.env['CLAUDE_CODE_SESSION_ID'] = SESSION
   scratch.env['CLAUDE_PID'] = String(process.pid)
+}
+
+/** Runs `dw go`. When it started a walkthrough, its checks in the background have ended too: nothing writes any more. */
+export async function go(scratch: Scratch, name: string, env: Record<string, string> = {}): Promise<Outcome> {
+  const outcome = await scratch.start(['go', name], { env }).done
+  if (outcome.status === 0) await eventually(() => existsSync(scratch.at('go-report')), 30_000)
+  return outcome
 }
