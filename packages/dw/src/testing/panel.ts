@@ -147,7 +147,7 @@ export function report(
  * Draws the page that the panel shows, as the HUD does: it reports each build once, until the test ends. It is no process
  * that `dw` looks for: a test whose `dw` needs a HUD that runs has one of its own (`scratch.hud`, `readyToStart`).
  */
-export function drawPages(scratch: Scratch): void {
+export function drawPages(scratch: Scratch, options: { marksTimes?: boolean } = {}): void {
   const drawn = new Set<unknown>()
   const timer = setInterval(() => {
     const { current } = readIndex(scratch)
@@ -155,6 +155,8 @@ export function drawPages(scratch: Scratch): void {
     const { buildId } = htmlData(scratch, current)
     if (buildId === undefined || drawn.has(buildId)) return
     drawn.add(buildId)
+    // The HUD leaves the mark first: dw reads it as soon as it has the report
+    if (options.marksTimes) scratch.write(`timing/pages/${String(buildId)}`, '')
     report(scratch, current, buildId)
   }, 20)
   onTestFinished(() => clearInterval(timer))

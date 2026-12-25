@@ -534,12 +534,8 @@ test('dw marks a page as in front or behind and a Note as a step, a kept answer 
   scratch.record()
   scratch.write('timing/walkthrough', 'd1ad5422')
   const file = page(scratch, 'page.md', '# 題\n')
-  drawPages(scratch)
-  const timer = setInterval(() => {
-    const { buildId } = existsSync(scratch.at('explain/pages/001.html')) ? htmlData(scratch, 1) : {}
-    if (typeof buildId === 'string') scratch.write(`timing/pages/${buildId}`, '')
-    showNotes(scratch)
-  }, 20)
+  drawPages(scratch, { marksTimes: true })
+  const timer = setInterval(() => showNotes(scratch), 20)
   onTestFinished(() => clearInterval(timer))
   const LOCAL = 'https://github.com/acme/shop/blob/main/a.ts'
   const forms = [
