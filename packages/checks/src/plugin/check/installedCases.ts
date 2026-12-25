@@ -17,6 +17,7 @@ import { readTools } from '../../../../dw/src/os/tools.ts'
 import { liveHud } from '../../gui/check.ts'
 import { trackedFiles } from '../../lib/git.ts'
 import { ROOT } from '../../lib/root.ts'
+import { cleaningUp } from '../../lib/signals.ts'
 import { type Cases, lastLines, type Outcome } from './cases.ts'
 import { git, stalledPrograms, StandInGitHub, writeProgram } from './github.ts'
 import { manualDw, requestTexts, sameFile, ScratchHome, waitUntil } from './home.ts'
@@ -45,7 +46,13 @@ interface Stage {
  */
 export async function installedCases(cases: Cases, scratch: string): Promise<void> {
   const user = new ScratchHome(scratch)
-  process.on('exit', () => user.end())
+  await cleaningUp(
+    () => user.end(),
+    () => casesIn(user, cases, scratch),
+  )
+}
+
+async function casesIn(user: ScratchHome, cases: Cases, scratch: string): Promise<void> {
   if (!(await user.startApi())) {
     cases.fail('the stand-in for the Messages API did not start')
     return

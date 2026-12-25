@@ -1,3 +1,6 @@
+import { chmodSync } from 'node:fs'
+import path from 'node:path'
+
 import { expect, test } from 'vitest'
 
 import { ROOT } from '../lib/root.ts'
@@ -76,6 +79,21 @@ test("scripts/check's Held by check passes rows that name real checks and fails 
   expect(heldBy(CHECKS, table('Pending', [['A row still waiting', 'pending: (a)']]))).toEqual([
     'references/p.md, "Pending", the row "A row still waiting": its Held by cell is still pending: (a)',
     HINT,
+  ])
+})
+
+// Value: protects=pull request 312's review: tables that nobody could read are no pass
+//   fails_when=references/incidents.md loses its rights, or its tables, and the step ends green with no row looked at
+//   why_new=the step took a file it could not read for an empty one
+test('scripts/check names tables of incidents that it cannot read, and a file without a row', () => {
+  // Arrange
+  const root = tree({ ...CHECKS, 'references/p.md': table('Held', [['The bar', 'U318']]) })
+  chmodSync(path.join(root, 'references/p.md'), 0o000)
+  // Act and assert
+  expect(() => pitfallsHeldBy(root, 'references/p.md')).toThrow('references/p.md: cannot be read')
+  expect(() => pitfallsHeldBy(root, 'references/q.md')).toThrow('references/q.md is missing')
+  expect(heldBy(CHECKS, ['# Incidents', '', 'None yet.'])).toEqual([
+    'references/p.md: no table with a Held by column: no row was read',
   ])
 })
 

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 
-import { filesUnder, isTest, linesOf, readIn } from '../lib/files.ts'
+import { filesUnder, isTest, linesOf, readIn, textOf } from '../lib/files.ts'
 import { readHudCases } from './hudCases.ts'
 import { testTitles } from './testTitles.ts'
 
@@ -44,7 +44,8 @@ export function pitfallsHeldBy(root: string, file: string): string[] {
   let heading = ''
   let column = -1
   let inTable = false
-  for (const line of linesOf(readIn(root, file) ?? '')) {
+  let rows = 0
+  for (const line of linesOf(textOf(root, file))) {
     const title = /^#+\s+(.*?)\s*$/.exec(line)?.[1]
     if (title !== undefined) {
       heading = title
@@ -71,9 +72,11 @@ export function pitfallsHeldBy(root: string, file: string): string[] {
     }
     // The row under the header, and the rows of a table without the column
     if (column === -1 || /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(line)) continue
+    rows++
     const what = `${file}, "${heading}", the row "${cells[0]}"`
     problems.push(...problemsOfCell(cells[column] ?? '', checks).map((problem) => `${what}: ${problem}`))
   }
+  if (rows === 0 && problems.length === 0) return [`${file}: no table with a Held by column: no row was read`]
   if (problems.length === 0) return []
   return [
     ...problems,
@@ -136,7 +139,7 @@ function readChecks(root: string): Checks {
   return {
     ids: new Set(readHudCases(root).cases.map(({ id }) => id)),
     sentences: passSentences(root),
-    titles: tests.flatMap((file) => testTitles(readIn(root, file) ?? '')),
+    titles: tests.flatMap((file) => testTitles(textOf(root, file))),
     questions: new Set(Array.isArray(questions) ? questions.map((one: { id: string }) => one.id) : []),
   }
 }
@@ -150,7 +153,7 @@ function readChecks(root: string): Checks {
 function passSentences(root: string): RegExp[] {
   const file = 'scripts/dw-check'
   if (!existsSync(path.join(root, file))) return []
-  const cases = (readIn(root, file) ?? '')
+  const cases = textOf(root, file)
     .replaceAll(/(?<!<)<<(?!<)-?[ \t]*(["']?)(\w+)\1[^\n]*\n[\s\S]*?^[ \t]*\2[ \t]*$/gm, '')
     .replaceAll(/^[ \t]*#[^\n]*$/gm, '')
   const passes = /(?:^|[;&|)]|\bthen|\belse|\bdo)[ \t]*pass "((?:[^"\\\n]|\\.)*)"/gm

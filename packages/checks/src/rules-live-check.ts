@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { statusOf } from '../../dw/src/os/run.ts'
 import { onPath } from './gui/check.ts'
 import { ending } from './gui/ending.ts'
 import { complain, print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
+import { cleaningUp, endedBySignals } from './lib/signals.ts'
 import { Findings } from './live/plugin.ts'
 import { handOver, holdBeforeTheRules } from './live/rules.ts'
 
@@ -67,20 +67,21 @@ function refuse(why: string): never {
 }
 
 async function rulesLiveCheck(args: string[]): Promise<number> {
-  const { model, runs, hold, keep } = read(args)
+  const asked = read(args)
   if (onPath('claude') === undefined) {
     complain('rules-live-check: claude is required')
     return 1
   }
   // Outside the repository: a headless session may not write under .claude/, and the plugin's copy is no part of it
   const scratch = mkdtempSync(path.join(tmpdir(), 'dw-rules-live.'))
-  process.on('exit', () => {
-    if (keep) print(`kept: ${scratch}`)
+  const leave = (): void => {
+    if (asked.keep) print(`kept: ${scratch}`)
     else rmSync(scratch, { recursive: true, force: true })
-  })
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => process.exit(statusOf(null, signal)))
   }
+  return cleaningUp(leave, () => askSessions(asked, scratch))
+}
+
+async function askSessions({ model, runs, hold }: Asked, scratch: string): Promise<number> {
   const findings = new Findings(print)
   print(`== the rules reach a real session (model ${model}, ${runs} session(s) of each kind)`)
   for (let run = 1; run <= runs; run++) await handOver(findings, scratch, model, run)
@@ -95,4 +96,4 @@ async function rulesLiveCheck(args: string[]): Promise<number> {
   return 0
 }
 
-await start({ name: 'rules-live-check', usage: USAGE, run: ending(rulesLiveCheck) })
+await start({ name: 'rules-live-check', usage: USAGE, run: ending(endedBySignals(rulesLiveCheck)) })

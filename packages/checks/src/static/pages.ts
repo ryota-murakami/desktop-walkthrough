@@ -1,13 +1,13 @@
 import { Script } from 'node:vm'
 
-import { filesIn, lineAt, readIn } from '../lib/files.ts'
+import { filesOf, lineAt, textOf } from '../lib/files.ts'
 
 /**
  * Finds an inline script of explainer/*.html that does not parse: a page runs only inside the web views of the HUD.
  */
 export function pageScripts(root: string): string[] {
-  return filesIn(root, 'explainer', '.html').flatMap((file) => {
-    const text = readIn(root, file) ?? ''
+  return filesOf(root, 'explainer', '.html').flatMap((file) => {
+    const text = textOf(root, file)
     return [...text.matchAll(/<script(?<attributes>[^>]*)>(?<body>.*?)<\/script>/gs)].flatMap((script) => {
       const { attributes = '', body = '' } = script.groups ?? {}
       // A script with a src is a library, and a type other than JavaScript is data

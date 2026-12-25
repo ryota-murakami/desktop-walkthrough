@@ -6,7 +6,7 @@ import { expect, test } from 'vitest'
 import { filesIn, filesUnder, isTest, linesOf, readIn } from './lib/files.ts'
 import { ROOT } from './lib/root.ts'
 import { sourceWithImports } from './static/source.ts'
-import { gitIn } from './testing/tree.ts'
+import { gitIn, runIn } from './testing/tree.ts'
 
 const workflow = (name: string): string =>
   readFileSync(path.join(ROOT, '.github/workflows', `${name}.yml`), 'utf8')
@@ -119,4 +119,46 @@ test('each step that CI asks scripts/check for by its name is there', () => {
   // Assert
   expect(calls.length).toBeGreaterThan(0)
   for (const [, words] of calls) expect(steps).toContain(words)
+})
+
+// Value: protects=pull request 312's review: a type error is seen by whoever makes it: turbo runs the type check of a package
+//   again when a file changes that the package reads outside its own folder
+//   fails_when=@dw/checks imports a module of packages/dw that its task in turbo.json does not name: a change there that
+//   breaks the checks passes as "cached", here and in CI
+//   seam=the files that tsc itself lists for each package; no_claim=the inputs of the tests (those of @dw/checks and @dw/hud
+//   are never cached)
+test('turbo checks the types of a package again after a change of any file that they come from', () => {
+  // Arrange
+  const { tasks, globalDependencies } = JSON.parse(readFileSync(path.join(ROOT, 'turbo.json'), 'utf8')) as {
+    tasks: Record<string, { cache?: boolean; inputs?: string[] }>
+    globalDependencies: string[]
+  }
+  const places = filesUnder(ROOT, 'packages', (file) => /^packages\/[^/]+\/tsconfig\.json$/.test(file))
+  const unnamed = places.map(path.dirname).flatMap((folder) => {
+    const { name, dependencies, devDependencies } = JSON.parse(readIn(ROOT, `${folder}/package.json`)!) as {
+      name: string
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+    }
+    const inputs = (tasks[`${name}#typecheck`]?.inputs ?? [])
+      .filter((input) => input.startsWith('$TURBO_ROOT$/'))
+      .map((input) => input.slice('$TURBO_ROOT$/'.length))
+    // The build of a package that this one depends on comes first, and a change there makes this one run again too
+    const known = Object.keys({ ...dependencies, ...devDependencies })
+      .filter((other) => other.startsWith('@dw/'))
+      .map((other) => `packages/${other.slice('@dw/'.length)}/**`)
+    // Act
+    const tsc = path.join(ROOT, folder, 'node_modules/typescript/bin/tsc')
+    const { status, stdout } = runIn(path.join(ROOT, folder), process.execPath, [tsc, '--listFilesOnly'])
+    expect(status, folder).toBe(0)
+    return linesOf(stdout)
+      .map((file) => path.relative(ROOT, path.resolve(ROOT, folder, file)))
+      .filter((file) => !file.startsWith(`${folder}/`) && !file.includes('node_modules/'))
+      .filter((file) => !starts([...inputs, ...known], file))
+      .map((file) => `${name}: ${file}`)
+  })
+  // Assert
+  expect(places).toContain('packages/checks/tsconfig.json')
+  expect(unnamed).toEqual([])
+  expect(globalDependencies).toContain('tsconfig.base.json')
 })
