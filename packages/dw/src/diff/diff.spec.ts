@@ -4,6 +4,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 
 import { eventually, type Outcome, type Scratch } from '../testing/scratch.ts'
+import { canStart, endHud } from '../testing/start.ts'
 import {
   ACTIONS,
   breakPages,
@@ -12,6 +13,7 @@ import {
   HEAD,
   openPullRequest,
   pageOf,
+  pagesAreShown,
   PULL_REQUEST,
   pullRequestIsOpen,
   pullRequestIsThere,
@@ -237,18 +239,18 @@ test('a resumed walkthrough has its Diff pages and its count back', async () => 
   // Arrange: the walkthrough has ended, and its Record is taken up again
   const { scratch, hud } = await pullRequestIsOpen()
   for (const n of [1, 2, 3]) await showQuickly(scratch, n)
-  scratch.program('agent-desktop', 'echo \'{"ok":true,"data":{"session_id":"run-1-1-1","windows":[]}}\'')
-  scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
   hud.stop()
+  canStart(scratch)
   await scratch.dw('end')
-  scratch.placeHud()
   const resumed = await scratch.dw('resume', 'diff')
   const index = JSON.parse(scratch.read('explain/index.json') ?? '{}') as { pages: { title: string }[] }
+  // The program that stands in for the HUD draws no page: another one takes its place
+  await endHud(scratch)
+  pagesAreShown(scratch)
   // Act
   const again = await showQuickly(scratch, 1)
-  scratch.write('quit', '')
   // Assert
-  expect(resumed.status).toBe(0)
+  expect([resumed.status, again.status]).toEqual([0, 0])
   expect(index.pages.map(({ title }) => title)).toEqual(ACTIONS.map(({ title }) => title))
   expect(countLine(again)).toBe('diff: action 1/3, 5/5 files')
   const page = pageOf(scratch, 4)

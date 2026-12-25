@@ -301,11 +301,11 @@ async function cardBeside(
   const reading = scratch.start(['wait-user', '--read', '読んでください', ...options])
   const card = JSON.parse(await eventually(() => scratch.read('ask.json'))) as {
     buttons: string[]
-    code: string | null
+    code?: string
   }
   process.kill(reading.pid, 'SIGTERM')
   await reading.done
-  return { buttons: card.buttons.filter((one) => one !== ''), code: card.code, explained }
+  return { buttons: card.buttons.filter((one) => one !== ''), code: card.code ?? null, explained }
 }
 
 const CODE = '```php\necho 1;\n```\n'

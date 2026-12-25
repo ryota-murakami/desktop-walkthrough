@@ -110,9 +110,7 @@ case "\${!#}" in
   *) echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac`,
   )
-  const hud = scratch.hud()
-  showsPages(scratch, hud)
-  return { scratch, hud, map: writeMap(scratch, { steps: ACTIONS }) }
+  return { scratch, hud: pagesAreShown(scratch), map: writeMap(scratch, { steps: ACTIONS }) }
 }
 
 /** The same once dw diff open has read it. */
@@ -139,43 +137,32 @@ export function changePullRequest(scratch: Scratch, over: object, name = 'pr.jso
   scratch.writeAt(path.join(at, name), JSON.stringify({ ...pr, ...over }))
 }
 
-/** What the panel reports of the pages it draws from now on. */
-export interface PanelReport {
-  errors: string[]
-}
+/** The problems that the panel of a HUD meets in each page it draws from now on. */
+const problems = new WeakMap<StandInHud, string[]>()
 
-/**
- * The HUD's Explainer reports each page of dw explain as drawn, under the id of its build. Gives what it says of the pages: a
- * test writes a problem in there.
- */
-function showsPages(scratch: Scratch, hud: StandInHud): PanelReport {
-  const report: PanelReport = { errors: [] }
-  reports.set(hud, report)
-  hud.also(() => {
+/** A HUD whose Explainer reports each page of dw explain as drawn, under the id of its build. */
+export function pagesAreShown(scratch: Scratch): StandInHud {
+  const hud = scratch.hud()
+  const errors: string[] = []
+  const reported = new Set<string>()
+  problems.set(hud, errors)
+  return hud.also(() => {
     const folder = scratch.at('explain/pages')
     if (!existsSync(folder)) return
     for (const name of readdirSync(folder).filter((one) => /^[0-9]+\.html$/.test(one))) {
       const [, buildId] = /"buildId":"([^"]+)"/.exec(readFileSync(path.join(folder, name), 'utf8')) ?? []
-      const file = `explain/rendered/${buildId}.json`
-      if (buildId === undefined || reported.has(file)) continue
-      reported.add(file)
-      const page = Number.parseInt(name, 10)
-      const part = scratch.write(
-        'explain/rendered/.part',
-        JSON.stringify({ type: 'rendered', page, diagrams: 0, ...report, buildId }),
-      )
-      renameSync(part, scratch.at(file))
+      if (buildId === undefined || reported.has(buildId)) continue
+      reported.add(buildId)
+      const report = { type: 'rendered', page: Number.parseInt(name, 10), diagrams: 0, errors, buildId }
+      const part = scratch.write('explain/rendered/.part', JSON.stringify(report))
+      renameSync(part, scratch.at(`explain/rendered/${buildId}.json`))
     }
   })
-  return report
 }
-
-const reported = new Set<string>()
-const reports = new WeakMap<StandInHud, PanelReport>()
 
 /** The panel meets a problem in every page from now on. */
 export function breakPages(hud: StandInHud, error: string): void {
-  reports.get(hud)?.errors.push(error)
+  problems.get(hud)?.push(error)
 }
 
 /** The Record's diff.json; undefined when there is none. */
