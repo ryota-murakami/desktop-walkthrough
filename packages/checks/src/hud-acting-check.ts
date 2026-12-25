@@ -63,8 +63,6 @@ const SETTINGS = {
   'stop.hotkey': 0,
 }
 
-await start({ name: 'hud-acting-check', usage: USAGE, run: ending(actingCheck) })
-
 /** What the arguments ask for: the flags of the check's program, and the part when it is one. */
 function read(args: string[]): { flags: string[]; part: '1/2' | '2/2' | undefined } {
   const flags: string[] = []
@@ -118,3 +116,5 @@ async function actingCheck(args: string[]): Promise<number> {
   )
   return check.become(lock, scratch, { run: 'HUD_ACTING_CHECK_RUN', flags, log: 'acting.log' })
 }
+
+await start({ name: 'hud-acting-check', usage: USAGE, run: ending(actingCheck) })

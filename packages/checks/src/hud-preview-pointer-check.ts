@@ -74,8 +74,6 @@ const PAGES = [
   { number: 2, title: '縦に長いページ', markdown: 'fixtures/code-preview/page-2.md' },
 ]
 
-await start({ name: 'hud-preview-pointer-check', usage: USAGE, run: ending(previewPointerCheck) })
-
 async function previewPointerCheck(args: string[]): Promise<number> {
   const other = args.find((word) => word !== '--captures' && word !== '--keep')
   if (other !== undefined) {
@@ -118,3 +116,5 @@ async function previewPointerCheck(args: string[]): Promise<number> {
     env: { HUD_PREVIEW_POINTER_LIVE_STATE: liveState() },
   })
 }
+
+await start({ name: 'hud-preview-pointer-check', usage: USAGE, run: ending(previewPointerCheck) })

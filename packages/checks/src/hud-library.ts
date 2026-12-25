@@ -31,8 +31,6 @@ Calls that need the same one at the same time build it once.
 Exit: 0 built; 1 the build failed (the compiler's errors are on standard error); 2 a wrong argument
 `
 
-await start({ name: 'hud-library', usage: USAGE, run: ending(hudLibrary) })
-
 /** What the arguments of scripts/hud-library ask for: one program into a file, or several into `HUD_LIBRARY`. */
 type Asked =
   | { kind: 'program'; name: ProgramName; program: string; tree: string | undefined }
@@ -109,3 +107,5 @@ async function keepAll(names: readonly ProgramName[]): Promise<number> {
   }
   return builds.every(({ built }) => built) ? 0 : 1
 }
+
+await start({ name: 'hud-library', usage: USAGE, run: ending(hudLibrary) })

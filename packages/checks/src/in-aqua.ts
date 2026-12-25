@@ -31,8 +31,6 @@ Exit: the command's own status (128 and the signal's number when a signal ended 
 `
 
 // The command's own arguments are none of this program's: `-h` counts as the first word alone
-process.exit(await inAqua(process.argv.slice(2)))
-
 async function inAqua(args: string[]): Promise<number> {
   const [first, second] = args
   if (args.length === 2 && first === '--job') return runJob(second!)
@@ -82,3 +80,5 @@ function runHere(command: string[], env: NodeJS.ProcessEnv, ignored: readonly st
   const names = ignored.map((signal) => signal.slice(3)).join(' ')
   become('/bin/sh', ['/bin/sh', '-c', `trap '' ${names}; exec "$@"`, 'sh', program, ...command.slice(1)], env)
 }
+
+process.exit(await inAqua(process.argv.slice(2)))

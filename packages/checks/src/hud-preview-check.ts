@@ -69,8 +69,6 @@ const PAGES = [
   { number: 3, title: 'デバッガー風の値', markdown: 'fixtures/code-preview/page-3.md' },
 ]
 
-await start({ name: 'hud-preview-check', usage: USAGE, run: ending(previewCheck) })
-
 async function previewCheck(args: string[]): Promise<number> {
   const other = args.find((word) => word !== '--captures' && word !== '--keep')
   if (other !== undefined) {
@@ -112,3 +110,5 @@ async function previewCheck(args: string[]): Promise<number> {
   )
   return check.become(lock, scratch, { run: 'HUD_PREVIEW_CHECK_RUN', flags: args, log: 'preview.log' })
 }
+
+await start({ name: 'hud-preview-check', usage: USAGE, run: ending(previewCheck) })

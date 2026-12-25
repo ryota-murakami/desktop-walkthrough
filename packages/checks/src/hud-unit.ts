@@ -34,8 +34,6 @@ Usage: scripts/hud-unit              one line per test as scripts/dw-check print
        scripts/hud-unit -h | --help  this text
 `
 
-await start({ name: 'hud-unit', usage: USAGE, run: ending(hudUnit) })
-
 async function hudUnit(args: string[]): Promise<number> {
   // Every argument is read before anything runs
   const other = args.find((word) => word !== '--write-navigation')
@@ -106,3 +104,5 @@ function writeNavigation(program: string): number {
   )
   return 0
 }
+
+await start({ name: 'hud-unit', usage: USAGE, run: ending(hudUnit) })

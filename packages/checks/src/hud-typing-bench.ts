@@ -64,8 +64,6 @@ Exit: 0 measured (with --check: and every idle row within its limits)
         this desktop for DW_GUI_LOCK_WAIT seconds (600; packages/checks/src/gui/lock.ts)
 `
 
-await start({ name: 'hud-typing-bench', usage: USAGE, run: ending(typingBench) })
-
 /** Ends the bench with one line on standard error. */
 function stop(status: number, why: string): never {
   complain(`hud-typing-bench: ${why}`)
@@ -186,3 +184,5 @@ function commitOf(tree: string): string {
 }
 
 const macOS = (): string => spawnSync('sw_vers', ['-productVersion'], { encoding: 'utf8' }).stdout.trim()
+
+await start({ name: 'hud-typing-bench', usage: USAGE, run: ending(typingBench) })

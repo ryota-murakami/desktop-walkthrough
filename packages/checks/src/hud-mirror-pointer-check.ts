@@ -74,8 +74,6 @@ const LIVE = {
   hint: '⏵⏵ accept edits on · esc to interrupt',
 }
 
-await start({ name: 'hud-mirror-pointer-check', usage: USAGE, run: ending(mirrorPointerCheck) })
-
 async function mirrorPointerCheck(args: string[]): Promise<number> {
   const other = args.find((word) => word !== '--captures' && word !== '--keep')
   if (other !== undefined) {
@@ -120,3 +118,5 @@ async function mirrorPointerCheck(args: string[]): Promise<number> {
     env: { HUD_MIRROR_POINTER_LIVE_STATE: liveState(), HUD_MIRROR_POINTER_STATUSHUD: statusHud },
   })
 }
+
+await start({ name: 'hud-mirror-pointer-check', usage: USAGE, run: ending(mirrorPointerCheck) })
