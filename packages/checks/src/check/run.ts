@@ -17,15 +17,16 @@ type Result = { kind: 'passed' } | { kind: 'failed'; cases: string[] } | { kind:
  * The programs run side by side, each one's lines are printed whole when it ends, and the last lines name every step that
  * failed with its failed cases (issue 234).
  *
- * @param root - The tree to check: the folder the programs run in.
- * @param passed - The last line of a run that passed.
+ * @param options.root - The tree to check: the folder the programs run in.
+ * @param options.passed - The last line of a run that passed.
+ * @param options.say - Prints one line; standard output when left out.
  */
 export async function runSteps(
   steps: readonly Step[],
-  root: string,
-  passed = 'all checks passed',
+  options: { root: string; passed?: string; say?: (line: string) => void },
 ): Promise<number> {
-  const say = (line: string): void => void process.stdout.write(`${line}\n`)
+  const { root, passed = 'all checks passed' } = options
+  const say = options.say ?? ((line: string) => void process.stdout.write(`${line}\n`))
   const beside = programs({ say })
   // The steps that build a program of the GUI checks share one library of the HUD (scripts/hud-library)
   const scratch = mkdtempSync(path.join(tmpdir(), 'check-'))

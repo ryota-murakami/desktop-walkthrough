@@ -60,13 +60,13 @@ async function run(args: string[]): Promise<number> {
       '--docs runs the checks of the documents alone: leave --screen and --strict out, and --only',
     )
   }
-  if (asked.docs) return runSteps(documentSteps(), ROOT)
+  if (asked.docs) return runSteps(documentSteps(), { root: ROOT })
   const steps = stepsOf(ROOT, thisMachine(ROOT), asked)
-  if (asked.only === undefined) return runSteps(steps, ROOT)
+  if (asked.only === undefined) return runSteps(steps, { root: ROOT })
   const chosen = steps.filter(({ name }) => name.includes(asked.only!))
   if (chosen.length === 0) {
     const names = steps.map(({ name }) => `  ${name}`).join('\n')
     throw new UsageError(`no step's name holds "${asked.only}". The names:\n${names}`)
   }
-  return runSteps(chosen, ROOT, `passed: ${chosen.length} of ${steps.length} steps`)
+  return runSteps(chosen, { root: ROOT, passed: `passed: ${chosen.length} of ${steps.length} steps` })
 }

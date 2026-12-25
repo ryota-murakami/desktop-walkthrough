@@ -108,12 +108,15 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
     ...SOURCES,
     ...DOCUMENTS,
   ]
-  return [
+  const before = [
     ...beside,
     ...bashChecks(root, machine, strict, { workspace: names, all: beside.map(({ name }) => name) }),
+  ]
+  return [
+    ...before,
     ...screenSteps(
       screen,
-      beside.map(({ name }) => name),
+      before.map(({ name }) => name),
     ),
   ]
 }
