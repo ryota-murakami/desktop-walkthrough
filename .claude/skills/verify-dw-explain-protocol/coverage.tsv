@@ -1,19 +1,19 @@
-# sync	66e13c834df1
-packages/dw/src/explain/show.ts	fn:showPage	none
-packages/dw/src/explain/show.ts	fn:publishPage	none
-packages/dw/src/explain/show.ts	fn:placePage	none
-packages/dw/src/explain/show.ts	fn:confirmPage	none
-packages/dw/src/explain/show.ts	fn:waitForReport	none
-packages/dw/src/explain/page.ts	fn:buildPage	none
-packages/dw/src/explain/panel.ts	fn:listPage	none
-packages/dw/src/explain/clear.ts	fn:clearPanel	none
-packages/dw/src/explain/clear.ts	fn:emptyPanel	none
-packages/dw/src/record/page.ts	fn:savePage	none
-packages/dw/src/record/page.ts	fn:stagePage	none
-packages/dw/src/record/page.ts	fn:installPage	none
-packages/dw/src/record/clear.ts	fn:clearRecord	none
-packages/dw/src/record/clear.ts	fn:archivePages	none
-packages/dw/src/record/clear.ts	fn:removeArchived	none
-packages/dw/src/os/lock.ts	fn:holdLock	none
+# sync	31127533d631
+packages/dw/src/explain/show.ts	fn:showPage	055c758fecf02183
+packages/dw/src/explain/show.ts	fn:publishPage	cf6a5006b7f101d3
+packages/dw/src/explain/show.ts	fn:placePage	190c67ca73856172
+packages/dw/src/explain/show.ts	fn:confirmPage	7bfc104f1eb57962
+packages/dw/src/explain/show.ts	fn:waitForReport	0bbe504697fc1009
+packages/dw/src/explain/page.ts	fn:buildPage	cafad63c01f68fb7
+packages/dw/src/explain/panel.ts	fn:listPage	a8e9adf8c702ef62
+packages/dw/src/explain/clear.ts	fn:clearPanel	bc8a9d0477d3ae6b
+packages/dw/src/explain/clear.ts	fn:emptyPanel	addf00637d077eed
+packages/dw/src/record/page.ts	fn:savePage	57e19b7d61a0006d
+packages/dw/src/record/page.ts	fn:stagePage	5c72df8ddbd60015
+packages/dw/src/record/page.ts	fn:installPage	130807d4ddc3c51a
+packages/dw/src/record/clear.ts	fn:clearRecord	9909d139a4aec95d
+packages/dw/src/record/clear.ts	fn:archivePages	b9829236e8b6a3cb
+packages/dw/src/record/clear.ts	fn:removeArchived	afe5a12fa35cfcf6
+packages/dw/src/os/lock.ts	fn:holdLock	f5de1805ef7fb300
 explainer/page.html	line:type: 'rendered'	049250e0ff870f26
 hud/Explainer.swift	case:case "rendered":	a77665cc4f3d1a73

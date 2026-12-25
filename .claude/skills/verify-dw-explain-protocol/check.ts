@@ -48,11 +48,7 @@ const CHECKS: readonly [string, Expected, string][] = [
     'violated:NoNumberCollision',
     'lock 7 let go after numbering breaks NoNumberCollision',
   ],
-  [
-    'mutant-record',
-    'violated:RecordMatchesPanel',
-    'lock 7 let go after numbering breaks RecordMatchesPanel',
-  ],
+  ['mutant-record', 'violated:RecordMatchesPanel', 'lock 7 let go after numbering breaks RecordMatchesPanel'],
   ['mutant-ack', 'violated:AckSound', 'shared rendered.json removed by other calls breaks AckSound'],
   ['mutant-ack-fresh', 'violated:AckFresh', 'shared rendered.json matching page only breaks AckFresh'],
 ]

@@ -19,6 +19,7 @@ import { expect, onTestFinished, test } from 'vitest'
 import { holdLock } from '../os/lock.ts'
 import { makePageScratch, namesIn, said, savePageAgain, twoPageRecord } from '../testing/panel.ts'
 import type { Running, Scratch } from '../testing/scratch.ts'
+import { recordReady } from './names.ts'
 import { savePage, type PageToSave } from './page.ts'
 import { parseSections, recordedTitle } from './sections.ts'
 import { titleSlug } from './slug.ts'
@@ -175,7 +176,7 @@ test('a TERM while a page is being replaced leaves the Record with the new page 
 //   fails_when=the earlier page is set aside before the walk over the Record's other pages is over: on a long Record the
 //   KILL comes while the page is under its hidden name
 //   seam=a Record of 300 pages; no_claim=a KILL with no TERM before it, or one between the renames themselves
-test("Stop's TERM and the KILL that follow leave a replaced page in the Record, on a Record that is slow to walk", async () => {
+test("Stop's TERM and the KILL that follows leave a replaced page in the Record, on a Record that is slow to walk", async () => {
   // Arrange
   const scratch = makePageScratch()
   const record = twoPageRecord(scratch)
@@ -271,8 +272,9 @@ test('a page set aside goes back beside a link or an unreadable page under its n
   const elsewhere = scratch.writeAt(path.join(scratch.folder, 'elsewhere.md'), '# 別の二枚目\n')
   symlinkSync(elsewhere, path.join(besideOther, '02-別の二枚目.md'))
   chmodSync(scratch.writeAt(path.join(besideOther, '02-読めない二枚目.md'), '# 読めない二枚目\n'), 0o000)
-  // Act: dw looks at the Record before it saves page 3, as dw go does before it takes one up
-  const other = await savePageAgain(scratch, 3, '# 三枚目\n')
+  // Act: dw go looks at the Record before it takes it up
+  const { dw, printed } = scratch.call()
+  const ready = await recordReady(dw, path.dirname(besideOther))
   // Assert
   const second = '# 二枚目\n\n本文 2\n'
   const rewritten = 'explainer: page 3 rewritten (三枚目); the reader sees it when they open it again\n'
@@ -284,7 +286,7 @@ test('a page set aside goes back beside a link or an unreadable page under its n
   ])
   expect(readFileSync(path.join(underFolder, '.02.aside.4242.0'), 'utf8')).toBe(second)
   expect(existsSync(path.join(underFolder, '03-三枚目.md'))).toBe(true)
-  expect(other.status).toBe(0)
+  expect([ready, printed()]).toEqual([true, ''])
   expect(readFileSync(path.join(besideOther, '02-二枚目.md'), 'utf8')).toBe(second)
   const aside = [besideLink, besideOther].flatMap((pages) =>
     readdirSync(pages).filter((name) => name.includes('.aside.')),
