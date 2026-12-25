@@ -53,6 +53,40 @@ test('--out never replaces a file that only mentions the marker; a file that sta
   expect(seenInput(scratch)).toBeDefined()
 })
 
+// Value: protects=the user's own file under the name of a Handout, in the Record too
+//   fails_when=dw takes handout.html in its Record for its own without a look
+test('a file that is not a Handout is left untouched, at handout.html and at --out (HANDOUT_OUT_EXISTS)', async () => {
+  // Arrange
+  const scratch = makeHandoutScratch()
+  const record = twoPageRecord(scratch, 'guard')
+  const own = scratch.writeAt(path.join(record, 'handout.html'), 'my own notes\n')
+  const other = scratch.writeAt(path.join(scratch.folder, 'notes.html'), 'other notes\n')
+  // Act
+  const inRecord = await scratch.dw('handout', 'guard')
+  const atOut = await scratch.dw('handout', 'guard', '--out', other)
+  // Assert
+  expect([inRecord.status, atOut.status]).toEqual([1, 1])
+  expect(inRecord.stdout).toContain(`HANDOUT_OUT_EXISTS ${own} holds a file that is not a Handout`)
+  expect(atOut.stdout).toContain(`HANDOUT_OUT_EXISTS ${other} holds a file that is not a Handout`)
+  expect([readFileSync(own, 'utf8'), readFileSync(other, 'utf8')]).toEqual([
+    'my own notes\n',
+    'other notes\n',
+  ])
+})
+
+// Value: protects=the agent hears that a file name is missing
+//   fails_when=dw writes beside the folder, or a name of its own into it
+test('--out naming a folder is refused', async () => {
+  // Arrange
+  const scratch = makeHandoutScratch()
+  twoPageRecord(scratch, 'guard')
+  // Act
+  const { status, stdout } = await scratch.dw('handout', 'guard', '--out', scratch.folder)
+  // Assert
+  expect(status).toBe(1)
+  expect(stdout).toContain(`HANDOUT_OUT_EXISTS ${scratch.folder} is a folder: name a file\n`)
+})
+
 // Value: protects=reading a pipe waits for a writer for good
 //   fails_when=dw opens the target to look whether it is a Handout before it knows what it is
 test('--out naming a pipe is refused at once, never read', async () => {
