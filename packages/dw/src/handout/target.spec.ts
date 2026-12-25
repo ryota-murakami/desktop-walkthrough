@@ -14,12 +14,15 @@ const aHandout = (body = ''): string =>
   `<!doctype html>\n<html lang="ja">\n<head>\n<meta charset="utf-8">\n<meta name="dw-handout" content="1">\n</head><body>${body}</body></html>\n`
 
 /**
- * A renderer that notes when it comes and when it goes, and stays until the file that the function gives is there, or for
- * SECONDS.
+ * A renderer that notes when it comes and when it goes. It stays for SECONDS, or until the function that this gives is
+ * called; it ends with the scratch folder in any case.
  */
 function slowRenderer(scratch: Scratch, stay: { seconds: number } | 'until told'): () => void {
   const goOn = path.join(scratch.folder, 'go-on')
-  const wait = stay === 'until told' ? `until [ -e '${goOn}' ]; do sleep 0.02; done` : `sleep ${stay.seconds}`
+  const wait =
+    stay === 'until told'
+      ? `while [ -d '${scratch.folder}' ] && [ ! -e '${goOn}' ]; do sleep 0.02; done`
+      : `sleep ${stay.seconds}`
   const trace = path.join(scratch.folder, 'trace')
   placeRenderer(scratch, `echo enter >> '${trace}'\n${wait}\necho leave >> '${trace}'\n${PUBLISHED}`)
   return () => writeFileSync(goOn, '')
