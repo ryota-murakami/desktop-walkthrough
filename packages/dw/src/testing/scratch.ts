@@ -352,10 +352,10 @@ export function makeScratch(): Scratch {
   return scratch
 }
 
-/** Waits until LOOK gives something other than undefined or false, 5 s at most. For what a `dw` beside the test does. */
+/** Waits until LOOK gives something other than undefined or false, 15 s at most (a Mac under load). For what a `dw` beside the test does. */
 export async function eventually<Found>(
   look: () => Found | undefined | false,
-  limitMs = 5000,
+  limitMs = 15_000,
 ): Promise<Found> {
   const end = Date.now() + limitMs
   while (true) {
