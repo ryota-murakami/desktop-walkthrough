@@ -3,6 +3,8 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { linesOf } from './files.ts'
+
 /** A program to start. */
 export interface Program {
   /** What the lines about it call it. */
@@ -12,6 +14,8 @@ export interface Program {
   cwd?: string
   /** Its whole environment; that of this process when left out. */
   env?: Record<string, string | undefined>
+  /** Told the lines it prints while it runs, the last ones before `run` gives what it left. */
+  onLines?: (lines: string[]) => void
 }
 
 /** What a program left. */
@@ -34,12 +38,14 @@ interface Running {
   name: string
   log: string
   pid: number
-  /** How many lines of its log are printed, once this process was told to end. */
+  /** How many lines of its log are printed: those `onLines` was told, or once this process was told to end. */
   printed?: number
 }
 
 /** How long a program that got TERM has before KILL. */
 const KILL_AFTER_MS = 5000
+/** How often a program with `onLines` is asked for new lines. */
+const LOOK_MS = 100
 /** After this long without an end, a line names what still runs. */
 const QUIET_MS = 60_000
 
@@ -78,7 +84,7 @@ export function programs(options: { say?: (line: string) => void; quietMs?: numb
     const ended = [...running]
     await endTrees(ended.map((one) => one.pid))
     // A program that runs others itself names them once it is ended
-    sayLastLines(ended, 'its lines while it was ended:', say)
+    sayLastLines(ended, 'its lines while it was ended:', say, { onlyNew: true })
     rmSync(folder, { recursive: true, force: true })
     process.exit(128 + constants.signals[signal])
   }
@@ -100,12 +106,27 @@ export function programs(options: { say?: (line: string) => void; quietMs?: numb
       closeSync(output)
       const one: Running = { name: program.name, log, pid: child.pid ?? 0 }
       if (child.pid !== undefined) running.add(one)
+      const { onLines } = program
+      if (onLines) one.printed = 0
+      // The lines since the last look; `lines` holds what follows the last line break as its last one
+      const tell = (lines: string[]): void => {
+        const fresh = lines.slice(one.printed)
+        if (fresh.length > 0) onLines?.(fresh)
+        one.printed = lines.length
+      }
+      const looks =
+        onLines &&
+        setInterval(() => !isInterrupted && tell(readFileSync(log, 'utf8').split('\n').slice(0, -1)), LOOK_MS)
       child.on('error', (error: NodeJS.ErrnoException) => {
+        clearInterval(looks)
+        onLines?.([error.message])
         resolve({ status: error.code === 'ENOENT' ? 127 : 126, output: `${error.message}\n` })
       })
       child.on('exit', (code, signal) => {
+        clearInterval(looks)
         // This process ends too: nobody waits for what the program left
         if (isInterrupted) return
+        if (onLines) tell(linesOf(readFileSync(log, 'utf8')))
         // What it left running in its process group goes at once: a program that was killed ends nothing itself
         signalAll([-one.pid], 'SIGKILL')
         running.delete(one)
@@ -120,14 +141,22 @@ export function programs(options: { say?: (line: string) => void; quietMs?: numb
   return { run, close }
 }
 
-/** Prints, under WHAT, the last ten lines of each program; called again, the lines that came since. */
-function sayLastLines(ones: Iterable<Running>, what: string, say: (line: string) => void): void {
+/**
+ * Prints, under WHAT, the lines of each program that are not printed yet, the last ten of one that has none printed.
+ *
+ * @param options.onlyNew - Leaves out a program without such a line.
+ */
+function sayLastLines(
+  ones: Iterable<Running>,
+  what: string,
+  say: (line: string) => void,
+  options: { onlyNew?: boolean } = {},
+): void {
   for (const one of ones) {
-    const lines = readFileSync(one.log, 'utf8').split('\n')
-    if (lines.at(-1) === '') lines.pop()
-    const fresh = one.printed === undefined ? lines.slice(-10) : lines.slice(one.printed)
-    if (one.printed !== undefined && fresh.length === 0) continue
+    const lines = linesOf(readFileSync(one.log, 'utf8'))
+    const fresh = lines.slice(one.printed ?? -10)
     one.printed = lines.length
+    if (options.onlyNew && fresh.length === 0) continue
     say(`== ${one.name}: ${what}`)
     for (const line of fresh) say(line)
   }
@@ -141,7 +170,16 @@ function sayLastLines(ones: Iterable<Running>, what: string, say: (line: string)
  * parent has ended is found below nobody.
  */
 export async function endTrees(pids: readonly number[]): Promise<void> {
-  if (pids.length === 0) return
+  if (pids.length > 0) await endBelow((pid) => pids.includes(pid))
+}
+
+/** Ends every program that this process started, and all that they started, and waits for their end: as `endTrees`. */
+export async function endChildren(): Promise<void> {
+  await endBelow(() => true)
+}
+
+/** @param isAsked - Which of this process's children are ended. */
+async function endBelow(isAsked: (pid: number) => boolean): Promise<void> {
   const rows = spawnSync('/bin/ps', ['-Ao', 'pid=,ppid=,pgid='], { encoding: 'utf8' })
     .stdout.split('\n')
     .map((line) => line.trim().split(/\s+/).map(Number))
@@ -149,7 +187,7 @@ export async function endTrees(pids: readonly number[]): Promise<void> {
   const own = rows.find((row) => row.pid === process.pid)?.group
   // A process that is no child of this one is another program by now, and is left alone
   const found = new Set(
-    rows.filter((row) => pids.includes(row.pid) && row.parent === process.pid).map((row) => row.pid),
+    rows.filter((row) => row.parent === process.pid && isAsked(row.pid)).map((row) => row.pid),
   )
   for (let known = -1; known !== found.size;) {
     known = found.size

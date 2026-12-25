@@ -86,7 +86,7 @@ export class StandInGitHub {
     ]) {
       cpSync(path.join(ROOT, source), path.join(other, source), { recursive: true })
     }
-    git(other, 'init', '-q')
+    git(other, 'init', '-q', '-b', 'main')
     git(other, 'add', '-A')
     git(other, 'commit', '-qm', 'The plugin at 0.21.1')
     git(scratch, 'clone', '-q', '--bare', other, made.github)

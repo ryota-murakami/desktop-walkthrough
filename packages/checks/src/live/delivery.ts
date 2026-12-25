@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { fileSize, readBody, readJson, readText } from '../../../dw/src/os/files.ts'
+import { unlessEnded } from '../lib/signals.ts'
 import { beat, type Findings, makePlugin, sessionArguments } from './plugin.ts'
 import { answersOf, readEvent, type StreamEvent } from './stream.ts'
 
@@ -68,8 +69,6 @@ export class DeliveryCheck {
     )
     writeFileSync(path.join(this.#plugin, 'scripts/rules'), 'short rules-files/short.md\n')
     this.isReady = !beforeFirstTick || this.#slowTheTick()
-    // A check that is ended leaves no session
-    process.on('exit', () => this.#session?.kill())
   }
 
   /** No tick of the Bridge may fall between the stand-in's two writes: its 600 ms tick becomes 5 s in this copy. */
@@ -147,7 +146,7 @@ export class DeliveryCheck {
     const end = Date.now() + seconds * 1000
     while (!look()) {
       if (!this.#runs || Date.now() >= end) return look()
-      await sleep(100)
+      await unlessEnded(() => sleep(100))
     }
     return true
   }

@@ -32,12 +32,14 @@ export async function runBench(args: string[]): Promise<number> {
   const options = readOptions(args)
   const tools = readTools(ROOT, process.env)
   const lock = await guards(options, tools)
-  const stage = await setTheStage(options, tools, lock)
-  // However the bench ends: a session that is ended, then the HUD, then the scratch folder
+  const stage = openStage(options, tools, lock)
+  // However the bench ends: a session that is ended, then the HUD, then the scratch folder. Before the first program
+  // starts: a compiler that goes on would hold the lock of this desktop
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
     process.on(signal, () => void stage.close().then(() => process.exit(statusOf(null, signal))))
   }
   try {
+    await setTheStage(stage)
     const passed = await measure(stage)
     const seconds = Math.floor((Date.now() - began) / 1000)
     print(
@@ -70,12 +72,17 @@ async function guards({ mode }: BenchOptions, tools: Tools): Promise<GuiLock> {
   return lock
 }
 
-/** Makes the bench's folders, with the machine's own HUD and libraries when they are there, and its helper. */
-async function setTheStage(options: BenchOptions, tools: Tools, lock: GuiLock): Promise<Stage> {
+/** Makes the bench's scratch folder, and names the one of its results. */
+function openStage(options: BenchOptions, tools: Tools, lock: GuiLock): Stage {
   const scratch = mkdtempSync(path.join(tmpdir(), 'dw-bench-state.'))
   // The results are kept: in a folder of their own, never inside the scratch folder, which goes
   const out = path.resolve(ROOT, options.out ?? mkdtempSync(path.join(tmpdir(), 'dw-bench.')))
-  const stage = new Stage(options, tools, lock, scratch, out)
+  return new Stage(options, tools, lock, scratch, out)
+}
+
+/** Copies the machine's own HUD and libraries when they are there, builds the helper, and starts the stand-in IDE. */
+async function setTheStage(stage: Stage): Promise<void> {
+  const { options, tools, out } = stage
   const refuse = async (why: string): Promise<never> => {
     await stage.close()
     return notRun(why)
@@ -104,7 +111,6 @@ async function setTheStage(options: BenchOptions, tools: Tools, lock: GuiLock): 
     if (!(await startIde(stage))) await refuse(`the stand-in IDE did not start (see ${out}/ide.log)`)
     print('dw-bench: idle dw pause against the stand-in IDE')
   }
-  return stage
 }
 
 /** The warm-up, the runs and the table. Whether every run worked and every measured row is within its limit. */

@@ -9,13 +9,21 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
-import { describe, expect, test, type TestContext } from 'vitest'
+import { describe, expect, onTestFinished, test, type TestContext } from 'vitest'
 
 import { createDw } from '../../../dw/src/dw.ts'
 import { builtHud } from '../../../dw/src/hud/program.ts'
 import { HUD_SWIFTC_FLAGS, swiftSourcesDigest } from '../../../dw/src/hud/sources.ts'
 import { ROOT } from '../lib/root.ts'
-import { eventually, linesIn, noScreen, runScript, startProgram, statusHudTurn } from '../testing/scripts.ts'
+import {
+  eventually,
+  holdLock,
+  isThere,
+  linesIn,
+  needTheScreen,
+  runScript,
+  startProgram,
+} from '../testing/scripts.ts'
 import { program, runIn, tree, write } from '../testing/tree.ts'
 import { eachRun } from './bench.ts'
 import { Hand, QUESTION, type Fingers } from './hand.ts'
@@ -42,9 +50,7 @@ function cardIsOpen(fingers?: (state: string) => Fingers) {
  * and then sleeps, on a marked Mac, with a limit of 3 s for the first card. No HUD is started: nothing of it calls dw go.
  */
 async function neverAnswers(context: TestContext) {
-  await statusHudTurn()
-  const why = noScreen()
-  if (why) context.skip(why)
+  await needTheScreen(context)
   const root = tree({ [MARK]: '' })
   program(root, 'bin/claude', [
     '#!/bin/bash',
@@ -328,9 +334,7 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
   //   no_claim=a HUD that runs (the VM)
   test('dw-bench that is ended leaves no session and no state folder', async (context) => {
     // Arrange
-    await statusHudTurn()
-    const why = noScreen()
-    if (why) context.skip(why)
+    await needTheScreen(context)
     const root = tree({ [MARK]: '', 'tmp/.kept': '' })
     program(root, 'bin/claude', ['#!/bin/bash', `sleep 300 & echo "$$ $!" > "${root}/claude.pids"`, 'wait'])
     program(root, 'bin/agent-desktop', ['#!/bin/bash', 'exit 0'])
@@ -358,6 +362,39 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
     expect(pids.map((pid) => runIn('/', 'ps', ['-p', pid]).status)).toEqual([1, 1])
     expect(runIn(`${root}/tmp`, '/bin/ls', []).stdout).not.toContain('dw-bench-state')
     expect(existsSync(`${root}/out/run-1.log`)).toBe(true)
+  })
+
+  // Value: protects=pull request 312's review: a bench that is ended while it still builds its press helper ends the
+  //   compiler, frees the desktop and takes its state away, and says nothing of a build that failed
+  //   fails_when=the bench ends alone: swiftc goes on with the desktop's lock, so the next GUI check waits for it, and the
+  //   state folder stays; why_new=above the bench is past its set-up; no_claim=a compiler that ignores TERM
+  test('dw-bench that is ended during its set-up leaves no compiler, no held desktop and no state folder', async (context) => {
+    // Arrange
+    await needTheScreen(context)
+    const root = tree({ 'home/.kept': '', 'tmp/.kept': '' })
+    program(root, 'bin/swiftc', ['#!/bin/bash', `sleep 300 & echo "$$ $!" > "${root}/swiftc.pids"`, 'wait'])
+    program(root, 'bin/agent-desktop', ['#!/bin/bash', 'exit 0'])
+    const args = ['--press', 'click', '--runs', '1', '--out', `${root}/out`]
+    const running = startProgram(`${ROOT}/scripts/dw-bench`, args, {
+      env: {
+        DW_HOME: undefined,
+        HOME: `${root}/home`,
+        TMPDIR: `${root}/tmp`,
+        PATH: `${root}/bin:${process.env['PATH']}`,
+        DW_TOOLS: `${ROOT}/scripts/test-tools`,
+        DW_GUI_LOCK_FILE: `${root}/gui.lock`,
+      },
+    })
+    const pids = await eventually(() => linesIn(`${root}/swiftc.pids`)[0]?.split(' ').map(Number))
+    onTestFinished(() => pids.filter(isThere).forEach((pid) => process.kill(pid, 'SIGKILL')))
+    // Act
+    process.kill(running.pid, 'SIGTERM')
+    const { status, output } = await running.ended
+    // Assert
+    expect([status, output]).toEqual([143, ''])
+    expect(pids.filter(isThere)).toEqual([])
+    expect(runIn(`${root}/tmp`, '/bin/ls', []).stdout).not.toContain('dw-bench-state')
+    await holdLock(`${root}/gui.lock`)
   })
 })
 

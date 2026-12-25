@@ -116,8 +116,11 @@ export class Stage {
     args: readonly string[],
     options: { seconds?: number; env?: Record<string, string>; keep?: boolean; lasting?: boolean } = {},
   ): Supervised {
-    // Whoever waits for it waits until this process is gone
-    return this.#closing ? NEVER : this.#launch(program, args, options)
+    if (this.#closing) return NEVER
+    const running = this.#launch(program, args, options)
+    // Whoever waits for a program that the end of the bench ended waits until this process is gone, too: its status would
+    // read as a failure of the run
+    return { ...running, done: running.done.then((status) => (this.#closing ? NEVER.done : status)) }
   }
 
   #launch(

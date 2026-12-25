@@ -5,6 +5,7 @@ import { GuiCheck } from './gui/check.ts'
 import { ending } from './gui/ending.ts'
 import { print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
+import { endedBySignals } from './lib/signals.ts'
 
 const USAGE = `hud-acting-check — the real HUD, made to act on a scratch state folder, read from inside its own process.
 
@@ -117,4 +118,4 @@ async function actingCheck(args: string[]): Promise<number> {
   return check.become(lock, scratch, { run: 'HUD_ACTING_CHECK_RUN', flags, log: 'acting.log' })
 }
 
-await start({ name: 'hud-acting-check', usage: USAGE, run: ending(actingCheck) })
+await start({ name: 'hud-acting-check', usage: USAGE, run: ending(endedBySignals(actingCheck)) })

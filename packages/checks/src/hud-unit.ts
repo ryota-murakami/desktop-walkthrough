@@ -3,13 +3,14 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { run, statusOf } from '../../dw/src/os/run.ts'
 import { onPath } from './gui/check.ts'
 import { ending } from './gui/ending.ts'
 import { complain, print, writeAll } from './gui/print.ts'
 import { RULE_SOURCES } from './gui/rules.ts'
 import { start, UsageError } from './lib/command.ts'
 import { ROOT } from './lib/root.ts'
+import { run } from './lib/run.ts'
+import { cleaningUp, endedBySignals } from './lib/signals.ts'
 
 const USAGE = `hud-unit — unit and render tests of the HUD's rules: the acting UI and the code preview.
 
@@ -52,11 +53,14 @@ async function hudUnit(args: string[]): Promise<number> {
   }
   // S2: the build, in a scratch folder that goes with the run
   const scratch = mkdtempSync(path.join(tmpdir(), 'tmp.'))
-  process.on('exit', () => rmSync(scratch, { recursive: true, force: true }))
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => process.exit(statusOf(null, signal)))
-  }
-  const program = path.join(scratch, 'hud-unit')
+  return cleaningUp(
+    () => rmSync(scratch, { recursive: true, force: true }),
+    () => buildAndRun(path.join(scratch, 'hud-unit'), started, args.length > 0),
+  )
+}
+
+/** Compiles the rules with their tests, then runs them, or has them write the Navigation tables. Gives the exit status. */
+async function buildAndRun(program: string, started: number, writesTables: boolean): Promise<number> {
   const tests = ['hud-tests/support', 'hud-tests/unit'].flatMap((folder) =>
     readdirSync(path.join(ROOT, folder))
       .filter((name) => name.endsWith('.swift'))
@@ -74,7 +78,7 @@ async function hudUnit(args: string[]): Promise<number> {
     print(`hud-unit: 1 of 1 failed in ${Math.floor(Date.now() / 1000) - started}.0 s`)
     return 1
   }
-  if (args.length > 0) return writeNavigation(program)
+  if (writesTables) return writeNavigation(program)
   const { status } = await run(program, [], {
     cwd: ROOT,
     stdout: 'inherit',
@@ -105,4 +109,4 @@ function writeNavigation(program: string): number {
   return 0
 }
 
-await start({ name: 'hud-unit', usage: USAGE, run: ending(hudUnit) })
+await start({ name: 'hud-unit', usage: USAGE, run: ending(endedBySignals(hudUnit)) })

@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { statusOf } from '../../dw/src/os/run.ts'
 import { onPath } from './gui/check.ts'
 import { ending } from './gui/ending.ts'
 import { complain, print } from './gui/print.ts'
 import { start, UsageError } from './lib/command.ts'
+import { cleaningUp, endedBySignals } from './lib/signals.ts'
 import { DeliveryCheck } from './live/delivery.ts'
 import { Findings } from './live/plugin.ts'
 
@@ -58,13 +58,14 @@ async function deliveryLiveCheck(args: string[]): Promise<number> {
   }
   // Outside the repository: a headless session may not write under .claude/, and the plugin's copy is no part of it
   const scratch = mkdtempSync(path.join(tmpdir(), 'dw-delivery-live.'))
-  process.on('exit', () => {
+  const leave = (): void => {
     if (keep) print(`kept: ${scratch}`)
     else rmSync(scratch, { recursive: true, force: true })
-  })
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    process.on(signal, () => process.exit(statusOf(null, signal)))
   }
+  return cleaningUp(leave, () => sendMessages(scratch, model, beforeFirstTick))
+}
+
+async function sendMessages(scratch: string, model: string, beforeFirstTick: boolean): Promise<number> {
   const findings = new Findings(print)
   const check = new DeliveryCheck(findings, scratch, model, beforeFirstTick)
   if (!check.isReady) {
@@ -85,4 +86,4 @@ async function deliveryLiveCheck(args: string[]): Promise<number> {
   return 0
 }
 
-await start({ name: 'delivery-live-check', usage: USAGE, run: ending(deliveryLiveCheck) })
+await start({ name: 'delivery-live-check', usage: USAGE, run: ending(endedBySignals(deliveryLiveCheck)) })
