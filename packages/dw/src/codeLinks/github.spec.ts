@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
+import { eventually } from '../testing/scratch.ts'
 import { githubLimit } from './limits.ts'
 import {
   isGone,
@@ -10,6 +11,7 @@ import {
   linkPage,
   makeCodeScratch,
   said,
+  showsNotes,
   showsPages,
   useCodeWorld,
   type CodeScratch,
@@ -313,4 +315,25 @@ test('invalid DW_CODE_WAIT values (0, negative, non-numeric, huge) fall back to 
   const limits = ['0', '-5', 'abc', '9999', '7'].map(limitWith)
   // Assert
   expect(limits).toEqual([10_000, 10_000, 10_000, 10_000, 7000])
+})
+
+// Value: protects=a dw that is ended says and keeps nothing of code it could not finish reading
+//   fails_when=the end of gh is taken for its answer: the HUD is told that the code cannot be read, and gh is asked for more
+test('a dw note that is ended while gh reads asks for no further file, and reports and keeps no result', async () => {
+  // Arrange
+  const scratch = makeWithLib()
+  showsNotes(scratch, scratch.hud())
+  scratch.gh(`touch '${scratch.at('reads')}'; sleep 30 & wait`)
+  const links = [1, 2, 3].map((line) => `[L${line}](${LIB}/lib/File${line}.php#L${line})`).join(' ')
+  const noting = scratch.start(['note', links], { cwd: world.empty, ownGroup: true })
+  await eventually(() => scratch.read('reads') !== undefined)
+  // Act
+  process.kill(-noting.pid, 'SIGTERM')
+  const { status, output } = await noting.done
+  // Assert: the Note was there before the code of its links is read
+  expect(status).toBe(143)
+  expect(output).toContain('note: shown')
+  expect(output).not.toMatch(/no preview|gh could not/)
+  expect(scratch.calls('gh')).toHaveLength(1)
+  expect(Object.keys(scratch.index())).toEqual([])
 })

@@ -53,7 +53,8 @@ function documentsTheTestsRead(): string[] {
     ...filesUnder(ROOT, 'hud-tests', (file) => file.endsWith('.swift')).map((file) => readIn(ROOT, file)!),
     ...filesIn(ROOT, 'scripts', '')
       .filter((file) => file.startsWith('scripts/hud-'))
-      .map((file) => sourceWithImports(ROOT, file)),
+      // The text that -h prints sends a person to a document
+      .map((file) => sourceWithImports(ROOT, file).replaceAll(/^const USAGE = `(?:[^`\\]|\\.)*`$/gms, '')),
   ]
     .flatMap(linesOf)
     .filter((line) => !/^\s*(?:\/\/|#|\*|\/\*)/.test(line))

@@ -90,3 +90,16 @@ test('the look before the card refuses a window that is closed and an Explainer 
   ])
   expect(mac.scratch.read('moves')).toBeUndefined()
 })
+
+// Value: protects=a message the user sends while the screen is arranged is named, so that the agent reads it
+//   fails_when=the agent hears that the demonstration ended and asks for a new one instead
+test('readyDemonstration names a message that the user sends while the windows move (75)', async () => {
+  // Arrange
+  const mac = pretendMac()
+  mac.on('on-move', `[ "$1" != move-window ] || echo '{"text":"待って"}' >> bridge/inbox.jsonl`)
+  // Act
+  const { status, printed } = await arranged(mac, HALVES)
+  // Assert
+  expect(status).toBe(75)
+  expect(printed).toContain('the user sent a message in the HUD, so this ends here: read their message')
+})

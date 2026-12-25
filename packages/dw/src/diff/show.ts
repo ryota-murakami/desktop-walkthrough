@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { runCommand } from '../compose.ts'
 import type { Dw } from '../dw.ts'
 import { contained, die } from '../exit.ts'
+import { showPage } from '../explain/show.ts'
 import { ensureHud } from '../hud/launch.ts'
 import { isFile, replaceFile, works } from '../os/files.ts'
 import { underLock } from '../os/lock.ts'
@@ -60,7 +60,7 @@ function showAsk(args: readonly string[]): { n: number; pace: number | undefined
 }
 
 /**
- * Shows the page through dw explain, which gives it its number, its place in the Record and its confirmation. Gives the
+ * Shows the page as dw explain does, which gives it its number, its place in the Record and its confirmation. Gives the
  * status of dw explain.
  */
 async function explainPage(dw: Dw, page: DiffPage): Promise<number> {
@@ -72,20 +72,12 @@ async function explainPage(dw: Dw, page: DiffPage): Promise<number> {
     writeFileSync(file, diffMarkdown(page))
     // The code of the page's links gets half the usual time: no command renews the demonstration while it is read, and the
     // HUD ends one after 30 s. The page is dw's own text: no name in it is reported as one without a link
-    const env = { DW_CODE_BUDGET: dw.env['DW_CODE_BUDGET'] || '10', dw_wrote_the_text: '1' }
-    return await runCommand(withEnvironment(dw, env), 'explain', [file, '--title', page.title])
+    const budget = { ...dw, env: { ...dw.env, DW_CODE_BUDGET: dw.env['DW_CODE_BUDGET'] || '10' } }
+    const request = { source: file, title: page.title, byDw: true }
+    return await contained(async () => (await showPage(budget, request)).status, dw.err)
   } finally {
     drop()
     forget()
-  }
-}
-
-/** The same call with more in its environment, for a command that runs as a part of it. */
-function withEnvironment(dw: Dw, more: Record<string, string>): Dw {
-  return {
-    ...dw,
-    env: { ...dw.env, ...more },
-    run: (program, args, options) => dw.run(program, args, { ...options, env: { ...more, ...options?.env } }),
   }
 }
 

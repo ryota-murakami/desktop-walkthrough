@@ -152,8 +152,7 @@ test('dw diff open keeps nothing of a pull request it could not read whole', asy
   const short = await openPullRequest(scratch, map)
   // Assert
   expect([missing.status, pushed.status, short.status]).toEqual([1, 1, 1])
-  expect(missing.stderr).toContain('GitHub answered 404')
-  expect(missing.stderr).toContain('nothing changed')
+  expect(missing.stderr).toMatch(/^dw diff open: GitHub answered 404: .*nothing changed/)
   expect(pushed.stderr).toContain('the pull request changed while it was read')
   expect(short.stderr).toContain('GitHub listed 6 of the 7 changed files')
   expect(diffOf(scratch)).toEqual(before)

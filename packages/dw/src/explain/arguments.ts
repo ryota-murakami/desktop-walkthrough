@@ -26,6 +26,8 @@ export interface PageRequest {
   locals?: readonly LocalPair[]
   /** Rewrite `page` only while it holds the build of this id: a Pause corrects its own page alone */
   expectedBuild?: string
+  /** The text is dw's own (a Pause, the diff of an action): no name in it is reported as one without a link */
+  byDw?: boolean
 }
 
 /** What one call of dw explain is asked to do. */

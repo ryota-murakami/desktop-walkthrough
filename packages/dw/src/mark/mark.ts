@@ -1,7 +1,6 @@
 import type { Dw } from '../dw.ts'
 import { die, Exit } from '../exit.ts'
 import { buildHud } from '../hud/program.ts'
-import { stoppable } from '../os/stoppable.ts'
 import { keyboardOut, leftSelected, type TwoLooks } from './keyboard.ts'
 import { openLines, waitForEditor } from './open.ts'
 import { digestOf, type LinesToMark } from './prepare.ts'
@@ -38,20 +37,17 @@ export interface MarkedLines {
 export async function markLines(dw: Dw, lines: LinesToMark): Promise<MarkedLines> {
   const program = await buildHud(dw)
   if (!program) die("the HUD's program could not be built: dw code reads the selection back with it")
-  const work = stoppable(dw)
-  const title = await openLines(work.dw, lines)
+  const title = await openLines(dw, lines)
   const editor = { hud: program.file, pid: lines.pid, title }
-  await waitForEditor(work.dw, lines, editor)
-  // Once, by whichever comes first: a signal that ends the call, or an end of the work itself
-  let ending: Promise<void> | undefined
-  const leave = (status: number): Promise<void> =>
-    (ending ??= work.stop().then(() => leftSelected(dw, lines, editor, status)))
+  await waitForEditor(dw, lines, editor)
+  // By an end of the work itself, or by a signal that ends the call, also one that cuts the first of the two short
+  const leave = (status: number): Promise<void> => leftSelected(dw, lines, editor, status)
   const forget = dw.onExit(leave)
   let read: TwoLooks | undefined
   try {
-    const checked = await selectLines(work.dw, lines, editor)
-    await work.dw.sleep(300)
-    if (checked) read = await keyboardOut(work.dw, lines, editor)
+    const checked = await selectLines(dw, lines, editor)
+    await dw.sleep(300)
+    if (checked) read = await keyboardOut(dw, lines, editor)
   } catch (error) {
     // The reason first, then what is left
     if (error instanceof Exit && error.message !== '') dw.err(`${error.message}\n`)
