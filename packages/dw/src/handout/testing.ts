@@ -61,15 +61,19 @@ export function makeHandoutScratch(): Scratch {
   })
   chmodSync(path.join(scratch.plugin, 'scripts/dw'), 0o755)
   for (const { name, text } of STAND_IN_LIBRARIES) scratch.write(`explain/vendor/${name}`, text)
-  // macOS's own makes its folder outside TMPDIR
-  scratch.program(
-    'mktemp',
-    'if [ "$*" = -d ]; then exec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"',
-  )
+  keepScratchFolders(scratch)
   // Nothing of this Mac is built
   scratch.program('swiftc', 'exit 1')
   placeRenderer(scratch)
   return scratch
+}
+
+/** Has the bash dw make its scratch folder in the test's own: macOS's mktemp does not look at TMPDIR. */
+export function keepScratchFolders(scratch: Scratch): void {
+  scratch.program(
+    'mktemp',
+    'if [ "$*" = -d ]; then exec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"',
+  )
 }
 
 /** The renderer's line for an export that it published. */

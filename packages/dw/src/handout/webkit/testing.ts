@@ -25,6 +25,7 @@ import { statusOf } from '../../os/run.ts'
 import { eventually, type Outcome, Scratch } from '../../testing/scratch.ts'
 import { stagePages } from '../pages.ts'
 import { rendererProgram } from '../renderer.ts'
+import { keepScratchFolders } from '../testing.ts'
 
 /*
  * What the tests on the real renderer share: a state folder with the renderer in it, Records from fixtures/hud-golden, whole
@@ -70,6 +71,7 @@ export function makeRendererScratch(): Scratch {
     mode: constants.COPYFILE_FICLONE,
   })
   scratch.env['DW_HANDOUT_PAGE_LIMIT_MS'] = String(pageLimitMs())
+  keepScratchFolders(scratch)
   // The renderer is there: an export that wants to build one fails
   scratch.program('swiftc', 'exit 1')
   return scratch
