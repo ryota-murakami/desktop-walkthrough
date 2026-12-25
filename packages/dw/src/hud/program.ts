@@ -53,6 +53,8 @@ export interface HudProgram {
 /** Programs that started no HUD for this long go: Claude Code keeps an older version of the plugin as long. */
 const UNUSED_MS = 14 * 24 * 60 * 60 * 1000
 
+const md5 = (bytes: string | Uint8Array): string => createHash('md5').update(bytes).digest('hex')
+
 /**
  * The digest of what a program is built from: the MD5 of its flags and of the names and contents of the folder's
  * *.swift. The folder's own path does not count. Undefined when a file cannot be read.
@@ -61,7 +63,6 @@ const UNUSED_MS = 14 * 24 * 60 * 60 * 1000
  * renderer (issues 178, 192).
  */
 export function swiftSourcesDigest(folder: string, flags: readonly string[]): string | undefined {
-  const md5 = (bytes: string | Uint8Array): string => createHash('md5').update(bytes).digest('hex')
   let sums = ''
   const read = works(() => {
     // In the order of their bytes, as LC_ALL=C sorts them

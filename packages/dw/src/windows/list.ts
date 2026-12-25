@@ -60,11 +60,12 @@ function windowOf(value: object): DesktopWindow {
   }
 }
 
+const isNumber = (one: unknown): one is number => typeof one === 'number' && Number.isFinite(one)
+
 /** A rectangle out of agent-desktop's JSON; undefined unless it has four finite numbers. */
 export function frameOf(value: unknown): Frame | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const { x, y, width, height } = value as Record<string, unknown>
-  const isNumber = (one: unknown): one is number => typeof one === 'number' && Number.isFinite(one)
   return isNumber(x) && isNumber(y) && isNumber(width) && isNumber(height)
     ? { x, y, width, height }
     : undefined

@@ -203,8 +203,9 @@ const sameRoom = (one: Room | undefined, other: Room): boolean =>
   one.width === other.width &&
   one.height === other.height
 
+const near = (one: number, other: number, by: number): boolean => Math.abs(one - other) <= by
+
 function isPlaced(seen: Frame, want: Frame, match: 'layout' | 'exact', limit: number | undefined): boolean {
-  const near = (one: number, other: number, by: number): boolean => Math.abs(one - other) <= by
   if (!near(seen.x, want.x, 2) || !near(seen.y, want.y, 2)) return false
   if (limit !== undefined && (seen.y < want.y || seen.y + seen.height > limit)) return false
   return match === 'layout'

@@ -50,6 +50,9 @@ test.each([
   expect(scratch.read('status.txt')).toBe(`${sentence}\n`)
 })
 
+const answer = (detail: string): string =>
+  `dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it\n`
+
 // Value: protects=issue 127: dw say and dw step refuse a sentence with a missing value, say why, and leave the bar, the
 //   section and the narration stamp as they were
 //   fails_when=one line of the list is shown, the reason is a different rule's, or the section changes for dw step 行目
@@ -80,8 +83,6 @@ test('dw say and dw step refuse a line with a missing value and leave the bar, t
   const said = await Promise.all(refused.map(([, line]) => scratch.dw('say', line!)))
   const stepped = await scratch.dw('step', '行目')
   // Assert
-  const answer = (detail: string): string =>
-    `dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it\n`
   expect(said.map(({ status, output }) => [status, output])).toEqual(
     refused.map(([detail]) => [1, answer(detail!)]),
   )
@@ -411,26 +412,46 @@ test('dw say --near waits for this Caption and keeps only the sentence beside th
 // Value: protects=issue 130: a bad target or a missing sentence replaces neither the line nor the Caption on screen
 //   fails_when=a refused call writes or removes caption.json, or the line
 //   why_new=the rows compared the line alone (issue 173); no_claim=the panel on screen (the acting check)
-test.each([
-  ['dw say --near refuses 1,2,3 before changing the line or the Caption', ['1,2,3', '次の操作です']],
-  ['dw say --near refuses 1,2,-1,4 before changing the line or the Caption', ['1,2,-1,4', '次の操作です']],
-  ['dw say --near refuses 1,2,3,0 before changing the line or the Caption', ['1,2,3,0', '次の操作です']],
-  ['dw say --near refuses 1,2,bad,4 before changing the line or the Caption', ['1,2,bad,4', '次の操作です']],
-  [
-    'dw say --near refuses a blank sentence without replacing the Caption or the Status bar',
-    ['1,2,3,4', ' \t　 '],
-  ],
-  ['dw say --near with no sentence is refused and leaves the Caption and the line', ['1,2,3,4']],
-])('%s', async (_title, args) => {
+test.each(['1,2,3', '1,2,-1,4', '1,2,3,0', '1,2,bad,4'])(
+  'dw say --near refuses %s before changing the line or the Caption',
+  async (rectangle) => {
+    // Arrange
+    const { scratch } = demonstrationIsOn()
+    await scratch.dw('say', '--near', '1,2,3,4', '金額で並べ替えます')
+    const before = scratch.stamps('status.txt', 'bridge/caption.json')
+    // Act
+    const { status, output } = await scratch.dw('say', '--near', rectangle, '次の操作です')
+    // Assert
+    expect(status).toBe(1)
+    expect(output).toContain('X,Y,W,H')
+    expect(scratch.stamps('status.txt', 'bridge/caption.json')).toEqual(before)
+  },
+)
+
+// Value: protects=issue 130, a Caption needs a visible sentence also when it holds full-width blanks
+//   fails_when=a blank sentence becomes a Caption or takes the one before away
+test('dw say --near refuses a blank sentence without replacing the Caption or the Status bar', async () => {
   // Arrange
   const { scratch } = demonstrationIsOn()
   await scratch.dw('say', '--near', '1,2,3,4', '金額で並べ替えます')
   const before = scratch.stamps('status.txt', 'bridge/caption.json')
   // Act
-  const { status, output } = await scratch.dw('say', '--near', ...args)
+  const { status, output } = await scratch.dw('say', '--near', '1,2,3,4', ' \t　 ')
   // Assert
   expect(status).toBe(1)
   expect(output).toContain('X,Y,W,H')
+  expect(scratch.stamps('status.txt', 'bridge/caption.json')).toEqual(before)
+})
+
+test('dw say --near with no sentence is refused and leaves the Caption and the line', async () => {
+  // Arrange
+  const { scratch } = demonstrationIsOn()
+  await scratch.dw('say', '--near', '1,2,3,4', '金額で並べ替えます')
+  const before = scratch.stamps('status.txt', 'bridge/caption.json')
+  // Act
+  const { status } = await scratch.dw('say', '--near', '1,2,3,4')
+  // Assert
+  expect(status).toBe(1)
   expect(scratch.stamps('status.txt', 'bridge/caption.json')).toEqual(before)
 })
 

@@ -53,6 +53,10 @@ function tsvLine(one: Measurement): string {
   return `${[wait, total, commands, outside, dw, webkit, tools, model, answering].join('\t')}\n`
 }
 
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
+const columns = (n: string, figures: readonly string[], limit: string, ok: string, words: string): string =>
+  `${n.padStart(3)} ${figures.map((figure) => figure.padStart(9)).join(' ')} ${limit.padStart(6)}  ${ok}  ${words}\n`
+
 /**
  * The table of dw timing: for each wait how often it was measured, the median with its own split, and the worst.
  *
@@ -60,9 +64,6 @@ function tsvLine(one: Measurement): string {
  * characters, which no column width counts right.
  */
 export function timingTable(measured: readonly Measurement[]): string {
-  const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`
-  const columns = (n: string, figures: readonly string[], limit: string, ok: string, words: string): string =>
-    `${n.padStart(3)} ${figures.map((figure) => figure.padStart(9)).join(' ')} ${limit.padStart(6)}  ${ok}  ${words}\n`
   let table = columns(
     'n',
     ['median', 'worst', 'commands', 'outside', 'dw+HUD', 'WebKit', 'answering'],

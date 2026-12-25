@@ -432,7 +432,7 @@ async function holdLock(dw, file, options = {}) {
 	};
 	const notPlain = `${file} is not a plain file (dw makes it): remove it, then run the command again`;
 	if (!plainOrAbsent(file)) return say(notPlain);
-	const end = dw.now() + seconds(dw, options) * 1e3;
+	const end = dw.now() + seconds$1(dw, options) * 1e3;
 	while (true) {
 		let held;
 		try {
@@ -457,7 +457,7 @@ async function holdLock(dw, file, options = {}) {
 	}
 }
 /** Whole seconds, or 10 for anything else, as the bash `dw` reads `DW_LOCK_WAIT`. */
-function seconds(dw, options) {
+function seconds$1(dw, options) {
 	const asked = options.fixed ? void 0 : dw.env["DW_LOCK_WAIT"];
 	if (asked) return /^[0-9]+$/.test(asked) ? Number(asked) : 10;
 	return options.wait ?? 10;
@@ -934,6 +934,7 @@ var HUD_SWIFTC_FLAGS = [
 	"-swift-version",
 	"5"
 ];
+var md5 = (bytes) => createHash("md5").update(bytes).digest("hex");
 /**
 * The digest of what a program is built from: the MD5 of its flags and of the names and contents of the folder's
 * *.swift. The folder's own path does not count. Undefined when a file cannot be read.
@@ -942,7 +943,6 @@ var HUD_SWIFTC_FLAGS = [
 * renderer (issues 178, 192).
 */
 function swiftSourcesDigest(folder, flags) {
-	const md5 = (bytes) => createHash("md5").update(bytes).digest("hex");
 	let sums = "";
 	return works(() => {
 		const names = readdirSync(folder).filter((name) => name.endsWith(".swift") && !name.startsWith("."));
@@ -2099,6 +2099,8 @@ function tsvLine(one) {
 		answering
 	].join("	")}\n`;
 }
+var seconds = (ms) => `${(ms / 1e3).toFixed(1)} s`;
+var columns = (n, figures, limit, ok, words) => `${n.padStart(3)} ${figures.map((figure) => figure.padStart(9)).join(" ")} ${limit.padStart(6)}  ${ok}  ${words}\n`;
 /**
 * The table of dw timing: for each wait how often it was measured, the median with its own split, and the worst.
 *
@@ -2106,8 +2108,6 @@ function tsvLine(one) {
 * characters, which no column width counts right.
 */
 function timingTable(measured) {
-	const seconds = (ms) => `${(ms / 1e3).toFixed(1)} s`;
-	const columns = (n, figures, limit, ok, words) => `${n.padStart(3)} ${figures.map((figure) => figure.padStart(9)).join(" ")} ${limit.padStart(6)}  ${ok}  ${words}\n`;
 	let table = columns("n", [
 		"median",
 		"worst",
