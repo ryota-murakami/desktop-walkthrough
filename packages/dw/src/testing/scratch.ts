@@ -308,12 +308,24 @@ rm -f "$1/hud.pid"
     return { dw: { ...createDw(this.env), out: note, err: note, ...over }, printed: () => printed }
   }
 
+  /** A HUD that dw started from `placeHud`'s program writes into the folder until it ends. */
+  #endPlacedHud(): void {
+    const pid = Number(this.read('hud.pid'))
+    if (!pid || pid === process.pid || !existsSync(path.join(this.folder, 'huds'))) return
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // It has ended by itself
+    }
+  }
+
   remove(): void {
     for (const hud of this.#huds) hud.stop()
     for (const release of this.#releases) release()
     // A test may have locked a file as macOS does (chflags uchg): the folder could not go
     spawnSync('/usr/bin/chflags', ['-R', 'nouchg', this.folder], { stdio: 'ignore' })
-    rmSync(this.folder, { recursive: true, force: true })
+    this.#endPlacedHud()
+    rmSync(this.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }
 
