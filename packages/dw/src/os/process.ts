@@ -72,6 +72,8 @@ export function withDescendants(found: Set<number>): void {
 /** Sends a signal to each process that is still there. */
 export function signalAll(pids: Iterable<number>, signal: NodeJS.Signals): void {
   for (const pid of pids) {
+    // 0 is the caller's own process group
+    if (!(pid > 0)) continue
     try {
       process.kill(pid, signal)
     } catch {
