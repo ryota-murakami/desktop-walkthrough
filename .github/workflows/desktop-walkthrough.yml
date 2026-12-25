@@ -49,7 +49,7 @@ jobs:
       # The Mirror's page, the Handout's builder and dw debug's IDE side are committed
       # so the skill runs without node_modules: they must match the build of the sources beside them
       - name: The committed builds are the build of their sources
-        run: git diff --exit-code -- packages/mirror/dist packages/handout/dist packages/debug/dist && test -z "$(git status --porcelain -- packages/*/dist)"
+        run: git diff --exit-code -- packages/mirror/dist packages/handout/dist packages/debug/dist packages/dw/dist && test -z "$(git status --porcelain -- packages/*/dist)"
 
   shell:
     name: Shell scripts
@@ -85,6 +85,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The commands of dw that are in TypeScript (packages/dw), on macOS alone: its locks and file flags are the system's.
+      # The same tests hold the bash commands with DW_IMPL=bash
+      - name: Prepare environment
+        if: matrix.shard == 1
+        uses: ./.github/actions/prepare-desktop-walkthrough
+
+      - name: dw in TypeScript
+        if: matrix.shard == 1
+        run: pnpm --filter @dw/dw test
 
       # Four sections at the same time on the runner's three cores: most of them wait. With five, a case that allows
       # 500 ms from a message to the end of a wait took 510 ms

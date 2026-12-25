@@ -1,0 +1,19 @@
+{
+  "name": "@dw/dw",
+  "version": "0.0.0",
+  "private": true,
+  "description": "dw, the walkthrough's helper command: every command the agent runs, as one committed Node ESM bundle",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "sh -c 'if [ \"$(uname)\" = Darwin ]; then vitest run; else echo \"skipped: dw is macOS only\"; fi'",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "ts-pattern": "^5.9.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}
