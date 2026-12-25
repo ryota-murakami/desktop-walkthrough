@@ -11,12 +11,7 @@ import { holdLock, underLock } from '../os/lock.ts'
 import { putAway } from '../playground/away.ts'
 import { savePendingAtEnd } from '../record/pending.ts'
 import { journalTo, recordDir } from '../record/store.ts'
-import {
-  approvalNeedsStart,
-  DEBUG_CLOSE_RETRY,
-  endDemonstration,
-  type DemonstrationNeed,
-} from '../session/demonstration.ts'
+import { DEBUG_CLOSE_RETRY, endDemonstration, type DemonstrationNeed } from '../session/demonstration.ts'
 import { yieldToUser } from '../session/gate.ts'
 import { anotherSessionRefused, ownerOfAnother, ownerProcess } from '../session/owner.ts'
 import { bridgeWord, hudAlive } from '../session/state.ts'

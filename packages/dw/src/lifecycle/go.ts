@@ -6,7 +6,7 @@ import { ensureLibraries, librariesPresent } from '../explain/vendor.ts'
 import { buildHud } from '../hud/program.ts'
 import { isFile, isThere } from '../os/files.ts'
 import { folderTaken, isRecordName } from '../record/names.ts'
-import { BEHIND, workBehind } from './behind.ts'
+import { workBehind, workOf } from './behind.ts'
 import { resumeRecord } from './resume.ts'
 import { startWalkthrough } from './start.ts'
 
@@ -18,8 +18,9 @@ import { startWalkthrough } from './start.ts'
  * doctor, the window list and the IDE are looked at behind it (`workBehind`).
  */
 export async function go(dw: Dw, args: string[]): Promise<number> {
+  const work = workOf(args)
+  if (work) return workBehind(dw, work)
   const [name = '', ...options] = args
-  if (name === BEHIND) return workBehind(dw, options)
   const asks = options.length === 1 && options[0] === '--ask'
   if ((options.length > 0 && !asks) || name.startsWith('--') || !isRecordName(name)) {
     dw.err(`usage: dw go <record name> [--ask] (one folder under ${dw.paths.records})\n`)

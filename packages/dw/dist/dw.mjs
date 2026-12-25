@@ -1,4 +1,4 @@
-import { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSync, fstatSync, ftruncateSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { constants as constants$1, homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
@@ -459,6 +459,18 @@ function exists(id) {
 function existsInGroup(pid) {
 	return pid !== void 0 && exists(-pid);
 }
+/** The processes of the group that PID leads, itself among them; none when it leads none. */
+function groupMembers(pid) {
+	const { stdout } = spawnSync("/bin/ps", [
+		"-A",
+		"-o",
+		"pid=,pgid="
+	], { encoding: "utf8" });
+	return (stdout ?? "").split("\n").flatMap((line) => {
+		const [member, group] = line.trim().split(/\s+/).map(Number);
+		return member && group === pid ? [member] : [];
+	});
+}
 /**
 * Adds every process below the ones in FOUND, as `ps` gives their parents now. One whose parent ended before the first
 * call is not found.
@@ -481,9 +493,12 @@ function withDescendants(found) {
 }
 /** Sends a signal to each process that is still there. */
 function signalAll(pids, signal) {
-	for (const pid of pids) try {
-		process.kill(pid, signal);
-	} catch {}
+	for (const pid of pids) {
+		if (!(pid > 0)) continue;
+		try {
+			process.kill(pid, signal);
+		} catch {}
+	}
 }
 // src/session/owner.ts
 /**
@@ -711,7 +726,7 @@ function readObject(file) {
 	return objectOf(readJson(file));
 }
 /** A field that is a text, '' for any other. */
-function textOf(value) {
+function textOf$1(value) {
 	return typeof value === "string" ? value : "";
 }
 // src/diff/store.ts
@@ -2442,17 +2457,17 @@ async function readFromClone(reading, clone, commit, path) {
 	return blob.status === 0 ? judged(Buffer.from(blob.stdout, "latin1"), "clone") : void 0;
 }
 // src/codeLinks/names.ts
-var ID = "[A-Za-z_][A-Za-z0-9_]*";
+var ID$1 = "[A-Za-z_][A-Za-z0-9_]*";
 /** Between a type or a variable and its member */
 var BETWEEN = String.raw`(?:::|\?->|->|\?\.|\.|#)`;
 /** A namespace of PHP */
-var SPACE = String.raw`\\?(?:${ID}\\)*`;
+var SPACE = String.raw`\\?(?:${ID$1}\\)*`;
 /** One part of a file's path */
 var PART = String.raw`[^\s/:#${"`"}<>"|*?\\(),;]+`;
-var CALL = new RegExp(String.raw`^((?:${SPACE}\$?${ID}(?:\(\))?${BETWEEN})*)#?(${ID})\(\)$`);
+var CALL = new RegExp(String.raw`^((?:${SPACE}\$?${ID$1}(?:\(\))?${BETWEEN})*)#?(${ID$1})\(\)$`);
 var CLASS = new RegExp(String.raw`^${SPACE}([A-Z]\w*)::class$`);
 var PASCAL = new RegExp(String.raw`^${SPACE}((?=\w*[a-z])[A-Z]\w*[A-Z]\w*)$`);
-var MEMBER = new RegExp(String.raw`^${SPACE}([A-Z]\w*)::\$?(${ID})$`);
+var MEMBER = new RegExp(String.raw`^${SPACE}([A-Z]\w*)::\$?(${ID$1})$`);
 var FILE = new RegExp(String.raw`^(?:\./)?((?:${PART}/)*${PART}\.[A-Za-z][A-Za-z0-9]*)` + String.raw`(?::(\d{1,9})(?:[-–](\d{1,9}))?|#L(\d{1,9})(?:-L?(\d{1,9}))?)?$`);
 /**
 * The names a text writes as plain inline code and not as the text of a link (issue 203), each once and in the order of
@@ -2668,7 +2683,7 @@ async function lookFor(reading, names, at) {
 	};
 	for (const name of names) {
 		checkTime(reading);
-		const places = name.kind === "file" ? filesNamed(name.name, paths) : placesOf(name, declared);
+		const places = name.kind === "file" ? filesNamed(name.name, paths) : placesOf$1(name, declared);
 		if (places.length === 0) {
 			found.left.push(name);
 			continue;
@@ -2746,7 +2761,7 @@ function add(to, key, value) {
 }
 var startsLarge = (name) => /^[A-Z]/.test(name);
 /** The declarations a name can mean. */
-function placesOf({ kind, name, types: before }, declared) {
+function placesOf$1({ kind, name, types: before }, declared) {
 	const { types, functions, members } = declared;
 	if (kind === "type") return once(types.get(name) ?? functions.get(name) ?? []);
 	const places = [...functions.get(name) ?? [], ...kind === "member" ? members.get(name) ?? [] : []];
@@ -3091,6 +3106,16 @@ var DETAILS = /* @__PURE__ */ new Set([
 	"no card"
 ]);
 /**
+* The tag of a walkthrough in the names of its files: eight hex digits (FNV-1a, 32 bits, of session and generation).
+*
+* `timingTag` in hooks/timing.ts computes the same. The log holds neither id.
+*/
+function timingTag(session, generation) {
+	let hash = 2166136261;
+	for (const byte of Buffer.from(`${session}\n${generation}`, "utf8")) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+	return hash.toString(16).padStart(8, "0");
+}
+/**
 * Writes one line of `dw`'s own. Never fails its caller and never waits: no link is followed, and a pipe put under the
 * name does not hold `dw` up. Without a log (outside a walkthrough) it does nothing.
 *
@@ -3144,6 +3169,69 @@ async function timingPageShown(dw, place, report, status) {
 	if (place !== "front" || at === void 0) return;
 	if (handed !== void 0) timingMark(dw, "hud.page", "", handed);
 	timingMark(dw, "dw.page", status === 1 ? "front problem" : "front", at);
+}
+/**
+* Starts the log of a walkthrough. Called by dw start under bridge.lock, once the session is named the owner: the folder
+* then appears to the new owner's Bridge alone.
+*
+* @param began - When dw go or dw start began, in ms.
+*/
+function timingBegin(dw, began, session, generation) {
+	const { timing } = dw.paths;
+	if (isThere(path.join(timing, "walkthrough")) || isThere(path.join(timing, "dw.tsv"))) {
+		dw.err(`dw: the timing log of the walkthrough before is still in ${timing}: this walkthrough keeps none\n`);
+		return;
+	}
+	works(() => rmSync(timing, {
+		recursive: true,
+		force: true
+	}));
+	if (!works(() => mkdirSync(timing, {
+		recursive: true,
+		mode: 448
+	}))) return;
+	works(() => chmodSync(timing, 448));
+	works(() => writeFileSync(path.join(timing, "walkthrough"), timingTag(session, generation), { mode: 384 }));
+	timingMark(dw, "dw.start", "", began);
+	timingCommandBegin(dw, began);
+}
+/**
+* Moves the log into the Record it belongs to, or removes it when it belongs to none. False only when it is still there.
+*
+* A log of a Record is never thrown away: one that the Record cannot take is kept beside the state, and that is said.
+* Called by dw start and dw end under bridge.lock, before the Record's name is forgotten.
+*/
+function timingArchive(dw) {
+	const { timing, home } = dw.paths;
+	if (!isFolder(timing)) return true;
+	works(() => rmSync(path.join(timing, "pages"), {
+		recursive: true,
+		force: true
+	}));
+	const record = recordDir(dw);
+	const [first] = timingLines(timing);
+	if (record === void 0 || first === void 0) {
+		works(() => rmSync(timing, {
+			recursive: true,
+			force: true
+		}));
+		return true;
+	}
+	const name = folderTime(Math.floor(first.at / 1e3) * 1e3);
+	let kept = path.join(record, "timing", name);
+	for (let n = 2; isThere(kept); n++) kept = path.join(record, "timing", `${name}-${n}`);
+	const move = (to) => works(() => {
+		mkdirSync(path.dirname(to), { recursive: true });
+		renameSync(timing, to);
+	});
+	if (move(kept)) return true;
+	for (const aside of [path.join(home, "timing-unfiled", `${name}-${process.pid}`), `${timing}.unfiled-${name}-${process.pid}`]) {
+		if (!move(aside)) continue;
+		dw.err(`dw: the timing log could not be moved into the record (${record}/timing): it is kept in ${aside}\n`);
+		return true;
+	}
+	dw.err(`dw: the timing log could not be moved into the record (${record}/timing) nor aside: it stays in ${timing}\n`);
+	return false;
 }
 /**
 * The lines of a log in the order they happened. Only a line with a time, an event and a detail of the closed lists
@@ -3287,6 +3375,8 @@ function swiftSourcesDigest(folder, flags) {
 	}) ? md5(`${flags.join(" ")}\n${sums}\n`) : void 0;
 }
 // src/hud/program.ts
+/** Programs that started no HUD for this long go: Claude Code keeps an older version of the plugin as long. */
+var UNUSED_MS = 12096e5;
 /** Where the HUD of this version's sources belongs; undefined when their digest cannot be taken. */
 function hudProgram(dw) {
 	const digest = swiftSourcesDigest(path.join(dw.paths.plugin, "hud"), HUD_SWIFTC_FLAGS);
@@ -3306,6 +3396,11 @@ function isBuiltFrom(program, digest) {
 	const sources = `${program}.sources`;
 	if (!isProgram(program) || !isFile(sources)) return false;
 	return statSync(program).mtimeMs <= statSync(sources).mtimeMs && firstLine$1(sources) === digest;
+}
+/** This version's HUD when it is built. */
+function builtHud(dw) {
+	const program = hudProgram(dw);
+	return program && isBuiltFrom(program.file, program.digest) ? program : void 0;
 }
 /**
 * The digest of the program of the HUD that runs, from the line that its launch wrote into hud.sources; '' when none
@@ -3384,8 +3479,8 @@ async function buildSwift(dw, program, log, folder, flags) {
 		});
 		note(built.stderr);
 		if (built.status !== 0) return { kind: "failed" };
+		works(() => remove(sources));
 		try {
-			remove(sources);
 			renameSync(part, program);
 		} catch (error) {
 			note(`${errorCode(error) ?? String(error)}: ${program} could not be put in place\n`);
@@ -3443,6 +3538,40 @@ async function buildHud(dw) {
 		lock.release();
 	}
 }
+/**
+* Takes away the programs that started no HUD for 14 days. This version's stays, and so does that of the HUD that runs.
+*
+* Not while a launch holds build.lock, which may have found its program a moment ago, or while a build dates its folder.
+* Called by dw build.
+*/
+async function tidyHudPrograms(dw) {
+	const { home } = dw.paths;
+	const launch = await holdLock(dw, path.join(home, "build.lock"), {
+		wait: 0,
+		quiet: true
+	});
+	if (!launch) return;
+	const tidy = await holdLock(dw, path.join(home, "bin/.tidy-lock"), {
+		wait: 0,
+		quiet: true
+	});
+	try {
+		const mine = tidy ? hudProgram(dw) : void 0;
+		if (!mine) return;
+		const kept = /* @__PURE__ */ new Set([mine.digest.slice(0, 12), runningHudDigest(dw).slice(0, 12)]);
+		for (const name of readdirSync(path.join(home, "bin"))) {
+			const folder = path.join(home, "bin", name);
+			if (!/^[0-9a-f]{12}$/.test(name) || kept.has(name) || !isFolder(folder)) continue;
+			if (dw.now() - statSync(folder).mtimeMs > UNUSED_MS) rmSync(folder, {
+				recursive: true,
+				force: true
+			});
+		}
+	} finally {
+		tidy?.release();
+		launch.release();
+	}
+}
 // src/hud/launch.ts
 /** How long a new HUD has for its first heartbeat. */
 var HEARTBEAT_MS = 1e4;
@@ -3460,10 +3589,10 @@ async function ensureHud(dw) {
 		dw.err("dw: note: the user quit the HUD from its settings; it stays closed until 'dw go'\n");
 		return true;
 	}
-	return M(await launchHud(dw, "join")).with("up", () => {
+	return M(await launchHud(dw, "join")).with({ kind: "up" }, () => {
 		dw.err("dw: the HUD was not running: relaunched it\n");
 		return true;
-	}).with("failed", () => true).with("notBuilt", () => false).exhaustive();
+	}).with({ kind: "ended" }, { kind: "silent" }, () => true).with({ kind: "notBuilt" }, () => false).exhaustive();
 }
 /**
 * Copies the Mirror's page when this version's differs from the one the HUD loads; the running HUD then loads it anew.
@@ -3505,28 +3634,32 @@ async function launchHud(dw, why) {
 	const state = (name) => path.join(home, name);
 	mkdirSync(state("bin"), { recursive: true });
 	const lock = await holdLock(dw, state("build.lock"), { wait: 120 });
-	if (!lock) return "notBuilt";
+	if (!lock) return { kind: "notBuilt" };
 	try {
 		if (hudAlive(dw)) {
-			if (why === "join") return "up";
+			if (why === "join") return { kind: "up" };
 			await quitHud(dw);
 		}
 		await prepareAssets(dw);
 		const known = hudProgram(dw);
 		const program = known && isBuiltFrom(known.file, known.digest) ? known : await buildHud(dw);
-		if (!program) return "notBuilt";
+		if (!program) return { kind: "notBuilt" };
 		works(() => utimesSync(path.dirname(program.file), /* @__PURE__ */ new Date(), /* @__PURE__ */ new Date()));
 		const digest = firstLine$1(`${program.file}.sources`);
 		works(() => copyFileSync(path.join(plugin, "packages/mirror/dist/index.html"), state("mirror/index.html")));
 		works(() => remove(state("hud.alive"), state("place.json")));
 		const hud = startHud(dw, program.file);
 		if (!await hasHeartbeat(dw, hud)) {
-			if (hud.exitCode === null && hud.signalCode === null) hud.kill("SIGKILL");
-			return "failed";
+			if (hud.pid === void 0 || hud.exitCode !== null || hud.signalCode !== null) return { kind: "ended" };
+			hud.kill("SIGKILL");
+			return {
+				kind: "silent",
+				pid: hud.pid
+			};
 		}
 		nameHudSources(dw, hud.pid, digest);
 		timingMark(dw, "dw.hud");
-		return "up";
+		return { kind: "up" };
 	} finally {
 		lock.release();
 	}
@@ -3667,10 +3800,10 @@ function noteEntry(file) {
 	const note = readObject(file) ?? {};
 	return {
 		file,
-		id: textOf(note["id"]),
-		title: textOf(note["title"]),
+		id: textOf$1(note["id"]),
+		title: textOf$1(note["title"]),
 		seq: typeof note["seq"] === "number" ? note["seq"] : 0,
-		code: textOf(note["code"]),
+		code: textOf$1(note["code"]),
 		namesPlace: (note["anchor"] ?? null) !== null || note["noAnchor"] === true
 	};
 }
@@ -3851,8 +3984,8 @@ function panelPage(entry) {
 	if (typeof n !== "number" || !isPageNumber(n)) return void 0;
 	return {
 		number: n,
-		title: textOf(title),
-		section: textOf(step),
+		title: textOf$1(title),
+		section: textOf$1(step),
 		...typeof over === "number" && { over },
 		...typeof asked === "string" && { asked },
 		...typeof selection === "string" && { selection }
@@ -4114,6 +4247,18 @@ function stackedOver(record, sections, number) {
 		page: row.over,
 		asked: row.asked
 	};
+}
+/**
+* The title of a page of a Record as an audience reads it: the one given with --title, else its first heading for that
+* audience, else its file name. Called by a resume and dw handout.
+*/
+function recordedTitle(page, sections, audience) {
+	const title = sections.get(page.number)?.given || firstHeading(page.text, audience);
+	if (title !== "") return title;
+	const numbered = `解説 ${page.number}`;
+	if (audience === "handout" && firstHeading(page.text, "hud") !== "") return numbered;
+	const name = path.basename(page.file, ".md").replace(/^[^-]*-/, "");
+	return name === `解説-${page.number}` ? numbered : name;
 }
 // src/record/handbook.ts
 /**
@@ -4502,7 +4647,7 @@ function heldByRecord(dw, { number, record }) {
 function panelTitle(listed, number, source) {
 	const heading = firstHeading(readText(source) ?? "", "hud");
 	const numbered = `解説 ${number}`;
-	const title = (typeof listed === "number" || typeof listed === "boolean" ? String(listed) : textOf(listed)) || heading || numbered;
+	const title = (typeof listed === "number" || typeof listed === "boolean" ? String(listed) : textOf$1(listed)) || heading || numbered;
 	return {
 		title,
 		given: title !== heading && (heading !== "" || title !== numbered) ? title : ""
@@ -4563,6 +4708,29 @@ function nameRetry(dw, { number, record }, source, given) {
 function recordAgain(source, number, record, given) {
 	const title = given === "" ? "" : ` --title ${shellWord(given)}`;
 	return `dw explain ${shellWord(source)} --page ${number} --record ${shellWord(path.basename(record))}${title}`;
+}
+/**
+* Saves the page of a mark at dw end, which has just taken the pointer to the Record away: the next dw go would drop the
+* panel and the page with it (issue 214). False, with the line that names dw record, when it is neither in the Record nor
+* kept.
+*
+* The explainer's lock and the Record's are waited for 2 s: an end does not hang on another `dw`. Called by dw end.
+*/
+async function savePendingAtEnd(dw) {
+	if (!isPending(dw)) return true;
+	const lock = await holdLock(dw, path.join(dw.paths.explain, ".dw-lock"), {
+		wait: 2,
+		quiet: true
+	});
+	if (lock) try {
+		return await savePending(dw, { wait: 2 }) !== "unsaved";
+	} finally {
+		lock.release();
+	}
+	const [number = "", , record = ""] = (readText(pendingFile(dw)) ?? "").split("\n");
+	const name = path.basename(record);
+	dw.err(`explainer: page ${number} is shown, but the Record ${name} does not hold it yet (another dw holds the explainer): run dw record ${shellWord(name)} to save it\n`);
+	return false;
 }
 // src/session/panel.ts
 /**
@@ -4751,6 +4919,12 @@ var LIBRARIES = [
 	}
 ];
 var libraryFile = (dw, name) => path.join(dw.paths.explain, "vendor", name);
+/**
+* Whether each library has a file: the fast look of a session start and of dw go. `ensureLibraries` checks every digest.
+*/
+function librariesPresent(dw) {
+	return LIBRARIES.every(({ name }) => fileSize(libraryFile(dw, name)) > 0);
+}
 /**
 * Fetches each library that is missing or does not match its digest, and says which could not be had: the pages then show
 * their source as plain text.
@@ -4993,7 +5167,7 @@ function stackPlace(dw, panel, over) {
 	if (!listedPage(panel, over.page)) die(`nothing changed: there is no page ${over.page} to stack a page over`);
 	if (over.selection === void 0) return over;
 	const { page, asked } = fieldsOf(readJson(path.join(dw.paths.explain, "selections", `${over.selection}.json`)));
-	const words = page === over.page ? textOf(asked).replace(/\p{Cc}+/gu, " ") : "";
+	const words = page === over.page ? textOf$1(asked).replace(/\p{Cc}+/gu, " ") : "";
 	if (words === "") die(`nothing changed: there is no selection ${over.selection} (its pages were cleared, or the number is another one). Use --over ${over.page} for the page alone`);
 	return {
 		...over,
@@ -5403,6 +5577,408 @@ function diffProgress(dw) {
 		if (left.length > 0) dw.out(`  action ${at + 1} ${step.title}: ${left.join(", ")}\n`);
 	}
 	return 0;
+}
+// src/debug/program.ts
+/** The Node that dw debug needs at least. */
+var OLDEST_NODE = 22;
+/** The Node of scripts/tools when it runs and is 22 or newer; undefined otherwise. */
+async function debugNode(dw) {
+	const node = dw.tools.NODE_BIN;
+	if (node === "") return void 0;
+	const { status, stdout } = await dw.run(node, ["-p", "process.versions.node.split(\".\")[0]"], { stderr: "ignore" });
+	const major = stdout.trim();
+	return status === 0 && /^[0-9]+$/.test(major) && Number(major) >= OLDEST_NODE ? node : void 0;
+}
+/**
+* Runs one subcommand of packages/debug, the side of dw debug that talks to the IDE, with the state folder it keeps.
+*
+* Its lines, or its JSON, are on standard output, a failure as `dw: DEBUG_<CODE> …` on standard error, and the status is
+* its own. It asks for the demonstration of this call again after each wait for the IDE or for Chrome. Called by every
+* dw debug command, and by dw code to move the keyboard out of the editor.
+*/
+async function runDebug(dw, args, options = {}) {
+	const program = path.join(dw.paths.plugin, "packages/debug/dist/debug.mjs");
+	const refused = (reason) => {
+		const stderr = `dw: DEBUG_NODE ${reason}\n`;
+		if ((options.stderr ?? "inherit") === "inherit") dw.err(stderr);
+		return {
+			status: 1,
+			stdout: "",
+			stderr,
+			ended: void 0
+		};
+	};
+	const node = await debugNode(dw);
+	if (node === void 0) return refused(`dw debug needs Node 22 or newer at ${dw.tools.NODE_BIN} (check scripts/tools)`);
+	if (!isFile(program)) return refused(`${program} is missing: run pnpm build in the checkout`);
+	const env = {
+		...options.env,
+		DW_DEBUG_DEMONSTRATION: dw.call.demonstration,
+		DW_DEBUG_STATE_DIR: path.join(dw.paths.home, "debug"),
+		DW_HOME: dw.paths.home
+	};
+	return dw.run(node, [program, ...args], {
+		...options,
+		env
+	});
+}
+// src/debug/doctor.ts
+/**
+* The lines of dw doctor about dw debug: its Node, its committed build, and the IDEs whose debugger answers. False when the
+* build is missing, which fails the doctor: a Node that is not there and an IDE that does not run do not.
+*
+* Called by dw doctor.
+*/
+async function debugDoctor(dw) {
+	const node = await debugNode(dw);
+	const hasBuild = isFile(path.join(dw.paths.plugin, "packages/debug/dist/debug.mjs"));
+	if (node === void 0) dw.out("• node 22 or newer missing: dw debug is unavailable\n");
+	else {
+		const { stdout } = await dw.run(node, ["--version"], { stderr: "ignore" });
+		dw.out(`✓ node ${stdout.trim().replace(/^v/, "")} (dw debug)\n`);
+	}
+	dw.out(hasBuild ? "✓ debug build (packages/debug/dist)\n" : "✗ debug build missing: run pnpm build in the checkout\n");
+	if (node === void 0 || !hasBuild) {
+		dw.out("• PhpStorm debugger: not checked (it takes node and the debug build)\n");
+		return hasBuild;
+	}
+	const { stdout } = await runDebug(dw, ["doctor"]);
+	dw.out(stdout);
+	return true;
+}
+// src/windows/desktop.ts
+/**
+* Runs agent-desktop in the session of the walkthrough, which is what draws the cursor overlay.
+*
+* Its standard output comes back; standard error reaches the agent unless OPTIONS say otherwise. Called for everything
+* that reads or moves another app.
+*/
+function desktop(dw, args, options = {}) {
+	const session = readBody(path.join(dw.paths.home, "ad_session"));
+	const env = session === "" ? options.env : {
+		...options.env,
+		AGENT_DESKTOP_SESSION: session
+	};
+	return dw.run(dw.tools.AGENT_DESKTOP_BIN, args, env ? {
+		...options,
+		env
+	} : options);
+}
+/**
+* Runs agent-desktop for LIMIT ms at most, and no longer than until the user presses Stop or types.
+*
+* Prints nothing and says nothing of the end: whether it did what it should is the caller's to look at, who gives way to
+* the user next. Called where agent-desktop goes on looking after its work is done (issue 244).
+*/
+async function desktopFor(dw, limitMs, args) {
+	await desktop(dw, args, {
+		stdout: "ignore",
+		stderr: "ignore",
+		limitMs,
+		stopWhen: () => stopOn(dw) || isFile(path.join(dw.paths.home, "typing"))
+	});
+}
+/** The value of agent-desktop's answer, undefined when it is no single JSON object. */
+function answerOf(stdout) {
+	try {
+		const value = JSON.parse(stdout);
+		return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+	} catch {
+		return;
+	}
+}
+// src/doctor/cleared.ts
+/**
+* What dw explain --clear has kept aside and nothing removes: the panel's pages in explain/cleared, where a start also keeps
+* a page its Record could not take, and the Records' archives. No line when there is none.
+*
+* Why: `dw` deletes none of them itself, as a page the Record could not keep comes back from there, and each can hold drafts.
+* So they are said instead of growing unseen.
+*/
+function clearedLines(dw) {
+	const lines = [];
+	const cleared = path.join(dw.paths.explain, "cleared");
+	const panel = foldersIn(cleared, "pages-").length;
+	if (panel > 0) {
+		const size = Math.ceil(blocksOf(cleared) / 2);
+		lines.push(`• ${panel} folder(s) of cleared panel pages (${size} KB) in ${cleared}: kept for recovery by dw explain --clear (and by dw go for a page its Record could not take); delete them once no page is needed`);
+	}
+	const { records } = dw.paths;
+	const archives = foldersIn(records, "").flatMap((record) => foldersIn(path.join(record, "pages"), "cleared-")).length;
+	if (archives > 0) lines.push(`• ${archives} archive(s) of cleared pages in the records under ${records} (pages/cleared-<time>/): kept by dw explain --clear; delete the ones no longer needed`);
+	return lines;
+}
+/** The names in a folder; none when it cannot be listed. */
+function namesIn$1(folder) {
+	let names = [];
+	works(() => names = readdirSync(folder));
+	return names;
+}
+/** The folders in FOLDER whose name begins with BEGIN, links left out. */
+function foldersIn(folder, begin) {
+	return namesIn$1(folder).filter((name) => name.startsWith(begin)).map((name) => path.join(folder, name)).filter((place) => isFolder(place) && !isLink(place));
+}
+/** The blocks of 512 bytes that a folder and everything in it take on the disk. */
+function blocksOf(place) {
+	const stat = lstatSync(place, { throwIfNoEntry: false });
+	if (stat === void 0) return 0;
+	return (stat.isDirectory() ? namesIn$1(place).map((name) => blocksOf(path.join(place, name))) : []).reduce((sum, blocks) => sum + blocks, stat.blocks);
+}
+// src/doctor/installs.ts
+/** The plugin as Claude Code names it: `<plugin>@<marketplace>`. */
+var INSTALLED_AS = "desktop-walkthrough@desktop-walkthrough";
+/** How long `claude plugin list` may take: one that hangs must not hold up the other lines (issue 120). */
+var LIST_MS = 5e3;
+/**
+* Which version and folder this `dw` is, and which one a new session loads when that is another (issue 223).
+*
+* After an update an open session goes on with the older folder: the line shows whether the update arrived. The folders are
+* compared, not the versions, as a branch tried with --plugin-dir can have the installed version's number. It fails nothing.
+*/
+async function installLine(dw) {
+	const { plugin } = dw.paths;
+	const here = `desktop-walkthrough ${versionOf(plugin)} (${plugin})`;
+	const { status, stdout, ended } = await dw.run(dw.tools.CLAUDE_BIN, [
+		"plugin",
+		"list",
+		"--json"
+	], {
+		stderr: "ignore",
+		limitMs: LIST_MS
+	});
+	if (status !== 0 || ended !== void 0) return `• ${here}: claude plugin list did not answer, so what a new session loads is not known`;
+	const installed = installedFolder(stdout);
+	if (installed === "") return `• ${here}: Claude Code has no enabled ${INSTALLED_AS} (README.md, Install)`;
+	if (isSamePlace(installed, plugin)) return `✓ ${here}`;
+	return `• ${here}: a new session loads ${versionOf(installed)} (${installed})`;
+}
+function versionOf(folder) {
+	return textOf$1(readObject(path.join(folder, ".claude-plugin/plugin.json"))?.["version"]) || "?";
+}
+/** The folder of the enabled plugin, '' for none. A marketplace added from a folder is read in place, whatever its copy holds. */
+function installedFolder(list) {
+	let plugins;
+	try {
+		plugins = JSON.parse(list);
+	} catch {
+		return "";
+	}
+	for (const one of Array.isArray(plugins) ? plugins.map(fieldsOf) : []) {
+		if (one["enabled"] !== true || one["id"] !== INSTALLED_AS) continue;
+		const folder = textOf$1(one["readFromFolder"] ?? one["installPath"]);
+		if (folder !== "") return folder;
+	}
+	return "";
+}
+// src/rules/list.ts
+/** The file that lists the rule files. */
+function rulesFile(dw) {
+	return path.join(dw.paths.plugin, "scripts/rules");
+}
+/** The rule files in the order hooks/rules.ts hands them to the agent. */
+function rulesList(dw) {
+	const files = [];
+	for (const line of (readText(rulesFile(dw)) ?? "").split("\n")) {
+		const [name, file] = line.split("#", 1)[0].trim().split(/[ \t]+/);
+		if (!name || !file) continue;
+		files.push({
+			name,
+			file: placeOf$1(dw, file)
+		});
+	}
+	return files;
+}
+function placeOf$1(dw, file) {
+	if (file.startsWith("~/")) return path.join(dw.env["HOME"] ?? "", file.slice(2));
+	return path.isAbsolute(file) ? file : path.join(dw.paths.plugin, file);
+}
+/** The last hand-over, undefined when no Bridge has recorded one. */
+function lastHandOver(dw) {
+	const value = readJson(path.join(dw.paths.bridge, "rules.json"));
+	if (typeof value !== "object" || value === null) return void 0;
+	const { session, state, at, why, files, missing, root } = value;
+	if (typeof session !== "string" || session === "") return void 0;
+	return {
+		session,
+		state: typeof state === "string" ? state : "?",
+		at: typeof at === "number" ? at : 0,
+		why: typeof why === "string" ? why : "?",
+		files: Array.isArray(files) ? files.length : 0,
+		missing: Array.isArray(missing) ? missing.map(String) : [],
+		root
+	};
+}
+/**
+* The line of dw start about the rules: who gives them to the agent, and when.
+*
+* Rules that the folder of another version than the Bridge's handed over do not count: the Bridge hands its own over
+* (issue 223). This `dw`'s folder says nothing, as the agent can still call an older version's after /reload-plugins.
+*
+* @param connected - A Bridge of this session answers.
+*/
+function rulesLine(dw, connected, session) {
+	if (!isFile(rulesFile(dw))) return `rules:    the list of rule files is missing (${rulesFile(dw)}): dw doctor`;
+	const list = rulesList(dw);
+	const names = list.map((rule) => rule.name).join(", ");
+	if (!connected) return `rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: ${names}`;
+	const state = readJson(path.join(dw.paths.bridge, "state.json"));
+	if (state?.rules !== true) return `rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: ${names}`;
+	const last = lastHandOver(dw);
+	if (last !== void 0 && session !== "" && last.session === session && last.state === "in force" && (last.root ?? null) === (state.root ?? null)) return `rules:    in your conversation since ${hourMinute(last.at)} (${list.length} files): the plugin handed them to you`;
+	return `rules:    the plugin hands them to you with its next message (${list.length} files): start nothing that acts in this call`;
+}
+// src/doctor/rules.ts
+/** The most characters of the private notes: each walkthrough adds to them, and every start hands them over whole (issue 267). */
+var LONGEST_NOTES = 2e4;
+/**
+* The doctor's lines about the rule files.
+*
+* One of the plugin's own that is gone gets a ✗. One outside it, the private notes or the agent-desktop skill, is only
+* said: the agent is told when the rules are handed over. So are private notes that grew too long.
+*/
+function ruleLines(dw) {
+	if (!isFile(rulesFile(dw))) return [`✗ the list of rule files is missing: ${rulesFile(dw)}`];
+	const rules = rulesList(dw);
+	const lines = [];
+	let missing = 0;
+	for (const { name, file } of rules) {
+		const length = name === "notes" ? [...readText(file) ?? ""].length : 0;
+		if (length > LONGEST_NOTES) lines.push(`• ${file} has ${length} characters, more than ${LONGEST_NOTES}, and every start hands it to the agent whole: ask the user which entries can go`);
+		if (isFile(file)) continue;
+		missing++;
+		lines.push(file.startsWith(`${dw.paths.plugin}/`) ? `✗ rule file '${name}' is missing: ${file}` : `• rule file '${name}' is missing: ${file} (the agent is told so when the rules are handed over)`);
+	}
+	if (missing === 0) lines.push(`✓ rule files (${rules.length} of scripts/rules: the plugin hands them to the agent)`);
+	return lines;
+}
+// src/os/tools.ts
+/**
+* Reads the paths of the programs out of scripts/tools, and out of the file `DW_TOOLS` names over them.
+*
+* Why: one file holds the paths of this Mac for `dw`, its doctor and the checks. A check names stand-ins in a file of its
+* own. Called once a call, by `createDw`.
+*
+* @param pluginFolder - The folder that holds scripts/tools.
+*/
+function readTools(pluginFolder, env) {
+	const tools = {};
+	for (const file of [path.join(pluginFolder, "scripts/tools"), env["DW_TOOLS"] ?? ""]) {
+		if (file === "") continue;
+		for (const [name, value] of entriesOf(file)) tools[name] = pathOf(value, env);
+	}
+	return new Proxy(tools, { get: (all, name) => all[name] ?? "" });
+}
+/** The names and values of a file such as scripts/tools, in its order. */
+function entriesOf(file) {
+	return (readText(file) ?? "").split("\n").flatMap((line) => {
+		const [, name, value] = /^([A-Z]+(?:_[A-Z]+)*_BIN)=(.*)$/.exec(line) ?? [];
+		return name && value !== void 0 ? [[name, value]] : [];
+	});
+}
+/** The names of the programs that a file such as scripts/tools has, in its order: what dw doctor looks for. */
+function toolNames(file) {
+	return entriesOf(file).map(([name]) => name);
+}
+/** One value as the two files write it: a path, one under `$HOME`, or a name to look up on `PATH`. */
+function pathOf(value, env) {
+	const lookUp = /^\$\(.* ([\w.-]+) \|\| true\)$/.exec(value);
+	if (lookUp) return onPath(lookUp[1], env);
+	return value.replace(/^"(.*)"$/, "$1").replace(/^\$HOME(?=\/)/, env["HOME"] || homedir());
+}
+/** The first program of that name in the folders of `PATH`, or ''. */
+function onPath(name, env) {
+	for (const folder of (env["PATH"] ?? "").split(":")) {
+		const program = path.join(folder || ".", name);
+		if (isProgram(program)) return program;
+	}
+	return "";
+}
+// src/doctor/tools.ts
+/**
+* Whether every program that scripts/tools names is there; false with the first missing one said.
+*
+* The names are read from that file, so the list stays in one place. The checks name their stand-ins in a file of their own,
+* scripts/test-tools: with that one, only its names count. Called by dw go and dw doctor before they start any of them.
+*/
+function toolsAreThere(dw) {
+	const { plugin } = dw.paths;
+	const ofTheChecks = path.join(plugin, "scripts/test-tools");
+	const missing = toolNames(dw.env["DW_TOOLS"] === ofTheChecks ? ofTheChecks : path.join(plugin, "scripts/tools")).find((name) => !isProgram(dw.tools[name]));
+	if (missing === void 0) return true;
+	dw.err(`dw: missing ${dw.tools[missing]} (${missing} in scripts/tools).\nFix: restore that executable, or change scripts/tools in a pull request.\n`);
+	return false;
+}
+// src/doctor/command.ts
+/**
+* `dw doctor`: looks at what a walkthrough needs on this Mac, a line for each: ✓ it is there, • worth knowing, ✗ to repair.
+*
+* Ends with 3 when a program of scripts/tools is missing, 1 when a line has a ✗.
+*/
+function doctor(dw) {
+	return examine(dw, "with the IDE");
+}
+/** Everything the doctor looks at. Behind dw go the IDE is a check of its own, as it can take long to answer. */
+async function examine(dw, which) {
+	if (!toolsAreThere(dw)) return 3;
+	let failed = false;
+	const say = (line) => {
+		if (line.startsWith("✗")) failed = true;
+		dw.out(`${line}\n`);
+	};
+	for (const line of await desktopLines(dw)) say(line);
+	say("✓ swiftc (the HUD and the Handout renderer can be built)");
+	const builder = path.join(dw.paths.plugin, "packages/handout/dist");
+	say(["builder.html", "purify.js"].every((name) => isFile(path.join(builder, name))) ? "✓ handout builder (packages/handout/dist)" : "✗ handout builder missing: run pnpm build in the checkout");
+	say("✓ python3 (sound effects can be rendered)");
+	if (which === "with the IDE" && !await debugDoctor(dw)) failed = true;
+	for (const line of ruleLines(dw)) say(line);
+	say(await installLine(dw));
+	for (const line of clearedLines(dw)) say(line);
+	return failed ? 1 : 0;
+}
+/** agent-desktop: that it is the native program, what macOS allows it, and its clipboard. */
+async function desktopLines(dw) {
+	const program = dw.tools.AGENT_DESKTOP_BIN;
+	const ask = async (...args) => {
+		const { status, stdout } = await dw.run(program, args, { stderr: "ignore" });
+		return {
+			status,
+			data: fieldsOf(answerOf(stdout)?.["data"])
+		};
+	};
+	const lines = [];
+	const real = realOf(program);
+	if (beginsWithScriptMark(real)) lines.push("✗ agent-desktop is the Node launcher: its postinstall did not run", `  fix: (cd "${path.dirname(real)}/.." && node scripts/postinstall.js)`);
+	else {
+		const { data } = await ask("version");
+		lines.push(`✓ agent-desktop native binary (${String(data["version"] ?? null)})`);
+	}
+	for (const [name, permission] of Object.entries((await ask("permissions")).data)) {
+		const state = String(fieldsOf(permission)["state"] ?? null);
+		lines.push(`${state === "granted" ? "✓" : "•"} permission ${name}: ${state}`);
+	}
+	const { status } = await ask("clipboard-get");
+	lines.push(status === 0 ? "✓ clipboard helper" : "✗ clipboard helper unavailable (same postinstall fix)");
+	return lines;
+}
+function realOf(program) {
+	try {
+		return realpathSync(program);
+	} catch {
+		return program;
+	}
+}
+function beginsWithScriptMark(program) {
+	const start = Buffer.alloc(2);
+	works(() => {
+		const file = openSync(program, "r");
+		try {
+			readSync(file, start);
+		} finally {
+			closeSync(file);
+		}
+	});
+	return start.toString("latin1") === "#!";
 }
 // src/session/effort.ts
 var LEVELS = [
@@ -5865,89 +6441,266 @@ function movePanel(dw, visibility) {
 	if (visibility === "show") hiddenNote(dw, "the panel");
 	dw.out(`explainer: ${visibility}\n`);
 }
-// src/debug/program.ts
-/** The Node that dw debug needs at least. */
-var OLDEST_NODE = 22;
-/** The Node of scripts/tools when it runs and is 22 or newer; undefined otherwise. */
-async function debugNode(dw) {
-	const node = dw.tools.NODE_BIN;
-	if (node === "") return void 0;
-	const { status, stdout } = await dw.run(node, ["-p", "process.versions.node.split(\".\")[0]"], { stderr: "ignore" });
-	const major = stdout.trim();
-	return status === 0 && /^[0-9]+$/.test(major) && Number(major) >= OLDEST_NODE ? node : void 0;
+// src/compose.ts
+/**
+* Runs another command of `dw` as a part of this one and gives its status; what it prints goes where this one's goes.
+*
+* A command that is in TypeScript runs in this process, as a function call: this call's demonstration, gate and locks hold
+* for it. One that is still in bash runs as a program of its own. Called by the commands that are made of others: dw act
+* shows the Explainer, a Pause is a page and a Note.
+*
+* @param options.quiet - Its standard output goes nowhere. What it complains about still reaches the agent.
+*/
+async function runCommand(dw, name, args, options = {}) {
+	const command = COMMANDS[name];
+	if (command) {
+		const part = options.quiet ? {
+			...dw,
+			out: () => {}
+		} : dw;
+		return contained(() => command.run(part, args), dw.err);
+	}
+	const program = path.join(dw.paths.plugin, "scripts/dw");
+	const stdout = options.quiet ? "ignore" : "inherit";
+	const { status } = await dw.run(program, [name, ...args], { stdout });
+	return status;
 }
 /**
-* Runs one subcommand of packages/debug, the side of dw debug that talks to the IDE, with the state folder it keeps.
+* Starts a command of `dw` that goes on after this call has ended, in a process group of its own.
 *
-* Its lines, or its JSON, are on standard output, a failure as `dw: DEBUG_<CODE> …` on standard error, and the status is
-* its own. It asks for the demonstration of this call again after each wait for the IDE or for Chrome. Called by every
-* dw debug command, and by dw code to move the keyboard out of the editor.
+* It holds no stream of the caller: who reads this call's output, a hook of Claude Code for one, is not kept waiting.
+* Called by dw build --background, and by dw go for its checks.
+*
+* @param log - The file that takes what it prints; left out, nothing is kept.
 */
-async function runDebug(dw, args, options = {}) {
-	const program = path.join(dw.paths.plugin, "packages/debug/dist/debug.mjs");
-	const refused = (reason) => {
-		const stderr = `dw: DEBUG_NODE ${reason}\n`;
-		if ((options.stderr ?? "inherit") === "inherit") dw.err(stderr);
-		return {
-			status: 1,
-			stdout: "",
-			stderr,
-			ended: void 0
-		};
-	};
-	const node = await debugNode(dw);
-	if (node === void 0) return refused(`dw debug needs Node 22 or newer at ${dw.tools.NODE_BIN} (check scripts/tools)`);
-	if (!isFile(program)) return refused(`${program} is missing: run pnpm build in the checkout`);
-	const env = {
-		...options.env,
-		DW_DEBUG_DEMONSTRATION: dw.call.demonstration,
-		DW_DEBUG_STATE_DIR: path.join(dw.paths.home, "debug"),
-		DW_HOME: dw.paths.home
-	};
-	return dw.run(node, [program, ...args], {
-		...options,
-		env
+function startBehind(dw, args, log) {
+	const output = log === void 0 ? "ignore" : openSync(log, "w");
+	const child = spawn(path.join(dw.paths.plugin, "scripts/dw"), args, {
+		detached: true,
+		stdio: [
+			"ignore",
+			output,
+			output
+		],
+		env: dw.env
+	});
+	if (typeof output === "number") closeSync(output);
+	child.on("error", () => {});
+	child.unref();
+}
+// src/lifecycle/build.ts
+/**
+* `dw build [--background]`: builds this version's HUD, takes away the ones no launch used for 14 days, and fetches the
+* Explainer's libraries.
+*
+* `--background` is a session start's (hooks/hooks.json): it leaves the work to a process of its own and returns at once.
+* While a HUD runs it prepares nothing: the libraries are those of the walkthrough on screen, which can be an older
+* version's (issue 223), and a build of 30 s would slow it down. The next session start does it, and so do dw go and
+* scripts/plugin-update.
+*
+* `--ahead` is that process: a HUD that comes up meanwhile keeps its libraries.
+*/
+async function build(dw, args) {
+	const [option = ""] = args;
+	if (args.length > 1 || ![
+		"",
+		"--background",
+		"--ahead"
+	].includes(option)) {
+		dw.err("usage: dw build [--background]\n");
+		return 2;
+	}
+	if (option === "--background") {
+		const isReady = () => builtHud(dw) !== void 0 && librariesPresent(dw);
+		if (!hudAlive(dw) && !isReady()) startBehind(dw, ["build", "--ahead"], path.join(dw.paths.home, "build.log"));
+		return 0;
+	}
+	if (!await buildHud(dw)) return 3;
+	await tidyHudPrograms(dw);
+	await ensureLibraries(dw, { ahead: option === "--ahead" });
+	return 0;
+}
+// src/debug/end.ts
+/**
+* Ends one Debug session, or every session without a name. Gives the status.
+*
+* Comes with the debug lane (issue 306): until then the `dw debug end` that is there runs as a program of its own.
+*
+* @param options.forget - Drops the record as it is.
+*/
+function endDebugSessions(dw, { name = "", forget = false } = {}) {
+	return runCommand(dw, "debug", [
+		"end",
+		...name === "" ? [] : [name],
+		...forget ? ["--forget"] : []
+	]);
+}
+/**
+* Whether the end of a session, or of all of them without a name, can close a Debug browser, which needs a demonstration.
+*
+* browser.json can belong to another session than the one named. An owner that is not known, or a file that cannot be read,
+* counts as a browser. Called by the dispatcher for dw end and dw clear.
+*/
+function debugBrowserRuns(dw, name = "") {
+	const isRecorded = isFile(path.join(dw.paths.home, "debug/browser.json"));
+	const file = path.join(dw.paths.home, "debug/sessions.json");
+	if (!isFile(file)) return isRecorded;
+	const sessions = readObject(file);
+	if (!sessions) return true;
+	const named = name === "" ? void 0 : objectOf(sessions[name]);
+	if (named) return hasBrowser(named);
+	return isRecorded || Object.values(sessions).some((one) => hasBrowser(objectOf(one)));
+}
+var hasBrowser = (session) => !session || (session["ideBrowser"] ?? null) !== null || (session["ideBrowserProfile"] ?? null) !== null;
+// src/playground/list.ts
+var listFile = (record) => path.join(record, "playground/files.json");
+/** The lock file of a Record's list. */
+var listLock = (record) => path.join(record, "playground/.dw-lock");
+/** What is said of a list that cannot be read. */
+var unreadableList = (record) => `${listFile(record)} cannot be read`;
+/**
+* The files dw made inside projects for this Record, none when there is no list yet; undefined when it cannot be read.
+*
+* A new list over one that cannot be read would forget files that stand in the user's projects.
+*/
+function playgroundFiles(record) {
+	const file = listFile(record);
+	if (!isThere(file)) return [];
+	const value = readJson(file);
+	if (!Array.isArray(value)) return void 0;
+	const files = value.map(fileOf);
+	return files.every((one) => one !== void 0) ? files : void 0;
+}
+function fileOf(value) {
+	const { path: file, digest, state } = objectOf(value) ?? {};
+	if (typeof file !== "string" || typeof digest !== "string") return void 0;
+	return state === "made" || state === "ready" || state === "left" ? {
+		path: file,
+		digest,
+		state
+	} : void 0;
+}
+/** Writes the list. False, with the one before it still there, when it cannot. */
+function keepPlaygroundFiles(record, files) {
+	return works(() => {
+		mkdirSync(path.join(record, "playground"), { recursive: true });
+		replaceFile(listFile(record), `${JSON.stringify(files)}\n`);
 	});
 }
-// src/windows/desktop.ts
-/**
-* Runs agent-desktop in the session of the walkthrough, which is what draws the cursor overlay.
-*
-* Its standard output comes back; standard error reaches the agent unless OPTIONS say otherwise. Called for everything
-* that reads or moves another app.
-*/
-function desktop(dw, args, options = {}) {
-	const session = readBody(path.join(dw.paths.home, "ad_session"));
-	const env = session === "" ? options.env : {
-		...options.env,
-		AGENT_DESKTOP_SESSION: session
-	};
-	return dw.run(dw.tools.AGENT_DESKTOP_BIN, args, env ? {
-		...options,
-		env
-	} : options);
+/** The SHA-256 of a file's text, '' when it cannot be read. */
+function playgroundDigest(file) {
+	let digest = "";
+	works(() => digest = createHash("sha256").update(readFileSync(file)).digest("hex"));
+	return digest;
 }
-/**
-* Runs agent-desktop for LIMIT ms at most, and no longer than until the user presses Stop or types.
-*
-* Prints nothing and says nothing of the end: whether it did what it should is the caller's to look at, who gives way to
-* the user next. Called where agent-desktop goes on looking after its work is done (issue 244).
-*/
-async function desktopFor(dw, limitMs, args) {
-	await desktop(dw, args, {
-		stdout: "ignore",
-		stderr: "ignore",
-		limitMs,
-		stopWhen: () => stopOn(dw) || isFile(path.join(dw.paths.home, "typing"))
+/** Whether git tracks a path, also one that is deleted and not staged; `unknown` when git could not say. */
+async function trackedByGit(dw, file) {
+	const { status, stdout } = await dw.run(dw.tools.GIT_BIN, [
+		"-C",
+		path.dirname(file),
+		"ls-files",
+		"--",
+		path.basename(file)
+	], {
+		env: { GIT_LITERAL_PATHSPECS: "1" },
+		stderr: "ignore"
 	});
+	if (status !== 0) return "unknown";
+	return stdout.trim() === "" ? "no" : "yes";
 }
-/** The value of agent-desktop's answer, undefined when it is no single JSON object. */
-function answerOf(stdout) {
+/** Looks at a noted file against the digest it was noted with. */
+async function fileNow(dw, { path: file, digest }) {
+	if (!isThere(file)) return "gone";
+	if (isLink(file) || !isFile(file)) return "other";
+	return M(await trackedByGit(dw, file)).with("yes", () => "tracked").with("unknown", () => "unknown").with("no", () => playgroundDigest(file) === digest ? "ready" : "changed").exhaustive();
+}
+// src/playground/away.ts
+/**
+* Moves the files dw made inside projects into the Record (playground/away): those that are not ready yet, and with ALL
+* those as the agent left them too (issue 238). False when one has to be tried again, or the list cannot be read.
+*
+* Why it exists: the walkthrough leaves the user's projects as they were. Nothing is deleted, so a wrong move loses nothing.
+* A file the user changed, git tracks, or something else in its place stays, and is named once. Called by dw playground
+* clear, and with ALL by dw end and by a dw go that takes over, before they let go of the Record.
+*/
+async function putAway(dw, record, all = false) {
+	if (!isFolder(path.join(record, "playground"))) return true;
+	const lock = await holdLock(dw, listLock(record), { wait: 5 });
+	if (!lock) return false;
 	try {
-		const value = JSON.parse(stdout);
-		return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
-	} catch {
-		return;
+		const files = playgroundFiles(record);
+		if (!files) {
+			dw.err(`dw playground: ${unreadableList(record)}, so its files stay in the projects\n`);
+			return false;
+		}
+		const rest = [];
+		let isDone = true;
+		for (const file of files) {
+			if (file.state === "left" || file.state === "ready" && !all) {
+				rest.push(file);
+				continue;
+			}
+			const fate = await putOneAway(dw, record, file);
+			if (fate.kind === "away") continue;
+			dw.out(`playground: left ${file.path} (${fate.why})\n`);
+			if (fate.kind === "later") isDone = false;
+			rest.push(fate.kind === "later" ? file : {
+				...file,
+				state: "left"
+			});
+		}
+		return keepPlaygroundFiles(record, rest) && isDone;
+	} finally {
+		lock.release();
+	}
+}
+async function putOneAway(dw, record, file) {
+	return M(await fileNow(dw, file)).returnType().with("gone", () => ({ kind: "away" })).with("tracked", () => ({
+		kind: "theirs",
+		why: "git tracks it now"
+	})).with("unknown", () => ({
+		kind: "later",
+		why: "git could not say whether it tracks it"
+	})).with("other", () => ({
+		kind: "theirs",
+		why: "it is no plain file any more"
+	})).with("ready", () => moveAway(dw, record, file)).with("changed", () => file.state === "made" ? moveAway(dw, record, file) : {
+		kind: "theirs",
+		why: "it was changed since"
+	}).exhaustive();
+}
+function moveAway(dw, record, { path: from, digest, state }) {
+	const folder = path.join(record, "playground/away");
+	const place = (n) => path.join(folder, `${n}-${path.basename(from)}`);
+	let n = 1;
+	while (isThere(place(n))) n++;
+	const to = place(n);
+	if (!works(() => {
+		mkdirSync(folder, { recursive: true });
+		moveFile(from, to);
+	}) || !isFile(to) || isThere(from)) return {
+		kind: "later",
+		why: "it could not be moved"
+	};
+	if (state === "ready" && playgroundDigest(to) !== digest) {
+		if (!isThere(from)) works(() => moveFile(to, from));
+		return {
+			kind: "theirs",
+			why: `it was changed since${isThere(to) ? `; its copy is ${to}` : ""}`
+		};
+	}
+	dw.out(`playground: moved ${from} to ${to}\n`);
+	journalTo(dw, record, `🛝 Playground のファイルを記録へ移しました：${from} → playground/away/${path.basename(to)}`);
+	return { kind: "away" };
+}
+/** Moves a file, also to another volume. Throws, with the file where it was, when it cannot. */
+function moveFile(from, to) {
+	try {
+		renameSync(from, to);
+	} catch (error) {
+		if (errorCode(error) !== "EXDEV") throw error;
+		copyFileSync(from, to, constants.COPYFILE_EXCL);
+		rmSync(from);
 	}
 }
 // src/windows/list.ts
@@ -6000,393 +6753,6 @@ function frameOf(value) {
 /** Whether a text names a window (`w-12`), and no app. */
 function isWindowId(target) {
 	return /^w-[0-9]+$/.test(target);
-}
-// src/windows/focus.ts
-/**
-* The window that has the focus when it is the target, a window id or an app's name; undefined when it is not.
-*
-* On the desktop the user sees: an app keeps its focused window when the user goes to an empty desktop, and a key would
-* then go where nobody looks. The list can miss a window while an app is busy, so it is asked twice. Called before every
-* key and click.
-*/
-async function focusedWindow(dw, target) {
-	for (let look = 0; look < 2; look++) {
-		const found = (await listWindows(dw, { of: target }))?.find(({ id, app, focused, visible }) => focused && visible !== false && (id === target || app === target));
-		if (found) return found;
-		await dw.sleep(300);
-	}
-}
-/** Whether the target has the focus (`focusedWindow`). */
-async function isFocused(dw, target) {
-	return await focusedWindow(dw, target) !== void 0;
-}
-/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has, '' without a list of windows. */
-async function focusedBrief(dw) {
-	const windows = await listWindows(dw);
-	if (!windows) return "";
-	const found = windows.find(({ focused }) => focused);
-	return `${found?.id ?? "none"} ${found?.app ?? ""}`;
-}
-/** Whether a window is open but not where the user looks: on another desktop, or in the Dock. */
-async function isOnAnotherDesktop(dw, id) {
-	return (await listWindows(dw, { of: id }))?.some((one) => one.id === id && one.visible === false) ?? false;
-}
-/** Clicks an app's icon in the Dock, as a person goes to an app on another desktop. False without such an icon. */
-async function clickDock(dw, app) {
-	const { stdout } = await desktop(dw, [
-		"snapshot",
-		"--surface",
-		"dock",
-		"-i",
-		"--compact"
-	], { stderr: "ignore" });
-	const ref = refNamed(answerOf(stdout), app);
-	if (ref === void 0) return false;
-	yieldToUser(dw);
-	return (await desktop(dw, [
-		"click",
-		ref,
-		"--timeout-ms",
-		"1000"
-	], {
-		stdout: "ignore",
-		stderr: "ignore"
-	})).status === 0;
-}
-/** The reference of the first element of that name in a snapshot, wherever it lies in it. */
-function refNamed(value, name) {
-	if (typeof value !== "object" || value === null) return void 0;
-	if ("name" in value && value.name === name && "ref_id" in value && typeof value.ref_id === "string") return value.ref_id;
-	for (const part of Object.values(value)) {
-		const found = refNamed(part, name);
-		if (found !== void 0) return found;
-	}
-}
-/**
-* Brings the process of a window to the front with that window, chosen in the process's own Window menu, which goes to its
-* desktop and takes it out of the Dock too. False when the menu does not name it: no entry has its title, or two have.
-*
-* Why first: it takes a tenth of a second, and the Dock knows an app by its name alone, while the user's Chrome beside the
-* demonstration's is a second process of that name (issue 244).
-*
-* @param known - The window's entry of a list just read, which saves reading another.
-*/
-async function showWindow(dw, id, known) {
-	const program = await hudProgramThere(dw);
-	if (program === void 0 || !knowsMode(program, "--show-window")) return false;
-	const window = known ?? (await listWindows(dw))?.find((one) => one.id === id);
-	if (!window) return false;
-	yieldToUser(dw);
-	const args = [
-		"--show-window",
-		String(window.pid ?? "null"),
-		window.title
-	];
-	return (await dw.run(program, args, {
-		stdout: "ignore",
-		stderr: "ignore"
-	})).status === 0;
-}
-/**
-* Has agent-desktop raise a window and give it the focus, for 1.5 s at most. Whether it came is `isFocused`'s to say.
-*
-* It raises the window at once and then looks for the focus: at a Chrome window it did so for its full 5 s though the
-* window had it, and Stop had to wait (issue 244). `--headed`: it refuses to raise a window without it.
-*/
-async function focusById(dw, id) {
-	yieldToUser(dw);
-	await desktopFor(dw, 1500, [
-		"--headed",
-		"focus-window",
-		"--window-id",
-		id
-	]);
-}
-/**
-* Gives a window or an app the focus, also from another desktop, from behind a full-screen app and out of the Dock. Ends
-* the command when it does not come. The window keeps its frame.
-*
-* @param app - The app's name in the Dock; looked up when it is needed and left out.
-* @param known - The window's entry of a list just read.
-*/
-async function bringToFront(dw, target, app = "", known) {
-	const came = target.startsWith("w-") ? await windowToFront(dw, target, app, known) : await isFocused(dw, target) || await appToFront(dw, target);
-	const focused = came ? "" : await focusedBrief(dw);
-	yieldToUser(dw);
-	if (!came) die(`could not bring ${target} to the front (focused: ${focused})`);
-}
-async function windowToFront(dw, id, name, known) {
-	yieldToUser(dw);
-	if (await showWindow(dw, id, known) && await isFocused(dw, id)) return true;
-	yieldToUser(dw);
-	await focusById(dw, id);
-	if (await isFocused(dw, id)) return true;
-	const windows = name === "" ? await listWindows(dw, {
-		short: true,
-		evenFailed: true
-	}) : void 0;
-	const app = name || (windows?.find((one) => one.id === id)?.app ?? "");
-	if (app !== "") await clickDock(dw, app);
-	for (let look = 1; look <= 8; look++) {
-		await dw.sleep(400);
-		yieldToUser(dw);
-		await focusById(dw, id);
-		if (await isFocused(dw, id)) return true;
-		if (app !== "" && look % 2 === 0 && look < 8 && await isOnAnotherDesktop(dw, id)) await clickDock(dw, app);
-	}
-	return false;
-}
-async function appToFront(dw, app) {
-	if (!await clickDock(dw, app)) {
-		const quiet = {
-			stdout: "ignore",
-			stderr: "ignore"
-		};
-		yieldToUser(dw);
-		await desktop(dw, ["launch", app], quiet);
-		yieldToUser(dw);
-		await desktop(dw, [
-			"--headed",
-			"launch",
-			app,
-			"--activate",
-			"--timeout",
-			"1000"
-		], quiet);
-	}
-	for (let look = 0; look < 10; look++) {
-		await dw.sleep(400);
-		yieldToUser(dw);
-		if (await isFocused(dw, app)) return true;
-	}
-	return false;
-}
-/**
-* The window that has the focus, for a command that ends with `--in <w-ID|App>`; ends the command when the target has not
-* got it. Keys and coordinates go to whatever is focused, so the target is always named.
-*/
-async function requireFocus(dw, args) {
-	const [flag, target = ""] = args;
-	if (flag !== "--in" || target === "") die("missing --in <w-ID|App>: keys and coordinates go to whatever is focused, so name the target");
-	const window = await focusedWindow(dw, target);
-	if (window) return window;
-	const focused = await focusedBrief(dw);
-	yieldToUser(dw);
-	die(`refused: ${target} is not focused (focused: ${focused}). Run: dw front ${target}`);
-}
-// src/mark/editor.ts
-var TEXT_AREA = "AXTextArea";
-/** Asks the IDE about its editors. Undefined when the program gave no answer that can be read. */
-async function editorState(dw, { hud, pid, title }) {
-	const { stdout } = await dw.run(hud, [
-		"--editor-state",
-		String(pid),
-		title
-	], { stderr: "ignore" });
-	let value;
-	try {
-		value = JSON.parse(stdout);
-	} catch {
-		return;
-	}
-	const state = objectOf(value);
-	if (!state) return void 0;
-	const { windows, areas } = state;
-	return {
-		answered: state["answered"] === true,
-		focusedRole: textOf(state["focusedRole"]),
-		windowGone: typeof windows === "number" && windows > 0 && !("window" in state),
-		areas: Array.isArray(areas) ? areas.flatMap((area) => areaOf(area) ?? []) : []
-	};
-}
-function areaOf(value) {
-	const area = objectOf(value);
-	if (!area) return void 0;
-	const { text, line, bounds, focused } = area;
-	return {
-		text: textOf(text),
-		line: typeof line === "number" ? line : void 0,
-		bounds: Array.isArray(bounds) ? bounds.filter((one) => typeof one === "number") : [],
-		focused: focused === true
-	};
-}
-/** Whether a key may go out: an editor has the keyboard, or the IDE does not say who has it. */
-function editorMayHaveKeyboard(state) {
-	return state.focusedRole === TEXT_AREA || state.focusedRole === "";
-}
-/** Whether the IDE says that the keyboard is out of every editor. A state that names no focused element proves nothing. */
-function keyboardIsOut(state) {
-	if (!state || state.focusedRole === "" || state.focusedRole === TEXT_AREA) return false;
-	return !state.areas.some(({ focused }) => focused);
-}
-/** How many lines the editor with the keyboard has selected (its line ends); undefined when the IDE does not answer. */
-function selectedLines(state) {
-	if (!state?.answered) return void 0;
-	return (state.areas.find(({ focused }) => focused)?.text ?? "").split("\n").length - 1;
-}
-var withoutLastBreaks = (text) => text.replace(/\n+$/, "");
-/** The editors that have these lines selected, beginning at the line. */
-function areasWith(state, lines, from) {
-	const want = withoutLastBreaks(lines);
-	return state?.areas.filter(({ text, line }) => withoutLastBreaks(text) === want && line === from) ?? [];
-}
-/**
-* What the IDE's editors have selected, for a message: the line, how many characters, and whether it has the keyboard.
-* Never the text: another pane may have a secret selected.
-*/
-function selectionsBrief(state) {
-	return JSON.stringify(state.areas.map(({ text, line, focused }) => ({
-		line: line ?? null,
-		characters: [...text].length,
-		focused
-	})));
-}
-// src/mark/ide.ts
-/** How long the launcher has to hand a file over. */
-var LAUNCH_MS = 15e3;
-/** The JetBrains IDE whose process this is; undefined for another app. */
-async function ideOf(dw, pid) {
-	const [, app] = /^(.*?\.app)\/Contents\/MacOS\//.exec(await processField(dw, "comm", String(pid))) ?? [];
-	if (app === void 0) return void 0;
-	const info = async (key) => {
-		const read = [
-			"read",
-			path.join(app, "Contents/Info"),
-			key
-		];
-		return (await dw.run("/usr/bin/defaults", read, { stderr: "ignore" })).stdout.trim();
-	};
-	const bundle = await info("CFBundleIdentifier");
-	if (!bundle.startsWith("com.jetbrains.")) return void 0;
-	const name = await info("CFBundleExecutable");
-	const launcher = path.join(app, "Contents/MacOS", name);
-	return name !== "" && isProgram(launcher) ? {
-		launcher,
-		bundle
-	} : void 0;
-}
-/**
-* Opens a file at a line in the IDE that runs, and waits for the launcher to hand it over. False when it did not.
-*
-* The caret is at the start of that line once the window's title shows the file.
-*/
-async function openInIde(dw, ide, file, line) {
-	const { status } = await dw.run("open", [
-		"-W",
-		"-g",
-		"-n",
-		"-a",
-		ide.launcher,
-		"--args",
-		"--line",
-		String(line),
-		"--column",
-		"0",
-		file
-	], {
-		stdout: "ignore",
-		stderr: "ignore",
-		limitMs: LAUNCH_MS
-	});
-	return status === 0;
-}
-/**
-* Whether a window's title shows the file: its absolute path, its path from the home folder (~/…), or, in a title that
-* shows no path at all, its name.
-*
-* The path or the name has to begin and end there: Rule.php.bak and NotRule.php are other files. A name alone counts only
-* in a title without a path, as another folder may hold a file of that name. Called before any key is sent.
-*/
-function titleShows(dw, title, file) {
-	const home = dw.env["HOME"] ?? "";
-	return [
-		file,
-		...home !== "" && file.startsWith(home) ? [`~${file.slice(home.length)}`] : [],
-		...title.includes("/") ? [] : [path.basename(file)]
-	].some((name) => standsAlone(` ${title} `, name));
-}
-function standsAlone(title, name) {
-	for (let at = title.indexOf(name); at !== -1; at = title.indexOf(name, at + 1)) if (/[\s[(]/.test(title[at - 1] ?? "") && /[\s\])]/.test(title[at + name.length] ?? "")) return true;
-	return false;
-}
-/** The folder of the file's project: the nearest one above it that holds .idea; undefined when there is none. */
-function projectOf(file) {
-	for (let folder = path.dirname(file); folder !== "/"; folder = path.dirname(folder)) if (isFolder(path.join(folder, ".idea"))) return folder;
-}
-// src/mark/keyboard.ts
-/**
-* Moves the keyboard out of the editor: with the IDE's own ActivateProjectToolWindow over its MCP server (PhpStorm and
-* WebStorm), else by giving the focus to the Project tool window through accessibility.
-*
-* Both are addressed to the IDE. A click could land on a surface of the HUD that lies over the tool window, an answer of a
-* Prompt card among them.
-*/
-async function moveKeyboardOut(dw, lines, editor) {
-	const taken = () => dw.call.demonstration !== "" && !demonstrationShown(dw) ? {
-		kind: "interrupted",
-		status: stopOn(dw) ? 130 : 75
-	} : void 0;
-	const before = taken();
-	if (before) return before;
-	const ide = {
-		"com.jetbrains.PhpStorm": "phpstorm",
-		"com.jetbrains.WebStorm": "webstorm"
-	}[lines.ide.bundle];
-	const project = projectOf(lines.file);
-	if (ide !== void 0 && project !== void 0) {
-		const { status } = await runDebug(dw, [
-			"ide-action",
-			"--ide",
-			ide,
-			"--project",
-			project,
-			"ActivateProjectToolWindow"
-		], {
-			stdout: "ignore",
-			stderr: "ignore"
-		});
-		if (status === 0) return { kind: "out" };
-		if (status === 75 || status === 130) return {
-			kind: "interrupted",
-			status
-		};
-		const meanwhile = taken();
-		if (meanwhile) return meanwhile;
-	}
-	const args = [
-		"--focus-project",
-		String(editor.pid),
-		editor.title
-	];
-	const { status } = await dw.run(editor.hud, args, {
-		stderr: "ignore",
-		stdout: "ignore"
-	});
-	return { kind: status === 0 ? "out" : "failed" };
-}
-/**
-* What a dw code that ends early leaves behind: lines selected in an editor that may still have the keyboard.
-*
-* It moves the keyboard out, unless the user stopped, began to type or has another window in front: their keyboard is not
-* taken from them. It says what the agent has to tell the user.
-*
-* @param status - What the command ends with.
-*/
-async function leftSelected(dw, lines, editor, status) {
-	const out = !(status === 75 || status === 130 || stopOn(dw) || isFile(path.join(dw.paths.home, "typing"))) && await isFocused(dw, lines.window) && M(await moveKeyboardOut(dw, lines, editor)).with({ kind: "out" }, () => true).with({ kind: "failed" }, { kind: "interrupted" }, () => false).exhaustive();
-	dw.err(out ? `dw: dw code ended before it was done: lines may still be selected in ${lines.window}; the keyboard was moved out of the editor\n` : `dw: dw code ended before it was done, with lines selected in ${lines.window} and the keyboard maybe in its editor: a key typed there replaces them. Say so on the bar (dw say), and run dw code again once the user is ready\n`);
-}
-/**
-* Looks twice that the keyboard is out of every editor: the IDE may give it back a moment later. Gives what the IDE said.
-*
-* An IDE that answers nothing cannot say where its keyboard is, and is not asked: that it was moved is all there is.
-*/
-async function keyboardOut(dw, lines, editor) {
-	const first = await editorState(dw, editor);
-	await dw.sleep(600);
-	const second = await editorState(dw, editor);
-	if (!keyboardIsOut(first) || !keyboardIsOut(second)) die(`the keyboard is still in an editor of ${lines.window}, or the IDE does not say where it is: a key the user types would replace the selected lines of ${lines.file}; nothing more was done`);
-	return [first, second];
 }
 // src/windows/place.ts
 /** Where windows begin without a Status bar over them: under the menu bar. */
@@ -6620,6 +6986,2399 @@ async function tileWindows(dw, ids) {
 	}, room);
 	return width;
 }
+// src/term/terminal.ts
+/** Types into a window by its id: no focus, no clipboard and no input method takes part. */
+var SEND = `on run argv
+  tell application "Terminal" to do script ((ASCII character 21) & (item 2 of argv)) in window id ((item 1 of argv) as integer)
+end run
+`;
+/** The walkthrough's terminal of that name, whether or not its window is there. */
+function terminalNamed(dw, name) {
+	const folder = path.join(dw.paths.home, "term", name);
+	return {
+		name,
+		folder,
+		window: readBody(path.join(folder, "window"))
+	};
+}
+/** Whether a command runs in it: its shell then has a child process. */
+async function isBusy(dw, { folder }) {
+	const shell = readBody(path.join(folder, "shell_pid"));
+	if (shell === "") return false;
+	return (await dw.run(dw.tools.PGREP_BIN, ["-P", shell], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/**
+* Whether its window is still open. Asked only of a Terminal that runs: the question itself would start the app.
+*
+* `-a`: macOS's pgrep leaves out its own ancestors, and the agent itself runs inside Terminal.
+*/
+async function isOpen(dw, { window }) {
+	if ((await dw.run(dw.tools.PGREP_BIN, ["-axq", "Terminal"], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status !== 0) return false;
+	return await tell(dw, `return id of window id ${window}`) !== void 0;
+}
+/** Ends the command for a terminal that was never opened, or whose window the user has closed. */
+async function requireOpen(dw, terminal) {
+	requireRecord(terminal);
+	if (await isOpen(dw, terminal)) return;
+	die(`walkthrough terminal '${terminal.name}' (w-${terminal.window}) no longer exists (closed?): run dw term open again`);
+}
+/** Ends the command for a terminal that was never opened. */
+function requireRecord({ name, window }) {
+	if (window === "") die(`no walkthrough terminal '${name}': run dw term open first`);
+}
+/** The lines on its screen and above it that are not blank. */
+async function linesOf$2(dw, { window }) {
+	return (await tell(dw, `return history of (first tab of window id ${window})`) ?? "").split("\n").filter((line) => line.trim() !== "");
+}
+/** Asks Terminal one thing. Undefined when it answers with an error. */
+async function tell(dw, request) {
+	const script = `tell application "Terminal" to ${request}`;
+	const { status, stdout } = await dw.run("osascript", ["-e", script], { stderr: "ignore" });
+	return status === 0 ? stdout.replace(/\n+$/, "") : void 0;
+}
+/**
+* Types a line and Return into the terminal. False when its window cannot be reached.
+*
+* Control-U goes first: what already stands on the prompt line, which the user may have typed, never merges with it.
+*/
+async function send(dw, { window }, line) {
+	return (await dw.run("osascript", [
+		"-",
+		window,
+		line
+	], {
+		input: SEND,
+		stdout: "ignore"
+	})).status === 0;
+}
+// src/term/command.ts
+/** The shells a terminal can have. */
+var SHELL = /(?:^|[-/])(?:fish|zsh|bash|sh)$/;
+/**
+* `dw term open|run|check|text|close [-n NAME] …`: a window of the Terminal for the walkthrough, whose commands never hold
+* the session up.
+*/
+async function term(dw, args) {
+	const { sub, name, rest } = termArguments(args);
+	const terminal = terminalNamed(dw, name);
+	switch (sub) {
+		case "open": return open(dw, terminal, rest[0] || dw.env["PWD"] || process.cwd());
+		case "run": return runLine(dw, terminal, rest.join(" "));
+		case "check": return check(dw, terminal, rest);
+		case "close": return close(dw, terminal, "asked");
+		case "text": {
+			await requireOpen(dw, terminal);
+			const lines = await linesOf$2(dw, terminal);
+			dw.out(lastLines(lines, count(rest[0], 20)));
+			return 0;
+		}
+		default: return die("usage: dw term open|run|check|text|close [-n NAME] ...");
+	}
+}
+function termArguments([sub = "", ...rest]) {
+	if (rest[0] !== "-n") return {
+		sub,
+		name: "main",
+		rest
+	};
+	return {
+		sub,
+		name: rest[1] || die("-n needs a name"),
+		rest: rest.slice(2)
+	};
+}
+var count = (text, standard) => {
+	if (!text) return standard;
+	return /^[0-9]+$/.test(text) ? Number(text) : die("usage: dw term check [-n NAME] [SECONDS] [LINES] | dw term text [-n NAME] [LINES]");
+};
+var lastLines = (lines, most) => (most === 0 ? [] : lines.slice(-most)).map((line) => `${line}\n`).join("");
+/**
+* Opens a window, has its shell write the exit status of every command into a file, and goes to the folder.
+*
+* The status is read from the shell itself, instead of being guessed from a prompt's theme.
+*/
+async function open(dw, { name, folder }, start) {
+	await gate(dw);
+	mkdirSync(folder, { recursive: true });
+	yieldToUser(dw);
+	const opened = await dw.run("osascript", ["-e", "tell application \"Terminal\" to do script \"\""], { stderr: "pipe" });
+	const said = `${opened.stdout}${opened.stderr}`.trimEnd();
+	if (opened.status !== 0) die(`cannot drive Terminal.app (grant Automation permission): ${said}`);
+	const [, window] = /window id ([0-9]+)/.exec(said) ?? [];
+	if (window === void 0) die(`unexpected answer from Terminal: ${said}`);
+	writeFileSync(path.join(folder, "window"), `${window}\n`);
+	await dw.sleep(1200);
+	yieldToUser(dw);
+	const tty = await tell(dw, `return tty of (first tab of window id ${window})`) ?? "";
+	const pid = await shellOn(dw, tty.replace(/^\/dev\//, ""));
+	if (pid === void 0) die(`no shell found on ${tty}`);
+	writeFileSync(path.join(folder, "shell_pid"), `${pid}\n`);
+	const shell = path.basename((await processField(dw, "comm", pid)).replace(/^-/, ""));
+	const hook = statusHook(shell, path.join(folder, "status"));
+	yieldToUser(dw);
+	const line = [
+		`cd ${quoted(start)}`,
+		...hook === "" ? [] : [hook],
+		"clear"
+	].join("; ");
+	await send(dw, {
+		name,
+		folder,
+		window
+	}, line);
+	await dw.sleep(800);
+	await fitWindow(dw, `w-${window}`);
+	const installed = hook === "" ? "" : " (exit-status hook installed)";
+	dw.out(`terminal[${name}]: w-${window} ${tty} shell=${shell} pid=${pid}${installed}\n`);
+	if (hook === "") dw.out(`note: unknown shell '${shell}': term check can report finished/running but not the exit status\n`);
+	return 0;
+}
+/** The first shell that runs on a tty. */
+async function shellOn(dw, tty) {
+	const { stdout } = await dw.run("ps", [
+		"-t",
+		tty,
+		"-o",
+		"pid=,comm="
+	]);
+	for (const line of stdout.split("\n")) {
+		const [pid, command = ""] = line.trim().split(/\s+/);
+		if (pid && SHELL.test(command)) return pid;
+	}
+}
+/** The line that has a shell write each command's exit status into a file; '' for a shell `dw` does not know. */
+function statusHook(shell, file) {
+	return {
+		fish: `function __dw_status --on-event fish_postexec; echo $status > ${file}; end`,
+		zsh: `__dw_status() { echo $? > ${file} }; precmd_functions=(__dw_status $precmd_functions)`,
+		bash: `PROMPT_COMMAND='echo $? > ${file};'"\${PROMPT_COMMAND:-}"`
+	}[shell] ?? "";
+}
+/** A path as one word of fish, zsh and bash. */
+var quoted = (text) => text.replace(/[^\p{L}\p{M}\p{N}_./:=@%+~-]/gu, "\\$&").replace(/^~/, "\\~");
+/** Starts a command and gives back at once. */
+async function runLine(dw, terminal, line) {
+	if (line === "") die("usage: dw term run [-n NAME] \"<command>\"");
+	await gate(dw);
+	await requireOpen(dw, terminal);
+	if (await isBusy(dw, terminal)) die(`terminal '${terminal.name}' is busy with a running command: dw term check`);
+	await fitWindow(dw, `w-${terminal.window}`);
+	yieldToUser(dw);
+	markAction(dw);
+	remove(path.join(terminal.folder, "status"), path.join(terminal.folder, "journaled"));
+	writeFileSync(path.join(terminal.folder, "last_cmd"), line);
+	if (!await send(dw, terminal, line)) die(`could not reach Terminal window ${terminal.window}`);
+	journal(dw, `\`$ ${line}\``);
+	dw.out(`started: ${line}\n`);
+	return 0;
+}
+/**
+* Says how the last command stands: OK (0), FAILED (1), RUNNING (2), or finished without a status (3).
+*
+* It looks for the seconds it was given alone, twice a second: a long command is checked again later.
+*/
+async function check(dw, terminal, [wait, most]) {
+	const looks = count(wait, 8) * 2;
+	const tail = count(most, 12);
+	await requireOpen(dw, terminal);
+	const line = readBody(path.join(terminal.folder, "last_cmd"));
+	const file = path.join(terminal.folder, "status");
+	for (let look = 0; look < looks; look++) {
+		if (!await isBusy(dw, terminal) && isFile(file)) break;
+		await dw.sleep(500);
+	}
+	const found = outputOf(line, await linesOf$2(dw, terminal));
+	const lines = found.length === 0 ? [""] : found;
+	if (await isBusy(dw, terminal)) {
+		dw.out(`${lastLines(lines, 5)}⏳ RUNNING: ${line}\n`);
+		return 2;
+	}
+	dw.out(lastLines(lines, tail));
+	if (!isFile(file)) {
+		dw.out("❓ finished, but no exit status was recorded: read the output above\n");
+		return 3;
+	}
+	const status = readBody(file).replace(/[^0-9]/g, "");
+	const journaled = path.join(terminal.folder, "journaled");
+	if (!isFile(journaled)) {
+		touch(journaled);
+		journal(dw, status === "0" ? "  → OK (exit 0)" : `  → FAILED (exit ${status})`);
+	}
+	if (status === "0") {
+		dw.out(`✅ OK (exit 0): ${line}\n`);
+		return 0;
+	}
+	dw.out(`❌ FAILED (exit ${status}): ${line}\n`);
+	return 1;
+}
+/** The lines from the last one that shows the command; all of them when no command was sent. */
+function outputOf(command, lines) {
+	if (command === "") return [...lines];
+	const [first] = command.split("\n").filter((line) => line.trim() !== "");
+	const at = lines.findLastIndex((line) => line.includes(first ?? command));
+	return at === -1 ? [] : lines.slice(at);
+}
+/**
+* Closes the terminal's window and forgets it. One that the user has closed already is only forgotten: its record would
+* answer every later dw clear with "no longer exists".
+*
+* @param why - `clearing` for dw clear, which closes nothing without a demonstration.
+*/
+async function close(dw, terminal, why) {
+	const { name, folder, window } = terminal;
+	const inDemonstration = dw.call.demonstration !== "";
+	if (why === "asked" || inDemonstration) await gate(dw);
+	requireRecord(terminal);
+	const forget = () => rmSync(folder, {
+		recursive: true,
+		force: true
+	});
+	if (!await isOpen(dw, terminal)) {
+		forget();
+		dw.out(`terminal '${name}' was already closed: its record is removed\n`);
+		return 0;
+	}
+	if (await isBusy(dw, terminal)) die(`terminal '${name}' is still running a command`);
+	if (why === "clearing" && !inDemonstration) {
+		dw.out(`terminal '${name}' stays open. You can close it in Terminal.\n`);
+		return 0;
+	}
+	if (!inDemonstration) die(`outside a demonstration. First run ${ACT_FORM}`);
+	yieldToUser(dw);
+	await tell(dw, `close window id ${window}`);
+	forget();
+	dw.out(`closed terminal '${name}'\n`);
+	return 0;
+}
+/**
+* What `dw term` does with the demonstration: a check hands the Mac back, a text is only read.
+*
+* A window that the user has closed is forgotten without a demonstration (issue 93). Called by the dispatcher.
+*/
+async function termDemonstration(dw, args) {
+	const [sub] = args;
+	if (sub === "open" || sub === "run") return "acts";
+	if (sub === "check") return "ends";
+	if (sub !== "close") return "none";
+	stopGate(dw);
+	const terminal = terminalNamed(dw, termArguments(args).name);
+	return terminal.window !== "" && !await isOpen(dw, terminal) ? "none" : "acts";
+}
+/** The walkthrough's terminals, by their names. */
+function terminals(dw) {
+	const folder = path.join(dw.paths.home, "term");
+	let names = [];
+	works(() => names = readdirSync(folder).toSorted());
+	return names.filter((name) => !name.startsWith(".") && isFolder(path.join(folder, name))).map((name) => terminalNamed(dw, name));
+}
+/**
+* Whether dw clear has a window to close, which only a demonstration may do: one that is open, with no command running.
+*
+* Not once no HUD is there to approve it: the window then stays open for the user. Called by the dispatcher's look at dw
+* clear, for `closesTerminal`.
+*/
+async function terminalNeedsApproval(dw) {
+	if (approvalNeedsStart(dw)) return false;
+	for (const terminal of terminals(dw)) if (await isOpen(dw, terminal) && !await isBusy(dw, terminal)) return true;
+	return false;
+}
+/**
+* Closes the walkthrough's idle terminals, for dw clear. Gives 0, or the status of Stop (130) and of typing or a message
+* (75), which end the whole command: the HUD then stays. A terminal that is busy stays open and holds nothing up.
+*
+* Called without bridge.lock, before the HUD is asked to quit.
+*/
+async function clearTerminals(dw) {
+	for (const terminal of terminals(dw)) {
+		let said = "";
+		const note = (text) => void (said += text);
+		const status = await contained(() => close({
+			...dw,
+			out: note,
+			err: note
+		}, terminal, "clearing"), note);
+		dw.out(said.replace(/^(?=.)/gm, "  "));
+		if (status === 75 || status === 130) return status;
+	}
+	return 0;
+}
+// src/windows/desktopSession.ts
+/** The name `dw` gives its sessions of agent-desktop. */
+var NAME = "desktop-walkthrough";
+/**
+* The id of a session: run-<ms>-<pid>-<n>, the pid being the process that ran session start (agent-desktop 1.4.1, checked
+* in the VM on 2026-12-22).
+*/
+var ID = /^run-([0-9]+)-([0-9]+)-[0-9]+$/;
+/** How long the list of sessions, and each end of one, may take. */
+var CLEAN_UP_MS = 5e3;
+var sessionFile = (dw) => path.join(dw.paths.home, "ad_session");
+/** How long a session start has: `DW_AD_SESSION_LIMIT` in whole seconds from 1 to 10, else 10, as the HUD has for its first heartbeat. */
+function limitOf$1(dw) {
+	const asked = dw.env["DW_AD_SESSION_LIMIT"] ?? "";
+	return /^(?:[1-9]|10)$/.test(asked) ? Number(asked) : 10;
+}
+/**
+* Starts the walkthrough's session of agent-desktop, which draws the cursor overlay, and keeps its id for `desktop`.
+*
+* Why it has a limit: a start waits for this while it holds bridge.lock, and an agent-desktop that never answered held dw
+* go, and with it dw end and dw step, for good (issue 191). At the limit the program goes with everything it started, and
+* the sessions it had made are ended: their overlay would stay on screen with no id that dw end knows (issue 208). The
+* same when a signal ends `dw` meanwhile. An id it had printed before stays the walkthrough's, for dw end.
+*
+* Called by a start, beside the launch of the HUD.
+*/
+async function startDesktopSession(dw) {
+	const began = Math.floor(dw.now() / 1e3) * 1e3;
+	const processes = /* @__PURE__ */ new Set();
+	const forget = dw.onExit(async () => {
+		if (processes.size > 0) await endSessionsOf(dw, processes, began);
+	});
+	const { stdout, ended } = await dw.run(dw.tools.AGENT_DESKTOP_BIN, [
+		"session",
+		"start",
+		"--cursor",
+		"--name",
+		NAME
+	], {
+		stderr: "ignore",
+		limitMs: limitOf$1(dw) * 1e3,
+		beforeEnd: (pid) => {
+			for (const one of [pid, ...groupMembers(pid)]) processes.add(one);
+		}
+	});
+	const id = textOf$1(fieldsOf(answerOf(stdout)?.["data"])["session_id"]);
+	if (id !== "") works(() => writeFileSync(sessionFile(dw), `${id}\n`));
+	if (ended === void 0) {
+		if (processes.size === 0) forget();
+		return {
+			kind: "answered",
+			id
+		};
+	}
+	const others = await endSessionsOf(dw, processes, began, id);
+	forget();
+	return {
+		kind: "late",
+		id,
+		others
+	};
+}
+/**
+* Ends the open sessions that the processes of one start made, but KEPT. A session of another start, of another state
+* folder, stays: its id carries another pid, or it is older. So does one whose id has another form: nothing tells whose it
+* is.
+*/
+async function endSessionsOf(dw, processes, began, kept = "") {
+	const listed = await bounded(dw, ["session", "list"], "");
+	const answer = didIt(listed) ? answerOf(listed.stdout) : void 0;
+	if (answer === void 0) return "open";
+	const { sessions } = fieldsOf(answer["data"]);
+	const open = (Array.isArray(sessions) ? sessions : []).map(fieldsOf).filter((one) => one["name"] === NAME && (one["ended_at"] ?? null) === null).map((one) => textOf$1(one["session_id"]));
+	const own = open.filter((id) => {
+		const [, at, pid] = ID.exec(id) ?? [];
+		return at !== void 0 && id !== kept && Number(at) >= began && processes.has(Number(pid));
+	});
+	if (own.length === 0) return open.some((id) => !ID.test(id)) ? "open" : "none";
+	let left = "ended";
+	for (const id of own) {
+		await bounded(dw, ["cursor-overlay", "disable"], id);
+		if (!didIt(await bounded(dw, ["session", "end"], id))) left = "open";
+	}
+	return left;
+}
+function bounded(dw, args, session) {
+	return dw.run(dw.tools.AGENT_DESKTOP_BIN, args, {
+		stderr: "ignore",
+		limitMs: CLEAN_UP_MS,
+		...session !== "" && { env: { AGENT_DESKTOP_SESSION: session } }
+	});
+}
+var didIt = ({ status, ended }) => status === 0 && ended === void 0;
+/**
+* Ends the walkthrough's session, its cursor overlay first.
+*
+* Why: a process of the session draws the overlay and outlives the HUD and `dw`. A session that was replaced without an end
+* kept its arrow and label on screen: seven of them after one day of resumes. Called before a start's own session, and by dw
+* end.
+*/
+async function endDesktopSession(dw) {
+	if (readBody(sessionFile(dw)) === "") return;
+	await desktop(dw, ["cursor-overlay", "disable"], {
+		stdout: "ignore",
+		stderr: "ignore"
+	});
+	await desktop(dw, ["session", "end"], {
+		stdout: "ignore",
+		stderr: "ignore"
+	});
+	works(() => remove(sessionFile(dw)));
+}
+/** The report's line for a session start that its limit ended (issue 208). Called by dw go and dw start. */
+function lateSessionLine(dw, { id, others }) {
+	const limit = `${limitOf$1(dw)} s`;
+	const mayBeOpen = "it made may still be open (agent-desktop session list shows it)";
+	return `session:  ${(() => {
+		if (id !== "") return `${id}, but agent-desktop's session start did not finish within ${limit}: dw end ends it${others === "open" ? `, and another session ${mayBeOpen}` : ""}`;
+		return M(others).with("none", () => `agent-desktop did not start within ${limit}`).with("ended", () => `agent-desktop did not start within ${limit} (the session it made was ended)`).with("open", () => `agent-desktop did not start within ${limit}, and a session ${mayBeOpen}`).exhaustive();
+	})()}. Fix: run dw doctor.`;
+}
+// src/windows/shot.ts
+/** The longer side of a picture, in pixels: more is lost on the agent. */
+var LONGEST_SIDE = 1300;
+/**
+* The window as it is on screen now; undefined when it is not, or when agent-desktop leaves out anything about it.
+*
+* The capture and the click compare what this gives. A missing origin is no zero: a click would go elsewhere.
+*
+* @param which - `focused` takes an app's name too, and only its window that has the focus.
+*/
+async function shownWindow(dw, target, which = "named") {
+	for (const { id, app, pid, visible, focused, frame } of await listWindows(dw) ?? []) {
+		if (!(which === "focused" ? focused === true && (id === target || app === target) : id === target) || visible !== true || focused === void 0 || !isWindowId(id)) continue;
+		if (pid === void 0 || !Number.isInteger(pid) || pid <= 0) continue;
+		if (frame && frame.width > 0 && frame.height > 0) return {
+			id,
+			pid,
+			bounds: frame,
+			focused
+		};
+	}
+}
+/** Whether nothing about a window changed between two looks. */
+function isSameWindow(one, other) {
+	return other !== void 0 && one.id === other.id && one.pid === other.pid && one.focused === other.focused && one.bounds.x === other.bounds.x && one.bounds.y === other.bounds.y && isSameSize(one.bounds, other.bounds);
+}
+var isSameSize = (one, other) => one.width === other.width && one.height === other.height;
+/**
+* `dw shot <w-ID>`: prints the path of a picture of the window without its shadow, at most 1300 pixels long.
+*
+* What the window was is kept beside it in a .json, which dw click-xy --shot measures on. The pictures are the user's
+* alone, stay while the walkthrough runs and go with it (`clearShots`), so none is taken outside one (issue 262).
+*/
+async function shot(dw, args) {
+	const [id = ""] = args;
+	if (!isWindowId(id) || args.length !== 1) die("usage: dw shot <w-ID>");
+	stopGate(dw);
+	const window = await shownWindow(dw, id);
+	if (!window) die(`${id} is not on screen`);
+	const generation = bridgeWord(dw, "watch.gen");
+	if (generation === "") die(`no walkthrough runs: nobody would take the picture of ${id} away again`);
+	const shots = path.join(dw.paths.home, "shots");
+	let folder = "";
+	if (!works(() => {
+		mkdirSync(shots, {
+			recursive: true,
+			mode: 448
+		});
+		folder = mkdtempSync(`${shots}/`);
+	})) die("cannot make the shot folder");
+	const png = path.join(folder, "window.png");
+	const keep = dw.onExit(() => {
+		works(() => remove(png, `${png}.json`));
+		works(() => rmdirSync(folder));
+		works(() => rmdirSync(shots));
+	});
+	if ((await dw.run("screencapture", [
+		"-x",
+		"-o",
+		"-l",
+		id.slice(2),
+		png
+	], { stdout: "inherit" })).status !== 0 || fileSize(png) === 0) die(`could not capture ${id}`);
+	works(() => chmodSync(png, 384));
+	if (!isSameWindow(window, await shownWindow(dw, id))) die(`${id} changed during capture: take another shot`);
+	let size = pictureSize(png);
+	if (!size) die(`cannot read ${png}`);
+	if (Math.max(size.width, size.height) > LONGEST_SIDE) {
+		const { status } = await dw.run("sips", [
+			"-Z",
+			String(LONGEST_SIDE),
+			png
+		], { stdout: "ignore" });
+		if (status !== 0) die(`cannot scale ${png}`);
+		size = pictureSize(png);
+		if (!size) die("cannot read the resized shot");
+	}
+	const { x, y, width, height } = window.bounds;
+	const kept = {
+		bounds: {
+			height,
+			width,
+			x,
+			y
+		},
+		id: window.id,
+		is_focused: window.focused,
+		pid: window.pid,
+		pixels: [size.width, size.height]
+	};
+	if (!works(() => writeFileSync(`${png}.json`, `${JSON.stringify(kept)}\n`, { mode: 384 }))) die("cannot save the shot dimensions");
+	if (bridgeWord(dw, "watch.gen") !== generation) die("the walkthrough ended meanwhile: no picture is kept");
+	keep();
+	dw.out(`${png}\n`);
+	return 0;
+}
+/**
+* Takes the pictures of dw shot away. False, and said, when one stays: it shows a window of the user's (issue 262).
+*
+* Called at the end of the walkthrough, after its generation is gone, and at the next start when it did not come to its
+* end.
+*/
+function clearShots(dw) {
+	const shots = path.join(dw.paths.home, "shots");
+	works(() => rmSync(shots, {
+		recursive: true,
+		force: true
+	}));
+	if (!isThere(shots)) return true;
+	dw.err(`dw: cannot remove ${shots}, which holds pictures of windows. Unlock the files or restore permission to remove them, then run dw end again\n`);
+	return false;
+}
+/** The pixels of a PNG, out of its header; undefined when the file is none. */
+function pictureSize(file) {
+	const found = readPlain(file);
+	if (found.kind !== "read") return void 0;
+	const { bytes } = found;
+	if (bytes.length < 24 || bytes.toString("latin1", 1, 4) !== "PNG" || bytes.toString("latin1", 12, 16) !== "IHDR") return void 0;
+	const size = {
+		width: bytes.readUInt32BE(16),
+		height: bytes.readUInt32BE(20)
+	};
+	return size.width > 0 && size.height > 0 ? size : void 0;
+}
+/**
+* Finds the point of the screen that a pixel of a shot shows now, wherever the window has moved since.
+*
+* Only while the window has the focus, its process and its size are the same, and the picture is as dw shot left it.
+* Ends the command otherwise. Called by dw click-xy --shot, before and after the look at the element there.
+*/
+async function shotPoint(dw, png, target, pixel) {
+	if (!isFile(png) || !isFile(`${png}.json`)) die("use the PNG from dw shot (keep its .json beside it)");
+	const size = pictureSize(png);
+	if (!size) die(`cannot read ${png}`);
+	const window = await shownWindow(dw, target);
+	if (!window) {
+		yieldToUser(dw);
+		die(`${target} is not on screen`);
+	}
+	const taken = keptShot(readJson(`${png}.json`));
+	if (!(taken !== void 0 && taken.id === window.id && taken.pid === window.pid && window.focused && isSameSize(taken.bounds, window.bounds) && isSameSize(taken.pixels, size) && pixel.x >= 0 && pixel.x < size.width && pixel.y >= 0 && pixel.y < size.height)) {
+		yieldToUser(dw);
+		die(`refused: point outside the shot, or image, focus or window changed. Run dw shot ${target} again`);
+	}
+	const { bounds } = window;
+	return {
+		window,
+		x: Math.floor(bounds.x + pixel.x * bounds.width / size.width),
+		y: Math.floor(bounds.y + pixel.y * bounds.height / size.height)
+	};
+}
+/** What dw shot kept beside a picture; undefined when anything of it is missing. */
+function keptShot(value) {
+	if (typeof value !== "object" || value === null) return void 0;
+	const { id, pid, bounds, pixels } = value;
+	const frame = frameOf(bounds);
+	const [width, height] = Array.isArray(pixels) ? pixels : [];
+	if (typeof id !== "string" || typeof pid !== "number" || !frame) return void 0;
+	if (typeof width !== "number" || typeof height !== "number") return void 0;
+	return {
+		id,
+		pid,
+		bounds: frame,
+		pixels: {
+			width,
+			height
+		}
+	};
+}
+// src/lifecycle/leftovers.ts
+/** What belongs to one walkthrough alone. A start and an end both take it away. */
+var OF_A_WALKTHROUGH = [
+	"typing",
+	"mirror-suspend",
+	"quit",
+	"step",
+	"place.json",
+	"go-report",
+	"go-notice",
+	"go-checks",
+	"go-rules",
+	"bridge/acting",
+	"ask.json",
+	"ask-waiter",
+	"ask-answer.*",
+	"ask-playground",
+	"ask-playground-used",
+	"ask-step-file",
+	"explain/note.json",
+	"explain/note-shown.json",
+	"explain/kept",
+	"explain/steps",
+	"activity-action",
+	"activity-narration"
+];
+/** The panel of the walkthrough before a start, and what the HUD and the Bridge kept beside it: the HUD would open its last page. */
+var PANEL_BEFORE_A_START = [
+	"bridge/demonstration-shown",
+	"bridge/idle-since",
+	"bridge/status-card",
+	"bridge/answered.json",
+	"explain/pages",
+	"explain/index.json",
+	"explain/rendered.json",
+	"explain/rendered",
+	"explain/selections",
+	"explain/on-screen",
+	"explain/progress.json",
+	"explain/.recording",
+	"explain/aside",
+	"keycast"
+];
+/** What the Bridge of the walkthrough before a start wrote: its deliveries that failed, and every session's place (issues 105, 140). */
+var BRIDGE_BEFORE_A_START = [
+	"bridge/state.json",
+	"bridge/ack",
+	"bridge/tool-running",
+	"bridge/inbox-failed.json",
+	"bridge/inbox.cursor.*.json",
+	"bridge/control.cursor.*.json",
+	"bridge/lift.cursor.*.json"
+];
+/** What says that a walkthrough runs, and whose it is. */
+var AT_AN_END = [
+	"hud.pid",
+	"owner.pid",
+	"chat_window",
+	"hud-closed-by-user",
+	"hud-hidden",
+	"bridge/owner",
+	"bridge/watch.gen",
+	"bridge/tool-running",
+	"explain/images/pause-*.png"
+];
+/**
+* Takes files and folders of the state folder away, whether or not they are there, and says each that stays: the next
+* walkthrough could take it for its own. It ends no command.
+*/
+function takeAway(dw, names) {
+	for (const place of names.flatMap((name) => placesOf(path.join(dw.paths.home, name)))) {
+		if (works(() => rmSync(place, {
+			recursive: true,
+			force: true
+		}))) continue;
+		if (isThere(place)) dw.err(`dw: ${place} could not be removed\n`);
+	}
+}
+/** The path, or for a name with a `*` every file that has such a name. */
+function placesOf(place) {
+	const [before, after] = path.basename(place).split("*");
+	if (before === void 0 || after === void 0) return [place];
+	const folder = path.dirname(place);
+	let names = [];
+	works(() => names = readdirSync(folder));
+	return names.filter((name) => name.startsWith(before) && name.endsWith(after) && name.length > before.length).map((name) => path.join(folder, name));
+}
+// src/lifecycle/end.ts
+var KEEP_DEBUG = "--keep-debug";
+/** `dw end [--keep-debug]`: ends the walkthrough. */
+function end(dw, [option = ""]) {
+	return endWalkthrough(dw, option === KEEP_DEBUG ? "keepDebug" : "end");
+}
+/** `dw clear`: closes the walkthrough's idle terminals, then ends it. */
+function clear(dw) {
+	return endWalkthrough(dw, "clear");
+}
+/**
+* What an end does with the demonstration. The close of a Debug browser or a terminal can change the focus, so it needs one
+* before anything ends; without either it needs none. Called by the dispatcher.
+*/
+function endNeeds(dw, args) {
+	if (args.length > 0) {
+		if (args.length !== 1 || args[0] !== KEEP_DEBUG) die("usage: dw end [--keep-debug]");
+		return "none";
+	}
+	return debugBrowserRuns(dw) ? "closesBrowser" : "none";
+}
+/** The same for dw clear. */
+async function clearNeeds(dw) {
+	if (debugBrowserRuns(dw)) return "closesBrowser";
+	return await terminalNeedsApproval(dw) ? "closesTerminal" : "none";
+}
+var bridgeLock = (dw) => path.join(dw.paths.bridge, "bridge.lock");
+/**
+* Ends the walkthrough: its Debug sessions, its HUD and agent-desktop's session, and everything that names it.
+*
+* Ends with 1 when something could not be cleaned up, which is said, and the walkthrough ends all the same. 75 and 130 are
+* the user's: they type, or pressed Stop, while a browser or a terminal was to close; the walkthrough then goes on.
+*/
+async function endWalkthrough(dw, way) {
+	mkdirSync(dw.paths.bridge, { recursive: true });
+	const debug = way === "keepDebug" || !hasDebugState(dw) ? "none" : await endDebug(dw);
+	if (typeof debug === "number") return debug;
+	let lock = await holdLock(dw, bridgeLock(dw));
+	if (!lock) {
+		if (debug !== "none") dw.err("dw: dw debug end ran (see above), but the walkthrough was not ended: run dw end again\n");
+		return 1;
+	}
+	try {
+		const refusal = refusalOfAnother(dw);
+		if (refusal !== void 0) {
+			dw.err(`${refusal}\n`);
+			return 2;
+		}
+		if (way === "keepDebug" && ownerOfAnother(dw) !== void 0 && !ownerProcess(dw).letGo) die("Run dw end --keep-debug in the owning session.");
+		if (way === "clear") {
+			const names = () => `${bridgeWord(dw, "owner")} ${bridgeWord(dw, "watch.gen")}`;
+			const closing = names();
+			lock.release();
+			const status = await clearTerminals(dw);
+			if (status !== 0) return status;
+			lock = await holdLock(dw, bridgeLock(dw));
+			if (!lock) return 1;
+			if (names() !== closing) {
+				dw.err("dw: the walkthrough changed while closing Terminal windows. Left the current walkthrough running.\n");
+				return 75;
+			}
+		}
+		if (dw.call.demonstration !== "") yieldToUser(dw);
+		const isClean = await dismantle(dw);
+		lock.release();
+		sayEnded(dw, way);
+		return isClean && debug !== "failed" ? 0 : 1;
+	} finally {
+		lock?.release();
+	}
+}
+/** Why a call of another session may not end this walkthrough; undefined when it may. A call of no session ends whatever runs. */
+function refusalOfAnother(dw) {
+	const owner = ownerOfAnother(dw);
+	if (dw.session === "" || owner === void 0) return void 0;
+	const process = ownerProcess(dw);
+	return process.letGo ? void 0 : anotherSessionRefused("end", "this command", owner, process);
+}
+/** Whether dw debug left anything of this walkthrough: its count of Pauses and the Note's place outlive the last session. */
+function hasDebugState(dw) {
+	return [
+		"sessions.json",
+		"browser.json",
+		"counter.json",
+		"layout.json"
+	].some((name) => isFile(path.join(dw.paths.home, "debug", name)));
+}
+/**
+* Ends the Debug sessions and the Debug browser: a program left paused would hang its page or its request after the
+* walkthrough. A number is the status of an end that may not go on.
+*
+* bridge.lock is taken and let go before that: a lock another `dw` holds ends dw end here, and held across the IDE's calls,
+* minutes at worst, it would keep every other command and the Bridge waiting.
+*/
+async function endDebug(dw) {
+	const look = await underLock(dw, bridgeLock(dw), {}, () => ({ refusal: refusalOfAnother(dw) }));
+	if (!look) return 1;
+	if (look.refusal !== void 0) {
+		dw.err(`${look.refusal}\n`);
+		return 2;
+	}
+	const status = await endDebugSessions(dw);
+	if (status === 0) return "ended";
+	if (status === 75 || status === 130) return status;
+	if (debugBrowserRuns(dw)) dw.err(`dw: dw debug end could not end everything (see above). The walkthrough will end.\n${DEBUG_CLOSE_RETRY}\n`);
+	else dw.err("dw: dw debug end could not end everything (see above): the walkthrough ends all the same; run dw debug end again\n");
+	return "failed";
+}
+/** Takes the walkthrough apart, under bridge.lock. False when something of it stayed, which was said. */
+async function dismantle(dw) {
+	let isClean = true;
+	const record = recordDir(dw);
+	await endDemonstration(dw);
+	timingArchive(dw);
+	if (record !== void 0 && !await putAway(dw, record, true)) isClean = false;
+	takeAway(dw, ["explain/.walkthrough", "record_dir"]);
+	if (!await savePendingAtEnd(dw)) isClean = false;
+	if (record !== void 0) journalTo(dw, record, "■ ウォークスルーを終了");
+	if (hudAlive(dw)) await quitHud(dw, 3e3);
+	const flow = path.join(dw.paths.home, "flow.txt");
+	if (!works(() => remove(flow))) {
+		isClean = false;
+		dw.err(`dw: cannot remove ${flow}. Unlock the file or restore permission to remove it, then run dw end again\n`);
+	}
+	takeAway(dw, [...OF_A_WALKTHROUGH, ...AT_AN_END]);
+	if (!clearShots(dw)) isClean = false;
+	await clearCode(dw);
+	await endDesktopSession(dw);
+	return isClean;
+}
+function sayEnded(dw, way) {
+	if (way === "clear") {
+		dw.out("ended: HUD closed, agent-desktop session ended\ncleared: walkthrough panels closed. Edited files and other app windows stay as they are.\n");
+		return;
+	}
+	dw.out("ended: HUD closed, agent-desktop session ended. Windows from 'dw term open' stay open. You can close them in Terminal.\n");
+	if (way !== "keepDebug") return;
+	dw.out("Debug sessions and browser left unchanged. A paused program can still be waiting. Check dw debug status and resume it in the IDE.\n");
+}
+// src/record/names.ts
+/**
+* Whether a text can be the name of a Record: one folder name with no leading dot and no control character, as a line
+* break would split every list of Records (issue 207). Called by dw go, dw start and dw record before they write.
+*/
+function isRecordName(name) {
+	return name !== "" && !name.startsWith(".") && !name.includes("/") && !/\p{Cc}/u.test(name);
+}
+/** A name for a message, with a `?` for each control character. */
+var printableName = (name) => name.replace(/\p{Cc}/gu, "?");
+/** A pages/ that cannot be listed hides whatever pages it holds (issue 207). */
+function hidesPages(record) {
+	const pages = path.join(record, "pages");
+	return isFolder(pages) && !works(() => accessSync(pages, constants.R_OK | constants.X_OK));
+}
+/**
+* Why the folder of that name cannot be given to a new walkthrough: it holds pages, and each new page would take the
+* place of its page of that number (issue 169). Undefined when it can.
+*
+* A page counts also when no list holds it, and when a `dw` left it set aside (the next save puts it back under its
+* number) or half cleared. dw go takes up a whole Record, its pages and journal.md, and refuses pages without a journal;
+* dw start under a name and dw record refuse any folder that holds pages. After dw end, the walkthrough's own Record is
+* named as such to dw record. Called by dw go before it builds, by dw start before the build and again under its locks,
+* and by dw record under its locks.
+*
+* @param verb - The word after `dw` in the message, when it is not the command: dw go starts through dw start.
+*/
+function folderTaken(dw, name, command, verb = command) {
+	const record = path.join(dw.paths.records, name);
+	const hasJournal = isFile(path.join(record, "journal.md"));
+	if (command === "go" && hasJournal) return void 0;
+	if (hidesPages(record)) return `dw ${verb}: ${record}/pages cannot be listed. Fix: check its permissions, or use another name.`;
+	if (!holdsAnyPage(dw, record)) return void 0;
+	const word = shellWord(name);
+	if (command === "record") {
+		const last = readWord(path.join(dw.paths.home, "last_record"));
+		return recordDir(dw) === void 0 && isSamePlace(record, last) ? `dw record: ${record} is the Record of the walkthrough that ended. Fix: run dw go ${word} to take it up, or choose another name (dw records lists the names in use).` : `dw record: ${record} holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).`;
+	}
+	return hasJournal ? `dw ${verb}: ${record} is a Record with pages. Fix: run dw go ${word} to take it up, or use another name.` : `dw ${verb}: ${record} holds pages but no journal.md. Fix: put its journal.md back and run dw go ${word}, or use another name.`;
+}
+function holdsAnyPage(dw, record) {
+	if (recordPages(dw, record, { quiet: true }).length > 0 || oddEntry(record)) return true;
+	return pageNames(record).some((name) => /^\.[0-9][^]*\.(?:aside|clearing)\./.test(name));
+}
+/**
+* Whether a Record can be taken up as it is; false when not, with the reason and the fix said.
+*
+* The panel would come back without an entry that no list holds, and a new page could take its number (issue 207). A page
+* that a `dw` left set aside is put back first, under the Record's lock; one that stays aside ends the resume (issue 206).
+* Called by dw start for a resume, under bridge.lock and the explainer's lock, before anything ends.
+*/
+async function recordReady(dw, record) {
+	const again = `then run dw go ${shellWord(path.basename(record))} again.`;
+	const refuse = (line) => {
+		dw.err(`${line}\n`);
+		return false;
+	};
+	if (!isFile(path.join(record, "journal.md"))) return refuse(`dw: ${record} is no Record any more (another dw named it anew, or it was moved): nothing was started. dw records lists the names in use.`);
+	if (!pagesWritable(dw, record)) return false;
+	if (hidesPages(record)) return refuse(`dw go: ${record}/pages cannot be listed. Fix: check its permissions, ${again}`);
+	const odd = oddEntry(record);
+	if (odd) return refuse(`dw go: page ${odd.number} in ${record}/pages is ${odd.what}, and the panel would come back without it. Fix: rename or remove it, ${again}`);
+	if (asideLeft(record) === void 0) return true;
+	const lock = await holdLock(dw, path.join(record, "pages/.dw-lock"));
+	if (!lock) return false;
+	sweepRecord(dw, record);
+	lock.release();
+	const left = asideLeft(record);
+	if (left === void 0) return true;
+	return refuse(`dw go: ${record}/pages holds a page a dw set aside (${left}) that could not be put back under its number. Fix: rename it to NN-<title>.md, ${again}`);
+}
+/**
+* Says where `dw` keeps a page that the Record could not take, as long as no page of the Record holds its text: dw end may
+* have asked for this very dw record to save it, before a dw go kept it aside (issue 214).
+*
+* Nothing is refused for it, as it is safe there. Called by dw record for the name it was given, refused or not.
+*/
+function sayKeptPages(dw, record) {
+	for (const mark of keptMarks(path.join(dw.paths.explain, "cleared"))) {
+		const of = firstLine$1(mark);
+		if (of === "" || of !== record && !isSamePlace(of, record)) continue;
+		const kept = mark.slice(0, -7);
+		if (recordPages(dw, record, { quiet: true }).some(({ file }) => sameBytes(kept, file))) continue;
+		dw.err(`dw record: a page shown for ${record} is not in it: dw kept it in ${kept}. ${keptPageBack(kept, record)}\n`);
+	}
+}
+/** The names in a folder, in order; none when it cannot be listed. */
+function namesIn(folder) {
+	let names = [];
+	works(() => names = readdirSync(folder));
+	return names.toSorted();
+}
+/** The files beside the kept pages that name their Records. */
+function keptMarks(cleared) {
+	return namesIn(cleared).filter((folder) => folder.startsWith("pages-")).flatMap((folder) => namesIn(path.join(cleared, folder)).map((name) => path.join(cleared, folder, name))).filter((file) => /^[0-9][^]*\.md\.record$/.test(path.basename(file)));
+}
+// src/explain/restore.ts
+/**
+* Puts the pages of a Record back into the Explainer under their numbers, the newest one current, with what the reader had
+* marked as read.
+*
+* A page that cannot be built, as its audience markers do not pair, shows a stand-in under its number that says so: no new
+* page takes the number, which would replace the page in the Record. Called by a start for dw resume, on an empty panel
+* under the explainer's lock, before the HUD starts: it takes the pages that are there at its launch for read, and leaves
+* the panel open or closed.
+*/
+async function restorePanel(dw, record) {
+	await ensureLibraries(dw);
+	const { explain } = dw.paths;
+	mkdirSync(path.join(explain, "pages"), { recursive: true });
+	replaceFile(indexFile(dw), EMPTY_INDEX);
+	const sections = sectionsOf(dw, record);
+	const restored = {
+		pages: [],
+		last: 0,
+		build: ""
+	};
+	for (const page of recordPages(dw, record)) {
+		const { number } = page;
+		const build = randomUUID();
+		if (restorePage(dw, record, page, sections, build)) restored.pages.push(number);
+		else dw.err(`dw: resume: page ${number} shows a stand-in until its markers are fixed (dw explain <file> --page ${number})\n`);
+		restored.last = number;
+		restored.build = build;
+	}
+	const progress = path.join(record, "progress.json");
+	if (isFile(progress)) works(() => copyFileSync(progress, path.join(explain, "progress.json")));
+	return restored;
+}
+/** The Record's sections and given titles, read once: without them the pages come back under their own headings. */
+function sectionsOf(dw, record) {
+	const file = path.join(record, "pages/sections.tsv");
+	const found = readPlain(file);
+	if (found.kind === "notPlain" || found.kind === "unreadable") dw.err(`dw: resume: ${file} is not a plain file or cannot be read: the pages come back without their sections and given titles\n`);
+	return parseSections(found.kind === "read" ? found.bytes.toString("utf8") : "");
+}
+/** Builds one page of the Record in the panel. False when a stand-in has its place. */
+function restorePage(dw, record, { number, file }, sections, buildId) {
+	const source = pageSource(dw, number);
+	const isCopied = works(() => copyFileSync(file, source));
+	const over = stackedOver(record, sections, number);
+	const page = {
+		number,
+		title: recordedTitle({
+			number,
+			file,
+			text: readText(file) ?? ""
+		}, sections, "hud"),
+		section: sections.get(number)?.section ?? "",
+		source,
+		current: number,
+		buildId,
+		...over && { over }
+	};
+	if (isCopied) {
+		const { kind, problems } = buildPage(dw, page);
+		if (kind === "built") return true;
+		dw.err(problemLines(`page ${number}`, problems));
+	}
+	showStandIn(dw, page);
+	return false;
+}
+/** Shows what is wrong in the place of a page. Its title is in the index alone: a given one may hold a marker itself. */
+function showStandIn(dw, page) {
+	const { number, title, section } = page;
+	const standIn = path.join(dw.paths.explain, "pages", `.stand-in.${process.pid}`);
+	const text = `# 解説 ${number}
+
+このページは、目印（\`<!-- hud-only -->\` など）の対応が崩れているため表示できません。直したページを \`dw explain <file> --page ${number}\` で表示し直します。
+`;
+	const isShown = works(() => writeFileSync(standIn, text)) && buildPage(dw, {
+		...page,
+		source: standIn
+	}).kind === "built";
+	works(() => remove(standIn));
+	if (!isShown) works(() => listPage(dw, {
+		number,
+		title,
+		section
+	}, number));
+}
+/**
+* Puts the pictures of the Record's Pauses back into the Explainer, whose copies dw end removed: the HUD draws the page it
+* finds at its launch.
+*
+* No link is followed, neither a picture nor images/ itself, and nothing that stands at the destination is written over or
+* written through. A picture that could not be copied leaves no part, so the next resume tries it again. Called by a start
+* for dw resume, under bridge.lock: before that a dw end that still held it would remove them again.
+*/
+function restorePictures(dw, record) {
+	const from = path.join(record, "images");
+	const to = path.join(dw.paths.explain, "images");
+	let names = [];
+	if (!isLink(from)) works(() => names = readdirSync(from).toSorted());
+	let failed = 0;
+	for (const name of names.filter((one) => /^pause-.*\.png$/.test(one))) {
+		const [picture, place] = [path.join(from, name), path.join(to, name)];
+		if (!isFile(picture) || isLink(picture) || isThere(place)) continue;
+		if (!isLink(to) && works(() => mkdirSync(to, { recursive: true })) && works(() => copyFileSync(picture, place))) continue;
+		if (!isLink(to)) works(() => remove(place));
+		failed++;
+	}
+	if (failed === 0) return;
+	dw.err(`dw: ${failed} of the Pauses' pictures could not be put back into the Explainer (${to}): their pages show no picture\n`);
+}
+/**
+* Reads the code that the links of the restored pages point at, all of them within one limit.
+*
+* Called once the HUD is up, which waits for none of it: by dw resume, and behind dw go.
+*
+* @param generation - The code cache's as the walkthrough started: cleared since, nothing is read.
+*/
+async function readRestoredCode(dw, pages, generation) {
+	const deadline = codeDeadline(dw);
+	for (const number of pages) {
+		const file = pageSource(dw, number);
+		dw.out(await readCode(dw, {
+			text: number,
+			file,
+			deadline,
+			...generation !== void 0 && { generation }
+		}));
+	}
+}
+// src/windows/focus.ts
+/**
+* The window that has the focus when it is the target, a window id or an app's name; undefined when it is not.
+*
+* On the desktop the user sees: an app keeps its focused window when the user goes to an empty desktop, and a key would
+* then go where nobody looks. The list can miss a window while an app is busy, so it is asked twice. Called before every
+* key and click.
+*/
+async function focusedWindow(dw, target) {
+	for (let look = 0; look < 2; look++) {
+		const found = (await listWindows(dw, { of: target }))?.find(({ id, app, focused, visible }) => focused && visible !== false && (id === target || app === target));
+		if (found) return found;
+		await dw.sleep(300);
+	}
+}
+/** Whether the target has the focus (`focusedWindow`). */
+async function isFocused(dw, target) {
+	return await focusedWindow(dw, target) !== void 0;
+}
+/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has, '' without a list of windows. */
+async function focusedBrief(dw) {
+	const windows = await listWindows(dw);
+	if (!windows) return "";
+	const found = windows.find(({ focused }) => focused);
+	return `${found?.id ?? "none"} ${found?.app ?? ""}`;
+}
+/** Whether a window is open but not where the user looks: on another desktop, or in the Dock. */
+async function isOnAnotherDesktop(dw, id) {
+	return (await listWindows(dw, { of: id }))?.some((one) => one.id === id && one.visible === false) ?? false;
+}
+/** Clicks an app's icon in the Dock, as a person goes to an app on another desktop. False without such an icon. */
+async function clickDock(dw, app) {
+	const { stdout } = await desktop(dw, [
+		"snapshot",
+		"--surface",
+		"dock",
+		"-i",
+		"--compact"
+	], { stderr: "ignore" });
+	const ref = refNamed(answerOf(stdout), app);
+	if (ref === void 0) return false;
+	yieldToUser(dw);
+	return (await desktop(dw, [
+		"click",
+		ref,
+		"--timeout-ms",
+		"1000"
+	], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/** The reference of the first element of that name in a snapshot, wherever it lies in it. */
+function refNamed(value, name) {
+	if (typeof value !== "object" || value === null) return void 0;
+	if ("name" in value && value.name === name && "ref_id" in value && typeof value.ref_id === "string") return value.ref_id;
+	for (const part of Object.values(value)) {
+		const found = refNamed(part, name);
+		if (found !== void 0) return found;
+	}
+}
+/**
+* Brings the process of a window to the front with that window, chosen in the process's own Window menu, which goes to its
+* desktop and takes it out of the Dock too. False when the menu does not name it: no entry has its title, or two have.
+*
+* Why first: it takes a tenth of a second, and the Dock knows an app by its name alone, while the user's Chrome beside the
+* demonstration's is a second process of that name (issue 244).
+*
+* @param known - The window's entry of a list just read, which saves reading another.
+*/
+async function showWindow(dw, id, known) {
+	const program = await hudProgramThere(dw);
+	if (program === void 0 || !knowsMode(program, "--show-window")) return false;
+	const window = known ?? (await listWindows(dw))?.find((one) => one.id === id);
+	if (!window) return false;
+	yieldToUser(dw);
+	const args = [
+		"--show-window",
+		String(window.pid ?? "null"),
+		window.title
+	];
+	return (await dw.run(program, args, {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status === 0;
+}
+/**
+* Has agent-desktop raise a window and give it the focus, for 1.5 s at most. Whether it came is `isFocused`'s to say.
+*
+* It raises the window at once and then looks for the focus: at a Chrome window it did so for its full 5 s though the
+* window had it, and Stop had to wait (issue 244). `--headed`: it refuses to raise a window without it.
+*/
+async function focusById(dw, id) {
+	yieldToUser(dw);
+	await desktopFor(dw, 1500, [
+		"--headed",
+		"focus-window",
+		"--window-id",
+		id
+	]);
+}
+/**
+* Gives a window or an app the focus, also from another desktop, from behind a full-screen app and out of the Dock. Ends
+* the command when it does not come. The window keeps its frame.
+*
+* @param app - The app's name in the Dock; looked up when it is needed and left out.
+* @param known - The window's entry of a list just read.
+*/
+async function bringToFront(dw, target, app = "", known) {
+	const came = target.startsWith("w-") ? await windowToFront(dw, target, app, known) : await isFocused(dw, target) || await appToFront(dw, target);
+	const focused = came ? "" : await focusedBrief(dw);
+	yieldToUser(dw);
+	if (!came) die(`could not bring ${target} to the front (focused: ${focused})`);
+}
+async function windowToFront(dw, id, name, known) {
+	yieldToUser(dw);
+	if (await showWindow(dw, id, known) && await isFocused(dw, id)) return true;
+	yieldToUser(dw);
+	await focusById(dw, id);
+	if (await isFocused(dw, id)) return true;
+	const windows = name === "" ? await listWindows(dw, {
+		short: true,
+		evenFailed: true
+	}) : void 0;
+	const app = name || (windows?.find((one) => one.id === id)?.app ?? "");
+	if (app !== "") await clickDock(dw, app);
+	for (let look = 1; look <= 8; look++) {
+		await dw.sleep(400);
+		yieldToUser(dw);
+		await focusById(dw, id);
+		if (await isFocused(dw, id)) return true;
+		if (app !== "" && look % 2 === 0 && look < 8 && await isOnAnotherDesktop(dw, id)) await clickDock(dw, app);
+	}
+	return false;
+}
+async function appToFront(dw, app) {
+	if (!await clickDock(dw, app)) {
+		const quiet = {
+			stdout: "ignore",
+			stderr: "ignore"
+		};
+		yieldToUser(dw);
+		await desktop(dw, ["launch", app], quiet);
+		yieldToUser(dw);
+		await desktop(dw, [
+			"--headed",
+			"launch",
+			app,
+			"--activate",
+			"--timeout",
+			"1000"
+		], quiet);
+	}
+	for (let look = 0; look < 10; look++) {
+		await dw.sleep(400);
+		yieldToUser(dw);
+		if (await isFocused(dw, app)) return true;
+	}
+	return false;
+}
+/**
+* The window that has the focus, for a command that ends with `--in <w-ID|App>`; ends the command when the target has not
+* got it. Keys and coordinates go to whatever is focused, so the target is always named.
+*/
+async function requireFocus(dw, args) {
+	const [flag, target = ""] = args;
+	if (flag !== "--in" || target === "") die("missing --in <w-ID|App>: keys and coordinates go to whatever is focused, so name the target");
+	const window = await focusedWindow(dw, target);
+	if (window) return window;
+	const focused = await focusedBrief(dw);
+	yieldToUser(dw);
+	die(`refused: ${target} is not focused (focused: ${focused}). Run: dw front ${target}`);
+}
+// src/windows/stage.ts
+/** The strip under the app's window that a Status bar out of Default Layout takes. */
+var BAR_STRIP = 68;
+/**
+* Arranges the screen for a walkthrough that explains as it goes: the app's window on the left, the Explainer on the
+* right, and nothing over anything.
+*
+* Out of Default Layout the Status bar goes into a strip under the app. In Default Layout on the primary display the two
+* start under it and reach down to the Dock, and it stays where it is (issue 14); in Default Layout on another display it
+* stays there (issue 22). The HUD moves the Explainer at its next look at place.json. Called by dw stage, and by dw act
+* with the Explainer on the right.
+*
+* @param percent - The Explainer's width in percent of the screen.
+*/
+async function placeStage(dw, window, percent) {
+	const { width, height } = await primaryDisplay(dw);
+	const room = layoutRoom(dw, height);
+	const top = topOf(room);
+	const elsewhere = room === void 0 && layoutIsOnOtherDisplay(dw);
+	const keepsBar = room !== void 0 || elsewhere;
+	const strip = keepsBar ? 0 : BAR_STRIP;
+	const dock = room?.bottom === void 0 ? await dockRoom(dw) : height - room.bottom;
+	const explainerWidth = Math.floor(width * percent / 100);
+	const appWidth = width - explainerWidth;
+	yieldToUser(dw);
+	markAction(dw);
+	const app = {
+		x: 0,
+		y: top,
+		width: appWidth,
+		height: height - top - strip - dock
+	};
+	await placeWindow(dw, window, app, room);
+	yieldToUser(dw);
+	const explainer = {
+		x: appWidth,
+		y: top,
+		width: explainerWidth,
+		height: height - top - dock
+	};
+	const request = {
+		...keepsBar ? {} : { bar: [
+			6,
+			dock + 4,
+			appWidth - 12
+		] },
+		explain: [
+			explainer.x,
+			dock,
+			explainer.width,
+			explainer.height
+		]
+	};
+	const file = path.join(dw.paths.home, "place.json");
+	const part = `${file}.part`;
+	if (!works(() => writeFileSync(part, `${JSON.stringify(request, null, 2)}\n`))) die("cannot prepare the Explainer placement");
+	if (isMeasured(room) && !sameRoom(layoutRoom(dw), room)) {
+		works(() => remove(part));
+		die(`Default Layout changed while placing ${window}`);
+	}
+	if (!works(() => renameSync(part, file))) die("cannot publish the Explainer placement");
+	return {
+		app,
+		explainer,
+		bar: elsewhere ? "status bar on another display" : `status bar under the ${room === void 0 ? "app" : "menu bar"}`
+	};
+}
+/**
+* The room, in points, that a Dock which stays on screen at the bottom takes: its tiles and 20 points. 0 for a Dock that
+* hides itself or stands at a side.
+*
+* Called where the HUD has not measured the Dock: by `placeStage` and by dw debug layout.
+*/
+async function dockRoom(dw) {
+	const setting = async (name) => {
+		const { status, stdout } = await dw.run("defaults", [
+			"read",
+			"com.apple.dock",
+			name
+		], { stderr: "ignore" });
+		return status === 0 ? stdout.trim() : void 0;
+	};
+	if (await setting("autohide") === "1") return 0;
+	if ((await setting("orientation") ?? "bottom") !== "bottom") return 0;
+	const tiles = await setting("tilesize") ?? "";
+	return (/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/.test(tiles) ? Math.round(Number(tiles)) : 64) + 20;
+}
+// src/windows/command.ts
+/** `dw windows [App]`: one line for each window, its id first. Prints nothing when agent-desktop gives no list. */
+async function windows(dw, [app = ""]) {
+	for (const one of await listWindows(dw) ?? []) {
+		if (app !== "" && one.app !== app) continue;
+		const focus = one.focused ? "FOCUSED" : "-";
+		const place = one.visible ? "visible" : "other-desktop/hidden";
+		dw.out(`${[
+			one.id,
+			one.app,
+			focus,
+			place,
+			[...one.title].slice(0, 70).join("")
+		].join("	")}\n`);
+	}
+	return 0;
+}
+/** `dw front <w-ID|App> [App]`: gives a window or an app the focus and fits it under the Status bar. */
+async function front(dw, [target = "", app = ""]) {
+	if (target === "") die("usage: dw front <w-ID|App> [App]");
+	await gate(dw);
+	markAction(dw);
+	await bringToFront(dw, target, app);
+	const focused = await focusedBrief(dw);
+	yieldToUser(dw);
+	await fitWindow(dw, target, "focused");
+	dw.out(`front: ${focused}\n`);
+	return 0;
+}
+/** `dw layout <left w-ID> <right w-ID>`: two windows side by side. */
+async function layout(dw, [left = "", right = ""]) {
+	if (left === "" || right === "") die("usage: dw layout <left w-ID> <right w-ID>");
+	await gate(dw);
+	const width = await tileWindows(dw, [left, right]);
+	dw.out(`layout: ${left} | ${right} (${width}pt each)\n`);
+	return 0;
+}
+/** `dw stage <w-ID> [PERCENT]`: the app's window on the left, the Explainer on the right. */
+async function stage(dw, [window = "", asked = ""]) {
+	const percent = asked || "42";
+	if (window === "" || !/^[0-9]+$/.test(percent)) die("usage: dw stage <w-ID> [explainer width in percent of the screen, default 42]");
+	await gate(dw);
+	const { app, explainer, bar } = await placeStage(dw, window, Number(percent));
+	dw.out(`stage: ${window} ${app.width}pt wide on the left | explainer ${explainer.width}pt on the right | ${bar}\n`);
+	return 0;
+}
+// src/lifecycle/checks.ts
+/** Lines that the agent is warned of. */
+var WARNS = /^✗|^• permission/;
+var textOf = (lines) => lines.map((line) => `${line}\n`).join("");
+/** The checks' limit in whole seconds: `DW_GO_CHECK_LIMIT` from 1 to 15, else 15. */
+function limitOf(dw) {
+	const asked = dw.env["DW_GO_CHECK_LIMIT"] ?? "";
+	return /^(?:[1-9]|1[0-5])$/.test(asked) ? Number(asked) : 15;
+}
+/**
+* The doctor, the window list and the IDE, looked at behind dw go: they take seconds, and must hold up no first page.
+*
+* They run side by side within one limit. What each found goes into go-report, and what the agent has to be told into
+* go-notice, under a first line with the walkthrough's generation and the session that ran dw go: the next command of that
+* session says it (`goNotice`). A walkthrough that ended meanwhile gets neither: the generation is looked at under the
+* lock that a start and an end take.
+*/
+async function checkBehind(dw, generation) {
+	const limit = limitOf(dw);
+	const [doctor, list, ide] = await Promise.all([
+		within(dw, limit * 1e3, (part) => examine(part, "without the IDE")),
+		within(dw, limit * 1e3, (part) => windows(part, [])),
+		within(dw, limit * 1e3, async (part) => await debugDoctor(part) ? 0 : 1)
+	]);
+	const report = checksReport({
+		doctor,
+		windows: list,
+		ide
+	}, limit);
+	const { bridge, home } = dw.paths;
+	await underLock(dw, path.join(bridge, "bridge.lock"), {}, () => {
+		if (readWord(path.join(bridge, "watch.gen")) !== generation) return;
+		const warnings = report.filter((line) => WARNS.test(line));
+		if (warnings.length > 0) {
+			const notice = textOf([`${generation} ${dw.session}`, ...warnings]);
+			if (!works(() => replaceFile(path.join(home, "go-notice"), notice))) return;
+		}
+		works(() => replaceFile(path.join(home, "go-report"), textOf(report)));
+	});
+}
+/** The lines of go-report. A check that did not finish is named with its limit (issue 171). */
+function checksReport(checks, limit) {
+	const late = (check) => [`✗ ${check} did not finish within ${limit} s`];
+	const linesOf = ({ output }) => output.split("\n").slice(0, -1);
+	const { doctor, windows: list, ide } = checks;
+	return [
+		...list ? [`windows: ${linesOf(list).length}`] : late("the window list"),
+		...ide ? linesOf(ide).filter((line) => /PhpStorm|debugger|^✗/.test(line)).slice(0, 2) : late("the IDE check"),
+		...doctor ? doctorLines(doctor.status, linesOf(doctor)) : late("dw doctor")
+	];
+}
+/**
+* What the doctor has to say. One that failed without a ✗ line is said with its status and the reason that `dw` gave, never
+* with a ✓ line it had printed before it stopped.
+*/
+function doctorLines(status, lines) {
+	const said = lines.filter((line) => WARNS.test(line)).slice(0, 4);
+	if (status === 0 || lines.some((line) => line.startsWith("✗"))) return said;
+	const reason = lines.find((line) => line.startsWith("dw:"))?.replace(/\.$/, "");
+	return [...said, `✗ dw doctor exited with status ${status}${reason === void 0 ? "" : `: ${reason}`}`];
+}
+/**
+* Runs a check for LIMIT ms at most and gives what it printed on both streams, or undefined when it did not finish.
+*
+* Every program it starts has the time that is left: at the limit it is ended with everything it started, and the check
+* goes no further. Gives back once the last of them is gone.
+*/
+async function within(dw, limitMs, check) {
+	const end = dw.now() + limitMs;
+	const running = /* @__PURE__ */ new Set();
+	const never = new Promise(() => {});
+	let output = "";
+	const note = (text) => void (output += text);
+	const run = async (program, args, options) => {
+		const left = end - dw.now();
+		if (left <= 0) return never;
+		const own = options?.limitMs ?? Number.POSITIVE_INFINITY;
+		const started = dw.run(program, args, {
+			...options,
+			limitMs: Math.min(own, left)
+		});
+		running.add(started);
+		const result = await started;
+		running.delete(started);
+		return dw.now() >= end || result.ended === "limit" && left <= own ? never : result;
+	};
+	const checked = async () => {
+		const part = {
+			...dw,
+			run,
+			out: note,
+			err: note
+		};
+		try {
+			return {
+				status: await contained(() => check(part), note),
+				output
+			};
+		} catch (error) {
+			note(`dw: ${error instanceof Error ? error.message : String(error)}\n`);
+			return {
+				status: 1,
+				output
+			};
+		}
+	};
+	let timer;
+	const limit = new Promise((resolve) => {
+		timer = setTimeout(() => resolve(void 0), limitMs);
+	});
+	const result = await Promise.race([checked(), limit]);
+	clearTimeout(timer);
+	if (result === void 0) await Promise.all(running);
+	return result;
+}
+// src/lifecycle/behind.ts
+/** The word after `dw go` that stands for the work of an earlier dw go. No Record that dw go takes begins with `--`. */
+var BEHIND = "--behind";
+/** Starts the work. Called by a start, under bridge.lock, as the last thing that dw go does there. */
+function leaveBehind(dw, work) {
+	startBehind(dw, [
+		"go",
+		BEHIND,
+		JSON.stringify(work)
+	]);
+}
+/** `dw go --behind <work>`: the checks, the timing of the restored page and the code of the restored pages, side by side. */
+async function workBehind(dw, { generation, pages, codeGeneration, build }) {
+	await Promise.all([
+		checkBehind(dw, generation),
+		build === "" ? void 0 : timeRestoredPage(dw, generation, build),
+		readRestoredCode(dw, pages, codeGeneration)
+	]);
+	return 0;
+}
+/** The work in the arguments of a dw go; undefined for a dw go that the agent typed. */
+function workOf([word, text = "", ...more]) {
+	if (word !== BEHIND || more.length > 0) return void 0;
+	let work;
+	works(() => work = JSON.parse(text));
+	const { generation, pages, codeGeneration, build } = fieldsOf(work);
+	if (typeof generation !== "string") return void 0;
+	return {
+		generation,
+		pages: Array.isArray(pages) ? pages.filter((page) => typeof page === "number") : [],
+		codeGeneration: textOf$1(codeGeneration),
+		build: textOf$1(build)
+	};
+}
+/**
+* Writes into the timing log when a restored page came on screen: the HUD reports it as it does a new one.
+*
+* It looks for 10 s, and only while the walkthrough is the same. A panel that the user closed stays closed: the HUD then
+* confirms the build without a mark, and a later visit is no first page (issue 80).
+*/
+async function timeRestoredPage(dw, generation, build) {
+	const mark = path.join(dw.paths.timing, "pages", build);
+	const report = path.join(dw.paths.explain, "rendered", `${build}.json`);
+	for (let look = 0; look < 200; look++) {
+		if (firstLine$1(path.join(dw.paths.bridge, "watch.gen")) !== generation) return;
+		if (isFile(mark) || isFile(report)) return timingPageShown(dw, "front", report, 0);
+		await dw.sleep(50);
+	}
+}
+// src/record/resume.ts
+/** The most of a Resume section that dw go prints, in bytes. */
+var LONGEST_POINT = 2e3;
+/** The lines a journal has before anything was explained: its head, the starts and the blank ones. */
+var NOT_BEGUN = /^(?:# 記録：.*|開始 .*|## 再開 .*|.*⏯ 再開：.*)?$/;
+/**
+* Whether something of the walkthrough was kept in the Record's journal yet.
+*
+* Called by dw go --ask: a Record that was begun has the user's answer already (issue 261).
+*/
+function isBegun(record) {
+	return (readText(path.join(record, "journal.md")) ?? "").split("\n").some((line) => !NOT_BEGUN.test(line));
+}
+/** Writes into the Record's journal that its walkthrough goes on, and how many pages came back. */
+function journalResumed(dw, record, count, next) {
+	if (!journalWritable(dw, record)) return;
+	const file = path.join(record, "journal.md");
+	const now = dw.now();
+	writes(file, dw.err, () => appendFileSync(file, `\n## 再開 ${dayOf(now)} ${hourMinute(now)}\n\n`));
+	journalTo(dw, record, `⏯ 再開：解説 ${count} 枚をパネルに戻した（次のページは ${next}）`);
+}
+/**
+* Where the walkthrough stopped: the last `## Resume` section of the Record's README on one line, 2000 bytes at most, no
+* character cut; '' for none. A README that is a link is not followed.
+*
+* Why: dw go gives it to the agent, which else had to read the README before the first page. Another heading of level 1 or
+* 2 ends the section.
+*/
+function resumePoint(record) {
+	const found = readPlain(path.join(record, "README.md"));
+	if (found.kind !== "read") return "";
+	let isInside = false;
+	let point = "";
+	for (const line of found.bytes.toString("utf8").split("\n")) {
+		if (/^#{1,2}(?:\s|$)/.test(line)) {
+			isInside = /^##[ \t]+Resume\s*$/.test(line);
+			if (isInside) point = "";
+			continue;
+		}
+		const words = line.replace(/[\p{Cc} ]+/gu, " ").replace(/^ | $/g, "");
+		if (!isInside || words === "" || Buffer.byteLength(point) >= LONGEST_POINT) continue;
+		point += point === "" ? words : ` ${words}`;
+	}
+	return withinBytes(point, LONGEST_POINT);
+}
+/** The start of a text that takes MOST bytes at most, with whole characters. */
+function withinBytes(text, most) {
+	const bytes = Buffer.from(text, "utf8");
+	let end = Math.min(most, bytes.length);
+	while (end < bytes.length && end > 0 && (bytes[end] & 192) === 128) end--;
+	return bytes.toString("utf8", 0, end);
+}
+// src/record/init.ts
+/**
+* Makes a folder a Record: its pages/, its journal, and a README that says what it holds and how to perform the
+* walkthrough again. What is there already stays.
+*
+* Called by dw go and dw start for the walkthrough they start, and by dw record for the name it gives.
+*/
+function initRecord(dw, record) {
+	const name = path.basename(record);
+	const now = dw.now();
+	const began = `${dayOf(now)} ${hourMinute(now)}`;
+	mkdirSync(path.join(record, "pages"), { recursive: true });
+	const journal = path.join(record, "journal.md");
+	if (!isFile(journal)) writeFileSync(journal, `# 記録：${name}\n\n開始 ${began}\n`);
+	const readme = path.join(record, "README.md");
+	if (isFile(readme)) return;
+	writeFileSync(readme, `# ${name}
+
+desktop-walkthrough が記録したウォークスルーです（開始 ${began}）。
+
+| ファイル | 内容 |
+| --- | --- |
+| \`handout.html\` | 共有用：全ページを解説パネルと同じ見た目で 1 ファイルにまとめたもの（\`dw handout\` で作る） |
+| \`handbook.md\` | 解説パネルに出した全ページの Markdown を、読む順に 1 本につないだもの（原文のまま） |
+| \`pages/\` | 解説ページ 1 枚ずつの Markdown |
+| \`journal.md\` | 時系列の記録：章、操作の説明、実行したコマンドと結果、確認とその答え |
+
+## もう一度実演するには
+
+エージェントに「${record} のウォークスルーをもう一度実演して」と頼みます。
+エージェントは journal.md の順に同じ操作を行い、pages/ のページを同じ順に表示します。
+
+<!-- ここから下に、このウォークスルーに固有の前提・準備・片付けをエージェントが書き足す -->
+`);
+}
+// src/session/bridge.ts
+/** The files the user's messages and presses go into, each with the file that says where the Bridge starts to read. */
+var INCOMING = [["inbox.jsonl", "inbox.offset"], ["control.jsonl", "control.offset"]];
+/**
+* Tells the Bridge of the walkthrough that starts where to begin in the inbox and in the control file: behind the last
+* whole line there is now, so that no message of an earlier walkthrough is handed over again.
+*
+* A file that cannot be read has no offset: the Bridge then begins at its end. False when what stands there could be
+* neither replaced nor removed: that is an earlier walkthrough's place. Called by a start before it names the owner, so
+* that a Bridge which sees the new owner finds these.
+*/
+function publishOffsets(dw) {
+	return INCOMING.every(([incoming, offset]) => {
+		const file = path.join(dw.paths.bridge, offset);
+		const end = endOfLastLine(path.join(dw.paths.bridge, incoming));
+		if (end !== void 0 && works(() => writeFileSync(file, `${end}\n`))) return true;
+		works(() => remove(file));
+		return !isThere(file);
+	});
+}
+/** The byte after the last line break of a file, 0 for none; undefined when it is there and cannot be read. */
+function endOfLastLine(file) {
+	const found = readPlain(file);
+	if (found.kind === "absent") return 0;
+	return found.kind === "read" ? found.bytes.lastIndexOf("\n") + 1 : void 0;
+}
+/** Whether a Bridge of this session has written bridge/state.json: it answers. */
+function bridgeAnswers(dw) {
+	const { sessionId } = fieldsOf(readJson(path.join(dw.paths.bridge, "state.json")));
+	return dw.session !== "" && sessionId === dw.session;
+}
+/**
+* Whether a Bridge of this session wrote its line into bridge/mod.log as it was loaded.
+*
+* The line outlives the session's hooks, and the file keeps the last 50 loads of all sessions: it says that a Bridge was
+* there, not that one is (issue 174).
+*/
+function bridgeWasLoaded(dw) {
+	const lines = (readText(path.join(dw.paths.bridge, "mod.log")) ?? "").split("\n");
+	return dw.session !== "" && lines.some((line) => line.trim().split(/\s+/)[1] === dw.session);
+}
+// src/windows/chatWindow.ts
+/** Terminal's script: the id of the window whose tab runs on a tty, else ''. Some windows (settings) have no tabs. */
+var WINDOW_OF_TTY = `on run argv
+  tell application "Terminal"
+    repeat with w in windows
+      try
+        repeat with t in tabs of w
+          if tty of t is (item 1 of argv) then return id of w
+        end repeat
+      end try
+    end repeat
+  end tell
+  return ""
+end run
+`;
+/**
+* The id of the Terminal window that Claude Code runs in; '' when that is not known, or it runs in another app.
+*
+* It is found by the tty of Claude Code's process, and asked only of a Terminal that runs: the question itself would start
+* the app. Called by a start: the HUD and the agent have to leave that window alone.
+*
+* @param owner - The process of Claude Code, '' for none.
+*/
+async function chatWindow(dw, owner) {
+	const tty = owner === "" ? "" : await processField(dw, "tty", owner);
+	if (tty === "" || tty === "??") return "";
+	if ((await dw.run(dw.tools.PGREP_BIN, ["-axq", "Terminal"], {
+		stdout: "ignore",
+		stderr: "ignore"
+	})).status !== 0) return "";
+	const { stdout } = await dw.run("osascript", ["-", `/dev/${tty}`], {
+		input: WINDOW_OF_TTY,
+		stderr: "ignore"
+	});
+	return stdout.trim();
+}
+// src/session/notices.ts
+/** dw go's checks have written their report by then, or something ended them. */
+var REPORT_DUE_S = 30;
+/**
+* Says, once and in the session that ran dw go, what its background work found or left undone.
+*
+* Three files of dw go wait for it: go-notice (warnings), go-checks (no report came), go-rules (nobody answered for the
+* Bridge). Each is read where it is first, so a command of another session leaves it alone, then taken by rename, so two
+* commands never say it twice (issues 171, 174, 193, 194, 210). Called by the dispatcher before every command that does
+* not start a walkthrough.
+*
+* @param command - dw end and dw clear end the walkthrough: no rule is left to hand over then, and the look for the
+*   Bridge would hold them up for 2 s.
+*/
+async function goNotice(dw, command) {
+	warnings(dw);
+	reportOverdue(dw);
+	if (command !== "end" && command !== "clear") await rulesOverdue(dw);
+}
+var generationNow = (dw) => firstLine$1(path.join(dw.paths.bridge, "watch.gen"));
+function warnings(dw) {
+	const file = path.join(dw.paths.home, "go-notice");
+	if (!isFile(file)) return;
+	const isMine = (text) => {
+		const { generation, session } = addressed(text, 2);
+		return session === dw.session || generation === "" || generation !== generationNow(dw);
+	};
+	if (!isMine(readText(file) ?? "")) return;
+	const taken = take(dw, file);
+	if (taken === void 0) return;
+	const { generation, session } = addressed(taken.text, 2);
+	if (generation !== "" && generation === generationNow(dw)) {
+		if (session === dw.session) {
+			for (const warning of taken.text.split("\n").slice(1)) if (warning !== "") dw.err(`⚠ from dw go: ${warning}. Fix: run dw doctor.\n`);
+		} else taken.putBack();
+	}
+	taken.drop();
+}
+function reportOverdue(dw) {
+	const { home } = dw.paths;
+	const file = path.join(home, "go-checks");
+	if (!isFile(file)) return;
+	const reported = () => isFile(path.join(home, "go-report"));
+	const isDue = (began) => /^[0-9]+$/.test(began) && Math.floor(dw.now() / 1e3) - Number(began) < REPORT_DUE_S;
+	const seen = addressed(readText(file) ?? "", 3);
+	if (seen.generation !== "" && seen.generation === generationNow(dw)) {
+		if (reported() || seen.session !== dw.session || isDue(seen.began)) return;
+	}
+	const taken = take(dw, file);
+	if (taken === void 0) return;
+	const { generation, began, session } = addressed(taken.text, 3);
+	if (generation !== "" && generation === generationNow(dw) && !reported() && /^[0-9]+$/.test(began)) {
+		if (isDue(began) || session !== dw.session) taken.putBack();
+		else dw.err("⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.\n");
+	}
+	taken.drop();
+}
+async function rulesOverdue(dw) {
+	const file = path.join(dw.paths.home, "go-rules");
+	if (!isFile(file)) return;
+	const taken = take(dw, file);
+	if (taken === void 0) return;
+	const { generation, session } = addressed(taken.text, 2);
+	const current = generation !== "" && generation === generationNow(dw) && session !== "";
+	if (current && session !== dw.session) taken.putBack();
+	taken.drop();
+	if (!current || session !== dw.session) return;
+	const answer = await waitForBridge(dw, session);
+	if (generation !== generationNow(dw) || answer === "rules") return;
+	dw.err(`⚠ from dw go: ${rulesLine(dw, answer !== void 0, session).replace(/^rules: {4}/, "")}\n`);
+}
+function addressed(text, parts) {
+	const words = text.split("\n", 1)[0].trim().split(/[ \t]+/);
+	const [generation = "", began = ""] = words;
+	return parts === 2 ? {
+		generation,
+		began: "",
+		session: words.slice(1).join(" ")
+	} : {
+		generation,
+		began,
+		session: words.slice(2).join(" ")
+	};
+}
+/** Takes a file by rename: exactly one command gets it. `putBack` leaves a newer file of that name in place. */
+function take(dw, file) {
+	const claimed = path.join(dw.paths.home, `.${path.basename(file)}.${process.pid}`);
+	if (!works(() => renameSync(file, claimed))) return void 0;
+	return {
+		text: readText(claimed) ?? "",
+		putBack: () => void works(() => linkSync(claimed, file)),
+		drop: () => void works(() => remove(claimed))
+	};
+}
+/**
+* Whether the Bridge of a session answers within 2 s: `rules` when it also hands the rules over, undefined for no answer.
+*
+* The Bridge writes bridge/state.json on its 600 ms tick once the HUD's heartbeat is there. Called by dw go when nothing
+* names the session yet, and by the look for go-rules (issue 174).
+*/
+async function waitForBridge(dw, session) {
+	const file = path.join(dw.paths.bridge, "state.json");
+	const end = dw.now() + 2e3;
+	while (true) {
+		const state = readJson(file);
+		if (typeof state === "object" && state !== null && "sessionId" in state && state.sessionId === session) return "rules" in state && state.rules === true ? "rules" : "connected";
+		if (dw.now() >= end) return void 0;
+		await dw.sleep(50);
+	}
+}
+// src/lifecycle/report.ts
+/** How long dw start waits for the Bridge: it is the report's only reader of it, and a session has just been told. */
+var BRIDGE_LOOKS = 30;
+/**
+* What dw go says of the walkthrough it started, and the work it leaves behind (`workBehind`).
+*
+* Called under bridge.lock, which the checks behind it take before they write.
+*/
+async function reportGo(dw, started) {
+	const { home } = dw.paths;
+	const { generation, record, restored, session } = started;
+	dw.out(`hud:      running (pid ${readWord(path.join(home, "hud.pid"))})\n`);
+	dw.out(`record:   ${record}\n`);
+	if (!restored) dw.out("new:      no pages restored\n");
+	dw.out(ownerLine(started));
+	if (session.kind === "late") dw.out(`${lateSessionLine(dw, session)}\n`);
+	else if (session.id === "") dw.out("session:  agent-desktop did not start. Fix: run dw doctor.\n");
+	dw.out(`${await rulesOfGo(dw, generation)}\n`);
+	const began = Math.floor(dw.now() / 1e3);
+	works(() => writeFileSync(path.join(home, "go-checks"), `${generation} ${began} ${dw.session}\n`));
+	const { pages, build } = restored ?? {
+		pages: [],
+		build: ""
+	};
+	leaveBehind(dw, {
+		generation,
+		pages,
+		build,
+		codeGeneration: codeGeneration(dw)
+	});
+}
+/**
+* The line that says who hands the rules to the agent.
+*
+* A line of mod.log outlives its session's hooks: dw go goes by it without a wait, and the next command of the session
+* looks whether a Bridge answered (`goNotice`). The file keeps the last 50 loads of all sessions, so a long session's
+* Bridge may have no line there: it then gets 2 s, as it writes state.json at its next tick (issue 174).
+*/
+async function rulesOfGo(dw, generation) {
+	if (bridgeAnswers(dw)) return rulesLine(dw, true, dw.session);
+	if (bridgeWasLoaded(dw)) {
+		works(() => writeFileSync(path.join(dw.paths.home, "go-rules"), `${generation} ${dw.session}\n`));
+		return "rules:    bridge loaded: wait for the rules before acting, unless this conversation has them already";
+	}
+	return rulesLine(dw, dw.session !== "" && await waitForBridge(dw, dw.session) !== void 0, dw.session);
+}
+/** What dw start and dw resume say of the walkthrough. It waits up to 3 s for the Bridge. */
+async function reportStart(dw, started) {
+	const { bridge, home } = dw.paths;
+	const { record, session } = started;
+	for (let look = 0; look < BRIDGE_LOOKS && dw.session !== "" && !bridgeAnswers(dw); look++) await dw.sleep(100);
+	const isConnected = bridgeAnswers(dw);
+	dw.out(`state:    ${home}\n`);
+	dw.out(`record:   ${record} (dw record <name> renames it)\n`);
+	dw.out(`hud:      ${hudWords(dw, started)}\n`);
+	if (session.kind === "late") dw.out(`${lateSessionLine(dw, session)}\n`);
+	else dw.out(`session:  ${session.id || "none (agent-desktop session start failed)"}\n`);
+	const debug = Object.keys(fieldsOf(readObject(path.join(home, "debug/sessions.json")))).toSorted();
+	if (debug.length > 0) dw.out(`debug:    ${debug.join(", ")} still attached from an earlier walkthrough: dw debug end ends them\n`);
+	dw.out(ownerLine(started));
+	if (isConnected) dw.out("bridge:   connected (mirror, message box and ⏹ are live)\n");
+	else if (bridgeWasLoaded(dw)) dw.out(`bridge:   loaded in this session but not answering yet: check ${bridge}/state.json in a few seconds\n`);
+	else dw.out("bridge:   not loaded in this session: ask the user to run /reload-plugins (or restart the session). The status bar and its settings work without it; the mirror, the message box and stopping mid-command do not\n");
+	dw.out(`${rulesLine(dw, isConnected, dw.session)}\n`);
+	if (isConnected) dw.out(`effort:   ${effortSetting(dw)} during this walkthrough (dw effort low|medium|high|session)\n`);
+	await reportInputMethod(dw);
+	dw.out(`focused:  ${await focusedBrief(dw)}\n`);
+}
+function hudWords(dw, { launch }) {
+	const { home } = dw.paths;
+	const log = path.join(home, "hud.log");
+	if (launch.kind === "up" && hudAlive(dw)) return `running (pid ${readWord(path.join(home, "hud.pid"))})`;
+	if (launch.kind === "silent") return `NOT started (pid ${launch.pid} wrote no heartbeat within 10 s): see ${log}`;
+	return `NOT running: see ${log}`;
+}
+var ownerLine = ({ owner, chat }) => `owner:    ${owner || "unknown"} ${chat === "" ? "" : `chat window w-${chat} (never send input there)`}\n`;
+/** Says that an input method is on: keys that are sent one by one would go through it. */
+async function reportInputMethod(dw) {
+	const { stdout } = await dw.run("defaults", [
+		"read",
+		"com.apple.HIToolbox",
+		"AppleSelectedInputSources"
+	], { stderr: "ignore" });
+	if (!stdout.includes("inputmethod")) return;
+	dw.out("ime:      an input method is active: enter text by ref (type / set-value) or clipboard, never key by key\n");
+}
+// src/lifecycle/start.ts
+/**
+* `dw start [--name <name>]`: starts a walkthrough and reports everything a start knows. `dw go` is the agent's way.
+*
+* `--pages-of <Record>` names the Record whose pages come back; any other word is passed over.
+*/
+async function start(dw, args) {
+	let name = "";
+	let restore = "";
+	for (let at = 0; at < args.length; at++) if (args[at] === "--name") name = args[++at] || die("--name needs a value");
+	else if (args[at] === "--pages-of") restore = args[++at] || die("--pages-of needs a record folder");
+	return (await startWalkthrough(dw, {
+		command: "start",
+		name,
+		began: dw.now(),
+		...restore !== "" && { restore }
+	})).status;
+}
+/**
+* Starts a walkthrough: the panel, the owner, the HUD, agent-desktop's session and the Record.
+*
+* Everything that can refuse it does so before anything of a walkthrough that runs is ended. bridge.lock is held from
+* there until the walkthrough stands, so that no dw end takes ownership away in the middle, and no start that has to wait
+* takes a HUD away. Called by dw start and dw go, and through `resumeRecord`.
+*/
+async function startWalkthrough(dw, plan) {
+	const { command, name } = plan;
+	const { bridge, records } = dw.paths;
+	const program = dw.tools.AGENT_DESKTOP_BIN;
+	if (!isProgram(program)) die(`missing executable: ${program} (check scripts/tools)`);
+	if (name !== "" && !isRecordName(name)) {
+		dw.err(`dw: a record name is one plain folder name under ${records} (no slash, no leading dot, no control character): ${printableName(name)}\n`);
+		return { status: 2 };
+	}
+	if (command === "start" && isTaken(dw, plan)) return { status: 1 };
+	mkdirSync(bridge, { recursive: true });
+	const lock = await holdLock(dw, path.join(bridge, "bridge.lock"));
+	if (!lock) return { status: 1 };
+	let started;
+	try {
+		if (command === "start" && !await buildHud(dw)) return { status: 3 };
+		const panel = await takePanel(dw, plan);
+		if (!panel) return { status: 1 };
+		const begun = await begin(dw, plan, panel);
+		if (typeof begun === "number") return { status: begun };
+		started = begun;
+		if (command === "go") await reportGo(dw, started);
+	} finally {
+		lock.release();
+	}
+	const { restored } = started;
+	if (command === "go") {
+		await reportInputMethod(dw);
+		dw.out(`checks:   doctor, windows and IDE in ${path.join(dw.paths.home, "go-report")} when ready\n`);
+	} else {
+		if (restored) await readRestoredCode(dw, restored.pages);
+		await reportStart(dw, started);
+	}
+	return {
+		status: 0,
+		restored
+	};
+}
+/**
+* Whether the Record's folder holds pages that this start would take for a new walkthrough's, with the way out said (issue
+* 169). Only the resume of that very Record takes up a folder with pages.
+*/
+function isTaken(dw, { command, name, restore }) {
+	if (name === "" || restore === path.join(dw.paths.records, name)) return false;
+	const why = folderTaken(dw, name, "start", command);
+	if (why !== void 0) dw.err(`${why}\n`);
+	return why !== void 0;
+}
+/**
+* Ends the walkthrough before this one and gives its panel to this one; undefined, with the reason said and nothing ended,
+* when that cannot be.
+*
+* Under the explainer's lock from the first look to the panel's new mark: a dw explain holds it until its page is in the
+* Record, and the panel is not taken away under it (issue 172). The lock goes before anything starts in the background.
+*/
+async function takePanel(dw, plan) {
+	const { explain, home, records } = dw.paths;
+	const { name, restore } = plan;
+	mkdirSync(explain, { recursive: true });
+	return underLock(dw, path.join(explain, ".dw-lock"), {}, async () => {
+		if (await savePending(dw, { keep: true }) === "unsaved") {
+			dw.err("dw: the walkthrough was not started: the page above was neither saved nor kept; run dw go again once one of them can be written\n");
+			return;
+		}
+		if (isTaken(dw, plan)) return void 0;
+		if (restore !== void 0 && restore === path.join(records, name) && !await recordReady(dw, restore)) return void 0;
+		const stuck = whatStays(dw);
+		if (stuck !== void 0) {
+			dw.err(`dw: cannot remove ${stuck}. Unlock the file or restore permission to remove it, then run dw go again\n`);
+			return;
+		}
+		timingArchive(dw);
+		await endDemonstration(dw);
+		if (hudAlive(dw)) await quitHud(dw);
+		takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START]);
+		const before = readBody(path.join(home, "record_dir"));
+		if (before !== "" && before !== restore) await putAway(dw, before, true);
+		takeAway(dw, ["record_dir", "explain/.walkthrough"]);
+		await clearCode(dw);
+		if (restore !== void 0) restorePictures(dw, restore);
+		const restored = restore === void 0 ? void 0 : await restorePanel(dw, restore);
+		const generation = `${Math.floor(dw.now() / 1e3)}-${process.pid}-${randomInt(32768)}`;
+		markPanel(dw, `${generation} starting`);
+		return {
+			generation,
+			restored
+		};
+	});
+}
+var markPanel = (dw, line) => writeFileSync(path.join(dw.paths.explain, ".walkthrough"), `${line}\n`);
+/**
+* The file that would outlive the walkthrough before this one, so that nothing may be ended yet; undefined for none.
+*
+* With record_dir in place a page of the new panel would replace that Record's page; with explain/.walkthrough a late dw
+* explain would take the panel for its own; with flow.txt the new HUD would show the old flow (issue 151). The flow goes
+* here already, last: the HUD of a walkthrough that goes on keeps it.
+*/
+function whatStays(dw) {
+	const { explain, home } = dw.paths;
+	const stuck = [path.join(home, "record_dir"), path.join(explain, ".walkthrough")].findLast((file) => isThere(file) && !(isWritable(file) && isWritable(path.dirname(file))));
+	if (stuck !== void 0) return stuck;
+	const flow = path.join(home, "flow.txt");
+	return works(() => remove(flow)) ? void 0 : flow;
+}
+/** Names the owner, starts the HUD with agent-desktop's session beside it, and opens the Record. A number is the status of a start that failed. */
+async function begin(dw, plan, panel) {
+	const { bridge, home, records } = dw.paths;
+	const { generation, restored } = panel;
+	await endDesktopSession(dw);
+	const starting = startDesktopSession(dw);
+	const owner = dw.env["CLAUDE_PID"] || await ownerPid(dw);
+	const chat = await chatWindow(dw, owner);
+	writeFileSync(path.join(bridge, "stop"), "off\n");
+	if (!publishOffsets(dw)) {
+		takeAway(dw, ["explain/.walkthrough"]);
+		const [inbox, control] = [path.join(bridge, "inbox.offset"), path.join(bridge, "control.offset")];
+		die(`where the Bridge starts to read could be neither written nor removed (${inbox} or ${control}): messages of an earlier walkthrough would be handed over again. Remove the two and run the command again`);
+	}
+	takeAway(dw, BRIDGE_BEFORE_A_START);
+	writeFileSync(path.join(bridge, "watch.gen"), `${generation}\n`);
+	clearShots(dw);
+	if (!nameOwner(dw)) {
+		await starting;
+		await endDesktopSession(dw);
+		return 1;
+	}
+	timingBegin(dw, plan.began, dw.session, generation);
+	if (plan.asks && !(plan.restore !== void 0 && isBegun(plan.restore))) showChatQuestion(dw);
+	else writeStatus(dw, "starting", "準備中…");
+	takeAway(dw, ["hud-closed-by-user"]);
+	writeFileSync(path.join(home, "owner.pid"), owner);
+	writeFileSync(path.join(home, "chat_window"), chat);
+	const launch = await launchHud(dw, "own");
+	const session = await starting;
+	if (launch.kind === "notBuilt" || plan.command === "go" && launch.kind !== "up") {
+		await giveUp(dw);
+		if (launch.kind !== "notBuilt") dw.err(`dw go: the HUD did not start. Fix: see ${path.join(home, "hud.log")}.\n`);
+		return 3;
+	}
+	const now = dw.now();
+	const record = path.join(records, plan.name || `${dayOf(now)}-${hourMinute(now).replace(":", "")}`);
+	openRecord(dw, record);
+	markPanel(dw, generation);
+	return {
+		generation,
+		record,
+		restored,
+		owner,
+		chat,
+		session,
+		launch
+	};
+}
+/**
+* Puts this session's name into bridge/owner by a rename, so that no reader finds the file empty (issue 185). False, with
+* the way out said and no owner left, when it cannot: the session before beside the new generation would take this
+* walkthrough.
+*/
+function nameOwner(dw) {
+	const { bridge } = dw.paths;
+	const owner = path.join(bridge, "owner");
+	if (works(() => replaceFile(owner, dw.session))) return true;
+	works(() => remove(owner));
+	takeAway(dw, ["bridge/watch.gen", "explain/.walkthrough"]);
+	dw.err(`dw: the walkthrough's owner could not be written into ${owner}: nothing was started. Fix: remove a folder of that name, or make ${bridge} writable, then run dw go again.\n`);
+	return false;
+}
+/** Takes back a start whose HUD did not come up: no owner, no session, no Record and no timing log of its own stay. */
+async function giveUp(dw) {
+	await endDesktopSession(dw);
+	takeAway(dw, [
+		"bridge/owner",
+		"bridge/watch.gen",
+		"owner.pid",
+		"record_dir",
+		"explain/.walkthrough"
+	]);
+	if (dw.call.timing !== "running") return;
+	dw.call.timing = "off";
+	works(() => rmSync(dw.paths.timing, {
+		recursive: true,
+		force: true
+	}));
+}
+/** Every walkthrough is recorded. One whose folder cannot be made goes on without a Record, and that is said. */
+function openRecord(dw, record) {
+	if (works(() => {
+		initRecord(dw, record);
+		setRecordDir(dw, record);
+	})) return;
+	dw.err(`dw: the Record ${record} could not be made (check the folder's permissions): this walkthrough is not recorded\n`);
+}
+// src/lifecycle/resume.ts
+/** `dw resume <record name>`: takes up a Record as `dw go` does, with the report of `dw start`. */
+async function resume(dw, args) {
+	const [name = ""] = args;
+	if (name === "") die("usage: dw resume <record name> (dw records lists them)");
+	return resumeRecord(dw, {
+		command: "start",
+		name,
+		began: dw.now()
+	});
+}
+/**
+* Takes up a walkthrough: its Record goes on, and its pages return to the panel under their numbers, so that new pages
+* continue the count and the reader can page back to the earlier days.
+*
+* Called by dw resume, and by dw go for a name that has a Record.
+*/
+async function resumeRecord(dw, plan) {
+	const record = path.join(dw.paths.records, plan.name);
+	if (!isFile(path.join(record, "journal.md"))) die(`no such record: ${record} (dw records lists them)`);
+	const { status, restored } = await startWalkthrough(dw, {
+		...plan,
+		restore: record
+	});
+	if (status !== 0 || !restored) return status;
+	const next = restored.last + 1;
+	journalResumed(dw, record, restored.pages.length, next);
+	dw.out(`resumed:  ${restored.pages.length} page(s) back in the explainer (open or closed as the user left it); the next page is ${next}\n`);
+	const point = plan.command === "go" ? resumePoint(record) : "";
+	if (point !== "") dw.out(`resume:   ${point}\n`);
+	else dw.out(`          read ${record}/README.md for where it stopped and what to prepare\n`);
+	return 0;
+}
+// src/lifecycle/go.ts
+/**
+* `dw go <record name> [--ask]`: starts a walkthrough, or takes up the one of that Record, and returns once the bar shows
+* its step. The one start the agent needs.
+*
+* Whatever can be refused is refused, and the HUD is built, before anything of a walkthrough that runs is touched. The
+* doctor, the window list and the IDE are looked at behind it (`workBehind`).
+*/
+async function go(dw, args) {
+	const work = workOf(args);
+	if (work) return workBehind(dw, work);
+	const [name = "", ...options] = args;
+	const asks = options.length === 1 && options[0] === "--ask";
+	if (options.length > 0 && !asks || name.startsWith("--") || !isRecordName(name)) {
+		dw.err(`usage: dw go <record name> [--ask] (one folder under ${dw.paths.records})\n`);
+		return 2;
+	}
+	const taken = folderTaken(dw, name, "go");
+	if (taken !== void 0) {
+		dw.err(`${taken}\n`);
+		return 1;
+	}
+	const record = path.join(dw.paths.records, name);
+	const isRecord = () => isFile(path.join(record, "journal.md"));
+	const wasRecord = isRecord();
+	const plan = {
+		command: "go",
+		name,
+		asks,
+		began: dw.now()
+	};
+	if (!toolsAreThere(dw) || !await buildHud(dw)) return 3;
+	if (!librariesPresent(dw)) await ensureLibraries(dw);
+	if (isRecord() || wasRecord && !isThere(record)) return resumeRecord(dw, plan);
+	const { status } = await startWalkthrough(dw, plan);
+	return status;
+}
+// src/mark/editor.ts
+var TEXT_AREA = "AXTextArea";
+/** Asks the IDE about its editors. Undefined when the program gave no answer that can be read. */
+async function editorState(dw, { hud, pid, title }) {
+	const { stdout } = await dw.run(hud, [
+		"--editor-state",
+		String(pid),
+		title
+	], { stderr: "ignore" });
+	let value;
+	try {
+		value = JSON.parse(stdout);
+	} catch {
+		return;
+	}
+	const state = objectOf(value);
+	if (!state) return void 0;
+	const { windows, areas } = state;
+	return {
+		answered: state["answered"] === true,
+		focusedRole: textOf$1(state["focusedRole"]),
+		windowGone: typeof windows === "number" && windows > 0 && !("window" in state),
+		areas: Array.isArray(areas) ? areas.flatMap((area) => areaOf(area) ?? []) : []
+	};
+}
+function areaOf(value) {
+	const area = objectOf(value);
+	if (!area) return void 0;
+	const { text, line, bounds, focused } = area;
+	return {
+		text: textOf$1(text),
+		line: typeof line === "number" ? line : void 0,
+		bounds: Array.isArray(bounds) ? bounds.filter((one) => typeof one === "number") : [],
+		focused: focused === true
+	};
+}
+/** Whether a key may go out: an editor has the keyboard, or the IDE does not say who has it. */
+function editorMayHaveKeyboard(state) {
+	return state.focusedRole === TEXT_AREA || state.focusedRole === "";
+}
+/** Whether the IDE says that the keyboard is out of every editor. A state that names no focused element proves nothing. */
+function keyboardIsOut(state) {
+	if (!state || state.focusedRole === "" || state.focusedRole === TEXT_AREA) return false;
+	return !state.areas.some(({ focused }) => focused);
+}
+/** How many lines the editor with the keyboard has selected (its line ends); undefined when the IDE does not answer. */
+function selectedLines(state) {
+	if (!state?.answered) return void 0;
+	return (state.areas.find(({ focused }) => focused)?.text ?? "").split("\n").length - 1;
+}
+var withoutLastBreaks = (text) => text.replace(/\n+$/, "");
+/** The editors that have these lines selected, beginning at the line. */
+function areasWith(state, lines, from) {
+	const want = withoutLastBreaks(lines);
+	return state?.areas.filter(({ text, line }) => withoutLastBreaks(text) === want && line === from) ?? [];
+}
+/**
+* What the IDE's editors have selected, for a message: the line, how many characters, and whether it has the keyboard.
+* Never the text: another pane may have a secret selected.
+*/
+function selectionsBrief(state) {
+	return JSON.stringify(state.areas.map(({ text, line, focused }) => ({
+		line: line ?? null,
+		characters: [...text].length,
+		focused
+	})));
+}
+// src/mark/ide.ts
+/** How long the launcher has to hand a file over. */
+var LAUNCH_MS = 15e3;
+/** The JetBrains IDE whose process this is; undefined for another app. */
+async function ideOf(dw, pid) {
+	const [, app] = /^(.*?\.app)\/Contents\/MacOS\//.exec(await processField(dw, "comm", String(pid))) ?? [];
+	if (app === void 0) return void 0;
+	const info = async (key) => {
+		const read = [
+			"read",
+			path.join(app, "Contents/Info"),
+			key
+		];
+		return (await dw.run("/usr/bin/defaults", read, { stderr: "ignore" })).stdout.trim();
+	};
+	const bundle = await info("CFBundleIdentifier");
+	if (!bundle.startsWith("com.jetbrains.")) return void 0;
+	const name = await info("CFBundleExecutable");
+	const launcher = path.join(app, "Contents/MacOS", name);
+	return name !== "" && isProgram(launcher) ? {
+		launcher,
+		bundle
+	} : void 0;
+}
+/**
+* Opens a file at a line in the IDE that runs, and waits for the launcher to hand it over. False when it did not.
+*
+* The caret is at the start of that line once the window's title shows the file.
+*/
+async function openInIde(dw, ide, file, line) {
+	const { status } = await dw.run("open", [
+		"-W",
+		"-g",
+		"-n",
+		"-a",
+		ide.launcher,
+		"--args",
+		"--line",
+		String(line),
+		"--column",
+		"0",
+		file
+	], {
+		stdout: "ignore",
+		stderr: "ignore",
+		limitMs: LAUNCH_MS
+	});
+	return status === 0;
+}
+/**
+* Whether a window's title shows the file: its absolute path, its path from the home folder (~/…), or, in a title that
+* shows no path at all, its name.
+*
+* The path or the name has to begin and end there: Rule.php.bak and NotRule.php are other files. A name alone counts only
+* in a title without a path, as another folder may hold a file of that name. Called before any key is sent.
+*/
+function titleShows(dw, title, file) {
+	const home = dw.env["HOME"] ?? "";
+	return [
+		file,
+		...home !== "" && file.startsWith(home) ? [`~${file.slice(home.length)}`] : [],
+		...title.includes("/") ? [] : [path.basename(file)]
+	].some((name) => standsAlone(` ${title} `, name));
+}
+function standsAlone(title, name) {
+	for (let at = title.indexOf(name); at !== -1; at = title.indexOf(name, at + 1)) if (/[\s[(]/.test(title[at - 1] ?? "") && /[\s\])]/.test(title[at + name.length] ?? "")) return true;
+	return false;
+}
+/** The folder of the file's project: the nearest one above it that holds .idea; undefined when there is none. */
+function projectOf(file) {
+	for (let folder = path.dirname(file); folder !== "/"; folder = path.dirname(folder)) if (isFolder(path.join(folder, ".idea"))) return folder;
+}
+// src/mark/keyboard.ts
+/**
+* Moves the keyboard out of the editor: with the IDE's own ActivateProjectToolWindow over its MCP server (PhpStorm and
+* WebStorm), else by giving the focus to the Project tool window through accessibility.
+*
+* Both are addressed to the IDE. A click could land on a surface of the HUD that lies over the tool window, an answer of a
+* Prompt card among them.
+*/
+async function moveKeyboardOut(dw, lines, editor) {
+	const taken = () => dw.call.demonstration !== "" && !demonstrationShown(dw) ? {
+		kind: "interrupted",
+		status: stopOn(dw) ? 130 : 75
+	} : void 0;
+	const before = taken();
+	if (before) return before;
+	const ide = {
+		"com.jetbrains.PhpStorm": "phpstorm",
+		"com.jetbrains.WebStorm": "webstorm"
+	}[lines.ide.bundle];
+	const project = projectOf(lines.file);
+	if (ide !== void 0 && project !== void 0) {
+		const { status } = await runDebug(dw, [
+			"ide-action",
+			"--ide",
+			ide,
+			"--project",
+			project,
+			"ActivateProjectToolWindow"
+		], {
+			stdout: "ignore",
+			stderr: "ignore"
+		});
+		if (status === 0) return { kind: "out" };
+		if (status === 75 || status === 130) return {
+			kind: "interrupted",
+			status
+		};
+		const meanwhile = taken();
+		if (meanwhile) return meanwhile;
+	}
+	const args = [
+		"--focus-project",
+		String(editor.pid),
+		editor.title
+	];
+	const { status } = await dw.run(editor.hud, args, {
+		stderr: "ignore",
+		stdout: "ignore"
+	});
+	return { kind: status === 0 ? "out" : "failed" };
+}
+/**
+* What a dw code that ends early leaves behind: lines selected in an editor that may still have the keyboard.
+*
+* It moves the keyboard out, unless the user stopped, began to type or has another window in front: their keyboard is not
+* taken from them. It says what the agent has to tell the user.
+*
+* @param status - What the command ends with.
+*/
+async function leftSelected(dw, lines, editor, status) {
+	const out = !(status === 75 || status === 130 || stopOn(dw) || isFile(path.join(dw.paths.home, "typing"))) && await isFocused(dw, lines.window) && M(await moveKeyboardOut(dw, lines, editor)).with({ kind: "out" }, () => true).with({ kind: "failed" }, { kind: "interrupted" }, () => false).exhaustive();
+	dw.err(out ? `dw: dw code ended before it was done: lines may still be selected in ${lines.window}; the keyboard was moved out of the editor\n` : `dw: dw code ended before it was done, with lines selected in ${lines.window} and the keyboard maybe in its editor: a key typed there replaces them. Say so on the bar (dw say), and run dw code again once the user is ready\n`);
+}
+/**
+* Looks twice that the keyboard is out of every editor: the IDE may give it back a moment later. Gives what the IDE said.
+*
+* An IDE that answers nothing cannot say where its keyboard is, and is not asked: that it was moved is all there is.
+*/
+async function keyboardOut(dw, lines, editor) {
+	const first = await editorState(dw, editor);
+	await dw.sleep(600);
+	const second = await editorState(dw, editor);
+	if (!keyboardIsOut(first) || !keyboardIsOut(second)) die(`the keyboard is still in an editor of ${lines.window}, or the IDE does not say where it is: a key the user types would replace the selected lines of ${lines.file}; nothing more was done`);
+	return [first, second];
+}
 // src/mark/open.ts
 /** The window of the IDE as agent-desktop lists it now. */
 var windowOf = async (dw, id) => (await listWindows(dw, {
@@ -6670,7 +9429,7 @@ async function waitForEditor(dw, lines, editor) {
 /** Fewer characters than this in one pasted line match too much. */
 var SHORTEST = 8;
 /** The lines of a file as an editor holds them: line ends made the same, without a byte order mark. */
-function linesOf$2(text) {
+function linesOf$1(text) {
 	const lines = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
 	if (lines.at(-1) === "") lines.pop();
 	return lines;
@@ -6683,8 +9442,8 @@ function linesOf$2(text) {
 * dw code --match, as line numbers counted from a printed copy were off by one.
 */
 function findPasted(file, pasted) {
-	const lines = linesOf$2(file).map((line) => line.trim());
-	const paste = linesOf$2(pasted).map((line) => line.trim());
+	const lines = linesOf$1(file).map((line) => line.trim());
+	const paste = linesOf$1(pasted).map((line) => line.trim());
 	while (paste[0] === "") paste.shift();
 	while (paste.at(-1) === "") paste.pop();
 	const [head] = paste;
@@ -6732,7 +9491,7 @@ async function linesToMark(dw, { target, window: id, match: paste }) {
 	if (!isFile(given)) die(`no such file: ${given} (a path from the current folder, or an absolute one)`);
 	const file = path.join(realpathSync(path.dirname(given)), path.basename(given));
 	const text = readText(file);
-	const lines = text === void 0 ? [] : linesOf$2(text);
+	const lines = text === void 0 ? [] : linesOf$1(text);
 	const { from, to } = paste === "" ? {
 		from: Number(first),
 		to: Number(last)
@@ -7599,7 +10358,7 @@ function stepOf(dw, ask, lines, marked, markdown) {
 	};
 	const run = say(runWith(dw, {
 		name: ask.step,
-		place: placeOf$1(ask, lines),
+		place: placeOf(ask, lines),
 		marked: marked && (marked.checked ? "read" : "unread"),
 		key: ask.stepKey,
 		first: ask.first,
@@ -7616,7 +10375,7 @@ function stepOf(dw, ask, lines, marked, markdown) {
 	};
 	dw.err("dw: what the Stepper shows could not be put together: the step was not added, and no Note is shown\n");
 }
-var placeOf$1 = (ask, lines) => lines ? `${path.basename(lines.file)}:${rangeText(lines)}` : ask.place;
+var placeOf = (ask, lines) => lines ? `${path.basename(lines.file)}:${rangeText(lines)}` : ask.place;
 /**
 * Which code the Note is about, for the card beside it (`explainedCode`): a file and its lines, `-` for code dw cannot
 * name, '' for none.
@@ -7673,7 +10432,7 @@ async function note(dw, args, context = {}) {
 	if (!isFile(template)) die(`note template missing: ${template}`);
 	const refusal = noteOptionsRefusal(ask);
 	if (refusal !== void 0) die(refusal);
-	const lines = await linesOf$1(dw, ask);
+	const lines = await linesOf(dw, ask);
 	if (lines) await gate(dw);
 	else stopGate(dw);
 	if (!await ensureHud(dw)) return 3;
@@ -7701,7 +10460,7 @@ var noteLock = (dw) => path.join(dw.paths.explain, ".note-lock");
 /** Whether the card that is open is one for the Explainer's page. */
 var cardShowsPage = (dw) => readObject(path.join(dw.paths.home, "ask.json"))?.["page"] === true;
 /** The lines that --code names, looked at before anything is done; undefined without --code. */
-async function linesOf$1(dw, ask) {
+async function linesOf(dw, ask) {
 	if (ask.code === "") {
 		if (ask.in !== "" || ask.match !== "") die("--in and --match go with --code <file>[:<from>[-<to>]]");
 		return;
@@ -7746,157 +10505,6 @@ async function clearNotes(dw, id) {
 		return 0;
 	} finally {
 		lock.release();
-	}
-}
-// src/playground/list.ts
-var listFile = (record) => path.join(record, "playground/files.json");
-/** The lock file of a Record's list. */
-var listLock = (record) => path.join(record, "playground/.dw-lock");
-/** What is said of a list that cannot be read. */
-var unreadableList = (record) => `${listFile(record)} cannot be read`;
-/**
-* The files dw made inside projects for this Record, none when there is no list yet; undefined when it cannot be read.
-*
-* A new list over one that cannot be read would forget files that stand in the user's projects.
-*/
-function playgroundFiles(record) {
-	const file = listFile(record);
-	if (!isThere(file)) return [];
-	const value = readJson(file);
-	if (!Array.isArray(value)) return void 0;
-	const files = value.map(fileOf);
-	return files.every((one) => one !== void 0) ? files : void 0;
-}
-function fileOf(value) {
-	const { path: file, digest, state } = objectOf(value) ?? {};
-	if (typeof file !== "string" || typeof digest !== "string") return void 0;
-	return state === "made" || state === "ready" || state === "left" ? {
-		path: file,
-		digest,
-		state
-	} : void 0;
-}
-/** Writes the list. False, with the one before it still there, when it cannot. */
-function keepPlaygroundFiles(record, files) {
-	return works(() => {
-		mkdirSync(path.join(record, "playground"), { recursive: true });
-		replaceFile(listFile(record), `${JSON.stringify(files)}\n`);
-	});
-}
-/** The SHA-256 of a file's text, '' when it cannot be read. */
-function playgroundDigest(file) {
-	let digest = "";
-	works(() => digest = createHash("sha256").update(readFileSync(file)).digest("hex"));
-	return digest;
-}
-/** Whether git tracks a path, also one that is deleted and not staged; `unknown` when git could not say. */
-async function trackedByGit(dw, file) {
-	const { status, stdout } = await dw.run(dw.tools.GIT_BIN, [
-		"-C",
-		path.dirname(file),
-		"ls-files",
-		"--",
-		path.basename(file)
-	], {
-		env: { GIT_LITERAL_PATHSPECS: "1" },
-		stderr: "ignore"
-	});
-	if (status !== 0) return "unknown";
-	return stdout.trim() === "" ? "no" : "yes";
-}
-/** Looks at a noted file against the digest it was noted with. */
-async function fileNow(dw, { path: file, digest }) {
-	if (!isThere(file)) return "gone";
-	if (isLink(file) || !isFile(file)) return "other";
-	return M(await trackedByGit(dw, file)).with("yes", () => "tracked").with("unknown", () => "unknown").with("no", () => playgroundDigest(file) === digest ? "ready" : "changed").exhaustive();
-}
-// src/playground/away.ts
-/**
-* Moves the files dw made inside projects into the Record (playground/away): those that are not ready yet, and with ALL
-* those as the agent left them too (issue 238). False when one has to be tried again, or the list cannot be read.
-*
-* Why it exists: the walkthrough leaves the user's projects as they were. Nothing is deleted, so a wrong move loses nothing.
-* A file the user changed, git tracks, or something else in its place stays, and is named once. Called by dw playground
-* clear, and with ALL by dw end and by a dw go that takes over, before they let go of the Record.
-*/
-async function putAway(dw, record, all = false) {
-	if (!isFolder(path.join(record, "playground"))) return true;
-	const lock = await holdLock(dw, listLock(record), { wait: 5 });
-	if (!lock) return false;
-	try {
-		const files = playgroundFiles(record);
-		if (!files) {
-			dw.err(`dw playground: ${unreadableList(record)}, so its files stay in the projects\n`);
-			return false;
-		}
-		const rest = [];
-		let isDone = true;
-		for (const file of files) {
-			if (file.state === "left" || file.state === "ready" && !all) {
-				rest.push(file);
-				continue;
-			}
-			const fate = await putOneAway(dw, record, file);
-			if (fate.kind === "away") continue;
-			dw.out(`playground: left ${file.path} (${fate.why})\n`);
-			if (fate.kind === "later") isDone = false;
-			rest.push(fate.kind === "later" ? file : {
-				...file,
-				state: "left"
-			});
-		}
-		return keepPlaygroundFiles(record, rest) && isDone;
-	} finally {
-		lock.release();
-	}
-}
-async function putOneAway(dw, record, file) {
-	return M(await fileNow(dw, file)).returnType().with("gone", () => ({ kind: "away" })).with("tracked", () => ({
-		kind: "theirs",
-		why: "git tracks it now"
-	})).with("unknown", () => ({
-		kind: "later",
-		why: "git could not say whether it tracks it"
-	})).with("other", () => ({
-		kind: "theirs",
-		why: "it is no plain file any more"
-	})).with("ready", () => moveAway(dw, record, file)).with("changed", () => file.state === "made" ? moveAway(dw, record, file) : {
-		kind: "theirs",
-		why: "it was changed since"
-	}).exhaustive();
-}
-function moveAway(dw, record, { path: from, digest, state }) {
-	const folder = path.join(record, "playground/away");
-	const place = (n) => path.join(folder, `${n}-${path.basename(from)}`);
-	let n = 1;
-	while (isThere(place(n))) n++;
-	const to = place(n);
-	if (!works(() => {
-		mkdirSync(folder, { recursive: true });
-		moveFile(from, to);
-	}) || !isFile(to) || isThere(from)) return {
-		kind: "later",
-		why: "it could not be moved"
-	};
-	if (state === "ready" && playgroundDigest(to) !== digest) {
-		if (!isThere(from)) works(() => moveFile(to, from));
-		return {
-			kind: "theirs",
-			why: `it was changed since${isThere(to) ? `; its copy is ${to}` : ""}`
-		};
-	}
-	dw.out(`playground: moved ${from} to ${to}\n`);
-	journalTo(dw, record, `🛝 Playground のファイルを記録へ移しました：${from} → playground/away/${path.basename(to)}`);
-	return { kind: "away" };
-}
-/** Moves a file, also to another volume. Throws, with the file where it was, when it cannot. */
-function moveFile(from, to) {
-	try {
-		renameSync(from, to);
-	} catch (error) {
-		if (errorCode(error) !== "EXDEV") throw error;
-		copyFileSync(from, to, constants.COPYFILE_EXCL);
-		rmSync(from);
 	}
 }
 // src/playground/command.ts
@@ -8018,110 +10626,6 @@ async function list(dw, record) {
 	const files = playgroundFiles(record);
 	if (!files) die(`dw playground: ${unreadableList(record)}`);
 	for (const file of files) dw.out(`${file.state === "ready" ? await fileNow(dw, file) : file.state}\t${file.path}\n`);
-}
-// src/record/init.ts
-/**
-* Makes a folder a Record: its pages/, its journal, and a README that says what it holds and how to perform the
-* walkthrough again. What is there already stays.
-*
-* Called by dw go and dw start for the walkthrough they start, and by dw record for the name it gives.
-*/
-function initRecord(dw, record) {
-	const name = path.basename(record);
-	const now = dw.now();
-	const began = `${dayOf(now)} ${hourMinute(now)}`;
-	mkdirSync(path.join(record, "pages"), { recursive: true });
-	const journal = path.join(record, "journal.md");
-	if (!isFile(journal)) writeFileSync(journal, `# 記録：${name}\n\n開始 ${began}\n`);
-	const readme = path.join(record, "README.md");
-	if (isFile(readme)) return;
-	writeFileSync(readme, `# ${name}
-
-desktop-walkthrough が記録したウォークスルーです（開始 ${began}）。
-
-| ファイル | 内容 |
-| --- | --- |
-| \`handout.html\` | 共有用：全ページを解説パネルと同じ見た目で 1 ファイルにまとめたもの（\`dw handout\` で作る） |
-| \`handbook.md\` | 解説パネルに出した全ページの Markdown を、読む順に 1 本につないだもの（原文のまま） |
-| \`pages/\` | 解説ページ 1 枚ずつの Markdown |
-| \`journal.md\` | 時系列の記録：章、操作の説明、実行したコマンドと結果、確認とその答え |
-
-## もう一度実演するには
-
-エージェントに「${record} のウォークスルーをもう一度実演して」と頼みます。
-エージェントは journal.md の順に同じ操作を行い、pages/ のページを同じ順に表示します。
-
-<!-- ここから下に、このウォークスルーに固有の前提・準備・片付けをエージェントが書き足す -->
-`);
-}
-// src/record/names.ts
-/**
-* Whether a text can be the name of a Record: one folder name with no leading dot and no control character, as a line
-* break would split every list of Records (issue 207). Called by dw go, dw start and dw record before they write.
-*/
-function isRecordName(name) {
-	return name !== "" && !name.startsWith(".") && !name.includes("/") && !/\p{Cc}/u.test(name);
-}
-/** A name for a message, with a `?` for each control character. */
-var printableName = (name) => name.replace(/\p{Cc}/gu, "?");
-/** A pages/ that cannot be listed hides whatever pages it holds (issue 207). */
-function hidesPages(record) {
-	const pages = path.join(record, "pages");
-	return isFolder(pages) && !works(() => accessSync(pages, constants.R_OK | constants.X_OK));
-}
-/**
-* Why the folder of that name cannot be given to a new walkthrough: it holds pages, and each new page would take the
-* place of its page of that number (issue 169). Undefined when it can.
-*
-* A page counts also when no list holds it, and when a `dw` left it set aside (the next save puts it back under its
-* number) or half cleared. dw go takes up a whole Record, its pages and journal.md, and refuses pages without a journal;
-* dw start under a name and dw record refuse any folder that holds pages. After dw end, the walkthrough's own Record is
-* named as such to dw record. Called by dw go before it builds, by dw start before the build and again under its locks,
-* and by dw record under its locks.
-*
-* @param verb - The word after `dw` in the message, when it is not the command: dw go starts through dw start.
-*/
-function folderTaken(dw, name, command, verb = command) {
-	const record = path.join(dw.paths.records, name);
-	const hasJournal = isFile(path.join(record, "journal.md"));
-	if (command === "go" && hasJournal) return void 0;
-	if (hidesPages(record)) return `dw ${verb}: ${record}/pages cannot be listed. Fix: check its permissions, or use another name.`;
-	if (!holdsAnyPage(dw, record)) return void 0;
-	const word = shellWord(name);
-	if (command === "record") {
-		const last = readWord(path.join(dw.paths.home, "last_record"));
-		return recordDir(dw) === void 0 && isSamePlace(record, last) ? `dw record: ${record} is the Record of the walkthrough that ended. Fix: run dw go ${word} to take it up, or choose another name (dw records lists the names in use).` : `dw record: ${record} holds the pages of another walkthrough. Fix: choose another name (dw records lists the names in use).`;
-	}
-	return hasJournal ? `dw ${verb}: ${record} is a Record with pages. Fix: run dw go ${word} to take it up, or use another name.` : `dw ${verb}: ${record} holds pages but no journal.md. Fix: put its journal.md back and run dw go ${word}, or use another name.`;
-}
-function holdsAnyPage(dw, record) {
-	if (recordPages(dw, record, { quiet: true }).length > 0 || oddEntry(record)) return true;
-	return pageNames(record).some((name) => /^\.[0-9][^]*\.(?:aside|clearing)\./.test(name));
-}
-/**
-* Says where `dw` keeps a page that the Record could not take, as long as no page of the Record holds its text: dw end may
-* have asked for this very dw record to save it, before a dw go kept it aside (issue 214).
-*
-* Nothing is refused for it, as it is safe there. Called by dw record for the name it was given, refused or not.
-*/
-function sayKeptPages(dw, record) {
-	for (const mark of keptMarks(path.join(dw.paths.explain, "cleared"))) {
-		const of = firstLine$1(mark);
-		if (of === "" || of !== record && !isSamePlace(of, record)) continue;
-		const kept = mark.slice(0, -7);
-		if (recordPages(dw, record, { quiet: true }).some(({ file }) => sameBytes(kept, file))) continue;
-		dw.err(`dw record: a page shown for ${record} is not in it: dw kept it in ${kept}. ${keptPageBack(kept, record)}\n`);
-	}
-}
-/** The names in a folder, in order; none when it cannot be listed. */
-function namesIn(folder) {
-	let names = [];
-	works(() => names = readdirSync(folder));
-	return names.toSorted();
-}
-/** The files beside the kept pages that name their Records. */
-function keptMarks(cleared) {
-	return namesIn(cleared).filter((folder) => folder.startsWith("pages-")).flatMap((folder) => namesIn(path.join(cleared, folder)).map((name) => path.join(cleared, folder, name))).filter((file) => /^[0-9][^]*\.md\.record$/.test(path.basename(file)));
 }
 // src/record/command.ts
 /**
@@ -8268,63 +10772,6 @@ function records(dw) {
 		dw.out(`${name}\t${recordPages(dw, record).length} pages\t${record}\n`);
 	}
 	return 0;
-}
-// src/rules/list.ts
-/** The file that lists the rule files. */
-function rulesFile(dw) {
-	return path.join(dw.paths.plugin, "scripts/rules");
-}
-/** The rule files in the order hooks/rules.ts hands them to the agent. */
-function rulesList(dw) {
-	const files = [];
-	for (const line of (readText(rulesFile(dw)) ?? "").split("\n")) {
-		const [name, file] = line.split("#", 1)[0].trim().split(/[ \t]+/);
-		if (!name || !file) continue;
-		files.push({
-			name,
-			file: placeOf(dw, file)
-		});
-	}
-	return files;
-}
-function placeOf(dw, file) {
-	if (file.startsWith("~/")) return path.join(dw.env["HOME"] ?? "", file.slice(2));
-	return path.isAbsolute(file) ? file : path.join(dw.paths.plugin, file);
-}
-/** The last hand-over, undefined when no Bridge has recorded one. */
-function lastHandOver(dw) {
-	const value = readJson(path.join(dw.paths.bridge, "rules.json"));
-	if (typeof value !== "object" || value === null) return void 0;
-	const { session, state, at, why, files, missing, root } = value;
-	if (typeof session !== "string" || session === "") return void 0;
-	return {
-		session,
-		state: typeof state === "string" ? state : "?",
-		at: typeof at === "number" ? at : 0,
-		why: typeof why === "string" ? why : "?",
-		files: Array.isArray(files) ? files.length : 0,
-		missing: Array.isArray(missing) ? missing.map(String) : [],
-		root
-	};
-}
-/**
-* The line of dw start about the rules: who gives them to the agent, and when.
-*
-* Rules that the folder of another version than the Bridge's handed over do not count: the Bridge hands its own over
-* (issue 223). This `dw`'s folder says nothing, as the agent can still call an older version's after /reload-plugins.
-*
-* @param connected - A Bridge of this session answers.
-*/
-function rulesLine(dw, connected, session) {
-	if (!isFile(rulesFile(dw))) return `rules:    the list of rule files is missing (${rulesFile(dw)}): dw doctor`;
-	const list = rulesList(dw);
-	const names = list.map((rule) => rule.name).join(", ");
-	if (!connected) return `rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: ${names}`;
-	const state = readJson(path.join(dw.paths.bridge, "state.json"));
-	if (state?.rules !== true) return `rules:    this session's bridge was loaded before the plugin handed the rules over, so nothing hands them to you: ask the user to run /reload-plugins and run dw go again, or run 'dw rules <name>' for each of: ${names}`;
-	const last = lastHandOver(dw);
-	if (last !== void 0 && session !== "" && last.session === session && last.state === "in force" && (last.root ?? null) === (state.root ?? null)) return `rules:    in your conversation since ${hourMinute(last.at)} (${list.length} files): the plugin handed them to you`;
-	return `rules:    the plugin hands them to you with its next message (${list.length} files): start nothing that acts in this call`;
 }
 // src/rules/command.ts
 /**
@@ -8611,290 +11058,6 @@ function copyKept(from, to) {
 	copyFileSync(from, to, constants.COPYFILE_FICLONE);
 	const { atime, mtime } = statSync(from);
 	utimesSync(to, atime, mtime);
-}
-// src/term/terminal.ts
-/** Types into a window by its id: no focus, no clipboard and no input method takes part. */
-var SEND = `on run argv
-  tell application "Terminal" to do script ((ASCII character 21) & (item 2 of argv)) in window id ((item 1 of argv) as integer)
-end run
-`;
-/** The walkthrough's terminal of that name, whether or not its window is there. */
-function terminalNamed(dw, name) {
-	const folder = path.join(dw.paths.home, "term", name);
-	return {
-		name,
-		folder,
-		window: readBody(path.join(folder, "window"))
-	};
-}
-/** Whether a command runs in it: its shell then has a child process. */
-async function isBusy(dw, { folder }) {
-	const shell = readBody(path.join(folder, "shell_pid"));
-	if (shell === "") return false;
-	return (await dw.run(dw.tools.PGREP_BIN, ["-P", shell], {
-		stdout: "ignore",
-		stderr: "ignore"
-	})).status === 0;
-}
-/**
-* Whether its window is still open. Asked only of a Terminal that runs: the question itself would start the app.
-*
-* `-a`: macOS's pgrep leaves out its own ancestors, and the agent itself runs inside Terminal.
-*/
-async function isOpen(dw, { window }) {
-	if ((await dw.run(dw.tools.PGREP_BIN, ["-axq", "Terminal"], {
-		stdout: "ignore",
-		stderr: "ignore"
-	})).status !== 0) return false;
-	return await tell(dw, `return id of window id ${window}`) !== void 0;
-}
-/** Ends the command for a terminal that was never opened, or whose window the user has closed. */
-async function requireOpen(dw, terminal) {
-	requireRecord(terminal);
-	if (await isOpen(dw, terminal)) return;
-	die(`walkthrough terminal '${terminal.name}' (w-${terminal.window}) no longer exists (closed?): run dw term open again`);
-}
-/** Ends the command for a terminal that was never opened. */
-function requireRecord({ name, window }) {
-	if (window === "") die(`no walkthrough terminal '${name}': run dw term open first`);
-}
-/** The lines on its screen and above it that are not blank. */
-async function linesOf(dw, { window }) {
-	return (await tell(dw, `return history of (first tab of window id ${window})`) ?? "").split("\n").filter((line) => line.trim() !== "");
-}
-/** Asks Terminal one thing. Undefined when it answers with an error. */
-async function tell(dw, request) {
-	const script = `tell application "Terminal" to ${request}`;
-	const { status, stdout } = await dw.run("osascript", ["-e", script], { stderr: "ignore" });
-	return status === 0 ? stdout.replace(/\n+$/, "") : void 0;
-}
-/**
-* Types a line and Return into the terminal. False when its window cannot be reached.
-*
-* Control-U goes first: what already stands on the prompt line, which the user may have typed, never merges with it.
-*/
-async function send(dw, { window }, line) {
-	return (await dw.run("osascript", [
-		"-",
-		window,
-		line
-	], {
-		input: SEND,
-		stdout: "ignore"
-	})).status === 0;
-}
-// src/term/command.ts
-/** The shells a terminal can have. */
-var SHELL = /(?:^|[-/])(?:fish|zsh|bash|sh)$/;
-/**
-* `dw term open|run|check|text|close [-n NAME] …`: a window of the Terminal for the walkthrough, whose commands never hold
-* the session up.
-*/
-async function term(dw, args) {
-	const { sub, name, rest } = termArguments(args);
-	const terminal = terminalNamed(dw, name);
-	switch (sub) {
-		case "open": return open(dw, terminal, rest[0] || dw.env["PWD"] || process.cwd());
-		case "run": return runLine(dw, terminal, rest.join(" "));
-		case "check": return check(dw, terminal, rest);
-		case "close": return close(dw, terminal, "asked");
-		case "text": {
-			await requireOpen(dw, terminal);
-			const lines = await linesOf(dw, terminal);
-			dw.out(lastLines(lines, count(rest[0], 20)));
-			return 0;
-		}
-		default: return die("usage: dw term open|run|check|text|close [-n NAME] ...");
-	}
-}
-function termArguments([sub = "", ...rest]) {
-	if (rest[0] !== "-n") return {
-		sub,
-		name: "main",
-		rest
-	};
-	return {
-		sub,
-		name: rest[1] || die("-n needs a name"),
-		rest: rest.slice(2)
-	};
-}
-var count = (text, standard) => {
-	if (!text) return standard;
-	return /^[0-9]+$/.test(text) ? Number(text) : die("usage: dw term check [-n NAME] [SECONDS] [LINES] | dw term text [-n NAME] [LINES]");
-};
-var lastLines = (lines, most) => (most === 0 ? [] : lines.slice(-most)).map((line) => `${line}\n`).join("");
-/**
-* Opens a window, has its shell write the exit status of every command into a file, and goes to the folder.
-*
-* The status is read from the shell itself, instead of being guessed from a prompt's theme.
-*/
-async function open(dw, { name, folder }, start) {
-	await gate(dw);
-	mkdirSync(folder, { recursive: true });
-	yieldToUser(dw);
-	const opened = await dw.run("osascript", ["-e", "tell application \"Terminal\" to do script \"\""], { stderr: "pipe" });
-	const said = `${opened.stdout}${opened.stderr}`.trimEnd();
-	if (opened.status !== 0) die(`cannot drive Terminal.app (grant Automation permission): ${said}`);
-	const [, window] = /window id ([0-9]+)/.exec(said) ?? [];
-	if (window === void 0) die(`unexpected answer from Terminal: ${said}`);
-	writeFileSync(path.join(folder, "window"), `${window}\n`);
-	await dw.sleep(1200);
-	yieldToUser(dw);
-	const tty = await tell(dw, `return tty of (first tab of window id ${window})`) ?? "";
-	const pid = await shellOn(dw, tty.replace(/^\/dev\//, ""));
-	if (pid === void 0) die(`no shell found on ${tty}`);
-	writeFileSync(path.join(folder, "shell_pid"), `${pid}\n`);
-	const shell = path.basename((await processField(dw, "comm", pid)).replace(/^-/, ""));
-	const hook = statusHook(shell, path.join(folder, "status"));
-	yieldToUser(dw);
-	const line = [
-		`cd ${quoted(start)}`,
-		...hook === "" ? [] : [hook],
-		"clear"
-	].join("; ");
-	await send(dw, {
-		name,
-		folder,
-		window
-	}, line);
-	await dw.sleep(800);
-	await fitWindow(dw, `w-${window}`);
-	const installed = hook === "" ? "" : " (exit-status hook installed)";
-	dw.out(`terminal[${name}]: w-${window} ${tty} shell=${shell} pid=${pid}${installed}\n`);
-	if (hook === "") dw.out(`note: unknown shell '${shell}': term check can report finished/running but not the exit status\n`);
-	return 0;
-}
-/** The first shell that runs on a tty. */
-async function shellOn(dw, tty) {
-	const { stdout } = await dw.run("ps", [
-		"-t",
-		tty,
-		"-o",
-		"pid=,comm="
-	]);
-	for (const line of stdout.split("\n")) {
-		const [pid, command = ""] = line.trim().split(/\s+/);
-		if (pid && SHELL.test(command)) return pid;
-	}
-}
-/** The line that has a shell write each command's exit status into a file; '' for a shell `dw` does not know. */
-function statusHook(shell, file) {
-	return {
-		fish: `function __dw_status --on-event fish_postexec; echo $status > ${file}; end`,
-		zsh: `__dw_status() { echo $? > ${file} }; precmd_functions=(__dw_status $precmd_functions)`,
-		bash: `PROMPT_COMMAND='echo $? > ${file};'"\${PROMPT_COMMAND:-}"`
-	}[shell] ?? "";
-}
-/** A path as one word of fish, zsh and bash. */
-var quoted = (text) => text.replace(/[^\p{L}\p{M}\p{N}_./:=@%+~-]/gu, "\\$&").replace(/^~/, "\\~");
-/** Starts a command and gives back at once. */
-async function runLine(dw, terminal, line) {
-	if (line === "") die("usage: dw term run [-n NAME] \"<command>\"");
-	await gate(dw);
-	await requireOpen(dw, terminal);
-	if (await isBusy(dw, terminal)) die(`terminal '${terminal.name}' is busy with a running command: dw term check`);
-	await fitWindow(dw, `w-${terminal.window}`);
-	yieldToUser(dw);
-	markAction(dw);
-	remove(path.join(terminal.folder, "status"), path.join(terminal.folder, "journaled"));
-	writeFileSync(path.join(terminal.folder, "last_cmd"), line);
-	if (!await send(dw, terminal, line)) die(`could not reach Terminal window ${terminal.window}`);
-	journal(dw, `\`$ ${line}\``);
-	dw.out(`started: ${line}\n`);
-	return 0;
-}
-/**
-* Says how the last command stands: OK (0), FAILED (1), RUNNING (2), or finished without a status (3).
-*
-* It looks for the seconds it was given alone, twice a second: a long command is checked again later.
-*/
-async function check(dw, terminal, [wait, most]) {
-	const looks = count(wait, 8) * 2;
-	const tail = count(most, 12);
-	await requireOpen(dw, terminal);
-	const line = readBody(path.join(terminal.folder, "last_cmd"));
-	const file = path.join(terminal.folder, "status");
-	for (let look = 0; look < looks; look++) {
-		if (!await isBusy(dw, terminal) && isFile(file)) break;
-		await dw.sleep(500);
-	}
-	const found = outputOf(line, await linesOf(dw, terminal));
-	const lines = found.length === 0 ? [""] : found;
-	if (await isBusy(dw, terminal)) {
-		dw.out(`${lastLines(lines, 5)}⏳ RUNNING: ${line}\n`);
-		return 2;
-	}
-	dw.out(lastLines(lines, tail));
-	if (!isFile(file)) {
-		dw.out("❓ finished, but no exit status was recorded: read the output above\n");
-		return 3;
-	}
-	const status = readBody(file).replace(/[^0-9]/g, "");
-	const journaled = path.join(terminal.folder, "journaled");
-	if (!isFile(journaled)) {
-		touch(journaled);
-		journal(dw, status === "0" ? "  → OK (exit 0)" : `  → FAILED (exit ${status})`);
-	}
-	if (status === "0") {
-		dw.out(`✅ OK (exit 0): ${line}\n`);
-		return 0;
-	}
-	dw.out(`❌ FAILED (exit ${status}): ${line}\n`);
-	return 1;
-}
-/** The lines from the last one that shows the command; all of them when no command was sent. */
-function outputOf(command, lines) {
-	if (command === "") return [...lines];
-	const [first] = command.split("\n").filter((line) => line.trim() !== "");
-	const at = lines.findLastIndex((line) => line.includes(first ?? command));
-	return at === -1 ? [] : lines.slice(at);
-}
-/**
-* Closes the terminal's window and forgets it. One that the user has closed already is only forgotten: its record would
-* answer every later dw clear with "no longer exists".
-*
-* @param why - `clearing` for dw clear, which closes nothing without a demonstration.
-*/
-async function close(dw, terminal, why) {
-	const { name, folder, window } = terminal;
-	const inDemonstration = dw.call.demonstration !== "";
-	if (why === "asked" || inDemonstration) await gate(dw);
-	requireRecord(terminal);
-	const forget = () => rmSync(folder, {
-		recursive: true,
-		force: true
-	});
-	if (!await isOpen(dw, terminal)) {
-		forget();
-		dw.out(`terminal '${name}' was already closed: its record is removed\n`);
-		return 0;
-	}
-	if (await isBusy(dw, terminal)) die(`terminal '${name}' is still running a command`);
-	if (why === "clearing" && !inDemonstration) {
-		dw.out(`terminal '${name}' stays open. You can close it in Terminal.\n`);
-		return 0;
-	}
-	if (!inDemonstration) die(`outside a demonstration. First run ${ACT_FORM}`);
-	yieldToUser(dw);
-	await tell(dw, `close window id ${window}`);
-	forget();
-	dw.out(`closed terminal '${name}'\n`);
-	return 0;
-}
-/**
-* What `dw term` does with the demonstration: a check hands the Mac back, a text is only read.
-*
-* A window that the user has closed is forgotten without a demonstration (issue 93). Called by the dispatcher.
-*/
-async function termDemonstration(dw, args) {
-	const [sub] = args;
-	if (sub === "open" || sub === "run") return "acts";
-	if (sub === "check") return "ends";
-	if (sub !== "close") return "none";
-	stopGate(dw);
-	const terminal = terminalNamed(dw, termArguments(args).name);
-	return terminal.window !== "" && !await isOpen(dw, terminal) ? "none" : "acts";
 }
 // src/timing/measure.ts
 var NOTHING = {
@@ -9259,159 +11422,6 @@ function commandAt(args) {
 	}
 	return at;
 }
-// src/windows/shot.ts
-/** The longer side of a picture, in pixels: more is lost on the agent. */
-var LONGEST_SIDE = 1300;
-/**
-* The window as it is on screen now; undefined when it is not, or when agent-desktop leaves out anything about it.
-*
-* The capture and the click compare what this gives. A missing origin is no zero: a click would go elsewhere.
-*
-* @param which - `focused` takes an app's name too, and only its window that has the focus.
-*/
-async function shownWindow(dw, target, which = "named") {
-	for (const { id, app, pid, visible, focused, frame } of await listWindows(dw) ?? []) {
-		if (!(which === "focused" ? focused === true && (id === target || app === target) : id === target) || visible !== true || focused === void 0 || !isWindowId(id)) continue;
-		if (pid === void 0 || !Number.isInteger(pid) || pid <= 0) continue;
-		if (frame && frame.width > 0 && frame.height > 0) return {
-			id,
-			pid,
-			bounds: frame,
-			focused
-		};
-	}
-}
-/** Whether nothing about a window changed between two looks. */
-function isSameWindow(one, other) {
-	return other !== void 0 && one.id === other.id && one.pid === other.pid && one.focused === other.focused && one.bounds.x === other.bounds.x && one.bounds.y === other.bounds.y && isSameSize(one.bounds, other.bounds);
-}
-var isSameSize = (one, other) => one.width === other.width && one.height === other.height;
-/**
-* `dw shot <w-ID>`: prints the path of a picture of the window without its shadow, at most 1300 pixels long.
-*
-* What the window was is kept beside it in a .json, which dw click-xy --shot measures on. The pictures are the user's
-* alone, stay while the walkthrough runs and go with it (`clearShots`), so none is taken outside one (issue 262).
-*/
-async function shot(dw, args) {
-	const [id = ""] = args;
-	if (!isWindowId(id) || args.length !== 1) die("usage: dw shot <w-ID>");
-	stopGate(dw);
-	const window = await shownWindow(dw, id);
-	if (!window) die(`${id} is not on screen`);
-	const generation = bridgeWord(dw, "watch.gen");
-	if (generation === "") die(`no walkthrough runs: nobody would take the picture of ${id} away again`);
-	const shots = path.join(dw.paths.home, "shots");
-	let folder = "";
-	if (!works(() => {
-		mkdirSync(shots, {
-			recursive: true,
-			mode: 448
-		});
-		folder = mkdtempSync(`${shots}/`);
-	})) die("cannot make the shot folder");
-	const png = path.join(folder, "window.png");
-	const keep = dw.onExit(() => {
-		works(() => remove(png, `${png}.json`));
-		works(() => rmdirSync(folder));
-		works(() => rmdirSync(shots));
-	});
-	if ((await dw.run("screencapture", [
-		"-x",
-		"-o",
-		"-l",
-		id.slice(2),
-		png
-	], { stdout: "inherit" })).status !== 0 || fileSize(png) === 0) die(`could not capture ${id}`);
-	works(() => chmodSync(png, 384));
-	if (!isSameWindow(window, await shownWindow(dw, id))) die(`${id} changed during capture: take another shot`);
-	let size = pictureSize(png);
-	if (!size) die(`cannot read ${png}`);
-	if (Math.max(size.width, size.height) > LONGEST_SIDE) {
-		const { status } = await dw.run("sips", [
-			"-Z",
-			String(LONGEST_SIDE),
-			png
-		], { stdout: "ignore" });
-		if (status !== 0) die(`cannot scale ${png}`);
-		size = pictureSize(png);
-		if (!size) die("cannot read the resized shot");
-	}
-	const { x, y, width, height } = window.bounds;
-	const kept = {
-		bounds: {
-			height,
-			width,
-			x,
-			y
-		},
-		id: window.id,
-		is_focused: window.focused,
-		pid: window.pid,
-		pixels: [size.width, size.height]
-	};
-	if (!works(() => writeFileSync(`${png}.json`, `${JSON.stringify(kept)}\n`, { mode: 384 }))) die("cannot save the shot dimensions");
-	if (bridgeWord(dw, "watch.gen") !== generation) die("the walkthrough ended meanwhile: no picture is kept");
-	keep();
-	dw.out(`${png}\n`);
-	return 0;
-}
-/** The pixels of a PNG, out of its header; undefined when the file is none. */
-function pictureSize(file) {
-	const found = readPlain(file);
-	if (found.kind !== "read") return void 0;
-	const { bytes } = found;
-	if (bytes.length < 24 || bytes.toString("latin1", 1, 4) !== "PNG" || bytes.toString("latin1", 12, 16) !== "IHDR") return void 0;
-	const size = {
-		width: bytes.readUInt32BE(16),
-		height: bytes.readUInt32BE(20)
-	};
-	return size.width > 0 && size.height > 0 ? size : void 0;
-}
-/**
-* Finds the point of the screen that a pixel of a shot shows now, wherever the window has moved since.
-*
-* Only while the window has the focus, its process and its size are the same, and the picture is as dw shot left it.
-* Ends the command otherwise. Called by dw click-xy --shot, before and after the look at the element there.
-*/
-async function shotPoint(dw, png, target, pixel) {
-	if (!isFile(png) || !isFile(`${png}.json`)) die("use the PNG from dw shot (keep its .json beside it)");
-	const size = pictureSize(png);
-	if (!size) die(`cannot read ${png}`);
-	const window = await shownWindow(dw, target);
-	if (!window) {
-		yieldToUser(dw);
-		die(`${target} is not on screen`);
-	}
-	const taken = keptShot(readJson(`${png}.json`));
-	if (!(taken !== void 0 && taken.id === window.id && taken.pid === window.pid && window.focused && isSameSize(taken.bounds, window.bounds) && isSameSize(taken.pixels, size) && pixel.x >= 0 && pixel.x < size.width && pixel.y >= 0 && pixel.y < size.height)) {
-		yieldToUser(dw);
-		die(`refused: point outside the shot, or image, focus or window changed. Run dw shot ${target} again`);
-	}
-	const { bounds } = window;
-	return {
-		window,
-		x: Math.floor(bounds.x + pixel.x * bounds.width / size.width),
-		y: Math.floor(bounds.y + pixel.y * bounds.height / size.height)
-	};
-}
-/** What dw shot kept beside a picture; undefined when anything of it is missing. */
-function keptShot(value) {
-	if (typeof value !== "object" || value === null) return void 0;
-	const { id, pid, bounds, pixels } = value;
-	const frame = frameOf(bounds);
-	const [width, height] = Array.isArray(pixels) ? pixels : [];
-	if (typeof id !== "string" || typeof pid !== "number" || !frame) return void 0;
-	if (typeof width !== "number" || typeof height !== "number") return void 0;
-	return {
-		id,
-		pid,
-		bounds: frame,
-		pixels: {
-			width,
-			height
-		}
-	};
-}
 // src/windows/click.ts
 var USAGE$1 = "usage: dw click-xy [--shot <file>] X,Y --in <window> [--expect <name>]";
 /**
@@ -9554,139 +11564,6 @@ async function clickAt(dw, { x, y }) {
 	if (status !== 0) return status;
 	return ok === true ? 0 : 1;
 }
-// src/windows/stage.ts
-/** The strip under the app's window that a Status bar out of Default Layout takes. */
-var BAR_STRIP = 68;
-/**
-* Arranges the screen for a walkthrough that explains as it goes: the app's window on the left, the Explainer on the
-* right, and nothing over anything.
-*
-* Out of Default Layout the Status bar goes into a strip under the app. In Default Layout on the primary display the two
-* start under it and reach down to the Dock, and it stays where it is (issue 14); in Default Layout on another display it
-* stays there (issue 22). The HUD moves the Explainer at its next look at place.json. Called by dw stage, and by dw act
-* with the Explainer on the right.
-*
-* @param percent - The Explainer's width in percent of the screen.
-*/
-async function placeStage(dw, window, percent) {
-	const { width, height } = await primaryDisplay(dw);
-	const room = layoutRoom(dw, height);
-	const top = topOf(room);
-	const elsewhere = room === void 0 && layoutIsOnOtherDisplay(dw);
-	const keepsBar = room !== void 0 || elsewhere;
-	const strip = keepsBar ? 0 : BAR_STRIP;
-	const dock = room?.bottom === void 0 ? await dockRoom(dw) : height - room.bottom;
-	const explainerWidth = Math.floor(width * percent / 100);
-	const appWidth = width - explainerWidth;
-	yieldToUser(dw);
-	markAction(dw);
-	const app = {
-		x: 0,
-		y: top,
-		width: appWidth,
-		height: height - top - strip - dock
-	};
-	await placeWindow(dw, window, app, room);
-	yieldToUser(dw);
-	const explainer = {
-		x: appWidth,
-		y: top,
-		width: explainerWidth,
-		height: height - top - dock
-	};
-	const request = {
-		...keepsBar ? {} : { bar: [
-			6,
-			dock + 4,
-			appWidth - 12
-		] },
-		explain: [
-			explainer.x,
-			dock,
-			explainer.width,
-			explainer.height
-		]
-	};
-	const file = path.join(dw.paths.home, "place.json");
-	const part = `${file}.part`;
-	if (!works(() => writeFileSync(part, `${JSON.stringify(request, null, 2)}\n`))) die("cannot prepare the Explainer placement");
-	if (isMeasured(room) && !sameRoom(layoutRoom(dw), room)) {
-		works(() => remove(part));
-		die(`Default Layout changed while placing ${window}`);
-	}
-	if (!works(() => renameSync(part, file))) die("cannot publish the Explainer placement");
-	return {
-		app,
-		explainer,
-		bar: elsewhere ? "status bar on another display" : `status bar under the ${room === void 0 ? "app" : "menu bar"}`
-	};
-}
-/**
-* The room, in points, that a Dock which stays on screen at the bottom takes: its tiles and 20 points. 0 for a Dock that
-* hides itself or stands at a side.
-*
-* Called where the HUD has not measured the Dock: by `placeStage` and by dw debug layout.
-*/
-async function dockRoom(dw) {
-	const setting = async (name) => {
-		const { status, stdout } = await dw.run("defaults", [
-			"read",
-			"com.apple.dock",
-			name
-		], { stderr: "ignore" });
-		return status === 0 ? stdout.trim() : void 0;
-	};
-	if (await setting("autohide") === "1") return 0;
-	if ((await setting("orientation") ?? "bottom") !== "bottom") return 0;
-	const tiles = await setting("tilesize") ?? "";
-	return (/^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/.test(tiles) ? Math.round(Number(tiles)) : 64) + 20;
-}
-// src/windows/command.ts
-/** `dw windows [App]`: one line for each window, its id first. Prints nothing when agent-desktop gives no list. */
-async function windows(dw, [app = ""]) {
-	for (const one of await listWindows(dw) ?? []) {
-		if (app !== "" && one.app !== app) continue;
-		const focus = one.focused ? "FOCUSED" : "-";
-		const place = one.visible ? "visible" : "other-desktop/hidden";
-		dw.out(`${[
-			one.id,
-			one.app,
-			focus,
-			place,
-			[...one.title].slice(0, 70).join("")
-		].join("	")}\n`);
-	}
-	return 0;
-}
-/** `dw front <w-ID|App> [App]`: gives a window or an app the focus and fits it under the Status bar. */
-async function front(dw, [target = "", app = ""]) {
-	if (target === "") die("usage: dw front <w-ID|App> [App]");
-	await gate(dw);
-	markAction(dw);
-	await bringToFront(dw, target, app);
-	const focused = await focusedBrief(dw);
-	yieldToUser(dw);
-	await fitWindow(dw, target, "focused");
-	dw.out(`front: ${focused}\n`);
-	return 0;
-}
-/** `dw layout <left w-ID> <right w-ID>`: two windows side by side. */
-async function layout(dw, [left = "", right = ""]) {
-	if (left === "" || right === "") die("usage: dw layout <left w-ID> <right w-ID>");
-	await gate(dw);
-	const width = await tileWindows(dw, [left, right]);
-	dw.out(`layout: ${left} | ${right} (${width}pt each)\n`);
-	return 0;
-}
-/** `dw stage <w-ID> [PERCENT]`: the app's window on the left, the Explainer on the right. */
-async function stage(dw, [window = "", asked = ""]) {
-	const percent = asked || "42";
-	if (window === "" || !/^[0-9]+$/.test(percent)) die("usage: dw stage <w-ID> [explainer width in percent of the screen, default 42]");
-	await gate(dw);
-	const { app, explainer, bar } = await placeStage(dw, window, Number(percent));
-	dw.out(`stage: ${window} ${app.width}pt wide on the left | explainer ${explainer.width}pt on the right | ${bar}\n`);
-	return 0;
-}
 // src/windows/focusChat.ts
 /** Terminal's script: selects the tab of a tty, brings its window to the front and gives the window's id, else ''. */
 var SELECT_TAB = `on run argv
@@ -9811,12 +11688,19 @@ function part(value, name) {
 }
 // src/commands.ts
 var reads = () => "reads";
+var ends = () => "ends";
 var acts = () => "acts";
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 var COMMANDS = {
 	ad: {
 		run: ad,
 		demonstration: adDemonstration
+	},
+	build: { run: build },
+	clear: {
+		run: clear,
+		access: ends,
+		demonstration: clearNeeds
 	},
 	"click-xy": {
 		run: clickXy,
@@ -9831,9 +11715,18 @@ var COMMANDS = {
 		access: ([verb]) => verb === "progress" ? "reads" : "changes",
 		demonstration: (dw, [verb]) => verb === "show" && isFile(path.join(dw.paths.bridge, "demonstration")) ? "acts" : "none"
 	},
+	doctor: {
+		run: doctor,
+		access: reads
+	},
 	effort: {
 		run: effort,
 		access: (args) => args.length === 0 ? "reads" : "changes"
+	},
+	end: {
+		run: end,
+		access: ends,
+		demonstration: endNeeds
 	},
 	"focus-chat": {
 		run: focusChat,
@@ -9847,6 +11740,7 @@ var COMMANDS = {
 		run: explain,
 		access: (args) => args.length === 1 && args[0] === "--progress" ? "reads" : "changes"
 	},
+	go: { run: go },
 	gate: {
 		run: gateCommand,
 		demonstration: () => "ends"
@@ -9874,6 +11768,7 @@ var COMMANDS = {
 		run: records,
 		access: reads
 	},
+	resume: { run: resume },
 	rules: {
 		run: rules,
 		access: reads
@@ -9890,6 +11785,7 @@ var COMMANDS = {
 		run: stage,
 		demonstration: acts
 	},
+	start: { run: start },
 	step: { run: step },
 	term: {
 		run: term,
@@ -9916,116 +11812,6 @@ async function keycastCommand(dw, [combo = ""]) {
 	if (!await ensureHud(dw)) return 3;
 	markAction(dw);
 	return keycast(dw, combo) ? 0 : 1;
-}
-// src/session/notices.ts
-/** dw go's checks have written their report by then, or something ended them. */
-var REPORT_DUE_S = 30;
-/**
-* Says, once and in the session that ran dw go, what its background work found or left undone.
-*
-* Three files of dw go wait for it: go-notice (warnings), go-checks (no report came), go-rules (nobody answered for the
-* Bridge). Each is read where it is first, so a command of another session leaves it alone, then taken by rename, so two
-* commands never say it twice (issues 171, 174, 193, 194, 210). Called by the dispatcher before every command that does
-* not start a walkthrough.
-*
-* @param command - dw end and dw clear end the walkthrough: no rule is left to hand over then, and the look for the
-*   Bridge would hold them up for 2 s.
-*/
-async function goNotice(dw, command) {
-	warnings(dw);
-	reportOverdue(dw);
-	if (command !== "end" && command !== "clear") await rulesOverdue(dw);
-}
-var generationNow = (dw) => firstLine$1(path.join(dw.paths.bridge, "watch.gen"));
-function warnings(dw) {
-	const file = path.join(dw.paths.home, "go-notice");
-	if (!isFile(file)) return;
-	const isMine = (text) => {
-		const { generation, session } = addressed(text, 2);
-		return session === dw.session || generation === "" || generation !== generationNow(dw);
-	};
-	if (!isMine(readText(file) ?? "")) return;
-	const taken = take(dw, file);
-	if (taken === void 0) return;
-	const { generation, session } = addressed(taken.text, 2);
-	if (generation !== "" && generation === generationNow(dw)) {
-		if (session === dw.session) {
-			for (const warning of taken.text.split("\n").slice(1)) if (warning !== "") dw.err(`⚠ from dw go: ${warning}. Fix: run dw doctor.\n`);
-		} else taken.putBack();
-	}
-	taken.drop();
-}
-function reportOverdue(dw) {
-	const { home } = dw.paths;
-	const file = path.join(home, "go-checks");
-	if (!isFile(file)) return;
-	const reported = () => isFile(path.join(home, "go-report"));
-	const isDue = (began) => /^[0-9]+$/.test(began) && Math.floor(dw.now() / 1e3) - Number(began) < REPORT_DUE_S;
-	const seen = addressed(readText(file) ?? "", 3);
-	if (seen.generation !== "" && seen.generation === generationNow(dw)) {
-		if (reported() || seen.session !== dw.session || isDue(seen.began)) return;
-	}
-	const taken = take(dw, file);
-	if (taken === void 0) return;
-	const { generation, began, session } = addressed(taken.text, 3);
-	if (generation !== "" && generation === generationNow(dw) && !reported() && /^[0-9]+$/.test(began)) {
-		if (isDue(began) || session !== dw.session) taken.putBack();
-		else dw.err("⚠ from dw go: the doctor, windows and IDE checks wrote no report within 30 s. Fix: run dw doctor.\n");
-	}
-	taken.drop();
-}
-async function rulesOverdue(dw) {
-	const file = path.join(dw.paths.home, "go-rules");
-	if (!isFile(file)) return;
-	const taken = take(dw, file);
-	if (taken === void 0) return;
-	const { generation, session } = addressed(taken.text, 2);
-	const current = generation !== "" && generation === generationNow(dw) && session !== "";
-	if (current && session !== dw.session) taken.putBack();
-	taken.drop();
-	if (!current || session !== dw.session) return;
-	const answer = await waitForBridge(dw, session);
-	if (generation !== generationNow(dw) || answer === "rules") return;
-	dw.err(`⚠ from dw go: ${rulesLine(dw, answer !== void 0, session).replace(/^rules: {4}/, "")}\n`);
-}
-function addressed(text, parts) {
-	const words = text.split("\n", 1)[0].trim().split(/[ \t]+/);
-	const [generation = "", began = ""] = words;
-	return parts === 2 ? {
-		generation,
-		began: "",
-		session: words.slice(1).join(" ")
-	} : {
-		generation,
-		began,
-		session: words.slice(2).join(" ")
-	};
-}
-/** Takes a file by rename: exactly one command gets it. `putBack` leaves a newer file of that name in place. */
-function take(dw, file) {
-	const claimed = path.join(dw.paths.home, `.${path.basename(file)}.${process.pid}`);
-	if (!works(() => renameSync(file, claimed))) return void 0;
-	return {
-		text: readText(claimed) ?? "",
-		putBack: () => void works(() => linkSync(claimed, file)),
-		drop: () => void works(() => remove(claimed))
-	};
-}
-/**
-* Whether the Bridge of a session answers within 2 s: `rules` when it also hands the rules over, undefined for no answer.
-*
-* The Bridge writes bridge/state.json on its 600 ms tick once the HUD's heartbeat is there. Called by dw go when nothing
-* names the session yet, and by the look for go-rules (issue 174).
-*/
-async function waitForBridge(dw, session) {
-	const file = path.join(dw.paths.bridge, "state.json");
-	const end = dw.now() + 2e3;
-	while (true) {
-		const state = readJson(file);
-		if (typeof state === "object" && state !== null && "sessionId" in state && state.sessionId === session) return "rules" in state && state.rules === true ? "rules" : "connected";
-		if (dw.now() >= end) return void 0;
-		await dw.sleep(50);
-	}
 }
 // src/usage.ts
 /**
@@ -10353,15 +12139,20 @@ function run(program, args, options = {}, onExit) {
 			withDescendants(found);
 			signalAll(found, name);
 		};
+		const announceEnd = () => {
+			if (child.pid !== void 0) options.beforeEnd?.(child.pid);
+		};
 		const end = (why) => {
 			if (ended) return;
 			ended = why;
+			announceEnd();
 			signal("SIGTERM");
 			kill = setTimeout(() => signal("SIGKILL"), KILL_AFTER_MS);
 		};
 		const limit = options.limitMs === void 0 ? void 0 : setTimeout(() => end("limit"), options.limitMs);
 		const look = options.stopWhen === void 0 ? void 0 : setInterval(() => options.stopWhen?.() && end("stopped"), 50);
 		const passOn = async () => {
+			if (!ended) announceEnd();
 			signal("SIGTERM");
 			const until = Date.now() + KILL_AFTER_MS;
 			while (Date.now() < until && (leads ? existsInGroup(child.pid) : [...found].some(isAlive))) await new Promise((next) => setTimeout(next, 20));
@@ -10409,40 +12200,6 @@ function signalGroup(pid, signal) {
 	try {
 		process.kill(-pid, signal);
 	} catch {}
-}
-// src/os/tools.ts
-/**
-* Reads the paths of the programs out of scripts/tools, and out of the file `DW_TOOLS` names over them.
-*
-* Why: one file holds the paths of this Mac for `dw`, its doctor and the checks. A check names stand-ins in a file of its
-* own. Called once a call, by `createDw`.
-*
-* @param pluginFolder - The folder that holds scripts/tools.
-*/
-function readTools(pluginFolder, env) {
-	const tools = {};
-	for (const file of [path.join(pluginFolder, "scripts/tools"), env["DW_TOOLS"] ?? ""]) {
-		if (file === "") continue;
-		for (const line of (readText(file) ?? "").split("\n")) {
-			const [, name, value] = /^([A-Z]+(?:_[A-Z]+)*_BIN)=(.*)$/.exec(line) ?? [];
-			if (name && value !== void 0) tools[name] = pathOf(value, env);
-		}
-	}
-	return new Proxy(tools, { get: (all, name) => all[name] ?? "" });
-}
-/** One value as the two files write it: a path, one under `$HOME`, or a name to look up on `PATH`. */
-function pathOf(value, env) {
-	const lookUp = /^\$\(.* ([\w.-]+) \|\| true\)$/.exec(value);
-	if (lookUp) return onPath(lookUp[1], env);
-	return value.replace(/^"(.*)"$/, "$1").replace(/^\$HOME(?=\/)/, env["HOME"] || homedir());
-}
-/** The first program of that name in the folders of `PATH`, or ''. */
-function onPath(name, env) {
-	for (const folder of (env["PATH"] ?? "").split(":")) {
-		const program = path.join(folder || ".", name);
-		if (isProgram(program)) return program;
-	}
-	return "";
 }
 // src/dw.ts
 /**

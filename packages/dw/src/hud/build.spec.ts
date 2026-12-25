@@ -170,8 +170,8 @@ test('a HUD that is not built for this version is built after one line on standa
   standInLibraries(locked)
   locked.hold(path.relative(locked.state, path.join(path.dirname(placeOf(locked)), 'build.lock')))
   /** What a build has said while its compiler still runs. */
-  const announced = async (building: Running, compiler: number): Promise<string> => {
-    await eventually(() => compiles(scratch) === compiler)
+  const announced = async (building: Running, calls: number): Promise<string> => {
+    await eventually(() => compiles(scratch) === calls)
     const before = building.output()
     scratch.write('may-end', '')
     await building.done

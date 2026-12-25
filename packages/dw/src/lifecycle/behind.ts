@@ -3,13 +3,13 @@ import path from 'node:path'
 import { startBehind } from '../compose.ts'
 import type { Dw } from '../dw.ts'
 import { readRestoredCode } from '../explain/restore.ts'
-import { firstLine, isFile } from '../os/files.ts'
+import { firstLine, isFile, works } from '../os/files.ts'
 import { fieldsOf, textOf } from '../os/json.ts'
 import { timingPageShown } from '../session/timing.ts'
 import { checkBehind } from './checks.ts'
 
-/** The word after `dw go` that stands for the work of an earlier dw go. No Record's name begins with `--`. */
-export const BEHIND = '--behind'
+/** The word after `dw go` that stands for the work of an earlier dw go. No Record that dw go takes begins with `--`. */
+const BEHIND = '--behind'
 
 /** What dw go leaves to a process of its own, so that the user sees the first step without waiting for it. */
 export interface WorkBehind {
@@ -29,8 +29,10 @@ export function leaveBehind(dw: Dw, work: WorkBehind): void {
 }
 
 /** `dw go --behind <work>`: the checks, the timing of the restored page and the code of the restored pages, side by side. */
-export async function workBehind(dw: Dw, [text = '']: readonly string[]): Promise<number> {
-  const { generation, pages, codeGeneration, build } = readWork(text)
+export async function workBehind(
+  dw: Dw,
+  { generation, pages, codeGeneration, build }: WorkBehind,
+): Promise<number> {
   await Promise.all([
     checkBehind(dw, generation),
     build === '' ? undefined : timeRestoredPage(dw, generation, build),
@@ -39,10 +41,15 @@ export async function workBehind(dw: Dw, [text = '']: readonly string[]): Promis
   return 0
 }
 
-function readWork(text: string): WorkBehind {
-  const { generation, pages, codeGeneration, build } = fieldsOf(JSON.parse(text))
+/** The work in the arguments of a dw go; undefined for a dw go that the agent typed. */
+export function workOf([word, text = '', ...more]: readonly string[]): WorkBehind | undefined {
+  if (word !== BEHIND || more.length > 0) return undefined
+  let work: unknown
+  works(() => (work = JSON.parse(text)))
+  const { generation, pages, codeGeneration, build } = fieldsOf(work)
+  if (typeof generation !== 'string') return undefined
   return {
-    generation: textOf(generation),
+    generation,
     pages: Array.isArray(pages) ? pages.filter((page) => typeof page === 'number') : [],
     codeGeneration: textOf(codeGeneration),
     build: textOf(build),
