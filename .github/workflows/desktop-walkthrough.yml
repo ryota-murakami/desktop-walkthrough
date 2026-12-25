@@ -1,7 +1,7 @@
 name: desktop-walkthrough
 
 # A change of documents alone, the files this list leaves out, starts docs.yml and not this workflow (issue 269). The
-# last pattern that matches a file decides, and one file that counts starts every job. scripts/dw-check reads this list
+# last pattern that matches a file decides, and one file that counts starts every job. packages/checks/src/workflows.spec.ts reads this list
 on:
   push:
     branches: [main]
@@ -59,11 +59,12 @@ jobs:
 
       # scripts/dw-check goes without ShellCheck's dataflow analysis, as its manual says for a script of thousands of
       # lines: that analysis needs more memory than this runner has (35 GiB of heap), and the job died or ran for half
-      # an hour. The checks that need it (SC2218, SC2318, SC2319, SC2320, SC2324) still run on it in scripts/check
+      # an hour. The checks that need it (SC2218, SC2318, SC2319, SC2320, SC2324) still run on it in scripts/check.
+      # scripts/check finds the other shell files by their first line. Its Node comes with the runner
       - name: shellcheck
         run: |
           shellcheck -S warning --extended-analysis=false scripts/sections scripts/dw-check
-          shellcheck -S warning scripts/dw scripts/check scripts/at-once scripts/sections scripts/typecheck-hooks scripts/hud-golden scripts/handout-check scripts/hud-unit scripts/hud-acting-check scripts/hud-preview-check scripts/hud-preview-pointer-check scripts/hud-mirror-pointer-check scripts/hud-typing-bench scripts/hud-library scripts/gui-lock scripts/qa-vm scripts/plugin-version scripts/plugin-update scripts/plugin-check
+          scripts/check --only "shellcheck: the other shell files"
 
       # What is merged into main arrives under a new version (issue 223). Without the claude CLI the cases of the installed
       # plugin are skipped here: scripts/check runs them on the Mac
@@ -127,24 +128,19 @@ jobs:
         run: swiftc -typecheck -wmo -target arm64-apple-macos26.0 hud/*.swift
 
       # Every surface is placed inside HUD.usableFrame(of:), the one reader of a screen's visible frame (issue
-      # 14): scripts/check's own check, cut out of it, so the rule has one copy. It names each other read.
-      # Cut into a file and sourced from there: bash 3.2, which this job runs, reads nothing from `source <(…)`
+      # 14): scripts/check's own step, so the rule has one copy. It names each other read
       - name: The HUD reads a screen's visible frame in HUD.usableFrame alone
         if: matrix.part == 1
-        run: |
-          sed -n '/^usable_frame_only() {$/,/^}$/p' scripts/check > "$RUNNER_TEMP/usable-frame-only.sh"
-          # shellcheck source=/dev/null
-          source "$RUNNER_TEMP/usable-frame-only.sh"
-          usable_frame_only
+        run: scripts/check --only "HUD.usableFrame"
 
       - name: The Handout renderer type-checks for macOS 26
         if: matrix.part == 1
         run: swiftc -typecheck -target arm64-apple-macos26.0 handout/*.swift
 
-      # macOS ships bash 3.2: the scripts must parse there
+      # macOS ships bash 3.2: the shell files of scripts/ must parse there
       - name: The scripts parse under /bin/bash
         if: matrix.part == 1
-        run: for script in dw dw-check check at-once sections typecheck-hooks hud-golden handout-check hud-unit hud-library hud-acting-check hud-preview-check hud-preview-pointer-check hud-mirror-pointer-check gui-lock qa-vm plugin-version plugin-update plugin-check; do /bin/bash -n "scripts/$script" || exit 1; done
+        run: scripts/check --only "bash syntax"
 
       # The rules of the screen border, the acting label and the code preview, and the label drawn off
       # screen (the U and V tests)

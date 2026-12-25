@@ -198,6 +198,8 @@ source "$SKILL_DIR/scripts/tools" || exit 1
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${DW_IMPL:-}" != bash ]; then
   case "${1:-}" in
     effort|gate|keycast|records|rules|say|step|timing)
+      # The first of the two is the caller's version, before the second one is set
+      # shellcheck disable=SC2097,SC2098
       DW_CALLER_NODE_VERSION="${VP_NODE_VERSION:-}" VP_NODE_VERSION=24.24.0 \
         exec "$NODE_BIN" "$SKILL_DIR/packages/dw/dist/dw.mjs" "$@" ;;
   esac

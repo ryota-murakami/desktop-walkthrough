@@ -189,7 +189,7 @@ function shellcheckSteps(root: string, machine: Machine): Step[] {
         ...['-S', 'warning', ...others.filter((other) => other === 'scripts/sections'), file],
       ]),
     ),
-    ...(others.length > 0 ? [program('shellcheck', 'shellcheck', ['-S', 'warning', ...others])] : []),
+    ...(others.length > 0 ? [program('shellcheck: the other shell files', 'shellcheck', ['-S', 'warning', ...others])] : []),
   ]
 }
 

@@ -28,6 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # node, perl and awk come with the runner
+      # It needs Node alone, which comes with the runner: no install, no build
       - name: The checks of the documents
         run: scripts/check --docs
