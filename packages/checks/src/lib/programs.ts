@@ -34,8 +34,8 @@ interface Running {
   name: string
   log: string
   pid: number
-  /** How many lines of its log were printed when this process was told to end. */
-  printed: number
+  /** How many lines of its log are printed, once this process was told to end. */
+  printed?: number
 }
 
 /** How long a program that got TERM has before KILL. */
@@ -98,7 +98,7 @@ export function programs(options: { say?: (line: string) => void; quietMs?: numb
         detached: true,
       })
       closeSync(output)
-      const one: Running = { name: program.name, log, pid: child.pid ?? 0, printed: 0 }
+      const one: Running = { name: program.name, log, pid: child.pid ?? 0 }
       if (child.pid !== undefined) running.add(one)
       child.on('error', (error: NodeJS.ErrnoException) => {
         resolve({ status: error.code === 'ENOENT' ? 127 : 126, output: `${error.message}\n` })
@@ -125,8 +125,8 @@ function sayLastLines(ones: Iterable<Running>, what: string, say: (line: string)
   for (const one of ones) {
     const lines = readFileSync(one.log, 'utf8').split('\n')
     if (lines.at(-1) === '') lines.pop()
-    const fresh = one.printed === 0 ? lines.slice(-10) : lines.slice(one.printed)
-    if (one.printed !== 0 && fresh.length === 0) continue
+    const fresh = one.printed === undefined ? lines.slice(-10) : lines.slice(one.printed)
+    if (one.printed !== undefined && fresh.length === 0) continue
     one.printed = lines.length
     say(`== ${one.name}: ${what}`)
     for (const line of fresh) say(line)

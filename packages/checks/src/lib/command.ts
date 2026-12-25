@@ -19,8 +19,8 @@ export interface Command {
  * `-h` or `--help` anywhere prints the usage text and runs nothing. Called by each `src/<name>.ts`, as its last line.
  */
 export async function start(command: Command): Promise<void> {
-  // A reader that goes away early (`| head`) is no error of the program
-  process.stdout.on('error', () => process.exit(0))
+  // A reader that goes away early (`| head`) is no error of the program, which goes on: it may have others to end
+  process.stdout.on('error', () => {})
   const args = process.argv.slice(2)
   if (args.includes('-h') || args.includes('--help')) {
     process.stdout.write(command.usage)
