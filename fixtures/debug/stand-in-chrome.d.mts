@@ -5,4 +5,5 @@ export function startStandInChrome(options: {
   sceneFile: string
   requestsFile: string
   port?: number
+  browserPid?: number
 }): Promise<StandIn>
