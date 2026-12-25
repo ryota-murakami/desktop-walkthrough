@@ -61,7 +61,8 @@ async function rulesOfGo(dw: Dw, generation: string): Promise<string> {
 export async function reportStart(dw: Dw, started: Started): Promise<void> {
   const { bridge, home } = dw.paths
   const { record, session } = started
-  for (let look = 0; look < BRIDGE_LOOKS && dw.session !== '' && !bridgeAnswers(dw); look++) await dw.sleep(100)
+  for (let look = 0; look < BRIDGE_LOOKS && dw.session !== '' && !bridgeAnswers(dw); look++)
+    await dw.sleep(100)
   const isConnected = bridgeAnswers(dw)
   dw.out(`state:    ${home}\n`)
   dw.out(`record:   ${record} (dw record <name> renames it)\n`)

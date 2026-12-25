@@ -18,7 +18,7 @@ import { expect, test } from 'vitest'
 
 import { explainedCode } from '../note/shown.ts'
 import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
-import { canStart } from '../testing/start.ts'
+import { readyToStart } from '../testing/walkthrough.ts'
 
 /** A walkthrough kept in the Record `demo`, beside a project `shop` of the user's, a git checkout with one test. */
 class Shop {
@@ -234,7 +234,7 @@ test("a dw go that takes over moves the earlier walkthrough's Playground files i
   // Arrange
   const shop = new Shop()
   const { scratch } = shop
-  canStart(scratch)
+  readyToStart(scratch)
   await shop.test('Taken')
   await scratch.dw('playground', 'ready')
   // Act

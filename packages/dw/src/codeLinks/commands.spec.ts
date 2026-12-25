@@ -6,6 +6,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { committedBuilds } from '../../../checks/src/static/builds.ts'
 import { prepareAssets } from '../hud/assets.ts'
 import { eventually, type Outcome } from '../testing/scratch.ts'
+import { readyToStart } from '../testing/walkthrough.ts'
 import {
   copy,
   git,
@@ -126,11 +127,9 @@ function threePages(first: string, second: string): void {
   scratch.write('explain/pages/003.md', brokenPage())
 }
 
-/** The same pages as a Record that dw resume takes up, and what a start needs: a HUD, agent-desktop and the sounds. */
+/** The same pages as a Record that dw resume takes up, and what a start needs. */
 function recordToResume(first: string, second: string): void {
-  scratch.program('agent-desktop', `echo '{"ok":true,"data":{}}'`)
-  scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
-  scratch.placeHud()
+  readyToStart(scratch)
   scratch.onGithub('acme/lib', 'v2.0', world.files)
   const pages = path.join(scratch.records, 'code-resume/pages')
   scratch.writeAt(path.join(pages, '../journal.md'), '# 記録：code-resume\n')

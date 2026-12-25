@@ -25,7 +25,8 @@ export async function build(dw: Dw, args: string[]): Promise<number> {
   }
   if (option === '--background') {
     const isReady = (): boolean => builtHud(dw) !== undefined && librariesPresent(dw)
-    if (!hudAlive(dw) && !isReady()) startBehind(dw, ['build', '--ahead'], path.join(dw.paths.home, 'build.log'))
+    if (!hudAlive(dw) && !isReady())
+      startBehind(dw, ['build', '--ahead'], path.join(dw.paths.home, 'build.log'))
     return 0
   }
   if (!(await buildHud(dw))) return 3

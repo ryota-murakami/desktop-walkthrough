@@ -4,13 +4,13 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 
 import { expect, test } from 'vitest'
 
 import { makeScratch, SESSION, type Scratch } from '../testing/scratch.ts'
-import { canStart } from '../testing/start.ts'
+import { readyToStart } from '../testing/walkthrough.ts'
 
 /** A walkthrough of this session whose HUD has gone, on a Mac where another one can start. */
 function walkthroughIsOver(): Scratch {
   const scratch = makeScratch()
   scratch.own()
-  canStart(scratch)
+  readyToStart(scratch)
   return scratch
 }
 
@@ -177,10 +177,9 @@ test('dw start explains how to retry a locked flow.txt before changing sessions 
 test('dw start removes the old flow before HUD launch once the file becomes removable', async () => {
   // Arrange
   const scratch = flowIsLocked()
-  canStart(
-    scratch,
-    `[ -e "$1/flow.txt" ] && echo stale > "$1/flow-at-launch" || echo clean > "$1/flow-at-launch"`,
-  )
+  readyToStart(scratch, {
+    hud: `[ -e "$1/flow.txt" ] && echo stale > "$1/flow-at-launch" || echo clean > "$1/flow-at-launch"`,
+  })
   await scratch.dw('start', '--name', 'flow-start')
   unlock(scratch.at('flow.txt'))
   // Act

@@ -70,9 +70,7 @@ async function desktopLines(dw: Dw): Promise<string[]> {
     lines.push(`${state === 'granted' ? '✓' : '•'} permission ${name}: ${state}`)
   }
   const { status } = await ask('clipboard-get')
-  lines.push(
-    status === 0 ? '✓ clipboard helper' : '✗ clipboard helper unavailable (same postinstall fix)',
-  )
+  lines.push(status === 0 ? '✓ clipboard helper' : '✗ clipboard helper unavailable (same postinstall fix)')
   return lines
 }
 

@@ -51,10 +51,7 @@ export async function checkBehind(dw: Dw, generation: string): Promise<void> {
 }
 
 /** The lines of go-report. A check that did not finish is named with its limit (issue 171). */
-export function checksReport(
-  checks: Record<'doctor' | 'windows' | 'ide', Checked>,
-  limit: number,
-): string[] {
+export function checksReport(checks: Record<'doctor' | 'windows' | 'ide', Checked>, limit: number): string[] {
   const late = (check: string): string[] => [`✗ ${check} did not finish within ${limit} s`]
   const linesOf = ({ output }: NonNullable<Checked>): string[] => output.split('\n').slice(0, -1)
   const { doctor, windows: list, ide } = checks

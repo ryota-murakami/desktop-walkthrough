@@ -255,7 +255,6 @@ const OWNER_RETRY =
 function withDebugFiles(files: { browser?: object; sessions?: object }): Scratch {
   const scratch = makeScratch()
   readyToStart(scratch)
-  rmSync(scratch.at('bridge/state.json'))
   debuggerProgram(scratch, ':')
   if (files.browser) scratch.write('debug/browser.json', JSON.stringify(files.browser))
   if (files.sessions) scratch.write('debug/sessions.json', JSON.stringify(files.sessions))
@@ -516,8 +515,6 @@ test.each([
 async function closingInDemonstration(): Promise<Scratch> {
   const scratch = makeScratch()
   await hudBeside(scratch)
-  // The turn of the agent goes with the file
-  rmSync(scratch.at('bridge/state.json'))
   debuggerProgram(scratch, ':')
   scratch.write('debug/browser.json', '{}')
   approveOnHud(scratch)

@@ -130,7 +130,9 @@ export function restorePictures(dw: Dw, record: string): void {
     const [picture, place] = [path.join(from, name), path.join(to, name)]
     if (!isFile(picture) || isLink(picture) || isThere(place)) continue
     const isCopied =
-      !isLink(to) && works(() => mkdirSync(to, { recursive: true })) && works(() => copyFileSync(picture, place))
+      !isLink(to) &&
+      works(() => mkdirSync(to, { recursive: true })) &&
+      works(() => copyFileSync(picture, place))
     if (isCopied) continue
     if (!isLink(to)) works(() => remove(place))
     failed++

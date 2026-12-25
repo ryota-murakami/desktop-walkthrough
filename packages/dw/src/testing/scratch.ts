@@ -24,6 +24,7 @@ import { inject, onTestFinished } from 'vitest'
 
 import { createDw, type Dw } from '../dw.ts'
 import { hudProgram } from '../hud/program.ts'
+import { signalAll } from '../os/process.ts'
 import { statusOf } from '../os/run.ts'
 import { StandInHud } from './hud.ts'
 
@@ -77,6 +78,8 @@ export class Scratch {
   env: Record<string, string | undefined>
   readonly #huds: StandInHud[] = []
   readonly #releases: (() => void)[] = []
+  /** A command was started that leaves a process of its own behind. */
+  #leavesBehind = false
 
   constructor() {
     for (const folder of [this.state, this.records, this.bin, this.home, path.join(this.folder, 'tmp')]) {
@@ -281,6 +284,7 @@ rm -f "$1/hud.pid"
 
   /** Starts `dw` and gives it while it runs: for a test that does something meanwhile. */
   start(args: readonly string[], options: StartOptions = {}): Running {
+    if (args[0] === 'go' || args[0] === 'build') this.#leavesBehind = true
     const env = { ...this.env, ...options.env } as NodeJS.ProcessEnv
     for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name]
     const child = spawn(path.join(this.plugin, 'scripts/dw'), args, {
@@ -325,16 +329,29 @@ rm -f "$1/hud.pid"
 
   /** Every HUD that dw started from `placeHud`'s program writes into the folder until it ends. */
   #endPlacedHuds(): void {
-    for (const [pid] of this.#hudStarts()) {
-      try {
-        process.kill(pid, 'SIGKILL')
-      } catch {
-        // It has ended by itself
-      }
-    }
+    signalAll(
+      this.#hudStarts().map(([pid]) => pid),
+      'SIGKILL',
+    )
+  }
+
+  /**
+   * The checks behind dw go, and a build that dw build left in the background, are no child of the test. One that outlives
+   * the folder would make it again. `ps` shows the state folder in their environment.
+   */
+  #endBehind(): void {
+    if (!this.#leavesBehind) return
+    const args = ['-A', '-E', '-ww', '-o', 'pid=,command=']
+    const { stdout } = spawnSync('/bin/ps', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    const pids = stdout
+      .split('\n')
+      .filter((line) => line.includes(`DW_HOME=${this.state} `))
+      .map((line) => Number.parseInt(line, 10))
+    signalAll(pids, 'SIGKILL')
   }
 
   remove(): void {
+    this.#endBehind()
     for (const hud of this.#huds) hud.stop()
     for (const release of this.#releases) release()
     // A test may have locked a file as macOS does (chflags uchg): the folder could not go

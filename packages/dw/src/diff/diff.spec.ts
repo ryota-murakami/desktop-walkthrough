@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 
 import { eventually, type Outcome, type Scratch } from '../testing/scratch.ts'
-import { canStart, endHud } from '../testing/start.ts'
+import { endHud, readyToStart } from '../testing/walkthrough.ts'
 import {
   ACTIONS,
   breakPages,
@@ -244,7 +244,7 @@ test('a resumed walkthrough has its Diff pages and its count back', async () => 
   const { scratch, hud } = await pullRequestIsOpen()
   for (const n of [1, 2, 3]) await showQuickly(scratch, n)
   hud.stop()
-  canStart(scratch)
+  readyToStart(scratch)
   await scratch.dw('end')
   const resumed = await scratch.dw('resume', 'diff')
   const index = JSON.parse(scratch.read('explain/index.json') ?? '{}') as { pages: { title: string }[] }

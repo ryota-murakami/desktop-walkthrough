@@ -1,11 +1,9 @@
-import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
 import { onTestFinished } from 'vitest'
 
-import { isAlive } from '../os/process.ts'
-import { eventually, makeScratch, SESSION, type Outcome, type Scratch } from './scratch.ts'
+import { eventually, makeScratch, type Outcome, type Scratch } from './scratch.ts'
 
 /*
  * What the tests of the Explainer and of the Records share: a state folder without a network, the panel of a dw explain
@@ -145,7 +143,7 @@ export function report(
 
 /**
  * Draws the page that the panel shows, as the HUD does: it reports each build once, until the test ends. It is no process
- * that `dw` looks for: a test whose `dw` needs a HUD that runs has one of its own (`scratch.hud`, `readyToStart`).
+ * that `dw` looks for: a test whose `dw` needs a HUD that runs has one of its own (`scratch.hud`, `readyToStart` of walkthrough.ts).
  */
 export function drawPages(scratch: Scratch): void {
   const drawn = new Set<unknown>()
@@ -183,37 +181,4 @@ export function savePageAgain(
   const file = scratch.writeAt(path.join(scratch.folder, 'page.md'), markdown)
   const args = ['explain', file, '--page', String(number), ...(options.args ?? [])]
   return scratch.start(args, { ...(options.env && { env: options.env }) }).done
-}
-
-/**
- * Gives `dw go`, `dw start` and `dw end` what they need outside `dw`: stand-ins for the programs, the HUD's program in its
- * place, and sounds that are rendered already. The session that calls is SESSION.
- */
-export function readyToStart(scratch: Scratch): void {
-  for (const name of ['claude', 'gh', 'swiftc', 'osascript']) scratch.program(name, 'exit 1')
-  scratch.program('agent-desktop', `echo '{"ok":true,"data":{}}'`)
-  scratch.placeHud()
-  const script = readFileSync(path.join(scratch.plugin, 'sounds/synth.py'))
-  scratch.write('sounds/sounds.json', '{}')
-  scratch.write('sounds/synth.sources', `${createHash('md5').update(script).digest('hex')}\n`)
-  scratch.env['CLAUDE_CODE_SESSION_ID'] = SESSION
-  scratch.env['CLAUDE_PID'] = String(process.pid)
-  // The HUD that a start left ends with the test, before its folder goes
-  onTestFinished(async () => {
-    const pid = Number(scratch.read('hud.pid') ?? 0)
-    if (pid === 0) return
-    scratch.write('quit', '')
-    await eventually(() => !isAlive(pid))
-  })
-}
-
-/** Runs `dw go`. When it started a walkthrough, its checks in the background have ended too: nothing writes any more. */
-export async function go(scratch: Scratch, name: string, env: Record<string, string> = {}): Promise<Outcome> {
-  const outcome = await scratch.start(['go', name], { env }).done
-  if (outcome.status === 0) {
-    await eventually(() => existsSync(scratch.at('go-report')), 30_000)
-    // They miss the real agent-desktop, which the next command would say
-    rmSync(scratch.at('go-notice'), { force: true })
-  }
-  return outcome
 }
