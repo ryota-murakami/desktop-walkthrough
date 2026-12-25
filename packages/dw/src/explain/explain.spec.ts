@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
@@ -600,3 +600,231 @@ function showNotes(scratch: Scratch): void {
     show(`explain/kept/${name}`, `explain/kept/${name.replace(/\.json$/, '-shown.json')}`)
   }
 }
+
+/** A page 1 on screen, which the Record holds too. */
+async function onePageShown(): Promise<{ scratch: Scratch; record: string; shown: string }> {
+  const scratch = makePageScratch()
+  drawPages(scratch)
+  const record = scratch.record()
+  const shown = '# 一枚目\n\n表示中\n'
+  await scratch.dw('explain', page(scratch, 'shown.md', shown))
+  return { scratch, record, shown }
+}
+
+test('a replacement page that cannot be read leaves the page and its recorded copy as they were', async () => {
+  // Arrange
+  const { scratch, record, shown } = await onePageShown()
+  const source = page(scratch, 'locked.md', '# 差し替え\n')
+  chmodSync(source, 0o000)
+  // Act
+  const { status, stderr } = await scratch.dw('explain', source, '--page', '1')
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain(`dw: ${source} could not be read: nothing changed\n`)
+  expect(scratch.read('explain/pages/001.md')).toBe(shown)
+  expect(textOf(record, 'pages/01-一枚目.md')).toBe(shown)
+})
+
+// Value: protects=issue 80: dw explain shows a page's file called -n, and the page it takes the place of is not emptied
+//   fails_when=dw takes the name for an option, reads standard input, and shows an empty page
+//   no_claim=other commands of dw that take a file
+test('dw explain shows a page whose file is called -n, and leaves no empty page in the place of the one it replaces', async () => {
+  // Arrange
+  const { scratch, record } = await onePageShown()
+  const text = '# 一枚目\n\n名前が -n のファイル\n'
+  page(scratch, '-n', text)
+  // Act
+  const { status } = await scratch.dw('explain', '-n', '--page', '1')
+  // Assert
+  expect(status).toBe(0)
+  expect(scratch.read('explain/pages/001.md')).toBe(text)
+  expect(textOf(record, 'pages/01-一枚目.md')).toBe(text)
+})
+
+// Value: protects=the agent can tell how far the reader got: page by page the blocks marked as read, which page is on screen,
+//   the Notes understood and the achievements; the line after a hand-over says it for the page on screen
+//   fails_when=--progress prints nothing or loses a page, or the page on screen is not named
+//   seam=progress.json and index.json as the HUD writes them; no_claim=the HUD marking a block as read
+test("dw explain --progress says how far each page was read and which page is on screen, and so does dw wait-user's line for that page", async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  scratch.write(
+    'explain/index.json',
+    '{"current":2,"pages":[{"n":1,"title":"全体の流れ","file":"pages/001.html"},{"n":2,"title":"ログインの処理","file":"pages/002.html"}]}\n',
+  )
+  scratch.write(
+    'explain/progress.json',
+    '{"pages":{"2":{"read":[1,3],"total":5},"1":{"read":[1,2,3,4],"total":4}},"notes":1}\n',
+  )
+  // Act
+  const marked = await scratch.dw('explain', '--progress')
+  const brief = readingBrief(scratch.call().dw)
+  rmSync(scratch.at('explain/progress.json'))
+  const nothing = await scratch.dw('explain', '--progress')
+  // Assert
+  expect([marked.status, marked.output]).toEqual([
+    0,
+    'page 1 [全体の流れ]: 4/4 blocks marked as read\n' +
+      'page 2 (on screen) [ログインの処理]: 2/5 blocks marked as read\n' +
+      'notes understood: 1\nachievements: 0 (0 G)\n',
+  ])
+  expect(brief).toBe('📖 page 2: 2/5 blocks marked as read (dw explain --progress shows every page)')
+  expect([nothing.status, nothing.output]).toEqual([0, 'reading: nothing marked yet\n'])
+})
+
+test('a page added while another dw explain holds the explainer waits, then gives up changing nothing', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  const record = scratch.record()
+  scratch.hold('explain/.dw-lock')
+  const source = page(scratch, 'waiting.md', '# 待つページ\n')
+  // Act
+  const { status, stderr } = await scratch.start(['explain', source], { env: { DW_LOCK_WAIT: '1' } }).done
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain('is being changed by another dw: nothing changed; run the command again\n')
+  expect(namesIn(scratch.at('explain/pages'))).toEqual([])
+  expect(namesIn(path.join(record, 'pages'))).toEqual([])
+})
+
+/** A panel of the pages 8, 10 and 12, with the reader on page 12: a page rewritten out of sight is not waited for. */
+function threePagesFromEight(): Scratch {
+  const scratch = makePageScratch()
+  scratch.write('explain/pages/008.md', '# 八枚目\n')
+  scratch.write('explain/pages/010.md', '# 十枚目\n')
+  scratch.write('explain/pages/012.md', '# 十二枚目\n')
+  scratch.write(
+    'explain/index.json',
+    '{"current":12,"pages":[{"n":8,"title":"八枚目","step":"","file":"pages/008.html"},{"n":10,"title":"十枚目","step":"","file":"pages/010.html"},{"n":12,"title":"十二枚目","step":"","file":"pages/012.html"}]}\n',
+  )
+  return scratch
+}
+
+// Why: a shell reads 010 as octal 8 in one place and as 10 in another
+test("dw explain --page 010 rewrites page 10 and --page 08 page 8: no other page's files are written", async () => {
+  // Arrange
+  const scratch = threePagesFromEight()
+  // Act
+  const ten = await scratch.dw('explain', page(scratch, 'ten.md', '# 直した十枚目\n'), '--page', '010')
+  const eight = await scratch.dw('explain', page(scratch, 'eight.md', '# 直した八枚目\n'), '--page', '08')
+  // Assert
+  expect([ten.status, eight.status]).toEqual([0, 0])
+  expect(listedPages(scratch).map(({ n, title, file }) => [n, title, file])).toEqual([
+    [8, '直した八枚目', 'pages/008.html'],
+    [10, '直した十枚目', 'pages/010.html'],
+    [12, '十二枚目', 'pages/012.html'],
+  ])
+  expect(['008', '010', '012'].map((name) => scratch.read(`explain/pages/${name}.md`))).toEqual([
+    '# 直した八枚目\n',
+    '# 直した十枚目\n',
+    '# 十二枚目\n',
+  ])
+  expect(namesIn(scratch.at('explain/pages'))).toEqual(['008.html', '008.md', '010.html', '010.md', '012.md'])
+})
+
+test('dw explain --page with letters, 0 or ten digits is refused and nothing changes', async () => {
+  // Arrange
+  const scratch = threePagesFromEight()
+  const source = page(scratch, 'ten.md', '# 直した十枚目\n')
+  const before = [scratch.read('explain/index.json'), namesIn(scratch.at('explain/pages'))]
+  // Act
+  const refused = await Promise.all(
+    ['1x', '0', '1000000000'].map((number) => scratch.dw('explain', source, '--page', number)),
+  )
+  // Assert
+  expect(refused.map(({ status, stderr }) => [status, stderr])).toEqual([
+    [1, 'dw: --page needs a page number (digits only, from 1): nothing changed\n'],
+    [1, 'dw: --page needs a page number between 1 and 999999999: nothing changed\n'],
+    [1, 'dw: --page needs a page number between 1 and 999999999: nothing changed\n'],
+  ])
+  expect([scratch.read('explain/index.json'), namesIn(scratch.at('explain/pages'))]).toEqual(before)
+})
+
+// Why: a page added meanwhile would drop out of an index that was read before it
+test('dw explain --rebuild while another dw adds a page changes nothing and says so', async () => {
+  // Arrange
+  const scratch = threePagesFromEight()
+  const before = scratch.read('explain/index.json')
+  scratch.hold('explain/.dw-lock')
+  // Act
+  const { status, stderr } = await scratch.start(['explain', '--rebuild'], { env: { DW_LOCK_WAIT: '0' } })
+    .done
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toBe(
+    `dw: ${scratch.at('explain')} is being changed by another dw: nothing changed; run the command again\n`,
+  )
+  expect(scratch.read('explain/index.json')).toBe(before)
+  expect(namesIn(scratch.at('explain/pages'))).toEqual(['008.md', '010.md', '012.md'])
+})
+
+test('dw explain --rebuild builds every page once the explainer is free', async () => {
+  // Arrange
+  const scratch = threePagesFromEight()
+  const release = scratch.hold('explain/.dw-lock')
+  // Act
+  const rebuilding = scratch.start(['explain', '--rebuild'])
+  release()
+  const { status, stdout } = await rebuilding.done
+  // Assert
+  expect([status, stdout]).toEqual([
+    0,
+    'explainer: 3 page(s) rebuilt with the current template; the page on screen is loaded again\n',
+  ])
+  expect([8, 10, 12].map((number) => htmlData(scratch, number)['title'])).toEqual([
+    '八枚目',
+    '十枚目',
+    '十二枚目',
+  ])
+})
+
+test('a page whose HTML cannot be written is not listed in the explainer', async () => {
+  // Arrange: the template cannot be read
+  const scratch = makePageScratch()
+  const plugin = scratch.pluginWith({ 'explainer/page.html': 'x\n' })
+  chmodSync(path.join(plugin, 'explainer/page.html'), 0o000)
+  // Act
+  const { status, stderr } = await scratch.dw('explain', page(scratch, 'body.md', '本文\n'))
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain(
+    `dw: page 1 could not be built (its HTML could not be written in ${scratch.at('explain/pages')}): the panel does not list it; run the command again\n`,
+  )
+  expect(listedPages(scratch)).toEqual([])
+  expect(namesIn(scratch.at('explain/pages'))).toEqual(['001.md'])
+})
+
+test('a marker error from dw explain leaves the panel and the record as they were', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  const record = scratch.record()
+  const source = page(scratch, 'broken.md', '# 壊れた\n\n<!-- hud-only -->\n')
+  // Act
+  const { status, output } = await scratch.dw('explain', source)
+  // Assert
+  expect([status, output]).toEqual([
+    1,
+    `dw: ${source}:3: <!-- hud-only --> is never closed\n` +
+      'dw: an audience marker without its partner or written another way (HANDOUT_MARKER): nothing changed; fix the markers and run the command again\n',
+  ])
+  expect(existsSync(scratch.at('explain/index.json'))).toBe(false)
+  expect(namesIn(path.join(record, 'pages'))).toEqual([])
+})
+
+// Differs from bash, which wrote the new page over page 1 and then said that the index could not be updated
+test.skipIf(process.env['DW_IMPL'] === 'bash')(
+  "dw explain writes no page over another one when the panel's index cannot be read",
+  async () => {
+    // Arrange
+    const { scratch, shown } = await onePageShown()
+    scratch.write('explain/index.json', '{"current":1,"pages":[{"n":1,')
+    // Act
+    const { status, stderr } = await scratch.dw('explain', page(scratch, 'next.md', '# 次のページ\n'))
+    // Assert
+    expect(status).toBe(1)
+    expect(stderr).toContain(
+      `dw: nothing changed: the explainer's index (${scratch.at('explain/index.json')}) cannot be read.`,
+    )
+    expect(scratch.read('explain/pages/001.md')).toBe(shown)
+  },
+)
