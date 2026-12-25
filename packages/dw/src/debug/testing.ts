@@ -94,6 +94,8 @@ interface ListedChrome {
 export class DebugIde {
   readonly #folder: string
   readonly #server: StandIn
+  /** Called as a client opens its MCP session, before the IDE answers. */
+  onInitialize: (() => void) | undefined
   /** Called as the IDE takes a call of a tool. A promise holds the IDE's answer until it is settled. */
   onTool: ((tool: string) => void | Promise<void>) | undefined
 
@@ -112,6 +114,7 @@ export class DebugIde {
     const server = await startStandInIde({
       ...files,
       toolsFile: path.join(REPOSITORY, 'fixtures/debug/tools-list.json'),
+      onInitialize: () => ide?.onInitialize?.(),
       onTool: (tool) => ide?.onTool?.(tool),
     })
     onTestFinished(() => server.close())
@@ -485,8 +488,8 @@ esac`,
     if (this.noteIsWhole === undefined || note === undefined) return
     const { id } = JSON.parse(note) as { id: string }
     if (this.scratch.read('explain/note-shown.json')?.includes(id)) return
-    const report = { id, frame: [10, 20, 460, 236], whole: this.noteIsWhole }
-    const part = this.scratch.write('explain/.note-shown', JSON.stringify(report))
+    const shown = { id, frame: [10, 20, 460, 236], whole: this.noteIsWhole }
+    const part = this.scratch.write('explain/.note-shown', JSON.stringify(shown))
     renameSync(part, this.scratch.at('explain/note-shown.json'))
   }
 }

@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import type { Dw } from '../dw.ts'
+import type { Dw, Frame } from '../dw.ts'
 import { fileSize } from '../os/files.ts'
 import { objectOf, readObject } from '../os/json.ts'
 import { isWindowId, listWindows } from '../windows/list.ts'
@@ -103,6 +103,8 @@ function isOfIde(profile: string, ide: string): boolean {
   return !/^[a-z]+[0-9]{4}\.[0-9]+/.test(product) || product.startsWith(ide)
 }
 
+const area = (frame: Frame | undefined): number => (frame ? frame.width * frame.height : 0)
+
 /**
  * The window of a process that is meant, undefined when it has none yet: the largest that is on screen.
  *
@@ -116,7 +118,6 @@ export async function windowOfProcess(
   pid: string,
   which: 'any' | 'visible' = 'any',
 ): Promise<string | undefined> {
-  const area = (frame?: { width: number; height: number }): number => (frame ? frame.width * frame.height : 0)
   const windows = ((await listWindows(dw)) ?? [])
     .filter((one) => String(one.pid) === pid && isWindowId(one.id))
     .filter(({ frame }) => frame !== undefined && frame.width > 0 && frame.height > 0)
