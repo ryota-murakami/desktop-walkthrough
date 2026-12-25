@@ -41,6 +41,8 @@ export interface StartOptions {
   /** Over the environment of the scratch folder; undefined takes a variable away. */
   env?: Record<string, string | undefined>
   input?: string
+  /** Its standard input is this file, as a heredoc is one, or stays open without a word (`open`). `input` counts for nothing */
+  inputFrom?: 'open' | { file: string }
   cwd?: string
   /** It leads a process group of its own, as a prepared step does: the test ends the group with `-pid`. */
   ownGroup?: boolean
@@ -283,24 +285,28 @@ rm -f "$1/hud.pid"
   start(args: readonly string[], options: StartOptions = {}): Running {
     const env = { ...this.env, ...options.env } as NodeJS.ProcessEnv
     for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name]
+    const { inputFrom } = options
+    const file = typeof inputFrom === 'object' ? openSync(inputFrom.file, constants.O_RDONLY) : undefined
     const child = spawn(path.join(this.plugin, 'scripts/dw'), args, {
       env,
       cwd: options.cwd ?? this.folder,
       detached: options.ownGroup ?? false,
+      stdio: [file ?? 'pipe', 'pipe', 'pipe'],
     })
+    if (file !== undefined) closeSync(file)
     let stdout = ''
     let stderr = ''
     let output = ''
-    child.stdout.setEncoding('utf8').on('data', (text: string) => {
+    child.stdout!.setEncoding('utf8').on('data', (text: string) => {
       stdout += text
       output += text
     })
-    child.stderr.setEncoding('utf8').on('data', (text: string) => {
+    child.stderr!.setEncoding('utf8').on('data', (text: string) => {
       stderr += text
       output += text
     })
-    child.stdin.on('error', () => {})
-    child.stdin.end(options.input ?? '')
+    child.stdin?.on('error', () => {})
+    if (inputFrom !== 'open') child.stdin?.end(options.input ?? '')
     const done = new Promise<Outcome>((resolve, reject) => {
       child.on('error', reject)
       child.on('close', (code, signal) => resolve({ status: statusOf(code, signal), stdout, stderr, output }))

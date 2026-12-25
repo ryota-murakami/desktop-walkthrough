@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import { openCard } from '../ask/card.ts'
+import { askWith } from '../ask/command.ts'
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { ensureHud } from '../hud/launch.ts'
@@ -40,13 +40,13 @@ export async function act(dw: Dw, args: string[]): Promise<number> {
   dw.call.actContext = context
   const screen = await screenBefore(dw, arrangement)
   await endDemonstration(dw)
-  return openCard(dw, {
+  return askWith(dw, {
     ok: '実演を始める',
     no: '今はしない',
     text: `実演中は Mac を操作します。${text}`,
-    onYes: async (card) => {
-      await beginDemonstration(dw, card)
-      await readyDemonstration(dw, screen)
+    onYes: async (view, card) => {
+      await beginDemonstration(view, card)
+      await readyDemonstration(view, screen)
     },
   })
 }

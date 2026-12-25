@@ -1,5 +1,7 @@
 import path from 'node:path'
 
+import { act } from './act/command.ts'
+import { ask, waitUser } from './ask/command.ts'
 import { diff } from './diff/command.ts'
 import type { Dw } from './dw.ts'
 import type { DemonstrationNeed } from './session/demonstration.ts'
@@ -40,10 +42,15 @@ export interface Command {
 
 const reads = (): Access => 'reads'
 const acts = (): DemonstrationNeed => 'acts'
+const ends = (): DemonstrationNeed => 'ends'
 
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 export const COMMANDS: Record<string, Command> = {
+  // It ends the demonstration before itself, once it has looked that the screen can come
+  act: { run: act },
   ad: { run: ad, demonstration: adDemonstration },
+  // A wait for the user hands the Mac back
+  ask: { run: ask, demonstration: ends },
   'click-xy': { run: clickXy, demonstration: acts },
   code: { run: code, demonstration: () => 'acts' },
   diff: {
@@ -61,7 +68,7 @@ export const COMMANDS: Record<string, Command> = {
     run: explain,
     access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
   },
-  gate: { run: gateCommand, demonstration: () => 'ends' },
+  gate: { run: gateCommand, demonstration: ends },
   keycast: { run: keycastCommand },
   layout: { run: layout, demonstration: acts },
   press: { run: press, demonstration: acts },
@@ -80,6 +87,7 @@ export const COMMANDS: Record<string, Command> = {
   step: { run: step },
   term: { run: term, demonstration: termDemonstration },
   timing: { run: timing, access: reads },
+  'wait-user': { run: waitUser, demonstration: ends },
   windows: { run: windows, access: reads },
 }
 
