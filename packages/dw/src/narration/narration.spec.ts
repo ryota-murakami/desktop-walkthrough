@@ -50,6 +50,9 @@ test.each([
   expect(scratch.read('status.txt')).toBe(`${sentence}\n`)
 })
 
+const answer = (detail: string): string =>
+  `dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it\n`
+
 // Value: protects=issue 127: dw say and dw step refuse a sentence with a missing value, say why, and leave the bar, the
 //   section and the narration stamp as they were
 //   fails_when=one line of the list is shown, the reason is a different rule's, or the section changes for dw step 行目
@@ -80,8 +83,6 @@ test('dw say and dw step refuse a line with a missing value and leave the bar, t
   const said = await Promise.all(refused.map(([, line]) => scratch.dw('say', line!)))
   const stepped = await scratch.dw('step', '行目')
   // Assert
-  const answer = (detail: string): string =>
-    `dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it\n`
   expect(said.map(({ status, output }) => [status, output])).toEqual(
     refused.map(([detail]) => [1, answer(detail!)]),
   )
