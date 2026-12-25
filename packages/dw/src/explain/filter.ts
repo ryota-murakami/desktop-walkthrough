@@ -201,7 +201,8 @@ function closes(fence: Fence, line: string): boolean {
 /** The code block that a line opens. "```x```" is code inside a line of text: it would hide every marker after it. */
 function opened(line: string): Fence | undefined {
   const prefix = CONTAINERS.exec(line)?.[0] ?? ''
-  const [, mark, info = ''] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.slice(prefix.length)) ?? []
+  // [^]: a U+2028, a U+2029 or a lone carriage return stands inside a line, and `.` takes none of them
+  const [, mark, info = ''] = /^ {0,3}(`{3,}|~{3,})([^]*)$/.exec(line.slice(prefix.length)) ?? []
   if (mark === undefined || (mark.startsWith('`') && info.includes('`'))) return undefined
   const quotes = [...prefix].filter((one) => one === '>').length
   return { mark, quotes, indent: columns(quotes > 0 ? prefix.replace(QUOTES, '') : prefix) }

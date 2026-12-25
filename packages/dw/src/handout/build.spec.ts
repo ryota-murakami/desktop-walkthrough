@@ -168,3 +168,39 @@ test("a folder at the renderer's path is no renderer: the build ends with 1, say
     `${renderer(scratch)} is not a plain file: remove it, then build again\n`,
   )
 })
+
+// Value: protects=handout-build.log says why, where dw handout sends the user
+//   fails_when=the log is empty for a swiftc that is not there or that says nothing, or names no reason for a copy that
+//   failed; seam=paths in the file of the tools, and a renderer that can be run but not read
+test('handout-build.log says why there is no renderer: no swiftc at its path, or a renderer that cannot be copied', async () => {
+  // Arrange
+  const without = exporting()
+  const tools = without.env['DW_TOOLS']!
+  without.writeAt(tools, `${readFileSync(tools, 'utf8')}SWIFTC_BIN=/no/such/swiftc\n`)
+  const unreadable = exporting()
+  await unreadable.dw('handout', 'demo')
+  chmodSync(renderer(unreadable), 0o100)
+  // Act
+  const outcomes = [await without.dw('handout', 'demo'), await unreadable.dw('handout', 'demo')]
+  // Assert
+  for (const { status, stdout } of outcomes) {
+    expect(status).toBe(1)
+    expect(stdout).toContain('HANDOUT_RENDERER the renderer could not be built or copied: see ')
+  }
+  expect(without.read('handout-build.log')).toContain('/no/such/swiftc')
+  expect(unreadable.read('handout-build.log')).toMatch(/permission denied/i)
+})
+
+test.skipIf(process.env['DW_IMPL'] === 'bash')(
+  // Why not on bash: its log is empty there
+  'handout-build.log names the exit status of a swiftc that ends without a word',
+  async () => {
+    // Arrange
+    const scratch = exporting('exit 3')
+    // Act
+    const { status } = await scratch.dw('handout', 'demo')
+    // Assert
+    expect(status).toBe(1)
+    expect(scratch.read('handout-build.log')).toMatch(/\/swiftc ended with status 3\n$/)
+  },
+)

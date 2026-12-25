@@ -29,10 +29,25 @@ export interface Target {
   shown: string
 }
 
-/** The target of an export: `--out`, from the folder of the caller, else handout.html in the Record. */
-export function targetOf(record: string, out: string | undefined): Target {
+/**
+ * The target of an export: `--out`, from the folder of the caller, else handout.html in the Record.
+ *
+ * That folder has the name the caller gave it (`PWD`): links stay in it, and the path that is said is one the caller knows.
+ * A folder that is gone has its name still, and `refuseTarget` finds nothing there.
+ */
+export function targetOf(dw: Dw, record: string, out: string | undefined): Target {
   const asked = out ?? path.join(record, 'handout.html')
-  const file = asked.startsWith('/') ? asked : `${process.cwd()}/${asked}`
+  if (asked.startsWith('/')) return { file: asked, shown: printable(asked) }
+  const folder = dw.env['PWD'] ?? process.cwd()
+  // A shell that began in a folder without a name: `/` would stand for it
+  if (folder === '') {
+    stopExport(
+      dw,
+      'HANDOUT_OUT_EXISTS',
+      `the folder dw was called in is gone, so ${printable(asked)} names no file: give --out a path from /`,
+    )
+  }
+  const file = `${folder}/${asked}`
   return { file, shown: printable(file) }
 }
 
@@ -144,6 +159,15 @@ export function snapshotOf(file: string): TargetSnapshot {
     mtimeNsec: String(before.mtimeNs % 1_000_000_000n).padStart(9, '0'),
     digest: digestOf(file, before),
   }
+}
+
+/**
+ * Whether the target is another file than when the export began: its Handout took that place, or another program's file did.
+ * Called when a signal ends the export.
+ */
+export function isReplaced({ file }: Target, snapshot: TargetSnapshot): boolean {
+  const now = entryOf(file)
+  return now !== undefined && !(snapshot.existed && snapshot.ino === String(now.ino))
 }
 
 /** A save, and a file moved away and back, change the time of the entry (ctime): what was read is then not what is there. */
