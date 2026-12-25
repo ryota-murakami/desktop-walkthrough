@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { onTestFinished } from 'vitest'
 
+import { isAlive } from '../os/process.ts'
 import { eventually, makeScratch, SESSION, type Outcome, type Scratch } from './scratch.ts'
 
 /*
@@ -192,11 +193,22 @@ export function readyToStart(scratch: Scratch): void {
   scratch.write('sounds/synth.sources', `${createHash('md5').update(script).digest('hex')}\n`)
   scratch.env['CLAUDE_CODE_SESSION_ID'] = SESSION
   scratch.env['CLAUDE_PID'] = String(process.pid)
+  // The HUD that a start left ends with the test, before its folder goes
+  onTestFinished(async () => {
+    const pid = Number(scratch.read('hud.pid') ?? 0)
+    if (pid === 0) return
+    scratch.write('quit', '')
+    await eventually(() => !isAlive(pid))
+  })
 }
 
 /** Runs `dw go`. When it started a walkthrough, its checks in the background have ended too: nothing writes any more. */
 export async function go(scratch: Scratch, name: string, env: Record<string, string> = {}): Promise<Outcome> {
   const outcome = await scratch.start(['go', name], { env }).done
-  if (outcome.status === 0) await eventually(() => existsSync(scratch.at('go-report')), 30_000)
+  if (outcome.status === 0) {
+    await eventually(() => existsSync(scratch.at('go-report')), 30_000)
+    // They miss the real agent-desktop, which the next command would say
+    rmSync(scratch.at('go-notice'), { force: true })
+  }
   return outcome
 }
