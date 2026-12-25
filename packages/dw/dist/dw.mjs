@@ -1451,6 +1451,7 @@ function isOfIde(profile, ide) {
 	const product = path.basename(profile.slice(0, caches)).toLowerCase();
 	return !/^[a-z]+[0-9]{4}\.[0-9]+/.test(product) || product.startsWith(ide);
 }
+var area = (frame) => frame ? frame.width * frame.height : 0;
 /**
 * The window of a process that is meant, undefined when it has none yet: the largest that is on screen.
 *
@@ -1460,7 +1461,6 @@ function isOfIde(profile, ide) {
 * @param which - `visible` passes over a hidden window, for one that is moved. For a look, the largest hidden one will do.
 */
 async function windowOfProcess(dw, pid, which = "any") {
-	const area = (frame) => frame ? frame.width * frame.height : 0;
 	const windows = (await listWindows(dw) ?? []).filter((one) => String(one.pid) === pid && isWindowId(one.id)).filter(({ frame }) => frame !== void 0 && frame.width > 0 && frame.height > 0).filter(({ visible }) => which === "any" || visible === true).toSorted((one, other) => area(other.frame) - area(one.frame));
 	return (windows.find(({ visible }) => visible !== false) ?? windows[0])?.id;
 }

@@ -65,6 +65,25 @@ test('dw debug status lists a paused session with its place, IDE, configuration 
   expect([status, output]).toEqual([0, 's paused a.ts:3 phpstorm "X" breakpoints 0\n'])
 })
 
+// Value: protects=the Debug browser is said with its window while it runs, and as gone once another program has its port
+//   fails_when=a closed Chrome is listed as running, whose window dw debug layout is then given
+//   why_new=no case held this line; seam=stand-ins for ps, lsof and agent-desktop
+test('dw debug status names the window of the Debug browser while it runs, and says when it does not', async () => {
+  // Arrange
+  const debugging = await DebugWalkthrough.start({})
+  await debugging.attachPage()
+  // Act
+  const running = await debugging.debug('status')
+  debugging.closeChromes()
+  const closed = await debugging.debug('status')
+  // Assert
+  expect(running.stdout.split('\n')[0]).toBe(`debug browser: w-7 pid ${debugging.chrome} port 41234`)
+  expect(closed.stdout.split('\n')[0]).toBe(
+    'debug browser: not running (the IDE opened it on port 41234; dw debug attach opens one again)',
+  )
+  expect([running.status, closed.status]).toEqual([0, 0])
+})
+
 // Value: protects=issue 76: dw code moves the keyboard out of PhpStorm's editor with the IDE's own action
 //   fails_when=the subcommand is missing from the build (dw code then falls back to a click), sends no projectPath (the IDE
 //   takes another open project), or calls the IDE with nothing to do
