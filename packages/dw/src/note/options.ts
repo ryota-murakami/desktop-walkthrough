@@ -119,6 +119,9 @@ const isValued = (word: string): word is Valued => Object.hasOwn(VALUED, word)
 /** A step's name and place show in a row, on the reading card and in a list on a Pause's page. */
 const oneLine = (text: string): string => text.replace(/[\r\n\t]/g, ' ')
 
+/** A step's name is its Note's title unless one is given. */
+export const titleOf = (ask: NoteAsk): string => ask.title || ask.step
+
 /** The options that `noteOptionsRefusal` judges together. */
 export type NoteOptions = Pick<
   NoteAsk,

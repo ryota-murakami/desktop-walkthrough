@@ -94,8 +94,10 @@ in an action, but excluded:
 })
 
 /** A file of an action, and a file of actions with one action, each right but for what OVER changes. */
-const file = (over: object): object => ({ path: 'a', role: 'r', ...over })
-const step = (over: object): object => ({ steps: [{ title: 't', spec: 's', files: [file({})], ...over }] })
+const fileWith = (over: object): object => ({ path: 'a', role: 'r', ...over })
+const actionsWith = (over: object): object => ({
+  steps: [{ title: 't', spec: 's', files: [fileWith({})], ...over }],
+})
 
 // Value: protects=the agent learns which part of its actions is wrong
 //   fails_when=a missing text, an empty list or a text that is no JSON is taken, or the message does not say where
@@ -106,16 +108,16 @@ test('dw diff open says where the actions are wrong', async () => {
   const wrong: [unknown, string[]][] = [
     [{ steps: [] }, ['steps: a list with at least one action']],
     [
-      step({ title: ' ', files: [{ path: 'a', at: '' }] }),
+      actionsWith({ title: ' ', files: [{ path: 'a', at: '' }] }),
       [
         'steps[0].title: a text on one line',
         'steps[0].files[0].role: a text',
         'steps[0].files[0].at: a text, or left out',
       ],
     ],
-    [step({ files: [file({}), file({})] }), ['steps[0].files: a is there twice']],
+    [actionsWith({ files: [fileWith({}), fileWith({})] }), ['steps[0].files: a is there twice']],
     ['steps', ['not JSON']],
-    [step({ files: [file({ path: 'a\nb' })] }), ['steps[0].files[0].path: a text on one line']],
+    [actionsWith({ files: [fileWith({ path: 'a\nb' })] }), ['steps[0].files[0].path: a text on one line']],
     ['{"steps":[]} {"steps":[]}', ['one JSON object, not 2']],
   ]
   // Act

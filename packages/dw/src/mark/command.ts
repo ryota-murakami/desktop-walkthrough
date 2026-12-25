@@ -7,7 +7,8 @@ import { ensureHud } from '../hud/launch.ts'
 import { markAction } from '../narration/status.ts'
 import { holdLock } from '../os/lock.ts'
 import { gate } from '../session/gate.ts'
-import { markLines, openLines } from './mark.ts'
+import { markLines } from './mark.ts'
+import { openLines } from './open.ts'
 import { linesToMark, type LinesAsk } from './prepare.ts'
 
 /**
