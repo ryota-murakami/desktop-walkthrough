@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { beforeEach, expect, test } from 'vitest'
 
+import { committedBuilds } from '../../../checks/src/static/builds.ts'
 import { prepareAssets } from '../hud/assets.ts'
 import { eventually, type Outcome } from '../testing/scratch.ts'
 import {
@@ -333,15 +334,12 @@ test('prepare_assets never writes through a symlink at code.html, and scripts/ch
   const inner = path.join(scratch.folder, 'outer/vendor/my-copy')
   mkdirSync(path.join(inner, 'packages/mirror/dist'), { recursive: true })
   git(path.join(scratch.folder, 'outer'), 'init', '-q', '.')
-  copyFileSync(path.join(scratch.plugin, 'scripts/check'), path.join(inner, 'check'))
   // Act
   await prepareAssets(scratch.dwCall.dw)
-  const { stdout } = spawnSync(
-    '/bin/bash',
-    ['-c', `sed -n '/^committed_builds() {$/,/^}$/p' check > part.sh; source part.sh; committed_builds 2>&1`],
-    { cwd: inner, encoding: 'utf8' },
-  )
+  const said: string[] = []
+  const problems = committedBuilds(inner, (line) => said.push(line))
   // Assert
   expect(existsSync(outside)).toBe(false)
-  expect(stdout).toContain('skipped')
+  expect(problems).toEqual([])
+  expect(said.join('\n')).toContain('skipped')
 })

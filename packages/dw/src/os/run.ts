@@ -38,7 +38,7 @@ export interface RunResult {
 const KILL_AFTER_MS = 1000
 
 /** Runs a clean-up however the call of `dw` ends (`Dw.onExit`). The function it gives takes that back. */
-type OnExit = (cleanup: () => Promise<void>) => () => void
+type OnExit = (cleanup: () => void | Promise<void>) => () => void
 
 /**
  * Starts a program and waits for its end. Never throws for what the program does.
@@ -112,7 +112,7 @@ export function run(
       signal('SIGKILL')
     }
     // A program without a limit goes too: a compiler would go on without its lock
-    const takeBack = onExit?.(bounded ? passOn : () => void child.kill('SIGTERM'))
+    const takeBack = onExit?.(bounded ? passOn : (): void => void child.kill('SIGTERM'))
     const finish = (status: number): void => {
       clearTimeout(limit)
       clearInterval(look)
