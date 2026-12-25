@@ -10,6 +10,7 @@ import { goNotice } from './session/notices.ts'
 import { noteOwner, refuseAnotherSession } from './session/owner.ts'
 import { panelOf } from './session/panel.ts'
 import { timingCommandBegin, timingCommandEnd } from './session/timing.ts'
+import { USAGE } from './usage.ts'
 
 /** Commands that start a walkthrough, or run outside one: they open a log of their own and take the walkthrough over. */
 const STARTS = new Set(['start', 'resume', 'go', 'build'])
@@ -44,7 +45,11 @@ export async function runCall(dw: Dw, argv: string[]): Promise<number> {
 async function dispatch(dw: Dw, name: string, args: string[]): Promise<number> {
   try {
     const command = COMMANDS[name]
-    if (!command) throw new Exit(2, `dw: no such command: ${name}`)
+    if (!command) {
+      // Before any state is made or a command is logged
+      dw.out(USAGE)
+      return 2
+    }
     const { bridge, home } = dw.paths
     for (const folder of [bridge, path.join(home, 'bin'), path.join(home, 'term')])
       mkdirSync(folder, { recursive: true })
