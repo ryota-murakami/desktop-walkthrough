@@ -29,9 +29,11 @@ export async function isFocused(dw: Dw, target: string): Promise<boolean> {
   return (await focusedWindow(dw, target)) !== undefined
 }
 
-/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has. */
+/** What has the focus, in words for a message: `w-12 Safari`, `none ` when nothing has, '' without a list of windows. */
 export async function focusedBrief(dw: Dw): Promise<string> {
-  const found = (await listWindows(dw))?.find(({ focused }) => focused)
+  const windows = await listWindows(dw)
+  if (!windows) return ''
+  const found = windows.find(({ focused }) => focused)
   return `${found?.id ?? 'none'} ${found?.app ?? ''}`
 }
 
@@ -125,7 +127,8 @@ async function windowToFront(dw: Dw, id: string, name: string, known?: DesktopWi
   await focusById(dw, id)
   if (await isFocused(dw, id)) return true
   // A window on another desktop is not reachable by its id: the Dock switches desktops first
-  const app = name || ((await listWindows(dw, { short: true }))?.find((one) => one.id === id)?.app ?? '')
+  const windows = name === '' ? await listWindows(dw, { short: true, evenFailed: true }) : undefined
+  const app = name || (windows?.find((one) => one.id === id)?.app ?? '')
   if (app !== '') await clickDock(dw, app)
   for (let look = 1; look <= 8; look++) {
     await dw.sleep(400)

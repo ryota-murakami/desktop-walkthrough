@@ -14,7 +14,6 @@ import { match } from 'ts-pattern'
 
 import type { Dw } from '../dw.ts'
 import {
-  errorCode,
   firstLine,
   isFile,
   isFolder,
@@ -23,6 +22,7 @@ import {
   readPlain,
   readText,
   readWord,
+  reasonOf,
   remove,
   works,
 } from '../os/files.ts'
@@ -80,15 +80,19 @@ export function runningHudDigest(dw: Dw): string {
 
 /**
  * A HUD program that is there now, for a caller that builds nothing in the middle of a demonstration: this version's, else
- * the one the HUD on screen runs. Undefined with neither.
+ * the one the HUD on screen runs, else this version's though a source changed while it was built. Undefined with none.
  *
  * Why the second: /reload-plugins brings a new `dw` and leaves the HUD and its program until dw go. The process itself says
  * which one: hud.sources has no line for a HUD whose source changed while it was built.
  */
 export async function hudProgramThere(dw: Dw): Promise<string | undefined> {
-  const built = builtHud(dw)
-  if (built) return built.file
-  if (!hudAlive(dw)) return undefined
+  const own = hudProgram(dw)
+  if (own && isBuiltFrom(own.file, own.digest)) return own.file
+  const running = hudAlive(dw) ? await programOfRunningHud(dw) : undefined
+  return running ?? (own && isProgram(own.file) ? own.file : undefined)
+}
+
+async function programOfRunningHud(dw: Dw): Promise<string | undefined> {
   const command = await processField(dw, 'command', readWord(path.join(dw.paths.home, 'hud.pid')))
   const bin = `${path.join(dw.paths.home, 'bin')}/`
   const [, name] = command.split(bin)
@@ -158,13 +162,19 @@ export async function buildSwift(
       { stderr: 'pipe', stdout: 'inherit' },
     )
     note(built.stderr)
-    if (built.status !== 0) return { kind: 'failed' }
-    // The old digest goes first: no reader finds a digest beside a program it does not describe
+    if (built.status !== 0) {
+      // Not there, or ended by a signal: nobody else says why
+      const what = `${dw.tools.SWIFTC_BIN || 'swiftc'} ended with status ${built.status}`
+      if (built.stderr === '') note(`${what}${built.status === 127 ? ': there is no such program' : ''}\n`)
+      return { kind: 'failed' }
+    }
+    // The old digest goes first: no reader finds a digest beside a program it does not describe. One that stays is older
+    // than the program, and its end is said below
+    works(() => remove(sources))
     try {
-      remove(sources)
       renameSync(part, program)
     } catch (error) {
-      note(`${errorCode(error) ?? String(error)}: ${program} could not be put in place\n`)
+      note(`${reasonOf(error)}: ${program} could not be put in place\n`)
       return { kind: 'failed' }
     }
   } finally {
@@ -204,7 +214,7 @@ export async function buildHud(dw: Dw): Promise<HudProgram | undefined> {
   const log = path.join(folder, 'build.log')
   // Before the wait for another dw's build: nothing else is printed until it ends
   dw.err("dw: this version's HUD is not built yet: building it first (about 30 s)\n")
-  mkdirSync(path.join(dw.paths.home, 'bin'), { recursive: true })
+  works(() => mkdirSync(path.join(dw.paths.home, 'bin'), { recursive: true }))
   // Dated under the lock of `tidyHudPrograms`: another version's cleaning then leaves this folder alone
   const tidy = await holdLock(dw, path.join(dw.paths.home, 'bin/.tidy-lock'))
   if (!tidy) return undefined
@@ -213,7 +223,12 @@ export async function buildHud(dw: Dw): Promise<HudProgram | undefined> {
     utimesSync(folder, new Date(), new Date())
   })
   tidy.release()
-  if (!dated) return undefined
+  if (!dated) {
+    return failed(
+      `the folder of the HUD's program could not be made or dated: ${folder}`,
+      'check its permissions and the space on the disk, then run dw build again.',
+    )
+  }
   const lock = await holdLock(dw, path.join(folder, 'build.lock'), { wait: 120 })
   if (!lock) return undefined
   try {
@@ -230,7 +245,8 @@ export async function buildHud(dw: Dw): Promise<HudProgram | undefined> {
         )
         .with({ kind: 'failed' }, () => {
           const lines = (readText(log) ?? '').split('\n')
-          dw.err(`${lines.find((line) => line.includes('error:')) ?? lines[0]}\n`)
+          const why = lines.find((line) => line.includes('error:')) ?? lines[0] ?? ''
+          if (why !== '') dw.err(`${why}\n`)
           return failed(`full log: ${log}`, 'correct the source and run dw build again.')
         })
         .with({ kind: 'noDigestAfter' }, () =>

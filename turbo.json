@@ -50,6 +50,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/hooks/secrets.ts",
         "$TURBO_ROOT$/fixtures/debug/**",
+        "$TURBO_ROOT$/packages/dw/src/**",
+        "$TURBO_ROOT$/packages/dw/vite.config.ts",
         "$TURBO_ROOT$/scripts/dw",
         "$TURBO_ROOT$/scripts/tools",
         "$TURBO_ROOT$/scripts/test-tools"
@@ -57,7 +59,13 @@
     },
     "@dw/dw#typecheck": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/hooks/rules.ts"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/fixtures/debug/**",
+        "$TURBO_ROOT$/hooks/rules.ts",
+        "$TURBO_ROOT$/packages/checks/src/lib/**",
+        "$TURBO_ROOT$/packages/checks/src/static/**"
+      ]
     },
     "@dw/dw#test": {
       "dependsOn": ["^build"],
@@ -67,8 +75,13 @@
         "$TURBO_ROOT$/explainer/**",
         "$TURBO_ROOT$/fixtures/**",
         "$TURBO_ROOT$/hud/*.swift",
+        "$TURBO_ROOT$/handout/*.swift",
         "$TURBO_ROOT$/sounds/synth.py",
         "$TURBO_ROOT$/hooks/*.ts",
+        "$TURBO_ROOT$/SKILL.md",
+        "$TURBO_ROOT$/references/**",
+        "$TURBO_ROOT$/packages/checks/src/lib/**",
+        "$TURBO_ROOT$/packages/checks/src/static/**",
         "$TURBO_ROOT$/packages/mirror/dist/**",
         "$TURBO_ROOT$/packages/debug/dist/**",
         "$TURBO_ROOT$/packages/handout/dist/**"

@@ -7,5 +7,5 @@ export function startStandInIde(files: {
   requestsFile: string
   toolsFile: string
   onInitialize?: () => void
-  onTool?: (name: string) => void
+  onTool?: (name: string) => void | Promise<void>
 }): Promise<StandIn>

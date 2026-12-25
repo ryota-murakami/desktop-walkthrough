@@ -381,7 +381,7 @@ test('no check of scripts/check passes a repository that holds nothing of what t
 //   why_new=nothing ran scripts/check on a machine without its programs
 test('scripts/check says why it leaves a step out, exits 3 with --strict when dw-check cannot run, and starts a step after the ones it needs', async () => {
   // Arrange
-  const root = tree({ 'scripts/dw-check': '#!/bin/bash\n', 'scripts/handout-check': '#!/bin/bash\n' })
+  const root = tree({ 'scripts/dw-check': '#!/bin/bash\n' })
   const whole = { macos: true, atScreen: true, installed: true, cores: 16, has: () => true }
   // Act
   const steps = stepsOf(root, BARE, { strict: true, screen: false })
@@ -397,7 +397,7 @@ test('scripts/check says why it leaves a step out, exits 3 with --strict when dw
     '== shellcheck: skipped (brew install shellcheck)',
     '== plugin validate and hooks tests: skipped (the claude CLI is not installed)',
     '== sounds: synth.py parses: skipped (python3 is not installed)',
-    '== dw handout: renderer cases and the HUD golden: skipped (it needs a logged-in macOS session and jq)',
+    '== dw handout: renderer cases and the HUD golden: skipped (it needs a logged-in macOS session and the npm packages: pnpm install)',
     '== dw: narration, dw front, records, resume, markers and the checks before the renderer: skipped (it needs macOS and jq)',
     '== HUD acting check and HUD preview check: skipped (scripts/check --screen runs both; a second status bar, the screen border, the Explainer and code previews show for about three minutes)',
     '- not checked: scripts/dw-check (needs macOS and jq). Every other check passed, and this is not a pass',

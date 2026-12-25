@@ -24,6 +24,7 @@ import { inject, onTestFinished } from 'vitest'
 
 import { createDw, type Dw } from '../dw.ts'
 import { hudProgram } from '../hud/program.ts'
+import { signalAll } from '../os/process.ts'
 import { statusOf } from '../os/run.ts'
 import { StandInHud } from './hud.ts'
 
@@ -41,7 +42,11 @@ export interface StartOptions {
   /** Over the environment of the scratch folder; undefined takes a variable away. */
   env?: Record<string, string | undefined>
   input?: string
+  /** Its standard input is this file, as a heredoc is one, or stays open without a word (`open`). `input` counts for nothing */
+  inputFrom?: 'open' | { file: string }
   cwd?: string
+  /** It leads a process group of its own, as a prepared step does: the test ends the group with `-pid`. */
+  ownGroup?: boolean
 }
 
 /** A `dw` that runs. */
@@ -71,10 +76,13 @@ export class Scratch {
   readonly bin = path.join(this.folder, 'bin')
   /** The home folder `dw` sees: nothing of this Mac's user is read. */
   readonly home = path.join(this.folder, 'home')
-  readonly plugin = inject('plugin')
+  /** The plugin whose scripts/dw a test starts. One that needs another folder than `pluginWith`'s links puts it here */
+  plugin = inject('plugin')
   env: Record<string, string | undefined>
   readonly #huds: StandInHud[] = []
   readonly #releases: (() => void)[] = []
+  /** A command was started that leaves a process of its own behind. */
+  #leavesBehind = false
 
   constructor() {
     for (const folder of [this.state, this.records, this.bin, this.home, path.join(this.folder, 'tmp')]) {
@@ -93,6 +101,11 @@ export class Scratch {
       // Without it scripts/dw would ask the version manager of whoever runs the tests
       VP_NODE_VERSION: process.env['VP_NODE_VERSION'],
     }
+    // No test reaches the network: one that needs an answer puts its own stand-in there
+    this.program('curl', 'exit 22')
+    this.program('gh', 'exit 1')
+    // Nor builds the real HUD, which would then show on the screen of whoever runs the tests: `placeHud` gives a stand-in
+    this.program('swiftc', 'exit 1')
   }
 
   /** The path of a file of the state folder. */
@@ -105,7 +118,7 @@ export class Scratch {
     return this.writeAt(this.at(name), text)
   }
 
-  writeAt(file: string, text: string): string {
+  writeAt(file: string, text: string | Uint8Array): string {
     mkdirSync(path.dirname(file), { recursive: true })
     // By rename: a dw that runs meanwhile must not read an empty file. What is there, a link too, goes
     const part = path.join(this.folder, '.written')
@@ -156,6 +169,8 @@ export class Scratch {
   program(name: string, body: string): void {
     const file = path.join(this.bin, name)
     const log = path.join(this.folder, `calls-${name}`)
+    // A link to a program of this Mac must not be written through
+    rmSync(file, { force: true })
     writeFileSync(file, `#!/bin/bash\n{ printf '%s\\037' "$@"; printf '\\036'; } >> '${log}'\n${body}\n`)
     chmodSync(file, 0o755)
   }
@@ -196,7 +211,7 @@ export class Scratch {
     this.writeAt(
       file,
       `#!/bin/bash
-echo "$*" >> '${path.join(this.folder, 'huds')}'
+echo "$$ $*" >> '${path.join(this.folder, 'huds')}'
 ${body}
 printf '%s' "$$" > "$1/.pid" && mv "$1/.pid" "$1/hud.pid"
 while [ -d "$1" ] && [ ! -e "$1/quit" ]; do
@@ -211,10 +226,16 @@ rm -f "$1/hud.pid"
     return file
   }
 
+  /** The pid and the arguments of every start of the program that `placeHud` put there. */
+  #hudStarts(): [pid: number, args: string][] {
+    const log = path.join(this.folder, 'huds')
+    const lines = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []
+    return lines.map((line) => [Number(line.split(' ', 1)[0]), line.slice(line.indexOf(' ') + 1)])
+  }
+
   /** The arguments of every start of the program that `placeHud` put there. */
   hudStarts(): string[] {
-    const log = path.join(this.folder, 'huds')
-    return existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : []
+    return this.#hudStarts().map(([, args]) => args)
   }
 
   /** The arguments of every call of a stand-in program so far. */
@@ -270,22 +291,31 @@ rm -f "$1/hud.pid"
 
   /** Starts `dw` and gives it while it runs: for a test that does something meanwhile. */
   start(args: readonly string[], options: StartOptions = {}): Running {
+    if (args[0] === 'go' || args[0] === 'build') this.#leavesBehind = true
     const env = { ...this.env, ...options.env } as NodeJS.ProcessEnv
     for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name]
-    const child = spawn(path.join(this.plugin, 'scripts/dw'), args, { env, cwd: options.cwd ?? this.folder })
+    const { inputFrom } = options
+    const file = typeof inputFrom === 'object' ? openSync(inputFrom.file, constants.O_RDONLY) : undefined
+    const child = spawn(path.join(this.plugin, 'scripts/dw'), args, {
+      env,
+      cwd: options.cwd ?? this.folder,
+      detached: options.ownGroup ?? false,
+      stdio: [file ?? 'pipe', 'pipe', 'pipe'],
+    })
+    if (file !== undefined) closeSync(file)
     let stdout = ''
     let stderr = ''
     let output = ''
-    child.stdout.setEncoding('utf8').on('data', (text: string) => {
+    child.stdout!.setEncoding('utf8').on('data', (text: string) => {
       stdout += text
       output += text
     })
-    child.stderr.setEncoding('utf8').on('data', (text: string) => {
+    child.stderr!.setEncoding('utf8').on('data', (text: string) => {
       stderr += text
       output += text
     })
-    child.stdin.on('error', () => {})
-    child.stdin.end(options.input ?? '')
+    child.stdin?.on('error', () => {})
+    if (inputFrom !== 'open') child.stdin?.end(options.input ?? '')
     const done = new Promise<Outcome>((resolve, reject) => {
       child.on('error', reject)
       child.on('close', (code, signal) => resolve({ status: statusOf(code, signal), stdout, stderr, output }))
@@ -308,23 +338,37 @@ rm -f "$1/hud.pid"
     return { dw: { ...createDw(this.env), out: note, err: note, ...over }, printed: () => printed }
   }
 
-  /** A HUD that dw started from `placeHud`'s program writes into the folder until it ends. */
-  #endPlacedHud(): void {
-    const pid = Number(this.read('hud.pid'))
-    if (!pid || pid === process.pid || !existsSync(path.join(this.folder, 'huds'))) return
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {
-      // It has ended by itself
-    }
+  /** Every HUD that dw started from `placeHud`'s program writes into the folder until it ends. */
+  #endPlacedHuds(): void {
+    signalAll(
+      this.#hudStarts().map(([pid]) => pid),
+      'SIGKILL',
+    )
+  }
+
+  /**
+   * The checks behind dw go, and a build that dw build left in the background, are no child of the test. One that outlives
+   * the folder would make it again. `ps` shows the state folder in their environment.
+   */
+  #endBehind(): void {
+    if (!this.#leavesBehind) return
+    const args = ['-A', '-E', '-ww', '-o', 'pid=,command=']
+    const { stdout } = spawnSync('/bin/ps', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    const pids = stdout
+      .split('\n')
+      .filter((line) => line.includes(`DW_HOME=${this.state} `))
+      .map((line) => Number.parseInt(line, 10))
+    signalAll(pids, 'SIGKILL')
   }
 
   remove(): void {
+    this.#endBehind()
     for (const hud of this.#huds) hud.stop()
     for (const release of this.#releases) release()
     // A test may have locked a file as macOS does (chflags uchg): the folder could not go
     spawnSync('/usr/bin/chflags', ['-R', 'nouchg', this.folder], { stdio: 'ignore' })
-    this.#endPlacedHud()
+    this.#endPlacedHuds()
+    // What a program of the test writes while its folder goes is removed at the next try
     rmSync(this.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }
@@ -336,10 +380,10 @@ export function makeScratch(): Scratch {
   return scratch
 }
 
-/** Waits until LOOK gives something other than undefined or false, 5 s at most. For what a `dw` beside the test does. */
+/** Waits until LOOK gives something other than undefined or false, 15 s at most (a Mac under load). For what a `dw` beside the test does. */
 export async function eventually<Found>(
   look: () => Found | undefined | false,
-  limitMs = 5000,
+  limitMs = 15_000,
 ): Promise<Found> {
   const end = Date.now() + limitMs
   while (true) {

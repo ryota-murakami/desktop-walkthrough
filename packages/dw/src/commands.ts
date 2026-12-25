@@ -1,16 +1,44 @@
+import path from 'node:path'
+
+import { act } from './act/command.ts'
+import { ask, waitUser } from './ask/command.ts'
+import { debug, debugAccess, debugDemonstration } from './debug/command.ts'
+import { pause } from './debug/pause.ts'
+import { diff } from './diff/command.ts'
 import type { Dw } from './dw.ts'
 import type { DemonstrationNeed } from './session/demonstration.ts'
 import type { Access } from './session/owner.ts'
+import { doctor } from './doctor/command.ts'
 import { ensureHud } from './hud/launch.ts'
 import { die } from './exit.ts'
 import { effort } from './session/effort.ts'
+import { explain } from './explain/command.ts'
 import { gate } from './session/gate.ts'
+import { build } from './lifecycle/build.ts'
+import { clear, clearNeeds, end, endNeeds } from './lifecycle/end.ts'
+import { go } from './lifecycle/go.ts'
+import { resume } from './lifecycle/resume.ts'
+import { start } from './lifecycle/start.ts'
+import { handout } from './handout/command.ts'
 import { keycast, markAction } from './narration/status.ts'
+import { code } from './mark/command.ts'
+import { note } from './note/command.ts'
+import { opensCode } from './note/options.ts'
+import { isFile } from './os/files.ts'
+import { playground } from './playground/command.ts'
+import { record } from './record/command.ts'
 import { records } from './record/records.ts'
 import { rules } from './rules/command.ts'
 import { say } from './narration/say.ts'
 import { step } from './narration/step.ts'
+import { term, termDemonstration } from './term/command.ts'
 import { timing } from './timing/command.ts'
+import { ad, adDemonstration } from './windows/ad.ts'
+import { clickXy } from './windows/click.ts'
+import { front, layout, stage, windows } from './windows/command.ts'
+import { focusChat } from './windows/focusChat.ts'
+import { press } from './windows/press.ts'
+import { shot } from './windows/shot.ts'
 
 /** One command of `dw`: what it does, and what the dispatcher has to know before it runs. */
 export interface Command {
@@ -22,17 +50,65 @@ export interface Command {
 }
 
 const reads = (): Access => 'reads'
+const endsWalkthrough = (): Access => 'ends'
+const acts = (): DemonstrationNeed => 'acts'
+const ends = (): DemonstrationNeed => 'ends'
 
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 export const COMMANDS: Record<string, Command> = {
+  // It ends the demonstration before itself, once it has looked that the screen can come
+  act: { run: act },
+  ad: { run: ad, demonstration: adDemonstration },
+  build: { run: build },
+  clear: { run: clear, access: endsWalkthrough, demonstration: clearNeeds },
+  // A wait for the user hands the Mac back
+  ask: { run: ask, demonstration: ends },
+  'click-xy': { run: clickXy, demonstration: acts },
+  code: { run: code, demonstration: () => 'acts' },
+  debug: { run: debug, access: debugAccess, demonstration: debugDemonstration },
+  diff: {
+    run: diff,
+    access: ([verb]) => (verb === 'progress' ? 'reads' : 'changes'),
+    // A Diff page takes no focus, so it needs no approval. Inside a demonstration it belongs to it: the wait for its files
+    // can outlast the 30 s after which the HUD ends one that no command renews
+    demonstration: (dw, [verb]) =>
+      verb === 'show' && isFile(path.join(dw.paths.bridge, 'demonstration')) ? 'acts' : 'none',
+  },
+  doctor: { run: doctor, access: reads },
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
-  gate: { run: gateCommand, demonstration: () => 'ends' },
+  end: { run: end, access: endsWalkthrough, demonstration: endNeeds },
+  'focus-chat': { run: focusChat, demonstration: acts },
+  front: { run: front, demonstration: acts },
+  explain: {
+    run: explain,
+    access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
+  },
+  go: { run: go },
+  gate: { run: gateCommand, demonstration: ends },
+  handout: { run: handout, access: reads },
   keycast: { run: keycastCommand },
+  layout: { run: layout, demonstration: acts },
+  press: { run: press, demonstration: acts },
+  note: {
+    run: note,
+    access: (args) => (args[0] === '--clear' && args.length <= 2 ? 'ends' : 'changes'),
+    demonstration: (_dw, args) => (opensCode(args) ? 'acts' : 'none'),
+  },
+  pause: { run: (dw, args) => pause(dw, args), demonstration: () => 'ends' },
+  playground: { run: playground },
+  record: { run: record, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   records: { run: records, access: reads },
+  resume: { run: resume },
   rules: { run: rules, access: reads },
   say: { run: say, demonstration: (_dw, args) => (args[0] === '--near' ? 'acts' : 'none') },
+  shot: { run: shot, access: reads },
+  stage: { run: stage, demonstration: acts },
+  start: { run: start },
   step: { run: step },
+  term: { run: term, demonstration: termDemonstration },
   timing: { run: timing, access: reads },
+  'wait-user': { run: waitUser, demonstration: ends },
+  windows: { run: windows, access: reads },
 }
 
 /** `dw gate`: only the Stop and typing check. Called by the agent before it acts by another way than `dw`. */

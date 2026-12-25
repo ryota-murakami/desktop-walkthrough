@@ -4794,7 +4794,7 @@ STEP
       return ;;
   esac
   # A stub child shares scripts/tools but has no way to touch a real HUD.
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   local -x DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=2
   local wait_for_press=(scripts/dw wait-user --read read --then)
   case "$action" in
@@ -5305,7 +5305,7 @@ step_file_kept_with_its_card() {
   echo first > "$next/bridge/watch.gen"
   printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" > "$DW_HOME/received"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   printf '# 次\n\n本文\n' > "$next/next.txt"
   # Arrange: the card is armed with the file, and its wait ends with no answer; the file goes; the step is armed again
   DW_HOME="$next" DW_SKILL_DIR="$next" DW_ASK_WAIT=1 scripts/dw wait-user --read read --then note "$next/next.txt" \
@@ -5347,7 +5347,7 @@ step_file_kept_with_its_newline() {
   echo first > "$next/bridge/watch.gen"
   printf '%s\n' '#!/bin/bash' 'printf "%s\n" "$@" > "$DW_HOME/received"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   source="$next/next.txt"$'\n'
   printf '# 次\n\n本文\n' > "$source"
   # Arrange: the card is armed with the file, and its wait ends with no answer; the file goes; the step is armed again
@@ -5586,7 +5586,7 @@ step_after_killed_wait() {
   echo first > "$next/bridge/watch.gen"
   printf '%s\n' '#!/bin/bash' 'echo "$$" > "$DW_HOME/step"' '/bin/sleep 10' 'touch "$DW_HOME/published"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   then_step_words "$next"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then "${then_words[@]}" >"$next/out" 2>&1 &
   waiter=$!
@@ -5742,7 +5742,7 @@ while (1) {
 }
 STEP
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
   for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
@@ -5816,7 +5816,7 @@ step_with_the_clock_set_back() {
   printf '%s\n' '#!/usr/bin/perl' '$SIG{TERM} = "IGNORE";' 'open(my $f, ">", "$ENV{DW_HOME}/step") or die $!;' \
     'print $f "$$\n"; close $f;' 'select(undef, undef, undef, 0.05) while 1;' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   PERL5LIB="$scratch/clock-back" PERL5OPT=-MDwCheckClockBack DW_HOME="$next" DW_SKILL_DIR="$next" \
     scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
@@ -5876,7 +5876,7 @@ step_with_a_limited_command() {
     "code_limited 30 perl -e '\$SIG{TERM} = \"IGNORE\"; open(my \$f, \">\", \$ARGV[0]) or die; print \$f \"\$\$\\n\"; close \$f; select(undef, undef, undef, 0.05) while 1;' \"\$DW_HOME/command\"" \
     > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
   for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
@@ -5941,7 +5941,7 @@ step_with_a_timed_out_command() {
   printf '%s\n' '#!/bin/bash' 'source "$DW_HOME/code_limited.sh"' "code_limited 1 /bin/bash -c '$command'" \
     'echo "$?" > "$DW_HOME/limited"' > "$next/scripts/dw"
   chmod +x "$next/scripts/dw"
-  ln -s "$PWD/scripts/tools" "$next/scripts/tools"
+  ln -s "$PWD/scripts/tools" "$next/scripts/tools" && mkdir -p "$next/packages/dw" && ln -s "$PWD/packages/dw/dist" "$next/packages/dw/dist"
   DW_HOME="$next" DW_SKILL_DIR="$next" scripts/dw wait-user --read read --until-answered --then note "one; two" >"$next/out" 2>&1 &
   waiter=$!
   for ((i = 0; i < 100; i++)); do [ -s "$next/ask.json" ] && [ -s "$next/ask-waiter" ] && break; /bin/sleep 0.02; done
@@ -13245,116 +13245,6 @@ else
   unchecked "handout/Limits.swift unit check (swiftc not installed)"
 fi
 
-# Arrange: exercise scripts/handout-check's limit parser, load average helper, and retry-once behavior off-screen
-sed '/^# ---- handout-check run ----$/,$d' scripts/handout-check > "$scratch/handout-check-lib"
-mkdir -p "$scratch/hc-retry"
-cat > "$scratch/hc-retry/fake-dw" <<'EOF'
-#!/bin/bash
-count_file="$HC_COUNT_FILE"
-count=$(($(cat "$count_file" 2>/dev/null || echo 0) + 1))
-printf '%s\n' "$count" > "$count_file"
-case "$HC_MODE:$count" in
-  flake:1)
-    echo "handout: HANDOUT_RENDERER page 1 did not finish rendering within 90 s (page render limit hit, load average 6.40 5.12 4.30)"
-    exit 1 ;;
-  flake:2)
-    echo "handout: written /tmp/ok.html (3 pages, 2 diagrams, 0 warnings)"
-    exit 0 ;;
-  twice:*)
-    echo "handout: HANDOUT_RENDERER page 2 did not finish rendering within 90 s (page render limit hit, load average 8.80 7.10 6.20)"
-    exit 1 ;;
-  diagram:*)
-    echo "handout: HANDOUT_DIAGRAM page 2:23: diagram 3 did not render"
-    exit 1 ;;
-esac
-EOF
-cat > "$scratch/hc-retry/fake-bin" <<'EOF'
-#!/bin/bash
-count_file="$HC_COUNT_FILE"
-count=$(($(cat "$count_file" 2>/dev/null || echo 0) + 1))
-printf '%s\n' "$count" > "$count_file"
-if [ "${1:-}" = "--hud" ]; then
-  if [ "$count" = 1 ]; then
-    echo "pages/001.html did not report within 90 s (page render limit hit, load average 7.00 6.50 5.90)" >&2
-    exit 1
-  fi
-  echo '{"page":"pages/001.html","content":"ok","blocks":1,"report":{"errors":[],"diagrams":1}}'
-  exit 0
-fi
-if [ "$count" = 1 ]; then
-  echo '{"v":1,"ok":false,"diagnostics":[{"code":"HANDOUT_RENDERER","page":1,"message":"page 1 did not finish rendering within 90 s (page render limit hit, load average 6.40 5.12 4.30)"}],"log":"/tmp/host.log"}'
-  exit 1
-fi
-echo '{"v":1,"ok":true,"path":"/tmp/ok.html","pages":3,"diagrams":2,"warnings":[]}'
-exit 0
-EOF
-chmod +x "$scratch/hc-retry/fake-dw" "$scratch/hc-retry/fake-bin"
-# Act
-hc_retry_out=$(
-  set -u
-  # shellcheck source=/dev/null
-  source "$scratch/handout-check-lib"
-  # shellcheck disable=SC2034
-  DW_BIN="$scratch/hc-retry/fake-dw"
-  # shellcheck disable=SC2034
-  BIN="$scratch/hc-retry/fake-bin"
-  # shellcheck disable=SC2034
-  EXPORT_DEADLINE_S=10
-  # shellcheck disable=SC2034
-  RENDER_DEADLINE_S=10
-  harness_timeout=""
-  hud_code=""
-  result=""
-  [ "$(parse_check_page_limit_ms "")" = 90000 ] || { echo "default parse failed"; exit 1; }
-  [ "$(parse_check_page_limit_ms 120000)" = 120000 ] || { echo "override parse failed"; exit 1; }
-  [ "$(parse_check_page_limit_ms 045000)" = 45000 ] || { echo "padded parse failed"; exit 1; }
-  [ "$(parse_check_page_limit_ms 0)" = 90000 ] || { echo "zero parse failed"; exit 1; }
-  [ "$(parse_check_page_limit_ms bad)" = 90000 ] || { echo "bad parse failed"; exit 1; }
-  [[ "$(load_average)" =~ ^load\ average\ ([0-9]+\.[0-9]+\ [0-9]+\.[0-9]+\ [0-9]+\.[0-9]+|unavailable)$ ]] || { echo "load_average format failed: $(load_average)"; exit 1; }
-  # Flaky export succeeds on single retry
-  rm -f "$scratch/hc-retry/c1"
-  HC_COUNT_FILE="$scratch/hc-retry/c1" HC_MODE=flake export_record golden >/dev/null
-  if [ "$code" != 0 ] || [ "$(cat "$scratch/hc-retry/c1")" != 2 ]; then
-    echo "flake export retry failed: code=$code count=$(cat "$scratch/hc-retry/c1")"; exit 1
-  fi
-  # Persistent timeout fails after exactly 2 attempts and keeps load average in diagnostic
-  rm -f "$scratch/hc-retry/c2"
-  HC_COUNT_FILE="$scratch/hc-retry/c2" HC_MODE=twice export_record golden >/dev/null
-  if [ "$code" != 1 ] || [ "$(cat "$scratch/hc-retry/c2")" != 2 ] || ! grep -q 'load average 8.80' <<< "$out"; then
-    echo "twice export failed: code=$code count=$(cat "$scratch/hc-retry/c2") out=$out"; exit 1
-  fi
-  # Non-timeout failure is never retried
-  rm -f "$scratch/hc-retry/c3"
-  HC_COUNT_FILE="$scratch/hc-retry/c3" HC_MODE=diagram export_record golden >/dev/null
-  if [ "$code" != 1 ] || [ "$(cat "$scratch/hc-retry/c3")" != 1 ]; then
-    echo "diagram non-retry failed: code=$code count=$(cat "$scratch/hc-retry/c3")"; exit 1
-  fi
-  # render_bounded retries once on page render limit hit, while render_bounded_once does not
-  rm -f "$scratch/hc-retry/c4"
-  HC_COUNT_FILE="$scratch/hc-retry/c4" render_bounded 10 dummy.json dist >/dev/null
-  if [ "$harness_timeout" != no ] || [ "$(cat "$scratch/hc-retry/c4")" != 2 ] || ! jq -e '.ok == true' <<< "$result" >/dev/null; then
-    echo "render_bounded retry failed"; exit 1
-  fi
-  rm -f "$scratch/hc-retry/c5"
-  HC_COUNT_FILE="$scratch/hc-retry/c5" render_bounded_once 10 dummy.json dist >/dev/null
-  if [ "$(cat "$scratch/hc-retry/c5")" != 1 ] || ! jq -e '.ok == false' <<< "$result" >/dev/null; then
-    echo "render_bounded_once should not retry"; exit 1
-  fi
-  # render_hud_bounded retries once on --hud page render limit hit
-  rm -f "$scratch/hc-retry/c6"
-  HC_COUNT_FILE="$scratch/hc-retry/c6" render_hud_bounded "$scratch/hc-retry/hud.out" "$scratch/hc-retry/hud.err" "$scratch" pages/001.html >/dev/null
-  if [ "$hud_code" != 0 ] || [ "$(cat "$scratch/hc-retry/c6")" != 2 ]; then
-    echo "render_hud_bounded retry failed: code=$hud_code count=$(cat "$scratch/hc-retry/c6")"; exit 1
-  fi
-) 2>&1
-hc_retry_rc=$?
-# Assert
-if [ "$hc_retry_rc" = 0 ]; then
-  pass "handout-check defaults to 90 s per page, reports load average, and retries once on page render timeouts only"
-else
-  fail "handout-check timeout/retry helpers (exit $hc_retry_rc): $hc_retry_out"
-fi
-
 dir=$(two_page_record guarded)
 printf '<!doctype html>\n<form><input name="dw-handout"></form>\n' > "$scratch/form.html"
 rm -f "$DW_CHECK_SEEN"
@@ -13512,65 +13402,6 @@ if [ "$new_existed" = false ] && [ "$snap_existed" = true ] && [ "$snap_digest" 
   pass "input.json carries targetSnapshot from export start (pre-edit digest) and an isolated per-run log"
 else
   fail "targetSnapshot/log (new=$new_existed, existed=$snap_existed, digest=$snap_digest vs $orig_sha, log=$snap_log)"
-fi
-fi
-
-if section "HUD golden capture"; then
-# The committed baseline is what dw built before the Handout work: its template differs on purpose,
-# the data each page carries (number, title, section, Markdown) does not
-cp -R fixtures/hud-golden "$scratch/golden"
-# Stale pages first: only a capture that writes every page brings back the committed data
-for page in "$scratch/golden/baseline/pages/"*.html; do printf 'stale\n' > "$page"; done
-DW_GOLDEN_DIR="$scratch/golden" scripts/hud-golden capture > "$scratch/capture.out" 2>&1
-capture_code=$?
-committed=$(cat fixtures/hud-golden/baseline/pages/*.html | grep '^{"n":')
-captured=$(cat "$scratch/golden/baseline/pages/"*.html 2>/dev/null | grep '^{"n":')
-if [ "$capture_code" = 0 ] && [ -n "$captured" ] && [ "$captured" = "$committed" ] \
-  && [ "$(ls fixtures/hud-golden/baseline/pages)" = "$(ls "$scratch/golden/baseline/pages")" ]; then
-  pass "capture rebuilds every fixture page, each with the data the committed baseline carries"
-else
-  fail "capture (exit $capture_code): $(head -c 400 "$scratch/capture.out")"
-fi
-# dw makes its state folders as it is loaded: a capture gives it scratch ones, and leaves the state
-# and config folders of whoever runs it alone (here two that do not exist yet)
-DW_HOME="$scratch/capture-state" DW_CONFIG="$scratch/capture-config" DW_GOLDEN_DIR="$scratch/golden" \
-  scripts/hud-golden capture > "$scratch/capture.out" 2>&1
-capture_code=$?
-if [ "$capture_code" = 0 ] && [ ! -e "$scratch/capture-state" ] && [ ! -e "$scratch/capture-config" ]; then
-  pass "capture makes no folder in the state or config folder of whoever runs it"
-else
-  fail "capture's own state folders (exit $capture_code): $(ls -A "$scratch/capture-state" "$scratch/capture-config" 2>&1 | tr '\n' ' ')"
-fi
-cp -R "$scratch/golden/baseline" "$scratch/baseline-before"
-printf '\n<!-- hud-only -->\n閉じ忘れ\n' >> "$(find "$scratch/golden/record/pages" -name '01-*.md' | head -1)"
-DW_GOLDEN_DIR="$scratch/golden" scripts/hud-golden capture > "$scratch/capture.out" 2>&1
-capture_code=$?
-if [ "$capture_code" != 0 ] && diff -r "$scratch/baseline-before" "$scratch/golden/baseline" > /dev/null; then
-  pass "a fixture page that cannot be built fails capture and leaves the baseline as it was"
-else
-  fail "capture of a broken page (exit $capture_code): $(head -c 400 "$scratch/capture.out")"
-fi
-# A copy cut short (a volume that filled up: cp here writes the first page only and says nothing):
-# the new baseline is compared where it is staged, and the earlier one stays, page for page
-cp -R fixtures/hud-golden "$scratch/golden-short"
-cp -R "$scratch/golden-short/baseline" "$scratch/short-before"
-mkdir -p "$scratch/short-bin"
-cat > "$scratch/short-bin/cp" <<'SHIM'
-#!/bin/bash
-# cp, except into the fixtures being captured: there only the first file arrives
-case "${@: -1}" in
-  "$DW_GOLDEN_DIR"/*) /bin/cp "$1" "${@: -1}"; exit 0 ;;
-esac
-exec /bin/cp "$@"
-SHIM
-chmod +x "$scratch/short-bin/cp"
-PATH="$scratch/short-bin:$PATH" DW_GOLDEN_DIR="$scratch/golden-short" scripts/hud-golden capture > "$scratch/capture.out" 2>&1
-capture_code=$?
-if [ "$capture_code" != 0 ] && diff -r "$scratch/short-before" "$scratch/golden-short/baseline" > /dev/null \
-  && [ -z "$(find "$scratch/golden-short" -maxdepth 1 -name 'baseline.*')" ]; then
-  pass "a baseline copied short fails capture, leaves the earlier one as it was and nothing staged beside it"
-else
-  fail "capture copied short (exit $capture_code): $(ls "$scratch/golden-short" "$scratch/golden-short/baseline/pages" 2>&1 | tr '\n' ' ') / $(head -c 400 "$scratch/capture.out")"
 fi
 fi
 
@@ -20367,21 +20198,6 @@ if [[ "$stat_broke" == *"the group of its pages folder ($missing_pages) could no
 else
   fail "group fixture diagnostics: stat_broke='$stat_broke' / chgrp_broke='$chgrp_broke'"
 fi
-
-cp scripts/hud-golden "$scratch/arguments/scripts/"
-(cd "$scratch" && arguments/scripts/hud-golden -h) > "$scratch/arguments/golden-help.out" 2> "$scratch/arguments/golden-help.err"
-golden_help_code=$?
-(cd "$scratch" && arguments/scripts/hud-golden --bogus) > "$scratch/arguments/golden-bad.out" 2> "$scratch/arguments/golden-bad.err"
-golden_bad_code=$?
-if [ "$golden_help_code" = 0 ] && [ ! -s "$scratch/arguments/golden-help.err" ] \
-  && [ "$(head -n 1 "$scratch/arguments/golden-help.out")" = "hud-golden — the HUD Explainer's regression baseline (eng review D5)." ] \
-  && [ "$golden_bad_code" = 2 ] && [ ! -s "$scratch/arguments/golden-bad.out" ] \
-  && [ "$(head -n 1 "$scratch/arguments/golden-bad.err")" = "hud-golden: unknown argument: --bogus (it takes capture and -h)" ] \
-  && grep -q '^Usage: scripts/hud-golden capture' "$scratch/arguments/golden-bad.err"; then
-  pass "scripts/hud-golden prints its usage on -h (exit 0) and on an unknown argument (exit 2) when called by a relative path from another folder"
-else
-  fail "hud-golden relative usage: help=$golden_help_code ($(head -n 1 "$scratch/arguments/golden-help.out")) bad=$golden_bad_code ($(head -n 1 "$scratch/arguments/golden-bad.err"))"
-fi
 fi
 
 if section "scripts/dw-check: several at the same time (issue 234)"; then
@@ -20677,158 +20493,6 @@ if [ "$endless_code" = 143 ] && [ "$(tail -n 4 "$many/nested.out" | tr '\n' '|')
 else
   fail "a run of dw-check ended with TERM (exit $endless_code): the section's program $(kill -0 "$endless_child" 2>/dev/null && echo runs), the section $(kill -0 "$endless_section" 2>/dev/null && echo runs), its lines: $(tr '\n' '|' < "$many/endless.out"), folders left: $(ls -A "$many/endless-tmp") | a run that waits: $quiet | the run inside another: $(tr '\n' '|' < "$many/nested.out")"
   kill -KILL "$endless_child" "$endless_section" 2>/dev/null
-fi
-fi
-
-if section "scripts/handout-check: its sections (issue 240)"; then
-# A copy of scripts/handout-check with sections of the case's own: its head, its setup and its helpers as they are, two
-# sections, then its last line. It runs in a checkout of its own, whose scripts/dw is a stand-in that "builds" a renderer
-# stand-in: one that says its process id and goes on for a minute. What the caller asks of the real check is not for it
-unset DW_HANDOUT_CHECK_KEEP
-hc="$scratch/hc"
-mkdir -p "$hc/checkout/scripts" "$hc/tmp" "$hc/bin"
-printf '#!/bin/bash\necho "$$" >> "%s"\nexec sleep 61\n' "$hc/renderers" > "$hc/renderer"
-chmod +x "$hc/renderer"
-cat > "$hc/checkout/scripts/dw" <<EOS
-#!/bin/bash
-explain_vendor() { :; }
-handout_renderer() {
-  echo built >> "$hc/builds"
-  [ -z "\${HC_NO_BUILD:-}" ] || { echo "swiftc: no" >&2; return 1; }
-  [ -z "\${HC_LONG_BUILD:-}" ] || "$hc/renderer"
-  cp "$hc/renderer" "\$DW_HOME/bin/HandoutRenderer"
-}
-handout_current() { [ -x "\$DW_HOME/bin/HandoutRenderer" ]; }
-case "\${1:-}" in
-esac
-EOS
-cp scripts/sections scripts/at-once scripts/test-tools "$hc/checkout/scripts/"
-{
-  sed '/^if section "/,$d' scripts/handout-check
-  # Written as they are, these lines would be sections of this file
-  sed 's/^@section /if section /' <<SECTIONS
-@section "one"; then
-: > "$hc/meet.one"
-for _ in \$(seq 1 "\${HC_LOOKS:-200}"); do [ -e "$hc/meet.two" ] && break; sleep 0.05; done
-if [ -x "\$BIN" ] && { [ -n "\${HC_ALONE:-}" ] || [ -e "$hc/meet.two" ]; }; then pass "one ran beside two"; else fail "one never met two"; fi
-fi
-
-@section "two"; then
-: > "$hc/meet.two"
-for _ in \$(seq 1 200); do [ -e "$hc/meet.one" ] && break; sleep 0.05; done
-if [ -x "\$BIN" ] && [ -e "$hc/meet.one" ]; then pass "two ran beside one"; else fail "two never met one"; fi
-if [ -n "\${HC_WAITS:-}" ]; then mkdir -p "\$scratch/fat"; render_bounded_once 60 input dist; fi
-fi
-
-SECTIONS
-  sed -n '/^# == summary$/,$p' scripts/handout-check
-} > "$hc/checkout/scripts/handout-check"
-chmod +x "$hc/checkout/scripts/handout-check"
-hc_check() { within_seconds 60 "$hc/checkout/scripts/handout-check" "$@"; }
-# Whether this is a VM: no, unless a case says so (HC_VM=1). CI's runners are VMs
-mkdir -p "$hc/vm-or-not"
-printf '#!/bin/bash\ncase "$*" in *kern.hv_vmm_present*) echo "${HC_VM:-0}" ;; *) exec /usr/sbin/sysctl "$@" ;; esac\n' > "$hc/vm-or-not/sysctl"
-chmod +x "$hc/vm-or-not/sysctl"
-PATH="$hc/vm-or-not:$PATH"
-
-# Value: protects=issue 240: scripts/handout-check runs its sections at the same time and counts the cases of all; the
-#   renderer is built once for all of them, and by a section that runs alone (--only) for itself; a renderer that cannot
-#   be built ends the run with 1 before any section; an unknown argument ends it with 2; in a macOS VM the sections run
-#   one after another, also when DW_CHECK_JOBS asks for more;
-#   fails_when=the sections run one after another, each one builds the renderer again, one goes on without a renderer,
-#   a mistyped option runs every case, or several renderers at the same time hang the VM's WindowServer again;
-#   why_new=the cases of issue 234 hold what scripts/sections does for scripts/dw-check, which has nothing to build;
-#   seam=a copy of scripts/handout-check with sections of the case's own; no_claim=its real sections and WebKit
-# Act
-together=$(DW_CHECK_JOBS=2 hc_check 2>&1)
-together_code=$?
-together_builds=$(grep -c built "$hc/builds")
-alone=$(HC_ALONE=1 hc_check --only one 2>&1)
-alone_code=$?
-alone_builds=$(grep -c built "$hc/builds")
-unbuilt=$(HC_NO_BUILD=1 hc_check 2>&1)
-unbuilt_code=$?
-mistyped=$(hc_check --onyl one 2>&1)
-mistyped_code=$?
-no_text=$(hc_check --only 2>&1)
-no_text_code=$?
-hc_help=$(hc_check --help)
-hc_help_code=$?
-# The same run in a VM: the first section looks for the second one for a second, in vain
-rm -f "$hc"/meet.*
-in_vm=$(HC_VM=1 HC_LOOKS=20 DW_CHECK_JOBS=2 hc_check 2>&1 | grep -E '^  (✓|✗|- )' | LC_ALL=C sort -u | tr '\n' '|')
-# Assert
-if [ "$together_code:$(tail -n 1 <<< "$together")" = "0:handout-check: every case passed (2)" ] && [ "$together_builds" = 1 ] \
-  && [ "$(grep -c ' ran beside ' <<< "$together")" = 2 ] \
-  && [ "$alone_code:$(grep -v '^$' <<< "$alone" | tr '\n' '|')" = "0:== one|  ✓ one ran beside two|handout-check: every case passed (1)|" ] && [ "$alone_builds" = 2 ] \
-  && [ "$unbuilt_code" = 1 ] && grep -qx 'swiftc: no' <<< "$unbuilt" && ! grep -q '^== ' <<< "$unbuilt" \
-  && [ "$mistyped_code:$(head -n 1 <<< "$mistyped")" = "2:handout-check: unknown argument: --onyl (it takes --only and -h)" ] \
-  && [ "$no_text_code:$(head -n 1 <<< "$no_text")" = "2:handout-check: --only takes a part of a section's heading" ] \
-  && [ "$hc_help_code" = 0 ] && grep -q '^ *scripts/handout-check -h | --help  *this text$' <<< "$hc_help" \
-  && [ "$in_vm" = "  ✓ two ran beside one|  ✗ one never met two|" ]; then
-  pass "scripts/handout-check builds the renderer once, runs its sections at the same time, one after another in a VM, and counts them all; --only runs one, and an unknown argument none"
-else
-  fail "the sections of handout-check: exit $together_code with $together_builds build(s): $(tail -n 3 <<< "$together" | tr '\n' '|') | --only: exit $alone_code with $alone_builds build(s) in all: $(tail -n 3 <<< "$alone" | tr '\n' '|') | not built: $unbuilt_code: $(tail -n 2 <<< "$unbuilt" | tr '\n' '|') | mistyped: $mistyped_code: $(head -n 1 <<< "$mistyped") | no text: $no_text_code | --help: $hc_help_code | in a VM: $in_vm"
-fi
-
-# Value: protects=issue 240: a run of scripts/handout-check that is ended early leaves no renderer and no folder: a
-#   whole run ended with TERM, as a time limit ends it, one ended while it builds the renderer, one section ended with
-#   Ctrl-C or while it builds, and a run inside another one, as in scripts/check, which ends all processes at once;
-#   fails_when=the renderer runs on by itself: the script starts it in the background, where bash has it ignore Ctrl-C;
-#   the build runs on and makes the folder of the run again; or the TERM of the outer run reaches hdiutil and rm too, and
-#   a disk image stays mounted;
-#   seam=the same copy, a renderer stand-in that goes on for a minute, a stand-in for hdiutil; no_claim=WebKit's own
-#   processes, which end with the renderer they belong to, and a run ended with KILL
-# Arrange: the run's folders are made where the case can see them (macOS's mktemp does not read TMPDIR)
-printf '#!/bin/bash\nexec /usr/bin/mktemp -d "%s/XXXXXX"\n' "$hc/tmp" > "$hc/bin/mktemp"
-printf '#!/bin/bash\nsleep 1\necho "$1" >> "%s"\n' "$hc/detached" > "$hc/bin/hdiutil"
-chmod +x "$hc/bin/mktemp" "$hc/bin/hdiutil"
-# The same run inside another one, as in scripts/check
-cat > "$hc/outer" <<EOS
-source scripts/at-once
-at_once_ended() { :; }
-at_once_begin
-at_once "the inner run" "$hc/checkout/scripts/handout-check"
-at_once_wait
-EOS
-# End with SIGNAL the run COMMAND once its renderer runs: its status in $hc_ended, what is left of it in $hc_left (gone:
-# its renderer is), and the disk images it detached in $hc_images
-hc_end_early() { # SIGNAL COMMAND…
-  local signal="$1" run
-  shift
-  hc_renderer=""
-  rm -f "$hc/renderers" "$hc/detached"
-  # A process group of its own, as a terminal gives it, in which Ctrl-C reaches the script
-  PATH="$hc/bin:$PATH" HC_WAITS=1 perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV' "$@" > "$hc/ended.out" 2>&1 &
-  run=$!
-  for _ in $(seq 1 400); do [ -s "$hc/renderers" ] && break; sleep 0.05; done
-  read -r hc_renderer < "$hc/renderers"
-  # Ctrl-C goes to the whole group, TERM to the script alone
-  if [ "$signal" = INT ]; then kill -INT "-$run"; else kill "-$signal" "$run"; fi
-  wait "$run" 2>/dev/null
-  hc_ended=$?
-  hc_left="$([ -n "$hc_renderer" ] && ! kill -0 "$hc_renderer" 2>/dev/null && echo gone):$(ls -A "$hc/tmp")"
-  hc_images=$(grep -c detach "$hc/detached" 2>/dev/null)
-  if [ -n "$hc_renderer" ]; then kill -KILL "$hc_renderer" 2>/dev/null; fi
-}
-hc_script="$hc/checkout/scripts/handout-check"
-# Act
-hc_end_early TERM "$hc_script"
-whole="$hc_ended:$hc_left:$hc_images"
-HC_LONG_BUILD=1 hc_end_early TERM "$hc_script"
-building="$hc_ended:$hc_left"
-hc_end_early INT "$hc_script" --only two
-one="$([ "$hc_ended" != 0 ] && echo failed):$hc_left:$hc_images"
-HC_LONG_BUILD=1 hc_end_early TERM "$hc_script" --only two
-one_building="$([ "$hc_ended" != 0 ] && echo failed):$hc_left"
-hc_end_early TERM /bin/bash "$hc/outer"
-inner="$hc_ended:$hc_left:$hc_images"
-# Assert
-if [ "$whole" = "143:gone::1" ] && [ "$building" = "143:gone:" ] && [ "$one" = "failed:gone::1" ] && [ "$one_building" = "failed:gone:" ] \
-  && [ "$inner" = "143:gone::1" ]; then
-  pass "a run of scripts/handout-check that is ended early, by a time limit or Ctrl-C, leaves no renderer and no folder"
-else
-  fail "a run of handout-check ended early (status:renderer:folders left:images detached): the whole run with TERM $whole | the same while it builds $building | one section with Ctrl-C $one | one with TERM while it builds $one_building | the run inside another one $inner | $(tail -n 3 "$hc/ended.out" | tr '\n' '|')"
 fi
 fi
 

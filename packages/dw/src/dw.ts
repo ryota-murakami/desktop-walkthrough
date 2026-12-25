@@ -44,9 +44,16 @@ export interface CallState {
   inboxAtGate: number | undefined
   /** Whose panel it was as the call began (`panelOf`). */
   panelAtBegin: string
+  /** One gh call hit its limit: this call of `dw` asks GitHub for no further code (`readCode`). */
+  githubStopped: boolean
+  /** A signal ends this call: the command goes no further, and its clean-up runs. */
+  ending: boolean
   /** Between its `dw.in` and its `dw.out` a call counts as running; `user` while a card waits for its answer. */
   timing: 'off' | 'running' | 'user'
 }
+
+/** What a call still does as it ends. */
+export type Cleanup = (status: number) => void | Promise<void>
 
 /**
  * One call of `dw`: where everything is, and the only way to what lies outside.
@@ -61,16 +68,17 @@ export interface Dw {
   session: string
   call: CallState
   now: () => number
+  /** Like `run`, a wait of the command never comes back once a signal ends the call: only the clean-up goes on. */
   sleep: (ms: number) => Promise<void>
   run: (program: string, args: readonly string[], options?: RunOptions) => Promise<RunResult>
   /** Standard output, as it is: the caller writes the line break. */
   out: (text: string) => void
   /** Standard error, as it is. */
   err: (text: string) => void
-  /** Runs CLEANUP however the call ends. The function it gives takes that back. */
-  onExit: (cleanup: () => void | Promise<void>) => () => void
+  /** Runs CLEANUP however the call ends, with the status it ends with. The function it gives takes that back. */
+  onExit: (cleanup: Cleanup) => () => void
   /** What `onExit` holds, for the end of the call. */
-  cleanups: (() => void | Promise<void>)[]
+  cleanups: Cleanup[]
 }
 
 /**
@@ -90,6 +98,27 @@ export function createDw(env: Record<string, string | undefined>): Dw {
       if (at !== -1) cleanups.splice(at, 1)
     }
   }
+  const call: CallState = {
+    demonstration: '',
+    actContext: '',
+    appOfWindow: new Map(),
+    placed: new Map(),
+    inboxAtGate: undefined,
+    panelAtBegin: '',
+    githubStopped: false,
+    ending: false,
+    timing: 'off',
+  }
+  /*
+   * A shell's trap waits for the program in front and never goes back to the command. Here the clean-up runs beside it: what
+   * the command waited for as the signal came must not come back, or it takes a program that was ended for its answer, or
+   * sends the next key. What the clean-up starts itself comes back.
+   */
+  const unlessEnded = async <Result>(work: Promise<Result>): Promise<Result> => {
+    const isCleanup = call.ending
+    const result = await work
+    return call.ending && !isCleanup ? new Promise<never>(() => {}) : result
+  }
   return {
     paths: {
       home,
@@ -102,30 +131,11 @@ export function createDw(env: Record<string, string | undefined>): Dw {
     env,
     tools: readTools(plugin, env),
     session: env['CLAUDE_CODE_SESSION_ID'] ?? '',
-    call: {
-      demonstration: '',
-      actContext: '',
-      appOfWindow: new Map(),
-      placed: new Map(),
-      inboxAtGate: undefined,
-      panelAtBegin: '',
-      timing: 'off',
-    },
+    call,
     now: Date.now,
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    run: async (program, args, options) => {
-      // A program that still runs as a signal ends the call goes with it: a compiler would go on without its lock
-      let forget: (() => void) | undefined
-      try {
-        return await run(program, args, {
-          ...options,
-          env: { ...env, ...options?.env },
-          onStart: (end) => (forget = onExit(end)),
-        })
-      } finally {
-        forget?.()
-      }
-    },
+    sleep: (ms) => unlessEnded(new Promise((resolve) => setTimeout(resolve, ms))),
+    run: (program, args, options) =>
+      unlessEnded(run(program, args, { ...options, env: { ...env, ...options?.env } }, onExit)),
     out: (text) => write(1, text),
     err: (text) => write(2, text),
     cleanups,

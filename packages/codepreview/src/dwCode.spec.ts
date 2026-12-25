@@ -1530,20 +1530,24 @@ describe('accessibility, overflow cue, and row cap', () => {
     expect(atEnd).toBe(false)
   })
 
-  test('caps DOM rows at 20,000 and adds a note when more rows are handed to dwCode directly', () => {
-    // Arrange: 20,005 short lines
-    page = mountCodePage()
-    const huge = Array.from({ length: 20_005 }, (_, i) => `r${i}`).join('\n') + '\n'
+  test(
+    'caps DOM rows at 20,000 and adds a note when more rows are handed to dwCode directly',
+    { timeout: 30_000 },
+    () => {
+      // Arrange: 20,005 short lines. jsdom takes 6 s for them on a runner whose cores run other packages' tests
+      page = mountCodePage()
+      const huge = Array.from({ length: 20_005 }, (_, i) => `r${i}`).join('\n') + '\n'
 
-    // Act
-    page.dwCode(file({ text: huge, open: [1, 10] }))
+      // Act
+      page.dwCode(file({ text: huge, open: [1, 10] }))
 
-    // Assert
-    expect(findAll('.row')).toHaveLength(20_000)
-    expect(document.getElementById('note')?.textContent).toBe(
-      '先頭 20000 行まで表示しています（全 20005 行）',
-    )
-  })
+      // Assert
+      expect(findAll('.row')).toHaveLength(20_000)
+      expect(document.getElementById('note')?.textContent).toBe(
+        '先頭 20000 行まで表示しています（全 20005 行）',
+      )
+    },
+  )
 })
 
 describe('a selection drag follows the visible edges (clientWidth and clientHeight), not behind scroll bars', () => {

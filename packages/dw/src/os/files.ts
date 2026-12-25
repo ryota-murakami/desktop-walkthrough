@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  type Stats,
   statSync,
   utimesSync,
   writeFileSync,
@@ -26,6 +27,14 @@ export type PlainRead =
 /** The code of a file system error, such as `ENOENT`. Called by every catch that tells one failure from another. */
 export function errorCode(error: unknown): string | undefined {
   return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
+}
+
+/**
+ * Why a call of the file system failed, such as `ENOSPC: no space left on device`: the error's own text without the paths
+ * behind it. The name of a page's file is made from its title, which is not printed everywhere.
+ */
+export function reasonOf(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).split(', ', 1)[0]!
 }
 
 /**
@@ -93,29 +102,68 @@ export function readJson(file: string): unknown {
   }
 }
 
+/**
+ * What LOOK finds at a path, or undefined when nothing can be looked at there: no such entry, a folder that cannot be
+ * searched, a link that leads back to itself. The tests of a shell answer false to each of them.
+ */
+function statOf(look: () => Stats | undefined): Stats | undefined {
+  try {
+    return look()
+  } catch {
+    return undefined
+  }
+}
+
+/** The entry at a path itself, a link too. */
+const entryAt = (file: string): Stats | undefined => statOf(() => lstatSync(file, { throwIfNoEntry: false }))
+/** What a path leads to, through links. */
+const targetOf = (file: string): Stats | undefined => statOf(() => statSync(file, { throwIfNoEntry: false }))
+
 /** Whether something is at the path, a link that points nowhere included. */
 export function isThere(file: string): boolean {
-  return lstatSync(file, { throwIfNoEntry: false }) !== undefined
+  return entryAt(file) !== undefined
 }
 
 /** `[ -f file ]`: a plain file, or a link to one. */
 export function isFile(file: string): boolean {
-  return statSync(file, { throwIfNoEntry: false })?.isFile() ?? false
+  return targetOf(file)?.isFile() ?? false
 }
 
 /** `[ -d folder ]`: a folder, or a link to one. */
 export function isFolder(folder: string): boolean {
-  return statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false
+  return targetOf(folder)?.isDirectory() ?? false
 }
 
 /** `[ -L file ]`. */
 export function isLink(file: string): boolean {
-  return lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false
+  return entryAt(file)?.isSymbolicLink() ?? false
+}
+
+/** `[ one -ef other ]`: whether two paths lead to one file or folder, as `Demo` and `demo` do on this disk. */
+export function isSamePlace(one: string, other: string): boolean {
+  const [a, b] = [targetOf(one), targetOf(other)]
+  return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino
+}
+
+/** `cmp -s`: whether two files hold the same bytes; false when one cannot be read. The sizes are compared first. */
+export function sameBytes(one: string, other: string): boolean {
+  const [a, b] = [targetOf(one), targetOf(other)]
+  if (!a?.isFile() || !b?.isFile() || a.size !== b.size) return false
+  try {
+    return readFileSync(one).equals(readFileSync(other))
+  } catch {
+    return false
+  }
 }
 
 /** `[ -f file ] && [ -x file ]`: a program that can be started. */
 export function isProgram(file: string): boolean {
   return isFile(file) && allows(file, constants.X_OK)
+}
+
+/** `[ -r file ]`. */
+export function isReadable(file: string): boolean {
+  return allows(file, constants.R_OK)
 }
 
 /** `[ -w file ]`. */
@@ -139,18 +187,18 @@ function allows(file: string, mode: number): boolean {
  * Called before `dw` opens or replaces such a file.
  */
 export function plainOrAbsent(file: string): boolean {
-  return lstatSync(file, { throwIfNoEntry: false })?.isFile() ?? true
+  return entryAt(file)?.isFile() ?? true
 }
 
 /** The size of a file in bytes, 0 when there is none. */
 export function fileSize(file: string): number {
-  const stat = statSync(file, { throwIfNoEntry: false })
+  const stat = targetOf(file)
   return stat?.isFile() ? stat.size : 0
 }
 
 /** When a plain file that is no link was last written, in ms since 1970; undefined for anything else. */
 export function writtenAt(file: string): number | undefined {
-  const stat = lstatSync(file, { throwIfNoEntry: false })
+  const stat = entryAt(file)
   return stat?.isFile() ? stat.mtimeMs : undefined
 }
 

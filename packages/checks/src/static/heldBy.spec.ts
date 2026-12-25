@@ -28,8 +28,8 @@ const CHECKS = {
   'scripts/dw-check': [
     'pass "dw front brings a window on this desktop to the front"',
     'if true; then pass "dw say keeps $length characters (exit ${code})"; fi',
+    'pass "the run ends $seconds s after dw"',
   ],
-  'scripts/handout-check': ['pass "the run ends $seconds s after dw"'],
   'hooks/a.test.ts': ["test('a tool call leaves status.txt', () => {})"],
   'packages/dw/src/say.spec.ts': ["it('dw say puts the line on the status bar', () => {})"],
   'fixtures/skill-evals/tasks.json': '[{"id": "long-wait"}]\n',
@@ -50,7 +50,7 @@ test("scripts/check's Held by check passes rows that name real checks and fails 
     ['A modifier stayed set', 'U318; P14; dw-check: "dw say keeps 71 characters (exit 0)"'],
     [
       '`git show \\| cmp`',
-      'dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait; handout-check: "the run ends 6 s after dw"',
+      'dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait; dw-check: "the run ends 6 s after dw"',
     ],
     ['The bar', 'spec: "a tool call leaves status.txt"; spec: "dw say puts the line on the status bar"'],
     ['A label was cut', 'none: dw writes no label, so no check of dw can see it'],
@@ -58,7 +58,7 @@ test("scripts/check's Held by check passes rows that name real checks and fails 
   const unknown = table('Unknown', [
     [
       'A row with a lost name',
-      'U318; W99999; dw-check: "no case passes with this"; handout-check: "dw front brings a window on this desktop to the front"; spec: "no test has this title"; skill-eval: no-such-question; nonsense',
+      'U318; W99999; dw-check: "no case passes with this"; spec: "no test has this title"; skill-eval: no-such-question; nonsense',
     ],
   ])
   const row = 'references/p.md, "Unknown", the row "A row with a lost name"'
@@ -71,10 +71,9 @@ test("scripts/check's Held by check passes rows that name real checks and fails 
   expect(heldBy(CHECKS, unknown)).toEqual([
     `${row}: no case of hud-tests/ has the id W99999`,
     `${row}: no pass line of scripts/dw-check prints "no case passes with this"`,
-    `${row}: no pass line of scripts/handout-check prints "dw front brings a window on this desktop to the front"`,
     `${row}: no test of hooks/ or packages/ has the title "no test has this title"`,
     `${row}: fixtures/skill-evals/tasks.json has no question no-such-question`,
-    `${row}: "nonsense" names no check: a test id, dw-check: or handout-check: "<pass sentence>", spec: "<test title>", skill-eval: <id>, or none: <why>`,
+    `${row}: "nonsense" names no check: a test id, dw-check: "<pass sentence>", spec: "<test title>", skill-eval: <id>, or none: <why>`,
     HINT,
   ])
   expect(heldBy(CHECKS, table('Pending', [['A row still waiting', 'pending: (a)']]))).toEqual([
@@ -106,12 +105,9 @@ test("scripts/check's Held by check takes no skipped or commented-out test and n
   // Arrange
   const checks = {
     // A pass in command position is a case; one inside quotes, in the body of a here-document or in a comment is not
-    'scripts/handout-check': [
-      'if true; then pass "a case of the Handout"; fi',
-      '  # then pass "a retired case"',
-    ],
     'scripts/dw-check': [
-      'pass "a real case"',
+      'if true; then pass "a real case"; fi',
+      '  # then pass "a retired case"',
       `printf 'pass "a fixture line"\\n' > elsewhere`,
       "cat > elsewhere <<'INNER'",
       'pass "a line of a heredoc"',
@@ -135,8 +131,7 @@ test("scripts/check's Held by check takes no skipped or commented-out test and n
     ['real', 'dw-check: "a real case"'],
     ['fixture', 'dw-check: "a fixture line"'],
     ['heredoc', 'dw-check: "a line of a heredoc"'],
-    ['handout', 'handout-check: "a case of the Handout"'],
-    ['retired', 'handout-check: "a retired case"'],
+    ['retired', 'dw-check: "a retired case"'],
   ])
   const bare = [
     '',
@@ -154,7 +149,7 @@ test("scripts/check's Held by check takes no skipped or commented-out test and n
     'references/p.md, "With pipes", the row "text": no test of hooks/ or packages/ has the title "a test in a text"',
     'references/p.md, "With pipes", the row "fixture": no pass line of scripts/dw-check prints "a fixture line"',
     'references/p.md, "With pipes", the row "heredoc": no pass line of scripts/dw-check prints "a line of a heredoc"',
-    'references/p.md, "With pipes", the row "retired": no pass line of scripts/handout-check prints "a retired case"',
+    'references/p.md, "With pipes", the row "retired": no pass line of scripts/dw-check prints "a retired case"',
     'references/p.md, "Without outer pipes": a table without | at both ends of its rows is not read: write its rows with them',
     'references/p.md, "Without the column": the table has no Held by column',
     HINT,

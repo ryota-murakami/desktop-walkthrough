@@ -91,19 +91,19 @@ jobs:
       matrix:
         shard: [1, 2]
     runs-on: macos-26
-    timeout-minutes: 10
+    # Both the tests of packages/dw and what is left of scripts/dw-check: ten minutes again once that one is gone
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The commands of dw that are in TypeScript (packages/dw), on macOS alone: its locks and file flags are the system's.
       # The same tests hold the bash commands with DW_IMPL=bash
       - name: Prepare environment
-        if: matrix.shard == 1
         uses: ./.github/actions/prepare-desktop-walkthrough
 
+      # Four files at the same time on the runner's three cores: most tests wait for a program or a limit of dw
       - name: dw in TypeScript
-        if: matrix.shard == 1
-        run: pnpm --filter @dw/dw test
+        run: pnpm --filter @dw/dw exec vitest run --maxWorkers=4 --shard "$((${{ strategy.job-index }} + 1))/${{ strategy.job-total }}"
 
       # Four sections at the same time on the runner's three cores: most of them wait. With five, a case that allows
       # 500 ms from a message to the end of a wait took 510 ms

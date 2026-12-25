@@ -37,12 +37,22 @@ export function readTools(pluginFolder: string, env: Record<string, string | und
   const tools = {} as Record<string, string>
   for (const file of [path.join(pluginFolder, 'scripts/tools'), env['DW_TOOLS'] ?? '']) {
     if (file === '') continue
-    for (const line of (readText(file) ?? '').split('\n')) {
-      const [, name, value] = /^([A-Z]+(?:_[A-Z]+)*_BIN)=(.*)$/.exec(line) ?? []
-      if (name && value !== undefined) tools[name] = pathOf(value, env)
-    }
+    for (const [name, value] of entriesOf(file)) tools[name] = pathOf(value, env)
   }
   return new Proxy(tools as Tools, { get: (all, name: string) => all[name as Tool] ?? '' })
+}
+
+/** The names and values of a file such as scripts/tools, in its order. */
+function entriesOf(file: string): [name: string, value: string][] {
+  return (readText(file) ?? '').split('\n').flatMap((line) => {
+    const [, name, value] = /^([A-Z]+(?:_[A-Z]+)*_BIN)=(.*)$/.exec(line) ?? []
+    return name && value !== undefined ? [[name, value]] : []
+  })
+}
+
+/** The names of the programs that a file such as scripts/tools has, in its order: what dw doctor looks for. */
+export function toolNames(file: string): Tool[] {
+  return entriesOf(file).map(([name]) => name as Tool)
 }
 
 /** One value as the two files write it: a path, one under `$HOME`, or a name to look up on `PATH`. */

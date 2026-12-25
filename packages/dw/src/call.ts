@@ -6,15 +6,20 @@ import { COMMANDS } from './commands.ts'
 import type { Dw } from './dw.ts'
 import { Exit } from './exit.ts'
 import { works } from './os/files.ts'
-import { checkDemonstration } from './session/demonstration.ts'
+import { ACT_FORM, checkDemonstration } from './session/demonstration.ts'
+import { yieldToUser } from './session/gate.ts'
 import { goNotice } from './session/notices.ts'
 import { noteOwner, refuseAnotherSession } from './session/owner.ts'
 import { panelOf } from './session/panel.ts'
+import { stopGate } from './session/stop.ts'
 import { timingCommandBegin, timingCommandEnd } from './session/timing.ts'
 import { USAGE } from './usage.ts'
 
 /** Commands that start a walkthrough, or run outside one: they open a log of their own and take the walkthrough over. */
 const STARTS = new Set(['start', 'resume', 'go', 'build'])
+
+/** The internal form with which packages/debug looks at the demonstration again. */
+const CHECK_DEMONSTRATION = '--check-demonstration'
 
 /** Signals that end a call. Its clean-up runs first. */
 const ENDING_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
@@ -27,15 +32,24 @@ const ENDING_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
  */
 export async function runCall(dw: Dw, argv: string[]): Promise<number> {
   const [name = '', ...args] = argv
+  let isOver = false
   const signal = new Promise<number>((resolve) => {
-    for (const one of ENDING_SIGNALS) process.once(one, () => resolve(128 + constants.signals[one]))
+    for (const one of ENDING_SIGNALS) {
+      // For every one that comes: a second TERM must not cut the clean-up off
+      process.on(one, () => {
+        // Once the command is over, its clean-up runs and has to come to its end
+        dw.call.ending ||= !isOver
+        resolve(128 + constants.signals[one])
+      })
+    }
   })
   dw.onExit(() => timingCommandEnd(dw))
   const status = await Promise.race([dispatch(dw, name, args), signal])
+  isOver = true
   // The last thing that was set up goes first. One that fails holds up none of the others
   while (dw.cleanups.length > 0) {
     try {
-      await dw.cleanups.pop()?.()
+      await dw.cleanups.pop()?.(status)
     } catch {
       // The status is the command's
     }
@@ -45,6 +59,7 @@ export async function runCall(dw: Dw, argv: string[]): Promise<number> {
 
 async function dispatch(dw: Dw, name: string, args: string[]): Promise<number> {
   try {
+    if (name === CHECK_DEMONSTRATION) return checkAgain(dw)
     const command = COMMANDS[name]
     if (!command) {
       // Before any state is made or a command is logged
@@ -76,6 +91,22 @@ async function dispatch(dw: Dw, name: string, args: string[]): Promise<number> {
     dw.err(`dw: ${name} could not go on: ${error instanceof Error ? error.message : String(error)}\n`)
     return 1
   }
+}
+
+/**
+ * Looks at the demonstration again for packages/debug, after it waited for the IDE or for Chrome: 0 while the one that dw
+ * debug began in is still on, else 75, or 130 for Stop.
+ *
+ * A newer request is never taken for that one. Outside the timing log: this is a part of the command that goes on.
+ */
+function checkAgain(dw: Dw): number {
+  dw.call.demonstration = dw.env['DW_DEBUG_DEMONSTRATION'] ?? ''
+  if (dw.call.demonstration === '') {
+    stopGate(dw)
+    throw new Exit(75, `dw: outside a demonstration. First run ${ACT_FORM}`)
+  }
+  yieldToUser(dw)
+  return 0
 }
 
 /** Whether a card is asked to run a step at 次へ. --ok, --no and --button take a value, which may read like an option. */

@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import type { Dw, Frame } from '../dw.ts'
 import { die, Exit } from '../exit.ts'
-import { firstLine, readJson } from '../os/files.ts'
+import { firstLine, readText } from '../os/files.ts'
 import { isAlive } from '../os/process.ts'
 import { markAction } from '../narration/status.ts'
 import { yieldToUser } from '../session/gate.ts'
@@ -36,11 +36,12 @@ interface Layout {
 function layoutOf(dw: Dw): Layout | undefined {
   const pid = firstLine(path.join(dw.paths.home, 'hud.pid'))
   if (!/^[0-9]+$/.test(pid) || !isAlive(pid)) return undefined
-  const value = readJson(path.join(dw.paths.home, 'layout.json'))
-  if (typeof value !== 'object' || value === null) return undefined
-  const layout = value as Record<string, unknown>
-  const { top, bottom, primary, screen } = layout
-  if (String(layout['pid']) !== pid || typeof primary !== 'boolean' || !isPoints(top)) return undefined
+  const text = readText(path.join(dw.paths.home, 'layout.json')) ?? ''
+  // The HUD writes whole points: 48.0 is not its number, though JavaScript reads one
+  const value = /"(?:top|bottom)"\s*:\s*-?[0-9]+[.eE]/.test(text) ? undefined : answerOf(text)
+  if (value === undefined) return undefined
+  const { top, bottom, primary, screen } = value
+  if (String(value['pid']) !== pid || typeof primary !== 'boolean' || !isPoints(top)) return undefined
   if (!Array.isArray(screen)) return { primary, room: { top } }
   const [x, y, width, height] = screen as unknown[]
   if (screen.length !== 4 || typeof height !== 'number' || top >= height) return undefined
@@ -86,9 +87,16 @@ export function layoutIsOnOtherDisplay(dw: Dw): boolean {
 }
 
 /** Whether the HUD has measured the room under its bar: windows are then placed exactly. */
-function isMeasured(room: Room | undefined): room is Required<Room> {
+export function isMeasured(room: Room | undefined): room is Required<Room> {
   return room?.bottom !== undefined && room.width !== undefined && room.height !== undefined
 }
+
+/**
+ * An app did not take the frame that it was given.
+ *
+ * It ends the call like any Exit. dw debug layout catches it: its other windows are still placed.
+ */
+export class NotPlaced extends Exit {}
 
 /** How `placeWindow` judges and explains a frame. */
 export interface PlaceOptions {
@@ -101,7 +109,7 @@ export interface PlaceOptions {
 }
 
 /**
- * Moves a window to a frame and looks that it got there. Ends the command when it did not after three tries.
+ * Moves a window to a frame and looks that it got there. Ends the command (`NotPlaced`) when it did not after three tries.
  *
  * It is made smaller before it moves: AppKit can refuse to shrink a window once a move put its lower edge behind the Dock.
  * The user can turn Default Layout off between any two calls, which ends the command. Called by `fitWindow`, dw layout,
@@ -188,8 +196,8 @@ export async function placeWindow(
       Math.floor(seen.y) === y
     if (!grows && attempt < 3) await dw.sleep(300)
   }
-  if (!seen) die(`cannot read the frame of ${id}`)
-  throw new Exit(
+  if (!seen) throw new NotPlaced(1, `dw: cannot read the frame of ${id}`)
+  throw new NotPlaced(
     1,
     `${command}: ${id} is ${Math.floor(seen.width)}x${Math.floor(seen.height)} at ${Math.floor(seen.x)},${Math.floor(seen.y)}, not ${frame.width}x${frame.height} at ${frame.x},${y}: the app did not take that place and size${fitHint}`,
   )
@@ -197,7 +205,8 @@ export async function placeWindow(
 
 const isShown = (frame: Frame): boolean => frame.width > 0 && frame.height > 0
 
-const sameRoom = (one: Room | undefined, other: Room): boolean =>
+/** Whether the room is still the one a frame was computed from. The user can move the bar at any time. */
+export const sameRoom = (one: Room | undefined, other: Room): boolean =>
   one?.top === other.top &&
   one.bottom === other.bottom &&
   one.width === other.width &&

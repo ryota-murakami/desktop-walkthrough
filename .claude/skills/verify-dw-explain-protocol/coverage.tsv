@@ -1,9 +1,19 @@
-# sync	66e13c834df1
-scripts/dw	fn:cmd_explain	214d3a6e84ed5151
-scripts/dw	fn:explain_build	e5ade335f6d420b4
-scripts/dw	fn:record_page	1c8fd3deaa74fb38
-scripts/dw	fn:record_clear	deb19fc1e2df05ef
-scripts/dw	fn:hold_lock	f06f17bbc7c6ad12
-scripts/dw	fn:release_lock	d657b30fe222a762
+# sync	91682e4d0de6
+packages/dw/src/explain/show.ts	fn:showPage	07fcaa7d33d734e6
+packages/dw/src/explain/show.ts	fn:publishPage	d1a78b3828272b8d
+packages/dw/src/explain/show.ts	fn:placePage	190c67ca73856172
+packages/dw/src/explain/show.ts	fn:confirmPage	7bfc104f1eb57962
+packages/dw/src/explain/show.ts	fn:waitForReport	0bbe504697fc1009
+packages/dw/src/explain/page.ts	fn:buildPage	cafad63c01f68fb7
+packages/dw/src/explain/panel.ts	fn:listPage	a8e9adf8c702ef62
+packages/dw/src/explain/clear.ts	fn:clearPanel	3f0ba230bafa7868
+packages/dw/src/explain/clear.ts	fn:emptyPanel	addf00637d077eed
+packages/dw/src/record/page.ts	fn:savePage	57e19b7d61a0006d
+packages/dw/src/record/page.ts	fn:stagePage	9571c96e99665c68
+packages/dw/src/record/page.ts	fn:installPage	130807d4ddc3c51a
+packages/dw/src/record/clear.ts	fn:clearRecord	9909d139a4aec95d
+packages/dw/src/record/clear.ts	fn:archivePages	b9829236e8b6a3cb
+packages/dw/src/record/clear.ts	fn:removeArchived	afe5a12fa35cfcf6
+packages/dw/src/os/lock.ts	fn:holdLock	f5de1805ef7fb300
 explainer/page.html	line:type: 'rendered'	049250e0ff870f26
 hud/Explainer.swift	case:case "rendered":	a77665cc4f3d1a73

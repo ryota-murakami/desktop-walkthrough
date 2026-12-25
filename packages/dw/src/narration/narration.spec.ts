@@ -636,3 +636,54 @@ test('dw step starts a section: the status bar prefix and a journal heading', as
   expect(scratch.read('status.txt')).toBe('【設定】 設定\n')
   expect(scratch.journal('steps').split('\n')).toContain('## 設定')
 })
+
+// Value: protects=issue 96: what only shows something on the HUD is shown also while the user types a message, and Stop still
+//   ends each of the four before it writes anything
+//   fails_when=one of them waits at the typing check (the answer to a question waited 100 s there and was dropped when the
+//   user's next message was sent), Stop no longer ends one, or one writes what it was given although Stop is on
+//   no_claim=the HUD drawing them while its Mirror has the keyboard (the acting check), and dw note --code, which waits
+test('dw say, dw step, dw note and dw explain show what they were given while the user types a message, and stop still ends them', async () => {
+  // Arrange: the HUD does not report the Note and the page, so that these two end with 3 once they are written
+  const scratch = makeScratch()
+  scratch.own()
+  scratch.hud().typing(true)
+  scratch.program('curl', 'exit 22')
+  const page = scratch.writeAt(`${scratch.folder}/page.md`, '# 答え\n\n本文\n')
+  const show = async (): Promise<[number, boolean | string | undefined][]> => {
+    const said = await scratch.dw('say', '答えを右のページに出しました')
+    const line = scratch.read('status.txt')
+    const stepped = await scratch.dw('step', '答えの節')
+    const [noted, explained] = await Promise.all([
+      scratch.dw('note', 'メモの本文', '--title', '答え'),
+      scratch.dw('explain', page),
+    ])
+    return [
+      [said.status, line],
+      [stepped.status, scratch.read('step')],
+      [noted.status, noted.stdout.includes('note: written')],
+      [explained.status, existsSync(scratch.at('explain/pages/001.html'))],
+    ]
+  }
+  // Act
+  const typing = await show()
+  const before = scratch.stamps(
+    'status.txt',
+    'step',
+    'narration.log',
+    'explain/note.json',
+    'explain/index.json',
+  )
+  scratch.write('bridge/stop', 'on\n')
+  const stopped = await show()
+  // Assert
+  expect(typing).toEqual([
+    [0, '答えを右のページに出しました\n'],
+    [0, '答えの節'],
+    [3, true],
+    [3, true],
+  ])
+  expect(stopped.map(([status]) => status)).toEqual([130, 130, 130, 130])
+  expect(
+    scratch.stamps('status.txt', 'step', 'narration.log', 'explain/note.json', 'explain/index.json'),
+  ).toEqual(before)
+})

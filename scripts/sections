@@ -2,8 +2,8 @@
 # sections — the cases of a check in sections, each run in a process of its own, several at the same time (issues 234
 # and 240).
 #
-# Why it exists: scripts/dw-check took 14 minutes and scripts/handout-check 5 to 9, one case after another, on a Mac
-# whose 16 cores stood idle. Both source this file; the processes run through scripts/at-once.
+# Why it exists: scripts/dw-check took 14 minutes, one case after another, on a Mac whose 16 cores stood idle. It sources
+# this file; the processes run through scripts/at-once.
 #
 # How a script uses it, from the repository's folder, with its options read (only: the text of --only, else empty;
 # strict: 1 for --strict; shard: the K/N of --shard, else empty or not set) and its usage printed by a function usage:

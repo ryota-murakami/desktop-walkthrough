@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, statSync, utimesSync } from 'node:fs'
+import { closeSync, copyFileSync, mkdirSync, openSync, utimesSync } from 'node:fs'
 import path from 'node:path'
 
 import { match } from 'ts-pattern'
@@ -13,6 +13,7 @@ import {
   readWord,
   remove,
   replaceFile,
+  sameBytes,
   touch,
   works,
 } from '../os/files.ts'
@@ -26,11 +27,13 @@ import { buildHud, hudProgram, isBuiltFrom, runningHudDigest } from './program.t
 /** How a launch ended. */
 export type Launch =
   /** The HUD is up: this launch's, or one another command had started meanwhile */
-  | 'up'
-  /** The HUD ended at its start, or gave no sign of life within 10 s */
-  | 'failed'
+  | { kind: 'up' }
+  /** The HUD ended at its start */
+  | { kind: 'ended' }
+  /** It gave no sign of life within 10 s and was ended */
+  | { kind: 'silent'; pid: number }
   /** Its program could not be built, or another launch held the lock for 2 minutes */
-  | 'notBuilt'
+  | { kind: 'notBuilt' }
 
 /** How long a new HUD has for its first heartbeat. */
 const HEARTBEAT_MS = 10_000
@@ -50,12 +53,12 @@ export async function ensureHud(dw: Dw): Promise<boolean> {
     return true
   }
   return match(await launchHud(dw, 'join'))
-    .with('up', () => {
+    .with({ kind: 'up' }, () => {
       dw.err('dw: the HUD was not running: relaunched it\n')
       return true
     })
-    .with('failed', () => true)
-    .with('notBuilt', () => false)
+    .with({ kind: 'ended' }, { kind: 'silent' }, () => true)
+    .with({ kind: 'notBuilt' }, () => false)
     .exhaustive()
 }
 
@@ -83,12 +86,6 @@ async function syncMirrorPage(dw: Dw): Promise<void> {
   }
 }
 
-/** `cmp -s`: whether two files hold the same bytes. The sizes are compared first, as most calls find no difference. */
-export function sameBytes(one: string, other: string): boolean {
-  if (statSync(one).size !== statSync(other, { throwIfNoEntry: false })?.size) return false
-  return readFileSync(one).equals(readFileSync(other))
-}
-
 /**
  * Starts the HUD, built first when this version's program is not there, and waits for its first heartbeat.
  *
@@ -103,16 +100,16 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
   const state = (name: string): string => path.join(home, name)
   mkdirSync(state('bin'), { recursive: true })
   const lock = await holdLock(dw, state('build.lock'), { wait: 120 })
-  if (!lock) return 'notBuilt'
+  if (!lock) return { kind: 'notBuilt' }
   try {
     if (hudAlive(dw)) {
-      if (why === 'join') return 'up'
+      if (why === 'join') return { kind: 'up' }
       await quitHud(dw)
     }
     await prepareAssets(dw)
     const known = hudProgram(dw)
     const program = known && isBuiltFrom(known.file, known.digest) ? known : await buildHud(dw)
-    if (!program) return 'notBuilt'
+    if (!program) return { kind: 'notBuilt' }
     // In use today, for `tidyHudPrograms`
     works(() => utimesSync(path.dirname(program.file), new Date(), new Date()))
     // '' when a source changed while it was built: no newer page reaches a HUD whose sources no digest names
@@ -122,15 +119,23 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
     )
     // The sign of life and the request of an earlier HUD
     works(() => remove(state('hud.alive'), state('place.json')))
-    const hud = startHud(dw, program.file)
+    let hud: ReturnType<typeof spawn>
+    try {
+      hud = startHud(dw, program.file)
+    } catch (error) {
+      // A damaged program, or a hud.log that cannot be opened
+      dw.err(`dw: the HUD could not be started: ${String(error)}\n`)
+      return { kind: 'ended' }
+    }
     if (!(await hasHeartbeat(dw, hud))) {
+      if (hud.pid === undefined || hud.exitCode !== null || hud.signalCode !== null) return { kind: 'ended' }
       // AppKit can hang before it writes hud.pid and open the HUD long after dw end. TERM can go unheard
-      if (hud.exitCode === null && hud.signalCode === null) hud.kill('SIGKILL')
-      return 'failed'
+      hud.kill('SIGKILL')
+      return { kind: 'silent', pid: hud.pid }
     }
     nameHudSources(dw, hud.pid!, digest)
     timingMark(dw, 'dw.hud')
-    return 'up'
+    return { kind: 'up' }
   } finally {
     lock.release()
   }
