@@ -70,9 +70,9 @@ export function demonstrationShown(dw: Dw): boolean {
 function isYoung(dw: Dw, file: string, limit: number): boolean {
   const written = writtenAt(file)
   if (written === undefined) return false
-  // The clock gives whole ms and a file's time has a fraction: one written in this very ms would be from the future
-  const age = dw.now() - Math.floor(written)
-  return age >= 0 && age <= limit
+  const age = dw.now() - written
+  // The clock counts whole ms and the file system parts of one: a file written just now can seem to come from the future
+  return age > -50 && age <= limit
 }
 
 /** Whether ask.json is there and names the card. Called by the wait of a card and by what takes one away. */
