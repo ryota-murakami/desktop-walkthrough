@@ -13,7 +13,6 @@ export function titleSlug(title: string): string {
   const slug = title
     .replaceAll('`', '')
     .replace(/[/:\t]/g, '-')
-    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F]/g, '')
     .replace(/[ -]+/g, '-')
   let bytes = 0

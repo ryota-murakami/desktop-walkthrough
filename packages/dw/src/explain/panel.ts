@@ -70,6 +70,9 @@ export function listedPage(panel: Panel | undefined, number: number): PanelPage 
   return panel?.entries.map(panelPage).find((page) => page?.number === number)
 }
 
+/** The number an entry of the index is sorted by. */
+const order = (entry: unknown): number => Number(fieldsOf(entry)['n'] ?? 0)
+
 /**
  * Lists a page in the index, in place of the entry of its number, and makes CURRENT the page the panel shows.
  *
@@ -81,7 +84,6 @@ export function listPage(dw: Dw, page: PanelPage, current: number): void {
   const entries: unknown[] = index['pages'].filter((entry) => fieldsOf(entry)['n'] !== page.number)
   const { number: n, title, section: step, over, asked, selection } = page
   const pages = [...entries, { n, title, step, file: `${pageName(n)}.html`, over, asked, selection }]
-  const order = (entry: unknown): number => Number(fieldsOf(entry)['n'] ?? 0)
   const sorted = pages.toSorted((one, other) => order(one) - order(other))
   replaceFile(indexFile(dw), `${JSON.stringify({ ...index, pages: sorted, current }, null, 2)}\n`)
 }

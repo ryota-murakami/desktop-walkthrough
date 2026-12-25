@@ -98,7 +98,7 @@ export function readJson(file: string): unknown {
  * What LOOK finds at a path, or undefined when nothing can be looked at there: no such entry, a folder that cannot be
  * searched, a link that leads back to itself. The tests of a shell answer false to each of them.
  */
-function found(look: () => Stats | undefined): Stats | undefined {
+function statOf(look: () => Stats | undefined): Stats | undefined {
   try {
     return look()
   } catch {
@@ -107,9 +107,9 @@ function found(look: () => Stats | undefined): Stats | undefined {
 }
 
 /** The entry at a path itself, a link too. */
-const entryAt = (file: string): Stats | undefined => found(() => lstatSync(file, { throwIfNoEntry: false }))
+const entryAt = (file: string): Stats | undefined => statOf(() => lstatSync(file, { throwIfNoEntry: false }))
 /** What a path leads to, through links. */
-const targetOf = (file: string): Stats | undefined => found(() => statSync(file, { throwIfNoEntry: false }))
+const targetOf = (file: string): Stats | undefined => statOf(() => statSync(file, { throwIfNoEntry: false }))
 
 /** Whether something is at the path, a link that points nowhere included. */
 export function isThere(file: string): boolean {

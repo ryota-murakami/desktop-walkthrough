@@ -130,13 +130,15 @@ export function sayKeptPages(dw: Dw, record: string): void {
   }
 }
 
+/** The names in a folder, in order; none when it cannot be listed. */
+function namesIn(folder: string): string[] {
+  let names: string[] = []
+  works(() => (names = readdirSync(folder)))
+  return names.toSorted()
+}
+
 /** The files beside the kept pages that name their Records. */
 function keptMarks(cleared: string): string[] {
-  const namesIn = (folder: string): string[] => {
-    let names: string[] = []
-    works(() => (names = readdirSync(folder)))
-    return names.toSorted()
-  }
   return namesIn(cleared)
     .filter((folder) => folder.startsWith('pages-'))
     .flatMap((folder) => namesIn(path.join(cleared, folder)).map((name) => path.join(cleared, folder, name)))

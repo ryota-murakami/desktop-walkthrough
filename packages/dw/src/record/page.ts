@@ -237,11 +237,13 @@ const padded = (number: number): string => String(number).padStart(2, '0')
 /** A text as one field of sections.tsv: a tab or a line break in it would break the row. */
 const oneField = (text: string): string => text.replace(/[\t\r\n]/g, ' ')
 
+/** The number a row begins with. */
+const order = (row: string): number => Number(/^[0-9]+/.exec(row)?.[0] ?? 0)
+
 /** The rows of an index with the row of one page in place of its earlier one, in the order of their numbers. */
 function withRow(rows: string, number: number, row: string): string {
   const others = rows.replace(/\n$/, '').split('\n')
   const kept = rows === '' ? [] : others.filter((line) => !line.startsWith(`${number}\t`))
-  const order = (line: string): number => Number(/^[0-9]+/.exec(line)?.[0] ?? 0)
   return [...kept, row]
     .toSorted((one, other) => order(one) - order(other) || (one < other ? -1 : 1))
     .map((line) => `${line}\n`)
