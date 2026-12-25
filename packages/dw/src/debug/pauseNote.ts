@@ -5,6 +5,7 @@ import type { Dw } from '../dw.ts'
 import { contained } from '../exit.ts'
 import { note } from '../note/command.ts'
 import type { WrittenRun } from '../note/steps.ts'
+import { writes } from '../os/files.ts'
 import { objectOf, readObject, textOf } from '../os/json.ts'
 import { notedPauseText } from './resume.ts'
 import { debugFile } from './state.ts'
@@ -52,7 +53,9 @@ export async function showPauseNote(dw: Dw, pause: PauseNote): Promise<ShownPaus
   const status = await contained(() => note(dw, args, { about: place, byDw: true }), dw.err)
   const id = idOnScreen(dw)
   if (id === before || !id.includes(`-${process.pid}-`)) return { status }
-  writeFileSync(debugFile(dw, 'note-pause'), notedPauseText({ session, note: id, place }), { mode: 0o600 })
+  const noted = debugFile(dw, 'note-pause')
+  const text = notedPauseText({ session, note: id, place })
+  writes(noted, dw.err, () => writeFileSync(noted, text, { mode: 0o600 }))
   return { status, note: id }
 }
 

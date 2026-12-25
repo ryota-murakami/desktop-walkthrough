@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
@@ -326,6 +326,27 @@ test("dw debug show ended by the gate shows no Note, journals no Pause, keeps no
   expect([debugging.kept('images'), readdirSync(scratch.at('explain/images'))]).toEqual([[], []])
   expect(scratch.journal('debug-check')).not.toContain('⏸')
   expect(stdout).not.toContain('debug show: pause')
+})
+
+// Value: protects=a Pause whose texts cannot be made is not in the journal as one that was shown
+//   fails_when=dw goes on after packages/debug has failed, or the picture that was taken stays in the Record
+//   why_new=the gate's own statuses end the command in the test above, and no other failure of the texts had a case
+//   seam=the meaning is a file that cannot be read
+test('dw debug show whose texts cannot be written shows nothing, journals no Pause and keeps no picture', async () => {
+  // Arrange
+  const debugging = await pausedWithBrowser()
+  chmodSync(debugging.meaning, 0o000)
+  // Act
+  const { status, stdout } = await show(debugging, '送信')
+  // Assert
+  expect([status, stdout]).toEqual([1, ''])
+  expect(debugging.scratch.calls('screencapture')).toHaveLength(1)
+  expect([debugging.noteIsThere(), debugging.kept('pages'), debugging.kept('images')]).toEqual([
+    false,
+    [],
+    [],
+  ])
+  expect(debugging.scratch.journal('debug-check')).not.toContain('⏸')
 })
 
 /** What the Note's file says of it. */

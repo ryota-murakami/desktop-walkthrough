@@ -118,7 +118,6 @@ export async function showPause(dw: Dw, ask: ShowAsk, expected?: ExpectedPlace):
     // Reading the IDE took a while. Measured against what the gate saw at the start: a message sent meanwhile counts
     yieldToUser(dw)
     const shown = await surfaces(dw, ask, pause, folder)
-    if (GAVE_WAY.includes(shown.status)) return shown
     journal(dw, `⏸ 停止 ${pause.n}「${ask.title}」 ${place}（${ask.session}）`)
     dw.out(`debug show: pause ${pause.n} ${place}\n${holdLine(dw, ask.session, pause)}`)
     return shown
@@ -174,10 +173,14 @@ function stepOf(dw: Dw, { session, title }: ShowAsk, pause: Pause): PauseStep | 
   return undefined
 }
 
-/** Puts the Pause on its surfaces: the page, then the Note. */
+/**
+ * Puts the Pause on its surfaces: the page, then the Note.
+ *
+ * Ends the command, with the reason said, when it gave way to the user or the texts could not be made: nothing more is shown,
+ * and no Pause comes into the journal.
+ */
 async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Promise<ShownPause> {
   const { status, text, step, page, picture } = await pageOfPause(dw, ask, pause, folder)
-  if (!text || GAVE_WAY.includes(status)) return { status }
   const hidden = page === undefined || (await hidePause(dw, page))
   const sofar = hidden ? status : 1
   if (!ask.note) return { status: sofar }
@@ -192,7 +195,7 @@ async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Pro
     place: `${pause.shownFile}:${pause.line}`,
     step,
   })
-  if (GAVE_WAY.includes(shown.status)) return shown
+  if (GAVE_WAY.includes(shown.status)) throw new Exit(shown.status)
   if (shown.status !== 0 && step && page && !holdsStep(dw, step)) {
     // The Note could not add the step, and the Record must not count one that the run never got
     if (await writeMarkdown(dw, ask, folder, { picture })) await correctPage(dw, ask.title, folder, page)
@@ -204,8 +207,7 @@ async function surfaces(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): Pro
 interface PausePage {
   /** 0 also when no page was asked for */
   status: number
-  /** Undefined when they could not be written */
-  text?: PauseText
+  text: PauseText
   /** The step that the page lists and the Note will be */
   step?: PauseStep
   /** The page once the HUD has drawn it without a problem */
@@ -235,16 +237,17 @@ async function pageOfPause(dw: Dw, ask: ShowAsk, pause: Pause, folder: string): 
       step = undefined
       text = await markdown()
     }
-    if (!text) return { status: 1 }
+    if (!text) throw new Exit(1)
     const made = { text, ...(step && { step }) }
     if (!ask.page) return { status: 0, ...made }
     yieldToUser(dw)
-    if (!dividePage(dw, folder)) return { status: 1 }
+    if (!dividePage(dw, folder)) throw new Exit(1)
     let page: ShownPage | undefined
     const status = await contained(async () => {
       page = await explainPause(dw, folder, ask.title)
       return page.status
     }, dw.err)
+    if (GAVE_WAY.includes(status)) throw new Exit(status)
     return {
       status,
       ...made,

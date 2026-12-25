@@ -34,7 +34,7 @@ export async function takePicture(
   if (listed.visible === false) return none(`window ${window} is not on screen`)
   const name = `pause-${folderTime(dw.now())}-${pause}.png`
   const [shown, kept] = imageFiles(dw, name)
-  mkdirSync(path.dirname(shown), { recursive: true })
+  works(() => mkdirSync(path.dirname(shown), { recursive: true }))
   // Without a Record, or with one that takes no picture, it is only where the HUD reads it
   const canKeep = kept !== undefined && works(() => mkdirSync(path.dirname(kept), { recursive: true }))
   const file = canKeep ? kept : shown

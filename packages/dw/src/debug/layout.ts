@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { Dw, Frame } from '../dw.ts'
 import { die } from '../exit.ts'
 import { markAction } from '../narration/status.ts'
+import { writes } from '../os/files.ts'
 import { objectOf, textOf } from '../os/json.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { layoutRoom, NotPlaced, placeWindow, primaryDisplay, topOf, type Room } from '../windows/place.ts'
@@ -73,8 +74,10 @@ function layoutAsk(args: readonly string[]): { browser: string; ides: string[]; 
 /** Keeps the window that the page is debugged in: dw debug show takes its picture. */
 function rememberWindow(dw: Dw, window: string): void {
   const file = debugFile(dw, 'browser-window')
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-  writeFileSync(file, `${window}\n`, { mode: 0o600 })
+  writes(file, dw.err, () => {
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+    writeFileSync(file, `${window}\n`, { mode: 0o600 })
+  })
 }
 
 /** Places one window. False, with the reason said, when its app did not take the frame: the next window still gets its. */

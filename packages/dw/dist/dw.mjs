@@ -1986,11 +1986,13 @@ function layoutAsk(args) {
 /** Keeps the window that the page is debugged in: dw debug show takes its picture. */
 function rememberWindow(dw, window) {
 	const file = debugFile(dw, "browser-window");
-	mkdirSync(path.dirname(file), {
-		recursive: true,
-		mode: 448
+	writes(file, dw.err, () => {
+		mkdirSync(path.dirname(file), {
+			recursive: true,
+			mode: 448
+		});
+		writeFileSync(file, `${window}\n`, { mode: 384 });
 	});
-	writeFileSync(file, `${window}\n`, { mode: 384 });
 }
 /** Places one window. False, with the reason said, when its app did not take the frame: the next window still gets its. */
 async function takesFrame(dw, id, frame, room) {
@@ -6514,11 +6516,13 @@ async function showPauseNote(dw, pause) {
 	}), dw.err);
 	const id = idOnScreen(dw);
 	if (id === before || !id.includes(`-${process.pid}-`)) return { status };
-	writeFileSync(debugFile(dw, "note-pause"), notedPauseText({
+	const noted = debugFile(dw, "note-pause");
+	const text = notedPauseText({
 		session,
 		note: id,
 		place
-	}), { mode: 384 });
+	});
+	writes(noted, dw.err, () => writeFileSync(noted, text, { mode: 384 }));
 	return {
 		status,
 		note: id
@@ -7754,7 +7758,7 @@ async function takePicture(dw, pause, session, asked) {
 	if (listed.visible === false) return none(`window ${window} is not on screen`);
 	const name = `pause-${folderTime(dw.now())}-${pause}.png`;
 	const [shown, kept] = imageFiles(dw, name);
-	mkdirSync(path.dirname(shown), { recursive: true });
+	works(() => mkdirSync(path.dirname(shown), { recursive: true }));
 	const file = kept !== void 0 && works(() => mkdirSync(path.dirname(kept), { recursive: true })) ? kept : shown;
 	const { status } = await dw.run("screencapture", [
 		"-x",
@@ -7893,7 +7897,6 @@ async function showPause(dw, ask, expected) {
 		}, expected)) return { status: 4 };
 		yieldToUser(dw);
 		const shown = await surfaces(dw, ask, pause, folder);
-		if (GAVE_WAY.includes(shown.status)) return shown;
 		journal(dw, `⏸ 停止 ${pause.n}「${ask.title}」 ${place}（${ask.session}）`);
 		dw.out(`debug show: pause ${pause.n} ${place}\n${holdLine(dw, ask.session, pause)}`);
 		return shown;
@@ -7940,10 +7943,14 @@ function stepOf(dw, { session, title }, pause) {
 	};
 	dw.err(`${run.refused}\n`);
 }
-/** Puts the Pause on its surfaces: the page, then the Note. */
+/**
+* Puts the Pause on its surfaces: the page, then the Note.
+*
+* Ends the command, with the reason said, when it gave way to the user or the texts could not be made: nothing more is shown,
+* and no Pause comes into the journal.
+*/
 async function surfaces(dw, ask, pause, folder) {
 	const { status, text, step, page, picture } = await pageOfPause(dw, ask, pause, folder);
-	if (!text || GAVE_WAY.includes(status)) return { status };
 	const sofar = page === void 0 || await hidePause(dw, page) ? status : 1;
 	if (!ask.note) return { status: sofar };
 	if (text.isLong) dw.err(`debug show: the Note is long (${text.bytes} bytes): a Note is a few sentences\n`);
@@ -7955,7 +7962,7 @@ async function surfaces(dw, ask, pause, folder) {
 		place: `${pause.shownFile}:${pause.line}`,
 		step
 	});
-	if (GAVE_WAY.includes(shown.status)) return shown;
+	if (GAVE_WAY.includes(shown.status)) throw new Exit(shown.status);
 	if (shown.status !== 0 && step && page && !holdsStep(dw, step)) {
 		if (await writeMarkdown(dw, ask, folder, { picture })) await correctPage(dw, ask.title, folder, page);
 	}
@@ -7983,7 +7990,7 @@ async function pageOfPause(dw, ask, pause, folder) {
 			step = void 0;
 			text = await markdown();
 		}
-		if (!text) return { status: 1 };
+		if (!text) throw new Exit(1);
 		const made = {
 			text,
 			...step && { step }
@@ -7993,12 +8000,13 @@ async function pageOfPause(dw, ask, pause, folder) {
 			...made
 		};
 		yieldToUser(dw);
-		if (!dividePage(dw, folder)) return { status: 1 };
+		if (!dividePage(dw, folder)) throw new Exit(1);
 		let page;
 		const status = await contained(async () => {
 			page = await explainPause(dw, folder, ask.title);
 			return page.status;
 		}, dw.err);
+		if (GAVE_WAY.includes(status)) throw new Exit(status);
 		return {
 			status,
 			...made,
