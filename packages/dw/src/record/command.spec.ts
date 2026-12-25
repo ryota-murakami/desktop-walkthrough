@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
@@ -428,3 +428,20 @@ test.skipIf(process.env['DW_IMPL'] === 'bash')(
     expect(scratch.read('record_dir')).toBe(running)
   },
 )
+
+// Value: protects=a walkthrough whose Record got its name still knows it, though its README could not be written
+//   fails_when=the folder has the new name and record_dir the old one: the next page finds no Record
+test('a dw record that names the running Record keeps it when the README cannot be written', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  twoPageRecord(scratch, '2026-12-26-0100')
+  const before = path.join(scratch.records, '2026-12-26-0100')
+  const named = path.join(scratch.records, 'orders')
+  chmodSync(before, 0o555)
+  // Act
+  const { output } = await scratch.dw('record', 'orders')
+  chmodSync(named, 0o755)
+  // Assert
+  expect(scratch.read('record_dir')?.trim()).toBe(named)
+  expect(output).toContain('README.md')
+})
