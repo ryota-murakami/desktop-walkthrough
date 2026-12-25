@@ -150,9 +150,12 @@ function write(stream: 1 | 2, text: string): void {
     try {
       rest = rest.subarray(writeSync(stream, rest))
     } catch (error) {
+      const code = errorCode(error)
       // A pipe that is full takes more once its reader has read
-      if (errorCode(error) === 'EAGAIN') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
-      else return
+      if (code === 'EAGAIN') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+      // Nothing can be said of an error of standard error itself. A disk that is full under standard output is the command's
+      else if (code === 'EPIPE' || stream === 2) return
+      else throw error
     }
   }
 }
