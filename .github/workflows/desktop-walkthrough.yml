@@ -58,10 +58,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The scripts are TypeScript that Node reads as it is, without a build: from Node 22.18 on. They need no dependency
+      - &node
+        name: Setup Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '24'
+
       # scripts/dw-check goes without ShellCheck's dataflow analysis, as its manual says for a script of thousands of
       # lines: that analysis needs more memory than this runner has (35 GiB of heap), and the job died or ran for half
       # an hour. The checks that need it (SC2218, SC2318, SC2319, SC2320, SC2324) still run on it in scripts/check.
-      # scripts/check finds the other shell files by their first line. Its Node comes with the runner
+      # scripts/check finds the other shell files by their first line
       - name: shellcheck
         run: |
           shellcheck -S warning --extended-analysis=false scripts/sections scripts/dw-check
@@ -118,6 +125,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - *node
+
       # Everything built from hud/*.swift in the job is built once, into this folder: the checks below find it there
       - &hud-library
         name: One build of the HUD for the job
@@ -154,6 +163,16 @@ jobs:
       - name: The programs of the GUI checks build
         if: matrix.part == 1
         run: scripts/hud-library --keep acting preview preview-pointer mirror-pointer typing-bench
+
+      # The checks and tools of scripts/ themselves (packages/checks): several start swiftc, a HUD or a program in the screen
+      # session, so they run on macOS. They find the HUD's build of this job
+      - name: Prepare environment
+        if: matrix.part == 1
+        uses: ./.github/actions/prepare-desktop-walkthrough
+
+      - name: The checks' own tests
+        if: matrix.part == 1
+        run: pnpm --filter @dw/checks test
 
       - name: Build what part 2 runs
         if: matrix.part == 2
@@ -237,6 +256,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *node
       - *hud-library
       - name: Build what this job runs
         run: scripts/hud-library --keep mirror-pointer typing-bench StatusHUD
