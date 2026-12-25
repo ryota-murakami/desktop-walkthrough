@@ -25,7 +25,9 @@ export function bashSyntax(root: string): string[] {
 export function multibyteAfterVariable(root: string): string[] {
   return shellFiles(root).flatMap((file) =>
     linesOf(readIn(root, file) ?? '').flatMap((line, at) =>
-      !/^\s*#/.test(line) && /\$[A-Za-z_][A-Za-z0-9_]*[^\0-\x7F]/.test(line) ? [`${file}:${at + 1}: ${line}`] : [],
+      !/^\s*#/.test(line) && /\$[A-Za-z_][A-Za-z0-9_]*[^\0-\x7F]/.test(line)
+        ? [`${file}:${at + 1}: ${line}`]
+        : [],
     ),
   )
 }

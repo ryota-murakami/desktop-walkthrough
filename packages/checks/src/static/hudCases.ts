@@ -47,7 +47,8 @@ function readSuiteFile(suite: Suite, file: string, code: string, all: HudCases):
   // when an id stands there: a row of other data may open with any raw string
   for (const match of bare.matchAll(/(\breport\.(?:test|record)|^[ \t]*)\(\s*,/gm)) {
     const first = code.slice(match.index + match[1]!.length, match.index + match[0].length)
-    if (match[1]!.trim() !== '' || /"[A-Z]\d+"/.test(first)) all.unread.push(`${file}:${lineAt(code, match.index)}`)
+    if (match[1]!.trim() !== '' || /"[A-Z]\d+"/.test(first))
+      all.unread.push(`${file}:${lineAt(code, match.index)}`)
   }
   const named = valuesIn(code).filter((value) => value.id !== undefined)
   let after = 0
@@ -124,7 +125,9 @@ function blockCommentEnd(code: string, start: number): number {
  */
 export function checkHudCases(root: string, note: (line: string) => void): string[] {
   const { cases, unread } = readHudCases(root)
-  const problems = unread.map((place) => `${place}: write the id and the title in plain strings: a raw one is not read`)
+  const problems = unread.map(
+    (place) => `${place}: write the id and the title in plain strings: a raw one is not read`,
+  )
   for (const suite of SUITES) {
     const ofSuite = cases.filter((one) => one.suite === suite)
     // A suite with no case read means that this reads nothing there, which is no pass

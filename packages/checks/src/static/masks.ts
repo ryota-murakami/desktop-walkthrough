@@ -19,7 +19,10 @@ const OWN_MASKER = /mask_secrets|mask-secrets-stdin|maskCodeSecrets|CodeSecretMa
 export function masksOnlyForAHandout(root: string): string[] {
   const packages = existsSync(path.join(root, 'packages')) ? readdirSync(path.join(root, 'packages')) : []
   // packages/checks masks nothing: the samples of this check stand there
-  const sources = ['hooks', ...packages.filter((name) => name !== 'checks').map((name) => `packages/${name}/src`)]
+  const sources = [
+    'hooks',
+    ...packages.filter((name) => name !== 'checks').map((name) => `packages/${name}/src`),
+  ]
   const imports = sources
     .flatMap((folder) => filesUnder(root, folder, () => true))
     .filter((file) => !USERS.test(file))

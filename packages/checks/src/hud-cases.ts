@@ -43,7 +43,8 @@ function run([command, ...words]: string[]): number {
   }
   const [, suite, id] = /^(?:([a-z-]+)\/)?([A-Z]\d+)$/.exec(command) ?? []
   if (id === undefined || words.length > 0) throw new UsageError(`unknown argument: ${command}`)
-  if (suite !== undefined && !SUITES.some((one) => one === suite)) throw new UsageError(`there is no suite ${suite}`)
+  if (suite !== undefined && !SUITES.some((one) => one === suite))
+    throw new UsageError(`there is no suite ${suite}`)
   const found = cases.filter((one) => one.id === id && (suite === undefined || one.suite === suite))
   if (found.length === 0) {
     process.stderr.write(`hud-cases: no case ${command}\n`)

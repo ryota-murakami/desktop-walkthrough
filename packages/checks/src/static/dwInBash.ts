@@ -55,7 +55,9 @@ function statusLines(root: string): StatusLines {
       ...(writers.length === 1 && atomic.every((part) => publisher.includes(part))
         ? []
         : ['scripts/dw: write Status bar lines through the atomic write_status publisher']),
-      ...(templates.includes(undefined) ? ['scripts/dw: name a Navigation row for each write_status call'] : []),
+      ...(templates.includes(undefined)
+        ? ['scripts/dw: name a Navigation row for each write_status call']
+        : []),
     ],
   }
 }
