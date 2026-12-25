@@ -2,6 +2,7 @@ import { spawn, type StdioOptions } from 'node:child_process'
 import { constants } from 'node:os'
 
 import { errorCode } from './files.ts'
+import { existsInGroup, isAlive, signalAll, withDescendants } from './process.ts'
 
 /** Where a stream of a program goes: into the result, to the same stream of `dw`, or nowhere. */
 type Stream = 'pipe' | 'inherit' | 'ignore'
@@ -15,6 +16,8 @@ export interface RunOptions {
   stdout?: Stream
   /** `inherit` when left out: what the program complains about reaches the agent. */
   stderr?: Stream
+  /** How its output becomes text. `latin1` keeps every byte as one character: for a file's bytes. `utf8` when left out. */
+  encoding?: 'utf8' | 'latin1'
   /** End the program and everything it started after this many ms: TERM, and KILL one second later. */
   limitMs?: number
   /** Asked every 50 ms while the program runs; true ends it as the limit does. */
@@ -34,13 +37,31 @@ export interface RunResult {
 /** How long a program that got TERM has before KILL. */
 const KILL_AFTER_MS = 1000
 
+/** Runs a clean-up however the call of `dw` ends (`Dw.onExit`). The function it gives takes that back. */
+type OnExit = (cleanup: () => Promise<void>) => () => void
+
 /**
  * Starts a program and waits for its end. Never throws for what the program does.
  *
- * The event loop runs meanwhile, so a signal to `dw` is heard at once. Called through `dw.run`.
+ * The event loop runs meanwhile, so a signal to `dw` is heard at once. A program with a limit or a `stopWhen` goes with
+ * everything it started: at its limit, and when `dw` itself is ended. Called through `dw.run`.
+ *
+ * What it started is its process group, which it leads. In a prepared step (`DW_WAIT_OWNER`) it stays in the step's group
+ * instead: the step's end KILLs that group 100 ms after its TERM, `dw` among it, and a group of its own would leave the
+ * program running (issue 193). What it started is then every process below it, as `ps` gives their parents.
+ *
+ * @param onExit - Takes the end of a program with a limit into the clean-up of the call.
  */
-export function run(program: string, args: readonly string[], options: RunOptions = {}): Promise<RunResult> {
+export function run(
+  program: string,
+  args: readonly string[],
+  options: RunOptions = {},
+  onExit?: OnExit,
+): Promise<RunResult> {
+  // A name without a program in scripts/tools. `spawn` would throw
+  if (program === '') return Promise.resolve({ status: 127, stdout: '', stderr: '', ended: undefined })
   const bounded = options.limitMs !== undefined || options.stopWhen !== undefined
+  const leads = bounded && !options.env?.['DW_WAIT_OWNER']
   const stdio: StdioOptions = [
     options.input === undefined ? 'ignore' : 'pipe',
     options.stdout ?? 'pipe',
@@ -52,10 +73,12 @@ export function run(program: string, args: readonly string[], options: RunOption
       cwd: options.cwd,
       stdio,
       // A group of its own, so that an end reaches what the program started
-      detached: bounded,
+      detached: leads,
     })
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
+    // In a step: the program and what is below it. One that was found stays: once its parent ends, launchd is its parent
+    const found = new Set<number>(child.pid === undefined ? [] : [child.pid])
     let ended: RunResult['ended']
     let kill: NodeJS.Timeout | undefined
     child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
@@ -63,37 +86,54 @@ export function run(program: string, args: readonly string[], options: RunOption
     // A program that ends before it has read its input is no error of dw's
     child.stdin?.on('error', () => {})
     child.stdin?.end(options.input)
+    const signal = (name: NodeJS.Signals): void => {
+      if (leads) return signalGroup(child.pid, name)
+      withDescendants(found)
+      signalAll(found, name)
+    }
     const end = (why: NonNullable<RunResult['ended']>): void => {
       if (ended) return
       ended = why
-      signalGroup(child.pid, 'SIGTERM')
-      kill = setTimeout(() => signalGroup(child.pid, 'SIGKILL'), KILL_AFTER_MS)
+      signal('SIGTERM')
+      kill = setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS)
     }
     const limit = options.limitMs === undefined ? undefined : setTimeout(() => end('limit'), options.limitMs)
     const look =
       options.stopWhen === undefined
         ? undefined
         : setInterval(() => options.stopWhen?.() && end('stopped'), 50)
+    // The end of dw reaches no group but its own: it is passed on, and what does not end at the TERM gets the KILL
+    const passOn = async (): Promise<void> => {
+      signal('SIGTERM')
+      const until = Date.now() + KILL_AFTER_MS
+      while (Date.now() < until && (leads ? existsInGroup(child.pid) : [...found].some(isAlive))) {
+        await new Promise((next) => setTimeout(next, 20))
+      }
+      signal('SIGKILL')
+    }
+    const takeBack = bounded ? onExit?.(passOn) : undefined
     const finish = (status: number): void => {
       clearTimeout(limit)
       clearInterval(look)
       clearTimeout(kill)
+      takeBack?.()
+      const encoding = options.encoding ?? 'utf8'
       resolve({
         status,
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8'),
+        stdout: Buffer.concat(stdout).toString(encoding),
+        stderr: Buffer.concat(stderr).toString(encoding),
         ended,
       })
     }
     child.on('error', (error) => finish(errorCode(error) === 'ENOENT' ? 127 : 126))
-    child.on('exit', (code, signal) => {
+    child.on('exit', (code, name) => {
       // What it started may hold its pipes: once it was ended, its output is not waited for
       if (ended) {
-        signalGroup(child.pid, 'SIGKILL')
-        finish(statusOf(code, signal))
+        signal('SIGKILL')
+        finish(statusOf(code, name))
       }
     })
-    child.on('close', (code, signal) => finish(statusOf(code, signal)))
+    child.on('close', (code, name) => finish(statusOf(code, name)))
   })
 }
 

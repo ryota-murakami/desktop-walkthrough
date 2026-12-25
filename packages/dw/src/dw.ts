@@ -44,6 +44,8 @@ export interface CallState {
   inboxAtGate: number | undefined
   /** Whose panel it was as the call began (`panelOf`). */
   panelAtBegin: string
+  /** One gh call hit its limit: this call of `dw` asks GitHub for no further code (`readCode`). */
+  githubStopped: boolean
   /** Between its `dw.in` and its `dw.out` a call counts as running; `user` while a card waits for its answer. */
   timing: 'off' | 'running' | 'user'
 }
@@ -83,6 +85,13 @@ export function createDw(env: Record<string, string | undefined>): Dw {
   const config = env['DW_CONFIG'] || path.join(env['HOME'] || homedir(), '.config/desktop-walkthrough')
   const plugin = env['SKILL_DIR'] || env['DW_SKILL_DIR'] || pluginFolder(import.meta.dirname)
   const cleanups: Dw['cleanups'] = []
+  const onExit: Dw['onExit'] = (cleanup) => {
+    cleanups.push(cleanup)
+    return () => {
+      const at = cleanups.indexOf(cleanup)
+      if (at !== -1) cleanups.splice(at, 1)
+    }
+  }
   return {
     paths: {
       home,
@@ -102,21 +111,17 @@ export function createDw(env: Record<string, string | undefined>): Dw {
       placed: new Map(),
       inboxAtGate: undefined,
       panelAtBegin: '',
+      githubStopped: false,
       timing: 'off',
     },
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    run: (program, args, options) => run(program, args, { ...options, env: { ...env, ...options?.env } }),
+    run: (program, args, options) =>
+      run(program, args, { ...options, env: { ...env, ...options?.env } }, onExit),
     out: (text) => write(1, text),
     err: (text) => write(2, text),
     cleanups,
-    onExit: (cleanup) => {
-      cleanups.push(cleanup)
-      return () => {
-        const at = cleanups.indexOf(cleanup)
-        if (at !== -1) cleanups.splice(at, 1)
-      }
-    },
+    onExit,
   }
 }
 

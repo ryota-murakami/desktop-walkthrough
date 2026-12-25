@@ -118,6 +118,11 @@ export function isProgram(file: string): boolean {
   return isFile(file) && allows(file, constants.X_OK)
 }
 
+/** `[ -r file ]`. */
+export function isReadable(file: string): boolean {
+  return allows(file, constants.R_OK)
+}
+
 /** `[ -w file ]`. */
 export function isWritable(file: string): boolean {
   return allows(file, constants.W_OK)
