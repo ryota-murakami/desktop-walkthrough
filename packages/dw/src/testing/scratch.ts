@@ -111,7 +111,7 @@ export class Scratch {
     return this.writeAt(this.at(name), text)
   }
 
-  writeAt(file: string, text: string): string {
+  writeAt(file: string, text: string | Uint8Array): string {
     mkdirSync(path.dirname(file), { recursive: true })
     // By rename: a dw that runs meanwhile must not read an empty file. What is there, a link too, goes
     const part = path.join(this.folder, '.written')
