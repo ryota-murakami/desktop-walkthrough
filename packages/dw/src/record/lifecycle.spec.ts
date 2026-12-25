@@ -602,8 +602,8 @@ test('a page dw kept aside comes back as a new page by the dw explain its line n
     const refused = await scratch.dw('record', 'demo')
     renameSync(odd, path.join(record, 'pages/03-三枚目.md'))
     const renamed = await scratch.dw('record', 'demo')
-    const said = refused.stderr.replaceAll(record, 'RECORD').replaceAll(back, 'KEPT')
-    return [refused.status, said, renamed.status, ...lastLines(record)]
+    const lines = refused.stderr.replaceAll(record, 'RECORD').replaceAll(back, 'KEPT')
+    return [refused.status, lines, renamed.status, ...lastLines(record)]
   }
   const [fresh, older, listed, edited] = await Promise.all([
     comesBack(false),

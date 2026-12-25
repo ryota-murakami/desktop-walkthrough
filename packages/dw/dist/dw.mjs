@@ -2099,7 +2099,7 @@ var SLUG_BYTES = 200;
 * page and by dw note.
 */
 function titleSlug(title) {
-	const slug = title.replaceAll("`", "").replace(/[/:\t]/g, "-").replace(/[\u0000-\u001F\u007F]/g, "").replace(/[ -]+/g, "-");
+	const slug = title.replaceAll("`", "").replace(/[/:\t]/g, "-").replace(/\p{Cc}/gu, "").replace(/[ -]+/g, "-");
 	let bytes = 0;
 	let cut = "";
 	for (const character of slug) {
@@ -2635,9 +2635,7 @@ async function clearPanel(dw, began) {
 		if (refusal !== void 0) die(`explain --clear: nothing was removed: ${refusal}`);
 		if (await savePending(dw) === "unsaved") die("explain --clear: nothing was removed: record the page above first, then clear again");
 		if (!works(() => writeFileSync(staged, "{\"current\":0,\"pages\":[]}\n"))) die(`explain --clear: nothing was removed: the panel's index could not be written in ${explain} (check its permissions): the panel and the record keep every page`);
-		const cleared = await clearRecord(dw);
-		if (cleared === "part") die("explain --clear: only part of the record was cleared (see above): the panel keeps every page; clear again once what stayed can go");
-		if (cleared === "nothing") die("explain --clear: nothing was removed: the panel and the record keep every page");
+		M(await clearRecord(dw)).with("cleared", () => {}).with("part", () => die("explain --clear: only part of the record was cleared (see above): the panel keeps every page; clear again once what stayed can go")).with("nothing", () => die("explain --clear: nothing was removed: the panel and the record keep every page")).exhaustive();
 		emptyPanel(dw, staged);
 		works(() => remove(path.join(explain, "rendered.json")));
 		works(() => rmSync(path.join(explain, "selections"), {
@@ -3091,19 +3089,22 @@ async function showPage(dw, request) {
 	if (!await ensureHud(dw)) throw new Exit(3);
 	await ensureLibraries(dw);
 	mkdirSync(path.join(dw.paths.explain, "pages"), { recursive: true });
-	let build = "";
-	const dropReport = () => void works(() => build !== "" && remove(reportFile(dw, build)));
+	const build = randomUUID().toUpperCase();
+	const dropReport = () => void works(() => remove(reportFile(dw, build)));
 	const forget = dw.onExit(dropReport);
 	try {
 		const lock = await holdLock(dw, path.join(dw.paths.explain, ".dw-lock"));
 		if (!lock) throw new Exit(1);
 		let page;
 		try {
-			page = await publishPage(dw, request, source, began);
+			page = await publishPage(dw, request, {
+				text: source,
+				build,
+				began
+			});
 		} finally {
 			lock.release();
 		}
-		build = page.build;
 		const { number } = page;
 		const report = await readCode(dw, {
 			text: number,
@@ -3155,7 +3156,7 @@ function checkBoundRecord(record, running) {
 * explain left; the number; the Markdown; the mark; the build, which lists the page; the save in the Record; the mark goes.
 * Dies with nothing changed until the Markdown is written. Called by `showPage`, which holds the lock.
 */
-async function publishPage(dw, request, source, began) {
+async function publishPage(dw, request, { text, build, began }) {
 	const { explain, home } = dw.paths;
 	const record = recordDir(dw);
 	const refusal = panelRefusal(dw, began);
@@ -3172,12 +3173,11 @@ async function publishPage(dw, request, source, began) {
 	}
 	preparedStepGate(dw);
 	const markdown = pageSource(dw, number);
-	if (!works(() => replaceFile(markdown, source, 384))) die(`the page could not be written to ${markdown}: page ${number} stays as it was`);
-	const title = request.title ?? (firstHeading(source.toString("utf8"), "hud") || `解説 ${number}`);
-	const build = randomUUID().toUpperCase();
+	if (!works(() => replaceFile(markdown, text, 384))) die(`the page could not be written to ${markdown}: page ${number} stays as it was`);
+	const title = request.title ?? (firstHeading(text.toString("utf8"), "hud") || `解説 ${number}`);
 	markNarration(dw);
 	if (request.page === void 0 && under === void 0) clearUnkeptNote(dw);
-	if (request.back) writeFileSync(path.join(explain, "visibility-request"), "back");
+	if (request.back) works(() => writeFileSync(path.join(explain, "visibility-request"), "back"));
 	await readCode(dw, {
 		text: number,
 		file: markdown,
@@ -3190,7 +3190,7 @@ async function publishPage(dw, request, source, began) {
 		build,
 		record
 	});
-	const built = buildPage(dw, {
+	M(buildPage(dw, {
 		number,
 		title,
 		section: place.section,
@@ -3198,12 +3198,13 @@ async function publishPage(dw, request, source, began) {
 		current: request.page !== void 0 && shown !== 0 ? shown : number,
 		buildId: build,
 		...place.over && { over: place.over }
-	});
-	if (built.kind !== "built") {
+	})).with({ kind: "built" }, () => {}).with({ kind: "indexNotWritten" }, () => {
 		unmarkPending(dw);
-		if (built.kind === "indexNotWritten") die(`page ${number} was built, but the explainer's index (${indexFile(dw)}) could not be updated: run the command again`);
+		die(`page ${number} was built, but the explainer's index (${indexFile(dw)}) could not be updated: run the command again`);
+	}).with({ kind: "htmlNotWritten" }, { kind: "markers" }, () => {
+		unmarkPending(dw);
 		die(`page ${number} could not be built (its HTML could not be written in ${explain}/pages): the panel does not list it; run the command again`);
-	}
+	}).exhaustive();
 	const line = `${clockTime(dw.now())} explain: page ${number} ${title}\n`;
 	works(() => appendFileSync(path.join(home, "narration.log"), line));
 	const given = request.title ?? "";
@@ -3359,8 +3360,11 @@ async function showTimed(dw, page, place) {
 }
 /** Asks the HUD to put the Explainer in front, behind the app's window, or away. It looks for the file. */
 function movePanel(dw, visibility) {
-	mkdirSync(dw.paths.explain, { recursive: true });
-	writeFileSync(path.join(dw.paths.explain, "visibility-request"), visibility);
+	const file = path.join(dw.paths.explain, "visibility-request");
+	if (!works(() => {
+		mkdirSync(dw.paths.explain, { recursive: true });
+		writeFileSync(file, visibility);
+	})) die(`the Explainer was not asked to do so (${file} could not be written)`);
 	if (visibility === "show") hiddenNote(dw, "the panel");
 	dw.out(`explainer: ${visibility}\n`);
 }

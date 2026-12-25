@@ -5,6 +5,8 @@ import { match } from 'ts-pattern'
 
 import { clearCode } from '../codeLinks/index.ts'
 import type { Dw } from '../dw.ts'
+import { die } from '../exit.ts'
+import { works } from '../os/files.ts'
 import { recordDir } from '../record/store.ts'
 import { panelAtBegin } from '../session/panel.ts'
 import { hiddenNote } from '../session/state.ts'
@@ -57,8 +59,12 @@ async function showTimed(dw: Dw, page: PageRequest, place: 'front' | 'back' | un
 
 /** Asks the HUD to put the Explainer in front, behind the app's window, or away. It looks for the file. */
 function movePanel(dw: Dw, visibility: Visibility): void {
-  mkdirSync(dw.paths.explain, { recursive: true })
-  writeFileSync(path.join(dw.paths.explain, 'visibility-request'), visibility)
+  const file = path.join(dw.paths.explain, 'visibility-request')
+  const asked = works(() => {
+    mkdirSync(dw.paths.explain, { recursive: true })
+    writeFileSync(file, visibility)
+  })
+  if (!asked) die(`the Explainer was not asked to do so (${file} could not be written)`)
   if (visibility === 'show') hiddenNote(dw, 'the panel')
   dw.out(`explainer: ${visibility}\n`)
 }

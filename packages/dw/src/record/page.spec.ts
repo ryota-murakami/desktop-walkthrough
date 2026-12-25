@@ -114,7 +114,7 @@ test("a folder at the page's file name stops the save and the earlier page stays
   expect(readdirSync(folder)).toEqual([])
 })
 
-/** Starts the save of page 1 and calls ONSIGN as soon as SIGN is at its file: between two renames there is no time to lose. */
+/** Starts the save of page 1 and calls ACT as soon as the file that SIGN names is in pages/. */
 async function onSign(
   scratch: Scratch,
   record: string,
@@ -140,12 +140,33 @@ async function onSign(
   return { status: (await running.done).status, seen }
 }
 
-/** Gives page 1 many earlier files, each in a spelling of its own: they are looked at, and set aside, one by one. */
-function manyFilesOfPageOne(scratch: Scratch, record: string): void {
+/** A Record whose page 1 has 60 earlier files, each with a title of its own: they are looked at, and set aside, one by one. */
+function manyFilesOfPageOne(scratch: Scratch): string {
+  rmSync(path.join(scratch.records, 'demo'), { recursive: true, force: true })
+  const record = twoPageRecord(scratch)
   rmSync(path.join(record, 'pages/01-一枚目.md'))
   for (let n = 0; n < 60; n++) {
     scratch.writeAt(path.join(record, 'pages', `01-前の題-${n}.md`), `# 前の題 ${n}\n`)
   }
+  return record
+}
+
+/**
+ * Saves page 1 over those files and sends TERM between two of the renames. The window lasts some milliseconds, so on a busy
+ * Mac this test can sleep through it: the save is then made again. Gives the Record of the one that was met.
+ */
+async function savedUnderTerm(scratch: Scratch): Promise<string> {
+  for (let tries = 0; tries < 30; tries++) {
+    const record = manyFilesOfPageOne(scratch)
+    const { seen } = await onSign(
+      scratch,
+      record,
+      (pid) => `.01.aside.${pid}.0`,
+      ({ pid }) => process.kill(pid, 'SIGTERM'),
+    )
+    if (seen) return record
+  }
+  throw new Error('the window between two renames was never met')
 }
 
 // Value: protects=a Record's page while it is replaced: a signal between the rename that sets the earlier page aside and
@@ -156,17 +177,9 @@ function manyFilesOfPageOne(scratch: Scratch, record: string): void {
 test('a TERM while a page is being replaced leaves the Record with the new page and nothing aside', async () => {
   // Arrange
   const scratch = makePageScratch()
-  const record = twoPageRecord(scratch)
-  manyFilesOfPageOne(scratch, record)
   // Act
-  const { seen } = await onSign(
-    scratch,
-    record,
-    (pid) => `.01.aside.${pid}.0`,
-    ({ pid }) => process.kill(pid, 'SIGTERM'),
-  )
+  const record = await savedUnderTerm(scratch)
   // Assert
-  expect(seen).toBe(true)
   expect(namesIn(path.join(record, 'pages'))).toEqual(['01-直した一枚目.md', '02-二枚目.md', 'sections.tsv'])
   expect(markdownOf(record, '01-直した一枚目.md')).toBe('# 直した一枚目\n')
 })
@@ -204,8 +217,7 @@ test("Stop's TERM and the KILL that follows leave a replaced page in the Record,
 test("a TERM before a page's renames ends the command and leaves the earlier page", async () => {
   // Arrange
   const scratch = makePageScratch()
-  const record = twoPageRecord(scratch)
-  manyFilesOfPageOne(scratch, record)
+  const record = manyFilesOfPageOne(scratch)
   // Act
   const { status, seen } = await onSign(
     scratch,
@@ -302,21 +314,13 @@ test('a page set aside goes back beside a link or an unreadable page under its n
 test("a page's journal line is written with the page, and a journal that cannot take it ends the save with 1", async () => {
   // Arrange
   const scratch = makePageScratch()
-  const record = twoPageRecord(scratch)
-  manyFilesOfPageOne(scratch, record)
   const locked = twoPageRecord(scratch, 'locked', false)
   chmodSync(path.join(locked, 'journal.md'), 0o444)
   // Act
-  const { seen } = await onSign(
-    scratch,
-    record,
-    (pid) => `.01.aside.${pid}.0`,
-    ({ pid }) => process.kill(pid, 'SIGTERM'),
-  )
+  await savedUnderTerm(scratch)
   scratch.write('record_dir', locked)
   const refused = await savePageAgain(scratch, 3, '# 三枚目\n')
   // Assert
-  expect(seen).toBe(true)
   expect(scratch.journal().match(/📖 解説 1「直した一枚目」 → pages\/01-直した一枚目.md$/gm)).toHaveLength(1)
   expect(refused.status).toBe(1)
   expect(refused.stdout).toContain('explainer: page 3 is shown, but the record could not keep it (see above)')

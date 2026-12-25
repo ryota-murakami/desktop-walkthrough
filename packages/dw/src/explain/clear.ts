@@ -2,6 +2,8 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomInt } from 'node:crypto'
 import path from 'node:path'
 
+import { match } from 'ts-pattern'
+
 import { clearCode } from '../codeLinks/index.ts'
 import type { Dw } from '../dw.ts'
 import { die, Exit } from '../exit.ts'
@@ -43,15 +45,17 @@ export async function clearPanel(dw: Dw, began: string): Promise<void> {
         `explain --clear: nothing was removed: the panel's index could not be written in ${explain} (check its permissions): the panel and the record keep every page`,
       )
     }
-    const cleared = await clearRecord(dw)
-    if (cleared === 'part') {
-      die(
-        'explain --clear: only part of the record was cleared (see above): the panel keeps every page; clear again once what stayed can go',
+    match(await clearRecord(dw))
+      .with('cleared', () => {})
+      .with('part', () =>
+        die(
+          'explain --clear: only part of the record was cleared (see above): the panel keeps every page; clear again once what stayed can go',
+        ),
       )
-    }
-    if (cleared === 'nothing') {
-      die('explain --clear: nothing was removed: the panel and the record keep every page')
-    }
+      .with('nothing', () =>
+        die('explain --clear: nothing was removed: the panel and the record keep every page'),
+      )
+      .exhaustive()
     emptyPanel(dw, staged)
     // The report that older HUDs write alone. Those in rendered/ belong to dw explain calls that still wait for them
     works(() => remove(path.join(explain, 'rendered.json')))

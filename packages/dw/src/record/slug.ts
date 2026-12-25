@@ -13,7 +13,7 @@ export function titleSlug(title: string): string {
   const slug = title
     .replaceAll('`', '')
     .replace(/[/:\t]/g, '-')
-    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\p{Cc}/gu, '')
     .replace(/[ -]+/g, '-')
   let bytes = 0
   let cut = ''

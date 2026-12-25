@@ -2,6 +2,8 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
+import { match } from 'ts-pattern'
+
 import { readCode } from '../codeLinks/index.ts'
 import type { Dw } from '../dw.ts'
 import { die, Exit } from '../exit.ts'
@@ -90,9 +92,10 @@ export async function showPage(dw: Dw, request: PageRequest): Promise<ShownPage>
   if (!(await ensureHud(dw))) throw new Exit(3)
   await ensureLibraries(dw)
   mkdirSync(path.join(dw.paths.explain, 'pages'), { recursive: true })
-  // The report of its own build goes however the call ends, once there is one
-  let build = ''
-  const dropReport = (): void => void works(() => build !== '' && remove(reportFile(dw, build)))
+  // Each build has an id of its own, and its report a file: a call never waits for, or removes, the report of another
+  // (issue 10). Its own goes however the call ends
+  const build = randomUUID().toUpperCase()
+  const dropReport = (): void => void works(() => remove(reportFile(dw, build)))
   const forget = dw.onExit(dropReport)
   try {
     // From the page's number to its place in the Record, one writer at a time: two calls at once would take the same
@@ -101,11 +104,10 @@ export async function showPage(dw: Dw, request: PageRequest): Promise<ShownPage>
     if (!lock) throw new Exit(1)
     let page: PublishedPage
     try {
-      page = await publishPage(dw, request, source, began)
+      page = await publishPage(dw, request, { text: source, build, began })
     } finally {
       lock.release()
     }
-    build = page.build
     const { number } = page
     // Read once the lock is let go, while the reader has the page: gh can be slow. What it found is said last
     const report = await readCode(dw, {
@@ -165,8 +167,7 @@ export function checkBoundRecord(record: string | undefined, running: string | u
 export async function publishPage(
   dw: Dw,
   request: PageRequest,
-  source: Buffer,
-  began: string,
+  { text, build, began }: { text: Buffer; build: string; began: string },
 ): Promise<PublishedPage> {
   const { explain, home } = dw.paths
   // The Record first, then whose panel it is: dw end removes the two in the other order and without this lock, so a page
@@ -199,19 +200,16 @@ export async function publishPage(
   // A prepared step gives way here for the last time: nothing is written yet
   preparedStepGate(dw)
   const markdown = pageSource(dw, number)
-  if (!works(() => replaceFile(markdown, source, 0o600))) {
+  if (!works(() => replaceFile(markdown, text, 0o600))) {
     die(`the page could not be written to ${markdown}: page ${number} stays as it was`)
   }
-  const title = request.title ?? (firstHeading(source.toString('utf8'), 'hud') || `解説 ${number}`)
-  // Each build has an id of its own, and its report a file: a call never waits for, or removes, the report of another
-  // (issue 10)
-  const build = randomUUID().toUpperCase()
+  const title = request.title ?? (firstHeading(text.toString('utf8'), 'hud') || `解説 ${number}`)
   markNarration(dw)
   // A Note belongs to what the page before was about. Every Note stays under a Stacked page: the reader comes back to
   // where they were
   if (request.page === undefined && under === undefined) clearUnkeptNote(dw)
   // In place before the page is listed: the panel takes the page and steps behind the app in one moment
-  if (request.back) writeFileSync(path.join(explain, 'visibility-request'), 'back')
+  if (request.back) works(() => writeFileSync(path.join(explain, 'visibility-request'), 'back'))
   // Before the page is listed too: the pairs of the page that had this number never answer for this one (issue 176)
   await readCode(dw, {
     text: number,
@@ -232,17 +230,22 @@ export async function publishPage(
     buildId: build,
     ...(place.over && { over: place.over }),
   })
-  if (built.kind !== 'built') {
-    unmarkPending(dw)
-    if (built.kind === 'indexNotWritten') {
+  match(built)
+    .with({ kind: 'built' }, () => {})
+    .with({ kind: 'indexNotWritten' }, () => {
+      unmarkPending(dw)
       die(
         `page ${number} was built, but the explainer's index (${indexFile(dw)}) could not be updated: run the command again`,
       )
-    }
-    die(
-      `page ${number} could not be built (its HTML could not be written in ${explain}/pages): the panel does not list it; run the command again`,
-    )
-  }
+    })
+    // Its markers were checked before the Markdown was written
+    .with({ kind: 'htmlNotWritten' }, { kind: 'markers' }, () => {
+      unmarkPending(dw)
+      die(
+        `page ${number} could not be built (its HTML could not be written in ${explain}/pages): the panel does not list it; run the command again`,
+      )
+    })
+    .exhaustive()
   const line = `${clockTime(dw.now())} explain: page ${number} ${title}\n`
   works(() => appendFileSync(path.join(home, 'narration.log'), line))
   const given = request.title ?? ''
