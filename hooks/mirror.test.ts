@@ -564,7 +564,7 @@ test('a walkthrough step the session sends at xhigh or max goes out at medium wh
 
 // Value: protects=issue 80: the level dw effort chose replaces a harder one: low and high as well as medium;
 //   fails_when=the file's word is not read as the level it names, or its line end is taken as part of the word;
-//   no_claim=what dw effort writes (scripts/dw-check)
+//   no_claim=what dw effort writes (packages/dw)
 test('the effort dw effort chose replaces the harder level of a walkthrough step', () => {
   // Arrange
   const stepEffort = 'xhigh'

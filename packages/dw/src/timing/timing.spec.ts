@@ -12,9 +12,11 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
+import { say } from '../narration/say.ts'
 import {
   timingArchive,
   timingBegin,
+  timingCommandBegin,
   timingCommandEnd,
   timingLines,
   timingMark,
@@ -459,14 +461,21 @@ test('dw say during a walkthrough writes dw.in and dw.out, and outside one start
   const during = makeScratch()
   mkdirSync(during.at('timing'))
   const outside = makeScratch()
-  outside.program('perl', 'exec /usr/bin/perl "$@"')
+  const started: string[] = []
+  const { dw } = outside.call()
+  const noting: typeof dw = {
+    ...dw,
+    run: (program, ...rest) => (started.push(program), dw.run(program, ...rest)),
+  }
   // Act
   const inWalkthrough = await during.dw('say', 'x')
-  const alone = await outside.dw('say', 'y')
+  timingCommandBegin(noting)
+  const alone = await say(noting, ['y'])
+  timingCommandEnd(noting)
   // Assert
-  expect([inWalkthrough.status, alone.status]).toEqual([0, 0])
+  expect([inWalkthrough.status, alone]).toEqual([0, 0])
   expect(timingLines(during.at('timing')).map(({ event }) => event)).toEqual(['dw.in', 'dw.out'])
-  expect(outside.calls('perl')).toEqual([])
+  expect(started).toEqual([])
   expect(existsSync(outside.at('timing'))).toBe(false)
 })
 

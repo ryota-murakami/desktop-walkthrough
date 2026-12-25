@@ -33,7 +33,7 @@ enum CodeValueLimits {
 /// A link to a file on GitHub at a commit, a tag or a branch, as a page of the explainer writes it:
 /// `https://github.com/<owner>/<repo>/blob/<ref>/<path>[?<query>][#L<a>[-L<b>]]`.
 ///
-/// Why it exists: `dw` (scripts/dw, `explain_code`), the page (explainer/page.html) and the HUD read
+/// Why it exists: `dw` (`codeLinks`, packages/dw/src/codeLinks/links.ts), the page (explainer/page.html) and the HUD read
 /// the same form, and what the page says about a link is data: the HUD takes nothing from it but
 /// these parts. Made by {@link parseCodeLink}; fixtures/code-links/links.tsv holds the form for all
 /// three readers. `values` and `valueSource` are part of the link's identity so two links to the

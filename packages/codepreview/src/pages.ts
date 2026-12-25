@@ -23,8 +23,8 @@ export const LINKS_FIXTURE = resolve(SKILL_ROOT, 'fixtures/code-links/links.tsv'
 /** The one list of pages whose ```values blocks the page and `dw` judge the same way. */
 export const VALUES_PAGES_FIXTURE = resolve(SKILL_ROOT, 'fixtures/values-blocks/pages.json')
 
-/** The helper that pins the libraries the pages load (its EXPLAIN_VENDOR table). */
-export const DW_SCRIPT = resolve(SKILL_ROOT, 'scripts/dw')
+/** Where `dw` pins the libraries the pages load (its LIBRARIES table). */
+export const DW_LIBRARIES = resolve(SKILL_ROOT, 'packages/dw/src/explain/vendor.ts')
 
 /** Comment in code.html before the script of its rules. */
 export const RULES_BEGIN = '<!-- code preview: rules begin -->'

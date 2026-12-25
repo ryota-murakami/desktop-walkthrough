@@ -39,7 +39,7 @@ extension ActingCheck {
         (try? String(contentsOfFile: askAnswerPath(for: cardID), encoding: .utf8)) ?? "(none)"
     }
 
-    /// Write `ask-waiter` as `cmd_ask` does, with this process standing in for the `dw` that waits for a card.
+    /// Write `ask-waiter` as `publishWaiter` (packages/dw/src/ask/waiter.ts) does, with this process standing in for the `dw` that waits for a card.
     func waitAsThisProcess(for cardID: String) {
         try? "\(ProcessInfo.processInfo.processIdentifier) \(cardID)".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
     }
@@ -102,7 +102,7 @@ extension ActingCheck {
 
     /// Open a card from `ask.json` and wait until both of its answers can be pressed.
     ///
-    /// @param json - The card's `ask.json`, as `cmd_ask` in scripts/dw writes it.
+    /// @param json - The card's `ask.json`, as `openCard` (packages/dw/src/ask/card.ts) writes it.
     /// @param id - The card's id, the same as in `json`.
     /// @returns Whether the card came up within 5 s.
     private func openCard(_ json: String, id: String) -> Bool {
@@ -242,7 +242,7 @@ extension ActingCheck {
         //   why_new=W87, W90 and W91 hand the answer to a waiter that never ends, and remove the file themselves;
         //   seam=/bin/sleep stands in for dw: its pid and the card in ask-waiter, ended with SIGTERM; the card's own
         //   buttons pressed; inbox.jsonl and the answer files read back;
-        //   no_claim=dw's side of the race between its rename and the HUD's removal (scripts/dw-check)
+        //   no_claim=dw's side of the race between its rename and the HUD's removal (packages/dw)
         report.test("W94", "an answer whose dw ended before taking it reaches the inbox once, one dw took sends nothing more, and a waiter of another card does not count") { expect in
             // Arrange: W93's last press was on a card it had emptied, which passes presses over for one double-click interval
             for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
@@ -585,7 +585,7 @@ extension ActingCheck {
         //   (every later answer and Prompt would carry it);
         //   seam=the card's own buttons and HUD.submitPrompt, the path of the Mirror's Input box; inbox.jsonl and
         //   ask-playground read back;
-        //   no_claim=dw's reminder for an answer a waiting dw takes (scripts/dw-check)
+        //   no_claim=dw's reminder for an answer a waiting dw takes (packages/dw)
         report.test("W97", "a late 次へ after Playground carries the reminder and removes the mark, and so does the first Prompt, once") { expect in
             // Arrange: no dw process waits
             for path in [askWaiterPath, askHeldPath, askPlaygroundPath] { try? FileManager.default.removeItem(atPath: path) }
@@ -683,7 +683,7 @@ extension ActingCheck {
         //   checked what the walkthrough set up), or leaves it in ask-playground (the next Prompt would carry the reminder again);
         //   seam=the card's own Playground button and HUD.submitPrompt, the path of the Mirror's Input box;
         //   ask-playground, ask-playground-used and inbox.jsonl read back;
-        //   no_claim=dw's hold at 次へ (scripts/dw-check), and a Prompt the Bridge gives up (W177)
+        //   no_claim=dw's hold at 次へ (packages/dw), and a Prompt the Bridge gives up (W177)
         report.test("W294", "the first Prompt after Playground moves the card's mark to ask-playground-used, and the next Prompt carries no reminder") { expect in
             // Arrange: no dw process waits; Playground pressed on an open reading card
             for path in [askWaiterPath, askHeldPath, askPlaygroundPath, askPlaygroundUsedPath] { try? FileManager.default.removeItem(atPath: path) }
@@ -716,7 +716,7 @@ extension ActingCheck {
         //   when the window server allows it, two-row-card-layers.png drawn from its layers) for a person to look at;
         //   fails_when=layoutAsk keeps the feedback buttons beside the answers on two rows, or makes the card narrower than
         //   its row of buttons needs;
-        //   seam=ask.json written as cmd_ask writes it; the frames of the card's own views read back;
+        //   seam=ask.json written as dw ask writes it; the frames of the card's own views read back;
         //   no_claim=how the card looks: the captures are for a person, and nothing compares them here
         report.test("W98", "a reading card on two rows has its feedback buttons under the text's left edge and its answers at the right, 20 pt apart or more") { expect in
             // Arrange

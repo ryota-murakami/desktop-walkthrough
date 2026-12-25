@@ -344,7 +344,7 @@ func layoutStateTests(_ report: TestReport) {
     //   fails_when=it is rounded down or measured from the bar's top edge;
     //   why_new=dw put windows at a fixed 33 pt;
     //   seam=none, a pure function;
-    //   no_claim=what dw does with it (scripts/dw-check)
+    //   no_claim=what dw does with it (packages/dw)
     report.test("U126", "dw's top is the bar's lower edge under the screen's top, rounded up") { expect in
         // Arrange: a screen 1117 pt high and a bar whose lower edge is 47.6 pt under its top
         let bar = CGRect(x: 0, y: 1069.4, width: 1728, height: 24)

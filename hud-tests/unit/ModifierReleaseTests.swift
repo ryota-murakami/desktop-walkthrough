@@ -82,7 +82,7 @@ func modifierReleaseTests(_ report: TestReport) {
     // Value: protects=issue 77: `StatusHUD --release-modifiers` exits 1 and names each modifier it released that is
     //   still set afterwards, with what the user can do, and 0 when they cleared or only a held one stays set;
     //   fails_when=a release that did not take passes in silence, or a held modifier counts as a failure;
-    //   no_claim=the line dw prints around it (scripts/dw-check)
+    //   no_claim=the line dw prints around it (packages/dw)
     report.test("U305", "--release-modifiers exits 1 naming a released modifier still set, and 0 when they cleared or only a held one stays") { expect in
         // Arrange & Act
         let stuck = ModifierReleaseRule.outcome(released: [.shift, .command], flagsAfter: 0x2012_0000)

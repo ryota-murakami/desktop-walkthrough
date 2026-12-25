@@ -1,4 +1,4 @@
-# One list of links for the three readers of a code link: dw (scripts/dw-check), the HUD
+# One list of links for the three readers of a code link: dw (packages/dw), the HUD
 # (hud-tests/unit/CodePreviewRulesTests.swift) and the page (packages/codepreview). Tab-separated:
 # url, kind (code: a code link; other: not one), then for a code link owner, repo, ref, path
 # (decoded), first and last line (- when the link names no lines). The url is the href as the page

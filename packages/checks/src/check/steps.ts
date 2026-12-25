@@ -1,6 +1,3 @@
-import { existsSync } from 'node:fs'
-import path from 'node:path'
-
 import { filesIn } from '../lib/files.ts'
 import { committedBuilds } from '../static/builds.ts'
 import { handoutContract } from '../static/handoutContract.ts'
@@ -113,18 +110,10 @@ export function stepsOf(root: string, machine: Machine, { strict, screen }: Aske
       : leftOut('sounds: synth.py parses', 'python3 is not installed'),
     ...SOURCES,
     ...DOCUMENTS,
+    handoutStep(machine, strict, names),
   ]
-  const before = [
-    ...beside,
-    ...dwChecks(root, machine, strict, { workspace: names, all: beside.map(({ name }) => name) }),
-  ]
-  return [
-    ...before,
-    ...screenSteps(
-      screen,
-      before.map(({ name }) => name),
-    ),
-  ]
+  const before = beside.map(({ name }) => name)
+  return [...beside, ...screenSteps(screen, before)]
 }
 
 /** The steps of `--docs`. */
@@ -145,10 +134,11 @@ function workspaceSteps(root: string, machine: Machine, strict: boolean): Step[]
       '--filter=!@dw/bridge',
       '--continue=dependencies-successful',
     ])
-    // A test of packages/checks that cannot look at the screen then fails instead of being skipped (testing/scripts.ts)
+    // A test that cannot look then fails instead of being skipped (cannotLook in packages/dw/src/testing)
     return [strict ? { ...turbo, env: { DW_CHECK_STRICT: '1' } } : turbo]
   }
-  const without = leftOut(name, "run 'pnpm install' in this folder first")
+  const install = "run 'pnpm install' in this folder first"
+  const without = leftOut(name, install, strict ? `the tests of packages/ (${install})` : undefined)
   if (!machine.has('swiftc')) return [without]
   // The HUD's two need no npm package
   return [
@@ -180,27 +170,11 @@ function swiftSteps(root: string, machine: Machine): Step[] {
   ]
 }
 
-/** ShellCheck on the shell files of scripts/. scripts/dw-check alone takes more than a minute, so it goes by itself. */
 function shellcheckSteps(root: string, machine: Machine): Step[] {
   const files = shellFiles(root)
   if (files.length === 0) return []
   if (!machine.has('shellcheck')) return [leftOut('shellcheck', 'brew install shellcheck')]
-  const long = files.filter((file) => file === 'scripts/dw-check')
-  const others = files.filter((file) => file !== 'scripts/dw-check')
-  return [
-    // With the file it sources: shellcheck then knows what that one does with its variables
-    ...long.map((file) =>
-      program(`shellcheck ${file}`, 'shellcheck', [
-        '-S',
-        'warning',
-        ...others.filter((other) => other === 'scripts/sections'),
-        file,
-      ]),
-    ),
-    ...(others.length > 0
-      ? [program('shellcheck: the other shell files', 'shellcheck', ['-S', 'warning', ...others])]
-      : []),
-  ]
+  return [program('shellcheck', 'shellcheck', ['-S', 'warning', ...files])]
 }
 
 /** @param workspace - The steps that write packages/<name>/dist anew. */
@@ -226,45 +200,22 @@ function pluginSteps(machine: Machine, workspace: readonly string[]): Step[] {
   ]
 }
 
-/** What scripts/handout-check and scripts/dw-check hold. The second step goes with its file. */
-function dwChecks(
-  root: string,
-  machine: Machine,
-  strict: boolean,
-  names: { workspace: string[]; all: string[] },
-): Step[] {
-  const handout = 'dw handout: renderer cases and the HUD golden'
-  const plumbing = 'dw: narration, dw front, records, resume, markers and the checks before the renderer'
-  const steps: Step[] = []
-  steps.push(
-    machine.atScreen && machine.installed
-      ? {
-          ...program(handout, 'scripts/handout-check'),
-          after: names.workspace,
-          // How many of its sections run at the same time: with more, the run ends no sooner
-          env: { DW_CHECK_JOBS: String(Math.max(1, Math.min(4, Math.floor(machine.cores / 4)))) },
-          // 3: the screen is locked; 7: a walkthrough began and ended the run (scripts/in-aqua)
-          couldNotLook: { statuses: [3, 7], program: 'scripts/handout-check' },
-        }
-      : leftOut(handout, 'it needs a logged-in macOS session and the npm packages: pnpm install'),
-  )
-  if (existsSync(path.join(root, 'scripts/dw-check'))) {
-    steps.push(
-      machine.macos && machine.has('jq')
-        ? {
-            ...program(plumbing, 'scripts/dw-check', strict ? ['--strict'] : []),
-            // Its cases wait for locks and limits in real time: it starts once the others have ended, all but the Handout's
-            after: names.all,
-            // 3: a case could not be set up; 7: a walkthrough began and ended the run (scripts/in-aqua)
-            couldNotLook: { statuses: [3, 7], program: 'scripts/dw-check' },
-          }
-        : {
-            ...leftOut(plumbing, 'it needs macOS and jq'),
-            ...(strict ? { notChecked: 'scripts/dw-check (needs macOS and jq)' } : {}),
-          },
-    )
+/** dw handout on its real renderer. @param workspace - The steps that write packages/<name>/dist anew. */
+function handoutStep(machine: Machine, strict: boolean, workspace: readonly string[]): Step {
+  const name = 'dw handout: renderer cases and the HUD golden'
+  const check = 'scripts/handout-check'
+  if (!machine.atScreen || !machine.installed) {
+    const needs = 'a logged-in macOS session and the npm packages: pnpm install'
+    return leftOut(name, `it needs ${needs}`, strict ? `${check} (needs ${needs})` : undefined)
   }
-  return steps
+  return {
+    ...program(name, check),
+    after: workspace,
+    // How many of its sections run at the same time: with more, the run ends no sooner
+    env: { DW_CHECK_JOBS: String(Math.max(1, Math.min(4, Math.floor(machine.cores / 4)))) },
+    // 3: the screen is locked; 7: a walkthrough began and ended the run (scripts/in-aqua)
+    couldNotLook: { statuses: [3, 7], program: check },
+  }
 }
 
 /**
@@ -311,6 +262,7 @@ function program(name: string, command: string, args: readonly string[] = []): P
   return { kind: 'program', name, command, args }
 }
 
-function leftOut(name: string, why: string): LeftOutStep {
-  return { kind: 'leftOut', name, why }
+/** @param notChecked - What the last line says when the run is no pass without the step. */
+function leftOut(name: string, why: string, notChecked?: string): LeftOutStep {
+  return { kind: 'leftOut', name, why, ...(notChecked !== undefined && { notChecked }) }
 }

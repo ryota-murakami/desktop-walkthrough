@@ -352,7 +352,7 @@ extension ActingCheck {
         //   second, or the card rewrites status.txt;
         //   seam=ask.json written as dw ask writes it, then removed as the card is answered; the bar's line and the
         //   card's buttons; status.txt read back;
-        //   no_claim=dw writing the line (scripts/dw-check) and which sentence the rule picks (U370);
+        //   no_claim=dw writing the line (packages/dw) and which sentence the rule picks (U370);
         //   detail=a single refresh shows the new card's line and buttons together or restores `A` when the card closes
         report.test("W188", "a card's line replaces A and A returns when the card is gone, and the next card shows its own line and buttons, without rewriting status.txt") { expect in
             // Arrange
@@ -396,7 +396,7 @@ extension ActingCheck {
         //   note's notice ends when a card opens, the way a narration used to end it by writing status.txt;
         //   fails_when=the bar keeps 応答を待っています… after the card, or keeps the note's notice over the card's line;
         //   seam=a delivered input, then ask.json; a kept Note that names one it closed, then ask.json; status.txt read back;
-        //   no_claim=the rule's order (U370) and dw writing the card (scripts/dw-check)
+        //   no_claim=the rule's order (U370) and dw writing the card (packages/dw)
         report.test("W180", "a card settles an input that waits for the agent, and ends a note's notice, without rewriting status.txt") { expect in
             // Arrange: A is showing, and a turn is not running, so only a file written after the input settles it
             writeStatus("A")

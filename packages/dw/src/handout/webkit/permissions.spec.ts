@@ -46,7 +46,7 @@ describe('exports: the permissions and the Finder tags of the earlier Handout', 
   test('a re-exported Handout keeps the Finder tags and the label colour of the one it replaces', async () => {
     // Arrange
     const { scratch, file } = await exportedOnce()
-    xattr('-w', TAGS, 'dw-check: 重要', file)
+    xattr('-w', TAGS, 'acme: 重要', file)
     xattr('-wx', FINDER_INFO, LABEL_COLOUR, file)
     const earlier = inodeOf(file)
     // Act
@@ -54,7 +54,7 @@ describe('exports: the permissions and the Finder tags of the earlier Handout', 
     // Assert
     expect(status).toBe(0)
     expect(inodeOf(file)).not.toBe(earlier)
-    expect(xattr('-p', TAGS, file)).toBe('dw-check: 重要')
+    expect(xattr('-p', TAGS, file)).toBe('acme: 重要')
     expect(xattr('-px', FINDER_INFO, file).replaceAll(/\s/g, '').toLowerCase()).toBe(LABEL_COLOUR)
     expect(output).not.toContain('Finder tags')
   })

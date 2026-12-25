@@ -186,7 +186,7 @@ test('a sessions file that holds a list fails the command and is left alone', ()
 // Value: protects=a record without a debugger session (an attach that was killed while it waited at the IDE) is kept
 //   and read back as such, and a wait on every session passes it over;
 //   fails_when=the record fails every command as unreadable, or is taken for a session and its null id is sent to the IDE;
-//   no_claim=what `dw debug end` does with it (scripts/dw-check)
+//   no_claim=what `dw debug end` does with it (packages/dw)
 test('a record without a debugger session is kept, and left out of the sessions a wait looks at', () => {
   // Arrange
   const state = new DebugState(dir)

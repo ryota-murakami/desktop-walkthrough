@@ -27,7 +27,6 @@ export function masksOnlyForAHandout(root: string): string[] {
     .flatMap((folder) => filesUnder(root, folder, () => true))
     .filter((file) => !USERS.test(file))
   const own = [
-    'scripts/dw',
     ...filesUnder(root, 'packages/dw/src', (file) => !isTest(file)),
     ...filesOf(root, 'hud', '.swift'),
     ...filesOf(root, 'hooks', '.ts').filter((file) => !isTest(file)),

@@ -2445,7 +2445,7 @@ const byteLength = (text: string): number => new TextEncoder().encode(text).leng
 //   said 20 s later that it had not arrived), or it starts at the inbox's beginning and replays an earlier
 //   walkthrough's messages;
 //   seam=bridge/inbox.offset and bridge/owner written as dw start writes them, the line appended as the HUD does;
-//   no_claim=that dw start writes the offset before the owner (scripts/dw-check), and a real session
+//   no_claim=that dw start writes the offset before the owner (packages/dw), and a real session
 //   (scripts/delivery-live-check --before-first-tick)
 test("a message written after dw start and before the Bridge's first look is handed over, and an earlier walkthrough's is not", async ($, on) => {
   // Arrange: an earlier walkthrough's line, the offset dw start wrote behind it, and a line the HUD appended
@@ -2566,7 +2566,7 @@ test("a session that takes the walkthrough again starts where dw resume says, no
 //   end) is not used: the Bridge takes the inbox at its end, as it did before;
 //   fails_when=a broken bridge/inbox.offset makes the Bridge read from a place that is not a line's start, or
 //   replay the inbox from its beginning;
-//   no_claim=how such a file comes to be (dw start writes a number or removes the file: scripts/dw-check)
+//   no_claim=how such a file comes to be (dw start writes a number or removes the file: packages/dw)
 test("an offset on file that cannot be this inbox's is not used: the Bridge takes the inbox at its end", async ($, on) => {
   // Arrange: an offset that is no number, and a line before the first tick
   const h = await setupBridgeHarness($, on)
@@ -2780,7 +2780,7 @@ test('a message that begins with / reaches an idle session as a message, and oth
 //   fails_when=tools: true is missing from bridge/state.json, or rules: true is (dw start would then tell every
 //   session to reload its plugins and to read the rules by hand);
 //   no_claim=HUD parsing of state.json (covered in Swift unit/acting checks), and what dw start prints for each
-//   answer (scripts/dw-check)
+//   answer (packages/dw)
 test('state.json written by this Bridge advertises tools: true and rules: true', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
@@ -3653,7 +3653,7 @@ test('a delayed turn-1 stop does not abort turn-2 after an inbox message lifts b
 
 // Value: protects=SKILL_COMMAND classifies every skill check script (bare or under desktop-walkthrough/scripts/)
 //   and desktop-walkthrough/hud-tests as 'skill', while keeping dw and unrelated repos' scripts as 'other';
-//   fails_when=bare scripts/hud-unit or scripts/dw-check falls through to 'other', or dw is misclassified as 'skill';
+//   fails_when=bare scripts/hud-unit or scripts/handout-check falls through to 'other', or dw is misclassified as 'skill';
 //   no_claim=shell parsing of multi-command pipelines beyond regex matching
 test('classifyTool recognizes all desktop-walkthrough check scripts and hud-tests without misclassifying dw or other repos', () => {
   // Arrange
@@ -3661,11 +3661,10 @@ test('classifyTool recognizes all desktop-walkthrough check scripts and hud-test
     'scripts/hud-unit',
     './scripts/hud-acting-check --no-screen',
     'scripts/hud-preview-check --no-screen',
-    'scripts/dw-check',
     'scripts/handout-check',
     'scripts/hud-golden diff',
     'scripts/typecheck-hooks',
-    '/Users/someone/repository/desktop-walkthrough/scripts/dw-check',
+    '/Users/someone/repository/desktop-walkthrough/scripts/handout-check',
     '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/handout-check',
     '~/.claude/plugins/cache/desktop-walkthrough/desktop-walkthrough/0.21.1/scripts/hud-golden diff',
     '/Users/someone/repository/desktop-walkthrough/scripts/typecheck-hooks',
@@ -3727,7 +3726,7 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
 //   fails_when=the wait matches every command with dw or desktop-walkthrough in its text again (the answer to a
 //   question was held back while its reader typed the next message), words inside a quoted sentence count as a
 //   command, or a command that sends keys stops waiting;
-//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check)
+//   no_claim=dw's own typing check inside the acting commands (packages/dw)
 test('only the commands that act on another app are named as waiting while the person types', () => {
   // Arrange
   const acting = [
@@ -3831,7 +3830,7 @@ test('only the commands that act on another app are named as waiting while the p
 //   seen, `env printf '%s\n' dw front` is taken for dw, or one of the commands that did wait stops waiting
 //   (a shell that reads the body or a script, a `<<` that opens no here-document, a shell right behind a
 //   wrapper's option);
-//   no_claim=dw's own typing check inside the acting commands (scripts/dw-check); a script file that is made
+//   no_claim=dw's own typing check inside the acting commands (packages/dw); a script file that is made
 //   and then run by its path, an alias and a function (a program made at run time is not followed)
 test('a here-document, a substitution, a wrapper and a sentence elsewhere on the line are read as the shell takes them', () => {
   // Arrange
@@ -3946,7 +3945,7 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
   const showing = [
     // Even an empty quoted delimiter opens a literal here-document, ending at a blank line.
     "cat <<''\nagent-desktop click @e1\n\n$DW say done",
-    // cmd_note takes the next word as a title even when the title equals the flag.
+    // dw note takes the next word as a title even when the title equals the flag.
     '$DW note "$(cat a.md)" --title "--code"',
     // A plain delimiter: the body's lines are text
     "cat > /tmp/p.md <<EOF\nagent-desktop click @e1 で押します\nIt's a note\ndw front w-42\nEOF\n$DW explain /tmp/p.md",
@@ -4173,7 +4172,7 @@ function keepTimingLog(h: TestHarness, generation = 'gen-1') {
 //   Record;
 //   fails_when=a line is missing or out of order (the split between commands and the rest would be wrong), the file
 //   is named so that dw timing does not read it, or a command's text, a prompt's words or a tool's name is written;
-//   no_claim=the HUD's and dw's own lines (U321, scripts/dw-check), and how dw timing reads them
+//   no_claim=the HUD's and dw's own lines (U321, packages/dw), and how dw timing reads them
 test('the timing log of a turn holds its prompt, its start, its tool calls and its end, in words of a closed list', async ($, on) => {
   // Arrange: this session owns a walkthrough (generation gen-1) that keeps a timing log
   const h = await setupBridgeHarness($, on)
@@ -4258,7 +4257,7 @@ test('a question in the chat is in the timing log from before it shows to its an
 //   does the bar of another session's walkthrough;
 //   fails_when=the bar asks for an answer that was given while the agent writes its first page (dw explain writes no line),
 //   or the Bridge writes over the section the agent has announced;
-//   seam=the two files as dw go --ask writes them (scripts/dw-check holds that); no_claim=what the HUD draws of them
+//   seam=the two files as dw go --ask writes them (packages/dw holds that); no_claim=what the HUD draws of them
 test('the bar stops sending the user to the chat once the question there is answered or closed', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
@@ -4295,7 +4294,7 @@ test('the bar stops sending the user to the chat once the question there is answ
 //   fails_when=a session beside the walkthrough adds its tool calls to the log, or a turn after dw end makes the
 //   folder again (the next walkthrough would start with an old turn);
 //   no_claim=a write in the instant after dw end looked (the engine's write makes folders: dw start removes what it
-//   finds, scripts/dw-check); dw making and moving the folder (scripts/dw-check)
+//   finds, packages/dw); dw making and moving the folder (packages/dw)
 test('no timing is written without the timing folder, nor by a session that does not own the walkthrough', async ($, on) => {
   // Arrange: an owner whose walkthrough has a generation and no timing folder
   const h = await setupBridgeHarness($, on)
@@ -4326,7 +4325,7 @@ test('no timing is written without the timing folder, nor by a session that does
 //   fails_when=the log of that turn begins at the first event after dw start, the first thousand lines of a long
 //   turn are gone when it comes to own a walkthrough, or the prompt's line lands in the next turn's file: each
 //   makes "/desktop-walkthrough → the HUD on screen" lose the time before dw start;
-//   no_claim=that dw start names the owner and makes the folder in that order (scripts/dw-check)
+//   no_claim=that dw start names the owner and makes the folder in that order (packages/dw)
 test('a turn that began before this session owned the walkthrough is written whole, from its prompt, once it owns it', async ($, on) => {
   // Arrange: the walkthrough is another session's, and has no log yet; the turn starts inside the submission
   const h = await setupBridgeHarness($, on)
@@ -4374,7 +4373,7 @@ test('a turn that began before this session owned the walkthrough is written who
 //   whose submission failed; and two turns never share a file, also when they begin in the same millisecond;
 //   fails_when=a refused or failed /desktop-walkthrough opens a later, unrelated turn as "prompt skill" (a
 //   measurement would start there), or the second of two quick turns overwrites the first one's file;
-//   no_claim=how dw timing merges the files (scripts/dw-check)
+//   no_claim=how dw timing merges the files (packages/dw)
 test('a prompt that was refused or failed leaves no line, and two turns of one moment keep a file each', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
@@ -4416,7 +4415,7 @@ test('a prompt that was refused or failed leaves no line, and two turns of one m
 //   one's measurements, and the second one's files carry its own tag;
 //   fails_when=the whole turn, with the first walkthrough's "prompt skill", is written again under the second
 //   walkthrough's tag (its "HUD on screen" would be measured from a prompt that started another walkthrough);
-//   no_claim=that dw start writes a new generation for each walkthrough (scripts/dw-check)
+//   no_claim=that dw start writes a new generation for each walkthrough (packages/dw)
 test("a turn that goes from one walkthrough to the next leaves the first one's lines out of the second one's log", async ($, on) => {
   // Arrange: the first walkthrough of this session
   const h = await setupBridgeHarness($, on)
@@ -4577,12 +4576,12 @@ test('only /desktop-walkthrough is the skill prompt, and an unknown tool class i
   expect(timingLine(1797340000123.4, 'tool.start', 'skill')).toBe('1797340000123\ttool.start\tskill')
 })
 
-// Value: protects=a walkthrough's timing files carry the tag dw computes for it (timing_tag in scripts/dw: FNV-1a,
+// Value: protects=a walkthrough's timing files carry the tag dw computes for it (timingTag in packages/dw: FNV-1a,
 //   32 bits, of "<session>\n<generation>", eight hex digits), so that dw timing reads this walkthrough's files and
 //   no other's;
 //   fails_when=the Bridge's tag differs from dw's for the same walkthrough (dw timing would read no turn of it: every
 //   stretch would count as outside commands), or two walkthroughs of one session share a tag;
-//   no_claim=dw's own value for these (scripts/dw-check holds the same four)
+//   no_claim=dw's own value for these (packages/dw/src/timing/timing.spec.ts holds the same four)
 test('the tag of a walkthrough in its timing file names is the one dw computes for it', () => {
   // Arrange: [session id, generation]
   const walkthroughs: [string, string][] = [
@@ -5571,7 +5570,7 @@ test("the rules name dw by the plugin's own folder, not by a variable the agent 
 // Value: protects=issue 223: bridge/state.json names the folder this Bridge was loaded from, as the record of its own
 //   hand-over does: by the two dw go tells the rules that are in force from an earlier version's, whichever version's dw
 //   the agent calls; fails_when=the state names no folder or another one, so dw go promises a message that never comes, or
-//   says that the older rules are in force; no_claim=the line dw go prints (scripts/dw-check)
+//   says that the older rules are in force; no_claim=the line dw go prints (packages/dw)
 test("the Bridge's state names the same folder as the record of the rules it handed over", async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on, { rules: 'none' })
@@ -5799,7 +5798,7 @@ test('a request that did not carry the rules leaves the commands held, the one t
 //   still wait while the model has them: a real session showed exactly that), or a turn's end hands anything over;
 //   seam=the Bridge's own tool.call and turn.complete hooks; the conversation the Bridge asks about its row is the
 //   test's bottom hook;
-//   no_claim=what dw rules prints for each state (scripts/dw-check)
+//   no_claim=what dw rules prints for each state (packages/dw)
 test("a turn that ends after the request that carried the rules leaves the record on file in force", async ($, on) => {
   // Arrange: the session starts a walkthrough and is handed the rules
   const h = await setupBridgeHarness($, on, { rules: 'none' })
@@ -6151,7 +6150,7 @@ test('a session that lost the walkthrough while the rules were on their way leav
 //   fails_when=one missing file (the private notes of a fresh Mac) leaves the agent without any rule, or nobody
 //   is told that a file is missing;
 //   seam=the Bridge's own hooks; the missing file is absent from the test's files;
-//   no_claim=dw doctor, which checks the list's paths before a walkthrough (scripts/dw-check)
+//   no_claim=dw doctor, which checks the list's paths before a walkthrough (packages/dw)
 test('a rule file that is gone is named in the message and in errors.txt, and the others are handed over', async ($, on) => {
   // Arrange: the list names the notes, the file is not there
   const h = await setupBridgeHarness($, on, { rules: 'none' })
@@ -6257,7 +6256,7 @@ test('a list of which no file can be read is a failed hand-over, not rules in fo
 //   walkthrough beforehand would still pass (CodeRabbit on the pull request);
 //   seam=the Bridge's own tool.call hook; the session becomes the owner while the command runs (the test's
 //   tool.run hook writes bridge/owner, as dw start does);
-//   no_claim=what dw start itself writes (scripts/dw-check)
+//   no_claim=what dw start itself writes (packages/dw)
 test('a session that owns nothing is handed the rules once its dw start has made it the owner', async ($, on) => {
   // Arrange: another session owns the HUD until this session's dw start runs
   const h = await setupBridgeHarness($, on, { rules: 'none' })

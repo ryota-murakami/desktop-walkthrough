@@ -4,13 +4,13 @@
 
 | 段階 | 誰が | 何が決まる |
 | --- | --- | --- |
-| コマンド | `scripts/dw` の `cmd_note` | テキスト、幅、ステップか答えか |
+| コマンド | `packages/dw` の `note` | テキスト、幅、ステップか答えか |
 | ファイル | `explain/note.json` と `note.html` | id と、パネルが報告する frame |
 | パネル | HUD の Note | 高さはページ自身の報告。開いた行だけが画面にある |
 
 ```mermaid
 flowchart LR
-  cmd["cmd_note"] --> file["note.json"]
+  cmd["note"] --> file["note.json"]
   file --> panel["Note パネル"]
   panel --> height["ページが高さを報告"]
   height --> shown["note.shown"]

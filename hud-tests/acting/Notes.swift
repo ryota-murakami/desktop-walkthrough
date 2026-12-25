@@ -172,7 +172,7 @@ extension ActingCheck {
         //   back at the next read), or opens the first row;
         //   why_new=× closed the one Note there was;
         //   seam=the header's own × button (performClick);
-        //   no_claim=dw's own files (scripts/dw-check)
+        //   no_claim=dw's own files (packages/dw)
         report.test("W109", "× on the open Note closes it alone, its files go, and the newest Note left opens") { expect in
             // Arrange: a third Note, open
             keepNote("k3", seq: 3, title: "三つ目", height: 80)
@@ -210,7 +210,7 @@ extension ActingCheck {
         //   fails_when=the Note without --keep removes the kept rows, stands above them, or two of them stay;
         //   why_new=one Note at a time;
         //   seam=note.json written as dw note writes it;
-        //   no_claim=dw removing note.json (scripts/dw-check)
+        //   no_claim=dw removing note.json (packages/dw)
         report.test("W111", "a Note without --keep is the last row under kept Notes, and the next one replaces only it") { expect in
             // Act
             plainNote("p1", seq: 4, title: "説明 1")
@@ -258,10 +258,10 @@ extension ActingCheck {
         //   why_new=a Note showed its text alone;
         //   seam=explainer/note.html itself with the data dw note --step writes (three steps explained of five), loaded
         //   from note.html as the HUD loads it; presses are clicks made in the page; no library (the text shows as written);
-        //   no_claim=dw writing that data (scripts/dw-check), the rows' look (the screenshots), and a real pointer;
+        //   no_claim=dw writing that data (packages/dw), the rows' look (the screenshots), and a real pointer;
         //   detail=the page's rules (which rows, the fold, the names as text) are held by
         //   `packages/codepreview/src/note.spec.ts` in jsdom, `dw`'s side (the run in `explain/steps/`, its limits, `dw
-        //   wait-user --read --step`, `dw debug show`) by `scripts/dw-check`
+        //   wait-user --read --step`, `dw debug show`) by the tests of `packages/dw`
         report.test("W117", "a Note of a run draws its Stepper, shows an earlier step at a press, and offers 理解した for the current step only") { expect in
             // Arrange: the reading marks on, which 理解した needs; the page as dw note --step writes it
             clearNotes()
@@ -324,7 +324,7 @@ extension ActingCheck {
         //   fails_when=× leaves note-shown.json, and the reading card of a step opens for a Note nobody can see;
         //   why_new=dw did not ask whether the Note was still on screen;
         //   seam=note.json written as dw note writes it, × pressed through the panel's own close;
-        //   no_claim=dw reading the file (scripts/dw-check)
+        //   no_claim=dw reading the file (packages/dw)
         report.test("W118", "× on the Note without --keep takes its note-shown.json away, and leaves the Note's own file") { expect in
             // Arrange
             clearNotes()
@@ -377,7 +377,7 @@ extension ActingCheck {
         //   settled within the old quarter of a second would be read too early;
         //   seam=note.html filled as dw note fills it and note.json written as dw note writes it (note-shown.json
         //   removed first); the file read at the first look that names the Note, as dw note reads it;
-        //   no_claim=dw printing what the file says (scripts/dw-check), a page with the libraries in explain/vendor
+        //   no_claim=dw printing what the file says (packages/dw), a page with the libraries in explain/vendor
         //   (a picture that loads late is not here), and a Note the user drags meanwhile
         report.test("W129", "the frame the HUD reports for a Note is where the Note panel rests one second later") { expect in
             // The frame note-shown.json holds for Note `id`, floored as dw note prints it; nil while it names another

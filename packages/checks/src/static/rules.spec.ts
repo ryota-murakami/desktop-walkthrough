@@ -137,7 +137,7 @@ test('scripts/check passes rule files that name dw go alone, and names a line th
     'references/records.md': [
       '# Records',
       '`dw go` creates it with a header.',
-      'dw-check: "dw resume brings the pictures back".',
+      'spec: "dw resume brings the pictures back".',
       '```sh',
       '$DW go "demo"',
       '```',
@@ -180,7 +180,7 @@ test('scripts/check passes rule files that name dw go alone, and names a line th
 //   no_claim=the help text, which lists the two as commands in a comment, and a command named by a variable
 test('no line of scripts/dw outside its comments tells the agent to run dw start or dw resume, also glued to Japanese text', () => {
   // Arrange
-  const bash = tree({
+  const launcher = tree({
     'scripts/dw': [
       '  echo "まずdw startを実行してください" >&2',
       '  die "usage: run dw resume first"',
@@ -188,7 +188,7 @@ test('no line of scripts/dw outside its comments tells the agent to run dw start
       '  [ -n "$name" ] || die "usage: dw resume <record name> (dw records lists them)"',
     ],
   })
-  const typescript = tree({
+  const sources = tree({
     'packages/dw/src/go/command.ts': [
       '/** dw start writes the owner. */',
       "dw.err('まずdw startを実行してください') // not dw resume",
@@ -198,7 +198,7 @@ test('no line of scripts/dw outside its comments tells the agent to run dw start
     'packages/dw/src/go/go.spec.ts': ["expect(output).toContain('dw start')"],
   })
   // Act
-  const found = [bash, typescript].map((root) => messagesNameDwGo(root))
+  const found = [launcher, sources].map((root) => messagesNameDwGo(root))
   // Assert
   expect(found[0]?.slice(0, -1)).toEqual([
     lineAsFound({ file: 'scripts/dw', number: 1, text: '  echo "まずdw startを実行してください" >&2' }),

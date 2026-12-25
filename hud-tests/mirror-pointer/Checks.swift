@@ -302,7 +302,7 @@ final class MirrorPointerCheck {
         report.record("P8", "a key posted with a modifier's flag alone leaves the modifier set: the click selects (Shift) or leaves the HUD behind (Command)", p8)
         // Value: protects=issue 77: after the same keys `StatusHUD --release-modifiers` exits 0, starts no HUD
         //   and makes no state folder, clears the flag, and the click puts the caret and the key goes in;
-        //   fails_when=the release does not take, or the program starts a HUD; no_claim=dw's own call (scripts/dw-check);
+        //   fails_when=the release does not take, or the program starts a HUD; no_claim=dw's own call (packages/dw);
         //   detail=after the same chords `StatusHUD --release-modifiers` exits 0 within 5 s, makes no state folder
         //   under its home, clears the flag, and the click puts the caret and the key goes in
         report.record("P9", "after the same keys StatusHUD --release-modifiers clears the modifier without a HUD or a state folder, and the click works", p9)

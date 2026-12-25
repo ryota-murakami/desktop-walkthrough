@@ -46,7 +46,7 @@ let explainFramePath = "\(stateDir)/explain-frame"
 /// panel aside while the app is the thing to watch (hidden, or behind the app's window like any
 /// other window), and brings it back. Applied once, then removed.
 let explainVisibilityRequestPath = "\(explainDir)/visibility-request"
-/// There while {@link Explainer.isAside}, for `dw` (card_is_for_page).
+/// There while {@link Explainer.isAside}, for `dw` (`cardIsForPage`, packages/dw/src/note/shown.ts).
 let explainAsidePath = "\(explainDir)/aside"
 
 /// Panel that never takes keyboard focus, and still comes forward when clicked.

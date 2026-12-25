@@ -70,7 +70,7 @@ test('a rule file that could not be read is named in the message, and the others
 
 // Value: protects=issue 101: the Bridge reads the names and paths from scripts/rules in order.
 //   fails_when=a comment or a name without a path becomes a Rule file, or the order changes.
-//   no_claim=that scripts/dw reads the same list the same way (scripts/dw-check)
+//   no_claim=that dw reads the same list the same way (packages/dw)
 test('the Bridge reads Rule files in order and skips comments, blank lines and names without paths', () => {
   // Arrange
   const list = [

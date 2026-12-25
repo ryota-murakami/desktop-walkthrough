@@ -25,13 +25,11 @@ function table(heading: string, rows: readonly (readonly [name: string, cell: st
 const CHECKS = {
   'hud-tests/unit/A.swift': 'report.test("U318", "a rule") { _ in }\n',
   'hud-tests/preview-pointer/A.swift': 'report.record("P14", "a click", expectation)\n',
-  'scripts/dw-check': [
-    'pass "dw front brings a window on this desktop to the front"',
-    'if true; then pass "dw say keeps $length characters (exit ${code})"; fi',
-    'pass "the run ends $seconds s after dw"',
-  ],
   'hooks/a.test.ts': ["test('a tool call leaves status.txt', () => {})"],
-  'packages/dw/src/say.spec.ts': ["it('dw say puts the line on the status bar', () => {})"],
+  'packages/dw/src/say.spec.ts': [
+    "it('dw say puts the line on the status bar', () => {})",
+    "test.each(LINES)('dw say keeps %i characters (exit %i)', () => {})",
+  ],
   'fixtures/skill-evals/tasks.json': '[{"id": "long-wait"}]\n',
 }
 
@@ -40,25 +38,22 @@ const heldBy = (files: Record<string, string | readonly string[]>, ...tables: st
   pitfallsHeldBy(tree({ ...files, 'references/p.md': tables.flat() }), 'references/p.md')
 
 // Value: protects=issue 84: a row that does not name what holds it fails, with its row: an empty Held by cell, one still
-//   pending, a name that is no check. A row that names real checks of each kind (a sentence with a variable among them), or
+//   pending, a name that is no check. A row that names real checks of each kind (a title with a variable among them), or
 //   says why none can, passes
 //   fails_when=an empty or pending cell passes, a name is looked up nowhere, or a "\|" ends the cell
 //   no_claim=that a check named for a row fails when its incident comes back (shown once for each when it was written)
 test("scripts/check's Held by check passes rows that name real checks and fails an empty cell, a pending one and a name no check has, each with its row", () => {
   // Arrange
   const held = table('Held', [
-    ['A modifier stayed set', 'U318; P14; dw-check: "dw say keeps 71 characters (exit 0)"'],
-    [
-      '`git show \\| cmp`',
-      'dw-check: "dw front brings a window on this desktop to the front"; skill-eval: long-wait; dw-check: "the run ends 6 s after dw"',
-    ],
+    ['A modifier stayed set', 'U318; P14; spec: "dw say keeps 71 characters (exit 0)"'],
+    ['`git show \\| cmp`', 'spec: "dw say puts the line on the status bar"; skill-eval: long-wait'],
     ['The bar', 'spec: "a tool call leaves status.txt"; spec: "dw say puts the line on the status bar"'],
     ['A label was cut', 'none: dw writes no label, so no check of dw can see it'],
   ])
   const unknown = table('Unknown', [
     [
       'A row with a lost name',
-      'U318; W99999; dw-check: "no case passes with this"; spec: "no test has this title"; skill-eval: no-such-question; nonsense',
+      'U318; W99999; spec: "no test has this title"; skill-eval: no-such-question; nonsense',
     ],
   ])
   const row = 'references/p.md, "Unknown", the row "A row with a lost name"'
@@ -70,10 +65,9 @@ test("scripts/check's Held by check passes rows that name real checks and fails 
   ])
   expect(heldBy(CHECKS, unknown)).toEqual([
     `${row}: no case of hud-tests/ has the id W99999`,
-    `${row}: no pass line of scripts/dw-check prints "no case passes with this"`,
     `${row}: no test of hooks/ or packages/ has the title "no test has this title"`,
     `${row}: fixtures/skill-evals/tasks.json has no question no-such-question`,
-    `${row}: "nonsense" names no check: a test id, dw-check: "<pass sentence>", spec: "<test title>", skill-eval: <id>, or none: <why>`,
+    `${row}: "nonsense" names no check: a test id, spec: "<test title>", skill-eval: <id>, or none: <why>`,
     HINT,
   ])
   expect(heldBy(CHECKS, table('Pending', [['A row still waiting', 'pending: (a)']]))).toEqual([
@@ -98,21 +92,12 @@ test('scripts/check names tables of incidents that it cannot read, and a file wi
 })
 
 // Value: protects=issue 84: only a test that runs holds a row, and no table is passed over
-//   fails_when=a test is switched off and the row it held goes on passing, a sentence is taken from a fixture's text, or the
+//   fails_when=a test is switched off and the row it held goes on passing, a title is taken from a fixture's text, or the
 //   rows of a table without outer pipes or without the column are never looked at
 //   no_claim=a test switched off in another way (an early return, a describe.skip)
-test("scripts/check's Held by check takes no skipped or commented-out test and no fixture or heredoc line of dw-check for a check, and says a table it cannot read", () => {
+test("scripts/check's Held by check takes no skipped or commented-out test and no text of a fixture for a check, and says a table it cannot read", () => {
   // Arrange
   const checks = {
-    // A pass in command position is a case; one inside quotes, in the body of a here-document or in a comment is not
-    'scripts/dw-check': [
-      'if true; then pass "a real case"; fi',
-      '  # then pass "a retired case"',
-      `printf 'pass "a fixture line"\\n' > elsewhere`,
-      "cat > elsewhere <<'INNER'",
-      'pass "a line of a heredoc"',
-      'INNER',
-    ],
     'hooks/a.test.ts': [
       "test('a test that runs', () => {})",
       "test.skip('a test that is skipped', () => {})",
@@ -128,10 +113,6 @@ test("scripts/check's Held by check takes no skipped or commented-out test and n
     ['skipped', 'spec: "a test that is skipped"'],
     ['commented', 'spec: "a test that is commented out"'],
     ['text', 'spec: "a test in a text"'],
-    ['real', 'dw-check: "a real case"'],
-    ['fixture', 'dw-check: "a fixture line"'],
-    ['heredoc', 'dw-check: "a line of a heredoc"'],
-    ['retired', 'dw-check: "a retired case"'],
   ])
   const bare = [
     '',
@@ -147,28 +128,23 @@ test("scripts/check's Held by check takes no skipped or commented-out test and n
     'references/p.md, "With pipes", the row "skipped": no test of hooks/ or packages/ has the title "a test that is skipped"',
     'references/p.md, "With pipes", the row "commented": no test of hooks/ or packages/ has the title "a test that is commented out"',
     'references/p.md, "With pipes", the row "text": no test of hooks/ or packages/ has the title "a test in a text"',
-    'references/p.md, "With pipes", the row "fixture": no pass line of scripts/dw-check prints "a fixture line"',
-    'references/p.md, "With pipes", the row "heredoc": no pass line of scripts/dw-check prints "a line of a heredoc"',
-    'references/p.md, "With pipes", the row "retired": no pass line of scripts/dw-check prints "a retired case"',
     'references/p.md, "Without outer pipes": a table without | at both ends of its rows is not read: write its rows with them',
     'references/p.md, "Without the column": the table has no Held by column',
     HINT,
   ])
 })
 
-// Value: protects=issue 84: a row can name a test whose title, or a case whose sentence, has a quote in it: the cell writes
-//   the quote as \" and the check reads it as the title and the sentence are printed
+// Value: protects=issue 84: a row can name a test whose title has a quote in it: the cell writes the quote as \" and the check
+//   reads it as the title is printed
 //   fails_when=the backslash stays in the name the check looks up; or the name loses its first letter, as under perl 5.34
 //   (issue 117); no_claim=a backslash before a character other than a quote or a backslash
-test("scripts/check's Held by check reads a quote written with a backslash in a cell as the quote of a test's title and of a pass sentence", () => {
+test("scripts/check's Held by check reads a quote written with a backslash in a cell as the quote of a test's title", () => {
   // Arrange
   const checks = {
-    'scripts/dw-check': [String.raw`pass "a case that says \"no\""`],
     'hooks/a.test.ts': [`test('a title that says "no"', () => {})`],
   }
   const rows = table('Quotes', [
     ['a quoted title', String.raw`spec: "a title that says \"no\""`],
-    ['a quoted sentence', String.raw`dw-check: "a case that says \"no\""`],
     ['another title', String.raw`spec: "a title that says \"yes\""`],
   ])
   // Act and assert
@@ -178,11 +154,10 @@ test("scripts/check's Held by check reads a quote written with a backslash in a 
   ])
 })
 
-// Value: protects=issue 309: the cases of scripts/dw-check are tests now, and a sentence with a variable is the title of a
-//   test.each: %s and the like, $name and ${…} stand for any text, as a variable in a pass line does
+// Value: protects=issue 309: a row can name a title as the test runner prints it for one row of a test.each: %s and the
+//   like, $name and ${…} stand for any text
 //   fails_when=a row that names one of the printed titles fails; or a title that is a variable and nothing else holds every
 //   row, whatever it names
-//   why_new=no test had such a title while the cases were bash
 test("scripts/check's Held by check reads the titles of test.each, takes a variable in one for any text, and takes no title that is a variable alone", () => {
   // Arrange
   const checks = {

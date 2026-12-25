@@ -27,7 +27,7 @@ and runs the result: the U tests call the plain functions, the V tests draw the 
 It needs no screen and no permission, so it runs in CI and over ssh too.
 scripts/hud-cases <id> says what a case covers.
 
-Usage: scripts/hud-unit              one line per test as scripts/dw-check prints them, then a last
+Usage: scripts/hud-unit              one line per test (✓, ✗ or - and why), then a last
                                      line with the counts and the time taken. Exit 0 when every
                                      test passed, 1 otherwise (S1, no swiftc, and S2, a failed
                                      build, included), 2 for an unknown argument

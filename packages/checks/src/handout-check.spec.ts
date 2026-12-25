@@ -32,7 +32,7 @@ function checkout() {
     'packages/dw/node_modules/vitest/vitest.mjs': `
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
-const started = { args: process.argv.slice(2), cwd: process.cwd(), strict: process.env.DW_STRICT }
+const started = { args: process.argv.slice(2), cwd: process.cwd(), strict: process.env.DW_CHECK_STRICT }
 appendFileSync('${root}/starts', JSON.stringify(started) + '\\n')
 if (process.env.DW_TEST_WAITS) {
   mkdirSync(process.env.TMPDIR + 'dw-test-1/fat', { recursive: true })

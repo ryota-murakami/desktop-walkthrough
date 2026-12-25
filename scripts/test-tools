@@ -1,7 +1,6 @@
 # Tests may put stand-ins first on PATH. Resolve them once as the test starts.
-# A missing gh is a case in dw-check. A runner without IDEs never launches them.
+# A missing gh is a case of the tests. A runner without IDEs never launches them.
 AGENT_DESKTOP_BIN=$(type -P agent-desktop || true)
-JQ_BIN=$(type -P jq || true)
 NODE_BIN=$(type -P node || true)
 GIT_BIN=$(type -P git || true)
 GH_BIN=$(type -P gh || true)

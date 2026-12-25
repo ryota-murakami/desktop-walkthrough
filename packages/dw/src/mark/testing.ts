@@ -69,11 +69,6 @@ export class StandInIde {
     const run = (program: string): string =>
       `exec '${process.execPath}' '${path.join(import.meta.dirname, 'standInIde.ts')}' '${this.folder}' ${program} "$@"`
     for (const program of ['agent-desktop', 'open', 'screencapture']) scratch.program(program, run(program))
-    // The bash dw starts open by its path, through perl, which holds it to 15 s
-    scratch.program(
-      'perl',
-      '[ "$4" != /usr/bin/open ] || { shift 4; exec open "$@"; }\nexec /usr/bin/perl "$@"',
-    )
     scratch.placeHud(`case "$1" in --*) ${run('StatusHUD')} ;; esac`)
   }
 

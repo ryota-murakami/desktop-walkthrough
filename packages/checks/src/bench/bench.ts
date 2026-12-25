@@ -61,7 +61,7 @@ async function guards({ mode }: BenchOptions, tools: Tools): Promise<GuiLock> {
   // The user's walkthrough is never disturbed
   const pid = liveHud(liveState())
   if (pid !== undefined) notRun(`a walkthrough's HUD runs (pid ${pid}): end it first (scripts/dw end)`)
-  const needed = [tools.JQ_BIN, tools.SWIFTC_BIN, tools.AGENT_DESKTOP_BIN]
+  const needed = [tools.SWIFTC_BIN, tools.AGENT_DESKTOP_BIN]
   if (mode === 'session') needed.push(tools.CLAUDE_BIN)
   for (const program of needed) if (!isProgram(program)) notRun(`missing executable: ${program}`)
   if (!inScreenSession()) notRun('no screen session (as over ssh): the HUD draws nothing here')

@@ -2,7 +2,7 @@ import { vi } from 'vitest'
 
 import { NOTE_PAGE, bodyWithoutScripts, inlineScripts, readText, styleOf } from './pages'
 
-/** One row of a Note's Stepper, as `dw note --step` writes it into the page's data (`steps_page_data`). */
+/** One row of a Note's Stepper, as `dw note --step` writes it into the page's data (`stepperData` in packages/dw). */
 export type NoteStepRow = {
   n: number
   name: string

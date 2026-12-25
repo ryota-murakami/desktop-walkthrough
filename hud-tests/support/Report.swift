@@ -1,5 +1,5 @@
 // What the two checks of the acting UI share (scripts/hud-unit and scripts/hud-acting-check): the
-// lines a check prints and how a test says what it found. The lines are those of scripts/dw-check:
+// lines a check prints and how a test says what it found. Each line has one of these forms:
 // "  ✓ <id> <name>", "  ✗ <id> <name>: <found>, expected <what>", "  - <id> <name> (not checked)",
 // and one last line with the counts and the time taken.
 import Foundation
@@ -50,8 +50,8 @@ struct Expectation {
 
 /// Prints one line per test and the last line of a check, and says how the check ends.
 ///
-/// Why it exists: both checks speak as scripts/dw-check does, so one reader (a person, an agent,
-/// scripts/check) understands all three. Created once by each check's main.swift.
+/// Why it exists: both checks speak in one way, so one reader (a person, an agent, scripts/check)
+/// understands them. Created once by each check's main.swift.
 final class TestReport {
     private let script: String
     private let started: Date

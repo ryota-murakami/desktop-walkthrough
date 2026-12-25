@@ -117,7 +117,7 @@ func actingRuleTests(_ report: TestReport) {
     // Value: protects=issue 264: a check's HUD makes no sound, and the user's own HUD sounds as loud as their slider says;
     //   fails_when=the mute is not read, any value of the variable mutes, or an unmuted HUD gets another loudness than
     //   before; seam=the environment passed in; no_claim=what a speaker plays, and that the lock of the GUI checks sets the variable
-    //   (scripts/dw-check: "GUI checks: one at a time on a desktop")
+    //   (packages/checks/src/gui/lock.spec.ts)
     report.test("U587", "a HUD with DW_HUD_MUTE=1 plays at no loudness, and one without it at the slider's") { expect in
         // Arrange
         let slider: Float = 0.5, gain: Float = 0.8
@@ -135,7 +135,7 @@ func actingRuleTests(_ report: TestReport) {
     //   fails_when=the command looks agent-desktop up on PATH (/usr/bin/env), drops the session or the rest of the
     //   environment, or runs without the variable, with a name that is no path, or without a session;
     //   seam=the environment and the session passed in; no_claim=that the program runs, and that dw exports the
-    //   variable (scripts/dw-check: "dw starts the HUD with AGENT_DESKTOP_BIN");
+    //   variable (packages/dw/src/hud/launch.spec.ts);
     //   detail=the cursor overlay's command when the user quits the HUD (`CursorOverlayRule`): the agent-desktop `dw`
     //   exports (`AGENT_DESKTOP_BIN`, from `scripts/tools`) with `cursor-overlay disable` and the walkthrough's session
     report.test("U490", "the cursor overlay goes with the agent-desktop dw names, for the walkthrough's session, and nothing runs without either") { expect in

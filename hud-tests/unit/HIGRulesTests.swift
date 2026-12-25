@@ -258,10 +258,10 @@ func readingCardTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 65: "read": 1 or 1.0, which JSONSerialization hands over as an NSNumber that as? Bool reads as
-    //   true, makes no reading card, as jq's .read == true says in dw wait-user --wait, so the HUD adds no pause hint
+    //   true, makes no reading card, as dw wait-user --wait reads it (packages/dw/src/ask), so the HUD adds no pause hint
     //   that the waiting dw would not print;
     //   fails_when=isReadingCard casts with as? Bool or reads the number's value;
-    //   no_claim=that a writer emits a number (cmd_ask writes true or no key)
+    //   no_claim=that a writer emits a number (dw ask writes true or no key)
     report.test("U272", "a card whose ask.json says \"read\": 1 or 1.0 is not a reading card, as dw wait-user --wait reads it") { expect in
         // Arrange
         let one = askJSON(#"{"id":"r-3","read":1,"text":"解説 2 を読んでください"}"#)
@@ -274,10 +274,10 @@ func readingCardTests(_ report: TestReport) {
         expect.equal(onePointZeroIsReadingCard, false, "reading card for \"read\": 1.0")
     }
 
-    // Value: protects=issue 65: "read" as the string "true", as null, or no "read" at all makes no reading card, as jq's
-    //   .read == true says in dw wait-user --wait;
+    // Value: protects=issue 65: "read" as the string "true", as null, or no "read" at all makes no reading card, as dw
+    //   wait-user --wait reads it;
     //   fails_when=isReadingCard reads the words of a string, or takes null or a missing key for true;
-    //   no_claim=that a writer emits a string or null (cmd_ask writes true or no key);
+    //   no_claim=that a writer emits a string or null (dw ask writes true or no key);
     //   detail=a card whose `ask.json` says `"read": "true"` or `null`, or has no `"read"`, is not a reading card
     report.test("U273", "a card whose ask.json says \"read\": \"true\" or null, or has no \"read\", is not a reading card") { expect in
         // Arrange
@@ -561,7 +561,7 @@ func sharedFileTests(_ report: TestReport) {
     //   them: 100 lines from each writer, all 200 are in the file;
     //   fails_when=SharedFile.append seeks to the end and writes without O_APPEND, so a line dw appended between the seek
     //   and the write is written over;
-    //   seam=a /bin/sh loop appends with >> as journal_to in scripts/dw does, started first and running while the HUD's
+    //   seam=a /bin/sh loop appends with >> as journalTo in packages/dw does, started first and running while the HUD's
     //   lines go out; the file read back;
     //   no_claim=a journal on a network volume, where O_APPEND may not hold; that every round makes the writers meet (the
     //   HUD's lines are spread over dw's, and five rounds run, to make it likely)
@@ -599,7 +599,7 @@ func sharedFileTests(_ report: TestReport) {
         }
     }
 
-    // Value: protects=issue 71: the HUD writes nothing through a link at journal.md, as dw refuses one (journal_writable);
+    // Value: protects=issue 71: the HUD writes nothing through a link at journal.md, as dw refuses one (journalWritable);
     //   a pipe at a Bridge file is not waited on, a pipe that has a reader and a folder take nothing; each says it was
     //   not written;
     //   fails_when=SharedFile.append follows a link, opens a pipe without O_NONBLOCK (it waits for a reader for good),
@@ -707,10 +707,10 @@ func sharedFileTests(_ report: TestReport) {
     //   detail at all (the detail is a type, not a string), so the log, which goes into the Walkthrough Record, holds
     //   no text; and a press on a card is one of four details, of which "ok read" alone starts "次へ → the next Note";
     //   fails_when=the time is in seconds or not rounded (dw timing sorts by milliseconds), an event or a detail is
-    //   spelled otherwise than scripts/dw's timing_lines lets through (the line would be dropped), or 中断 on a
+    //   spelled otherwise than dw's timingLines lets through (the line would be dropped), or 中断 on a
     //   reading card is written as "ok read";
     //   seam=the rule alone; no_claim=that the HUD calls it where the user sees a thing (the bench in the VM), and
-    //   dw's and the Bridge's own lines (scripts/dw-check, hooks/register.test.ts)
+    //   dw's and the Bridge's own lines (packages/dw, hooks/register.test.ts)
     report.test("U321", "a line of the timing log is a time in milliseconds, an event and a detail of closed lists") { expect in
         // Arrange
         let at = Date(timeIntervalSince1970: 1_797_340_000.1234)
@@ -758,8 +758,8 @@ func sharedFileTests(_ report: TestReport) {
     //   fails_when=a report whose build is "../owner", a path, a text or 65 characters long makes a file of that name
     //   (the page's own words would name a file beside the walkthrough's state), or a real id is refused (no page
     //   would ever end a stretch);
-    //   seam=the rule alone; no_claim=that the HUD makes the mark once and dw reads and removes it (scripts/dw-check
-    //   "a page gets a line", and the bench in the VM)
+    //   seam=the rule alone; no_claim=that the HUD makes the mark once and dw reads and removes it (the tests of
+    //   packages/dw, and the bench in the VM)
     report.test("U323", "only a build's id names the mark of a page's first render") { expect in
         // Arrange
         let ids = ["0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D", "1797340000123-4242-7", "abcdef01"]
@@ -775,7 +775,7 @@ func sharedFileTests(_ report: TestReport) {
     // Value: protects=issue 80: the mark of a page handed to its web view is named <build>.in, and only an id becomes
     //   that name; the id is the one inside the page file's dw-data script, and a page with none, with one that is a
     //   path, or with a real id written only outside that script hands nothing over; the three stage words dw writes
-    //   (dw.in, dw.out, hud.page) are the closed list timing_mark and timing_lines hold;
+    //   (dw.in, dw.out, hud.page) are the closed list timingMark and timingLines hold;
     //   fails_when=a hand-over is filed under another name (dw would not find it beside the render mark), a page
     //   whose build is "../owner" names a file, a page that carries a real id in dw-data is read as having none, or
     //   an id written in the page's text before that script is taken for the build;
@@ -899,7 +899,7 @@ func askWaiterTests(_ report: TestReport) {
     //   so the HUD never hands one card's answer to the dw of another;
     //   fails_when=waiter reads a pid alone as a waiter of any card, or drops the card id;
     //   seam=none;
-    //   no_claim=that the pid lives (HUD.askWaiterAlive(for:) asks kill(pid, 0)); dw's side (scripts/dw-check)
+    //   no_claim=that the pid lives (HUD.askWaiterAlive(for:) asks kill(pid, 0)); dw's side (packages/dw)
     report.test("U282", "ask-waiter names the dw and the card it waits for, and anything else is no waiter") { expect in
         // Act
         let named = AskNotificationRule.waiter(contents: "4242 1765780800-4242")
@@ -921,7 +921,7 @@ func askWaiterTests(_ report: TestReport) {
     //   fails_when=answerFollowUp waits for good on an answer whose dw is gone (the press is lost), or takes back an
     //   answer dw already took or still waits for (it would be delivered twice);
     //   seam=none;
-    //   no_claim=the race between the HUD's removal and dw's rename (W94 in hud-acting-check, and scripts/dw-check)
+    //   no_claim=the race between the HUD's removal and dw's rename (W94 in hud-acting-check, and packages/dw)
     report.test("U283", "an answer whose dw is gone is taken back, one dw took is done, and one dw still waits for stays") { expect in
         // Act
         let taken = AskNotificationRule.answerFollowUp(answerFileExists: false, waiterAliveForCard: false)
@@ -1010,7 +1010,7 @@ func playgroundTests(_ report: TestReport) {
     //   and an empty file give none, so no reminder is made up for a card that was not pressed;
     //   fails_when=playgroundMark ignores the card id, reads a time that is no number, or reads a part of the line;
     //   seam=none;
-    //   no_claim=dw's reading of the same file (scripts/dw-check)
+    //   no_claim=dw's reading of the same file (packages/dw)
     report.test("U286", "the Playground mark gives the time of the press for its own card, and nothing for another card or a malformed line") { expect in
         // Act
         let own = AskNotificationRule.playgroundMark(contents: "1765780800-4242 1765781100\n", cardID: "1765780800-4242")

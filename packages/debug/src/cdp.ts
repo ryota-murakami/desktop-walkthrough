@@ -57,7 +57,7 @@ function isLocalSocketOn(address: string, port: number): boolean {
  *
  * @param port - The Debug browser's debugging port.
  * @param cookie - The cookie's name and value, and the address it belongs to.
- * @param options - `browserPid`: the process `scripts/dw` checked on that port; a browser that names
+ * @param options - `browserPid`: the process `packages/dw` checked on that port; a browser that names
  *   another process as its own, or names none, gets no cookie. `timeoutMs`: how long the browser may take to open
  *   its socket, and to answer (the tests pass a short one).
  * @throws {@link DebugError} `DEBUG_BROWSER` when the browser does not answer, refuses the cookie, or
@@ -96,7 +96,7 @@ export async function setCookie(
 
 /**
  * The process id a browser names as its own in a `SystemInfo.getProcessInfo` answer; {@link setCookie}
- * compares it with the process `scripts/dw` checked.
+ * compares it with the process `packages/dw` checked.
  *
  * @returns
  * - The id of its browser process

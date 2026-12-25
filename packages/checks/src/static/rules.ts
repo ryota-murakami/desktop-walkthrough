@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readlinkSync } from 'node:fs'
 import path from 'node:path'
 
 import { filesIn, type Line, lineAsFound, linesOf, textOf } from '../lib/files.ts'
-import { DW_SOURCES } from './dwSources.ts'
+import { dwLines } from './dwSources.ts'
 
 /** Guides under references/ that are no rule of a walkthrough. */
 const NO_RULES = ['references/developing.md', 'references/incidents.md']
@@ -130,7 +130,7 @@ export function factsOutliveAnUpdate(root: string): string[] {
  * comment is no message, and neither is the usage line of dw resume itself.
  */
 export function messagesNameDwGo(root: string): string[] {
-  const lines = DW_SOURCES.flatMap((source) => source.linesOfCode(root))
+  const lines = dwLines(root)
   if (lines.length === 0) return ['no source of dw is there: no message was read']
   const found = lines.filter(namesInnerStart)
   if (found.length === 0) return []

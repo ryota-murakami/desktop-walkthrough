@@ -98,7 +98,7 @@ enum TimingEvent: String {
 
 /// What the HUD may say about an event of the timing log: a closed list, so that no text can be given.
 ///
-/// Read by `timing_lines` in scripts/dw, which lets no other detail through.
+/// Read by `timingLines` (packages/dw/src/session/timing.ts), which lets no other detail through.
 enum TimingDetail: String {
     /// Nothing more to say.
     case none = ""
@@ -195,7 +195,7 @@ enum TimingRule {
 
     /// The build id a page file embeds in its `dw-data` script, when that id can name a mark.
     ///
-    /// `dw explain` writes `"buildId":"<id>"` with no space (`jq -c`) inside `<script id="dw-data">`. The page's
+    /// `dw explain` writes `"buildId":"<id>"` with no space inside `<script id="dw-data">`. The page's
     /// own text can say the same words; only the script is the id. A page with no build (a golden, a handout)
     /// has no key. Called by the Explainer at the moment it gives the file to the web view.
     ///
@@ -220,7 +220,7 @@ enum TimingRule {
 
     /// The events `dw` writes into `dw.tsv` for the stage split, beside the HUD's own events.
     ///
-    /// `timing_mark` and `timing_lines` in scripts/dw hold the same three words. `hud.page` is the hand-over
+    /// `timingMark` and `timingLines` (packages/dw/src/session/timing.ts) hold the same three words. `hud.page` is the hand-over
     /// (`timing/pages/<build>.in`); `dw.in` and `dw.out` bracket one command.
     static let stageEvents = ["dw.in", "dw.out", "hud.page"]
 
@@ -252,7 +252,7 @@ enum TimingRule {
 enum ExplainerVisibilityRule: String {
     case hide, show, back
 
-    /// Apply a manual command immediately. A delayed hide from debug_show belongs to one Pause only.
+    /// Apply a manual command immediately. A delayed hide from dw debug show belongs to one Pause only.
     ///
     /// @param shown - The reader's selection, which can differ from index.json.current.
     /// @param page - Reads that page only if a conditional request names its number.
@@ -714,8 +714,8 @@ enum AskNotificationRule {
 
     /// Whether a Prompt card is a reading card, from the raw value of `"read"` in its `ask.json`.
     ///
-    /// Why it exists: `dw wait-user --wait` reads the flag with jq's `.read == true`, true only for a
-    /// JSON boolean. `JSONSerialization` hands a JSON `1` over as an `NSNumber` that `as? Bool` also
+    /// Why it exists: `dw wait-user --wait` takes the flag for set only when it is the
+    /// JSON boolean `true`. `JSONSerialization` hands a JSON `1` over as an `NSNumber` that `as? Bool` also
     /// reads as true, so a cast alone could make the HUD call a card a reading card that `dw` does not
     /// (issue 65). Called by `HUD.updateAsk` each time it parses `ask.json`.
     ///
@@ -725,7 +725,7 @@ enum AskNotificationRule {
     /// @example
     /// ```swift
     /// let card = try JSONSerialization.jsonObject(with: Data(#"{"read":1}"#.utf8)) as! [String: Any]
-    /// AskNotificationRule.isReadingCard(read: card["read"]) // false, as jq's .read == true says
+    /// AskNotificationRule.isReadingCard(read: card["read"]) // false, as dw wait-user --wait reads it
     /// ```
     static func isReadingCard(read raw: Any?) -> Bool {
         // JSON true and 1 both cast to Bool; only CoreFoundation's type id tells a boolean from a number
@@ -950,7 +950,7 @@ enum AskNotificationRule {
     /// another, nor takes the second's answer back when the first ends (issue 71). Called by
     /// `HUD.askWaiterAlive(for:)`.
     ///
-    /// @param contents - The text of `ask-waiter`, as `cmd_ask` writes it: `<pid> <card id>`.
+    /// @param contents - The text of `ask-waiter`, as `publishWaiter` (packages/dw/src/ask/waiter.ts) writes it: `<pid> <card id>`.
     /// @returns The pid and the card id, or nil for anything else (a pid alone, a pid that is no number).
     ///
     /// @example

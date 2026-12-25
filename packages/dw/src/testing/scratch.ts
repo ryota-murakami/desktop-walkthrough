@@ -64,8 +64,7 @@ export const SESSION = 'session-of-the-test'
  * A state folder, a folder of Records and stand-ins for the programs, for one test. It goes with the test.
  *
  * Why it exists: a test starts the real `scripts/dw` and looks at its output, its exit status and its files. Only what
- * lies outside `dw` has a stand-in: the programs it starts (`program`) and the HUD (`hud`). `DW_IMPL=bash` in the
- * environment of vitest runs the same tests on the bash `dw`.
+ * lies outside `dw` has a stand-in: the programs it starts (`program`) and the HUD (`hud`).
  */
 export class Scratch {
   readonly folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'dw-test-')))
@@ -97,7 +96,6 @@ export class Scratch {
       DW_CONFIG: this.config,
       DW_SKILL_DIR: this.plugin,
       DW_TOOLS: path.join(this.plugin, 'scripts/test-tools'),
-      DW_IMPL: process.env['DW_IMPL'],
       // Without it scripts/dw would ask the version manager of whoever runs the tests
       VP_NODE_VERSION: process.env['VP_NODE_VERSION'],
     }

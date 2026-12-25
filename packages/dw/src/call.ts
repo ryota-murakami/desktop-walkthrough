@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { constants } from 'node:os'
 import path from 'node:path'
 
-import { COMMANDS } from './commands.ts'
+import { type Command, COMMANDS, isCommand } from './commands.ts'
 import type { Dw } from './dw.ts'
 import { Exit } from './exit.ts'
 import { works } from './os/files.ts'
@@ -59,12 +59,12 @@ export async function runCall(dw: Dw, argv: string[]): Promise<number> {
 async function dispatch(dw: Dw, name: string, args: string[]): Promise<number> {
   try {
     if (name === CHECK_DEMONSTRATION) return checkAgain(dw)
-    const command = COMMANDS[name]
-    if (!command) {
+    if (!isCommand(name)) {
       // Before any state is made or a command is logged
       dw.out(USAGE)
       return 2
     }
+    const command: Command = COMMANDS[name]
     const { bridge, home } = dw.paths
     for (const folder of [bridge, path.join(home, 'bin'), path.join(home, 'term')]) {
       // A command that only reads goes on without them; one that writes there says itself that it cannot

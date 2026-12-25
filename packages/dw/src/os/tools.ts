@@ -6,7 +6,6 @@ import { isProgram, readText } from './files.ts'
 /** The programs `dw` starts, by their names in scripts/tools. */
 export type Tool =
   | 'AGENT_DESKTOP_BIN'
-  | 'JQ_BIN'
   | 'NODE_BIN'
   | 'GIT_BIN'
   | 'GH_BIN'

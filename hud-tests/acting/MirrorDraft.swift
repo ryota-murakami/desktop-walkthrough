@@ -229,7 +229,7 @@ extension ActingCheck {
         //   must yield. A key delivered to that box is visible;
         //   fails_when=the Mirror is transparent while the box still receives keys, or typing falls;
         //   seam=AppKit's first responder, a held key window and a key handed to the window;
-        //   no_claim=a global key event or a real click (scripts/dw-check holds the yield)
+        //   no_claim=a global key event or a real click (packages/dw holds the yield)
         report.test("W184", "a click cannot conceal the Mirror under a key typed in its box") { expect in
             boxKeyboard(true, window: window)
             let before = hud.inputBox.text

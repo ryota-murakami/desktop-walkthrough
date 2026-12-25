@@ -22,9 +22,9 @@
 //
 // The status bar never takes focus. Clicking the mirror makes the HUD the frontmost app so dictation
 // tools can reach its message box; Enter or Esc gives focus back to the app that had it.
-// Everything is driven by small files under <state-dir>, shared with `scripts/dw` and the mod.
+// Everything is driven by small files under <state-dir>, shared with `dw` and the mod.
 //
-// Files: this one holds the paths shared with `scripts/dw` and the mod, and the HUD class with its
+// Files: this one holds the paths shared with `dw` and the mod, and the HUD class with its
 // stored views, launch, settings, stop and lifecycle. Each surface adds its methods in a file of
 // its own: Bar.swift (status bar), Mirror.swift (conversation and message box), AskPrompt.swift
 // (one-click answers), SettingsCard.swift (settings UI over Settings.swift), Controls.swift
@@ -271,7 +271,7 @@ let recordDirPath = "\(stateDir)/record_dir"
 /// Add a line to the journal of the walkthrough being recorded, for events only the HUD sees
 /// (a feedback button, an answer nobody was waiting for). `dw` writes the other lines.
 ///
-/// Written as `dw`'s `journal_to` writes: appended in one write, never through a link at
+/// Written as `dw`'s `journalTo` (packages/dw/src/record/store.ts) writes: appended in one write, never through a link at
 /// Write one line into the walkthrough's timing log (`<state>/timing/hud.tsv`, issue 80).
 ///
 /// Why it exists: `dw timing` measures to the moment the user sees a thing, and `dw` only learns of that moment a
@@ -292,8 +292,8 @@ func timingMark(_ event: TimingEvent, _ detail: TimingDetail = .none, at: Date =
 /// Leave the mark of a build's first render in the walkthrough's timing log: an empty file `timing/pages/<build>`.
 ///
 /// Why it exists: "the first page" and "次へ → the next page" end when the page of a `dw explain` came on screen.
-/// `dw explain` knows its build and reads the mark's time once it returns (`timing_page_shown` in scripts/dw, which
-/// removes the mark); the HUD knows the moment. The mark is made once: a page drawn again (the reader turned back
+/// `dw explain` knows its build and reads the mark's time once it returns (`timingPageShown` in packages/dw,
+/// which removes the mark); the HUD knows the moment. The mark is made once: a page drawn again (the reader turned back
 /// to it) keeps the time of its first drawing. Called by the Explainer for each render report.
 ///
 /// @param buildId - What the report names as its build; a report without one, or with one that is no id, leaves no mark.
@@ -313,7 +313,7 @@ func timingPageRendered(_ buildId: String?) {
 ///
 /// Why it exists: `dw timing` splits the drawing of a page out of the `dw explain` that was running. The render mark
 /// (`timingPageRendered`) says when the page came on screen; this one says when the HUD gave that build to WebKit.
-/// `dw` reads both (`timing_page_shown`). With no timing folder (no walkthrough keeps a log) nothing is written and
+/// `dw` reads both (`timingPageShown`). With no timing folder (no walkthrough keeps a log) nothing is written and
 /// the folder is not made. Called by the Explainer immediately before `loadFileURL`.
 ///
 /// @param buildId - The id embedded in the page; a page without one, or with one that is no id, leaves no mark.
@@ -1274,7 +1274,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     /// Heartbeat for the mod and `dw`, plus the two ways to quit without the settings:
     /// a quit request file (`dw end`) and the owning agent session having exited.
     func housekeeping() {
-        // Include our PID so `dw`'s launch_hud never accepts another HUD's heartbeat as ours
+        // Include our PID so `dw`'s launchHud never accepts another HUD's heartbeat as ours
         try? "\(Date().timeIntervalSince1970) \(ProcessInfo.processInfo.processIdentifier)".write(toFile: alivePath, atomically: true, encoding: .utf8)
         if exists(quitRequestPath) { quitHUD() }
         // Quit only after the owner has been gone for the whole grace period

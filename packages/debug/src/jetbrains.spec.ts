@@ -911,7 +911,7 @@ test('a page session that started is returned also when its run configuration fi
 
 // Value: protects=#59 row 19: a look that follows another within one allotment of time gets what the first left of it, and the poll for a run configuration dw wrote gives each look what is left of its 10 s: (1) after a status look the IDE answered late with a refusal, the look at its list of sessions is given up after the rest of the time (1 s at least), not after the whole time again; (2) a look at the run configurations that hangs is given up within the poll's time, not after the IDE's own 30 s; (3) a Pause's stack is read within the time its caller gives;
 //   fails_when=a wait of 10 s lasts twice its margin longer, a page attach waits 30 s on one hung look where it promised 10 s, or a Pause found at the end of a wait is read for 30 s more;
-//   no_claim=the 2 s margin for the IDE's answer to a wait (it needs a real PhpStorm to measure), and that dw debug wait passes the time it has left (the case of scripts/dw-check)
+//   no_claim=the 2 s margin for the IDE's answer to a wait (it needs a real PhpStorm to measure), and that dw debug wait passes the time it has left (packages/dw)
 test('a look that follows another gets the time the first left, and a hung look ends within its poll', async () => {
   // Arrange (1): the status look is answered after 1.5 s with a refusal, the look at the list hangs
   scratch.arrange({

@@ -235,7 +235,7 @@ test('a browser that never finishes the WebSocket handshake fails the cookie whe
   expect(String(outcome)).toContain('did not answer on its debugging port')
 })
 
-// Value: protects=a cookie (it may be a credential) goes only to the browser process `scripts/dw` checked on the port: a browser there that names another process as its own gets no cookie;
+// Value: protects=a cookie (it may be a credential) goes only to the browser process `packages/dw` checked on the port: a browser there that names another process as its own gets no cookie;
 //   fails_when=the cookie is sent without asking the browser which process it is, or is sent although it is another one (a browser that took the port after the check);
 //   no_claim=that Chrome names its browser process this way in SystemInfo.getProcessInfo (the stand-in answers what the scene says): checked by hand against a headless Chrome
 test('a cookie is not sent to a browser that is another process than the one dw checked', async () => {

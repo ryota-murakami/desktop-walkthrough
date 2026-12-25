@@ -1,6 +1,6 @@
 import { DIFF_PAGE_BEGIN, DIFF_PAGE_END, EXPLAINER_PAGE, readText, scriptBetween } from './pages'
 
-/** One file of an action, as `diff_page_data` of scripts/dw writes it into a ```diff-page block. */
+/** One file of an action, as `diffPage` of packages/dw writes it into a ```diff-page block. */
 export type DiffPageFile = {
   path: string
   /** The path before a rename, else null. */

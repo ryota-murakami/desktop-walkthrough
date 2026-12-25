@@ -1185,8 +1185,8 @@ function matchesCommand(
 const ACT_SCREENS: ReadonlySet<string> = new Set(['--left --right', '--full', '--as-is'])
 
 /**
- * Whether `dw act` opens its Prompt card for these arguments, as act_arguments of scripts/dw reads them: one text for
- * the card and one screen. `--end` only dismisses the demonstration, and a call with no screen is refused before a card.
+ * Whether `dw act` opens its Prompt card for these arguments, as `actArguments` (packages/dw/src/act/arguments.ts) reads them:
+ * one text for the card and one screen. `--end` only dismisses the demonstration, and a call with no screen is refused before a card.
  * Called by {@link waitsForUser}.
  *
  * @param args - The words after `act`.
@@ -1530,7 +1530,7 @@ function looksActing(text: string, pattern: RegExp): boolean {
 /** Text that looks like `dw go`, `dw start` or `dw resume`, in a command that cannot be read word by word. */
 const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:go|start|resume)${NAME_END}`)
 
-/** cmd_note consumes one value after each of these options. Keep in sync with scripts/dw. */
+/** dw note takes one value after each of these options. Keep in sync with packages/dw/src/note/options.ts. */
 const NOTE_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   '--title', '--anchor', '--width', '--in', '--match', '--step', '--replace', '--place', '--planned', '--step-key', '--step-expect',
 ])

@@ -689,7 +689,7 @@ final class PreviewCheck {
         //   why_new=the eight statuses are those dw writes for a file it did not keep; none of them is an ok
         //   entry, and U30 and U32 hold the rules for an entry, not the HUD's reading of the file it names;
         //   seam=none;
-        //   no_claim=the entries and their files are written by the check's script, not by dw (dw-check holds
+        //   no_claim=the entries and their files are written by the check's script, not by dw (the tests of packages/dw hold
         //   how dw finds each status, and that dw keeps no file over 1 MiB); the rest on each link is the
         //   check's held pointer and clock, not the real ones
         report.test("W6", "a link whose code was not kept, or is kept in a file that cannot be read, shows two rows that say why, and no code") { expect in
@@ -930,7 +930,7 @@ final class PreviewCheck {
             // Arrange: a kept file of two lines, the first with a token-shaped value
             startOver()
             let kept = "const key = \"ghp_\(String(repeating: "a1B2c3D4", count: 5))\"\nsend(key)\n"
-            // A number of its own: dw's explain_code took the first free ones for acme/tree (scripts/hud-preview-check)
+            // A number of its own: dw's readCode took the first free ones for acme/tree (scripts/hud-preview-check)
             let file = "\(explainDir)/code/files/0057.txt", indexPath = "\(explainDir)/code/index.json"
             try? kept.write(toFile: file, atomically: true, encoding: .utf8)
             if let data = FileManager.default.contents(atPath: indexPath), var index = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -1333,7 +1333,7 @@ final class PreviewCheck {
         //   empties the index, the one change after which nothing of the pages may stay;
         //   seam=none;
         //   no_claim=dw's own clearing, which also keeps the panel's pages aside and removes the folder of the
-        //   code read for their links (scripts/dw-check holds that removal): the check writes only the empty index
+        //   code read for their links (packages/dw holds that removal): the check writes only the empty index
         //   dw leaves, and writes the pages' index back as it was; the pointer and the clock are the check's held
         //   ones, and the explainer sees the new index on its own timer
         report.test("W21", "clearing the pages closes every code preview with them, pinned ones too; pages written again show previews again") { expect in

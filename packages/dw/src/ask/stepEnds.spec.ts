@@ -97,20 +97,11 @@ function beforeNode(scratch: Scratch, code: string): Record<string, string> {
 
 // Value: protects=issue 172: a wait that KILL ends as it starts its step, before the watcher could look, starts none
 //   fails_when=the watcher takes the parent it finds for the wait: that is launchd by then, which never goes
-//   seam=the watcher ends its wait by KILL and goes on once launchd is its parent; the bash dw has a watcher in Perl
+//   seam=the watcher ends its wait by KILL and goes on once launchd is its parent
 test('a step whose wait was ended by KILL as it started the step does not run', async () => {
   // Arrange
   const { scratch } = cardWalkthrough()
   stepIs(scratch)
-  scratch.program(
-    'perl',
-    `if [ "$1" = -MPOSIX ]; then
-  kill -KILL "$PPID"
-  until [ "$(ps -o ppid= -p $$ | tr -d ' ')" = 1 ]; do sleep 0.01; done
-  echo $$ > "$DW_HOME/watcher"
-fi
-exec /usr/bin/perl "$@"`,
-  )
   const env = beforeNode(
     scratch,
     `if (process.argv.includes('--watch-prepared-step')) {
@@ -168,24 +159,14 @@ test("a step that ignores TERM after its wait's KILL is ended with its group wit
   expect(Number(scratch.read('cycles') ?? 0)).toBeLessThanOrEqual(5)
 })
 
-/** Sets the clock of every program of the test back an hour at each look: Node's, and at the second one Perl's of the bash dw. */
+/** Sets the clock of every program of the test back an hour at each look. */
 function clockSetBack(scratch: Scratch): Record<string, string> {
-  scratch.writeAt(
-    path.join(scratch.folder, 'ClockBack.pm'),
-    `package ClockBack;
-use Time::HiRes ();
-my $reads = 0;
-sub import { no warnings 'redefine'; *main::time = sub { my $now = Time::HiRes::time(); return $reads++ ? $now - 3600 : $now } }
-1;
-`,
-  )
-  const node = beforeNode(
+  return beforeNode(
     scratch,
     `const now = Date.now
 let looks = 0
 Date.now = () => now() - 3_600_000 * looks++`,
   )
-  return { ...node, PERL5LIB: scratch.folder, PERL5OPT: '-MClockBack' }
 }
 
 // Value: protects=issue 172: the 100 ms before the KILL go by a clock that a change of the time does not move

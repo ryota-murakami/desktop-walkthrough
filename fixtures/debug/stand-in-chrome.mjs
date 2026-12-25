@@ -4,7 +4,7 @@
  * `--remote-debugging-port`: `GET /json/version` names the browser's WebSocket, and that WebSocket
  * takes Chrome DevTools Protocol requests.
  *
- * Why it exists: `scripts/dw-check` and the unit tests of `packages/debug` run `dw debug cookie` and
+ * Why it exists: the tests of `packages/dw` and `packages/debug` run `dw debug cookie` and
  * the closing of a Chrome an IDE left open against it, so no Chrome has to start.
  *
  * It is driven by one JSON file, the scene, read again for every request:
@@ -31,8 +31,8 @@ const WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
  *
  * @param {{ sceneFile: string, requestsFile: string, port?: number, browserPid?: number }} options - The
  *   scene it is driven by, the file it logs requests to, the port to listen on (a free one unless
- *   given), and the process it names as its browser process (this one unless given: `scripts/dw-check`
- *   names the process its `lsof` stand-in reports as the port's listener).
+ *   given), and the process it names as its browser process (this one unless given: a test of
+ *   `packages/dw` names the process its `lsof` stand-in reports as the port's listener).
  * @returns {Promise<{ url: string, port: number, close: () => Promise<void> }>} Its address and how
  *   to stop it.
  *

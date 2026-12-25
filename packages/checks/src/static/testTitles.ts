@@ -67,8 +67,8 @@ export function withoutTexts(code: string): string {
  * The titles of the tests that run in a file of TypeScript, each as a pattern of the title the test runner prints.
  *
  * Read are `it(`, `test(`, their `.only` and their `.each(…)(`; `.skip` and `.todo` run nothing. In a title, `%s`, `%i`,
- * `%d`, `%j` and the like and `$name` of an `.each`, and `${…}` of a template, stand for any text, as a variable in a pass
- * line of scripts/dw-check does. A title that is nothing else would hold everything, so it holds nothing.
+ * `%d`, `%j` and the like and `$name` of an `.each`, and `${…}` of a template, stand for any text. A title that is nothing
+ * else would hold everything, so it holds nothing.
  */
 export function testTitles(code: string): RegExp[] {
   const bare = withoutTexts(code)

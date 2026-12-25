@@ -7,6 +7,7 @@ import { onTestFinished, type TestContext } from 'vitest'
 
 import { errorCode, readText } from '../../../dw/src/os/files.ts'
 import { statusOf } from '../../../dw/src/os/run.ts'
+import { cannotLook } from '../../../dw/src/testing/cannotLook.ts'
 import { ROOT } from '../lib/root.ts'
 import { tree } from './tree.ts'
 
@@ -112,22 +113,12 @@ export async function needTheScreen(context: TestContext): Promise<void> {
   if (why) cannotLook(context, why)
 }
 
-/** Ends a test that cannot be set up here: skipped with the reason, or failed where nothing may be left out. */
-export function cannotLook(context: TestContext, why: string): never {
-  if (process.env['CI'] || process.env['DW_CHECK_STRICT']) {
-    throw new Error(`not checked, and nothing may be left out here (CI, scripts/check --strict): ${why}`)
-  }
-  return context.skip(why)
-}
-
 /**
  * Takes the turn of the tests that start a process named StatusHUD, or look whether one runs, until the end of the test:
  * files of tests run side by side, and so do two runs on one Mac, and such a test would see another's stand-in.
- *
- * The lock is the one scripts/dw-check takes for the same.
  */
 export async function statusHudTurn(): Promise<void> {
-  await holdLock(`/tmp/desktop-walkthrough-dw-check-hud-${process.getuid?.()}.lock`, 300)
+  await holdLock(`/tmp/desktop-walkthrough-tests-hud-${process.getuid?.()}.lock`, 300)
 }
 
 /** Holds a lock file until the end of the test, or until the function it gives is called. */

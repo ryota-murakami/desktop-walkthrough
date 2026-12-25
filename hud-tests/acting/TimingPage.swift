@@ -12,7 +12,7 @@ extension ActingCheck {
         //   fails_when=the hand-over is missing, it is dated after the render (the drawing would be counted as dw),
         //   or a page shown with no walkthrough log creates timing/pages;
         //   seam=a page of the check's own, loaded by the running Explainer the way dw explain's page is;
-        //   no_claim=the id the rule accepts (U370) and the split dw timing makes of the two times (scripts/dw-check)
+        //   no_claim=the id the rule accepts (U370) and the split dw timing makes of the two times (packages/dw)
         report.test("W179", "a page handed to its web view leaves its hand-over mark no later than the render mark, and neither without a timing log") { expect in
             // Arrange
             let build = "0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D"

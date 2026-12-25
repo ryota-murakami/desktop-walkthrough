@@ -109,7 +109,7 @@ test('on resume a pipe where sections.tsv goes is never read: the pages come bac
 
 // Value: protects=what the reader had marked as read comes back with the pages, under the sections and titles of the Record
 //   fails_when=a resume starts the progress over, or files each page under no section
-//   why_new=dw-check looked at the numbers alone; no_claim=what the HUD draws of it
+//   why_new=the test beside it looks at the numbers alone; no_claim=what the HUD draws of it
 test('a resumed panel has the sections, the given titles and the progress of its Record', async () => {
   // Arrange
   const scratch = makePageScratch()

@@ -285,7 +285,7 @@ export function withPageAddress(xml: string, url: string): string {
 
 /**
  * The last folder of the profile PhpStorm gives the Chrome it opens for a JavaScript Debug run
- * configuration; `scripts/dw` finds that Chrome's process by it.
+ * configuration; `packages/dw` finds that Chrome's process by it.
  *
  * @param configName - The run configuration's name.
  * @returns `JavascriptDebugType_` and the name with every character that is no letter or digit as `_`.

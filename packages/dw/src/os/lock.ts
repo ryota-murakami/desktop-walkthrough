@@ -29,8 +29,8 @@ export interface LockOptions {
  * Holds the lock file while the caller changes what it guards; undefined, with the reason said, when it is not had.
  *
  * Why: two `dw` calls at the same time would take the same page number, delete each other's page or race on one file.
- * It is the lock that the bash `dw` takes with `flock`, so both kinds of `dw` and `perl` wait for each other. No child
- * inherits it: a program that `dw` starts never keeps it. Called by every command that changes a file others read.
+ * It is the lock of `flock`, which an older version of this plugin takes too. No child inherits it: a program that `dw`
+ * starts never keeps it. Called by every command that changes a file others read.
  */
 export async function holdLock(dw: Dw, file: string, options: LockOptions = {}): Promise<Lock | undefined> {
   const say = (reason: string): undefined => {
@@ -98,7 +98,7 @@ export async function underLock<Result>(
   }
 }
 
-/** Whole seconds, or 10 for anything else, as the bash `dw` reads `DW_LOCK_WAIT`. */
+/** Whole seconds: `DW_LOCK_WAIT` stands over the caller's number, and counts as 10 when it is no number. */
 function seconds(dw: Dw, options: LockOptions): number {
   const asked = options.fixed ? undefined : dw.env['DW_LOCK_WAIT']
   if (asked) return /^[0-9]+$/.test(asked) ? Number(asked) : 10

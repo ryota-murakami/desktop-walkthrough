@@ -2,12 +2,12 @@
  * The contract of `dw handout`: what `dw` hands the renderer host, what the host and the builder say
  * to each other, what a page reports once it rendered, and what the host hands back to `dw`.
  *
- * Why it exists: one export crosses four programs that share no code. `scripts/dw` (bash) writes
- * input.json with jq; `handout/main.swift` (the host) renders pages in a concealed web view and
+ * Why it exists: one export crosses four programs that share no code. `dw` (packages/dw) writes
+ * input.json; `handout/main.swift` (the host) renders pages in a concealed web view and
  * publishes the file; the builder (this package, built into one HTML file the host loads) checks,
  * sanitizes and assembles; `explainer/page.html` renders each page and reports. The shapes they meet
  * in are written once, here: the builder parses everything it receives against these schemas, the
- * Swift host mirrors them as Codable types, and dw reads the result with jq.
+ * Swift host mirrors them as Codable types, and dw reads the result itself.
  *
  * Flow (eng review, final diagram):
  *
@@ -25,7 +25,7 @@
  * | --- | --- | --- |
  * | HANDOUT_EMPTY | dw | the Record has no pages |
  * | HANDOUT_RECORD | dw | the page listing changed while it was read, after one re-read |
- * | HANDOUT_MARKER | dw (explain_build) | an audience marker without its partner, with its source line |
+ * | HANDOUT_MARKER | dw (buildPage) | an audience marker without its partner, with its source line |
  * | HANDOUT_VENDOR | dw, builder | a library missing or failing its digest; a library a page did not load |
  * | HANDOUT_SECRET | builder | a secret shape in a page source, a title or a section name (never the value) |
  * | HANDOUT_DIAGRAM | builder | a diagram failed to render, or has no label with a size |
@@ -128,13 +128,13 @@ export const handoutLimitsSchema = z.object({
 })
 export type HandoutLimits = z.infer<typeof handoutLimitsSchema>
 
-/** The limits dw sets on a real export (scripts/check compares them with scripts/dw's HANDOUT_PAGE_LIMIT_MS and HANDOUT_RUN_LIMIT_MS). */
+/** The limits dw sets on a real export (scripts/check compares them with packages/dw's HANDOUT_PAGE_LIMIT_MS and HANDOUT_RUN_LIMIT_MS). */
 export const DEFAULT_LIMITS: HandoutLimits = { pageMs: PAGE_RENDER_LIMIT_MS, runMs: RUN_LIMIT_MS }
 
 /**
- * input.json: written by `dw handout` (jq), read by the host, handed whole to the builder.
+ * input.json: written by `dw handout`, read by the host, handed whole to the builder.
  *
- * Paths are absolute. `explainDir` is a temporary explain folder that dw built with explain_build in
+ * Paths are absolute. `explainDir` is a temporary explain folder that dw built with `buildPage` in
  * Handout mode: `pages/NNN.html` and a `vendor/` folder of copied (never linked) libraries, since a
  * script reached through a symlink out of the web view's read-access folder does not load.
  */
@@ -165,7 +165,7 @@ export const handoutInputSchema = z.object({
 export type HandoutInput = z.infer<typeof handoutInputSchema>
 
 /**
- * The data explain_build embeds in a built page (the `DW_DATA` line of page.html). `mode` is set
+ * The data `buildPage` of packages/dw embeds in a built page (the `DW_DATA` line of page.html). `mode` is set
  * only for the Handout audience; a page without it renders exactly as the HUD's (eng D5, D6).
  */
 export const pageDataSchema = z.object({
@@ -248,7 +248,7 @@ export const buildOutcomeSchema = z.discriminatedUnion('ok', [
 export type BuildOutcome = z.infer<typeof buildOutcomeSchema>
 
 /**
- * The host's result: one JSON line on its standard output, read by dw with jq. dw prints
+ * The host's result: one JSON line on its standard output, read by dw. dw prints
  * `handout: written <path> (N pages, M diagrams, K warnings)` from a success, adding its own
  * warnings (HUD wording, a journal it could not write), or the diagnostics with exit 1.
  */

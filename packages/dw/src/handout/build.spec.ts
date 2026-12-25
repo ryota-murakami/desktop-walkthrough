@@ -92,11 +92,8 @@ test('dw builds the Handout renderer again for a checkout whose handout/*.swift 
   await look(copy)
   await look(copy)
   // Act: a later version of dw, whose flags name macOS 27
-  for (const file of ['scripts/dw', 'packages/dw/dist/dw.mjs']) {
-    const place = path.join(scratch.plugin, file)
-    scratch.writeAt(place, readFileSync(place, 'utf8').replaceAll('apple-macos26.0', 'apple-macos27.0'))
-    chmodSync(place, 0o755)
-  }
+  const bundle = path.join(scratch.plugin, 'packages/dw/dist/dw.mjs')
+  scratch.writeAt(bundle, readFileSync(bundle, 'utf8').replaceAll('apple-macos26.0', 'apple-macos27.0'))
   await look(copy)
   await look(copy)
   // Assert

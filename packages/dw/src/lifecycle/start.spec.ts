@@ -117,25 +117,21 @@ test('cmd_start records the Claude Code session, generation and inbox offset and
 
 // Value: protects=a walkthrough whose Record cannot be made still runs, and the agent knows that nothing is kept
 //   fails_when=the start ends in the middle, with a HUD and an owner and a panel that takes no page
-//   why_new=the TypeScript dw makes the Record itself; no_claim=the bash dw, which goes on with the errors of its programs
-test.skipIf(process.env['DW_IMPL'] === 'bash')(
-  'a start whose Record cannot be made says so and goes on without one',
-  async () => {
-    // Arrange
-    const scratch = ready()
-    chmodSync(scratch.records, 0o555)
-    onTestFinished(() => chmodSync(scratch.records, 0o755))
-    // Act
-    const { status, stderr } = await start(scratch, 'refused')
-    const said = await scratch.dw('say', '進みます')
-    // Assert
-    expect([status, scratch.read('record_dir')]).toEqual([0, undefined])
-    expect(stderr).toContain(
-      `dw: the Record ${path.join(scratch.records, 'refused')} could not be made (check the folder's permissions): this walkthrough is not recorded\n`,
-    )
-    expect([said.status, scratch.read('explain/.walkthrough')]).toEqual([0, scratch.read('bridge/watch.gen')])
-  },
-)
+test('a start whose Record cannot be made says so and goes on without one', async () => {
+  // Arrange
+  const scratch = ready()
+  chmodSync(scratch.records, 0o555)
+  onTestFinished(() => chmodSync(scratch.records, 0o755))
+  // Act
+  const { status, stderr } = await start(scratch, 'refused')
+  const said = await scratch.dw('say', '進みます')
+  // Assert
+  expect([status, scratch.read('record_dir')]).toEqual([0, undefined])
+  expect(stderr).toContain(
+    `dw: the Record ${path.join(scratch.records, 'refused')} could not be made (check the folder's permissions): this walkthrough is not recorded\n`,
+  )
+  expect([said.status, scratch.read('explain/.walkthrough')]).toEqual([0, scratch.read('bridge/watch.gen')])
+})
 
 /** The calls of agent-desktop, each after the session it was made in. */
 const inSessions = (scratch: Scratch): string[] =>
@@ -392,40 +388,3 @@ test('dw start begins the timing log afresh and names its walkthrough, dw end mo
   expect(printed()).toContain('this walkthrough keeps none')
   expect(scratch.stamps('timing/dw.tsv')).toEqual(stays)
 })
-
-// This test goes with the bash dw. Value: protects=the change from the bash dw to this one in the middle of a walkthrough: a
-//   session keeps its version of the plugin until /reload-plugins
-//   fails_when=one kind of dw does not find what the other left: its HUD stays, or the Record's pages do not come back
-test.each([
-  ['bash', undefined],
-  [undefined, 'bash'],
-])(
-  'a walkthrough that one kind of dw began is ended and resumed by the other (DW_IMPL=%s, then %s)',
-  async (first, second) => {
-    // Arrange
-    const scratch = ready()
-    const runs = (kind: string | undefined, ...args: string[]): Promise<Outcome> =>
-      scratch.start(args, { env: { DW_IMPL: kind } }).done
-    const page = scratch.writeAt(path.join(scratch.folder, 'page.md'), '# 一枚目\n\n本文\n')
-    // Act
-    const began = await runs(first, 'start', '--name', 'shared')
-    await runs(first, 'explain', page, '--back')
-    const hud = scratch.read('hud.pid')
-    const ended = await runs(second, 'end')
-    const left = ['bridge/owner', 'bridge/watch.gen', 'record_dir', 'hud.pid', 'ad_session', 'timing'].filter(
-      (name) => existsSync(scratch.at(name)),
-    )
-    const again = await runs(second, 'start', '--name', 'other')
-    const resumed = await runs(first, 'resume', 'shared')
-    const last = await runs(second, 'end')
-    // Assert
-    expect([began.status, ended.status, again.status, resumed.status, last.status]).toEqual([0, 0, 0, 0, 0])
-    expect(left).toEqual([])
-    expect(spawnSync('/bin/kill', ['-0', hud!]).status).not.toBe(0)
-    expect(resumed.stdout).toContain('resumed:  1 page(s) back in the explainer')
-    const journal = readFileSync(path.join(scratch.records, 'shared/journal.md'), 'utf8')
-    expect(journal.match(/■ ウォークスルーを終了/g)).toHaveLength(2)
-    expect(logsOf(path.join(scratch.records, 'shared'))).toHaveLength(2)
-  },
-  60_000,
-)

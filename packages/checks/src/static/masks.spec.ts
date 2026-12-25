@@ -13,7 +13,6 @@ const CLEAN = {
   'packages/debug/src/pausePage.spec.ts': ["import { maskSecrets } from '../../../hooks/secrets'"],
   'hooks/secrets.test.ts': ["import { findSecrets, maskSecrets } from './secrets'"],
   'hooks/mirror.ts': ['export function rowText(text: string) { return text }'],
-  'scripts/dw': ['cmd_note() { :; }'],
   'packages/dw/src/note/shown.ts': ['export const shown = 1'],
   'hud/CodePreview.swift': ['let text = raw'],
 }
@@ -34,7 +33,7 @@ test("scripts/check passes a tree where only the Handout's side imports the mask
     ],
   })
   const dw = tree(CLEAN)
-  write(dw, { 'scripts/dw': ['mask_secrets() { cat; }', 'cmd_note() { :; }'] })
+  write(dw, { 'packages/dw/src/note/shown.ts': ['export const mask_secrets = (text: string) => text'] })
   const hud = tree(CLEAN)
   write(hud, { 'hud/CodePreview.swift': ['let text = maskCodeSecrets(raw)'] })
   // Act and assert
@@ -43,7 +42,10 @@ test("scripts/check passes a tree where only the Handout's side imports the mask
     "hooks/mirror.ts:1:import { maskSecrets } from './secrets'",
     RULE,
   ])
-  expect(masksOnlyForAHandout(dw)).toEqual(['scripts/dw:1:mask_secrets() { cat; }', RULE])
+  expect(masksOnlyForAHandout(dw)).toEqual([
+    'packages/dw/src/note/shown.ts:1:export const mask_secrets = (text: string) => text',
+    RULE,
+  ])
   expect(masksOnlyForAHandout(hud)).toEqual(['hud/CodePreview.swift:1:let text = maskCodeSecrets(raw)', RULE])
 })
 

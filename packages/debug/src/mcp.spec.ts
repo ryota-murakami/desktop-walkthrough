@@ -26,7 +26,7 @@ afterEach(async () => {
 })
 
 // Value: protects=every request to the IDE goes out on a connection of its own (`connection: close`): a command that sat still between two requests (5 s for `state.lock`, minutes at the IDE's dialog) does not send the next one on a connection the IDE let go of meanwhile;
-//   fails_when=the first request after such a wait fails with a broken connection although the IDE is fine: seen on CI with Node 22, where the stop of a session and the take-back of a breakpoint failed right after a 5 s wait for the lock (the case "a dw debug break or attach whose record cannot be written takes back what it changed in the IDE" of scripts/dw-check);
+//   fails_when=the first request after such a wait fails with a broken connection although the IDE is fine: seen on CI with Node 22, where the stop of a session and the take-back of a breakpoint failed right after a 5 s wait for the lock (the case "a dw debug break or attach whose record cannot be written takes back what it changed in the IDE" of packages/dw);
 //   no_claim=when PhpStorm lets an idle connection go (its server was not measured)
 test('every request to the IDE asks for a connection of its own', async () => {
   // Arrange: a server that notes what each request says about its connection

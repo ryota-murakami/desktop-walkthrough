@@ -337,8 +337,7 @@ test('a HUD build whose digest cannot be taken, with no hud/ folder, no md5 or a
   // Assert
   expect(outcomes.map(({ status }) => status)).toEqual([3, 3])
   outcomes.forEach(({ stderr }, at) =>
-    // The bash dw has a line of md5 before it
-    expect(stderr.split('\n').slice(-3).join('\n')).toBe(
+    expect(stderr).toBe(
       `dw: the digest of ${[without, unreadable][at]}/hud/*.swift could not be taken (md5)\nFix: check that the folder can be read, then run dw build again.\n`,
     ),
   )
@@ -375,15 +374,11 @@ test("dw builds the HUD again when swiftc's flags change, though no file of hud/
   // Arrange
   const scratch = makeScratch()
   compiler(scratch, { text: 'built' })
-  const later = (file: string): string =>
-    textAt(scratch.plugin, file).replaceAll('arm64-apple-macos26.0', 'arm64-apple-macos27.0')
+  const bundle = 'packages/dw/dist/dw.mjs'
   await scratch.dw('build')
   scratch.plugin = scratch.pluginWith({
-    'scripts/dw': later('scripts/dw'),
-    'scripts/tools': textAt(scratch.plugin, 'scripts/tools'),
-    'packages/dw/dist/dw.mjs': later('packages/dw/dist/dw.mjs'),
+    [bundle]: textAt(scratch.plugin, bundle).replaceAll('arm64-apple-macos26.0', 'arm64-apple-macos27.0'),
   })
-  chmodSync(path.join(scratch.plugin, 'scripts/dw'), 0o755)
   // Act
   const again = [await scratch.dw('build'), await scratch.dw('build')]
   // Assert

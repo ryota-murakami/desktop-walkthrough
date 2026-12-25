@@ -133,7 +133,7 @@ var DemonstrationInterrupted = class extends Error {
 /**
 * Check the original dw act request before moving IDE focus, launching or closing a Debug browser.
 * The IDE may have waited for a reply since the dispatcher's last check. Ask dw to run its own
-* yield_to_user again so a new approval in the same turn cannot replace the original one.
+* `yieldToUser` again so a new approval in the same turn cannot replace the original one.
 *
 * @throws DemonstrationInterrupted on Stop (130), withdrawn approval or an unavailable check (75).
 */
@@ -246,7 +246,7 @@ function isLocalSocketOn(address, port) {
 *
 * @param port - The Debug browser's debugging port.
 * @param cookie - The cookie's name and value, and the address it belongs to.
-* @param options - `browserPid`: the process `scripts/dw` checked on that port; a browser that names
+* @param options - `browserPid`: the process `packages/dw` checked on that port; a browser that names
 *   another process as its own, or names none, gets no cookie. `timeoutMs`: how long the browser may take to open
 *   its socket, and to answer (the tests pass a short one).
 * @throws {@link DebugError} `DEBUG_BROWSER` when the browser does not answer, refuses the cookie, or
@@ -266,7 +266,7 @@ async function setCookie(port, cookie, options = {}) {
 }
 /**
 * The process id a browser names as its own in a `SystemInfo.getProcessInfo` answer; {@link setCookie}
-* compares it with the process `scripts/dw` checked.
+* compares it with the process `packages/dw` checked.
 *
 * @returns
 * - The id of its browser process
@@ -672,7 +672,7 @@ function withPageAddress(xml, url) {
 }
 /**
 * The last folder of the profile PhpStorm gives the Chrome it opens for a JavaScript Debug run
-* configuration; `scripts/dw` finds that Chrome's process by it.
+* configuration; `packages/dw` finds that Chrome's process by it.
 *
 * @param configName - The run configuration's name.
 * @returns `JavascriptDebugType_` and the name with every character that is no letter or digit as `_`.
@@ -739,7 +739,7 @@ function namesProfile(command, profileDir) {
 * The real machine. Only the `--user-data-dir` flag of one process is looked at, and no argument of
 * any process is printed.
 *
-* @param cachesRoot - Where the IDEs keep their caches (the tests and `dw-check` name a scratch folder).
+* @param cachesRoot - Where the IDEs keep their caches (the tests name a scratch folder).
 * @example
 * await closeLeftoverIdeBrowser(profileName, { host: realHost() })
 */
@@ -812,7 +812,7 @@ async function closeLeftoverIdeBrowser(profile, options = {}) {
 * Every folder named `name` among the debug profiles of one IDE (`<IDE><version>/JavaScriptDebugger/chrome-profiles/<id>/`,
 * of every version of that IDE): never another JetBrains product's, whose Chrome of the same name may be
 * one the user debugs in. Caches under a folder that is no product's (an IDE whose caches were moved)
-* may be this IDE's, and are looked through too. `debug_ide_browser` in `scripts/dw` finds a session's
+* may be this IDE's, and are looked through too. `chromeOfIde` (packages/dw/src/debug/browser.ts) finds a session's
 * Chrome by the same rule.
 */
 function profileDirs({ name, ide }, cachesRoot) {
@@ -1914,7 +1914,7 @@ function parseValueTree(tree) {
 * The arithmetic of `dw debug layout`: the Debug browser on the left, the IDE on the right, and
 * under the browser a free strip where the Note goes.
 *
-* `scripts/dw` reads the screen and moves the windows; this file only computes the frames.
+* `packages/dw` reads the screen and moves the windows; this file only computes the frames.
 */
 /**
 * Computes where `dw debug layout` puts the Debug browser, the IDE windows and the Note.
@@ -2179,7 +2179,7 @@ function inlineCode(text) {
 * The Markdown of one Pause: the Explainer page (what the line means, the code around it with its
 * run-time values, a picture of the browser) and the Note (the meaning and the values).
 *
-* `dw debug show` builds both from one {@link PauseSnapshot}; `scripts/dw` then shows them with
+* `dw debug show` builds both from one {@link PauseSnapshot}; `packages/dw` then shows them with
 * `dw explain` and `dw note`. Nothing here talks to an IDE.
 */
 /** The code fence language of each file extension the Explainer highlights. */
@@ -2272,8 +2272,8 @@ function maskedLines(lines) {
 * @returns The page for its two readers ({@link forTwoReaders}), with the two forms it was made of:
 * - `hud`: every block as it is, for the user at the HUD
 * - `handout`: the same page with the values, the code, the meaning and the step names masked
-* - `page`: both in one file. `scripts/dw` shows it only after its own filter gave each reader exactly their
-*   form back (`debug_page_for_readers`): a code fence or a marker line in the meaning or in the paused file can
+* - `page`: both in one file. `packages/dw` shows it only after its own filter gave each reader exactly
+*   their form back (`dividePage`): a code fence or a marker line in the meaning or in the paused file can
 *   change what the markers mean, and no rule written here could rule that out for every text
 *
 *   The blocks of a form, in order: with steps, the count and the list of steps ({@link stepsBlock}); the
@@ -2318,7 +2318,7 @@ function pageForms(page) {
 * the audience markers `dw explain` and `dw handout` already read. The whole page and not the block that
 * differs, with the first marker above all free text: a code fence the meaning leaves open then swallows
 * the closing marker, and `dw`'s filter refuses the page, where a marker further down would be taken for
-* code. That is the common case only: `scripts/dw` checks every such page with its filter before it shows
+* code. That is the common case only: `packages/dw` checks every such page with its filter before it shows
 * it ({@link pageForms}). Called by {@link pageForms}.
 *
 * @param forms - The page as the HUD shows it, and as a Handout shows it, each ending in a line break.
@@ -2381,7 +2381,7 @@ function noteMarkdown(note) {
 * The steps of a run as the first block of a Pause's page: where this Pause is among what was explained.
 *
 * Why it exists: at the fifth Pause of a chapter the reader could not tell where the explanation was
-* (issue 81). The Note draws the same run as its Stepper; `scripts/dw` hands both the same run.
+* (issue 81). The Note draws the same run as its Stepper; `packages/dw` hands both the same run.
 * Called by {@link pageMarkdown}.
 *
 * @param run - The run with this Pause's step in it.
@@ -3296,11 +3296,11 @@ function cutValueLine(line) {
 // src/cli.ts
 /**
 * CLI entry point compiled into `packages/debug/dist/debug.mjs`: the part of `dw debug` that talks
-* to an IDE, keeps the state files and builds Markdown. `scripts/dw` (`cmd_debug`) runs it as
-* `node debug.mjs <subcommand> …` with `DW_DEBUG_STATE_DIR` set, after its own gate; the screen
-* (windows, `screencapture`, Chrome's launch) and the HUD (`dw explain`, `dw note`) stay in `scripts/dw`.
+* to an IDE, keeps the state files and builds Markdown. `packages/dw` (`runDebug`, src/debug/program.ts) runs
+* it as `node debug.mjs <subcommand> …` with `DW_DEBUG_STATE_DIR` set, after its own gate; the screen
+* (windows, `screencapture`, Chrome's launch) and the HUD (`dw explain`, `dw note`) stay in `packages/dw`.
 *
-* Subcommands that `scripts/dw` reads print one JSON object: `tools`, `browser-plan`, `layout`,
+* Subcommands that `packages/dw` reads print one JSON object: `tools`, `browser-plan`, `layout`,
 * `show`, `show-markdown`. The others print the lines the user sees. A failure prints
 * `dw: DEBUG_<CODE> <what and how to fix it>` on standard error and exits 1.
 */
@@ -3420,7 +3420,7 @@ async function browserRecord(context, args) {
 }
 /**
 * `cookie-target --url <url> [--session <name>]`: prints, once, the browser a cookie for `url` goes to
-* (`{"pid":…,"port":…,"profile":"…"}`). `scripts/dw` (`debug_cookie`) checks that this process still
+* (`{"pid":…,"port":…,"profile":"…"}`). `packages/dw` (src/debug/cookie.ts) checks that this process still
 * listens on that port as a Chrome on that profile, then has {@link cookie} send to that port alone.
 *
 * @example
@@ -3490,7 +3490,7 @@ function cookieBrowser(context, url, sessionName) {
 * The Chrome a session's IDE opened, as dw knows it: the one in the session's record, else the one
 * `browser.json` names as an IDE's on the session's profile. A dw before this record kept an IDE's
 * Chrome in `browser.json` alone, so a session attached with it still takes its cookie after an
-* update. {@link cookieBrowser} asks it; `scripts/dw` then checks that the process still listens.
+* update. {@link cookieBrowser} asks it; `packages/dw` then checks that the process still listens.
 *
 * @param session - The session's record.
 * @param recorded - What `browser.json` names, or `null` without one.
@@ -3531,7 +3531,7 @@ function webOrigin(address) {
 }
 /**
 * `cookie <name>[=<value>] --url <url> --port <port>`: sets one cookie in the Chrome on `port`, the one
-* `scripts/dw` checked after {@link cookieTarget} named it. No record is read again here. Without
+* `packages/dw` checked after {@link cookieTarget} named it. No record is read again here. Without
 * `=<value>` the value is read from standard input, so a credential is no argument of this process.
 */
 async function cookie(context, args) {
@@ -3566,7 +3566,7 @@ async function cookie(context, args) {
 /**
 * Plans the frames of `dw debug layout`, or records them once the windows took them.
 *
-* `scripts/dw` (`debug_layout`) runs it twice with the same screen: first without `--record`, for the
+* `packages/dw` (src/debug/layout.ts) runs it twice with the same screen: first without `--record`, for the
 * frames it places the windows at; then with `--record` once every window took its frame, which keeps
 * them in `layout.json` (the Note's anchor). A layout that was not applied (the gate ended the
 * command, or a window kept its own size) never reaches `layout.json`: the one before stays.
@@ -4217,7 +4217,7 @@ function shownPause(scratch) {
 	};
 }
 /**
-* The run of steps `scripts/dw` worked out for a Pause (`dw debug show`), read from the file it wrote.
+* The run of steps `packages/dw` worked out for a Pause (`dw debug show`), read from the file it wrote.
 *
 * @param file - A JSON file: `{current, steps: [{n, name, place?}], planned: [name]}`.
 * @returns The run, or `null` when the file does not hold one (the page then shows no step list:

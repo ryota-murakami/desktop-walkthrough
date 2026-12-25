@@ -54,8 +54,8 @@ const endsWalkthrough = (): Access => 'ends'
 const acts = (): DemonstrationNeed => 'acts'
 const ends = (): DemonstrationNeed => 'ends'
 
-/** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
-export const COMMANDS: Record<string, Command> = {
+/** Every command, by the word the agent types. */
+export const COMMANDS = {
   // It ends the demonstration before itself, once it has looked that the screen can come
   act: { run: act },
   ad: { run: ad, demonstration: adDemonstration },
@@ -109,7 +109,12 @@ export const COMMANDS: Record<string, Command> = {
   timing: { run: timing, access: reads },
   'wait-user': { run: waitUser, demonstration: ends },
   windows: { run: windows, access: reads },
-}
+} satisfies Record<string, Command>
+
+export type CommandName = keyof typeof COMMANDS
+
+/** Whether a word is a command: `constructor`, which every object has, is none. Asked by the dispatcher first of all. */
+export const isCommand = (word: string): word is CommandName => Object.hasOwn(COMMANDS, word)
 
 /** `dw gate`: only the Stop and typing check. Called by the agent before it acts by another way than `dw`. */
 async function gateCommand(dw: Dw): Promise<number> {

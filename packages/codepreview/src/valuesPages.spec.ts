@@ -4,9 +4,9 @@ import { afterEach, describe, expect, test } from 'vitest'
 
 import { mountExplainerPage, unmountExplainerPage } from './explainerPage'
 import { marked, vendoredMarkedDigest } from './marked'
-import { DW_SCRIPT, VALUES_PAGES_FIXTURE, readText } from './pages'
+import { DW_LIBRARIES, VALUES_PAGES_FIXTURE, readText } from './pages'
 
-/** One row of fixtures/values-blocks/pages.json, which scripts/dw-check asks `dw` too. */
+/** One row of fixtures/values-blocks/pages.json, which the tests of packages/dw ask `dw` too. */
 type ValuesPage = {
   name: string
   /** The Markdown the agent writes, line by line. */
@@ -38,9 +38,9 @@ async function problemsOf(markdown: string): Promise<string[]> {
 }
 
 // Value: protects=issue 80: dw refuses a prepared page for the faults of its values blocks that the page itself would
-// report, in the page's words, so the two judge every page of one table alike (scripts/dw-check asks dw the same rows);
+// report, in the page's words, so the two judge every page of one table alike (packages/dw asks dw the same rows);
 // fails_when=page.html counts rows, finds the code block before a values block, or words a problem in another way than
-// the table says, so that dw's check (prepared_page_check) refuses a right page or lets a wrong one open its card;
+// the table says, so that dw's check (valuesProblems) refuses a right page or lets a wrong one open its card;
 // why_new=values.spec.ts builds its blocks by hand, with no Markdown, no list and no fence of another length;
 // no_claim=that WebKit builds the elements jsdom builds, and highlight.js (left out: it changes no row)
 describe('the problems a page reports of its values blocks', () => {
@@ -58,11 +58,12 @@ describe('the problems a page reports of its values blocks', () => {
 
 // Value: protects=the rows above are read by the marked that dw vendors, byte for byte; fails_when=dw's pin moves to
 // another release and the devDependency stays (or the other way round); no_claim=the copy in a state folder
-test('marked is the file dw pins in its EXPLAIN_VENDOR table', () => {
+test('marked is the file dw pins in its LIBRARIES table', () => {
   // Arrange
-  const pin = /marked\.js\|[^|]*\/marked@([0-9.]+)\/lib\/marked\.umd\.js\|([0-9a-f]{64})$/m.exec(
-    readText(DW_SCRIPT),
-  )
+  const pin =
+    /name: 'marked\.js',\s*url: '[^']*\/marked@([0-9.]+)\/lib\/marked\.umd\.js',\s*sha256: '([0-9a-f]{64})'/.exec(
+      readText(DW_LIBRARIES),
+    )
 
   // Act
   const digest = vendoredMarkedDigest()
