@@ -406,6 +406,13 @@ done
 : > "$scratch/calls.log"
 # node can be a launcher that reads the user's home: the program behind it is linked
 ln -s "$(node -p process.execPath)" "$scratch/bin/node"
+# A walkthrough's own node runs dw's bundle, which holds the commands that are in TypeScript, and fails for all else
+cat > "$scratch/walk-bin/node" <<NODE
+#!/bin/bash
+case "\$1" in */packages/dw/dist/dw.mjs) exec "$scratch/bin/node" "\$@" ;; esac
+echo "node \$*" >> "$scratch/calls.log"
+exit 1
+NODE
 ln -s "$(command -v jq)" "$scratch/walk-bin/jq"
 
 port=9
