@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { describe, expect, test } from 'vitest'
 
-import { eventually, gone, linesIn, noScreen, startProgram } from './testing/scripts.ts'
+import { eventually, gone, linesIn, needTheScreen, startProgram } from './testing/scripts.ts'
 import { copyOfScripts, program, runIn, write } from './testing/tree.ts'
 
 /** What a start of the stand-in for vitest left. */
@@ -68,15 +68,16 @@ if (process.env.DW_TEST_WAITS) {
   }
 }
 
-describe.skipIf(process.platform !== 'darwin' || noScreen() !== undefined)('scripts/handout-check', () => {
+describe.runIf(process.platform === 'darwin')('scripts/handout-check', () => {
   // Value: protects=issue 240: scripts/handout-check runs its sections at the same time in one run of vitest, whose set-up
   //   builds the renderer once for all, and ends as that run ends; an unknown argument ends it with 2; in a macOS VM the
   //   sections run one after another, also when DW_CHECK_JOBS asks for more; with a locked screen it says that it could not
   //   look, as every page would wait for its time limit
   //   fails_when=a failed case passes, a mistyped option runs every case, or several renderers at the same time hang the VM's
   //   WindowServer again; seam=a stand-in for vitest; no_claim=its real sections and WebKit
-  test('scripts/handout-check builds the renderer once, runs its sections at the same time, one after another in a VM, and counts them all; --only runs one, and an unknown argument none', () => {
+  test('scripts/handout-check builds the renderer once, runs its sections at the same time, one after another in a VM, and counts them all; --only runs one, and an unknown argument none', async (context) => {
     // Arrange
+    await needTheScreen(context)
     const { root, at, check, starts, left } = checkout()
     const [one, two] = ['src/handout/webkit/one.spec.ts', 'src/handout/webkit/two.spec.ts']
     const whole = ['run', '--config', 'vitest.webkit.config.ts', '--maxWorkers=2', one, two]
@@ -114,8 +115,9 @@ describe.skipIf(process.platform !== 'darwin' || noScreen() !== undefined)('scri
   //   fails_when=the renderer runs on by itself, or the TERM of the outer run ends the clean-up, and an image stays mounted
   //   seam=a stand-in for vitest with a process that goes on for a minute, and for hdiutil
   //   no_claim=WebKit's own processes, which end with the renderer they belong to, and a run ended with KILL
-  test('a run of scripts/handout-check that is ended early, by a time limit or Ctrl-C, leaves no renderer and no folder', async () => {
+  test('a run of scripts/handout-check that is ended early, by a time limit or Ctrl-C, leaves no renderer and no folder', async (context) => {
     // Arrange
+    await needTheScreen(context)
     const { at, env, left, root } = checkout()
     write(root, {
       'outer.ts': `import { programs } from './packages/checks/src/lib/programs.ts'
