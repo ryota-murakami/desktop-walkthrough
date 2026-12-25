@@ -40,6 +40,8 @@ const KILL_AFTER_MS = 1000
  * The event loop runs meanwhile, so a signal to `dw` is heard at once. Called through `dw.run`.
  */
 export function run(program: string, args: readonly string[], options: RunOptions = {}): Promise<RunResult> {
+  // A name of scripts/tools without a program: Node would throw
+  if (program === '') return Promise.resolve({ status: 127, stdout: '', stderr: '', ended: undefined })
   const bounded = options.limitMs !== undefined || options.stopWhen !== undefined
   const stdio: StdioOptions = [
     options.input === undefined ? 'ignore' : 'pipe',

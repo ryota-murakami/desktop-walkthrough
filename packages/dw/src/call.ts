@@ -33,7 +33,7 @@ export async function runCall(dw: Dw, argv: string[]): Promise<number> {
   // The last thing that was set up goes first. One that fails holds up none of the others
   while (dw.cleanups.length > 0) {
     try {
-      await dw.cleanups.pop()?.()
+      await dw.cleanups.pop()?.(status)
     } catch {
       // The status is the command's
     }
