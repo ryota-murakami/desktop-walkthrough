@@ -15,14 +15,28 @@ import type { Dw } from '../dw.ts'
 import { die, Exit } from '../exit.ts'
 import { digestOf, ensureLibraries, LIBRARIES, type Library } from '../explain/vendor.ts'
 import { clockTime } from '../os/clock.ts'
-import { isFile, isFolder, isLink, plainOrAbsent, readBody, works } from '../os/files.ts'
+import { isFile, isFolder, isLink, plainOrAbsent, readBody, reasonOf, works } from '../os/files.ts'
 import { holdLock, type Lock } from '../os/lock.ts'
 import { pageNames } from '../record/entries.ts'
 import { recordDir, recordPages } from '../record/store.ts'
 import { type ExportedRecord, refuseOddEntry, type StagedPages, stagePages } from './pages.ts'
 import { buildLog, copyRenderer, handoutLog, publishLog, render, type RendererResult } from './renderer.ts'
 import { printable, stopExport } from './stop.ts'
-import { exportLock, refuseForeignFile, refuseTarget, snapshotOf, type Target, targetOf } from './target.ts'
+import {
+  exportLock,
+  isReplaced,
+  refuseForeignFile,
+  refuseTarget,
+  snapshotOf,
+  type Target,
+  targetOf,
+} from './target.ts'
+
+/** How long a signal waits for the line of a renderer that has put its Handout in place: it still compares and reads. */
+const LINE_WAIT_MS = 5000
+
+/** What the renderer says of a Handout that is there. */
+type Published = RendererResult & { ok: true }
 
 /** The renderer's time limit for one page. packages/handout/src/constants.ts has both; scripts/check compares them. */
 export const HANDOUT_PAGE_LIMIT_MS = 30_000
@@ -55,9 +69,41 @@ export async function handout(
       `${record.name}'s pages/ is a symbolic link: put the Record's own pages folder in its place, then export again`,
     )
   }
-  const target = targetOf(record.folder, out)
+  const target = targetOf(dw, record.folder, out)
   dw.out(`${printable(`handout: record ${record.name} (${record.folder})`)}\n`)
   refuseTarget(dw, target)
+  await withCode(dw, record, () => publish(dw, record, target, libraries))
+  return 0
+}
+
+/**
+ * Runs the work of an export. What ends it without a code, as a disk that is full, gets one: references/handout.md promises
+ * a code for every export that stops. Of such an error the paths are left out, which can hold the title of a page.
+ */
+async function withCode<Result>(
+  dw: Dw,
+  record: ExportedRecord,
+  work: () => Promise<Result>,
+): Promise<Result> {
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof Exit) throw error
+    return stopExport(
+      dw,
+      'HANDOUT_RECORD',
+      `${record.name} could not be exported (${reasonOf(error)}): nothing was published. Put that right, then export again`,
+    )
+  }
+}
+
+/** Makes the Handout, puts it at the target and says so, one export of a Record and of a target at a time. */
+async function publish(
+  dw: Dw,
+  record: ExportedRecord,
+  target: Target,
+  libraries: readonly Library[],
+): Promise<void> {
   const locks = await lockExport(dw, record, target)
   try {
     // Another export may just have written it, or another program replaced it, during the wait
@@ -66,7 +112,13 @@ export async function handout(
     const targetSnapshot = snapshotOf(target.file)
     refuseUnlistedPages(dw, record)
     await ensureLibraries({ ...dw, err: () => {} }, {}, libraries)
-    return await inScratchFolder(dw, async (scratch) => {
+    let written: Promise<void> | undefined
+    // A signal once the Handout is in its place, and before the renderer's line: nobody would hear of it. Looked at after the
+    // scratch folder went, right before the end of dw stops the renderer
+    dw.onExit(async () => {
+      if (isReplaced(target, targetSnapshot)) await Promise.race([written, dw.sleep(LINE_WAIT_MS)])
+    })
+    await inScratchFolder(dw, async (scratch) => {
       copyLibraries(dw, scratch, libraries)
       const staged = await stagePages(dw, record, scratch)
       refuseMarkerErrors(dw, staged)
@@ -83,9 +135,10 @@ export async function handout(
         targetSnapshot,
         pages: staged.pages,
       }
-      const result = await runRenderer(dw, scratch, input)
-      sayWritten(dw, record, target, staged, result)
-      return 0
+      written = runRenderer(dw, scratch, input).then((result) =>
+        sayWritten(dw, record, target, staged, result),
+      )
+      await written
     })
   } finally {
     for (const lock of locks) lock.release()
@@ -197,7 +250,8 @@ async function inScratchFolder<Result>(dw: Dw, work: (folder: string) => Promise
     const log = path.join(folder, 'handout.log')
     // Ended while the renderer ran: how far it came
     if (isFile(log)) publishLog(dw, log)
-    works(() => rmSync(folder, { recursive: true, force: true }))
+    // A renderer that a signal left alone writes in it until it looks for dw, a second at most
+    works(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
   }
   const forget = dw.onExit(cleanUp)
   try {
@@ -250,7 +304,7 @@ async function runRenderer(
   dw: Dw,
   scratch: string,
   input: { log: string; pages: readonly unknown[] },
-): Promise<RendererResult & { ok: true }> {
+): Promise<Published> {
   const file = path.join(scratch, 'input.json')
   writeFileSync(file, JSON.stringify(input))
   const program = path.join(scratch, 'HandoutRenderer')
@@ -286,7 +340,7 @@ function sayWritten(
   record: ExportedRecord,
   { shown }: Target,
   staged: StagedPages,
-  result: RendererResult & { ok: true },
+  result: Published,
 ): void {
   const warnings = [
     ...staged.problems.map(

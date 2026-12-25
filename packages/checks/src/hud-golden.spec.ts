@@ -63,6 +63,24 @@ test('capture makes no folder in the state or config folder of whoever runs it',
   expect([existsSync(state), existsSync(config)]).toEqual([false, false])
 })
 
+// Value: protects=the baseline is of this checkout: a shell of a walkthrough or of a test names another plugin folder
+//   fails_when=its template is taken from there
+test("capture takes this tree's page.html, whatever plugin folder the environment names", () => {
+  // Arrange
+  const golden = goldenCopy()
+  const plugin = tree({ 'explainer/page.html': 'another template\n<!--DW_DATA-->\n' })
+  // Act
+  const outcomes = ['SKILL_DIR', 'DW_SKILL_DIR'].map((name) => {
+    const { status } = capture(golden, { [name]: plugin })
+    return [status, Object.values(pagesOf(golden)).some((html) => html.includes('another template'))]
+  })
+  // Assert
+  expect(outcomes).toEqual([
+    [0, false],
+    [0, false],
+  ])
+})
+
 // Value: protects=the baseline is of one capture
 //   fails_when=the pages that could be built take the place of the earlier ones
 test('a fixture page that cannot be built fails capture and leaves the baseline as it was', () => {

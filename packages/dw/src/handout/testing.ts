@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
@@ -17,7 +17,7 @@ import { onTestFinished } from 'vitest'
 import { LIBRARIES } from '../explain/vendor.ts'
 import { errorCode } from '../os/files.ts'
 import { libraryText, standInLibraries } from '../testing/libraries.ts'
-import { makeScratch, type Scratch } from '../testing/scratch.ts'
+import { makeScratch, type Outcome, type Scratch } from '../testing/scratch.ts'
 import { rendererProgram } from './renderer.ts'
 
 /*
@@ -39,7 +39,7 @@ export interface SeenInput {
   limits: { pageMs: number; runMs: number }
   parentPid: number
   targetSnapshot: { existed: boolean; digest?: string | null }
-  pages: { n: number; markdown: string }[]
+  pages: { n: number; title: string; markdown: string }[]
 }
 
 /**
@@ -60,6 +60,22 @@ export function keepScratchFolders(scratch: Scratch): void {
     'mktemp',
     'if [ "$*" = -d ]; then exec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXX"; fi\nexec /usr/bin/mktemp "$@"',
   )
+}
+
+/**
+ * Runs `dw` out of a shell that first runs BEFORE: for a limit, or a folder, that a program is started with.
+ *
+ * @param before - Shell text, `ulimit -f 160`.
+ */
+export function dwAfter(scratch: Scratch, before: string, args: readonly string[]): Outcome {
+  const env = Object.fromEntries(Object.entries(scratch.env).filter(([, value]) => value !== undefined))
+  const program = path.join(scratch.plugin, 'scripts/dw')
+  const { status, stdout, stderr } = spawnSync(
+    '/bin/bash',
+    ['-c', `${before}\nexec "$0" "$@"`, program, ...args],
+    { env: env as NodeJS.ProcessEnv, encoding: 'utf8' },
+  )
+  return { status: status ?? 1, stdout, stderr, output: `${stdout}${stderr}` }
 }
 
 /** The renderer's line for an export that it published. */

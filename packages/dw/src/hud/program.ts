@@ -14,7 +14,6 @@ import { match } from 'ts-pattern'
 
 import type { Dw } from '../dw.ts'
 import {
-  errorCode,
   firstLine,
   isFile,
   isFolder,
@@ -23,6 +22,7 @@ import {
   readPlain,
   readText,
   readWord,
+  reasonOf,
   remove,
   works,
 } from '../os/files.ts'
@@ -162,14 +162,19 @@ export async function buildSwift(
       { stderr: 'pipe', stdout: 'inherit' },
     )
     note(built.stderr)
-    if (built.status !== 0) return { kind: 'failed' }
+    if (built.status !== 0) {
+      // Not there, or ended by a signal: nobody else says why
+      const what = `${dw.tools.SWIFTC_BIN || 'swiftc'} ended with status ${built.status}`
+      if (built.stderr === '') note(`${what}${built.status === 127 ? ': there is no such program' : ''}\n`)
+      return { kind: 'failed' }
+    }
     // The old digest goes first: no reader finds a digest beside a program it does not describe. One that stays is older
     // than the program, and its end is said below
     works(() => remove(sources))
     try {
       renameSync(part, program)
     } catch (error) {
-      note(`${errorCode(error) ?? String(error)}: ${program} could not be put in place\n`)
+      note(`${reasonOf(error)}: ${program} could not be put in place\n`)
       return { kind: 'failed' }
     }
   } finally {

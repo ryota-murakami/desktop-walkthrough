@@ -7,7 +7,17 @@ import { expect, test } from 'vitest'
 
 import { twoPageRecord } from '../testing/panel.ts'
 import { eventually, type Scratch } from '../testing/scratch.ts'
-import { makeHandoutScratch, placeRenderer, PUBLISHED, seenInput, whileBuilding } from './testing.ts'
+import { Exit } from '../exit.ts'
+import { handout } from './command.ts'
+import {
+  dwAfter,
+  makeHandoutScratch,
+  placeRenderer,
+  PUBLISHED,
+  seenInput,
+  STAND_IN_LIBRARIES,
+  whileBuilding,
+} from './testing.ts'
 
 /** A file that begins as every Handout does. */
 const aHandout = (body = ''): string =>
@@ -234,4 +244,47 @@ test('input.json carries targetSnapshot from export start (pre-edit digest) and 
   })
   expect(log).not.toBe(scratch.at('handout.log'))
   expect(readFileSync(file, 'utf8')).toBe(aHandout('edited while dw builds'))
+})
+
+// Value: protects=the path that dw says and notes is the one the caller knows, and leads to the file
+//   fails_when=the links on the way are resolved, or a folder that is gone counts as /: dw starts Node there
+test("a relative --out is said and noted under the caller's own name for the folder, links left in it, and refused from a folder that is gone", async () => {
+  // Arrange
+  const scratch = makeHandoutScratch()
+  twoPageRecord(scratch, 'relative')
+  const { link } = folderAndLink(scratch)
+  const gone = path.join(scratch.folder, 'gone')
+  placeRenderer(scratch, PUBLISHED)
+  // Act
+  const args = ['handout', 'relative', '--out', 'shared.html']
+  const inLink = await scratch.start(args, { cwd: link, env: { PWD: link } }).done
+  const journal = scratch.journal('relative')
+  const fromGone = dwAfter(scratch, `mkdir '${gone}' && cd '${gone}' && rmdir '${gone}'`, args)
+  // Assert
+  expect(inLink.status).toBe(0)
+  expect(inLink.stdout).toContain(`handout: written ${link}/shared.html (`)
+  expect(journal).toContain(`📤 Handout → ${link}/shared.html\n`)
+  expect(fromGone.status).toBe(1)
+  expect(fromGone.stdout).toContain(
+    `HANDOUT_OUT_EXISTS the folder of ${gone}/shared.html does not exist: create it, or choose another --out\n`,
+  )
+})
+
+// Value: protects=nothing is written into / for a caller whose folder has no name any more: a shell that began in a folder
+//   that was gone; fails_when=no name counts as the name of /; seam=the environment as src/cli.ts gives it then
+test('a relative --out from a folder that has no name is refused, not taken from /', async () => {
+  // Arrange
+  const scratch = makeHandoutScratch()
+  twoPageRecord(scratch, 'nameless')
+  scratch.env['PWD'] = ''
+  const { dw, printed } = scratch.call()
+  // Act
+  const status = await handout(dw, ['nameless', '--out', 'shared.html'], STAND_IN_LIBRARIES).catch(
+    (error: unknown) => (error instanceof Exit ? error.status : error),
+  )
+  // Assert
+  expect(status).toBe(1)
+  expect(printed()).toBe(
+    'handout: HANDOUT_OUT_EXISTS the folder dw was called in is gone, so shared.html names no file: give --out a path from /\n',
+  )
 })

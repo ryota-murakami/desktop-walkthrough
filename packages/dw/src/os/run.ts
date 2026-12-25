@@ -42,6 +42,11 @@ export interface RunOptions {
    * whether `dw` is there and then stops in good order, as the Handout's renderer.
    */
   goesOn?: boolean
+  /**
+   * Told all of the standard output so far, whenever more comes: also after a signal to `dw`, when `run` gives nothing any
+   * more. For a program that has said all and lives on for a while, as the Handout's renderer.
+   */
+  onStdout?: (soFar: string) => void
 }
 
 /** What a program left. */
@@ -102,7 +107,10 @@ export function run(
     const found = new Set<number>(child.pid === undefined ? [] : [child.pid])
     let ended: RunResult['ended']
     let kill: NodeJS.Timeout | undefined
-    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout.push(chunk)
+      options.onStdout?.(Buffer.concat(stdout).toString('utf8'))
+    })
     child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
     // A program that ends before it has read its input is no error of dw's
     child.stdin?.on('error', () => {})
