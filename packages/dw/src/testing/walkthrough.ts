@@ -19,8 +19,8 @@ export function readyToStart(scratch: Scratch, options: { windows?: string; hud?
   scratch.write('bridge/state.json', `{"sessionId":"${SESSION}","rules":true}`)
   scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
   scratch.program('claude', 'echo "[]"')
-  scratch.program('osascript', 'exit 1')
-  scratch.program('defaults', 'exit 1')
+  // No library is downloaded, and nothing of this Mac's is read
+  for (const program of ['curl', 'osascript', 'defaults']) scratch.program(program, 'exit 1')
   scratch.program(
     'agent-desktop',
     `case "$1 $2" in
