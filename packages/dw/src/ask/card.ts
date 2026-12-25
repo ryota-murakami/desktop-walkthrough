@@ -15,7 +15,8 @@ export interface TwoAnswers {
  * Shows a Prompt card, waits for its answer and gives the exit status of the command that asked: `cmd_ask` of scripts/dw
  * with `--ok` and `--no`.
  *
- * With `dw.call.actContext` set it is the card of a demonstration: its request goes with the waiter. Called by dw act.
+ * With `dw.call.actContext` set it is the card of a demonstration: its request goes with the waiter. Called by `act`, which
+ * joins `COMMANDS` and the list in scripts/dw once this shows a card.
  */
 export function openCard(_dw: Dw, _card: TwoAnswers): Promise<number> {
   throw new Error('comes with the card lane')
