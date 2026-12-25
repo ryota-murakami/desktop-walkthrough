@@ -1,18 +1,20 @@
-import path from 'node:path'
-
 import type { Dw } from '../dw.ts'
 import { Exit } from '../exit.ts'
 import { fileSize, isFile } from '../os/files.ts'
-import { objectOf, readObject, textOf } from '../os/json.ts'
+import { sessionRecords } from './state.ts'
 
-/** What dw pause was asked. */
-export interface PauseArguments {
-  /** The Debug session that runs on first */
-  session: string
+/** The place that a prepared explanation was written for. */
+export interface ExpectedPlace {
   /** `<file>:<line>` as it was given with --at */
   at: string
   /** The same with the file's full path; undefined when its project is not known: it is then compared as reported */
   atFull: string | undefined
+}
+
+/** What dw pause was asked. */
+export interface PauseArguments extends ExpectedPlace {
+  /** The Debug session that runs on first */
+  session: string
   title: string
   /** The file that says what the line does */
   meaning: string
@@ -48,8 +50,9 @@ export function pauseArguments(dw: Dw, args: readonly string[]): PauseArguments 
     const word = rest[at]!
     if (word === '--first' || word === '--no-page') flags.add(word)
     else if (word === '--at' || word === '--title' || word === '--meaning') {
-      if (at + 1 >= rest.length)
+      if (at + 1 >= rest.length) {
         throw new Exit(2, `dw pause: ${word} needs a value. Fix: supply it before continuing.`)
+      }
       values[word] = rest[++at]!
     } else throw new Exit(2, `dw pause: unexpected argument ${word}. Fix: run dw for usage.`)
   }
@@ -75,10 +78,12 @@ export function pauseArguments(dw: Dw, args: readonly string[]): PauseArguments 
 function fullPlace(dw: Dw, at: string): string | undefined {
   if (at.startsWith('/')) return at
   const file = at.slice(0, at.lastIndexOf(':'))
+  // One project once, whichever of its sessions names it. A record without a debugger session watches nothing: dw debug wait
+  // passes over it too
   const holders = new Map<string, string>()
-  for (const [session, project] of watchedProjects(dw)) {
-    // One project once, whichever of its sessions names it
-    if (!holders.has(project) && isFile(`${project}/${file}`)) holders.set(project, session)
+  for (const [session, { project, isWatched }] of sessionRecords(dw)) {
+    if (isWatched && project !== '' && !holders.has(project) && isFile(`${project}/${file}`))
+      holders.set(project, session)
   }
   const [first] = holders.keys()
   if (first === undefined) return undefined
@@ -93,13 +98,26 @@ function fullPlace(dw: Dw, at: string): string | undefined {
 }
 
 /**
- * The project of each watched session, in the order they were attached. A record without a debugger session (an attach that
- * did not finish, an end that left something) watches nothing: dw debug wait passes over it too.
+ * Whether a session is paused where a prepared explanation was written for. Says it when not: the user may have resumed, or
+ * another breakpoint came first.
+ *
+ * A place that is known in full is compared in full: the files of two projects at one relative place are two (issue 172).
+ *
+ * @param place - As the IDE's side reports it: relative to the session's project, or in full for a file outside it.
+ * @param full - The same with the file's full path.
  */
-function watchedProjects(dw: Dw): [session: string, project: string][] {
-  const records = readObject(path.join(dw.paths.home, 'debug/sessions.json')) ?? {}
-  return Object.entries(records).flatMap(([session, value]) => {
-    const { sessionId, project } = objectOf(value) ?? {}
-    return (sessionId ?? null) !== null && textOf(project) !== '' ? [[session, textOf(project)]] : []
-  })
+export function isAtPlace(
+  dw: Dw,
+  session: string,
+  { place, full }: { place: string; full: string },
+  { at, atFull }: ExpectedPlace,
+): boolean {
+  if (atFull === undefined ? place === at : full === atFull) return true
+  // The two read the same when only their projects differ
+  const inFull = atFull !== undefined && place === at
+  const [paused, expected] = inFull ? [full, atFull] : [place, at]
+  dw.err(
+    `dw pause ${session}: paused at ${paused}, expected ${expected}; no Note shown.\nFix: write the Note for ${paused}, or dw pause ${session} --first --at … again.\n`,
+  )
+  return false
 }

@@ -49,10 +49,16 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/hooks/secrets.ts",
         "$TURBO_ROOT$/fixtures/debug/**",
+        "$TURBO_ROOT$/packages/dw/src/**",
+        "$TURBO_ROOT$/packages/dw/vite.config.ts",
         "$TURBO_ROOT$/scripts/dw",
         "$TURBO_ROOT$/scripts/tools",
         "$TURBO_ROOT$/scripts/test-tools"
       ]
+    },
+    "@dw/dw#typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/fixtures/debug/**"]
     },
     "@dw/dw#test": {
       "dependsOn": ["^build"],

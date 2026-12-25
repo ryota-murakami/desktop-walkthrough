@@ -1,4 +1,5 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { isUtf8 } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 
@@ -140,6 +141,7 @@ async function readSource(dw: Dw, source: string): Promise<Buffer> {
   else works(() => (bytes = readFileSync(source)))
   // One that cannot be read is no empty page
   if (bytes === undefined) return die(`${label} could not be read: nothing changed`)
+  if (!isUtf8(bytes)) die(`${label} is not UTF-8: nothing changed`)
   const { problems, failed } = filterMarkdown(bytes.toString('utf8'), 'hud')
   if (failed) {
     dw.err(problemLines(label, problems))
@@ -201,14 +203,19 @@ export async function publishPage(
   // A prepared step gives way here for the last time: nothing is written yet
   preparedStepGate(dw)
   const markdown = pageSource(dw, number)
-  if (!works(() => replaceFile(markdown, text, 0o600))) {
+  const written = works(() => {
+    // A dw explain --clear that had the lock before this one took the folder away
+    mkdirSync(path.dirname(markdown), { recursive: true })
+    replaceFile(markdown, text, 0o600)
+  })
+  if (!written) {
     die(`the page could not be written to ${markdown}: page ${number} stays as it was`)
   }
   const title = request.title ?? (firstHeading(text.toString('utf8'), 'hud') || `解説 ${number}`)
   markNarration(dw)
   // A Note belongs to what the page before was about. Every Note stays under a Stacked page: the reader comes back to
   // where they were
-  if (request.page === undefined && under === undefined) clearUnkeptNote(dw)
+  if (request.page === undefined && under === undefined) works(() => clearUnkeptNote(dw))
   // In place before the page is listed: the panel takes the page and steps behind the app in one moment
   if (request.back) works(() => writeFileSync(path.join(explain, 'visibility-request'), 'back'))
   // Before the page is listed too: the pairs of the page that had this number never answer for this one (issue 176)

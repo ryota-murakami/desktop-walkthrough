@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { filterMarkdown } from './filter.ts'
+import { filterMarkdown, firstHeading } from './filter.ts'
 
 // Value: protects=issue 113: dw handout hands the Handout's secret scan the text the Handout carries, line for line, and a
 //   value in a hud-only block is not in that text at all
@@ -140,4 +140,13 @@ test('keep-lines keeps the empty lines at the end of a page whose last line has 
   const { text } = filterMarkdown(page, 'handout', { keepLines: true })
   // Assert: one line for each of the page's four
   expect(text).toBe('a\n\n\n')
+})
+
+test('a heading is a line that begins with #, also when a line separator stands in the lines', () => {
+  // Arrange
+  const page = '前の行\u2028# 偽\n# 本当の\u2028題\n'
+  // Act
+  const heading = firstHeading(page, 'hud')
+  // Assert
+  expect(heading).toBe('本当の\u2028題')
 })

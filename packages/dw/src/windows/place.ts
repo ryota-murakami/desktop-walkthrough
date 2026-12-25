@@ -91,6 +91,13 @@ export function isMeasured(room: Room | undefined): room is Required<Room> {
   return room?.bottom !== undefined && room.width !== undefined && room.height !== undefined
 }
 
+/**
+ * An app did not take the frame that it was given.
+ *
+ * It ends the call like any Exit. dw debug layout catches it: its other windows are still placed.
+ */
+export class NotPlaced extends Exit {}
+
 /** How `placeWindow` judges and explains a frame. */
 export interface PlaceOptions {
   /** `layout` allows an app's own steps of size; `exact` holds the frame to 2 points (the Debug browser and its Note). */
@@ -102,7 +109,7 @@ export interface PlaceOptions {
 }
 
 /**
- * Moves a window to a frame and looks that it got there. Ends the command when it did not after three tries.
+ * Moves a window to a frame and looks that it got there. Ends the command (`NotPlaced`) when it did not after three tries.
  *
  * It is made smaller before it moves: AppKit can refuse to shrink a window once a move put its lower edge behind the Dock.
  * The user can turn Default Layout off between any two calls, which ends the command. Called by `fitWindow`, dw layout,
@@ -189,8 +196,8 @@ export async function placeWindow(
       Math.floor(seen.y) === y
     if (!grows && attempt < 3) await dw.sleep(300)
   }
-  if (!seen) die(`cannot read the frame of ${id}`)
-  throw new Exit(
+  if (!seen) throw new NotPlaced(1, `dw: cannot read the frame of ${id}`)
+  throw new NotPlaced(
     1,
     `${command}: ${id} is ${Math.floor(seen.width)}x${Math.floor(seen.height)} at ${Math.floor(seen.x)},${Math.floor(seen.y)}, not ${frame.width}x${frame.height} at ${frame.x},${y}: the app did not take that place and size${fitHint}`,
   )

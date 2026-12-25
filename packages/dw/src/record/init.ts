@@ -3,11 +3,11 @@ import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { dayOf, hourMinute } from '../os/clock.ts'
-import { isFile } from '../os/files.ts'
+import { isFile, writes } from '../os/files.ts'
 
 /**
  * Makes a folder a Record: its pages/, its journal, and a README that says what it holds and how to perform the
- * walkthrough again. What is there already stays.
+ * walkthrough again. What is there already stays. A journal or a README that cannot be written is said, and the pages go on.
  *
  * Called by dw go and dw start for the walkthrough they start, and by dw record for the name it gives.
  */
@@ -17,12 +17,12 @@ export function initRecord(dw: Dw, record: string): void {
   const began = `${dayOf(now)} ${hourMinute(now)}`
   mkdirSync(path.join(record, 'pages'), { recursive: true })
   const journal = path.join(record, 'journal.md')
-  if (!isFile(journal)) writeFileSync(journal, `# 記録：${name}\n\n開始 ${began}\n`)
+  if (!isFile(journal)) {
+    writes(journal, dw.err, () => writeFileSync(journal, `# 記録：${name}\n\n開始 ${began}\n`))
+  }
   const readme = path.join(record, 'README.md')
   if (isFile(readme)) return
-  writeFileSync(
-    readme,
-    `# ${name}
+  const text = `# ${name}
 
 desktop-walkthrough が記録したウォークスルーです（開始 ${began}）。
 
@@ -39,6 +39,6 @@ desktop-walkthrough が記録したウォークスルーです（開始 ${began}
 エージェントは journal.md の順に同じ操作を行い、pages/ のページを同じ順に表示します。
 
 <!-- ここから下に、このウォークスルーに固有の前提・準備・片付けをエージェントが書き足す -->
-`,
-  )
+`
+  writes(readme, dw.err, () => writeFileSync(readme, text))
 }
