@@ -270,9 +270,8 @@ test("dw note shows no Note whose file was removed while it waited for the Notes
   const file = scratch.writeAt(path.join(scratch.folder, 'gone-note.md'), '# 次\n\n本文\n')
   const release = scratch.hold('explain/.note-lock')
   const noting = scratch.start(['note', file, '--title', '題'])
-  // The narration's mark is the last thing before the wait for the lock
+  // dw note has looked at its source by the time it marks the narration, and the lock is still to come
   await eventually(() => existsSync(scratch.at('activity-narration')))
-  await new Promise((resolve) => setTimeout(resolve, 500))
   // Act
   rmSync(file)
   release()

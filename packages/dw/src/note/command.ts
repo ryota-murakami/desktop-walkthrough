@@ -105,7 +105,9 @@ async function clearNotes(dw: Dw, id: string): Promise<number> {
   try {
     if (id === '') {
       clearUnkeptNote(dw)
-      rmSync(path.join(dw.paths.explain, 'kept'), { recursive: true, force: true })
+      // The HUD can write the frame of a Note into the folder at this moment
+      const again = { maxRetries: 20, retryDelay: 5 }
+      rmSync(path.join(dw.paths.explain, 'kept'), { recursive: true, force: true, ...again })
       dw.out('note: cleared\n')
       return 0
     }

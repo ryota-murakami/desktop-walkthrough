@@ -12,8 +12,9 @@ export interface ShownNote {
   id: string
   frame: string
   step: number | undefined
-  /** The Markdown as it was shown, when its code links are to be read; '' when it could not be kept */
+  /** Where the Markdown is kept for the read of its code links, '' when it could not be; undefined for nothing to read */
   links: { file: string; generation: string } | undefined
+  /** The file whose lines dw marked */
   marked: string | undefined
 }
 

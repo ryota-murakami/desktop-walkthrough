@@ -4244,7 +4244,9 @@ async function clearNotes(dw, id) {
 			clearUnkeptNote(dw);
 			rmSync(path.join(dw.paths.explain, "kept"), {
 				recursive: true,
-				force: true
+				force: true,
+				maxRetries: 20,
+				retryDelay: 5
 			});
 			dw.out("note: cleared\n");
 			return 0;

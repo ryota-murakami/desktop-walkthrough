@@ -287,10 +287,12 @@ test('dw diff show keeps the demonstration it is part of, and needs none', async
   // Act
   const without = await showQuickly(scratch, 1)
   hud.approve()
-  const showing = scratch.start(['diff', 'show', '1', '--pace', '1'])
-  await eventually(() => countLine({ stdout: showing.output() } as Outcome))
-  // The wait for the files goes on: only it can renew the request now
+  const release = scratch.hold('.diff-lock')
+  const showing = scratch.start(['diff', 'show', '1', '--pace', '0.5'])
+  await eventually(() => showing.output().includes('explainer: page 2 shown'), 15_000)
+  // The page is on screen and the count waits for its lock: only the wait for the files can renew the request now
   scratch.age('bridge/demonstration', 25)
+  release()
   const { status } = await showing.done
   // Assert
   expect([without.status, status]).toEqual([0, 0])
@@ -300,7 +302,7 @@ test('dw diff show keeps the demonstration it is part of, and needs none', async
 /** Starts dw diff show and waits until its page is on screen and its files are counted. */
 async function countedPage(scratch: Scratch, n: number): Promise<ReturnType<Scratch['start']>> {
   const showing = scratch.start(['diff', 'show', String(n), '--pace', '30'])
-  await eventually(() => showing.output().includes('diff: action'))
+  await eventually(() => showing.output().includes('diff: action'), 15_000)
   return showing
 }
 
@@ -346,7 +348,7 @@ test('Stop while a short Diff page is made ends dw diff show too', async () => {
   const { scratch } = await pullRequestIsOpen()
   const release = scratch.hold('.diff-lock')
   const showing = scratch.start(['diff', 'show', '1', '--pace', '0.5'])
-  await eventually(() => showing.output().includes('explainer: page 1 shown'))
+  await eventually(() => showing.output().includes('explainer: page 1 shown'), 15_000)
   // Act
   scratch.write('bridge/stop', 'on\n')
   await new Promise((resolve) => setTimeout(resolve, 1200))

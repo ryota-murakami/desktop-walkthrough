@@ -1,5 +1,13 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 
 import { onTestFinished } from 'vitest'
@@ -95,14 +103,18 @@ export class StandInIde {
   }
 
   change(over: Partial<IdeState>): void {
-    writeFileSync(path.join(this.folder, 'state.json'), JSON.stringify({ ...this.state(), ...over }))
+    // By rename: a program of the IDE may read it at this moment
+    const file = path.join(this.folder, 'state.json')
+    writeFileSync(`${file}.test`, JSON.stringify({ ...this.state(), ...over }))
+    renameSync(`${file}.test`, file)
   }
 
   /** Every call of its programs so far: the program, then the arguments. */
   calls(): string[][] {
     const log = path.join(this.folder, 'calls.jsonl')
     if (!existsSync(log)) return []
-    const lines = readFileSync(log, 'utf8').trimEnd().split('\n')
+    // A line that is being written has no end yet
+    const lines = readFileSync(log, 'utf8').split('\n').slice(0, -1)
     return lines.map((line) => JSON.parse(line) as string[])
   }
 

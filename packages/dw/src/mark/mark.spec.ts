@@ -199,7 +199,9 @@ async function mcpServer(folder: string): Promise<{ url: string; calls: () => un
     { stdio: 'ignore' },
   )
   onTestFinished(() => void server.kill())
-  const port = await eventually(() => existsSync(at('port')) && readFileSync(at('port'), 'utf8').trim())
+  const port = await eventually(
+    () => (existsSync(at('port')) && readFileSync(at('port'), 'utf8').trim()) || false,
+  )
   const calls = (): unknown[] =>
     readFileSync(at('requests.jsonl'), 'utf8')
       .split('\n')
