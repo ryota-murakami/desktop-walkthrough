@@ -1,8 +1,9 @@
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 
 import { onTestFinished } from 'vitest'
 
-import { SESSION, type Outcome, type Scratch } from './scratch.ts'
+import { eventually, SESSION, type Outcome, type Scratch } from './scratch.ts'
 
 /**
  * Makes a scratch folder ready for the real dw start, dw go, dw resume and dw end: a Bridge of this session that answers
@@ -30,6 +31,18 @@ export function readyToStart(scratch: Scratch, options: { windows?: string; hud?
 esac`,
   )
   scratch.placeHud(options.hud)
+}
+
+/**
+ * A walkthrough of this session whose HUD is a process of its own, without the time that dw start takes.
+ *
+ * For tests in which dw ends the HUD. The process ends with the scratch folder.
+ */
+export async function hudBeside(scratch: Scratch): Promise<void> {
+  readyToStart(scratch)
+  scratch.own()
+  spawn(scratch.placeHud(), [scratch.state], { detached: true, stdio: 'ignore' }).unref()
+  await eventually(() => scratch.read('hud.alive') !== undefined)
 }
 
 /** Runs a dw that has to end with 0, for the arrangement of a test. */
@@ -65,4 +78,16 @@ export function approveOnHud(scratch: Scratch, turn = 'none'): void {
   show()
   const timer = setInterval(show, 100)
   onTestFinished(() => clearInterval(timer))
+}
+
+/**
+ * Puts BODY in the place of packages/debug: the arguments behind dw debug are in "$@". Every other program of Node runs.
+ *
+ * For tests that look at what dw does around the debugger. No IDE and no Chrome is reached.
+ */
+export function debuggerProgram(scratch: Scratch, body: string): void {
+  scratch.program(
+    'node',
+    `case "$1" in */debug.mjs) shift ;; *) exec '${process.execPath}' "$@" ;; esac\n${body}`,
+  )
 }
