@@ -18,8 +18,6 @@ function withoutHud(): Scratch {
 async function inDemonstration(): Promise<Scratch> {
   const scratch = makeScratch()
   await hudBeside(scratch)
-  // The turn of the agent goes with the file
-  rmSync(scratch.at('bridge/state.json'))
   approveOnHud(scratch)
   return scratch
 }

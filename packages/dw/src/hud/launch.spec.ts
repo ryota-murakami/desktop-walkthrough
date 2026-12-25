@@ -8,7 +8,7 @@ import { isAlive } from '../os/process.ts'
 import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
 import { readyToStart, succeeds } from '../testing/walkthrough.ts'
 import { layoutRoom } from '../windows/place.ts'
-import { launchHud } from './launch.ts'
+import { launchHud, type Launch } from './launch.ts'
 import { hudProgram } from './program.ts'
 
 const RELAUNCHED = 'dw: the HUD was not running: relaunched it\n'
@@ -317,7 +317,7 @@ test("dw start's HUD launch gives up at once on a HUD that ended at launch, with
 })
 
 /** launchHud with a clock that goes on by each pause alone, so that 10 s take no time. */
-async function launchOnAFastClock(scratch: Scratch): Promise<{ launch: string; pauses: number[] }> {
+async function launchOnAFastClock(scratch: Scratch): Promise<{ launch: Launch; pauses: number[] }> {
   let now = Date.now()
   const pauses: number[] = []
   const { dw } = scratch.call({
@@ -345,7 +345,7 @@ test('launch_hud returns 1 after 200 × 0.05 s (10 s) without a heartbeat, and c
     starting.dw('start', '--name', 'hanging'),
   ])
   // Assert
-  expect([launch, pauses.filter((ms) => ms === 50).length]).toEqual(['failed', 200])
+  expect([launch.kind, pauses.filter((ms) => ms === 50).length]).toEqual(['silent', 200])
   expect(output).toMatch(/^hud: +NOT started .*no heartbeat within 10 s/m)
 })
 
@@ -364,7 +364,7 @@ sleep 30`)
   // Act
   const { launch } = await launchOnAFastClock(scratch)
   // Assert
-  expect(launch).toBe('failed')
+  expect(launch.kind).toBe('silent')
   await eventually(() => !isAlive(scratch.read('starting')!))
   expect(isAlive(other)).toBe(true)
   expect(scratch.read('hud.pid')).toBe(pidFile === 'unrelated' ? String(other) : undefined)

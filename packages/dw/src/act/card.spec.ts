@@ -1,4 +1,4 @@
-import { readdirSync, rmSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 
 import { expect, test } from 'vitest'
 
@@ -24,10 +24,8 @@ const NOTHING = [undefined, undefined, undefined, undefined]
 /** A HUD that crashed: its program is there, and the walkthrough runs. */
 function crashed(): Scratch {
   const scratch = makeScratch()
-  readyToStart(scratch)
+  readyToStart(scratch, { bridge: 'none' })
   scratch.own()
-  // The turn of the agent goes with the file
-  rmSync(scratch.at('bridge/state.json'))
   return scratch
 }
 

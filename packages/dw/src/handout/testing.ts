@@ -16,6 +16,7 @@ import { onTestFinished } from 'vitest'
 
 import { LIBRARIES } from '../explain/vendor.ts'
 import { errorCode } from '../os/files.ts'
+import { libraryText, standInLibraries } from '../testing/libraries.ts'
 import { makeScratch, type Scratch } from '../testing/scratch.ts'
 import { rendererProgram } from './renderer.ts'
 
@@ -28,7 +29,7 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 
 /** The libraries that `dw` expects in a folder of `makeHandoutScratch`: short texts, for no test reaches the network. */
 export const STAND_IN_LIBRARIES = LIBRARIES.map(({ name, url }) => {
-  const text = `/* a stand-in for ${name} */\n`
+  const text = libraryText(name)
   return { name, url, text, sha256: sha256(text) }
 })
 
@@ -42,25 +43,12 @@ export interface SeenInput {
 }
 
 /**
- * A scratch folder in which `dw handout` comes as far as its renderer, which is a stand-in (`placeRenderer`).
- *
- * dw checks the digest of each library, and the real ones are on the network: this folder has a scripts/dw and a bundle of
- * its own, the same ones but for these digests.
+ * A scratch folder in which `dw handout` comes as far as its renderer, which is a stand-in (`placeRenderer`), with
+ * libraries of its own (`standInLibraries`).
  */
 export function makeHandoutScratch(): Scratch {
   const scratch = makeScratch()
-  const pinned = (file: string): string =>
-    LIBRARIES.reduce(
-      (text, library, at) => text.replaceAll(library.sha256, STAND_IN_LIBRARIES[at]!.sha256),
-      readFileSync(path.join(scratch.plugin, file), 'utf8'),
-    )
-  scratch.plugin = scratch.pluginWith({
-    'scripts/dw': pinned('scripts/dw'),
-    'scripts/tools': readFileSync(path.join(scratch.plugin, 'scripts/tools'), 'utf8'),
-    'packages/dw/dist/dw.mjs': pinned('packages/dw/dist/dw.mjs'),
-  })
-  chmodSync(path.join(scratch.plugin, 'scripts/dw'), 0o755)
-  for (const { name, text } of STAND_IN_LIBRARIES) scratch.write(`explain/vendor/${name}`, text)
+  standInLibraries(scratch)
   keepScratchFolders(scratch)
   placeRenderer(scratch)
   return scratch

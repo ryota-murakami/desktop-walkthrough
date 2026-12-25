@@ -163,9 +163,10 @@ export async function buildSwift(
     )
     note(built.stderr)
     if (built.status !== 0) return { kind: 'failed' }
-    // The old digest goes first: no reader finds a digest beside a program it does not describe
+    // The old digest goes first: no reader finds a digest beside a program it does not describe. One that stays is older
+    // than the program, and its end is said below
+    works(() => remove(sources))
     try {
-      remove(sources)
       renameSync(part, program)
     } catch (error) {
       note(`${errorCode(error) ?? String(error)}: ${program} could not be put in place\n`)

@@ -8,11 +8,17 @@ import { diff } from './diff/command.ts'
 import type { Dw } from './dw.ts'
 import type { DemonstrationNeed } from './session/demonstration.ts'
 import type { Access } from './session/owner.ts'
+import { doctor } from './doctor/command.ts'
 import { ensureHud } from './hud/launch.ts'
 import { die } from './exit.ts'
 import { effort } from './session/effort.ts'
 import { explain } from './explain/command.ts'
 import { gate } from './session/gate.ts'
+import { build } from './lifecycle/build.ts'
+import { clear, clearNeeds, end, endNeeds } from './lifecycle/end.ts'
+import { go } from './lifecycle/go.ts'
+import { resume } from './lifecycle/resume.ts'
+import { start } from './lifecycle/start.ts'
 import { handout } from './handout/command.ts'
 import { keycast, markAction } from './narration/status.ts'
 import { code } from './mark/command.ts'
@@ -44,6 +50,7 @@ export interface Command {
 }
 
 const reads = (): Access => 'reads'
+const endsWalkthrough = (): Access => 'ends'
 const acts = (): DemonstrationNeed => 'acts'
 const ends = (): DemonstrationNeed => 'ends'
 
@@ -52,6 +59,8 @@ export const COMMANDS: Record<string, Command> = {
   // It ends the demonstration before itself, once it has looked that the screen can come
   act: { run: act },
   ad: { run: ad, demonstration: adDemonstration },
+  build: { run: build },
+  clear: { run: clear, access: endsWalkthrough, demonstration: clearNeeds },
   // A wait for the user hands the Mac back
   ask: { run: ask, demonstration: ends },
   'click-xy': { run: clickXy, demonstration: acts },
@@ -65,13 +74,16 @@ export const COMMANDS: Record<string, Command> = {
     demonstration: (dw, [verb]) =>
       verb === 'show' && isFile(path.join(dw.paths.bridge, 'demonstration')) ? 'acts' : 'none',
   },
+  doctor: { run: doctor, access: reads },
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
+  end: { run: end, access: endsWalkthrough, demonstration: endNeeds },
   'focus-chat': { run: focusChat, demonstration: acts },
   front: { run: front, demonstration: acts },
   explain: {
     run: explain,
     access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
   },
+  go: { run: go },
   gate: { run: gateCommand, demonstration: ends },
   handout: { run: handout, access: reads },
   keycast: { run: keycastCommand },
@@ -86,10 +98,12 @@ export const COMMANDS: Record<string, Command> = {
   playground: { run: playground },
   record: { run: record, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   records: { run: records, access: reads },
+  resume: { run: resume },
   rules: { run: rules, access: reads },
   say: { run: say, demonstration: (_dw, args) => (args[0] === '--near' ? 'acts' : 'none') },
   shot: { run: shot, access: reads },
   stage: { run: stage, demonstration: acts },
+  start: { run: start },
   step: { run: step },
   term: { run: term, demonstration: termDemonstration },
   timing: { run: timing, access: reads },

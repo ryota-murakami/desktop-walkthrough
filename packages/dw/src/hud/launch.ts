@@ -27,11 +27,13 @@ import { buildHud, hudProgram, isBuiltFrom, runningHudDigest } from './program.t
 /** How a launch ended. */
 export type Launch =
   /** The HUD is up: this launch's, or one another command had started meanwhile */
-  | 'up'
-  /** The HUD ended at its start, or gave no sign of life within 10 s */
-  | 'failed'
+  | { kind: 'up' }
+  /** The HUD ended at its start */
+  | { kind: 'ended' }
+  /** It gave no sign of life within 10 s and was ended */
+  | { kind: 'silent'; pid: number }
   /** Its program could not be built, or another launch held the lock for 2 minutes */
-  | 'notBuilt'
+  | { kind: 'notBuilt' }
 
 /** How long a new HUD has for its first heartbeat. */
 const HEARTBEAT_MS = 10_000
@@ -51,12 +53,12 @@ export async function ensureHud(dw: Dw): Promise<boolean> {
     return true
   }
   return match(await launchHud(dw, 'join'))
-    .with('up', () => {
+    .with({ kind: 'up' }, () => {
       dw.err('dw: the HUD was not running: relaunched it\n')
       return true
     })
-    .with('failed', () => true)
-    .with('notBuilt', () => false)
+    .with({ kind: 'ended' }, { kind: 'silent' }, () => true)
+    .with({ kind: 'notBuilt' }, () => false)
     .exhaustive()
 }
 
@@ -98,16 +100,16 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
   const state = (name: string): string => path.join(home, name)
   mkdirSync(state('bin'), { recursive: true })
   const lock = await holdLock(dw, state('build.lock'), { wait: 120 })
-  if (!lock) return 'notBuilt'
+  if (!lock) return { kind: 'notBuilt' }
   try {
     if (hudAlive(dw)) {
-      if (why === 'join') return 'up'
+      if (why === 'join') return { kind: 'up' }
       await quitHud(dw)
     }
     await prepareAssets(dw)
     const known = hudProgram(dw)
     const program = known && isBuiltFrom(known.file, known.digest) ? known : await buildHud(dw)
-    if (!program) return 'notBuilt'
+    if (!program) return { kind: 'notBuilt' }
     // In use today, for `tidyHudPrograms`
     works(() => utimesSync(path.dirname(program.file), new Date(), new Date()))
     // '' when a source changed while it was built: no newer page reaches a HUD whose sources no digest names
@@ -119,13 +121,14 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
     works(() => remove(state('hud.alive'), state('place.json')))
     const hud = startHud(dw, program.file)
     if (!(await hasHeartbeat(dw, hud))) {
+      if (hud.pid === undefined || hud.exitCode !== null || hud.signalCode !== null) return { kind: 'ended' }
       // AppKit can hang before it writes hud.pid and open the HUD long after dw end. TERM can go unheard
-      if (hud.exitCode === null && hud.signalCode === null) hud.kill('SIGKILL')
-      return 'failed'
+      hud.kill('SIGKILL')
+      return { kind: 'silent', pid: hud.pid }
     }
     nameHudSources(dw, hud.pid!, digest)
     timingMark(dw, 'dw.hud')
-    return 'up'
+    return { kind: 'up' }
   } finally {
     lock.release()
   }

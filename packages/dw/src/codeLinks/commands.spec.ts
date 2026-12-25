@@ -5,7 +5,9 @@ import { beforeEach, expect, test } from 'vitest'
 
 import { committedBuilds } from '../../../checks/src/static/builds.ts'
 import { prepareAssets } from '../hud/assets.ts'
+import { timingLines } from '../session/timing.ts'
 import { eventually, type Outcome } from '../testing/scratch.ts'
+import { readyToStart } from '../testing/walkthrough.ts'
 import {
   copy,
   git,
@@ -109,6 +111,25 @@ test('dw explain keeps its exit status and prints the code report last on every 
   expect(stdout.endsWith(`\n${report}`)).toBe(true)
 }, 60_000)
 
+// Value: protects=issue 80: dw timing counts a command from its dw.in to its one dw.out, the code it reads included
+//   fails_when=the read of the code writes a dw.out as it ends: the rest of the command counts as other tools
+//   seam=git waits until the test has read the log; no_claim=what a read finds
+test("a code read inside a command leaves the command's dw.out to the command", async () => {
+  // Arrange
+  scratch.write('timing/walkthrough', '00000000')
+  scratch.git('touch "$DW_HOME/reads"; until [ -e "$DW_HOME/may-read" ]; do sleep 0.02; done')
+  const events = (): string[] =>
+    timingLines(scratch.at('timing')).flatMap(({ event }) => (/^dw\.(?:in|out)$/.test(event) ? [event] : []))
+  // Act
+  const explaining = scratch.start(['explain', scratch.text(linkPage(link())), '--back'], { cwd: app })
+  await eventually(() => scratch.read('reads') !== undefined)
+  const during = events()
+  scratch.write('may-read', '')
+  await explaining.done
+  // Assert
+  expect([during, events()]).toEqual([['dw.in'], ['dw.in', 'dw.out']])
+})
+
 /** The text of a page whose marker has no partner: it cannot be built. */
 const brokenPage = (): string => `# 三枚目\n\n<!-- hud-only -->\n[x](${world.base}/docs/my%20file.md#L1)\n`
 
@@ -126,11 +147,9 @@ function threePages(first: string, second: string): void {
   scratch.write('explain/pages/003.md', brokenPage())
 }
 
-/** The same pages as a Record that dw resume takes up, and what a start needs: a HUD, agent-desktop and the sounds. */
+/** The same pages as a Record that dw resume takes up, and what a start needs. */
 function recordToResume(first: string, second: string): void {
-  scratch.program('agent-desktop', `echo '{"ok":true,"data":{}}'`)
-  scratch.program('python3', 'mkdir -p "$3" && echo "{}" > "$3/sounds.json"')
-  scratch.placeHud()
+  readyToStart(scratch)
   scratch.onGithub('acme/lib', 'v2.0', world.files)
   const pages = path.join(scratch.records, 'code-resume/pages')
   scratch.writeAt(path.join(pages, '../journal.md'), '# 記録：code-resume\n')

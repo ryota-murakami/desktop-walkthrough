@@ -18,20 +18,19 @@ import { expect, onTestFinished, test } from 'vitest'
 
 import {
   drawPages,
-  go,
   isMarked,
   leaveMark,
   listedPages,
   makePageScratch,
   namesIn,
   pauseAt,
-  readyToStart,
   said,
   showThreePages,
   twoPageRecord,
   writeHtml,
 } from '../testing/panel.ts'
 import { eventually, SESSION, type Outcome, type Scratch } from '../testing/scratch.ts'
+import { go, readyToStart } from '../testing/walkthrough.ts'
 
 /*
  * The panel and the Records across the start and the end of a walkthrough: dw go, dw start and dw end as programs, with a
@@ -393,7 +392,7 @@ function endsWithPending(name = 'demo'): { scratch: Scratch; record: string } {
 
 /** What a shell and `dw` say of a journal that cannot take a line: each in its own words. */
 const withoutJournalReason = (text: string): string =>
-  text.replace(/^.*(?:Permission denied|the journal line was not written)$\n/gm, '')
+  text.replace(/^.*(?:Permission denied|journal\.md could not be written)$\n/gm, '')
 
 // Value: protects=issue 214: dw end saves the page an ended dw explain left into its Record, before the line of the end; when
 //   another dw holds the explainer's lock or the Record's, or the journal cannot take its line, the walkthrough ends all the

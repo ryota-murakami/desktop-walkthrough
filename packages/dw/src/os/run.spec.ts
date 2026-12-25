@@ -52,6 +52,30 @@ test.each([
   expect(await areGone(await pidsOf(scratch))).toBe(true)
 })
 
+// Value: protects=what a program started can put things in order at the TERM: the session of agent-desktop is a child's
+//   fails_when=the KILL comes as soon as the program itself has ended; no_claim=a child that needs more than the second
+test.each([
+  ['outside a step', {}],
+  ['in a prepared step', IN_A_STEP],
+])('a child of a program at its limit has time after TERM, %s', async (_where, env) => {
+  // Arrange: the program ends at once, and its child needs a moment
+  const scratch = makeScratch()
+  scratch.program(
+    'starts-a-child',
+    `( trap 'sleep 0.3; echo in order > "${scratch.folder}/child"; exit' TERM; touch "${scratch.folder}/ready"
+while :; do sleep 0.05; done ) &
+wait`,
+  )
+  const ready = (): boolean => existsSync(path.join(scratch.folder, 'ready'))
+  // Act
+  const { ended } = await scratch
+    .call()
+    .dw.run(path.join(scratch.bin, 'starts-a-child'), [], { stopWhen: ready, env })
+  // Assert
+  expect(ended).toBe('stopped')
+  expect(readFileSync(path.join(scratch.folder, 'child'), 'utf8')).toBe('in order\n')
+})
+
 // Value: protects=issue 193: in a prepared step a child that does not hear TERM goes with the limit too, though the program
 //   that started it has ended by then; fails_when=the processes are looked up anew at the KILL: launchd is the child's
 //   parent by then, and it runs on after the step

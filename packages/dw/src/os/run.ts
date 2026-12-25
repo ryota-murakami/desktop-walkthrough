@@ -33,6 +33,11 @@ export interface RunOptions {
    */
   finishes?: boolean
   /**
+   * Told the program's id right before the program is ended: at its limit, by `stopWhen`, or with `dw`. What it started
+   * still runs then. For a program whose leftovers are known by the ids of its processes, as a session of agent-desktop.
+   */
+  beforeEnd?: (pid: number) => void
+  /**
    * A signal to `dw` neither ends it nor is held up by it: `dw` goes, and the program goes on. For one that looks itself
    * whether `dw` is there and then stops in good order, as the Handout's renderer.
    */
@@ -107,9 +112,13 @@ export function run(
       withDescendants(found)
       signalAll(found, name)
     }
+    const announceEnd = (): void => {
+      if (child.pid !== undefined) options.beforeEnd?.(child.pid)
+    }
     const end = (why: NonNullable<RunResult['ended']>): void => {
       if (ended) return
       ended = why
+      announceEnd()
       signal('SIGTERM')
       kill = setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS)
     }
@@ -118,14 +127,19 @@ export function run(
       options.stopWhen === undefined
         ? undefined
         : setInterval(() => options.stopWhen?.() && end('stopped'), 50)
-    // The end of dw reaches no group but its own: it is passed on, and what does not end at the TERM gets the KILL
-    const passOn = async (): Promise<void> => {
-      signal('SIGTERM')
+    /** Gives the program and what it started until the KILL is due to end by themselves. What is left then gets it. */
+    const endRest = async (): Promise<void> => {
       const until = Date.now() + KILL_AFTER_MS
       while (Date.now() < until && (leads ? existsInGroup(child.pid) : [...found].some(isAlive))) {
         await new Promise((next) => setTimeout(next, 20))
       }
       signal('SIGKILL')
+    }
+    // The end of dw reaches no group but its own: it is passed on
+    const passOn = (): Promise<void> => {
+      if (!ended) announceEnd()
+      signal('SIGTERM')
+      return endRest()
     }
     const gone = new Promise<void>((resolveGone) => {
       child.on('error', () => resolveGone())
@@ -153,14 +167,17 @@ export function run(
       })
     }
     child.on('error', (error) => finish(errorCode(error) === 'ENOENT' ? 127 : 126))
+    let isRestEnding = false
     child.on('exit', (code, name) => {
-      // What it started may hold its pipes: once it was ended, its output is not waited for
-      if (ended) {
-        signal('SIGKILL')
-        finish(statusOf(code, name))
-      }
+      if (!ended) return
+      // What it started may hold its pipes: once it was ended, its output is not waited for, but its processes are. One
+      // that puts something in order at the TERM has the same second as the program
+      isRestEnding = true
+      void endRest().then(() => finish(statusOf(code, name)))
     })
-    child.on('close', (code, name) => finish(statusOf(code, name)))
+    child.on('close', (code, name) => {
+      if (!isRestEnding) finish(statusOf(code, name))
+    })
   })
 }
 

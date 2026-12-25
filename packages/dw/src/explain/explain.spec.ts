@@ -4,18 +4,9 @@ import path from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
 
-import {
-  drawPages,
-  go,
-  htmlData,
-  listedPages,
-  makePageScratch,
-  namesIn,
-  readyToStart,
-  report,
-  said,
-} from '../testing/panel.ts'
+import { drawPages, htmlData, listedPages, makePageScratch, namesIn, report, said } from '../testing/panel.ts'
 import { eventually, type Outcome, type Running, type Scratch } from '../testing/scratch.ts'
+import { go, readyToStart } from '../testing/walkthrough.ts'
 import { pagePlace } from './arguments.ts'
 import { buildPage } from './page.ts'
 import { readingBrief } from './reading.ts'
