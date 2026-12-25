@@ -4,8 +4,10 @@ import type { Access } from './session/owner.ts'
 import { ensureHud } from './hud/launch.ts'
 import { die } from './exit.ts'
 import { effort } from './session/effort.ts'
+import { explain } from './explain/command.ts'
 import { gate } from './session/gate.ts'
 import { keycast, markAction } from './narration/status.ts'
+import { record } from './record/command.ts'
 import { records } from './record/records.ts'
 import { rules } from './rules/command.ts'
 import { say } from './narration/say.ts'
@@ -26,8 +28,13 @@ const reads = (): Access => 'reads'
 /** Every command that runs in TypeScript, by the word the agent types. scripts/dw names the same ones in its list. */
 export const COMMANDS: Record<string, Command> = {
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
+  explain: {
+    run: explain,
+    access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
+  },
   gate: { run: gateCommand, demonstration: () => 'ends' },
   keycast: { run: keycastCommand },
+  record: { run: record, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   records: { run: records, access: reads },
   rules: { run: rules, access: reads },
   say: { run: say, demonstration: (_dw, args) => (args[0] === '--near' ? 'acts' : 'none') },

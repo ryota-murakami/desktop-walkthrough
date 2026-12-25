@@ -14,3 +14,22 @@ export function panelOf(dw: Dw): string {
   const files = [path.join(dw.paths.explain, '.walkthrough'), path.join(dw.paths.bridge, 'watch.gen')]
   return files.map((file) => `${firstLine(file)}|`).join('')
 }
+
+/** Whose panel this command began on: what the dispatcher read before any wait, else what is there now. */
+export function panelAtBegin(dw: Dw): string {
+  return dw.call.panelAtBegin || panelOf(dw)
+}
+
+/**
+ * Why a command that began on the panel BEGAN must not change the panel that is there; undefined when it may.
+ *
+ * It is another walkthrough's by then, or one whose Record is not named yet: a page of it would take a number of the
+ * other Record, or go into none, and a name would go to the other Record (issue 172). Called by dw explain, for a page
+ * and for --clear, and by dw record, under the explainer's lock.
+ */
+export function panelRefusal(dw: Dw, began: string): string | undefined {
+  const now = panelOf(dw)
+  if (now !== began) return "the panel's walkthrough ended, or another one started, while this command waited"
+  if (!now.includes(' starting|')) return undefined
+  return 'a walkthrough is starting (or its dw go was ended on the way: then run dw go again)'
+}

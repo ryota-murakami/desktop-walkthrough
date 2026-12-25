@@ -33,13 +33,20 @@ export function pageNumber(name: string): number | undefined {
   return number >= 1 ? number : undefined
 }
 
+/** Whether a number can be a page's: a whole one from 1, with nine digits at most. */
+export function isPageNumber(number: number): boolean {
+  return Number.isInteger(number) && number >= 1 && number <= 999_999_999
+}
+
 /**
  * The pages of a Record in reading order. Folders (pages/cleared-*) hold no pages.
  *
  * The one lister for resume, the handbook, records and handout. A page file with a line break in its name is said and
  * left out.
+ *
+ * @param options.quiet - Say nothing of such a file: for a caller that only looks.
  */
-export function recordPages(dw: Dw, record: string): RecordPage[] {
+export function recordPages(dw: Dw, record: string, options: { quiet?: boolean } = {}): RecordPage[] {
   const folder = path.join(record, 'pages')
   let names: string[] = []
   works(() => (names = readdirSync(folder)))
@@ -48,7 +55,7 @@ export function recordPages(dw: Dw, record: string): RecordPage[] {
     const file = path.join(folder, name)
     if (!/^[0-9][^]*-[^]*\.md$/.test(name) || !isFile(file)) continue
     if (name.includes('\n')) {
-      dw.err(`dw: a page file in ${folder} has a line break in its name: rename it\n`)
+      if (!options.quiet) dw.err(`dw: a page file in ${folder} has a line break in its name: rename it\n`)
       continue
     }
     const number = pageNumber(name)
@@ -66,10 +73,16 @@ export function journal(dw: Dw, line: string): void {
 /**
  * Writes one line into the journal of a Record: for a writer that goes by the Record it read once, whatever the pointer
  * to the walkthrough's Record says by then.
+ *
+ * False, with the reason said, when the journal is there and cannot take the line. A journal that is a link is said too,
+ * and is no failure: nothing can write that line until someone puts the file back.
  */
-export function journalTo(dw: Dw, record: string, line: string): void {
-  if (!journalWritable(dw, record)) return
-  works(() => appendFileSync(path.join(record, 'journal.md'), `- ${clockTime(dw.now())} ${line}\n`))
+export function journalTo(dw: Dw, record: string, line: string): boolean {
+  if (!journalWritable(dw, record)) return true
+  const file = path.join(record, 'journal.md')
+  if (works(() => appendFileSync(file, `- ${clockTime(dw.now())} ${line}\n`))) return true
+  dw.err(`dw: ${file} cannot be written (check its permissions): the journal line was not written\n`)
+  return false
 }
 
 /**
