@@ -49,7 +49,7 @@ async function explainWithGh(gh: string): Promise<{ entry: unknown; report: stri
   showsPages(scratch, scratch.hud())
   scratch.env['DW_TOOLS'] = scratch.writeAt(
     path.join(scratch.folder, 'tools'),
-    `GIT_BIN=${scratch.bin}/git\nGH_BIN=${gh}\n`,
+    `GIT_BIN=${scratch.bin}/git\nGH_BIN=${gh}\nNODE_BIN=${process.execPath}\n`,
   )
   const page = scratch.text(linkPage(`${LIB}/lib/Parser.php#L1-L2`))
   const { stdout } = await scratch.start(['explain', page], { cwd: world.empty }).done
