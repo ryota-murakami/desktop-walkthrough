@@ -905,3 +905,53 @@ test('a page whose only heading is hud-only is titled by its number in a Handout
   // Assert
   expect(title).toBe('解説 1')
 })
+
+test("a page with no heading is titled 解説 1 in the Handout, not by its file name's 解説-1", () => {
+  // Arrange
+  const page = { number: 1, file: '/demo/pages/01-解説-1.md', text: '本文だけ\n' }
+  // Act
+  const title = recordedTitle(page, parseSections('1\t\n'), 'handout')
+  // Assert
+  expect(title).toBe('解説 1')
+})
+
+test('a rewritten page whose earlier file cannot be removed leaves the record as it was, and says so', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  const record = twoPageRecord(scratch)
+  lockFile(path.join(record, 'pages/01-一枚目.md'))
+  // Act
+  const { status, stderr } = await savePageAgain(scratch, 1, '# 新しい題\n')
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain(
+    'dw: page 1: its earlier file 01-一枚目.md could not be replaced (check its permissions): the record was left as it was\n',
+  )
+  expect(namesIn(path.join(record, 'pages'))).toEqual(['01-一枚目.md', '02-二枚目.md', 'sections.tsv'])
+  expect(markdownOf(record, 'sections.tsv')).toBe('1\t\n2\t\n')
+})
+
+test('a rewritten page under a new title replaces its earlier file, nothing left aside', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  const record = twoPageRecord(scratch)
+  // Act
+  const { status } = await savePageAgain(scratch, 1, '# 新しい題\n')
+  // Assert
+  expect(status).toBe(0)
+  expect(namesIn(path.join(record, 'pages'))).toEqual(['01-新しい題.md', '02-二枚目.md', 'sections.tsv'])
+})
+
+// Why: the name a page is set aside under stays short
+test('an earlier file with a name near the length limit is replaced too', async () => {
+  // Arrange
+  const scratch = makePageScratch()
+  const record = twoPageRecord(scratch)
+  const pages = path.join(record, 'pages')
+  renameSync(path.join(pages, '01-一枚目.md'), path.join(pages, `01-${'a'.repeat(240)}.md`))
+  // Act
+  const { status } = await savePageAgain(scratch, 1, '# 新しい題\n')
+  // Assert
+  expect(status).toBe(0)
+  expect(namesIn(pages)).toEqual(['01-新しい題.md', '02-二枚目.md', 'sections.tsv'])
+})

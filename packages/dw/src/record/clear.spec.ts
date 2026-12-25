@@ -1,8 +1,17 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
 import path from 'node:path'
 
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 
 import {
   listedPages,
@@ -12,7 +21,7 @@ import {
   savePageAgain,
   twoPageRecord,
 } from '../testing/panel.ts'
-import { eventually } from '../testing/scratch.ts'
+import { eventually, type Scratch } from '../testing/scratch.ts'
 import { clearRecord } from './clear.ts'
 
 const archives = (pages: string): string[] => namesIn(pages).filter((name) => name.startsWith('cleared-'))
@@ -213,4 +222,187 @@ test('two clears within one second keep two archives: neither overwrites the oth
   expect(archives(pages)).toEqual(['cleared-20261128-010000', 'cleared-20261128-010000-1'])
   expect(textOf(pages, 'cleared-20261128-010000/01-a.md')).toBe('一回目\n')
   expect(textOf(pages, 'cleared-20261128-010000-1/01-a.md')).toBe('二回目\n')
+})
+
+/** A Record of two pages whose page 1 the panel shows. */
+async function shownAndRecorded(): Promise<{ scratch: Scratch; pages: string }> {
+  const scratch = makePageScratch()
+  const pages = path.join(twoPageRecord(scratch), 'pages')
+  await savePageAgain(scratch, 1, '# 一枚目\n\n表示中\n')
+  return { scratch, pages }
+}
+
+/** Takes the write permission of a folder away until the test ends. */
+function refuseWrites(folder: string): () => void {
+  const allow = (): void => chmodSync(folder, 0o755)
+  chmodSync(folder, 0o555)
+  onTestFinished(allow)
+  return allow
+}
+
+const unlockFile = (file: string): void => void execFileSync('/usr/bin/chflags', ['nouchg', file])
+
+test('a clear whose archive cannot be made keeps every page in the panel and in the record', async () => {
+  // Arrange
+  const { scratch, pages } = await shownAndRecorded()
+  refuseWrites(pages)
+  // Act
+  const { status, stderr } = await scratch.dw('explain', '--clear')
+  // Assert
+  expect([status, stderr]).toEqual([
+    1,
+    `dw: explain --clear: no archive folder could be made in ${pages}: nothing was removed\n` +
+      'dw: explain --clear: nothing was removed: the panel and the record keep every page\n',
+  ])
+  expect(listedPages(scratch)).toHaveLength(2)
+  expect(namesIn(scratch.at('explain/pages'))).toContain('001.md')
+  expect(namesIn(pages)).toEqual(['01-一枚目.md', '02-二枚目.md', 'sections.tsv'])
+})
+
+/** Clears the Record as an editor saves page 1, right before or after the copy of page COPIED into the archive. */
+async function clearedDuringSave(
+  when: 'before' | 'after',
+  copied: string,
+): Promise<{ cleared: string; pages: string; printed: string }> {
+  const scratch = makePageScratch()
+  const pages = path.join(twoPageRecord(scratch), 'pages')
+  const { dw, printed } = scratch.call()
+  const save = (): void => appendFileSync(path.join(pages, '01-一枚目.md'), '後から保存した行\n')
+  const run: typeof dw.run = async (program, args, options) => {
+    const isIt = program === '/bin/cp' && args.some((arg) => arg.includes(copied))
+    if (isIt && when === 'before') save()
+    const result = await dw.run(program, args, options)
+    if (isIt && when === 'after') save()
+    return result
+  }
+  const cleared = await clearRecord({ ...dw, run })
+  return { cleared, pages, printed: printed() }
+}
+
+// Why: the copy is not the page any more
+test('a page saved between its copy to the archive and the check of the copy stops the clear: nothing is removed', async () => {
+  // Act
+  const { cleared, pages, printed } = await clearedDuringSave('after', '01-一枚目.md')
+  // Assert
+  expect([cleared, printed]).toEqual([
+    'nothing',
+    'dw: explain --clear: page 1 could not be copied to the archive: nothing was removed\n',
+  ])
+  expect(namesIn(pages)).toEqual(['01-一枚目.md', '02-二枚目.md', 'sections.tsv'])
+  expect(textOf(pages, '01-一枚目.md')).toBe('# 一枚目\n\n本文 1\n後から保存した行\n')
+  expect(textOf(pages, 'sections.tsv')).toBe('1\t\n2\t\n')
+})
+
+// Why: no save is lost; seam=the save comes as page 2 is copied, once the copy of page 1 was found whole
+test('a page saved again while the clear archives it stays in pages/ with its row: the archive holds it as it was copied', async () => {
+  // Act
+  const { cleared, pages, printed } = await clearedDuringSave('before', '02-二枚目.md')
+  // Assert
+  const [archive = ''] = archives(pages)
+  expect(cleared).toBe('part')
+  expect(printed).toContain('page(s) 1 could not be removed from pages/, or were saved again meanwhile')
+  expect(namesIn(pages)).toEqual(['01-一枚目.md', archive, 'sections.tsv'])
+  expect(textOf(pages, '01-一枚目.md')).toBe('# 一枚目\n\n本文 1\n後から保存した行\n')
+  expect(textOf(pages, 'sections.tsv')).toBe('1\t\n')
+  expect(namesIn(path.join(pages, archive))).toEqual(['01-一枚目.md', '02-二枚目.md', 'sections.tsv'])
+  expect(textOf(pages, archive, '01-一枚目.md')).toBe('# 一枚目\n\n本文 1\n')
+})
+
+test("a clear that cannot empty the record's sections.tsv says so and keeps the panel; clearing again clears it", async () => {
+  // Arrange
+  const { scratch, pages } = await shownAndRecorded()
+  const sections = path.join(pages, 'sections.tsv')
+  lockFile(sections)
+  // Act
+  const first = await scratch.dw('explain', '--clear')
+  const kept = listedPages(scratch).length
+  unlockFile(sections)
+  // The archive's copy has the flag too
+  execFileSync('/usr/bin/chflags', ['-R', 'nouchg', pages])
+  const again = await scratch.dw('explain', '--clear')
+  // Assert
+  expect(first.status).toBe(1)
+  expect(first.stderr).toMatch(
+    /the pages are in pages\/cleared-[-0-9]*\/, but sections\.tsv could not be emptied \(check its permissions\)/,
+  )
+  expect(first.stderr).toContain('dw: explain --clear: only part of the record was cleared (see above)')
+  expect(kept).toBe(2)
+  expect([again.status, again.stdout]).toEqual([0, 'explainer: every page removed\n'])
+  expect(listedPages(scratch)).toEqual([])
+  expect(namesIn(pages)).not.toContain('01-一枚目.md')
+})
+
+test("a clear that cannot replace the panel's index puts the panel's pages back and says the panel keeps them", async () => {
+  // Arrange
+  const { scratch } = await shownAndRecorded()
+  lockFile(scratch.at('explain/index.json'))
+  // Act
+  const { status, stderr } = await scratch.dw('explain', '--clear')
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain(
+    `the panel's index (${scratch.at('explain/index.json')}) could not be replaced (check its permissions): the panel keeps every page`,
+  )
+  expect(listedPages(scratch)).toHaveLength(2)
+  expect(namesIn(scratch.at('explain/pages'))).toContain('001.md')
+  expect(namesIn(scratch.at('explain')).filter((name) => name.includes('.part'))).toEqual([])
+  expect(namesIn(scratch.at('explain/cleared'))).toEqual([])
+})
+
+test('a clear replaces a panel index that is only read-only: the panel lists no page afterwards', async () => {
+  // Arrange
+  const { scratch } = await shownAndRecorded()
+  chmodSync(scratch.at('explain/index.json'), 0o444)
+  // Act
+  const { status, stdout } = await scratch.dw('explain', '--clear')
+  // Assert
+  expect([status, stdout]).toEqual([0, 'explainer: every page removed\n'])
+  expect(listedPages(scratch)).toEqual([])
+  expect(existsSync(scratch.at('explain/pages'))).toBe(false)
+})
+
+test("a clear that cannot stage the panel's empty index removes nothing: the panel and the record keep the page", async () => {
+  // Arrange
+  const { scratch, pages } = await shownAndRecorded()
+  refuseWrites(scratch.at('explain'))
+  // Act
+  const { status, stderr } = await scratch.dw('explain', '--clear')
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain("nothing was removed: the panel's index could not be written")
+  expect(listedPages(scratch)).toHaveLength(2)
+  expect(namesIn(scratch.at('explain/pages'))).toContain('001.md')
+  expect(namesIn(pages)).toEqual(['01-一枚目.md', '02-二枚目.md', 'sections.tsv'])
+})
+
+test('a clear whose archive cannot hold every page removes nothing, in the record or the panel', async () => {
+  // Arrange
+  const { scratch, pages } = await shownAndRecorded()
+  chmodSync(path.join(pages, '02-二枚目.md'), 0o000)
+  // Act
+  const { status, stderr } = await scratch.dw('explain', '--clear')
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain(
+    'dw: explain --clear: page 2 could not be copied to the archive: nothing was removed\n',
+  )
+  expect(namesIn(pages)).toEqual(['01-一枚目.md', '02-二枚目.md', 'sections.tsv'])
+  expect(namesIn(scratch.at('explain/pages'))).toContain('001.md')
+})
+
+test('a page a clear cannot remove keeps its row in sections.tsv, the clear says only part was cleared, and the panel is left as it was', async () => {
+  // Arrange
+  const { scratch, pages } = await shownAndRecorded()
+  scratch.writeAt(path.join(pages, 'sections.tsv'), '1\t準備\n2\t確認\n')
+  lockFile(path.join(pages, '02-二枚目.md'))
+  // Act
+  const { status, stderr } = await scratch.dw('explain', '--clear')
+  // Assert
+  expect(status).toBe(1)
+  expect(stderr).toContain('page(s) 2 could not be removed from pages/')
+  expect(stderr).toContain('only part of the record was cleared')
+  expect(stderr).not.toContain('nothing was removed')
+  expect(namesIn(pages)).toEqual(['02-二枚目.md', ...archives(pages), 'sections.tsv'])
+  expect(textOf(pages, 'sections.tsv')).toBe('2\t確認\n')
+  expect(namesIn(scratch.at('explain/pages'))).toContain('001.md')
 })
