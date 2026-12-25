@@ -17,7 +17,6 @@ let scratch: Scratch
 let ide: StandIn
 let state: DebugState
 let bridge: string
-let onInitialize: (() => void) | undefined
 let onTool: ((name: string) => void) | undefined
 
 // Exercise the real dispatcher and bundles built from these sources, even when dist is being rebuilt.
@@ -61,13 +60,11 @@ beforeEach(async () => {
   fs.writeFileSync(path.join(bridge, 'owner'), 'owner')
   fs.writeFileSync(path.join(bridge, 'watch.gen'), 'walkthrough')
   fs.writeFileSync(path.join(bridge, 'state.json'), '{"sessionId":"owner","turnId":"turn","busy":true}')
-  onInitialize = undefined
   onTool = undefined
   ide = await startStandInIde({
     sceneFile: scratch.sceneFile,
     requestsFile: scratch.requestsFile,
     toolsFile: TOOLS_FILE,
-    onInitialize: () => onInitialize?.(),
     onTool: (name) => onTool?.(name),
   })
   approve('original')
