@@ -1,24 +1,26 @@
-/** The bytes a title may take in a file name: macOS allows 255, and a number and `.md` stand around it. */
-const LONGEST = 200
+/** The most bytes a title gives to a file name. APFS takes 255 characters, most other disks 255 bytes. */
+const SLUG_BYTES = 200
 
 /**
- * A title as a part of a file name: no backtick, slash, colon or control character, one `-` for blanks in a row, 200
- * bytes at most, cut between two characters.
+ * The part of a file name that comes from a title: no path separators, backticks or control characters, blanks as
+ * hyphens, never two in a row, and 200 bytes at most, cut at a character's end.
  *
- * Called where a page or a Note is kept in the Record.
+ * Why the cut: a page with a name past the disk's limit can never be written, so it would be missing from the Record and
+ * from every Handout for good. The whole title stays in sections.tsv and in the page's heading. Called by the save of a
+ * page and by dw note.
  */
 export function titleSlug(title: string): string {
   const slug = title
     .replaceAll('`', '')
     .replace(/[/:\t]/g, '-')
-    .replace(/[\p{Cc}]/gu, '')
+    .replace(/\p{Cc}/gu, '')
     .replace(/[ -]+/g, '-')
   let bytes = 0
   let cut = ''
-  for (const one of slug) {
-    bytes += Buffer.byteLength(one)
-    if (bytes > LONGEST) break
-    cut += one
+  for (const character of slug) {
+    bytes += Buffer.byteLength(character)
+    if (bytes > SLUG_BYTES) break
+    cut += character
   }
   return cut
 }

@@ -7,6 +7,7 @@ import type { Access } from './session/owner.ts'
 import { ensureHud } from './hud/launch.ts'
 import { die } from './exit.ts'
 import { effort } from './session/effort.ts'
+import { explain } from './explain/command.ts'
 import { gate } from './session/gate.ts'
 import { keycast, markAction } from './narration/status.ts'
 import { code } from './mark/command.ts'
@@ -14,6 +15,7 @@ import { note } from './note/command.ts'
 import { opensCode } from './note/options.ts'
 import { isFile } from './os/files.ts'
 import { playground } from './playground/command.ts'
+import { record } from './record/command.ts'
 import { records } from './record/records.ts'
 import { rules } from './rules/command.ts'
 import { say } from './narration/say.ts'
@@ -55,6 +57,10 @@ export const COMMANDS: Record<string, Command> = {
   effort: { run: effort, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   'focus-chat': { run: focusChat, demonstration: acts },
   front: { run: front, demonstration: acts },
+  explain: {
+    run: explain,
+    access: (args) => (args.length === 1 && args[0] === '--progress' ? 'reads' : 'changes'),
+  },
   gate: { run: gateCommand, demonstration: () => 'ends' },
   keycast: { run: keycastCommand },
   layout: { run: layout, demonstration: acts },
@@ -65,6 +71,7 @@ export const COMMANDS: Record<string, Command> = {
     demonstration: (_dw, args) => (opensCode(args) ? 'acts' : 'none'),
   },
   playground: { run: playground },
+  record: { run: record, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   records: { run: records, access: reads },
   rules: { run: rules, access: reads },
   say: { run: say, demonstration: (_dw, args) => (args[0] === '--near' ? 'acts' : 'none') },

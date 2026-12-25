@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { isFile, remove, works } from '../os/files.ts'
-import { readObject, textIn } from '../os/json.ts'
+import { readObject, textOf } from '../os/json.ts'
 
 /*
  * The files of the Notes. The Note without --keep has explain/note.json, note.html and note-shown.json. Each Note shown
@@ -54,10 +54,10 @@ export function noteEntry(file: string): NoteEntry | undefined {
   const note = readObject(file) ?? {}
   return {
     file,
-    id: textIn(note['id']),
-    title: textIn(note['title']),
+    id: textOf(note['id']),
+    title: textOf(note['title']),
     seq: typeof note['seq'] === 'number' ? note['seq'] : 0,
-    code: textIn(note['code']),
+    code: textOf(note['code']),
     namesPlace: (note['anchor'] ?? null) !== null || note['noAnchor'] === true,
   }
 }

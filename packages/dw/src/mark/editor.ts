@@ -1,5 +1,5 @@
 import type { Dw } from '../dw.ts'
-import { objectOf, textIn } from '../os/json.ts'
+import { objectOf, textOf } from '../os/json.ts'
 
 /** A text area of the IDE's window. */
 export interface TextArea {
@@ -51,7 +51,7 @@ export async function editorState(
   const { windows, areas } = state
   return {
     answered: state['answered'] === true,
-    focusedRole: textIn(state['focusedRole']),
+    focusedRole: textOf(state['focusedRole']),
     windowGone: typeof windows === 'number' && windows > 0 && !('window' in state),
     areas: Array.isArray(areas) ? areas.flatMap((area) => areaOf(area) ?? []) : [],
   }
@@ -62,7 +62,7 @@ function areaOf(value: unknown): TextArea | undefined {
   if (!area) return undefined
   const { text, line, bounds, focused } = area
   return {
-    text: textIn(text),
+    text: textOf(text),
     line: typeof line === 'number' ? line : undefined,
     bounds: Array.isArray(bounds) ? bounds.filter((one) => typeof one === 'number') : [],
     focused: focused === true,

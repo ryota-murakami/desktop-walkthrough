@@ -337,6 +337,7 @@ rm -f "$1/hud.pid"
     // A test may have locked a file as macOS does (chflags uchg): the folder could not go
     spawnSync('/usr/bin/chflags', ['-R', 'nouchg', this.folder], { stdio: 'ignore' })
     this.#endPlacedHuds()
+    // What a program of the test writes while its folder goes is removed at the next try
     rmSync(this.folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 }

@@ -10,7 +10,7 @@ import type { LinesToMark } from '../mark/prepare.ts'
 import { rangeText } from '../mark/text.ts'
 import { markAction } from '../narration/status.ts'
 import { isFile, remove, replaceFile, works } from '../os/files.ts'
-import { readInput } from '../os/input.ts'
+import { readStandardInput } from '../os/stdin.ts'
 import { readObject } from '../os/json.ts'
 import { preparedStepGate } from '../session/preparedStep.ts'
 import type { NoteFiles } from './files.ts'
@@ -108,7 +108,7 @@ export async function showNote(
 
 /** The bytes of the Note's text: standard input, a file, or the words themselves. Undefined when a file cannot be read. */
 async function noteText(source: string, wasFile: boolean): Promise<Buffer | undefined> {
-  if (source === '-') return readInput()
+  if (source === '-') return readStandardInput()
   if (!wasFile && !isFile(source)) return Buffer.from(`${source}\n`)
   let text: Buffer | undefined
   works(() => (text = readFileSync(source)))
