@@ -47,7 +47,7 @@ export function readTools(pluginFolder: string, env: Record<string, string | und
 
 /** One value as the two files write it: a path, one under `$HOME`, or a name to look up on `PATH`. */
 function pathOf(value: string, env: Record<string, string | undefined>): string {
-  const lookUp = /^\$\(type -P ([\w.-]+) \|\| true\)$/.exec(value)
+  const lookUp = /^\$\(type\s-P ([\w.-]+) \|\| true\)$/.exec(value)
   if (lookUp) return onPath(lookUp[1]!, env)
   return value.replace(/^"(.*)"$/, '$1').replace(/^\$HOME(?=\/)/, env['HOME'] || homedir())
 }
