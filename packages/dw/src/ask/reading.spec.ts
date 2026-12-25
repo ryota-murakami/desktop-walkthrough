@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 
 import { notesAreShown, plainNoteOf, showsNotes } from '../note/testing.ts'
-import { eventually, SESSION, type Outcome, type Scratch } from '../testing/scratch.ts'
+import { SESSION, type Outcome, type Scratch } from '../testing/scratch.ts'
 import { acknowledge, asking, type CardJson, cardOf, cardWalkthrough, press, send, YES } from './testing.ts'
 
 /** A wait that ends at once and leaves its card. */

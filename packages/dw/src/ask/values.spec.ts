@@ -54,7 +54,9 @@ test('a prepared page with more than 500 values is refused before its card, said
   // Arrange: the page drops the values of a block that stands after no code block, or that has a wrong link
   const full = [
     ...values('source: run', '1: a'),
-    ...['```ts', 'one row', '```'],
+    '```ts',
+    'one row',
+    '```',
     ...values('source: run', ...FIVE_HUNDRED),
   ]
   const tooMany = [...full, ...values('source: run', '1: a', '9: b'), ...values('source: run', '1: a')]

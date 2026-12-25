@@ -23,7 +23,7 @@ export const STEP_KILL_AFTER_MS = 100
  */
 export function watchStep([waiter = '', program = '', ...args]: readonly string[]): Promise<number> {
   process.on('SIGTERM', () => {})
-  // The wait went while Node loaded: launchd is the parent by then, and nothing would end the step
+  // The wait went while Node loaded, and launchd is the parent by then: the step does not start at all
   if (String(process.ppid) !== waiter) return Promise.resolve(SUPERSEDED)
   const socket = new Socket({ fd: WAITER_SOCKET, readable: true, writable: false })
   return new Promise((resolve) => {

@@ -18,7 +18,10 @@ import { answeredAlready, waitForAnswer } from './wait.ts'
 /** Seconds a wait lasts without --until-answered. */
 const LIMIT = { ask: 90, 'wait-user': 100 }
 
-const limitOf = (dw: Dw, kind: CardKind): number => Number(dw.env['DW_ASK_WAIT'] || LIMIT[kind])
+function limitOf(dw: Dw, kind: CardKind): number {
+  const asked = dw.env['DW_ASK_WAIT'] ?? ''
+  return /^[0-9]+$/.test(asked) ? Number(asked) : LIMIT[kind]
+}
 
 /**
  * `dw ask "<question>"`: an approval that the user gives with one click on the HUD, 続ける or キャンセル.

@@ -22,11 +22,24 @@ const wrongSource = (kind: string, why: string): string =>
 const NO_SOURCE = 'no source: neither its text, a file nor -'
 const GO_WITH_STEP = `--first, --replace, --place and --planned go with --step "<the step's name>"`
 
-const WRONG_PAGE = [
-  ...['# 合計', '', '```ts', 'const total = 1', 'const paid = 2', '```'],
-  ...['```values', 'source: run', '3: paid = 2', '```', '', '支払いの合計です。', ''],
-  ...['```values', 'source: run', '1: total = 1', '```', ''],
-].join('\n')
+const WRONG_PAGE = `# 合計
+
+\`\`\`ts
+const total = 1
+const paid = 2
+\`\`\`
+\`\`\`values
+source: run
+3: paid = 2
+\`\`\`
+
+支払いの合計です。
+
+\`\`\`values
+source: run
+1: total = 1
+\`\`\`
+`
 const WRONG_VALUES = `dw wait-user: the page of --then explain would show with 2 problem(s):
   - values: row 3 is past the block's 2 rows
   - values: no code block before it

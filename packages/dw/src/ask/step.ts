@@ -198,8 +198,9 @@ const looksLikeFile = (source: string): boolean =>
  * explain would refuse or that would show with a problem (issue 80).
  */
 function checkPage(dw: Dw, source: string, input: StepInput): void {
+  const file = source === '-' ? undefined : readText(source)
   // A page that comes through a pipe is not read here
-  const text = Buffer.isBuffer(input) ? input.toString('utf8') : readText(source)
+  const text = Buffer.isBuffer(input) ? input.toString('utf8') : file
   if (text === undefined) return
   const page = filterMarkdown(text, 'hud')
   if (page.failed) {

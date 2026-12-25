@@ -5,7 +5,7 @@ import type { Dw } from '../dw.ts'
 import { die, Exit } from '../exit.ts'
 import { clockTime } from '../os/clock.ts'
 import { partOf, remove, works, writes } from '../os/files.ts'
-import { holdLock } from '../os/lock.ts'
+import { holdLock, type Lock } from '../os/lock.ts'
 import { journal } from '../record/store.ts'
 import { withdrawDemonstrationCard } from '../session/demonstration.ts'
 import { anotherSessionRefused, ownerOfAnother } from '../session/owner.ts'
@@ -69,11 +69,10 @@ export interface WaitedCard {
 }
 
 /** Holds the lock of the Prompt card's files, or ends the command: a dw opens its card, its waiter and their marks at once. */
-async function holdCardFiles(dw: Dw): Promise<{ release: () => void }> {
-  return (
-    (await holdLock(dw, path.join(dw.paths.home, '.ask-lock'), { wait: LOCK_S })) ??
-    Promise.reject(new Exit(1))
-  )
+async function holdCardFiles(dw: Dw): Promise<Lock> {
+  const lock = await holdLock(dw, path.join(dw.paths.home, '.ask-lock'), { wait: LOCK_S })
+  if (!lock) throw new Exit(1)
+  return lock
 }
 
 /**
@@ -84,45 +83,22 @@ async function holdCardFiles(dw: Dw): Promise<{ release: () => void }> {
  * one its marks and its kept file (issue 185).
  */
 export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undefined): Promise<WaitedCard> {
-  const { home, bridge } = dw.paths
-  const isAct = dw.call.actContext !== ''
-  const id = `${isAct ? 'act-' : ''}${Math.floor(dw.now() / 1000)}-${process.pid}`
-  const file = path.join(home, 'ask.json')
-  const part = partOf(file)
-  const notWritten = `the question could not be written to ${home}`
-  // Written under a name of its own first: a press must never find half a card, nor an empty one
+  const { home } = dw.paths
+  const id = `${dw.call.actContext === '' ? '' : 'act-'}${Math.floor(dw.now() / 1000)}-${process.pid}`
+  const part = partOf(path.join(home, 'ask.json'))
   const drop = (): void => void works(() => remove(part))
   const forget = dw.onExit(drop)
-  if (!works(() => writeFileSync(part, askJson(id, card)))) die(`${notWritten}/ask.json`)
-  let waiter: string | undefined
+  let waiter: string
   try {
+    // Written under a name of its own first: a press must never find half a card, nor an empty one
+    if (!works(() => writeFileSync(part, askJson(id, card))))
+      die(`the question could not be written to ${home}/ask.json`)
     // One dw at a time: two that open a card at once would leave one card's answer with nobody waiting
     const lock = await holdCardFiles(dw)
     try {
       // Again under the lock: a dw go of another session that finished meanwhile opens its cards under it (issue 185)
       if (step) refuseStepOfAnother(dw)
-      const withdraw = (reason: string): never => {
-        if (isAct) withdrawDemonstrationCard(dw, id)
-        // Without a line of its own the one that is there is another dw's
-        if (waiter !== undefined) withdrawWaiter(dw)
-        return die(reason)
-      }
-      const pending = path.join(bridge, `demonstration-pending.${id}`)
-      if (isAct && !works(() => writeFileSync(pending, `${dw.call.actContext}/${id}\n`)))
-        die('cannot request a demonstration')
-      waiter = publishWaiter(dw, id) ?? withdraw(`${notWritten}/ask-waiter`)
-      if (keepSource(dw, { id, isNew: true }, step) === 'not kept')
-        withdraw(`the step's file could not be kept with its card in ${home}/ask-step-file`)
-      for (const mark of ['ask-playground', 'ask-playground-used']) works(() => remove(path.join(home, mark)))
-      works(() => remove(path.join(bridge, 'answered.json')))
-      const isOut = works(() => {
-        writeFileSync(path.join(bridge, 'status-card'), id)
-        renameSync(part, file)
-      })
-      if (!isOut) {
-        works(() => remove(path.join(bridge, 'status-card')))
-        withdraw(`the question could not be published to ${file}`)
-      }
+      waiter = publish(dw, id, part, step)
     } finally {
       lock.release()
     }
@@ -133,6 +109,38 @@ export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undef
   noteCard(dw, card)
   const { kind, ok, no, read } = card
   return { card: { id, kind, ok, no, read }, waiter }
+}
+
+/** Puts the written card PART, its waiter and what goes with them in place. Gives the waiter's line. Under the lock. */
+function publish(dw: Dw, id: string, part: string, step: PreparedStep | undefined): string {
+  const { home, bridge } = dw.paths
+  const isAct = dw.call.actContext !== ''
+  // The request of a demonstration goes out with its card, so that an end withdraws both
+  const pending = path.join(bridge, `demonstration-pending.${id}`)
+  if (isAct && !works(() => writeFileSync(pending, `${dw.call.actContext}/${id}\n`)))
+    die('cannot request a demonstration')
+  const waiter = publishWaiter(dw, id)
+  const giveUp = (reason: string): never => {
+    if (isAct) withdrawDemonstrationCard(dw, id)
+    // Without a line of its own the one that is there is another dw's
+    if (waiter !== undefined) withdrawWaiter(dw)
+    return die(reason)
+  }
+  if (waiter === undefined) return giveUp(`the question could not be written to ${home}/ask-waiter`)
+  if (keepSource(dw, { id, isNew: true }, step) === 'not kept')
+    giveUp(`the step's file could not be kept with its card in ${home}/ask-step-file`)
+  for (const mark of ['ask-playground', 'ask-playground-used']) works(() => remove(path.join(home, mark)))
+  works(() => remove(path.join(bridge, 'answered.json')))
+  const statusCard = path.join(bridge, 'status-card')
+  const isOut = works(() => {
+    writeFileSync(statusCard, id)
+    renameSync(part, path.join(home, 'ask.json'))
+  })
+  if (!isOut) {
+    works(() => remove(statusCard))
+    giveUp(`the question could not be published to ${home}/ask.json`)
+  }
+  return waiter
 }
 
 /** Writes the card into the narration's log and the Record's journal. */

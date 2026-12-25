@@ -63,13 +63,14 @@ test("a session that does not own the walkthrough changes nothing of it: its dem
   const meaning = scratch.writeAt(path.join(scratch.folder, 'meaning.md'), 'この行で注文を保存します。\n')
   const state = (): Record<string, string> =>
     scratch.stamps(
-      ...[
-        'bridge/owner',
-        'bridge/demonstration',
-        'bridge/caption.json',
-        'bridge/demonstration-pending.act-2',
-      ],
-      ...['ask.json', 'status.txt', 'timing/dw.tsv', 'owner.pid'],
+      'bridge/owner',
+      'bridge/demonstration',
+      'bridge/caption.json',
+      'bridge/demonstration-pending.act-2',
+      'ask.json',
+      'status.txt',
+      'timing/dw.tsv',
+      'owner.pid',
     )
   const before = state()
   const refused = [
@@ -182,17 +183,18 @@ async function takenFrom(from: { session?: string; owner: string; ownerPid?: str
 }
 
 const READS = [
-  ...[
-    'explain --progress',
-    'diff progress',
-    'debug status',
-    'effort',
-    'record',
-    'records',
-    'timing',
-    'handout',
-  ],
-  ...['rules', 'doctor', 'windows', 'shot w-1'],
+  'explain --progress',
+  'diff progress',
+  'debug status',
+  'effort',
+  'record',
+  'records',
+  'timing',
+  'handout',
+  'rules',
+  'doctor',
+  'windows',
+  'shot w-1',
 ]
 
 // Value: protects=issue 185: what another session may run is a list of what only reads: a command that is added later is

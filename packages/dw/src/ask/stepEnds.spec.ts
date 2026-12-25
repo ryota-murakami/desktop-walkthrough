@@ -151,7 +151,7 @@ const DEAF = `trap '' TERM
 echo "$$" > "$DW_HOME/step"
 while :; do /bin/sleep 0.05; done`
 
-/** Sets the clock of every program of the test back an hour from its second look on: Node's, and Perl's of the bash dw. */
+/** Sets the clock of every program of the test back an hour at each look: Node's, and at the second one Perl's of the bash dw. */
 function clockSetBack(scratch: Scratch): Record<string, string> {
   scratch.writeAt(
     path.join(scratch.folder, 'ClockBack.pm'),
@@ -166,7 +166,7 @@ sub import { no warnings 'redefine'; *main::time = sub { my $now = Time::HiRes::
     scratch,
     `const now = Date.now
 let looks = 0
-Date.now = () => now() - (looks++ > 0 ? 3_600_000 : 0)`,
+Date.now = () => now() - 3_600_000 * looks++`,
   )
   return { ...node, PERL5LIB: scratch.folder, PERL5OPT: '-MClockBack' }
 }
