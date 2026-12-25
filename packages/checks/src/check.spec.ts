@@ -402,6 +402,7 @@ test('scripts/check says why it leaves a step out, exits 3 with --strict when th
   expect(after['committed builds match their sources (packages/*/dist)']).toEqual([workspace])
   expect(after[handout]).toEqual([workspace])
   expect(after['plugin: a merge into main reaches the installed plugin']).toEqual([workspace])
+  expect(after['hooks tests: claude plugin test']).toEqual([workspace])
   expect(after['HUD Navigation']).toEqual(expect.arrayContaining([workspace, handout]))
 })
 

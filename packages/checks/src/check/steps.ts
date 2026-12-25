@@ -187,7 +187,8 @@ function pluginSteps(machine: Machine, workspace: readonly string[]): Step[] {
             ...program('plugin: claude plugin validate', 'claude', ['plugin', 'validate', '.']),
             print: /✘|[Ee]rror/,
           },
-          program('hooks tests: claude plugin test', 'claude', ['plugin', 'test', '.']),
+          // One of them holds the time that a long command takes to read: beside the tests of the workspace it was over
+          { ...program('hooks tests: claude plugin test', 'claude', ['plugin', 'test', '.']), after: workspace },
         ]
       : [leftOut('plugin validate and hooks tests', 'the claude CLI is not installed')]),
     // From a merge to what a session loads, in scratch folders (issue 223). It copies the plugin with its builds: a file
