@@ -152,6 +152,9 @@ enum InputHint: Equatable, CaseIterable {
         }
     }
 
+    /// The words for a box with room for more than {@link text}: every way to send what it holds.
+    var longText: String { self == .holdsText ? "⌘⏎ すぐ質問 · \(text)" : text }
+
     /// The words for a box too narrow for {@link text}: the three everyday hints keep the part after ` · `, and
     /// the hint of a Return that breaks the line loses how to send.
     var shortText: String {

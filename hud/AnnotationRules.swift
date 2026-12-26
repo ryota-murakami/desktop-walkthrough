@@ -280,12 +280,12 @@ enum AnnotationRule {
     }
 
     /// What of an Annotation's words can be shown while more may come: a Latin word that is not whole yet could still move to
-    /// the next line.
+    /// the next line. The first word of a line cannot: held back, an answer that begins with `retry` came a third of a second late.
     static func ready(_ words: [String], isWhole: Bool) -> [String] {
         guard !isWhole, let last = words.last else { return words }
         let held = last.reversed().prefix { $0.isASCII && $0 != " " }.count
         let rest = String(last.dropLast(held))
-        return words.dropLast() + (rest.isEmpty ? [] : [rest])
+        return words.dropLast() + [rest.isEmpty ? last : rest]
     }
 
     /// How many characters of each line are written when `count` of them all are. A line break takes no time.
@@ -303,6 +303,8 @@ enum AnnotationRule {
     static let mostOut = 3
     /// From the first trace of a dot that is born to the first character.
     static let birth = 0.32
+    /// From a dot that waits to the first character of words that begin where it stands.
+    static let unfolding = 0.05
     /// How long the dot stays behind the last character, and how long it then shrinks.
     static let dotRest = 1.0, dotShrink = 0.095
     /// How long the line to a target takes to be drawn.
@@ -316,7 +318,9 @@ enum AnnotationRule {
     static func travelTime(_ distance: CGFloat) -> Double { min(max(13 * Double(distance).squareRoot(), 160), 450) / 1000 }
 
     /// Seconds the dot takes for the same way: it is there first, as the words begin.
-    static func flightTime(_ distance: CGFloat) -> Double { min(travelTime(distance), 0.3) }
+    ///
+    /// @param isAwaited - The first words of a Side answer: the user has waited for them since Return.
+    static func flightTime(_ distance: CGFloat, isAwaited: Bool = false) -> Double { min(travelTime(distance), isAwaited ? 0.18 : 0.3) }
 
     /// Seconds a text is read, counted from its first character.
     static func readingTime(_ text: String) -> Double { 0.8 + Double(text.count) / 10 }

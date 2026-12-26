@@ -190,18 +190,72 @@ final class AnnotationView: NSView {
 }
 
 /// The dot that writes: it flies to where the next words begin and goes along behind the last character.
+///
+/// Its ring has the block's colour: unseen inside the block, it shows the dot over a page as dark as the dot itself.
 final class AnnotationDot: CALayer {
+    /// The ring's width, as thin as the Guide pointer's edge.
+    static let ring: CGFloat = 1.5
+    /// The dot itself. A border would let the dark ground through at its outer edge.
+    private let core = CALayer()
+
     /// @param centre - Where it is, in the stage's points.
     /// @param scale - 0 to 1 of its size.
     func place(_ centre: CGPoint, scale: CGFloat, opacity: Float, look: AnnotationLook) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let side = AnnotationLook.dot * look.zoom * scale
-        backgroundColor = look.ink.cgColor
-        cornerRadius = side / 2
-        frame = CGRect(x: centre.x - side / 2, y: centre.y - side / 2, width: side, height: side)
+        if core.superlayer == nil { addSublayer(core) }
+        let side = AnnotationLook.dot * look.zoom * scale, ring = Self.ring * look.zoom * scale, whole = side + ring * 2
+        backgroundColor = look.ground.cgColor
+        cornerRadius = whole / 2
+        frame = CGRect(x: centre.x - whole / 2, y: centre.y - whole / 2, width: whole, height: whole)
+        core.backgroundColor = look.ink.cgColor
+        core.cornerRadius = side / 2
+        core.frame = CGRect(x: ring, y: ring, width: side, height: side)
         self.opacity = opacity
         isHidden = side <= 0
         CATransaction.commit()
+    }
+}
+
+/// A few words beside the waiting dot about the answer itself: that it is looked up, takes time, was handed over or failed.
+final class AnnotationNote: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let bubble = NSView()
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    var text: String? { didSet { isHidden = text == nil } }
+
+    init() {
+        super.init(frame: .zero)
+        isHidden = true
+        wantsLayer = true
+        bubble.wantsLayer = true
+        addSubview(bubble)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Put it right of the dot, or left of it at the area's edge.
+    func place(beside dot: CGPoint, in area: CGRect, look: AnnotationLook) {
+        guard let text else { return }
+        if label.stringValue != text { label.stringValue = text }
+        label.font = .systemFont(ofSize: 14 * look.zoom)
+        label.textColor = look.ink
+        let words = label.intrinsicContentSize
+        let size = CGSize(width: ceil(words.width) + 22 * look.zoom, height: ceil(words.height) + 10 * look.zoom)
+        let gap = AnnotationLook.dot * look.zoom / 2 + 8
+        var origin = CGPoint(x: dot.x + gap, y: dot.y - size.height / 2)
+        if origin.x + size.width > area.maxX { origin.x = dot.x - gap - size.width }
+        origin.x = max(origin.x, area.minX)
+        origin.y = min(max(origin.y, area.minY), area.maxY - size.height)
+        frame = CGRect(origin: origin, size: size)
+        bubble.frame = bounds
+        bubble.layer?.backgroundColor = look.ground.cgColor
+        bubble.layer?.cornerRadius = size.height / 2
+        bubble.layer?.borderColor = look.edge.cgColor
+        bubble.layer?.borderWidth = 0.5
+        label.frame = CGRect(x: 11 * look.zoom, y: 5 * look.zoom, width: ceil(words.width), height: ceil(words.height))
     }
 }

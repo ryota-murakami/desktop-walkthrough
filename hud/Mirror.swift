@@ -283,7 +283,8 @@ extension HUD {
         inputBox.onSend = { [unowned self] text in self.submitPrompt(text) }
         // Esc in an empty box stops the running turn (or re-sends an unacknowledged stop): never clears a stop
         inputBox.onInterrupt = { [unowned self] in self.requestStop() }
-        inputBox.focusAnswers = { [unowned self] in self.focusAnswers() }
+        inputBox.onAskAside = { [unowned self] in self.askAside($0) }
+        inputBox.onFocusAnswers = { [unowned self] in self.focusAnswers() }
         inputBox.onRelease = { [unowned self] in self.returnMirrorFocus() }
         inputBox.onKeyboardChange = { [unowned self] hasKeyboard in
             // Read again each time the box takes the keyboard, also at a click: switching apps in between never

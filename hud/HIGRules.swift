@@ -94,6 +94,11 @@ enum TimingEvent: String {
     case cardPress = "card.press"
     /// A message left the Mirror's Input box or the message box.
     case mirrorSent = "mirror.sent"
+    /// A Side question was sent, a copy looks something up for it, and the first character of its answer is drawn (issue
+    /// 320). One question is under way at a time, so a line belongs to the last one sent.
+    case sideSent = "side.sent"
+    case sideLook = "side.look"
+    case sideText = "side.text"
 }
 
 /// What the HUD may say about an event of the timing log: a closed list, so that no text can be given.

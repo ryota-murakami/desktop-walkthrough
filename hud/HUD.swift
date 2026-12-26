@@ -781,6 +781,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let dimming = Dimming()
     /// Words beside what they are about, and the Guide pointer (issue 319).
     let annotations = AnnotationStage()
+    /// What the user asks beside the work, and the field they ask it in (issue 320).
+    let side = SideQuestions()
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
     let askGrip = AskGrip()
     let askGripMark = NSTextField(labelWithString: "⠿")
@@ -972,12 +974,16 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
                 self.toggleChord.setEnabled(false)
                 self.summonMirrorHotKey.setEnabled(false)
                 self.summonMirrorChord.setEnabled(false)
+                self.side.hotKey.setEnabled(false)
+                self.side.chord.setEnabled(false)
             } else {
                 self.applyToggleKey()
                 self.applySummonMirrorKey()
+                self.applyAskKey()
             }
         }
         startAnnotations()
+        startSideQuestions()
         settingsCard.attach(to: self)
         menuBarItem.attach(to: self)
         // Reduce transparency: follow it as it changes
@@ -1001,6 +1007,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.flushPendingGiveBack()
             self?.codePreviews.tick()
             self?.updateAnnotations()
+            self?.updateSideQuestion()
         }
         // While a slider is held AppKit runs the run loop in its event tracking mode, where the timers above stand still
         RunLoop.main.add(Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
@@ -1072,6 +1079,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             layoutBarForHeight()
         case "hud.toggleKey": applyToggleKey()
         case "mirror.summonKey": applySummonMirrorKey()
+        case "side.askKey": applyAskKey()
         case "reading.marks", "reading.dim": applyReadingOptions()
         case "keycast.show": if !settings.isOn(id) { keyCast.hide() }
         default: break
@@ -1150,7 +1158,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             effects.hide()
             keyCast.hide()
             // An Input box left focused would take the user's typing unseen
-            if mirrorIsKey() { returnMirrorFocus() }
+            // An open Question field too, and it holds the agent back. Opened from the Mirror, it gives the keyboard back to it
+            let wasAsking = side.field.isOpen
+            side.field.close(keepsText: true)
+            if mirrorIsKey() || wasAsking && NSApp.isActive { returnMirrorFocus() }
             // Clear typing flag synchronously before refresh() so mode updates cleanly while hidden
             updateTypingFlag()
             // Nothing looks at the bar's edges and the panels' borders now until the pointer moves: their resize cursor would stay

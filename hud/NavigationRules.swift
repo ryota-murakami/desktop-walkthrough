@@ -29,7 +29,7 @@ enum NavigationAnswer {
 /// Each case owns one table of the HUD manual.
 enum NavigationSurface: String, CaseIterable {
     case bar = "Status bar", explainer = "Explainer", note = "Note", card = "Prompt card"
-    case mirror = "Mirror", preview = "Code preview", keys = "Key display", annotation = "Annotation", menu = "Menu bar item"
+    case mirror = "Mirror", preview = "Code preview", keys = "Key display", annotation = "Annotation", question = "Question field", menu = "Menu bar item"
 }
 
 /// A pair of answers for one state. Slots in angle brackets stand for changing text.
@@ -249,6 +249,17 @@ enum NavigationRule {
                 .init("writing", .words("<words beside the target>"), .none("The words come at 73 characters a second")),
                 .init("written", .words("<words beside the target>"), .none("The next one follows after its reading time; a click in the target's app takes a read one away")),
                 .init("noPlace", .none("No free place beside the target"), .none("The agent is told and says it another way")),
+            ]
+        case .question:
+            // Its own words, so that the tables and the field never disagree
+            return [
+                .init("open", .words(QuestionFieldRule.placeholder), .words("⏎ で送信、esc で閉じる")),
+                .init("waits", .words(QuestionFieldRule.waitsForAct), .none("It takes the keyboard when the agent's act is over")),
+                .init("sent", .none("The dot stands where the field was"), .none("The answer is written there or beside what it is about")),
+                .init("slow", .words("時間がかかっています"), .none("The answer still comes")),
+                .init("looking", .words("確認中：<what is looked up>"), .none("The answer still comes, and the walkthrough goes on")),
+                .init("handed", .words("メインに渡しました"), .none("The main conversation answers it as a Prompt")),
+                .init("failed", .words(QuestionFieldRule.failure(status: nil, keys: "<shortcut>")), .words("<shortcut>")),
             ]
         case .menu:
             return [

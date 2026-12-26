@@ -176,8 +176,17 @@ private final class AnnotationPlayer {
     /// The ways of the pointer and of the dot: from where, since when, for how long.
     var pointerWay: (from: CGPoint, since: Double, takes: Double)?
     var dotWay: (from: CGPoint, since: Double, takes: Double)?
-    /// Where the dot waits while a name is looked for.
+    /// Where the dot waits while a name is looked for, or for the first word of a Side answer.
     var waitingDot: (at: CGPoint, since: Double)?
+    /// The dot tells that somebody is at work: it grows and shrinks once a second.
+    var isPulsing = false
+    /// The number of the copy that writes ({@link SideAnswer.attempt}).
+    var attempt = 0
+    /// Asked after Stop was pressed: that Stop does not end it.
+    var isUnderStop = false
+    /// A few words beside the dot about the answer itself, and since when they stand there.
+    let note = AnnotationNote()
+    var notedAt: Double?
     var pointerAt: CGPoint?
     var dotAt: CGPoint?
     var isEnded = false
@@ -269,10 +278,12 @@ final class AnnotationStage {
     func poll(isStopped: Bool, isHidden: Bool) {
         if isStopped || isHidden {
             let why = isStopped ? "stop" : "hidden"
-            for player in players { end(player, why: why) }
-            players.forEach { $0.out.forEach { $0.view.removeFromSuperview() } }
-            players.forEach(drop)
-            players = []
+            // Asked while Stop is on: the agent stands still, and the user may ask all the same
+            let over = players.filter { isHidden || !$0.isUnderStop }
+            for player in over { end(player, why: why) }
+            over.forEach { $0.out.forEach { $0.view.removeFromSuperview() } }
+            over.forEach(drop)
+            players.removeAll { player in over.contains { $0 === player } }
         }
         let stamp = mtime(annotateDir)
         if stamp != folderStamp {
@@ -325,25 +336,99 @@ final class AnnotationStage {
                              demonstration: request.demonstration, zoom: look.zoom))
     }
 
-    /// Begin a Side answer or give it what has come of it since.
+    // MARK: Side answers
+
+    /// While the user writes a question nothing leaves for their keys.
+    var isHeld: () -> Bool = { false }
+
+    /// The first character of a Side answer is drawn: the end of the wait that `dw timing` measures.
+    var onFirstWord: (String) -> Void = { _ in }
+
+    /// A Side question was sent: the dot waits for its answer.
     ///
+    /// @param point - Where, from the top left of the display.
+    /// @param underStop - Stop was on already: it does not end this answer.
+    func wait(id: String, at point: CGPoint, underStop: Bool) {
+        // What is out of the answer before goes when the first word of this one comes
+        for player in players where player.source == .answer { end(player, why: "replaced"); if player.out.isEmpty { leave(player) } }
+        let player = AnnotationPlayer(id: id, source: .answer, script: AnnotationScript(), isWhole: false, window: nil, shot: nil, demonstration: nil, zoom: look.zoom)
+        player.waitingDot = (point, 0)
+        player.isPulsing = true
+        player.isUnderStop = underStop
+        add(player)
+    }
+
+    /// Give a Side answer what has come of it.
+    ///
+    /// @param attempt - Another copy writes: what the one before wrote is no answer any more.
     /// @param text - All of it so far.
     /// @param isWhole - Nothing more comes.
-    func answer(id: String, text: String, isWhole: Bool, window: Int? = nil, shot: AnnotationShot? = nil) {
+    func answer(id: String, attempt: Int = 0, text: String, isWhole: Bool, window: Int? = nil, shot: AnnotationShot? = nil) {
         let script = AnnotationScript.parse(text, isWhole: isWhole)
-        if let player = players.first(where: { $0.source == .answer && $0.receipt.id == id }) {
-            guard !player.isEnded else { return }
+        let player = players.first { $0.source == .answer && $0.receipt.id == id && !$0.isEnded }
+        if let player, player.attempt == attempt || player.out.isEmpty {
+            if player.attempt != attempt { player.lookups = [:]; player.next = 0 }
+            player.attempt = attempt
             player.script = script
             player.isWhole = isWhole
-        } else {
-            for player in players where player.source == .answer { end(player, why: "replaced"); leave(player) }
-            add(AnnotationPlayer(id: id, source: .answer, script: script, isWhole: isWhole, window: window, shot: shot, demonstration: nil, zoom: look.zoom))
+            // A copy that wrote nothing at all
+            if isWhole, script.parts.isEmpty { leave(player) }
+            run()
+            return
         }
+        for other in players where other.source == .answer { end(other, why: "replaced"); leave(other) }
+        let next = AnnotationPlayer(id: id, source: .answer, script: script, isWhole: isWhole, window: window, shot: shot, demonstration: nil, zoom: look.zoom)
+        next.attempt = attempt
+        if let player {
+            next.isUnderStop = player.isUnderStop
+            next.waitingDot = player.dotAt.map { ($0, 0) }
+            next.isPulsing = true
+        }
+        add(next)
+    }
+
+    /// Say something about an answer that has no word yet, beside its dot; nil for nothing.
+    func note(_ id: String, _ text: String?) {
+        guard let player = players.first(where: { $0.source == .answer && $0.receipt.id == id }), player.waitingDot != nil, player.note.text != text else { return }
+        player.note.text = text
+        player.notedAt = text == nil ? nil : player.clock
+        run()
+    }
+
+    /// Say that no answer comes, also where half of one stands: its words leave, so that nobody takes them for the whole.
+    ///
+    /// @param point - Where the note stands when the dot is nowhere.
+    func fail(_ id: String, _ text: String, at point: CGPoint) {
+        guard let player = players.first(where: { $0.source == .answer && $0.receipt.id == id && !$0.isEnded }) else { return }
+        if player.waitingDot == nil {
+            player.waitingDot = (player.dotAt ?? point, player.clock)
+            player.isPulsing = false
+            for shown in player.out where shown.leavingSince == nil { shown.leavingSince = annotationClock() }
+        }
+        // Also while its first target is still looked for: half an answer must not come after the note
+        player.script = AnnotationScript()
+        (player.next, player.lookups, player.dotWay) = (0, [:], nil)
+        note(id, text)
+    }
+
+    /// Whether an answer is still on its way or on the screen.
+    func isWaiting(for id: String) -> Bool { players.contains { $0.source == .answer && $0.receipt.id == id && !$0.isEnded } }
+
+    /// Take an answer away.
+    func dismiss(_ id: String) {
+        for player in players where player.source == .answer && player.receipt.id == id { end(player, why: "cancelled"); leave(player) }
+        run()
+    }
+
+    /// While a copy looks something up, a script goes on once the user has read that it does.
+    private func letsOthersGo(_ player: AnnotationPlayer) -> Bool {
+        player.out.isEmpty && player.script.parts.isEmpty && player.notedAt.map { player.clock - $0 > 1.5 } == true
     }
 
     private func add(_ player: AnnotationPlayer) {
         players.append(player)
         root.addSubview(player.pointer)
+        root.addSubview(player.note)
         root.layer?.addSublayer(player.dot)
         player.dot.zPosition = 10
         write(player.receipt)
@@ -364,6 +449,7 @@ final class AnnotationStage {
         guard !player.isEnded else { return }
         player.isEnded = true
         player.waitingDot = nil
+        player.note.text = nil
         guard player.receipt.state != "done" else { return }
         player.receipt.state = "ended"
         player.receipt.why = why
@@ -380,9 +466,12 @@ final class AnnotationStage {
     private func drop(_ player: AnnotationPlayer) {
         player.pointer.removeFromSuperview()
         player.dot.removeFromSuperlayer()
+        player.note.removeFromSuperview()
     }
 
     private func write(_ receipt: AnnotateReceipt) {
+        // Nobody waits for a Side answer's: the HUD itself asked for it
+        guard !players.contains(where: { $0.source == .answer && $0.receipt.id == receipt.id }) else { return }
         guard let data = try? JSONEncoder().encode(receipt) else { return }
         try? FileManager.default.createDirectory(atPath: annotateShownDir, withIntermediateDirectories: true)
         try? data.write(to: URL(fileURLWithPath: "\(annotateShownDir)/\(receipt.id).json"), options: .atomic)
@@ -428,7 +517,7 @@ final class AnnotationStage {
         // It goes along to the Space in sight: whether an Annotation is seen there is decided by its target's window
         if !panel.isVisible || (!panel.isOnActiveSpace && players.contains { $0.out.contains { $0.hiddenSince == nil } }) { showPanel() }
         // A Side answer has the word until it was read
-        let isHeld = players.contains { $0.source == .answer && !$0.isEnded && !$0.isRead }
+        let isHeld = players.contains { $0.source == .answer && !$0.isEnded && !$0.isRead && !letsOthersGo($0) }
         for player in players {
             let waits = player.source == .script && isHeld
             if !waits { player.clock += passed }
@@ -483,7 +572,8 @@ final class AnnotationStage {
             }
         case .missing(let why, let near):
             guard isFree else { return }
-            miss(player, why.rawValue, near)
+            // The words of an answer are read also when nobody can say where their place is
+            if player.source == .answer { player.lookups[player.next] = .found(.none, nil) } else { miss(player, why.rawValue, near) }
         case .found(let hold, let target):
             guard isFree else { return }
             begin(player, hold, target, now)
@@ -613,11 +703,13 @@ final class AnnotationStage {
         var target: CGRect?
         switch result {
         case .at(let place): target = place.isNull ? nil : place
+        case _ where !result.isInSight && player.source == .answer: return start(player, index, part, .none, .at(.null))
         case .outOfView: miss(player, "outOfView", []); return
         case .covered: miss(player, "covered", []); return
         case .gone: miss(player, "notFound", []); return
         }
         let area = area()
+        if case .app = hold, let target, player.source == .answer, isUnderHUD(target) || !area.intersects(target) { return start(player, index, part, .none, .at(.null)) }
         // Words about a thing in an app say nothing about what the HUD shows over it. A rectangle may well mean the HUD
         if case .app = hold, let target, isUnderHUD(target) { miss(player, "covered", []); return }
         if let target, !area.intersects(target) { miss(player, "outOfView", []); return }
@@ -630,15 +722,17 @@ final class AnnotationStage {
             around = thing.around.map { $0.offsetBy(dx: target.minX - thing.frame.minX, dy: target.minY - thing.frame.minY) }
         }
         let isPartWhole = player.isWhole || index < player.script.parts.count - 1
-        guard let (place, columns, inTheWay) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around) else {
+        let atDot = target == nil ? player.dotAt : nil
+        guard let (place, columns, inTheWay) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around, at: atDot) else {
             miss(player, "noPlace", [])
             return
         }
         let view = AnnotationView(look: look, bounds: root.bounds)
         let dotEnd = CGPoint(x: place.minX + (AnnotationLook.inset + AnnotationLook.dotBehind) * look.zoom, y: place.minY + AnnotationLook.height / 2 * look.zoom)
         // A dot that is out flies; with none out, one is born there
-        let from = player.dotAt
-        let flight = from.map { AnnotationRule.flightTime(hypot(dotEnd.x - $0.x, dotEnd.y - $0.y)) } ?? AnnotationRule.birth
+        let from = player.dotAt, way = from.map { hypot(dotEnd.x - $0.x, dotEnd.y - $0.y) }
+        // Words that begin at the dot itself have no way to wait for
+        let flight = way.map { $0 < 1 ? AnnotationRule.unfolding : AnnotationRule.flightTime($0, isAwaited: player.source == .answer && index == 0) } ?? AnnotationRule.birth
         let begins = max(player.clock, player.due - flight)
         let shown = ShownAnnotation(index: index, part: part, view: view, hold: hold, wordsBegin: begins + flight)
         if case .app(let thing) = hold { shown.page = thing.page }
@@ -657,10 +751,12 @@ final class AnnotationStage {
         root.addSubview(view, positioned: .below, relativeTo: player.pointer)
         player.out.append(shown)
         // A Side answer that was read makes room for the script's next one, and at most three of one script stay
-        for other in players where other !== player && other.isRead { leave(other) }
+        // An answer takes the place of the one before, read or not: its question was the newer one
+        for other in players where other !== player && (other.isRead || player.source == .answer && other.source == .answer) { leave(other) }
         let staying = player.out.filter { $0.leavingSince == nil }
         for old in staying.dropLast(AnnotationRule.mostOut) + inTheWay { old.leavingSince = now }
         player.waitingDot = nil
+        player.note.text = nil
         player.lookups[index] = nil
         player.next += 1
         player.due = .infinity
@@ -690,8 +786,9 @@ final class AnnotationStage {
     /// A place for words beside a target, and the width they are broken at.
     ///
     /// @param around - Texts and buttons near the target, which stay in view where there is a place that leaves them free.
+    /// @param dot - Where the dot waits, for words without a target: they unfold around it when there is room.
     /// @returns Also the Annotations of this script that stand there: they were read, and make room.
-    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect])
+    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect], at dot: CGPoint?)
         -> (place: CGRect, columns: Double, inTheWay: [ShownAnnotation])? {
         let options: [(columns: Double, size: CGSize)]
         if isWhole {
@@ -704,14 +801,16 @@ final class AnnotationStage {
             options = [(24, 3), (16, 5), (12, 6)].map { (Double($0.0), look.size(columns: Double($0.0), lines: $0.1)) }
         }
         let mouse = world.mouse(), now = annotationClock()
-        var fixed = surfaces() + [CGRect(x: mouse.x - 12, y: mouse.y - 12, width: 24, height: 24)]
+        let covers = surfaces()
+        var others = [CGRect(x: mouse.x - 12, y: mouse.y - 12, width: 24, height: 24)]
         for other in players where other !== player {
-            fixed += other.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }.map { $0.place(at: now) }
-            if let at = other.pointerAt { fixed.append(CGRect(x: at.x - 4, y: at.y - 4, width: 24, height: 24)) }
+            others += other.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }.map { $0.place(at: now) }
+            if let at = other.pointerAt { others.append(CGRect(x: at.x - 4, y: at.y - 4, width: 24, height: 24)) }
         }
         // The pointer will rest on this target
         let rest = AnnotationRule.rest(on: target)
-        fixed.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
+        others.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
+        let fixed = covers + others
         let own = player.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }
         // A second text about the same thing takes the corner of the first: the eye need not look for it
         let last = own.last { $0.targetTo == target }
@@ -719,8 +818,18 @@ final class AnnotationStage {
         func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, texts: around, last: last?.place(at: now)) }
         let isInPage = page?.contains(CGPoint(x: target.midX, y: target.midY)) == true
         let free = fixed + own.filter { $0 !== last }.map { $0.place(at: now) }
+        if let dot {
+            for option in options where option.size.width.isFinite {
+                let frame = CGRect(origin: CGPoint(x: dot.x - (AnnotationLook.inset + AnnotationLook.dotBehind) * look.zoom, y: dot.y - AnnotationLook.height / 2 * look.zoom), size: option.size)
+                // Not beside the pointer's rest: no pointer goes to words without a target. On the surface that the user asked
+                // about, as over the Mirror, they stand where the field stood
+                if area.contains(frame), !covers.contains(where: { $0.intersects(frame) && !$0.contains(dot) }) { return (frame, option.columns, []) }
+            }
+        }
         // Off the Explainer where that is possible. In a row of buttons the words of the ones before are what stands in the way
-        guard let found = (page.flatMap { isInPage ? nil : place(free + [$0]) }) ?? place(free) ?? place(fixed) else { return nil }
+        // An answer is always shown: over a surface of the HUD it can be read, and nowhere it cannot
+        guard let found = (page.flatMap { isInPage ? nil : place(free + [$0]) }) ?? place(free) ?? place(fixed)
+                ?? (player.source == .answer ? place(others) ?? place([]) : nil) else { return nil }
         return (found.frame, options[found.size].columns, own.filter { $0.place(at: now).intersects(found.frame) })
     }
 
@@ -734,6 +843,7 @@ final class AnnotationStage {
         // By the clock, not by the frame: a slow frame shows more characters, and text that is late is waited for
         shown.progress = min(shown.progress + (player.clock - (shown.steppedAt ?? shown.wordsBegin)) * WritingRule.pace, Double(shown.total))
         shown.steppedAt = player.clock
+        if shown.progress >= 1, player.source == .answer { onFirstWord(player.receipt.id) }
         guard isWhole, shown.progress >= Double(shown.total) else { return }
         shown.writtenAt = player.clock
         // Words that nobody could see were not shown
@@ -883,7 +993,7 @@ final class AnnotationStage {
     /// The user went on in the app: what was read there is over.
     private func leaveOnInput() {
         // A click or a key, never a scroll: who scrolls is still reading
-        guard players.contains(where: \.isRead) else { inputBefore = nil; return }
+        guard !isHeld(), players.contains(where: \.isRead) else { inputBefore = nil; return }
         let input = world.input()
         defer { inputBefore = (input.keys, input.clicks) }
         guard let before = inputBefore, before != (input.keys, input.clicks) else { return }
@@ -894,7 +1004,8 @@ final class AnnotationStage {
                 let isMeant = switch shown.hold {
                 case .app(let thing): own == nil && thing.pid == input.front
                 case .page: own.map(isPage) == true
-                case .place, .none: own == nil
+                // The words of an answer without a target may stand on a card: the click there is the user going on
+                case .place, .none: own == nil || player.source == .answer
                 }
                 if isMeant { leave(shown, of: player, now) }
             }
@@ -962,8 +1073,10 @@ final class AnnotationStage {
     private func drawDot(_ player: AnnotationPlayer, _ now: TimeInterval) {
         if let waiting = player.waitingDot {
             let age = player.clock - waiting.since
+            let beat = player.isPulsing && age > 0.6 && player.note.text == nil ? 0.075 * (1 - cos((age - 0.6) * 2 * .pi)) : 0
             player.dotAt = waiting.at
-            player.dot.place(waiting.at, scale: CGFloat(AnnotationRule.ease(age / 0.23)), opacity: Float(min(age / 0.065, 1)), look: look)
+            player.dot.place(waiting.at, scale: CGFloat(AnnotationRule.ease(age / 0.23) * (1 + beat)), opacity: Float(min(age / 0.065, 1)), look: look)
+            player.note.place(beside: waiting.at, in: area(), look: look)
             return
         }
         guard let shown = player.current, let way = player.dotWay, shown.hiddenSince == nil else {
