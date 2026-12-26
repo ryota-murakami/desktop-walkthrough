@@ -31,6 +31,12 @@ beforeEach(() => {
   // Everything is in view, but an element with data-below and its text
   const place = (element: Element | null) =>
     element?.closest('[data-below]') ? new DOMRect(0, innerHeight + 10, 100, 20) : new DOMRect(0, 10, 100, 20)
+  /** In an element with data-lines ten characters stand in a line of 20 px, from 50 px above the window's end on. */
+  const placeOfLines = (range: Range) => {
+    const first = Math.floor(range.startOffset / 10)
+    const last = Math.floor((range.endOffset - 1) / 10)
+    return new DOMRect(0, innerHeight - 50 + first * 20, 100, (last - first + 1) * 20)
+  }
   vi.stubGlobal(
     'DOMRect',
     class {
@@ -40,10 +46,14 @@ beforeEach(() => {
         readonly width: number,
         readonly height: number,
       ) {}
+      get bottom() {
+        return this.top + this.height
+      }
     },
   )
   Range.prototype.getBoundingClientRect = function () {
-    return place(this.startContainer.parentElement)
+    const element = this.startContainer.parentElement
+    return element?.closest('[data-lines]') ? placeOfLines(this) : place(element)
   }
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     return place(this)
@@ -152,6 +162,21 @@ describe('a page that is written out', () => {
 
     expect(writing.isWriting()).toBe(false)
     expect(seen(root)).toHaveLength(510)
+  })
+
+  // Value: protects=a paragraph that goes on below the window is done with its last line in view; fails_when=the reader who
+  // has read all they see waits for text they cannot see; no_claim=WebKit's own boxes
+  test('a paragraph that crosses the window’s end is whole when its part in view is written', () => {
+    const { root, writing } = write(`<p data-lines>${'あ'.repeat(500)}</p>`)
+
+    frameAt(0)
+    frameAt(29 / 73)
+    const during = writing.isWriting()
+    frameAt(30.5 / 73)
+
+    expect(during).toBe(true)
+    expect(writing.isWriting()).toBe(false)
+    expect(seen(root)).toHaveLength(500)
   })
 
   // Value: protects=nobody waits for the writing; fails_when=a click, a key, a wheel or a scroll leaves text unseen;

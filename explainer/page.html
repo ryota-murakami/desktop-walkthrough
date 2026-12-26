@@ -1427,11 +1427,19 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   function addText(node) {
     const range = document.createRange();
     range.selectNodeContents(node);
-    if (isBelow(range.getBoundingClientRect())) { isPastView = true; return; }
+    const box = range.getBoundingClientRect();
+    if (isBelow(box)) { isPastView = true; return; }
+    // A long paragraph can begin in view and end below it: then each of its characters is asked where it is
+    const crosses = box.bottom > innerHeight;
     const inCode = node.parentElement.closest('pre');
     let wasSpace = true;
     for (const { segment, index } of graphemes.segment(node.data)) {
       const isSpace = /^\s+$/.test(segment);
+      if (crosses && !isSpace) {
+        range.setStart(node, index);
+        range.setEnd(node, index + segment.length);
+        if (isBelow(range.getBoundingClientRect())) { isPastView = true; return; }
+      }
       if (inCode) {
         if (segment.includes('\n')) at += 1 / codeLines;
       } else if (!isSpace || !wasSpace) {
