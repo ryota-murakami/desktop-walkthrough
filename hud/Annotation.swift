@@ -857,8 +857,10 @@ final class AnnotationStage {
         guard let target = shown.targetTo else { return }
         let area = area()
         let place = CGRect(x: target.minX + shown.offset.x, y: target.minY + shown.offset.y, width: shown.reserved.width, height: shown.reserved.height)
-        guard !area.contains(place), shown.shift == nil,
-              let other = AnnotationRule.place(sizes: [shown.reserved], target: target, area: area, taken: surfaces()) else { return }
+        guard !area.contains(place), shown.shift == nil else { return }
+        func find(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: [shown.reserved], target: target, area: area, taken: taken) }
+        // Over the Mirror it can still be read, off the display it cannot
+        guard let other = find(surfaces()) ?? find([]) else { return }
         shown.offset = CGPoint(x: other.frame.minX - target.minX, y: other.frame.minY - target.minY)
         shown.shift = (CGPoint(x: other.frame.minX - place.minX, y: other.frame.minY - place.minY), now)
     }

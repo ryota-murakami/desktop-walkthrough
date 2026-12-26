@@ -16,8 +16,8 @@ private final class MadeUpApps {
     var browserSays: DispatchSemaphore?
     var keys: UInt32 = 0, clicks: UInt32 = 0
     var front: pid_t = 1
-    /// The HUD's own window that lies over every place.
-    var own: NSWindow?
+    /// The HUD's own window that lies over every target, and the one under the user's pointer.
+    var own: NSWindow?, clicked: NSWindow?
 
     func put(_ name: String, _ result: AnnotationLookResult) { lock.withLock { things[name] = result } }
     var scrolls: [String] { lock.withLock { scrolled } }
@@ -33,7 +33,7 @@ private final class MadeUpApps {
         }
         world.at = { _, _ in nil }
         world.look = { target in (self.lock.withLock { self.things[target.name] ?? .gone }, self.page) }
-        world.own = { _ in self.own }
+        world.own = { $0 == CGPoint(x: 40, y: 700) ? self.clicked : self.own }
         world.scroll = { target, planned in
             let place = CGRect(x: 300, y: 400, width: 80, height: 24)
             if let browserSays = self.browserSays {
@@ -565,13 +565,16 @@ extension ActingCheck {
         //   words lie over the text they are about; seam=explainer/page.html in the real panel, files as dw explain writes them;
         //   no_claim=the soft scroll (the VM's film)
         report.test("W388", "words beside a block of an Explainer page turn to that page first") { expect in
-            let isVisible = settings.isOn("explain.visible")
-            settings.set("explain.visible", 1)
+            let isVisible = settings.isOn("explain.visible"), hasMirror = settings.isOn("mirror.visible")
+            // In Default Layout it lies over the page's beginning. A closed Explainer is opened
+            settings.set("mirror.visible", 0)
+            settings.set("explain.visible", 0)
             try? FileManager.default.removeItem(atPath: "\(explainDir)/pages")
             self.publish([1, 2], writing: "一つ目の文です。\n\n二つ目の文です。\n\n三つ目の文です。")
             defer {
                 self.publish([])
                 settings.set("explain.visible", isVisible ? 1 : 0)
+                settings.set("mirror.visible", hasMirror ? 1 : 0)
                 self.hud.refresh()
             }
             let before = self.hud.explainer.shown
@@ -628,11 +631,11 @@ extension ActingCheck {
             pass(0.3)
             let other = self.blocks.count
             apps.front = 77
-            apps.own = self.hud.panel
+            apps.clicked = self.hud.panel
             apps.clicks += 1
             pass(0.3)
             let onHUD = self.blocks.count
-            apps.own = nil
+            apps.clicked = nil
             apps.clicks += 1
             pass(0.5)
             let after = self.blocks.count
