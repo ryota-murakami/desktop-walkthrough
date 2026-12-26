@@ -33,7 +33,7 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 ## Start
 
 1. Run `$DW go "<name>"` alone in the first shell call, before any question: until it runs the user sees nothing. Add `--ask` when the question of step 2 comes next, so that the bar sends the user to the chat. Use the requested record name or subject. It starts or resumes the record and checks the environment in the background. No folder listing, doctor, code lookup or demo prep first. Follow `rules:` for delivery or `$DW rules`. Wait for the rules before acting. Never send input to the chat window.
-2. Then ask in chat (`AskUserQuestion`) how the walkthrough explains, the options with these names in this order: **「Prompt card で補足しながら実演」** (no pages: the section's flow on the bar, each action's reason in a Caption beside its target, a few sentences on a Prompt card), **「ページあり」** (with pages, for what cannot be understood without reading: hard code, a design, mathematics), **「バーのみ」** (bar narration only, e.g., install/setup; skip pages, notes, Captions and `$DW stage` unless asked later). Recommend the first unless the subject needs reading or is a setup. Only when the request is about a pull request, put **Diff Walkthrough** (the app and the pull request's Diff side by side) before them and recommend it. Skip the question if the request or the resumed record already says it. Until the answer explain and act nothing: no `$DW explain`, `note`, `step`, `say` or `act`. Plan after it.
+2. Then ask in chat (`AskUserQuestion`) how the walkthrough explains, the options with these names in this order: **「Prompt card で補足しながら実演」** (no pages: the section's flow on the bar, each action's reason in a Caption beside its target, a few sentences on a Prompt card), **「画面に書きながら案内」** (Annotations: a few words at a time, written beside each thing; no pages), **「ページあり」** (with pages, for what cannot be understood without reading: hard code, a design, mathematics), **「バーのみ」** (bar narration only, e.g., install/setup; skip pages, notes, Captions and `$DW stage` unless asked later). Recommend the first unless the subject needs reading or is a setup. When the user asks to be shown around (`案内して`, `どこに何がある`), recommend 「画面に書きながら案内」 without moving it. Only when the request is about a pull request, put **Diff Walkthrough** (the app and the pull request's Diff side by side) before them, recommend it and leave out 「バーのみ」: the question takes four options. Skip the question if the request or the resumed record already says it. Until the answer explain and act nothing: no `$DW explain`, `note`, `step`, `say` or `act`. Plan after it.
 3. With pages on a new record, run `$DW explain - <<'MD'` **next** with the introduction inline and `MD` alone on the last line. Keep the requested count and order. The introduction **is the first requested page**. Cover its topic from the request alone, one line per chapter plus how to steer. No file write, code lookup, `windows`, `stage`, `front`, `step` or `say` first. On resume use `resume:` or, if absent, the record's README. Without pages start with the section's flow on the bar.
 4. If asked to wait after each page, **write the next page before you open the reading card**. No card on render. In the same turn check the next page's facts yourself with one lookup and one read of at most 80 lines. Then run the card in the background with that page inline: `$DW wait-user --read "Read this page" --until-answered --then explain - <<'MD'`, the page, `MD` alone on the last line. 次へ then shows it at once, with no turn of yours. After the last requested page run the card without `--then`, on render.
 5. While the card waits, check the page after it the same way (lookup and read, nothing shown), then end the turn: 次へ wakes you. When the task ends with 0, read that its page rendered, then run the next card at once with that page inline.
@@ -66,6 +66,24 @@ In a Note and on a page, write each class, method and function the text names as
 - Right after a code block (nothing between), or with an `@` line for a code link, a ` ```values ` block: values from a run, else tests or seeds, else domain-shaped; never `foo`/`bar`/`123`.
 - Words that only make sense on the HUD (「右の画面で」) go between `<!-- hud-only -->` and `<!-- /hud-only -->`, each marker on its own line at column 0.
 - The panel takes no keyboard focus. A new page and `$DW explain --show` put it in front, `--back` puts it behind the app's window, `--hide` closes it.
+
+**Annotations.** With 「画面に書きながら案内」 explain each section in **one** `$DW annotate` call with 3 to 8 places, in the order the eye goes through them: between two calls the user waits for you. In the other ways use it at one or two places in place of a Note that would hold four words.
+
+```sh
+$DW annotate --in w-12 - <<'MD'
+@"retry.ts"
+開いているファイルはタブに並ぶ
+@"Split Editor Right"
+押すと右に同じファイルが開く
+再起動後の幅は未確認
+MD
+```
+
+- Say what the thing is or does, first the thing, then what follows from it. Never say where it is: the pointer shows that. One fact a line, 24 full-width characters a line, 3 lines at most, plain text, names as they stand on the screen, no greeting, no `次に`. What you did not check comes last (`未確認`).
+- Get all targets first, in one read: names from `$DW ad snapshot --window-id <w-ID>`, else pixels of `$DW shot <w-ID>` as `@x1190,505` with `--shot <png>`. Prefer `@"name"`: it is found again when the window moved.
+- Outside a demonstration it shows only what is in view. For places behind a scroll or a click run `$DW act` first and the one call inside it.
+- An Annotation asks nothing: it has no buttons. Before a step with an effect write what will change and what stays, then ask on a Prompt card. A place the user must act on themselves comes last. The action that comes next keeps its Caption.
+- After the last place run `$DW wait-user --read "<what the section showed>" --no-anchor`.
 
 **A selection and a Note.** When the user reads in the app, such as code in an editor, follow these steps.
 
