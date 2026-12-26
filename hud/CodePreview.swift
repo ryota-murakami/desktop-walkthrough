@@ -1466,7 +1466,8 @@ final class CodePreviews {
     /// Hear every mouse-down from here on, in any app: one outside the preview that follows the pointer closes it.
     private func hearClicks() {
         guard hearsClicks else { return }
-        clickWatcher.start(isInside: { _ in false }, onOutside: { [weak self] in self?.mouseDown() })
+        clickWatcher.start(isInside: { [weak self] in self?.unpinned?.panel.frame.contains($0) == true },
+                           onOutside: { [weak self] in self?.mouseDown() })
     }
 
     /// Where a preview goes: beside the explainer when it follows a link, where the reader has it when it is pinned.

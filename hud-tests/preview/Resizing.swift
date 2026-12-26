@@ -1,4 +1,4 @@
-// The W assertions about the size a reader gives a code preview by a drag of its border (issue 317): W76 to W79, called at
+// The W assertions about the size a reader gives a code preview by a drag of its border (issue 317): W76 to W80, called at
 // the end of Wiring.swift's cases about pinned previews. The handles read the real pointer (NSEvent.mouseLocation), so the
 // cases call what a handle calls, with the frame it would ask for: P23 of the real-pointer check drags one.
 import AppKit
@@ -10,6 +10,7 @@ extension PreviewCheck {
         keepsTheSizeForTheNextPreview()
         keepsTheSizeThroughOtherChanges()
         opensNothingDuringADrag()
+        staysOpenThroughAQuickDrag()
     }
 
     /// Ask a handle for the frame its preview has once the pointer moved, as a drag of it does.
@@ -166,6 +167,16 @@ extension PreviewCheck {
             let notice = hover(Fixture.status("missing"))
             let noticeHeight = notice?.panel.frame.height
             let canBeDragged = notice.map { drag([.right], of: $0, x: -60) }
+            // Act: dw has read the file, and its code takes the place of the notice
+            let indexPath = "\(explainDir)/code/index.json", index = FileManager.default.contents(atPath: indexPath)
+            defer { if let index { try? index.write(to: URL(fileURLWithPath: indexPath), options: .atomic) } }
+            if let index, var document = (try? JSONSerialization.jsonObject(with: index)) as? [String: Any], var files = document["files"] as? [String: Any] {
+                files["acme/shop@\(Fixture.commit):src/status/missing.ts"] = ["status": "ok", "file": "0001.txt", "lines": 581, "bytes": 1, "source": "gh"]
+                document["files"] = files
+                try? JSONSerialization.data(withJSONObject: document).write(to: URL(fileURLWithPath: indexPath), options: .atomic)
+            }
+            let codeCame = reach(within: 5) { notice?.content?.notice == nil && notice?.isDrawn == true }
+            let withCode = notice?.panel.frame.size
             // Assert
             expect.equal(zoomed, chosen, "the frame at a text size of 150 %")
             expect.equal([gotItsButton, withButton == chosen], [true, true], "an editor button came, and the frame is the same")
@@ -173,6 +184,8 @@ extension PreviewCheck {
             expect.equal(savedZoomed, saved, "code-preview-size once the larger text made the preview taller")
             expect.equal(noticeHeight, 84, "the height of a notice: the header's 32 and two rows of 20 with 12 around them")
             expect.equal(canBeDragged, false, "a notice can be dragged by its right edge")
+            expect.equal(codeCame, true, "the same preview shows the code once dw has read it")
+            expect.equal(withCode, NSSize(width: chosen.width, height: 136), "its size then: that of the last drag")
         }
     }
 
@@ -211,6 +224,45 @@ extension PreviewCheck {
             expect.equal(pinned, [50, 90, 130, 170], "first rows of the links that are pinned after the drag began, oldest first")
             expect.equal(openedDuringTheDrag, false, "a preview opened for a link under the pointer during the drag")
             expect.equal(opensAfterwards, true, "a preview opens for that link once the button is up")
+        }
+    }
+
+    private func staysOpenThroughAQuickDrag() {
+        // Value: protects=issue 317: a press on the border of the preview that follows the pointer is a press on that preview, also
+        //   when the pointer has gone on past its edge before the HUD hears of the press: it stays open and can be dragged;
+        //   fails_when=the preview takes the pointer's place now for the place of the press and closes (P23 found it in the VM: the
+        //   drag began, the preview closed and opened again);
+        //   why_new=W5 closes a preview with a press outside it, and no case has a press inside with the pointer outside;
+        //   seam=a mouse-down made here and sent through NSApp, which the watcher of clicks hears as one of the window server's;
+        //   no_claim=how late the HUD hears of a real press
+        report.test("W80", "a press on a preview's border leaves it open though the pointer is outside it by the time the HUD hears of the press; a press outside closes it") { expect in
+            // Arrange: a preview that follows the pointer and hears clicks, as in the HUD
+            startOverWithoutASize()
+            previews.hearsClicks = true
+            defer {
+                previews.hearsClicks = false
+                startOverWithoutASize()
+            }
+            let panel = hover(Fixture.board)
+            let frame = panel?.panel.frame ?? .zero
+            func send(_ type: NSEvent.EventType, at place: NSPoint, in window: NSWindow?) {
+                guard let window, let event = NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: place), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+                NSApp.sendEvent(event)
+            }
+            // Act: the press on the bottom right corner, with the pointer 40 pt past it
+            movePointerAtOnce(to: NSPoint(x: frame.maxX + 40, y: frame.minY - 40))
+            send(.leftMouseDown, at: NSPoint(x: frame.maxX - 6, y: frame.minY + 6), in: panel?.panel)
+            let staysOpen = panel != nil && previews.unpinned === panel
+            send(.leftMouseUp, at: NSPoint(x: frame.maxX - 6, y: frame.minY + 6), in: panel?.panel)
+            // Act: a press on the Explainer's header
+            let page = explainer.panel.frame
+            send(.leftMouseDown, at: NSPoint(x: page.minX + 40, y: page.maxY - 10), in: explainer.panel)
+            let closed = previews.unpinned == nil
+            send(.leftMouseUp, at: NSPoint(x: page.minX + 40, y: page.maxY - 10), in: explainer.panel)
+            // Assert
+            expect.equal(staysOpen, true, "the preview is open after a press on its corner")
+            expect.equal(closed, true, "the preview is closed after a press outside it")
         }
     }
 }

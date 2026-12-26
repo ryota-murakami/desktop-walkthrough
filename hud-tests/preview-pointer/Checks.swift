@@ -880,6 +880,7 @@ final class PointerPreviewCheck {
                           found: "the preview at \(after) after the drag", expected: "\(expected), its top left corner where it was")
             expect.equal(isPinned, true, "the preview pinned after the drag")
             expect.equal(hudActive, false, "the HUD the active app while the pointer rests on the edge (the case needs another app in front)")
+            expect.isTrue(!sameShape(wanted, shapeKey(NSCursor.arrow)), found: "the edge's cursor \(wanted) is the arrow", expected: "a resize cursor")
             expect.isTrue(sameShape(shown, wanted), found: "the system's cursor \(shown) on the preview's right edge", expected: "the edge's resize cursor \(wanted)")
         }
     }
