@@ -95,7 +95,7 @@ A link to a file of a GitHub repository at a commit, a tag or a branch, `https:/
 _Avoid_: GitHub link, source link
 
 **Code preview**:
-The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor. A click on the Code link opens it in the first of them. A preview with no code to show says what a click opens.
+The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. A drag of an edge or a corner resizes it and pins it; the next previews open at that size. The header copies the code. Buttons below the code open the local file in a running editor. A click on the Code link opens it in the first of them. A preview with no code to show says what a click opens.
 _On screen_: コード
 _Avoid_: popup, tooltip, peek, hover card
 

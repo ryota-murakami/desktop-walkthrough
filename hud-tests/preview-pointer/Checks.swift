@@ -1,6 +1,7 @@
 // Real-pointer assertions (P1 to P4) for the Code preview (issue #17), P15 for the cursor of the HUD's edges
 // while another app is active (issue 84), P20 for a click on a code link, which opens its file in the editor
-// (issue 202), and P21 and P22 for such a click on a link that came under a pointer at rest (issue 218).
+// (issue 202), P21 and P22 for such a click on a link that came under a pointer at rest (issue 218), and P23 for a drag of a
+// preview's border (issue 317).
 //
 // Unlike hud-tests/preview/, none of the HUD's seams that read the pointer, the clock, the buttons or the
 // keyboard are replaced: CodePreviews reads the real pointer (NSEvent.mouseLocation), real system clock and real
@@ -57,7 +58,7 @@ private enum PointerFixture {
     static let row296 = "export const row296 = (card: Card): string => card.title.slice(0, 296)"
 }
 
-/// Runs the real-pointer scenarios P1 to P4, P15 and P20 to P22 against the live scratch HUD over the inert backdrop.
+/// Runs the real-pointer scenarios P1 to P4, P15 and P20 to P23 against the live scratch HUD over the inert backdrop.
 ///
 /// Why it exists: verifies window-server event delivery, move-then-release pinning (issue #12),
 /// left-edge drag autoscroll, Command-C hot key handling and real copy-button clicks (issue #13), and
@@ -90,7 +91,7 @@ final class PointerPreviewCheck {
         self.wantsCaptures = wantsCaptures
     }
 
-    /// Run P1 through P4 in order, then P15 and P20 to P22.
+    /// Run P1 through P4 in order, then P23, P15 and P20 to P22.
     func run() {
         holdBackLinksAndEditors()
         guard let opened = opensPreviewWithRealPointer() else {
@@ -98,6 +99,7 @@ final class PointerPreviewCheck {
             report.notChecked("P2", "a selection dragged out of the preview and let go while moving pins it and Command-C copies the selection")
             report.notChecked("P3", "a selection dragged right then back onto the row numbers scrolls to the left edge and Command-C starts at the row's first character")
             report.notChecked("P4", "a real click on the copy button puts the linked rows on the clipboard")
+            report.notChecked("P23", "a drag of the real pointer from a preview's bottom right corner changes its size and pins it")
             // P15 and P20 to P22 need no open preview: P15 needs the Explainer's edge, P20 brings the pointer to the link
             // itself, and P21 and P22 bring a link under the pointer
             showsTheResizeCursorInTheBackground()
@@ -109,6 +111,7 @@ final class PointerPreviewCheck {
         dragsOutWhileMovingAndCopies(initialPanel: opened)
         dragsRightThenToRowNumbersAndCopies()
         clicksCopyButtonWithRealPointer()
+        dragsTheBorderOfAPreview()
         showsTheResizeCursorInTheBackground()
         clicksACodeLinkAndStartsTheEditor()
         clicksALinkThatScrolledUnderThePointer()
@@ -817,6 +820,72 @@ final class PointerPreviewCheck {
     /// True when two shape keys ({@link shapeKey}) agree within 0.08 in each part.
     private func sameShape(_ one: [Double], _ other: [Double]) -> Bool {
         one.count == 3 && other.count == 3 && zip(one, other).allSatisfy { abs($0 - $1) <= 0.08 }
+    }
+
+    /// P23 (issue 317): the real pointer drags a preview's bottom right corner, and rests on its right edge.
+    private func dragsTheBorderOfAPreview() {
+        // Value: protects=issue 317: a press on the border of a Code preview reaches its handle, over the page that lies there, and
+        //   the drag changes its size by the way the pointer went and pins it; the pointer on its right edge shows the
+        //   resize cursor with another app active;
+        //   fails_when=the page or the header takes the press (the drag then selects text or moves the preview), the drag loses
+        //   its handle once the panel's frame changes under it, or the panel never becomes able to take a first click;
+        //   why_new=W76 calls the handle itself, which no press has to reach;
+        //   seam=the real pointer's posted events over the inert backdrop; NSCursor.currentSystem for the shape on screen;
+        //   no_claim=the other six handles (W76 and U588 hold their arithmetic), how the drag looks, and the shape of a pointer
+        //   that goes from the page onto the edge or from a drag onto the page, which can lag on every panel (issue 329)
+        report.test("P23", "a drag of the real pointer from a preview's bottom right corner changes its size by that way and pins it, and its right edge shows the resize cursor while another app is active") { expect in
+            // Arrange: no size kept, a preview that follows the pointer
+            resetState()
+            previews.forgetReaderSize()
+            defer {
+                resetState()
+                previews.forgetReaderSize()
+            }
+            guard let panel = hoverFirstLink(), let screen = panel.panel.screen else {
+                expect.isTrue(false, found: "no preview of the first code link", expected: "an open preview to drag")
+                return
+            }
+            let before = panel.panel.frame
+            // The way the pointer goes: 120 pt narrower, so that the corner stays on screen beside the page, and 80 pt taller or lower
+            let room = before.minY - hud.usableFrame(of: screen).minY
+            let way = NSSize(width: -120, height: room >= 90 ? -80 : 80)
+            let corner = NSPoint(x: before.maxX - 6, y: before.minY + 6)
+            let end = NSPoint(x: corner.x + way.width, y: corner.y + way.height)
+            capture(panel, "p23-before")
+            // Act: press the corner, drag it, let go
+            let number = pointer.pressDown(at: corner)
+            pointer.drag(to: end, steps: 24, number: number)
+            spin(0.1)
+            pointer.release(at: end, moving: false, number: number)
+            spin(0.2)
+            let after = panel.panel.frame
+            let isPinned = panel.isPinned
+            capture(panel, "p23-after")
+            // Act: the pointer leaves the preview, goes round it and rests on the middle of its right edge. Straight from the
+            // backdrop it crosses the page, and an edge reached from the page can keep the arrow (issue 329)
+            let edge = views(EdgeResizeHandle.self, in: panel.panel.contentView).first(where: { $0.edges == [.right] })
+            for outside in [NSPoint(x: after.maxX + 40, y: after.minY - 40), NSPoint(x: after.maxX + 40, y: after.midY)] {
+                pointer.move(to: outside, steps: 6, stepDelay: 0.01)
+            }
+            spin(0.2)
+            pointer.move(to: NSPoint(x: after.maxX - 3, y: after.midY), steps: 8, stepDelay: 0.015)
+            spin(0.4)
+            let hudActive = NSApp.isActive
+            let shown = NSCursor.currentSystem.map { shapeKey($0) } ?? []
+            let wanted = edge.map { shapeKey($0.hoverCursor) } ?? []
+            log("P23: before=\(before) after=\(after) way=\(way) pinned=\(isPinned) active=\(hudActive) shown=\(shown) wanted=\(wanted)")
+            pointer.move(to: neutralBackdropPoint(), steps: 4, stepDelay: 0.01)
+            spin(0.2)
+            // Assert
+            let expected = NSRect(x: before.minX, y: before.minY + way.height, width: before.width + way.width, height: before.height - way.height)
+            expect.isTrue(abs(after.minX - expected.minX) <= 1 && abs(after.maxY - expected.maxY) <= 1
+                            && abs(after.width - expected.width) <= 2 && abs(after.height - expected.height) <= 2,
+                          found: "the preview at \(after) after the drag", expected: "\(expected), its top left corner where it was")
+            expect.equal(isPinned, true, "the preview pinned after the drag")
+            expect.equal(hudActive, false, "the HUD the active app while the pointer rests on the edge (the case needs another app in front)")
+            expect.isTrue(!sameShape(wanted, shapeKey(NSCursor.arrow)), found: "the edge's cursor \(wanted) is the arrow", expected: "a resize cursor")
+            expect.isTrue(sameShape(shown, wanted), found: "the system's cursor \(shown) on the preview's right edge", expected: "the edge's resize cursor \(wanted)")
+        }
     }
 
     /// P15 (issue 84): the real pointer resting on the Explainer's left edge shows the resize cursor while another app is active.

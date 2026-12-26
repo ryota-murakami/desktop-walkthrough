@@ -819,18 +819,24 @@ final class OutsideClickWatcher {
     private static let clickEvents: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
 
     /// - Parameters:
-    ///   - isInside: True for screen points that belong to the surface or its button.
+    ///   - isInside: True for screen points that belong to the surface or its button. Asked of the place of the press: the
+    ///     pointer can be somewhere else by the time a busy HUD hears of it, as in a quick drag of a border (issue 317).
     ///   - onOutside: Called on the main thread for a click elsewhere.
     func start(isInside: @escaping (NSPoint) -> Bool, onOutside: @escaping () -> Void) {
         stop()
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: Self.clickEvents) { _ in
-            if !isInside(NSEvent.mouseLocation) { onOutside() }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: Self.clickEvents) { event in
+            if !isInside(Self.place(of: event)) { onOutside() }
         }
         // Clicks on the HUD's own other windows (the mirror, the bar) arrive locally instead
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: Self.clickEvents) { event in
-            if !isInside(NSEvent.mouseLocation) { onOutside() }
+            if !isInside(Self.place(of: event)) { onOutside() }
             return event
         }
+    }
+
+    /// Where on screen a mouse event happened. One for another app has no window here, and its place is on the screen already.
+    private static func place(of event: NSEvent) -> NSPoint {
+        event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
     }
 
     func stop() {
