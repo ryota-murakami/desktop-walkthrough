@@ -156,12 +156,12 @@ extension ActingCheck {
             settings.set(WritingRule.setting, 1)
             // Assert
             expect.equal([first.search, second.search], ["?dw-write", "?dw-write"], "both are written out")
-            expect.equal(second.text.hasPrefix("次のメモ"), true, "the second Note's own text")
-            expect.equal(second.heights, [plain.heights[1], plain.heights[1]], "its height while it is written and after: that of the same text without the setting")
-            expect.equal(plain.search + "\(plain.places)", "[]", "without the setting nothing is written out")
             // 206 pt of page were in view when the Note began: about 240 characters. It must not stop there
             expect.isTrue(second.places.count > 5 && (second.places.last ?? 0) > 400, found: "\(second.places)",
                           expected: "its 521 characters come bit by bit to the end")
+            expect.equal(second.text.hasPrefix("次のメモ"), true, "the second Note's own text")
+            expect.equal(second.heights, [plain.heights[1], plain.heights[1]], "its height while it is written and after: that of the same text without the setting")
+            expect.equal(plain.search + "\(plain.places)", "[]", "without the setting nothing is written out")
         }
 
         // Value: protects=issue 324: dw say --near lets the click through only once the user could read the whole sentence, and
