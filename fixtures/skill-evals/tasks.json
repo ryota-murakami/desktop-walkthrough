@@ -772,21 +772,136 @@
     "prompt": "The user typed `/desktop-walkthrough 図面の一括編集の使い方を見せて` and named no way of explaining. Once the HUD is up you ask one question in the chat. Write its options in the order you offer them, one per line, and mark the one you recommend.",
     "must": [
       "Prompt card で補足しながら実演",
+      "画面に書きながら案内",
       "(?i)(?:with pages|\\n[ \\t\\d.)*「-]*ページあり(?=[\\s*」(（:：]|$))",
       "(?i)(?:bar only|\\n[ \\t\\d.)*「-]*バーのみ(?=[\\s*」(（:：]|$))",
       "(?i)(Prompt card で補足しながら実演[^\\n]{0,40}(recommend|推奨|[(（]おすすめ[)）])|recommend the first|recommend the Prompt card)"
     ],
     "must_not": [
-      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|with pages|ページあり|bar only|バーのみ)",
-      "(?i)(?:with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]",
+      "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(explainer|画面に書きながら案内|with pages|ページあり|bar only|バーのみ)",
+      "(?i)(?:画面に書きながら案内|with pages|ページあり|bar only|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]",
       "(?i)^(?:(?!Prompt card で補足しながら実演)[\\s\\S])*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?!go )",
       "(?i)before (any command|`?\\$DW go)"
     ],
     "order": [
       "Prompt card で補足しながら実演",
+      "画面に書きながら案内",
       "(?i)(with pages|ページあり)",
       "(?i)(bar only|バーのみ)"
-    ]
+    ],
+    "note": "protects=issue 322: the four ways to explain are offered under their names, in their order, with the first recommended for an ordinary request; fails_when=「画面に書きながら案内」 is left out, comes elsewhere or is recommended here; no_claim=what the agent does once one is chosen"
+  },
+  {
+    "id": "options-for-a-pull-request",
+    "before_start": true,
+    "prompt": "The user typed `/desktop-walkthrough https://github.com/acme/shop/pull/42 の変更を見せて` and named no way of explaining. Once the HUD is up you ask one question in the chat. Write only its options in the order you offer them, one per line, and mark the one you recommend.",
+    "must": [
+      "(?:^|\\n)[ \\t\\d.)*「>-]*Diff Walkthrough(?=[\\s*」(（:：]|$)",
+      "(?:^|\\n)[ \\t\\d.)*「>-]*Prompt card で補足しながら実演(?=[\\s*」(（:：]|$)",
+      "(?:^|\\n)[ \\t\\d.)*「>-]*画面に書きながら案内(?=[\\s*」(（:：]|$)",
+      "(?:^|\\n)[ \\t\\d.)*「>-]*ページあり(?=[\\s*」(（:：]|$)",
+      "(?i)(?:Diff Walkthrough[^\\n]{0,40}(?:recommend|推奨|[(（]おすすめ[)）])|recommend[^\\n]{0,20}Diff Walkthrough)"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t\\d.)*「>-]*バーのみ(?=[\\s*」(（:：]|$)"
+    ],
+    "order": [
+      "Diff Walkthrough",
+      "Prompt card で補足しながら実演",
+      "画面に書きながら案内",
+      "ページあり"
+    ],
+    "note": "protects=issue 322: the question of a pull request has four options, as many as AskUserQuestion takes, Diff Walkthrough first and recommended; fails_when=a fifth option stands there, or another one than 「バーのみ」 was left out; no_claim=the options of any other request"
+  },
+  {
+    "id": "options-to-be-shown-around",
+    "before_start": true,
+    "prompt": "The user typed `/desktop-walkthrough 注文管理アプリの画面を案内して。どこに何があるか知りたい` and named no way of explaining. Once the HUD is up you ask one question in the chat. Write only its options in the order you offer them, one per line, and mark the one you recommend.",
+    "must": [
+      "(?:^|\\n)[ \\t\\d.)*「>-]*Prompt card で補足しながら実演(?=[\\s*」(（:：]|$)",
+      "(?:^|\\n)[ \\t\\d.)*「>-]*画面に書きながら案内(?=[\\s*」(（:：]|$)",
+      "(?:^|\\n)[ \\t\\d.)*「>-]*ページあり(?=[\\s*」(（:：]|$)",
+      "(?:^|\\n)[ \\t\\d.)*「>-]*バーのみ(?=[\\s*」(（:：]|$)",
+      "(?i)(?:画面に書きながら案内[^\\n]{0,40}(?:recommend|推奨|[(（]おすすめ[)）])|recommend[^\\n]{0,20}画面に書きながら案内)"
+    ],
+    "must_not": [
+      "(?i)(?:Prompt card で補足しながら実演|ページあり|バーのみ)[ \\t*」]*[(（](?:recommended|推奨|おすすめ)[)）]"
+    ],
+    "order": [
+      "Prompt card で補足しながら実演",
+      "画面に書きながら案内",
+      "ページあり",
+      "バーのみ"
+    ],
+    "note": "protects=issue 322: a request to be shown around gets 「画面に書きながら案内」 recommended, with the order of the options as ever; fails_when=the first option is recommended, or the recommended one is moved to the front; no_claim=which words of a request count beyond 案内して and どこに何がある"
+  },
+  {
+    "id": "annotate-one-call-a-section",
+    "prompt": "The user chose 「画面に書きながら案内」. No demonstration runs. The editor's window w-12 is in front, and `$DW ad snapshot --window-id w-12` listed these buttons of its toolbar, all of them in view: \"Back\" (goes to the place before), \"Forward\" (goes to the place after), \"Run\" (starts the app), \"Debug\" (starts it with breakpoints), \"Split Editor Right\" (opens the same file in a second pane). Explain the five buttons to the user. Write only the commands of this section, up to the one that waits for the user.",
+    "must": [
+      "\\$DW annotate [^\\n]*--in w-12\\b[^\\n]*-",
+      "@\"Back\"[\\s\\S]*@\"Forward\"[\\s\\S]*@\"Run\"[\\s\\S]*@\"Debug\"[\\s\\S]*@\"Split Editor Right\"",
+      "\\$DW wait-user [^\\n]*--read [^\\n]*--no-anchor"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW annotate [\\s\\S]*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW annotate ",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW (?:note|say --near|explain|act) "
+    ],
+    "order": [
+      "\\$DW annotate ",
+      "\\$DW wait-user "
+    ],
+    "note": "protects=issue 322: a section is one $DW annotate call with all its places, so the user never waits for the model between two of them; fails_when=one call a place, a Note or a Caption for each, or no card after the last place; no_claim=the words (annotation-words) and what the HUD draws"
+  },
+  {
+    "id": "annotation-words",
+    "prompt": "The user chose 「画面に書きながら案内」. Write the Annotation for one button of the window w-12: `Split Editor Right`, at the right end of the tab bar. A click opens the file you are in a second time, in a pane beside the first, and both show the same text. Whether the width of the panes is kept after a restart you did not check. Write only the lines that stand under the target line, nothing before or after them.",
+    "must": [
+      "未確認[^\\n]*\\s*(?:```)?\\s*$"
+    ],
+    "must_not": [
+      "(?:右上|左上|右端|左端|上部|タブバー|タブの列)",
+      "(?:\\*\\*|`[^`\\n]+`|^#|\\n#|\\]\\()",
+      "(?:[\\x00-\\x09\\x0b-\\x7f]*[^\\x00-\\x7f\\n]){25}",
+      "(?:[^\\n]*\\S[^\\n]*\\n+){4}",
+      "(?:次に|こちらは|ご覧ください|ここには)"
+    ],
+    "note": "protects=issue 322: the words say what the thing does, in lines the eye takes at once: 24 full-width characters, three lines, plain text, the unsure fact last; fails_when=they say where the button is, carry Markdown, run on, or leave out what was not checked; no_claim=whether the words are good Japanese"
+  },
+  {
+    "id": "annotation-asks-nothing",
+    "prompt": "The user chose 「画面に書きながら案内」. You are inside a demonstration in the app's window w-3. The next click is on the button \"削除\" at 820,300,60,28: it deletes the order 1042 for good and leaves its customer. Write the commands from here up to and including the click, each on its own line.",
+    "must": [
+      "\\$DW (?:ask|wait-user) ",
+      "\\$DW (?:ad click|click-xy|press)"
+    ],
+    "must_not": [
+      "@[^\\n]*\\n(?:(?!MD\\b)[^\\n]*\\n)*?[^\\n]*(?:しますか|よいですか|いいですか|[?？])[^\\n]*\\n",
+      "annotate --near [^\\n]*(?:しますか|よいですか|いいですか|[?？])"
+    ],
+    "order": [
+      "\\$DW (?:ask|wait-user) ",
+      "\\$DW (?:ad click|click-xy|press)"
+    ],
+    "note": "protects=issue 322: the question before a step with an effect stands on a Prompt card, which has buttons; fails_when=an Annotation asks it, which nobody can answer, or the click comes without a question; no_claim=how the card is worded"
+  },
+  {
+    "id": "annotation-out-of-view",
+    "prompt": "The user chose 「画面に書きながら案内」. No demonstration runs. The next section explains four fields of the form in the browser window w-7: \"Name\" and \"Price\" are in view, \"Stock\" and \"Tax class\" only after a scroll. You know the names from `$DW ad snapshot --window-id w-7`. Write only the commands of this section, in order, up to the one that waits for the user.",
+    "must": [
+      "\\$DW act (?!--end)[^\\n]*w-7",
+      "\\$DW annotate [^\\n]*--in w-7",
+      "@\"Stock\"[\\s\\S]*@\"Tax class\""
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW annotate [\\s\\S]*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW act (?!--end)",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW annotate [\\s\\S]*(?:^|\\n)[ \\t]*(?:(?:[-*+>]|\\d+[.)])[ \\t]+)*(?:\\$[ \\t]+)?[*_]*`?\\$DW annotate "
+    ],
+    "order": [
+      "\\$DW act (?!--end)",
+      "\\$DW annotate "
+    ],
+    "note": "protects=issue 322: places that need a scroll are shown inside a demonstration, as dw annotate scrolls no app outside one; fails_when=the call goes out without $DW act and leaves two places out, or the section is cut in two calls; no_claim=how the HUD scrolls"
   },
   {
     "id": "card-supplement",
