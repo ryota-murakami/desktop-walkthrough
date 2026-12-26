@@ -3117,7 +3117,7 @@ var VALUED$1 = {
 	"--step-key": "--step-key needs a key",
 	"--step-expect": "--step-expect needs a number"
 };
-/** Reads the arguments of dw note. Ends the command for an option without its value. */
+/** Reads the arguments of dw note. Ends the command for an option without its value, and for one it does not know. */
 function noteAsk(dw, args) {
 	const values = {
 		"--title": "",
@@ -3156,7 +3156,11 @@ function noteAsk(dw, args) {
 			"--first",
 			"--no-anchor"
 		].includes(word)) flags.add(word);
-		else source = word;
+		else {
+			const unknown = unknownOption(word);
+			if (unknown !== void 0) die(`dw note: ${unknown}`);
+			source = word;
+		}
 	}
 	return {
 		source,
@@ -3178,6 +3182,19 @@ function noteAsk(dw, args) {
 		locals,
 		clear
 	};
+}
+/**
+* What dw note says to an option it does not know; undefined for a word that can be the Note's text or its file.
+*
+* Why it exists: `--code=a.ts:3` once took the place of the file named before it, and the Note showed the option (issue 300).
+* A text that only begins as an option does (`--color=always keeps the colours`) is a text. Called for each word that is none of
+* dw note's options, also for a prepared Note before its card opens.
+*/
+function unknownOption(word) {
+	const [, name = "", value] = /^(--[a-z][a-z-]*)(=.*)?$/s.exec(word) ?? [];
+	if (name === "") return void 0;
+	if (isValued(name) || name === "--local") return `no such option: ${word} (${name} takes its value as the next word)`;
+	return value === void 0 || !/\s/.test(value) ? `no such option: ${word}` : void 0;
 }
 var isValued = (word) => Object.hasOwn(VALUED$1, word);
 /** A step's name and place show in a row, on the reading card and in a list on a Pause's page. */
@@ -3480,7 +3497,11 @@ async function stepSource(dw, step, fix) {
 			const value = args[++at];
 			if (!value) return refuse(`${word} needs a value`, fix.words);
 			if (word === "--planned" && !isFile(value)) return refuse(`no such file: ${value}`, fix.words);
-		} else if (!FLAGS[kind].has(word)) source = word;
+		} else if (!FLAGS[kind].has(word)) {
+			const unknown = kind === "note" ? unknownOption(word) : void 0;
+			if (unknown !== void 0) return refuse(unknown, fix.words);
+			source = word;
+		}
 	}
 	const refusal = kind === "note" ? noteOptionsRefusal(noteAsk(dw, args)) : void 0;
 	if (refusal !== void 0) return refuse(refusal, fix.words);

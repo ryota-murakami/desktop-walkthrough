@@ -62,6 +62,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/fixtures/debug/**",
+        "$TURBO_ROOT$/hooks/commands.ts",
         "$TURBO_ROOT$/hooks/rules.ts",
         "$TURBO_ROOT$/packages/checks/src/lib/**",
         "$TURBO_ROOT$/packages/checks/src/static/**"

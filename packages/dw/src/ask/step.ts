@@ -7,7 +7,7 @@ import { pauseArguments } from '../debug/pauseArguments.ts'
 import type { Dw } from '../dw.ts'
 import { contained, Exit } from '../exit.ts'
 import { filterMarkdown, problemLines } from '../explain/filter.ts'
-import { noteAsk, noteOptionsRefusal, opensCode } from '../note/options.ts'
+import { noteAsk, noteOptionsRefusal, opensCode, unknownOption } from '../note/options.ts'
 import { isFile, readText, remove, replaceFile, works } from '../os/files.ts'
 import { readStandardInput } from '../os/stdin.ts'
 import type { CardKind } from './arguments.ts'
@@ -166,7 +166,11 @@ export async function stepSource(
       const value = args[++at]
       if (!value) return refuse(`${word} needs a value`, fix.words)
       if (word === '--planned' && !isFile(value)) return refuse(`no such file: ${value}`, fix.words)
-    } else if (!FLAGS[kind].has(word)) source = word
+    } else if (!FLAGS[kind].has(word)) {
+      const unknown = kind === 'note' ? unknownOption(word) : undefined
+      if (unknown !== undefined) return refuse(unknown, fix.words)
+      source = word
+    }
   }
   const refusal = kind === 'note' ? noteOptionsRefusal(noteAsk(dw, args)) : undefined
   if (refusal !== undefined) return refuse(refusal, fix.words)

@@ -21,6 +21,8 @@ export interface SimpleCommand {
   inLoop?: true
   /** This command redirects stdout or stderr to /dev/null. */
   discardsOutput?: true
+  /** `xargs` runs it: words of its input come among these, or in the place of one. */
+  takesWordsOfItsInput?: true
 }
 
 /** One word of a command as the scanner read it. */
@@ -886,6 +888,9 @@ function isAgentDesktopExecutable(cmd: SimpleCommand): boolean {
  * The `dw` commands that wait for a user who types: those that bring a window forward, send keys or clicks, or drive
  * Terminal and the IDE, and those that close the HUD or start it anew (`go`, `start`, `resume`, `end`, `clear`), which
  * would take the Mirror's Input box away with the text being typed in it.
+ *
+ * `diff show` is none of them, though it waits for the typing too (issue 300): it takes no keyboard, and `dw` holds it back
+ * by itself (`gate`), which also hears a message that the user sends meanwhile and then shows no page.
  */
 const HELD_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'ad',
@@ -1023,7 +1028,8 @@ function unwrapped(cmd: SimpleCommand, depth = 0): SimpleCommand {
     }
   }
   if (at === -1) return cmd
-  return unwrapped(commandAt(cmd, at), depth + 1)
+  const run = unwrapped(commandAt(cmd, at), depth + 1)
+  return wrapper === 'xargs' ? { ...run, takesWordsOfItsInput: true } : run
 }
 
 /** Read only the program and arguments a wrapper or shell passes to a script, leaving out its own options. */
@@ -1184,34 +1190,62 @@ function matchesCommand(
 /** What `dw act` takes to name the screen a demonstration starts from: one of the values, in this order of options. */
 const ACT_SCREENS: ReadonlySet<string> = new Set(['--left --right', '--full', '--as-is'])
 
+/** The Explainer beside the window, with its share of the screen or without (`explainer:25`): only `--right` takes it. */
+const EXPLAINER_SIDE = /^explainer(?::[1-9][0-9])?$/
+
 /**
- * Whether `dw act` opens its Prompt card for these arguments, as `actArguments` (packages/dw/src/act/arguments.ts) reads them:
- * one text for the card and one screen. `--end` only dismisses the demonstration, and a call with no screen is refused before a card.
- * Called by {@link waitsForUser}.
+ * The screen that the arguments of `dw act` ask for, as `actArguments` (packages/dw/src/act/arguments.ts) reads them: the value
+ * of each option, beside one text for the card. Undefined for `--end`, which only dismisses the demonstration, and for a call
+ * that names no screen.
  *
  * @param args - The words after `act`.
  */
-function actOpensACard(args: readonly string[]): boolean {
-  const options = new Set<string>()
+function actScreen(args: readonly string[]): ReadonlyMap<string, string> | undefined {
+  const values = new Map<string, string>()
   let text = ''
   for (let index = 0; index < args.length; index++) {
     const word = args[index]
     if (word === '--left' || word === '--right' || word === '--full' || word === '--as-is') {
       // Each option takes the next word as its value, whatever it looks like
       index += 1
-      if (!args[index]) return false
-      options.add(word)
+      const value = args[index]
+      if (!value) return undefined
+      values.set(word, value)
     } else {
-      if (!word || word.startsWith('--') || text) return false
+      if (!word || word.startsWith('--') || text) return undefined
       text = word
     }
   }
-  return text !== '' && ACT_SCREENS.has(['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '))
+  const options = ['--left', '--right', '--full', '--as-is'].filter((option) => values.has(option)).join(' ')
+  return text !== '' && ACT_SCREENS.has(options) ? values : undefined
 }
 
-/** Whether the arguments of `dw act` open its card and name windows, which it moves itself after the press (issue 244). */
+/**
+ * Whether `dw act` opens its Prompt card: it refuses a window that is no window's id, and one window named twice, before a card
+ * (issue 300). packages/dw/src/readAlike.spec.ts holds the two together. Called by {@link waitsForUser}.
+ *
+ * @param cmd - A `dw act`. A window that comes at run time (`"$id"`, a substitution, a word of `xargs`) may be one.
+ */
+function actOpensACard(cmd: SimpleCommand): boolean {
+  const screen = actScreen(cmd.words.slice(1))
+  if (screen === undefined) return false
+  if (cmd.takesWordsOfItsInput) return true
+  const windows = [...screen]
+    .filter(([option, value]) => option !== '--as-is' && !(option === '--right' && EXPLAINER_SIDE.test(value)))
+    .map(([, value]) => value)
+  if (!windows.every((window) => /^w-[0-9]+$/.test(window) || window.includes('$'))) return false
+  return windows.length < 2 || windows[0] !== windows[1] || windows[0]!.includes('$')
+}
+
+/**
+ * Whether the arguments of `dw act` name windows, which it moves itself after the press (issue 244).
+ *
+ * It asks for their options alone: what the shell makes of a word is not always seen here (a pattern, a word of `xargs`), and
+ * an action must never run without the rules. Called by {@link actsOnAnApp}.
+ */
 function actMovesWindows(args: readonly string[]): boolean {
-  return actOpensACard(args) && !args.includes('--as-is')
+  const screen = actScreen(args)
+  return screen !== undefined && !screen.has('--as-is')
 }
 
 /**
@@ -1224,7 +1258,7 @@ export function waitsForUser(command: string): boolean {
     (cmd) => {
       if (!isDwExecutable(cmd)) return false
       if (cmd.firstArg === 'ask' || cmd.firstArg === 'wait-user') return true
-      return cmd.firstArg === 'act' && actOpensACard(cmd.words.slice(1))
+      return cmd.firstArg === 'act' && actOpensACard(cmd)
     },
     undefined,
     'foreground',
@@ -1522,7 +1556,7 @@ function whatShellsRun(line: Scanned, depth = 0): { files: number; lines: Scanne
 function looksActing(text: string, pattern: RegExp): boolean {
   return (
     pattern.test(text) ||
-    (text.includes('--code') && looksLikeActionWithFlag(text, NOTE_TEXT, /--code(?:[\s="']|$)/g)) ||
+    (text.includes('--code') && looksLikeActionWithFlag(text, NOTE_TEXT, /--code(?:[\s"']|$)/g)) ||
     (text.includes('--then') && looksLikeActionWithFlag(text, WAIT_TEXT, /--then(?:[\s"']|$)/g))
   )
 }
@@ -1550,14 +1584,14 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
     return false
   }
   // A Note takes no keyboard, except with --code, which marks the lines in the IDE with keys. An expansion
-  // that holds the flag may put it there at run time (`${ref:+--code="$ref"}`)
+  // that holds the flag may put it there at run time (`${ref:+--code "$ref"}`). dw note refuses `--code=…`
   if (cmd.firstArg !== 'note') return false
   for (let at = 1; at < cmd.words.length; at += 1) {
     const word = cmd.words[at]!
     // Skip both --local values. A file name or a title can be the exact flag name.
     if (word === '--local') at += 2
     else if (NOTE_VALUE_OPTIONS.has(word)) at += 1
-    else if (word === '--code' || word.startsWith('--code=') || /\$\{[^}]*--code/.test(word)) return true
+    else if (word === '--code' || /\$\{[^}]*--code(?!=)/.test(word)) return true
   }
   return false
 }
