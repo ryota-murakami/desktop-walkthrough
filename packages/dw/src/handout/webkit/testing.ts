@@ -190,6 +190,8 @@ export interface RendererInput {
     endPageProcessAt?: number
     /** The renderer's window where no display is, as one that another window covers */
     windowOffScreen?: boolean
+    /** WebKit's store on disk for the renderer's web views, which keep nothing otherwise */
+    storeOnDisk?: boolean
   }
   parentPid?: number
   pages: { n: number; title: string; section: string; markdown: string; built: string }[]

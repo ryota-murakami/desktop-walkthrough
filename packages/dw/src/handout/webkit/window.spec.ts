@@ -1,9 +1,17 @@
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 
 import { describe, expect, test } from 'vitest'
 
-import { goldenRecord, htmlOf, makeRendererScratch, render, rendererInput, startRenderer } from './testing.ts'
+import {
+  goldenRecord,
+  htmlOf,
+  makeRendererScratch,
+  render,
+  rendererInput,
+  startRenderer,
+  type RendererInput,
+} from './testing.ts'
 
 describe('the renderer: its window covered, and its storage', () => {
   // Value: protects=issue 240: an export ends while another app's window covers the renderer's, as happens when the user
@@ -30,21 +38,36 @@ describe('the renderer: its window covered, and its storage', () => {
   //   fails_when=a web view of the renderer uses WebKit's store on disk: renderers at the same time then share it, and where
   //   macOS refuses WebKit an assertion for its Networking process (one of 64 exports, four at the same time) that store is
   //   stopped and the finished Handout's first look at localStorage waits until the page's time limit
-  //   seam=a home folder of the test's own (CFFIXED_USER_HOME); no_claim=the refused assertion, which only macOS makes
+  //   seam=a home folder of the test's own (CFFIXED_USER_HOME), and an export with that store (limits.storeOnDisk), which
+  //   shows that this macOS writes the store into it: macOS 26 writes nothing there without one, macOS 27 a list of rules
+  //   (issue 315); no_claim=the refused assertion, which only macOS makes
   test("an export leaves no website data on disk: the finished Handout is checked with an empty storage of the run's own", async () => {
     // Arrange
-    const scratch = makeRendererScratch()
-    const input = await rendererInput(scratch, goldenRecord(scratch, 'direct'), 'stored')
-    const { home } = scratch
+    const kept = await websiteDataAfterExport({ storeOnDisk: true })
     // Act
-    const { ok } = await render(scratch, input, { env: { CFFIXED_USER_HOME: home } })
+    const { ok, files } = await websiteDataAfterExport({})
     // Assert
-    const files = readdirSync(home, { recursive: true, encoding: 'utf8' }).filter(
-      (file) => file.includes('/WebsiteData/') && statSync(path.join(home, file)).isFile(),
-    )
+    expect(kept.ok).toBe(true)
+    expect(kept.files).not.toEqual([])
     expect(ok).toBe(true)
-    // WebKit took this home folder for its own
-    expect(existsSync(path.join(home, 'Library/WebKit/HandoutRenderer'))).toBe(true)
     expect(files).toEqual([])
   })
 })
+
+/** Exports the golden Record in a home folder of its own, and gives the files of website data that WebKit left there. */
+async function websiteDataAfterExport(
+  limits: Pick<RendererInput['limits'], 'storeOnDisk'>,
+): Promise<{ ok: boolean; files: string[] }> {
+  const scratch = makeRendererScratch()
+  const input = await rendererInput(scratch, goldenRecord(scratch, 'direct'), 'stored')
+  const { home } = scratch
+  const { ok } = await render(
+    scratch,
+    { ...input, limits: { ...input.limits, ...limits } },
+    { env: { CFFIXED_USER_HOME: home } },
+  )
+  const files = readdirSync(home, { recursive: true, encoding: 'utf8' }).filter(
+    (file) => file.includes('/WebsiteData/') && statSync(path.join(home, file)).isFile(),
+  )
+  return { ok, files }
+}

@@ -18,6 +18,7 @@ let ide: StandIn
 let state: DebugState
 let bridge: string
 let onTool: ((name: string) => void) | undefined
+let renewing: NodeJS.Timeout | undefined
 
 // Exercise the real dispatcher and bundles built from these sources, even when dist is being rebuilt.
 beforeAll(async () => {
@@ -68,9 +69,16 @@ beforeEach(async () => {
     onTool: (name) => onTool?.(name),
   })
   approve('original')
+  // As the HUD does: dw takes an acknowledgment of more than 2 s for one of a HUD that hangs, and a slow Mac needs longer
+  // than that between an approval and the next dw
+  renewing = setInterval(() => {
+    const shown = path.join(bridge, 'demonstration-shown')
+    if (fs.existsSync(shown)) fs.utimesSync(shown, new Date(), new Date())
+  }, 250)
 })
 
 afterEach(async () => {
+  clearInterval(renewing)
   await ide.close()
   scratch.remove()
 })
