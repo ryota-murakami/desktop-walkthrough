@@ -870,8 +870,8 @@ extension HUD {
         sender.isEnabled = false
         askFeedbackCooling.insert(sender.tag)
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak sender] in
-            guard let self, let sender, self.askExtraLabels.indices.contains(sender.tag),
-                  self.askExtraLabels[sender.tag] == label else { return }
+            // A card that came meanwhile has buttons of its own, and their timers
+            guard let self, let sender, self.askExtras.arrangedSubviews.contains(sender) else { return }
             self.askFeedbackCooling.remove(sender.tag)
             (sender as? CapsuleButton)?.label = label
             sender.isEnabled = true

@@ -500,8 +500,8 @@ extension ActingCheck {
 
         // Value: protects=a press on 読んでいます tells the agent and answers nothing: the card stays open, one line goes to the inbox
         //   and one to the journal, and the button reads ✓ 読んでいます for its 4 s, then 読んでいます again, to be pressed anew;
-        //   fails_when=askExtraTapped takes the press for an answer, sends more than its one line, writes no journal line, or
-        //   the button keeps its ✓ or stays disabled;
+        //   fails_when=askExtraTapped takes the press for an answer, sends more than its one line, writes no journal line, the
+        //   button keeps its ✓ or stays disabled, or the timer of a press on the card before lets it be pressed again too early;
         //   seam=a scratch record folder in record_dir for the journal; the card's own button pressed; inbox.jsonl and
         //   journal.md read back;
         //   no_claim=what the agent does with the message
