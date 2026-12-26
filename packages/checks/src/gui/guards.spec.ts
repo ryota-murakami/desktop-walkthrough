@@ -62,7 +62,7 @@ describe.runIf(process.platform === 'darwin')("the checks' programs", () => {
     // Arrange
     const env = { HUD_ACTING_CHECK_RUN: RUN }
     const settings =
-      '{"ask.notify": 0, "ask.sound": 0, "explain.visible": 0, "feedback.sound": 0, "hud.toggleKey": 0, "keycast.show": 0, "mirror.summonKey": 0, "mirror.visible": 0, "stop.hotkey": 0}\n'
+      '{"ask.notify": 0, "ask.sound": 0, "explain.visible": 0, "feedback.sound": 0, "hud.toggleKey": 0, "keycast.show": 0, "mirror.summonKey": 0, "mirror.visible": 0, "side.askKey": 0, "stop.hotkey": 0}\n'
     // Act: --no-screen, so that even a loosened guard captures nothing
     const absent = refusal('acting', { 'note.txt': 'somebody else wrote this\n' }, env, '--no-screen')
     const others = { '.hud-acting-check': 'other-run\n', 'note.txt': 'keep this\n' }
