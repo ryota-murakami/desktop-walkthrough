@@ -1432,8 +1432,9 @@ func codePreviewChosenSize(_ chosen: CGSize, most: CGSize, minHeight: CGFloat) -
 func codePreviewOpened(_ open: ClosedRange<Int>, marked: ClosedRange<Int>?, height: CGFloat, zoom: CGFloat) -> ClosedRange<Int> {
     guard let marked else { return open }
     let rows = Int(((height / zoom - CodePreviewLayout.padding) / CodePreviewLayout.row).rounded(.down))
-    let above = min(marked.lowerBound - open.lowerBound, max(0, rows - marked.count))
-    return (marked.lowerBound - above)...open.upperBound
+    // Lines that do not fit anyway leave a quarter of the rows to what stands over them
+    let room = marked.count <= rows ? rows - marked.count : max(0, rows / 4)
+    return (marked.lowerBound - min(marked.lowerBound - open.lowerBound, room))...open.upperBound
 }
 
 /// Reads the size the reader chose last, as `code-preview-size` holds it: `<width>,<height>` in points.

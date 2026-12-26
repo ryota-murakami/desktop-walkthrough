@@ -1423,7 +1423,8 @@ func codePreviewDragTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 317: a preview the reader made low still opens on the lines the link names;
-    //   fails_when=three rows of context fill a preview three rows high, or a preview with room for all loses its context;
+    //   fails_when=three rows of context fill a preview three rows high, or one with room for them loses its context, also over a
+    //   range longer than the preview;
     //   no_claim=that the page puts the first of these rows at its top (dwCode.spec)
     report.test("U592", "a low preview opens with fewer rows over the linked ones, down to none") { expect in
         // Arrange: L289-L307 opens on rows 286 to 310; L12 on 9 to 15
@@ -1436,9 +1437,12 @@ func codePreviewDragTests(_ report: TestReport) {
             // 3 rows at 150 %, and a link without lines
             codePreviewOpened(9...15, marked: 12...12, height: 108, zoom: 1.5),
             codePreviewOpened(1...20, marked: nil, height: 72, zoom: 1),
+            // 61 linked rows, in 25 rows and in 8
+            codePreviewOpened(97...163, marked: 100...160, height: 512, zoom: 1),
+            codePreviewOpened(97...163, marked: 100...160, height: 172, zoom: 1),
         ]
         // Assert
-        expect.equal(opened, [286...310, 288...310, 289...310, 10...15, 10...15, 1...20], "the rows each preview opens on")
+        expect.equal(opened, [286...310, 288...310, 289...310, 10...15, 10...15, 1...20, 97...163, 98...163], "the rows each preview opens on")
     }
 
     // Value: protects=issue 317: a file that holds no size counts as none, so a preview then has its computed size;
