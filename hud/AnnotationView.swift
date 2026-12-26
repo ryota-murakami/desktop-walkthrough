@@ -57,7 +57,7 @@ struct AnnotationRow {
 /// The block, its words, its line and its dot in one view that covers the stage, so that one mask can wipe them all.
 final class AnnotationView: NSView {
     /// The block as it was drawn last, what of its words is written, and the line's end; read by the acting check.
-    private(set) var block = CGRect.zero, written = "", lineEnd: CGPoint?
+    private(set) var block = CGRect.zero, written = "", lineEnd: CGPoint?, isLeaving = false
     private let look: AnnotationLook
     private let bubble = CALayer()
     private let lineLayer = CAShapeLayer()
@@ -156,6 +156,7 @@ final class AnnotationView: NSView {
         self.block = scale > 0 ? block : .zero
         written = zip(text.rows, counts).map { String($0.text.prefix($1)) }.joined()
         lineEnd = line?.to
+        isLeaving = wipe != nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let shown = scale >= 1 ? block : CGRect(x: block.midX - block.width / 2 * scale, y: block.midY - block.height / 2 * scale,

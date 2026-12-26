@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W394, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W395, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -596,6 +596,31 @@ extension ActingCheck {
             expect.equal(words ?? "none", "ここが要点です", "the words")
             expect.isTrue(!block.isEmpty && target.width > 0 && !block.intersects(target.insetBy(dx: -5, dy: -5)) && abs(block.midY - target.midY) < 90,
                           found: "\(block) for \(target)", expected: "beside its text")
+            empty()
+        }
+
+        // Value: protects=a row of buttons is explained in one call; fails_when=the words of the buttons before leave no place for
+        //   the next ones, which are then said to have none (found with TextEdit's format bar, 3 of 8);
+        //   seam=made-up places with text all around but under the row
+        report.test("W395", "in a row of buttons the words that were read make room for the next ones") { expect in
+            let area = self.stage.area, surfaces = self.stage.surfaces
+            defer { self.stage.area = area; self.stage.surfaces = surfaces }
+            // Only a strip under the row is free
+            self.stage.area = { CGRect(x: 60, y: 380, width: 560, height: 110) }
+            self.stage.surfaces = { [] }
+            let row = (0..<6).map { "@\(100 + $0 * 40),400,30,24\n\($0 + 1) 番目のボタンは、これをします" }.joined(separator: "\n")
+            // Act
+            self.annotate("row", row)
+            var overlaps = 0
+            pass(16) {
+                let places = self.blocks.filter { !$0.written.isEmpty && !$0.isLeaving }.map(\.block)
+                for (index, one) in places.enumerated() where places[(index + 1)...].contains(where: { $0.intersects(one) }) { overlaps += 1 }
+            }
+            // Assert
+            let receipt = self.receipt("row")
+            expect.equal((receipt["missing"] as? [Any])?.count ?? -1, 0, "buttons without words")
+            expect.equal(receipt["written"] as? Int ?? 0, 6, "buttons explained")
+            expect.equal(overlaps, 0, "frames in which words lay over words")
             empty()
         }
 

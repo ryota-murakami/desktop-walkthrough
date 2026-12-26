@@ -630,7 +630,7 @@ final class AnnotationStage {
             around = thing.around.map { $0.offsetBy(dx: target.minX - thing.frame.minX, dy: target.minY - thing.frame.minY) }
         }
         let isPartWhole = player.isWhole || index < player.script.parts.count - 1
-        guard let (place, columns) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around) else {
+        guard let (place, columns, inTheWay) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around) else {
             miss(player, "noPlace", [])
             return
         }
@@ -659,7 +659,7 @@ final class AnnotationStage {
         // A Side answer that was read makes room for the script's next one, and at most three of one script stay
         for other in players where other !== player && other.isRead { leave(other) }
         let staying = player.out.filter { $0.leavingSince == nil }
-        for old in staying.dropLast(AnnotationRule.mostOut) { old.leavingSince = now }
+        for old in staying.dropLast(AnnotationRule.mostOut) + inTheWay { old.leavingSince = now }
         player.waitingDot = nil
         player.lookups[index] = nil
         player.next += 1
@@ -690,7 +690,9 @@ final class AnnotationStage {
     /// A place for words beside a target, and the width they are broken at.
     ///
     /// @param around - Texts and buttons near the target, which stay in view where there is a place that leaves them free.
-    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect]) -> (CGRect, Double)? {
+    /// @returns Also the Annotations of this script that stand there: they were read, and make room.
+    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect])
+        -> (place: CGRect, columns: Double, inTheWay: [ShownAnnotation])? {
         let options: [(columns: Double, size: CGSize)]
         if isWhole {
             options = AnnotationRule.columns.map { columns in
@@ -701,21 +703,23 @@ final class AnnotationStage {
             // The most the format allows for: what comes grows inside it
             options = [(24, 3), (16, 5), (12, 6)].map { (Double($0.0), look.size(columns: Double($0.0), lines: $0.1)) }
         }
-        let mouse = world.mouse()
-        var taken = surfaces() + [CGRect(x: mouse.x - 12, y: mouse.y - 12, width: 24, height: 24)]
-        for other in players {
-            let now = annotationClock()
-            taken += other.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }.map { $0.place(at: now) }
-            if other !== player, let at = other.pointerAt { taken.append(CGRect(x: at.x - 4, y: at.y - 4, width: 24, height: 24)) }
+        let mouse = world.mouse(), now = annotationClock()
+        var fixed = surfaces() + [CGRect(x: mouse.x - 12, y: mouse.y - 12, width: 24, height: 24)]
+        for other in players where other !== player {
+            fixed += other.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }.map { $0.place(at: now) }
+            if let at = other.pointerAt { fixed.append(CGRect(x: at.x - 4, y: at.y - 4, width: 24, height: 24)) }
         }
         // The pointer will rest on this target
         let rest = AnnotationRule.rest(on: target)
-        taken.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
+        fixed.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
+        let own = player.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }
         let sizes = options.map(\.size), area = area(), page = page()
         func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, texts: around) }
         let isInPage = page?.contains(CGPoint(x: target.midX, y: target.midY)) == true
-        guard let place = (page.flatMap { isInPage ? nil : place(taken + [$0]) }) ?? place(taken) else { return nil }
-        return (place.frame, options[place.size].columns)
+        let free = fixed + own.map { $0.place(at: now) }
+        // Off the Explainer where that is possible. In a row of buttons the words of the ones before are what stands in the way
+        guard let found = (page.flatMap { isInPage ? nil : place(free + [$0]) }) ?? place(free) ?? place(fixed) else { return nil }
+        return (found.frame, options[found.size].columns, own.filter { $0.place(at: now).intersects(found.frame) })
     }
 
     /// Bring the words of the current Annotation as far as the clock is.
