@@ -50,6 +50,12 @@ export const CODE_LINKS_BEGIN = '<!-- hud: code links begin -->'
 /** Comment in page.html after that script. */
 export const CODE_LINKS_END = '<!-- hud: code links end -->'
 
+/** Comment in page.html before the script that writes a text out one character at a time. */
+export const WRITING_BEGIN = '<!-- hud: writing begin -->'
+
+/** Comment in page.html after that script. */
+export const WRITING_END = '<!-- hud: writing end -->'
+
 /** Comment in page.html before the script of the selection to explain. */
 export const EXPLAIN_BEGIN = '<!-- hud: explain begin -->'
 

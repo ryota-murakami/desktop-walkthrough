@@ -25,6 +25,10 @@ For when the user asks about the HUD, when something on it is missing or out of 
 
 After approval, read the element's current bounds in screen points from the top left. Run `$DW say --near 210,350,84,26 "この列で金額順に並べ替えます"` and wait for success before clicking that cell. The Status bar keeps its one line. The Caption shows just the sentence (up to 70 characters). It stays there through the action. Use fresh bounds and another `--near` for the next target. If the Caption cannot fit, check the target and shorten the sentence before retrying. Plain `$DW say` and the end of the Demonstration clear it.
 
+## Text that is written out
+
+With `文を1文字ずつ表示` on (settings → 解説パネル, off as installed) a new Explainer page, a new Note, a Caption and the sentence of a reading card come in one character at a time, 73 a second. Everything has its final place from the start. A click, a key, a scroll or the pointer on a code link shows the rest of a page or Note at once. A page shown again, corrected with `--page N` or brought with `--back` is whole, and so is a Diff page. `$DW say --near` comes back when the last character is there, up to a second later.
+
 ## Dimming
 
 A Note or a Prompt card that knows its place on the screen keeps that place lit and the rest dark, so that the user need not look for it. Give the place each time: `--anchor X,Y,W,H` in screen points from the top left, or `$DW note --code`. Of a card and a Note with a place each, the one that came last is lit; a card beside a Note needs none. Without a place nothing is dark, and `$DW note` and `$DW wait-user --read` say so in one line. `--no-anchor` on either says that the text is about nothing on the screen.

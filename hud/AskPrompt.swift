@@ -390,6 +390,9 @@ extension HUD {
             }
             rebuildAskExtras((obj["buttons"] as? [String]) ?? [])
             askSize = layoutAsk()
+            // Laid out for the whole sentence first. A question or a step to do is there at once: it waits for the user
+            askWriter.stop()
+            if askIsReadingCard, !hudHidden, settings.isOn(WritingRule.setting) { askWriter.write(askLabel.stringValue) }
             if settings.isOn("ask.sound"), !hudMuted { NSSound(named: "Glass")?.play() }
             // A question arriving during the handoff delay replaces the pending announcement.
             pendingGiveBack = nil
