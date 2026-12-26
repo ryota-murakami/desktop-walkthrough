@@ -1200,9 +1200,9 @@ function isMadeAtRunTime(word: string): boolean {
  * @param values - The value of each option that was given.
  */
 function actNamesWindows(values: ReadonlyMap<string, string>): boolean {
-  const right = values.get('--right')
-  const windows = [values.get('--left'), right !== undefined && EXPLAINER_SIDE.test(right) ? undefined : right, values.get('--full')]
-    .filter((window) => window !== undefined)
+  const windows = [...values]
+    .filter(([option, value]) => option !== '--as-is' && !(option === '--right' && EXPLAINER_SIDE.test(value)))
+    .map(([, value]) => value)
   if (!windows.every((window) => /^w-[0-9]+$/.test(window) || isMadeAtRunTime(window))) return false
   return windows.length < 2 || windows[0] !== windows[1] || isMadeAtRunTime(windows[0]!)
 }
