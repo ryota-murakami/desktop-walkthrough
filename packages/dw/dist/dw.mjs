@@ -5957,18 +5957,37 @@ var HUD_SWIFTC_FLAGS = [
 	"-swift-version",
 	"5"
 ];
+/** The name of the file in hud/ that says why the HUD wants the microphone (issue 323). */
+var INFO = "Info.plist";
+/**
+* swiftc's flags that put a folder's Info.plist into the program itself, as the HUD is no .app; none for a folder without one.
+*
+* macOS reads the text of its question about the microphone there. Called by dw's build and by that of the checks. The
+* path is no part of the digest: `swiftSourcesDigest` counts the file.
+*/
+function infoFlags(folder) {
+	const info = path.join(folder, INFO);
+	if (!isFile(info)) return [];
+	return [
+		"-sectcreate",
+		"__TEXT",
+		"__info_plist",
+		info
+	].flatMap((word) => ["-Xlinker", word]);
+}
 var md5 = (bytes) => createHash("md5").update(bytes).digest("hex");
 /**
 * The digest of what a program is built from: the MD5 of its flags and of the names and contents of the folder's
-* *.swift. The folder's own path does not count. Undefined when a file cannot be read.
+* *.swift and its Info.plist. The folder's own path does not count. Undefined when a file cannot be read.
 *
 * Called for the HUD and for the Handout's renderer (issues 178, 192).
 */
 function swiftSourcesDigest(folder, flags) {
 	let sums = "";
 	return works(() => {
-		const names = readdirSync(folder).filter((name) => name.endsWith(".swift") && !name.startsWith("."));
-		if (names.length === 0) throw new Error("no sources");
+		const all = readdirSync(folder).filter((name) => !name.startsWith("."));
+		if (!all.some((name) => name.endsWith(".swift"))) throw new Error("no sources");
+		const names = all.filter((name) => name.endsWith(".swift") || name === INFO);
 		names.sort((one, other) => Buffer.compare(Buffer.from(one), Buffer.from(other)));
 		sums = names.map((name) => `${md5(readFileSync(path.join(folder, name)))} ${name}`).join("\n");
 	}) ? md5(`${flags.join(" ")}\n${sums}\n`) : void 0;
@@ -6069,6 +6088,7 @@ async function buildSwift(dw, program, log, folder, flags) {
 		const files = readdirSync(folder).filter((name) => name.endsWith(".swift") && !name.startsWith("."));
 		const built = await dw.run(dw.tools.SWIFTC_BIN, [
 			...flags,
+			...infoFlags(folder),
 			...files.toSorted().map((name) => path.join(folder, name)),
 			"-o",
 			part
@@ -8184,7 +8204,7 @@ following SKILL.md. The programs it runs are the fixed paths of scripts/tools; w
 are read at run time.
 
 Usage: dw <command> [args]
-  doctor                         check agent-desktop install, permissions, tools
+  doctor                         check agent-desktop install, permissions (the microphone's too, for 声で質問する), tools
   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
                                  by itself: the list and the last hand-over, or with NAME the text of one file
   build [--background]           prepare the HUD and the Explainer libraries before the first request
@@ -11806,6 +11826,7 @@ async function examine(dw, which) {
 	};
 	for (const line of await desktopLines(dw)) say(line);
 	say("✓ swiftc (the HUD and the Handout renderer can be built)");
+	for (const line of await microphoneLines(dw)) say(line);
 	const builder = path.join(dw.paths.plugin, "packages/handout/dist");
 	say(["builder.html", "purify.js"].every((name) => isFile(path.join(builder, name))) ? "✓ handout builder (packages/handout/dist)" : "✗ handout builder missing: run pnpm build in the checkout");
 	say("✓ python3 (sound effects can be rendered)");
@@ -11839,6 +11860,17 @@ async function desktopLines(dw) {
 	const { status } = await ask("clipboard-get");
 	lines.push(status === 0 ? "✓ clipboard helper" : "✗ clipboard helper unavailable (same postinstall fix)");
 	return lines;
+}
+/**
+* Whether the HUD may open the microphone (`voice.mode`, issue 323), and the app that macOS counts it to: the terminal that
+* started `dw`. Asked of the HUD's own program, which has to be built; nothing is said without one that knows the question.
+*/
+async function microphoneLines(dw) {
+	const program = await hudProgramThere(dw);
+	if (program === void 0 || !knowsMode(program, "--microphone")) return [];
+	const [state = "", app = ""] = (await dw.run(program, ["--microphone"], { stderr: "ignore" })).stdout.trimEnd().split("	");
+	if (state === "") return [];
+	return [M(state).with("authorized", () => `✓ microphone: allowed for ${app}`).with("notDetermined", () => `• microphone: macOS will ask for ${app} when 声で質問する is switched on`).otherwise(() => `• microphone: ${state} for ${app} (System Settings → Privacy & Security → Microphone; only 声で質問する needs it)`)];
 }
 function realOf(program) {
 	try {
@@ -12816,6 +12848,8 @@ var OF_A_WALKTHROUGH = [
 	"bridge/side-questions.jsonl",
 	"bridge/side-answer.json",
 	"bridge/side-answer.json.part",
+	"bridge/side-spoken.json",
+	"bridge/side-spoken.json.part",
 	"side-typing",
 	"ask.json",
 	"ask-waiter",
