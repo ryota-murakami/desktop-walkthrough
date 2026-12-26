@@ -4,8 +4,15 @@ import type { Dw } from '../dw.ts'
 import { readText } from '../os/files.ts'
 import type { StepperData } from './steps.ts'
 
-const LINKS_BEGIN = '<!-- hud: code links begin -->'
-const LINKS_END = '<!-- hud: code links end -->'
+/** The scripts a Note shares with the pages: where each stands in the Note's template, and its two marks in the page's. */
+const SHARED = [
+  {
+    place: '<!--DW_CODE_LINKS-->',
+    begin: '<!-- hud: code links begin -->',
+    end: '<!-- hud: code links end -->',
+  },
+  { place: '<!--DW_WRITING-->', begin: '<!-- hud: writing begin -->', end: '<!-- hud: writing end -->' },
+] as const
 
 /** What a Note's page holds. */
 export interface NotePage {
@@ -16,8 +23,9 @@ export interface NotePage {
 }
 
 /**
- * The HTML of a Note: explainer/note.html with the Note's data, and with the script for code links that the pages carry
- * between two marks in explainer/page.html (@dw/codepreview holds the marks to their places). Undefined without them.
+ * The HTML of a Note: explainer/note.html with the Note's data, and with the scripts for code links and for text written
+ * out that the pages carry between two marks each in explainer/page.html (@dw/codepreview holds the marks to their
+ * places). Undefined without them.
  *
  * The data is JSON inside a <script>: `<` is escaped, so no text can end that element.
  *
@@ -26,14 +34,17 @@ export interface NotePage {
 export function notePage(dw: Dw, note: NotePage, kept: boolean): string | undefined {
   const template = readText(path.join(dw.paths.plugin, 'explainer/note.html'))
   const lines = (readText(path.join(dw.paths.plugin, 'explainer/page.html')) ?? '').split('\n')
-  const [begin, end] = [lines.indexOf(LINKS_BEGIN), lines.indexOf(LINKS_END)]
-  if (template === undefined || begin === -1 || end < begin) return undefined
-  const links = lines.slice(begin + 1, end)
+  const scripts = SHARED.map(({ place, begin, end }) => {
+    const [first, last] = [lines.indexOf(begin), lines.indexOf(end)]
+    return { place, text: first === -1 || last < first ? undefined : lines.slice(first + 1, last) }
+  })
+  if (template === undefined || scripts.some(({ text }) => text === undefined)) return undefined
   const data = JSON.stringify(note).replaceAll('<', String.raw`\u003c`)
   return template
     .split('\n')
     .flatMap((line) => {
-      if (line.includes('<!--DW_CODE_LINKS-->')) return links
+      const script = scripts.find(({ place }) => line.includes(place))
+      if (script?.text) return script.text
       if (line.includes('<!--DW_DATA-->')) return [data]
       return kept && line.includes('<meta charset="utf-8">') ? [line, '<base href="../">'] : [line]
     })

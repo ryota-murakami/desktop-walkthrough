@@ -476,7 +476,7 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             // An arrival is placed beside its own anchor; another row that opens leaves the panel where it is
             placesBesideAnchor = arrived.contains(open) || !panel.isVisible
             if arrived.contains(open) { awaitsFirstShow = open }
-            load(open)
+            load(open, isNews: arrived.contains(open))
         }
         // A folder read again for a frame the HUD wrote itself changes nothing
         guard changedOpen || rows != rowsBefore else { return }
@@ -519,7 +519,9 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     }
 
     /// Load the page of Note `id`; the panel takes its height once the page reported it.
-    private func load(_ id: String) {
+    ///
+    /// @param isNews - The Note has just arrived: with the setting on it writes its text out (issue 324).
+    private func load(_ id: String, isNews: Bool) {
         guard let held = note(id) else { return }
         selection.reset()
         webView.pageZoom = CGFloat(settings.value("explain.zoom"))
@@ -532,7 +534,8 @@ final class NotePopup: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             layoutRows()
         }
         panel.setAccessibilityHelp(nil)
-        webView.loadFileURL(URL(fileURLWithPath: held.pagePath), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
+        let writes = WritingRule.isWrittenOut(settingOn: settings.isOn(WritingRule.setting), isNews: isNews, goesInFront: !hudHidden)
+        webView.loadFileURL(WritingRule.address(of: held.pagePath, writes: writes), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
     }
 
     /// The frames of the headers and of the open Note's page in a panel of `size`.

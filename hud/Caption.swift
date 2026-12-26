@@ -10,6 +10,8 @@ final class Caption {
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     let label = NSTextField(wrappingLabelWithString: "")
     private var displayed: String?
+    /// Writes the sentence out while the setting is on.
+    private(set) lazy var writer = LabelWriter(label)
 
     init() {
         panel.level = .statusBar
@@ -32,6 +34,7 @@ final class Caption {
     /// Drop the previous receipt with the Caption on Stop, a handoff or plain dw say.
     func hide() {
         guard displayed != nil || panel.isVisible else { return }
+        writer.stop()
         panel.orderOut(nil)
         displayed = nil
         try? FileManager.default.removeItem(atPath: captionShownPath)
@@ -44,6 +47,7 @@ final class Caption {
               request.demonstration == demonstration.trimmingCharacters(in: .newlines),
               !request.text.isEmpty, !request.id.isEmpty else { hide(); return }
         guard displayed != request.id else { return }
+        writer.stop()
         guard let screen = NSScreen.main, let target = request.target(primaryHeight: screen.frame.height),
               screen.frame.contains(NSPoint(x: target.midX, y: target.midY))
         else { hide(); return }
@@ -66,6 +70,16 @@ final class Caption {
         panel.displayIfNeeded()
         guard panel.isVisible, panel.isOnActiveSpace else { hide(); return }
         displayed = request.id
+        // The click comes after the receipt, so the sentence has to be there whole by then
+        if settings.isOn(WritingRule.setting) {
+            writer.write(request.text) { [weak self] in self?.confirm(request) }
+        } else {
+            confirm(request)
+        }
+    }
+
+    /// Tell `dw say --near` that the whole sentence is on screen.
+    private func confirm(_ request: CaptionRequest) {
         do {
             try request.id.write(toFile: captionShownPath, atomically: true, encoding: .utf8)
         } catch {

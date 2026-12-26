@@ -81,7 +81,9 @@ final class PageSheet: NSView {
     }
 
     /// Load page `n` from its file. What was selected in the page before is gone.
-    func load(_ n: Int, file: String) {
+    ///
+    /// @param writes - The page writes its text out, one character at a time ({@link WritingRule}).
+    func load(_ n: Int, file: String, writes: Bool = false) {
         page = n
         isLoading = true
         written = mtime(file)
@@ -89,7 +91,7 @@ final class PageSheet: NSView {
         select(nil, place: nil)
         loading.start()
         // Read access to the whole folder: pages load the shared libraries from `vendor/`
-        navigation = webView.loadFileURL(URL(fileURLWithPath: file), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
+        navigation = webView.loadFileURL(WritingRule.address(of: file, writes: writes), allowingReadAccessTo: URL(fileURLWithPath: explainDir, isDirectory: true))
     }
 
     /// The pages were cleared.
