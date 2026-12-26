@@ -191,7 +191,7 @@ extension ActingCheck {
             var now: TimeInterval = 200
             writingClock = { now }
             func open(_ id: String, _ text: String, read: Bool) {
-                let card: [String: Any] = ["id": id, "text": text, "ok": read ? "次へ" : "続ける", "no": read ? "" : "キャンセル", "icon": "📖", "buttons": [], "read": read]
+                let card: [String: Any] = ["id": id, "text": text, "ok": read ? "次へ" : "続ける", "no": read ? "" : "キャンセル", "icon": read ? "📖" : "❓", "buttons": [], "read": read]
                 try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
                 reach(within: 5) { self.hud.askID == id && self.hud.askPanel.isVisible }
             }
