@@ -388,7 +388,7 @@
   }
   if (!pending.size) startReporting();
   // The Note is laid out whole, so its height is reported as ever
-  if (typeof startWriting === 'function') writing = window.dwWriting = startWriting(content);
+  if (typeof startWriting === 'function') writing = window.dwWriting = startWriting(content, { viewEnd: Infinity });
   for (const image of pending) {
     image.addEventListener('load', settled, { once: true });
     image.addEventListener('error', settled, { once: true });

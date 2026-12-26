@@ -77,11 +77,11 @@ afterEach(() => {
 })
 
 /** Puts a text into the page as its main script does, after the writing script was read. */
-function write(html: string) {
+function write(html: string, options?: { viewEnd: number }) {
   const { startWriting } = loadWriting()
   document.body.innerHTML = `<main>${html}</main>`
   const root = document.querySelector('main')!
-  return { root, writing: startWriting(root) }
+  return { root, writing: startWriting(root, options) }
 }
 
 /** Draws the frame `seconds` after the first one, and nothing between it and the one before. */
@@ -212,6 +212,19 @@ describe('a page that is written out', () => {
     expect(seen(root)).toHaveLength(510)
   })
 
+  // Value: protects=a long Note is written out to its end; fails_when=the text ends where the panel ended before it had its
+  // height, so that the rest comes at once (it did: the panel is 240 pt high while its page is laid out);
+  // no_claim=the panel's height (W371)
+  test('a Note goes on below the height its panel had when it began', () => {
+    const { root, writing } = write('<p>あい</p><p data-below>うえお</p>', { viewEnd: Infinity })
+
+    frameAt(0)
+    frameAt(3.5 / 73)
+
+    expect(writing.isWriting()).toBe(true)
+    expect(seen(root)).toBe('あいう')
+  })
+
   // Value: protects=a paragraph that goes on below the window is done with its last line in view; fails_when=the reader who
   // has read all they see waits for text they cannot see; no_claim=WebKit's own boxes
   test('a paragraph that crosses the window’s end is whole when its part in view is written', () => {
@@ -310,7 +323,7 @@ describe('a page that is not written out', () => {
     const page = readText(file)
 
     expect(page).toContain('::highlight(dw-unwritten) { color: transparent;')
-    expect(page).toMatch(/\.dw-writing #content.*\.dw-later \{ visibility: hidden; \}/)
+    expect(page).toMatch(/\.dw-writing #content.*\.dw-later.* \{ visibility: hidden; \}/)
   })
 
   // Value: protects=a Note starts the writing and a page starts it after `rendered`; fails_when=`rendered` waits for the
@@ -322,7 +335,7 @@ describe('a page that is not written out', () => {
       /post\(report\);\n[^\n]*\n\s*if \(!handout\) window\.dwWriting = startWriting\(content\);/,
     )
     expect(inlineScripts(readText(NOTE_PAGE))[0]).toContain(
-      'writing = window.dwWriting = startWriting(content)',
+      'writing = window.dwWriting = startWriting(content, { viewEnd: Infinity })',
     )
   })
 })

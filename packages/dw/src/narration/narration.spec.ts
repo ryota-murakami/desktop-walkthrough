@@ -538,6 +538,27 @@ test('dw say --near reports and withdraws a Caption the HUD could not show', asy
   expect(scratch.read('bridge/caption.json')).toBeUndefined()
 })
 
+// Value: protects=a Caption that is written out one character at a time is waited for, and without the setting a bad place is
+// said as soon as before; fails_when=the click is refused while the sentence is being written, or every bad place costs a
+// second more; no_claim=how long the HUD writes (W372)
+test('dw say --near waits a second longer while the HUD writes its text out', async () => {
+  // Arrange
+  const { scratch, hud } = demonstrationIsOn()
+  hud.showsCaptions = false
+  const timed = async () => {
+    const began = Date.now()
+    await scratch.dw('say', '--near', '1,2,3,4', '金額を確認します')
+    return Date.now() - began
+  }
+  // Act
+  const usual = await timed()
+  scratch.write('settings.json', '{"text.stream":1}')
+  const writing = await timed()
+  // Assert
+  expect(usual).toBeGreaterThanOrEqual(1500)
+  expect(writing - usual).toBeGreaterThan(500)
+})
+
 test('Stop interrupts dw say --near while it waits for the Caption', async () => {
   // Arrange
   const { scratch, hud } = demonstrationIsOn()
