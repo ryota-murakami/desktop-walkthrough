@@ -418,7 +418,7 @@ extension ActingCheck {
         report.test("W446", "two parts of an answer without their places stand side by side") { expect in
             let id = ask("どことどこ？")
             bridgeWrites(id, rev: 1, "done", "@\"ない所\"\n一つ目の説明です\n@\"ない所その二\"\n二つ目の説明です")
-            reach(within: 8) { pass(0.05); return self.words.count == 2 && self.words[1].count > 6 }
+            reach(within: 8) { pass(0.05); return self.words.last == "二つ目の説明です" }
             let places = blocks.map(\.block)
             expect.equal(words, ["一つ目の説明です", "二つ目の説明です"], "both parts")
             expect.isTrue(places.count == 2 && !places[0].intersects(places[1]), found: "\(places)", expected: "two blocks apart")
