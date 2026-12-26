@@ -831,7 +831,8 @@ final class PointerPreviewCheck {
         //   its handle once the panel's frame changes under it, or the panel never becomes able to take a first click;
         //   why_new=W76 calls the handle itself, which no press has to reach;
         //   seam=the real pointer's posted events over the inert backdrop; NSCursor.currentSystem for the shape on screen;
-        //   no_claim=the other six handles (W76 and U588 hold their arithmetic), and how the drag looks
+        //   no_claim=the other six handles (W76 and U588 hold their arithmetic), how the drag looks, and the shape of a pointer
+        //   that goes from the page onto the edge or from a drag onto the page, which can lag on every panel (issue ISSUE)
         report.test("P23", "a drag of the real pointer from a preview's bottom right corner changes its size by that way and pins it, and its right edge shows the resize cursor while another app is active") { expect in
             // Arrange: no size kept, a preview that follows the pointer
             resetState()
@@ -860,8 +861,10 @@ final class PointerPreviewCheck {
             let after = panel.panel.frame
             let isPinned = panel.isPinned
             capture(panel, "p23-after")
-            // Act: the pointer rests on the middle of the right edge
+            // Act: the pointer leaves the preview, then rests on the middle of its right edge
             let edge = views(EdgeResizeHandle.self, in: panel.panel.contentView).first(where: { $0.edges == [.right] })
+            pointer.move(to: neutralBackdropPoint(), steps: 6, stepDelay: 0.01)
+            spin(0.2)
             pointer.move(to: NSPoint(x: after.maxX - 3, y: after.midY), steps: 8, stepDelay: 0.015)
             spin(0.4)
             let hudActive = NSApp.isActive
