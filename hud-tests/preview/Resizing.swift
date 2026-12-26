@@ -1,4 +1,4 @@
-// The W assertions about the size a reader gives a code preview by a drag of its border (issue 317): W76 to W80, called at
+// The W assertions about the size a reader gives a code preview by a drag of its border (issue 317): W76 to W81, called at
 // the end of Wiring.swift's cases about pinned previews. The handles read the real pointer (NSEvent.mouseLocation), so the
 // cases call what a handle calls, with the frame it would ask for: P23 of the real-pointer check drags one.
 import AppKit
@@ -11,6 +11,7 @@ extension PreviewCheck {
         keepsTheSizeThroughOtherChanges()
         opensNothingDuringADrag()
         staysOpenThroughAQuickDrag()
+        countsADragFromThePress()
     }
 
     /// Ask a handle for the frame its preview has once the pointer moved, as a drag of it does.
@@ -263,6 +264,38 @@ extension PreviewCheck {
             // Assert
             expect.equal(staysOpen, true, "the preview is open after a press on its corner")
             expect.equal(closed, true, "the preview is closed after a press outside it")
+        }
+    }
+
+    private func countsADragFromThePress() {
+        // Value: protects=issue 317: a drag of a panel's edge counts from the place of the press, also when the pointer had gone on
+        //   before the HUD heard of the press, so the edge ends under the pointer;
+        //   fails_when=the handle takes the pointer's place now for the place of the press: the way before that is lost, and a
+        //   quick drag changes less than the pointer's way, or nothing;
+        //   why_new=P23 drags slowly, and W76 to W79 call what a handle calls with the frame it would ask for;
+        //   seam=a handle in a window of its own, pressed 40 pt left of the pointer; no_claim=how late the HUD hears of a real press
+        report.test("W81", "a drag of an edge counts from the place of the press, though the pointer had gone on before the HUD heard of it") { expect in
+            // Arrange: a handle in a window that is not shown, and where the pointer is
+            let window = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 300, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+            let handle = EdgeResizeHandle([.right])
+            handle.frame = NSRect(x: 294, y: 0, width: 6, height: 200)
+            window.contentView?.addSubview(handle)
+            var asked: NSRect?
+            handle.onResize = { asked = $0 }
+            // The handle reads the real pointer, which stays where it is in this case
+            let pointer = NSEvent.mouseLocation
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: NSPoint(x: pointer.x - 40, y: pointer.y)), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            }
+            // Act
+            if let press = event(.leftMouseDown), let drag = event(.leftMouseDragged) {
+                handle.mouseDown(with: press)
+                handle.mouseDragged(with: drag)
+            }
+            // Assert
+            expect.equal(asked.map { [$0.minX, $0.minY, $0.width.rounded(), $0.height] }, [100, 100, 340, 200],
+                         "the frame the handle asks for: its right edge moved by the 40 pt since the press")
         }
     }
 }

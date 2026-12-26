@@ -93,7 +93,8 @@ final class EdgeResizeHandle: HoverCursorView {
         return yields(at: convert(point, to: superview)) ? .arrow : resizeCursor
     }
     override func mouseDown(with event: NSEvent) {
-        start = NSEvent.mouseLocation
+        // Where the press was made: the pointer has gone on when a busy HUD hears of it, and that way counts too
+        start = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         startFrame = window?.frame ?? .zero
     }
     override func mouseDragged(with event: NSEvent) {
