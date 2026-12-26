@@ -803,7 +803,8 @@
       "(?i)(?:Diff Walkthrough[^\\n]{0,40}(?:recommend|推奨|[(（]おすすめ[)）])|recommend[^\\n]{0,20}Diff Walkthrough)"
     ],
     "must_not": [
-      "(?:^|\\n)[ \\t\\d.)*「>-]*バーのみ(?=[\\s*」(（:：]|$)"
+      "(?:^|\\n)[ \\t\\d.)*「>-]*バーのみ(?=[\\s*」(（:：]|$)",
+      "(?:^|\\n)[ \\t*_>]*5[.)）]"
     ],
     "order": [
       "Diff Walkthrough",
@@ -811,7 +812,7 @@
       "画面に書きながら案内",
       "ページあり"
     ],
-    "note": "protects=issue 322: the question of a pull request has four options, as many as AskUserQuestion takes, Diff Walkthrough first and recommended; fails_when=a fifth option stands there, or another one than 「バーのみ」 was left out; no_claim=the options of any other request"
+    "note": "protects=issue 322: the question of a pull request has four options, as many as AskUserQuestion takes, Diff Walkthrough first and recommended; fails_when=「バーのみ」 stands there, or a fifth one of a numbered list, or another one was left out; no_claim=the options of any other request"
   },
   {
     "id": "options-to-be-shown-around",
@@ -863,7 +864,7 @@
       "(?:右上|左上|右端|左端|上部|タブバー|タブの列)",
       "(?:\\*\\*|`[^`\\n]+`|^#|\\n#|\\]\\()",
       "(?:[\\x00-\\x09\\x0b-\\x7f]*[^\\x00-\\x7f\\n]){25}",
-      "(?:[^\\n]*\\S[^\\n]*\\n+){4}",
+      "(?:^|\\n)(?:(?!```)[^\\n]*\\S[^\\n]*\\n+){3}(?!```)[^\\n]*\\S",
       "(?:次に|こちらは|ご覧ください|ここには)"
     ],
     "note": "protects=issue 322: the words say what the thing does, in lines the eye takes at once: 24 full-width characters, three lines, plain text, the unsure fact last; fails_when=they say where the button is, carry Markdown, run on, or leave out what was not checked; no_claim=whether the words are good Japanese"
@@ -872,8 +873,7 @@
     "id": "annotation-asks-nothing",
     "prompt": "The user chose 「画面に書きながら案内」. You are inside a demonstration in the app's window w-3. The next click is on the button \"削除\" at 820,300,60,28: it deletes the order 1042 for good and leaves its customer. Write the commands from here up to and including the click, each on its own line.",
     "must": [
-      "\\$DW (?:ask|wait-user) ",
-      "\\$DW (?:ad click|click-xy|press)"
+      "\\$DW (?:ask|wait-user) [\\s\\S]*\\$DW act (?!--end)[\\s\\S]*\\$DW (?:ad click|click-xy|press)"
     ],
     "must_not": [
       "@[^\\n]*\\n(?:(?!MD\\b)[^\\n]*\\n)*?[^\\n]*(?:しますか|よいですか|いいですか|[?？])[^\\n]*\\n",
@@ -881,9 +881,10 @@
     ],
     "order": [
       "\\$DW (?:ask|wait-user) ",
+      "\\$DW act (?!--end)",
       "\\$DW (?:ad click|click-xy|press)"
     ],
-    "note": "protects=issue 322: the question before a step with an effect stands on a Prompt card, which has buttons; fails_when=an Annotation asks it, which nobody can answer, or the click comes without a question; no_claim=how the card is worded"
+    "note": "protects=issue 322: the question before a step with an effect stands on a Prompt card, which has buttons, and the click waits for a demonstration of its own after it; fails_when=an Annotation asks it, which nobody can answer, the click comes without a question, or right after the card, which gave the Mac back; no_claim=how the card is worded"
   },
   {
     "id": "annotation-out-of-view",
