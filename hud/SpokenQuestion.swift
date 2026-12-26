@@ -125,7 +125,7 @@ extension HUD {
     /// Show the words of the last question that has no answer yet: grey while it may go on, and then until the Bridge knows
     /// what they are. Words for somebody in the room must not take away the answer that the user reads.
     private func showSpoken() {
-        listening.escape.setEnabled(listening.draft != nil)
+        listening.take(listening.escape, listening.draft != nil)
         guard let shown = listening.draft ?? listening.letGo.last else { return listening.words.hide() }
         listening.words.show(shown.question, at: shown.point, in: annotations.area(), clearOf: annotations.written, mayGoOn: shown.letGoAt == nil)
     }
@@ -158,8 +158,11 @@ extension HUD {
         for question in listening.letGo {
             guard let letGoAt = question.letGoAt?.clock else { continue }
             if QuestionFieldRule.isGivenUp(question.heardAt == nil ? nil : .received, silentFor: now - (question.heardAt ?? letGoAt)) {
-                placeSpoken(question)
-                return endSideQuestion(.failed)
+                // Nobody knows whether it was a question, so it takes nothing away: the bar says it, and its words wait in the field
+                if side.field.text.isEmpty { side.field.setText(question.question) }
+                endSpoken(question.id)
+                showVoiceNotice(VoiceRule.unanswered)
+                continue
             }
             // A line can be lost with the Bridge itself
             guard question.heardAt == nil, now - letGoAt >= QuestionFieldRule.writesAgainAfter, !question.hasWrittenAgain, let line = question.line,
@@ -173,9 +176,11 @@ extension HUD {
     /// What a file of the Bridge says, when it was written since the last look.
     private func news<Value: Decodable>(_ type: Value.Type, at path: String, since stamp: inout Date?) -> Value? {
         let written = mtime(path)
-        guard written != nil, written != stamp else { return nil }
+        guard written != nil, written != stamp, let data = FileManager.default.contents(atPath: path),
+              let value = try? JSONDecoder().decode(type, from: data) else { return nil }
+        // Only now: one that could not be read is looked at again
         stamp = written
-        return FileManager.default.contents(atPath: path).flatMap { try? JSONDecoder().decode(type, from: $0) }
+        return value
     }
 
     /// It is a question: it takes the place of the one before, and the dot waits where its words stood. Of two questions the

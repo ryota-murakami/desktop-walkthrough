@@ -93,6 +93,11 @@ import {
  *                                    next message's ack nor the next failure writes over one the HUD has not read.
  *                                    Removed when the session takes a new walkthrough
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
+ * - `bridge/side-questions.jsonl`  HUD → mod  Side questions (side.ts): `{ kind: 'ask', at, id, question, screen, isSpoken?, card? }`, then
+ *                                    `{ kind: 'cancel' | 'commit', at, id }`: taken back, or a spoken one is let go (issues 320, 323)
+ * - `bridge/side-answer.json`  mod → HUD  how far the answer to the current one is: `{ v, id, attempt, rev, text, state, looking?, status? }`
+ * - `bridge/side-spoken.json`  mod → HUD  `{ v, verdicts: [{ id, state, card? }] }`, five at most: a spoken one was received, was for
+ *                                    nobody here (`none`), or asks for 次へ (`next`)
  * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)

@@ -225,7 +225,7 @@ extension HUD {
     }
 
     /// The question ended without an answer beside the screen: the main conversation has it now, or nobody could answer.
-    func endSideQuestion(_ state: SideAnswer.State) {
+    private func endSideQuestion(_ state: SideAnswer.State) {
         guard let sent = side.sent else { return }
         side.sent?.endedAt = actingClock()
         if state == .handed {

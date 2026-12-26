@@ -40,8 +40,21 @@ final class Listening {
     var card: String?
     /// Takes a spoken question back; registered while its words are grey, a second or two.
     let escape = HotKey(id: 9, keyCode: kVK_Escape, modifiers: 0)
+    /// The keys asked for.
+    private var held = Set<ObjectIdentifier>()
 
-    // Replaced by the acting check, which has no microphone
+    /// Whether the HUD asked for a key, so that the other apps do not get it.
+    func holds(_ key: HotKey) -> Bool { held.contains(ObjectIdentifier(key)) }
+
+    /// Take a key from the other apps, or give it back.
+    func take(_ key: HotKey, _ wanted: Bool) {
+        guard wanted != holds(key) else { return }
+        if wanted { held.insert(ObjectIdentifier(key)) } else { held.remove(ObjectIdentifier(key)) }
+        register(key, wanted)
+    }
+
+    // Replaced by the acting check, which has no microphone and may take no key from the desktop it runs on
+    var register: (HotKey, Bool) -> Void = { $0.setEnabled($1) }
     var permission: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }
     var askPermission: (@escaping () -> Void) -> Void = { done in
         AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async(execute: done) }
@@ -106,9 +119,10 @@ extension HUD {
     /// Open or close the microphone, and show on the bar which it is. Called on every refresh tick, and right after the
     /// mute, a hold and Stop.
     func updateListening() {
-        let mode = VoiceMode(rawValue: Int(settings.value(VoiceRule.setting))) ?? .off
+        let mode = VoiceRule.mode(settings.value(VoiceRule.setting))
         listening.watch.run(mode != .off)
-        if mode == .off { listening.isMuted = false } else if listening.isRecordingElsewhere() { listening.recordedElsewhereAt = actingClock() }
+        // Off takes the keys' own callbacks away, so nobody would tell of their end
+        if mode == .off { (listening.isMuted, listening.isHeld) = (false, false) } else if listening.isRecordingElsewhere() { listening.recordedElsewhereAt = actingClock() }
         let permission = mode == .off ? .authorized : listening.permission()
         var state = VoiceRule.state(mode: mode, isExplaining: isExplaining, isHeld: listening.isHeld, isMuted: listening.isMuted,
                                     isRecordingElsewhere: actingClock() - listening.recordedElsewhereAt < 1, isStopped: isStopOn(),
@@ -124,8 +138,8 @@ extension HUD {
         let isStopped = isStopOn(), hasStopped = isStopped && !listening.wasStopped
         listening.wasStopped = isStopped
         if hasStopped || (listening.words.panel.isVisible && listening.draft == nil && listening.letGo.isEmpty && listening.voice.isEmpty) { dropSpoken(alsoLetGo: true) }
-        if listening.muteHotKey.isEnabled != (mode != .off) {
-            listening.muteHotKey.setEnabled(mode != .off)
+        if listening.holds(listening.muteHotKey) != (mode != .off) {
+            listening.take(listening.muteHotKey, mode != .off)
             // Held, the keys that open the Question field listen; with the setting off a long press opens it as a short one does
             side.chord.onHold = mode == .off ? nil : { [weak self] in self?.holdToSpeak(true) }
             side.chord.onHoldEnd = mode == .off ? nil : { [weak self] in self?.holdToSpeak(false) }

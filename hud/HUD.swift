@@ -1064,7 +1064,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         case "explain.dimming", "explain.dimmingDepth": updateDimming()
         case "bar.shimmer": applyActingLabelLook()
         case VoiceRule.setting:
-            if settings.value(id) > 0 { showVoiceNotice("音声はこの Mac の中で文字にします") }
+            if settings.value(id) > 0 { showVoiceNotice(VoiceRule.whatIsSent) }
             updateListening()
         case "explain.zoom":
             explainer.applyZoom()

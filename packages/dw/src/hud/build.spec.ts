@@ -400,9 +400,13 @@ test('dw builds the HUD with its Info.plist inside, and again when that file cha
   const built = [await buildIn(scratch, first), await buildIn(scratch, first), await buildIn(scratch, second)]
   // Assert
   expect(built.map(({ status }) => status)).toEqual([0, 0, 0])
-  expect(scratch.calls('swiftc').map((args) => args[args.indexOf('__info_plist') + 2])).toEqual([
-    path.join(first, 'hud/Info.plist'),
-    path.join(second, 'hud/Info.plist'),
+  const linked = scratch.calls('swiftc').map((args) => {
+    const from = args.indexOf('-sectcreate') - 1
+    return args.slice(from, from + 8).join(' ')
+  })
+  expect(linked).toEqual([
+    `-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker ${path.join(first, 'hud/Info.plist')}`,
+    `-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker ${path.join(second, 'hud/Info.plist')}`,
   ])
 })
 

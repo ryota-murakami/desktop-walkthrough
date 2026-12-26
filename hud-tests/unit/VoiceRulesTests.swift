@@ -302,4 +302,11 @@ private func stateTests(_ report: TestReport) {
         expect.equal(turn.wrote("何をするの？", for: 2), [.ask(id: 1, text: "この関数は、何をするの？")], "asked as one question")
         expect.equal(turn.judged(through: 24_000, pending: nil), [.commit(id: 1)], "let go a second after its end")
     }
+
+    // Value: protects=issue 323: settings.json is a file that a hand can edit; fails_when=a number that no mode has ends the HUD
+    //   at every launch, or opens the microphone; seam=numbers; no_claim=how the file is read
+    report.test("U671", "a value of the setting that is no mode is off") { expect in
+        expect.equal([0, 1, 2, 3].map { VoiceRule.mode($0) }, [.off, .whileExplaining, .always, .whileHeld], "the four modes")
+        expect.equal([1e20, -1, 4, 1.5].map { VoiceRule.mode($0) }, [.off, .off, .off, .off], "no modes")
+    }
 }

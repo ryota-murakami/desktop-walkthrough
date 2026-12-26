@@ -235,7 +235,7 @@ _Avoid_: Answer (that is the main conversation's)
 The small field at the pointer that takes a Side question. `右⇧右⌘` opens and closes it.
 
 **Spoken question**:
-A Side question the user says instead of writing. Its words stand at the pointer, grey until the user has said no more for a second. Words that were not meant for the walkthrough leave nothing, and an answer on the screen stays.
+A Side question the user says instead of writing. Its words stand at the pointer, grey until the user has said no more for a second, or lets the held keys go. Words that were not meant for the walkthrough leave nothing, and an answer on the screen stays.
 _On screen_: 声で質問する
 _Avoid_: voice command, dictation (that is speech into the Input box)
 

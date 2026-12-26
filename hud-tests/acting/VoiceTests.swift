@@ -72,6 +72,7 @@ extension ActingCheck {
             defer { next += 1 }
             return ears[next]
         }))
+        listening.register = { _, _ in }
         listening.permission = { .authorized }
         listening.isRecordingElsewhere = { false }
         listening.prepareModel = { _ in }
@@ -133,10 +134,10 @@ extension ActingCheck {
             _ = listen(sound, [HandEar(nil), HandEar(nil), HandEar(nil)], mode: .off)
             defer { stopListening() }
             hud.updateListening()
-            expect.equal([sound.opens, hud.voiceButton.isHidden ? 1 : 0, hud.listening.muteHotKey.isEnabled ? 1 : 0], [0, 1, 0], "off: openings, button hidden, shortcut taken")
+            expect.equal([sound.opens, hud.voiceButton.isHidden ? 1 : 0, hud.listening.holds(hud.listening.muteHotKey) ? 1 : 0], [0, 1, 0], "off: openings, button hidden, shortcut taken")
             settings.set(VoiceRule.setting, Double(VoiceMode.always.rawValue))
             expect.equal(reach { sound.isOpen }, true, "always: it listens")
-            expect.equal([hud.voiceButton.isHidden, hud.listening.muteHotKey.isEnabled], [false, true], "with its button and its shortcut")
+            expect.equal([hud.voiceButton.isHidden, hud.listening.holds(hud.listening.muteHotKey)], [false, true], "with its button and its shortcut")
             hud.voiceButton.performClick(nil)
             expect.equal([sound.isOpen, hud.listening.state == .mutedByUser], [false, true], "a press mutes")
             hud.voiceButton.performClick(nil)

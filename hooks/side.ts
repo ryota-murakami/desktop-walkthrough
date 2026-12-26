@@ -469,17 +469,21 @@ function publish($: EngineInterface, run: SideRun): Promise<boolean> {
  * Say in a file of its own that a spoken question arrived, or that it was none. The answer's file belongs to the question
  * that is answered: the HUD may still be drawing from it.
  */
-function writeVerdict($: EngineInterface, run: SideRun): Promise<unknown> {
+async function writeVerdict($: EngineInterface, run: SideRun): Promise<void> {
   const { ask, place, state } = run
   const verdict = { id: ask.id, state, ...(state === 'next' ? { card: ask.card } : {}) }
   // The last five, so that one written right after another is seen too
   Q.verdicts = [...Q.verdicts.filter(({ id }) => id !== ask.id), verdict].slice(-5)
-  const { verdicts } = Q
-  Q.writes = Q.writes.then(async () => {
-    if (await place.isStillOwner()) await writeWhole($, `${place.bridge}/side-spoken.json`, { v: 1, verdicts })
-    return true
-  }).catch(() => false)
-  return Q.writes
+  const write = (): Promise<boolean> => {
+    const { verdicts } = Q
+    Q.writes = Q.writes.then(async () => {
+      if (await place.isStillOwner()) await writeWhole($, `${place.bridge}/side-spoken.json`, { v: 1, verdicts })
+      return true
+    }).catch(() => false)
+    return Q.writes
+  }
+  // Worth a second try, as an answer's last piece is: without it the HUD would say that nothing came
+  if (!(await write())) await write()
 }
 
 /** By a rename, so that the HUD never reads half a file. */

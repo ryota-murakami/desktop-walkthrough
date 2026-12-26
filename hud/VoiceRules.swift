@@ -70,6 +70,13 @@ enum VoiceRule {
     /// How long the keys are held until the press is a hold.
     static let holdAfter = 0.3
 
+    /// The mode that a value of settings.json stands for. The file can hold any number, 1e20 too: that is off.
+    static func mode(_ value: Double) -> VoiceMode { Int(exactly: value).flatMap(VoiceMode.init) ?? .off }
+
+    /// What the bar says as the setting is switched on: where the sound stays, and what goes to the session.
+    static let whatIsSent = "音声はこの Mac の中で文字にし、文字だけを \(AgentIdentity.app) に送ります"
+    /// What it says when nothing came of a spoken question. The answer on the screen stays.
+    static let unanswered = "声の質問に答えを取れませんでした"
     /// What the bar says when a wish was spoken during Stop, which only a hand lifts, and when `次` pressed nothing.
     static let stopped = "停止中です。再開はミラーの入力欄から", notPressed = "次へを押せませんでした"
     /// The tooltip while the HUD cannot listen, by the reason macOS gave.

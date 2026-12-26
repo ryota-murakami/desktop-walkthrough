@@ -93,7 +93,7 @@ extension ActingCheck {
             expect.equal(words.label.textColor, .secondaryLabelColor, "grey while it may go on")
             sound.play(ms: 760, level: -62)
             expect.equal(said, ["ask これどこで変えるの？", "commit"], "the lines after a second of quiet")
-            expect.equal([words.panel.isVisible, words.label.textColor == .labelColor, hud.listening.escape.isEnabled], [true, true, false], "the words stand, no longer grey, and esc is the apps' own")
+            expect.equal([words.panel.isVisible, words.label.textColor == .labelColor, hud.listening.holds(hud.listening.escape)], [true, true, false], "the words stand, no longer grey, and esc is the apps' own")
             let id = lines.first?["id"] as? String ?? "none"
             self.bridgeSays("received", of: id)
             expect.equal([words.panel.isVisible, hud.side.sent == nil], [true, true], "the Bridge has it and does not know what it is")
@@ -129,12 +129,12 @@ extension ActingCheck {
         report.test("W412", "esc takes the grey words back, and is held only while they stand there") { expect in
             let sound = speaking("これは何。", "次の文")
             defer { stopListening() }
-            expect.equal(hud.listening.escape.isEnabled, false, "nothing said: esc belongs to the apps")
+            expect.equal(hud.listening.holds(hud.listening.escape), false, "nothing said: esc belongs to the apps")
             sound.say()
             expect.equal(reach { self.said.count == 1 }, true, "asked")
-            expect.equal(hud.listening.escape.isEnabled, true, "grey: esc is the HUD's")
+            expect.equal(hud.listening.holds(hud.listening.escape), true, "grey: esc is the HUD's")
             hud.listening.escape.onPress?()
-            expect.equal([hud.listening.escape.isEnabled, hud.listening.words.panel.isVisible], [false, false], "taken back")
+            expect.equal([hud.listening.holds(hud.listening.escape), hud.listening.words.panel.isVisible], [false, false], "taken back")
             sound.play(ms: 2000, level: -62)
             expect.equal(said, ["ask これは何。", "cancel"], "never let go")
         }
@@ -194,7 +194,8 @@ extension ActingCheck {
             expect.equal(Set(lines.compactMap { $0["id"] as? String }).count, 1, "with the same id")
             ahead = 5.1
             hud.updateSideQuestion()
-            expect.equal([hud.listening.words.panel.isVisible, hud.side.sent?.endedAt != nil], [false, true], "it has failed")
+            expect.equal([hud.listening.words.panel.isVisible, hud.side.sent == nil], [false, true], "its words go, and it takes no answer's place")
+            expect.equal(hud.listening.notice?.text, "声の質問に答えを取れませんでした", "the bar says it")
             expect.equal(hud.side.field.text, "これは何。", "and its words are in the Question field")
         }
 
@@ -297,7 +298,7 @@ extension ActingCheck {
             expect.equal(reach { self.said.count == 1 }, true, "asked")
             Session.stop(true)
             hud.refresh()
-            expect.equal([hud.listening.words.panel.isVisible, hud.listening.escape.isEnabled], [false, false], "the words are gone")
+            expect.equal([hud.listening.words.panel.isVisible, hud.listening.holds(hud.listening.escape)], [false, false], "the words are gone")
             sound.play(ms: 1500, level: -62)
             expect.equal(said, ["ask これは何。", "cancel"], "never let go")
             _ = ask("それは何。", on: sound)
@@ -316,14 +317,14 @@ extension ActingCheck {
             sound.play(ms: 600, level: -25)
             sound.onBroken?()
             hud.refresh()
-            expect.equal([hud.listening.words.panel.isVisible, hud.listening.escape.isEnabled], [false, false], "the words and the esc")
+            expect.equal([hud.listening.words.panel.isVisible, hud.listening.holds(hud.listening.escape)], [false, false], "the words and the esc")
         }
 
         // Value: protects=issue 323, criterion 12: the keys that open the Question field listen while they are held, and a hold
         //   opens no field; fails_when=the field opens over the question that was just spoken, or a short press opens the
         //   microphone; seam=the chord's events called with their times; no_claim=the keys themselves (the Mirror pointer check)
         report.test("W419", "the keys held for 0.4 s listen until they are let go, and a short press opens the field") { expect in
-            let sound = HandSound(), ears = [HandEar("これは何。")]
+            let sound = HandSound(), ears = [HandEar("これは何。"), HandEar(nil), HandEar(nil), HandEar(nil)]
             _ = listen(sound, ears, mode: .whileHeld, asks: true)
             defer { stopListening(); hud.side.field.close(keepsText: false) }
             try? FileManager.default.removeItem(atPath: sideQuestionsPath)
@@ -347,6 +348,16 @@ extension ActingCheck {
             expect.equal([sound.isOpen, hud.side.field.isOpen], [false, false], "closed again, and no field")
             press(for: 0.1)
             expect.equal([sound.isOpen, hud.side.field.isOpen], [false, true], "a short press opens the field and no microphone")
+            hud.side.field.close(keepsText: false)
+            // Off while the keys are held, let go, and on again
+            press(for: 0.4) {
+                expect.equal(reach { sound.isOpen }, true, "held once more")
+                settings.set(VoiceRule.setting, 0)
+                expect.equal(reach { !sound.isOpen }, true, "off closes it")
+            }
+            settings.set(VoiceRule.setting, Double(VoiceMode.whileHeld.rawValue))
+            spin(0.1)
+            expect.equal([sound.isOpen, hud.listening.isHeld], [false, false], "on again, with no key down: it listens to nobody")
         }
     }
 }
