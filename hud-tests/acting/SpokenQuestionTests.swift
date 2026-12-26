@@ -1,0 +1,352 @@
+// A spoken Side question (W410 to W419, W450 and W451, issue 323): from the words to the lines the Bridge reads, and from its answer to the
+// screen, a card or nothing. The Bridge's part is tested in hooks/side.test.ts, the words themselves in VoiceTests.swift.
+import AppKit
+@testable import StatusHUD
+
+extension ActingCheck {
+    /// The lines of bridge/side-questions.jsonl.
+    private var lines: [[String: Any]] {
+        let text = (try? String(contentsOfFile: sideQuestionsPath, encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
+    }
+
+    /// Each line as its kind and its words.
+    private var said: [String] {
+        lines.map { "\($0["kind"] as? String ?? "?")\(($0["question"] as? String).map { " \($0)" } ?? "")" }
+    }
+
+    /// What the Bridge writes about an answer (`side-answer.json`).
+    private func bridgeAnswers(_ state: String, of id: String, text: String = "", rev: Int = 1) {
+        write(["v": 1, "id": id, "attempt": 1, "rev": rev, "state": state, "text": text], to: sideAnswerPath)
+    }
+
+    /// What it writes about a spoken question that is none, or not known to be one (`side-spoken.json`).
+    private func bridgeSays(_ state: String, of id: String, card: String? = nil) {
+        var verdict: [String: Any] = ["id": id, "state": state]
+        verdict["card"] = card
+        write(["v": 1, "verdicts": [["id": "an earlier one", "state": "none"], verdict]], to: sideSpokenPath)
+    }
+
+    private func write(_ value: [String: Any], to path: String) {
+        try? JSONSerialization.data(withJSONObject: value).write(to: URL(fileURLWithPath: path), options: .atomic)
+        hud.updateSideQuestion()
+    }
+
+    /// The Annotations on the screen, as text.
+    private var written: [String] {
+        views(AnnotationView.self, in: hud.annotations.panel.contentView).filter { !$0.isHidden && !$0.isLeaving }.map(\.written)
+    }
+
+    private var inboxSize: Int { (try? FileManager.default.attributesOfItem(atPath: inboxPath)[.size] as? Int) ?? 0 }
+
+    func phaseSpokenQuestion() {
+        Session.stop(false)
+        Session.endAct()
+        Session.busy(false)
+        for path in [askPath, askWaiterPath, sideQuestionsPath, sideAnswerPath, sideSpokenPath] { try? FileManager.default.removeItem(atPath: path) }
+        hud.refresh()
+        let world = hud.annotations.world, readWindow = hud.side.readWindow
+        hud.annotations.world.mouse = { CGPoint(x: 420, y: 360) }
+        hud.side.readWindow = { _ in "retry.ts" }
+        defer {
+            hud.annotations.clear(also: true)
+            hud.annotations.world = world
+            hud.side.readWindow = readWindow
+            hud.side.sent = nil
+            for path in [askPath, askWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
+            hud.refresh()
+        }
+        /// Speak with an ear for each of these texts, and give the microphone.
+        func speaking(_ texts: String?...) -> HandSound {
+            try? FileManager.default.removeItem(atPath: sideQuestionsPath)
+            hud.side.sent = nil
+            let sound = HandSound()
+            _ = listen(sound, texts.map { HandEar($0) }, asks: true)
+            reach { sound.isOpen }
+            spin(0.05)
+            return sound
+        }
+        /// Speak one sentence and let the second of quiet pass. Gives the id of the question that was let go.
+        func ask(_ text: String, on sound: HandSound) -> String {
+            let before = lines.count
+            sound.say()
+            reach { self.lines.count > before }
+            sound.play(ms: 760, level: -62)
+            return lines.last { $0["kind"] as? String == "ask" }?["id"] as? String ?? "none"
+        }
+
+        // Value: protects=issue 323: the user sees what was understood at once, grey and where the question began, the Bridge is
+        //   asked at once, and a second later the question is let go; fails_when=the words come only with the answer, the
+        //   Bridge takes a half sentence for the question, or the dot does not come; seam=words by hand, the Bridge's file;
+        //   no_claim=how the words look (film)
+        report.test("W410", "spoken words stand grey at the pointer, are asked at once and let go a second later") { expect in
+            let sound = speaking("これどこで変えるの ？")
+            defer { stopListening() }
+            sound.say()
+            expect.equal(reach { self.said == ["ask これどこで変えるの？"] }, true, "the first line (\(said))")
+            let words = hud.listening.words, top = NSScreen.main?.frame.maxY ?? 0
+            expect.equal([words.panel.isVisible, words.label.stringValue == "「これどこで変えるの？」"], [true, true], "the words on the screen (\(words.label.stringValue))")
+            expect.equal(CGPoint(x: words.panel.frame.minX, y: top - words.panel.frame.maxY), CGPoint(x: 432, y: 372), "12 pt right of and under the pointer")
+            expect.equal(lines.first?["isSpoken"] as? Bool, true, "marked as spoken")
+            expect.equal((lines.first?["screen"] as? String)?.contains("retry.ts"), true, "with what the user sees")
+            expect.equal(hud.side.sent == nil, true, "no answer is waited for yet")
+            expect.equal(words.label.textColor, .secondaryLabelColor, "grey while it may go on")
+            sound.play(ms: 760, level: -62)
+            expect.equal(said, ["ask これどこで変えるの？", "commit"], "the lines after a second of quiet")
+            expect.equal([words.panel.isVisible, words.label.textColor == .labelColor, hud.listening.escape.isEnabled], [true, true, false], "the words stand, no longer grey, and esc is the apps' own")
+            let id = lines.first?["id"] as? String ?? "none"
+            self.bridgeSays("received", of: id)
+            expect.equal([words.panel.isVisible, hud.side.sent == nil], [true, true], "the Bridge has it and does not know what it is")
+            self.bridgeAnswers("writing", of: id, text: "設定の")
+            expect.equal([words.panel.isVisible, hud.side.sent?.id == id, hud.annotations.isWaiting(for: id)], [false, true, true], "a question: the dot takes the words' place")
+            expect.equal(reach { self.written.joined().contains("設定の") }, true, "and the answer is written there (\(written))")
+        }
+
+        // Value: protects=issue 323: a sentence with a pause is one question on the screen and for the Bridge; fails_when=its
+        //   first half is let go, or its words stay beside the whole; seam=words by hand; no_claim=what a half costs
+        report.test("W411", "a sentence with a pause of 0.8 s is asked again as a whole, in the same place, and let go once") { expect in
+            let sound = speaking("この関数は。", "どこから呼ばれているの ？")
+            defer { stopListening() }
+            sound.say()
+            expect.equal(reach { self.said.count == 1 }, true, "the first half is asked")
+            let place = hud.listening.words.panel.frame.minX
+            hud.annotations.world.mouse = { CGPoint(x: 900, y: 500) }
+            sound.play(ms: 500, level: -62)
+            sound.play(ms: 600, level: -25)
+            expect.equal(said, ["ask この関数は。", "cancel"], "speech goes on: the half is taken back")
+            sound.play(ms: 300, level: -62)
+            expect.equal(reach { self.said.count == 3 }, true, "the whole is asked")
+            expect.equal(hud.listening.words.label.stringValue, "「この関数は、どこから呼ばれているの？」", "its words")
+            expect.equal(hud.listening.words.panel.frame.minX, place, "where the first half stood, though the pointer moved")
+            sound.play(ms: 760, level: -62)
+            expect.equal(said, ["ask この関数は。", "cancel", "ask この関数は、どこから呼ばれているの？", "commit"], "all lines")
+            hud.annotations.world.mouse = { CGPoint(x: 420, y: 360) }
+        }
+
+        // Value: protects=issue 323: esc takes a spoken question back while it is grey, and the key is the apps' own otherwise;
+        //   fails_when=the user cannot stop a question that was heard wrong, or esc does nothing in any app while the HUD
+        //   listens; seam=the hot key's action called; no_claim=the key itself
+        report.test("W412", "esc takes the grey words back, and is held only while they stand there") { expect in
+            let sound = speaking("これは何。", "次の文")
+            defer { stopListening() }
+            expect.equal(hud.listening.escape.isEnabled, false, "nothing said: esc belongs to the apps")
+            sound.say()
+            expect.equal(reach { self.said.count == 1 }, true, "asked")
+            expect.equal(hud.listening.escape.isEnabled, true, "grey: esc is the HUD's")
+            hud.listening.escape.onPress?()
+            expect.equal([hud.listening.escape.isEnabled, hud.listening.words.panel.isVisible], [false, false], "taken back")
+            sound.play(ms: 2000, level: -62)
+            expect.equal(said, ["ask これは何。", "cancel"], "never let go")
+        }
+
+        // Value: protects=issue 323: words that were for nobody here leave nothing on the screen or in the inbox, and take nothing
+        //   away; fails_when=「なるほど」 takes away the answer that the user reads, or a phone call puts a note beside the pointer;
+        //   seam=the Bridge's files; no_claim=the model's judgment (scripts/side-live-check --only spoken)
+        report.test("W413", "words that were not meant for the walkthrough leave nothing, and the answer on the screen stays") { expect in
+            let sound = speaking("これは何。", "なるほど。")
+            defer { stopListening(); hud.annotations.clear(also: true) }
+            let inbox = inboxSize
+            let question = ask("これは何。", on: sound)
+            bridgeAnswers("done", of: question, text: "合計です")
+            expect.equal(reach { self.written.joined().contains("合計です") }, true, "an answer is on the screen")
+            let id = ask("なるほど。", on: sound)
+            expect.equal([question == id, hud.listening.words.panel.isVisible], [false, true], "the words are on the screen too")
+            let top = NSScreen.main?.frame.maxY ?? 0, words = hud.listening.words.panel.frame
+            let spoken = CGRect(x: words.minX, y: top - words.maxY, width: words.width, height: words.height)
+            expect.equal([hud.annotations.written.count, hud.annotations.written.filter { $0.intersects(spoken) }.count], [1, 0], "and not on the answer")
+            bridgeSays("none", of: id)
+            expect.equal([hud.listening.words.panel.isVisible, hud.side.sent == nil, hud.annotations.isWaiting(for: id)], [false, true, false], "they go, and no dot comes")
+            expect.equal(written.joined().contains("合計です"), true, "the answer stays (\(written))")
+            expect.equal(inboxSize, inbox, "the inbox")
+        }
+
+        // Value: protects=issue 323: a question that was let go is waited for although the user talks on while the model is slow;
+        //   fails_when=「えーと」 after a question takes the question away; seam=the Bridge's files; no_claim=the Bridge's part
+        //   (hooks/side.test.ts)
+        report.test("W450", "words after a question that has no answer yet do not take the question away") { expect in
+            let sound = speaking("これは何。", "えーと。")
+            defer { stopListening(); hud.annotations.clear(also: true) }
+            let question = ask("これは何。", on: sound), id = ask("えーと。", on: sound)
+            let words = hud.listening.words
+            expect.equal(words.label.stringValue, "「えーと。」", "the last words are shown")
+            bridgeSays("none", of: id)
+            expect.equal([words.panel.isVisible, words.label.stringValue == "「これは何。」"], [true, true], "the question is waited for (\(words.label.stringValue))")
+            bridgeAnswers("done", of: question, text: "合計です")
+            expect.equal(reach { self.written.joined().contains("合計です") }, true, "its answer comes (\(written))")
+            expect.equal(words.panel.isVisible, false, "in place of its words")
+        }
+
+        // Value: protects=issue 323: a spoken question that reaches nobody is asked once more, and then says that it failed;
+        //   fails_when=the words stand on the screen for ever, or are asked again and again; seam=a clock of the check and no
+        //   Bridge; no_claim=why a Bridge does not answer
+        report.test("W451", "a question without a Bridge is written once more after 1.5 s, and has failed after 5 s") { expect in
+            let sound = speaking("これは何。")
+            let clock = hud.actingClock
+            var ahead = 0.0
+            hud.actingClock = { clock() + ahead }
+            defer { hud.actingClock = clock; stopListening(); hud.annotations.clear(also: true); hud.side.sent = nil; hud.side.field.setText("") }
+            _ = ask("これは何。", on: sound)
+            ahead = 1.6
+            hud.updateSideQuestion()
+            ahead = 3
+            hud.updateSideQuestion()
+            expect.equal(said, ["ask これは何。", "commit", "ask これは何。", "commit"], "written once more")
+            expect.equal(Set(lines.compactMap { $0["id"] as? String }).count, 1, "with the same id")
+            ahead = 5.1
+            hud.updateSideQuestion()
+            expect.equal([hud.listening.words.panel.isVisible, hud.side.sent?.endedAt != nil], [false, true], "it has failed")
+            expect.equal(hud.side.field.text, "これは何。", "and its words are in the Question field")
+        }
+
+        // Value: protects=issue 323: a wish by voice does not lift Stop, which only the user's hand does; fails_when=a word said in
+        //   the room starts the work again that the user stopped; seam=the Bridge's file and Stop's; no_claim=what the Bridge
+        //   does with a Prompt during Stop
+        report.test("W414", "during Stop a spoken wish is not handed over, and the bar says where to go on") { expect in
+            let sound = speaking("続きをやって。")
+            defer { stopListening(); Session.stop(false) }
+            Session.stop(true)
+            hud.refresh()
+            expect.equal(sound.isOpen, true, "it goes on listening")
+            let inbox = inboxSize
+            let id = ask("続きをやって。", on: sound)
+            bridgeAnswers("handed", of: id)
+            expect.equal([inboxSize == inbox, isStopOn(), hud.side.sent == nil], [true, true, true], "nothing in the inbox, Stop is on, the question is over")
+            expect.equal(hud.listening.words.panel.isVisible, false, "the words are gone")
+            expect.equal(hud.listening.notice?.text, "停止中です。再開はミラーの入力欄から", "what the bar says")
+        }
+
+        /// A reading card with a `dw` that waits for it, or with none.
+        func readingCard(_ id: String, ok: String = "次へ", waits: Bool = true, isRead: Bool = true) {
+            try? #"{"id":"\#(id)","read":\#(isRead),"text":"読んでください","ok":"\#(ok)","no":"","buttons":["読んでいます"]}"#.write(toFile: askPath, atomically: true, encoding: .utf8)
+            if waits { try? "\(getpid()) \(id)".write(toFile: askWaiterPath, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(atPath: askWaiterPath) }
+            try? FileManager.default.removeItem(atPath: askAnswerPath(for: id))
+            hud.refresh()
+            reach { self.hud.askID == id }
+        }
+
+        // Value: protects=issue 323: a voice presses 次へ on the card that was open as it spoke, and nothing else: not a card that
+        //   came since, not another button, not during Stop, and never as a message; fails_when=a word in the room approves a
+        //   demonstration or skips a page the user has not seen; seam=the card's files, the Bridge's file; no_claim=the
+        //   prepared step behind it (the dw tests)
+        report.test("W415", "次 by voice presses that very reading card, and no other card, label or stopped one") { expect in
+            defer { stopListening(); Session.stop(false) }
+            // The card that was open
+            readingCard("read-1")
+            var sound = speaking("次。")
+            var id = ask("次。", on: sound)
+            expect.equal(lines.first?["card"] as? String, "read-1", "the question names the card")
+            let inbox = inboxSize
+            bridgeSays("next", of: id, card: "read-1")
+            expect.equal(try? String(contentsOfFile: askAnswerPath(for: "read-1"), encoding: .utf8).contains("ok"), true, "its answer")
+            stopListening()
+            // Another card came, the card is no longer waited for, its button has another name, it is no reading card, Stop is on
+            for (what, card, ok, waits, isRead, stopped) in [("another card", "read-3", "次へ", true, true, false), ("nobody waits", "read-2", "次へ", false, true, false),
+                                                             ("another label", "read-2", "実演を始める", true, true, false), ("a demonstration's card", "act-2", "次へ", true, false, false),
+                                                             ("Stop", "read-2", "次へ", true, true, true)] {
+                try? FileManager.default.removeItem(atPath: askPath)
+                hud.refresh()
+                let spokenBeside = isRead ? "read-2" : card
+                readingCard(spokenBeside)
+                sound = speaking("次。")
+                id = ask("次。", on: sound)
+                readingCard(card, ok: ok, waits: waits, isRead: isRead)
+                Session.stop(stopped)
+                hud.listening.notice = nil
+                bridgeSays("next", of: id, card: spokenBeside)
+                expect.equal(exists(askAnswerPath(for: card)), false, "\(what): no answer")
+                expect.equal(hud.listening.notice?.text, "次へを押せませんでした", "\(what): the bar")
+                Session.stop(false)
+                stopListening()
+            }
+            expect.equal(inboxSize, inbox, "nothing went into the inbox")
+            // The card came while the word was being written down
+            readingCard("read-6")
+            sound = speaking("次。")
+            sound.play(ms: 600, level: -25)
+            readingCard("read-7")
+            sound.play(ms: 300, level: -62)
+            expect.equal(reach { !self.lines.isEmpty }, true, "asked")
+            expect.equal(lines.first?["card"] == nil, true, "the word was said beside another card, so it names none")
+        }
+
+        // Value: protects=issue 323: a press by voice that no `dw` took is taken back and said, where a press by hand becomes a
+        //   message; fails_when=a word in the room is told to the agent as the user's answer; seam=a waiter that ends before
+        //   it looks; no_claim=how long a real dw takes
+        report.test("W416", "when dw ends before it takes the press, the press is taken back and sends nothing") { expect in
+            readingCard("read-5")
+            let sound = speaking("次。")
+            defer { stopListening() }
+            let id = ask("次。", on: sound), inbox = inboxSize
+            bridgeSays("next", of: id, card: "read-5")
+            expect.equal(exists(askAnswerPath(for: "read-5")), true, "the answer is written")
+            hud.listening.notice = nil
+            try? FileManager.default.removeItem(atPath: askWaiterPath)
+            expect.equal(reach { !exists(askAnswerPath(for: "read-5")) }, true, "and taken back")
+            expect.equal(reach { self.hud.listening.notice?.text == "次へを押せませんでした" }, true, "the bar says so")
+            expect.equal(hud.pendingInput == nil, true, "and waits for nobody to take the press")
+            expect.equal([inboxSize == inbox, exists(askAnswerPath(for: "read-5") + ".pending")], [true, false], "nothing in the inbox, nothing left")
+        }
+
+        // Value: protects=issue 323: Stop takes back a question that is not let go yet, as it takes an answer away;
+        //   fails_when=an answer comes on the screen that the user has just cleared; seam=Stop's file; no_claim=a question that
+        //   is let go (W427)
+        report.test("W417", "Stop takes the grey words back, and what is said after it is asked") { expect in
+            let sound = speaking("これは何。", "それは何。")
+            defer { stopListening(); Session.stop(false) }
+            sound.say()
+            expect.equal(reach { self.said.count == 1 }, true, "asked")
+            Session.stop(true)
+            hud.refresh()
+            expect.equal([hud.listening.words.panel.isVisible, hud.listening.escape.isEnabled], [false, false], "the words are gone")
+            sound.play(ms: 1500, level: -62)
+            expect.equal(said, ["ask これは何。", "cancel"], "never let go")
+            _ = ask("それは何。", on: sound)
+            expect.equal(said.suffix(2), ["ask それは何。", "commit"], "asked during Stop")
+        }
+
+        // Value: protects=issue 323: grey words and the esc that belongs to them never stay behind; fails_when=the headphones are
+        //   pulled out in the middle of a sentence, and every app is without its esc from then on; seam=a source that breaks;
+        //   no_claim=what macOS does with a device
+        report.test("W418", "when the microphone breaks as the user goes on, the grey words go") { expect in
+            let sound = speaking("この関数は。", "どこから")
+            defer { stopListening() }
+            sound.say()
+            expect.equal(reach { self.said.count == 1 }, true, "the first half is asked")
+            sound.play(ms: 500, level: -62)
+            sound.play(ms: 600, level: -25)
+            sound.onBroken?()
+            hud.refresh()
+            expect.equal([hud.listening.words.panel.isVisible, hud.listening.escape.isEnabled], [false, false], "the words and the esc")
+        }
+
+        // Value: protects=issue 323, criterion 12: the keys that open the Question field listen while they are held, and a hold
+        //   opens no field; fails_when=the field opens over the question that was just spoken, or a short press opens the
+        //   microphone; seam=the chord's events called with their times; no_claim=the keys themselves (the Mirror pointer check)
+        report.test("W419", "the keys held for 0.4 s listen until they are let go, and a short press opens the field") { expect in
+            let sound = HandSound(), ears = [HandEar("これは何。")]
+            _ = listen(sound, ears, mode: .whileHeld, asks: true)
+            defer { stopListening(); hud.side.field.close(keepsText: false) }
+            try? FileManager.default.removeItem(atPath: sideQuestionsPath)
+            let chord = hud.side.chord, keys = NSEvent.ModifierFlags(rawValue: UInt(ModifierKeys.rightOption | ModifierKeys.rightCommand))
+            chord.setKeys(ModifierKeys.held(keys))
+            defer { hud.applyAskKey() }
+            func press(for seconds: Double, _ held: () -> Void = {}) {
+                chord.modifiersChanged(keys, at: ProcessInfo.processInfo.systemUptime)
+                spin(seconds)
+                held()
+                chord.modifiersChanged([], at: ProcessInfo.processInfo.systemUptime)
+                spin(0.05)
+            }
+            expect.equal(sound.isOpen, false, "closed before the keys")
+            press(for: 0.4) {
+                expect.equal(reach { sound.isOpen }, true, "open while they are held")
+                sound.play(ms: 300, level: -62)
+                sound.play(ms: 600, level: -25)
+            }
+            expect.equal(reach { self.said == ["ask これは何。", "commit"] }, true, "asked as they are let go (\(said))")
+            expect.equal([sound.isOpen, hud.side.field.isOpen], [false, false], "closed again, and no field")
+            press(for: 0.1)
+            expect.equal([sound.isOpen, hud.side.field.isOpen], [false, true], "a short press opens the field and no microphone")
+        }
+    }
+}

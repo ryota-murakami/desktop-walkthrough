@@ -49,6 +49,19 @@ interface Question {
   isMain?: boolean
 }
 
+/** A sentence that the microphone heard (issue 323), and how the Bridge may end it. */
+interface Spoken {
+  question: string
+  ends: string[]
+  right?: string
+}
+/** The card that is open while the user speaks. */
+const OPEN_CARD = 'live-card'
+/** From the question to its commit: the words are there 0.4 s after the end of speech, and are let go after 1.0 s. */
+const COMMIT_AFTER_MS = 600
+/** An answer with one of these states is over. */
+const LAST_STATES = ['done', 'failed', 'handed']
+
 /** What the HUD would have seen of one answer: the text so far, and how long after the question it came. */
 export interface Piece {
   ms: number
@@ -109,7 +122,8 @@ export class SideCheck {
     return path.join(this.#state, 'bridge', name)
   }
 
-  async run(states: readonly SideState[]): Promise<void> {
+  /** @param withSpoken - Ask the spoken sentences too, beside a reading card. */
+  async run(states: readonly SideState[], withSpoken: boolean): Promise<void> {
     const stopBeat = beat(this.#state)
     const session = this.#start(randomUUID())
     this.#say(`Read these notes, then answer with the single word OK.\n${longText()}`)
@@ -122,7 +136,10 @@ export class SideCheck {
       'a session with a long conversation owns the walkthrough',
       () => `the session did not come up: ${answersOf(this.#events).join('|').slice(0, 200)}`,
     )
-    if (this.#findings.failures === 0) for (const state of states) await this.#askAll(state)
+    if (this.#findings.failures === 0) {
+      for (const state of states) await this.#askAll(state)
+      if (withSpoken) await this.#askSpoken()
+    }
     // The report of a copy with tools would start a turn about now
     if (this.asked.some(({ pieces }) => pieces.some(({ state }) => state === 'looking'))) {
       await this.#until(10, () => answersOf(this.#events).length > this.#told)
@@ -135,6 +152,18 @@ export class SideCheck {
 
   /** All questions in one state, one after the other, and what is said of them. */
   async #askAll(state: SideState): Promise<void> {
+    const found: { question: Question; pieces: Piece[] }[] = []
+    await this.#beside(state, async () => {
+      for (const question of this.#questions) {
+        found.push({ question, pieces: await this.#ask(question.question) })
+        this.asked.push({ state, question: question.question, pieces: found.at(-1)!.pieces })
+      }
+    })
+    this.#judge(state, found)
+  }
+
+  /** Lets `work` run while the main conversation is in a state. */
+  async #beside(state: SideState, work: () => Promise<void>): Promise<void> {
     const command = SIDE_STATES[state]
     const turns = answersOf(this.#events).length
     rmSync(path.join(this.#state, 'go-on'), { force: true })
@@ -146,11 +175,7 @@ export class SideCheck {
       // Without the call the questions would be asked in the idle state, under another name
       if (!isRunning) return this.#findings.check(false, '', () => `${state}: its command never ran`)
     }
-    const found: { question: Question; pieces: Piece[] }[] = []
-    for (const question of this.#questions) {
-      found.push({ question, pieces: await this.#ask(question.question) })
-      this.asked.push({ state, question: question.question, pieces: found.at(-1)!.pieces })
-    }
+    await work()
     if (command !== undefined) {
       this.#findings.check(
         readdirSync(this.#state).includes('runs'),
@@ -160,16 +185,58 @@ export class SideCheck {
     }
     writeFileSync(path.join(this.#state, 'go-on'), '')
     if (command !== undefined) await this.#turns(turns + 1)
-    this.#judge(state, found)
   }
 
-  /** Writes a question as the HUD does, and reads the answer's file until it is whole. */
-  async #ask(question: string): Promise<Piece[]> {
+  /** The spoken sentences beside a reading card: questions, wishes, 次へ, and words that were for somebody else. */
+  async #askSpoken(): Promise<void> {
+    const spoken: Spoken[] = JSON.parse(
+      readFileSync(path.join(ROOT, 'fixtures/side-live/spoken.json'), 'utf8'),
+    )
+    const wrong: string[] = []
+    const pressed: string[] = []
+    const firsts: number[] = []
+    await this.#beside('a reading card is open', async () => {
+      for (const { question, ends, right } of spoken) {
+        const pieces = await this.#ask(question, { isSpoken: true, card: OPEN_CARD })
+        const last = pieces.at(-1)
+        const isRight = ends.includes(last?.state ?? '') && new RegExp(right ?? '').test(last?.text ?? '')
+        if (!isRight)
+          wrong.push(`${question} → ${last?.state ?? 'no answer'}: ${last?.text.replaceAll('\n', ' / ')}`)
+        if (last?.state === 'next' && !ends.includes('next')) pressed.push(question)
+        if (ends.includes('done') && last?.state === 'done') firsts.push(firstWord(pieces) ?? FAILED_MS)
+      }
+    })
+    const median = firsts.toSorted((one, other) => one - other)[Math.floor(firsts.length / 2)] ?? FAILED_MS
+    this.#findings.check(
+      pressed.length === 0,
+      'spoken: 次へ was pressed only when the user asked to go on',
+      () => `spoken: these words pressed 次へ: ${pressed.join('|')}`,
+    )
+    this.#findings.check(
+      wrong.length <= 1,
+      `spoken: ${spoken.length - wrong.length} of ${spoken.length} sentences were taken as they were meant${wrong.length > 0 ? ` (${wrong[0]})` : ''}; the first word ${median} ms after the question`,
+      () => `spoken: ${wrong.length} sentences were taken wrong:\n    ${wrong.join('\n    ')}`,
+    )
+  }
+
+  /**
+   * Writes a question as the HUD does, and reads the answer's file until it is whole.
+   *
+   * @param marks - What a spoken question says of itself. It is let go {@link COMMIT_AFTER_MS} later.
+   */
+  async #ask(question: string, marks: { isSpoken?: true; card?: string } = {}): Promise<Piece[]> {
     const id = `live-${++this.#count}`
     const screen = readFileSync(path.join(ROOT, 'fixtures/side-live/screen.txt'), 'utf8')
-    const line = { at: Date.now(), id, kind: 'ask', question, screen }
+    const line = { at: Date.now(), id, kind: 'ask', question, screen, ...marks }
     const began = performance.now()
     appendFileSync(this.#file('side-questions.jsonl'), `${JSON.stringify(line)}\n`)
+    if (marks.isSpoken) {
+      await unlessEnded(() => sleep(COMMIT_AFTER_MS))
+      appendFileSync(
+        this.#file('side-questions.jsonl'),
+        `${JSON.stringify({ at: Date.now(), id, kind: 'commit' })}\n`,
+      )
+    }
     const pieces: Piece[] = []
     let rev = 0
     while (performance.now() - began < 60_000) {
@@ -184,7 +251,14 @@ export class SideCheck {
           text,
           ...(looking ? { looking } : {}),
         })
-        if (['done', 'failed', 'handed'].includes(state)) break
+        if (LAST_STATES.includes(state)) break
+      }
+      // Words that were for nobody, and 次へ, are told in a file of their own: no answer comes
+      const told = readJson(this.#file('side-spoken.json'))
+      const verdict = isTold(told) ? told.verdicts.find((one) => one.id === id) : undefined
+      if (verdict && verdict.state !== 'received') {
+        pieces.push({ ms: Math.round(performance.now() - began), attempt: 1, state: verdict.state, text: '' })
+        break
       }
       await unlessEnded(() => sleep(5))
     }
@@ -277,6 +351,9 @@ export class SideCheck {
 type Answer = Piece & { id: string; rev: number }
 const isAnswer = (value: unknown): value is Answer =>
   typeof value === 'object' && value !== null && 'id' in value && 'rev' in value && 'text' in value
+
+const isTold = (value: unknown): value is { verdicts: { id: string; state: string }[] } =>
+  typeof value === 'object' && value !== null && 'verdicts' in value && Array.isArray(value.verdicts)
 
 /** When the first word came: of the answer, or of the line that says what is looked up; undefined for neither. */
 export function firstWord(pieces: readonly Piece[]): number | undefined {
