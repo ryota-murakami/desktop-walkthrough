@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W393, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W396, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -135,6 +135,21 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=the eye stays where it is when more is said about one thing; fails_when=the second text stands on another
+        //   side, or lies over the first; seam=the check's clock
+        report.test("W396", "a second text about the same thing takes the place of the first") { expect in
+            self.annotate("same", "@300,400,84,26\n一つ目の説明です\n@300,400,84,26\n二つ目の説明です")
+            // Act
+            pass(1)
+            let first = self.blocks.first?.block.origin ?? .zero
+            pass(3)
+            // Assert
+            expect.equal(self.blocks.map(\.written), ["二つ目の説明です"], "what is out")
+            expect.isTrue(abs((self.blocks.first?.block.minX ?? 0) - first.x) < 1 && abs((self.blocks.first?.block.minY ?? 0) - first.y) < 1,
+                          found: "\(self.blocks.first?.block.origin ?? .zero)", expected: "the corner of the first, \(first)")
+            empty()
+        }
+
         // Value: protects=words beside a thing leave what stands around it to be read; fails_when=the block lies over the next
         //   button though there is free room a little farther; seam=made-up places; no_claim=what accessibility lists in a real
         //   app (the VM's film)
@@ -165,7 +180,7 @@ extension ActingCheck {
                 if began == nil { began = now }
                 if let began, count < 39 { worst = max(worst, abs(Double(count - 1) - ((now - began) * 73).rounded(.down))) }
                 let needed = AnnotationLook().size(of: [String(view.written.prefix(12)), String(view.written.dropFirst(12))])
-                if view.block.width + 0.5 < needed.width - AnnotationLook.edgeBehind || view.block.height > 72 { outside += 1 }
+                if view.block.width + 0.5 < needed.width - AnnotationLook.edgeBehind || view.block.height + 0.5 < needed.height - (view.written.count > 12 ? 0 : AnnotationLook.pitch) || view.block.height > 72 { outside += 1 }
                 sizes.append(view.block.width)
             }
             // Assert
@@ -385,7 +400,7 @@ extension ActingCheck {
             empty()
         }
 
-        // Value: protects=Stop, hiding the HUD and the next step leave nothing over the user's screen, and dw never waits for
+        // Value: protects=Stop, hiding the HUD and a request to clear, which dw step and dw act send too (annotate.spec.ts), leave nothing over the user's screen, and dw never waits for
         //   words that do not come; fails_when=an Annotation stays, or its receipt says nothing; seam=the files of Stop
         report.test("W379", "Stop, hiding the HUD, a newer script and a cleared one end an Annotation, each with its reason") { expect in
             func ended(_ id: String, _ act: () -> Void) -> String {
@@ -599,6 +614,63 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=a row of buttons is explained in one call; fails_when=the words of the buttons before leave no place for
+        //   the next ones, which are then said to have none (found with TextEdit's format bar, 3 of 8);
+        //   seam=made-up places with text all around but under the row
+        report.test("W395", "in a row of buttons the words that were read make room for the next ones") { expect in
+            let area = self.stage.area, surfaces = self.stage.surfaces
+            defer { self.stage.area = area; self.stage.surfaces = surfaces }
+            // Only a strip under the row is free
+            self.stage.area = { CGRect(x: 60, y: 380, width: 560, height: 110) }
+            self.stage.surfaces = { [] }
+            let row = (0..<6).map { "@\(100 + $0 * 40),400,30,24\n\($0 + 1) 番目のボタンは、これをします" }.joined(separator: "\n")
+            // Act
+            self.annotate("row", row)
+            var overlaps = 0
+            pass(16) {
+                let places = self.blocks.filter { !$0.written.isEmpty && !$0.isLeaving }.map(\.block)
+                for (index, one) in places.enumerated() where places[(index + 1)...].contains(where: { $0.intersects(one) }) { overlaps += 1 }
+            }
+            // Assert
+            let receipt = self.receipt("row")
+            expect.equal((receipt["missing"] as? [Any])?.count ?? -1, 0, "buttons without words")
+            expect.equal(receipt["written"] as? Int ?? 0, 6, "buttons explained")
+            expect.equal(overlaps, 0, "frames in which words lay over words")
+            empty()
+        }
+
+        // Value: protects=an answer that is longer than asked for stays on the display and off the HUD's own surfaces, also when
+        //   its target moves; fails_when=the block grows over the edge, or lies over the Mirror after a move;
+        //   seam=a made-up area and surface
+        report.test("W394", "words that outgrow their place, or whose target moves, stay in the free area") { expect in
+            let area = self.stage.area, surfaces = self.stage.surfaces
+            defer { self.stage.area = area; self.stage.surfaces = surfaces }
+            let display = CGRect(x: 0, y: 40, width: 1000, height: 460), mirror = CGRect(x: 760, y: 40, width: 240, height: 460)
+            self.stage.area = { display }
+            self.stage.surfaces = { [mirror] }
+            // Act: six rows where the place was made for three
+            var outside = 0, text = "@300,440,84,26\n"
+            for row in ["一行目の答え", "二行目の答え", "三行目の答え", "四行目の答え", "五行目の答え", "六行目の答え"] {
+                text += row + "\n"
+                self.stage.answer(id: "long", text: text, isWhole: row.hasPrefix("六"))
+                pass(0.4) { if let block = self.blocks.first?.block, !block.isEmpty, !display.insetBy(dx: -1, dy: -1).contains(block) { outside += 1 } }
+            }
+            let rows = self.blocks.first?.written.count ?? 0
+            empty()
+            // Act: a target that moves until its words would lie over the Mirror
+            apps.put("Save", .at(button))
+            self.annotate("beside", "@\"Save\"\n保存はここです")
+            pass(1)
+            apps.put("Save", .at(button.offsetBy(dx: 280, dy: 0)))
+            pass(0.8)
+            let moved = self.blocks.first?.block ?? .zero
+            // Assert
+            expect.equal(outside, 0, "frames in which the block left the display")
+            expect.equal(rows, 36, "characters of the six rows")
+            expect.isTrue(!moved.isEmpty && !moved.intersects(mirror), found: "\(moved)", expected: "beside \(mirror), not over it")
+            empty()
+        }
+
         // Value: protects=the user works on under the words, and dw act does not take them for a covered window;
         //   fails_when=the panel takes a click or counts as lying over a window; seam=the window server's own answer
         report.test("W384", "a click at an Annotation or at the Guide pointer reaches what lies under it") { expect in
@@ -611,6 +683,11 @@ extension ActingCheck {
             // Assert
             expect.equal(places.count, 2, "places looked at")
             expect.isTrue(!takers.contains(self.stage.panel.windowNumber), found: "\(takers)", expected: "never \(self.stage.panel.windowNumber)")
+            // As dw act asks whether anything lies over an app's window
+            let screen = NSScreen.main?.frame ?? .zero, app = ListedWindow(number: -7, pid: 77, app: "Shop", layer: 0, frame: CGRect(x: 300, y: 380, width: 400, height: 90))
+            let panel = ListedWindow(number: self.stage.panel.windowNumber, pid: getpid(), app: "StatusHUD", layer: 25, frame: CGRect(x: 0, y: 0, width: screen.width, height: screen.height))
+            let over = coveringWindows(over: -7, among: [panel, app]) { NSWindow.windowNumber(at: NSPoint(x: $0.x, y: height - $0.y), belowWindowWithWindowNumber: 0) }
+            expect.equal(over?.map(\.number) ?? [0], [], "windows that dw act finds over the app")
             empty()
         }
 

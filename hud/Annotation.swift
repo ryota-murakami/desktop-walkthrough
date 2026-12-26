@@ -630,7 +630,7 @@ final class AnnotationStage {
             around = thing.around.map { $0.offsetBy(dx: target.minX - thing.frame.minX, dy: target.minY - thing.frame.minY) }
         }
         let isPartWhole = player.isWhole || index < player.script.parts.count - 1
-        guard let (place, columns) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around) else {
+        guard let (place, columns, inTheWay) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around) else {
             miss(player, "noPlace", [])
             return
         }
@@ -659,7 +659,7 @@ final class AnnotationStage {
         // A Side answer that was read makes room for the script's next one, and at most three of one script stay
         for other in players where other !== player && other.isRead { leave(other) }
         let staying = player.out.filter { $0.leavingSince == nil }
-        for old in staying.dropLast(AnnotationRule.mostOut) { old.leavingSince = now }
+        for old in staying.dropLast(AnnotationRule.mostOut) + inTheWay { old.leavingSince = now }
         player.waitingDot = nil
         player.lookups[index] = nil
         player.next += 1
@@ -690,7 +690,9 @@ final class AnnotationStage {
     /// A place for words beside a target, and the width they are broken at.
     ///
     /// @param around - Texts and buttons near the target, which stay in view where there is a place that leaves them free.
-    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect]) -> (CGRect, Double)? {
+    /// @returns Also the Annotations of this script that stand there: they were read, and make room.
+    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect])
+        -> (place: CGRect, columns: Double, inTheWay: [ShownAnnotation])? {
         let options: [(columns: Double, size: CGSize)]
         if isWhole {
             options = AnnotationRule.columns.map { columns in
@@ -701,21 +703,25 @@ final class AnnotationStage {
             // The most the format allows for: what comes grows inside it
             options = [(24, 3), (16, 5), (12, 6)].map { (Double($0.0), look.size(columns: Double($0.0), lines: $0.1)) }
         }
-        let mouse = world.mouse()
-        var taken = surfaces() + [CGRect(x: mouse.x - 12, y: mouse.y - 12, width: 24, height: 24)]
-        for other in players {
-            let now = annotationClock()
-            taken += other.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }.map { $0.place(at: now) }
-            if other !== player, let at = other.pointerAt { taken.append(CGRect(x: at.x - 4, y: at.y - 4, width: 24, height: 24)) }
+        let mouse = world.mouse(), now = annotationClock()
+        var fixed = surfaces() + [CGRect(x: mouse.x - 12, y: mouse.y - 12, width: 24, height: 24)]
+        for other in players where other !== player {
+            fixed += other.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }.map { $0.place(at: now) }
+            if let at = other.pointerAt { fixed.append(CGRect(x: at.x - 4, y: at.y - 4, width: 24, height: 24)) }
         }
         // The pointer will rest on this target
         let rest = AnnotationRule.rest(on: target)
-        taken.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
+        fixed.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
+        let own = player.out.filter { $0.leavingSince == nil && $0.hiddenSince == nil }
+        // A second text about the same thing takes the corner of the first: the eye need not look for it
+        let last = own.last { $0.targetTo == target }
         let sizes = options.map(\.size), area = area(), page = page()
-        func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, texts: around) }
+        func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, texts: around, last: last?.place(at: now)) }
         let isInPage = page?.contains(CGPoint(x: target.midX, y: target.midY)) == true
-        guard let place = (page.flatMap { isInPage ? nil : place(taken + [$0]) }) ?? place(taken) else { return nil }
-        return (place.frame, options[place.size].columns)
+        let free = fixed + own.filter { $0 !== last }.map { $0.place(at: now) }
+        // Off the Explainer where that is possible. In a row of buttons the words of the ones before are what stands in the way
+        guard let found = (page.flatMap { isInPage ? nil : place(free + [$0]) }) ?? place(free) ?? place(fixed) else { return nil }
+        return (found.frame, options[found.size].columns, own.filter { $0.place(at: now).intersects(found.frame) })
     }
 
     /// Bring the words of the current Annotation as far as the clock is.
@@ -741,7 +747,7 @@ final class AnnotationStage {
     private func grow(_ shown: ShownAnnotation, to rows: [String], of player: AnnotationPlayer, _ now: TimeInterval) {
         shown.rows = rows
         shown.view.set(rows: rows)
-        let needed = look.size(of: rows)
+        let needed = shown.view.look.size(of: rows)
         guard needed.height > shown.reserved.height + 0.5 || needed.width > shown.reserved.width + 0.5 else { return }
         var place = shown.place(at: now)
         place.size = CGSize(width: max(needed.width, place.width), height: max(needed.height, place.height))
@@ -751,7 +757,15 @@ final class AnnotationStage {
             && target.map { !AnnotationRule.core(of: $0).insetBy(dx: -AnnotationRule.clearance, dy: -AnnotationRule.clearance).intersects(place) } != false
         let before = shown.place(at: now).origin
         shown.reserved = place.size
-        guard !fits, let target, let other = AnnotationRule.place(sizes: [place.size], target: target, area: area, taken: others) else { return }
+        guard !fits, let target else { return }
+        func find(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: [place.size], target: target, area: area, taken: taken) }
+        // Over another surface it can still be read; off the display it cannot
+        guard let other = find(others) ?? find([]) else {
+            if !player.isEnded { report(shown.part, of: player, "noPlace") }
+            shown.writtenAt = player.clock
+            leave(shown, of: player, now)
+            return
+        }
         shown.offset = CGPoint(x: other.frame.minX - target.minX, y: other.frame.minY - target.minY)
         shown.shift = (CGPoint(x: other.frame.minX - before.x, y: other.frame.minY - before.y), now)
     }
@@ -852,15 +866,16 @@ final class AnnotationStage {
         return wheels.filter { $0.at > since && page.contains($0.place) }.reduce(told) { $0.offsetBy(dx: $1.by.x, dy: $1.by.y) }
     }
 
-    /// A target that moved may take its block out of the usable area or under another: it gets a new place then.
+    /// A target that moved may take its block out of the usable area or over a surface of the HUD: it gets a new place then.
     private func keepInArea(_ shown: ShownAnnotation, _ now: TimeInterval) {
         guard let target = shown.targetTo else { return }
         let area = area()
         let place = CGRect(x: target.minX + shown.offset.x, y: target.minY + shown.offset.y, width: shown.reserved.width, height: shown.reserved.height)
-        guard !area.contains(place), shown.shift == nil else { return }
+        let isInside = area.contains(place)
+        guard shown.shift == nil, !isInside || surfaces().contains(where: { $0.intersects(place) }) else { return }
         func find(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: [shown.reserved], target: target, area: area, taken: taken) }
         // Over the Mirror it can still be read, off the display it cannot
-        guard let other = find(surfaces()) ?? find([]) else { return }
+        guard let other = find(surfaces()) ?? (isInside ? nil : find([])) else { return }
         shown.offset = CGPoint(x: other.frame.minX - target.minX, y: other.frame.minY - target.minY)
         shown.shift = (CGPoint(x: other.frame.minX - place.minX, y: other.frame.minY - place.minY), now)
     }
@@ -923,7 +938,7 @@ final class AnnotationStage {
             var all = block
             if let line { all = all.union(CGRect(x: min(line.from.x, line.to.x), y: min(line.from.y, line.to.y), width: abs(line.to.x - line.from.x), height: abs(line.to.y - line.from.y))) }
             if shown === player.out.last, let at = player.pointerAt { all = all.union(CGRect(x: at.x - 4, y: at.y - 4, width: 24, height: 24)) }
-            let edge = all.minX + CGFloat(now - since) * AnnotationRule.wipe * look.zoom
+            let edge = all.minX + CGFloat(now - since) * AnnotationRule.wipe * shown.view.look.zoom
             wipe = edge
             // The pointer stands on what is wiped: it goes with it, unless it is on its way to the next one
             if shown === player.out.last, let at = player.pointerAt, edge >= at.x { player.pointer.isHidden = true; player.pointerAt = nil; player.pointerWay = nil }
@@ -968,14 +983,14 @@ final class AnnotationStage {
             let share = CGFloat(AnnotationRule.smooth(age / way.takes))
             let centre = CGPoint(x: way.from.x + (end.x - way.from.x) * share, y: way.from.y + (end.y - way.from.y) * share)
             player.dotAt = centre
-            player.dot.place(centre, scale: isBorn ? CGFloat(AnnotationRule.ease(age / 0.23)) : 1, opacity: isBorn ? Float(min(age / 0.065, 1)) : 1, look: look)
+            player.dot.place(centre, scale: isBorn ? CGFloat(AnnotationRule.ease(age / 0.23)) : 1, opacity: isBorn ? Float(min(age / 0.065, 1)) : 1, look: shown.view.look)
             return
         }
         let centre = at(shown.counts)
         var scale: CGFloat = 1
         if let written = shown.writtenAt { scale = 1 - CGFloat(min(max((player.clock - written - AnnotationRule.dotRest) / AnnotationRule.dotShrink, 0), 1)) }
         player.dotAt = scale > 0 ? centre : nil
-        player.dot.place(centre, scale: scale, opacity: 1, look: look)
+        player.dot.place(centre, scale: scale, opacity: 1, look: shown.view.look)
     }
 }
 

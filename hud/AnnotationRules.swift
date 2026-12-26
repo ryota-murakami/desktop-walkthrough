@@ -83,7 +83,8 @@ struct AnnotationScript: Equatable {
     static func parse(_ text: String, isWhole: Bool) -> AnnotationScript {
         var script = AnnotationScript()
         var lines = text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
-        if !isWhole, let last = lines.last, last.hasPrefix("@") || last.hasPrefix(">") { lines.removeLast() }
+        // Indented too: ` @p1.b1` may go on as `@p1.b10`
+        if !isWhole, let first = lines.last?.first(where: { !$0.isWhitespace }), first == "@" || first == ">" { lines.removeLast() }
         for line in lines.map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.isEmpty {
             if line.hasPrefix(">") {
                 script.wish = script.wish ?? wish(line)

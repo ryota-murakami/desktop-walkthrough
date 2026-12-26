@@ -77,8 +77,12 @@ export function scriptProblems(parts: readonly ScriptPart[], hasShot: boolean): 
           `${where}: a line is ${width} full-width characters wide, ${LINE_COLUMNS} at most: ${line}`,
         )
     }
-    const missing = lines[0] === undefined ? undefined : missingValue(lines[0])
-    if (missing) problems.push(`${where}: a value is missing (${missing})`)
+    for (const [at, line] of lines.entries()) {
+      const missing = missingValue(line)
+      // A second line may go on with a particle or a counter: は合計です
+      if (missing && (at === 0 || missing.startsWith('empty')))
+        problems.push(`${where}: a value is missing (${missing})`)
+    }
   }
   return problems
 }

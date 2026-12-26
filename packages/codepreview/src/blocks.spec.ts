@@ -27,7 +27,8 @@ const PAGE = `<h2>割引の計算</h2>
 <div class="rd-block" data-top="100" data-height="48">${MARK}<ul><li>会員は 10% 引き</li></ul></div>
 <div class="rd-block" data-top="900" data-height="110">${MARK}<pre>def total</pre></div>
 <div class="rd-block" data-top="1100" data-height="80">${MARK}<div class="table-wrap"><table></table></div></div>
-<div class="rd-block" data-top="1300" data-height="700">${MARK}<div class="diagram">図</div></div>`
+<div class="rd-block" data-top="1300" data-height="700">${MARK}<div class="diagram">図</div></div>
+<div class="rd-block" data-top="2900" data-height="20">${MARK}<p>終わりです。</p></div>`
 
 /** The page in a window 768 px high. jsdom lays nothing out: each block says where its text is, and its mark lies left of it. */
 function page() {
@@ -35,7 +36,7 @@ function page() {
   let scrolled = 0
   vi.stubGlobal('scrollTo', (_x: number, y: number) => void (scrolled = y))
   vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrolled)
-  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(2000)
+  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(3000)
   const placeOf = (element: Element | null) => {
     const block = element?.closest<HTMLElement>('.rd-block')
     const isMark = Boolean(element?.closest('.rd-mark'))
@@ -71,7 +72,7 @@ test('a block of a page is counted as the reading marks count it, and is where i
   // Act and assert
   expect(blocks.at(1)).toEqual({ rect: [24, 60, 412, 20], inView: true })
   expect(blocks.at(3)).toEqual({ rect: [24, 900, 412, 110], inView: false })
-  expect([blocks.at(0), blocks.at(6)]).toEqual([null, null])
+  expect([blocks.at(0), blocks.at(7)]).toEqual([null, null])
 })
 
 // Value: protects=a Side question is told what each block says and which are in view; fails_when=a kind or a text is lost
@@ -87,6 +88,7 @@ test('the list of blocks says what each one is and says', () => {
     '3 code def total false',
     '4 table  false',
     '5 diagram 図 false',
+    '6 paragraph 終わりです。 false',
   ])
 })
 
@@ -109,9 +111,11 @@ test('a block glides to the middle of the window, a high one to its top, and the
   expect(show(3)).toEqual({ said: 329, stands: 329, scrolled: 571 })
   expect(places[0]).toBeGreaterThan(100)
   expect(places[0]).toBeLessThan(471)
-  // The page is 2,000 px high, so it ends before the high one is at the top
-  expect(show(5)).toEqual({ said: 68, stands: 68, scrolled: 1232 })
+  // 700 px of 768: in the middle it would begin at 34 px
+  expect(show(5)).toEqual({ said: 0, stands: 0, scrolled: 1300 })
+  // Above the page's beginning and below its end nothing is scrolled
   expect(show(1)).toEqual({ said: 60, stands: 60, scrolled: 0 })
+  expect(show(6)).toEqual({ said: 668, stands: 668, scrolled: 2232 })
 })
 
 // Value: protects=the page is the reader's: their wheel ends the glide; fails_when=the page pulls against the wheel

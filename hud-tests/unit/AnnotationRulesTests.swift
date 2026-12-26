@@ -38,6 +38,8 @@ func annotationRuleTests(_ report: TestReport) {
     //   points at another element for a moment, or a wish is acted on before it is whole; seam=none
     report.test("U612", "while a text arrives, a place counts once its line is whole and words count at once") { expect in
         expect.equal(AnnotationScript.parse("@e1", isWhole: false).parts, [], "half a place")
+        expect.equal(AnnotationScript.parse("ここ\n  @p1.b1", isWhole: false).parts.count, 1, "half a place behind blanks")
+        expect.equal(AnnotationScript.parse("  @p1.b10\n", isWhole: false).parts.map(\.target), [.block(page: 1, block: 10)], "whole, behind blanks")
         expect.equal(AnnotationScript.parse("@e13\n", isWhole: false).parts, [Part(line: "@e13", target: .listed("e13"))], "its line is whole")
         expect.equal(AnnotationScript.parse("@e13\nここ", isWhole: false).parts.last?.words, ["ここ"], "words so far")
         expect.equal(AnnotationScript.parse(">loo", isWhole: false).wish == nil, true, "half a wish")
