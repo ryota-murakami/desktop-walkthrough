@@ -537,6 +537,22 @@ func barControlHeight(_ barHeight: Double) -> Double {
     min(barHeight - 2, min(36, max(20, barHeight - 8)))
 }
 
+/// Whether the pointer is on the border of a panel, where its handles are.
+///
+/// Why it exists: the HUD hears every move of the pointer on the screen, and nearly all of them are nowhere near a border.
+/// This rect check is all that such a move costs. Read by {@link HUD.updateEdgeCursor} (issue 329).
+enum PanelEdgeRule {
+    /// The largest handle, a corner, is 14 pt wide and high ({@link pinEdgeHandles}).
+    static let reach: Double = 14
+
+    /// @param point - The pointer in screen coordinates.
+    /// @param frame - The panel's frame in screen coordinates.
+    /// @returns True within {@link PanelEdgeRule.reach} of an edge, on its inner side.
+    static func isOnBorder(_ point: CGPoint, of frame: CGRect) -> Bool {
+        frame.contains(point) && !frame.insetBy(dx: reach, dy: reach).contains(point)
+    }
+}
+
 /// Fast-path bounding and hit-testing rules for the Status bar's click-through (issue 8).
 ///
 /// Why it exists: the global pointer monitor fires on every `.mouseMoved` and `.leftMouseDragged`

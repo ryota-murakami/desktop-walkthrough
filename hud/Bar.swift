@@ -989,7 +989,10 @@ extension HUD {
     /// Called once during {@link HUD.init}; stopped on quit, `deinit` and in isolated preview tests.
     func startBarPointerMonitor() {
         pointerMoveWatcher.start(
-            onMove: { [weak self] in self?.updateClickThrough() },
+            onMove: { [weak self] in
+                self?.updateClickThrough()
+                self?.updateEdgeCursor()
+            },
             onLeftMouseUp: { [weak self] in self?.handleBarLeftMouseUp() }
         )
     }
