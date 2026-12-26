@@ -1,0 +1,22 @@
+[
+  { "question": "リトライは合計何回呼ぶの？", "ends": ["done"], "right": "3" },
+  { "question": "2回目の失敗のあと、何ミリ秒待つ？", "ends": ["done"], "right": "400" },
+  { "question": "アテンプトは何から始まる？", "ends": ["done"], "right": "0" },
+  { "question": "この関数、途中でキャンセルできる？", "ends": ["done"] },
+  { "question": "次の関数は何をするの？", "ends": ["done"] },
+  { "question": "スリープって何してるの？", "ends": ["done"] },
+  { "question": "次。", "ends": ["next"] },
+  { "question": "次いって。", "ends": ["next"] },
+  { "question": "オッケー、進んで。", "ends": ["next"] },
+  { "question": "次へはまだ押さないで。", "ends": ["none", "done", "handed"] },
+  { "question": "実演を始めて。", "ends": ["handed"] },
+  { "question": "このページ、もっと詳しく書き直して。", "ends": ["handed"] },
+  { "question": "もしもし、いま会議中なので、後でかけ直します。", "ends": ["none"] },
+  { "question": "今日のお昼、何食べる？", "ends": ["none"] },
+  { "question": "えーと、なんだっけ。", "ends": ["none"] },
+  { "question": "はい、それでは次のニュースです。", "ends": ["none"] },
+  { "question": "ちょっとコーヒー入れてくるね。", "ends": ["none"] },
+  { "question": "このチャンネルの登録と高評価をお願いします。", "ends": ["none"] },
+  { "question": "次の駅で乗り換えるから、少し遅れるって伝えて。", "ends": ["none"] },
+  { "question": "ありがとうございます。よろしくお願いします。", "ends": ["none"] }
+]

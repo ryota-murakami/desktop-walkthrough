@@ -461,6 +461,14 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let box = NSView()
     let label = StatusLabel()
     lazy var explainButton = IconButton(symbol: "book", label: "解説パネルを表示／隠す", target: self, action: #selector(toggleExplainer))
+    /// The microphone, left of the Mirror's button while a mode of `voice.mode` is chosen (issue 323).
+    lazy var voiceButton = IconButton(symbol: "microphone", label: "声で質問する", target: self, action: #selector(voiceButtonTapped))
+    var voiceButtonWidth: NSLayoutConstraint?
+    var voiceButtonGap: NSLayoutConstraint?
+    /// The microphone, its words and why it is closed (VoiceBar.swift).
+    var listening = Listening()
+    /// macOS's question about the microphone is open.
+    var isAskingForMicrophone = false
     lazy var mirrorButton = IconButton(symbol: "bubble.left.and.text.bubble.right", label: "ミラーを表示／隠す", target: self, action: #selector(toggleMirror))
     lazy var settingsButton = IconButton(symbol: "slider.horizontal.3", label: "設定", target: self, action: #selector(toggleSettings))
     /// Shown only while a question is open: shows or hides the prompt card (see {@link HUD.showAsk}).
@@ -984,6 +992,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         }
         startAnnotations()
         startSideQuestions()
+        startListening()
         settingsCard.attach(to: self)
         menuBarItem.attach(to: self)
         // Reduce transparency: follow it as it changes
@@ -1054,6 +1063,9 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             stepFlashSample()
         case "explain.dimming", "explain.dimmingDepth": updateDimming()
         case "bar.shimmer": applyActingLabelLook()
+        case VoiceRule.setting:
+            if settings.value(id) > 0 { showVoiceNotice(VoiceRule.whatIsSent) }
+            updateListening()
         case "explain.zoom":
             explainer.applyZoom()
             codePreviews.applyZoom()
@@ -1461,7 +1473,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let resending = stopPending
         let choice = StatusLineRule.line(
             mode: m, notDelivered: notDelivered, pending: pending,
-            layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: noteNoticeLine(), cardLine: cardLine,
+            layoutNotice: noticeLine, layoutSymbol: layoutNotice?.kind.symbol, noteNotice: voiceNoticeLine() ?? noteNoticeLine(), cardLine: cardLine,
             statusText: raw, statusWritten: status?.mtime, now: Date(),
             flowText: (flowText?.isEmpty == false) ? flowText : nil, typingSentence: typingStatusText(),
             receipt: receipt, stopPending: resending)
@@ -1512,6 +1524,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let modeLine = (modeChanged || typingChanged) && !repeatedQuestion ? choice.sentence : nil
         applyActivity(activity, modeLine: modeLine, announcedQuestion: announcedQuestion)
         updateMirrorVisibility()
+        updateListening()
         // Lit while the surface is before the user on this desktop. One that is switched on but lies
         // behind another app's window, or is open on another desktop, is not lit: a press brings it forward
         explainer.refreshBookButton(explainButton)

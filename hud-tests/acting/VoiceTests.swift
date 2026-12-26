@@ -1,0 +1,316 @@
+// Listening (W400 to W409, issue 323): the real HUD with sound made by hand in place of the microphone, and an ear that
+// writes down what the case tells it. A real voice, a real microphone and Apple's transcriber are not in it.
+import AppKit
+import AVFoundation
+@testable import StatusHUD
+
+/// Sound made by hand: a square wave of a level for a time.
+final class HandSound: SoundSource {
+    var onBroken: (() -> Void)?
+    private(set) var isOpen = false
+    private(set) var opens = 0
+    /// How many times more the device cannot be opened.
+    var refusals = 0
+    private var onSound: (([Int16]) -> Void)?
+
+    struct Refused: LocalizedError { var errorDescription: String? { "デバイスがありません" } }
+
+    func open(_ onSound: @escaping ([Int16]) -> Void) throws {
+        opens += 1
+        if refusals > 0 { refusals -= 1; throw Refused() }
+        self.onSound = onSound
+        isOpen = true
+    }
+
+    func close() { isOpen = false; onSound = nil }
+
+    /// @param level - In dBFS.
+    func play(ms: Int, level: Double) {
+        let height = Int16(32_767 * pow(10, level / 20))
+        // In pieces that fit neither 20 ms nor each other, as a device gives them
+        var left = VoiceRule.samples(ms: ms), size = 317
+        while left > 0 {
+            let count = min(left, size)
+            onSound?((0..<count).map { $0 % 2 == 0 ? height : -height })
+            left -= count
+            size = size == 317 ? 512 : 317
+        }
+    }
+
+    /// A quiet second, a word of 0.6 s, and the 300 ms after which it is over.
+    func say(after quiet: Int = 1000) {
+        play(ms: quiet, level: -62)
+        play(ms: 600, level: -25)
+        play(ms: 300, level: -62)
+    }
+}
+
+/// Writes down what it is told, or hangs.
+final class HandEar: VoiceEar {
+    let words: String?
+    let hangs: Bool
+    private(set) var heard = 0
+    private(set) var isDropped = false
+    init(_ words: String?, hangs: Bool = false) { self.words = words; self.hangs = hangs }
+    func hear(_ sound: [Int16]) { heard += sound.count }
+    func finish() async -> String? {
+        if hangs { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
+        return words
+    }
+    func drop() { isDropped = true }
+}
+
+extension ActingCheck {
+    /// Give the HUD a microphone and ears made by hand.
+    ///
+    /// @param ears - One for each utterance, in order; after the last none can be made.
+    /// @param asks - The words go on to the Bridge's file, as in the HUD (SpokenQuestionTests.swift).
+    func listen(_ sound: HandSound, _ ears: [HandEar], mode: VoiceMode = .always, asks: Bool = false) -> () -> [VoiceTurn.Step] {
+        var next = 0
+        let listening = Listening(voice: Voice(source: sound, makeEar: {
+            guard next < ears.count else { throw HandSound.Refused() }
+            defer { next += 1 }
+            return ears[next]
+        }))
+        listening.register = { _, _ in }
+        listening.permission = { .authorized }
+        listening.isRecordingElsewhere = { false }
+        listening.prepareModel = { _ in }
+        listening.voice.answerLimit = 0.3
+        listening.voice.retryPause = 0.05
+        var steps: [VoiceTurn.Step] = []
+        hud.listening = listening
+        hud.startListening()
+        listening.voice.onStep = { [hud] step in
+            steps.append(step)
+            if asks { hud.followVoice(step) }
+        }
+        settings.set(VoiceRule.setting, Double(mode.rawValue))
+        return { steps }
+    }
+
+    func stopListening() {
+        hud.dropSpoken()
+        settings.set(VoiceRule.setting, 0)
+        hud.updateListening()
+        hud.listening = Listening()
+        hud.startListening()
+    }
+
+    func phaseVoice() {
+        // Value: protects=issue 323: words are asked as a draft when they are written down and let go a second after the end of
+        //   speech, and the microphone on the bar fills while the user speaks; fails_when=the ear misses the 300 ms before the
+        //   word, the draft is let go early, or the bar shows nothing of the voice;
+        //   seam=sound and words by hand; no_claim=Apple's transcriber (tried with sound files on this Mac)
+        report.test("W400", "a spoken sentence is asked at once and let go a second later, and the microphone fills with the voice") { expect in
+            // Arrange
+            let sound = HandSound(), ear = HandEar("これどこで変えるの ？")
+            let steps = listen(sound, [ear])
+            defer { stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "the microphone opens")
+            spin(0.05)
+            // Act
+            sound.play(ms: 1000, level: -62)
+            let quiet = hud.listening.step, still = hud.voiceButton.image?.tiffRepresentation
+            sound.play(ms: 600, level: -25)
+            let loud = hud.listening.step, filled = hud.voiceButton.image?.tiffRepresentation
+            sound.play(ms: 300, level: -62)
+            // Assert
+            expect.equal(reach { steps() == [.ask(id: 1, text: "これどこで変えるの？")] }, true, "asked as a draft (\(steps()))")
+            expect.equal(ear.heard, VoiceRule.samples(ms: 1200), "300 ms before, 600 ms of the word and 300 ms after")
+            expect.equal([quiet == nil, (loud ?? 0) >= 3, hud.listening.step == nil], [true, true, true], "the level before, during and after (\(loud ?? 0) of 6)")
+            expect.equal([filled == still, hud.voiceButton.image?.tiffRepresentation == still], [false, true], "the microphone's picture changes with the voice, and back")
+            sound.play(ms: 680, level: -62)
+            expect.equal(steps().count, 1, "not let go 20 ms before the second")
+            sound.play(ms: 40, level: -62)
+            expect.equal(steps().last, .commit(id: 1), "let go after it")
+        }
+
+        // Value: protects=issue 323: off never opens the microphone, and a mute closes it at once; fails_when=`オフ` opens a
+        //   device, the mute leaves the engine running (macOS's orange dot stays), or the shortcut is taken from other apps
+        //   while the setting is off; seam=the source counts its openings; no_claim=the orange dot
+        report.test("W401", "off opens no microphone and shows no button, and a press on the button mutes and listens again") { expect in
+            let sound = HandSound()
+            _ = listen(sound, [HandEar(nil), HandEar(nil), HandEar(nil)], mode: .off)
+            defer { stopListening() }
+            hud.updateListening()
+            expect.equal([sound.opens, hud.voiceButton.isHidden ? 1 : 0, hud.listening.holds(hud.listening.muteHotKey) ? 1 : 0], [0, 1, 0], "off: openings, button hidden, shortcut taken")
+            settings.set(VoiceRule.setting, Double(VoiceMode.always.rawValue))
+            expect.equal(reach { sound.isOpen }, true, "always: it listens")
+            expect.equal([hud.voiceButton.isHidden, hud.listening.holds(hud.listening.muteHotKey)], [false, true], "with its button and its shortcut")
+            hud.voiceButton.performClick(nil)
+            expect.equal([sound.isOpen, hud.listening.state == .mutedByUser], [false, true], "a press mutes")
+            hud.voiceButton.performClick(nil)
+            expect.equal(reach { sound.isOpen }, true, "another listens again")
+        }
+
+        // Value: protects=issue 323: during a call or a dictation of another app the HUD hears nothing, and listens again a
+        //   second after it; fails_when=a dictation into the Mirror's Input box is asked twice; seam=the other recording is a
+        //   value; no_claim=what CoreAudio says of a real call
+        report.test("W402", "while another app records the microphone is closed, and it opens again a second after") { expect in
+            let sound = HandSound()
+            _ = listen(sound, [HandEar(nil), HandEar(nil), HandEar(nil)])
+            defer { stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            hud.listening.isRecordingElsewhere = { true }
+            hud.updateListening()
+            expect.equal([sound.isOpen, hud.listening.state == .mutedByRecording], [false, true], "another app records")
+            hud.listening.isRecordingElsewhere = { false }
+            clock.now += 0.9
+            hud.updateListening()
+            expect.equal(sound.isOpen, false, "0.9 s after it")
+            clock.now += 0.2
+            hud.updateListening()
+            expect.equal(sound.isOpen, true, "1.1 s after it")
+        }
+
+        // Value: protects=issue 323: a transcriber that never answers loses no words: a new one hears the kept sound again;
+        //   fails_when=the question is gone, or all later ones wait for it; seam=an ear that hangs; no_claim=why it hangs
+        report.test("W403", "when the transcriber hangs a second one hears the same words") { expect in
+            let sound = HandSound(), first = HandEar("x", hangs: true), spare = HandEar("これは何。")
+            let steps = listen(sound, [first, spare])
+            defer { stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            spin(0.05)
+            sound.say()
+            expect.equal(reach { steps() == [.ask(id: 1, text: "これは何。")] }, true, "the words come (\(steps()))")
+            expect.equal([spare.heard, first.heard], [VoiceRule.samples(ms: 1200), VoiceRule.samples(ms: 1200)], "both heard the whole word")
+            expect.equal(first.isDropped, true, "the first is let go")
+        }
+
+        // Value: protects=issue 323: a device that changes is opened anew, and one that cannot be opened three times is said;
+        //   fails_when=the HUD goes deaf without a word after headphones are unplugged; seam=a source that breaks or refuses;
+        //   no_claim=a real device
+        report.test("W404", "a microphone that breaks is opened again, and one that stays away is crossed out with the reason") { expect in
+            let sound = HandSound()
+            _ = listen(sound, [HandEar(nil), HandEar(nil), HandEar(nil), HandEar(nil)])
+            defer { stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            sound.refusals = 2
+            sound.onBroken?()
+            expect.equal(reach { sound.isOpen }, true, "open again after two refusals")
+            expect.equal(sound.opens, 4, "with the third try")
+            sound.refusals = 3
+            sound.onBroken?()
+            expect.equal(reach { hud.listening.model == .missing("デバイスがありません") }, true, "three refusals")
+            expect.equal([hud.voiceButton.shownSymbol, hud.voiceButton.toolTip?.contains("デバイスがありません") == true ? "says why" : "silent"], ["microphone.slash", "says why"], "the button")
+            hud.voiceButton.performClick(nil)
+            expect.equal(reach { sound.isOpen }, true, "a press tries again")
+        }
+
+        // Value: protects=issue 323: without the permission nothing is opened and the button says so, and macOS's question
+        //   comes once, when the microphone is to open for the first time; fails_when=the engine is opened on a refused
+        //   microphone, which gives silence for ever, or the question comes at every refresh; seam=the permission as a value;
+        //   no_claim=whether macOS asks for a HUD that dw starts
+        report.test("W405", "without the permission the microphone is crossed out in orange, and macOS asks once") { expect in
+            let sound = HandSound()
+            _ = listen(sound, [HandEar(nil), HandEar(nil)], mode: .off)
+            defer { stopListening() }
+            hud.listening.permission = { .denied }
+            settings.set(VoiceRule.setting, Double(VoiceMode.always.rawValue))
+            hud.updateListening()
+            expect.equal([sound.opens, hud.voiceButton.shownSymbol == "microphone.slash" ? 1 : 0, hud.voiceButton.contentTintColor == .systemOrange ? 1 : 0], [0, 1, 1], "refused: openings, crossed out, orange")
+            var asked = 0
+            var answer: (() -> Void)?
+            hud.listening.permission = { .notDetermined }
+            hud.listening.askPermission = { done in asked += 1; answer = done }
+            for _ in 0..<3 { hud.updateListening() }
+            expect.equal([asked, sound.opens], [1, 0], "not decided: asked once, nothing opened")
+            hud.listening.permission = { .authorized }
+            answer?()
+            expect.equal(reach { sound.isOpen }, true, "allowed: it opens")
+        }
+
+        // Value: protects=issue 323: the end of the bar stays as it is, and the other buttons go back to their places when the
+        //   microphone goes; fails_when=the hidden button leaves a gap, or 停止 moves; seam=frames of the real bar;
+        //   no_claim=how it looks (film)
+        report.test("W406", "the microphone stands left of the Mirror's button and leaves no gap when the setting is off") { expect in
+            let sound = HandSound()
+            hud.panel.contentView?.layoutSubtreeIfNeeded()
+            let places = { () -> [CGFloat] in
+                self.hud.panel.contentView?.layoutSubtreeIfNeeded()
+                return [self.hud.explainButton.frame.minX, self.hud.mirrorButton.frame.minX, self.hud.stopButton.frame.minX]
+            }
+            let before = places()
+            _ = listen(sound, [HandEar(nil)])
+            hud.updateListening()
+            let during = places()
+            expect.equal(hud.voiceButton.frame.maxX + 6, during[1], "6 pt before the Mirror's button")
+            expect.equal([before[0] - during[0], during[1] - before[1], during[2] - before[2]], [44, 0, 0], "the book makes room; the Mirror's button and 停止 stay")
+            stopListening()
+            expect.equal(places(), before, "off again: as before")
+        }
+
+        // Value: protects=issue 323: the HUD does not take its own sounds for a question; fails_when=the sound of a new Note
+        //   opens an utterance; seam=the HUD's word for "a sound plays"; no_claim=how loud a real speaker is in the microphone
+        report.test("W407", "a sound the HUD plays itself is no speech") { expect in
+            let sound = HandSound()
+            let steps = listen(sound, [HandEar("ん。")])
+            defer { stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            hud.listening.voice.isPlaying = { true }
+            sound.say()
+            sound.play(ms: 1200, level: -62)
+            spin(0.1)
+            expect.equal(steps(), [], "nothing is asked")
+            expect.equal(hud.listening.step, nil, "and the button shows no voice")
+        }
+
+        // Value: protects=issue 323: a sentence spoken while the keys are held is asked as they are let go, with its last word;
+        //   fails_when=letting go drops the word in the air, or the question waits for a second of quiet that a closed
+        //   microphone never hears; seam=the hold as a value; no_claim=the keys (ModifierChord)
+        report.test("W409", "a sentence is asked whole when the keys are let go with its last word") { expect in
+            let sound = HandSound(), ear = HandEar("これは何。")
+            let steps = listen(sound, [ear], mode: .whileHeld)
+            defer { stopListening() }
+            hud.updateListening()
+            spin(0.05)
+            expect.equal(sound.isOpen, false, "not held: closed")
+            hud.listening.isHeld = true
+            hud.updateListening()
+            expect.equal(reach { sound.isOpen }, true, "held: open")
+            spin(0.05)
+            sound.play(ms: 400, level: -62)
+            sound.play(ms: 700, level: -25)
+            hud.listening.isHeld = false
+            hud.updateListening()
+            expect.equal(sound.isOpen, false, "let go: closed at once")
+            expect.equal(reach { steps() == [.ask(id: 1, text: "これは何。"), .commit(id: 1)] }, true, "asked and let go (\(steps()))")
+            expect.equal(ear.heard, VoiceRule.samples(ms: 1000), "300 ms before and all of the 700 ms")
+        }
+
+        // Value: protects=issue 323: `説明が出ている間` listens while a page is up and not else, and Stop ends a hold;
+        //   fails_when=the microphone is open while the user works alone; seam=the Explainer's own panel; no_claim=the keys
+        report.test("W408", "the microphone follows what is on the screen, and Stop ends a hold") { expect in
+            let sound = HandSound()
+            _ = listen(sound, (0..<6).map { _ in HandEar(nil) }, mode: .whileExplaining)
+            defer { stopListening() }
+            hud.askPanel.orderOut(nil)
+            hud.notePopup.panel.orderOut(nil)
+            let wasUp = hud.explainer.panel.isVisible
+            hud.explainer.panel.orderOut(nil)
+            hud.updateListening()
+            spin(0.05)
+            hud.explainer.panel.orderOut(nil)
+            hud.updateListening()
+            expect.equal([sound.isOpen, hud.listening.state == .resting], [false, true], "nothing is explained")
+            hud.listening.isHeld = true
+            hud.updateListening()
+            expect.equal(reach { sound.isOpen }, true, "the keys are held")
+            hud.listening.isHeld = false
+            hud.updateListening()
+            expect.equal(sound.isOpen, false, "and let go")
+            hud.listening.isHeld = true
+            hud.updateListening()
+            try? "on".write(toFile: stopSwitchPath, atomically: true, encoding: .utf8)
+            hud.updateListening()
+            expect.equal(sound.isOpen, false, "Stop ends the hold")
+            try? FileManager.default.removeItem(atPath: stopSwitchPath)
+            hud.listening.isHeld = false
+            hud.explainer.panel.orderFrontRegardless()
+            hud.updateListening()
+            expect.equal(reach { sound.isOpen }, true, "a page is up")
+            if !wasUp { hud.explainer.panel.orderOut(nil) }
+        }
+    }
+}

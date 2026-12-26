@@ -17,7 +17,9 @@ import {
 } from './sidePrompt'
 
 /** How far an answer is (`bridge/side-answer.json`, `SideAnswer` in hud/SideAnswer.swift). */
-type SideState = 'received' | 'writing' | 'looking' | 'done' | 'handed' | 'failed'
+type SideState = 'received' | 'writing' | 'looking' | 'done' | 'handed' | 'failed' | SpokenState
+/** What a spoken question can be instead (`side-spoken.json`): its words were for nobody here, or ask for 次へ. */
+type SpokenState = 'none' | 'next'
 
 /** Where the walkthrough's files are, and whether this session still owns it. */
 export type SidePlace = {
@@ -46,6 +48,9 @@ type SideRun = {
   abort: AbortController
   /** Something came: what is late from here on is the model, not the start. */
   hasBegun: boolean
+  /** Settles once the user has said no more, or a spoken question was taken back (issue 323). */
+  spoken: Promise<void>
+  endSpoken: () => void
 }
 
 /** An answer as the Mirror's Answers area lists it (`sideAnswers` of the live document). */
@@ -67,6 +72,15 @@ const ANSWER_TOKENS = 400
 
 const Q = {
   current: undefined as SideRun | undefined,
+  /**
+   * A spoken question beside the current one, which may not be over. It may only ask and read what comes, until it is let go
+   * and its first words say that it is a question ({@link judgeSpoken}).
+   */
+  spoken: undefined as SideRun | undefined,
+  /** Those that were let go, oldest first, while nobody knows whether their words were for anybody here. */
+  unjudged: [] as SideRun[],
+  /** What became of the last spoken ones, as `side-spoken.json` tells it. */
+  verdicts: [] as { id: string; state: SideState; card?: string }[],
   /** Questions heard, so that a line the HUD wrote twice is asked once. */
   heard: [] as string[],
   /** The question that a reload of the plugin cut off. */
@@ -95,13 +109,77 @@ export function beginSide(owner: string): void {
   Q.rowsOwner = owner
   Q.earlier = []
   Q.rows = []
+  Q.verdicts = []
 }
 
-/** End the question under way: Stop, another owner, the end of the session. Nothing of it is written any more. */
+/** End the questions under way: Stop, another owner, the end of the session. Nothing of them is written any more. */
 export function stopSide(): void {
+  dropSpoken()
+  Q.unjudged.splice(0).forEach(withdraw)
+  stopCurrent()
+}
+
+function stopCurrent(): void {
   const run = Q.current
   Q.current = undefined
   run?.abort.abort()
+}
+
+function dropSpoken(): void {
+  const run = Q.spoken
+  Q.spoken = undefined
+  if (run) withdraw(run)
+}
+
+function withdraw(run: SideRun): void {
+  run.abort.abort()
+  run.endSpoken()
+}
+
+/** Whether a run is a spoken question that has no place yet. */
+const isBeside = (run: SideRun): boolean => Q.spoken === run || Q.unjudged.includes(run)
+
+/** Whether a question is still wanted: the one that is answered, or a spoken one beside it. */
+const isLive = (run: SideRun): boolean => Q.current === run || isBeside(run)
+
+/**
+ * Let a spoken question go: the user has said no more (issue 323). What has come of its answer by now is written at once.
+ *
+ * Called by `pollSideQuestions` of register.ts for a line of the kind `commit`.
+ */
+export function commitSide($: EngineInterface, id: string): void {
+  // Told once more by a HUD that saw no receipt
+  const told = Q.unjudged.find((run) => run.ask.id === id)
+  if (told) return void writeVerdict($, told)
+  const run = Q.spoken
+  if (run?.ask.id !== id) return
+  Q.spoken = undefined
+  Q.unjudged.push(run)
+  if (run.state === 'received') void writeVerdict($, run)
+  else judgeSpoken($, run)
+  run.endSpoken()
+}
+
+/**
+ * Say what a spoken question that was let go turned out to be. Words that were for nobody here, and 次へ, end it and leave the
+ * current question and its answer alone: the user may be talking while they read. Anything else takes the current one's place.
+ */
+function judgeSpoken($: EngineInterface, run: SideRun): void {
+  if (!Q.unjudged.includes(run)) return
+  if (run.state === 'none' || run.state === 'next') {
+    Q.unjudged = Q.unjudged.filter((other) => other !== run)
+    void writeVerdict($, run)
+    return
+  }
+  promoteSpoken(run)
+  void publish($, run)
+}
+
+/** It is a question: it takes the current one's place. Of two questions the later one counts, so those before it go too. */
+function promoteSpoken(run: SideRun): void {
+  Q.unjudged.splice(0, Q.unjudged.indexOf(run) + 1).filter((other) => other !== run).forEach(withdraw)
+  stopCurrent()
+  Q.current = run
 }
 
 /** The last answers, newest last, for the live document of the Mirror. */
@@ -146,12 +224,15 @@ export function wasCutOff(id: string): boolean {
 
 /** Whether a question is being answered. */
 export function isAnsweringSide(): boolean {
-  return Q.current !== undefined
+  return Q.current !== undefined || Q.spoken !== undefined || Q.unjudged.length > 0
 }
 
 /** The user took a question back: Esc on its answer, or a newer one. */
 export function cancelSide(id: string): void {
-  if (Q.current?.ask.id === id) stopSide()
+  if (Q.spoken?.ask.id === id) dropSpoken()
+  Q.unjudged.filter(({ ask }) => ask.id === id).forEach(withdraw)
+  Q.unjudged = Q.unjudged.filter(({ ask }) => ask.id !== id)
+  if (Q.current?.ask.id === id) stopCurrent()
 }
 
 /**
@@ -167,13 +248,33 @@ export async function askSide($: EngineInterface, ask: SideAsk, place: SidePlace
     return
   }
   Q.heard = [...Q.heard.slice(-20), ask.id]
-  stopSide()
   const attempt = Q.cutOff?.id === ask.id ? Q.cutOff.attempt + 1 : 1
-  const run: SideRun = { ask, place, attempt, rev: 0, raw: '', state: 'received', abort: new AbortController(), hasBegun: false }
-  Q.current = run
-  await publish($, run)
+  let endSpoken = () => {}
+  const spoken = new Promise<void>((resolve) => (endSpoken = resolve))
+  const run: SideRun = {
+    ask,
+    place,
+    attempt,
+    rev: 0,
+    raw: '',
+    state: 'received',
+    abort: new AbortController(),
+    hasBegun: false,
+    spoken,
+    endSpoken,
+  }
+  if (ask.isSpoken) {
+    dropSpoken()
+    Q.spoken = run
+  } else {
+    stopSide()
+    Q.current = run
+    await publish($, run)
+  }
   const limit = $.clock.after(ANSWER_LIMIT_MS, () => {
-    if (Q.current === run && run.state !== 'looking') void fail($, run, null, `none after ${ANSWER_LIMIT_MS / 1000} s`)
+    // The HUD that would let it go has ended
+    if (Q.spoken === run) dropSpoken()
+    else if (isLive(run) && run.state !== 'looking') void fail($, run, null, `none after ${ANSWER_LIMIT_MS / 1000} s`)
   })
   try {
     await writeAnswer($, run)
@@ -186,13 +287,13 @@ export async function askSide($: EngineInterface, ask: SideAsk, place: SidePlace
 async function writeAnswer($: EngineInterface, run: SideRun): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     const result = await askCopy($, run)
-    if (Q.current !== run) return
+    if (!isLive(run)) return
     if (result.isAnswered) return finish($, run)
     const { status } = result
     const mayPass = result.isEmpty || (status !== null && WORTH_ANOTHER_TRY.has(status))
     if (attempt > 1 || !mayPass) return fail($, run, status, result.why)
     await $.clock.sleep(RETRY_AFTER_MS)
-    if (Q.current !== run) return
+    if (!isLive(run)) return
     run.attempt += 1
     run.raw = ''
   }
@@ -227,11 +328,12 @@ async function streamCopy(
   try {
     const stream = $.model.stream({ ...request, effort: 'low', maxTokens: ANSWER_TOKENS }, { signal: run.abort.signal })
     for await (const { text } of stream) {
-      if (Q.current !== run) return { isAnswered: false, isEmpty: false, status: null, why: 'withdrawn' }
+      if (!isLive(run)) return { isAnswered: false, isEmpty: false, status: null, why: 'withdrawn' }
       hear(run, text)
-      void publish($, run)
-      // The main conversation takes it from here: nothing more of this copy is read
-      if (run.state === 'handed') return { isAnswered: true }
+      if (!isBeside(run)) void publish($, run)
+      else if (run.state !== 'received') judgeSpoken($, run)
+      // The main conversation takes it from here, or nobody: nothing more of this copy is read
+      if (WITHOUT_ANSWER.has(run.state)) return { isAnswered: true }
     }
     const result = await stream.result
     if (result.isAnswered) {
@@ -248,18 +350,33 @@ async function streamCopy(
   }
 }
 
+/** Nothing more is read of a copy that wrote one of these: the main conversation has the question, or it was none. */
+const WITHOUT_ANSWER: ReadonlySet<SideState> = new Set(['handed', 'none', 'next'])
+
 /** Take a piece of text in, and say what it makes of the answer. */
 function hear(run: SideRun, piece: string): void {
   run.raw += piece
   run.hasBegun = true
-  const { isMain, text } = readSide(run.raw, false)
+  const { alone, isMain, text } = readSide(run.raw, false)
   if (isMain) run.state = 'handed'
+  // Of a spoken question alone, and as its first word
+  else if (alone && isBeside(run)) run.state = alone
   else if (text.trim() !== '') run.state = 'writing'
 }
 
 /** The copy without tools has written all of its text. */
 async function finish($: EngineInterface, run: SideRun): Promise<void> {
-  const { isMain, look, text } = readSide(run.raw, true)
+  // A spoken question goes no further until the user has said no more
+  if (isBeside(run)) await run.spoken
+  if (!isLive(run)) return
+  const { alone, isMain, look, text } = readSide(run.raw, true)
+  if (isBeside(run)) {
+    if (alone) {
+      run.state = alone
+      return judgeSpoken($, run)
+    }
+    promoteSpoken(run)
+  }
   if (isMain) {
     run.state = 'handed'
     await publish($, run)
@@ -308,6 +425,8 @@ function keepRow(run: SideRun, text: string, state: SideRow['state']): void {
 }
 
 async function fail($: EngineInterface, run: SideRun, status: number | null, why: string): Promise<void> {
+  if (isBeside(run)) await run.spoken
+  if (isBeside(run)) promoteSpoken(run)
   if (Q.current !== run) return
   run.place.log(`a Side question got no answer: ${why}${status === null ? '' : ` (${status})`}`)
   run.state = 'failed'
@@ -315,7 +434,7 @@ async function fail($: EngineInterface, run: SideRun, status: number | null, why
   await publish($, run)
   if (Q.current !== run) return
   keepRow(run, '', 'failed')
-  stopSide()
+  stopCurrent()
 }
 
 /**
@@ -340,12 +459,37 @@ function publish($: EngineInterface, run: SideRun): Promise<boolean> {
   }
   Q.writes = Q.writes.then(async () => {
     if (rev < run.rev || Q.current !== run || !(await run.place.isStillOwner())) return true
-    const file = `${run.place.bridge}/side-answer.json`
-    await $.fs.write(`${file}.part`, JSON.stringify(answer))
-    await $.fs.rename(`${file}.part`, file)
+    await writeWhole($, `${run.place.bridge}/side-answer.json`, answer)
     return true
   }).catch(() => false)
   return Q.writes
+}
+
+/**
+ * Say in a file of its own that a spoken question arrived, or that it was none. The answer's file belongs to the question
+ * that is answered: the HUD may still be drawing from it.
+ */
+async function writeVerdict($: EngineInterface, run: SideRun): Promise<void> {
+  const { ask, place, state } = run
+  const verdict = { id: ask.id, state, ...(state === 'next' ? { card: ask.card } : {}) }
+  // The last five, so that one written right after another is seen too
+  Q.verdicts = [...Q.verdicts.filter(({ id }) => id !== ask.id), verdict].slice(-5)
+  const write = (): Promise<boolean> => {
+    const { verdicts } = Q
+    Q.writes = Q.writes.then(async () => {
+      if (await place.isStillOwner()) await writeWhole($, `${place.bridge}/side-spoken.json`, { v: 1, verdicts })
+      return true
+    }).catch(() => false)
+    return Q.writes
+  }
+  // Worth a second try, as an answer's last piece is: without it the HUD would say that nothing came
+  if (!(await write())) await write()
+}
+
+/** By a rename, so that the HUD never reads half a file. */
+async function writeWhole($: EngineInterface, file: string, value: object): Promise<void> {
+  await $.fs.write(`${file}.part`, JSON.stringify(value))
+  await $.fs.rename(`${file}.part`, file)
 }
 
 // A copy with tools

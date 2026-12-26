@@ -5,6 +5,8 @@ import Carbon.HIToolbox
 
 let sideQuestionsPath = "\(bridgeDir)/side-questions.jsonl"
 let sideAnswerPath = "\(bridgeDir)/side-answer.json"
+/// What became of a spoken question that is let go, until the Bridge knows that it is one (issue 323).
+let sideSpokenPath = "\(bridgeDir)/side-spoken.json"
 /// There while the field is open: `dw` and the Bridge hold what acts on another app, and nothing ends the Demonstration.
 let sideTypingPath = "\(stateDir)/side-typing"
 /// The lock around every single act of `dw`, and around the field's time with the keyboard (`withInput` in packages/dw).

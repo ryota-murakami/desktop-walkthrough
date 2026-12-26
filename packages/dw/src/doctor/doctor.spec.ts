@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import { expect, onTestFinished, test } from 'vitest'
 
+import { hudProgram } from '../hud/program.ts'
 import { makeScratch, type Outcome, type Scratch } from '../testing/scratch.ts'
 import { debuggerProgram, readyToStart } from '../testing/walkthrough.ts'
 
@@ -253,4 +254,35 @@ test('dw doctor says when the private notes have more than 20000 characters, Jap
       `• rule file 'notes' is missing: ${notes(all[3]!)} (the agent is told so when the rules are handed over)`,
     ],
   ])
+})
+
+// Value: protects=issue 323: dw doctor says whether the HUD may hear, and which app's permission it is: the terminal's, not one
+//   named StatusHUD; fails_when=a refused microphone is no line, fails the doctor (nobody needs it to walk through), or a HUD
+//   from before the question is started with a flag it takes for a state folder
+//   seam=the HUD's program is a script that answers; no_claim=what macOS says of the real one
+test.each([
+  ['authorized\\trex', ['✓ microphone: allowed for rex']],
+  [
+    'notDetermined\\tTerminal',
+    ['• microphone: macOS will ask for Terminal when 声で質問する is switched on'],
+  ],
+  [
+    'denied\\tTerminal',
+    [
+      '• microphone: denied for Terminal (System Settings → Privacy & Security → Microphone; only 声で質問する needs it)',
+    ],
+  ],
+  [undefined, []],
+])('dw doctor names the app whose microphone permission the HUD has: %s', async (answer, lines) => {
+  // Arrange
+  const scratch = healthy()
+  const program = hudProgram(scratch.call().dw)!.file
+  const says = answer === undefined ? 'touch started' : `# --microphone\nprintf '${answer}\\n'`
+  scratch.writeAt(program, `#!/bin/bash\ncd "$DW_HOME"\n${says}\n`)
+  chmodSync(program, 0o755)
+  // Act
+  const outcome = await scratch.dw('doctor')
+  // Assert
+  expect(linesWith(outcome, /microphone/)).toEqual(lines)
+  expect([outcome.status, scratch.read('started')]).toEqual([0, undefined])
 })

@@ -29,7 +29,7 @@ import {
 import { holdLock } from '../os/lock.ts'
 import { processField } from '../session/owner.ts'
 import { hudAlive } from '../session/state.ts'
-import { HUD_SWIFTC_FLAGS, swiftSourcesDigest } from './sources.ts'
+import { HUD_SWIFTC_FLAGS, infoFlags, swiftSourcesDigest } from './sources.ts'
 
 /** Where this version's HUD is, or would be. */
 export interface HudProgram {
@@ -158,7 +158,13 @@ export async function buildSwift(
     const files = readdirSync(folder).filter((name) => name.endsWith('.swift') && !name.startsWith('.'))
     const built = await dw.run(
       dw.tools.SWIFTC_BIN,
-      [...flags, ...files.toSorted().map((name) => path.join(folder, name)), '-o', part],
+      [
+        ...flags,
+        ...infoFlags(folder),
+        ...files.toSorted().map((name) => path.join(folder, name)),
+        '-o',
+        part,
+      ],
       { stderr: 'pipe', stdout: 'inherit' },
     )
     note(built.stderr)

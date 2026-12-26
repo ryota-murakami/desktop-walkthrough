@@ -8,8 +8,13 @@ export type SideAsk = {
   question: string
   /** What the user sees: the HUD's own surfaces, the app in front, the blocks and elements that can be pointed at. */
   screen: string
-  /** The user spoke it (issue 323): it may be meant for somebody else in the room. */
+  /**
+   * The user spoke it (issue 323). They may go on, and it may be meant for somebody else in the room: nothing of its answer has
+   * an effect before a line `commit` lets it go ({@link commitSide}).
+   */
   isSpoken?: boolean
+  /** The reading card that is open as it is spoken: `>next` presses that one alone. */
+  card?: string
 }
 
 /** One question that was answered before, for the next one's copy: it starts from the main conversation, which has neither. */
@@ -38,13 +43,22 @@ const LOOK =
 const MAIN =
   '>main   alone, first: this is no question but a wish that changes the work (do, change, skip, show). The main conversation gets it.'
 
+const NONE = '>none   alone, first: the words were not meant for you.'
+const NEXT =
+  '>next   alone, first: the user asks to go on to the next step (次, 次いって, 進んで). A question or a wish that only holds such a word is none.'
+/** What a copy is told of a spoken question. `scripts/side-live-check --only spoken` tries 20 sentences. */
+const SPOKEN =
+  'This question was spoken, and a transcriber wrote it down: a code name can stand in katakana, a word can be wrong. The microphone also hears the user talk to other people or to themselves, and hears calls and videos. When the words are no question or wish about this work, answer >none.'
+
 /**
  * The words a copy without tools gets.
  *
  * @param work - What the main conversation does now ({@link mainWork}).
  */
 export function sidePrompt(ask: SideAsk, earlier: readonly SideEarlier[], work: string): string {
-  return prompt(`${OPENING}${NO_TOOLS}`, [REF, LOOK, MAIN], ask, earlier, work)
+  const lines = [REF, LOOK, MAIN]
+  if (ask.isSpoken) lines.push(NONE, ...(ask.card === undefined ? [] : [NEXT]), '', SPOKEN)
+  return prompt(`${OPENING}${NO_TOOLS}`, lines, ask, earlier, work)
 }
 
 /** The words a copy with tools gets, once the first one asked for a lookup. */
@@ -92,7 +106,12 @@ export type SideReading = {
   look?: string
   /** It is a wish for the main conversation. */
   isMain: boolean
+  /** A spoken question's answer alone: its words were for nobody here, or ask for 次へ (issue 323). */
+  alone?: 'none' | 'next'
 }
+
+/** The lines that stand alone and first, beside `>main`. */
+const ALONE: Readonly<Record<string, SideReading['alone']>> = { '>none': 'none', '>next': 'next' }
 
 /**
  * Read a copy's text while it is written.
@@ -105,6 +124,7 @@ export type SideReading = {
  * @example
  * ```ts
  * readSide('>ma', false)              // { text: '', isMain: false }
+ * readSide('>none\n', false)          // { text: '', isMain: false, alone: 'none' }
  * readSide('>look retry.ts\n', false) // { text: '', look: 'retry.ts', isMain: false }
  * ```
  */
@@ -120,6 +140,8 @@ export function readSide(raw: string, isWhole: boolean): SideReading {
       if (isOpen) break
       // First of all, or no wish at all: a quoted line further down is not one
       if (!hasBegun && words.trim() === '>main') return { text: '', isMain: true }
+      const alone = hasBegun ? undefined : ALONE[words.trim()]
+      if (alone) return { text: '', isMain: false, alone }
       const [, looked] = /^>look\b\s*(.*)$/.exec(words) ?? []
       if (looked !== undefined) reading.look ??= looked.trim()
       hasBegun = true

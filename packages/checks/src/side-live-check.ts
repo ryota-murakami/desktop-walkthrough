@@ -19,6 +19,8 @@ takes a walkthrough with a stand-in for dw: no HUD, nothing is drawn. The check 
 (fixtures/side-live/questions.json) into bridge/side-questions.jsonl as the HUD does, in each of four states: idle, and while
 a Bash call runs for a reading card, a command, and a demonstration. It fails when the median of the first words is over
 1.3 s or 95 of 100 over 2.5 s, or when more than one of 20 answers is wrong or out of the format.
+Last come 20 sentences as the microphone writes them down (fixtures/side-live/spoken.json, issue 323), beside a reading card:
+it fails when more than one is taken for something else, or when any but a wish to go on presses 次へ.
 
 Every piece is kept with its time (--pieces). In the VM, scripts/hud-acting-check --phase side --pieces <file> plays them
 into the real HUD, which measures from Return to the first character drawn.
@@ -27,8 +29,8 @@ Asks a model (the session's own account), so it is run by hand: scripts/check do
 
 Usage: scripts/side-live-check [--model MODEL] [--pieces FILE] [--only STATE] [--keep]
   --model MODEL   the session's model (default: opus)
-  --pieces FILE   write every piece of every answer here
-  --only STATE    one state alone: idle, card, command or demonstration
+  --pieces FILE   write every piece of every answer to a written question here
+  --only STATE    one state alone: idle, card, command or demonstration; or spoken, the spoken sentences alone
   --keep          keep the scratch folder (its path is printed)
 Exit: 0 all of it held; 1 otherwise; 2 usage.
 `
@@ -47,14 +49,16 @@ async function sideLiveCheck(args: string[]): Promise<number> {
   let keep = false
   let pieces = ''
   let states = Object.values(NAMES)
+  let withSpoken = true
   for (let at = 0; at < args.length; at++) {
     const word = args[at]!
     const value = args[at + 1]
     if (word === '--keep') keep = true
     else if (word === '--model' && value) model = args[++at]!
     else if (word === '--pieces' && value) pieces = path.resolve(args[++at]!)
-    else if (word === '--only' && isName(value)) {
-      states = [NAMES[value]]
+    else if (word === '--only' && (isName(value) || value === 'spoken')) {
+      states = isName(value) ? [NAMES[value]] : []
+      withSpoken = value === 'spoken'
       at++
     } else throw new UsageError(`unknown argument, or one without its value: ${word}`)
   }
@@ -71,9 +75,9 @@ async function sideLiveCheck(args: string[]): Promise<number> {
     const findings = new Findings(print)
     const check = new SideCheck(findings, scratch, model)
     print(
-      `== Side questions to a real session (model ${model}), in ${states.length} of ${Object.keys(SIDE_STATES).length} states`,
+      `== Side questions to a real session (model ${model}), in ${states.length} of ${Object.keys(SIDE_STATES).length} states${withSpoken ? ', and spoken ones' : ''}`,
     )
-    await check.run(states)
+    await check.run(states, withSpoken)
     check.checkConversation()
     if (pieces !== '') writeFileSync(pieces, `${JSON.stringify(check.asked, null, 1)}\n`)
     print(

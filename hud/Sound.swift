@@ -23,6 +23,9 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
     /// Players still sounding: a player that is released stops.
     private var playing: [AVAudioPlayer] = []
 
+    /// Whether one is sounding now: the microphone must not take it for speech (issue 323).
+    var isPlaying: Bool { playing.contains { $0.isPlaying } }
+
     /// Play a sound.
     ///
     /// @param name - File name without extension (`tick`, `mark`, `unmark`, `note`, `complete`, `next`).
@@ -37,8 +40,9 @@ final class SoundPlayer: NSObject, AVAudioPlayerDelegate {
         guard let data = data(for: name), let player = try? AVAudioPlayer(data: data) else { return }
         player.volume = SoundRule.amplitude(slider: Float(settings.value("feedback.volume")), gain: gain, muted: hudMuted)
         player.delegate = self
+        // Without an output device nothing plays, and no end is told
+        guard player.play() else { return }
         playing.append(player)
-        player.play()
     }
 
     private func data(for name: String) -> Data? {

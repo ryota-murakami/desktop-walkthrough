@@ -414,6 +414,12 @@ final class AnnotationStage {
         note(id, text)
     }
 
+    /// Where words stand now, from the top left of the display.
+    var written: [CGRect] {
+        let now = annotationClock()
+        return players.flatMap(\.out).filter { $0.leavingSince == nil && $0.hiddenSince == nil }.map { $0.place(at: now) }
+    }
+
     /// Whether an answer is still on its way or on the screen.
     func isWaiting(for id: String) -> Bool { players.contains { $0.source == .answer && $0.receipt.id == id && !$0.isEnded } }
 

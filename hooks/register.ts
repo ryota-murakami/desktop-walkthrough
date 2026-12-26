@@ -19,6 +19,7 @@ import {
   askSide,
   beginSide,
   cancelSide,
+  commitSide,
   copyMayCall,
   endCopy,
   heardBefore,
@@ -92,6 +93,11 @@ import {
  *                                    next message's ack nor the next failure writes over one the HUD has not read.
  *                                    Removed when the session takes a new walkthrough
  * - `bridge/mirror-transcript.json`, `bridge/mirror-live.json`  mod → HUD  the Mirror's documents (see mirror.ts)
+ * - `bridge/side-questions.jsonl`  HUD → mod  Side questions (side.ts): `{ kind: 'ask', at, id, question, screen, isSpoken?, card? }`, then
+ *                                    `{ kind: 'cancel' | 'commit', at, id }`: taken back, or a spoken one is let go (issues 320, 323)
+ * - `bridge/side-answer.json`  mod → HUD  how far the answer to the current one is: `{ v, id, attempt, rev, text, state, looking?, status? }`
+ * - `bridge/side-spoken.json`  mod → HUD  `{ v, verdicts: [{ id, state, card? }] }`, five at most: a spoken one was received, was for
+ *                                    nobody here (`none`), or asks for 次へ (`next`)
  * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
@@ -1737,6 +1743,7 @@ async function pollSideQuestions($: EngineInterface) {
   for (const { complete, parsed } of lines) {
     if (!complete || !parsed || typeof parsed.id !== 'string') continue
     if (parsed.kind === 'cancel') cancelSide(parsed.id)
+    if (parsed.kind === 'commit') commitSide($, parsed.id)
     if (parsed.kind !== 'ask' || typeof parsed.question !== 'string' || parsed.question.trim() === '') continue
     const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
     if (Date.now() - at > (wasCutOff(parsed.id) ? SIDE_CUT_OFF_AGE_MS : SIDE_QUESTION_AGE_MS)) continue
@@ -1747,6 +1754,7 @@ async function pollSideQuestions($: EngineInterface) {
       question: parsed.question,
       screen: typeof parsed.screen === 'string' ? parsed.screen : '',
       ...(parsed.isSpoken === true ? { isSpoken: true } : {}),
+      ...(typeof parsed.card === 'string' ? { card: parsed.card } : {}),
     }
     const work = mainWork(S.runningTools.at(-1), S.runningTurn !== undefined, Date.now())
     const place = {

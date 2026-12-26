@@ -72,6 +72,8 @@ The same card brings the Explainer in front of the app that covers it, once a ca
 
 `右⇧右⌘` (settings → 全般 → `すぐ質問する`) opens the **Question field** at the pointer, and `⌘Return` in the Mirror's Input box sends its text the same way. A copy of this conversation answers on the screen in about a second; it can read files and change nothing. The last five stand under `すぐ質問` in the Mirror. While the user writes, `$DW` holds each command that acts, then goes on by itself.
 
+The user can also speak a question (settings → 全般 → `声で質問する`). `次` spoken beside a reading card presses 次へ, and `$DW wait-user` returns as for a press by hand. A voice presses no other button and lifts no Stop.
+
 ## Questions from the Mirror
 
 The wait of a reading card stays open until the user sends a Prompt. A sent Prompt appears in the Transcript at once. The Answer stays just above the Input box while the Transcript scrolls.
@@ -291,6 +293,21 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | looking | 確認中：&lt;what is looked up> | None — The answer still comes, and the walkthrough goes on |
 | handed | メインに渡しました | None — The main conversation answers it as a Prompt |
 | failed | 答えを取れませんでした。&lt;shortcut> で同じ質問が出ます | &lt;shortcut> |
+
+### Microphone
+
+| State | Place | Next move |
+| --- | --- | --- |
+| off | None — No content is on screen | 声で質問する |
+| listening | microphone (声を聞いています（押すと切ります）) | None — Speak: the button fills with the voice |
+| resting | microphone (説明が出ている間、またはキーを押している間に聞きます) | None — It listens once something is explained or the keys are held |
+| spoken | 「&lt;what was understood>」 | None — Asked after a second of quiet; esc takes it back, and saying more asks the whole |
+| mutedByUser | microphone.slash (マイクを切っています（押すと聞きます）) | ⌃⌥⌘V |
+| mutedByRecording | microphone.slash (ほかのアプリが録音中なので、聞いていません) | None — It listens again a second after the recording ends |
+| notAllowed | microphone.slash (マイクの許可がありません（押すと設定を開きます）) | System Settings → Privacy & Security → Microphone |
+| failed | microphone.slash (声を聞けません：&lt;reason>（押すともう一度試します）) | microphone.slash (声で質問する) |
+| stopped | 停止中です。再開はミラーの入力欄から | 入力欄 |
+| notPressed | 次へを押せませんでした | 次へ |
 
 ### Menu bar item
 

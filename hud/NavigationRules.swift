@@ -29,7 +29,7 @@ enum NavigationAnswer {
 /// Each case owns one table of the HUD manual.
 enum NavigationSurface: String, CaseIterable {
     case bar = "Status bar", explainer = "Explainer", note = "Note", card = "Prompt card"
-    case mirror = "Mirror", preview = "Code preview", keys = "Key display", annotation = "Annotation", question = "Question field", menu = "Menu bar item"
+    case mirror = "Mirror", preview = "Code preview", keys = "Key display", annotation = "Annotation", question = "Question field", microphone = "Microphone", menu = "Menu bar item"
 }
 
 /// A pair of answers for one state. Slots in angle brackets stand for changing text.
@@ -260,6 +260,20 @@ enum NavigationRule {
                 .init("looking", .words("確認中：<what is looked up>"), .none("The answer still comes, and the walkthrough goes on")),
                 .init("handed", .words("メインに渡しました"), .none("The main conversation answers it as a Prompt")),
                 .init("failed", .words(QuestionFieldRule.failure(status: nil, keys: "<shortcut>")), .words("<shortcut>")),
+            ]
+        case .microphone:
+            // The button left of the Mirror's in the Status bar, and what a spoken question shows on its way
+            return [
+                .init("off", hidden, .words("声で質問する")),
+                .init("listening", .control("microphone", VoiceState.listening.tip), .none("Speak: the button fills with the voice")),
+                .init("resting", .control("microphone", VoiceState.resting.tip), .none("It listens once something is explained or the keys are held")),
+                .init("spoken", .words("「<what was understood>」"), .none("Asked after a second of quiet; esc takes it back, and saying more asks the whole")),
+                .init("mutedByUser", .control("microphone.slash", VoiceState.mutedByUser.tip), .words("⌃⌥⌘V")),
+                .init("mutedByRecording", .control("microphone.slash", VoiceState.mutedByRecording.tip), .none("It listens again a second after the recording ends")),
+                .init("notAllowed", .control("microphone.slash", VoiceState.notAllowed.tip), .words("System Settings → Privacy & Security → Microphone")),
+                .init("failed", .control("microphone.slash", VoiceRule.failure("<reason>")), .control("microphone.slash", "声で質問する")),
+                .init("stopped", .words(VoiceRule.stopped), .words("入力欄")),
+                .init("notPressed", .words(VoiceRule.notPressed), .words("次へ")),
             ]
         case .menu:
             return [

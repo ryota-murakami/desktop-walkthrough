@@ -1,8 +1,11 @@
 import { closeSync, openSync, readSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
+import { match } from 'ts-pattern'
+
 import { debugDoctor } from '../debug/doctor.ts'
 import type { Dw } from '../dw.ts'
+import { hudProgramThere, knowsMode } from '../hud/program.ts'
 import { isFile, works } from '../os/files.ts'
 import { fieldsOf } from '../os/json.ts'
 import { answerOf } from '../windows/desktop.ts'
@@ -30,6 +33,7 @@ export async function examine(dw: Dw, which: 'with the IDE' | 'without the IDE')
   }
   for (const line of await desktopLines(dw)) say(line)
   say('✓ swiftc (the HUD and the Handout renderer can be built)')
+  for (const line of await microphoneLines(dw)) say(line)
   const builder = path.join(dw.paths.plugin, 'packages/handout/dist')
   const isBuilt = ['builder.html', 'purify.js'].every((name) => isFile(path.join(builder, name)))
   say(
@@ -72,6 +76,28 @@ async function desktopLines(dw: Dw): Promise<string[]> {
   const { status } = await ask('clipboard-get')
   lines.push(status === 0 ? '✓ clipboard helper' : '✗ clipboard helper unavailable (same postinstall fix)')
   return lines
+}
+
+/**
+ * Whether the HUD may open the microphone (`voice.mode`, issue 323), and the app that macOS counts it to: the terminal that
+ * started `dw`. Asked of the HUD's own program, which has to be built; nothing is said without one that knows the question.
+ */
+async function microphoneLines(dw: Dw): Promise<string[]> {
+  const program = await hudProgramThere(dw)
+  if (program === undefined || !knowsMode(program, '--microphone')) return []
+  const [state = '', app = ''] = (await dw.run(program, ['--microphone'], { stderr: 'ignore' })).stdout
+    .trimEnd()
+    .split('\t')
+  if (state === '') return []
+  return [
+    match(state)
+      .with('authorized', () => `✓ microphone: allowed for ${app}`)
+      .with('notDetermined', () => `• microphone: macOS will ask for ${app} when 声で質問する is switched on`)
+      .otherwise(
+        () =>
+          `• microphone: ${state} for ${app} (System Settings → Privacy & Security → Microphone; only 声で質問する needs it)`,
+      ),
+  ]
 }
 
 function realOf(program: string): string {
