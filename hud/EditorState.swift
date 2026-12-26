@@ -108,7 +108,7 @@ func clickTargetName(_ read: (String) -> String?) -> String? {
 }
 
 private func editorModeUsage() -> Never {
-    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width> | StatusHUD --windows-over <w-ID>|<pid>:<x>,<y>,<width>,<height> ... | StatusHUD --leave-full-screen <w-ID> <pid> | StatusHUD --raise-window <w-ID> <pid> <title> | StatusHUD --show-window <pid> <title>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: StatusHUD --element-at <x> <y> <w-ID> <pid> | StatusHUD --editor-state <pid> [<title>] | StatusHUD --focus-project <pid> [<title>] | StatusHUD --selection-band <png> <x> <y> <width> | StatusHUD --windows-over <w-ID>|<pid>:<x>,<y>,<width>,<height> ... | StatusHUD --leave-full-screen <w-ID> <pid> | StatusHUD --raise-window <w-ID> <pid> <title> | StatusHUD --show-window <pid> <title> | StatusHUD --microphone\n".data(using: .utf8)!)
     exit(64)
 }
 

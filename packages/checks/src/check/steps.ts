@@ -3,6 +3,7 @@ import { committedBuilds } from '../static/builds.ts'
 import { handoutContract } from '../static/handoutContract.ts'
 import { pitfallsHeldBy } from '../static/heldBy.ts'
 import { checkHudCases } from '../static/hudCases.ts'
+import { hudModesFound } from '../static/hudModes.ts'
 import { masksOnlyForAHandout } from '../static/masks.ts'
 import { navigationSources } from '../static/navigation.ts'
 import { pageScripts } from '../static/pages.ts'
@@ -58,6 +59,7 @@ const DOCUMENTS: readonly Step[] = [
 const SOURCES: readonly StaticStep[] = [
   sources('Navigation covers Status bar lines and web states', navigationSources),
   sources('hooks: no hook hears the calls of a model, so that a Side answer streams', sideAnswerStreams),
+  sources('hud: dw finds every windowless mode in the built program', hudModesFound),
   sources('bash syntax (/bin/bash 3.2)', bashSyntax),
   sources('bash 3.2: brace a variable followed by a multibyte character', multibyteAfterVariable),
   sources('only this Mac: use the fixed paths in scripts/tools', fixedTools),
