@@ -10,9 +10,8 @@ import { launchHud, quitHud, type Launch } from '../hud/launch.ts'
 import { buildHud } from '../hud/program.ts'
 import { showChatQuestion, writeStatus } from '../narration/status.ts'
 import { dayOf, hourMinute } from '../os/clock.ts'
-import { isProgram, isThere, isWritable, readBody, remove, replaceFile, works, writes } from '../os/files.ts'
+import { isProgram, isThere, isWritable, remove, replaceFile, works, writes } from '../os/files.ts'
 import { holdLock, underLock } from '../os/lock.ts'
-import { putAway } from '../playground/away.ts'
 import { initRecord } from '../record/init.ts'
 import { folderTaken, isRecordName, printableName, recordReady } from '../record/names.ts'
 import { savePending } from '../record/pending.ts'
@@ -183,13 +182,9 @@ async function takePanel(dw: Dw, plan: StartPlan): Promise<TakenPanel | undefine
 
 /** Ends the walkthrough before this one, empties its panel, and puts the pages of a Record to take up into it. */
 async function replaceWalkthrough(dw: Dw, { restore }: StartPlan): Promise<TakenPanel> {
-  const { home } = dw.paths
   await endDemonstration(dw)
   if (hudAlive(dw)) await quitHud(dw)
   takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START])
-  // What Playground put into the user's projects goes with its walkthrough. A resume of that one keeps it
-  const before = readBody(path.join(home, 'record_dir'))
-  if (before !== '' && before !== restore) await putAway(dw, before, true)
   // The Record goes with its panel, under this lock: a page of the new panel would take its page's place there
   takeAway(dw, ['record_dir', 'explain/.walkthrough'])
   await clearCode(dw)

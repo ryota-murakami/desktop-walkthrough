@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 
 import { eventually, type Scratch } from '../testing/scratch.ts'
 import { existsInGroup, isAlive } from '../os/process.ts'
-import { arm, cardWalkthrough, press, received, stepIs, stepOf, YES } from './testing.ts'
+import { arm, cardWalkthrough, press, received, stepIs, stepOf } from './testing.ts'
 
 type Kind = 'note' | 'explain' | 'pause'
 
@@ -25,39 +25,22 @@ const WHY: Record<number, string> = {
   130: '⏹ stopped by the user',
 }
 
-/** The mark that the HUD writes at a press of Playground on the card. */
-const pressPlayground = (scratch: Scratch, card: string): string =>
-  scratch.write('ask-playground', `${card} ${Math.floor(Date.now() / 1000)}`)
-
-/** With the answer to a card whose Playground was pressed comes its reminder, and no word of a step that ran. */
-function remindsOfPlayground(stdout: string): void {
-  expect(stdout).not.toContain('Playground came first')
-  if (stdout.includes(YES)) expect(stdout).toContain('↩ Playground since ')
-}
-
 /** The card gives way before the step starts: EVENT comes, then 次へ. */
-async function givesWayBefore(
-  kind: Kind,
-  event: Event,
-  wanted: number,
-  afterPlayground = false,
-): Promise<void> {
+async function givesWayBefore(kind: Kind, event: Event, wanted: number): Promise<void> {
   // Arrange
   const { scratch } = cardWalkthrough()
   stepIs(scratch)
   const { card, done } = await arm(scratch, stepOf(scratch, kind))
-  if (afterPlayground) pressPlayground(scratch, card.id)
   // Act
   event(scratch)
   press(scratch, card)
-  const { status, stdout, stderr } = await done
+  const { status, stderr } = await done
   // Assert
   expect(status).toBe(wanted)
   expect(stderr).toContain(`${WHY[wanted]}: the --then step did not run.\n`)
   expect([received(scratch), scratch.read('bridge/acting')]).toEqual([undefined, undefined])
   // The line of another waiter stays
   expect(scratch.read('ask-waiter')).toBe(event === otherWaiter ? '4242 other-card' : undefined)
-  if (afterPlayground) remindsOfPlayground(stdout)
 }
 
 /** A step that does not hear TERM and would write `published` after 10 s: no slow Mac ends it that late. */
@@ -71,14 +54,13 @@ async function givesWayDuring(
   kind: Kind,
   event: Event,
   wanted: number,
-  options: { afterPlayground?: boolean; inbox?: string } = {},
+  options: { inbox?: string } = {},
 ): Promise<number> {
   // Arrange
   const { scratch } = cardWalkthrough()
   if (options.inbox !== undefined) scratch.write('bridge/inbox.jsonl', options.inbox)
   stepIs(scratch, HOLDS)
   const { card, done } = await arm(scratch, stepOf(scratch, kind))
-  if (options.afterPlayground) pressPlayground(scratch, card.id)
   press(scratch, card)
   const backend = Number(await eventually(() => scratch.read('backend')?.trim()))
   const group = Number(scratch.read('bridge/acting'))
@@ -86,14 +68,13 @@ async function givesWayDuring(
   // Act
   const from = performance.now()
   event(scratch)
-  const { status, stdout, stderr } = await done
+  const { status, stderr } = await done
   const ms = performance.now() - from
   // Assert: the backend's sleep has its ignored TERM too
   await eventually(() => !isAlive(backend) && !existsInGroup(group))
   expect(status).toBe(wanted)
   expect(stderr).toContain(`${WHY[wanted]}: the --then step was interrupted.\n`)
   expect(scratch.read('published')).toBeUndefined()
-  if (options.afterPlayground) remindsOfPlayground(stdout)
   return ms
 }
 
@@ -130,14 +111,14 @@ test('wait-user --then: inbox-append (exit 76)', async () => {
 })
 
 /** Another card's waiter came while the step runs, with a step of its own: its marker and its line stay. */
-async function replacedDuring(kind: Kind, afterPlayground = false): Promise<number> {
+async function replacedDuring(kind: Kind): Promise<number> {
   let scratch: Scratch | undefined
   const replace: Event = (one) => {
     scratch = one
     one.write('bridge/acting', 'replacement\n')
     otherWaiter(one)
   }
-  const ms = await givesWayDuring(kind, replace, 77, { afterPlayground })
+  const ms = await givesWayDuring(kind, replace, 77)
   expect([scratch!.read('bridge/acting'), scratch!.read('ask-waiter')]).toEqual([
     'replacement\n',
     '4242 other-card',
@@ -184,36 +165,4 @@ test.each(each(DURING_OTHER_KINDS))(
 )
 test.each(OTHER_KINDS)('wait-user --then %s: replaced-during (exit 77)', async (kind) => {
   await replacedDuring(kind)
-})
-
-// Value: protects=issue 80: a page that runs after Playground gives way as one without it
-//   fails_when=it runs past the looks, the line that the step ran is printed whatever it ended with, or the reminder goes
-test.each(BEFORE)('wait-user --then explain after Playground: %s (exit %i)', (_name, wanted, event) =>
-  givesWayBefore('explain', event, wanted, true),
-)
-test.each(DURING_OTHER_KINDS)(
-  'wait-user --then explain after Playground: %s (exit %i)',
-  async (_name, wanted, event) =>
-    void (await givesWayDuring('explain', event, wanted, { afterPlayground: true })),
-)
-test('wait-user --then explain after Playground: replaced-during (exit 77)', async () => {
-  await replacedDuring('explain', true)
-})
-test.each([
-  ['failed', 1],
-  // The status of a page that the HUD did not confirm
-  ['unconfirmed', 3],
-])('wait-user --then explain after Playground: %s (exit %i)', async (_name, wanted) => {
-  // Arrange
-  const { scratch } = cardWalkthrough()
-  stepIs(scratch, `exit ${wanted}`)
-  const { card, done } = await arm(scratch, stepOf(scratch, 'explain'))
-  // Act
-  pressPlayground(scratch, card.id)
-  press(scratch, card)
-  const { status, stdout, stderr } = await done
-  // Assert
-  expect(status).toBe(wanted)
-  expect(stderr).toContain(`✗ the --then step ended with ${wanted} after 次へ`)
-  remindsOfPlayground(stdout)
 })

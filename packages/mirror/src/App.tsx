@@ -159,7 +159,6 @@ export function App() {
       </div>
       {answers && <AnswersArea key={answers.generation} document={answers} />}
       <LiveArea live={live} />
-      {answers?.question && <div className="question">{answers.question}</div>}
     </div>
   )
 }

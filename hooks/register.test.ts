@@ -6738,7 +6738,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   // Act
   await askModel($, 'run', 0, ['earlier', 'still earlier'], async (text) => {
     if (text === 'earlier') {
-      h.appendFile(inbox, '{"text":"質問","step":"Grid","page":"ページ 3「Example」","at":321}\n{"card":true,"text":"Playground"}\n')
+      h.appendFile(inbox, '{"text":"質問","step":"Grid","page":"ページ 3「Example」","at":321}\n{"card":true,"text":"読んでいます"}\n')
       await h.clock.advance(100)
     }
   })
@@ -6840,7 +6840,7 @@ test('the Answers area keeps complete emoji at the 2,000 UTF-16 unit Prompt limi
 
   // Act
   h.appendFile(inbox, JSON.stringify({ text: 'a'.repeat(1999) + '😀' }) + '\n')
-  h.appendFile(inbox, JSON.stringify({ text: 'with picture', typed: 'b'.repeat(1998) + '😀!' }) + '\n')
+  h.appendFile(inbox, JSON.stringify({ text: 'b'.repeat(1998) + '😀!' }) + '\n')
   await h.clock.advance(300)
 
   // Assert

@@ -17,7 +17,6 @@ import type { NoteFiles } from './files.ts'
 import { hasLinks, keepForLinks, type ShownNote } from './links.ts'
 import type { NoteAsk } from './options.ts'
 import { keepNote, placeNote, stageNote, type NoteStep } from './place.ts'
-import { hasCode } from './shown.ts'
 import { runWith, stepperData, tooMuchText, type Given, type StepAsk } from './steps.ts'
 
 /** How long the HUD has to say that the Note is on screen: 80 looks, 50 ms apart. */
@@ -25,8 +24,6 @@ const LOOKS = 80
 
 /** What a caller inside dw adds to the words of dw note. */
 export interface NoteContext {
-  /** The code the Note is about, for a Pause: its line, though the text is a sentence and a list of values */
-  about?: string
   /** The text is dw's own around the agent's words: no name in it is reported as one without a link */
   byDw?: boolean
 }
@@ -41,7 +38,6 @@ export async function showNote(
   ask: NoteAsk,
   wasFile: boolean,
   lines: LinesToMark | undefined,
-  context: NoteContext,
 ): Promise<ShownNote | number> {
   const markdown = path.join(dw.paths.explain, 'note.md')
   const text = await noteText(ask.source, wasFile)
@@ -64,10 +60,8 @@ export async function showNote(
   }
   const step = ask.step === '' ? undefined : stepOf(dw, ask, lines, marked, markdown)
   if (ask.step !== '' && !step) return 1
-  const about = await codeOf(dw, ask, lines, markdown, context)
   const staged = stageNote(dw, ask, {
     text,
-    about,
     step,
     anchor: marked?.rect ?? ask.anchor,
     lines: lines && marked && { lines: `L${rangeText(lines)}`, linesChecked: marked.checked },
@@ -154,32 +148,6 @@ function stepOf(
 
 const placeOf = (ask: NoteAsk, lines: LinesToMark | undefined): string =>
   lines ? `${path.basename(lines.file)}:${rangeText(lines)}` : ask.place
-
-/**
- * Which code the Note is about, for the card beside it (`explainedCode`): a file and its lines, `-` for code dw cannot
- * name, '' for none.
- */
-async function codeOf(
-  dw: Dw,
-  ask: NoteAsk,
-  lines: LinesToMark | undefined,
-  markdown: string,
-  context: NoteContext,
-): Promise<string> {
-  if (lines) return `${await inProject(dw, lines.file)}:${rangeText(lines)}`
-  if (context.about) return context.about
-  // A step of a run is code, explained in the order it runs, also when its text only talks about it
-  if (/:[0-9]+(?:-[0-9]+)?$/.test(ask.place)) return ask.place
-  return hasCode(markdown) ? '-' : ''
-}
-
-/** A file as its project names it (src/Cart.php), or as it was given outside a git checkout. */
-async function inProject(dw: Dw, file: string): Promise<string> {
-  const prefix = await dw.run(dw.tools.GIT_BIN, ['-C', path.dirname(file), 'rev-parse', '--show-prefix'], {
-    stderr: 'ignore',
-  })
-  return prefix.status === 0 ? `${prefix.stdout.trimEnd()}${path.basename(file)}` : file
-}
 
 /** The frame that the HUD reports once the Note is on screen, in words; undefined when no report came. */
 async function frameOnScreen(dw: Dw, { shown }: NoteFiles, id: string): Promise<string | undefined> {

@@ -35,16 +35,6 @@ const MARK = 'home/.config/desktop-walkthrough/screen-checks-here'
 const huds = (): string => runIn('/', 'pgrep', ['-x', 'StatusHUD']).stdout
 const bench = (args: string[], env: Record<string, string>) => runScript('dw-bench', args, { env })
 
-/** The state folder of a bench whose reading card is open and waited for by the process 4242. */
-function cardIsOpen(fingers?: (state: string) => Fingers) {
-  const root = tree({
-    'ask.json': '{"id":"card-7","text":"読んでください","read":true}\n',
-    'ask-waiter': '4242 card-7',
-  })
-  const read = (name: string) => readFileSync(path.join(root, name), 'utf8')
-  return { root, read, hand: new Hand(root, fingers?.(root)) }
-}
-
 /**
  * A bench whose session never answers: a claude that writes the timing log of a walkthrough whose bar was shown after 2 s
  * and then sleeps, on a marked Mac, with a limit of 3 s for the first card. No HUD is started: nothing of it calls dw go.
@@ -130,54 +120,6 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
     expect(existsSync(`${root}/out`)).toBe(false)
   })
 
-  // Value: protects=issue 80 (acceptance 7): scripts/dw-bench --session --playground measures 次へ after a Playground press:
-  //   --playground without --session ends with 2 and makes no output folder; the bench's press writes, with --press file, the
-  //   HUD's whole message into the inbox and the HUD's mark for the card, and with --press click asks the press helper for
-  //   Playground and waits for the HUD's mark; the card counts as waited for again only once a new live waiter names it
-  //   fails_when=the option is missing or taken without a session, the press skips or shortens the message (the agent is not
-  //   told to wait and to look at the state again) or skips the mark (the run then measures a 次へ with no Playground before
-  //   it), or 次へ is pressed before the agent armed the card again
-  //   seam=a stand-in for the press helper; no_claim=a real session's run (the VM, with a model)
-  test('dw-bench --playground needs a session, presses Playground as the HUD does, and waits until the card is armed again', async () => {
-    // Arrange: the message's second line is the HUD's own, read from its source
-    const rules = readFileSync(path.join(ROOT, 'hud/HIGRules.swift'), 'utf8')
-    const line = /^ *static let playgroundPressLine = "(.*)"$/m.exec(rules)?.[1]
-    const out = path.join(tree(), 'out')
-    // Act and assert: without a session
-    const refused = await bench(['--playground', '--runs', '1', '--out', out], {})
-    expect(refused.status).toBe(2)
-    expect(refused.output).toContain('--playground needs --session')
-    expect(existsSync(out)).toBe(false)
-    // Act and assert: --press file
-    const { root, read, hand } = cardIsOpen()
-    expect(await hand.pressPlayground()).toBe(true)
-    expect(JSON.parse(read('bridge/inbox.jsonl'))).toEqual({
-      at: expect.any(Number) as number,
-      card: true,
-      text: `[HUD] フィードバック「Playground」（確認「❓ 読んでください」は開いたままです）\n${line}`,
-    })
-    expect(read('ask-playground')).toMatch(/^card-7 [0-9]+$/)
-    // Act and assert: the card waited for again
-    expect(hand.cardWaitsAgain('card-7')).toBe(false)
-    write(root, { 'ask-waiter': `${process.pid} card-7` })
-    expect(hand.cardWaitsAgain('card-7')).toBe(true)
-    write(root, { 'ask-waiter': `${process.pid} card-8` })
-    expect(hand.cardWaitsAgain('card-7')).toBe(false)
-    // Act and assert: --press click, the click making the HUD's mark a moment later
-    const pressed: string[] = []
-    const clicked = cardIsOpen((state) => ({
-      press: (label) => {
-        pressed.push(label)
-        setTimeout(() => write(state, { 'ask-playground': 'card-7 1797340000' }), 100)
-        return Promise.resolve(true)
-      },
-      type: () => Promise.resolve(false),
-    }))
-    expect(await clicked.hand.pressPlayground()).toBe(true)
-    expect(pressed).toEqual(['Playground'])
-    expect(existsSync(path.join(clicked.root, 'bridge/inbox.jsonl'))).toBe(false)
-  })
-
   // Value: protects=both tables of dw-bench, with and without a session, take the lines that dw timing prints as they are
   //   fails_when=dw timing gets another field (issue 261 added one) and the bench calls every measurement of a run unreadable
   //   why_new=the tables below read lines written by hand; seam=dw's own timing on a log with a question in the chat
@@ -195,7 +137,7 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
     // Act
     const { stdout: tsv } = runIn(root, `${ROOT}/scripts/dw`, ['timing', '--tsv'], env)
     const measured = [{ run: 'run-1', tsv }]
-    const asked = { runs: 1, model: 'opus', effort: 'max', press: 'click', playground: false } as const
+    const asked = { runs: 1, model: 'opus', effort: 'max', press: 'click' } as const
     const tables = [
       sessionTable(measured, { ...asked, pages: () => '' }).lines,
       commandTable(measured, { runs: 1, press: 'click', pause: false }).lines,
@@ -399,36 +341,27 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
 })
 
 /** Why a session run with these samples of 次へ does not count. */
-const why = (playground: boolean, ...presses: string[]) =>
-  whyNotCounted(
-    ['hud', 'first-page', ...presses, 'question'].map((row) => `${row}\t1\n`).join(''),
-    playground,
-  )
+const why = (...presses: string[]) =>
+  whyNotCounted(['hud', 'first-page', ...presses, 'question'].map((row) => `${row}\t1\n`).join(''))
 
-// Value: protects=issue 80 (acceptance 7): a session run of dw-bench counts only with one hud, one first-page, one question
-//   and two 次へ, and with --playground only when the first 次へ, the one after Playground, was prepared. A run that does not
-//   count names its reason; the second 次へ may be either row, as without --playground
-//   fails_when=the bench takes one sample of each 次へ row in any order: a page after Playground that waited for the model
-//   passes for the second 次へ, whose 10 s it may well keep; or a second 次へ that was not prepared stops the bench, and its
+// Value: protects=issue 80: a session run of dw-bench counts only with one hud, one first-page, one question and two 次へ,
+//   each of them prepared or not; a run that does not count names its reason
+//   fails_when=a run without its second 次へ stands in the table, or a 次へ that was not prepared stops the bench, and its
 //   other runs are lost; no_claim=a real session's run
-test('a session run of dw-bench counts with two 次へ, and with --playground only when the first one, after Playground, was prepared; else it names the reason', () => {
-  // Arrange
-  const few = 'dw timing --tsv did not have one hud, one first-page, one question and two next samples'
+test('a session run of dw-bench counts with two 次へ, prepared or not; else it names the reason', () => {
   // Act and assert
-  expect(why(true, 'next', 'next-prepared')).toBe('the first 次へ, after Playground, was not prepared')
-  expect(why(true, 'next-prepared', 'next')).toBeUndefined()
-  expect(why(true, 'next-prepared', 'next-prepared')).toBeUndefined()
-  expect(why(true, 'next-prepared')).toBe(few)
-  expect(why(false, 'next', 'next-prepared')).toBeUndefined()
-  expect(why(false, 'next-prepared', 'next')).toBeUndefined()
-  expect(why(false, 'next-prepared', 'next-prepared')).toBeUndefined()
-  expect(why(false, 'next-prepared')).toBe(few)
+  expect(why('next', 'next-prepared')).toBeUndefined()
+  expect(why('next-prepared', 'next')).toBeUndefined()
+  expect(why('next-prepared', 'next-prepared')).toBeUndefined()
+  expect(why('next-prepared')).toBe(
+    'dw timing --tsv did not have one hud, one first-page, one question and two next samples',
+  )
 })
 
 /** A line of dw timing --tsv whose whole time dw took, as one command. */
 const line = (row: string, ms: number): string => `${row}\t${ms}\t${ms}\t0\t${ms}\t0\t0\t0\t0\n`
 
-/** Two session runs in which every 次へ was prepared: the one after Playground comes first. A third run did not count. */
+/** Two session runs in which every 次へ was prepared. A third run did not count. */
 const TWO_RUNS: RunSamples[] = [
   {
     run: 'run-1',
@@ -455,37 +388,27 @@ const PAGES: Record<string, string> = {
   // Run 3 failed before its page: the log is an earlier bench's
   'run-3': '1\tdw.page\tfront problem\n',
 }
-const table = (playground: boolean) =>
+const table = () =>
   sessionTable(TWO_RUNS, {
     runs: 3,
     model: 'opus',
     effort: 'max',
     press: 'click',
-    playground,
     pages: (run) => PAGES[run] ?? '',
   })
 
-// Value: protects=issue 80 (acceptance 7): the table tells the 次へ after Playground from the other prepared ones: its samples
-//   stand on a line of their own, in the order of the runs. Without --playground there is no such line. The row "not
-//   prepared" has no sample when every 次へ was prepared, which is no failure
-//   fails_when=the samples after Playground are mixed with the others (nobody can read from the table what a Playground press
-//   costs), another run's or the second 次へ's sample stands on the line, or the empty row fails the bench
-test('the table of dw-bench --session --playground gives the samples of the 次へ after Playground on a line of their own', () => {
+// Value: protects=issue 80: the table lists every sample of a row, sorted, and a row "not prepared" without a sample is no
+//   failure when every 次へ was prepared
+//   fails_when=a sample of the second 次へ is left out, or the empty row fails the bench
+test('the table of dw-bench --session lists the samples of the prepared 次へ, and keeps its limits when no other 次へ came', () => {
   // Act
-  const after = table(true)
-  const plain = table(false)
+  const { lines, kept } = table()
   // Assert
-  expect([after.kept, plain.kept]).toEqual([true, true])
-  const samples = '      samples: 0.36 0.42 0.54 0.70'
-  expect(after.lines[after.lines.indexOf(samples) + 1]).toBe(
-    '      the first 次へ of each run, after Playground: 0.54 0.42',
-  )
-  expect(after.lines.filter((one) => one.includes('after Playground'))).toHaveLength(1)
-  expect(after.lines).toContain(
+  expect(kept).toBe(true)
+  expect(lines).toContain('      samples: 0.36 0.42 0.54 0.70')
+  expect(lines).toContain(
     '  0         -         -   10 s      not measured  次へ → the next page, not prepared (every 次へ was prepared)',
   )
-  expect(plain.lines).toContain(samples)
-  expect(plain.lines.join('\n')).not.toContain('after Playground')
 })
 
 // Value: protects=issue 80: the table says how many of the pages came up with a problem: such a page ends its wait, so
@@ -494,7 +417,7 @@ test('the table of dw-bench --session --playground gives the samples of the 次�
 //   an earlier bench left in the same results folder; no_claim=which problem a page had (the run's log)
 test('the table of a dw-bench session says how many pages came up with a problem', () => {
   // Act and assert
-  expect(table(false).lines).toContain('pages that came up with a problem: 2 of 5')
+  expect(table().lines).toContain('pages that came up with a problem: 2 of 5')
 })
 
 // Value: protects=a wait over its limit, a run without a row, and a line that is no measurement each fail the bench, named

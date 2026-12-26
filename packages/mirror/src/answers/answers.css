@@ -103,13 +103,6 @@
 .answer-summary {
   display: none;
 }
-.question {
-  color: var(--suggestion);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: none;
-}
 @media (max-height: 15.6em) {
   .answers:not([data-open='true']) > :not(.answer-summary) {
     display: none;

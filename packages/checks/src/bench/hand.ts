@@ -2,18 +2,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { fileSize, firstLine, readJson, readText } from '../../../dw/src/os/files.ts'
-import { isAlive } from '../../../dw/src/os/process.ts'
+import { fileSize, readJson, readText } from '../../../dw/src/os/files.ts'
 
 /** The question that a session is asked through the Mirror. */
 export const QUESTION = 'Note の高さを測るのは HUD のどの関数ですか？ 1 行で答えてください。'
-
-/**
- * What the HUD sends the session at a press of a reading card's Playground button (hud/HIGRules.swift,
- * AskNotificationRule.feedbackMessage and playgroundPressLine), for --press file.
- */
-const PLAYGROUND_LINE =
-  '説明中のコードを動かせる環境を用意してください。今あるテスト、新しいテスト、短い script のうち、いちばん小さいもので。自分で一度動かしてから、実行するコマンドと、変えて試せる値を見せてください。利用者のファイルと branch は変えないでください（dw playground）。'
 
 /** The card that is open (ask.json). */
 interface Card {
@@ -40,8 +32,6 @@ export class Hand {
   readonly #state: string
   /** None with --press file. */
   readonly #fingers: Fingers | undefined
-  /** The waiter of the card when Playground was pressed: that press ends its wait, and the agent arms the card again. */
-  #playgroundWaiter = ''
   /** Where the inbox ended before the question: sessions share an inbox and ask the same one. */
   #questionFrom = 0
 
@@ -82,47 +72,6 @@ export class Hand {
     return true
   }
 
-  /**
-   * Presses Playground on the open reading card, and waits for the HUD's mark for the card (ask-playground).
-   *
-   * The press is a message: it ends the wait of the card (76), and the agent arms the card again (`cardWaitsAgain`).
-   */
-  async pressPlayground(): Promise<boolean> {
-    const card = this.card()
-    if (!card) return false
-    this.#playgroundWaiter = this.#waiter().pid
-    if (this.#fingers) {
-      if (!(await this.#click(this.#fingers, 'Playground'))) return false
-      for (let look = 0; look < 40; look++) {
-        if (firstLine(this.#at('ask-playground')).split(' ')[0] === card.id) return true
-        await sleep(50)
-      }
-      return false
-    }
-    mkdirSync(this.#at('bridge'), { recursive: true })
-    const question = `${card.icon} ${card.text}`
-    const text = `[HUD] フィードバック「Playground」（確認「${question}」は開いたままです）\n${PLAYGROUND_LINE}`
-    const message = { at: Date.now(), text, card: true }
-    appendFileSync(this.#at('bridge/inbox.jsonl'), `${JSON.stringify(message)}\n`)
-    this.#replace('ask-playground', `${card.id} ${Math.floor(Date.now() / 1000)}`)
-    return true
-  }
-
-  /** The process that waits for a card, and the card. */
-  #waiter(): { pid: string; id: string } {
-    const [pid = '', id = ''] = firstLine(this.#at('ask-waiter')).split(' ')
-    return { pid, id }
-  }
-
-  /**
-   * Whether the card pressed with Playground is waited for again: the agent answered the press's message and armed the card
-   * anew, so ask-waiter names that card with a live process other than the one that waited at the press.
-   */
-  cardWaitsAgain(card: string): boolean {
-    const { pid, id } = this.#waiter()
-    return pid !== '' && id === card && pid !== this.#playgroundWaiter && isAlive(pid)
-  }
-
   /** Asks the question through the Input box, or writes it as the HUD writes it. False when the box did not take it. */
   async putQuestion(): Promise<boolean> {
     // Only bytes appended after this point can count
@@ -145,8 +94,8 @@ export class Hand {
       .slice(0, -1)
       .some((line) => {
         try {
-          const message = JSON.parse(line) as { card?: unknown; typed?: unknown; text?: unknown }
-          return message.card !== true && (message.typed ?? message.text) === QUESTION
+          const message = JSON.parse(line) as { card?: unknown; text?: unknown }
+          return message.card !== true && message.text === QUESTION
         } catch {
           return false
         }

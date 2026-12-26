@@ -279,7 +279,6 @@ export const answersDocumentSchema = z.object({
     }),
   ),
   show: z.object({ id: z.number(), request: z.number() }).optional(),
-  question: z.string().optional(),
 })
 export type AnswersDocument = z.infer<typeof answersDocumentSchema>
 

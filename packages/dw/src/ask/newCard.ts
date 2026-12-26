@@ -1,7 +1,7 @@
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { plainNote } from '../note/files.ts'
-import { cardIsForPage, explainedCode, noteNamesPlace, shownLast } from '../note/shown.ts'
+import { cardIsForPage, noteNamesPlace, shownLast } from '../note/shown.ts'
 import { runOnFile } from '../note/steps.ts'
 import { readObject } from '../os/json.ts'
 import type { CardArguments, CardKind } from './arguments.ts'
@@ -13,9 +13,8 @@ const DEFAULTS = {
   'wait-user': { ok: '完了しました', no: 'できない・中断', icon: '🙋' },
 } as const
 
-/** The feedback buttons that a reading card has of its own. */
+/** The feedback button that a reading card has of its own. */
 const READING = '読んでいます'
-const PLAYGROUND = 'Playground'
 
 const ANCHOR = /^-?[0-9]+(?:\.[0-9]+)?(?:,-?[0-9]+(?:\.[0-9]+)?){3}$/
 
@@ -47,18 +46,11 @@ export function checkPlace(kind: CardKind, { anchor, noAnchor, read, again }: Ca
 
 /** Refuses options that only a reading card takes, and those that it does not take. */
 export function checkReading(kind: CardKind, asked: CardArguments): void {
-  const { read, playground, no, buttons, ofStep } = asked
-  if (playground !== undefined && !read)
-    die(`dw ${kind}: --playground and --no-playground go with --read, on a new card`)
+  const { read, no, ofStep } = asked
   if (read) {
     if (kind !== 'wait-user') die(`dw ${kind} takes no --read`)
     if (no !== undefined) {
-      die('--no does not go with --read: a reading card has one answer, 次へ. Ask a question with 質問')
-    }
-    if (buttons.includes(PLAYGROUND)) {
-      die(
-        `dw ${kind}: Playground is a button of the reading card itself: --playground puts it on, --no-playground leaves it out`,
-      )
+      die('--no does not go with --read: a reading card has one answer, 次へ. The user asks in the Mirror')
     }
   }
   if (ofStep && !read) die('--step goes with --read: dw wait-user --read --step ["<text>"]')
@@ -74,19 +66,16 @@ export interface DescribedCard {
 /**
  * Describes the card that the arguments ask for.
  *
- * A reading card has 次へ alone, and Playground while the text explains code (issue 238). Without --anchor it is about the
- * page when the page is what the agent showed last, and else it goes by the place of the Note on screen: the HUD keeps that
- * lit and the rest dark (issues 236 and 243). Called by dw ask and dw wait-user once the options were checked.
+ * A reading card has one answer, 次へ. Without --anchor it is about the page when the page is what the agent showed last, and
+ * else it goes by the place of the Note on screen: the HUD keeps that lit and the rest dark (issues 236 and 243). Called by
+ * dw ask and dw wait-user once the options were checked.
  */
 export function describeCard(dw: Dw, kind: CardKind, asked: CardArguments): DescribedCard {
-  const { read, playground, noAnchor } = asked
+  const { read, noAnchor } = asked
   const { DW_ASK_OK, DW_ASK_NO, DW_ASK_ICON } = dw.env
   const usual = DEFAULTS[kind]
   const place = placeOf(kind, asked.anchor)
   const shown = read ? shownLast(dw) : undefined
-  // `-` stands for code that dw cannot name
-  const explained = read ? explainedCode(dw, shown) : undefined
-  const code = playground === undefined ? explained : playground ? (explained ?? '-') : undefined
   const forPage = read && !place && !noAnchor && cardIsForPage(dw, shown)
   const isPlaceless = read && !place && !noAnchor && !forPage && !noteNamesPlace(dw, shown)
   const orPage = shown?.endsWith('.md') ? ', or run dw explain --show before a card for the page' : ''
@@ -99,9 +88,8 @@ export function describeCard(dw: Dw, kind: CardKind, asked: CardArguments): Desc
       ok: asked.ok ?? (read ? '次へ' : DW_ASK_OK || usual.ok),
       no: asked.no ?? (read ? '' : DW_ASK_NO || usual.no),
       icon: DW_ASK_ICON || usual.icon,
-      buttons: [...(read ? [READING] : []), ...(code === undefined ? [] : [PLAYGROUND]), ...asked.buttons],
+      buttons: [...(read ? [READING] : []), ...asked.buttons],
       anchor: place,
-      code: code === undefined || code === '-' ? '' : code,
     },
     missingPlace: isPlaceless ? `--anchor X,Y,W,H${orPage}` : undefined,
   }

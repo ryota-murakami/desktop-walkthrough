@@ -111,26 +111,16 @@ Usage: dw <command> [args]
                                  resume unless --first, wait for a watched Pause there, show it without taking focus;
                                  FILE relative to its project, in full when two watched projects hold it
   wait-user --read TEXT --until-answered --then pause|note|explain ARGS
-                                 run one prepared command on 次へ while this card still owns the wait. After Playground
-                                 explain alone runs: check the setup, then run note or pause yourself
+                                 run one prepared command on 次へ while this card still owns the wait
   wait-user --wait --until-answered --then pause|note|explain ARGS
                                  the same on the reading card that is still open, after a message ended its wait (76)
   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
                                  (it ends with 77 when its card is gone: another dw go, dw end or a newer card)
-  playground new "<name>"        a new folder in the record for something that runs the code explained; prints it
-  playground file <path>         make one new, empty file inside a project, for a runner that finds tests only there. Never
-                                 over anything that is there. dw moves it into the record at the end
-  playground ready               take the files as they are now for the agent's: a later change is the user's
-  playground list | clear        what was prepared | move the files that are not ready yet into the record (次へ came
-                                 first). dw end moves the ready ones too, but for those the user changed
   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
-  wait-user --read "<what to read>"             the user reads: 次へ (exit 0), 質問 (focus the Mirror and keep waiting) and the
-                                 feedback buttons 読んでいます and, while the Note or the page explains code, Playground
-                                 (prepare something that runs that code: dw playground; the answer after it prints
-                                 "↩ Playground since HH:MM", check the state first); a question comes from the mirror (76)
-                                 --playground: the card itself explains code; --no-playground: no such button
+  wait-user --read "<what to read>"             the user reads: 次へ (exit 0) and the feedback button 読んでいます; a question comes
+                                 from the mirror (76)
   wait-user --read --step ["<text>"]            the reading card of the current step: it says
                                  ステップ 3/5「<name>」のメモを読んでください from the run (dw note --step)
     both take: --ok "<label>" --no "<label>"   rename the answers. Omit --no with --read

@@ -200,11 +200,9 @@ enum NavigationRule {
             return [
                 .init("question", .words("<question>"), .words("<ok>／<no>")),
                 .init("userStep", .words("<step>"), .words("<ok>")),
-                .init("reading", .words("<question>"), .words("次へ／質問")),
-                .init("readingStep", .words("<step>"), .words("次へ／質問")),
-                .init("questionButton", .words("<title>への質問"), .words("質問を書く（Enter で送信・Esc で戻る）")),
+                .init("reading", .words("<question>"), .words("次へ")),
+                .init("readingStep", .words("<step>"), .words("次へ")),
                 .init("feedbackPressed", .words("✓ <feedback>"), .words("次へ")),
-                .init("playground", .words("✓ Playground <time>"), .words("次へ")),
                 .init("outOfSight", .words("hand.raised"), .control("hand.raised", "確認の枠を表示／隠す")),
                 .init("notified", .words(notificationTitle), .words("<ok>")),
                 .init("timedOut", .words("<question>"), .words("<ok>")),

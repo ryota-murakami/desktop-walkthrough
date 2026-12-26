@@ -23,8 +23,6 @@ export interface NewCard extends Omit<OpenCard, 'id'> {
   anchor: number[] | undefined
   /** The card is about the Explainer's page: the HUD brings that in front */
   forPage: boolean
-  /** The code it explains, for the question of its Playground button; '' for code dw cannot name */
-  code: string
 }
 
 /** How long a dw waits for another one that opens a card. */
@@ -32,7 +30,7 @@ const LOCK_S = 5
 
 /** The card as the HUD reads it from ask.json. */
 function askJson(id: string, card: NewCard): string {
-  const { text, ok, no, icon, buttons, anchor = null, read, forPage, code } = card
+  const { text, ok, no, icon, buttons, anchor = null, read, forPage } = card
   // The bar shows this while the card is open, and returns to status.txt when it is gone (issue 124)
   const line =
     card.kind === 'ask'
@@ -49,7 +47,6 @@ function askJson(id: string, card: NewCard): string {
     anchor,
     ...(read && { read }),
     ...(forPage && { page: true }),
-    ...(code !== '' && { code }),
   }
   return `${JSON.stringify(shown, null, 2)}\n`
 }
@@ -68,7 +65,7 @@ export interface WaitedCard {
   waiter: string | undefined
 }
 
-/** Holds the lock of the Prompt card's files, or ends the command: a dw opens its card, its waiter and their marks at once. */
+/** Holds the lock of the Prompt card's files, or ends the command: a dw opens its card and its waiter at once. */
 async function holdCardFiles(dw: Dw): Promise<Lock> {
   const lock = await holdLock(dw, path.join(dw.paths.home, '.ask-lock'), { wait: LOCK_S })
   if (!lock) throw new Exit(1)
@@ -78,9 +75,8 @@ async function holdCardFiles(dw: Dw): Promise<Lock> {
 /**
  * Puts a new card on the HUD, with this process as its waiter.
  *
- * Its order is what the HUD relies on: the waiter before the card, as the HUD reads both without the lock; the marks of the
- * card before it go before the card is there, as a press on it writes them anew. A card that cannot go out leaves the open
- * one its marks and its kept file (issue 185).
+ * Its order is what the HUD relies on: the waiter before the card, as the HUD reads both without the lock. A card that cannot
+ * go out leaves the open one its kept file (issue 185).
  */
 export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undefined): Promise<WaitedCard> {
   const { home } = dw.paths
@@ -129,7 +125,6 @@ function publish(dw: Dw, id: string, part: string, step: PreparedStep | undefine
   if (waiter === undefined) return giveUp(`the question could not be written to ${home}/ask-waiter`)
   if (keepSource(dw, { id, isNew: true }, step) === 'not kept')
     giveUp(`the step's file could not be kept with its card in ${home}/ask-step-file`)
-  for (const mark of ['ask-playground', 'ask-playground-used']) works(() => remove(path.join(home, mark)))
   works(() => remove(path.join(bridge, 'answered.json')))
   const statusCard = path.join(bridge, 'status-card')
   // Without it the bar shows no receipt of the press, and the card is there all the same
@@ -145,8 +140,9 @@ function publish(dw: Dw, id: string, part: string, step: PreparedStep | undefine
 function noteCard(dw: Dw, { kind, text, icon, ok, no, buttons }: NewCard): void {
   const log = path.join(dw.paths.home, 'narration.log')
   writes(log, dw.err, () => appendFileSync(log, `${clockTime(dw.now())} ${kind}: ${text}\n`))
-  const feedback = buttons.map((label) => `／${label}`).join('')
-  journal(dw, `${icon} ${text}（${ok}／${no || '質問'}${feedback}）`)
+  // A reading card has no second answer
+  const labels = [ok, no, ...buttons].filter((label) => label !== '')
+  journal(dw, `${icon} ${text}（${labels.join('／')}）`)
 }
 
 /**

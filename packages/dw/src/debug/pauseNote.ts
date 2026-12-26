@@ -50,7 +50,7 @@ export async function showPauseNote(dw: Dw, pause: PauseNote): Promise<ShownPaus
     ...(step ? ['--step-expect', String(step.run.written)] : []),
   ]
   const before = idOnScreen(dw)
-  const status = await contained(() => note(dw, args, { about: place, byDw: true }), dw.err)
+  const status = await contained(() => note(dw, args, { byDw: true }), dw.err)
   const id = idOnScreen(dw)
   if (id === before || !id.includes(`-${process.pid}-`)) return { status }
   const noted = debugFile(dw, 'note-pause')

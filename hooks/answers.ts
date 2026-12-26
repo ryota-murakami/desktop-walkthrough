@@ -124,7 +124,7 @@ export function stagePrompt(id: number, text: string, line: Record<string, unkno
   const prompt: Prompt = {
     kind: 'prompt',
     id,
-    text: answerText(typeof line.typed === 'string' ? line.typed : text, 2000),
+    text: answerText(text, 2000),
     deliveredAt: Date.now(),
     ...(context ? { context } : {}),
     ...(typeof line.at === 'number' ? { sentAt: line.at } : {}),

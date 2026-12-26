@@ -9,7 +9,7 @@ import { type GivesWay, preparedStepStatus, SUPERSEDED } from '../session/prepar
 import { hudAlive, inboxSize, stopOn } from '../session/state.ts'
 import { STOPPED } from '../session/stop.ts'
 import { timingUserAway, timingUserBack } from '../session/timing.ts'
-import { answerFile, type OpenCard, playgroundUsed, sayNo, sayYes, takeAnswer } from './answer.ts'
+import { answerFile, type OpenCard, sayNo, sayYes, takeAnswer } from './answer.ts'
 import { type ArmedStep, givesWay, runStep } from './runStep.ts'
 import { releaseWaiter } from './waiter.ts'
 
@@ -156,27 +156,12 @@ async function afterAnswer(waiting: Waiting, atPress?: GivesWay): Promise<number
     sayNo(dw, card)
     return over(waiting, () => 1)
   }
-  const isReminded = sayYes(dw, card)
+  sayYes(dw, card)
   // The wait is over: what follows is dw's own time again
   timingUserBack(dw)
   await onYes?.(card.id)
   if (!step) return 0
-  const cameBack = isReminded || playgroundUsed(dw, card.id)
-  // The agent checks the setup first: a Pause would resume the Debug session before it, and a Note's place may be gone. A
-  // page acts on nothing and stands beside nothing: it runs at once (issue 80)
-  if (cameBack && step.step.kind !== 'explain') {
-    dw.err(
-      '↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself.\n',
-    )
-    return 0
-  }
-  const status = await runStep(dw, step, atPress)
-  if (status === 0 && cameBack) {
-    dw.out(
-      '↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now.\n',
-    )
-  }
-  return status
+  return runStep(dw, step, atPress)
 }
 
 /** Ends the wait: the time from here on is dw's. */

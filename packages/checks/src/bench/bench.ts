@@ -115,12 +115,11 @@ async function setTheStage(stage: Stage): Promise<void> {
 
 /** The warm-up, the runs and the table. Whether every run worked and every measured row is within its limit. */
 async function measure(stage: Stage): Promise<boolean> {
-  const { mode, runs, model, effort, press, playground, warmUp } = stage.options
+  const { mode, runs, model, effort, press, warmUp } = stage.options
   const { out } = stage
   if (mode === 'session') {
-    const beforehand = playground ? ', Playground pressed before the first 次へ of each run' : ''
     print(
-      `dw-bench: ${runs} session run(s) after a warm-up, model ${model}, effort ${effort}, 次へ pressed by ${press}${beforehand}; logs and samples in ${out}`,
+      `dw-bench: ${runs} session run(s) after a warm-up, model ${model}, effort ${effort}, 次へ pressed by ${press}; logs and samples in ${out}`,
     )
   } else {
     print(`dw-bench: ${runs} runs after a warm-up, 次へ pressed by ${press}; logs and samples in ${out}`)
@@ -165,7 +164,6 @@ async function measure(stage: Stage): Promise<boolean> {
           runs,
           effort,
           press,
-          playground,
           model: reportedModel(out, runs),
           pages: (run) => readText(path.join(out, `${run}-timing/dw.tsv`)) ?? '',
         })

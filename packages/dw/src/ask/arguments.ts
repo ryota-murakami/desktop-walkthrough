@@ -21,8 +21,6 @@ export interface CardArguments {
   read: boolean
   /** The card names the current step of the section's run */
   ofStep: boolean
-  /** With the button Playground, or without it, whatever the card explains */
-  playground: boolean | undefined
   /** No time limit of its own */
   untilAnswered: boolean
   /** The words behind --then: the prepared step */
@@ -49,7 +47,6 @@ export function cardArguments(args: readonly string[]): CardArguments {
   const values: Partial<Record<keyof typeof VALUED, string>> = {}
   const buttons: string[] = []
   let text = ''
-  let playground: boolean | undefined
   let stepWords: string[] | undefined
   for (let at = 0; at < args.length; at++) {
     const word = args[at]!
@@ -61,8 +58,7 @@ export function cardArguments(args: readonly string[]): CardArguments {
       const value = args[++at] || die(VALUED[word])
       if (word === '--button') buttons.push(...value.split('\n'))
       else values[word] = value
-    } else if (word === '--playground' || word === '--no-playground') playground = word === '--playground'
-    else if (['--no-anchor', '--read', '--until-answered', '--step'].includes(word)) flags.add(word)
+    } else if (['--no-anchor', '--read', '--until-answered', '--step'].includes(word)) flags.add(word)
     else text = text === '' ? word : `${text} ${word}`
   }
   return {
@@ -75,7 +71,6 @@ export function cardArguments(args: readonly string[]): CardArguments {
     noAnchor: flags.has('--no-anchor'),
     read: flags.has('--read'),
     ofStep: flags.has('--step'),
-    playground,
     untilAnswered: flags.has('--until-answered'),
     stepWords,
   }

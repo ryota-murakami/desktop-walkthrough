@@ -4,7 +4,6 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { readingBrief } from '../explain/reading.ts'
-import { hourMinute } from '../os/clock.ts'
 import { firstLine, isFile, partOf, readWord, remove, works, writes } from '../os/files.ts'
 import { journal } from '../record/store.ts'
 import { ACT_FORM } from '../session/demonstration.ts'
@@ -73,15 +72,13 @@ function writeReceipt(dw: Dw, { id, ok, no, read }: OpenCard, isYes: boolean, ta
  */
 const say = (dw: Dw, text: string): void => void writes('standard output', dw.err, () => dw.out(text))
 
-/** Tells the agent that the user said yes, or has finished. Gives whether the line about Playground stands among it. */
-export function sayYes(dw: Dw, { id, kind, ok }: OpenCard): boolean {
+/** Tells the agent that the user said yes, or has finished. */
+export function sayYes(dw: Dw, { kind, ok }: OpenCard): void {
   journal(dw, `  → 「${ok}」`)
   say(dw, `✅ ${ok}: the user answered yes / finished\n`)
-  const isReminded = remindOfPlayground(dw, id)
   // After a hand-over the agent learns how much of the page was marked as read
   const brief = kind === 'wait-user' ? readingBrief(dw) : ''
   if (brief !== '') say(dw, `${brief}\n`)
-  return isReminded
 }
 
 /** Tells the agent that the user said no, and what that asks of it. */
@@ -97,31 +94,4 @@ export function sayNo(dw: Dw, { id, no, read }: OpenCard): void {
       `⏸ ${no}: the user paused the reading: ask nothing. Say it on the bar and wait for their message\n`,
     )
   } else say(dw, `❌ ${no}: the user declined / could not do it: ask on the HUD what happened\n`)
-  remindOfPlayground(dw, id)
 }
-
-/**
- * Reminds the agent that the user pressed Playground on this card: something was prepared that runs the code explained, and
- * what the walkthrough set up may be changed or gone (issue 74). False when they did not.
- *
- * The HUD writes ask-playground (`<card id> <seconds since 1970>`) at the first press. It is used up here. The mark of
- * another card stays.
- */
-function remindOfPlayground(dw: Dw, card: string): boolean {
-  const file = path.join(dw.paths.home, 'ask-playground')
-  const [marked, since = ''] = firstLine(file).trim().split(/\s+/)
-  if (marked !== card || !/^[0-9]+$/.test(since)) return false
-  say(
-    dw,
-    `↩ Playground since ${hourMinute(Number(since) * 1000)}: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n`,
-  )
-  works(() => remove(file))
-  return true
-}
-
-/**
- * Whether a message already carried that reminder: the HUD then moves the mark to ask-playground-used
- * (`HUD.submitPrompt`). A Note or a Pause armed again on the card waits for the agent all the same (issue 185).
- */
-export const playgroundUsed = (dw: Dw, card: string): boolean =>
-  firstLine(path.join(dw.paths.home, 'ask-playground-used')).trim().split(/\s+/)[0] === card

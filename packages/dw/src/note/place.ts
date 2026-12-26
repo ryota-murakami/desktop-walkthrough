@@ -49,7 +49,6 @@ export interface StagedNote {
 /** What `stageNote` writes besides the options. */
 export interface NoteContent {
   text: Buffer
-  about: string
   step: NoteStep | undefined
   /** `X,Y,W,H`, '' for none */
   anchor: string
@@ -59,7 +58,7 @@ export interface NoteContent {
 
 /** Writes the Note's page and its .json beside their places. Ends the command, with nothing left, when it cannot. */
 export function stageNote(dw: Dw, ask: NoteAsk, content: NoteContent): StagedNote {
-  const { step, about, anchor, lines } = content
+  const { step, anchor, lines } = content
   const id = `${Math.floor(dw.now() / 1000)}-${process.pid}-${randomInt(32_768)}`
   const kept = keptNotes(dw)
   const oldest = ask.keep && kept.length >= MOST_KEPT ? kept[0] : undefined
@@ -87,7 +86,6 @@ export function stageNote(dw: Dw, ask: NoteAsk, content: NoteContent): StagedNot
     // For the bar's line
     ...(oldest ? { closed: closedTitle(oldest) } : {}),
     ...lines,
-    ...(about === '' ? {} : { code: about }),
     ...(ask.noAnchor ? { noAnchor: true } : {}),
     // dw wait-user --read --step names the step of the Note on screen
     ...(step ? { step: step.run.written } : {}),
