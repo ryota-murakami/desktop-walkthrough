@@ -17,6 +17,8 @@ const NEAR_USAGE =
   'usage: dw say --near X,Y,W,H "<one short sentence>" (screen points, positive width and height)'
 /** What the bar shows of a line; a Caption has to fit whole. */
 const LINE_CHARACTERS = 70
+/** How often `dw say --near` looks for its Caption, 50 ms apart: 2.5 s. */
+const CAPTION_LOOKS = 50
 
 /** Words that count something: a line that begins with one has lost its number. */
 const COUNTERS = [
@@ -137,7 +139,8 @@ function rectangle(args: string[]): number[] {
 /**
  * Hands one whole Caption to the HUD and waits until this very one is shown, before dw say lets the caller click.
  *
- * A stale acknowledgment, even for the same text, never lets it through. The HUD looks every quarter second.
+ * A stale acknowledgment, even for the same text, never lets it through. The HUD looks every quarter second, and with the
+ * setting 文を1文字ずつ表示 it takes up to a second more to write the sentence out.
  */
 async function showCaption(dw: Dw, anchor: Anchor, text: string): Promise<void> {
   const file = path.join(dw.paths.bridge, 'caption.json')
@@ -152,7 +155,7 @@ async function showCaption(dw: Dw, anchor: Anchor, text: string): Promise<void> 
     works(() => remove(part))
     die('could not write the Caption')
   }
-  for (let look = 0; look < 30; look++) {
+  for (let look = 0; look < CAPTION_LOOKS; look++) {
     yieldToUser(dw)
     if (bridgeWord(dw, 'caption-shown') === id) return
     await dw.sleep(50)

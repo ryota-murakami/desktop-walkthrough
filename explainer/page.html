@@ -237,6 +237,9 @@
     background: rgba(92, 204, 158, .1); color: #cfe9dd; font-size: .9em; line-height: 1.6;
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
   }
+  /* Text written out one character at a time (startWriting): unseen until the writing is there */
+  .dw-writing #content, .dw-writing #section, .dw-later { visibility: hidden; }
+  ::highlight(dw-unwritten) { color: transparent; background-color: transparent; text-decoration-color: transparent; }
   /* handout: reading marks end */
   /* Hover links (the script below): all but the text under the pointer and what it names steps back.
      Opacity alone changes, so nothing moves */
@@ -1362,6 +1365,144 @@ function diffPage(source, { handout = false } = {}) {
 }
 </script>
 <!-- hud: diff page end -->
+<!-- hud: writing begin -->
+<script>
+// The HUD asks with ?dw-write for a page that is written out. The page has no text before its main script below: hidden
+// from here on, none of it flashes while the diagrams are drawn. A page that takes longer than 3 s is shown whole
+if (location.search === '?dw-write') {
+  document.documentElement.classList.add('dw-writing');
+  setTimeout(() => document.documentElement.classList.remove('dw-writing'), 3000);
+}
+
+/**
+ * Writes the text of a page or a Note out, one character at a time.
+ *
+ * Why it exists: with the HUD's setting 文を1文字ずつ表示 a new page comes in like words being typed. The page is laid out
+ * whole before, and what is not written yet is only unseen: no line moves, and links, marks and selections work from the
+ * start. The part of the text ahead lies under a CSS highlight without colour; an element that shows more than text (a
+ * list item's number, a code block's ground, a diagram) is hidden until the writing reaches it.
+ *
+ * It ends by itself at the last text in view, and at once when the reader does anything: nobody waits for it.
+ *
+ * Called at the end of the page's main script and of a Note's (explainer/note.html takes this script from between its two
+ * marks, as it takes the code links). The HUD asks for it with `?dw-write` in the address; without it nothing happens. A
+ * Handout has none of it.
+ *
+ * @param root - The element whose text is written out.
+ * @param options.rate - Characters a second.
+ * @param options.codeLines - Lines of a code block a second.
+ * @returns `isWriting()`, and `finish()`, which shows everything.
+ *
+ * @example
+ * const writing = startWriting(document.getElementById('content'));
+ * writing.finish(); // the rest is there in this frame
+ */
+function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
+  const page = document.documentElement;
+  const nothing = { isWriting: () => false, finish() {} };
+  // Not asked for, or the page took longer than the limit above: the whole text is on screen already
+  if (!page.classList.contains('dw-writing')) return nothing;
+  if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') {
+    page.classList.remove('dw-writing');
+    return nothing;
+  }
+  const NAME = 'dw-unwritten';
+  // What draws more than its own letters: a number, a ground, a line, a picture
+  const SHAPES = 'li, tr, pre, blockquote, h1, h2, h3, h4, hr, img, svg, summary, .diagram, .table-wrap, .val, .rd-block, .record';
+  // Drawn as one thing: its inner text is no text to write
+  const PICTURES = '.diagram, svg, .rd-mark, .rd-ui, .copy, button, script, style';
+  const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+
+  /** Every place the writing passes: when, and up to where the text is seen then. */
+  const stops = [];
+  /** The shapes in the order they are reached, each with the time. */
+  const shapes = [];
+  let at = 0;
+  /** True once a text or a shape below the window was met: the writing ends before it. */
+  let isPastView = false;
+  const isBelow = box => box.height > 0 && box.top >= innerHeight;
+
+  /** The stops of one text: a character each, or a line each in a code block. */
+  function addText(node) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    if (isBelow(range.getBoundingClientRect())) { isPastView = true; return; }
+    const inCode = node.parentElement.closest('pre');
+    let wasSpace = true;
+    for (const { segment, index } of graphemes.segment(node.data)) {
+      const isSpace = /^\s+$/.test(segment);
+      if (inCode) {
+        if (segment.includes('\n')) at += 1 / codeLines;
+      } else if (!isSpace || !wasSpace) {
+        // Blanks in a row are drawn as one, and a line break of the source as a blank
+        at += 1 / rate;
+      }
+      wasSpace = isSpace;
+      if (!isSpace) stops.push({ at, node, offset: index + segment.length });
+    }
+  }
+
+  (function walk(element) {
+    for (const child of element.childNodes) {
+      if (isPastView) return;
+      if (child.nodeType === Node.TEXT_NODE) { if (child.data.trim()) addText(child); continue; }
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      if (child.matches(SHAPES)) {
+        if (isBelow(child.getBoundingClientRect())) { isPastView = true; return; }
+        shapes.push({ at, element: child });
+      }
+      if (!child.matches(PICTURES)) walk(child);
+    }
+  })(root);
+
+  let isWriting = stops.length > 0;
+  let began;
+  let passed = 0;
+  let opened = 0;
+  const ENDS = ['pointerdown', 'keydown', 'wheel', 'scroll'];
+
+  /** Everything is on screen, and nothing of the writing is left. */
+  function finish() {
+    if (!isWriting && !page.classList.contains('dw-writing')) return;
+    isWriting = false;
+    CSS.highlights.delete(NAME);
+    for (const { element } of shapes) element.classList.remove('dw-later');
+    page.classList.remove('dw-writing');
+    for (const type of ENDS) removeEventListener(type, finish, true);
+  }
+
+  /** Show the text up to a stop, and the shapes the writing has reached by then. */
+  function show(stop, now) {
+    for (; opened < shapes.length && shapes[opened].at <= now; opened++) shapes[opened].element.classList.remove('dw-later');
+    const ahead = document.createRange();
+    if (stop) ahead.setStart(stop.node, stop.offset); else ahead.setStart(root, 0);
+    ahead.setEnd(root, root.childNodes.length);
+    CSS.highlights.set(NAME, new Highlight(ahead));
+  }
+
+  function step(time) {
+    if (!isWriting) return;
+    began ??= time;
+    // By the clock, never by the frame: a slow frame brings more characters at once
+    const now = (time - began) / 1000;
+    while (passed < stops.length && stops[passed].at <= now) passed++;
+    if (passed === stops.length) { finish(); return; }
+    show(stops[passed - 1], now);
+    requestAnimationFrame(step);
+  }
+
+  if (!isWriting) { finish(); return nothing; }
+  for (const { element } of shapes) element.classList.add('dw-later');
+  show(undefined, 0);
+  // The highlight stands: from here on it hides what is ahead, not the page
+  page.classList.remove('dw-writing');
+  for (const type of ENDS) addEventListener(type, finish, { capture: true, passive: true });
+  requestAnimationFrame(step);
+  return { isWriting: () => isWriting, finish };
+}
+</script>
+<!-- hud: writing end -->
+
 <!-- hud: code links begin -->
 <script>
 // ---- code links ----
@@ -2333,7 +2474,15 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
   if (!handout) {
     const hoverLinks = startHoverLinks({ native: !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dw) });
     // The same pointer tells the HUD which code link it is on (the code preview)
-    window.dwPointer = (x, y) => { hoverLinks.at(x, y); codeLinks.at(x, y); };
+    window.dwPointer = (x, y) => {
+      // A code link under the pointer: the reader is ahead of the writing
+      if (window.dwWriting && window.dwWriting.isWriting() && x >= 0) {
+        const under = document.elementFromPoint(x, y);
+        if (under && under.closest('a')) window.dwWriting.finish();
+      }
+      hoverLinks.at(x, y);
+      codeLinks.at(x, y);
+    };
     window.dwRecheckCodeLink = () => { codeLinks.recheck(); };
     // dwSelectedText is the HUD's (hud/Explainer.swift): the text as Command-C copies it
     startExplainSelection(post, { content, selectedText: () => (window.dwSelectedText || (() => String(getSelection())))(), onArea: () => hoverLinks.clear() });
@@ -2350,6 +2499,8 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
     ].filter(Boolean);
   }
   post(report);
+  // After the report: `rendered` says that the page is drawn, whether or not it is then written out
+  if (!handout) window.dwWriting = startWriting(content);
 })();
 </script>
 </body>

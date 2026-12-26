@@ -8964,11 +8964,20 @@ async function markLines(dw, lines) {
 	};
 }
 // src/note/page.ts
-var LINKS_BEGIN = "<!-- hud: code links begin -->";
-var LINKS_END = "<!-- hud: code links end -->";
+/** The scripts a Note shares with the pages: where each stands in the Note's template, and its two marks in the page's. */
+var SHARED = [{
+	place: "<!--DW_CODE_LINKS-->",
+	begin: "<!-- hud: code links begin -->",
+	end: "<!-- hud: code links end -->"
+}, {
+	place: "<!--DW_WRITING-->",
+	begin: "<!-- hud: writing begin -->",
+	end: "<!-- hud: writing end -->"
+}];
 /**
-* The HTML of a Note: explainer/note.html with the Note's data, and with the script for code links that the pages carry
-* between two marks in explainer/page.html (@dw/codepreview holds the marks to their places). Undefined without them.
+* The HTML of a Note: explainer/note.html with the Note's data, and with the scripts for code links and for text written
+* out that the pages carry between two marks each in explainer/page.html (@dw/codepreview holds the marks to their
+* places). Undefined without them.
 *
 * The data is JSON inside a <script>: `<` is escaped, so no text can end that element.
 *
@@ -8977,12 +8986,18 @@ var LINKS_END = "<!-- hud: code links end -->";
 function notePage(dw, note, kept) {
 	const template = readText(path.join(dw.paths.plugin, "explainer/note.html"));
 	const lines = (readText(path.join(dw.paths.plugin, "explainer/page.html")) ?? "").split("\n");
-	const [begin, end] = [lines.indexOf(LINKS_BEGIN), lines.indexOf(LINKS_END)];
-	if (template === void 0 || begin === -1 || end < begin) return void 0;
-	const links = lines.slice(begin + 1, end);
+	const scripts = SHARED.map(({ place, begin, end }) => {
+		const [first, last] = [lines.indexOf(begin), lines.indexOf(end)];
+		return {
+			place,
+			text: first === -1 || last < first ? void 0 : lines.slice(first + 1, last)
+		};
+	});
+	if (template === void 0 || scripts.some(({ text }) => text === void 0)) return void 0;
 	const data = JSON.stringify(note).replaceAll("<", String.raw`\u003c`);
 	return template.split("\n").flatMap((line) => {
-		if (line.includes("<!--DW_CODE_LINKS-->")) return links;
+		const script = scripts.find(({ place }) => line.includes(place));
+		if (script?.text) return script.text;
 		if (line.includes("<!--DW_DATA-->")) return [data];
 		return kept && line.includes("<meta charset=\"utf-8\">") ? [line, "<base href=\"../\">"] : [line];
 	}).join("\n");
@@ -14806,6 +14821,8 @@ function handOverWords(dw) {
 var NEAR_USAGE = "usage: dw say --near X,Y,W,H \"<one short sentence>\" (screen points, positive width and height)";
 /** What the bar shows of a line; a Caption has to fit whole. */
 var LINE_CHARACTERS = 70;
+/** How often `dw say --near` looks for its Caption, 50 ms apart: 2.5 s. */
+var CAPTION_LOOKS = 50;
 /** Words that count something: a line that begins with one has lost its number. */
 var COUNTERS = [
 	"行目",
@@ -14898,7 +14915,8 @@ function rectangle(args) {
 /**
 * Hands one whole Caption to the HUD and waits until this very one is shown, before dw say lets the caller click.
 *
-* A stale acknowledgment, even for the same text, never lets it through. The HUD looks every quarter second.
+* A stale acknowledgment, even for the same text, never lets it through. The HUD looks every quarter second, and with the
+* setting 文を1文字ずつ表示 it takes up to a second more to write the sentence out.
 */
 async function showCaption(dw, anchor, text) {
 	const file = path.join(dw.paths.bridge, "caption.json");
@@ -14917,7 +14935,7 @@ async function showCaption(dw, anchor, text) {
 		works(() => remove(part));
 		die("could not write the Caption");
 	}
-	for (let look = 0; look < 30; look++) {
+	for (let look = 0; look < CAPTION_LOOKS; look++) {
 		yieldToUser(dw);
 		if (bridgeWord(dw, "caption-shown") === id) return;
 		await dw.sleep(50);

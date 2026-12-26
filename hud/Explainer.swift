@@ -824,7 +824,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         let stamp = mtime(explainIndexPath)
         if stamp != indexStamp {
             indexStamp = stamp
-            let known = pages.map(\.n).max() ?? 0
+            let known = pages.map(\.n).max() ?? 0, count = pages.count
             let current = readIndex()
             if current != announced {
                 // A new page: show it in front, even if the reader had closed the panel or was on an older page
@@ -832,10 +832,14 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
                 announced = current
                 arrivals += 1
                 if current > 0 { settings.set("explain.visible", 1) }
-                for n in came { show(n) }
                 // dw explain <file> --back asks first and lists its page a moment later: a tick between the two must not
                 // bring that page in front
                 if let backAskedAt, ProcessInfo.processInfo.systemUptime - backAskedAt < 3 { lower = true }
+                // Text that comes in one character at a time is for a page the user sees arrive (issue 324)
+                let writes = WritingRule.isWrittenOut(settingOn: settings.isOn(WritingRule.setting),
+                                                      isNews: WritingRule.isNews(pagesBefore: count, after: pages.count),
+                                                      goesInFront: !lower && !hudHidden)
+                for n in came { show(n, writes: writes) }
                 raise = true
             } else if let page = pages.first(where: { $0.n == shown }), top.isOutdated(file: "\(explainDir)/\(page.file)") {
                 // The page on screen was rewritten in place (`dw explain --replace` or `--page`)
@@ -895,7 +899,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// A page of its own takes the place of the page on screen and of all that is stacked over it. A stacked one goes over
     /// what is on screen, whatever page that is: closed, it leaves the reader where they were, also when they had gone on
     /// while it was written.
-    func show(_ n: Int) {
+    ///
+    /// @param writes - The page has just come and writes its text out. A page put under it is whole.
+    func show(_ n: Int, writes: Bool = false) {
         // Until the new page says what is read on it
         setProgress(read: 0, total: 0, animated: false)
         guard let page = pages.first(where: { $0.n == n }) else {
@@ -907,7 +913,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         }
         if !ExplainStackRule.isStacked(n, in: pages) {
             unstack(to: 0)
-            load(page, in: base)
+            load(page, in: base, writes: writes)
         } else if let level = stacked.firstIndex(where: { $0.page == n }) {
             // There already: corrected, or picked in the list
             unstack(to: level + 1)
@@ -918,20 +924,20 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             for (level, source) in under.compactMap({ source in pages.first { $0.n == source } }).enumerated() {
                 load(source, in: level == 0 ? base : stack())
             }
-            load(page, in: stack())
+            load(page, in: stack(), writes: writes)
         }
         updateHeader()
         onChange?(true)
     }
 
     /// Give a page to a sheet's web view.
-    private func load(_ page: ExplainPage, in sheet: PageSheet) {
+    private func load(_ page: ExplainPage, in sheet: PageSheet, writes: Bool = false) {
         let path = "\(explainDir)/\(page.file)"
         // The hand-over is this load, not the render that follows it. The build id is in the file dw explain wrote
         if timingLogIsOpen(), let html = try? String(contentsOfFile: path, encoding: .utf8) {
             timingPageHanded(TimingRule.buildId(inPage: html))
         }
-        sheet.load(page.n, file: path)
+        sheet.load(page.n, file: path, writes: writes)
     }
 
     // MARK: stacked pages

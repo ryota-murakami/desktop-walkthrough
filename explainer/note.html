@@ -103,6 +103,8 @@
   }
   #understood button:active { transform: scale(.96); }
   #understood.done button { background: var(--accent); border-color: var(--accent); color: #2a1d00; cursor: default; }
+  .dw-writing #content, .dw-later { visibility: hidden; }
+  ::highlight(dw-unwritten) { color: transparent; background-color: transparent; text-decoration-color: transparent; }
 </style>
 </head>
 <body>
@@ -119,6 +121,7 @@
 <!--DW_DATA-->
 </script>
 <!--DW_CODE_LINKS-->
+<!--DW_WRITING-->
 <script src="vendor/marked.js"></script>
 <script src="vendor/highlight.js"></script>
 <script>
@@ -127,11 +130,20 @@
   // The HUD listens on this channel; opened in a plain browser the note still renders
   const post = message => { try { window.webkit.messageHandlers.dw.postMessage(message); } catch (_) { /* no HUD */ } };
   const content = document.getElementById('content');
+  /** The Note's text while it is written out one character at a time (startWriting, from explainer/page.html). */
+  let writing;
   // The same code-link script runs on Explainer pages. The HUD drops messages
   // from a Note that has since folded, closed or been replaced.
   if (typeof startCodeLinks === 'function') {
     const links = startCodeLinks(message => post({ ...message, id: data.id }));
-    window.dwPointer = (x, y) => links.at(x, y);
+    window.dwPointer = (x, y) => {
+      // A code link under the pointer: the reader is ahead of the writing
+      if (writing && writing.isWriting() && x >= 0) {
+        const under = document.elementFromPoint(x, y);
+        if (under && under.closest('a')) writing.finish();
+      }
+      links.at(x, y);
+    };
     window.dwRecheckCodeLink = () => links.recheck();
   }
   /** Put a text into the Note: the Note's own, or an earlier step's when the reader presses that step. */
@@ -289,6 +301,8 @@
     const row = rowOf(n);
     if (!row || row.state === 'planned') return;
     view = n;
+    // A step the reader chose is there whole
+    if (writing) writing.finish();
     showText(typeof row.markdown === 'string' ? row.markdown : data.markdown);
     drawStepper();
     showUnderstood();
@@ -373,6 +387,8 @@
     new ResizeObserver(report).observe(document.body);
   }
   if (!pending.size) startReporting();
+  // The Note is laid out whole, so its height is reported as ever
+  if (typeof startWriting === 'function') writing = window.dwWriting = startWriting(content);
   for (const image of pending) {
     image.addEventListener('load', settled, { once: true });
     image.addEventListener('error', settled, { once: true });

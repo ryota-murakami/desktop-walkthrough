@@ -20,4 +20,5 @@ export const RULE_SOURCES = [
   'hud/DimmingRules.swift',
   'hud/EnterNextRules.swift',
   'hud/ExplainRules.swift',
+  'hud/WritingRules.swift',
 ] as const

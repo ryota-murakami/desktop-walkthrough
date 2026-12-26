@@ -752,6 +752,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     // Approval prompt (dw ask)
     let askPanel = AskPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     let askLabel = NSTextField(wrappingLabelWithString: "")
+    /// Writes a reading card's sentence out while the setting is on (issue 324).
+    lazy var askWriter = LabelWriter(askLabel)
     /// Symbol before the question (a question mark, a raised hand); hidden when `dw` gave another icon.
     let askIcon = NSImageView()
     /// The question as the session is told about it: its icon as text, then the words.
