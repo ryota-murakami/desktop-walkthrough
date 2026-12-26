@@ -193,10 +193,15 @@ test('a command that acts on another app is held for the rules, and one that beg
     // Issue 244: after the press it brings the windows to the front and places them itself
     '$DW act "Show the orders" --left w-42 --right explainer',
     '$DW act "Show the orders" --full w-42',
+    // Issue 300: its window may be one, so the rules come first
+    '$DW act "Show the orders" --full "$window"',
   ]
   const notActing = [
     '$DW act "Close the window" --as-is "it only closes"',
     '$DW act --end',
+    // Issue 300: dw refuses it before a card, and a Diff page takes no keyboard
+    '$DW act "Show the orders" --full 42',
+    '$DW diff show 2',
     '$DW start --name demo',
     '$DW resume demo',
     '$DW end',

@@ -309,6 +309,10 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
     'true && bash scripts/dw act "Show the file" --full w-12',
     'dw act --left w-12 --right explainer "Show the file"',
     'dw act "Close the window" --as-is "--end of the chapter"',
+    // Issue 300: a window's id that the shell puts in at run time may be one
+    'dw act "Show the file" --full "$id"',
+    'dw act --left "$(dw front Finder)" --right "$(dw front Safari)" "Show the files"',
+    'dw act --left w-12 --right explainer:25 "Show the file"',
     "bash -c 'dw act \"Open the editor\" --as-is \"the editor is closed\"'",
     'dw ask later & dw wait-user now',
     'dw ask now; echo ready &',
@@ -325,6 +329,11 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
     'dw act "Show the file" --left w-12',
     'dw act "Show the file" --full w-12 --as-is "both"',
     'dw act "Show the file" --full',
+    // Issue 300: dw refuses these before a card: no window's id, one window named twice, a share it does not know
+    'dw act "Show the file" --full 42',
+    'dw act "Show the file" --left w-12 --right w-12',
+    'dw act "Show the file" --left w-12 --right explainer:5',
+    'dw act "Show the file" --left explainer --right w-12',
     'bash scripts/dw say "Use dw act next"',
     'dw say done # dw ask later',
     'dw ask later & echo ready',
@@ -3756,7 +3765,10 @@ test('only the commands that act on another app are named as waiting while the p
     // A program called by its path, bare or quoted
     '/opt/homebrew/bin/agent-desktop press Return',
     '"/opt/homebrew/bin/agent-desktop" click @e1',
-    '"$DW" note a.md --title t --code=src/a.php:12',
+    // Issue 300: dw waits for the user's typing before its page, whose files come out by the clock
+    '$DW diff show 2',
+    'command "$DW" diff show 2 --pace 3',
+    'AD=x; $AD; echo "dw diff show 2" | sh',
     // What runs cannot be read off the words, and the text names an acting command: held, so no click slips through
     'AD="npx -y agent-desktop@1.4.1"; $AD mouse-click --xy 1,2',
     'bash -c "dw front w-42"',
@@ -3799,6 +3811,10 @@ test('only the commands that act on another app are named as waiting while the p
     // Words inside a quoted sentence are no command
     '$DW say "次は dw press Return を使います"',
     '$DW note /tmp/a.md --title "--code の使い方"',
+    // Issue 300: dw note refuses an option with its value in one word, and these two only read or fetch
+    '"$DW" note a.md --title t --code=src/a.php:12',
+    '$DW diff open https://github.com/acme/shop/pull/1 --map steps.json',
+    '$DW diff progress',
     '$DW explain /tmp/a.md --title "dw front と agent-desktop の違い"',
     'echo "agent-desktop click @e1"',
     'echo "$DW_HOME"',
@@ -3855,7 +3871,7 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     "printf $'It\\'s\\n'; agent-desktop click @e1",
     // The words behind a substitution stay with the command
     '$DW note `cat x.md` --code a.ts:3',
-    '"$DW" note --title "$(head -1 x.md)" x.md --code=a.ts:3',
+    '"$DW" note --title "$(head -1 x.md)" x.md --code a.ts:3',
     // A program whose path begins with a substitution or a variable is read by its last part
     '"$(git rev-parse --show-toplevel)/scripts/dw" front w-42',
     '"$HOME/.claude/skills/desktop-walkthrough/scripts/dw" press Return --in w-42',
@@ -3940,7 +3956,7 @@ test('a here-document, a substitution, a wrapper and a sentence elsewhere on the
     // A Note's --code far behind its name, in a text that cannot be read
     `printf '%s\\n' "dw note '${'x'.repeat(2020)}' --code a.ts:3 --in w-42" | bash`,
     // A flag an expansion may put there at run time
-    'ref=a.ts:3; dw note /tmp/note.md ${ref:+--code="$ref"}',
+    'ref=a.ts:3; dw note /tmp/note.md ${ref:+--code "$ref"}',
   ]
   const showing = [
     // Even an empty quoted delimiter opens a literal here-document, ending at a blank line.

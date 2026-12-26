@@ -1184,29 +1184,55 @@ function matchesCommand(
 /** What `dw act` takes to name the screen a demonstration starts from: one of the values, in this order of options. */
 const ACT_SCREENS: ReadonlySet<string> = new Set(['--left --right', '--full', '--as-is'])
 
+/** The Explainer beside the window, with its share of the screen or without (`explainer:25`): only `--right` takes it. */
+const EXPLAINER_SIDE = /^explainer(?::[1-9][0-9])?$/
+
+/** Whether the shell puts a part of the word in at run time (`"$id"`, a substitution): its value cannot be read here. */
+function isMadeAtRunTime(word: string): boolean {
+  return word.includes('$')
+}
+
+/**
+ * Whether `dw act` finds the windows that `--left` and `--right`, or `--full`, name: each a window's id, and no window twice.
+ * A word the shell makes at run time counts as an id, so that no card is missed.
+ * Called by {@link actOpensACard}.
+ *
+ * @param values - The value of each option that was given.
+ */
+function actNamesWindows(values: ReadonlyMap<string, string>): boolean {
+  const right = values.get('--right')
+  const windows = [values.get('--left'), right !== undefined && EXPLAINER_SIDE.test(right) ? undefined : right, values.get('--full')]
+    .filter((window) => window !== undefined)
+  if (!windows.every((window) => /^w-[0-9]+$/.test(window) || isMadeAtRunTime(window))) return false
+  return windows.length < 2 || windows[0] !== windows[1] || isMadeAtRunTime(windows[0]!)
+}
+
 /**
  * Whether `dw act` opens its Prompt card for these arguments, as `actArguments` (packages/dw/src/act/arguments.ts) reads them:
- * one text for the card and one screen. `--end` only dismisses the demonstration, and a call with no screen is refused before a card.
+ * one text for the card and one screen, with windows that can be there. `--end` only dismisses the demonstration, and a call
+ * that names no such screen is refused before a card. packages/dw/src/readAlike.spec.ts holds the two together (issue 300).
  * Called by {@link waitsForUser}.
  *
  * @param args - The words after `act`.
  */
 function actOpensACard(args: readonly string[]): boolean {
-  const options = new Set<string>()
+  const values = new Map<string, string>()
   let text = ''
   for (let index = 0; index < args.length; index++) {
     const word = args[index]
     if (word === '--left' || word === '--right' || word === '--full' || word === '--as-is') {
       // Each option takes the next word as its value, whatever it looks like
       index += 1
-      if (!args[index]) return false
-      options.add(word)
+      const value = args[index]
+      if (!value) return false
+      values.set(word, value)
     } else {
       if (!word || word.startsWith('--') || text) return false
       text = word
     }
   }
-  return text !== '' && ACT_SCREENS.has(['--left', '--right', '--full', '--as-is'].filter((option) => options.has(option)).join(' '))
+  const screen = ['--left', '--right', '--full', '--as-is'].filter((option) => values.has(option)).join(' ')
+  return text !== '' && ACT_SCREENS.has(screen) && actNamesWindows(values)
 }
 
 /** Whether the arguments of `dw act` open its card and name windows, which it moves itself after the press (issue 244). */
@@ -1522,10 +1548,21 @@ function whatShellsRun(line: Scanned, depth = 0): { files: number; lines: Scanne
 function looksActing(text: string, pattern: RegExp): boolean {
   return (
     pattern.test(text) ||
-    (text.includes('--code') && looksLikeActionWithFlag(text, NOTE_TEXT, /--code(?:[\s="']|$)/g)) ||
+    (text.includes('--code') && looksLikeActionWithFlag(text, NOTE_TEXT, /--code(?:[\s"']|$)/g)) ||
     (text.includes('--then') && looksLikeActionWithFlag(text, WAIT_TEXT, /--then(?:[\s"']|$)/g))
   )
 }
+
+/**
+ * True for `dw diff show`, which asks dw's gate before it shows its page: the page's files come out by the clock, and a user
+ * who types would miss them. It takes no keyboard, so no rule holds it. Called by {@link waitsWhileTyping}.
+ */
+function showsADiffPage(cmd: SimpleCommand): boolean {
+  return isDwExecutable(cmd) && cmd.firstArg === 'diff' && cmd.words[1] === 'show'
+}
+
+/** Text that looks like `dw diff show`, in a command that cannot be read word by word. */
+const DIFF_PAGE_TEXT = new RegExp(`${DW_IN_TEXT}diff["']?\\s+["']?show${NAME_END}`)
 
 /** Text that looks like `dw go`, `dw start` or `dw resume`, in a command that cannot be read word by word. */
 const STARTING_TEXT = new RegExp(`${DW_IN_TEXT}(?:go|start|resume)${NAME_END}`)
@@ -1550,14 +1587,14 @@ function actsOnAnotherApp(cmd: SimpleCommand): boolean {
     return false
   }
   // A Note takes no keyboard, except with --code, which marks the lines in the IDE with keys. An expansion
-  // that holds the flag may put it there at run time (`${ref:+--code="$ref"}`)
+  // that holds the flag may put it there at run time (`${ref:+--code "$ref"}`). dw note refuses `--code=…`
   if (cmd.firstArg !== 'note') return false
   for (let at = 1; at < cmd.words.length; at += 1) {
     const word = cmd.words[at]!
     // Skip both --local values. A file name or a title can be the exact flag name.
     if (word === '--local') at += 2
     else if (NOTE_VALUE_OPTIONS.has(word)) at += 1
-    else if (word === '--code' || word.startsWith('--code=') || /\$\{[^}]*--code/.test(word)) return true
+    else if (word === '--code' || /\$\{[^}]*--code(?!=)/.test(word)) return true
   }
   return false
 }
@@ -1580,8 +1617,8 @@ export function actionRefusal(command: string): string | undefined {
 }
 
 /**
- * True for a shell command that acts on another app, or that closes the HUD or starts it anew: only such a command
- * waits while the user types a message.
+ * True for a shell command that acts on another app, that closes the HUD or starts it anew, or that shows a page which
+ * goes by the clock: only such a command waits while the user types a message.
  *
  * Why it exists: the wait once held every command with `dw` or `desktop-walkthrough` in its text. A line on the bar
  * (`dw say`), a page (`dw explain`), a Note (`dw note`) and even a file written into the record folder waited while
@@ -1593,7 +1630,7 @@ export function actionRefusal(command: string): string | undefined {
  * @returns
  * - True: a simple command that runs `agent-desktop`, or `dw` with `ad`, `press`, `click-xy`, `front`, `stage`,
  *   `code`, `term`, `debug`, `pause`, `keycast`, `layout`, `focus-chat`, `go`, `start`, `resume`, `end`, `clear`,
- *   `note` with `--code` or `wait-user` with `--then`
+ *   `note` with `--code`, `wait-user` with `--then` or `diff show`
  * - True: the same behind a program that runs the program named among its words (`command "$DW" front w-42`,
  *   `sudo agent-desktop click @e1`), in a shell's text (`bash -c "…"`, `eval "…"`), and inside a substitution
  * - True: a command line that runs something which cannot be read off its words ({@link matchesCommand}:
@@ -1609,7 +1646,11 @@ export function actionRefusal(command: string): string | undefined {
  * waitsWhileTyping('cat >> ~/.config/desktop-walkthrough/x/README.md')  // false
  */
 export function waitsWhileTyping(command: string): boolean {
-  return matchesCommand(command, actsOnAnotherApp, (text) => looksActing(text, ACTING_TEXT))
+  return matchesCommand(
+    command,
+    (cmd) => actsOnAnotherApp(cmd) || showsADiffPage(cmd),
+    (text) => looksActing(text, ACTING_TEXT) || DIFF_PAGE_TEXT.test(text),
+  )
 }
 
 /**
@@ -1618,11 +1659,11 @@ export function waitsWhileTyping(command: string): boolean {
  * The Bridge sends the Rules message to the agent (issue 101), and a command
  * that acts is held until the request that carries that message was sent. {@link waitsWhileTyping} also holds the
  * commands that begin or end a walkthrough (`dw start`, `dw resume`, `dw end`, `dw clear`): those must run without
- * the rules, or a walkthrough could neither begin nor be closed.
+ * the rules, or a walkthrough could neither begin nor be closed. And it holds `dw diff show`, which acts on no app.
  * The `tool.call` hook in register.ts checks this before a command runs.
  *
  * @param command - The command's text.
- * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough,
+ * @returns True for a command {@link waitsWhileTyping} holds because it acts on another app,
  *   and for `dw act` with windows, whose card may come up while the user types.
  *
  * @example
