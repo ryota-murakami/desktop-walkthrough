@@ -104,6 +104,10 @@ func exitAfterWindDown(closing window: NSWindow, code: Int32) -> Never {
     while true { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
 }
 
+/// Test only (input.json limits.storeOnDisk): the web views use WebKit's store on disk, as every one did before issue 240. It
+/// shows a test where this macOS puts what they keep.
+var storesOnDisk = false
+
 /// A web view of the renderer, for a window that nobody sees.
 ///
 /// Why it exists: two things of the Mac around the renderer stopped a page for good, until its time limit ended the run
@@ -114,7 +118,7 @@ func exitAfterWindDown(closing window: NSWindow, code: Int32) -> Never {
 /// is kept on disk, and each run starts with an empty storage, as the colleague's browser does.
 /// Called for each view of `Renderer` and `HUDRenderer`.
 func concealedWebView(frame: NSRect, configuration: WKWebViewConfiguration) -> WKWebView {
-    configuration.websiteDataStore = .nonPersistent()
+    configuration.websiteDataStore = storesOnDisk ? .default() : .nonPersistent()
     let view = WKWebView(frame: frame, configuration: configuration)
     // WebKit's own switch, in no public header. A WebKit without it looks at what covers the window again
     if view.responds(to: Selector(("_setWindowOcclusionDetectionEnabled:"))) {
@@ -1970,6 +1974,7 @@ var builtPages: [Int: String] = [:]
 for page in pages {
     if let number = page["n"] as? Int, let built = page["built"] as? String { builtPages[number] = built }
 }
+storesOnDisk = (limits["storeOnDisk"] as? Bool) ?? false
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let renderer = Renderer(input: input, explainDir: URL(fileURLWithPath: explainPath, isDirectory: true),
