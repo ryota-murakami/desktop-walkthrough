@@ -18,7 +18,7 @@ real HUD, driven through the files a session writes, with its clock and its voic
 check. The W assertions read the HUD's own objects (no permission needed); the R assertions look
 at captures of the HUD's own windows, taken by window number, so nothing else of the screen is in
 them.
-It builds for about 25 s (measured in the macOS VM), then shows a second status bar for about four minutes
+It builds for about 25 s (measured in the macOS VM), then shows a second status bar for about five minutes
 (207 to 267 s with the build, measured there on 2026-12-17, with 145 cases) and the screen border for part of that
 time; towards the end come thirty-four short launches of a HUD of its own (the first-launch cases), a bar for about
 a second each. It never touches the HUD the user is watching: its state folder is a scratch one, it registers no
@@ -126,7 +126,7 @@ async function actingCheck(args: string[]): Promise<number> {
   print(
     part
       ? `hud-acting-check: part ${part} of its phases: shows a second status bar for about two minutes; the Mac stays usable`
-      : 'hud-acting-check: shows a second status bar for about four minutes, the screen border for part of that time, and towards the end thirty-four short launches of a HUD of its own; the Mac stays usable',
+      : 'hud-acting-check: shows a second status bar for about five minutes, the screen border for part of that time, and towards the end thirty-four short launches of a HUD of its own; the Mac stays usable',
   )
   return check.become(lock, scratch, { run: 'HUD_ACTING_CHECK_RUN', flags, log: 'acting.log' })
 }

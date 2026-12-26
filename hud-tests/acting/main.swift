@@ -102,8 +102,10 @@ if let dup = strdup("hud-acting-check: ended before finishing (quit through AppK
 }
 // 270 s, was 180: with W180 to W183 and W188 (the card's line, the age mark, the flash, the section's flow) and
 // its moves played in full, the suite no longer finishes inside 180 s on the CI runner. The limit is the suite's
-// own budget. It is not a looser assertion.
-installEndings(folder: scratchFolder, limit: flags.contains("--first-launch") ? 30 : 270)
+// own budget. It is not a looser assertion. Both parts in one run take twice that at most: with the cases of Side
+// questions and spoken ones they no longer end within 270 s in the VM (310 of 320 had passed, issue 323).
+let isWholeRun = !flags.contains { $0.hasPrefix("--part=") || $0.hasPrefix("--side=") || $0 == "--navigation" }
+installEndings(folder: scratchFolder, limit: flags.contains("--first-launch") ? 30 : isWholeRun ? 540 : 270)
 
 // N0: no screen to draw on (no window server session, as over ssh)
 _ = NSApplication.shared
