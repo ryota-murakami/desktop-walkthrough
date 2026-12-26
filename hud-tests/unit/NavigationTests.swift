@@ -64,18 +64,22 @@ func navigationTests(_ report: TestReport) {
     report.test("U635", "every Question field state gives its place and next move") { expect in
         verify(.question, "open waits sent slow looking handed failed", &expect)
     }
+    // Value: protects=issue 323, the microphone's Navigation; fails_when=a state loses its place or next move; no_claim=rendering
+    report.test("U668", "every state of the microphone and of a spoken question gives its place and next move") { expect in
+        verify(.microphone, "off listening resting spoken mutedByUser mutedByRecording notAllowed failed stopped notPressed", &expect)
+    }
     // Value: protects=menu bar item Navigation; fails_when=a state loses its place or next move; no_claim=rendering
     report.test("U455", "every menu bar item state gives its place and next move") { expect in
         verify(.menu, "statusRow menu stopped hidden", &expect)
     }
     // Value: protects=the manual against drift; fails_when=rows or markers change outside the writer; no_claim=layout
-    report.test("U456", "references/hud.md contains the current ten Navigation tables") { expect in
+    report.test("U456", "references/hud.md contains the current eleven Navigation tables") { expect in
         // Arrange
         let doc = try? String(contentsOfFile: "references/hud.md", encoding: .utf8)
         // Act
         let tables = NavigationRule.tables()
         // Assert
-        expect.equal(NavigationSurface.allCases.count, 10, "number of checked surfaces")
+        expect.equal(NavigationSurface.allCases.count, 11, "number of checked surfaces")
         expect.equal(doc?.components(separatedBy: "<!-- navigation: generated -->").count, 2, "one generated section")
         expect.equal(doc?.contains(tables), true, "run scripts/hud-unit --write-navigation")
     }

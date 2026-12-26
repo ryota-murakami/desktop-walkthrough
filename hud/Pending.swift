@@ -228,6 +228,14 @@ extension HUD {
         return ("exclamationmark.triangle.fill", .systemOrange, text)
     }
 
+    /// The bar follows a press on a card no longer: it was taken back, and nothing went in its place.
+    func endPending(ofAnswer cardID: String) {
+        guard latestPress?.belongsToAnswer(cardID) == true else { return }
+        pendingInput = nil
+        pendingBar.removeAllAnimations()
+        pendingBar.removeFromSuperlayer()
+    }
+
     /// Drop an in-flight stop progress bar when the user explicitly clears the stop.
     func clearPendingStop() {
         guard pendingInput?.route == .stop else { return }

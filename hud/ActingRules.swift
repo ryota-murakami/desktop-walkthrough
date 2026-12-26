@@ -816,20 +816,22 @@ enum TrailingSlot {
     /// @param barFrame - The bar's frame in screen points.
     /// @param plateWidth - Wider of the acting and preparing plate widths.
     /// @param hasAskButton - True while the prompt hand button is shown on the bar.
+    /// @param hasVoiceButton - True while the microphone is (`voice.mode`, issue 323).
     /// @param notches - Notch rectangles of every display the bar touches, in screen points.
     /// @param margin - Horizontal clearance around each notch ({@link ActingRule.notchMargin}).
     /// @returns Plan describing whether to keep the full slot and any notch-avoidance offsets.
-    static func plan(barFrame: CGRect, plateWidth: Double, hasAskButton: Bool,
+    static func plan(barFrame: CGRect, plateWidth: Double, hasAskButton: Bool, hasVoiceButton: Bool = false,
                      notches: [CGRect], margin: Double = ActingRule.notchMargin) -> NotchControlPlan {
-        let baseFits = labelFits(barWidth: Double(barFrame.width), plateWidth: plateWidth)
+        // fixedChrome has room for the hand, not for the microphone
+        let baseFits = labelFits(barWidth: Double(barFrame.width) - (hasVoiceButton ? 44 : 0), plateWidth: plateWidth)
         let activeNotches = notches.filter { barFrame.minY < $0.maxY && barFrame.maxY > $0.minY }
         guard !activeNotches.isEmpty else {
             return NotchControlPlan(useFullSlot: baseFits, slotTrailingInset: 0, controlsExtraGap: 0)
         }
 
         // Fixed bar layout constants matching buildStatusBar():
-        // resizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126 or 170) + gap(12) + status + gap(4) + grip(34)
-        let iconsWidth = 126.0 + (hasAskButton ? 44.0 : 0.0)
+        // resizeHandle(12) + gap(6) + slot + gap(12) + divider(1) + gap(12) + icons(126, and 44 for each of the hand and the microphone) + gap(12) + status + gap(4) + grip(34)
+        let iconsWidth = 126.0 + (hasAskButton ? 44.0 : 0.0) + (hasVoiceButton ? 44.0 : 0.0)
         let minControlsX = Double(barFrame.minX) + 34.0 + 4.0 + 12.0
 
         func stopRect(trailingInset: Double) -> CGRect {

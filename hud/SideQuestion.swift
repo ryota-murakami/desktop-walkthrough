@@ -21,6 +21,8 @@ final class SideQuestions {
         /// When it came to an end that a note tells of (handed over, failed).
         var endedAt: TimeInterval?
         var hasFirstWord = false, isLookedUp = false
+        /// The user spoke it: a wish of it does not lift Stop (issue 323).
+        var isSpoken = false
     }
 
     let field = QuestionField()
@@ -44,7 +46,7 @@ extension HUD {
     /// Wire the field and its shortcut. Called once at launch.
     func startSideQuestions() {
         // What a HUD before this one left is no question of anybody's
-        for path in [sideTypingPath, sideAnswerPath] { try? FileManager.default.removeItem(atPath: path) }
+        for path in [sideTypingPath, sideAnswerPath, sideSpokenPath] { try? FileManager.default.removeItem(atPath: path) }
         side.chord.onPress = { [weak self] in self?.toggleQuestionField() }
         side.hotKey.onPress = { [weak self] in self?.toggleQuestionField() }
         applyAskKey()
@@ -106,26 +108,38 @@ extension HUD {
     func askAside(_ question: String, at point: CGPoint? = nil) -> Bool {
         let sentDate = Date(), id = "\(getpid())-\(Int(sentDate.timeIntervalSince1970 * 1000))", now = actingClock()
         let place = point ?? { let area = annotations.area(); return CGPoint(x: area.midX, y: area.minY + area.height * 5 / 6) }()
+        // Of two questions the later one counts, however it was asked
+        dropSpoken(alsoLetGo: true)
         annotations.wait(id: id, at: place, underStop: isStopOn())
         side.sent = SideQuestions.Sent(id: id, question: question, line: [:], at: now, point: place)
         timingMark(.sideSent, at: sentDate)
+        sideLine(id: id, question: question, at: sentDate) { [weak self] line in
+            guard let self, let waiting = self.side.sent, waiting.id == id, waiting.endedAt == nil else { return }
+            self.side.sent = SideQuestions.Sent(id: id, question: question, line: line, at: now, point: place)
+            if appendedLineEnd(sideQuestionsPath, line) == nil { self.endSideQuestion(.failed) }
+        }
+        return true
+    }
+
+    /// A question as the Bridge reads it, with what the user sees now.
+    ///
+    /// Called by {@link HUD.askAside} and for a spoken question (SpokenQuestion.swift).
+    ///
+    /// @param then - Gets the line on the main thread, once the app in front and the page have answered.
+    func sideLine(id: String, question: String, at sentDate: Date, then: @escaping ([String: Any]) -> Void) {
         let front = NSWorkspace.shared.frontmostApplication, app = front?.processIdentifier == getpid() ? lastOtherApp : front
         let readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = app?.localizedName ?? "none"
         // The app answers beside the main thread: a slow one must not hold the dot
         DispatchQueue.global(qos: .userInteractive).async { [weak self] in
             let title = pid == 0 ? "" : readWindow(pid)
             DispatchQueue.main.async {
-                guard let self, self.side.sent?.id == id else { return }
+                guard let self else { return }
                 self.explainer.blocks { blocks in
-                    guard let waiting = self.side.sent, waiting.id == id, waiting.endedAt == nil else { return }
                     let screen = self.screenWords(app: name, window: title, blocks: blocks)
-                    let line: [String: Any] = ["at": Int(sentDate.timeIntervalSince1970 * 1000), "id": id, "kind": "ask", "question": question, "screen": screen]
-                    self.side.sent = SideQuestions.Sent(id: id, question: question, line: line, at: now, point: place)
-                    if appendedLineEnd(sideQuestionsPath, line) == nil { self.endSideQuestion(.failed) }
+                    then(["at": Int(sentDate.timeIntervalSince1970 * 1000), "id": id, "kind": "ask", "question": question, "screen": screen])
                 }
             }
         }
-        return true
     }
 
     /// What the copy is told of the screen ({@link QuestionFieldRule.screen}).
@@ -147,6 +161,7 @@ extension HUD {
     func updateSideQuestion() {
         let now = actingClock()
         keepDemonstration(now)
+        updateSpokenQuestion(now)
         guard var sent = side.sent else { return }
         // Stop takes the answer away with everything else (AnnotationStage.poll)
         guard annotations.isWaiting(for: sent.id) || sent.endedAt != nil else { side.sent = nil; return }
@@ -197,13 +212,20 @@ extension HUD {
             side.sent = nil
             return true
         case .handed, .failed:
+            // A Prompt lifts Stop, and a voice may not
+            if answer.state == .handed, side.sent?.isSpoken == true, isStopOn() {
+                annotations.dismiss(answer.id)
+                side.sent = nil
+                showVoiceNotice(VoiceRule.stopped)
+                return true
+            }
             endSideQuestion(answer.state)
             return true
         }
     }
 
     /// The question ended without an answer beside the screen: the main conversation has it now, or nobody could answer.
-    private func endSideQuestion(_ state: SideAnswer.State) {
+    func endSideQuestion(_ state: SideAnswer.State) {
         guard let sent = side.sent else { return }
         side.sent?.endedAt = actingClock()
         if state == .handed {

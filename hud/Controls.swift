@@ -39,6 +39,9 @@ final class IconButton: NSButton {
     /// What the button shows in place of its own look during a flash ({@link IconButton.flash}): a
     /// symbol and that symbol's colour.
     private var flashing: (symbol: String, tint: NSColor)?
+    /// Another symbol and colour in place of the button's own, and how far its filled variant stands in it (0 to 1): the
+    /// microphone, which shows five states and the level of a voice. Set by {@link IconButton.show}.
+    private var look: (symbol: String, tint: NSColor?, level: Double?)?
     /// The tooltip the button had before the flash: it has it again when the flash ends.
     private var toolTipBeforeFlash: String?
     /// True when the flash's tooltip stays after the symbol returns (e.g. a refused copy write).
@@ -183,6 +186,31 @@ final class IconButton: NSButton {
         updateLook()
     }
 
+    /// Show a state of its own: a symbol, its colour, and a level that fills it from below.
+    ///
+    /// @param tint - nil for the ordinary colour.
+    /// @param level - 0 to 1; nil for no fill.
+    func show(symbol: String, tint: NSColor?, level: Double?) {
+        guard look?.symbol != symbol || look?.tint != tint || look?.level != level else { return }
+        look = (symbol, tint, level)
+        updateLook()
+    }
+
+    /// A symbol with the lower part of its filled variant in it.
+    private func filled(_ symbol: String, to level: Double) -> NSImage? {
+        let size = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        guard let outline = NSImage(systemSymbolName: symbol, accessibilityDescription: help)?.withSymbolConfiguration(size),
+              let whole = NSImage(systemSymbolName: "\(symbol).fill", accessibilityDescription: nil)?.withSymbolConfiguration(size) else { return nil }
+        let image = NSImage(size: outline.size, flipped: false) { rect in
+            outline.draw(in: rect)
+            NSBezierPath(rect: NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * level)).addClip()
+            whole.draw(in: NSRect(x: rect.midX - whole.size.width / 2, y: rect.midY - whole.size.height / 2, width: whole.size.width, height: whole.size.height))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     private func updateLook() {
         let fill: NSColor = isPressed ? NSColor.white.withAlphaComponent(0.30)
             : isActive ? (activeFill ?? NSColor.white.withAlphaComponent(0.18))
@@ -190,10 +218,10 @@ final class IconButton: NSButton {
         layer?.backgroundColor = fill.resolvedCG(for: effectiveAppearance)
         badge.layer?.backgroundColor = badgeColor?.resolvedCG(for: effectiveAppearance)
         // A flash's symbol over the button's own, which is the active one while it is active
-        shownSymbol = flashing?.symbol ?? (isActive ? (activeSymbol ?? symbol) : symbol)
-        image = NSImage(systemSymbolName: shownSymbol, accessibilityDescription: help)?
-            .withSymbolConfiguration(.init(pointSize: pointSize, weight: .semibold))
-        let ownTint: NSColor = isActive ? (activeTint ?? .labelColor) : .labelColor
+        shownSymbol = flashing?.symbol ?? look?.symbol ?? (isActive ? (activeSymbol ?? symbol) : symbol)
+        image = look?.level.flatMap { flashing == nil ? filled(shownSymbol, to: $0) : nil }
+            ?? NSImage(systemSymbolName: shownSymbol, accessibilityDescription: help)?.withSymbolConfiguration(.init(pointSize: pointSize, weight: .semibold))
+        let ownTint: NSColor = look?.tint ?? (isActive ? (activeTint ?? .labelColor) : .labelColor)
         contentTintColor = !isEnabled ? .tertiaryLabelColor : (flashing?.tint ?? ownTint)
     }
 }
@@ -1246,6 +1274,11 @@ enum ModifierKeys {
 final class ModifierChord {
     /// Called on the main thread when the keys were pressed together and let go.
     var onPress: (() -> Void)?
+    /// Called when the keys were held for {@link VoiceRule.holdAfter}, and when that hold ends. A hold is no press. nil: however
+    /// long they are held, letting them go is a press.
+    var onHold: (() -> Void)?
+    var onHoldEnd: (() -> Void)?
+    private var hold = VoicePress()
     /// The keys of the chord ({@link ModifierKeys} bits).
     private var keys = 0
     private var globalMonitor: Any?
@@ -1263,6 +1296,7 @@ final class ModifierChord {
         guard keys != self.keys else { return }
         self.keys = keys
         completedAt = nil
+        if hold.broken() == .holdEnded { onHoldEnd?() }
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -1282,6 +1316,7 @@ final class ModifierChord {
             globalMonitor = nil
             localMonitor = nil
             completedAt = nil
+            if hold.broken() == .holdEnded { onHoldEnd?() }
         }
     }
 
@@ -1301,19 +1336,41 @@ final class ModifierChord {
             // A key outside the chord is down: this hold is another shortcut, whatever follows
             completedAt = nil
             fresh = false
+            if hold.broken() == .holdEnded { onHoldEnd?() }
             return
         } else if held == keys {
             // The first moment counts: a later event with the same keys (Caps Lock) must not hide a key press before it
-            if fresh, completedAt == nil { completedAt = time }
+            if fresh, completedAt == nil {
+                completedAt = time
+                if onHold != nil { beginHold(at: time) }
+            }
             return
         } else {
             // One key of the chord is down: before the chord, or after one of its keys was let go
             completedAt = nil
             if since != nil { fresh = false }
         }
+        // A hold is no press, also one that was let go before the clock could tell
+        if since != nil, onHold != nil {
+            let press = hold.up(at: time)
+            if press == .holdEnded { onHoldEnd?() }
+            guard press == .pressed else { return }
+        }
         // The chord was let go: it counts unless a key, a click or a scroll came while it was held
         // (the keys were then its modifiers)
         if let since, !Self.inputHappened(from: since, to: time) { onPress?() }
+    }
+
+    /// Look again when the press would be a hold: no event comes while the keys are down.
+    private func beginHold(at time: TimeInterval) {
+        hold.down(at: time)
+        let left = time + VoiceRule.holdAfter - ProcessInfo.processInfo.systemUptime
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, left) + 0.01) { [weak self] in
+            guard let self, self.completedAt == time else { return }
+            // Keys of an app's own shortcut, or a drag with a modifier
+            guard !Self.inputHappened(from: time, to: ProcessInfo.processInfo.systemUptime) else { _ = self.hold.broken(); return }
+            if self.hold.tick(at: ProcessInfo.processInfo.systemUptime) == .holdBegan { self.onHold?() }
+        }
     }
 
     /// True when a key press, a click or a scroll happened between two event times.

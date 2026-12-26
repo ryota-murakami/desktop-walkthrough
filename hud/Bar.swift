@@ -361,7 +361,8 @@ extension HUD {
         // Each button is as high as the bar's rule makes it (barControlHeight), its symbol's alignment
         // insets left out: on a bar as thin as the menu bar they made a button's fill reach past the
         // bar's edges, and each symbol a button of another height
-        for button in [askButton, explainButton, mirrorButton, settingsButton] { button.hasExactFrame = true }
+        voiceButton.isHidden = true
+        for button in [askButton, explainButton, voiceButton, mirrorButton, settingsButton] { button.hasExactFrame = true }
         statusIcon.imageScaling = .scaleNone
         // The two labels read the HUD's clock and follow its settings; the acting label shows only while
         // the agent has the Mac, the preparing label only between two stretches of a walkthrough
@@ -405,7 +406,7 @@ extension HUD {
             button.heightAnchor.constraint(equalToConstant: 22).isActive = true
             answerButtons.addArrangedSubview(button)
         }
-        for v in [grip, statusIcon, label, answerButtons, askButton, explainButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, resizeHandle] as [NSView] {
+        for v in [grip, statusIcon, label, answerButtons, askButton, explainButton, voiceButton, mirrorButton, settingsButton, divider, actingLabel, preparingLabel, compactActingMark, stopButton, stateBadge, resizeHandle] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(v)
         }
@@ -429,6 +430,11 @@ extension HUD {
         let askSlot = askButton.widthAnchor.constraint(equalToConstant: 0)
         let askGap = askButton.trailingAnchor.constraint(equalTo: explainButton.leadingAnchor, constant: 0)
         askButtonWidth = askSlot
+        // The microphone too takes no room while the setting is off
+        let voiceSlot = voiceButton.widthAnchor.constraint(equalToConstant: 0)
+        let voiceGap = explainButton.trailingAnchor.constraint(equalTo: voiceButton.leadingAnchor, constant: 0)
+        voiceButtonWidth = voiceSlot
+        voiceButtonGap = voiceGap
         askButtonGap = askGap
         // The leading symbol takes room only while a line has one
         let iconSlot = statusIcon.widthAnchor.constraint(equalToConstant: 0)
@@ -455,7 +461,11 @@ extension HUD {
             askButton.heightAnchor.constraint(equalToConstant: 36),
             label.topAnchor.constraint(equalTo: box.topAnchor),
             label.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            explainButton.trailingAnchor.constraint(equalTo: mirrorButton.leadingAnchor, constant: -6),
+            voiceGap,
+            voiceSlot,
+            voiceButton.trailingAnchor.constraint(equalTo: mirrorButton.leadingAnchor, constant: -6),
+            voiceButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            voiceButton.heightAnchor.constraint(equalToConstant: 36),
             explainButton.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             explainButton.widthAnchor.constraint(equalToConstant: 38),
             explainButton.heightAnchor.constraint(equalToConstant: 36),
@@ -506,7 +516,7 @@ extension HUD {
             resizeHandle.widthAnchor.constraint(equalToConstant: 12),
         ])
         // The controls shrink with a thin bar: their heights are set by layoutBarForHeight()
-        barControlHeights = [askButton, explainButton, mirrorButton, settingsButton, stopButton, stateBadge, divider].map { view in
+        barControlHeights = [askButton, explainButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge, divider].map { view in
             box.constraints.first { $0.firstItem === view && $0.firstAttribute == .height }
                 ?? view.constraints.first { $0.firstAttribute == .height }!
         }
@@ -607,7 +617,7 @@ extension HUD {
         if let glass = barGlass, barUsesGlass {
             updateBarGlassView(glass, cornerRadius: radius, tintColor: barGlassTintColor(stopped: isStopOn()))
         }
-        for control in [askButton, explainButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
+        for control in [askButton, explainButton, voiceButton, mirrorButton, settingsButton, stopButton, stateBadge] as [NSView] {
             control.layer?.cornerRadius = controlHeight / 2
         }
         // Never under 13 points, the system's size for a line of text on the Mac
@@ -619,7 +629,7 @@ extension HUD {
         preparingLabel.showPreparing(shortcut: settings.isOn("stop.hotkey") ? ShortcutConflictRule.stopDisplay : nil)
         let plate = Double(max(actingLabel.plateWidth, preparingLabel.plateWidth))
         let notchPlan = TrailingSlot.plan(barFrame: panel.frame, plateWidth: plate,
-                                          hasAskButton: !askButton.isHidden, notches: notchRects())
+                                          hasAskButton: !askButton.isHidden, hasVoiceButton: !voiceButton.isHidden, notches: notchRects())
         actingLabelFits = notchPlan.useFullSlot
         slotWidth?.constant = CGFloat(TrailingSlot.width(plateWidth: plate, labelFits: actingLabelFits))
         slotTrailingGap?.constant = -CGFloat(6.0 + notchPlan.slotTrailingInset)
@@ -950,7 +960,7 @@ extension HUD {
 
     /// The bar's buttons that show: a height handle leaves the pointer to them.
     var shownBarButtons: [NSView] {
-        [wholeButton, preparingButton, arrivalButton, askButton, explainButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
+        [wholeButton, preparingButton, arrivalButton, askButton, explainButton, voiceButton, mirrorButton, settingsButton, stopButton].filter { !$0.isHidden }
     }
 
     /// The height handle that takes the pointer at a point on screen.
@@ -979,7 +989,7 @@ extension HUD {
     /// (accepting mouse events, hovering a button or holding a resize/grip cursor).
     private var barHasPointerState: Bool {
         !panel.ignoresMouseEvents || barEdgeHovered
-            || askButton.isHovered || explainButton.isHovered || mirrorButton.isHovered
+            || askButton.isHovered || explainButton.isHovered || voiceButton.isHovered || mirrorButton.isHovered
             || settingsButton.isHovered || stopButton.isHovered
     }
 
@@ -1024,6 +1034,7 @@ extension HUD {
                                          barIsActive: barHasPointerState, leftButtonDown: leftButtonDown) else { return }
         let askRect = askButton.isHidden ? nil : screenRect(of: askButton)
         let explainRect = screenRect(of: explainButton)
+        let voiceRect = voiceButton.isHidden ? nil : screenRect(of: voiceButton)
         let mirrorRect = screenRect(of: mirrorButton)
         let settingsRect = screenRect(of: settingsButton)
         let stopRect = stopButton.isHidden ? nil : screenRect(of: stopButton)
@@ -1031,11 +1042,12 @@ extension HUD {
         let gripRect = screenRect(of: grip)
         askButton.isHovered = askRect?.contains(mouse) ?? false
         explainButton.isHovered = explainRect.contains(mouse)
+        voiceButton.isHovered = voiceRect?.contains(mouse) ?? false
         mirrorButton.isHovered = mirrorRect.contains(mouse)
         settingsButton.isHovered = settingsRect.contains(mouse)
         stopButton.isHovered = stopRect?.contains(mouse) ?? false
         let extra = [wholeButton, preparingButton, arrivalButton].filter { !$0.isHidden }.map { screenRect(of: $0) }
-        let shownButtons = [askRect, explainRect, mirrorRect, settingsRect, stopRect].compactMap { $0 } + extra
+        let shownButtons = [askRect, explainRect, voiceRect, mirrorRect, settingsRect, stopRect].compactMap { $0 } + extra
         let controls = shownButtons + [resizeRect, gripRect]
         let heightHandles = [screenRect(of: barTopHandle), screenRect(of: barBottomHandle)]
         let heightHandle = BarPointerRule.heightHandleIndex(at: mouse, shownButtons: shownButtons, heightHandles: heightHandles)

@@ -163,6 +163,9 @@ final class SettingsStore {
         // A field at the pointer: a copy of the conversation answers beside the work (issue 320)
         Setting(id: "side.askKey", section: "general", title: "すぐ質問する", symbol: "questionmark.bubble",
                 kind: .shortcut, defaultValue: Shortcut.askDefault.packed, short: "すぐ質問キー"),
+        // On this Mac alone; the words go to the session as a Side question (issue 323)
+        Setting(id: VoiceRule.setting, section: "general", title: "声で質問する", symbol: "microphone",
+                kind: .choice(options: VoiceMode.allCases.map(\.title)), defaultValue: 0, short: "声"),
         Setting(id: "hud.quit", section: "general", title: "HUD", symbol: "power",
                 kind: .action(button: "終了", destructive: true), short: "HUDを終了"),
     ]

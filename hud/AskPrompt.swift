@@ -114,6 +114,8 @@ struct AskAnswerOut: Codable {
     let lateMessage: String
     /// The journal line of that late answer.
     let journalLine: String
+    /// `次` was spoken (issue 323). nil in the files of an earlier version.
+    var byVoice: Bool?
     /// A restart between the inbox write and unlink must not send the same press twice.
     var claimID = UUID().uuidString
     var checkInbox = false
@@ -898,7 +900,9 @@ extension HUD {
     /// is no answer to a question the user has not read ({@link AskNotificationRule.ignoresPress}).
     ///
     /// @param answer - "ok" for the first answer, "no" for the second.
-    func answerAsk(_ answer: String) {
+    ///
+    /// @param byVoice - `次` was spoken: the press reaches the waiting `dw` or nobody, never the inbox ({@link HUD.pressByVoice}).
+    func answerAsk(_ answer: String, byVoice: Bool = false) {
         // While stopped the card's answers do nothing: only a typed Prompt goes on after a Stop, and the
         // card goes at the next refresh (updateAsk)
         guard !askID.isEmpty, !isStopOn() else { return }
@@ -915,6 +919,10 @@ extension HUD {
         // Another card, or one that does not parse, goes back where it was: the press answers the card on screen only
         if let held, held.id != cardID { AskHandover.putBack(held, to: askPath) }
         let route = AskNotificationRule.answerRoute(cardID: cardID, idInAskJSON: held?.id, waiterAlive: askWaiterAlive(for: cardID))
+        if byVoice, route != .answer {
+            if let held, held.id == cardID { AskHandover.putBack(held, to: askPath) }
+            return showVoiceNotice(VoiceRule.notPressed)
+        }
         // The card that opens in a replaced card's place is under the pointer whether this press went or not
         askReplacedCardPressedAt = route == .lateAnswerToReplacedCard ? pressedAt : nil
         // One click gets strictly one delivery route: ask-answer.<id> or inbox.jsonl, never both
@@ -926,7 +934,7 @@ extension HUD {
         case .answer:
             let line = AskNotificationRule.lateAnswerJournalLine(question: askQuestion, label: label,
                                                                 route: .lateAnswer, replacedByAnotherCard: false)
-            var out = AskAnswerOut(cardID: cardID, label: label, lateMessage: lateMessage, journalLine: line)
+            var out = AskAnswerOut(cardID: cardID, label: label, lateMessage: lateMessage, journalLine: line, byVoice: byVoice ? true : nil)
             sent = publishAnswer(answer, out: &out)
             if sent { askAnswersOut.append(out) }
         case .lateAnswer, .lateAnswerToReplacedCard:
@@ -1027,6 +1035,13 @@ extension HUD {
             }
             // A new walkthrough clears the previous walkthrough's answer files.
             guard exists(claimedPath), out.walkthrough == AskAnswerOut.currentWalkthrough() else { continue }
+            // A press by voice never becomes a message: the user did not touch the card
+            if out.byVoice == true {
+                unlink(claimedPath)
+                endPending(ofAnswer: out.cardID)
+                showVoiceNotice(VoiceRule.notPressed)
+                continue
+            }
             let ownsLine = latestPress?.belongsToAnswer(out.cardID) == true
             let sentAt = Date()
             if out.checkInbox {
