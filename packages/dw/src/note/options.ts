@@ -54,7 +54,7 @@ export interface NoteAsk {
   clear: string | undefined
 }
 
-/** Reads the arguments of dw note. Ends the command for an option without its value. */
+/** Reads the arguments of dw note. Ends the command for an option without its value, and for one it does not know. */
 export function noteAsk(dw: Dw, args: readonly string[]): NoteAsk {
   const values: Record<Valued, string> = {
     '--title': '',
@@ -90,7 +90,11 @@ export function noteAsk(dw: Dw, args: readonly string[]): NoteAsk {
       clear = hasId ? next : ''
       if (hasId) at++
     } else if (['--keep', '--first', '--no-anchor'].includes(word)) flags.add(word)
-    else source = word
+    else {
+      const unknown = unknownOption(word)
+      if (unknown !== undefined) die(`dw note: ${unknown}`)
+      source = word
+    }
   }
   return {
     source,
@@ -112,6 +116,22 @@ export function noteAsk(dw: Dw, args: readonly string[]): NoteAsk {
     locals,
     clear,
   }
+}
+
+/**
+ * What dw note says to an option it does not know; undefined for a word that can be the Note's text or its file.
+ *
+ * Why it exists: `--code=a.ts:3` once took the place of the file named before it, and the Note showed the option (issue 300).
+ * A text that only begins as an option does (`--color=always keeps the colours`) is a text. Called for each word that is none of
+ * dw note's options, also for a prepared Note before its card opens.
+ */
+export function unknownOption(word: string): string | undefined {
+  const [, name = '', value] = /^(--[a-z][a-z-]*)(=.*)?$/s.exec(word) ?? []
+  if (name === '') return undefined
+  // One of its own options with the value behind `=` is that option, also when the value has blanks
+  if (isValued(name) || name === '--local')
+    return `no such option: ${word} (${name} takes its value as the next word)`
+  return value === undefined || !/\s/.test(value) ? `no such option: ${word}` : undefined
 }
 
 const isValued = (word: string): word is Valued => Object.hasOwn(VALUED, word)
