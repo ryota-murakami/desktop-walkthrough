@@ -103,41 +103,50 @@ enum ScreenTargets {
 
     // MARK: finding
 
-    /// The element with an accessibility name in a window: the `nth` in view in reading order, else the `nth` of all.
+    /// The element with an accessibility name: the `nth` in view in reading order, else the `nth` of all.
     ///
-    /// @param number - The window; nil for the frontmost one.
+    /// @param number - The window to look in. Without one the windows of the app in front are searched from front to back, as
+    ///   a small one (a message, a panel) often lies over the one that is meant, then those of the other apps.
     /// @returns The target, or why there is none with up to three names like it.
     static func find(_ name: String, nth: Int, in number: Int?) -> Result<ScreenTarget, Missing> {
-        let windows = windows()
-        guard let window = number.map({ n in windows.first { $0.number == n } }) ?? windows.first, let root = element(of: window) else {
-            return .failure(Missing(miss: .notFound, near: []))
-        }
-        var seen = search(root, name)
-        if seen.matches.isEmpty, !seen.hasPage, wake(window.pid) {
-            let began = CFAbsoluteTimeGetCurrent()
-            while seen.matches.isEmpty, CFAbsoluteTimeGetCurrent() - began < longestWaking {
-                usleep(150_000)
-                let before = seen.count
-                seen = search(root, name)
-                // The whole page is there, and the name is not on it
-                if seen.hasPage, seen.count == before { break }
+        let all = windows(), front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let windows = number.map { n in all.filter { $0.number == n } } ?? (all.filter { $0.pid == front } + all.filter { $0.pid != front })
+        var names: Set<String> = [], outOfView: ScreenTarget?
+        for window in windows.prefix(5) {
+            guard let root = element(of: window) else { continue }
+            let found = search(root, name, of: window.pid)
+            names.formUnion(found.names)
+            // A button and the text in it have one name: the outer one is meant
+            let outer = found.matches.filter { inner in
+                !found.matches.contains { $0.element != inner.element && $0.frame != inner.frame && $0.frame?.contains(inner.frame ?? .null) == true }
             }
+            let inOrder = outer.sorted { one, other in
+                guard let a = one.frame, let b = other.frame else { return false }
+                return abs(a.minY - b.minY) > 4 ? a.minY < b.minY : a.minX < b.minX
+            }
+            let inView = inOrder.filter { isInView($0.element, $0.frame ?? .null, window.frame) }
+            guard let chosen = inView.count >= nth ? inView[nth - 1] : inOrder.count >= nth ? inOrder[nth - 1] : nil, let frame = chosen.frame else { continue }
+            let target = ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: chosen.element, role: chosen.role,
+                                      name: name, part: nil, frame: frame, page: page(around: chosen.element))
+            if inView.count >= nth { return .success(target) }
+            outOfView = outOfView ?? target
         }
-        // A button and the text in it have one name: the outer one is meant
-        let outer = seen.matches.filter { inner in
-            !seen.matches.contains { $0.element != inner.element && $0.frame != inner.frame && $0.frame?.contains(inner.frame ?? .null) == true }
+        return outOfView.map { .success($0) } ?? .failure(Missing(miss: .notFound, near: AnnotationRule.near(name, among: names)))
+    }
+
+    /// Search a window, and once more when its app had to be asked first to tell what is on its page.
+    private static func search(_ root: AXUIElement, _ name: String, of pid: pid_t) -> (matches: [Seen], names: Set<String>) {
+        var seen = search(root, name)
+        guard seen.matches.isEmpty, !seen.hasPage, wake(pid) else { return (seen.matches, seen.names) }
+        let began = CFAbsoluteTimeGetCurrent()
+        while seen.matches.isEmpty, CFAbsoluteTimeGetCurrent() - began < longestWaking {
+            usleep(150_000)
+            let before = seen.count
+            seen = search(root, name)
+            // The whole page is there, and the name is not on it
+            if seen.hasPage, seen.count == before { break }
         }
-        let inOrder = outer.sorted { one, other in
-            guard let a = one.frame, let b = other.frame else { return false }
-            return abs(a.minY - b.minY) > 4 ? a.minY < b.minY : a.minX < b.minX
-        }
-        let inView = inOrder.filter { isInView($0.element, $0.frame ?? .null, window.frame) }
-        let chosen = inView.count >= nth ? inView[nth - 1] : inOrder.count >= nth ? inOrder[nth - 1] : nil
-        guard let chosen, let frame = chosen.frame else {
-            return .failure(Missing(miss: .notFound, near: AnnotationRule.near(name, among: seen.names)))
-        }
-        return .success(ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: chosen.element, role: chosen.role,
-                                     name: name, part: nil, frame: frame, page: page(around: chosen.element)))
+        return (seen.matches, seen.names)
     }
 
     /// Read a window's elements, those near its top first.
@@ -284,14 +293,17 @@ enum ScreenTargets {
         guard let cut = place() else { return nil }
         let start = scroller.isPage ? wholePlace(element) ?? cut : cut
         let way = start.midY - view.midY
+        var hasScrolled = false
         if abs(way) > view.height * 0.1 {
             if let bar = axValue(scroller.element, kAXVerticalScrollBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
                 turn(bar as! AXUIElement, by: way) { place()?.midY }
+                hasScrolled = true
             } else if start.height >= 2, let point = free(view, of: target.window) {
                 wheel(by: way, at: point)
+                hasScrolled = true
             }
         }
-        var at = settled(scroller.isPage, place)
+        var at = hasScrolled ? settled(scroller.isPage, place) : cut
         if at.map({ isInView(element, $0, view) }) != true {
             AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
             usleep(150_000)
@@ -301,9 +313,28 @@ enum ScreenTargets {
     }
 
     /// The place of a thing on a web page that lies out of view. A browser cuts `AXFrame` at the edge of the page, and gives
-    /// the bounds of a text whole.
+    /// the bounds of a text whole. A button or a picture has no text to ask: the text nearest to it in the page stands for it,
+    /// which is near enough to scroll by.
     private static func wholePlace(_ element: AXUIElement) -> CGRect? {
-        var queue = [element], next = 0
+        if let own = textBounds([element]) { return own }
+        var child = element
+        for _ in 0..<4 {
+            guard let parent = axValue(child, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID(),
+                  let children = axValue(parent as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement], let own = children.firstIndex(of: child) else { return nil }
+            // From the element outward, the ones before it first
+            for step in 1..<max(children.count, 2) where step <= 6 {
+                for index in [own - step, own + step] where children.indices.contains(index) {
+                    if let near = textBounds([children[index]]) { return near }
+                }
+            }
+            child = parent as! AXUIElement
+        }
+        return nil
+    }
+
+    /// The bounds of the first text in some elements.
+    private static func textBounds(_ elements: [AXUIElement]) -> CGRect? {
+        var queue = elements, next = 0
         while next < queue.count, next < 20 {
             defer { next += 1 }
             guard let seen = look(queue[next]) else { continue }
@@ -313,9 +344,7 @@ enum ScreenTargets {
             guard let asked = AXValueCreate(.cfRange, &range) else { continue }
             if let whole = bounds(seen.element, kAXBoundsForRangeParameterizedAttribute, asked) { return whole }
         }
-        // A button of a page has no text of its own, but the page can say where it stands in its text
-        guard let mark = parameterized(element, "AXTextMarkerRangeForUIElement", element) else { return nil }
-        return bounds(element, "AXBoundsForTextMarkerRange", mark)
+        return nil
     }
 
     private static func parameterized(_ element: AXUIElement, _ attribute: String, _ parameter: AnyObject) -> AnyObject? {

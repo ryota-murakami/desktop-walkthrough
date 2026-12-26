@@ -1475,6 +1475,12 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             guard found["inView"] as? Bool == true, let view = sheet?.webView.screenRect(ofPage: .zero), !view.isNull else { then(.outOfView); return }
             let frame = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
             let rest = AnnotationRule.rest(on: frame)
+            // Under the Mirror or a card nobody sees it: scrolled away from there it can be seen, moved it cannot
+            let isUnder = NSApp.windows.contains {
+                $0 !== self.panel && $0.isVisible && $0.alphaValue > 0 && !$0.ignoresMouseEvents && $0.isOnActiveSpace && $0.level > self.panel.level
+                    && $0.frame.contains(NSPoint(x: rest.x, y: height - rest.y))
+            }
+            guard !isUnder else { then(.outOfView); return }
             let above = self.overlappingWindows(CGRect(x: rest.x - 1, y: rest.y - 1, width: 2, height: 2), CGWindowID(self.panel.windowNumber))
             then(above.isEmpty ? .at(frame) : .covered)
         }
