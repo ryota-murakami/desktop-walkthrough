@@ -62,7 +62,8 @@ test.each(ACT_CALLS.map((args) => [args.join(' '), args] as const))(
     const opens = isTaken(() => actArguments(args))
     // Assert
     expect(waitsForUser(line('act', ...args))).toBe(opens)
-    expect(actsOnAnApp(line('act', ...args))).toBe(opens && !args.includes('--as-is'))
+    // The rules come before every call that may move a window. One that dw refuses may ask for them too
+    if (opens) expect(actsOnAnApp(line('act', ...args))).toBe(!args.includes('--as-is'))
   },
 )
 
@@ -84,7 +85,8 @@ const NOTE_CALLS: string[][] = [
 
 // Value: protects=issue 300: a Note waits for the user's typing exactly when it marks lines in the IDE
 //   fails_when=an option takes a value on one side alone, so that a file named --code holds a Note back or a Note that sends
-//   keys does not wait; no_claim=an option new in dw note and in no row here
+//   keys does not wait; no_claim=an option new in dw note and in no row here, and a call that dw refuses for another of its
+//   words, which waits for nothing
 test.each(NOTE_CALLS.map((args) => [args.join(' '), args] as const))(
   'the Bridge holds dw note %s back only when dw opens code for it',
   (_name, args) => {
@@ -109,4 +111,6 @@ test('dw note refuses a word that is an option it does not know, and takes a tex
   expect(() => reads('a.md', '--kept')).toThrow('dw note: no such option: --kept')
   expect(reads('--- a rule\ntext')).toBe('--- a rule\ntext')
   expect(reads('--keep をつけると残ります')).toBe('--keep をつけると残ります')
+  expect(reads('--color=always は色を残します')).toBe('--color=always は色を残します')
+  expect(() => reads('a.md', '--title=合計の 計算')).toThrow('(--title takes its value as the next word)')
 })

@@ -3183,18 +3183,18 @@ function noteAsk(dw, args) {
 		clear
 	};
 }
-/** `--codes`, `--code=a.ts:3`: a word that is all option. A text that only begins with dashes (`--- a rule`) is a text. */
-var LOOKS_LIKE_AN_OPTION = /^--[a-z][a-z-]*(?:=|$)/;
 /**
 * What dw note says to an option it does not know; undefined for a word that can be the Note's text or its file.
 *
 * Why it exists: `--code=a.ts:3` once took the place of the file named before it, and the Note showed the option (issue 300).
-* Called for each word that is none of its options, also for a prepared Note before its card opens.
+* A text that only begins as an option does (`--color=always keeps the colours`) is a text. Called for each word that is none of
+* dw note's options, also for a prepared Note before its card opens.
 */
 function unknownOption(word) {
-	if (!LOOKS_LIKE_AN_OPTION.test(word)) return void 0;
-	const [name = ""] = word.split("=", 1);
-	return `no such option: ${word}${isValued(name) || name === "--local" ? ` (${name} takes its value as the next word)` : ""}`;
+	const [, name = "", value] = /^(--[a-z][a-z-]*)(=.*)?$/s.exec(word) ?? [];
+	if (name === "") return void 0;
+	if (isValued(name) || name === "--local") return `no such option: ${word} (${name} takes its value as the next word)`;
+	return value === void 0 || !/\s/.test(value) ? `no such option: ${word}` : void 0;
 }
 var isValued = (word) => Object.hasOwn(VALUED$1, word);
 /** A step's name and place show in a row, on the reading card and in a list on a Pause's page. */

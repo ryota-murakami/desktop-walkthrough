@@ -118,20 +118,20 @@ export function noteAsk(dw: Dw, args: readonly string[]): NoteAsk {
   }
 }
 
-/** `--codes`, `--code=a.ts:3`: a word that is all option. A text that only begins with dashes (`--- a rule`) is a text. */
-const LOOKS_LIKE_AN_OPTION = /^--[a-z][a-z-]*(?:=|$)/
-
 /**
  * What dw note says to an option it does not know; undefined for a word that can be the Note's text or its file.
  *
  * Why it exists: `--code=a.ts:3` once took the place of the file named before it, and the Note showed the option (issue 300).
- * Called for each word that is none of its options, also for a prepared Note before its card opens.
+ * A text that only begins as an option does (`--color=always keeps the colours`) is a text. Called for each word that is none of
+ * dw note's options, also for a prepared Note before its card opens.
  */
 export function unknownOption(word: string): string | undefined {
-  if (!LOOKS_LIKE_AN_OPTION.test(word)) return undefined
-  const [name = ''] = word.split('=', 1)
-  const isOption = isValued(name) || name === '--local'
-  return `no such option: ${word}${isOption ? ` (${name} takes its value as the next word)` : ''}`
+  const [, name = '', value] = /^(--[a-z][a-z-]*)(=.*)?$/s.exec(word) ?? []
+  if (name === '') return undefined
+  // One of its own options with the value behind `=` is that option, also when the value has blanks
+  if (isValued(name) || name === '--local')
+    return `no such option: ${word} (${name} takes its value as the next word)`
+  return value === undefined || !/\s/.test(value) ? `no such option: ${word}` : undefined
 }
 
 const isValued = (word: string): word is Valued => Object.hasOwn(VALUED, word)

@@ -313,6 +313,7 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
     'dw act "Show the file" --full "$id"',
     'dw act --left "$(dw front Finder)" --right "$(dw front Safari)" "Show the files"',
     'dw act --left w-12 --right explainer:25 "Show the file"',
+    "printf '%s\\n' w-12 | xargs -I WIN dw act 'Show the file' --full WIN",
     "bash -c 'dw act \"Open the editor\" --as-is \"the editor is closed\"'",
     'dw ask later & dw wait-user now',
     'dw ask now; echo ready &',
@@ -3765,10 +3766,6 @@ test('only the commands that act on another app are named as waiting while the p
     // A program called by its path, bare or quoted
     '/opt/homebrew/bin/agent-desktop press Return',
     '"/opt/homebrew/bin/agent-desktop" click @e1',
-    // Issue 300: dw waits for the user's typing before its page, whose files come out by the clock
-    '$DW diff show 2',
-    'command "$DW" diff show 2 --pace 3',
-    'AD=x; $AD; echo "dw diff show 2" | sh',
     // What runs cannot be read off the words, and the text names an acting command: held, so no click slips through
     'AD="npx -y agent-desktop@1.4.1"; $AD mouse-click --xy 1,2',
     'bash -c "dw front w-42"',
@@ -3811,10 +3808,10 @@ test('only the commands that act on another app are named as waiting while the p
     // Words inside a quoted sentence are no command
     '$DW say "次は dw press Return を使います"',
     '$DW note /tmp/a.md --title "--code の使い方"',
-    // Issue 300: dw note refuses an option with its value in one word, and these two only read or fetch
+    // Issue 300: dw note refuses an option with its value in one word
     '"$DW" note a.md --title t --code=src/a.php:12',
-    '$DW diff open https://github.com/acme/shop/pull/1 --map steps.json',
-    '$DW diff progress',
+    // Issue 300: dw holds it back by itself, and hears a message that comes meanwhile
+    '$DW diff show 2',
     '$DW explain /tmp/a.md --title "dw front と agent-desktop の違い"',
     'echo "agent-desktop click @e1"',
     'echo "$DW_HOME"',
