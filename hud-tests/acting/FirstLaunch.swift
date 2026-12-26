@@ -195,7 +195,7 @@ extension ActingCheck {
           "feedback.sound": 0,
           "hud.toggleKey": 0,
           "keycast.show": 0,
-          "mirror.summonKey": 0,
+          "mirror.summonKey": 0, "side.askKey": 0,
           "mirror.visible": 0,
           "stop.hotkey": 0
         }
@@ -710,7 +710,7 @@ extension ActingCheck {
               "hud.toggleKey": 0,
               "keycast.show": 0,
               "layout.name": 1e20,
-              "mirror.summonKey": 0,
+              "mirror.summonKey": 0, "side.askKey": 0,
               "mirror.visible": 0,
               "stop.hotkey": 0
             }

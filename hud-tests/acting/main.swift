@@ -2,7 +2,7 @@
 // scratch state folder, made to act through the files a session writes, and read from inside this
 // same process. Compiled against every hud/*.swift but hud/main.swift, whose place this file takes.
 //
-// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep] [--navigation | --part=1 | --part=2]
+// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep] [--navigation | --side=<pieces> | --part=1 | --part=2]
 //        hud-acting-check <scratch state folder> --first-launch   (started by the check itself: one first
 //                                                                 launch of the HUD, see FirstLaunch.swift)
 //        hud-acting-check <scratch state folder> --second-hud     (started by the check itself on a folder whose
@@ -168,6 +168,12 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
     spin(0.1)
     if flags.contains("--navigation") {
         check.phaseNavigation()
+        endRun()
+    }
+    // Beside the clock of the machine: how long a real Claude's answers take from Return to the screen
+    if let played = flags.first(where: { $0.hasPrefix("--side=") }) {
+        hud.actingClock = { ProcessInfo.processInfo.systemUptime }
+        check.playSideAnswers(String(played.dropFirst("--side=".count)))
         endRun()
     }
     endRun(notChecked: check.run(part: flags.contains("--part=1") ? 1 : flags.contains("--part=2") ? 2 : nil))

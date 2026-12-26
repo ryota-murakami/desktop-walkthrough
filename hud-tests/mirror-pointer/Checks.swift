@@ -59,6 +59,7 @@ final class MirrorPointerCheck {
         escOnTheBox()
         keysOnTheBox()
         japaneseTyping()
+        questionBesideTheWork()
         draftOnTheBar()
         // Last: it moves the bar to the top of the screen
         dragThatRests()
@@ -513,6 +514,131 @@ final class MirrorPointerCheck {
         return Int(shown[found].split(separator: " ").last ?? "") ?? 0
     }
 
+    /// The lines of bridge/side-questions.jsonl.
+    private func sideQuestions() -> [String] {
+        ((try? String(contentsOfFile: sideQuestionsPath, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { line in
+            ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["question"] as? String
+        }
+    }
+
+    /// The text that has the keyboard in the app in front, as accessibility reads it.
+    private func textInFront() -> String {
+        let app = AXUIElementCreateApplication(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+        var focused: AnyObject?, value: AnyObject?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success, let focused,
+              AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXValueAttribute as CFString, &value) == .success else { return "no text" }
+        return value as? String ?? "no text"
+    }
+
+    /// P25 to P28: a Side question with real keys, in the field over another app and in the Input box (issue 320).
+    func questionBesideTheWork() {
+        let before = InputSource.current(), liveConversion = CFPreferencesCopyAppValue("JIMPrefLiveConversionKey" as CFString, "com.apple.inputmethod.Kotoeri" as CFString) as? Bool ?? true
+        let document = "\(scratch)/question.txt"
+        try? "".write(toFile: document, atomically: true, encoding: .utf8)
+
+        // Value: protects=issue 320: the user asks in Japanese over their editor and goes on typing there; fails_when=the Return
+        //   that confirms a conversion sends half a question, the editor stops being the app in front, a key of the
+        //   question lands in it, or the keyboard does not come back; seam=real keys, TextEdit as the editor;
+        //   no_claim=the shortcut's own two keys, other input methods
+        let p25Name = "a question is composed in Japanese over another app, sent with its own Return, and the next keys go to that app again"
+        let hasJapanese = !liveConversion && InputSource.select(InputSource.japanese)
+        defer { if let before { _ = InputSource.select(before) } }
+        if hasJapanese {
+            var p25 = Expectation()
+            leaveDraft("", caret: 0, focused: false)
+            NSWorkspace.shared.open([URL(fileURLWithPath: document)], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration())
+            reach { self.other.front == "TextEdit" }
+            spin(1.5)
+            // Right after the input source was changed the input method takes about 0.3 s to come: the first letters stay
+            // Latin. A user who writes Japanese has it on already
+            hud.toggleQuestionField()
+            reach { self.hud.side.field.hasKeyboard }
+            typeKeys([kVK_ANSI_N, kVK_ANSI_I])
+            hud.side.field.close(keepsText: false)
+            spin(0.6)
+            let lines = sideQuestions().count, inbox = inboxTexts().count
+            hud.toggleQuestionField()
+            reach { self.hud.side.field.hasKeyboard }
+            let frontWhileOpen = other.front
+            typeKeys([kVK_ANSI_N, kVK_ANSI_I, kVK_ANSI_H, kVK_ANSI_O, kVK_ANSI_N, kVK_ANSI_G, kVK_ANSI_O])
+            let isComposing = hud.side.field.textView.hasMarkedText()
+            typeKeys([kVK_Space])
+            holdKey(kVK_Return, repeats: 3)
+            let confirmed = hud.side.field.text, sentByConfirming = sideQuestions().count - lines
+            hands.key(CGKeyCode(kVK_Return), flags: [])
+            let isSent = reach { self.sideQuestions().count > lines }
+            let isClosed = !hud.side.field.isOpen, returned = Date()
+            if let before { _ = InputSource.select(before) }
+            typeKeys([kVK_ANSI_A, kVK_ANSI_B, kVK_ANSI_C])
+            reach(within: 3) { self.textInFront() == "abc" }
+            p25.equal(frontWhileOpen, "TextEdit", "the app in front while the field is open")
+            p25.equal(isComposing, true, "a composition open after n, i, h, o, n, g, o")
+            p25.equal(confirmed, "日本語", "the field after Space and a held Return that confirms")
+            p25.equal(sentByConfirming, 0, "questions sent by the Return that confirms")
+            p25.equal([isSent, isClosed], [true, true], "sent by the next Return, and closed")
+            p25.equal(sideQuestions().last ?? "none", "日本語", "the question")
+            p25.equal(inboxTexts().count, inbox, "lines of the inbox")
+            p25.equal(textInFront(), "abc", "the document after three keys (\(String(format: "%.1f", -returned.timeIntervalSinceNow)) s after the Return)")
+            report.record("P25", p25Name, p25)
+        } else {
+            report.notChecked("P25", p25Name)
+            print("P25: not checked because Live Conversion is on or this system has no Japanese input method")
+        }
+        if let before { _ = InputSource.select(before) }
+
+        // Value: protects=Command and Return in the Input box, which AppKit hands on as a key equivalent and never as a Return;
+        //   fails_when=nothing happens, or the text goes out as a Prompt; seam=real keys
+        report.test("P26", "Command and Return in the Input box asks beside the work and sends no Prompt") { expect in
+            self.leaveDraft("", caret: 0, focused: false)
+            self.other.bringToFront()
+            let lines = self.sideQuestions().count, inbox = self.inboxTexts().count
+            self.hands.click(at: self.pointInBox())
+            self.typeKeys([kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_Y])
+            self.hands.key(CGKeyCode(kVK_Return), flags: .maskCommand)
+            let isSent = reach { self.sideQuestions().count > lines }
+            expect.equal(isSent, true, "a line of a Side question")
+            expect.equal(self.sideQuestions().last ?? "none", "why", "the question")
+            expect.equal(self.inboxTexts().count, inbox, "lines of the inbox")
+            expect.equal(self.box().text, "", "the box")
+        }
+        // Value: protects=a user who clicks into their editor with the field open goes on there, and so does the agent;
+        //   fails_when=the field stays, holds dw back for 100 s, or takes the keys of the document; seam=a real click
+        report.test("P27", "a click into another app closes the field and keeps what was written in it") { expect in
+            self.other.bringToFront()
+            let area = self.hud.annotations.area()
+            self.hud.toggleQuestionField()
+            reach { self.hud.side.field.hasKeyboard }
+            self.typeKeys([kVK_ANSI_W, kVK_ANSI_H])
+            // The desktop's far corner: no window of the HUD and not the field
+            self.hands.click(at: NSPoint(x: area.minX + 30, y: (NSScreen.main?.frame.maxY ?? 0) - area.maxY + 160))
+            reach(within: 3) { !self.hud.side.field.isOpen }
+            expect.equal(self.hud.side.field.isOpen, false, "the field open")
+            expect.equal(exists(sideTypingPath), false, "side-typing there")
+            expect.equal(self.hud.side.field.text, "wh", "what it keeps")
+        }
+
+        // Value: protects=a message to the agent never lands in the user's document; fails_when=the field, closed by the click into the
+        //   Mirror, hands the keyboard back to the app from before; seam=a real click and real keys
+        report.test("P28", "a click from the field into the Mirror's Input box leaves the keyboard there") { expect in
+            self.leaveDraft("", caret: 0, focused: false)
+            self.other.bringToFront()
+            self.hud.side.field.setText("")
+            self.hud.toggleQuestionField()
+            reach { self.hud.side.field.hasKeyboard }
+            self.hands.click(at: self.pointInBox())
+            self.typeKeys([kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_Y])
+            spin(0.5)
+            expect.equal(self.hud.side.field.isOpen, false, "the field open")
+            expect.equal(self.box().text, "why", "the box")
+            self.leaveDraft("", caret: 0, focused: false)
+        }
+        hud.side.field.close(keepsText: false)
+        hud.side.field.setText("")
+        hud.annotations.clear(also: true)
+        hud.side.sent = nil
+        spin(0.3)
+    }
+
     /// P19, P17 and P18: the system's Japanese input method on the box, with real keys. Without that input method, or
     /// with its Live Conversion on (Space then converts nothing), the three cases print `not checked`.
     func japaneseTyping() {
@@ -574,7 +700,7 @@ final class MirrorPointerCheck {
         p19.equal(composing.2, false, "the send button enabled while the composition is open")
         p19.equal(confirmed.text, "日本語", "the text after Space and a held Return that confirms (\(confirmed))")
         p19.equal(sentByConfirming, 0, "inbox lines written by the held Return that confirms")
-        p19.equal(hintAfterConfirming, "⇧⏎ 改行 · Esc 2 回で消去", "the hint row after the conversion was confirmed")
+        p19.equal(hintAfterConfirming, "⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "the hint row after the conversion was confirmed")
         p19.equal(threeLines.text, "日本語\n日本語\n日本語", "the text after two more lines joined by Shift+Return (\(threeLines))")
         p19.equal(sentByThreeLines, 0, "inbox lines written before the last Return")
         p19.equal(sent, ["日本語\n日本語\n日本語"], "the inbox lines the last Return wrote")

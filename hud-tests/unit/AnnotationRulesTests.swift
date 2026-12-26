@@ -158,7 +158,7 @@ func annotationRuleTests(_ report: TestReport) {
     report.test("U625", "a Latin word that is still arriving waits until it is whole") { expect in
         expect.equal(AnnotationRule.ready(["ここの Split Edi"], isWhole: false), ["ここの Split "], "held back")
         expect.equal(AnnotationRule.ready(["ここの Split Edi"], isWhole: true), ["ここの Split Edi"], "the text has ended")
-        expect.equal(AnnotationRule.ready(["一行目", "Spl"], isWhole: false), ["一行目"], "a line of which nothing can be shown yet")
+        expect.equal(AnnotationRule.ready(["一行目", "Spl"], isWhole: false), ["一行目", "Spl"], "the first word of a line, which moves nowhere")
         expect.equal(AnnotationRule.ready(["保存しま"], isWhole: false), ["保存しま"], "Japanese comes letter by letter")
     }
 
@@ -185,6 +185,7 @@ func annotationRuleTests(_ report: TestReport) {
         expect.equal((AnnotationRule.travelTime(300) * 1000).rounded(), 225, "300 pt")
         expect.equal(AnnotationRule.travelTime(5000), 0.45, "across the display")
         expect.equal(AnnotationRule.flightTime(5000), 0.3, "the dot is there first")
+        expect.equal(AnnotationRule.flightTime(5000, isAwaited: true), 0.18, "to the first words of an answer")
         expect.equal([0, 1].map { AnnotationRule.ease($0) }, [0, 1], "it begins and ends at its ends")
         expect.isTrue(AnnotationRule.ease(0.3) > 0.7, found: "\(AnnotationRule.ease(0.3))", expected: "most of the way after a third of the time")
         expect.equal(AnnotationRule.smooth(0.5), 0.5, "the dot is half way at half time")
