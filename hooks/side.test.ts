@@ -1,5 +1,17 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { askSide, copyMayCall, endCopy, heardBefore, isReportOfCopy, sideRows, stepOfAgent, stopSide } from './side'
+import {
+  askSide,
+  cancelSide,
+  commitSide,
+  copyMayCall,
+  endCopy,
+  heardBefore,
+  isAnsweringSide,
+  isReportOfCopy,
+  sideRows,
+  stepOfAgent,
+  stopSide,
+} from './side'
 import { mainWork, lookupPrompt, readSide, sideMayUse, sidePrompt } from './sidePrompt'
 
 const HOME = '/virtual/dw-home'
@@ -20,6 +32,8 @@ async function walkthrough($: any, on: any, before: (write: (path: string, text:
   const requests: Request[] = []
   const appended: string[] = []
   const answers: Record<string, unknown>[] = []
+  /** What became of the spoken questions, one after the other (`side-spoken.json`). */
+  const verdicts: Record<string, unknown>[] = []
   const model: { reply: (request: Request) => Promise<Reply> } = { reply: async () => ({ text: '400 は形の間違いです' }) }
 
   write(`${HOME}/hud.alive`, String(Date.now() / 1000))
@@ -61,6 +75,7 @@ async function walkthrough($: any, on: any, before: (write: (path: string, text:
     files.delete(e.from)
     files.set(e.to, entry)
     if (e.to === `${BRIDGE}/side-answer.json`) answers.push(JSON.parse(entry.text))
+    if (e.to === `${BRIDGE}/side-spoken.json`) verdicts.push(JSON.parse(entry.text).verdicts.at(-1))
     return { value: undefined }
   })
   on('model.complete', async (_: unknown, e: any) => {
@@ -83,9 +98,15 @@ async function walkthrough($: any, on: any, before: (write: (path: string, text:
     requests,
     appended,
     answers,
+    verdicts,
     model,
-    ask: async (id: string, question: string) => {
-      line({ at: Date.now(), id, kind: 'ask', question, screen: 'On screen\nFront app: Code, window "retry.ts"' })
+    ask: async (id: string, question: string, more: object = {}) => {
+      line({ at: Date.now(), id, kind: 'ask', question, screen: 'On screen\nFront app: Code, window "retry.ts"', ...more })
+      await clock.advance(100)
+    },
+    /** The user has said no more: a draft is let go (issue 323). */
+    commit: async (id: string) => {
+      line({ at: Date.now(), id, kind: 'commit' })
       await clock.advance(100)
     },
     cancel: async (id: string) => {
@@ -249,6 +270,8 @@ async function rest(): Promise<void> {
 function engine() {
   const files = new Map<string, string>()
   const answers: Record<string, unknown>[] = []
+  /** What became of the spoken questions, one after the other (`side-spoken.json`). */
+  const verdicts: Record<string, unknown>[] = []
   const appended: string[] = []
   const spawned: { prompt: string; subagentType: string }[] = []
   /** What the engine says to the rows to come: a refusal or an error. */
@@ -273,7 +296,9 @@ function engine() {
       rename: async (from: string, to: string) => {
         if (refusedStates.includes(JSON.parse(files.get(from) ?? '{}').state)) throw new Error('no space')
         files.set(to, files.get(from) ?? '')
-        answers.push(JSON.parse(files.get(from) ?? '{}'))
+        const value = JSON.parse(files.get(from) ?? '{}')
+        if (to.endsWith('side-spoken.json')) verdicts.push(value.verdicts.at(-1))
+        else answers.push(value)
       },
     },
     model: {
@@ -318,11 +343,24 @@ function engine() {
     place,
     replies,
     answers,
+    verdicts,
     appended,
     spawned,
     refusals,
     refusedStates,
     ask: (question: string) => askSide($ as never, { at: 1, id: `e${++asked}-${question}`, question, screen: 'On screen' }, place),
+    /** The user says something (issue 323). Its request goes on by itself. */
+    speak: async (id: string, question: string) => {
+      void askSide($ as never, { at: 1, id, question, screen: 'On screen', isSpoken: true }, place)
+      await rest()
+      await rest()
+    },
+    /** They have said no more. */
+    letGo: async (id: string) => {
+      commitSide($ as never, id)
+      await rest()
+      await rest()
+    },
     /** Let the time go on, and what is due run. */
     pass: async (ms: number) => {
       now += ms
@@ -633,4 +671,205 @@ test('a copy is told how to answer, what is on the screen and what goes on', () 
   expect(lookup).toContain('What to look up: retry.ts')
   expect(lookup.includes('>look')).toBe(false)
   expect(lookup.includes('>main')).toBe(false)
+})
+
+// Spoken questions (issue 323)
+
+// Value: protects=issue 323: a copy knows that a question was spoken and may be meant for somebody else, and hears of `>next`
+//   only with a reading card open; fails_when=a phone call is answered, or a voice presses a card that is not there;
+//   no_claim=how well a model judges it (scripts/side-live-check and the user's own voice)
+test('a copy is told of a spoken question that it may be for nobody here, and of 次へ only beside a reading card', async ($, on) => {
+  const w = await walkthrough($, on)
+  await w.ask('q1', '書いた質問')
+  await w.ask('q2', '話した質問', { isSpoken: true })
+  await w.ask('q3', '次いって', { isSpoken: true, card: 'card-7' })
+  const told = w.requests.map(({ prompt }) => ['>none ', '>next ', 'was spoken'].map((words) => String(prompt).includes(words)))
+  expect(told).toEqual([
+    [false, false, false],
+    [true, false, true],
+    [true, true, true],
+  ])
+})
+
+// Value: protects=issue 323: words that were not meant for the walkthrough leave nothing: no row for the main conversation, no
+//   Answer in the Mirror, and the answer that the user reads or waits for goes on; fails_when=「なるほど」 beside a lookup ends the
+//   lookup, or a call of the user's is told to the agent; seam=a stand-in for the engine; no_claim=what the HUD shows of it (W413)
+test('words that were for nobody here leave nothing, and the question before them goes on', async () => {
+  // Arrange: a question that is being looked up
+  const e = engine()
+  e.replies.push({ pieces: ['>look x'], result: { isAnswered: true, text: '' } })
+  await e.ask('どこから呼ばれる？')
+  const copy = `copy-${e.spawned.length}`
+  const [listed, shown] = [sideRows().length, e.answers.length]
+  // Act
+  e.replies.push({ pieces: ['>no', 'ne\n', 'なるほど'], result: { isAnswered: true, text: '' } })
+  await e.speak('n1', 'なるほど。')
+  await e.letGo('n1')
+  // Assert
+  expect(e.verdicts.at(-1)).toEqual({ id: 'n1', state: 'none' })
+  expect([e.answers.length, e.appended.length, sideRows().length]).toEqual([shown, 0, listed])
+  expect(await copyMayCall(e.$, copy, 'Read', { file_path: '/a/x' })).toBe('may')
+  expect(isAnsweringSide()).toBe(true)
+})
+
+// Value: protects=issue 323: a voice presses the one card that was open as it spoke; fails_when=the press names no card, so the
+//   HUD would press whichever is there; seam=the card's id in the question; no_claim=the press itself (W415)
+test('a wish to go on names the card that was open when it was spoken', async ($, on) => {
+  const w = await walkthrough($, on)
+  w.model.reply = async () => ({ text: '>next' })
+  await w.ask('q1', '次', { isSpoken: true, card: 'card-7' })
+  await w.commit('q1')
+  expect(w.verdicts.at(-1)).toEqual({ id: 'q1', state: 'next', card: 'card-7' })
+  expect([w.answers.length, w.appended.length]).toEqual([0, 0])
+})
+
+// Value: protects=issue 323: an answer that comes while the user may still go on is not shown, and is there at once when they
+//   said no more; fails_when=the first half of a sentence is answered on the screen or told to the main conversation, or the
+//   answer is asked for only at the commit; seam=a stand-in for the engine; no_claim=how fast it is
+test('a spoken question is asked at once and has no effect until it is let go, and then the whole answer is there', async () => {
+  // Arrange
+  const e = engine()
+  const listed = sideRows().length
+  e.replies.push({ pieces: ['合計を', '出します'], result: { isAnswered: true, text: '' } })
+  // Act
+  await e.speak('d1', 'この関数は何？')
+  const before = [e.replies.length, e.answers.length, e.verdicts.length, e.appended.length, sideRows().length - listed]
+  await e.letGo('d1')
+  // Assert
+  expect(before).toEqual([0, 0, 0, 0, 0])
+  expect(e.answers.at(-1)).toMatchObject({ id: 'd1', state: 'done', text: '合計を出します' })
+  expect(e.appended).toHaveLength(1)
+  expect(sideRows().at(-1)).toMatchObject({ id: 'd1', text: '合計を出します' })
+})
+
+// Value: protects=issue 323: what a question asks for beyond its answer waits too: a wish is not handed to the main conversation
+//   and no copy with tools starts; fails_when=the first half of a sentence changes the work; seam=a stand-in for the engine;
+//   no_claim=the HUD's part of a wish
+for (const [what, reply, state, copies] of [
+  ['a wish for the main conversation', '>main', 'handed', 0],
+  ['a question that needs a lookup', '>look retry.ts', 'looking', 1],
+] as const) {
+  test(`${what} is taken up only once it is let go`, async () => {
+    const e = engine()
+    e.replies.push({ pieces: [reply], result: { isAnswered: true, text: '' } })
+    await e.speak(`d2-${state}`, 'ページに直して')
+    const before = [e.answers.length, e.spawned.length]
+    await e.letGo(`d2-${state}`)
+    expect(before).toEqual([0, 0])
+    expect([e.answers.at(-1)?.state, e.spawned.length]).toEqual([state, copies])
+    stopSide()
+  })
+}
+
+// Value: protects=issue 323: words that were taken back leave nothing, also when they are let go afterwards; the answer that the
+//   user reads goes on beside them until the next question is let go; fails_when=a half sentence is answered after the user went
+//   on, or the first word of a new question wipes the answer on the screen; seam=a stand-in for the engine; no_claim=the drawing
+test('a spoken question leaves the one before it alone, and takes its place only when it is let go', async () => {
+  // Arrange: an answer that is looked up, so it takes a while
+  const e = engine()
+  e.replies.push({ pieces: ['>look x'], result: { isAnswered: true, text: '' } })
+  await e.ask('一つ目')
+  const first = e.answers.at(-1)
+  // Act: words that are taken back
+  e.replies.push({ pieces: ['半分の答え'], result: { isAnswered: true, text: '' } })
+  await e.speak('d3', 'この関数は')
+  cancelSide('d3')
+  await e.letGo('d3')
+  const beside = [e.answers.at(-1) === first, isAnsweringSide(), e.appended.length]
+  // and a question that is let go
+  e.replies.push({ pieces: ['二つ目の答え'], result: { isAnswered: true, text: '' } })
+  await e.speak('d4', 'この関数はどこから？')
+  await e.letGo('d4')
+  const late = await copyMayCall(e.$, `copy-${e.spawned.length}`, 'Read', { file_path: '/a/x' })
+  // Assert
+  expect(first).toMatchObject({ state: 'looking' })
+  expect(beside).toEqual([true, true, 0])
+  expect(e.answers.at(-1)).toMatchObject({ id: 'd4', state: 'done', text: '二つ目の答え' })
+  expect([...e.answers, ...e.verdicts].some(({ id }) => id === 'd3')).toBe(false)
+  expect(late).toEqual({ deny: 'the question was withdrawn: end now' })
+})
+
+// Value: protects=issue 323: the two halves of a sentence get one answer, that of the whole; fails_when=both halves are
+//   answered; seam=a stand-in for the engine; no_claim=joining the halves (U657)
+test('of a sentence that went on the whole alone can be let go', async () => {
+  const e = engine()
+  e.replies.push({ pieces: ['前半の答え'], result: { isAnswered: true, text: '' } })
+  await e.speak('d5', 'この関数は')
+  e.replies.push({ pieces: ['全体の答え'], result: { isAnswered: true, text: '' } })
+  await e.speak('d6', 'この関数はどこから？')
+  await e.letGo('d5')
+  const early = e.answers.length
+  await e.letGo('d6')
+  expect(early).toBe(0)
+  expect(e.answers.at(-1)).toMatchObject({ id: 'd6', text: '全体の答え' })
+  expect(e.appended).toHaveLength(1)
+})
+
+// Value: protects=issue 323: a question that was let go is answered although the user talks on while the model is slow;
+//   fails_when=「えーと」 after a question takes the question away; seam=the model answers when the test lets it; no_claim=how slow
+//   a real model is
+test('a question without its first word yet is still answered when the user says something else', async ($, on) => {
+  // Arrange: the first answer is slow, the words after it are for nobody
+  const w = await walkthrough($, on)
+  let finishFirst: (() => void) | undefined
+  w.model.reply = (e) =>
+    String(e.prompt).includes('The question: 一つ目')
+      ? new Promise((resolve) => (finishFirst = () => resolve({ text: '一つ目の答え' })))
+      : Promise.resolve({ text: '>none' })
+  await w.ask('q1', '一つ目', { isSpoken: true })
+  await w.commit('q1')
+  const receipt = w.verdicts.at(-1)
+  // Act
+  await w.ask('q2', 'えーと', { isSpoken: true })
+  await w.commit('q2')
+  finishFirst?.()
+  await w.clock.advance(100)
+  // Assert
+  expect(receipt).toEqual({ id: 'q1', state: 'received' })
+  expect(w.verdicts.at(-1)).toEqual({ id: 'q2', state: 'none' })
+  expect(w.last()).toMatchObject({ id: 'q1', state: 'done', text: '一つ目の答え' })
+})
+
+// Value: protects=issue 323: two sentences to somebody in the room, one right after the other, leave the answer alone while the
+//   model is slow; fails_when=the first, not judged yet, passes for a question when the second comes, and ends the lookup that the
+//   user waits for; seam=the model answers when the test lets it; no_claim=how often a real model is that slow
+test('several sentences for nobody here, judged late, leave the question before them alone', async ($, on) => {
+  // Arrange: a written question that is slow, then two sentences whose verdicts are slow too
+  const w = await walkthrough($, on)
+  const finish: Record<string, (text: string) => void> = {}
+  w.model.reply = (e) => {
+    const question = /The question: (.*)/.exec(String(e.prompt))?.[1] ?? ''
+    return new Promise((resolve) => (finish[question] = (text) => resolve({ text })))
+  }
+  await w.ask('q1', '一つ目')
+  for (const [id, words] of [
+    ['n1', 'もしもし'],
+    ['n2', 'いま会議中です'],
+  ] as const) {
+    await w.ask(id, words, { isSpoken: true })
+    await w.commit(id)
+  }
+  // Act
+  finish['もしもし']?.('>none')
+  finish['いま会議中です']?.('>none')
+  await w.clock.advance(100)
+  const during = [w.last()?.id, w.last()?.state]
+  finish['一つ目']?.('一つ目の答え')
+  await w.clock.advance(100)
+  // Assert
+  expect(during).toEqual(['q1', 'received'])
+  expect(w.verdicts.filter(({ state }) => state === 'none').map(({ id }) => id)).toEqual(['n1', 'n2'])
+  expect(w.last()).toMatchObject({ id: 'q1', state: 'done', text: '一つ目の答え' })
+})
+
+// Value: protects=issue 323: a HUD that ended in the middle of a sentence leaves nothing asked behind; fails_when=the Bridge looks
+//   ten times a second for the end of a question that never comes; seam=a stand-in for the engine; no_claim=how the HUD ends
+test('a spoken question that nobody lets go is given up after 20 s', async () => {
+  const e = engine()
+  e.replies.push({ pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  await e.speak('d7', 'これは何？')
+  const waits = isAnsweringSide()
+  await e.pass(20_000)
+  expect([waits, isAnsweringSide()]).toEqual([true, false])
+  expect([e.answers.length, e.appended.length]).toEqual([0, 0])
 })

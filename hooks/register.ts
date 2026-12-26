@@ -19,6 +19,7 @@ import {
   askSide,
   beginSide,
   cancelSide,
+  commitSide,
   copyMayCall,
   endCopy,
   heardBefore,
@@ -1737,6 +1738,7 @@ async function pollSideQuestions($: EngineInterface) {
   for (const { complete, parsed } of lines) {
     if (!complete || !parsed || typeof parsed.id !== 'string') continue
     if (parsed.kind === 'cancel') cancelSide(parsed.id)
+    if (parsed.kind === 'commit') commitSide($, parsed.id)
     if (parsed.kind !== 'ask' || typeof parsed.question !== 'string' || parsed.question.trim() === '') continue
     const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
     if (Date.now() - at > (wasCutOff(parsed.id) ? SIDE_CUT_OFF_AGE_MS : SIDE_QUESTION_AGE_MS)) continue
@@ -1747,6 +1749,7 @@ async function pollSideQuestions($: EngineInterface) {
       question: parsed.question,
       screen: typeof parsed.screen === 'string' ? parsed.screen : '',
       ...(parsed.isSpoken === true ? { isSpoken: true } : {}),
+      ...(typeof parsed.card === 'string' ? { card: parsed.card } : {}),
     }
     const work = mainWork(S.runningTools.at(-1), S.runningTurn !== undefined, Date.now())
     const place = {
