@@ -9,11 +9,14 @@ import { loadWriting } from './writing'
 let unseen: Range | undefined
 /** The callbacks waiting for the next frame. */
 let frames: FrameRequestCallback[]
+/** When the last frame was, in seconds after the first. */
+let drawnUntil: number
 
 /** jsdom draws nothing: these stand in for the highlights, the frames and the places of the text. */
 beforeEach(() => {
   unseen = undefined
   frames = []
+  drawnUntil = 0
   vi.useFakeTimers()
   vi.stubGlobal(
     'Highlight',
@@ -81,9 +84,16 @@ function write(html: string) {
   return { root, writing: startWriting(root) }
 }
 
-/** Draws the frame `seconds` after the first one. */
-function frameAt(seconds: number) {
+/** Draws the frame `seconds` after the first one, and nothing between it and the one before. */
+function onlyFrameAt(seconds: number) {
   for (const callback of frames.splice(0)) callback(1000 + seconds * 1000)
+  drawnUntil = seconds
+}
+
+/** Draws frames 50 ms apart up to `seconds` after the first one. */
+function frameAt(seconds: number) {
+  for (let next = drawnUntil + 0.05; next < seconds; next += 0.05) onlyFrameAt(next)
+  onlyFrameAt(seconds)
 }
 
 /** The text the reader sees: what lies before the part without colour. */
@@ -98,9 +108,9 @@ function seen(root: Element): string {
 const isHidden = (selector: string) => document.querySelector(selector)!.classList.contains('dw-later')
 
 describe('a page that is written out', () => {
-  // Value: protects=the text comes at 73 characters a second by the clock; fails_when=the pace follows the frames, or a
-  // slow frame loses characters; no_claim=what WebKit paints (jsdom has no highlights): the VM's video shows it
-  test('after half a second 36 characters are there, whether the frames were slow or quick', () => {
+  // Value: protects=the text comes at 73 characters a second by the clock; fails_when=the pace follows the number of
+  // frames; no_claim=what WebKit paints (jsdom has no highlights): the VM's video shows it
+  test('after half a second 36 characters are there', () => {
     // Arrange
     const { root } = write(`<p>${'あ'.repeat(100)}</p>`)
 
@@ -112,6 +122,17 @@ describe('a page that is written out', () => {
     // Assert
     expect(atTheStart).toBe(0)
     expect(seen(root)).toBe('あ'.repeat(36))
+  })
+
+  // Value: protects=a page that holds the drawing up for a moment is still written out; fails_when=all that was due in that
+  // time comes in one go (the film showed a heading and a line at once); no_claim=how long a page holds it up
+  test('a frame that comes a second late brings a tenth of a second of text', () => {
+    const { root } = write(`<p>${'あ'.repeat(100)}</p>`)
+
+    onlyFrameAt(0)
+    onlyFrameAt(1)
+
+    expect(seen(root)).toHaveLength(7)
   })
 
   // Value: protects=an emoji of several code points and a が of two come whole; fails_when=the writing counts code units, so

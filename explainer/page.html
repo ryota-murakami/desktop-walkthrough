@@ -1473,16 +1473,21 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   })(root);
 
   let isWriting = stops.length > 0;
-  let began;
+  /** Seconds written so far, and when the last frame was. */
+  let written = 0;
+  let last;
+  /** The most one frame adds: the first look at a page can hold the drawing up, and the text must not come in one go then. */
+  const LONGEST_STEP = 0.1;
   let passed = 0;
   let opened = 0;
   const ENDS = ['pointerdown', 'keydown', 'wheel', 'scroll'];
 
   // WebKit does not draw a text again when a highlight leaves it: the last letters of a line stayed unseen for good (seen
-  // on video, macOS 26). A colour that shows nowhere, for a stroke of no width, makes it draw the letters under it
+  // on video, macOS 26). Another colour for their stroke makes it draw them; both colours are clear, as WebKit draws even a
+  // stroke of no width
   const REDRAW = '-webkit-text-stroke-color';
   let isOdd = false;
-  const redraw = element => element.style.setProperty(REDRAW, isOdd ? 'rgb(0, 0, 1)' : 'rgb(0, 0, 2)');
+  const redraw = element => element.style.setProperty(REDRAW, isOdd ? 'rgba(0, 0, 1, 0)' : 'rgba(0, 0, 2, 0)');
   /** The elements that carry that colour. */
   const redrawn = new Set();
 
@@ -1511,9 +1516,10 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
 
   function step(time) {
     if (!isWriting) return;
-    began ??= time;
-    // By the clock, never by the frame: a slow frame brings more characters at once
-    const now = (time - began) / 1000;
+    // By the clock, not by the frame: a slow frame brings more characters at once
+    written += Math.min(LONGEST_STEP, (time - (last ?? time)) / 1000);
+    last = time;
+    const now = written;
     const before = passed;
     while (passed < stops.length && stops[passed].at <= now) passed++;
     if (passed === stops.length) { finish(); return; }
