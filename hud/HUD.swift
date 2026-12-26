@@ -1595,6 +1595,8 @@ extension HUD {
             screensChangedDuringMove = true
             return
         }
+        // Words beside a place that is another one now
+        annotations.clear(also: true)
         guard positioned, let screen = NSScreen.main else { return }
         if barInDefaultLayout {
             let target = defaultBarFrame(on: screen)

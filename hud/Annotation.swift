@@ -66,6 +66,8 @@ enum AnnotationLookResult: Equatable {
     /// Another window lies over it, or its window is on another Space.
     case covered
     case gone
+
+    var isInSight: Bool { if case .at = self { true } else { false } }
 }
 
 /// Where the stage finds things. The acting check puts its own in place.
@@ -159,7 +161,8 @@ private final class AnnotationPlayer {
     /// When its first character may come, on the clock.
     var due = 0.0
     var lookups: [Int: Lookup] = [:]
-    var isScrolling = false
+    /// A look at the next target is under way, and it was found out of view: it is scrolled once the words before were read.
+    var isLooking = false, needsScroll = false
     var out: [ShownAnnotation] = []
     let pointer: GuidePointerView
     let dot = AnnotationDot()
@@ -417,8 +420,10 @@ final class AnnotationStage {
         }
         listenToWheel()
         leaveOnInput()
-        for player in players where player.isEnded && player.out.isEmpty { drop(player) }
-        players.removeAll { $0.isEnded && $0.out.isEmpty }
+        // Read to its end and wiped, or gone with its last target
+        let isOver = { (player: AnnotationPlayer) in player.out.isEmpty && (player.isEnded || player.receipt.state == "done") }
+        players.filter(isOver).forEach(drop)
+        players.removeAll(where: isOver)
         if players.isEmpty { panel.orderOut(nil); listenToWheel() }
     }
 
@@ -506,33 +511,42 @@ final class AnnotationStage {
                 }
             }
         case .block(let page, let block):
-            showBlock(page, block, false) { result in
-                if result == .gone { found(.missing(.notFound, near: [])) } else { found(.found(.page(page, block: block), nil)) }
-            }
+            // Whether it is there shows when its page is: that may be another one than the page the reader sees now
+            found(.found(.page(page, block: block), nil))
         }
     }
 
-    /// Start the pointer and the dot so that they land when the next words are due.
+    /// Look where the next target is now, shortly before its words are due, and scroll it into view once the words before
+    /// were read: the page they stand on moves too.
     private func begin(_ player: AnnotationPlayer, _ hold: AnnotationHold, _ target: CGRect?, _ now: TimeInterval) {
-        guard !player.isScrolling else { return }
-        let part = player.script.parts[player.next]
-        // Its place may have changed while the one before was read; a page and an app are scrolled now, not before
-        let lead = AnnotationRule.birth + 0.35
+        guard !player.isLooking else { return }
+        let lead = player.needsScroll ? 0 : AnnotationRule.birth + 0.15
         guard player.clock >= player.due - lead || player.current == nil else { return }
-        let index = player.next
-        if case .app(let thing) = hold, target != nil {
-            player.isScrolling = true
-            let mayScroll = isApproved(player.demonstration), world = world
+        let part = player.script.parts[player.next], index = player.next, scrolls = player.needsScroll
+        let take: (AnnotationHold, AnnotationLookResult) -> Void = { [weak self, weak player] hold, result in
+            guard let self, let player else { return }
+            player.isLooking = false
+            // A page that is not in sight is turned to, as one is scrolled
+            var isPage = false
+            if case .page = hold { isPage = true }
+            if !scrolls, result == .outOfView || (isPage && !result.isInSight) { player.needsScroll = true; self.run(); return }
+            player.needsScroll = false
+            self.start(player, index, part, hold, result)
+        }
+        switch hold {
+        case .app(let thing):
+            player.isLooking = true
+            let mayScroll = scrolls && isApproved(player.demonstration), world = world
             work.async {
                 var result = world.look(thing)
                 if result == .outOfView, mayScroll, let place = world.scroll(thing) { result = .at(place) }
-                DispatchQueue.main.async { [weak self] in self?.start(player, index, part, .app(thing), result) }
+                DispatchQueue.main.async { take(hold, result) }
             }
-        } else if case .page(let page, let block) = hold {
-            player.isScrolling = true
-            showBlock(page, block, true) { [weak self] result in self?.start(player, index, part, hold, result) }
-        } else {
-            start(player, index, part, hold, target.map { .at($0) } ?? .at(.null))
+        case .page(let page, let block):
+            player.isLooking = true
+            showBlock(page, block, scrolls) { take(hold, $0) }
+        case .place, .none:
+            start(player, index, part, hold, .at(target ?? .null))
         }
     }
 
@@ -543,7 +557,6 @@ final class AnnotationStage {
     }
 
     private func start(_ player: AnnotationPlayer, _ index: Int, _ part: AnnotationScript.Part, _ hold: AnnotationHold, _ result: AnnotationLookResult) {
-        player.isScrolling = false
         guard !player.isEnded, player.next == index, player.lookups[index] != nil else { return }
         let now = annotationClock()
         var target: CGRect?

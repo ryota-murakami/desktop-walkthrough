@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W387, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W388, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -416,6 +416,41 @@ extension ActingCheck {
             expect.equal(corners.count, 1, "corners the block had")
             expect.equal(touches, 0, "frames in which it touched its target")
             expect.equal(self.blocks.first?.written ?? "none", "この列は、税込みの合計です。割引は引いたあとの金額で、total_with_discount が計算します", "the whole text")
+            empty()
+        }
+
+        // Value: protects=words point at what an Explainer page says, also when the reader has another page before them;
+        //   fails_when=the page is not turned to, its block is said to be missing while the page is still being drawn, or the
+        //   words lie over the text they are about; seam=explainer/page.html in the real panel, files as dw explain writes them;
+        //   no_claim=the soft scroll (the VM's film)
+        report.test("W388", "words beside a block of an Explainer page turn to that page first") { expect in
+            let isVisible = settings.isOn("explain.visible")
+            settings.set("explain.visible", 1)
+            try? FileManager.default.removeItem(atPath: "\(explainDir)/pages")
+            self.publish([1, 2], writing: "一つ目の文です。\n\n二つ目の文です。\n\n三つ目の文です。")
+            defer {
+                self.publish([])
+                settings.set("explain.visible", isVisible ? 1 : 0)
+                self.hud.refresh()
+            }
+            let before = self.hud.explainer.shown
+            // Act
+            self.annotate("page", "@p1.b2\nここが要点です\n@p7.b1\nないページ")
+            reach(within: 20) { pass(0.05); return self.receipt("page")["state"] as? String == "done" }
+            let shown = self.blocks.first, block = shown?.block ?? .zero, words = shown?.written
+            var text: [Double] = []
+            self.hud.explainer.webView.evaluateJavaScript("dwBlocks.at(2).rect") { value, _ in text = value as? [Double] ?? [-1] }
+            reach(within: 5) { !text.isEmpty }
+            let height = NSScreen.main?.frame.maxY ?? 0
+            let place = text.count == 4 ? self.hud.explainer.webView.screenRect(ofPage: NSRect(x: text[0], y: text[1], width: text[2], height: text[3])) ?? .zero : .zero
+            let target = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
+            // Assert
+            expect.equal([before, self.hud.explainer.shown], [2, 1], "the page in sight before and after")
+            expect.equal(words ?? "none", "ここが要点です", "the words")
+            expect.isTrue(!block.isEmpty && target.width > 0 && !block.intersects(target.insetBy(dx: -5, dy: -5)) && abs(block.midY - target.midY) < 90,
+                          found: "\(block) for \(target)", expected: "beside the second text")
+            let missing = (self.receipt("page")["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "")" }
+            expect.equal(missing, ["@p7.b1 notFound"], "what is missing")
             empty()
         }
 

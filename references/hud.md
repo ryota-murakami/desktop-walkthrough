@@ -41,11 +41,11 @@ EOF
 | --- | --- |
 | `@"Split Editor Right"` | an element by its accessibility name (title, description or help; for text the text), in the window of `--in`, else the frontmost one. The first one in view; `@"Close"[2]` the second |
 | `@210,350,84,26` | a rectangle in screen points from the top left |
-| `@p2.b3` | block 3 of Explainer page 2: its paragraphs, lists, code, tables, quotes and diagrams counted from 1, headings not. The HUD turns to the page and scrolls there |
+| `@p2.b3` | block 3 of Explainer page 2: its paragraphs, lists, code, tables, quotes and diagrams counted from 1, headings not. The HUD turns to the page, opens the Explainer when it is closed, and scrolls there |
 | `@x1190,505` | a pixel of the picture of `$DW shot`, given with `--shot <png>` in place of `--in` |
 
 - 1 to 12 Annotations, 1 to 4 lines each, 28 full-width characters a line. Words before the first target line stand without a place.
-- It takes no focus and needs no approval. Outside a Demonstration no other app is scrolled: a target out of view is named and left out. Inside one the HUD scrolls it to the middle.
+- It takes no focus and needs no approval. Outside a Demonstration no other app is scrolled: a target out of view is named and left out. Inside one the HUD scrolls it to the middle; in a browser the pointer goes there for a quarter of a second and comes back.
 - It ends when the last words were read: `0`, or `1` with each target it could not show, the reason and names like it. Correct those and call it again with them alone. `--no-wait` comes back once the first one is there.
 - At most three stand at a time. Each goes along with its target, hides while another window covers it, and leaves with it. `$DW annotate --clear`, `$DW step`, `$DW act`, Stop and hiding the HUD take them away.
 - Settings → 解説パネル: `注釈の文字サイズ`, `注釈を黒地にする`.
