@@ -1187,9 +1187,9 @@ const ACT_SCREENS: ReadonlySet<string> = new Set(['--left --right', '--full', '-
 /** The Explainer beside the window, with its share of the screen or without (`explainer:25`): only `--right` takes it. */
 const EXPLAINER_SIDE = /^explainer(?::[1-9][0-9])?$/
 
-/** Whether the shell puts a part of the word in at run time (`"$id"`, a substitution): its value cannot be read here. */
+/** Whether a part of the word comes at run time (`"$id"`, a substitution, the `{}` of `xargs -I {}`): it cannot be read here. */
 function isMadeAtRunTime(word: string): boolean {
-  return word.includes('$')
+  return word.includes('$') || word.includes('{}')
 }
 
 /**

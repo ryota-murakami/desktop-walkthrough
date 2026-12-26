@@ -195,6 +195,7 @@ test('a command that acts on another app is held for the rules, and one that beg
     '$DW act "Show the orders" --full w-42',
     // Issue 300: its window may be one, so the rules come first
     '$DW act "Show the orders" --full "$window"',
+    'echo w-42 | xargs -I {} "$DW" act "Show the orders" --full {}',
   ]
   const notActing = [
     '$DW act "Close the window" --as-is "it only closes"',
