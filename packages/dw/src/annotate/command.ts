@@ -237,6 +237,8 @@ function missingLine(dw: Dw, { line, why, near }: MissingTarget): string {
         : 'out of view, and it could not be scrolled there',
     )
     .with('noPlace', () => 'no free place for its words beside it')
+    .with('covered', () => 'another window or a surface of the HUD lies over it')
+    .with('gone', () => 'it left the screen before its words were written')
     .otherwise(() => why)
   const names = near.length === 0 ? '' : `. Names like it: ${near.map((name) => `@"${name}"`).join(', ')}`
   return `${line === '' ? 'words without a target' : line}: ${reason}${names}`

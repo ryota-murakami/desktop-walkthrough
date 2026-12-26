@@ -198,14 +198,14 @@ enum ScreenTargets {
 
     struct Missing: Error { let miss: ScreenTargetMiss, near: [String] }
 
-    /// What lies at a place: the element at its middle, and the place in it.
-    static func at(_ place: CGRect) -> ScreenTarget? {
-        guard let window = windows().first(where: { $0.frame.contains(CGPoint(x: place.midX, y: place.midY)) }) else { return nil }
+    /// What lies at a place: the element at the point that is meant, and the place in it.
+    static func at(_ place: CGRect, point: CGPoint) -> ScreenTarget? {
+        guard let window = windows().first(where: { $0.frame.contains(point) }) else { return nil }
         let app = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         func hit() -> Seen? {
             var element: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(place.midX), Float(place.midY), &element) == .success else { return nil }
+            guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success else { return nil }
             return element.flatMap(look)
         }
         var seen = hit()
@@ -233,36 +233,45 @@ enum ScreenTargets {
     /// Where a target is now.
     ///
     /// Called ten times a second for each Annotation that is out, off the main thread: an app can take its time to answer.
-    static func look(at target: ScreenTarget) -> AnnotationLookResult {
+    ///
+    /// @returns Also the page it is on, as far as that is in view: it moves with its window.
+    static func look(at target: ScreenTarget) -> (result: AnnotationLookResult, page: CGRect?) {
         let windows = windows()
         guard let position = windows.firstIndex(where: { $0.number == target.window }) else {
             // On another Space it comes back; closed or in the Dock it is gone
             let isThere = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(target.window)) as? [[String: Any]])?.isEmpty == false
             let window = target.element.flatMap { axValue($0, kAXWindowAttribute) }
             let isMinimized = window.map { CFGetTypeID($0) == AXUIElementGetTypeID() && axValue($0 as! AXUIElement, kAXMinimizedAttribute) as? Bool == true } ?? false
-            return isThere && !isMinimized ? .covered : .gone
+            return (isThere && !isMinimized ? .covered : .gone, nil)
         }
         let window = windows[position]
         let place: CGRect
+        var page: CGRect?
         if let element = target.element {
-            guard let seen = look(element), seen.role == target.role, target.name.isEmpty || seen.names.contains(target.name), let frame = seen.frame else { return .gone }
+            guard let seen = look(element), seen.role == target.role, target.name.isEmpty || seen.names.contains(target.name), let frame = seen.frame else { return (.gone, nil) }
             place = target.part.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame
             // A browser cuts a place at the edge of its page: half of it is left, or a strip of a point
-            guard isInView(element, place, window.frame), target.part != nil || frame.height >= target.frame.height / 2 else { return .outOfView }
+            let scroller = scroller(of: element)
+            page = scroller.flatMap { $0.isPage ? $0.view : nil }
+            guard isInView(place, scroller?.view, window.frame), target.part != nil || frame.height >= target.frame.height / 2 else { return (.outOfView, page) }
         } else {
             // Nothing named: the same window with the same title
-            guard window.title == target.title, let part = target.part else { return .gone }
+            guard window.title == target.title, let part = target.part else { return (.gone, nil) }
             place = part.offsetBy(dx: window.frame.minX, dy: window.frame.minY)
         }
         let rest = AnnotationRule.rest(on: place)
-        return windows[..<position].contains { $0.frame.contains(rest) } ? .covered : .at(place)
+        return (windows[..<position].contains { $0.frame.contains(rest) } ? .covered : .at(place), page)
     }
 
     /// Whether a place, or enough of it, lies in its window and in the scroll area around it.
     private static func isInView(_ element: AXUIElement, _ place: CGRect, _ window: CGRect) -> Bool {
+        isInView(place, scroller(of: element)?.view, window)
+    }
+
+    private static func isInView(_ place: CGRect, _ view: CGRect?, _ window: CGRect) -> Bool {
         guard !place.isNull, place.width >= 2, place.height >= 2 else { return false }
         // Of a target higher or wider than its view the part in view counts
-        let shown = scroller(of: element).map { place.intersection($0.view) } ?? place, inWindow = shown.intersection(window)
+        let shown = view.map { place.intersection($0) } ?? place, inWindow = shown.intersection(window)
         return !inWindow.isNull && inWindow.width >= min(place.width, 8) && inWindow.height >= min(place.height, 8)
             && (place.height > window.height / 2 || inWindow.height >= place.height / 2)
     }

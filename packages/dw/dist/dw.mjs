@@ -8095,7 +8095,7 @@ function statusOf(dw, receipt, waits) {
 	return 1;
 }
 function missingLine(dw, { line, why, near }) {
-	const reason = M(why).with("notFound", () => "not found").with("outOfView", () => dw.call.demonstration === "" ? "out of view, and outside a demonstration no other app is scrolled" : "out of view, and it could not be scrolled there").with("noPlace", () => "no free place for its words beside it").otherwise(() => why);
+	const reason = M(why).with("notFound", () => "not found").with("outOfView", () => dw.call.demonstration === "" ? "out of view, and outside a demonstration no other app is scrolled" : "out of view, and it could not be scrolled there").with("noPlace", () => "no free place for its words beside it").with("covered", () => "another window or a surface of the HUD lies over it").with("gone", () => "it left the screen before its words were written").otherwise(() => why);
 	const names = near.length === 0 ? "" : `. Names like it: ${near.map((name) => `@"${name}"`).join(", ")}`;
 	return `${line === "" ? "words without a target" : line}: ${reason}${names}`;
 }

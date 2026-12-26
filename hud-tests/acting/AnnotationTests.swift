@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W389, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W393, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -14,8 +14,10 @@ private final class MadeUpApps {
     var around: [CGRect] = []
     /// A browser's scroll: where the thing will stand is known at once, and said only when this is signalled.
     var browserSays: DispatchSemaphore?
-    var clicks: UInt32 = 0
+    var keys: UInt32 = 0, clicks: UInt32 = 0
     var front: pid_t = 1
+    /// The HUD's own window that lies over every place.
+    var own: NSWindow?
 
     func put(_ name: String, _ result: AnnotationLookResult) { lock.withLock { things[name] = result } }
     var scrolls: [String] { lock.withLock { scrolled } }
@@ -29,8 +31,9 @@ private final class MadeUpApps {
             let frame = if case .at(let place) = result { place } else { CGRect(x: 300, y: 300, width: 80, height: 24) }
             return .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: frame, page: self.page, around: self.around))
         }
-        world.at = { _ in nil }
-        world.look = { target in self.lock.withLock { self.things[target.name] ?? .gone } }
+        world.at = { _, _ in nil }
+        world.look = { target in (self.lock.withLock { self.things[target.name] ?? .gone }, self.page) }
+        world.own = { _ in self.own }
         world.scroll = { target, planned in
             let place = CGRect(x: 300, y: 400, width: 80, height: 24)
             if let browserSays = self.browserSays {
@@ -44,7 +47,7 @@ private final class MadeUpApps {
             }
         }
         world.mouse = { CGPoint(x: 40, y: 700) }
-        world.input = { (self.clicks, self.front) }
+        world.input = { (self.keys, self.clicks, self.front) }
         return world
     }
 }
@@ -126,6 +129,7 @@ extension ActingCheck {
             expect.equal(early ?? "none", "writing", "the receipt while it is read")
             expect.equal(self.receipt("one")["state"] as? String ?? "none", "done", "the receipt after its reading time")
             expect.equal(self.blocks.count, 1, "it stays after that")
+            expect.isTrue(self.stage.panel.isVisible && self.stage.panel.isOnActiveSpace && self.stage.panel.alphaValue == 1, found: "no panel", expected: "the stage's panel on the screen")
             expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "the app in front")
             expect.isTrue(NSApp.keyWindow === key && !self.stage.panel.isKeyWindow, found: "a new key window", expected: "the one before")
             empty()
@@ -169,6 +173,26 @@ extension ActingCheck {
             expect.equal(outside, 0, "frames with a letter outside the block")
             expect.equal(self.blocks.first?.written.count ?? 0, 39, "characters at the end")
             empty()
+        }
+
+        // Value: protects=something is drawn when nobody but the display asks for it; fails_when=the stage waits for a step the check
+        //   gives it, or stops before the last character; seam=the display's own refresh and the real clock;
+        //   no_claim=how smooth it is (the VM's film)
+        report.test("W390", "the display's refresh writes an Annotation out by itself, and rests when it is done") { expect in
+            annotationClock = { ProcessInfo.processInfo.systemUptime }
+            defer { annotationClock = { now } }
+            // Act
+            self.annotate("alone", "@300,400,84,26\nこの列で並べ替えます")
+            var places: Set<Int> = []
+            reach(within: 5) {
+                places.insert(self.blocks.first?.written.count ?? 0)
+                return self.blocks.first?.written == "この列で並べ替えます"
+            }
+            // Assert
+            expect.equal(self.blocks.first?.written ?? "none", "この列で並べ替えます", "the words")
+            expect.isTrue(places.count > 2, found: "\(places.sorted())", expected: "character by character")
+            self.stage.clear(also: true)
+            expect.equal(reach(within: 3) { !self.stage.panel.isVisible }, true, "the panel is gone after the wipe")
         }
 
         // Value: protects=several places in one call are shown one after the other, each long enough to read;
@@ -255,6 +279,76 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=the explanation goes on when the user scrolls the thing it speaks of away, and the agent hears what was
+        //   not read; fails_when=the script stands still for ever while an earlier Annotation is out (it did), or dw is told
+        //   that all was shown; seam=made-up places
+        report.test("W391", "a target that leaves while its words are written makes room for the next, and is said to be missing") { expect in
+            apps.put("Row", .at(button.offsetBy(dx: 0, dy: 120)))
+            self.annotate("leaves", "@300,150,84,26\n一つ目の場所です\n@\"Row\"\nこの行は、途中で画面の外へ行きます\n@300,600,84,26\n三つ目の場所です")
+            var hasBegun = false
+            for _ in 0..<300 where !hasBegun { pass(1.0 / 60); hasBegun = self.blocks.contains { $0.written.hasPrefix("この行は") } }
+            // Act
+            apps.put("Row", .outOfView)
+            pass(5)
+            // Assert
+            expect.isTrue(hasBegun, found: "nothing", expected: "the second one to begin")
+            expect.equal(self.blocks.map(\.written), ["一つ目の場所です", "三つ目の場所です"], "what is out at the end")
+            let receipt = self.receipt("leaves"), missing = (receipt["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "")" }
+            expect.equal(receipt["state"] as? String ?? "none", "done", "the receipt")
+            expect.equal(missing, ["@\"Row\" gone"], "what is missing")
+            expect.equal(receipt["written"] as? Int ?? -1, 2, "written")
+            // Act: covered from the first moment on, so nobody saw it
+            apps.put("Save", .at(button))
+            self.annotate("unseen", "@\"Save\"\n保存はここです")
+            pass(0.1)
+            apps.put("Save", .covered)
+            pass(3)
+            expect.equal((self.receipt("unseen")["missing"] as? [[String: Any]])?.first?["why"] as? String ?? "none", "covered", "why words nobody saw are missing")
+            empty()
+        }
+
+        // Value: protects=the pointer never points at the Mirror or a card while the words speak of an app behind it;
+        //   fails_when=what lies under the HUD's own window counts as in view; seam=a made-up window over the target
+        report.test("W392", "a target under a window of the HUD hides its Annotation, or is said to be covered") { expect in
+            apps.put("Save", .at(button))
+            self.annotate("under", "@\"Save\"\n保存はここです")
+            pass(1)
+            // Act
+            apps.own = self.hud.mirror
+            pass(0.2)
+            let hidden = self.blocks.count
+            apps.own = nil
+            pass(0.2)
+            let back = self.blocks.count
+            empty()
+            apps.own = self.hud.mirror
+            self.annotate("never", "@\"Save\"\n保存はここです")
+            pass(1)
+            apps.own = nil
+            // Assert
+            expect.equal([hidden, back], [0, 1], "Annotations under the Mirror and after it")
+            expect.equal((self.receipt("never")["missing"] as? [[String: Any]])?.first?["why"] as? String ?? "none", "covered", "why it was not shown")
+            empty()
+        }
+
+        // Value: protects=words on a web page stay when the browser's window is moved; fails_when=the page is taken to be where
+        //   it was, so that the target counts as scrolled out; seam=made-up places
+        report.test("W393", "an Annotation on a web page goes along when the browser's window moves") { expect in
+            apps.page = CGRect(x: 100, y: 100, width: 800, height: 420)
+            defer { apps.page = nil }
+            apps.put("Total", .at(button.offsetBy(dx: 0, dy: 80)))
+            self.annotate("window", "@\"Total\"\n合計はここです")
+            pass(1)
+            // Act
+            apps.page = CGRect(x: 100, y: 240, width: 800, height: 420)
+            apps.put("Total", .at(button.offsetBy(dx: 0, dy: 220)))
+            pass(0.5)
+            // Assert
+            expect.isTrue(abs((self.arrow?.point.y ?? 0) - 643) < 1, found: "\(String(describing: self.arrow?.point))", expected: "643: 140 pt further down")
+            expect.equal(self.blocks.count, 1, "Annotations after the move")
+            empty()
+        }
+
         // Value: protects=another window or Space hides the words with what they are about, and they come back with it;
         //   fails_when=they float over another app, or wait for ever; seam=made-up places; no_claim=a real change of Space
         report.test("W378", "a covered target hides its Annotation, which is back when the target is, for a minute") { expect in
@@ -269,6 +363,13 @@ extension ActingCheck {
             apps.put("Save", .at(button.offsetBy(dx: 30, dy: 0)))
             pass(0.2)
             let back = self.blocks.first?.block ?? .zero, tip = self.arrow?.point ?? .zero
+            // Act: covered again, and back at the right edge, where its words would not fit on the same side
+            apps.put("Save", .covered)
+            pass(0.2)
+            let area = self.stage.area(), edge = CGRect(x: area.maxX - 90, y: 400, width: 84, height: 26)
+            apps.put("Save", .at(edge))
+            pass(0.6)
+            let atEdge = self.blocks.first?.block ?? .zero
             apps.put("Save", .covered)
             pass(0.2)
             now += 61
@@ -279,6 +380,7 @@ extension ActingCheck {
             expect.equal(hidden, 0, "Annotations over the other window")
             expect.isTrue(arrow, found: "an arrow", expected: "none")
             expect.isTrue(!back.isEmpty && abs(tip.x - 372) < 1, found: "\(back), \(tip)", expected: "back, 30 pt to the right")
+            expect.isTrue(!atEdge.isEmpty && area.contains(atEdge) && !atEdge.intersects(edge), found: "\(atEdge)", expected: "whole on the display, beside \(edge)")
             expect.equal(self.blocks.count, 0, "Annotations when the target comes back after more than a minute")
             empty()
         }
@@ -302,7 +404,7 @@ extension ActingCheck {
             expect.equal(ended("hidden") { self.hud.toggleHidden() }, "ended hidden 0", "hiding the HUD")
             self.hud.toggleHidden()
             expect.equal(ended("newer") { self.annotate("after", "@300,600,84,26\n次") }, "ended replaced 1", "a newer script, whose own one is out")
-            expect.equal(ended("gone") { self.annotate("clear", "") }, "ended replaced 0", "dw annotate --clear")
+            expect.equal(ended("gone") { self.annotate("clear", "") }, "ended cancelled 0", "dw annotate --clear")
             expect.equal(self.receipt("clear")["state"] as? String ?? "none", "done", "the receipt of --clear")
             expect.equal(ended("cancel") { try? "".write(toFile: "\(annotateDir)/cancel.cancel", atomically: true, encoding: .utf8) }, "ended cancelled 1", "a message came: what is written stays")
             empty()
@@ -355,17 +457,21 @@ extension ActingCheck {
             Session.act(turnId: "scroll")
             self.hud.refresh()
             // Act
-            let asked = now
-            self.annotate("soon", "@\"Total\"\n合計はここ", demonstration: try? String(contentsOfFile: demonstrationPath, encoding: .utf8))
-            var first: Double?
-            pass(0.8) { if first == nil, self.blocks.first?.written.isEmpty == false { first = now - asked } }
+            self.annotate("soon", "@300,150,84,26\n一つ目の場所です\n@\"Total\"\n合計はここ", demonstration: try? String(contentsOfFile: demonstrationPath, encoding: .utf8))
+            var first: Double?, second: Double?
+            pass(2.4) {
+                if first == nil, self.blocks.first?.written.isEmpty == false { first = now }
+                if second == nil, self.blocks.contains(where: { $0.written.hasPrefix("合") }) { second = now }
+            }
+            // 8 characters are read in 0.8 s + 8 / 10
+            let wait = (second ?? 99) - (first ?? 0) - 1.6
             let during = self.blocks.map(\.written)
             browser.signal()
             pass(1)
             // Assert
-            expect.isTrue((first ?? 9) <= 0.4, found: "\(first ?? 9) s", expected: "0.4 s at most to the first character")
-            expect.equal(during, ["合計はここ"], "while the browser still says the old place")
-            expect.equal(self.blocks.map(\.written), ["合計はここ"], "once it says the new one")
+            expect.isTrue(wait <= 0.4, found: "\(wait) s", expected: "0.4 s at most from the end of the reading time to the first character")
+            expect.equal(during, ["一つ目の場所です", "合計はここ"], "while the browser still says the old place")
+            expect.equal(self.blocks.map(\.written), ["一つ目の場所です", "合計はここ"], "once it says the new one")
             Session.endAct()
             Session.busy(false)
             self.hud.refresh()
@@ -470,12 +576,12 @@ extension ActingCheck {
             }
             let before = self.hud.explainer.shown
             // Act
-            self.annotate("page", "@p1.b2\nここが要点です\n@p7.b1\nないページ")
+            self.annotate("page", "@p1.b1\nここが要点です\n@p7.b1\nないページ")
             reach(within: 20) { pass(0.05); return self.receipt("page")["state"] as? String == "done" }
             let shown = self.blocks.first, block = shown?.block ?? .zero, words = shown?.written
             var text: [Double] = []
             let page = views(PageSheet.self, in: self.hud.explainer.panel.contentView).last { $0.page == 1 }?.webView
-            page?.evaluateJavaScript("dwBlocks.at(2).rect") { value, _ in text = value as? [Double] ?? [-1] }
+            page?.evaluateJavaScript("dwBlocks.at(1).rect") { value, _ in text = value as? [Double] ?? [-1] }
             reach(within: 5) { !text.isEmpty }
             let height = NSScreen.main?.frame.maxY ?? 0
             let place = text.count == 4 ? page?.screenRect(ofPage: NSRect(x: text[0], y: text[1], width: text[2], height: text[3])) ?? .zero : .zero
@@ -486,7 +592,7 @@ extension ActingCheck {
             expect.equal([before, self.hud.explainer.shown], [2, 1], "the page in sight before and after")
             expect.equal(words ?? "none", "ここが要点です", "the words")
             expect.isTrue(!block.isEmpty && target.width > 0 && !block.intersects(target.insetBy(dx: -5, dy: -5)) && abs(block.midY - target.midY) < 90,
-                          found: "\(block) for \(target)", expected: "beside the second text")
+                          found: "\(block) for \(target)", expected: "beside its text")
             empty()
         }
 
@@ -522,12 +628,30 @@ extension ActingCheck {
             pass(0.3)
             let other = self.blocks.count
             apps.front = 77
+            apps.own = self.hud.panel
             apps.clicks += 1
+            pass(0.3)
+            let onHUD = self.blocks.count
+            apps.own = nil
+            apps.clicks += 1
+            pass(0.5)
+            let after = self.blocks.count
+            // Act: a script that a message ended, with its first words out
+            self.annotate("ended", "@\"Save\"\n保存はここです\n@300,600,84,26\n次の場所です")
+            pass(0.8)
+            try? "".write(toFile: "\(annotateDir)/ended.cancel", atomically: true, encoding: .utf8)
+            self.hud.updateAnnotations()
+            pass(3)
+            let kept = self.blocks.map(\.written)
+            apps.keys += 1
             pass(0.5)
             // Assert
             expect.equal(unread, 1, "after a click while it was read")
             expect.equal(other, 1, "after a click in another app")
-            expect.equal(self.blocks.count, 0, "after a click in its app")
+            expect.equal(onHUD, 1, "after a click on the Status bar")
+            expect.equal(after, 0, "after a click in its app")
+            expect.equal(kept, ["保存はここです"], "what an ended script leaves")
+            expect.equal(self.blocks.count, 0, "after a key in its app")
             empty()
         }
     }

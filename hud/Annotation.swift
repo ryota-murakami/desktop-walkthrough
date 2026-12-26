@@ -52,8 +52,8 @@ enum AnnotationHold {
     case app(ScreenTarget)
     /// A block of an Explainer page.
     case page(Int, block: Int)
-    /// A place on the display that nobody could name yet.
-    case place(CGRect)
+    /// A place on the display that nobody could name yet, and the point that is meant.
+    case place(CGRect, at: CGPoint)
     /// Words without a place.
     case none
 }
@@ -73,16 +73,22 @@ enum AnnotationLookResult: Equatable {
 /// Where the stage finds things. The acting check puts its own in place.
 struct AnnotationWorld {
     var find: (String, Int, Int?) -> Result<ScreenTarget, ScreenTargets.Missing> = { ScreenTargets.find($0, nth: $1, in: $2) }
-    var at: (CGRect) -> ScreenTarget? = { ScreenTargets.at($0) }
-    var look: (ScreenTarget) -> AnnotationLookResult = { ScreenTargets.look(at: $0) }
+    var at: (CGRect, CGPoint) -> ScreenTarget? = { ScreenTargets.at($0, point: $1) }
+    /// Where a thing is, and the page it is on as far as that is in view.
+    var look: (ScreenTarget) -> (result: AnnotationLookResult, page: CGRect?) = { ScreenTargets.look(at: $0) }
     /// Brings a thing into view. Its second argument hears before the scroll where the thing will stand, when that is known.
     var scroll: (ScreenTarget, @escaping (CGRect) -> Void) -> CGRect? = { ScreenTargets.scrollIntoView($0, planned: $1) }
     /// The user's pointer.
     var mouse: () -> CGPoint = { CGEvent(source: nil)?.location ?? .zero }
-    /// How often the user clicked or typed, and the app in front.
-    var input: () -> (count: UInt32, pid: pid_t) = {
-        let count = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown].reduce(UInt32(0)) { $0 &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: $1) }
-        return (count, NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
+    /// The window of the HUD that takes a click at a point; nil where an app or the desktop does. Asked on the main thread.
+    var own: (CGPoint) -> NSWindow? = { point in
+        guard let height = NSScreen.main?.frame.maxY else { return nil }
+        return NSApp.window(withWindowNumber: NSWindow.windowNumber(at: NSPoint(x: point.x, y: height - point.y), belowWindowWithWindowNumber: 0))
+    }
+    /// How often the user typed and clicked, and the app in front.
+    var input: () -> (keys: UInt32, clicks: UInt32, front: pid_t) = {
+        func count(_ type: CGEventType) -> UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: type) }
+        return (count(.keyDown), count(.leftMouseDown) &+ count(.rightMouseDown), NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
     }
 }
 
@@ -109,6 +115,8 @@ private final class ShownAnnotation {
     var leavingSince: TimeInterval?
     var hiddenSince: TimeInterval?
     var isLooking = false
+    /// The web page the target is on, as far as it is in view. It moves with its window.
+    var page: CGRect?
     /// What a browser said last about the target's place, and when that changed ({@link AnnotationStage.scrolled}).
     var told: (place: CGRect, since: TimeInterval)?
 
@@ -116,8 +124,6 @@ private final class ShownAnnotation {
         (self.index, self.part, self.view, self.hold, self.wordsBegin) = (index, part, view, hold, wordsBegin)
     }
 
-    /// The web page the target is on, as far as it is in view.
-    var page: CGRect? { if case .app(let thing) = hold { thing.page } else { nil } }
     var total: Int { rows.reduce(0) { $0 + $1.count } }
     var counts: [Int] { AnnotationRule.written(rows, count: Int(progress + 1e-6)) }
 
@@ -187,8 +193,8 @@ private final class AnnotationPlayer {
 
     /// The one that is being written or read.
     var current: ShownAnnotation? { out.last { $0.leavingSince == nil } }
-    /// Every word of it was read: the other source may go on.
-    var isRead: Bool { isWhole && next >= script.parts.count && clock >= due }
+    /// Every word that comes was read: the other source may go on, and a click takes the words away.
+    var isRead: Bool { (isEnded || isWhole && next >= script.parts.count) && clock >= due }
 }
 
 /// Shows Annotations and the Guide pointer on a panel of their own.
@@ -207,6 +213,8 @@ final class AnnotationStage {
     var surfaces: () -> [CGRect] = { [] }
     /// The Explainer while it is in sight: words beside a thing in an app leave it free where they can.
     var page: () -> CGRect? = { nil }
+    /// Whether a window of the HUD is the Explainer's.
+    var isPage: (NSWindow) -> Bool = { _ in false }
     /// Scrolls a block of a page into view and says where it is then.
     var showBlock: (_ page: Int, _ block: Int, _ scrolls: Bool, _ then: @escaping (AnnotationLookResult) -> Void) -> Void = { _, _, _, then in then(.gone) }
     /// How long a scroll takes and a browser needs after it to say where things are: a target on its way is not looked at.
@@ -218,11 +226,14 @@ final class AnnotationStage {
     private var link: CADisplayLink?
     private var last: TimeInterval?
     private var folderStamp: Date?
-    private var inputCount: UInt32?
+    private var inputBefore: (keys: UInt32, clicks: UInt32)?
     /// How far the user scrolled in the last moments, and where, while an Annotation stands on a web page.
     private var wheels: [(at: TimeInterval, by: CGPoint, place: CGPoint)] = []
     private var wheelMonitor: Any?
+    /// Finding and scrolling take up to some seconds. What is out is looked at beside them, or it would stay over a window
+    /// that came in front.
     private let work = DispatchQueue(label: "annotation.targets", qos: .userInteractive)
+    private let looks = DispatchQueue(label: "annotation.looks", qos: .userInteractive)
 
     private final class StageView: NSView {
         override var isFlipped: Bool { true }
@@ -268,7 +279,8 @@ final class AnnotationStage {
             folderStamp = stamp
             takeRequests(refusing: isStopped ? "stop" : isHidden ? "hidden" : nil)
         }
-        if link == nil { step(annotationClock()) }
+        // The display's refresh does not come to a panel on another Space
+        if link == nil || annotationClock() - (last ?? 0) > 0.1 { step(annotationClock()) }
     }
 
     private func takeRequests(refusing why: String?) {
@@ -276,6 +288,8 @@ final class AnnotationStage {
         for name in names where name.hasSuffix(".json") {
             let path = "\(annotateDir)/\(name)"
             defer { try? FileManager.default.removeItem(atPath: path) }
+            // A caller that did not wait, or was ended, reads no receipt
+            dropOldReceipts()
             guard let data = FileManager.default.contents(atPath: path), let request = try? JSONDecoder().decode(AnnotateRequest.self, from: data), request.v == 1 else { continue }
             if let why {
                 write(AnnotateReceipt(id: request.id, state: "ended", why: why))
@@ -288,15 +302,20 @@ final class AnnotationStage {
             // What is written stays: only the rest does not come
             for player in players where player.receipt.id == String(name.dropLast(7)) { end(player, why: "cancelled") }
         }
-        // Its own removals are no news
-        folderStamp = mtime(annotateDir)
+    }
+
+    private func dropOldReceipts() {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: annotateShownDir)) ?? [] {
+            let path = "\(annotateShownDir)/\(name)"
+            if let written = mtime(path), written.timeIntervalSinceNow < -120 { try? FileManager.default.removeItem(atPath: path) }
+        }
     }
 
     /// Begin a script of `dw annotate`. A script without words takes away what is out.
     func play(_ request: AnnotateRequest) {
-        for player in players where player.source == .script { end(player, why: "replaced"); leave(player) }
-        // A Side answer that was read goes with the script's first Annotation; one that is not stays
         let script = AnnotationScript.parse(request.text, isWhole: true)
+        for player in players where player.source == .script { end(player, why: script.parts.isEmpty ? "cancelled" : "replaced"); leave(player) }
+        // A Side answer that was read goes with the script's first Annotation; one that is not stays
         guard !script.parts.isEmpty else {
             for player in players where player.isRead { leave(player) }
             write(AnnotateReceipt(id: request.id, state: "done"))
@@ -344,6 +363,7 @@ final class AnnotationStage {
     private func end(_ player: AnnotationPlayer, why: String) {
         guard !player.isEnded else { return }
         player.isEnded = true
+        player.waitingDot = nil
         guard player.receipt.state != "done" else { return }
         player.receipt.state = "ended"
         player.receipt.why = why
@@ -401,7 +421,8 @@ final class AnnotationStage {
         last = now
         guard !players.isEmpty else {
             if panel.isVisible { panel.orderOut(nil) }
-            inputCount = nil
+            inputBefore = nil
+            listenToWheel()
             return
         }
         // It goes along to the Space in sight: whether an Annotation is seen there is decided by its target's window
@@ -444,7 +465,6 @@ final class AnnotationStage {
         let parts = player.script.parts
         guard player.next < parts.count else {
             if player.isRead, player.receipt.state != "done" {
-                player.receipt.written = player.receipt.drawn
                 player.receipt.state = "done"
                 write(player.receipt)
             }
@@ -470,12 +490,30 @@ final class AnnotationStage {
         }
     }
 
+    /// Say that the part to begin next is not shown, and go on to the one after it.
     private func miss(_ player: AnnotationPlayer, _ why: String, _ near: [String]) {
-        player.receipt.missing.append(.init(line: player.script.parts[player.next].line, why: why, near: near))
-        write(player.receipt)
+        report(player.script.parts[player.next], of: player, why, near)
         player.lookups[player.next] = nil
         player.next += 1
         player.waitingDot = nil
+    }
+
+    private func report(_ part: AnnotationScript.Part, of player: AnnotationPlayer, _ why: String, _ near: [String] = []) {
+        player.receipt.missing.append(.init(line: part.line, why: why, near: near))
+        write(player.receipt)
+    }
+
+    /// Take an Annotation away. Words that were not written yet are said to be missing, and the next ones need not wait.
+    private func leave(_ shown: ShownAnnotation, of player: AnnotationPlayer, _ now: TimeInterval) {
+        shown.leavingSince = now
+        if shown.writtenAt == nil {
+            shown.writtenAt = player.clock
+            if !player.isEnded { report(shown.part, of: player, "gone") }
+            player.due = player.clock
+        } else if player.current == nil {
+            player.due = min(player.due, player.clock)
+        }
+        run()
     }
 
     /// Look up the target of a part, off the main thread. It is looked up while the one before is read.
@@ -496,12 +534,12 @@ final class AnnotationStage {
             found(.missing(.notFound, near: []))
         case .rectangle(let place):
             // At once: what lies there is named while the pointer is on its way
-            found(.found(.place(place), place))
+            found(.found(.place(place, at: CGPoint(x: place.midX, y: place.midY)), place))
         case .pixel(let pixel):
             guard let point = player.shot?.point(pixel) else { found(.missing(.notFound, near: [])); return }
             // The pointer rests 3 pt inside the lower edge: on the pixel itself
             let place = CGRect(x: point.x - 12, y: point.y - 21, width: 24, height: 24)
-            found(.found(.place(place), place))
+            found(.found(.place(place, at: point), place))
         case .named(let name, let nth):
             let window = player.window, world = world
             work.async {
@@ -547,7 +585,7 @@ final class AnnotationStage {
             player.isLooking = true
             let mayScroll = scrolls && isApproved(player.demonstration), world = world
             work.async {
-                var result = world.look(thing)
+                var result = world.look(thing).result
                 if result == .outOfView, mayScroll, let place = world.scroll(thing, { place in DispatchQueue.main.async { setOff(place) } }) { result = .at(place) }
                 DispatchQueue.main.async { take(hold, result) }
             }
@@ -575,10 +613,13 @@ final class AnnotationStage {
         var target: CGRect?
         switch result {
         case .at(let place): target = place.isNull ? nil : place
-        case .outOfView, .covered: miss(player, "outOfView", []); return
+        case .outOfView: miss(player, "outOfView", []); return
+        case .covered: miss(player, "covered", []); return
         case .gone: miss(player, "notFound", []); return
         }
         let area = area()
+        // Words about a thing in an app say nothing about what the HUD shows over it. A rectangle may well mean the HUD
+        if case .app = hold, let target, isUnderHUD(target) { miss(player, "covered", []); return }
         if let target, !area.intersects(target) { miss(player, "outOfView", []); return }
         // Words without a place stand at the dot, or in the lower third
         let anchor = target ?? player.dotAt.map { CGRect(x: $0.x - 8, y: $0.y - 8, width: 16, height: 16) }
@@ -600,6 +641,7 @@ final class AnnotationStage {
         let flight = from.map { AnnotationRule.flightTime(hypot(dotEnd.x - $0.x, dotEnd.y - $0.y)) } ?? AnnotationRule.birth
         let begins = max(player.clock, player.due - flight)
         let shown = ShownAnnotation(index: index, part: part, view: view, hold: hold, wordsBegin: begins + flight)
+        if case .app(let thing) = hold { shown.page = thing.page }
         shown.targetFrom = target
         shown.targetTo = target
         shown.lookedAt = now + pause
@@ -623,20 +665,27 @@ final class AnnotationStage {
         player.next += 1
         player.due = .infinity
         player.receipt.drawn += 1
-        player.receipt.written = player.receipt.drawn - 1
         write(player.receipt)
         name(shown)
     }
 
     /// Find out what lies at a rectangle or a pixel, so that the Annotation goes when that does.
     private func name(_ shown: ShownAnnotation) {
-        guard case .place(let place) = shown.hold else { return }
+        // On a surface of the HUD it stays until something takes it away: accessibility would name the app behind it
+        guard case .place(let place, let point) = shown.hold, world.own(point) == nil else { return }
         let world = world
-        work.async {
-            guard let thing = world.at(place) else { return }
-            DispatchQueue.main.async { if case .place = shown.hold { shown.hold = .app(thing) } }
+        looks.async {
+            guard let thing = world.at(place, point) else { return }
+            DispatchQueue.main.async {
+                guard case .place = shown.hold else { return }
+                shown.hold = .app(thing)
+                shown.page = thing.page
+            }
         }
     }
+
+    /// Whether a window of the HUD lies over the place where the pointer rests on a target.
+    private func isUnderHUD(_ target: CGRect) -> Bool { world.own(AnnotationRule.rest(on: target)) != nil }
 
     /// A place for words beside a target, and the width they are broken at.
     ///
@@ -681,6 +730,8 @@ final class AnnotationStage {
         shown.steppedAt = player.clock
         guard isWhole, shown.progress >= Double(shown.total) else { return }
         shown.writtenAt = player.clock
+        // Words that nobody could see were not shown
+        if shown.hiddenSince == nil { player.receipt.written += 1 } else if !player.isEnded { report(shown.part, of: player, "covered") }
         player.due = shown.wordsBegin + AnnotationRule.nextWords(after: player.script.parts[shown.index].text)
         // Words that came slowly are read from their end
         player.due = max(player.due, player.clock + 0.55)
@@ -710,13 +761,16 @@ final class AnnotationStage {
     /// Look at a target again: the Annotation goes along with it, waits out of sight, or leaves.
     private func lookAgain(_ shown: ShownAnnotation, of player: AnnotationPlayer, _ now: TimeInterval) {
         guard shown.leavingSince == nil, !shown.isLooking, now - shown.lookedAt >= Self.lookEvery else { return }
-        if let since = shown.hiddenSince, now - since > AnnotationRule.patience { shown.leavingSince = now; return }
-        let take: (AnnotationLookResult) -> Void = { [weak self, weak shown, weak player] result in
+        if let since = shown.hiddenSince, now - since > AnnotationRule.patience { leave(shown, of: player, now); return }
+        let take: (AnnotationLookResult, CGRect?) -> Void = { [weak self, weak shown, weak player] result, page in
             guard let self, let shown, let player, shown.leavingSince == nil else { return }
             shown.isLooking = false
             let now = annotationClock()
             let before = shown.target(at: now)
             shown.lookedAt = now
+            shown.page = page
+            var result = result
+            if case .app = shown.hold, case .at(let place) = result, self.isUnderHUD(place) { result = .covered }
             switch result {
             case .at(let told):
                 let place = self.place(shown, told: told, now)
@@ -725,16 +779,16 @@ final class AnnotationStage {
                     if shown.hiddenSince == nil { shown.hiddenSince = now; self.run() }
                     return
                 }
-                if shown.hiddenSince != nil { shown.hiddenSince = nil; shown.targetFrom = place } else { shown.targetFrom = before }
+                let isBack = shown.hiddenSince != nil
+                shown.hiddenSince = nil
+                shown.targetFrom = isBack ? place : before
                 shown.targetTo = place
-                if shown.targetFrom != shown.targetTo { self.keepInArea(shown, now); self.run() }
+                if isBack || shown.targetFrom != shown.targetTo { self.keepInArea(shown, now); self.run() }
             case .covered:
                 if shown.hiddenSince == nil { shown.hiddenSince = now; self.run() }
             case .outOfView, .gone:
-                shown.leavingSince = now
                 // Its words are no use without it: the next ones come
-                if player.current == nil { player.due = min(player.due, player.clock) }
-                self.run()
+                self.leave(shown, of: player, now)
             }
         }
         switch shown.hold {
@@ -742,10 +796,10 @@ final class AnnotationStage {
         case .app(let thing):
             shown.isLooking = true
             let world = world
-            work.async { let result = world.look(thing); DispatchQueue.main.async { take(result) } }
+            looks.async { let looked = world.look(thing); DispatchQueue.main.async { take(looked.result, looked.page) } }
         case .page(let page, let block):
             shown.isLooking = true
-            showBlock(page, block, false, take)
+            showBlock(page, block, false) { take($0, nil) }
         }
     }
 
@@ -812,15 +866,20 @@ final class AnnotationStage {
     /// The user went on in the app: what was read there is over.
     private func leaveOnInput() {
         // A click or a key, never a scroll: who scrolls is still reading
-        guard players.contains(where: \.isRead) else { inputCount = nil; return }
+        guard players.contains(where: \.isRead) else { inputBefore = nil; return }
         let input = world.input()
-        defer { inputCount = input.count }
-        guard let before = inputCount, before != input.count else { return }
+        defer { inputBefore = (input.keys, input.clicks) }
+        guard let before = inputBefore, before != (input.keys, input.clicks) else { return }
+        // The HUD's panels take a click without coming to the front: the app in front says nothing about it
+        let own = before.clicks == input.clicks ? nil : world.own(world.mouse()), now = annotationClock()
         for player in players where player.isRead {
             for shown in player.out where shown.leavingSince == nil {
-                let pid: pid_t
-                if case .app(let thing) = shown.hold { pid = thing.pid } else { pid = input.pid }
-                if pid == input.pid { shown.leavingSince = annotationClock() }
+                let isMeant = switch shown.hold {
+                case .app(let thing): own == nil && thing.pid == input.front
+                case .page: own.map(isPage) == true
+                case .place, .none: own == nil
+                }
+                if isMeant { leave(shown, of: player, now) }
             }
             if player.current == nil { player.isEnded = true }
         }
@@ -934,6 +993,7 @@ extension HUD {
             guard let self, self.explainer.isInSight, let screen = NSScreen.main else { return nil }
             return Self.fromTop(self.explainer.panel.frame, of: screen)
         }
+        annotations.isPage = { [weak self] in $0 === self?.explainer.panel }
         annotations.showBlock = { [weak self] page, block, scrolls, then in
             guard let self else { then(.gone); return }
             self.explainer.block(page, block, scrolls: scrolls, then: then)
