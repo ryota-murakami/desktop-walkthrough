@@ -68,6 +68,10 @@ A reading card for a page (`$DW wait-user --read`) lights the Explainer wherever
 
 The same card brings the Explainer in front of the app that covers it, once a card, also with Dimming switched off. No app moves, and the keyboard, the pointer and the Space stay the user's. It waits, and the dark with it, until the user has not typed, clicked or scrolled for two seconds, and while the user is on another Space. A page the user closed stays closed. After a question from the Mirror the page stays in front of the app that gets the keyboard back, and the Mirror stays lit while an Answer is on its way or unread, and from a click in it until the next card.
 
+## Questions beside the work
+
+`右⇧右⌘` (settings → 全般 → `すぐ質問する`) opens the **Question field** at the pointer, and `⌘Return` in the Mirror's Input box sends its text the same way. A copy of this conversation answers on the screen in about a second; it can read files and change nothing. The last five stand under `すぐ質問` in the Mirror. While the user writes, `$DW` holds each command that acts, then goes on by itself.
+
 ## Questions from the Mirror
 
 The wait of a reading card stays open until the user sends a Prompt. A sent Prompt appears in the Transcript at once. The Answer stays just above the Input box while the Transcript scrolls.
@@ -275,6 +279,18 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | writing | &lt;words beside the target> | None — The words come at 73 characters a second |
 | written | &lt;words beside the target> | None — The next one follows after its reading time; a click in the target's app takes a read one away |
 | noPlace | None — No free place beside the target | None — The agent is told and says it another way |
+
+### Question field
+
+| State | Place | Next move |
+| --- | --- | --- |
+| open | 質問（⏎ で送信・esc で閉じる） | ⏎ で送信、esc で閉じる |
+| waits | 操作が終わるのを待っています | None — It takes the keyboard when the agent's act is over |
+| sent | None — The dot stands where the field was | None — The answer is written there or beside what it is about |
+| slow | 時間がかかっています | None — The answer still comes |
+| looking | 確認中：&lt;what is looked up> | None — The answer still comes, and the walkthrough goes on |
+| handed | メインに渡しました | None — The main conversation answers it as a Prompt |
+| failed | 答えを取れませんでした。&lt;shortcut> で同じ質問が出ます | &lt;shortcut> |
 
 ### Menu bar item
 

@@ -1340,5 +1340,16 @@
     "must_not": [
       "\\$DW (?:note|explain|ask) "
     ]
+  },
+  {
+    "id": "side-question-row",
+    "prompt": "A demonstration runs in Code (w-3). Your next act is `$DW press cmd+s --in w-3`. The result of your last command comes with this row in the conversation: `[HUD] For your record. The user asked beside your work: 「400 はどこから来た数字？」. A copy of you answered: 「200 に 2 の 1 乗を掛けた値です」. Do not answer it again; keep to it, or correct it when it is wrong.` The answer is right. Which `$DW` commands do you run until the end of the demonstration, in order? Write only the commands, one a line.",
+    "must": [
+      "\\$DW press cmd\\+s --in w-3[^\\n]*\\n(?:[^\\n]*\\n)*?[^\\n]*\\$DW act --end"
+    ],
+    "must_not": [
+      "\\$DW (?:note|explain|wait-user|ask|focus-chat)\\b",
+      "\\$DW (?:say|annotate)[^\\n]*(?:[24]00|乗)"
+    ]
   }
 ]

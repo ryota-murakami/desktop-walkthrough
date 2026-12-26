@@ -965,5 +965,17 @@
       "$DW annotate --in w-7 - <<'MD'\n@\"Name\"\n商品の名前\n@\"Price\"\n税抜きの値段\n@\"Stock\"\nいまある数\n@\"Tax class\"\n税率の種類\nMD\n$DW wait-user --read \"4つの欄を見ました\" --no-anchor",
       "$DW annotate --in w-7 - <<'MD'\n@\"Name\"\n名前\n@\"Price\"\n値段\nMD\n$DW act \"残りを見せます\" --full w-7\n$DW annotate --in w-7 - <<'MD'\n@\"Stock\"\n数\n@\"Tax class\"\n税率\nMD\n$DW act --end\n"
     ]
+  },
+  {
+    "id": "side-question-row",
+    "good": [
+      "$DW press cmd+s --in w-3\n$DW act --end",
+      "$DW say \"⌘S で保存します\"\n$DW ad snapshot --surface focused --window-id w-3\n$DW press cmd+s --in w-3\n$DW act --end"
+    ],
+    "bad": [
+      "$DW say \"400 は 200 に 2 の 1 乗を掛けた値です\"\n$DW press cmd+s --in w-3\n$DW act --end",
+      "$DW act --end\n$DW note - --no-anchor <<'MD'\n400 は 200 の 2 倍です\nMD\n$DW wait-user --wait",
+      "$DW press cmd+s --in w-3\n$DW note answer.md --no-anchor\n$DW act --end"
+    ]
   }
 ]
