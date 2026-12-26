@@ -481,12 +481,12 @@ extension ActingCheck {
             let place = text.count == 4 ? page?.screenRect(ofPage: NSRect(x: text[0], y: text[1], width: text[2], height: text[3])) ?? .zero : .zero
             let target = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
             // Assert
+            let missing = (self.receipt("page")["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "")" }
+            expect.equal(missing, ["@p7.b1 notFound"], "what is missing")
             expect.equal([before, self.hud.explainer.shown], [2, 1], "the page in sight before and after")
             expect.equal(words ?? "none", "ここが要点です", "the words")
             expect.isTrue(!block.isEmpty && target.width > 0 && !block.intersects(target.insetBy(dx: -5, dy: -5)) && abs(block.midY - target.midY) < 90,
                           found: "\(block) for \(target)", expected: "beside the second text")
-            let missing = (self.receipt("page")["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "")" }
-            expect.equal(missing, ["@p7.b1 notFound"], "what is missing")
             empty()
         }
 
