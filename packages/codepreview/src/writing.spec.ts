@@ -223,7 +223,11 @@ describe('a page that is not written out', () => {
   test('the page reports itself drawn before it is written out, and a Handout never is', () => {
     const main = inlineScripts(readText(EXPLAINER_PAGE)).at(-1)!
 
-    expect(main).toMatch(/post\(report\);\n[^\n]*\n\s*if \(!handout\) window\.dwWriting = startWriting\(content\);/)
-    expect(inlineScripts(readText(NOTE_PAGE))[0]).toContain('writing = window.dwWriting = startWriting(content)')
+    expect(main).toMatch(
+      /post\(report\);\n[^\n]*\n\s*if \(!handout\) window\.dwWriting = startWriting\(content\);/,
+    )
+    expect(inlineScripts(readText(NOTE_PAGE))[0]).toContain(
+      'writing = window.dwWriting = startWriting(content)',
+    )
   })
 })

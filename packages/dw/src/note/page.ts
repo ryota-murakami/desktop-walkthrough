@@ -6,7 +6,11 @@ import type { StepperData } from './steps.ts'
 
 /** The scripts a Note shares with the pages: where each stands in the Note's template, and its two marks in the page's. */
 const SHARED = [
-  { place: '<!--DW_CODE_LINKS-->', begin: '<!-- hud: code links begin -->', end: '<!-- hud: code links end -->' },
+  {
+    place: '<!--DW_CODE_LINKS-->',
+    begin: '<!-- hud: code links begin -->',
+    end: '<!-- hud: code links end -->',
+  },
   { place: '<!--DW_WRITING-->', begin: '<!-- hud: writing begin -->', end: '<!-- hud: writing end -->' },
 ] as const
 
