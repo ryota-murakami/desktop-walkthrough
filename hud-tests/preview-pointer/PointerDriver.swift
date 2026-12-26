@@ -138,7 +138,7 @@ final class ClipboardGuard {
     /// True once a copy has written its text over the sentinel.
     ///
     /// Why it exists: WebKit empties the clipboard first and writes the text a moment later. A look in between found neither
-    /// the sentinel nor a text, and P2 took that for a copy of nothing (2 of 9 runs on 2026-12-27).
+    /// the sentinel nor a text, and P2 took that for a copy of nothing (2 of 9 runs on 2026-12-27). P2, P3 and P4 wait for it after a copy.
     ///
     /// @param sentinel - What {@link writeSentinel} wrote.
     func holdsText(otherThan sentinel: String) -> Bool {
