@@ -115,6 +115,8 @@ const REFUSED: [string, 2, string[], string][] = [
   ['note-progress', 2, ['note', 'one; two', '--progress'], notAStep('note one; two --progress')],
   // Values
   ['title-value', 2, ['note', 'one; two', '--title'], wrongWords('note', '--title needs a value')],
+  // Taken for the Note's text, the word would replace the text before it (issue 300)
+  ['unknown-option', 2, ['note', 'one; two', '--kept'], wrongWords('note', 'no such option: --kept')],
   ['title-empty', 2, ['note', 'one; two', '--title', ''], wrongWords('note', '--title needs a value')],
   ['explain-title-empty', 2, ['explain', '-', '--title', ''], wrongWords('explain', '--title needs a value')],
   [
