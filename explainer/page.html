@@ -238,7 +238,7 @@
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
   }
   /* Text written out one character at a time (startWriting): unseen until the writing is there */
-  .dw-writing #content, .dw-writing #section, .dw-later { visibility: hidden; }
+  .dw-writing #content, .dw-writing #section, .dw-later, .dw-later > .rd-mark.rd-ui { visibility: hidden; }
   ::highlight(dw-unwritten) { color: transparent; background-color: transparent; text-decoration-color: transparent; }
   /* handout: reading marks end */
   /* Hover links (the script below): all but the text under the pointer and what it names steps back.
@@ -1391,13 +1391,15 @@ if (location.search === '?dw-write') {
  * @param root - The element whose text is written out.
  * @param options.rate - Characters a second.
  * @param options.codeLines - Lines of a code block a second.
+ * @param options.viewEnd - Where the view ends: text below it is there as soon as the text in view is written. A Note gives
+ *   Infinity, as its panel takes its height only after the page has said how high it is.
  * @returns `isWriting()`, and `finish()`, which shows everything.
  *
  * @example
  * const writing = startWriting(document.getElementById('content'));
  * writing.finish(); // the rest is there in this frame
  */
-function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
+function startWriting(root, { rate = 73, codeLines = 5, viewEnd = innerHeight } = {}) {
   const page = document.documentElement;
   const nothing = { isWriting: () => false, finish() {} };
   // Not asked for, or the page took longer than the limit above: the whole text is on screen already
@@ -1409,7 +1411,7 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   }
   const NAME = 'dw-unwritten';
   // What draws more than its own letters: a number, a ground, a line, a picture
-  const SHAPES = 'li, tr, pre, blockquote, h1, h2, h3, h4, hr, img, svg, summary, :not(pre) > code, .diagram, .table-wrap, .val, .rd-block, .record';
+  const SHAPES = 'li, tr, pre, blockquote, h1, h2, h3, h4, hr, img, svg, details, summary, :not(pre) > code, .diagram, .table-wrap, .val, .rd-block, .record';
   // Drawn as one thing: its inner text is no text to write
   const PICTURES = '.diagram, svg, .rd-mark, .rd-ui, .copy, button, script, style';
   const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
@@ -1421,7 +1423,7 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   let at = 0;
   /** True once a text or a shape below the window was met: the writing ends before it. */
   let isPastView = false;
-  const isBelow = box => box.height > 0 && box.top >= innerHeight;
+  const isBelow = box => box.height > 0 && box.top >= viewEnd;
   /** Not drawn at all: what a closed <details> holds. */
   const isUndrawn = box => box.width === 0 && box.height === 0;
 
@@ -1436,7 +1438,7 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
     if (isUndrawn(box) && node.data.trim()) return;
     if (isBelow(box)) { isPastView = true; return; }
     // A long paragraph can begin in view and end below it: then each of its characters is asked where it is
-    const crosses = box.bottom > innerHeight;
+    const crosses = box.bottom > viewEnd;
     const inCode = isInCode(node);
     let wasSpace = true;
     for (const { segment, index } of graphemes.segment(node.data)) {

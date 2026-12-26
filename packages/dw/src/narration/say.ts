@@ -17,8 +17,9 @@ const NEAR_USAGE =
   'usage: dw say --near X,Y,W,H "<one short sentence>" (screen points, positive width and height)'
 /** What the bar shows of a line; a Caption has to fit whole. */
 const LINE_CHARACTERS = 70
-/** How often `dw say --near` looks for its Caption, 50 ms apart: 2.5 s. */
-const CAPTION_LOOKS = 50
+/** How often `dw say --near` looks for its Caption, 50 ms apart: 1.5 s, and 1 s more while the HUD writes its text out. */
+const CAPTION_LOOKS = 30
+const WRITING_LOOKS = 20
 
 /** Words that count something: a line that begins with one has lost its number. */
 const COUNTERS = [
@@ -120,6 +121,17 @@ export async function say(dw: Dw, args: string[], options: SayOptions = {}): Pro
   return 0
 }
 
+/** Whether the HUD writes a Caption out one character at a time: `text.stream` in settings.json, off when it is absent. */
+function writesTextOut(dw: Dw): boolean {
+  const settings = readJson(path.join(dw.paths.home, 'settings.json'))
+  return (
+    typeof settings === 'object' &&
+    settings !== null &&
+    'text.stream' in settings &&
+    settings['text.stream'] === 1
+  )
+}
+
 function rectangle(args: string[]): number[] {
   const [, place = ''] = args
   const number = String.raw`-?[0-9]+(?:\.[0-9]+)?`
@@ -155,7 +167,8 @@ async function showCaption(dw: Dw, anchor: Anchor, text: string): Promise<void> 
     works(() => remove(part))
     die('could not write the Caption')
   }
-  for (let look = 0; look < CAPTION_LOOKS; look++) {
+  const looks = CAPTION_LOOKS + (writesTextOut(dw) ? WRITING_LOOKS : 0)
+  for (let look = 0; look < looks; look++) {
     yieldToUser(dw)
     if (bridgeWord(dw, 'caption-shown') === id) return
     await dw.sleep(50)

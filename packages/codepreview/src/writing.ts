@@ -5,7 +5,7 @@ export type Writing = { isWriting(): boolean; finish(): void }
 
 /** What the script between the "writing" markers of explainer/page.html defines for a page and a Note. */
 export type WritingScript = {
-  startWriting(root: Element, options?: { rate?: number; codeLines?: number }): Writing
+  startWriting(root: Element, options?: { rate?: number; codeLines?: number; viewEnd?: number }): Writing
 }
 
 /**

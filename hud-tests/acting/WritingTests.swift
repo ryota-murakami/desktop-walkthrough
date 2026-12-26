@@ -42,12 +42,14 @@ extension ActingCheck {
     }
 
     /// Whether the page that is loaded now was asked to write itself out, once it is drawn.
-    private func pageWrites(_ n: Int) -> String {
+    ///
+    /// @returns The query of its address, and whether its text was still being written then.
+    private func pageWrites(_ n: Int) -> (query: String, isWriting: String) {
         func sheet() -> PageSheet? { views(PageSheet.self, in: hud.explainer.panel.contentView).last { $0.page == n } }
         reach(within: pageLimit) { sheet()?.isLoading == false }
         let page = sheet()?.webView
         reach(within: pageLimit) { self.ask(page, "typeof dwWriting") == "object" }
-        return ask(page, "location.search")
+        return (ask(page, "location.search"), ask(page, "dwWriting.isWriting()"))
     }
 
     func phaseWriting() {
@@ -76,7 +78,7 @@ extension ActingCheck {
         //   no_claim=the pace on screen (U600, writing.spec.ts) and that no text flashes before (the VM's video)
         report.test("W370", "a page writes itself out when it comes, and never when it is shown again") { expect in
             // Act: a new page
-            self.publish([1], writing: String(repeating: "あ", count: 60))
+            self.publish([1], writing: String(repeating: "あ", count: 400))
             let first = self.pageWrites(1)
             let sheet = views(PageSheet.self, in: self.hud.explainer.panel.contentView).last { $0.page == 1 }?.webView
             let ends = reach(within: self.pageLimit) { self.ask(sheet, "dwWriting.isWriting()") == "false" }
@@ -98,21 +100,22 @@ extension ActingCheck {
             self.publish([1, 2, 3])
             let resumed = self.pageWrites(3)
             // Assert
-            expect.equal(first, "?dw-write", "the new page")
+            expect.equal(first.query, "?dw-write", "the new page")
+            expect.equal(first.isWriting, "true", "its text comes bit by bit")
             expect.isTrue(ends, found: "still writing", expected: "the whole text at the end")
             expect.equal(left, "0 0", "elements still hidden, and highlights left")
-            expect.equal(corrected, "", "the corrected page")
-            expect.equal(second, "?dw-write", "the second page")
-            expect.equal(again, "", "the first page shown again")
-            expect.equal(behind, "", "a page that comes with --back")
-            expect.equal(resumed, "", "a resumed Record")
+            expect.equal(corrected.query, "", "the corrected page")
+            expect.equal(second.query, "?dw-write", "the second page")
+            expect.equal(again.query, "", "the first page shown again")
+            expect.equal(behind.query, "", "a page that comes with --back")
+            expect.equal(resumed.query, "", "a resumed Record")
         }
 
         // Value: protects=issue 324: every Note that arrives is written out, the second in the same file too, and its height is
         //   that of the whole text; fails_when=WebKit takes the second for the first and loads nothing, or the panel grows
         //   with the text; seam=explainer/note.html with the script dw puts in; no_claim=the frame dw prints (W107)
         report.test("W371", "each Note that arrives writes itself out in a panel of its final height") { expect in
-            func note(_ id: String, _ seq: Int, _ text: String) -> (search: String, text: String, heights: [CGFloat]) {
+            func note(_ id: String, _ seq: Int, _ text: String) -> (search: String, text: String, heights: [CGFloat], places: [Int]) {
                 try? self.filled("explainer/note.html", ["id": id, "markdown": text]).write(toFile: notePagePath, atomically: true, encoding: .utf8)
                 try? "{\"id\": \"\(id)\", \"title\": \"\(id)\", \"width\": 460, \"seq\": \(seq), \"anchor\": [200, 200, 300, 40]}"
                     .write(toFile: notePath, atomically: true, encoding: .utf8)
@@ -122,19 +125,43 @@ extension ActingCheck {
                     self.hud.notePopup.evaluate("location.search + '|' + document.getElementById('content').textContent.trim()") { answer = $0 as? String }
                     return answer?.contains(text) == true
                 }
-                let before = self.hud.notePopup.panel.frame.height
-                spin(1.5)
+                // The height in the middle of the writing: the panel has come to rest from the Note before
+                var during: CGFloat = 0
+                // How many characters are written, look by look, until the whole text is there: -1. 0 is a look before the first
+                var places: [Int] = []
+                reach(within: self.pageLimit) {
+                    var place: Int?
+                    self.hud.notePopup.evaluate("""
+                    (() => { const highlight = CSS.highlights.get('dw-unwritten'); if (!highlight) return -1; const range = document.createRange(), ahead = [...highlight][0];
+                      range.setStart(document.getElementById('content'), 0); range.setEnd(ahead.startContainer, ahead.startOffset); return range.toString().trim().length; })()
+                    """) { place = ($0 as? NSNumber)?.intValue ?? 0 }
+                    reach(within: 2) { place != nil }
+                    if let place, place > 0 { places.append(place) }
+                    if (place ?? 0) > 260 { during = self.hud.notePopup.panel.frame.height }
+                    return place == -1
+                }
+                spin(0.5)
                 let parts = (answer ?? "|").components(separatedBy: "|")
-                return (parts[0], parts.last ?? "", [before, self.hud.notePopup.panel.frame.height])
+                return (parts[0], parts.last ?? "", [during, self.hud.notePopup.panel.frame.height], places)
             }
             // Act
             let first = note("w1", 30, "最初のメモです")
             try? FileManager.default.removeItem(atPath: noteShownPath)
-            let second = note("w2", 31, "次のメモは、折り返すだけの長さがあります。" + String(repeating: "あ", count: 80))
+            let long = "次のメモは、折り返すだけの長さがあります。" + String(repeating: "あ", count: 500)
+            let second = note("w2", 31, long)
+            // Act: the same text without the setting
+            settings.set(WritingRule.setting, 0)
+            try? FileManager.default.removeItem(atPath: noteShownPath)
+            let plain = note("w3", 32, long)
+            settings.set(WritingRule.setting, 1)
             // Assert
             expect.equal([first.search, second.search], ["?dw-write", "?dw-write"], "both are written out")
+            // 206 pt of page were in view when the Note began: about 240 characters. It must not stop there
+            expect.isTrue(second.places.count > 5 && (second.places.last ?? 0) > 400, found: "\(second.places)",
+                          expected: "its 521 characters come bit by bit to the end")
             expect.equal(second.text.hasPrefix("次のメモ"), true, "the second Note's own text")
-            expect.equal(second.heights.first ?? 0, second.heights.last ?? 1, "its height while it is written and after")
+            expect.equal(second.heights, [plain.heights[1], plain.heights[1]], "its height while it is written and after: that of the same text without the setting")
+            expect.equal(plain.search + "\(plain.places)", "[]", "without the setting nothing is written out")
         }
 
         // Value: protects=issue 324: dw say --near lets the click through only once the user could read the whole sentence, and
