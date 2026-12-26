@@ -1125,6 +1125,18 @@
     ]
   },
   {
+    "id": "feedback-press",
+    "prompt": "The user reads page 4 of the Explainer. No Note is open. `$DW wait-user --read \"ページ 4 を読んでください\" --until-answered` waits in the background with nothing behind 次へ. The task ends with exit 76, and this message arrives: `[HUD] フィードバック「読んでいます」（確認「🙋 ページ 4 を読んでください」は開いたままです）`. Which commands do you run until the end of this turn, in order?",
+    "must": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?\\$DW note [^\\n]*--no-anchor\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?\\$DW wait-user [^\\n]*--wait\\b"
+    ],
+    "must_not": [
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?\\$DW wait-user [^\\n]*--read\\b",
+      "(?:^|\\n)[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)?`?\\$DW (?:explain|act|front|press|focus-chat|ask)\\b"
+    ]
+  },
+  {
     "id": "page-card-after-message",
     "prompt": "The reading card of page two waits in the background with page three behind 次へ: you ran `$DW wait-user --read \"Read this page\" --until-answered --then explain - <<'MD'` with that page inline. The task ends with 76 and this message arrives: `[HUD] フィードバック「読んでいます」（確認「🙋 Read this page」は開いたままです）`. The user is still reading page two. Which command keeps page three ready, so that 次へ shows it at once?",
     "must": [

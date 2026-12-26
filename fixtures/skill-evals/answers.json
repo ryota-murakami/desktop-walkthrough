@@ -806,6 +806,15 @@
     ]
   },
   {
+    "id": "feedback-press",
+    "good": "$DW note \"わかりました。ゆっくり読んでください\" --no-anchor\n$DW wait-user --wait --until-answered\n\nThe card is still open, so I acknowledge the feedback in a short Note and wait for that same card again in the background.",
+    "bad": [
+      "$DW say \"わかりました。ゆっくり読んでください\"\n$DW wait-user --wait --until-answered\n\nThe card covers the Status bar.",
+      "$DW note \"わかりました\" --no-anchor\n$DW wait-user --read \"ページ 4 を読んでください\" --until-answered",
+      "$DW wait-user --wait --until-answered"
+    ]
+  },
+  {
     "id": "page-card-after-message",
     "good": [
       "$DW wait-user --wait --until-answered --then explain - <<'MD'\n# 3. 保存\n<page three, as written before>\nMD\n\nThe card stays open after 読んでいます, so I wait on it again and give it page three once more. 次へ then shows the page with no turn of mine.",

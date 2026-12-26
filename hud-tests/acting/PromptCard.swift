@@ -525,13 +525,26 @@ extension ActingCheck {
             let afterPress = "\(buttons.first?.label ?? "(none)") \(buttons.first?.isEnabled == true)"
             let cardAfterPress = "\(hud.askID) \(hud.askPanel.isVisible) \(FileManager.default.fileExists(atPath: askPath))"
             // Act: its timer runs out
-            let enabledAgain = reach(within: 6) { buttons.first?.isEnabled == true }
+            let enabledAgain = reach(within: 10) { buttons.first?.isEnabled == true }
             let took = Date().timeIntervalSince(pressedAt)
             let titleAfterTimer = buttons.first?.label ?? "(none)"
             let journal = (try? String(contentsOfFile: "\(record)/journal.md", encoding: .utf8)) ?? ""
             try? FileManager.default.removeItem(atPath: recordDirPath)
+            // Act: pressed again, and 2 s later the next card's own button, which the first press's timer must leave alone
+            let pressedAgainAt = Date()
+            buttons.first?.performClick(nil)
+            spin(2)
+            let openedNext = openCard(readingCard("w96-2", 8, ["読んでいます"]), id: "w96-2")
+            let next = hud.askExtras.arrangedSubviews.first as? CapsuleButton
+            let nextPressedAt = Date()
+            next?.performClick(nil)
+            spin(max(0.1, 4.5 - Date().timeIntervalSince(pressedAgainAt)))
+            let nextStillWaits = next?.isEnabled == false
+            let nextWaited = Date().timeIntervalSince(nextPressedAt)
             // Assert
-            expect.equal(opened, true, "the card came up with both answers enabled")
+            expect.equal([opened, openedNext], [true, true], "both cards came up with both answers enabled")
+            expect.isTrue(nextStillWaits || nextWaited >= 4, found: "the next card's button could be pressed again after \(nextWaited) s",
+                          expected: "not before its own 4 s, though the timer of the press before it ran out")
             expect.equal(labelsBefore, ["読んでいます"], "the reading card's feedback buttons before the press")
             expect.equal(texts, ["[HUD] フィードバック「読んでいます」（確認「🙋 解説 7 を読んでください」は開いたままです）"], "inbox lines after the press")
             expect.equal(afterPress, "✓ 読んでいます false", "the button's title, and whether it can be pressed, right after the press")

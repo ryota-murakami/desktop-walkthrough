@@ -253,8 +253,8 @@ test("dw start says whether the Claude Code Bridge is connected, loaded or not l
 })
 
 const COMING =
-  'rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call'
-const HELD = 'rules:    in your conversation since 03:04 (12 files): the plugin handed them to you'
+  'rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call'
+const HELD = 'rules:    in your conversation since 03:04 (11 files): the plugin handed them to you'
 
 /** The last hand-over of the rules to a session, as a Bridge writes it, at 03:04 UTC. */
 const handOver = (state: string, root?: string): string =>

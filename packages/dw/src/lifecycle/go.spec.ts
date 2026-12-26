@@ -126,7 +126,7 @@ const bridgeAfter = (seconds: number): string =>
   `( sleep ${seconds}; echo '{"sessionId":"${SESSION}","rules":true}' > "$1/bridge/state.json" ) &`
 
 const COMING =
-  'rules:    the plugin hands them to you with its next message (12 files): start nothing that acts in this call'
+  'rules:    the plugin hands them to you with its next message (11 files): start nothing that acts in this call'
 const NONE = `rules:    no bridge in this session, so nothing hands you the rules: before you act, run 'dw rules <name>' for each of: ${RULES}`
 
 // Value: protects=issue 174: a Bridge that works is not called missing because the last 50 loads in mod.log are others', and
