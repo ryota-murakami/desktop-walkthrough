@@ -1149,9 +1149,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             if mirrorIsKey() { returnMirrorFocus() }
             // Clear typing flag synchronously before refresh() so mode updates cleanly while hidden
             updateTypingFlag()
-            // The bar's polling no longer runs: a resize cursor it had set would stay
-            if barEdgeHovered {
+            // Nothing looks at the bar's edges and the panels' borders now until the pointer moves: their resize cursor would stay
+            if barEdgeHovered || panelEdgeHovered {
                 barEdgeHovered = false
+                panelEdgeHovered = false
                 NSCursor.arrow.set()
             }
         } else {
