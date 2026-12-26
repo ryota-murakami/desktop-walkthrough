@@ -66,8 +66,6 @@ final class Answers {
     private(set) var visible = Set<Int>()
     private(set) var progress = ""
     private(set) var arrival = ""
-    var question: String? { didSet { refreshDue = true } }
-    var chatInFront = false
     /// A deliberate Answer press keeps the Mirror visible until the chat leaves the front.
     var revealedOverChat = false
 
@@ -444,7 +442,6 @@ final class Answers {
         }
         var document: Fields = ["generation": receipts.generation, "prompts": rows, "answers": list]
         if let selected { document["show"] = ["id": selected, "request": order] }
-        if let question { document["question"] = question }
         lastData = try? JSONSerialization.data(withJSONObject: document, options: .sortedKeys)
         if dirty {
             do {
@@ -556,34 +553,6 @@ extension HUD {
         return fields
     }
 
-    /// The Question button keeps the reading card and its waiter intact.
-    @objc func askQuestionTapped() {
-        guard askIsReadingCard, !askID.isEmpty, !isStopOn() else { return }
-        if isClaudeInFront() {
-            answers.chatInFront = true
-        } else {
-            let snapshot = promptContext()
-            let title = snapshot["note"] ?? snapshot["page"] ?? snapshot["step"]
-            showMirrorInput()
-            answers.question = title.map { $0 + "への質問" } ?? "質問"
-            inputBox.textView.placeholder = "質問を書く（Enter で送信・Esc で戻る）"
-            inputBox.textView.needsDisplay = true
-            inputBox.refresh()
-            answers.refresh(self)
-        }
-        updateCardAnswer()
-    }
-
-    /// On sending or leaving the box, restore ordinary Esc behavior without changing the Draft.
-    func finishQuestion() {
-        guard answers.question != nil else { return }
-        answers.question = nil
-        inputBox.textView.placeholder = "エージェントへのメッセージ"
-        inputBox.textView.needsDisplay = true
-        inputBox.refresh()
-        updateCardAnswer()
-    }
-
     /// A press shows one Answer on this Space. Unlike a summon it leaves focus where it is.
     @objc func showAnswer(_ sender: NSButton) {
         let showsProgress = sender === preparingButton || (sender === askAnswerLine && answers.progressIsNewer)
@@ -616,14 +585,9 @@ extension HUD {
     /// One line under the card, even when several questions overlap.
     func updateCardAnswer() {
         guard !askID.isEmpty else { return }
-        if answers.chatInFront && !isClaudeInFront() { answers.chatInFront = false }
         let ready = !answers.unread.isEmpty
         let title: String
-        if answers.chatInFront {
-            title = "チャットが前にあります。質問はチャットに書いてください"
-        } else if answers.question != nil {
-            title = "ミラーで質問を書いています"
-        } else if answers.progressIsNewer {
+        if answers.progressIsNewer {
             title = answers.progress
         } else if ready {
             title = answers.arrival + "（押すと開きます）"

@@ -141,7 +141,7 @@ extension ActingCheck {
         try? #"{"v":1,"isBusy":true,"answers":[]}"#.write(toFile: mirrorLivePath, atomically: true, encoding: .utf8)
         try? "Membership".write(toFile: "\(stateDir)/step", atomically: true, encoding: .utf8)
         let reading =
-            #"{"read":true,"text":"Membership を読んでください","id":"questions","ok":"次へ","no":"","buttons":["読んでいます","Playground"]}"#
+            #"{"read":true,"text":"Membership を読んでください","id":"questions","ok":"次へ","no":"","buttons":["読んでいます"]}"#
         try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
         try? "\(getpid()) questions".write(toFile: askWaiterPath, atomically: true, encoding: .utf8)
         hud.refresh()
@@ -150,46 +150,10 @@ extension ActingCheck {
         let ready = reach(within: 10) { web.isReady && self.hud.updateMirrorPage() }
         spin(0.3)
 
-        // Value: protects=質問 and Esc during a running turn (#96); fails_when=the button wakes the session
-        // or Esc stops the turn; no_claim=an OS focus transition (the activation closure records calls);
-        //   detail=質問 on a reading card focuses the Input box and Esc gives the keyboard back
-        report.test("W208", "質問 leaves the wait open and Esc returns from the empty Input box without stopping") { expect in
-            let before = mirrorActivations
-            let control = mtime(controlPath)
-            let button = hud.askExtras.arrangedSubviews.first as? CapsuleButton
-            let start = Date()
-            button?.performClick(nil)
-            let focused = reach { self.hud.inputBox.hasFirstResponder }
-            let took = Date().timeIntervalSince(start)
-            print("質問 to Input box focus \(took) s")
-            expect.equal(button?.label ?? "", "質問", "first action")
-            expect.equal(hud.askNo.isHidden, true, "no second answer")
-            expect.equal(mirrorActivations - before, 1, "one keyboard request")
-            expect.equal(focused, true, "質問 focuses the Input box")
-            expect.equal(hud.askAnswerLine.title, "ミラーで質問を書いています", "question state")
-            let answer = hud.askAnswerLine.frame
-            expect.equal(answer.intersects(hud.askExtras.frame), false, "the Answer leaves 質問 clickable")
-            expect.equal(answer.intersects(hud.askOK.frame), false, "the Answer leaves 次へ clickable")
-            // A short label puts the buttons on the same row as the text.
-            let original = hud.askLabel.stringValue
-            hud.askLabel.stringValue = "読む"
-            let compact = hud.layoutAsk()
-            expect.equal(compact.height, 81, "one row plus the Answer")
-            expect.equal(hud.askAnswerLine.frame.intersects(hud.askExtras.frame), false, "compact 質問")
-            expect.equal(hud.askAnswerLine.frame.intersects(hud.askOK.frame), false, "compact 次へ")
-            hud.askLabel.stringValue = original
-            _ = hud.layoutAsk()
-            expect.equal(
-                exists(askWaiterPath) && !exists(askAnswerPath(for: "questions")) && !exists(inboxPath), true, "wait stays")
-            _ = hud.inputBox.press(.escape(isRepeat: false))
-            expect.equal(mtime(controlPath) == control, true, "no stop")
-            expect.equal(hud.inputBox.hasFirstResponder, false, "Esc released the box")
-        }
-
         // Value: protects=the first question before an Answer exists (#96)
-        //   fails_when=Shift+Tab blurs the box, removes its question or changes Esc into Stop
+        //   fails_when=Shift+Tab blurs the box, changes the Draft or ends the wait of the reading card
         //   no_claim=the system dispatching the key to the Mirror
-        report.test("W259", "Shift+Tab without an Answer keeps 質問, the Draft and the keyboard in the Input box") { expect in
+        report.test("W259", "Shift+Tab without an Answer keeps the Draft and the keyboard in the Input box") { expect in
             // Arrange
             let oldKey = hud.mirrorIsKey
             hud.mirrorIsKey = { true }
@@ -200,7 +164,7 @@ extension ActingCheck {
                 hud.mirrorIsKey = oldKey
                 hud.updateTypingFlag()
             }
-            hud.askQuestionTapped()
+            hud.showMirrorInput()
             box.textView.insertText("説明して", replacementRange: box.textView.selectedRange())
             expect.equal(answerPage("!!document.querySelector('.answers')"), "false", "no Answers area yet")
             expect.equal(hud.modBusy == true && exists(typingPath), true, "busy turn and active typing")
@@ -219,32 +183,8 @@ extension ActingCheck {
             // Assert
             expect.equal(stayed && box.hasFirstResponder && exists(typingPath), true, "no temporary focus loss")
             expect.equal(box.text, "説明して", "unchanged Draft")
-            expect.equal(box.textView.placeholder, "質問を書く（Enter で送信・Esc で戻る）", "question placeholder")
-            expect.equal(hud.askAnswerLine.title, "ミラーで質問を書いています", "card still shows the question")
-            expect.equal(box.isBusy(), false, "Esc still leaves the question instead of stopping the turn")
+            expect.equal(box.isBusy(), true, "Esc in the empty box stops the turn that runs")
             expect.equal(exists(askWaiterPath) && !exists(inboxPath), true, "wait stays open without sending")
-        }
-
-        // Value: protects=the next reading card when chat stays in front (#96)
-        //   fails_when=an earlier 質問 hides the new card's Answer; no_claim=a real Terminal activation
-        report.test("W254", "the chat hint from 質問 disappears when the next reading card replaces it") { expect in
-            // Arrange
-            let previousFront = hud.isClaudeInFront
-            hud.isClaudeInFront = { true }
-            defer {
-                hud.isClaudeInFront = previousFront
-                try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
-                hud.refresh()
-            }
-            hud.askQuestionTapped()
-            expect.equal(hud.askAnswerLine.isHidden, false, "chat hint on the original card")
-            // Act
-            let next = reading.replacingOccurrences(of: "questions", with: "next-reading")
-            try? next.write(toFile: askPath, atomically: true, encoding: .utf8)
-            hud.refresh()
-            // Assert
-            expect.equal(hud.askID, "next-reading", "new card")
-            expect.equal(hud.askAnswerLine.isHidden, true, "no hint until another 質問")
         }
 
         // Value: protects=the Draft and its keyboard while publishing a demonstration approval
@@ -330,6 +270,38 @@ extension ActingCheck {
             let rows = answerPage("Array.from(document.querySelectorAll('.prompt'), p => p.innerText).join(' ')")
             expect.equal(prompts.allSatisfy { rows.contains($0) }, true, "all three stay after the tool changes (\(rows))")
         }
+        // Value: protects=a press on the open reading card while an Answer is prepared (#96): the line about the Answer takes a
+        //   row of its own under the buttons;
+        //   fails_when=the line lies over 読んでいます or 次へ, on a card of two rows or of one;
+        //   seam=mirror-live.json as the Bridge writes it; the frames of the card's own views; no_claim=how the line looks
+        report.test("W208", "the line about an Answer leaves 読んでいます and 次へ clickable, also on a card of one row") { expect in
+            // Arrange: the session prepares the Answer to the three Prompts
+            let live: [String: Any] = ["v": 1, "isBusy": true, "answers": [["id": 0, "items": items]]]
+            try? JSONSerialization.data(withJSONObject: live).write(to: URL(fileURLWithPath: mirrorLivePath), options: .atomic)
+            hud.refresh()
+            let original = hud.askLabel.stringValue
+            defer {
+                hud.askLabel.stringValue = original
+                _ = hud.layoutAsk()
+            }
+            // Act
+            _ = hud.layoutAsk()
+            let twoRows = (line: hud.askAnswerLine.frame, extras: hud.askExtras.frame, ok: hud.askOK.frame)
+            // A short label puts the buttons on the same row as the text
+            hud.askLabel.stringValue = "読む"
+            let compact = hud.layoutAsk()
+            let oneRow = (line: hud.askAnswerLine.frame, extras: hud.askExtras.frame, ok: hud.askOK.frame)
+            // Assert
+            expect.equal(hud.askExtras.arrangedSubviews.compactMap { ($0 as? CapsuleButton)?.label }, ["読んでいます"], "the feedback buttons")
+            expect.equal(hud.askNo.isHidden, true, "no second answer")
+            expect.equal(hud.askAnswerLine.title.hasPrefix("質問の回答を準備中"), true, "the line about the Answer (\(hud.askAnswerLine.title))")
+            expect.equal([twoRows.line.intersects(twoRows.extras), twoRows.line.intersects(twoRows.ok)], [false, false],
+                         "the line over 読んでいます, and over 次へ, on the card as it is")
+            expect.equal(compact.height, 81, "one row plus the Answer")
+            expect.equal([oneRow.line.intersects(oneRow.extras), oneRow.line.intersects(oneRow.ok)], [false, false],
+                         "the line over 読んでいます, and over 次へ, on a card of one row")
+        }
+
         // Value: protects=one sound and a lasting link (#94, #96, #129); fails_when=answer steals focus,
         // forces a hidden Mirror open, omits the explanation or repeats the sound; no_claim=audio playback
         report.test("W210", "the reply stays unread while hidden and opens once with its reason, Issue title and link") {
@@ -379,9 +351,10 @@ extension ActingCheck {
             expect.equal(hud.label.stringValue.hasPrefix("前の配置に戻せませんでした（hud-width）"), true, "restore warning")
             hud.noteNotSent("新しい入力")
             expect.equal(hud.label.stringValue.hasPrefix("「新しい入力」を送れませんでした"), true, "delivery failure")
-            hud.askQuestionTapped()
+            hud.showMirrorInput()
             expect.equal(hud.answers.unread, [0], "asking again leaves the reply unread")
-            _ = hud.inputBox.press(.escape(isRepeat: false))
+            // Esc in the empty box would stop the turn that runs here
+            hud.mirror.makeFirstResponder(nil)
             // The chat still owns the keyboard on this Space. A reveal must survive the next refresh.
             let beforeReading = mirrorActivations
             let previousFront = hud.isClaudeInFront

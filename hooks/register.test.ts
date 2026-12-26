@@ -6725,7 +6725,7 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   // Act
   await askModel($, 'run', 0, ['earlier', 'still earlier'], async (text) => {
     if (text === 'earlier') {
-      h.appendFile(inbox, '{"text":"質問","step":"Grid","page":"ページ 3「Example」","at":321}\n{"card":true,"text":"Playground"}\n')
+      h.appendFile(inbox, '{"text":"質問","step":"Grid","page":"ページ 3「Example」","at":321}\n{"card":true,"text":"読んでいます"}\n')
       await h.clock.advance(100)
     }
   })

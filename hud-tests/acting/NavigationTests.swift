@@ -304,10 +304,10 @@ extension ActingCheck {
             hud.refresh()
             expect.equal(hud.askOK.label, "完了", "the user's step")
             expect.equal(hud.label.stringValue, step, "step and next move")
-            publish(askPath, #"{"id":"reading","read":true,"text":"注文の説明を読んでください","ok":"次へ","no":"","buttons":["読んでいます","Playground"]}"#)
+            publish(askPath, #"{"id":"reading","read":true,"text":"注文の説明を読んでください","ok":"次へ","no":"","buttons":["読んでいます"]}"#)
             hud.refresh()
             let extras = hud.askExtras.arrangedSubviews.compactMap { ($0 as? CapsuleButton)?.label }
-            expect.equal(extras, ["質問", "読んでいます", "Playground"], "reading actions")
+            expect.equal(extras, ["読んでいます"], "reading actions")
             expect.equal(hud.askOK.label, "次へ", "reading card")
             Session.stop(true)
             hud.refresh()

@@ -295,7 +295,7 @@ extension ActingCheck {
     private func checkClaimedAnswers() {
         let files = FileManager.default
         let gen = "\(bridgeDir)/watch.gen"
-        let saved = [gen, mirrorOwnerPath, askPlaygroundPath].map { ($0, files.contents(atPath: $0)) }
+        let saved = [gen, mirrorOwnerPath].map { ($0, files.contents(atPath: $0)) }
         defer {
             try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath)
             hud.askAnswersOut.removeAll()
@@ -311,9 +311,7 @@ extension ActingCheck {
         /// Leave a press as answerAsk does just as its waiter ends, then fail the first append.
         func leaveAnswer(_ id: String) {
             try? files.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
-            try? "\(id) 1765781100".write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
-            var out = AskAnswerOut(cardID: id, label: "次へ", lateMessage: "answer \(id)", journalLine: "次へ",
-                                   playground: Date(timeIntervalSince1970: 1765781100))
+            var out = AskAnswerOut(cardID: id, label: "次へ", lateMessage: "answer \(id)", journalLine: "次へ")
             guard out.stage("ok", at: askAnswerPath(for: id)) else { return }
             hud.askAnswersOut.append(out)
             hud.followAskAnswer()
@@ -391,9 +389,9 @@ extension ActingCheck {
         //   fails_when=the claim cannot be read back or a restart just after the append sends it twice
         //   seam=real claims, an inbox with changed permissions and the queue the HUD loads at launch
         //   no_claim=the Bridge accepting the inbox line;
-        //   detail=after a HUD restart, a claimed Prompt card answer and its Playground reminder reach the inbox once,
-        //   even if the HUD exited just after writing the line
-        report.test("W270", "a restart retries a claimed answer and its Playground reminder exactly once") { expect in
+        //   detail=after a HUD restart, a claimed Prompt card answer reaches the inbox once, even if the HUD exited just
+        //   after writing the line
+        report.test("W270", "a restart retries a claimed answer exactly once") { expect in
             // Arrange
             let before = inboxTexts().count
             let claim = askAnswerPath(for: "w270") + ".pending"
@@ -408,7 +406,7 @@ extension ActingCheck {
             let waiting = hud.askAnswersOut.map(\.cardID)
             try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath)
             hud.followAskAnswer()
-            let cleared = !exists(claim) && !exists(askPlaygroundPath)
+            let cleared = !exists(claim)
             // Simulate a crash after the append and before unlink, with the inbox unreadable at restart.
             try? files.moveItem(atPath: backup, toPath: claim)
             try? files.setAttributes([.posixPermissions: 0o000], ofItemAtPath: inboxPath)
@@ -420,25 +418,23 @@ extension ActingCheck {
             // Assert
             expect.equal(held, "w270 ok", "claim contents")
             expect.equal(waiting, ["w270"], "claim retained while the inbox is read-only")
-            expect.equal(cleared, true, "the answer used its Playground mark and removed its claim")
+            expect.equal(cleared, true, "the answer removed its claim")
             expect.equal(checking, ["w270"], "a restart waits for a readable inbox before trying again")
-            let since = AskNotificationRule.clock(Date(timeIntervalSince1970: 1765781100))
-            expect.equal(Array(inboxTexts().dropFirst(before)), ["answer w270\n" + AskNotificationRule.playgroundReminder(since: since)], "one delivery")
+            expect.equal(Array(inboxTexts().dropFirst(before)), ["answer w270"], "one delivery")
             expect.equal(answerFiles(), [], "restart removed the claim for the existing line")
         }
 
-        // Value: protects=walkthrough boundaries and Playground after a restart
-        //   fails_when=a retry replays an approval, crosses a walkthrough or consumes a newer mark
-        //   seam=two claims, watch.gen, owner, ask-playground and the inbox
+        // Value: protects=walkthrough boundaries after a restart
+        //   fails_when=a retry replays an approval or crosses a walkthrough
+        //   seam=two claims, watch.gen, owner and the inbox
         //   no_claim=dw act granting permission, which only a live waiter can do;
         //   detail=the restarted HUD skips demonstration approvals and claims from a different walkthrough or Session
-        report.test("W271", "a restart leaves approvals, other walkthroughs and a later Playground press alone") { expect in
+        report.test("W271", "a restart leaves approvals and other walkthroughs alone") { expect in
             // Arrange
             let before = inboxTexts().count
             leaveAnswer("act-w271")
             leaveAnswer("w271")
             let held = answerFiles()
-            try? "later 1765782000".write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
             // Act
             try? "second".write(toFile: gen, atomically: true, encoding: .utf8)
             let anotherWalkthrough = AskAnswerOut.recovered()
@@ -452,8 +448,7 @@ extension ActingCheck {
             // Assert
             expect.equal(held, ["ask-answer.act-w271.pending", "ask-answer.w271.pending"], "both claims exist before restart")
             expect.equal([anotherWalkthrough.count, anotherOwner.count], [0, 0], "no recovery in another walkthrough or Session")
-            expect.equal(Array(inboxTexts().dropFirst(before)), ["answer w271"], "only the ordinary answer, without a stale reminder")
-            expect.equal(try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8), "later 1765782000", "the newer mark stays")
+            expect.equal(Array(inboxTexts().dropFirst(before)), ["answer w271"], "only the ordinary answer")
         }
     }
 }

@@ -184,11 +184,9 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | --- | --- | --- |
 | question | &lt;question> | &lt;ok>／&lt;no> |
 | userStep | &lt;step> | &lt;ok> |
-| reading | &lt;question> | 次へ／質問 |
-| readingStep | &lt;step> | 次へ／質問 |
-| questionButton | &lt;title>への質問 | 質問を書く（Enter で送信・Esc で戻る） |
+| reading | &lt;question> | 次へ |
+| readingStep | &lt;step> | 次へ |
 | feedbackPressed | ✓ &lt;feedback> | 次へ |
-| playground | ✓ Playground &lt;time> | 次へ |
 | outOfSight | hand.raised | hand.raised (確認の枠を表示／隠す) |
 | notified | Claude からの確認 | &lt;ok> |
 | timedOut | &lt;question> | &lt;ok> |
