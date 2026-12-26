@@ -25,6 +25,11 @@ export const OF_A_WALKTHROUGH = [
   // The Annotations asked for, and how far each request is (issue 319)
   'bridge/annotate',
   'bridge/annotate-shown',
+  // The Side questions, the answer to the last one, and the mark of an open Question field (issue 320)
+  'bridge/side-questions.jsonl',
+  'bridge/side-answer.json',
+  'bridge/side-answer.json.part',
+  'side-typing',
   'ask.json',
   'ask-waiter',
   'ask-answer.*',

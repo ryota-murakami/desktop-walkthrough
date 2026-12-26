@@ -38,6 +38,8 @@ export interface CallState {
   actContext: string
   /** The app of each window that `dw act` places: agent-desktop then lists that app alone, four times as fast. */
   appOfWindow: ReadonlyMap<string, string>
+  /** An act of this call is under way: it holds the lock that keeps the Question field shut (`withInput`). */
+  hasInput: boolean
   /** The frames `placeWindow` gave windows in this call, for what `dw act` compares the screen with. */
   placed: Map<string, Frame>
   /** The size of the Mirror's inbox at the gate: a message sent later ends the call. */
@@ -103,6 +105,7 @@ export function createDw(env: Record<string, string | undefined>): Dw {
     actContext: '',
     appOfWindow: new Map(),
     placed: new Map(),
+    hasInput: false,
     inboxAtGate: undefined,
     panelAtBegin: '',
     githubStopped: false,

@@ -7,6 +7,7 @@ import { markAction } from '../narration/status.ts'
 import { isFile, isFolder, readBody, remove, touch, works } from '../os/files.ts'
 import { journal } from '../record/store.ts'
 import { processField } from '../session/owner.ts'
+import { withInput } from '../session/inputLock.ts'
 import { ACT_FORM, approvalNeedsStart, type DemonstrationNeed } from '../session/demonstration.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { stopGate } from '../session/stop.ts'
@@ -82,7 +83,7 @@ async function open(dw: Dw, { name, folder }: Terminal, start: string): Promise<
   mkdirSync(folder, { recursive: true })
   yieldToUser(dw)
   const script = 'tell application "Terminal" to do script ""'
-  const opened = await dw.run('osascript', ['-e', script], { stderr: 'pipe' })
+  const opened = await withInput(dw, () => dw.run('osascript', ['-e', script], { stderr: 'pipe' }))
   const said = `${opened.stdout}${opened.stderr}`.trimEnd()
   if (opened.status !== 0) die(`cannot drive Terminal.app (grant Automation permission): ${said}`)
   const [, window] = /window id ([0-9]+)/.exec(said) ?? []
@@ -231,7 +232,7 @@ async function close(dw: Dw, terminal: Terminal, why: 'asked' | 'clearing'): Pro
   // The window may have come back since the look that found only a record
   if (!inDemonstration) die(`outside a demonstration. First run ${ACT_FORM}`)
   yieldToUser(dw)
-  await tell(dw, `close window id ${window}`)
+  await withInput(dw, () => tell(dw, `close window id ${window}`))
   forget()
   dw.out(`closed terminal '${name}'\n`)
   return 0

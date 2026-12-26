@@ -111,12 +111,47 @@ test("dw timing measures each stretch to the HUD's own moment and splits it into
       'question\t500\t0\t500\t0\t0\t0\t500\t0\n',
   )
   expect(table.output).toBe(
-    '  n    median     worst  commands   outside    dw+HUD    WebKit answering  limit      from → to\n' +
-      '  1    17.0 s    17.0 s     3.0 s    14.0 s     0.0 s     0.0 s     0.0 s    5 s  ✗   /desktop-walkthrough → the HUD on screen\n' +
-      '  1    32.0 s    32.0 s     5.5 s    26.5 s     0.0 s     0.0 s     0.0 s   20 s  ✗   /desktop-walkthrough → the first page or Note\n' +
-      '  1     1.1 s     1.1 s     1.1 s     0.0 s     0.0 s     0.0 s     0.0 s    3 s  ok  次へ → the next Note or page, prepared\n' +
-      '  0         -         -         -         -         -         -         -   10 s      次へ → the next Note or page, not prepared\n' +
-      '  1     0.5 s     0.5 s     0.0 s     0.5 s     0.0 s     0.0 s     0.0 s    5 s  ok  a Mirror question → the first line of the answer\n',
+    '  n    median 95 of 100     worst  commands   outside    dw+HUD    WebKit answering  limit      from → to\n' +
+      '  1    17.0 s    17.0 s    17.0 s     3.0 s    14.0 s     0.0 s     0.0 s     0.0 s    5 s  ✗   /desktop-walkthrough → the HUD on screen\n' +
+      '  1    32.0 s    32.0 s    32.0 s     5.5 s    26.5 s     0.0 s     0.0 s     0.0 s   20 s  ✗   /desktop-walkthrough → the first page or Note\n' +
+      '  1     1.1 s     1.1 s     1.1 s     1.1 s     0.0 s     0.0 s     0.0 s     0.0 s    3 s  ok  次へ → the next Note or page, prepared\n' +
+      '  0         -         -         -         -         -         -         -         -   10 s      次へ → the next Note or page, not prepared\n' +
+      '  1     0.5 s     0.5 s     0.5 s     0.0 s     0.5 s     0.0 s     0.0 s     0.0 s    5 s  ok  a Mirror question → the first line of the answer\n' +
+      '  0         -         -         -         -         -         -         -         -  1.5 s      a Side question → the first character of the answer\n' +
+      '  0         -         -         -         -         -         -         -         -   10 s      a Side question → an answer with a lookup\n',
+  )
+})
+
+// Value: protects=issue 320: how long the user waits for the answer to a Side question, and what 95 of 100 stay under
+//   fails_when=a lookup counts as one slow answer, a question that got none counts, or the 95th is the worst or the median
+//   seam=a log written by hand; no_claim=that the HUD writes these lines (W423, W430)
+test('dw timing measures Side questions to the first character, and those with a lookup on their own', async () => {
+  // Arrange: 20 answers of 0.5 s to 1.45 s, one with a lookup, one that Stop ended
+  const answers = Array.from({ length: 20 }, (_, n): Line[] => [
+    [n * 10_000, 'side.sent'],
+    [n * 10_000 + 500 + n * 50, 'side.text'],
+  ]).flat()
+  const log = {
+    'hud.tsv': lines(
+      ...answers,
+      [300_000, 'side.sent'],
+      [301_000, 'side.look'],
+      [306_000, 'side.text'],
+      [400_000, 'side.sent'],
+      [500_000, 'side.sent'],
+      [502_000, 'side.text'],
+    ),
+  }
+  const scratch = makeScratch()
+  keepLog(scratch, log)
+  // Act
+  const { output } = await scratch.dw('timing', 'timed')
+  // Assert
+  expect(output).toContain(
+    ' 22     1.0 s     1.4 s     2.0 s     0.0 s     1.0 s     0.0 s     0.0 s     0.0 s  1.5 s  ✗   a Side question → the first character of the answer\n',
+  )
+  expect(output).toContain(
+    '  1     6.0 s     6.0 s     6.0 s     0.0 s     6.0 s     0.0 s     0.0 s     0.0 s   10 s  ok  a Side question → an answer with a lookup\n',
   )
 })
 
@@ -162,7 +197,7 @@ test("dw timing takes the user's time over a question in the chat out of the wai
     'hud\t2000\t1000\t1000\t0\t0\t1000\t1000\t0\nfirst-page\t7000\t3000\t4000\t0\t0\t3000\t4000\t9000\n',
   )
   expect(table.output).toContain(
-    '  1     7.0 s     7.0 s     3.0 s     4.0 s     0.0 s     0.0 s     9.0 s   20 s  ok  /desktop-walkthrough → the first page or Note\n',
+    '  1     7.0 s     7.0 s     7.0 s     3.0 s     4.0 s     0.0 s     0.0 s     9.0 s   20 s  ok  /desktop-walkthrough → the first page or Note\n',
   )
   expect(onlyAsked).toContain('first-page\t16000\t12000\t4000\t0\t0\t12000\t4000\t0\n')
   expect(onlyAnswered).toContain('first-page\t16000\t12000\t4000\t0\t0\t12000\t4000\t0\n')

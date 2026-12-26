@@ -4,9 +4,10 @@ import { match } from 'ts-pattern'
 
 import { runDebug } from '../debug/program.ts'
 import type { Dw } from '../dw.ts'
-import { die } from '../exit.ts'
+import { die, Exit } from '../exit.ts'
 import { isFile } from '../os/files.ts'
 import { demonstrationShown } from '../session/demonstration.ts'
+import { withInput } from '../session/inputLock.ts'
 import { stopOn } from '../session/state.ts'
 import { isFocused } from '../windows/focus.ts'
 import { editorState, keyboardIsOut, type EditorState, type EditorWindow } from './editor.ts'
@@ -28,6 +29,17 @@ export type MovedOut =
  * Prompt card among them.
  */
 export async function moveKeyboardOut(dw: Dw, lines: LinesToMark, editor: EditorWindow): Promise<MovedOut> {
+  try {
+    return await moveOut(dw, lines, editor)
+  } catch (error) {
+    // Stop, or a message, right before an act: what is left selected has to be said all the same
+    if (error instanceof Exit && (error.status === 75 || error.status === 130))
+      return { kind: 'interrupted', status: error.status }
+    throw error
+  }
+}
+
+async function moveOut(dw: Dw, lines: LinesToMark, editor: EditorWindow): Promise<MovedOut> {
   const taken = (): MovedOut | undefined =>
     dw.call.demonstration !== '' && !demonstrationShown(dw)
       ? { kind: 'interrupted', status: stopOn(dw) ? 130 : 75 }
@@ -38,7 +50,7 @@ export async function moveKeyboardOut(dw: Dw, lines: LinesToMark, editor: Editor
   const project = projectOf(lines.file)
   if (ide !== undefined && project !== undefined) {
     const action = ['ide-action', '--ide', ide, '--project', project, 'ActivateProjectToolWindow']
-    const { status } = await runDebug(dw, action, { stdout: 'ignore', stderr: 'ignore' })
+    const { status } = await withInput(dw, () => runDebug(dw, action, { stdout: 'ignore', stderr: 'ignore' }))
     if (status === 0) return { kind: 'out' }
     if (status === 75 || status === 130) return { kind: 'interrupted', status }
     // Only while the same demonstration still has the keyboard
@@ -46,7 +58,9 @@ export async function moveKeyboardOut(dw: Dw, lines: LinesToMark, editor: Editor
     if (meanwhile) return meanwhile
   }
   const args = ['--focus-project', String(editor.pid), editor.title]
-  const { status } = await dw.run(editor.hud, args, { stderr: 'ignore', stdout: 'ignore' })
+  const { status } = await withInput(dw, () =>
+    dw.run(editor.hud, args, { stderr: 'ignore', stdout: 'ignore' }),
+  )
   return { kind: status === 0 ? 'out' : 'failed' }
 }
 

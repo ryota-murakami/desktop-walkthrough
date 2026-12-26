@@ -4,6 +4,7 @@ import type { Dw } from '../dw.ts'
 import { Exit } from '../exit.ts'
 import { touchExisting } from '../os/files.ts'
 import { ACT_FORM, demonstrationShown } from './demonstration.ts'
+import { waitForQuestion } from './inputLock.ts'
 import { inboxSize, stopOn, userTypes } from './state.ts'
 import { STOPPED, stopGate } from './stop.ts'
 
@@ -15,6 +16,8 @@ import { STOPPED, stopGate } from './stop.ts'
  */
 export async function gate(dw: Dw): Promise<void> {
   stopGate(dw)
+  // A question beside the work ends nothing: the command goes on once it is asked
+  await waitForQuestion(dw)
   const base = dw.env['DW_INBOX_BASE']
   dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw)
   // A new focus change ends the demonstration. Waiting here would act on a past approval

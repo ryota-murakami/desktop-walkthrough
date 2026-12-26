@@ -5,6 +5,7 @@ import { die } from '../exit.ts'
 import { showChatQuestion } from '../narration/status.ts'
 import { readWord, remove, works } from '../os/files.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
+import { withInput } from '../session/inputLock.ts'
 import { processField } from '../session/owner.ts'
 
 /** Terminal's script: selects the tab of a tty, brings its window to the front and gives the window's id, else ''. */
@@ -41,7 +42,9 @@ export async function focusChat(dw: Dw): Promise<number> {
   yieldToUser(dw)
   works(() => remove(path.join(dw.paths.home, 'ask.json')))
   showChatQuestion(dw)
-  const { stdout } = await dw.run('osascript', ['-', `/dev/${tty}`], { input: SELECT_TAB, stderr: 'ignore' })
+  const { stdout } = await withInput(dw, () =>
+    dw.run('osascript', ['-', `/dev/${tty}`], { input: SELECT_TAB, stderr: 'ignore' }),
+  )
   const window = stdout.trim()
   if (window === '') die(`the chat is not in Terminal.app (tty ${tty}): ask the user to switch to it`)
   dw.out(`chat in front: Terminal window ${window} (${tty})\n`)

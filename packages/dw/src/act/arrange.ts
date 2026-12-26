@@ -9,6 +9,7 @@ import { contained, die, Exit } from '../exit.ts'
 import { markAction } from '../narration/status.ts'
 import { works } from '../os/files.ts'
 import { ACT_FORM, endDemonstration } from '../session/demonstration.ts'
+import { withInput } from '../session/inputLock.ts'
 import { yieldToUser } from '../session/gate.ts'
 import { bridgeWord } from '../session/state.ts'
 import { bringToFront, focusById, isOnAnotherDesktop, showWindow } from '../windows/focus.ts'
@@ -115,7 +116,7 @@ async function bringWindows(dw: Dw, program: string, left: ActWindow, right?: Ac
     await bringToFront(dw, window.id, '', window)
     // The user may have watched something in this very window: in full screen it takes no frame
     const args = ['--leave-full-screen', window.id, String(window.pid ?? 'null')]
-    if ((await dw.run(program, args, { stdout: 'ignore' })).status !== 0)
+    if ((await withInput(dw, () => dw.run(program, args, { stdout: 'ignore' }))).status !== 0)
       die(`${window.id} stays in full screen`)
   }
   if (!right) return
@@ -137,7 +138,7 @@ async function bringWindows(dw: Dw, program: string, left: ActWindow, right?: Ac
 async function raiseRight(dw: Dw, program: string, right: ActWindow, left: ActWindow): Promise<void> {
   yieldToUser(dw)
   const args = ['--raise-window', right.id, String(right.pid ?? 'null'), right.title]
-  await dw.run(program, args, { stdout: 'ignore', stderr: 'ignore' })
+  await withInput(dw, () => dw.run(program, args, { stdout: 'ignore', stderr: 'ignore' }))
   // A window of the app in front takes the keyboard with it. In one process the left one then comes over it alone
   if (right.pid === left.pid) await focusLeft(dw, left)
 }
