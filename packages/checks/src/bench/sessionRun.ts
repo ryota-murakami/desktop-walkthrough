@@ -61,7 +61,7 @@ async function countedSamples(stage: Stage): Promise<{ why: string | undefined; 
   if (!stage.turnsHoldTheSkill()) return { why: 'the log holds no prompt skill', tsv: '' }
   const tsv = await stage.measure()
   if (tsv === undefined) return { why: 'dw timing --tsv failed', tsv: '' }
-  const why = whyNotCounted(tsv, stage.options.playground)
+  const why = whyNotCounted(tsv)
   return { why: why === undefined ? undefined : `${why}: ${tsv.replaceAll('\n', ' ')}`, tsv }
 }
 
@@ -109,7 +109,7 @@ class BenchSession {
   /** The bench's steps: two 次へ, a question in the Mirror, and its answer. Throws a `Missed` for a step that did not come. */
   async walkthrough(): Promise<void> {
     const { hand } = this.#stage
-    const { firstSeconds, laterSeconds, readSeconds, playground } = this.#stage.options
+    const { firstSeconds, laterSeconds, readSeconds } = this.#stage.options
     if (this.#claude.pid === undefined) throw new Missed('the session did not start')
     const newCard = (reading: boolean) => (): boolean => {
       const card = hand.card()
@@ -119,11 +119,6 @@ class BenchSession {
     // The card that is open after the reading is the one this press belongs to
     await sleep(readSeconds * 1000)
     this.#pressed = hand.card()?.id ?? ''
-    if (playground) {
-      if (!(await hand.pressPlayground())) throw new Missed('the Playground press could not be made')
-      const again = `the card was not waited for again within ${laterSeconds}s after Playground`
-      await this.#wait(laterSeconds, again, () => hand.cardWaitsAgain(this.#pressed))
-    }
     await this.#pressNext()
     await this.#wait(laterSeconds, `the second card did not open within ${laterSeconds}s`, newCard(true))
     this.#pressed = hand.card()?.id ?? ''

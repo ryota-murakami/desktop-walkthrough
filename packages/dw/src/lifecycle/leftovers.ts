@@ -20,7 +20,7 @@ export const OF_A_WALKTHROUGH = [
   'go-notice',
   'go-checks',
   'go-rules',
-  // The Prompt card, its waiter, its answer and Playground's marks
+  // The Prompt card, its waiter and its answer
   'bridge/acting',
   // The Annotations asked for, and how far each request is (issue 319)
   'bridge/annotate',
@@ -28,8 +28,6 @@ export const OF_A_WALKTHROUGH = [
   'ask.json',
   'ask-waiter',
   'ask-answer.*',
-  'ask-playground',
-  'ask-playground-used',
   'ask-step-file',
   // The Notes, those that answered a question too (issue 78), and the run of steps (issue 81)
   'explain/note.json',

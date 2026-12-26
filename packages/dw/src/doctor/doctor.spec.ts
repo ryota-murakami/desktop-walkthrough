@@ -189,7 +189,7 @@ test('dw doctor names the missing fixed path before invoking any copy on PATH', 
   expect(scratch.calls('agent-desktop')).toEqual([])
 })
 
-const RULES_ARE_THERE = '✓ rule files (12 of scripts/rules: the plugin hands them to the agent)'
+const RULES_ARE_THERE = '✓ rule files (11 of scripts/rules: the plugin hands them to the agent)'
 const ruleFile = /rule file/
 
 // Value: protects=issue 101: the plugin's own fault fails the doctor, and a Mac without the agent-desktop skill passes it

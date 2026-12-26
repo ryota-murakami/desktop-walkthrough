@@ -284,28 +284,6 @@ test("dw note shows no Note whose file was removed while it waited for the Notes
   expect(recordedNotes(scratch)).toEqual({})
 })
 
-// Value: protects=issue 238: what dw note writes says whether the Note is about code: the place of a step, "-" for a text that
-//   holds code, nothing for sentences
-//   fails_when=the reading card of a code run has no Playground, or that of a sentence has it
-test("dw note says which code its Note is about: a step's place, a text with code, and none for sentences", async () => {
-  // Arrange
-  const { scratch } = notesAreShown()
-  const notes = [
-    ['合計を `total()` が返します。', '--step', '合計', '--place', 'Cart.php:7-13'],
-    ['ブラウザに戻ります。', '--step', '表示', '--place', 'ブラウザ'],
-    ['動かす例です。\n\n```php\necho 1;\n```'],
-    ['この画面で商品を選びます。'],
-  ]
-  // Act
-  const about: unknown[] = []
-  for (const args of notes) {
-    await scratch.dw('note', ...args)
-    about.push(plainNoteOf(scratch)?.['code'])
-  }
-  // Assert
-  expect(about).toEqual(['Cart.php:7-13', undefined, '-', undefined])
-})
-
 // Value: protects=the most common call: a Note whose text stands in the command
 //   fails_when=a text longer than a file's name can be is looked for as a file, and the command ends with ENAMETOOLONG
 test('a Note takes a text of more than 255 characters as its words', async () => {

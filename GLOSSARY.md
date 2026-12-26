@@ -25,13 +25,10 @@ The part of a Walkthrough when the agent drives the Mac. It starts with approval
 _On screen_: 実演
 
 **Prepared step**:
-A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the reading card that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card. On a card the user took to Playground a page still starts; a Note or a Pause waits until the agent has checked the setup.
+A Note, an Explainer page or a Pause the agent prepared while the user reads, which 次へ on the reading card starts without a new turn (`dw wait-user --read … --then note|explain|pause …`, or `dw wait-user --wait … --then …` on the reading card that stays open after a message). It leaves focus where it is, keeps 停止 on the Status bar until it ends, and gives way to Stop, typing, a message or a new card.
 
 **Record**:
 What a Walkthrough leaves behind so that it can be resumed or repeated: its pages, its journal and its handbook.
-
-**Playground**:
-Something that runs the code a Walkthrough explains, prepared by the agent when the user presses the reading card's button of that name: a test or a short script, with the command to run it. What the Walkthrough set up may be changed or gone when the user comes back from it.
 
 **Handout**:
 One file made from a Record's pages, in the Explainer's order and look but without the HUD's controls, for people who did not watch the Walkthrough.
@@ -79,7 +76,6 @@ _Avoid_: checkmark, done mark
 
 **Explain button**:
 Explain, beside what the reader selected on an Explainer page: a text, or the nodes and arrows of a diagram under a dragged area. A press asks the agent for a Stacked page about just that.
-_Avoid_: 質問 (the Question button is on a reading card)
 
 **Stacked page**:
 An Explainer page about one thing of another page (`dw explain --over`), laid over the page on screen. Closing it shows that page as the reader left it. Paging passes over it, the Record keeps it with what it explains, and a Handout leaves it out.
@@ -108,7 +104,7 @@ A link to a file of a GitHub repository at a commit, a tag or a branch, `https:/
 _Avoid_: GitHub link, source link
 
 **Code preview**:
-The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. The header copies the code. Buttons below the code open the local file in a running editor. A click on the Code link opens it in the first of them. A preview with no code to show says what a click opens.
+The code a Code link on an Explainer page or in a Note points at. The panel opens beside the page or Note on hover and stays once pinned. A drag of an edge or a corner resizes it and pins it; the next previews open at that size. The header copies the code. Buttons below the code open the local file in a running editor. A click on the Code link opens it in the first of them. A preview with no code to show says what a click opens.
 _On screen_: コード
 _Avoid_: popup, tooltip, peek, hover card
 
@@ -122,7 +118,7 @@ _On screen_: 確認, カード
 _Avoid_: dialog, prompt (alone: that word is the user's message, below)
 
 **Reading card**:
-The Prompt card that waits until the user has read a page, a Note or the sentences on the card itself (`dw wait-user --read`). It offers 次へ, 質問 and 読んでいます, and Playground when that page or Note explains code.
+The Prompt card that waits until the user has read a page, a Note or the sentences on the card itself (`dw wait-user --read`). It offers 次へ and 読んでいます. The user asks a question in the Mirror's Input box, and the card stays open.
 _On screen_: カード
 
 **Delivery line**:
@@ -211,9 +207,6 @@ _Avoid_: entry, message, line
 **Spinner line**:
 The line that shows, while a turn runs, that the agent works, for how long and how much it has written.
 _Avoid_: working line, status line (that is the user's own line under the Input box)
-
-**Question button**:
-質問 on a reading card. It focuses the Mirror's Input box while the card keeps waiting.
 
 **Answer**:
 A Prompt, later Prompts in the same exchange and the text the agent writes after reading them, up to the Yield.

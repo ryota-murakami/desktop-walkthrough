@@ -36,21 +36,16 @@ const linesOf = (tsv: string): string[] => tsv.split('\n').filter((line) => line
 
 /**
  * Why the samples of a session run do not count; undefined when they do: one hud, one first-page, one question and two
- * 次へ.
- *
- * With --playground the first 次へ, the one after Playground, must be prepared (dw timing prints the rows in the order the
- * waits ended); the second may be either row, as without it.
+ * 次へ, each of them prepared or not.
  */
-export function whyNotCounted(tsv: string, playground: boolean): string | undefined {
+export function whyNotCounted(tsv: string): string | undefined {
   const rows = linesOf(tsv).map((line) => line.split('\t', 1)[0]!)
   const count = (row: string): number => rows.filter((one) => one === row).length
   const presses = rows.filter((row) => row === 'next' || row === 'next-prepared')
   if (count('hud') !== 1 || count('first-page') !== 1 || count('question') !== 1 || presses.length !== 2) {
     return 'dw timing --tsv did not have one hud, one first-page, one question and two next samples'
   }
-  return playground && presses[0] !== 'next-prepared'
-    ? 'the first 次へ, after Playground, was not prepared'
-    : undefined
+  return undefined
 }
 
 /** `1.23 s`, as C prints it: half a hundredth goes to the even one. */

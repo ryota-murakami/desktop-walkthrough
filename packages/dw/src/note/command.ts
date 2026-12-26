@@ -61,7 +61,7 @@ export async function note(dw: Dw, args: string[], context: NoteContext = {}): P
   if (!lock) return 1
   let shown: ShownNote | number
   try {
-    shown = await showNote(dw, ask, wasFile, lines, context)
+    shown = await showNote(dw, ask, wasFile, lines)
   } finally {
     lock.release()
   }

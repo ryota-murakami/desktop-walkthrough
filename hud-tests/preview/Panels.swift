@@ -193,7 +193,7 @@ extension PreviewCheck {
     // MARK: editor buttons and replaced Notes and pages (issue 176)
 
     /// An editor that runs, for the cases that need one: the check's machine runs no editor of the list.
-    private var anEditorThatRuns: [(bundleID: String, icon: () -> NSImage?)] {
+    var anEditorThatRuns: [(bundleID: String, icon: () -> NSImage?)] {
         [(bundleID: "com.jetbrains.PhpStorm", icon: { NSImage(systemSymbolName: "hammer", accessibilityDescription: nil) })]
     }
 
@@ -960,12 +960,15 @@ extension PreviewCheck {
                     counted[name, default: 0] += 1
                 }
             }
+            let edges = views(EdgeResizeHandle.self, in: previews.panels.first?.panel.contentView).map(\.edges.rawValue).sorted()
             startOver()
-            // Assert: the handles were there to ask (eight edges and a grip on a panel; two edges, a corner and a grip on the bar)
-            let least: [(String, Int)] = [("the bar", 4), ("the Explainer", 9), ("the Mirror", 9), ("a code preview", 2)]
+            // Assert: the handles were there to ask (eight edges and a grip on a panel, two grips on a code preview; two edges, a
+            // corner and a grip on the bar)
+            let least: [(String, Int)] = [("the bar", 4), ("the Explainer", 9), ("the Mirror", 9), ("a code preview", 10)]
             for (name, count) in least {
                 expect.isTrue((counted[name] ?? 0) >= count, found: "\(counted[name] ?? 0) handles read on \(name)", expected: "\(count) or more")
             }
+            expect.equal(edges, [1, 2, 4, 5, 6, 8, 9, 10], "the edges of the code preview's handles: left 1, right 2, bottom 4, top 8, a corner their sum")
         }
     }
 

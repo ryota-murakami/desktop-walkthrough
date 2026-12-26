@@ -28,8 +28,6 @@ export interface NoteEntry {
   title: string
   /** One count for every Note, kept or not: the newest one has the highest */
   seq: number
-  /** The code it is about: a file and its lines, `-` for code dw cannot name, '' for none */
-  code: string
   /** It names a place on the screen, or says that it is about none (--no-anchor) */
   namesPlace: boolean
 }
@@ -57,7 +55,6 @@ export function noteEntry(file: string): NoteEntry | undefined {
     id: textOf(note['id']),
     title: textOf(note['title']),
     seq: typeof note['seq'] === 'number' ? note['seq'] : 0,
-    code: textOf(note['code']),
     namesPlace: (note['anchor'] ?? null) !== null || note['noAnchor'] === true,
   }
 }

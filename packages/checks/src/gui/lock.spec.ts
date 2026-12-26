@@ -19,7 +19,7 @@ import {
 import { program, runIn, tree } from '../testing/tree.ts'
 
 const BENCH_USAGE =
-  'usage: scripts/dw-bench [--session [--playground]|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]'
+  'usage: scripts/dw-bench [--session|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]'
 
 /** What the acting check prints once it took the lock and built its program. */
 const ACTING_BEGINS =

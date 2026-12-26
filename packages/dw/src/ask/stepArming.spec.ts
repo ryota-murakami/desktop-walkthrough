@@ -131,7 +131,9 @@ test('wait-user refuses --then from a session that does not own the walkthrough,
   await flickers(flickering, 'bridge/owner')
   const { dw } = flickering.call()
   const said = new Set<string>()
-  for (let look = 0; look < 3000; look++) {
+  // A busy Mac can leave the other program standing through many looks: go on until the file was there once
+  const end = Date.now() + 20_000
+  for (let look = 0; look < 3000 || (!said.has(ofAnother('sess-b')) && Date.now() < end); look++) {
     try {
       refuseStepOfAnother(dw)
       said.add('taken')
@@ -298,126 +300,31 @@ test('a step armed again with --wait does not run after a message, Stop, typing 
   expect(ends).toEqual(CAME.map(([status, why]) => [status, why, undefined]))
 })
 
-const SINCE = /^↩ Playground since [0-9]{2}:[0-9]{2}: check what the walkthrough set up .*$/m
-const STEP_WAITS =
-  '↩ Playground came first: the --then step did not run. Check what the walkthrough set up, then run the step yourself.\n'
-const STEP_RAN =
-  '↩ Playground came first: the --then step ran. Check what the walkthrough set up before a Note, a Pause, an action or a page about it, and correct the page with --page <n> if it is wrong now.\n'
-
-/** The mark that the HUD writes at a press of Playground on the card. */
-const pressPlayground = (scratch: Scratch, { card }: Asking): string =>
-  scratch.write('ask-playground', `${card.id} ${Math.floor(Date.now() / 1000)}`)
-
-/**
- * A step whose reader went to Playground, armed again and answered with 次へ.
- *
- * @param byMessage - The reader came back by writing a message: the HUD put the reminder into it and moved the mark.
- */
-async function afterPlayground(
-  kind: 'note' | 'explain' | 'pause',
-  byMessage: boolean,
-): Promise<{ scratch: Scratch; step: string[]; outcome: Outcome }> {
-  const scratch = armable()
-  const step = stepOf(scratch, kind)
-  const { second } = await armedAgain(scratch, step, (first) => {
-    pressPlayground(scratch, first)
-    if (byMessage) {
-      scratch.write('ask-playground-used', scratch.read('ask-playground')!)
-      rmSync(scratch.at('ask-playground'))
-    }
-  })
-  press(scratch, second.card)
-  return { scratch, step, outcome: await second.done }
-}
-
-// Value: protects=issue 80: after Playground the agent checks what the walkthrough set up before a Note or a Pause comes
-//   fails_when=the step runs right after the reminder (a Pause would resume the Debug session), or no line says that it did
-//   not; no_claim=the HUD's writing of the mark
-test('a Note or a Pause armed again after Playground does not run at 次へ: dw prints the reminder and says the step did not run', async () => {
-  // Act
-  const ends = await Promise.all([afterPlayground('note', false), afterPlayground('pause', false)])
-  // Assert
-  for (const { scratch, outcome } of ends) {
-    expect([outcome.status, outcome.stderr]).toEqual([0, STEP_WAITS])
-    expect(outcome.stdout).toMatch(SINCE)
-    expect([received(scratch), scratch.read('ask-playground')]).toEqual([undefined, undefined])
-  }
-})
-
-// Value: protects=issue 80: a page acts on nothing, so it does not wait for the agent, which took 11 to 56 s
-//   fails_when=the page waits, or shows with no word of the check
-test('a page armed again after Playground runs at 次へ, after the reminder, and dw then says what to check before anything else', async () => {
-  // Act
-  const { scratch, step, outcome } = await afterPlayground('explain', false)
-  // Assert: in this order
-  const [yes, since, ran, check] = outcome.stdout.split(/(?<=\n)/)
-  expect([outcome.status, yes, ran, check]).toEqual([0, YES, 'the step ran\n', STEP_RAN])
-  expect(since).toMatch(SINCE)
-  expect([received(scratch), scratch.read('ask-playground')]).toEqual([step, undefined])
-})
-
-// Value: protects=issue 185: the same when a message carried the reminder: the mark is ask-playground-used by then
-//   fails_when=dw looks for ask-playground alone; no_claim=the HUD's move of the mark
-test('a Note or a Pause armed again after a message that carried the Playground reminder does not run at 次へ', async () => {
-  // Act
-  const ends = await Promise.all([afterPlayground('note', true), afterPlayground('pause', true)])
-  // Assert
-  for (const { scratch, outcome } of ends) {
-    expect([outcome.status, outcome.stdout, outcome.stderr]).toEqual([0, YES, STEP_WAITS])
-    expect(received(scratch)).toBeUndefined()
-  }
-})
-
-test('a page armed again after a message that carried the Playground reminder runs at 次へ, and dw then says what to check before anything else', async () => {
-  // Act
-  const { scratch, step, outcome } = await afterPlayground('explain', true)
-  // Assert: the message carried the reminder, so this answer has none
-  expect([outcome.status, outcome.stdout]).toEqual([0, `${YES}the step ran\n${STEP_RAN}`])
-  expect(received(scratch)).toEqual(step)
-})
-
-// Value: protects=issue 182: the mark holds a step of a new card too
-//   fails_when=only a step armed again with --wait waits for the agent
-//   seam=the press's message is missing from the inbox, as when its line could not be written
-test("a Note armed with --read does not run when 次へ comes with its card's Playground mark", async () => {
+// Value: protects=issue 185: a new card that cannot go out leaves the open one its kept file, and a Note armed again on that
+//   card runs at 次へ
+//   fails_when=the kept file goes before the new card's file is kept, or 次へ then runs nothing
+//   seam=ask-step-file is locked (chflags uchg); no_claim=a new card whose own rename fails, after the kept file went
+test("a new card that cannot keep its Note's file leaves the open card and its kept file, and a Note armed again on it runs at 次へ", async () => {
   // Arrange
-  const scratch = armable()
-  const armed = await arm(scratch, NOTE)
-  // Act
-  pressPlayground(scratch, armed)
-  press(scratch, armed.card)
-  const { status, stdout, stderr } = await armed.done
-  // Assert
-  expect([status, stderr]).toEqual([0, STEP_WAITS])
-  expect(stdout).toMatch(SINCE)
-  expect([received(scratch), scratch.read('ask-playground')]).toEqual([undefined, undefined])
-})
-
-// Value: protects=issue 185: a new card that cannot go out leaves the open one its Playground mark and its kept file
-//   fails_when=they go before the new card's file is kept: 次へ then runs a Note armed again without the check of the setup
-//   seam=ask-step-file is locked (chflags uchg); no_claim=a new card whose own rename fails, after the marks went
-test("a new card that cannot keep its Note's file leaves the open card its Playground mark and kept file, and a Note armed again on it waits at 次へ", async () => {
-  // Arrange: the reader of card-a went to Playground and came back with a message
   const scratch = armable()
   const cardA = CARD_B.replace('card-b', 'card-a')
   scratch.write('ask.json', cardA)
-  scratch.write('ask-playground-used', 'card-a 1765775100')
   const unlock = lockFile(scratch.write('ask-step-file', 'card-a /drafts/older.txt'))
   const file = scratch.writeAt(path.join(scratch.folder, 'next.txt'), '# 次\n')
   // Act
   const fresh = await scratch.dw('wait-user', '--read', 'read', '--no-anchor', '--then', 'note', file)
-  const left = ['ask.json', 'ask-playground-used', 'ask-step-file'].map((name) => scratch.read(name))
+  const left = ['ask.json', 'ask-step-file'].map((name) => scratch.read(name))
   unlock()
   const armed = await armAgain(scratch, ['note', file])
   press(scratch, armed.card)
-  const { status, stderr } = await armed.done
+  const { status, output } = await armed.done
   // Assert
   expect([fresh.status, fresh.output]).toEqual([
     1,
     `dw: the step's file could not be kept with its card in ${scratch.at('ask-step-file')}\n`,
   ])
-  expect(left).toEqual([cardA, 'card-a 1765775100', 'card-a /drafts/older.txt'])
-  expect([status, stderr, received(scratch)]).toEqual([0, STEP_WAITS, undefined])
+  expect(left).toEqual([cardA, 'card-a /drafts/older.txt'])
+  expect([status, output, received(scratch)]).toEqual([0, `${YES}the step ran\n`, ['note', file]])
 })
 
 // Value: protects=issue 80: a press takes ask.json away by rename, and is no newer card

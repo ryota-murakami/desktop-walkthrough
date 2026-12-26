@@ -8,13 +8,9 @@ import { runBench } from './bench/bench.ts'
 // result with dw timing, and both print where a wait went (model, other tools, WebKit, dw + HUD).
 //
 //   scripts/dw-bench [--pause] [--runs N] [--out DIR] [--press click|file]
-//   scripts/dw-bench --session [--playground] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR]
-//                    [--press click|file]
+//   scripts/dw-bench --session [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]
 //
-// --pause prepares an idle dw pause against the stand-in IDE instead of a Note in command mode. --playground (session
-// mode) presses Playground on the first reading card of each run before its 次へ. The agent arms the card again with the
-// page prepared for it, and dw shows that page at 次へ. A run whose first 次へ was not prepared fails and says so. The
-// table lists the samples of that first 次へ on a line of their own (issue 80, acceptance 7). A page that comes up with
+// --pause prepares an idle dw pause against the stand-in IDE instead of a Note in command mode. A page that comes up with
 // a problem is on screen and ends its wait, so a line under the table says how many pages did.
 // --model is the session's model (default opus) and --effort is CLAUDE_CODE_EFFORT_LEVEL (default max). --read is
 // how long the bench reads the first page before it presses 次へ (default 20). --runs is the measured runs after

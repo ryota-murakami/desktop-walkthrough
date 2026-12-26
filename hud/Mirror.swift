@@ -93,7 +93,8 @@ final class EdgeResizeHandle: HoverCursorView {
         return yields(at: convert(point, to: superview)) ? .arrow : resizeCursor
     }
     override func mouseDown(with event: NSEvent) {
-        start = NSEvent.mouseLocation
+        // Where the press was made: the pointer has gone on when a busy HUD hears of it, and that way counts too
+        start = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         startFrame = window?.frame ?? .zero
     }
     override func mouseDragged(with event: NSEvent) {
@@ -122,7 +123,8 @@ final class EdgeResizeHandle: HoverCursorView {
 }
 
 /// Pin resize handles to the borders of a floating panel's root view (6pt sides, 14pt corners).
-/// Call it after the content was added, so the handles sit above it. Used by the mirror and the explainer.
+/// Call it after the content was added, so the handles sit above it. Used by the mirror, the explainer
+/// and the code previews.
 ///
 /// @param sibling - A subview the handles go under (the first button of the header): a corner
 ///   handle that lay over the close button turned a click near the corner into a resize.
@@ -243,7 +245,7 @@ extension HUD {
         // The Input box (InputBox.swift): the one place to type, under the page and under the feed alike
         inputBox.zoom = { [unowned self] in self.zoom }
         inputBox.clock = { [unowned self] in self.actingClock() }
-        inputBox.isBusy = { [unowned self] in self.modBusy == true && self.answers.question == nil }
+        inputBox.isBusy = { [unowned self] in self.modBusy == true }
         inputBox.windowIsKey = { [unowned self] in self.mirrorIsKey() }
         inputBox.mirrorHeight = { [unowned self] in self.mirror.frame.height }
         inputBox.announce = { [unowned self] line in self.announce(line) }
@@ -255,7 +257,7 @@ extension HUD {
         inputBox.onKeyboardChange = { [unowned self] hasKeyboard in
             // Read again each time the box takes the keyboard, also at a click: switching apps in between never
             // leaves a stale app to give the keyboard back to
-            if hasKeyboard { self.mirrorPreviousApp = currentOtherApp() } else { self.finishQuestion() }
+            if hasKeyboard { self.mirrorPreviousApp = currentOtherApp() }
             // Raise or clear `typing` at once, without waiting up to 0.2 s for the polling timer
             self.updateTypingFlag(forceEditing: hasKeyboard)
         }
@@ -552,7 +554,7 @@ extension HUD {
         mirror.makeFirstResponder(inputBox.textView)
     }
 
-    /// Shift+Tab in the Input box leaves 質問 and typing intact until the page has an Answers area.
+    /// Shift+Tab in the Input box leaves the Draft and the keyboard where they are until the page has an Answers area.
     /// A later key, click or focus change cancels the transfer while WebKit checks the page.
     ///
     /// @returns True to consume Shift+Tab even if no Answer is available.
@@ -789,33 +791,22 @@ extension HUD {
     func submitPrompt(_ text: String) -> Bool {
         // Capture the send time before publishing so an immediate Bridge ack counts.
         let sentAt = Date()
-        // The first Prompt after a Playground press on the open card carries the reminder to check the state
-        let playgroundSince = playgroundMarkForPrompt().map { AskNotificationRule.clock($0) }
-        let userText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prompt = AskNotificationRule.promptCarryingPlayground(userText, since: playgroundSince)
-        // The mark the line uses up: put back when the Bridge gives the line up, so that the next try carries it
-        let usedMark = playgroundSince == nil ? nil : (try? String(contentsOfFile: askPlaygroundPath, encoding: .utf8))
+        let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var line: [String: Any] = promptContext()
         line["text"] = prompt
         line["at"] = Int(sentAt.timeIntervalSince1970 * 1000)
-        if prompt != userText { line["typed"] = userText }
         // A missing inbox.offset makes the current end the start of this Walkthrough.
         answers.prepareInbox()
         guard let lineEnd = appendedLineEnd(inboxPath, line) else {
             noteNotSent("メッセージ")
             return false
         }
-        finishQuestion()
         answers.refresh(self)
         // A local echo can be the first thing the page has to show.
         _ = updateMirrorPage()
-        // Used up once the line that carries it is written, and kept as used: dw holds a Note or a Pause armed again
-        // on this card at 次へ (issue 185). A mark that cannot be moved stays, and the next line carries it once more
-        if playgroundSince != nil { _ = rename(askPlaygroundPath, askPlaygroundUsedPath) }
         timingMark(.mirrorSent, at: sentAt)
-        // Kept as the user wrote it, beside what the line carries (a Playground reminder may stand behind it): the
-        // user's text goes back into the box when the Bridge cannot hand the line to the session
-        rememberSent("メッセージ", inboxText: prompt, inboxEnd: lineEnd, userText: userText, playgroundMark: usedMark, at: sentAt)
+        // The user's text goes back into the box when the Bridge cannot hand the line to the session
+        rememberSent("メッセージ", inboxText: prompt, inboxEnd: lineEnd, userText: prompt, at: sentAt)
         notePending("メッセージ", route: .message, at: sentAt)
         // Leave bridge/stop intact here: the Bridge clears Stop only once the session accepts the prompt
         return true

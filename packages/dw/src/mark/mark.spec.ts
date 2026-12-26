@@ -249,12 +249,10 @@ test('dw note --code marks the lines first, anchors the Note to them and labels 
     anchor: [100, 200, 600, 106],
     lines: 'L3-5',
     linesChecked: true,
-    code: `${read.ide.rule}:3-5`,
   })
   expect(plainNoteOf(silent.scratch)).toMatchObject({
     lines: 'L4',
     linesChecked: false,
-    code: `${silent.ide.rule}:4`,
   })
   expect(plain.stdout).toContain(`marked: ${silent.ide.rule} L4 at 100,200,600,106 (not read back)\n`)
 })

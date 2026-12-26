@@ -102,18 +102,14 @@ A card about something on the screen (code in the editor, a button, a cell) name
 
 | You need | Command | Answers |
 | --- | --- | --- |
-| The user to read | `$DW wait-user --read "<what to read: four lines at most>"` | 次へ, 質問, 読んでいます, and Playground while code is explained |
+| The user to read | `$DW wait-user --read "<what to read: four lines at most>"` | 次へ, 読んでいます |
 | The user to do a step themselves (log in, authorize, type a password, change DNS) | `$DW wait-user "<what to do, one line>"` (explain on the HUD first) | 完了しました / できない・中断 |
 | A yes or no | `$DW ask "<one-line question with the key facts, e.g. the price>"` | 続ける / キャンセル |
 | The user explicitly asks to bring up chat | `$DW act "チャットを手前に出します" --as-is "チャットだけを出す"`, `$DW focus-chat`, `$DW act --end`, then AskUserQuestion | |
 
-Use the HUD for choices or explanations. `--ok "<label>"` and `--no "<label>"` rename answers (no `--no` with `--read`) (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button. A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open. The Prompt card covers the Status bar. Acknowledge feedback with a short `$DW note "<message>" --no-anchor`. If the user is reading a Note, keep it and acknowledge in chat. 質問 focuses the Mirror's Input box and keeps waiting. A message from the HUD, including a question or feedback, ends the wait with 76. The card stays open while you answer.
+Use the HUD for choices or explanations. `--ok "<label>"` and `--no "<label>"` rename answers (no `--no` with `--read`) (use a verb for the outcome, never bare "OK"), and each `--button "<label>"` adds a feedback button. A feedback button does not answer: its press reaches you as a message (`[HUD] フィードバック「…」`) and the question stays open. The Prompt card covers the Status bar. Acknowledge feedback with a short `$DW note "<message>" --no-anchor`. If the user is reading a Note, keep it and acknowledge in chat. A message from the HUD, including a question or feedback, ends the wait with 76. The card stays open while you answer.
 
 Explain (`[HUD] Explain「…」`): the user selected a text or a part of a diagram on a page and wants just that explained. The panel already says that the page is being written, so write it at once, with one lookup if a fact is open: `$DW explain - --over 4.2 <<'MD'`, with the number the message names. One short page: what the selected thing is, what it does at that place, and one example at the user's level. Leave out what the page under it says and what comes next. It lies over the page they read, closes no Note, and goes when they close it. Then arm the open card again with its `--then …`. Correct it with `--page N` alone, N as `dw` printed it.
-
-Playground (`[HUD] フィードバック「Playground」`): the user wants something that runs the code you explain. Say at once that it is under way (beside a page `$DW note "Playground を用意しています"`; while they read a Note, keep it and say so in the chat). Prepare the smallest thing that runs it: a test that is there, a new test or a short script, in the folder of `$DW playground new "<name>"`, or in the one file `$DW playground file <path>` makes inside the project. Change no file, branch or data of theirs. Run it once yourself, then `$DW playground ready`, and show the command you ran, the code and two or three values to change: on a page, or beside a Note with `$DW note <file.md> --keep`, which leaves theirs open. Write the resume point in the record's `README.md`, arm the card again with its `--then …`, and end the turn with it open. When they come back (`↩ Playground since HH:MM`), compare branch, `git status`, services, Debug sessions, data and window ids with what the next step needs before you go on.
-
-The button is there while the Note or the page beside the card explains code. For a card that explains code by itself, add `--playground`.
 
 The exit status is the answer, of these commands and of every `dw` command that honours stop:
 
@@ -128,7 +124,7 @@ The exit status is the answer, of these commands and of every `dw` command that 
 | 3 | the HUD is closed | ask in the chat |
 
 - Before a long wait, append to the record's `README.md` before any `$DW` line (`printf '%s\n' '<note>' >> "<record>/README.md"`), then run `$DW wait-user --read "…" --until-answered` last in a background task. It has no time limit; the task's exit status is the answer. Read it in a call that does nothing else, then act. After 76, resume an open card with `$DW wait-user --wait --until-answered`, with its `--then …` appended again: the step went with the wait. Once it runs, end the turn.
-- Only for a prepared step, append `--then note …` (no `--code`), `--then explain …` or `--then pause …`. 次へ starts it without taking the Mac. A new card, Stop, typing or a message interrupts it. On a card taken to Playground, a page still runs; a Note or a Pause waits for you. Check the result: `did not run` shows nothing, and after `was interrupted` look at what is shown before you show it again. For a Pause, 3 means still running after 60 s. On 4, check the reported line or shorten the Note.
+- Only for a prepared step, append `--then note …` (no `--code`), `--then explain …` or `--then pause …`. 次へ starts it without taking the Mac. A new card, Stop, typing or a message interrupts it. Check the result: `did not run` shows nothing, and after `was interrupted` look at what is shown before you show it again. For a Pause, 3 means still running after 60 s. On 4, check the reported line or shorten the Note.
 - Run a walkthrough in its own session. In Claude Code `$DW effort` sets how hard you think during it (`medium` by default).
 - After a Prompt card press, if the card stays open, follow the feedback rule above. Once it closes, acknowledge the press with a quick `$DW say` before any long preparation.
 

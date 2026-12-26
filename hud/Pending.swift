@@ -76,9 +76,8 @@ struct PendingInput {
 /// An input whose line this HUD wrote into the Bridge's inbox.
 ///
 /// Why it exists: the Bridge names a line of the inbox by where it ends, in its ack and in its record of a
-/// delivery it gave up. This says which input that line was: what the bar called it, what the user had written
-/// (the line may carry a Playground reminder behind it), and which mark the line used up. Created by
-/// {@link HUD.rememberSent}; read by {@link HUD.notePending} and {@link HUD.noteFailedDeliveries}.
+/// delivery it gave up. This says which input that line was: what the bar called it, and what the user had
+/// written. Created by {@link HUD.rememberSent}; read by {@link HUD.notePending} and {@link HUD.noteFailedDeliveries}.
 struct SentInput {
     /// The text of the line.
     let inboxText: String
@@ -90,8 +89,6 @@ struct SentInput {
     let label: String
     /// When it was sent: the time {@link HUD.notePending} got for it.
     let at: Date
-    /// The contents of `ask-playground` that the line used up as its reminder; nil when it carried none.
-    let playgroundMark: String?
 }
 
 extension HUD {
@@ -160,11 +157,9 @@ extension HUD {
     /// @param inboxText - The text of the line.
     /// @param inboxEnd - Where the line ends in the inbox ({@link appendedLineEnd}).
     /// @param userText - What the user wrote in the Input box; nil for a press on a card.
-    /// @param playgroundMark - The contents of `ask-playground` the line used up; nil when it carried no reminder.
     /// @param at - When it was sent: the time {@link notePending} gets for it.
-    func rememberSent(_ label: String, inboxText: String, inboxEnd: Int, userText: String? = nil, playgroundMark: String? = nil, at: Date) {
-        sentInputs.append(SentInput(inboxText: inboxText, inboxEnd: inboxEnd, userText: userText, label: label, at: at,
-                                    playgroundMark: playgroundMark))
+    func rememberSent(_ label: String, inboxText: String, inboxEnd: Int, userText: String? = nil, at: Date) {
+        sentInputs.append(SentInput(inboxText: inboxText, inboxEnd: inboxEnd, userText: userText, label: label, at: at))
         if sentInputs.count > 20 { sentInputs.removeFirst(sentInputs.count - 20) }
     }
 
@@ -191,8 +186,8 @@ extension HUD {
         }
     }
 
-    /// Say on the bar, and to VoiceOver, that the Bridge could not hand an input to the session, put a typed
-    /// message back into the Input box, and put back the Playground mark its line used up (issue 126).
+    /// Say on the bar, and to VoiceOver, that the Bridge could not hand an input to the session, and put a typed
+    /// message back into the Input box (issue 126).
     ///
     /// The line stays for 6 s ahead of whatever else is on its way: another input sent since keeps its own
     /// progress and shows it afterwards. Called by {@link noteFailedDeliveries}.
@@ -210,11 +205,6 @@ extension HUD {
         let restored = input.userText.map { inputBox.restoreUnsent($0, inboxEnd: input.inboxEnd) }
         let text = NavigationRule.failed(input.label, restored: restored)
         notDeliveredNotice = (text: text, at: Date())
-        // The reminder the line carried never arrived: the next Prompt or answer carries it. A mark written since
-        // is a newer press and stays
-        if let mark = input.playgroundMark, !exists(askPlaygroundPath) {
-            try? mark.write(toFile: askPlaygroundPath, atomically: true, encoding: .utf8)
-        }
         announce(text)
         refresh()
     }

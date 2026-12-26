@@ -2,14 +2,12 @@ import { Ended } from '../gui/ending.ts'
 import { complain } from '../gui/print.ts'
 
 const USAGE =
-  'usage: scripts/dw-bench [--session [--playground]|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]'
+  'usage: scripts/dw-bench [--session|--pause] [--runs N] [--model MODEL] [--effort LEVEL] [--read SECONDS] [--out DIR] [--press click|file]'
 
 /** What scripts/dw-bench was asked to measure. */
 export interface BenchOptions {
   /** The commands' share alone; with an idle `dw pause` prepared instead of a Note; or a real session as the agent. */
   mode: 'commands' | 'pause' | 'session'
-  /** Playground is pressed on the first reading card of each session, before its 次へ. */
-  playground: boolean
   /** The measured runs after the warm-up. */
   runs: number
   /** Where the results go; a new folder when left out. */
@@ -36,7 +34,7 @@ function refuse(line: string): never {
 }
 
 const VALUES = ['--runs', '--out', '--press', '--model', '--effort', '--read'] as const
-const FLAGS = ['--pause', '--session', '--playground'] as const
+const FLAGS = ['--pause', '--session'] as const
 
 function matching(name: string, text: string, pattern: RegExp, what: string): string {
   return pattern.test(text) ? text : refuse(`dw-bench: ${name} takes ${what}`)
@@ -62,7 +60,6 @@ export function readOptions(args: readonly string[]): BenchOptions {
   const press = matching('--press', values.get('--press') ?? 'click', /^(?:click|file)$/, 'click or file')
   const options: BenchOptions = {
     mode: 'commands',
-    playground: flags.has('--playground'),
     runs: Number(runs),
     out: values.get('--out'),
     press: press === 'click' ? 'click' : 'file',
@@ -75,11 +72,6 @@ export function readOptions(args: readonly string[]): BenchOptions {
   }
   const [session, pause] = [flags.has('--session'), flags.has('--pause')]
   if (session && pause) notRun('cannot combine --session and --pause')
-  if (options.playground && !session) {
-    notRun(
-      "--playground needs --session: only a session's agent arms the card again after a Playground press",
-    )
-  }
   if (session) options.mode = 'session'
   if (pause) options.mode = 'pause'
   return options

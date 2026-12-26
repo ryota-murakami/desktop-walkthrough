@@ -90,6 +90,6 @@ The skill is used on one machine by one person, so what was learned about that m
 - The bar must say what is going on: the stop button only while the walkthrough acts, a state label otherwise. With the blue border around the screen the user keeps their hands off; without it they check mail or chat, also in the middle of a walkthrough.
 - Other apps are used between demonstrations, including Slack and the chat.
 - The status bar directly under the menu bar, across the whole screen and about as high as the menu bar (Default Layout). The prompt card parked at the left edge.
-- Presses 読んでいます while reading, and Playground to get something that runs the code explained. Pressing 質問 on the reading card focuses the Mirror's Input box and keeps the card open. The user also writes feedback about the HUD there.
+- Presses 読んでいます while reading. Writes questions, and feedback about the HUD, in the Mirror's Input box.
 - Asks short questions and follow-ups while reading. In Claude Code, answer in text first so the Mirror's Answers area shows the reply. If the user pastes code, answer before waiting for approval to show it in the editor. During the demonstration, `dw note <answer.md> --keep --code <file> --match <file of the pasted lines> --in <w-ID>` marks the lines even if the editor had another file open.
 - While an answer or a fix to the skill is being prepared, moves between desktops (the chat, Slack) and quits the HUD from its settings; asks for the walkthrough to go on in the chat, which takes `dw go <record>`.

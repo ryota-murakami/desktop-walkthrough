@@ -19,29 +19,53 @@ async function cardFor(scratch: Scratch, ...args: string[]): Promise<CardJson> {
   return cardOf(scratch)!
 }
 
-// Value: protects=the reading card has 次へ alone and the buttons of the HUD's reader
-//   fails_when=--read is a word of the question, a label is missing, or read is not in the card
-//   no_claim=how the HUD draws it, and Playground, which it has for code alone (issue 238)
-test('dw wait-user --read opens the reading card: 次へ alone and the feedback buttons 読んでいます and Playground', async () => {
+const PAGE = 'explain/pages/001.md'
+const NOTE = '{"id":"n","seq":2,"anchor":[1,2,3,4]'
+/** What the agent showed last, as files of the state folder: each explains code. */
+const EXPLAINS_CODE: [string, Record<string, string>][] = [
+  ['a Note of dw note --code', { 'explain/note.json': `${NOTE},"lines":"L3","linesChecked":true}` }],
+  [
+    'a Note whose text has a code block',
+    { 'explain/note.json': `${NOTE}}`, 'explain/note.md': '```php\necho 1;\n```\n' },
+  ],
+  ['a page with a code block', { [PAGE]: '```ts\nconst total = 1\n```\n' }],
+  ['a page with a code link', { [PAGE]: '[a.ts](https://github.com/acme/shop/blob/main/a.ts#L3)\n' }],
+  ['the Note of a Pause', { 'explain/note.json': `${NOTE},"step":1}`, 'debug/note-pause': 's n a.ts:3\n' }],
+]
+
+// Value: protects=issue 316: the reading card has 次へ alone and the feedback button 読んでいます, whatever it explains
+//   fails_when=--read is a word of the question, a label is missing, read is not in the card, or code beside the card puts
+//   another button or a field about it on the card
+//   seam=the Notes and pages are written as dw leaves them; no_claim=how the HUD draws the card (W98, W228)
+test('dw wait-user --read opens the reading card: 次へ alone and the feedback button 読んでいます, also while a Note or a page explains code', async () => {
   // Arrange
   const { scratch } = cardWalkthrough()
   // Act
   const { card, done } = await asking(scratch, ['wait-user', '--read', 'ページ 3 を読んでください'])
   press(scratch, card)
   const { status } = await done
-  const forCode = await cardFor(scratch, '--read', '--playground', 'ページ 4 を読んでください')
+  const besideCode: unknown[] = []
+  for (const [name, files] of EXPLAINS_CODE) {
+    const { scratch: other } = cardWalkthrough()
+    other.record()
+    for (const [file, text] of Object.entries(files)) other.write(file, text)
+    if (files['explain/note.json']) other.write('explain/note-shown.json', '{"id":"n"}')
+    const beside = await cardFor(other, '--read', '読んでください')
+    besideCode.push([name, asks(beside), 'code' in beside, other.journal().trimEnd().split('\n').at(-1)])
+  }
   // Assert
   expect([status, asks(card)]).toEqual([0, ['ページ 3 を読んでください', '次へ', '', ['読んでいます'], true]])
-  expect(asks(forCode)).toEqual([
-    'ページ 4 を読んでください',
-    '次へ',
-    '',
-    ['読んでいます', 'Playground'],
-    true,
-  ])
+  expect(besideCode).toEqual(
+    EXPLAINS_CODE.map(([name]) => [
+      name,
+      ['読んでください', '次へ', '', ['読んでいます'], true],
+      false,
+      expect.stringMatching(/読んでください（次へ／読んでいます）$/),
+    ]),
+  )
 })
 
-// Value: protects=the button 質問 leaves the wait alone whatever the order of the options (#96)
+// Value: protects=a question goes through the Mirror and leaves the card open, whatever the order of the options (#96)
 //   fails_when=a second answer comes back beside 次へ; no_claim=the press
 test.each([
   ['before', ['--no', '今日はここまで', '--read', 'X']],
@@ -54,7 +78,7 @@ test.each([
   // Assert
   expect([status, output]).toEqual([
     1,
-    'dw: --no does not go with --read: a reading card has one answer, 次へ. Ask a question with 質問\n',
+    'dw: --no does not go with --read: a reading card has one answer, 次へ. The user asks in the Mirror\n',
   ])
   expect(cardOf(scratch)).toBeUndefined()
 })
@@ -228,74 +252,21 @@ test('dw wait-user --read --step opens no card while an aside shows, after the N
   expect(shownAgain.text).toBe('ステップ 2「Second」のメモを読んでください')
 })
 
-/** Seconds since 1970 of a press on Playground, and its reminder. */
-const PRESSED = 1_765_775_100
-const at = new Date(PRESSED * 1000)
-const REMINDER = `↩ Playground since ${[at.getHours(), at.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':')}: check what the walkthrough set up (branch, files, services, debug sessions, data, windows) before the next step\n`
-
-/** The mark that the HUD writes at the first press of Playground on a card. */
-const pressPlayground = (scratch: Scratch, card: string): string =>
-  scratch.write('ask-playground', `${card} ${PRESSED}`)
-
-// Value: protects=issue 74: the agent hears after the answer that the user had something prepared that runs the code
-//   fails_when=dw reads no mark, prints the line elsewhere, or leaves the mark for the next answer
-//   no_claim=the HUD's writing of the mark
-test('after a Playground press, 次へ and a resumed reading pause print the reminder on the next line and use the mark up', async () => {
+// Value: protects=a reading card that an earlier version left has a second answer, and its press asks nothing of the user
+//   fails_when=the press reads as "could not do it", so the agent asks what happened; no_claim=which versions wrote one
+test('the second answer of a reading card that an earlier version left pauses the reading', async () => {
   // Arrange
   const { scratch } = cardWalkthrough()
-  // Act
-  const first = await asking(scratch, ['wait-user', '--read', 'ページ 4 を読んでください'])
-  pressPlayground(scratch, first.card.id)
-  press(scratch, first.card)
-  const next = await first.done
-  const markAfterNext = scratch.read('ask-playground')
-  // A reading card that an earlier HUD left has a second answer
   const older = '{"id":"older","read":true,"ok":"次へ","no":"今回はここまで","text":"次を試してください"}'
   scratch.write('ask.json', older)
-  const second = await asking(scratch, ['wait-user', '--wait'])
-  pressPlayground(scratch, 'older')
-  press(scratch, second.card, 'no')
-  const pause = await second.done
-  // Assert
-  expect([next.status, next.stdout, markAfterNext]).toEqual([0, `${YES}${REMINDER}`, undefined])
-  expect([pause.status, pause.stdout, scratch.read('ask-playground')]).toEqual([
-    1,
-    `⏸ 今回はここまで: the user paused the reading: ask nothing. Say it on the bar and wait for their message\n${REMINDER}`,
-    undefined,
-  ])
-})
-
-test('dw wait-user --wait on a reading card left open prints the reminder of a Playground press', async () => {
-  // Arrange
-  const { scratch } = cardWalkthrough()
-  const { id } = await cardFor(scratch, '--read', 'ページ 6 を読んでください')
-  pressPlayground(scratch, id)
   // Act
   const { card, done } = await asking(scratch, ['wait-user', '--wait'])
-  press(scratch, card)
+  press(scratch, card, 'no')
   const { status, stdout } = await done
   // Assert
-  expect([status, stdout]).toEqual([0, `${YES}${REMINDER}`])
-})
-
-// Value: protects=issues 74 and 185: a press on another card is no news for this one
-//   fails_when=any mark gives a reminder or is removed at an answer, or a new card leaves the marks of the one before
-test('a card without a Playground press prints no reminder, a mark of another card stays, and a new card removes the mark and the used mark', async () => {
-  // Arrange
-  const { scratch } = cardWalkthrough()
-  // Act
-  const { card, done } = await asking(scratch, ['wait-user', '--read', 'ページ 7 を読んでください'])
-  pressPlayground(scratch, 'some-other-card')
-  press(scratch, card)
-  const { status, stdout } = await done
-  const markOfOther = scratch.read('ask-playground')
-  scratch.write('ask-playground-used', `some-other-card ${PRESSED}`)
-  await cardFor(scratch, '--read', 'ページ 8 を読んでください')
-  // Assert
-  expect([status, stdout, markOfOther]).toEqual([0, YES, `some-other-card ${PRESSED}`])
-  expect([scratch.read('ask-playground'), scratch.read('ask-playground-used')]).toEqual([
-    undefined,
-    undefined,
+  expect([status, stdout]).toEqual([
+    1,
+    '⏸ 今回はここまで: the user paused the reading: ask nothing. Say it on the bar and wait for their message\n',
   ])
 })
 
@@ -325,7 +296,7 @@ function shows(scratch: Scratch, all: readonly Shown[]): void {
     utimesSync(file, then, then)
   }
   const note = (fields: string): void => {
-    dated(scratch.write('explain/note.json', `{"id":"n","seq":2,"code":"-",${fields}}`), '12:05')
+    dated(scratch.write('explain/note.json', `{"id":"n","seq":2,${fields}}`), '12:05')
     scratch.write('explain/note-shown.json', '{"id":"n"}')
   }
   const kept = (time: string, ms = 0): void => {

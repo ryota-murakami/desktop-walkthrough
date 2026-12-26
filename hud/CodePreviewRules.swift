@@ -1371,6 +1371,86 @@ func codePreviewResized(_ frame: CGRect, to size: CGSize, visible: CGRect) -> CG
     return next
 }
 
+/// The frame of a preview while the reader drags an edge or a corner of it.
+///
+/// Why it exists: a side that is not dragged must not move, also when the drag goes past the least size or the edge of the
+/// screen. Called by {@link CodePreviews} at every step of such a drag (issue 317).
+///
+/// An edge counts as dragged when `proposed` differs from `current` there. Each dragged edge is held inside `usable`, then
+/// moved back until the preview is at least `least` large: where the two limits meet, the least size wins.
+///
+/// @param proposed - The frame the pointer asks for ({@link EdgeResizeHandle}).
+/// @param current - The frame the preview has.
+/// @param least - The least size.
+/// @param usable - The part of the screen the HUD's surfaces may take.
+/// @returns The new frame.
+///
+/// @example
+/// ```swift
+/// // The right edge dragged 500 pt to the left: the preview stops at 360 pt, its left edge where it was
+/// codePreviewDragged(CGRect(x: 272, y: 500, width: 220, height: 184), from: CGRect(x: 272, y: 500, width: 720, height: 184),
+///                    least: CGSize(width: 360, height: 104), usable: CGRect(x: 0, y: 0, width: 1728, height: 1079))
+/// // (272, 500, 360, 184)
+/// ```
+func codePreviewDragged(_ proposed: CGRect, from current: CGRect, least: CGSize, usable: CGRect) -> CGRect {
+    // Read off the origin and the size: past the side across the size is negative, and minX would give the other edge
+    let asked = (left: proposed.origin.x, right: proposed.origin.x + proposed.size.width,
+                 bottom: proposed.origin.y, top: proposed.origin.y + proposed.size.height)
+    // A left or a bottom edge moves the origin and the size: their sum comes back a hair off
+    func isDragged(_ edge: CGFloat, from: CGFloat) -> Bool { abs(edge - from) > 0.01 }
+    var (left, right, bottom, top) = (current.minX, current.maxX, current.minY, current.maxY)
+    if isDragged(asked.left, from: left) { left = min(max(asked.left, usable.minX), usable.maxX, right - least.width) }
+    if isDragged(asked.right, from: right) { right = max(min(asked.right, usable.maxX), usable.minX, left + least.width) }
+    if isDragged(asked.bottom, from: bottom) { bottom = min(max(asked.bottom, usable.minY), usable.maxY, top - least.height) }
+    if isDragged(asked.top, from: top) { top = max(min(asked.top, usable.maxY), usable.minY, bottom + least.height) }
+    return CGRect(x: left, y: bottom, width: right - left, height: top - bottom)
+}
+
+/// The size a preview of code has when the reader chose one by a drag: the chosen size, cut to what there is room for.
+///
+/// Called by {@link CodePreviews} for the frame of a preview with a chosen size, in place of {@link codePreviewSize}.
+///
+/// @param chosen - The size of the last drag, header and editor buttons included.
+/// @param most - The room there is: beside the page for a preview that follows a link, the screen for a pinned one.
+/// @param minHeight - The least height: 3 rows, and the row of editor buttons when there is one.
+/// @returns The size, never under 360 pt wide or `minHeight` tall, also where the room is smaller.
+func codePreviewChosenSize(_ chosen: CGSize, most: CGSize, minHeight: CGFloat) -> CGSize {
+    CGSize(width: max(CodePreviewLayout.minWidth, min(chosen.width, most.width)), height: max(minHeight, min(chosen.height, most.height)))
+}
+
+/// The rows a preview of a chosen height opens on: fewer rows over the linked ones when the height has no room for all.
+///
+/// Why it exists: a page opens with three rows over the linked lines, and a preview the reader made three rows high would
+/// show those alone. Called by {@link CodePreviews} for a preview with a chosen size.
+///
+/// @param open - The rows it would open on ({@link codePreviewRows}).
+/// @param marked - The linked rows; nil when there are none, which leaves `open` as it is.
+/// @param height - The height of the page in points, a note's row left out.
+/// @param zoom - The page zoom of the reading surfaces.
+///
+/// @example
+/// ```swift
+/// codePreviewOpened(286...310, marked: 289...307, height: 72, zoom: 1) // 289...310: three rows, all of them linked
+/// ```
+func codePreviewOpened(_ open: ClosedRange<Int>, marked: ClosedRange<Int>?, height: CGFloat, zoom: CGFloat) -> ClosedRange<Int> {
+    guard let marked else { return open }
+    let rows = Int(((height / zoom - CodePreviewLayout.padding) / CodePreviewLayout.row).rounded(.down))
+    // Lines that do not fit anyway leave a quarter of the rows to what stands over them
+    let room = marked.count <= rows ? rows - marked.count : max(0, rows / 4)
+    return (marked.lowerBound - min(marked.lowerBound - open.lowerBound, room))...open.upperBound
+}
+
+/// Reads the size the reader chose last, as `code-preview-size` holds it: `<width>,<height>` in points.
+///
+/// @param text - The file's text.
+/// @returns The size; nil unless there are two finite numbers above 0 and at most {@link codeLinkBoxLimit}.
+func codePreviewSavedSize(_ text: String) -> CGSize? {
+    let numbers = text.split(separator: ",", omittingEmptySubsequences: false).map { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    guard numbers.count == 2, let width = numbers[0], let height = numbers[1],
+          [width, height].allSatisfy({ $0.isFinite && $0 > 0 && $0 <= Double(codeLinkBoxLimit) }) else { return nil }
+    return CGSize(width: width, height: height)
+}
+
 // MARK: guards, pinning, copy tooltips, secrets, and safe I/O
 
 /// Whether `frame` is safe to pass to `NSWindow.setFrame(_:display:)`: finite, positive size, and
