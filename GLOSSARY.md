@@ -234,6 +234,14 @@ _Avoid_: Answer (that is the main conversation's)
 **Question field**:
 The small field at the pointer that takes a Side question. `右⇧右⌘` opens and closes it.
 
+**Spoken question**:
+A Side question the user says instead of writing. Its words stand at the pointer, grey until the user has said no more for a second. Words that were not meant for the walkthrough leave nothing, and an answer on the screen stays.
+_On screen_: 声で質問する
+_Avoid_: voice command, dictation (that is speech into the Input box)
+
+**Microphone**:
+The button in the Status bar, left of the Mirror's, that shows whether the HUD listens, and mutes it. `⌃⌥⌘V` does the same.
+
 **Input box**:
 The place in the Mirror where the user writes a Prompt: a text view of the HUD's own at the Mirror's foot, under the conversation, with a row that names its keys and a send button.
 _On screen_: 入力欄
