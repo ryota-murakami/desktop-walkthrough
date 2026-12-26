@@ -22,4 +22,6 @@ export const RULE_SOURCES = [
   'hud/ExplainRules.swift',
   'hud/WritingRules.swift',
   'hud/AnnotationRules.swift',
+  'hud/AnnotationView.swift',
+  'hud/GuidePointer.swift',
 ] as const
