@@ -265,7 +265,8 @@ extension HUD {
         }
         dimming.followFrontApp()
         let next = dimming.tracker.newest(of: DimmingRule.explanations(card: askInSight ? (askID, askAnchor) : nil,
-                                                                       note: explainedNote(), page: explainedPage(), on: screen.frame))
+                                                                       note: explainedNote(), page: explainedPage(),
+                                                                       annotation: explainedAnnotation(on: screen), on: screen.frame))
         // The windows are read only while they can change something
         var isKnown = true
         if next == nil {

@@ -13,6 +13,8 @@ final class GuidePointerView: NSView {
     private static let margin: CGFloat = 20
 
     private let zoom: CGFloat
+    /// Where the arrow's point is; read by the acting check.
+    private(set) var point = CGPoint.zero
     /// The share of the ring's time that is over; nil while there is none.
     private var ring: Double?
     override var isFlipped: Bool { true }
@@ -28,6 +30,7 @@ final class GuidePointerView: NSView {
 
     /// Put the arrow's point somewhere, with the ring as far as it is.
     func place(tip: CGPoint, ring: Double?) {
+        point = tip
         let inset = CGPoint(x: (Self.margin + Self.tip.x) * zoom, y: (Self.margin + Self.tip.y) * zoom)
         setFrameOrigin(NSPoint(x: tip.x - inset.x, y: tip.y - inset.y))
         if ring != self.ring { self.ring = ring; needsDisplay = true }

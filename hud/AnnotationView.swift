@@ -36,11 +36,13 @@ struct AnnotationLook: Equatable {
 /// Why it exists: a character is shown by uncovering the row up to its end, so no letter moves while the rest comes, also
 /// where two letters stand closer together than each alone.
 struct AnnotationRow {
+    let text: String
     let line: CTLine
     /// The end of each character from the row's left edge; the first entry is 0.
     let ends: [CGFloat]
 
     init(_ text: String, look: AnnotationLook) {
+        self.text = text
         line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: look.font, .foregroundColor: look.ink]))
         var units = 0
         var ends: [CGFloat] = [0]
@@ -54,6 +56,8 @@ struct AnnotationRow {
 
 /// The block, its words, its line and its dot in one view that covers the stage, so that one mask can wipe them all.
 final class AnnotationView: NSView {
+    /// The block as it was drawn last, what of its words is written, and the line's end; read by the acting check.
+    private(set) var block = CGRect.zero, written = "", lineEnd: CGPoint?
     private let look: AnnotationLook
     private let bubble = CALayer()
     private let lineLayer = CAShapeLayer()
@@ -149,6 +153,9 @@ final class AnnotationView: NSView {
     /// @param line - The line to the target as far as it is drawn; nil for none.
     /// @param wipe - What lies left of this is gone; nil while it stays.
     func draw(block: CGRect, counts: [Int], scale: CGFloat, line: (from: CGPoint, to: CGPoint)?, wipe: CGFloat?) {
+        self.block = scale > 0 ? block : .zero
+        written = zip(text.rows, counts).map { String($0.text.prefix($1)) }.joined()
+        lineEnd = line?.to
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let shown = scale >= 1 ? block : CGRect(x: block.midX - block.width / 2 * scale, y: block.midY - block.height / 2 * scale,

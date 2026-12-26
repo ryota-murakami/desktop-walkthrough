@@ -792,6 +792,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var isRecordingShortcut = false
     /// The dark layer around what a card or a Note explains.
     let dimming = Dimming()
+    /// Words beside what they are about, and the Guide pointer (issue 319).
+    let annotations = AnnotationStage()
     /// The card's background: dragging moves the prompt; clicking a parked strip opens it in full.
     let askGrip = AskGrip()
     let askGripMark = NSTextField(labelWithString: "⠿")
@@ -985,6 +987,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
                 self.applySummonMirrorKey()
             }
         }
+        startAnnotations()
         settingsCard.attach(to: self)
         menuBarItem.attach(to: self)
         // Reduce transparency: follow it as it changes
@@ -1007,6 +1010,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self?.updateActingLabel()
             self?.flushPendingGiveBack()
             self?.codePreviews.tick()
+            self?.updateAnnotations()
         }
         // While a slider is held AppKit runs the run loop in its event tracking mode, where the timers above stand still
         RunLoop.main.add(Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in

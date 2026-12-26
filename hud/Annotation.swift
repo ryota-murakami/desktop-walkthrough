@@ -197,6 +197,8 @@ final class AnnotationStage {
     /// The usable part of the display, and the HUD's surfaces in sight.
     var area: () -> CGRect = { .zero }
     var surfaces: () -> [CGRect] = { [] }
+    /// The Explainer while it is in sight: words beside a thing in an app leave it free where they can.
+    var page: () -> CGRect? = { nil }
     /// Scrolls a block of a page into view and says where it is then.
     var showBlock: (_ page: Int, _ block: Int, _ scrolls: Bool, _ then: @escaping (AnnotationLookResult) -> Void) -> Void = { _, _, _, then in then(.gone) }
     var look = AnnotationLook()
@@ -207,7 +209,6 @@ final class AnnotationStage {
     private var link: CADisplayLink?
     private var last: TimeInterval?
     private var folderStamp: Date?
-    private var isConcealed = false
     private var inputCount: UInt32?
     private let work = DispatchQueue(label: "annotation.targets", qos: .userInteractive)
 
@@ -255,7 +256,7 @@ final class AnnotationStage {
             folderStamp = stamp
             takeRequests(refusing: isStopped ? "stop" : isHidden ? "hidden" : nil)
         }
-        if link == nil || isConcealed { step(annotationClock()) }
+        if link == nil { step(annotationClock()) }
     }
 
     private func takeRequests(refusing why: String?) {
@@ -392,7 +393,8 @@ final class AnnotationStage {
             inputCount = nil
             return
         }
-        if !panel.isVisible { showPanel() }
+        // It goes along to the Space in sight: whether an Annotation is seen there is decided by its target's window
+        if !panel.isVisible || (!panel.isOnActiveSpace && players.contains { $0.out.contains { $0.hiddenSince == nil } }) { showPanel() }
         // A Side answer has the word until it was read
         let isHeld = players.contains { $0.source == .answer && !$0.isEnded && !$0.isRead }
         for player in players {
@@ -621,7 +623,10 @@ final class AnnotationStage {
         // The pointer will rest on this target
         let rest = AnnotationRule.rest(on: target)
         taken.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
-        guard let place = AnnotationRule.place(sizes: options.map(\.size), target: target, area: area(), taken: taken, last: last) else { return nil }
+        let sizes = options.map(\.size), area = area(), page = page()
+        func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, last: last) }
+        let isInPage = page?.contains(CGPoint(x: target.midX, y: target.midY)) == true
+        guard let place = (page.flatMap { isInPage ? nil : place(taken + [$0]) }) ?? place(taken) else { return nil }
         return (place.frame, options[place.size].columns)
     }
 
@@ -712,6 +717,7 @@ final class AnnotationStage {
 
     /// The user went on in the app: what was read there is over.
     private func leaveOnInput() {
+        guard players.contains(where: \.isRead) else { inputCount = nil; return }
         let input = world.input()
         defer { inputCount = input.count }
         guard let before = inputCount, before != input.count else { return }
@@ -814,5 +820,55 @@ final class AnnotationStage {
         if let written = shown.writtenAt { scale = 1 - CGFloat(min(max((player.clock - written - AnnotationRule.dotRest) / AnnotationRule.dotShrink, 0), 1)) }
         player.dotAt = scale > 0 ? centre : nil
         player.dot.place(centre, scale: scale, opacity: 1, look: look)
+    }
+}
+
+// MARK: the HUD
+
+extension HUD {
+    /// Hand the stage what it needs to know of the HUD. Called once at launch.
+    func startAnnotations() {
+        // What a HUD before this one left is nobody's request any more
+        for folder in [annotateDir, annotateShownDir] { try? FileManager.default.removeItem(atPath: folder) }
+        annotations.area = { [weak self] in
+            guard let self, let screen = NSScreen.main else { return .zero }
+            return Self.fromTop(self.usableFrame(of: screen), of: screen)
+        }
+        annotations.surfaces = { [weak self] in self?.surfacesInSight() ?? [] }
+        annotations.page = { [weak self] in
+            guard let self, self.explainer.isInSight, let screen = NSScreen.main else { return nil }
+            return Self.fromTop(self.explainer.panel.frame, of: screen)
+        }
+        annotations.showBlock = { [weak self] page, block, scrolls, then in
+            guard let self else { then(.gone); return }
+            self.explainer.block(page, block, scrolls: scrolls, then: then)
+        }
+        annotations.journal = { _ = appendJournal($0) }
+    }
+
+    /// Read new requests and bring what is out to this moment. Called by the 0.03 s timer.
+    func updateAnnotations() {
+        annotations.look = AnnotationLook(zoom: CGFloat(settings.value("annotation.zoom")), isDark: settings.isOn("annotation.dark"))
+        annotations.poll(isStopped: isStopOn(), isHidden: hudHidden)
+    }
+
+    /// The target of the newest Annotation in Cocoa's coordinates, for {@link HUD.updateDimming}.
+    func explainedAnnotation(on screen: NSScreen) -> (id: String, anchor: NSRect?)? {
+        annotations.explained.map { ($0.id, NSRect(x: $0.target.minX, y: screen.frame.maxY - $0.target.maxY, width: $0.target.width, height: $0.target.height)) }
+    }
+
+    /// The HUD's own surfaces that words must not lie over. Layers over the whole display are none, and the Explainer
+    /// stacks with the apps' windows.
+    private func surfacesInSight() -> [CGRect] {
+        guard let screen = NSScreen.main else { return [] }
+        let clickThrough: [NSWindow] = [panel, caption.panel, keyCast.panel].compactMap { $0 }
+        return NSApp.windows.filter { window in
+            window.isVisible && window.alphaValue > 0 && window.isOnActiveSpace && window !== annotations.panel && window !== explainer.panel
+                && (!window.ignoresMouseEvents || clickThrough.contains(window)) && window.frame.width < screen.frame.width * 0.95
+        }.map { Self.fromTop($0.frame, of: screen) }
+    }
+
+    private static func fromTop(_ frame: NSRect, of screen: NSScreen) -> CGRect {
+        CGRect(x: frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
     }
 }
