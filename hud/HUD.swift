@@ -620,6 +620,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let barBottomHandle = EdgeResizeHandle([.bottom])
     /// True while the pointer shows a resize cursor set by the bar's polling (see updateClickThrough).
     var barEdgeHovered = false
+    /// True while the pointer shows the resize cursor of a panel's border (see {@link HUD.updateEdgeCursor}).
+    var panelEdgeHovered = false
     /// Height constraints of the bar's controls (buttons, then the divider), adjusted to the bar's height.
     var barControlHeights: [NSLayoutConstraint] = []
     let grip = DragHandle()

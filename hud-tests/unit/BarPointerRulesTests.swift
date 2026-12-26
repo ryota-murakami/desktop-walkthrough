@@ -1,7 +1,8 @@
 // Unit tests of BarPointerRule in hud/LayoutRules.swift (issue 8): fast off-bar bounding check
 // (U175), skipping off-bar moves when idle while clearing active bar state on departure (U176,
 // U177), ignoring drags started outside the bar while preserving active bar drags (U178), and
-// control hot-zone / height-handle hit testing including button priority on thin bars (U179).
+// control hot-zone / height-handle hit testing including button priority on thin bars (U179). And PanelEdgeRule beside it:
+// which places are the border of a panel (U594, issue 329).
 // Each test is named by observable behavior and compares with hard-coded values.
 import Foundation
 
@@ -156,5 +157,26 @@ func barPointerTests(_ report: TestReport) {
         expect.equal(overHiddenButton, 0, "the same point selects the top handle when the button is hidden")
         expect.equal(overStatusTop, 0, "top edge over the status text selects the top handle")
         expect.equal(overStatusBottom, 1, "bottom edge over the status text selects the bottom handle")
+    }
+}
+
+/// U594: where the border of a panel is.
+func panelEdgeTests(_ report: TestReport) {
+    // Value: protects=issue 329: a place on one of a panel's handles, 14 pt wide at the corners, is on its border, and one over
+    //   the page or outside the panel is not;
+    //   fails_when=the reach is smaller than a corner handle, so a corner keeps the arrow, or a place outside counts and every
+    //   move beside a panel asks the window server;
+    //   why_new=the bar's rule takes a margin outside its frame, and a panel's handles lie inside;
+    //   seam=none, a pure function; no_claim=which handle shows there (P23, P24)
+    report.test("U594", "a place within 14 pt of a panel's edge is on its border; its page and the screen around it are not") { expect in
+        // Arrange
+        let panel = CGRect(x: 100, y: 200, width: 600, height: 400)
+        let places = [CGPoint(x: 103, y: 400), CGPoint(x: 697, y: 400), CGPoint(x: 400, y: 203), CGPoint(x: 400, y: 597), CGPoint(x: 113, y: 213),
+                      CGPoint(x: 114, y: 400), CGPoint(x: 400, y: 400), CGPoint(x: 99, y: 400), CGPoint(x: 400, y: 601)]
+        // Act
+        let onBorder = places.map { PanelEdgeRule.isOnBorder($0, of: panel) }
+        // Assert
+        expect.equal(onBorder, [true, true, true, true, true, false, false, false, false],
+                     "left, right, bottom, top and a corner; then 14 pt in, the middle, and 1 pt outside on two sides")
     }
 }

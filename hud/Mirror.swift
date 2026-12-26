@@ -122,6 +122,35 @@ final class EdgeResizeHandle: HoverCursorView {
     }
 }
 
+extension HUD {
+    /// Show the resize cursor on the border of the Explainer, the Mirror and the Code previews, and take it away once the
+    /// pointer has left the border.
+    ///
+    /// Why it exists (issue 329): the window server gives most moves of the pointer to the app in front, and the tracking area
+    /// of a handle ({@link HoverCursorView}) works from the few that the HUD gets itself. So a border 6 pt wide was often
+    /// reached with the arrow still on. A drag makes the areas anew, and the exit that follows is for one that is gone: the
+    /// resize cursor then stayed over the page. Called by {@link HUD.pointerMoveWatcher}, which hears every move.
+    func updateEdgeCursor() {
+        // A drag keeps the shape it began with, also where the pointer runs ahead of the edge
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        let mouse = NSEvent.mouseLocation
+        let panels = [explainer.panel, mirror] + codePreviews.panels.map(\.panel)
+        guard panelEdgeHovered || panels.contains(where: { $0.isVisible && PanelEdgeRule.isOnBorder(mouse, of: $0.frame) }) else { return }
+        // Whatever lies over the panel, or beside it, sets its own shape
+        let front = NSWindow.windowNumber(at: mouse, belowWindowWithWindowNumber: 0)
+        guard let panel = panels.first(where: { $0.windowNumber == front }), let root = panel.contentView else {
+            panelEdgeHovered = false
+            return
+        }
+        let place = panel.convertPoint(fromScreen: mouse)
+        var view = root.hitTest(root.superview?.convert(place, from: nil) ?? place)
+        while let inner = view, !(inner is HoverCursorView) { view = inner.superview }
+        let surface = view as? HoverCursorView
+        (surface.map { $0.cursor(at: $0.convert(place, from: nil)) } ?? .arrow).set()
+        panelEdgeHovered = surface is EdgeResizeHandle
+    }
+}
+
 /// Pin resize handles to the borders of a floating panel's root view (6pt sides, 14pt corners).
 /// Call it after the content was added, so the handles sit above it. Used by the mirror, the explainer
 /// and the code previews.

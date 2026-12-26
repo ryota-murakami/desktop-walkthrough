@@ -58,7 +58,7 @@ private enum PointerFixture {
     static let row296 = "export const row296 = (card: Card): string => card.title.slice(0, 296)"
 }
 
-/// Runs the real-pointer scenarios P1 to P4, P15 and P20 to P23 against the live scratch HUD over the inert backdrop.
+/// Runs the real-pointer scenarios P1 to P4, P15 and P20 to P24 against the live scratch HUD over the inert backdrop.
 ///
 /// Why it exists: verifies window-server event delivery, move-then-release pinning (issue #12),
 /// left-edge drag autoscroll, Command-C hot key handling and real copy-button clicks (issue #13), and
@@ -91,7 +91,7 @@ final class PointerPreviewCheck {
         self.wantsCaptures = wantsCaptures
     }
 
-    /// Run P1 through P4 in order, then P23, P15 and P20 to P22.
+    /// Run P1 through P4 in order, then P23, P15, P24 and P20 to P22.
     func run() {
         holdBackLinksAndEditors()
         guard let opened = opensPreviewWithRealPointer() else {
@@ -100,9 +100,10 @@ final class PointerPreviewCheck {
             report.notChecked("P3", "a selection dragged right then back onto the row numbers scrolls to the left edge and Command-C starts at the row's first character")
             report.notChecked("P4", "a real click on the copy button puts the linked rows on the clipboard")
             report.notChecked("P23", "a drag of the real pointer from a preview's bottom right corner changes its size and pins it")
-            // P15 and P20 to P22 need no open preview: P15 needs the Explainer's edge, P20 brings the pointer to the link
+            // P15, P24 and P20 to P22 need no open preview: P15 and P24 need the Explainer's edge, P20 brings the pointer to the link
             // itself, and P21 and P22 bring a link under the pointer
             showsTheResizeCursorInTheBackground()
+            showsTheShapeOfThePlaceAfterADrag()
             clicksACodeLinkAndStartsTheEditor()
             clicksALinkThatScrolledUnderThePointer()
             clicksALinkThatLoadedUnderThePointer()
@@ -113,6 +114,7 @@ final class PointerPreviewCheck {
         clicksCopyButtonWithRealPointer()
         dragsTheBorderOfAPreview()
         showsTheResizeCursorInTheBackground()
+        showsTheShapeOfThePlaceAfterADrag()
         clicksACodeLinkAndStartsTheEditor()
         clicksALinkThatScrolledUnderThePointer()
         clicksALinkThatLoadedUnderThePointer()
@@ -861,12 +863,9 @@ final class PointerPreviewCheck {
             let after = panel.panel.frame
             let isPinned = panel.isPinned
             capture(panel, "p23-after")
-            // Act: the pointer leaves the preview, goes round it and rests on the middle of its right edge. Straight from the
-            // backdrop it crosses the page, and an edge reached from the page can keep the arrow (issue 329)
+            // Act: the pointer goes over the code and rests on the middle of the right edge
             let edge = views(EdgeResizeHandle.self, in: panel.panel.contentView).first(where: { $0.edges == [.right] })
-            for outside in [NSPoint(x: after.maxX + 40, y: after.minY - 40), NSPoint(x: after.maxX + 40, y: after.midY)] {
-                pointer.move(to: outside, steps: 6, stepDelay: 0.01)
-            }
+            pointer.move(to: NSPoint(x: after.midX, y: after.midY), steps: 6, stepDelay: 0.01)
             spin(0.2)
             pointer.move(to: NSPoint(x: after.maxX - 3, y: after.midY), steps: 8, stepDelay: 0.015)
             spin(0.4)
@@ -931,6 +930,57 @@ final class PointerPreviewCheck {
                           expected: "two shapes the case can tell apart")
             expect.isTrue(sameShape(shown, wanted), found: "the system's cursor \(shown) on the Explainer's left edge",
                           expected: "the edge's resize cursor \(wanted), not the arrow \(arrow)")
+        }
+    }
+
+    private func showsTheShapeOfThePlaceAfterADrag() {
+        // Value: protects=issue 329: the pointer shows the resize cursor on the Explainer's edge also when it comes from the page,
+        //   and the arrow over the page again after a drag of that edge, while another app is active;
+        //   fails_when=the shape goes by the handles' tracking areas alone: the edge reached from the page keeps the arrow, and
+        //   after a drag the resize cursor stays over the page until the pointer leaves the Explainer;
+        //   why_new=P15 reaches the edge from outside, and nothing read the pointer over the page;
+        //   seam=NSCursor.currentSystem for what the window server shows; moves and a press posted as a mouse posts them;
+        //   no_claim=the Mirror's edges, which have the same handles and the same watch
+        report.test("P24", "the pointer shows the resize cursor on the Explainer's edge when it comes from the page, and the arrow on the page after a drag of that edge") { expect in
+            // Arrange: the pointer on the page
+            resetState()
+            explainer.bringToFront()
+            defer { settings.perform("explain.reset") }
+            let before = explainer.panel.frame
+            guard let edge = views(EdgeResizeHandle.self, in: explainer.panel.contentView).first(where: { $0.edges == [.left] }) else {
+                expect.isTrue(false, found: "no left edge handle in the Explainer", expected: "the Explainer's left edge handle")
+                return
+            }
+            let resize = shapeKey(edge.hoverCursor), arrow = shapeKey(NSCursor.arrow)
+            func rest(at place: NSPoint) -> [Double] {
+                pointer.move(to: place, steps: 12, stepDelay: 0.015)
+                spin(0.4)
+                return NSCursor.currentSystem.map { shapeKey($0) } ?? []
+            }
+            func onPage() -> NSPoint { NSPoint(x: explainer.panel.frame.midX, y: explainer.panel.frame.midY) }
+            func onEdge() -> NSPoint { NSPoint(x: explainer.panel.frame.minX + 3, y: explainer.panel.frame.midY) }
+            _ = rest(at: onPage())
+            // Act: onto the edge, a drag of 60 pt inwards, back over the page, and onto the edge once more
+            let fromThePage = rest(at: onEdge())
+            let start = onEdge(), end = NSPoint(x: start.x + 60, y: start.y)
+            let number = pointer.pressDown(at: start)
+            pointer.drag(to: end, steps: 24, number: number)
+            spin(0.1)
+            pointer.release(at: end, moving: false, number: number)
+            spin(0.2)
+            let narrower = before.width - explainer.panel.frame.width
+            let pageAfterTheDrag = rest(at: onPage())
+            let edgeAfterTheDrag = rest(at: onEdge())
+            let hudActive = NSApp.isActive
+            log("P24: fromThePage=\(fromThePage) narrower=\(narrower) page=\(pageAfterTheDrag) edge=\(edgeAfterTheDrag) resize=\(resize) arrow=\(arrow)")
+            pointer.move(to: neutralBackdropPoint(), steps: 4, stepDelay: 0.01)
+            spin(0.2)
+            // Assert
+            expect.equal(hudActive, false, "the HUD the active app (the case needs another app in front)")
+            expect.isTrue(abs(narrower - 60) <= 2, found: "the Explainer \(narrower) pt narrower after the drag", expected: "60")
+            expect.isTrue(sameShape(fromThePage, resize), found: "the cursor \(fromThePage) on the edge reached from the page", expected: "the resize cursor \(resize)")
+            expect.isTrue(sameShape(pageAfterTheDrag, arrow), found: "the cursor \(pageAfterTheDrag) on the page after the drag", expected: "the arrow \(arrow)")
+            expect.isTrue(sameShape(edgeAfterTheDrag, resize), found: "the cursor \(edgeAfterTheDrag) on the edge after that", expected: "the resize cursor \(resize)")
         }
     }
 }
