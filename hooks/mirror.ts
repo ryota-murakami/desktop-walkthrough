@@ -2,6 +2,7 @@ import type { EngineInterface, Register, RenderPropsOf, TurnStepChunk, TurnStepI
 
 import type { LiveDocument, Row, Text, ToolCall, TranscriptDocument } from '../packages/protocol/src/index'
 import { answerState, readPrompts, writeReply } from './answers'
+import { sideRows, stepOfAgent } from './side'
 import { noteMainLoopRequest } from './rulesRecord'
 import { noteTimingReplyText, noteTimingRequest, stateHome } from './timing'
 
@@ -911,6 +912,7 @@ export async function flushMirror($: EngineInterface, bridgeDir: string, session
     const live = JSON.stringify({
       ...M.live,
       ...state,
+      ...(sideRows().length === 0 ? {} : { sideAnswers: sideRows() }),
       ...(M.turn === undefined ? {} : { responseLength: M.finishedLength + M.arrivingLength }),
     } satisfies LiveDocument)
     if (live !== M.liveWritten || force) {
@@ -1003,8 +1005,9 @@ export function registerMirror(on: On, isWatched: () => boolean) {
     // For the rules of a walkthrough: the main loop sends a request (rulesRecord.ts counts them, for a
     // conversation that cannot be asked where the rules stand and for a line the model must have been sent)
     if (e.agentId === undefined) noteMainLoopRequest()
-    // A subagent's responses pass untouched
-    if (e.agentId !== undefined || e.turnId !== M.turn) return yield* next(e)
+    // A subagent's responses pass untouched, but those of a copy that answers a Side question (side.ts)
+    if (e.agentId !== undefined) return yield* stepOfAgent($, e, next)
+    if (e.turnId !== M.turn) return yield* next(e)
     if (!isWatched()) {
       // No HUD of this Session is seen: nothing is counted for the Mirror, and only the effort can change
       const effort = await mainLoopEffort($, e)

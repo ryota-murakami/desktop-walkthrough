@@ -2204,13 +2204,14 @@ test('a batch of a card press and a typed Prompt while Stop is set delivers the 
   expect(ack.offset).toBe(new TextEncoder().encode(batch).byteLength)
 })
 
-// Value: protects=an idle 100 ms fast-timer tick performs exactly two fs.stat calls (control.jsonl and inbox.jsonl) with zero exists/read calls;
+// Value: protects=an idle 100 ms fast-timer tick performs exactly three fs.stat calls (control.jsonl, side-questions.jsonl and inbox.jsonl) with zero exists/read calls;
 //   fails_when=readNewLines calls fs.exists before stat or reads unchanged files;
 //   no_claim=OS-level syscall count outside $.fs
-test('an idle 100 ms fast-timer tick makes exactly two fs.stat calls', async ($, on) => {
+test('an idle 100 ms fast-timer tick makes exactly three fs.stat calls', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   h.writeFile(`${h.bridge}/control.jsonl`, '')
+  h.writeFile(`${h.bridge}/side-questions.jsonl`, '')
   h.writeFile(`${h.bridge}/inbox.jsonl`, '')
   await h.clock.advance(600)
   h.fsCalls.length = 0
@@ -2221,6 +2222,7 @@ test('an idle 100 ms fast-timer tick makes exactly two fs.stat calls', async ($,
   // Assert
   expect(h.fsCalls).toEqual([
     { op: 'stat', path: `${h.bridge}/control.jsonl` },
+    { op: 'stat', path: `${h.bridge}/side-questions.jsonl` },
     { op: 'stat', path: `${h.bridge}/inbox.jsonl` },
   ])
 })

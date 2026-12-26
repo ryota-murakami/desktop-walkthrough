@@ -1,0 +1,565 @@
+import { expect, mock, test } from 'claude-code/testing'
+import { askSide, copyMayCall, endCopy, heardBefore, isReportOfCopy, sideRows, stepOfAgent, stopSide } from './side'
+import { mainWork, lookupPrompt, readSide, sideMayUse, sidePrompt } from './sidePrompt'
+
+const HOME = '/virtual/dw-home'
+const BRIDGE = `${HOME}/bridge`
+const QUESTIONS = `${BRIDGE}/side-questions.jsonl`
+
+type Reply = { text: string } | { reason: 'api-error'; status: number | null } | { reason: 'empty-reply' }
+type Request = { prompt: string; model?: string; from?: object; effort?: string; maxTokens?: number }
+
+/**
+ * A walkthrough of this session with its HUD, and a stand-in for the model. The engine gives a stand-in's text in one piece
+ * where a test hears the call, so what pieces do is tested on `readSide`.
+ */
+async function walkthrough($: any, on: any) {
+  const files = new Map<string, { text: string; mtimeMs: number }>()
+  const bytes = (text: string) => new TextEncoder().encode(text)
+  const write = (path: string, text: string) => void files.set(path, { text, mtimeMs: Date.now() })
+  const requests: Request[] = []
+  const appended: string[] = []
+  const answers: Record<string, unknown>[] = []
+  const model: { reply: (request: Request) => Promise<Reply> } = { reply: async () => ({ text: '400 は形の間違いです' }) }
+
+  write(`${HOME}/hud.alive`, String(Date.now() / 1000))
+  write(`${BRIDGE}/owner`, 'sess-1\n')
+  const record = { session: 'sess-1', state: 'in force', at: 1, why: 'start', files: [], missing: [], row: 'row-given', root: '/plugin' }
+  write(`${BRIDGE}/rules.json`, JSON.stringify(record))
+
+  const clock = mock.clock(on)
+  mock.env(on, { DW_HOME: HOME, HOME: '/virtual' })
+  on('session.start', (_: unknown, e: unknown) => e)
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('session.model', () => ({ value: 'claude-opus-5-6' }))
+  on('session.messages', () => ({ value: [{ role: 'user', text: '割引を直して', toolUses: [], uuid: 'u1' }] }))
+  on('session.append', async (_: unknown, e: any, next: any) => {
+    appended.push(e.message.content[0].text)
+    return next(e)
+  })
+  on('process.open', () => ({ value: { token: 'stop' } }))
+  on('process.read', () => ({ value: { stream: 'stdout', text: '1' } }))
+  on('process.close', () => ({ value: undefined }))
+  on('fs.exists', (_: unknown, e: any) => ({ value: files.has(e.path) }))
+  on('fs.stat', (_: unknown, e: any) => {
+    const entry = files.get(e.path)
+    if (!entry) throw new Error(`ENOENT: ${e.path}`)
+    return { value: { size: bytes(entry.text).byteLength, mtimeMs: entry.mtimeMs } }
+  })
+  on('fs.read', (_: unknown, e: any) => {
+    const entry = files.get(e.path)
+    if (!entry) throw new Error(`ENOENT: ${e.path}`)
+    const part = typeof e.offset === 'number' ? bytes(entry.text).slice(e.offset, e.offset + (e.length ?? 1e9)) : bytes(entry.text)
+    return { value: new TextDecoder().decode(part) }
+  })
+  on('fs.write', (_: unknown, e: any) => (write(e.path, e.text), { value: undefined }))
+  on('fs.remove', (_: unknown, e: any) => (files.delete(e.path), { value: undefined }))
+  on('fs.rename', (_: unknown, e: any) => {
+    const entry = files.get(e.from)
+    if (!entry) throw new Error(`ENOENT: ${e.from}`)
+    files.delete(e.from)
+    files.set(e.to, entry)
+    if (e.to === `${BRIDGE}/side-answer.json`) answers.push(JSON.parse(entry.text))
+    return { value: undefined }
+  })
+  on('model.complete', async (_: unknown, e: any) => {
+    requests.push(e)
+    const reply = await model.reply(e)
+    const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 0 }
+    return 'text' in reply ? { value: { isAnswered: true, text: reply.text, usage, model: 'm' } } : { value: { isAnswered: false, error: 'x', usage, ...reply } }
+  })
+  on('tool.run', () => ({ result: 'ok' }))
+  on('tool.check', () => ({ decision: 'allow' }))
+  on('turn.complete', (_: unknown, e: any) => ({ text: e.answer ?? '' }))
+
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  await clock.advance(600)
+  const line = (value: object) => write(QUESTIONS, `${files.get(QUESTIONS)?.text ?? ''}${JSON.stringify(value)}\n`)
+  return {
+    clock,
+    files,
+    write,
+    requests,
+    appended,
+    answers,
+    model,
+    ask: async (id: string, question: string) => {
+      line({ at: Date.now(), id, kind: 'ask', question, screen: 'On screen\nFront app: Code, window "retry.ts"' })
+      await clock.advance(100)
+    },
+    cancel: async (id: string) => {
+      line({ at: Date.now(), id, kind: 'cancel' })
+      await clock.advance(100)
+    },
+    last: () => answers.at(-1),
+    states: () => answers.map(({ id, attempt, state }) => `${id} ${attempt} ${state}`),
+  }
+}
+
+// Value: protects=issue 320: a question is answered by a copy while the main conversation goes on, and what was said is known
+//   to it afterwards; fails_when=the question goes into the inbox, the answer reaches no file, or the main conversation
+//   hears nothing of it; seam=a stand-in for the model; no_claim=how fast it is (scripts/side-live-check)
+test('a Side question is answered beside the inbox, and the main conversation gets a row about it', async ($, on) => {
+  // Arrange
+  const w = await walkthrough($, on)
+  // Act
+  await w.ask('q1', 'なぜ400？')
+  // Assert
+  expect(w.requests).toHaveLength(1)
+  expect(w.requests[0]).toMatchObject({ from: {}, effort: 'low', maxTokens: 400 })
+  expect(String(w.requests[0]?.prompt)).toContain('The question: なぜ400？')
+  expect(w.last()).toMatchObject({ v: 1, id: 'q1', attempt: 1, text: '400 は形の間違いです', state: 'done' })
+  expect(w.answers[0]).toMatchObject({ id: 'q1', rev: 1, text: '', state: 'received' })
+  expect(w.appended).toEqual([
+    '[HUD] For your record. The user asked beside your work: 「なぜ400？」. A copy of you answered: 「400 は形の間違いです」. Do not answer it again; keep to it, or correct it when it is wrong.',
+  ])
+  expect(w.files.has(`${BRIDGE}/inbox.jsonl`)).toBe(false)
+})
+
+// Value: protects=without a question no request goes out; fails_when=a poll asks the model on its own
+test('no model is asked while the user asks nothing', async ($, on) => {
+  const w = await walkthrough($, on)
+  await w.clock.advance(5_000)
+  expect(w.requests).toEqual([])
+})
+
+// Value: protects=the next question may speak of the one before; fails_when=its copy, which starts from the main
+//   conversation, is not told
+test('the next copy is told the questions before and what the main conversation does', async ($, on) => {
+  const w = await walkthrough($, on)
+  await w.ask('q1', 'この印は？')
+  await w.ask('q2', 'なぜ緑？')
+  const prompt = String(w.requests[1]?.prompt)
+  expect(prompt).toContain('- 「この印は？」 You answered: 「400 は形の間違いです」')
+  expect(prompt).toContain('The main conversation: it waits for the user.')
+})
+
+// Value: protects=a wish that changes the work goes to the main conversation; fails_when=a copy that cannot act answers it, or
+//   the mark is shown as text
+test('an answer that begins with >main hands the question over', async ($, on) => {
+  const w = await walkthrough($, on)
+  w.model.reply = async () => ({ text: '>main\nページに直します' })
+  await w.ask('q1', 'もっと詳しくページにして')
+  expect(w.last()).toMatchObject({ state: 'handed', text: '' })
+  expect(w.appended).toEqual([])
+})
+
+// Value: protects=a newer question takes the place of the one before; fails_when=a late answer of the first is drawn over the
+//   second, or both are written
+test('a second question ends the first, whose late answer is not written', async ($, on) => {
+  // Arrange: the first request hangs until the second was answered
+  const w = await walkthrough($, on)
+  let finishFirst: (() => void) | undefined
+  w.model.reply = (e) =>
+    String(e.prompt).includes('一つ目') && !String(e.prompt).includes('二つ目')
+      ? new Promise((resolve) => (finishFirst = () => resolve({ text: '遅い答え' })))
+      : Promise.resolve({ text: '二つ目の答え' })
+  // Act
+  await w.ask('q1', '一つ目')
+  await w.ask('q2', '二つ目')
+  finishFirst?.()
+  await w.clock.advance(100)
+  // Assert
+  expect(w.last()).toMatchObject({ id: 'q2', state: 'done', text: '二つ目の答え' })
+  expect(w.answers.some(({ text }) => text === '遅い答え')).toBe(false)
+  expect(w.appended).toHaveLength(1)
+})
+
+// Value: protects=Stop, a cancelled question and another owner leave nothing that comes later; fails_when=words appear on the
+//   screen after the user stopped them, or in somebody else's walkthrough
+for (const [what, end] of [
+  ['the user takes it back', (w: any) => w.cancel('q1')],
+  ['Stop is pressed', async (w: any) => (w.write(`${BRIDGE}/stop`, 'on'), w.clock.advance(100))],
+  ['another session takes the walkthrough', async (w: any) => (w.write(`${BRIDGE}/owner`, 'sess-2\n'), w.clock.advance(700))],
+] as const) {
+  test(`an answer is not written any more once ${what}`, async ($, on) => {
+    const w = await walkthrough($, on)
+    let finish: (() => void) | undefined
+    w.model.reply = () => new Promise((resolve) => (finish = () => resolve({ text: '遅い答え' })))
+    await w.ask('q1', 'なぜ400？')
+    await end(w)
+    finish?.()
+    await w.clock.advance(700)
+    expect(w.states()).toEqual(['q1 1 received'])
+    expect(w.appended).toEqual([])
+  })
+}
+
+// Value: protects=a request that fails for a moment is asked again, and a failure is said; fails_when=the user waits for an
+//   answer that never comes, or a wrong key is tried again and again
+test('a request is tried once more after 529, and a failure names its status', async ($, on) => {
+  // Arrange
+  const w = await walkthrough($, on)
+  const replies: Reply[] = [{ reason: 'api-error', status: 529 }, { text: '二度目の答え' }, { reason: 'api-error', status: 401 }]
+  w.model.reply = async () => replies.shift() ?? { text: '?' }
+  // Act
+  await w.ask('q1', '混んでいる')
+  await w.clock.advance(600)
+  const first = w.last()
+  await w.ask('q2', '鍵が違う')
+  await w.clock.advance(600)
+  // Assert
+  expect(first).toMatchObject({ id: 'q1', attempt: 2, state: 'done', text: '二度目の答え' })
+  expect(w.last()).toMatchObject({ id: 'q2', attempt: 1, state: 'failed', status: 401 })
+  expect(w.requests).toHaveLength(3)
+})
+
+// Value: protects=a line that the HUD wrote twice, or that a Bridge from before a reload had answered, is asked once
+//   fails_when=the same question costs two requests, or an old answer comes out of nowhere
+test('a question written twice is asked once, and one from long ago not at all', async ($, on) => {
+  const w = await walkthrough($, on)
+  await w.ask('q1', 'なぜ400？')
+  await w.ask('q1', 'なぜ400？')
+  w.write(QUESTIONS, `${w.files.get(QUESTIONS)?.text}${JSON.stringify({ at: Date.now() - 60_000, id: 'old', kind: 'ask', question: '昔の質問', screen: '' })}\n`)
+  await w.clock.advance(200)
+  expect(w.requests).toHaveLength(1)
+})
+
+/** Lets what waits for no time go on: the writes of the piece before. */
+async function rest(): Promise<void> {
+  for (let turn = 0; turn < 50; turn++) await Promise.resolve()
+}
+
+/**
+ * An engine in a few lines, for what the test kit cannot stand in for: a model that writes in pieces, and a copy with tools,
+ * whose id the kit takes out of a stand-in's answer. Time stands still until the test lets it go on.
+ */
+function engine() {
+  const files = new Map<string, string>()
+  const answers: Record<string, unknown>[] = []
+  const appended: string[] = []
+  const spawned: { prompt: string; subagentType: string }[] = []
+  const timers: { at: number; run: () => void }[] = []
+  let now = 0
+  /** The pieces of each request to come, and what it ends with. */
+  const replies: { pieces: (string | Promise<string>)[]; result: unknown }[] = []
+  const $ = {
+    clock: {
+      after: (ms: number, run: () => void) => {
+        const timer = { at: now + ms, run }
+        timers.push(timer)
+        return { cancel: () => void timers.splice(timers.indexOf(timer) >>> 0, 1) }
+      },
+      sleep: () => Promise.resolve(),
+    },
+    fs: {
+      write: async (path: string, text: string) => void files.set(path, text),
+      rename: async (from: string, to: string) => {
+        files.set(to, files.get(from) ?? '')
+        answers.push(JSON.parse(files.get(from) ?? '{}'))
+      },
+    },
+    model: {
+      stream: () => {
+        const reply = replies.shift() ?? { pieces: [], result: { isAnswered: false, reason: 'empty-reply' } }
+        const pieces = async function* () {
+          for (const text of reply.pieces) {
+            await rest()
+            yield { text: await text }
+          }
+        }
+        return Object.assign(pieces(), { result: Promise.resolve(reply.result) })
+      },
+    },
+    agent: {
+      spawn: async (request: { prompt: string; subagentType: string }) => {
+        spawned.push(request)
+        return { model: 'm', agentId: `copy-${spawned.length}` }
+      },
+      list: async () => [
+        { id: 'before-reload', spawnedBy: 'desktop-walkthrough' },
+        { id: 'someone', description: 'side question' },
+      ],
+    },
+    plugin: { name: 'desktop-walkthrough' },
+    session: {
+      append: async (row: { message: { content: { text: string }[] } }) => void appended.push(row.message.content[0]!.text),
+      model: async () => 'm',
+      messages: async () => [{ role: 'user', text: '割引を直して', toolUses: [] }],
+    },
+  }
+  const place = { bridge: '/b', ownerKey: 'o', isStillOwner: async () => true, work: 'The main conversation: it is writing.', log: () => undefined }
+  let asked = 0
+  return {
+    $: $ as never,
+    place,
+    replies,
+    answers,
+    appended,
+    spawned,
+    ask: (question: string) => askSide($ as never, { at: 1, id: `e${++asked}-${question}`, question, screen: 'On screen' }, place),
+    /** Let the time go on, and what is due run. */
+    pass: async (ms: number) => {
+      now += ms
+      for (const timer of timers.filter(({ at }) => at <= now)) timer.run()
+      await rest()
+    },
+  }
+}
+
+/** One request of a copy with tools, which writes these pieces. Gives the effort it went out with. */
+async function copyWrites($: never, index: number, pieces: string[], agentId = 'copy-1'): Promise<unknown> {
+  let effort: unknown
+  const next = (e: { effort?: unknown }) => {
+    effort = e.effort
+    const chunks = async function* () {
+      for (const text of pieces) yield { kind: 'text', index: 0, text }
+    }
+    return Object.assign(chunks(), { result: Promise.resolve({ usage: {} }) })
+  }
+  for await (const _ of stepOfAgent($, { turnId: 't9', index, agentId, effort: 'max' } as never, next as never)) void _
+  return effort
+}
+
+// Value: protects=the words come while the model writes them, and a mark never shows; fails_when=the file is written once at
+//   the end, a piece is written twice over, or half a mark is in it; seam=a stand-in for the engine
+test('every piece of an answer is written at once, each with a higher number', async () => {
+  // Arrange
+  const e = engine()
+  e.replies.push({ pieces: ['@p2.', 'b1\nこの', '式は\n', '>lo', 'ok x'], result: { isAnswered: true, text: '' } })
+  // Act
+  await e.ask('この式は？')
+  const texts = e.answers.map(({ text }) => text)
+  const revs = e.answers.map(({ rev }) => Number(rev))
+  // Assert
+  expect(texts.slice(0, 4)).toEqual(['', '@p2.', '@p2.b1\nこの', '@p2.b1\nこの式は\n'])
+  expect(texts.some((text) => String(text).includes('>'))).toBe(false)
+  expect(revs).toEqual([...revs].sort((one, other) => one - other))
+  expect(new Set(revs).size).toBe(revs.length)
+  stopSide()
+})
+
+// Value: protects=the wait has an end; fails_when=a request that hangs leaves the dot on the screen for good
+test('a question without an answer after 20 s has failed', async () => {
+  // Arrange
+  const e = engine()
+  e.replies.push({ pieces: [new Promise<string>(() => undefined)], result: { isAnswered: true, text: '' } })
+  // Act
+  void e.ask('なぜ400？')
+  await rest()
+  await e.pass(19_900)
+  const before = e.answers.at(-1)
+  await e.pass(200)
+  // Assert
+  expect(before).toMatchObject({ state: 'received' })
+  expect(e.answers.at(-1)).toMatchObject({ state: 'failed', status: null })
+})
+
+// Value: protects=an answer that needs a file comes, from a copy that can only read; fails_when=the copy may change something,
+//   its words before a tool call pass for the answer, it goes on after the question is over, or another agent is held back
+//   seam=a stand-in for the engine; no_claim=a real copy (scripts/side-live-check)
+test('a lookup is done by a copy that may only read, and its answer goes the same way', async () => {
+  // Arrange
+  const e = engine()
+  e.replies.push({ pieces: ['>look retry.ts'], result: { isAnswered: true, text: '' } })
+  // Act
+  await e.ask('何回再試行する？')
+  const looking = e.answers.at(-1)
+  const efforts = [await copyWrites(e.$, 0, ['見てみます'])]
+  await copyMayCall(e.$, 'copy-1', 'Read', { file_path: '/a/retry.ts' })
+  await rest()
+  const duringTheCall = e.answers.at(-1)
+  const verdicts = await Promise.all([
+    copyMayCall(e.$, 'copy-1', 'Read', { file_path: '/a/retry.ts' }),
+    copyMayCall(e.$, 'copy-1', 'Bash', { command: 'git log -3 --oneline' }),
+    copyMayCall(e.$, 'copy-1', 'Bash', { command: 'rm -rf x' }),
+    copyMayCall(e.$, 'copy-1', 'Write', { file_path: '/a/x', content: '' }),
+    copyMayCall(e.$, 'copy-1', 'mcp__chrome__click', {}),
+    copyMayCall(e.$, 'someone', 'Write', { file_path: '/a/x', content: '' }),
+    copyMayCall(e.$, undefined, 'Write', { file_path: '/a/x', content: '' }),
+  ])
+  efforts.push(await copyWrites(e.$, 1, ['@"retry.ts"\n', '5回です']))
+  await endCopy(e.$, 'copy-1')
+  const late = await copyMayCall(e.$, 'copy-1', 'Read', { file_path: '/a/retry.ts' })
+  const others = await copyWrites(e.$, 0, ['他の作業'], 'someone')
+  // Assert
+  expect(looking).toMatchObject({ attempt: 2, state: 'looking', looking: 'retry.ts', text: '' })
+  // What it said before the call is off the screen while the tool runs
+  expect(duringTheCall).toMatchObject({ attempt: 3, state: 'looking', looking: 'retry.ts', text: '' })
+  expect(e.spawned[0]?.subagentType).toBe('fork')
+  expect(e.spawned[0]?.prompt).toContain('What to look up: retry.ts')
+  const refused = { deny: 'this copy only reads' }
+  expect(verdicts).toEqual(['may', 'may', refused, refused, refused, undefined, undefined])
+  expect(e.answers.at(-1)).toMatchObject({ attempt: 3, state: 'done', text: '@"retry.ts"\n5回です' })
+  expect(late).toEqual({ deny: 'the question was withdrawn: end now' })
+  expect(efforts).toEqual(['low', 'low'])
+  expect(others).toBe('max')
+  expect(e.appended[0]).toContain('A copy of you answered: 「5回です」')
+})
+
+// Value: protects=an answer that a reload of the plugin cuts off comes all the same; fails_when=the question counts as answered,
+//   or its new pieces count from one again and the HUD takes them for old ones; seam=a stand-in for the engine
+test('a question that a reload cut off is asked again, and one that was answered is not', async () => {
+  // Arrange
+  const e = engine()
+  const ask = (id: string) => askSide(e.$, { at: 1, id, question: 'なぜ？', screen: 'On screen' }, e.place)
+  e.replies.push({ pieces: ['続きの答え'], result: { isAnswered: true, text: '' } })
+  // Act
+  heardBefore(JSON.stringify({ v: 1, id: 'cut', attempt: 2, rev: 7, state: 'writing', text: '続き' }))
+  await ask('cut')
+  const again = e.answers.at(-1)
+  heardBefore(JSON.stringify({ v: 1, id: 'whole', attempt: 1, rev: 3, state: 'done', text: '答え' }))
+  await ask('whole')
+  // Assert
+  expect(again).toMatchObject({ id: 'cut', attempt: 3, state: 'done', text: '続きの答え' })
+  expect(e.answers.at(-1)).toEqual(again)
+})
+
+// Value: protects=the main conversation is told only what the user has read; fails_when=an answer that was taken back while its
+//   last piece was written is kept and told; seam=a stand-in for the engine
+test('an answer that is taken back at its last piece is told to nobody', async () => {
+  // Arrange
+  const e = engine()
+  e.replies.push({ pieces: ['短い答え'], result: { isAnswered: true, text: '' } })
+  const place = { ...e.place, isStillOwner: async () => (e.answers.at(-1)?.text === '短い答え' && stopSide(), true) }
+  // Act
+  await askSide(e.$, { at: 1, id: 'back', question: 'なぜ？', screen: 'On screen' }, place)
+  // Assert
+  expect(e.appended).toEqual([])
+  expect(sideRows().some(({ id }) => id === 'back')).toBe(false)
+})
+
+// Value: protects=the main conversation takes no turn of its own for a lookup, and a copy that outlived a reload of the plugin changes
+//   nothing; fails_when=the engine reports the copy to the main conversation, or the copy passes for one of the agent's own
+//   seam=a stand-in for the engine's list of agents; no_claim=that the engine asks (scripts/side-live-check)
+test('a copy reports to nobody and may do nothing once its question is unknown, and other agents are left alone', async () => {
+  const e = engine()
+  e.replies.push({ pieces: ['>look x'], result: { isAnswered: true, text: '' } })
+  await e.ask('調べもの')
+  expect(await Promise.all(['copy-1', 'before-reload', 'someone', 'unknown'].map((id) => isReportOfCopy(e.$, id)))).toEqual([true, true, false, false])
+  expect(await copyMayCall(e.$, 'before-reload', 'Write', { file_path: '/a/x', content: '' })).toEqual({ deny: 'the question was withdrawn: end now' })
+  expect(await copyMayCall(e.$, 'someone', 'Write', { file_path: '/a/x', content: '' })).toBeUndefined()
+  stopSide()
+})
+
+// Value: protects=a lookup has an end, and nothing of it comes after a newer question; fails_when=the user waits for ever, or
+//   the copy of an old question writes into the new one's answer
+test('a lookup ends after 45 s, and a newer question ends it at once', async () => {
+  const e = engine()
+  const look = { pieces: ['>look x'], result: { isAnswered: true, text: '' } }
+  e.replies.push(look)
+  await e.ask('遅い調べもの')
+  await e.pass(44_000)
+  const before = e.answers.at(-1)?.state
+  await e.pass(2_000)
+  const after = e.answers.at(-1)?.state
+  e.replies.push(look, { pieces: ['二つ目の答え'], result: { isAnswered: true, text: '' } })
+  await e.ask('調べもの')
+  await e.ask('次の質問')
+  const count = e.answers.length
+  await copyWrites(e.$, 0, ['遅れた答え'], 'copy-2')
+  await endCopy(e.$, 'copy-2')
+  expect([before, after]).toEqual(['looking', 'failed'])
+  expect(e.answers.at(-1)).toMatchObject({ text: '二つ目の答え', state: 'done' })
+  expect(e.answers).toHaveLength(count)
+})
+
+// Value: protects=a question right after /clear is answered too; fails_when=there is no conversation to copy and the user hears
+//   only that it failed
+test('without a conversation to copy the last messages go along as text', async () => {
+  const e = engine()
+  const asked: { from?: object; model?: string; prompt: string }[] = []
+  const { model } = e.$ as { model: { stream: (request: never) => unknown } }
+  const stream = model.stream
+  model.stream = (request: never) => (asked.push(request), stream(request))
+  e.replies.push({ pieces: [], result: { isAnswered: false, reason: 'nothing-to-fork' } }, { pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  await e.ask('これは？')
+  expect(asked.map(({ from, model: name }) => [from !== undefined, name])).toEqual([
+    [true, undefined],
+    [false, 'm'],
+  ])
+  expect(asked[1]?.prompt).toContain('The conversation so far\nuser: 割引を直して')
+  expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '答え' })
+})
+
+// Value: protects=the user never sees a mark or half of one; fails_when=a piece that ends inside a line with a meaning is shown,
+//   or a quoted line further down hands the question over
+test('a text is read while it arrives: a line that begins with > is held back until it is whole', () => {
+  const pieces = ['', '>', '>lo', '>look retry', '>look retry.ts\n']
+  expect(pieces.map((raw) => readSide(raw, false))).toEqual([
+    { text: '', isMain: false },
+    { text: '', isMain: false },
+    { text: '', isMain: false },
+    { text: '', isMain: false },
+    { text: '', look: 'retry.ts', isMain: false },
+  ])
+  expect(readSide('>main', false)).toEqual({ text: '', isMain: false })
+  expect(readSide('\n>main\n', false)).toEqual({ text: '', isMain: true })
+  expect(readSide('答えです\n>main', true)).toEqual({ text: '答えです', isMain: false })
+  expect(readSide('@p2.b1\n合計です\n>look 送料', true)).toEqual({ text: '@p2.b1\n合計です', look: '送料', isMain: false })
+})
+
+// Value: protects=the copy runs beside the user's work with the session's rights and only reads; fails_when=a command that
+//   writes, sends, or holds a second command gets through
+test('a copy may use what reads and nothing else', () => {
+  const allowed = [
+    'git log -5 --oneline',
+    'git show HEAD~2:packages/dw/src/dw.ts',
+    'git diff main...HEAD --stat',
+    'git status --short',
+    'git blame -L 10,20 hooks/side.ts',
+    'git ls-files hooks',
+    'gh issue view 320 --comments',
+    'gh pr view 333 --json title,state',
+  ]
+  const refused = [
+    'git diff --output=x',
+    'git diff --output x',
+    'git log -p --ext-diff',
+    'git show --textconv HEAD',
+    'gh pr view 1 --web',
+    'gh issue view 1 -w',
+    'gh issue view 1 -cw',
+    'gh pr view 1 -cwR a/b',
+    'git log; rm x',
+    'git log && rm x',
+    'git log | tee x',
+    'git log > x',
+    'git log $(rm x)',
+    'git log `rm x`',
+    'git log "a b"',
+    "git log 'x'",
+    'git log\nrm x',
+    'git -C /x log',
+    'git -c core.pager=x log',
+    'git push',
+    'git checkout main',
+    'git branch -D x',
+    'gh pr merge 1',
+    'gh api -X DELETE x',
+    'sort -o x y',
+    'cat x',
+    'ls',
+    'sed -i s/a/b/ x',
+    'FOO=1 git log',
+    '',
+  ]
+  expect(allowed.filter((command) => !sideMayUse('Bash', { command }))).toEqual([])
+  expect(refused.filter((command) => sideMayUse('Bash', { command }))).toEqual([])
+  expect(sideMayUse('Bash', { command: 'git log', run_in_background: true })).toBe(false)
+  expect(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch'].every((tool) => sideMayUse(tool, {}))).toBe(true)
+  expect(['Edit', 'Write', 'NotebookEdit', 'Agent', 'Skill', 'mcp__x__y', 'ToolSearch'].some((tool) => sideMayUse(tool, {}))).toBe(false)
+})
+
+// Value: protects=the words that were tried with 20 questions; fails_when=one is lost on a rewrite
+//   no_claim=that a model follows them (scripts/side-live-check)
+test('a copy is told how to answer, what is on the screen and what goes on', () => {
+  const ask = { at: 1, id: 'q', question: ' なぜ400？ ', screen: 'On screen\nFront app: Code' }
+  const work = mainWork({ name: 'Bash pnpm test', startedAt: 1_000 }, true, 13_400)
+  const prompt = sidePrompt(ask, [{ question: '前の\n質問', answer: '前の答え' }], work)
+  expect(prompt.startsWith('[HUD] Side question. The user watches the screen while the main conversation goes on, and asks this beside it.')).toBe(true)
+  for (const part of [
+    'You have no tools, and nothing you write reaches the main conversation\'s work.',
+    "- In the user's language. One fact a line, 24 full-width characters a line at most, 3 lines at most. No Markdown.",
+    '>look <what you will look up, under 20 characters>',
+    '>main   alone, first',
+    'On screen\nFront app: Code',
+    '- 「前の 質問」 You answered: 「前の答え」',
+    'The main conversation: Bash pnpm test has been running for 12 s.\nThe question: なぜ400？',
+  ])
+    expect(prompt).toContain(part)
+  const lookup = lookupPrompt(ask, [], work, 'retry.ts')
+  expect(lookup).toContain('What to look up: retry.ts')
+  expect(lookup.includes('>look')).toBe(false)
+  expect(lookup.includes('>main')).toBe(false)
+})

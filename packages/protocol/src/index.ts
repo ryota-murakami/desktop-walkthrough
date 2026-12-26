@@ -225,6 +225,26 @@ export const answerSchema = z.object({
 })
 export type Answer = z.infer<typeof answerSchema>
 
+/** How a Side question ended. */
+const sideAnswerStateSchema = z.enum(['done', 'failed'])
+
+/**
+ * What the user asked beside the work and a copy of the conversation answered (issue 320).
+ *
+ * A list of its own: an {@link Answer} is known by its place in the inbox, and a Side question never goes there.
+ */
+export const sideAnswersSchema = z.array(
+  z.object({
+    id: z.string(),
+    question: z.string(),
+    /** The words without their targets; '' for a question that got no answer. */
+    text: z.string(),
+    at: z.number(),
+    state: sideAnswerStateSchema,
+  }),
+)
+export type SideAnswers = z.infer<typeof sideAnswersSchema>
+
 /** What changes while a turn runs: what the Spinner line and the footer under the Input box are drawn from. */
 export const liveDocumentSchema = z.object({
   v: z.literal(PROTOCOL_VERSION),
@@ -232,6 +252,8 @@ export const liveDocumentSchema = z.object({
   isBusy: z.boolean(),
   answers: z.array(answerSchema).optional(),
   answerOwner: z.string().optional(),
+  /** The last five Side answers, newest last. */
+  sideAnswers: sideAnswersSchema.optional(),
   /** Inbox byte boundary already accounted for when this Bridge restored its saved Answers. */
   restoredInboxOffset: z.number().int().nonnegative().optional(),
   /** When the running turn began, in milliseconds since 1970. */

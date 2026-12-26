@@ -15,6 +15,19 @@ import {
   rulesRetryLine,
   rulesSubagentLine,
 } from './rules'
+import {
+  askSide,
+  beginSide,
+  cancelSide,
+  copyMayCall,
+  endCopy,
+  heardBefore,
+  isAnsweringSide,
+  isReportOfCopy,
+  restoreSideRows,
+  stopSide,
+} from './side'
+import { mainWork } from './sidePrompt'
 import type { RuleText, RulesMessage, RulesWhy } from './rules'
 import { forgetRules, lookAgainAtRules, mainLoopRequests, readRulesState, resetRulesRecord, writeRulesHanded } from './rulesRecord'
 import {
@@ -90,6 +103,8 @@ type Paths = {
   feed: string
   state: string
   inbox: string
+  sideQuestions: string
+  sideAnswer: string
   control: string
   stop: string
   stopAt: string
@@ -100,6 +115,7 @@ type Paths = {
   status: string
   ask: string
   typing: string
+  sideTyping: string
   alive: string
   toolClass: string
   toolRunning: string
@@ -125,7 +141,7 @@ type RulesTries = {
    */
   toldAtRequest: number | undefined
 }
-type RunningTool = { id: number; toolClass: ToolClass; startedAt: number; checkWait?: () => Promise<void> }
+type RunningTool = { id: number; name: string; toolClass: ToolClass; startedAt: number; checkWait?: () => Promise<void> }
 /** A HUD message the Bridge gave up, as `bridge/inbox-failed.json` names it: its text, and where its line stands in the inbox. */
 type GivenUp = { at: number; startOffset: number; offset: number; text: string; card: boolean }
 /** How many given-up messages `bridge/inbox-failed.json` names: the HUD remembers as many inputs. */
@@ -183,6 +199,12 @@ const S = {
   polling: false,
   controlPolling: false,
   inboxPolling: false,
+  /** How far bridge/side-questions.jsonl was read, for which walkthrough, and whether a look is under way. */
+  sideOffset: 0,
+  sideAnchoredKey: undefined as string | undefined,
+  sidePolling: false,
+  /** The question under way came while Stop was on: that Stop does not end it. */
+  sideAskedUnderStop: false,
   lastStop: undefined as PolledStop | undefined,
   // A failed cursor read must not lose 解除 before the first poll.
   pendingResume: undefined as { ownerKey: string; boundary: StopBoundary } | undefined,
@@ -251,6 +273,8 @@ async function paths($: EngineInterface): Promise<Paths> {
     feed: `${bridge}/feed.jsonl`,
     state: `${bridge}/state.json`,
     inbox: `${bridge}/inbox.jsonl`,
+    sideQuestions: `${bridge}/side-questions.jsonl`,
+    sideAnswer: `${bridge}/side-answer.json`,
     control: `${bridge}/control.jsonl`,
     stop: `${bridge}/stop`,
     stopAt: `${bridge}/stop-at`,
@@ -261,6 +285,7 @@ async function paths($: EngineInterface): Promise<Paths> {
     status: `${home}/status.txt`,
     ask: `${home}/ask.json`,
     typing: `${home}/typing`,
+    sideTyping: `${home}/side-typing`,
     alive: `${home}/hud.alive`,
     toolClass: `${bridge}/tool-class`,
     toolRunning: `${bridge}/tool-running`,
@@ -332,7 +357,8 @@ async function isStopOn($: EngineInterface): Promise<boolean> {
 /** True while a live HUD asks GUI automation to wait: the person is typing a message in it. */
 async function shouldWait($: EngineInterface): Promise<boolean> {
   const p = await paths($)
-  if (!(await $.fs.exists(p.typing))) return false
+  // The Question field takes keys as the Input box does, though it ends no demonstration
+  if (!(await $.fs.exists(p.typing)) && !(await $.fs.exists(p.sideTyping))) return false
   return isHudAlive($)
 }
 
@@ -1673,6 +1699,61 @@ async function pollInbox($: EngineInterface) {
   }
 }
 
+/** A question older than this was asked of a Bridge that is gone: its answer would come out of nowhere. */
+const SIDE_QUESTION_AGE_MS = 10_000
+
+/**
+ * Take the user's Side questions and hand each to a copy of the conversation (side.ts).
+ *
+ * Its own file beside the inbox: a Demonstration is approved for the inbox as it is, and a question must not end it.
+ * Called by the 100 ms timer while this session owns a live HUD. An answer goes on beside this poll.
+ */
+async function pollSideQuestions($: EngineInterface) {
+  const p = await paths($)
+  const ownerKey = S.anchoredOwnerKey
+  if (ownerKey === undefined) return
+  if (S.sideAnchoredKey !== ownerKey) {
+    // dw go removes the file, so a walkthrough's first question is at its beginning, also when this look comes after it
+    beginSide(ownerKey)
+    heardBefore(await readTextIfThere($, p.sideAnswer).catch(() => undefined))
+    S.sideOffset = 0
+    S.sideAnchoredKey = ownerKey
+  }
+  // Nothing is looked at but the file's size while the user asks nothing: this runs ten times a second
+  if (isAnsweringSide()) {
+    if (!(await isSameActiveOwner($, p, ownerKey))) return stopSide()
+    if (!S.sideAskedUnderStop && (await isStopOn($))) stopSide()
+  }
+  const { lines, offset } = await readNewLines($, p.sideQuestions, S.sideOffset)
+  if (S.sideAnchoredKey !== ownerKey) return
+  if (lines.length > 0 && !(await isSameActiveOwner($, p, ownerKey))) return
+  S.sideOffset = lines.find((line) => !line.complete)?.startOffset ?? offset
+  for (const { complete, parsed } of lines) {
+    if (!complete || !parsed || typeof parsed.id !== 'string') continue
+    if (parsed.kind === 'cancel') cancelSide(parsed.id)
+    if (parsed.kind !== 'ask' || typeof parsed.question !== 'string' || parsed.question.trim() === '') continue
+    const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
+    if (Date.now() - at > SIDE_QUESTION_AGE_MS) continue
+    S.sideAskedUnderStop = await isStopOn($)
+    const ask = {
+      at,
+      id: parsed.id,
+      question: parsed.question,
+      screen: typeof parsed.screen === 'string' ? parsed.screen : '',
+      ...(parsed.isSpoken === true ? { isSpoken: true } : {}),
+    }
+    const work = mainWork(S.runningTools.at(-1), S.runningTurn !== undefined, Date.now())
+    const place = {
+      bridge: p.bridge,
+      ownerKey,
+      isStillOwner: () => isSameActiveOwner($, p, ownerKey),
+      work,
+      log: (message: string) => void appendError($, p.errors, message).catch(() => undefined),
+    }
+    void askSide($, ask, place).catch((error: unknown) => place.log(`a Side question ended: ${String(error)}`))
+  }
+}
+
 export const register: Register = on => {
   // The Mirror's documents come from watching what the terminal draws (mirror.ts)
   registerMirror(on, () => S.wasActive)
@@ -1697,6 +1778,14 @@ export const register: Register = on => {
           .catch(() => undefined)
           .finally(() => {
             S.controlPolling = false
+          })
+      }
+      if (!S.sidePolling && S.anchoredOwnerKey !== undefined) {
+        S.sidePolling = true
+        void pollSideQuestions($)
+          .catch(() => undefined)
+          .finally(() => {
+            S.sidePolling = false
           })
       }
       if (!S.inboxPolling && S.inboxAnchoredKey !== undefined && S.inboxAnchoredKey === S.anchoredOwnerKey) {
@@ -1725,6 +1814,7 @@ export const register: Register = on => {
         const ownerMatch = await isOwner($)
         if (!ownerMatch) {
           S.wasActive = false
+          stopSide()
           S.anchoredOwnerKey = undefined
           S.controlAnchoredKey = undefined
           S.inboxAnchoredKey = undefined
@@ -1812,7 +1902,10 @@ export const register: Register = on => {
         }
         // Re-verify generation and active ownership after anchoring awaits before writing shared files
         if (S.anchoredOwnerKey !== ownerKey || !(await isSameActiveOwner($, p, ownerKey))) return
-        if (history && S.inboxAnchoredKey === ownerKey) restoreAnswers(ownerKey, S.inboxOffset, history.live)
+        if (history && S.inboxAnchoredKey === ownerKey) {
+          restoreAnswers(ownerKey, S.inboxOffset, history.live)
+          restoreSideRows(ownerKey, history.live)
+        }
         if (taking) {
           // Publish currently executing root tools (or remove any leftover marker from a prior session)
           await syncToolRunning($, p, ownerKey)
@@ -1877,6 +1970,7 @@ export const register: Register = on => {
     // A queued Prompt can need several writes to clear Stop. Keep newer narration ahead of this turn.
     const endedAt = Date.now()
     const done = await next(e)
+    if (e.agentId !== undefined) await endCopy($, e.agentId)
     if (e.agentId === undefined) {
       const queued = S.queuedPrompt
       S.queuedPrompt = undefined
@@ -1960,8 +2054,16 @@ export const register: Register = on => {
     }
   })
 
+  // A plugin's agent reports to the main conversation, which would take a turn for it
+  on('agent.report', { subagentType: 'fork' }, async ($, e, next) =>
+    (await isReportOfCopy($, e.agentId)) ? { consumed: 'the answer to a Side question went to the HUD' } : next(e),
+  )
+
   on('tool.call', async ($, e, next) => {
     const input = e as unknown as Record<string, unknown>
+    // A copy that answers a Side question has rules of its own, and none of the walkthrough's
+    const verdict = await copyMayCall($, e.agentId, e.tool, input)
+    if (verdict !== undefined) return verdict === 'may' ? next(e) : verdict
     const command = e.tool === 'Bash' && typeof input.command === 'string' ? input.command : ''
     // Asked of every Bash call of every session: read once here
     const starts = startsAWalkthrough(command)
@@ -2050,6 +2152,7 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const entry: RunningTool = {
       id: ++S.nextToolSeq,
+      name: describeTool(e.tool, input).replace(/\s+/g, ' ').slice(0, 80),
       toolClass: classifyTool(e.tool, input) ?? 'other',
       startedAt: Date.now(),
     }
