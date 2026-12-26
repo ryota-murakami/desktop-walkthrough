@@ -620,6 +620,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let barBottomHandle = EdgeResizeHandle([.bottom])
     /// True while the pointer shows a resize cursor set by the bar's polling (see updateClickThrough).
     var barEdgeHovered = false
+    /// True while the pointer shows the resize cursor of a panel's border (see {@link HUD.updateEdgeCursor}).
+    var panelEdgeHovered = false
     /// Height constraints of the bar's controls (buttons, then the divider), adjusted to the bar's height.
     var barControlHeights: [NSLayoutConstraint] = []
     let grip = DragHandle()
@@ -1151,9 +1153,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             if mirrorIsKey() { returnMirrorFocus() }
             // Clear typing flag synchronously before refresh() so mode updates cleanly while hidden
             updateTypingFlag()
-            // The bar's polling no longer runs: a resize cursor it had set would stay
-            if barEdgeHovered {
+            // Nothing looks at the bar's edges and the panels' borders now until the pointer moves: their resize cursor would stay
+            if barEdgeHovered || panelEdgeHovered {
                 barEdgeHovered = false
+                panelEdgeHovered = false
                 NSCursor.arrow.set()
             }
         } else {
