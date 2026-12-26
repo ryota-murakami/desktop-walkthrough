@@ -51,6 +51,15 @@ _Avoid_: toolbar
 The short light of the whole Status bar when its words change. After a change of state it has that state's colour (red after a stop), and the slider for its strength leaves that one as it is.
 _On screen_: フラッシュ
 
+**Annotation**:
+A few words in a rounded block beside what they are about, written one character at a time, with a line to it and the Guide pointer on it. It moves with its target and leaves with it, takes no clicks or keys, and needs no Demonstration.
+_On screen_: 注釈
+_Avoid_: label, tooltip, callout, bubble
+
+**Guide pointer**:
+The HUD's own arrow that goes to an Annotation's target. It never clicks, and the user's pointer stays where it is.
+_Avoid_: fork cursor, fake cursor
+
 **Caption**:
 One sentence in an orange frame beside a Demonstration target. A Caption takes no clicks or keys.
 

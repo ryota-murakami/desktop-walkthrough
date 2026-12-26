@@ -202,7 +202,6 @@ final class AnnotationStage {
     /// Scrolls a block of a page into view and says where it is then.
     var showBlock: (_ page: Int, _ block: Int, _ scrolls: Bool, _ then: @escaping (AnnotationLookResult) -> Void) -> Void = { _, _, _, then in then(.gone) }
     var look = AnnotationLook()
-    var journal: (String) -> Void = { _ in }
 
     private let root = StageView()
     private var players: [AnnotationPlayer] = []
@@ -290,7 +289,6 @@ final class AnnotationStage {
             write(AnnotateReceipt(id: request.id, state: "done"))
             return
         }
-        journal("✎ \(script.parts.count) 個の注釈：\(script.parts[0].text.prefix(40))")
         add(AnnotationPlayer(id: request.id, source: .script, script: script, isWhole: true, window: request.window, shot: request.shot,
                              demonstration: request.demonstration, zoom: look.zoom))
     }
@@ -843,7 +841,6 @@ extension HUD {
             guard let self else { then(.gone); return }
             self.explainer.block(page, block, scrolls: scrolls, then: then)
         }
-        annotations.journal = { _ = appendJournal($0) }
     }
 
     /// Read new requests and bring what is out to this moment. Called by the 0.03 s timer.

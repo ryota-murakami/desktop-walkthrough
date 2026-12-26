@@ -129,9 +129,9 @@ extension ActingCheck {
             // Act
             var began: Double?, worst = 0.0, outside = 0, sizes: [CGFloat] = []
             pass(1.6) {
-                guard let view = self.blocks.first else { return }
+                guard let view = self.blocks.first, !view.written.isEmpty else { return }
                 let count = view.written.count
-                if count > 0, began == nil { began = now }
+                if began == nil { began = now }
                 if let began, count < 39 { worst = max(worst, abs(Double(count - 1) - ((now - began) * 73).rounded(.down))) }
                 let needed = AnnotationLook().size(of: [String(view.written.prefix(12)), String(view.written.dropFirst(12))])
                 if view.block.width + 0.5 < needed.width - AnnotationLook.edgeBehind || view.block.height > 72 { outside += 1 }
@@ -255,7 +255,9 @@ extension ActingCheck {
             let missing = (receipt["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "") \($0["near"] ?? "")" }
             let scrollsWithout = apps.scrolls
             empty()
-            Session.act()
+            Session.busy(true, turnId: "scroll")
+            Session.act(turnId: "scroll")
+            self.hud.refresh()
             let approved = try? String(contentsOfFile: demonstrationPath, encoding: .utf8)
             self.annotate("other", "@\"Total\"\n合計はここ", demonstration: "another approval")
             pass(2)
@@ -271,6 +273,7 @@ extension ActingCheck {
             expect.equal(apps.scrolls, ["Total"], "scrolls with it")
             expect.equal(self.blocks.map(\.written), ["合計はここ"], "after the scroll")
             Session.endAct()
+            Session.busy(false)
             self.hud.refresh()
             empty()
         }
@@ -278,20 +281,25 @@ extension ActingCheck {
         // Value: protects=what is pointed at is never in the dark; fails_when=the card's Dimming leaves the target dark, or words
         //   alone darken a bright screen; seam=the real Prompt card and Dimming; no_claim=the depth of the dark (W160)
         report.test("W381", "the target of an Annotation is lit while a card darkens the screen") { expect in
+            let windows = self.hud.dimming.windows
+            self.hud.dimming.windows = { [DimmingWindow(number: 700_002, frame: NSScreen.main?.frame ?? .zero)] }
+            defer { self.hud.dimming.windows = windows }
             // Act: words alone, then with a card about another place
             self.annotate("alone", "@300,400,84,26\nここです")
             pass(1)
             self.hud.updateDimming()
             let alone = self.hud.dimming.tracker.explanation?.id ?? "none"
-            try? "{\"id\": \"dim\", \"question\": \"ここまでの説明を読む\", \"choices\": [], \"buttons\": [\"次へ\"], \"anchor\": [900, 600, 200, 40]}"
-                .write(toFile: askPath, atomically: true, encoding: .utf8)
+            let card: [String: Any] = ["id": "dim", "text": "この行を読んでください", "ok": "次へ", "no": "", "icon": "📖", "buttons": [], "read": true, "anchor": [700, 600, 200, 40]]
+            try? JSONSerialization.data(withJSONObject: card).write(to: URL(fileURLWithPath: askPath), options: .atomic)
             self.hud.refresh()
+            let before = self.hud.dimming.tracker.explanation?.id ?? "none"
             self.annotate("lit", "@300,400,84,26\nここです")
             pass(1)
             self.hud.updateDimming()
             let height = NSScreen.main?.frame.maxY ?? 0
             // Assert
             expect.equal(alone, "none", "what is lit without a card")
+            expect.equal(before, "card dim", "what is lit with the card alone")
             expect.equal(self.hud.dimming.tracker.explanation?.id ?? "none", "annotation lit 0", "what is explained last")
             expect.equal(self.hud.dimming.tracker.explanation?.target ?? .zero, NSRect(x: 300, y: height - 426, width: 84, height: 26), "its place")
             try? FileManager.default.removeItem(atPath: askPath)

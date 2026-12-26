@@ -138,8 +138,8 @@ final class AnnotationView: NSView {
         var width = AnnotationLook.inset * 2 * look.zoom
         for (index, count) in counts.enumerated() where index < text.rows.count && (count > 0 || index == 0) {
             let end = text.rows[index].ends[min(count, text.rows[index].ends.count - 1)]
-            let isLast = index == counts.lastIndex { $0 > 0 } ?? 0
-            let behind = isLast ? AnnotationLook.inset + (AnnotationLook.dotBehind + AnnotationLook.edgeBehind - AnnotationLook.inset) * dot : AnnotationLook.inset
+            // Room for the dot behind every row, so that the edge does not step back as the next one begins
+            let behind = AnnotationLook.inset + (AnnotationLook.dotBehind + AnnotationLook.edgeBehind - AnnotationLook.inset) * dot
             width = max(width, AnnotationLook.inset * look.zoom + end + behind * look.zoom)
         }
         return CGSize(width: width, height: look.height(lines: lines))
