@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
+import { clearAnnotations } from '../annotate/request.ts'
 import type { Dw } from '../dw.ts'
 import { contained, die } from '../exit.ts'
 import { isFile, isFolder, plainOrAbsent, remove, works, writes } from '../os/files.ts'
@@ -69,6 +70,7 @@ export async function step(dw: Dw, args: string[]): Promise<number> {
   try {
     // A Stop may have come while a Note held the lock
     stopGate(dw)
+    clearAnnotations(dw)
     return await writeSection(dw, section)
   } finally {
     notes.release()

@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import { clearAnnotations } from '../annotate/request.ts'
 import { askWith } from '../ask/command.ts'
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
@@ -39,6 +40,7 @@ export async function act(dw: Dw, args: string[]): Promise<number> {
   }
   dw.call.actContext = context
   const screen = await screenBefore(dw, arrangement)
+  clearAnnotations(dw)
   await endDemonstration(dw)
   return askWith(dw, {
     ok: '実演を始める',

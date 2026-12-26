@@ -92,6 +92,11 @@ final class SettingsStore {
         // Explainer pages, Notes, Captions and the sentence of a reading card (issue 324)
         Setting(id: WritingRule.setting, section: "explain", title: "文を1文字ずつ表示", symbol: "character.cursor.ibeam",
                 kind: .toggle, defaultValue: 0, short: "1文字ずつ"),
+        // The words beside what they are about (issue 319)
+        Setting(id: "annotation.zoom", section: "explain", title: "注釈の文字サイズ", symbol: "text.bubble",
+                kind: .slider(min: 0.6, max: 2, step: 0.1), defaultValue: 1, short: "注釈の文字"),
+        Setting(id: "annotation.dark", section: "explain", title: "注釈を黒地にする", symbol: "circle.fill",
+                kind: .toggle, defaultValue: 0, short: "注釈を黒地"),
         Setting(id: "explain.reset", section: "explain", title: "位置とサイズ", symbol: "arrow.counterclockwise",
                 kind: .action(button: "リセット", destructive: false), short: "解説を初期位置へ"),
         Setting(id: "reading.marks", section: "reading", title: "読んだ印と、読んでいる場所の枠", symbol: "checkmark.circle",

@@ -39,6 +39,17 @@ Usage: dw <command> [args]
   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
   say --near X,Y,W,H "<line>"    in a demonstration, also show a Caption beside the target (screen points from
                                  top left). Wait for it before acting. Plain say or the end clears the Caption.
+  annotate [--in <w-ID> | --shot <png>] [--no-wait] <file.md|->
+                                 a few words beside each of several places, one after the other, with the Guide pointer
+                                 on it: 1 to 12 Annotations of 1 to 4 lines, 28 full-width characters a line. Each is a
+                                 line with its target and its words under it: @"<name>" (an element's accessibility
+                                 name; [2] after it takes the second), @X,Y,W,H (screen points), @p2.b3 (block 3 of
+                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No approval; only inside a
+                                 demonstration it scrolls another app. Ends when the last words were read: 0, or 1 with
+                                 the targets it could not show, 76 user message, 77 a newer one, 130 Stop.
+                                 --no-wait: ends once the first one is written
+  annotate --near X,Y,W,H "<words>" | annotate --clear
+                                 one, beside a rectangle | takes them away (dw step and dw act do too)
   explain <file.md|-> [--title "<title>"] [--replace]
                                  show a long explanation (Markdown, \`\`\`mermaid diagrams, code) as a page in the
                                  HUD's Explainer; pages are kept, --replace rewrites the newest one. Its last lines

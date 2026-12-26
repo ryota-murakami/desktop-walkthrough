@@ -18,6 +18,7 @@ Argument `clear`: run `$DW clear` to end the HUD and the agent-desktop session. 
 | --- | --- | --- |
 | Status bar | what you are doing right now, in one line | `$DW step`, `$DW say`; the bar shows what they said last, and a stretch of other work needs a `$DW say` of its own |
 | Explainer | the reasoning: numbered pages of Markdown, code and diagrams | `$DW explain` |
+| Annotation | a few words beside a thing, with the HUD's own arrow on it; no approval, no buttons | `$DW annotate` |
 | Caption | an orange frame with one sentence beside the target, no buttons | `$DW say --near X,Y,W,H` |
 | Note | a few sentences beside the thing they explain | `$DW note` |
 | Prompt card | a question or text to read, with actions and feedback buttons | `$DW ask`, `$DW wait-user` |

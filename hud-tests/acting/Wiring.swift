@@ -60,7 +60,7 @@ final class ActingCheck {
              phaseStatusLine],
             [// It moves the bar to the top of the screen
              phaseLayout,
-             phaseAnswers, phaseCaption, phaseDimming, phasePageCards, phaseEnterNext, phaseExplain, phaseWriting, phaseBorderSample,
+             phaseAnswers, phaseCaption, phaseDimming, phasePageCards, phaseEnterNext, phaseExplain, phaseWriting, phaseAnnotation, phaseBorderSample,
              // Last of all: it turns Liquid Glass on and off again
              phaseLiquidGlass]
         )

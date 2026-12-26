@@ -13,6 +13,7 @@ For when the user asks about the HUD, when something on it is missing or out of 
 | Diff page (an Explainer page) | one action of a Diff Walkthrough: how many of the pull request's files were shown, what the action does, its files, and the diff of one of them, up to 400 lines. The files come out by the clock; a page opened later shows its end | `$DW diff show <n>` | press a file that is out to see its diff again (the count goes on), open the file by its path, open the Diff on GitHub |
 | Note | a few sentences, a short list or a snippet, in Markdown, beside the thing they explain, with the lines of code it is about (`L53-59`, 「未確認」 when the IDE did not read them back). The manual asks the agent to write every class, method, function and file it names as a code link (`$DW note` and `$DW explain` name the ones a text leaves as plain inline code): hover one for its Code preview, click it to open its file in an editor (the Code preview row says when). The anchor is the element's bounds, or a rectangle read from a screenshot, in points from the top-left. The Note panel prefers a side with room. If no side fits its minimum size, it can overlap the selection to stay on screen. Answers shown with `--keep` stay, as rows of the same panel: the newest open, the others folded to their headers; a note shown with `--step` has a Stepper above its text (the steps of the run so far in running order, the current one highlighted, the planned ones to come) | `$DW note`, `$DW note --keep`, `--code`, `--step` | drag by a header, press a folded header to open that note in its place, copy, click a code link to open its file in the editor (see Code preview), press 理解した or × (closes that note alone; the newest left opens); on a Stepper, press an earlier step to read it again and 現在のステップ N に戻る to come back (理解した is for the Note's own step only: the step the Note was written for, which after `--replace` is not the current one) |
 | Code preview | linked code beside the Explainer or Note. Buttons below the code show the running editors, last used first, when the file exists locally: in the checkout whose branch has the link's commit (a worktree or the clone, as long as that branch is checked out there), else in the clone. A checkout that is gone, lacks the file or holds one that cannot be read is passed over | `$DW explain` and `$DW note` read the links. For dependencies add `--local "<GitHub blob URL>" "<file>"` per file | hover a link, scroll, copy linked lines via header button, drag-select (auto-scrolls) + Command-C, pin, drag, resize by an edge or a corner, close, toggle in settings. A resize pins the preview, and the next ones open at that size, as wide as the room beside the page allows; `リセット` of `位置とサイズ` in the settings (解説パネル) gives the computed size back. Press an editor icon to open the file at the first linked line or its unique new location. A click on the code link itself, in a page or a Note, does the same with the first editor: the one last in front, else the first of VS Code, Zed, Cursor, Devin Desktop, WebStorm, PhpStorm that runs. The icons under code are read when the preview opens and the click reads the running editors anew, so after another editor came to the front while a preview stayed open, the click opens that one and the first icon still shows the old one; under a notice the icons follow the running editors. It does so at any moment: also before a preview opens, while it shows a notice in place of the code, and just after a scroll, a page load or a new Note brought the link under the pointer. With no file on this Mac, none of those editors running or the Code preview setting off, the click opens GitHub; a notice names the one of the two that a click opens now. If the match is uncertain the Status bar warns and the editor opens at the original line. For a link to a whole file the Status bar says when the clone, on another branch, has another version of it, or when no code was kept to tell by |
+| Annotation | a few words beside a thing, written one character at a time, and the Guide pointer, an arrow of the HUD's own, on it | `$DW annotate` ([below](#annotation)), without a Demonstration too | read; click and type through it. A click in the app of the target takes one that was read away |
 | Caption | one sentence beside the cell or button, in an orange frame | `$DW say --near X,Y,W,H "<one sentence>"` during a Demonstration | click and type through it. It has no buttons |
 | Dimming | which place on the screen a Prompt card or a Note explains: that place, the card, the Note with its Code preview and the Status bar are lit, and the Mirror while the user works in it or an Answer is due; the rest is dark, the Explainer too unless its page is what is explained | `--anchor X,Y,W,H` of `$DW note`, `$DW ask` and `$DW wait-user`, or `$DW note --code`; nothing for a card about the page you showed last | click or scroll through it. A click in an app, or a scroll over the app's window explained, lights the screen until the next explanation; in a lit page the user clicks and scrolls and it stays dark. Switch `カードやメモの説明中、ほかを暗くする` and `暗さ` in the settings (解説パネル) |
 | Prompt card | a question, or a few sentences to read (the text wraps, and its height is capped at four line-heights, `lineHeight * 4` in `hud/AskPrompt.swift`, cutting the rest), its actions and feedback buttons (a reading card offers 次へ and 読んでいます) | `$DW ask`, `$DW wait-user` | answer, give feedback, park at screen edge (click strip or hand button to open), tuck behind explainer (click explainer), toggle or summon to current desktop with hand button |
@@ -20,6 +21,34 @@ For when the user asks about the HUD, when something on it is missing or out of 
 | Key display | the keys you send, large at the bottom-left corner of the screen for a few seconds (⌘V, ⇧↓ ×3) | `$DW press`; `$DW keycast` for a key sent another way | switch it off in the settings |
 | Mirror | the conversation (Claude Code TUI redraw) with the Input box under it | nothing: the bridge fills it | write to you (Return sends, Shift+Return breaks the line); Esc in the empty box returns the keyboard when no turn runs. Otherwise it stops your turn. Esc on text marks it (`もう一度 Esc で消去`), a second Esc clears it and Command-Z brings it back |
 | Answers area | the last five Answers in the Mirror, with links and delivery state | reply in text before the next foreground wait | open an Answer, read it, follow links, close it and undo for six seconds |
+
+## Annotation
+
+`$DW annotate --near 210,350,84,26 "この列で並べ替えます"` puts a few words beside a place and the Guide pointer on it. Several places in one call, in the order they are read:
+
+```
+$DW annotate --in w-1928 - <<'EOF'
+@"Split Editor Right"
+エディターを左右に分けるボタンです。
+右側に同じファイルが開きます
+
+@p2.b3
+このブロックが、いまの説明です
+EOF
+```
+
+| Target line | What it names |
+| --- | --- |
+| `@"Split Editor Right"` | an element by its accessibility name (title, description or help; for text the text), in the window of `--in`, else the frontmost one. The first one in view; `@"Close"[2]` the second |
+| `@210,350,84,26` | a rectangle in screen points from the top left |
+| `@p2.b3` | block 3 of Explainer page 2: its paragraphs, lists, code, tables, quotes and diagrams counted from 1, headings not. The HUD turns to the page, opens the Explainer when it is closed, and scrolls there |
+| `@x1190,505` | a pixel of the picture of `$DW shot`, given with `--shot <png>` in place of `--in` |
+
+- 1 to 12 Annotations, 1 to 4 lines each, 28 full-width characters a line. Words before the first target line stand without a place.
+- It takes no focus and needs no approval. Outside a Demonstration no other app is scrolled: a target out of view is named and left out. Inside one the HUD scrolls it to the middle; in a browser the pointer goes there for a quarter of a second and comes back.
+- It ends when the last words were read: `0`, or `1` with each target it could not show, the reason (not found, out of view, no free place, something lies over it, it left the screen) and names like it. Correct those and call it again with them alone. `--no-wait` comes back once the first one is there.
+- At most three stand at a time. Each goes along with its target, hides while another window covers it, and leaves with it. `$DW annotate --clear`, `$DW step`, `$DW act`, Stop and hiding the HUD take them away.
+- Settings → 解説パネル: `注釈の文字サイズ`, `注釈を黒地にする`.
 
 ## Caption
 
@@ -238,6 +267,14 @@ Angle brackets stand for current values. Shortcut hints disappear when the short
 | State | Place | Next move |
 | --- | --- | --- |
 | showing | &lt;keys> | None — The Key display fades after 2.5 s |
+
+### Annotation
+
+| State | Place | Next move |
+| --- | --- | --- |
+| writing | &lt;words beside the target> | None — The words come at 73 characters a second |
+| written | &lt;words beside the target> | None — The next one follows after its reading time; a click in the target's app takes a read one away |
+| noPlace | None — No free place beside the target | None — The agent is told and says it another way |
 
 ### Menu bar item
 

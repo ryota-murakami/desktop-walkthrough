@@ -205,6 +205,31 @@ export async function shotPoint(
   }
 }
 
+/**
+ * The window of a picture and where its pixels are on the screen now, whether or not the window has the focus.
+ *
+ * Only while the window has the same process and size, and the picture is as dw shot left it. Called by dw annotate --shot,
+ * which only shows something: a click asks for more ({@link shotPoint}).
+ */
+export async function shotFrame(
+  dw: Dw,
+  png: string,
+): Promise<{
+  window: string
+  picture: { width: number; height: number; frame: [number, number, number, number] }
+}> {
+  if (!isFile(png) || !isFile(`${png}.json`)) die('use the PNG from dw shot (keep its .json beside it)')
+  const size = pictureSize(png)
+  const taken = keptShot(readJson(`${png}.json`))
+  if (!size || !taken) die(`cannot read ${png} or its .json: take another shot`)
+  const window = await shownWindow(dw, taken.id)
+  if (!window) die(`${taken.id} is not on screen`)
+  if (window.pid !== taken.pid || !isSameSize(taken.bounds, window.bounds) || !isSameSize(taken.pixels, size))
+    die(`the window or the picture changed. Run dw shot ${taken.id} again`)
+  const { x, y, width, height } = window.bounds
+  return { window: taken.id, picture: { ...size, frame: [x, y, width, height] } }
+}
+
 /** What dw shot kept beside a picture; undefined when anything of it is missing. */
 function keptShot(
   value: unknown,

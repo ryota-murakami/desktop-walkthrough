@@ -36,17 +36,20 @@ enum DimmingRule {
     ///
     /// @param card - The open Prompt card's id and its `anchor`; nil while no card is in sight.
     /// @param note - The open Note's id and its anchor; nil while no Note is on screen.
+    /// @param annotation - The newest Annotation's name and target (issue 319); nil while none is out.
     /// @param page - The page's explanation and the Explainer's frame ({@link DimmingPage}); nil while no page is explained.
     /// @param screen - The display. A place outside it cannot be lit, and one of a single point only says where a Note
     ///   goes (`dw debug show` puts its Note into the corner of its layout that way).
     /// @returns Those with a place to light, the Note before the page and the card: {@link DimmingTracker.newest} takes
     ///   the one that came last.
     static func explanations(card: (id: String, anchor: NSRect?)?, note: (id: String, anchor: NSRect?)?,
-                             page: (id: String, anchor: NSRect?)? = nil, on screen: NSRect) -> [DimmingExplanation] {
-        [("note", note), ("page", page), ("card", card)].compactMap { kind, surface in
+                             page: (id: String, anchor: NSRect?)? = nil, annotation: (id: String, anchor: NSRect?)? = nil, on screen: NSRect) -> [DimmingExplanation] {
+        let found = [("annotation", annotation), ("note", note), ("page", page), ("card", card)].compactMap { kind, surface -> DimmingExplanation? in
             guard let surface, let anchor = surface.anchor, anchor.width > 1, anchor.height > 1, anchor.intersects(screen) else { return nil }
             return DimmingExplanation(id: "\(kind) \(surface.id)", target: anchor, isPage: kind == "page")
         }
+        // A few words beside a button darken no screen that is bright: they only keep their target out of the dark
+        return found.contains { !$0.id.hasPrefix("annotation ") } ? found : []
     }
 
     /// Whether anything may be dark at all.
