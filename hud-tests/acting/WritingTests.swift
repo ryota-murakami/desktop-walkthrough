@@ -125,7 +125,8 @@ extension ActingCheck {
                     self.hud.notePopup.evaluate("location.search + '|' + document.getElementById('content').textContent.trim()") { answer = $0 as? String }
                     return answer?.contains(text) == true
                 }
-                let before = self.hud.notePopup.panel.frame.height
+                // The height in the middle of the writing: the panel has come to rest from the Note before
+                var during: CGFloat = 0
                 // How many characters are written, look by look, until the whole text is there
                 var places: [Int] = []
                 reach(within: self.pageLimit) {
@@ -136,19 +137,28 @@ extension ActingCheck {
                     """) { place = ($0 as? NSNumber)?.intValue ?? 0 }
                     reach(within: 2) { place != nil }
                     if let place, place > 0 { places.append(place) }
+                    if (place ?? 0) > 260 { during = self.hud.notePopup.panel.frame.height }
                     return place == 0
                 }
+                spin(0.5)
                 let parts = (answer ?? "|").components(separatedBy: "|")
-                return (parts[0], parts.last ?? "", [before, self.hud.notePopup.panel.frame.height], places)
+                return (parts[0], parts.last ?? "", [during, self.hud.notePopup.panel.frame.height], places)
             }
             // Act
             let first = note("w1", 30, "最初のメモです")
             try? FileManager.default.removeItem(atPath: noteShownPath)
-            let second = note("w2", 31, "次のメモは、折り返すだけの長さがあります。" + String(repeating: "あ", count: 500))
+            let long = "次のメモは、折り返すだけの長さがあります。" + String(repeating: "あ", count: 500)
+            let second = note("w2", 31, long)
+            // Act: the same text without the setting
+            settings.set(WritingRule.setting, 0)
+            try? FileManager.default.removeItem(atPath: noteShownPath)
+            let plain = note("w3", 32, long)
+            settings.set(WritingRule.setting, 1)
             // Assert
             expect.equal([first.search, second.search], ["?dw-write", "?dw-write"], "both are written out")
             expect.equal(second.text.hasPrefix("次のメモ"), true, "the second Note's own text")
-            expect.equal(second.heights.first ?? 0, second.heights.last ?? 1, "its height while it is written and after")
+            expect.equal(second.heights, [plain.heights[1], plain.heights[1]], "its height while it is written and after: that of the same text without the setting")
+            expect.equal(plain.search + "\(plain.places)", "[]", "without the setting nothing is written out")
             // 206 pt of page were in view when the Note began: about 240 characters. It must not stop there
             expect.isTrue(second.places.count > 5 && (second.places.last ?? 0) > 400, found: "\(second.places)",
                           expected: "its 521 characters come bit by bit to the end")
