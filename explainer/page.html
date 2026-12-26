@@ -1422,16 +1422,21 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   /** True once a text or a shape below the window was met: the writing ends before it. */
   let isPastView = false;
   const isBelow = box => box.height > 0 && box.top >= innerHeight;
+  /** Not drawn at all: what a closed <details> holds. */
+  const isUndrawn = box => box.width === 0 && box.height === 0;
+
+  const isInCode = node => Boolean(node.parentElement.closest('pre'));
 
   /** The stops of one text: a character each, or a line each in a code block. */
   function addText(node) {
     const range = document.createRange();
     range.selectNodeContents(node);
     const box = range.getBoundingClientRect();
+    if (isUndrawn(box)) return;
     if (isBelow(box)) { isPastView = true; return; }
     // A long paragraph can begin in view and end below it: then each of its characters is asked where it is
     const crosses = box.bottom > innerHeight;
-    const inCode = node.parentElement.closest('pre');
+    const inCode = isInCode(node);
     let wasSpace = true;
     for (const { segment, index } of graphemes.segment(node.data)) {
       const isSpace = /^\s+$/.test(segment);
@@ -1454,11 +1459,13 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   (function walk(element) {
     for (const child of element.childNodes) {
       if (isPastView) return;
-      if (child.nodeType === Node.TEXT_NODE) { if (child.data.trim()) addText(child); continue; }
+      // Blanks between two elements are nothing to write, but a line break between two coloured words of code ends a line
+      if (child.nodeType === Node.TEXT_NODE) { if (child.data.trim() || isInCode(child)) addText(child); continue; }
       if (child.nodeType !== Node.ELEMENT_NODE) continue;
       if (child.matches(SHAPES)) {
-        if (isBelow(child.getBoundingClientRect())) { isPastView = true; return; }
-        shapes.push({ at, element: child });
+        const box = child.getBoundingClientRect();
+        if (isBelow(box)) { isPastView = true; return; }
+        if (!isUndrawn(box)) shapes.push({ at, element: child });
       }
       if (!child.matches(PICTURES)) walk(child);
     }

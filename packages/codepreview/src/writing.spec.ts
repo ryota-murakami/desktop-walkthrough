@@ -30,7 +30,9 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
   // Everything is in view, but an element with data-below and its text
   const place = (element: Element | null) =>
-    element?.closest('[data-below]') ? new DOMRect(0, innerHeight + 10, 100, 20) : new DOMRect(0, 10, 100, 20)
+    element?.closest('details:not([open]) p')
+      ? new DOMRect(0, 0, 0, 0)
+      : new DOMRect(0, element?.closest('[data-below]') ? innerHeight + 10 : 10, 100, 20)
   /** In an element with data-lines ten characters stand in a line of 20 px, from 50 px above the window's end on. */
   const placeOfLines = (range: Range) => {
     const first = Math.floor(range.startOffset / 10)
@@ -150,6 +152,31 @@ describe('a page that is written out', () => {
 
     expect(first).toBe('one')
     expect(seen(root)).toBe('one\ntwo\nthree')
+  })
+
+  // Value: protects=coloured code comes line by line too; fails_when=a line break that stands alone between two coloured
+  // words is passed over, so that the whole block is there at once; no_claim=highlight.js itself
+  test('a line break between two coloured words of code ends a line', () => {
+    const { root } = write('<pre><code><span>one</span>\n<span>two</span>\n<span>three</span></code></pre>')
+
+    frameAt(0)
+    const first = seen(root)
+    frameAt(0.21)
+
+    expect(first).toBe('one')
+    expect(seen(root)).toBe('one\ntwo')
+  })
+
+  // Value: protects=no pause for text that is not drawn; fails_when=the writing stands still while it passes what a closed
+  // <details> holds; no_claim=WebKit's box of such a text
+  test('what a closed details element holds takes no time', () => {
+    const { root } = write(`<details><summary>あ</summary><p>${'い'.repeat(300)}</p></details><p>うえ</p>`)
+
+    frameAt(0)
+    frameAt(2.5 / 73)
+
+    expect(seen(root)).toHaveLength(302)
+    expect(seen(root).endsWith('う')).toBe(true)
   })
 
   // Value: protects=the writing ends at the last text in view; fails_when=a reader who scrolls down finds an empty page;

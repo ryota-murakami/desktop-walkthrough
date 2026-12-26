@@ -26,6 +26,9 @@ final class LabelWriter {
         colour = label.textColor ?? .labelColor
     }
 
+    // The run loop keeps a timer that nobody ends
+    deinit { timer?.invalidate() }
+
     var isWriting: Bool { timer != nil }
 
     /// Put a text into the label and write it out.
