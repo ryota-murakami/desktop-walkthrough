@@ -127,18 +127,18 @@ extension ActingCheck {
                 }
                 // The height in the middle of the writing: the panel has come to rest from the Note before
                 var during: CGFloat = 0
-                // How many characters are written, look by look, until the whole text is there
+                // How many characters are written, look by look, until the whole text is there: -1. 0 is a look before the first
                 var places: [Int] = []
                 reach(within: self.pageLimit) {
                     var place: Int?
                     self.hud.notePopup.evaluate("""
-                    (() => { const highlight = CSS.highlights.get('dw-unwritten'); if (!highlight) return 0; const range = document.createRange(), ahead = [...highlight][0];
+                    (() => { const highlight = CSS.highlights.get('dw-unwritten'); if (!highlight) return -1; const range = document.createRange(), ahead = [...highlight][0];
                       range.setStart(document.getElementById('content'), 0); range.setEnd(ahead.startContainer, ahead.startOffset); return range.toString().trim().length; })()
                     """) { place = ($0 as? NSNumber)?.intValue ?? 0 }
                     reach(within: 2) { place != nil }
                     if let place, place > 0 { places.append(place) }
                     if (place ?? 0) > 260 { during = self.hud.notePopup.panel.frame.height }
-                    return place == 0
+                    return place == -1
                 }
                 spin(0.5)
                 let parts = (answer ?? "|").components(separatedBy: "|")
