@@ -21,4 +21,5 @@ export const RULE_SOURCES = [
   'hud/EnterNextRules.swift',
   'hud/ExplainRules.swift',
   'hud/WritingRules.swift',
+  'hud/AnnotationRules.swift',
 ] as const
