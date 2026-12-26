@@ -6827,7 +6827,7 @@ test('the Answers area keeps complete emoji at the 2,000 UTF-16 unit Prompt limi
 
   // Act
   h.appendFile(inbox, JSON.stringify({ text: 'a'.repeat(1999) + '😀' }) + '\n')
-  h.appendFile(inbox, JSON.stringify({ text: 'with picture', typed: 'b'.repeat(1998) + '😀!' }) + '\n')
+  h.appendFile(inbox, JSON.stringify({ text: 'b'.repeat(1998) + '😀!' }) + '\n')
   await h.clock.advance(300)
 
   // Assert
