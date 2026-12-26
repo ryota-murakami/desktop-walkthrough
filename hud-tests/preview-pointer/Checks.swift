@@ -439,7 +439,7 @@ final class PointerPreviewCheck {
                     let hotKeyReady = reach(within: 1.5) { self.hud.copyHotKey.isEnabled }
                     if hotKeyReady {
                         pointer.pressCommandC()
-                        reach(within: 2.5) { (self.clipboard.currentString ?? "") != lastSentinel }
+                        reach(within: 2.5) { self.clipboard.holdsText(otherThan: lastSentinel) }
                     }
                     lastCopied = clipboard.currentString ?? ""
                     log("P2 trial 1 Command-C: hotKeyReady=\(hotKeyReady) copiedChars=\(lastCopied.count)")
@@ -510,7 +510,7 @@ final class PointerPreviewCheck {
             let hotKeyReady = reach(within: 2.0) { self.hud.copyHotKey.isEnabled }
             if hotKeyReady {
                 pointer.pressCommandC()
-                reach(within: 2.5) { (self.clipboard.currentString ?? "") != sentinel }
+                reach(within: 2.5) { self.clipboard.holdsText(otherThan: sentinel) }
             }
             let copied = clipboard.currentString ?? ""
             let firstLine = copied.components(separatedBy: "\n").first ?? ""
@@ -541,7 +541,7 @@ final class PointerPreviewCheck {
 
             // Act: click the copy button with the real pointer
             pointer.click(at: buttonCenter)
-            let changed = reach(within: 2.5) { (self.clipboard.currentString ?? "") != sentinel }
+            let changed = reach(within: 2.5) { self.clipboard.holdsText(otherThan: sentinel) }
             let copied = clipboard.currentString ?? ""
             let feedbackSymbol = panel.copyButton.shownSymbol
             capture(panel, "p4-copied")
