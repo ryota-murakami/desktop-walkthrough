@@ -1409,7 +1409,7 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   }
   const NAME = 'dw-unwritten';
   // What draws more than its own letters: a number, a ground, a line, a picture
-  const SHAPES = 'li, tr, pre, blockquote, h1, h2, h3, h4, hr, img, svg, summary, .diagram, .table-wrap, .val, .rd-block, .record';
+  const SHAPES = 'li, tr, pre, blockquote, h1, h2, h3, h4, hr, img, svg, summary, :not(pre) > code, .diagram, .table-wrap, .val, .rd-block, .record';
   // Drawn as one thing: its inner text is no text to write
   const PICTURES = '.diagram, svg, .rd-mark, .rd-ui, .copy, button, script, style';
   const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });

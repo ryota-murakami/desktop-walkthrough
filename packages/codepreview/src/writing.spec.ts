@@ -146,20 +146,20 @@ describe('a page that is written out', () => {
     expect(seen(root)).toBe('👨‍👩‍👧')
   })
 
-  // Value: protects=a list item's number, a table row and a picture wait for their turn; fails_when=numbers and grounds of
+  // Value: protects=a list item's number, the ground of a word of code, a table row and a picture wait for their turn; fails_when=numbers and grounds of
   // lines to come stand on the page without their text; no_claim=their look
-  test('a list number, a table row and a diagram are hidden until the writing reaches them', () => {
+  test('a list number, a word of code, a table row and a diagram are hidden until the writing reaches them', () => {
     write(
-      `<ol><li id="one">${'あ'.repeat(73)}</li><li id="two">い</li></ol><table><tr id="row"><td>う</td></tr></table><div class="diagram"><svg><text>図</text></svg></div><p>え</p>`,
+      `<ol><li id="one">${'あ'.repeat(73)}</li><li id="two">い<code id="code">う</code></li></ol><table><tr id="row"><td>う</td></tr></table><div class="diagram"><svg><text>図</text></svg></div><p>え</p>`,
     )
 
     frameAt(0)
-    const before = ['#one', '#two', '#row', '.diagram'].map(isHidden)
+    const before = ['#one', '#two', '#code', '#row', '.diagram'].map(isHidden)
     frameAt(1.005)
-    const after = ['#one', '#two', '#row', '.diagram'].map(isHidden)
+    const after = ['#one', '#two', '#code', '#row', '.diagram'].map(isHidden)
 
-    expect(before).toEqual([false, true, true, true])
-    expect(after).toEqual([false, false, true, true])
+    expect(before).toEqual([false, true, true, true, true])
+    expect(after).toEqual([false, false, true, true, true])
   })
 
   // Value: protects=code comes line by line, 5 a second; fails_when=a long code block takes as long as prose, or shows half a
@@ -231,7 +231,7 @@ describe('a page that is written out', () => {
   // letter of a line stays unseen (it did, on macOS 26), or the style that asks for the drawing stays on the page;
   // no_claim=the drawing itself, which only a film shows
   test('each text is asked to be drawn again as it is written, and nothing of that is left at the end', () => {
-    const { root } = write('<p id="a">あい</p><p id="b">うえ</p>')
+    const { root, writing } = write('<p id="a">あい</p><p id="b">うえ</p>')
     const asked = (id: string) => document.getElementById(id)!.getAttribute('style') ?? ''
 
     frameAt(0)
@@ -239,9 +239,9 @@ describe('a page that is written out', () => {
     const during = [asked('a'), asked('b')]
     frameAt(2.5 / 73)
     const first = asked('a')
-    frameAt(1)
+    writing.finish()
     const atTheEnd = root.getAttribute('style') ?? ''
-    frameAt(1.02)
+    onlyFrameAt(1)
 
     expect(during).toEqual([expect.stringContaining('text-stroke-color'), ''])
     expect(first).not.toBe(during[0])
