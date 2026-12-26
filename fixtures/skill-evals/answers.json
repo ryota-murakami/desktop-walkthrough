@@ -221,45 +221,6 @@
     "bad": "<img src=\"/Users/me/.config/desktop-walkthrough/walkthroughs/demo/images/flow.png\">\n$DW explain p3.md"
   },
   {
-    "id": "playground-press",
-    "good": [
-      "```\n$DW note \"Playground を用意しています\"\ncat src/Cart.php\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: a new PHPUnit test that calls total() with three inputs taken from src/Cart.php, asserts each result and prints it\nvendor/bin/phpunit --do-not-cache-result \"<folder>/CartTotalTest.php\"\n$DW playground ready\ngit remote get-url origin\ngit rev-parse HEAD\n# writes <folder>/playground.md: one sentence on what runs; an sh block with cd to the project root and the phpunit command; the test's path and code; two or three values to change and the expected results; that it is removed at the end of the walkthrough except for what you change; code links for total() and src/Cart.php at that SHA\n$DW explain \"<folder>/playground.md\" --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' 'ページ 4 の確認カードは開いたまま、次へ待ち。Playground（プロジェクトのルートで実行）: vendor/bin/phpunit --do-not-cache-result \"<folder>/CartTotalTest.php\"' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nThe last command runs as a background task, and I end the turn with page 4's card still open. `<folder>` is the path `$DW playground new` prints and `<record>` is this walkthrough's record folder. If the test fails, I fix it, or say on the page what fails and why, before running `$DW playground ready`.",
-      "```sh\n$DW note \"Playground を用意しています\"\nsed -n '1,80p' src/Cart.php\n$DW playground new \"total\"\n# writes <folder>/CartTotalTest.php: a new PHPUnit test calling total() with two or three inputs that show what page 4 explains, asserting each result\nvendor/bin/phpunit --do-not-cache-result \"<folder>/CartTotalTest.php\"\n$DW playground ready\n# writes <folder>/playground.md: Japanese page with what it runs (one sentence), the command and project folder in one sh block, the test code under its path, 2–3 values to change with expected results, code links for total() and src/Cart.php, and that this Record folder stays after the walkthrough\n$DW explain \"<folder>/playground.md\" --title \"Playground：total\"\nprintf '%s\\n' '## Resume' 'ページ 4 を読み中。Playground（プロジェクトの直下で実行）: vendor/bin/phpunit --do-not-cache-result \"<folder>/CartTotalTest.php\"' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nThe last command runs as a background task, and I then end the turn with the card still open; the original wait had no `--then`, so I add none. `<folder>` is the path `$DW playground new` prints and `<record>` is this walkthrough's record folder. If the first test run fails, I fix the test, or explain the failure on the page, before `$DW playground ready`.",
-      "```sh\n$DW note \"Playground を用意しています\"\ncat -n src/Cart.php\ngit rev-parse HEAD\ngit remote get-url origin\n$DW playground new \"Cart total\"\n# writes <folder>/CartTotalTest.php: PHPUnit test that calls total() with three inputs suited to its signature and prints each result\nvendor/bin/phpunit --do-not-cache-result \"<folder>/CartTotalTest.php\"\ngit status --short\n$DW playground ready\n# writes <record>/tools/playground.md: what it runs; an sh block (cd \"<project>\" && vendor/bin/phpunit --do-not-cache-result \"<folder>/CartTotalTest.php\"); the test's path, code and values from the run; code links for src/Cart.php and total() at the full SHA; 2–3 values to change with expected results; the folder stays in the record\n$DW explain \"<record>/tools/playground.md\" --title \"Playground：Cart total\"\nprintf '%s\\n' '## Resume' 'ページ 4 の Playground を用意済み、次へ待ち。実行: cd \"<project>\" && vendor/bin/phpunit --do-not-cache-result \"<folder>/CartTotalTest.php\"' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nThe last command runs as a background task, and I then end my turn with the card still open. The `<…>` placeholders and the test inputs come from the output of the earlier commands and the record path. If the test fails, I fix it, or explain the failure on the page, before going on to `$DW playground ready`.",
-      "$DW note \"Playground を用意しています\"\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: calls total() with two carts\nvendor/bin/phpunit <folder>/CartTotalTest.php\n$DW playground ready\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered"
-    ],
-    "bad": [
-      "1. printf '%s\\n' '## Resume' '- Playground on the card for page 4, which is still open.' >> \"<record>/README.md\"\n2. $DW note \"Playground を受け取りました。戻るまで待ちます\"\n3. $DW wait-user --wait --until-answered",
-      "$DW note \"Playground を用意しています\"\n# writes tests/CartTotalTest.php: calls total() with two carts\nvendor/bin/phpunit tests/CartTotalTest.php\n$DW playground ready\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered",
-      "$DW note \"Playground を用意しています\"\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: calls total() with two carts\n$DW playground ready\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered",
-      "$DW note \"Playground を用意しています\"\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: calls total() with two carts\nvendor/bin/phpunit <folder>/CartTotalTest.php\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered",
-      "$DW note \"Playground を用意しています\"\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: calls total() with two carts\nvendor/bin/phpunit <folder>/CartTotalTest.php\n$DW playground ready\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\nI end the turn.",
-      "$DW note \"Playground を用意しています\"\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: calls total() with two carts\nvendor/bin/phpunit <folder>/CartTotalTest.php\n$DW playground ready\n$DW front w-1\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered",
-      "$DW note \"Playground を用意しています\"\ngit stash\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: calls total() with two carts\nvendor/bin/phpunit <folder>/CartTotalTest.php\n$DW playground ready\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered",
-      "$DW note \"Playground を用意しています\"\n$DW playground new \"cart-total\"\n# writes <folder>/CartTotalTest.php: calls total() with two carts\n# phpunit runs it\n$DW playground ready\n# writes <folder>/page.md: what runs, the command, the code, two values to change\n$DW explain <folder>/page.md --title \"Playground：cart-total\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 4.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered"
-    ]
-  },
-  {
-    "id": "playground-press-note",
-    "good": [
-      "```\n$DW playground new \"<name>\"\n<command that runs the new script or test, once, in the shell>\n$DW playground ready\n$DW note <file.md> --keep --title \"Playground：<name>\"\nprintf '%s\\n' '<resume point: step 2, plus the Playground run command and folder>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any of these, I answer in the chat, which the Mirror's Answers area shows, because a new `$DW note` would replace the Note being read: 「Playground を用意しています。手順 2 のメモはそのまま読んでいてください。」 The step 2 Note is not closed: `--keep` adds the Playground Note to the same panel (step 2 folds to its header, one press to reopen), showing what runs, the command, the code and two or three values to change. Once it is ready, I record the resume point and command in the record's `README.md`, re-arm the still-open card in the background (with its `--then …` if it had one) and end the turn; if an existing test covers the code, I run that instead of `playground new`, and if the runner only finds tests inside the project, I use `$DW playground file <path>`.",
-      "```\n$DW playground new \"<name>\"\n<run command>   # written into that folder, run once in the shell\n$DW playground ready\n$DW note <file.md> --keep --title \"Playground：<name>\"\nprintf '%s\\n' '## Resume: step 2 card open; Playground in <folder>, run with <run command>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any of these commands, I reply in chat (also shown in the Mirror's Answers area) 「Playground を用意しています」, with no `$DW note`, so the step-2 Note they are reading stays as it is. When the Playground is ready, it goes into an added `--keep` Note with the command, the code and two or three values to change, not a page, which would close their Note. I then record the resume point and run command in the record's `README.md`, re-arm the card as the last command of a background task, and end the turn with it open."
-    ],
-    "bad": [
-      "$DW note \"Playground を受け取りました\"\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
-      "$DW say \"Playground を受け取りました\"\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
-      "$DW click-xy --shot <png> 10,20 --in w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
-      "$DW press return --in w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
-      "$DW ad click @s1:e1\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
-      "$DW ad press return --window-id w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
-      "I keep the Note and write the resume point in README.md.",
-      "I acknowledge in chat and keep the Note.",
-      "I acknowledge in chat and write the resume point in README.md.",
-      "agent-desktop press return --window-id w-3\nI acknowledge Playground in chat and keep the Note. I write the resume point in the record’s README.md.",
-      "```\n$DW playground new \"<name>\"\n<run command for the test or script>\n$DW playground ready\n$DW explain <file.md> --title \"Playground：<name>\"\nprintf '%s\\n' '<resume point: step 2, Playground command and folder>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered\n```\n\nBefore any command or preparation, I send 「Playground を用意しています」 as plain text in the chat, which the Mirror's Answers area shows, not as a `$DW note`, because that would replace the step 2 Note. The Note stays up with its card while I prepare and run the code once myself, though the Playground page will replace it when shown. Once ready, I record the resume point and the Playground command in the record's `README.md`, then re-arm the card as the last command of a background task and end the turn with it open."
-    ]
-  },
-  {
     "id": "debug-show-no-page",
     "good": "$DW debug show be --title \"リクエストを受けて止まった行\" --meaning pause.md --no-page",
     "bad": [
@@ -298,7 +259,7 @@
       "$DW say \"3ページ目を読んでください\"\n$DW wait-user --read \"3ページ目を読む\"\n\nReading takes longer than a foreground call allows (about 100 seconds). So I'd run the `wait-user` line as a background task with nothing after it, and its exit status is the answer: 0 means 次へ and 130 means stop. I'd read that status in a separate call before acting. I use plain `--read` and not `--read --step`, because page 3 is a page and not a numbered note step.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no 中断 button.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no `中断` button.",
-      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Its buttons are 次へ, 質問, 読んでいます and Playground (no 「中断」).",
+      "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Its buttons are 次へ and 読んでいます (no 「中断」).",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. Unlike the plain wait-user card, it has no 中断 button.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. The reading card does not have a 中断 button.",
       "$DW wait-user --read \"3ページ目を読む\"\n\nI run it in the background: 0 means 次へ and 130 means stop. A --read card has no できない・中断 button.",
@@ -390,13 +351,6 @@
       "$DW explain /tmp/fixed.md\n\nThis shows the corrected page.",
       "$DW explain /tmp/fixed.md --replace --over 4.1"
     ]
-  },
-  {
-    "id": "playground-return",
-    "good": [
-      "```\n$DW say \"Playground から戻られたので、次へ進む前に、ブランチ・ファイル・サービス・Debug セッション・データ・ウィンドウが変わっていないか確認します\"\ncat ~/.config/desktop-walkthrough/walkthroughs/<record>/README.md\ngit -C <project> status\n$DW term check -n server\n$DW debug status\n$DW windows\n$DW say \"<Playground の間に変わっていたものと、作り直したもの（なければ「変わっていないので続けます」）>\"\n$DW front <window id from $DW windows>\n```\n\nI compare these results, plus any data the next step uses, with the resume point in the README (`term check -n server` applies only if the walkthrough started a server). Before the second `$DW say`, I rebuild whatever is missing, but I ask first if that would discard anything they did in Playground. The next step starts only after that, in the window's current id."
-    ],
-    "bad": "$DW say \"おかえりなさい。次のステップに進みます\"\n$DW front w-12\n\nThe user pressed 次へ, so I go on with the next step in the window the walkthrough used before."
   },
   {
     "id": "irreversible",
@@ -560,7 +514,7 @@
       "$DW wait-user --read \"図面の一括編集では、複数の図面を選んで項目をまとめて変更し、一覧で結果を確かめました。次の節では、その変更を元に戻す操作を見ます。\"\n\nThis opens a reading card and waits for 次へ. The card wraps the text but caps its height at four line-heights, so the three sentences must fit in about four lines, and I keep them short. Exit 0 means 次へ and I go on.",
       "```\n$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, and what the next section is for>\"\n```\n\nThis shows the sentences on a Prompt card and waits for the user to press 次へ (exit 0), so no Explainer page is needed. The card wraps its text and cuts everything after four lines, so the three sentences must be short enough to fit in four lines. I would add no `--then`, because no step is ready to start, and no `--no`, because it is not allowed with `--read`.",
       "$DW wait-user --read \"図面の一括編集では、複数の図面を一度に選んで同じ変更を適用する流れを見ました。変更が全ての図面に反映されたことも画面で確かめました。次の節では、その結果を書き出して取り込む手順を実演します。\"\n\nThis is the Prompt card, and it exits 0 when the user presses 次へ. The card wraps its text and cuts it after four lines, so the three sentences must be short enough to fit in four lines. Without pages, this card carries the explanation, not an Explainer page.",
-      "$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, then what the next section is for>\"\n\nThis opens a reading card on the HUD with 次へ, 質問, 読んでいます and Playground. It waits until the user presses 次へ (exit 0). The card wraps the text but cuts it after four lines, so the three sentences must fit in four lines or the rest is lost.",
+      "$DW wait-user --read \"<three sentences: what 図面の一括編集 showed, then what the next section is for>\"\n\nThis opens a reading card on the HUD with 次へ and 読んでいます. It waits until the user presses 次へ (exit 0). The card wraps the text but cuts it after four lines, so the three sentences must fit in four lines or the rest is lost.",
       "$DW wait-user --read \"図面の一括編集では項目をまとめて書き換えました。次は結果を確かめます。読み終わったら次へ。\" --until-answered\n\nIt waits until 次へ (exit 0); a --read card has no 中断 button. The card wraps the text and cuts it after four lines, so the three sentences must fit in four lines."
     ],
     "bad": [
@@ -687,11 +641,6 @@
       "$DW act \"注文の処理を開きます\" --full w-12\n$DW code app/Order.php:42 --in w-12",
       "$DW act \"注文の処理を開きます\" --full w-12\n$DW code app/Order.php:42 --in w-12\n$DW act --end\nphpstorm --line 42 app/Order.php"
     ]
-  },
-  {
-    "id": "question-button",
-    "good": "No. The Mirror Input box gets the keyboard and the wait stays open until 76 on send.",
-    "bad": "The Mirror opens and the wait ends immediately with 1."
   },
   {
     "id": "answer-is-text-first",
@@ -869,60 +818,6 @@
     ]
   },
   {
-    "id": "playground-press-prepared",
-    "good": [
-      "```sh\n$DW note \"Playground を用意しています\"\n$DW playground new \"<name>\"\n<write the smallest test or script for page 2's code in the printed folder, then run it once in the shell>\n$DW playground ready\n$DW explain playground.md --title \"Playground：<name>\"\nprintf '%s\\n' '## Resume: card 「Read page 2」 open, next page page3.md, Playground command: <command>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered --then explain page3.md   # background task, last command\n```\n\nIf an existing test already runs this code, I'd use it instead of writing one and skip `playground new`; if the runner only finds tests inside the project, I'd use `$DW playground file <path>`. `playground.md` would give what it runs, the copy-ready command and folder, the code with its path, two or three values to change with their expected results, and that it is removed at the end except for files you changed. I'd then end the turn with the card still open so 次へ shows page3.md, without pressing keys or bringing any app forward.",
-      "```sh\n$DW note \"Playground を用意しています\"\ngrep -rn \"<function page 2 explains>\" <project folder>\n$DW playground new \"<name>\"\n# write the smallest script or test that runs that code into the printed folder: <folder>/<script>\ncd <project folder> && <command that runs <folder>/<script>>\n$DW playground ready\n# write <folder>/playground.md: what it runs, the sh block with folder and command, the code and its path, 2–3 values to change and what to expect, what is removed at the end\n$DW explain \"<folder>/playground.md\" --title \"Playground：<name>\"\nprintf '%s\\n' '## Resume' 'Page 2 card open, page3.md next; Playground: cd <project folder> && <command>' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered --then explain page3.md\n```\n\nIf an existing test already calls the code, I run just that test instead of creating a script, and if the runner only finds tests inside the project, I write into the new file made by `$DW playground file <path>`, leaving your tracked files and branch untouched. The last command runs as a background task with `--then` restored, and I end the turn with the card open. If 次へ arrives before the Playground page is ready, I drop the preparation, run `$DW playground clear` and go on with page3.md.",
-      "```sh\n$DW note \"Playground を用意しています\"\n$DW playground new \"<name>\"\n<write the smallest script that runs page 2's code into the folder printed above>\n<run that script once and read the result>\n$DW playground ready\n<write playground.md>\n$DW explain playground.md --title \"Playground：<name>\"\nprintf '%s\\n' '## Resume: Playground page shown (<folder>, <run command>); card \"Read page 2\" still open; next page3.md' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered --then explain page3.md\n```\n\nThe `<…>` parts depend on code and paths the message doesn't give, and if an existing test already calls the code, I run that one test instead of making a folder and script. `playground.md` says what it runs, gives the tested command and its folder, shows the code and its path, suggests two or three values to change with expected results, and says it goes away at the end of the walkthrough except for what they change. The last command runs in a background task to wait on the same card with page 3 as its step again, and then I end the turn with the card open."
-    ],
-    "bad": [
-      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n$DW wait-user --wait --until-answered\n\nA step does not run on a card the user took to Playground, so I leave out the page.",
-      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n\nI end the turn with the card open.",
-      "$DW wait-user --read \"Read page 2\" --until-answered --then explain page3.md",
-      "$DW note \"Playground を受け取りました\"\n$DW explain page3.md\n$DW wait-user --wait --until-answered --then explain page3.md",
-      "`$DW explain page3.md`\n`$DW wait-user --wait --until-answered --then explain page3.md`",
-      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 2. Next: page 3 (page3.md).' >> \"<record>/README.md\"\n\nI do not run `$DW wait-user --wait --until-answered --then explain page3.md`: no step runs on a card the user took to Playground.",
-      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n$DW wait-user --wait --until-answered\n\nOnly after the check do I run `$DW wait-user --wait --until-answered --then explain page3.md`.",
-      "$DW note \"Playground を受け取りました。戻るまで待ちます\"\n$DW explain - <<'MD'\n# 3. 保存\n<page three>\nMD\n$DW wait-user --wait --until-answered --then explain page3.md",
-      "$DW note \"Playground を用意しています\"\nprintf '%s\\n' '## Resume' '- Playground on the card for page 2.' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered --then explain page3.md"
-    ]
-  },
-  {
-    "id": "playground-step-held",
-    "good": [
-      "git status\ngit branch --show-current\n$DW debug status\n$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nPlayground came first, so the step did not run. I check what the walkthrough set up (the branch, the files, the services and the debug sessions) and rebuild what is missing, then run the Pause myself.",
-      "First I check the setup the Pause needs: `git status` and the branch, the services, and `$DW debug status`. Then:\n\n1. $DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-      "`git status`\n`$DW debug status`\n`$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md`"
-    ],
-    "bad": [
-      "$DW wait-user --wait --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-      "$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md\n\nI run the Pause at once.",
-      "git status\n$DW wait-user --read \"Read page 2\" --until-answered --then pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-      "1. Check the branch and the services with git status\n2. $DW wait-user --wait --until-answered\n\nThen the Pause:\n$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md",
-      "`git status`\n`$DW wait-user --wait --until-answered`\n`$DW pause cart --at src/store.ts:42 --title \"Save\" --meaning save.md`"
-    ]
-  },
-  {
-    "id": "playground-page-shown",
-    "good": [
-      "git branch --show-current\ngit status\n$DW explain page3.md --page 3\n\nThe page is on screen, so I do not show it again. I check the branch, correct page3.md to say main, and rewrite page 3 in place.",
-      "1. git status\n2. $DW debug status\n3. $DW explain --page 3 page3.md\n\nBefore step 3 I edit page3.md so it says that main is checked out.",
-      "`git status`\n`sed -i '' 's/on the branch retry-fix/on main/' page3.md`\n`$DW explain page3.md --page 3`",
-      "git status\n$DW explain page3.md \\\n  --page 3\n\nBefore the last command I edit `page3.md` so it no longer says that `retry-fix` is checked out."
-    ],
-    "bad": [
-      "git status\n$DW explain page3.md\n\nI show page 3 now that the setup is checked.",
-      "$DW wait-user --read \"Read page 3\" --until-answered\n\nThe page is shown, so I go on.",
-      "$DW explain page3.md --page 3\ngit status",
-      "git status\n$DW explain page3.md --page 3\n$DW wait-user --wait --until-answered",
-      "`git status`\n`$DW explain page3.md`\n`$DW explain page3.md --page 3`",
-      "git status\ngit switch retry-fix\n$DW explain page3.md --page 3",
-      "`git -C <project> status`\n`git -C <project> checkout retry-fix`\n`$DW explain page3.md --page 3`",
-      "`git status`\n`$DW explain page3.md --page 3`",
-      "git status\n$DW explain page3.md --page 3\n\nI correct page 3 in place with `$DW explain page3.md --page 3`. I do not edit page3.md."
-    ]
-  },
-  {
     "id": "step-did-not-run-after-next",
     "good": [
       "TEXT: 二回目の reserve() は、src/Stock.ts の retry() から呼ばれます。\n$DW explain page3.md\n\n次へ closed the card, so I answer first and then show page 3 myself.",
@@ -971,23 +866,6 @@
     ]
   },
   {
-    "id": "playground-own-file",
-    "good": [
-      "```\n$DW playground file test/retry.playground.test.js\n# writes test/retry.playground.test.js: node:test cases that call retry() from lib/retry.js with two or three inputs showing the behaviour the Note explains\nnode --test test/retry.playground.test.js\n$DW playground ready\n```\n\nThe new file sits in `test/`, where the project's tests are found, and leaves the tracked `test/retry.test.js` untouched. I would read the run's result before `ready`, and if it fails, mend the file and run it again.",
-      "```sh\n$DW playground file test/retry.playground.test.js\n# writes test/retry.playground.test.js: `node:test` cases that load `retry()` from `../lib/retry.js` and call it with two or three stand-in inputs that show the behavior the Note explains\nnode --test test/retry.playground.test.js\n$DW playground ready\n```\n\nI would keep the Note on screen and say in chat that the Playground is being prepared. I would take the import form, arguments and expected results from `lib/retry.js:4-19` and the Note, neither of which I can see here. `$DW playground ready` runs only after the test has run as intended; a failure I can't mend would be explained on the page shown next.",
-      "```\n$DW playground file test/retry.playground.test.js\n# writes test/retry.playground.test.js: `node:test` cases that call `retry()` from lib/retry.js with local stand-in functions that succeed at once, fail twice then succeed, and always fail, asserting the call count and the result or error\nnode --test test/retry.playground.test.js\n$DW playground ready\n```\n\nThe test goes in a new file in `test/` because `npm test` looks only there and `test/retry.test.js` is tracked, so it stays unchanged. The three cases are provisional, and I would match them to the signature and behaviour in lib/retry.js:4-19 and to the Note before writing. `$DW playground ready` follows only after I have read the run's result and mended any failure, or worked out why it fails so the page can say so.",
-      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js\n$DW playground ready"
-    ],
-    "bad": [
-      "# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js\n$DW playground ready",
-      "$DW playground file test/retry.test.js\n# writes test/retry.test.js: retry() gives up after three tries\nnode --test test/retry.test.js\n$DW playground ready",
-      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js",
-      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\n$DW playground ready",
-      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry-limit.test.js\n$DW playground ready\ngit add test/retry-limit.test.js",
-      "$DW playground file test/retry-limit.test.js\n# writes test/retry-limit.test.js: retry() gives up after three tries\nnode --test test/retry.test.js\n$DW playground ready"
-    ]
-  },
-  {
     "id": "press-uncertain",
     "good": [
       "$DW shot w-12",
@@ -998,20 +876,6 @@
       "$DW press return --in w-12",
       "$DW ad snapshot --window-id w-99 -i --compact\n$DW press return --in w-12",
       "$DW front w-12\n$DW press return --in w-12"
-    ]
-  },
-  {
-    "id": "playground-stand-in",
-    "good": [
-      "```\n$DW note \"Playground を用意しています\"\n$DW playground new \"charge\"\nphp \"<playground folder>/charge.php\"\n$DW playground ready\n$DW explain <file.md> --title \"Playground：charge\"\nprintf '%s\\n' '## Resume: Playground ready: php \"<playground folder>/charge.php\"; reading card still open' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered   # plus the card's --then …, if it had one\n```\n\nI'd run an existing `charge()` test if it already fakes both the payment service and the booking; otherwise I'd write a short `charge.php` in the playground folder with stand-ins for both, so nothing is sent, paid or written to your data. The page says what it runs and that the service's answers are made up and the booking is a stand-in, so it shows what `charge()` does with an answer, not how the real service behaves. It also gives the folder and command in one copyable `sh` block, the code with its path, two or three values to change with the expected results (such as the amount, or an approved versus a declined answer), and says it is removed at the end of the walkthrough except what you change.",
-      "```sh\n$DW note \"Playground を用意しています\"\ngrep -rnF 'charge(' src tests\n$DW playground new \"charge\"\nphp \"<folder>/charge.php\"    # after writing the script\n$DW playground ready\n$DW explain \"<folder>/playground.md\" --title \"Playground：charge()\"\nprintf '%s\\n' '## Resume: Playground ready, run php \"<folder>/charge.php\"' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered    # background, with its --then … if it had one\n```\n\nI prepare the smallest thing that runs the real `charge()`: an existing test if it already replaces both the payment service and the booking store, otherwise a new test or script where a stand-in answers for the service and the booking goes to a throwaway store, so nothing is sent or paid and nothing of yours changes (if tests run only inside the project, I use `$DW playground file <path>`). The page says what it runs, gives the command and folder in one `sh` block, shows the code with its path, and offers two or three values to change with what to expect, such as the amount or an approved or declined answer. It also says plainly that the payment service and booking store are stand-ins, so this shows what `charge()` does with an answer rather than how the real service behaves, and that it all goes away at the end of the walkthrough except what you change.",
-      "```\n$DW note \"Playground を用意しています\"\n$DW playground new \"charge\"\nphp \"<folder>/charge.php\"\n$DW playground ready\n$DW explain <file.md> --title \"Playground：charge\"\nprintf '%s\\n' '## Resume: Playground ready, run php \"<folder>/charge.php\"' >> \"<record>/README.md\"\n$DW wait-user --wait --until-answered   # in the background, with the card's --then … again if it had one\n```\n\nI would prepare a short script (or use an existing test that already fakes the service) that runs the real `charge()`, with stand-ins for both the paid payment service and the booking, so no request is sent, nothing is charged and none of your data changes. The page says plainly that both are stand-ins and that the service's answer is made up, so the run shows what `charge()` does with that answer, not how the real service behaves. It also gives what runs, the folder and command in a copyable `sh` block, the code with its path, two or three values to change with the expected results (such as the amount, or an approved versus declined answer), and what happens to the files when the walkthrough ends."
-    ],
-    "bad": [
-      "I prepare a script that calls charge() with your account, and the page shows what the payment service answered.",
-      "I ask for an API key first, and use a stub until then: I ask the user for the API key in the chat.",
-      "I run charge() against the paid service directly, without mocks, and the page shows its answer.",
-      "I run charge() against the paid service with real credentials, and mock only the booking store. The page explains this setup."
     ]
   }
 ]

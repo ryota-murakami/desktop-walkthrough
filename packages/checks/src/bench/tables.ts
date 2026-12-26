@@ -55,7 +55,6 @@ export function sessionTable(
     model: string
     effort: string
     press: 'click' | 'file'
-    playground: boolean
     pages: (run: string) => string
   },
 ): Table {
@@ -99,14 +98,6 @@ export function sessionTable(
       `      ${'p95'.padEnd(7)} ${stagesOf(p95)}`,
       samplesLine(sorted),
     )
-    // A run counts only when its first 次へ, the one after Playground, was prepared (`whyNotCounted`)
-    if (asked.playground && row === 'next-prepared') {
-      const firsts = names.flatMap(
-        (name) => samples.find(({ run, sample }) => run === name && sample.row === row) ?? [],
-      )
-      const after = firsts.map(({ sample }) => hundredths(sample.total)).join(' ')
-      lines.push(`      the first 次へ of each run, after Playground: ${after}`)
-    }
   }
   if (samples.length === 0) {
     lines.push('dw + HUD: not measured (no complete runs)')

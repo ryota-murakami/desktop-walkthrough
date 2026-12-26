@@ -39,7 +39,7 @@ extension ActingCheck {
         return answer
     }
 
-    /// Drive the actual Question button and local echo. This runs last, with its own owner generation.
+    /// Drive the reading card, the Input box and the local echo. This runs last, with its own owner generation.
     func phaseAnswers() {
         // Value: protects=the complete text on demand (#96); fails_when=a long section hides a
         // readable sentence or the button loses part of it; no_claim=the live display's exact width
