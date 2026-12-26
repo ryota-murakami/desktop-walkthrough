@@ -21,6 +21,9 @@ struct ScreenTarget {
     let part: CGRect?
     /// Where it is, in screen points from the top left.
     var frame: CGRect
+    /// What scrolls around it, for a thing on a web page. A browser gives new places only every half second while the page
+    /// scrolls, so the stage counts the user's scrolling itself meanwhile ({@link AnnotationStage.scrolled}).
+    var page: CGRect?
 }
 
 /// How a target can be missing.
@@ -29,6 +32,9 @@ enum ScreenTargetMiss: String, Error { case notFound, outOfView }
 enum ScreenTargets {
     /// The most elements a search by name reads, and the most time it takes.
     static let mostElements = 3000, longestSearch = 1.0
+    /// A window with fewer elements than this has not begun to tell what is in it: Chrome and Electron apps build their tree
+    /// only once somebody asks for it, which took 2.1 to 2.3 s (measured 2026-12-27).
+    private static let sleepingTree = 40, longestWaking = 3.0
     private static let read: [String] = [
         kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute,
         kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute,
@@ -104,18 +110,21 @@ enum ScreenTargets {
         guard let window = number.map({ n in windows.first { $0.number == n } }) ?? windows.first, let root = element(of: window) else {
             return .failure(Missing(miss: .notFound, near: []))
         }
-        let began = CFAbsoluteTimeGetCurrent()
-        var queue = [root], next = 0, matches: [Seen] = [], names: Set<String> = []
-        while next < queue.count, next < mostElements, CFAbsoluteTimeGetCurrent() - began < longestSearch {
-            defer { next += 1 }
-            guard let seen = look(queue[next]) else { continue }
-            queue.append(contentsOf: seen.children)
-            guard seen.frame != nil else { continue }
-            if seen.names.contains(name) { matches.append(seen) } else { names.formUnion(seen.names.filter { $0.count <= 60 }) }
+        var seen = search(root, name)
+        if seen.matches.isEmpty, seen.count < sleepingTree {
+            wake(window.pid)
+            let began = CFAbsoluteTimeGetCurrent()
+            while seen.matches.isEmpty, CFAbsoluteTimeGetCurrent() - began < longestWaking {
+                usleep(150_000)
+                let before = seen.count
+                seen = search(root, name)
+                // The whole tree is there, and the name is not in it
+                if seen.count >= sleepingTree, seen.count == before { break }
+            }
         }
         // A button and the text in it have one name: the outer one is meant
-        let outer = matches.filter { inner in
-            !matches.contains { $0.element != inner.element && $0.frame != inner.frame && $0.frame?.contains(inner.frame ?? .null) == true }
+        let outer = seen.matches.filter { inner in
+            !seen.matches.contains { $0.element != inner.element && $0.frame != inner.frame && $0.frame?.contains(inner.frame ?? .null) == true }
         }
         let inOrder = outer.sorted { one, other in
             guard let a = one.frame, let b = other.frame else { return false }
@@ -124,10 +133,33 @@ enum ScreenTargets {
         let inView = inOrder.filter { isInView($0.element, $0.frame ?? .null, window.frame) }
         let chosen = inView.count >= nth ? inView[nth - 1] : inOrder.count >= nth ? inOrder[nth - 1] : nil
         guard let chosen, let frame = chosen.frame else {
-            return .failure(Missing(miss: .notFound, near: AnnotationRule.near(name, among: names)))
+            return .failure(Missing(miss: .notFound, near: AnnotationRule.near(name, among: seen.names)))
         }
         return .success(ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: chosen.element, role: chosen.role,
-                                     name: name, part: nil, frame: frame))
+                                     name: name, part: nil, frame: frame, page: page(around: chosen.element)))
+    }
+
+    /// Read a window's elements, those near its top first.
+    private static func search(_ root: AXUIElement, _ name: String) -> (matches: [Seen], names: Set<String>, count: Int) {
+        let began = CFAbsoluteTimeGetCurrent()
+        var queue = [root], next = 0, matches: [Seen] = [], names: Set<String> = []
+        while next < queue.count, next < mostElements, CFAbsoluteTimeGetCurrent() - began < longestSearch {
+            defer { next += 1 }
+            guard let seen = look(queue[next]) else { continue }
+            queue.append(contentsOf: seen.children)
+            // The window itself has the name of its document
+            guard next > 0, seen.frame != nil else { continue }
+            if seen.names.contains(name) { matches.append(seen) } else { names.formUnion(seen.names.filter { $0.count <= 60 }) }
+        }
+        return (matches, names, next)
+    }
+
+    /// Ask an app that draws its windows with Chromium to tell what is in them. Electron listens to the first, Chrome to the
+    /// second, though it answers that it does not know it. Every other app passes over both.
+    private static func wake(_ pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
 
     struct Missing: Error { let miss: ScreenTargetMiss, near: [String] }
@@ -137,15 +169,31 @@ enum ScreenTargets {
         guard let window = windows().first(where: { $0.frame.contains(CGPoint(x: place.midX, y: place.midY)) }) else { return nil }
         let app = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(app, Float(place.midX), Float(place.midY), &hit) == .success, let hit, let seen = look(hit),
-              let frame = seen.frame else {
+        func hit() -> Seen? {
+            var element: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(place.midX), Float(place.midY), &element) == .success else { return nil }
+            return element.flatMap(look)
+        }
+        var seen = hit()
+        // A page that has not told yet what is in it: the element found now would be another one a moment later
+        if let role = seen?.role, holders.contains(role), let root = element(of: window), search(root, "").count < sleepingTree {
+            wake(window.pid)
+            let began = CFAbsoluteTimeGetCurrent()
+            while seen.map({ holders.contains($0.role) }) != false, CFAbsoluteTimeGetCurrent() - began < longestWaking {
+                usleep(150_000)
+                seen = hit()
+            }
+        }
+        guard let seen, let frame = seen.frame else {
             return ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: nil, role: "", name: "",
                                 part: place.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY), frame: place)
         }
-        return ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: hit, role: seen.role, name: seen.names.first ?? "",
-                            part: place.offsetBy(dx: -frame.minX, dy: -frame.minY), frame: place)
+        return ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: seen.element, role: seen.role, name: seen.names.first ?? "",
+                            part: place.offsetBy(dx: -frame.minX, dy: -frame.minY), frame: place, page: page(around: seen.element))
     }
+
+    /// Roles that say nothing about what the user sees at a place.
+    private static let holders: Set<String> = [kAXWindowRole, kAXGroupRole, kAXScrollAreaRole, "AXWebArea", kAXUnknownRole, ""]
 
     // MARK: looking again
 
@@ -166,7 +214,8 @@ enum ScreenTargets {
         if let element = target.element {
             guard let seen = look(element), seen.role == target.role, target.name.isEmpty || seen.names.contains(target.name), let frame = seen.frame else { return .gone }
             place = target.part.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame
-            guard isInView(element, place, window.frame) else { return .outOfView }
+            // A browser cuts a place at the edge of its page: half of it is left, or a strip of a point
+            guard isInView(element, place, window.frame), target.part != nil || frame.height >= target.frame.height / 2 else { return .outOfView }
         } else {
             // Nothing named: the same window with the same title
             guard window.title == target.title, let part = target.part else { return .gone }
@@ -176,73 +225,149 @@ enum ScreenTargets {
         return windows[..<position].contains { $0.frame.contains(rest) } ? .covered : .at(place)
     }
 
-    /// Whether the middle of a place lies in its window and in every scroll area around it.
+    /// Whether a place, or enough of it, lies in its window and in the scroll area around it.
     private static func isInView(_ element: AXUIElement, _ place: CGRect, _ window: CGRect) -> Bool {
-        guard !place.isNull else { return false }
+        guard !place.isNull, place.width >= 2, place.height >= 2 else { return false }
         // Of a target higher or wider than its view the part in view counts
-        let shown = area(around: element).map { place.intersection($0) } ?? place, inWindow = shown.intersection(window)
+        let shown = scroller(of: element).map { place.intersection($0.view) } ?? place, inWindow = shown.intersection(window)
         return !inWindow.isNull && inWindow.width >= min(place.width, 8) && inWindow.height >= min(place.height, 8)
             && (place.height > window.height / 2 || inWindow.height >= place.height / 2)
     }
 
-    /// The view of the nearest scroll area or web page around an element.
-    private static func area(around element: AXUIElement) -> CGRect? { scroller(of: element)?.view }
-
-    private static func scroller(of element: AXUIElement) -> (element: AXUIElement, view: CGRect)? {
-        var parent = axValue(element, kAXParentAttribute)
-        for _ in 0..<40 {
+    /// The nearest scroll area around an element, and whether what scrolls in it is a web page.
+    private static func scroller(of element: AXUIElement) -> (element: AXUIElement, view: CGRect, isPage: Bool)? {
+        var parent = axValue(element, kAXParentAttribute), isPage = false
+        for _ in 0..<60 {
             guard let found = parent, CFGetTypeID(found) == AXUIElementGetTypeID() else { return nil }
             let holder = found as! AXUIElement
             guard let seen = look(holder) else { return nil }
-            if seen.role == kAXScrollAreaRole, let view = seen.frame { return (holder, view) }
+            if seen.role == "AXWebArea" { isPage = true }
+            if seen.role == kAXScrollAreaRole, let view = seen.frame { return (holder, view, isPage) }
             if seen.role == kAXWindowRole { return nil }
             parent = axValue(holder, kAXParentAttribute)
         }
         return nil
     }
 
+    private static func page(around element: AXUIElement) -> CGRect? {
+        scroller(of: element).flatMap { $0.isPage ? $0.view : nil }
+    }
+
     // MARK: scrolling
 
     /// Scroll a target to the middle of its view, softly.
     ///
-    /// Why wheel events: a page scrolls with them as under the user's fingers, and sent to the app alone they leave the
-    /// user's pointer where it is. An app that ignores them is asked by accessibility, which jumps in one frame.
-    /// Called off the main thread, only for the user's own question or inside an approved Demonstration.
+    /// Why three ways (tried on 2026-12-27 in Chrome, System Settings and VS Code): wheel events sent to an app alone
+    /// (`postToPid`) moved nothing in any of them. A scroll area of AppKit has a scroll bar whose value can be set, which
+    /// needs no event. A browser has none: there the wheel turns at the place of the pointer, which goes back afterwards. What
+    /// is left is asked by accessibility, which jumps in one frame.
+    /// Called off the main thread, only inside an approved Demonstration.
     ///
     /// @returns Where the target is then; nil when it could not be brought into view.
     static func scrollIntoView(_ target: ScreenTarget) -> CGRect? {
         guard let element = target.element, let scroller = scroller(of: element) else { return nil }
         let view = scroller.view
         func place() -> CGRect? { look(element)?.frame.map { frame in target.part.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame } }
-        guard var at = place() else { return nil }
-        var isIgnored = false
-        // A long way takes more than one go: a page can load more as it scrolls
-        for _ in 0..<4 {
-            let way = at.midY - view.midY
-            guard abs(way) > view.height * 0.1 else { break }
-            let before = at
-            var sent = 0.0
-            for step in 1...10 {
-                let due = Double(way) * AnnotationRule.smooth(Double(step) / 10)
-                let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32((sent - due).rounded()), wheel2: 0, wheel3: 0)
-                wheel?.location = CGPoint(x: view.midX, y: view.midY)
-                wheel?.postToPid(target.pid)
-                sent = due
-                usleep(25_000)
-                if step == 3, let now = place(), abs(now.minY - before.minY) < 1 { isIgnored = true; break }
+        guard let cut = place() else { return nil }
+        let start = scroller.isPage ? wholePlace(element) ?? cut : cut
+        let way = start.midY - view.midY
+        if abs(way) > view.height * 0.1 {
+            if let bar = axValue(scroller.element, kAXVerticalScrollBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+                turn(bar as! AXUIElement, by: way) { place()?.midY }
+            } else if start.height >= 2, let point = free(view, of: target.window) {
+                wheel(by: way, at: point)
             }
-            usleep(60_000)
-            guard let now = place() else { return nil }
-            at = now
-            // The end of the page, or an app that takes no wheel from another one
-            if isIgnored || abs(now.minY - before.minY) < 1 { break }
         }
-        if isIgnored {
+        var at = settled(scroller.isPage, place)
+        if at.map({ isInView(element, $0, view) }) != true {
             AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
-            usleep(120_000)
-            guard let now = place() else { return nil }
-            at = now
+            usleep(150_000)
+            at = settled(scroller.isPage, place)
         }
-        return isInView(element, at, view) ? at : nil
+        return at.flatMap { isInView(element, $0, view) ? $0 : nil }
+    }
+
+    /// The place of a thing on a web page that lies out of view. A browser cuts `AXFrame` at the edge of the page, and gives
+    /// the bounds of a text whole.
+    private static func wholePlace(_ element: AXUIElement) -> CGRect? {
+        var queue = [element], next = 0
+        while next < queue.count, next < 20 {
+            defer { next += 1 }
+            guard let seen = look(queue[next]) else { continue }
+            queue += seen.children
+            guard seen.role == kAXStaticTextRole, let text = axValue(seen.element, kAXValueAttribute) as? String, !text.isEmpty else { continue }
+            var range = CFRange(location: 0, length: (text as NSString).length)
+            guard let asked = AXValueCreate(.cfRange, &range) else { continue }
+            if let whole = bounds(seen.element, kAXBoundsForRangeParameterizedAttribute, asked) { return whole }
+        }
+        // A button of a page has no text of its own, but the page can say where it stands in its text
+        guard let mark = parameterized(element, "AXTextMarkerRangeForUIElement", element) else { return nil }
+        return bounds(element, "AXBoundsForTextMarkerRange", mark)
+    }
+
+    private static func parameterized(_ element: AXUIElement, _ attribute: String, _ parameter: AnyObject) -> AnyObject? {
+        var value: AnyObject?
+        guard AXUIElementCopyParameterizedAttributeValue(element, attribute as CFString, parameter, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func bounds(_ element: AXUIElement, _ attribute: String, _ parameter: AnyObject) -> CGRect? {
+        guard let value = parameterized(element, attribute, parameter), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var rect = CGRect.zero
+        return AXValueGetValue(value as! AXValue, .cgRect, &rect) && rect.width > 0 && rect.height > 0 ? rect : nil
+    }
+
+    /// Set a scroll bar step by step. How far a step goes is measured with a first small one.
+    private static func turn(_ bar: AXUIElement, by way: CGFloat, _ middle: () -> CGFloat?) {
+        guard let from = (axValue(bar, kAXValueAttribute) as? NSNumber)?.doubleValue, let before = middle() else { return }
+        func set(_ value: Double) { AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, min(max(value, 0), 1) as CFNumber) }
+        let first = way > 0 ? 0.01 : -0.01
+        set(from + first)
+        usleep(20_000)
+        guard let after = middle(), abs(after - before) > 0.5 else { return }
+        let whole = first * Double(way / (before - after))
+        for step in 1...14 {
+            set(from + first + (whole - first) * AnnotationRule.smooth(Double(step) / 14))
+            usleep(17_000)
+        }
+    }
+
+    /// Turn the wheel in small steps where the pointer is, or carry the pointer there and back.
+    private static func wheel(by way: CGFloat, at point: CGPoint) {
+        let before = CGEvent(source: nil)?.location ?? point
+        var sent = 0.0
+        for step in 1...14 {
+            let due = Double(way) * AnnotationRule.smooth(Double(step) / 14)
+            let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32((sent - due).rounded()), wheel2: 0, wheel3: 0)
+            turn?.location = point
+            turn?.post(tap: .cghidEventTap)
+            sent += ((due - sent)).rounded()
+            usleep(17_000)
+        }
+        // Somebody who moved it meanwhile keeps it
+        if let now = CGEvent(source: nil)?.location, before != point, abs(now.x - point.x) < 2, abs(now.y - point.y) < 2 { CGWarpMouseCursorPosition(before) }
+    }
+
+    /// A place in a view where the wheel reaches its window: where the pointer is already, else one that nothing covers.
+    private static func free(_ view: CGRect, of window: Int) -> CGPoint? {
+        let pointer = CGEvent(source: nil)?.location
+        let places = [pointer.flatMap { view.contains($0) ? $0 : nil }].compactMap { $0 }
+            + [(0.5, 0.5), (0.5, 0.25), (0.5, 0.75), (0.25, 0.5), (0.75, 0.5)].map { CGPoint(x: view.minX + view.width * $0.0, y: view.minY + view.height * $0.1) }
+        return DispatchQueue.main.sync {
+            guard let height = NSScreen.main?.frame.maxY else { return nil }
+            return places.first { NSWindow.windowNumber(at: NSPoint(x: $0.x, y: height - $0.y), belowWindowWithWindowNumber: 0) == window }
+        }
+    }
+
+    /// A place that no longer changes. A browser gives the new one up to half a second after the scroll.
+    private static func settled(_ isPage: Bool, _ place: () -> CGRect?) -> CGRect? {
+        guard isPage else { return place() }
+        let first = place()
+        for _ in 0..<12 {
+            usleep(50_000)
+            let now = place()
+            if now != first { return now }
+        }
+        return first
     }
 }

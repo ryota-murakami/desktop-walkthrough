@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W385, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W386, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -8,6 +8,8 @@ private final class MadeUpApps {
     private let lock = NSLock()
     private var things: [String: AnnotationLookResult] = [:]
     private var scrolled: [String] = []
+    /// The part of the display in which a web page scrolls, for a thing on one.
+    var page: CGRect?
     var clicks: UInt32 = 0
     var front: pid_t = 1
 
@@ -21,7 +23,7 @@ private final class MadeUpApps {
                 return .failure(.init(miss: .notFound, near: ["Split Editor Right", "Split Editor Down"]))
             }
             let frame = if case .at(let place) = result { place } else { CGRect(x: 300, y: 300, width: 80, height: 24) }
-            return .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: frame))
+            return .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: frame, page: self.page))
         }
         world.at = { _ in nil }
         world.look = { target in self.lock.withLock { self.things[target.name] ?? .gone } }
@@ -187,6 +189,44 @@ extension ActingCheck {
             expect.isTrue(abs(tipAfter.y - tip.y + 120) < 1, found: "\(tip) to \(tipAfter)", expected: "the pointer too")
             expect.equal(self.blocks.count, 0, "Annotations 0.3 s after the target left")
             expect.isTrue(self.arrow == nil, found: "an arrow", expected: "none")
+            empty()
+        }
+
+        // Value: protects=words on a web page go along while the user scrolls, though the browser gives new places only every
+        //   half second; fails_when=they hang behind, go twice as far once the browser speaks, or drift away at the page's end;
+        //   seam=AnnotationStage.scrolled with made-up turns of the wheel; no_claim=Chrome itself (the VM's video)
+        report.test("W386", "on a web page an Annotation goes along with the wheel before the browser says where its target is") { expect in
+            apps.page = CGRect(x: 100, y: 100, width: 800, height: 600)
+            defer { apps.page = nil }
+            apps.put("Total", .at(button))
+            self.annotate("web", "@\"Total\"\n合計はここです")
+            pass(1)
+            func y() -> CGFloat { (self.blocks.first?.block.minY ?? -1).rounded() }
+            let start = y()
+            // Act: 60 pt in 0.2 s, of which the browser says nothing
+            var last = start, back = 0
+            for _ in 0..<12 {
+                self.stage.scrolled(by: CGPoint(x: 0, y: -5), at: CGPoint(x: 400, y: 300))
+                pass(1.0 / 60)
+                if y() > last { back += 1 }
+                last = y()
+            }
+            let during = y()
+            // Act: 0.3 s after the last turn the browser says it
+            pass(0.3)
+            apps.put("Total", .at(button.offsetBy(dx: 0, dy: -60)))
+            pass(1)
+            let after = y()
+            // Act: the wheel turns at the page's end, and nothing moves
+            self.stage.scrolled(by: CGPoint(x: 0, y: -80), at: CGPoint(x: 400, y: 300))
+            pass(1)
+            let end = y()
+            self.stage.scrolled(by: CGPoint(x: 0, y: -30), at: CGPoint(x: 950, y: 300))
+            pass(0.1)
+            // Assert
+            expect.equal([during, after, end].map { $0 - start }, [-60, -60, -60], "its way: while the wheel turns, when the browser speaks, at the page's end")
+            expect.equal(back, 0, "frames in which it went the wrong way")
+            expect.equal(y() - start, -60, "its way after a turn of the wheel beside the page")
             empty()
         }
 

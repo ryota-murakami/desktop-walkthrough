@@ -106,11 +106,15 @@ private final class ShownAnnotation {
     var leavingSince: TimeInterval?
     var hiddenSince: TimeInterval?
     var isLooking = false
+    /// What a browser said last about the target's place, and when that changed ({@link AnnotationStage.scrolled}).
+    var told: (place: CGRect, since: TimeInterval)?
 
     init(index: Int, part: AnnotationScript.Part, view: AnnotationView, hold: AnnotationHold, wordsBegin: Double) {
         (self.index, self.part, self.view, self.hold, self.wordsBegin) = (index, part, view, hold, wordsBegin)
     }
 
+    /// The web page the target is on, as far as it is in view.
+    var page: CGRect? { if case .app(let thing) = hold { thing.page } else { nil } }
     var total: Int { rows.reduce(0) { $0 + $1.count } }
     var counts: [Int] { AnnotationRule.written(rows, count: Int(progress + 1e-6)) }
 
@@ -209,6 +213,9 @@ final class AnnotationStage {
     private var last: TimeInterval?
     private var folderStamp: Date?
     private var inputCount: UInt32?
+    /// How far the user scrolled in the last moments, and where, while an Annotation stands on a web page.
+    private var wheels: [(at: TimeInterval, by: CGPoint, place: CGPoint)] = []
+    private var wheelMonitor: Any?
     private let work = DispatchQueue(label: "annotation.targets", qos: .userInteractive)
 
     private final class StageView: NSView {
@@ -408,10 +415,11 @@ final class AnnotationStage {
             for shown in player.out { lookAgain(shown, of: player, now) }
             draw(player, now)
         }
+        listenToWheel()
         leaveOnInput()
         for player in players where player.isEnded && player.out.isEmpty { drop(player) }
         players.removeAll { $0.isEnded && $0.out.isEmpty }
-        if players.isEmpty { panel.orderOut(nil) }
+        if players.isEmpty { panel.orderOut(nil); listenToWheel() }
     }
 
     private func showPanel() {
@@ -677,7 +685,13 @@ final class AnnotationStage {
             let before = shown.target(at: now)
             shown.lookedAt = now
             switch result {
-            case .at(let place):
+            case .at(let told):
+                let place = self.place(shown, told: told, now)
+                // Scrolled out, and the browser has not said so yet
+                if let page = shown.page, !page.contains(CGPoint(x: page.midX, y: place.midY)) {
+                    if shown.hiddenSince == nil { shown.hiddenSince = now; self.run() }
+                    return
+                }
                 if shown.hiddenSince != nil { shown.hiddenSince = nil; shown.targetFrom = place } else { shown.targetFrom = before }
                 shown.targetTo = place
                 if shown.targetFrom != shown.targetTo { self.keepInArea(shown, now); self.run() }
@@ -702,6 +716,55 @@ final class AnnotationStage {
         }
     }
 
+    // MARK: scrolling by the user
+
+    /// How long a browser may take to say where things are after a scroll, and how old its word is when it comes (measured in
+    /// Chrome on 2026-12-27: every 0.5 s while the page scrolls, 0.15 s old).
+    private static let pageSilence = 0.6, pageDelay = 0.15
+
+    /// Hear the user scroll while an Annotation stands on a web page.
+    private func listenToWheel() {
+        let isWanted = players.contains { $0.out.contains { $0.page != nil && $0.leavingSince == nil } }
+        if isWanted, wheelMonitor == nil {
+            wheelMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                // A wheel with steps says lines: how far a browser goes for one is its own business
+                guard event.hasPreciseScrollingDeltas, let place = event.cgEvent?.location else { return }
+                self?.scrolled(by: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY), at: place)
+            }
+        } else if !isWanted, let monitor = wheelMonitor {
+            NSEvent.removeMonitor(monitor)
+            wheelMonitor = nil
+            wheels = []
+        }
+    }
+
+    /// The user scrolled: what stands on that page goes along at once.
+    ///
+    /// Why it exists: a browser gives new places only every half second while its page scrolls, and words that hang behind
+    /// for that long point at another line.
+    ///
+    /// @param place - The pointer, in points from the top left of the display.
+    func scrolled(by way: CGPoint, at place: CGPoint) {
+        let now = annotationClock()
+        wheels.append((now, way, place))
+        wheels.removeAll { now - $0.at > 2 }
+        for shown in players.flatMap(\.out) where shown.page?.contains(place) == true {
+            shown.targetFrom = shown.targetFrom?.offsetBy(dx: way.x, dy: way.y)
+            shown.targetTo = shown.targetTo?.offsetBy(dx: way.x, dy: way.y)
+        }
+        run()
+    }
+
+    /// Where a target on a web page is: the browser's word, and what the user scrolled since that word was true. Other apps
+    /// say it at once.
+    private func place(_ shown: ShownAnnotation, told: CGRect, _ now: TimeInterval) -> CGRect {
+        guard let page = shown.page else { return told }
+        if shown.told?.place != told { shown.told = (told, shown.told == nil ? now - 2 : now - Self.pageDelay) }
+        // At the end of a page the wheel turns and nothing moves: what is older than the browser's silence did not happen
+        let since = max(shown.told?.since ?? now, now - Self.pageSilence)
+        return wheels.filter { $0.at > since && page.contains($0.place) }.reduce(told) { $0.offsetBy(dx: $1.by.x, dy: $1.by.y) }
+    }
+
     /// A target that moved may take its block out of the usable area or under another: it gets a new place then.
     private func keepInArea(_ shown: ShownAnnotation, _ now: TimeInterval) {
         guard let target = shown.targetTo else { return }
@@ -715,6 +778,7 @@ final class AnnotationStage {
 
     /// The user went on in the app: what was read there is over.
     private func leaveOnInput() {
+        // A click or a key, never a scroll: who scrolls is still reading
         guard players.contains(where: \.isRead) else { inputCount = nil; return }
         let input = world.input()
         defer { inputCount = input.count }
