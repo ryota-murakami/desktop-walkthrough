@@ -26,6 +26,7 @@ import {
   isReportOfCopy,
   restoreSideRows,
   stopSide,
+  wasCutOff,
 } from './side'
 import { mainWork } from './sidePrompt'
 import type { RuleText, RulesMessage, RulesWhy } from './rules'
@@ -1701,6 +1702,8 @@ async function pollInbox($: EngineInterface) {
 
 /** A question older than this was asked of a Bridge that is gone: its answer would come out of nowhere. */
 const SIDE_QUESTION_AGE_MS = 10_000
+/** One that a reload cut off may be as old as a lookup takes. */
+const SIDE_CUT_OFF_AGE_MS = 45_000
 
 /**
  * Take the user's Side questions and hand each to a copy of the conversation (side.ts).
@@ -1722,7 +1725,10 @@ async function pollSideQuestions($: EngineInterface) {
   // Nothing is looked at but the file's size while the user asks nothing: this runs ten times a second
   if (isAnsweringSide()) {
     if (!(await isSameActiveOwner($, p, ownerKey))) return stopSide()
-    if (!S.sideAskedUnderStop && (await isStopOn($))) stopSide()
+    const isStopped = await isStopOn($)
+    // It was asked under that Stop. The next one ends it as any other
+    if (!isStopped) S.sideAskedUnderStop = false
+    else if (!S.sideAskedUnderStop) stopSide()
   }
   const { lines, offset } = await readNewLines($, p.sideQuestions, S.sideOffset)
   if (S.sideAnchoredKey !== ownerKey) return
@@ -1733,7 +1739,7 @@ async function pollSideQuestions($: EngineInterface) {
     if (parsed.kind === 'cancel') cancelSide(parsed.id)
     if (parsed.kind !== 'ask' || typeof parsed.question !== 'string' || parsed.question.trim() === '') continue
     const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
-    if (Date.now() - at > SIDE_QUESTION_AGE_MS) continue
+    if (Date.now() - at > (wasCutOff(parsed.id) ? SIDE_CUT_OFF_AGE_MS : SIDE_QUESTION_AGE_MS)) continue
     S.sideAskedUnderStop = await isStopOn($)
     const ask = {
       at,

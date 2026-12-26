@@ -6587,9 +6587,9 @@ function keycast(dw, combo) {
 */
 async function gate(dw) {
 	stopGate(dw);
-	await waitForQuestion(dw);
 	const base = dw.env["DW_INBOX_BASE"];
 	dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw);
+	await waitForQuestion(dw);
 	if (dw.call.demonstration !== "") return yieldToUser(dw);
 	const asked = dw.env["DW_GATE_WAIT"] ?? "";
 	const limit = /^[0-9]+$/.test(asked) ? Number(asked) : 100;

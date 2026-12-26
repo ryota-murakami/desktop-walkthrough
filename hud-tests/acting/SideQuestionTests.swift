@@ -1,4 +1,4 @@
-// The Question field and a Side answer (W420 to W431 and W440 to W445, issue 320): the real field and stage of the HUD, a clock of the check, and
+// The Question field and a Side answer (W420 to W431 and W440 to W446, issue 320): the real field and stage of the HUD, a clock of the check, and
 // the Bridge's file written by the check in its place. The Bridge itself is tested in hooks/side.test.ts.
 import AppKit
 @testable import StatusHUD
@@ -136,7 +136,8 @@ extension ActingCheck {
         //   takes the keyboard in the middle of an act; seam=the lock held by the check in dw's place
         report.test("W421", "while the agent acts the field waits for the end of that act, and says so") { expect in
             let act = InputLock()
-            _ = act.take()
+            // A field that has just closed lets go of it a moment later
+            expect.equal(reach(within: 2) { act.take() }, true, "the lock of the act")
             // Act
             self.hud.toggleQuestionField()
             spin(0.1)
@@ -208,15 +209,19 @@ extension ActingCheck {
             self.hud.refresh()
             let began = self.hud.demonstration != nil
             self.hud.toggleQuestionField()
-            // Act: the approval was renewed last 29 s ago, then the user writes on for 35 s
-            try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -29)], ofItemAtPath: demonstrationPath)
-            now += 1.1
-            self.hud.updateSideQuestion()
-            let age = -(mtime(demonstrationPath)?.timeIntervalSinceNow ?? -99)
-            self.hud.refresh()
+            // Act: the user writes for 35 s. Each second the approval stands as old as it may become, and must be renewed
+            var oldest = 0.0, stays = true
+            for _ in 1...35 {
+                try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -29)], ofItemAtPath: demonstrationPath)
+                now += 1
+                self.hud.updateSideQuestion()
+                oldest = max(oldest, -(mtime(demonstrationPath)?.timeIntervalSinceNow ?? -99))
+                self.hud.refresh()
+                stays = stays && self.hud.demonstration != nil
+            }
             // Assert
-            expect.equal([began, self.hud.demonstration != nil], [true, true], "the Demonstration before and while the field is open")
-            expect.isTrue(age < 5, found: "\(age) s", expected: "renewed a moment ago")
+            expect.equal([began, stays], [true, true], "the Demonstration before and while the field is open")
+            expect.isTrue(oldest < 5, found: "\(oldest) s", expected: "renewed a moment ago, every second")
             Session.endAct()
             Session.busy(false)
             self.hud.refresh()
@@ -289,7 +294,17 @@ extension ActingCheck {
             self.hud.updateAnnotations()
             // Assert
             expect.equal(after, [], "after Stop")
-            expect.equal(self.words, ["止まっています"], "the answer to a question asked under Stop")
+            let underStop = self.words
+            Session.stop(false)
+            self.hud.refresh()
+            self.hud.updateAnnotations()
+            pass(0.1)
+            Session.stop(true)
+            self.hud.refresh()
+            self.hud.updateAnnotations()
+            pass(0.2)
+            expect.equal(underStop, ["止まっています"], "the answer to a question asked under Stop")
+            expect.equal(self.words, [], "after the next Stop")
             Session.stop(false)
             self.hud.refresh()
             empty()
@@ -395,6 +410,18 @@ extension ActingCheck {
             pass(0.6)
             expect.equal(whileWriting, ["読んだ印です"], "while the next question is written")
             expect.equal(words, [], "after a key in the app")
+            empty()
+        }
+
+        // Value: protects=an answer in two parts can be read whole; fails_when=the second part is written over the first when neither
+        //   place is found; seam=names that no app has
+        report.test("W446", "two parts of an answer without their places stand side by side") { expect in
+            let id = ask("どことどこ？")
+            bridgeWrites(id, rev: 1, "done", "@\"ない所\"\n一つ目の説明です\n@\"ない所その二\"\n二つ目の説明です")
+            reach(within: 8) { pass(0.05); return self.words.count == 2 && self.words[1].count > 6 }
+            let places = blocks.map(\.block)
+            expect.equal(words, ["一つ目の説明です", "二つ目の説明です"], "both parts")
+            expect.isTrue(places.count == 2 && !places[0].intersects(places[1]), found: "\(places)", expected: "two blocks apart")
             empty()
         }
 

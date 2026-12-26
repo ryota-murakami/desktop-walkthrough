@@ -80,7 +80,7 @@ const Q = {
   others: new Set<string>(),
   /** A copy is being started: its first call can come before its id is known. */
   starting: undefined as Promise<unknown> | undefined,
-  writes: Promise.resolve() as Promise<unknown>,
+  writes: Promise.resolve(true),
 }
 
 /**
@@ -137,6 +137,11 @@ export function heardBefore(answerFile: string | undefined): void {
   } catch {
     // Half a file: its question is asked again
   }
+}
+
+/** Whether a reload of the plugin cut this question's answer off: its line is older than a new one's then. */
+export function wasCutOff(id: string): boolean {
+  return Q.cutOff?.id === id
 }
 
 /** Whether a question is being answered. */
@@ -258,7 +263,7 @@ async function finish($: EngineInterface, run: SideRun): Promise<void> {
   if (isMain) {
     run.state = 'handed'
     await publish($, run)
-    Q.current = undefined
+    if (Q.current === run) Q.current = undefined
     return
   }
   if (look !== undefined) return lookUp($, run, look)
@@ -268,9 +273,11 @@ async function finish($: EngineInterface, run: SideRun): Promise<void> {
 /** The answer is whole: the HUD hears it, the Answers area keeps it, and the main conversation knows of it. */
 async function settle($: EngineInterface, run: SideRun, text: string): Promise<void> {
   run.state = 'done'
-  await publish($, run)
+  // The last piece is worth a second try: the HUD waits for it, and then says that no answer came
+  const isPublished = (await publish($, run)) || (await publish($, run))
   // Taken back in the meantime: the user has not read it, so nobody is told of it
   if (Q.current !== run) return
+  if (!isPublished) return fail($, run, null, 'its last piece could not be written')
   const answer = words(text)
   keepRow(run, answer, 'done')
   Q.earlier = [...Q.earlier, { question: run.ask.question, answer }].slice(-EARLIER_LIMIT)
@@ -278,7 +285,15 @@ async function settle($: EngineInterface, run: SideRun, text: string): Promise<v
   if (!(await run.place.isStillOwner())) return
   // A row starts no turn. Without it the main conversation would answer from something else than the user was told
   const row = `[HUD] For your record. The user asked beside your work: 「${run.ask.question.trim()}」. A copy of you answered: 「${answer}」. Do not answer it again; keep to it, or correct it when it is wrong.`
-  await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: row }] } }).catch(() => undefined)
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const why = await $.session
+      .append({ message: { type: 'user', content: [{ type: 'text', text: row }] } })
+      .then((result) => result?.deny, String)
+    if (why === undefined) return
+    if (attempt === 3) return run.place.log(`the main conversation was not told of a Side answer: ${why}`)
+    await $.clock.sleep(RETRY_AFTER_MS)
+    if (!(await run.place.isStillOwner())) return
+  }
 }
 
 /** The words of an answer without its targets. */
@@ -307,8 +322,10 @@ async function fail($: EngineInterface, run: SideRun, status: number | null, why
  * Write how far an answer is. One write after the other, and the newest one alone: a write that waited behind a slow one is
  * passed over once another came. A question that is no longer the current one, or whose walkthrough another session took,
  * writes nothing.
+ *
+ * @returns False when the file could not be written.
  */
-function publish($: EngineInterface, run: SideRun): Promise<unknown> {
+function publish($: EngineInterface, run: SideRun): Promise<boolean> {
   run.rev += 1
   const { rev, attempt, state, looking, status } = run
   const answer = {
@@ -322,11 +339,12 @@ function publish($: EngineInterface, run: SideRun): Promise<unknown> {
     ...(status === undefined ? {} : { status }),
   }
   Q.writes = Q.writes.then(async () => {
-    if (rev < run.rev || Q.current !== run || !(await run.place.isStillOwner())) return
+    if (rev < run.rev || Q.current !== run || !(await run.place.isStillOwner())) return true
     const file = `${run.place.bridge}/side-answer.json`
     await $.fs.write(`${file}.part`, JSON.stringify(answer))
     await $.fs.rename(`${file}.part`, file)
-  }).catch(() => undefined)
+    return true
+  }).catch(() => false)
   return Q.writes
 }
 

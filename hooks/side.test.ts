@@ -13,7 +13,7 @@ type Request = { prompt: string; model?: string; from?: object; effort?: string;
  * A walkthrough of this session with its HUD, and a stand-in for the model. The engine gives a stand-in's text in one piece
  * where a test hears the call, so what pieces do is tested on `readSide`.
  */
-async function walkthrough($: any, on: any) {
+async function walkthrough($: any, on: any, before: (write: (path: string, text: string) => void) => void = () => undefined) {
   const files = new Map<string, { text: string; mtimeMs: number }>()
   const bytes = (text: string) => new TextEncoder().encode(text)
   const write = (path: string, text: string) => void files.set(path, { text, mtimeMs: Date.now() })
@@ -27,6 +27,7 @@ async function walkthrough($: any, on: any) {
   const record = { session: 'sess-1', state: 'in force', at: 1, why: 'start', files: [], missing: [], row: 'row-given', root: '/plugin' }
   write(`${BRIDGE}/rules.json`, JSON.stringify(record))
 
+  before(write)
   const clock = mock.clock(on)
   mock.env(on, { DW_HOME: HOME, HOME: '/virtual' })
   on('session.start', (_: unknown, e: unknown) => e)
@@ -169,6 +170,13 @@ test('a second question ends the first, whose late answer is not written', async
 //   screen after the user stopped them, or in somebody else's walkthrough
 for (const [what, end] of [
   ['the user takes it back', (w: any) => w.cancel('q1')],
+  ['a second Stop is pressed', async (w: any) => {
+    // The question was asked under a Stop, which the user then lifted
+    w.write(`${BRIDGE}/stop`, 'off')
+    await w.clock.advance(200)
+    w.write(`${BRIDGE}/stop`, 'on')
+    await w.clock.advance(200)
+  }],
   ['Stop is pressed', async (w: any) => (w.write(`${BRIDGE}/stop`, 'on'), w.clock.advance(100))],
   ['another session takes the walkthrough', async (w: any) => (w.write(`${BRIDGE}/owner`, 'sess-2\n'), w.clock.advance(700))],
 ] as const) {
@@ -176,6 +184,7 @@ for (const [what, end] of [
     const w = await walkthrough($, on)
     let finish: (() => void) | undefined
     w.model.reply = () => new Promise((resolve) => (finish = () => resolve({ text: '遅い答え' })))
+    if (what.startsWith('a second')) w.write(`${BRIDGE}/stop`, 'on')
     await w.ask('q1', 'なぜ400？')
     await end(w)
     finish?.()
@@ -204,6 +213,19 @@ test('a request is tried once more after 529, and a failure names its status', a
   expect(w.requests).toHaveLength(3)
 })
 
+// Value: protects=a reload of the plugin 15 s into a lookup costs the user no answer; fails_when=its line counts as an old one, or an
+//   old question comes back an hour later; seam=the files as the plugin left them before the reload
+test('a question that a reload cut off is asked again also after ten seconds, and not after a minute', async ($, on) => {
+  const w = await walkthrough($, on, (write) => {
+    const line = { at: Date.now() - 15_000, id: 'cut', kind: 'ask', question: 'なぜ400？', screen: '' }
+    write(QUESTIONS, `${JSON.stringify({ ...line, at: Date.now() - 60_000, id: 'old' })}\n${JSON.stringify(line)}\n`)
+    write(`${BRIDGE}/side-answer.json`, JSON.stringify({ v: 1, id: 'cut', attempt: 2, rev: 3, state: 'looking', text: '' }))
+  })
+  await w.clock.advance(200)
+  expect(w.last()).toMatchObject({ id: 'cut', attempt: 3, state: 'done' })
+  expect(w.requests).toHaveLength(1)
+})
+
 // Value: protects=a line that the HUD wrote twice, or that a Bridge from before a reload had answered, is asked once
 //   fails_when=the same question costs two requests, or an old answer comes out of nowhere
 test('a question written twice is asked once, and one from long ago not at all', async ($, on) => {
@@ -229,6 +251,10 @@ function engine() {
   const answers: Record<string, unknown>[] = []
   const appended: string[] = []
   const spawned: { prompt: string; subagentType: string }[] = []
+  /** What the engine says to the rows to come: a refusal or an error. */
+  const refusals: (string | Error)[] = []
+  /** States whose file cannot be written. */
+  const refusedStates: string[] = []
   const timers: { at: number; run: () => void }[] = []
   let now = 0
   /** The pieces of each request to come, and what it ends with. */
@@ -245,6 +271,7 @@ function engine() {
     fs: {
       write: async (path: string, text: string) => void files.set(path, text),
       rename: async (from: string, to: string) => {
+        if (refusedStates.includes(JSON.parse(files.get(from) ?? '{}').state)) throw new Error('no space')
         files.set(to, files.get(from) ?? '')
         answers.push(JSON.parse(files.get(from) ?? '{}'))
       },
@@ -273,7 +300,13 @@ function engine() {
     },
     plugin: { name: 'desktop-walkthrough' },
     session: {
-      append: async (row: { message: { content: { text: string }[] } }) => void appended.push(row.message.content[0]!.text),
+      append: async (row: { message: { content: { text: string }[] } }) => {
+        const refusal = refusals.shift()
+        if (refusal instanceof Error) throw refusal
+        if (refusal !== undefined) return { deny: refusal }
+        appended.push(row.message.content[0]!.text)
+        return {}
+      },
       model: async () => 'm',
       messages: async () => [{ role: 'user', text: '割引を直して', toolUses: [] }],
     },
@@ -287,6 +320,8 @@ function engine() {
     answers,
     appended,
     spawned,
+    refusals,
+    refusedStates,
     ask: (question: string) => askSide($ as never, { at: 1, id: `e${++asked}-${question}`, question, screen: 'On screen' }, place),
     /** Let the time go on, and what is due run. */
     pass: async (ms: number) => {
@@ -403,6 +438,42 @@ test('a question that a reload cut off is asked again, and one that was answered
   // Assert
   expect(again).toMatchObject({ id: 'cut', attempt: 3, state: 'done', text: '続きの答え' })
   expect(e.answers.at(-1)).toEqual(again)
+})
+
+// Value: protects=a wish handed over does not swallow the question behind it; fails_when=its end clears the newer question, whose
+//   answer is then never written; seam=a stand-in for the engine
+test('a question asked while a wish is handed over is answered', async () => {
+  // Arrange: the second question comes as the hand-over is written
+  const e = engine()
+  e.replies.push({ pieces: ['>main\n'], result: { isAnswered: true, text: '' } }, { pieces: ['二つ目の答え'], result: { isAnswered: true, text: '' } })
+  let second: Promise<void> | undefined
+  const place = { ...e.place, isStillOwner: async () => (e.answers.at(-1)?.state === 'handed' && (second ??= e.ask('二つ目')), true) }
+  // Act
+  await askSide(e.$, { at: 1, id: 'wish', question: '先にテストを見せて', screen: 'On screen' }, place)
+  await second
+  // Assert
+  expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '二つ目の答え' })
+})
+
+// Value: protects=the main conversation knows what the user was told; fails_when=the engine refuses the row once and it is lost, or
+//   an accepted row is written twice; seam=a stand-in for the engine
+test('a row that the engine refuses is written again, once', async () => {
+  const e = engine()
+  e.refusals.push('busy', new Error('no session'))
+  e.replies.push({ pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  await e.ask('なぜ？')
+  expect(e.appended).toHaveLength(1)
+})
+
+// Value: protects=an answer that never reached the HUD is not told as one the user has read; fails_when=the last write fails and
+//   the main conversation hears that the user knows; seam=a stand-in for the engine's files
+test('an answer whose last piece cannot be written has failed', async () => {
+  const e = engine()
+  e.replies.push({ pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  e.refusedStates.push('done')
+  await e.ask('書けない答え')
+  expect(e.answers.at(-1)).toMatchObject({ state: 'failed' })
+  expect(e.appended).toEqual([])
 })
 
 // Value: protects=the main conversation is told only what the user has read; fails_when=an answer that was taken back while its

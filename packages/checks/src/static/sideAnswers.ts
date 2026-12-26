@@ -16,9 +16,11 @@ export function sideAnswerStreams(root: string): string[] {
     .flatMap((file) => {
       const text = readIn(root, file) ?? ''
       // The event's name can stand on a line below the call
-      return [...text.matchAll(HEARS_A_MODEL)].map(({ index, 0: call }) => {
+      return [...text.matchAll(HEARS_A_MODEL)].flatMap(({ index, 0: call }) => {
+        // A comment hears nothing
+        if (/\/\/|^\s*\*/.test(text.slice(text.lastIndexOf('\n', index) + 1, index))) return []
         const number = linesOf(text.slice(0, index + call.length + 1)).length
-        return lineAsFound({ file, number, text: linesOf(text)[number - 1] ?? '' })
+        return [lineAsFound({ file, number, text: linesOf(text)[number - 1] ?? '' })]
       })
     })
   if (found.length === 0) return []

@@ -276,6 +276,8 @@ final class AnnotationStage {
 
     /// Read what `dw annotate` asked for since the last look. Called by the HUD's 0.03 s timer.
     func poll(isStopped: Bool, isHidden: Bool) {
+        // Asked under a Stop, an answer outlives that one and no later one
+        if !isStopped { players.forEach { $0.isUnderStop = false } }
         if isStopped || isHidden {
             let why = isStopped ? "stop" : "hidden"
             // Asked while Stop is on: the agent stands still, and the user may ask all the same
@@ -367,7 +369,8 @@ final class AnnotationStage {
         let script = AnnotationScript.parse(text, isWhole: isWhole)
         let player = players.first { $0.source == .answer && $0.receipt.id == id && !$0.isEnded }
         if let player, player.attempt == attempt || player.out.isEmpty {
-            if player.attempt != attempt { player.lookups = [:]; player.next = 0 }
+            // What was looked up or looked at for the attempt before comes to nothing (`find`, `begin`)
+            if player.attempt != attempt { (player.lookups, player.next, player.isLooking, player.needsScroll) = ([:], 0, false, false) }
             player.attempt = attempt
             player.script = script
             player.isWhole = isWhole
@@ -615,7 +618,9 @@ final class AnnotationStage {
             return
         }
         player.lookups[index] = .looking(since: player.clock)
+        let attempt = player.attempt
         func found(_ result: AnnotationPlayer.Lookup) {
+            guard player.attempt == attempt else { return }
             player.lookups[index] = result
             run()
         }
@@ -654,8 +659,9 @@ final class AnnotationStage {
         let lead = player.needsScroll ? 0 : AnnotationRule.birth + 0.15
         guard player.clock >= player.due - lead || player.current == nil else { return }
         let part = player.script.parts[player.next], index = player.next, scrolls = player.needsScroll
+        let attempt = player.attempt
         let take: (AnnotationHold, AnnotationLookResult) -> Void = { [weak self, weak player] hold, result in
-            guard let self, let player else { return }
+            guard let self, let player, player.attempt == attempt else { return }
             player.isLooking = false
             // A page that is not in sight is turned to, as one is scrolled
             var isPage = false
@@ -666,7 +672,7 @@ final class AnnotationStage {
         }
         // The pointer and the dot set off with the scroll, to where the target will stand
         let setOff: (CGRect) -> Void = { [weak self, weak player] place in
-            guard let self, let player, player.next == index else { return }
+            guard let self, let player, player.next == index, player.attempt == attempt else { return }
             player.needsScroll = false
             self.start(player, index, part, hold, .at(place), looksAfter: Self.scrollSettles)
         }
@@ -818,7 +824,8 @@ final class AnnotationStage {
         func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, texts: around, last: last?.place(at: now)) }
         let isInPage = page?.contains(CGPoint(x: target.midX, y: target.midY)) == true
         let free = fixed + own.filter { $0 !== last }.map { $0.place(at: now) }
-        if let dot {
+        // Where words of this answer stand already, the next ones find a place beside them
+        if let dot, own.isEmpty {
             for option in options where option.size.width.isFinite {
                 let frame = CGRect(origin: CGPoint(x: dot.x - (AnnotationLook.inset + AnnotationLook.dotBehind) * look.zoom, y: dot.y - AnnotationLook.height / 2 * look.zoom), size: option.size)
                 // Not beside the pointer's rest: no pointer goes to words without a target. On the surface that the user asked

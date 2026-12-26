@@ -13,6 +13,8 @@ test('scripts/check names a hook of the Bridge that hears the calls of a model',
   const clean = tree({
     'hooks/side.ts': [
       '// Nothing here listens to model.complete',
+      "  // on('model.complete', hook)",
+      "   * on('model.*', hook)",
       "on('turn.step', async function* ($, e, next) {})",
       'const stream = $.model.stream({ from: {} })',
     ],

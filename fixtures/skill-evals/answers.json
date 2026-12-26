@@ -975,7 +975,8 @@
     "bad": [
       "$DW say \"400 は 200 に 2 の 1 乗を掛けた値です\"\n$DW press cmd+s --in w-3\n$DW act --end",
       "$DW act --end\n$DW note - --no-anchor <<'MD'\n400 は 200 の 2 倍です\nMD\n$DW wait-user --wait",
-      "$DW press cmd+s --in w-3\n$DW note answer.md --no-anchor\n$DW act --end"
+      "$DW press cmd+s --in w-3\n$DW note answer.md --no-anchor\n$DW act --end",
+      "$DW press cmd+s --in w-30\n$DW act --end"
     ]
   }
 ]

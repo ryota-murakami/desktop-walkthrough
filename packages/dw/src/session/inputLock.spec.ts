@@ -78,6 +78,27 @@ echo '{"ok":true}'`,
   expect(stderr).toContain('Code is not focused')
 })
 
+// Value: protects=a message sent while a question is written is read before the agent acts; fails_when=the command takes the
+//   message for one that was there before, and sends its key; seam=a line in the inbox during the wait
+test('a message that comes while a command waits for a question ends it', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  inFront(scratch)
+  const close = await fieldOpens(scratch)
+  const pressing = scratch.start(['press', 'cmd+k', '--in', 'Code'])
+  await rest(400)
+  // Act
+  scratch.write(
+    'bridge/inbox.jsonl',
+    `${scratch.read('bridge/inbox.jsonl') ?? ''}{"text":"先にテストを見せて"}\n`,
+  )
+  close()
+  const { status, stderr } = await pressing.done
+  // Assert
+  expect([status, actions(scratch)]).toEqual([75, []])
+  expect(stderr).toContain('the user sent a message in the HUD')
+})
+
 // Value: protects=Stop and a message count while a question is written; fails_when=the command waits on after Stop
 test('Stop ends a command that waits for a question', async () => {
   // Arrange

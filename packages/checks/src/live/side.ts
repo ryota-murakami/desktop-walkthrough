@@ -151,6 +151,13 @@ export class SideCheck {
       found.push({ question, pieces: await this.#ask(question.question) })
       this.asked.push({ state, question: question.question, pieces: found.at(-1)!.pieces })
     }
+    if (command !== undefined) {
+      this.#findings.check(
+        readdirSync(this.#state).includes('runs'),
+        `${state}: its command ran until the last answer`,
+        () => `${state}: its command ended before the last answer`,
+      )
+    }
     writeFileSync(path.join(this.#state, 'go-on'), '')
     if (command !== undefined) await this.#turns(turns + 1)
     this.#judge(state, found)
@@ -299,7 +306,7 @@ export function whatIsWrong(question: Question, pieces: readonly Piece[]): strin
   if (lines.some((line) => columns(line) > 30)) return 'a line too wide'
   if (lines.length > 3 * Math.max(targets.length, 1)) return 'too many lines'
   // `200 * 2 ** attempt` is code, and stands as it is on the screen
-  if (/`|^#{1,3} |^[-*] |\*\*\S[^*]*\S\*\*/m.test(lines.join('\n'))) return 'Markdown'
+  if (/`|^#{1,3} |^[-*] |\*\*\S(?:[^*]*\S)?\*\*/m.test(lines.join('\n'))) return 'Markdown'
   return new RegExp(question.right).test(last.text) ? undefined : `not ${question.right}`
 }
 

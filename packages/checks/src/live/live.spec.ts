@@ -52,6 +52,7 @@ function sideSession() {
     call('start', '--name', 'side')
     answer('ready')
     let rev = 0
+    let isWriting = false
     look = setInterval(() => {
       if (!existsSync(bridge + 'side-questions.jsonl')) return
       const lines = readFileSync(bridge + 'side-questions.jsonl', 'utf8').split('\\n').slice(0, -1)
@@ -60,9 +61,14 @@ function sideSession() {
         const known = JSON.parse(process.env.ANSWERS).find((each) => each.question === question)
         const [state, text] = known?.answer ?? ['failed', '']
         appendFileSync(process.env.CALLS + '.asked', question + '\\n')
-        const whole = JSON.stringify({ v: 1, id, attempt: 1, rev: ++rev, state, text })
-        writeFileSync(bridge + 'side-answer.part', whole)
-        require('node:fs').renameSync(bridge + 'side-answer.part', bridge + 'side-answer.json')
+        if (isWriting) appendFileSync(process.env.CALLS + '.early', question + '\\n')
+        const put = (state) => {
+          writeFileSync(bridge + 'side-answer.part', JSON.stringify({ v: 1, id, attempt: 1, rev: ++rev, state, text }))
+          require('node:fs').renameSync(bridge + 'side-answer.part', bridge + 'side-answer.json')
+        }
+        isWriting = true
+        put('writing')
+        setTimeout(() => ((isWriting = false), put(state)), 40)
       }
       at = lines.length
     }, 5)
@@ -246,12 +252,18 @@ describe.runIf(process.platform === 'darwin')('the live checks, without a model'
     expect([status, output.match(/✗.*/g)]).toEqual([0, null])
     expect(output).toContain('✓ idle: 20 of 20 answers are right and in the format')
     expect(linesIn(`${env.CALLS}.asked`)).toEqual(questions.map(({ question }) => question))
+    expect(existsSync(`${env.CALLS}.early`)).toBe(false)
     const kept = JSON.parse(readFileSync(pieces, 'utf8'))
     expect(kept).toHaveLength(20)
     expect(kept[3]).toEqual({
       state: 'idle',
       question: 'コードはどのブロック？',
-      pieces: [{ ms: expect.any(Number), attempt: 1, state: 'done', text: '@p2.b3\nここです' }],
+      pieces: ['writing', 'done'].map((state) => ({
+        ms: expect.any(Number),
+        attempt: 1,
+        state,
+        text: '@p2.b3\nここです',
+      })),
     })
   })
 
@@ -290,6 +302,7 @@ describe('what an answer to a Side question lacks', () => {
     ['four lines without a target', 'done', 'あ\nい\nう\nえ', 'too many lines'],
     ['31 wide characters in a line', 'done', 'あ'.repeat(31), 'a line too wide'],
     ['bold words', 'done', 'これは**大事**です', 'Markdown'],
+    ['one bold letter', 'done', 'ここが**要**です', 'Markdown'],
   ])('%s', (_name, state, text, expected) => {
     expect(whatIsWrong({ question: 'なぜ？', right: '.' }, said(state, text))).toBe(expected)
   })

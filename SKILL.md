@@ -96,7 +96,7 @@ Use one selection and Note per idea. Move both as you go. A new Note or page rep
 
 **Code explained in the order it runs** (a Call Stack, a request through the layers) is a run of steps: add `--step "<name>"` to each note. Its Stepper lists the steps so far; the user presses one to read it again. `--planned <file>` on the first step (every step's name, one a line) gives the count its total. `$DW step` starts a new run. Never type a count (`3/5`) into a title or the bar: wait with `$DW wait-user --read --step`, which names the step and its count.
 
-**A row that begins with `[HUD] For your record`** needs no reply: the user asked a quick question with `右⇧右⌘`, and a copy of this conversation answered it on the screen. Keep to what it said, or correct it when it is wrong.
+**A row that begins with `[HUD] For your record`** needs no reply: the user asked a Side question with `右⇧右⌘`, and a copy of this conversation answered it on the screen. Keep to what it said, or correct it when it is wrong.
 
 **Answer on the HUD.** In Claude Code the Mirror's Answers area shows your text. A question's turn starts with text, never with a tool call: one sentence at once that says what you understood and, if you must check something, what. Then check it, and give the verified result in two to five sentences before waiting again. Include what you did or declined and why, and link each Issue or PR by number and exact title in Markdown, e.g. `[Issue #127 Status bar](https://example.org/issues/127)`. A line on the bar alone is too short.
 

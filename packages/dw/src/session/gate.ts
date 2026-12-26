@@ -16,10 +16,11 @@ import { STOPPED, stopGate } from './stop.ts'
  */
 export async function gate(dw: Dw): Promise<void> {
   stopGate(dw)
+  const base = dw.env['DW_INBOX_BASE']
+  // Before the wait: a message that comes meanwhile is read before the command acts
+  dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw)
   // A question beside the work ends nothing: the command goes on once it is asked
   await waitForQuestion(dw)
-  const base = dw.env['DW_INBOX_BASE']
-  dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw)
   // A new focus change ends the demonstration. Waiting here would act on a past approval
   if (dw.call.demonstration !== '') return yieldToUser(dw)
   const asked = dw.env['DW_GATE_WAIT'] ?? ''
