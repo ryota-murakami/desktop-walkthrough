@@ -1473,7 +1473,9 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         guard panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace, let height = NSScreen.main?.frame.height else { then(.covered); return }
         sheet.webView.evaluateJavaScript("window.dwBlocks ? dwBlocks.\(question) : 'later'") { [weak self, weak sheet] value, _ in
             guard value as? String != "later", sheet?.isLoading == false else { answer(.gone, false); return }
-            guard let self, let found = value as? [String: Any], let rect = found["rect"] as? [Double], rect.count == 4,
+            // Another page may have come over it while it answered
+            guard let self, sheet === self.top, sheet?.page == n else { then(.gone); return }
+            guard let found = value as? [String: Any], let rect = found["rect"] as? [Double], rect.count == 4,
                   let place = sheet?.webView.screenRect(ofPage: NSRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])) else { then(.gone); return }
             guard found["inView"] as? Bool == true else { then(.outOfView); return }
             let frame = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)

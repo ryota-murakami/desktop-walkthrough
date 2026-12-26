@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W393, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W394, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -165,7 +165,7 @@ extension ActingCheck {
                 if began == nil { began = now }
                 if let began, count < 39 { worst = max(worst, abs(Double(count - 1) - ((now - began) * 73).rounded(.down))) }
                 let needed = AnnotationLook().size(of: [String(view.written.prefix(12)), String(view.written.dropFirst(12))])
-                if view.block.width + 0.5 < needed.width - AnnotationLook.edgeBehind || view.block.height > 72 { outside += 1 }
+                if view.block.width + 0.5 < needed.width - AnnotationLook.edgeBehind || view.block.height + 0.5 < needed.height - (view.written.count > 12 ? 0 : AnnotationLook.pitch) || view.block.height > 72 { outside += 1 }
                 sizes.append(view.block.width)
             }
             // Assert
@@ -596,6 +596,38 @@ extension ActingCheck {
             expect.equal(words ?? "none", "ここが要点です", "the words")
             expect.isTrue(!block.isEmpty && target.width > 0 && !block.intersects(target.insetBy(dx: -5, dy: -5)) && abs(block.midY - target.midY) < 90,
                           found: "\(block) for \(target)", expected: "beside its text")
+            empty()
+        }
+
+        // Value: protects=an answer that is longer than asked for stays on the display and off the HUD's own surfaces, also when
+        //   its target moves; fails_when=the block grows over the edge, or lies over the Mirror after a move;
+        //   seam=a made-up area and surface
+        report.test("W394", "words that outgrow their place, or whose target moves, stay in the free area") { expect in
+            let area = self.stage.area, surfaces = self.stage.surfaces
+            defer { self.stage.area = area; self.stage.surfaces = surfaces }
+            let display = CGRect(x: 0, y: 40, width: 1000, height: 460), mirror = CGRect(x: 760, y: 40, width: 240, height: 460)
+            self.stage.area = { display }
+            self.stage.surfaces = { [mirror] }
+            // Act: six rows where the place was made for three
+            var outside = 0, text = "@300,440,84,26\n"
+            for row in ["一行目の答え", "二行目の答え", "三行目の答え", "四行目の答え", "五行目の答え", "六行目の答え"] {
+                text += row + "\n"
+                self.stage.answer(id: "long", text: text, isWhole: row.hasPrefix("六"))
+                pass(0.4) { if let block = self.blocks.first?.block, !block.isEmpty, !display.insetBy(dx: -1, dy: -1).contains(block) { outside += 1 } }
+            }
+            let rows = self.blocks.first?.written.count ?? 0
+            empty()
+            // Act: a target that moves until its words would lie over the Mirror
+            apps.put("Save", .at(button))
+            self.annotate("beside", "@\"Save\"\n保存はここです")
+            pass(1)
+            apps.put("Save", .at(button.offsetBy(dx: 280, dy: 0)))
+            pass(0.8)
+            let moved = self.blocks.first?.block ?? .zero
+            // Assert
+            expect.equal(outside, 0, "frames in which the block left the display")
+            expect.equal(rows, 36, "characters of the six rows")
+            expect.isTrue(!moved.isEmpty && !moved.intersects(mirror), found: "\(moved)", expected: "beside \(mirror), not over it")
             empty()
         }
 

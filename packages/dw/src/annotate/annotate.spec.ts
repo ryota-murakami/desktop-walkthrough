@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 
 import type { StandInHud } from '../testing/hud.ts'
 import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
+import { readyToStart, succeeds } from '../testing/walkthrough.ts'
 import { list } from '../windows/standIns.ts'
 import { annotate } from './command.ts'
 
@@ -193,18 +194,24 @@ test('two calls at once each have a request and a receipt of their own', async (
 //   first words are there and hides that they never came
 test('dw annotate --no-wait ends once the first Annotation began or was found missing', async () => {
   // Arrange
-  const begun = hudAnnotates(() => ({ state: 'writing', drawn: 1 }))
+  let hasBegun = false
+  const begun = hudAnnotates(() => ({ state: 'writing', drawn: hasBegun ? 1 : 0 }))
   const missing = hudAnnotates(() => ({
     state: 'writing',
     missing: [{ line: '@"X"', why: 'notFound', near: [] }],
   }))
   // Act
-  const [one, other] = await Promise.all([
-    begun.scratch.dw('annotate', '--no-wait', '--near', '1,2,3,4', 'ここです'),
-    missing.scratch.dw('annotate', '--no-wait', '--near', '1,2,3,4', 'ここです'),
+  const waiting = begun.scratch.start(['annotate', '--no-wait', '--near', '1,2,3,4', 'ここです'])
+  await eventually(() => begun.requests[0])
+  const hasEnded = await Promise.race([
+    waiting.done.then(() => true),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 300)),
   ])
+  hasBegun = true
+  const one = await waiting.done
+  const other = await missing.scratch.dw('annotate', '--no-wait', '--near', '1,2,3,4', 'ここです')
   // Assert
-  expect([one.status, other.status]).toEqual([0, 1])
+  expect([hasEnded, one.status, other.status]).toEqual([false, 0, 1])
   expect(filesOf(begun.scratch.at('bridge/annotate')).filter((name) => name.endsWith('.cancel'))).toEqual([])
 })
 
@@ -343,7 +350,14 @@ test('dw annotate --clear and dw step take the Annotations away', async () => {
 //   HUD shows words about another screen
 test('the requests and receipts belong to one walkthrough', async () => {
   // Arrange
-  const { OF_A_WALKTHROUGH } = await import('../lifecycle/leftovers.ts')
+  const scratch = makeScratch()
+  readyToStart(scratch)
+  await succeeds(scratch, 'start', '--name', 'first')
+  scratch.write('bridge/annotate/1-a.json', '{}')
+  scratch.write('bridge/annotate-shown/a.json', '{}')
+  // Act
+  await succeeds(scratch, 'end')
   // Assert
-  expect(OF_A_WALKTHROUGH).toEqual(expect.arrayContaining(['bridge/annotate', 'bridge/annotate-shown']))
+  expect(scratch.read('bridge/annotate/1-a.json')).toBeUndefined()
+  expect(scratch.read('bridge/annotate-shown/a.json')).toBeUndefined()
 })

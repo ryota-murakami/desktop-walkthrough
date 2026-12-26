@@ -751,7 +751,15 @@ final class AnnotationStage {
             && target.map { !AnnotationRule.core(of: $0).insetBy(dx: -AnnotationRule.clearance, dy: -AnnotationRule.clearance).intersects(place) } != false
         let before = shown.place(at: now).origin
         shown.reserved = place.size
-        guard !fits, let target, let other = AnnotationRule.place(sizes: [place.size], target: target, area: area, taken: others) else { return }
+        guard !fits, let target else { return }
+        func find(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: [place.size], target: target, area: area, taken: taken) }
+        // Over another surface it can still be read; off the display it cannot
+        guard let other = find(others) ?? find([]) else {
+            if !player.isEnded { report(shown.part, of: player, "noPlace") }
+            shown.writtenAt = player.clock
+            leave(shown, of: player, now)
+            return
+        }
         shown.offset = CGPoint(x: other.frame.minX - target.minX, y: other.frame.minY - target.minY)
         shown.shift = (CGPoint(x: other.frame.minX - before.x, y: other.frame.minY - before.y), now)
     }
@@ -852,15 +860,16 @@ final class AnnotationStage {
         return wheels.filter { $0.at > since && page.contains($0.place) }.reduce(told) { $0.offsetBy(dx: $1.by.x, dy: $1.by.y) }
     }
 
-    /// A target that moved may take its block out of the usable area or under another: it gets a new place then.
+    /// A target that moved may take its block out of the usable area or over a surface of the HUD: it gets a new place then.
     private func keepInArea(_ shown: ShownAnnotation, _ now: TimeInterval) {
         guard let target = shown.targetTo else { return }
         let area = area()
         let place = CGRect(x: target.minX + shown.offset.x, y: target.minY + shown.offset.y, width: shown.reserved.width, height: shown.reserved.height)
-        guard !area.contains(place), shown.shift == nil else { return }
+        let isInside = area.contains(place)
+        guard shown.shift == nil, !isInside || surfaces().contains(where: { $0.intersects(place) }) else { return }
         func find(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: [shown.reserved], target: target, area: area, taken: taken) }
         // Over the Mirror it can still be read, off the display it cannot
-        guard let other = find(surfaces()) ?? find([]) else { return }
+        guard let other = find(surfaces()) ?? (isInside ? nil : find([])) else { return }
         shown.offset = CGPoint(x: other.frame.minX - target.minX, y: other.frame.minY - target.minY)
         shown.shift = (CGPoint(x: other.frame.minX - place.minX, y: other.frame.minY - place.minY), now)
     }
