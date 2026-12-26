@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W395, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W396, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -132,6 +132,21 @@ extension ActingCheck {
             expect.isTrue(self.stage.panel.isVisible && self.stage.panel.isOnActiveSpace && self.stage.panel.alphaValue == 1, found: "no panel", expected: "the stage's panel on the screen")
             expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "the app in front")
             expect.isTrue(NSApp.keyWindow === key && !self.stage.panel.isKeyWindow, found: "a new key window", expected: "the one before")
+            empty()
+        }
+
+        // Value: protects=the eye stays where it is when more is said about one thing; fails_when=the second text stands on another
+        //   side, or lies over the first; seam=the check's clock
+        report.test("W396", "a second text about the same thing takes the place of the first") { expect in
+            self.annotate("same", "@300,400,84,26\n一つ目の説明です\n@300,400,84,26\n二つ目の説明です")
+            // Act
+            pass(1)
+            let first = self.blocks.first?.block.origin ?? .zero
+            pass(3)
+            // Assert
+            expect.equal(self.blocks.map(\.written), ["二つ目の説明です"], "what is out")
+            expect.isTrue(abs((self.blocks.first?.block.minX ?? 0) - first.x) < 1 && abs((self.blocks.first?.block.minY ?? 0) - first.y) < 1,
+                          found: "\(self.blocks.first?.block.origin ?? .zero)", expected: "the corner of the first, \(first)")
             empty()
         }
 
@@ -385,7 +400,7 @@ extension ActingCheck {
             empty()
         }
 
-        // Value: protects=Stop, hiding the HUD and the next step leave nothing over the user's screen, and dw never waits for
+        // Value: protects=Stop, hiding the HUD and a request to clear, which dw step and dw act send too (annotate.spec.ts), leave nothing over the user's screen, and dw never waits for
         //   words that do not come; fails_when=an Annotation stays, or its receipt says nothing; seam=the files of Stop
         report.test("W379", "Stop, hiding the HUD, a newer script and a cleared one end an Annotation, each with its reason") { expect in
             func ended(_ id: String, _ act: () -> Void) -> String {
@@ -668,6 +683,11 @@ extension ActingCheck {
             // Assert
             expect.equal(places.count, 2, "places looked at")
             expect.isTrue(!takers.contains(self.stage.panel.windowNumber), found: "\(takers)", expected: "never \(self.stage.panel.windowNumber)")
+            // As dw act asks whether anything lies over an app's window
+            let screen = NSScreen.main?.frame ?? .zero, app = ListedWindow(number: -7, pid: 77, app: "Shop", layer: 0, frame: CGRect(x: 300, y: 380, width: 400, height: 90))
+            let panel = ListedWindow(number: self.stage.panel.windowNumber, pid: getpid(), app: "StatusHUD", layer: 25, frame: CGRect(x: 0, y: 0, width: screen.width, height: screen.height))
+            let over = coveringWindows(over: -7, among: [panel, app]) { NSWindow.windowNumber(at: NSPoint(x: $0.x, y: height - $0.y), belowWindowWithWindowNumber: 0) }
+            expect.equal(over?.map(\.number) ?? [0], [], "windows that dw act finds over the app")
             empty()
         }
 

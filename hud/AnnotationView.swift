@@ -58,7 +58,7 @@ struct AnnotationRow {
 final class AnnotationView: NSView {
     /// The block as it was drawn last, what of its words is written, and the line's end; read by the acting check.
     private(set) var block = CGRect.zero, written = "", lineEnd: CGPoint?, isLeaving = false
-    private let look: AnnotationLook
+    let look: AnnotationLook
     private let bubble = CALayer()
     private let lineLayer = CAShapeLayer()
     private let text: TextView

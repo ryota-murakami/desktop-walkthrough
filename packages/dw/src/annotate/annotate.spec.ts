@@ -104,7 +104,9 @@ test('dw annotate names every line that cannot be shown, and shows nothing', asy
     '三',
     '四',
     '@"Close"',
+    'ここを押すと、',
     '「」を閉じます',
+    'は閉じます',
   ].join('\n')
   // Act
   const wrong = await scratch.start(['annotate', '-'], { input: script }).done

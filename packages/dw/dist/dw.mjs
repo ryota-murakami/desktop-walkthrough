@@ -7897,8 +7897,10 @@ function scriptProblems(parts, hasShot) {
 			const width = columnsOf(line);
 			if (width > 28) problems.push(`${where}: a line is ${width} full-width characters wide, 28 at most: ${line}`);
 		}
-		const missing = lines[0] === void 0 ? void 0 : missingValue(lines[0]);
-		if (missing) problems.push(`${where}: a value is missing (${missing})`);
+		for (const [at, line] of lines.entries()) {
+			const missing = missingValue(line);
+			if (missing && (at === 0 || missing.startsWith("empty"))) problems.push(`${where}: a value is missing (${missing})`);
+		}
 	}
 	return problems;
 }
@@ -7960,11 +7962,11 @@ async function annotate(dw, args) {
 		demonstration: approval(dw)
 	});
 	if (id === void 0) die("could not write the request of dw annotate");
-	const forget = asked.waits ? dw.onExit(() => cancelRequest(dw, id)) : void 0;
+	const forget = dw.onExit(() => cancelRequest(dw, id));
 	journal(dw, `✎ ${parts.length} 個の注釈：${parts[0].lines[0]}`);
 	hiddenNote(dw, "an Annotation");
 	const status = await waitForReceipt(dw, id, parts, asked.waits, inbox);
-	forget?.();
+	forget();
 	return status;
 }
 var approval = (dw) => dw.call.demonstration || void 0;
