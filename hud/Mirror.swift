@@ -146,8 +146,10 @@ extension HUD {
         var view = root.hitTest(root.superview?.convert(place, from: nil) ?? place)
         while let inner = view, !(inner is HoverCursorView) { view = inner.superview }
         let surface = view as? HoverCursorView
-        (surface.map { $0.cursor(at: $0.convert(place, from: nil)) } ?? .arrow).set()
-        panelEdgeHovered = surface is EdgeResizeHandle
+        let isOnEdge = surface is EdgeResizeHandle
+        // Beside the handles the page and the buttons set their own shapes: one word when the pointer leaves an edge, and no more
+        if isOnEdge || panelEdgeHovered { (surface.map { $0.cursor(at: $0.convert(place, from: nil)) } ?? .arrow).set() }
+        panelEdgeHovered = isOnEdge
     }
 }
 
