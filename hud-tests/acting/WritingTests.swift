@@ -9,7 +9,7 @@ extension ActingCheck {
     private var pageLimit: TimeInterval { 20 }
 
     /// A template of the plugin with a page's data in it, and with the script that writes text out, as `dw` puts it there.
-    private func filled(_ template: String, _ data: [String: Any]) -> String {
+    func filled(_ template: String, _ data: [String: Any]) -> String {
         let read = { (path: String) in (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
         let page = read("explainer/page.html")
         let script = page.components(separatedBy: "<!-- hud: writing begin -->\n").last?.components(separatedBy: "<!-- hud: writing end -->").first ?? ""
@@ -20,7 +20,7 @@ extension ActingCheck {
     }
 
     /// Put pages into the panel as `dw explain` does: their HTML first, then the index.
-    private func publish(_ numbers: [Int], writing text: String = "割引を適用した関数。") {
+    func publish(_ numbers: [Int], writing text: String = "割引を適用した関数。") {
         try? FileManager.default.createDirectory(atPath: "\(explainDir)/pages", withIntermediateDirectories: true)
         let pages = numbers.map { n -> [String: Any] in
             let path = "\(explainDir)/pages/00\(n).html"

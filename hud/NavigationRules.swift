@@ -29,7 +29,7 @@ enum NavigationAnswer {
 /// Each case owns one table of the HUD manual.
 enum NavigationSurface: String, CaseIterable {
     case bar = "Status bar", explainer = "Explainer", note = "Note", card = "Prompt card"
-    case mirror = "Mirror", preview = "Code preview", keys = "Key display", menu = "Menu bar item"
+    case mirror = "Mirror", preview = "Code preview", keys = "Key display", annotation = "Annotation", menu = "Menu bar item"
 }
 
 /// A pair of answers for one state. Slots in angle brackets stand for changing text.
@@ -243,6 +243,13 @@ enum NavigationRule {
             ]
         case .keys:
             return [.init("showing", .words("<keys>"), .none("The Key display fades after 2.5 s"))]
+        case .annotation:
+            // It takes no click: what to do next stands on the bar or on a card
+            return [
+                .init("writing", .words("<words beside the target>"), .none("The words come at 73 characters a second")),
+                .init("written", .words("<words beside the target>"), .none("The next one follows after its reading time; a click in the target's app takes a read one away")),
+                .init("noPlace", .none("No free place beside the target"), .none("The agent is told and says it another way")),
+            ]
         case .menu:
             return [
                 .init("statusRow", .words("状態：<activity>"), .none("Read-only menu heading")),

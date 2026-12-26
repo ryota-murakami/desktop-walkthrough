@@ -1429,6 +1429,68 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     // MARK: reading marks
 
+    /// Where a block of a page is (`@p2.b3` of an Annotation).
+    ///
+    /// Called by the HUD's {@link AnnotationStage}: with `scrolls` once before the pointer starts, then every 0.1 s while an
+    /// Annotation stands beside it.
+    ///
+    /// @param scrolls - Turn to the page and scroll the block into view: the panel is the HUD's own, so no approval is asked.
+    /// @param then - Gets the block's frame in points from the top left of the display, on the main thread.
+    func block(_ n: Int, _ number: Int, scrolls: Bool, then: @escaping (AnnotationLookResult) -> Void) {
+        guard pages.contains(where: { $0.n == n }) else { then(.gone); return }
+        if scrolls {
+            // Closed by the reader: what the words are about has to be there
+            if !settings.isOn("explain.visible") { settings.set("explain.visible", 1) }
+            if shown != n { show(n) }
+            if !isInSight { bringToFront() }
+        }
+        guard scrolls else { askBlock("at(\(number))", page: n) { result, _ in then(result) }; return }
+        // Until the page is there: one with diagrams takes some seconds to be drawn
+        var tries = 0
+        func again() {
+            tries += 1
+            askBlock("at(\(number))", page: n) { [weak self] result, isDrawn in
+                guard let self else { return }
+                if !isDrawn, tries < 100 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { again() }
+                } else if result == .outOfView {
+                    // It says at once where the block will stand
+                    self.askBlock("show(\(number))", page: n) { result, _ in then(result) }
+                } else {
+                    then(result)
+                }
+            }
+        }
+        again()
+    }
+
+    /// Ask a page about a block (`window.dwBlocks` of explainer/page.html).
+    ///
+    /// @param answer - Its second value is false while the page is not drawn yet, with its diagrams.
+    private func askBlock(_ question: String, page n: Int, _ answer: @escaping (AnnotationLookResult, Bool) -> Void) {
+        let then: (AnnotationLookResult) -> Void = { answer($0, true) }
+        guard let sheet = ([base] + stacked).last(where: { $0.page == n }), sheet === top else { then(.gone); return }
+        guard panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace, let height = NSScreen.main?.frame.height else { then(.covered); return }
+        sheet.webView.evaluateJavaScript("window.dwBlocks ? dwBlocks.\(question) : 'later'") { [weak self, weak sheet] value, _ in
+            guard value as? String != "later", sheet?.isLoading == false else { answer(.gone, false); return }
+            // Another page may have come over it while it answered
+            guard let self, sheet === self.top, sheet?.page == n else { then(.gone); return }
+            guard let found = value as? [String: Any], let rect = found["rect"] as? [Double], rect.count == 4,
+                  let place = sheet?.webView.screenRect(ofPage: NSRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])) else { then(.gone); return }
+            guard found["inView"] as? Bool == true else { then(.outOfView); return }
+            let frame = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
+            let rest = AnnotationRule.rest(on: frame)
+            // Under the Mirror or a card nobody sees it
+            let isUnder = NSApp.windows.contains {
+                $0 !== self.panel && $0.isVisible && $0.alphaValue > 0 && !$0.ignoresMouseEvents && $0.isOnActiveSpace && $0.level > self.panel.level
+                    && $0.frame.contains(NSPoint(x: rest.x, y: height - rest.y))
+            }
+            guard !isUnder else { then(.covered); return }
+            let above = self.overlappingWindows(CGRect(x: rest.x - 1, y: rest.y - 1, width: 2, height: 2), CGWindowID(self.panel.windowNumber))
+            then(above.isEmpty ? .at(frame) : .covered)
+        }
+    }
+
     /// Run a script in the page on screen, or in page `n`, which a stacked one may cover.
     func evaluate(_ script: String, page n: Int? = nil) {
         ([base] + stacked).last { $0.page == n ?? shown }?.webView.evaluateJavaScript(script)

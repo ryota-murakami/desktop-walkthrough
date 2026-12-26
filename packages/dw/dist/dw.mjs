@@ -418,15 +418,15 @@ function run(program, args, options = {}, onExit) {
 		child.on("exit", (code, name) => {
 			if (!ended) return;
 			isRestEnding = true;
-			endRest().then(() => finish(statusOf(code, name)));
+			endRest().then(() => finish(statusOf$1(code, name)));
 		});
 		child.on("close", (code, name) => {
-			if (!isRestEnding) finish(statusOf(code, name));
+			if (!isRestEnding) finish(statusOf$1(code, name));
 		});
 	});
 }
 /** The status a shell gives for how a program ended. */
-function statusOf(code, signal) {
+function statusOf$1(code, signal) {
 	return code ?? 128 + (signal ? constants.signals[signal] : 0);
 }
 /** Sends a signal to the process group that PID leads; to the process alone when it leads none. */
@@ -483,7 +483,7 @@ async function contained(work, print) {
 /** `open(2)` takes the file's advisory lock with this flag on macOS, the lock `flock(2)` takes. Node has no name for it. */
 var O_EXLOCK = 32;
 /** How often a lock that another `dw` holds is asked for again. */
-var LOOK_MS$2 = 15;
+var LOOK_MS$3 = 15;
 /**
 * Holds the lock file while the caller changes what it guards; undefined, with the reason said, when it is not had.
 *
@@ -518,7 +518,7 @@ async function holdLock(dw, file, options = {}) {
 			} };
 		}
 		if (dw.now() >= end) return say(`${path.dirname(file)} is being changed by another dw: nothing changed; run the command again`);
-		await dw.sleep(LOOK_MS$2);
+		await dw.sleep(LOOK_MS$3);
 	}
 }
 /** Runs WORK under the lock, and lets the lock go however WORK ends. Undefined when the lock is not had. */
@@ -763,7 +763,7 @@ function watchStep([waiter = "", program = "", ...args]) {
 	return new Promise((resolve) => {
 		const step = spawn(program, args, { stdio: "inherit" });
 		step.on("error", () => resolve(127));
-		step.on("exit", (code, signal) => resolve(statusOf(code, signal)));
+		step.on("exit", (code, signal) => resolve(statusOf$1(code, signal)));
 		const end = () => {
 			signalGroup(process.pid, "SIGTERM");
 			step.removeAllListeners("exit").on("exit", killOwnGroup);
@@ -774,6 +774,75 @@ function watchStep([waiter = "", program = "", ...args]) {
 	});
 }
 var killOwnGroup = () => signalGroup(process.pid, "SIGKILL");
+// src/os/json.ts
+/** A JSON value as an object whose fields the caller checks; undefined when it is none (a list, a text, null). */
+function objectOf(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+/** The fields of a JSON object, none for any other value: the caller checks each field it takes. */
+function fieldsOf(value) {
+	return objectOf(value) ?? {};
+}
+/** The JSON object of a file; undefined when the file cannot be read or holds anything else. */
+function readObject(file) {
+	return objectOf(readJson(file));
+}
+/** A field that is a text, '' for any other. */
+function textOf(value) {
+	return typeof value === "string" ? value : "";
+}
+// src/annotate/request.ts
+var requestFolder = (dw) => path.join(dw.paths.bridge, "annotate");
+var receiptFile = (dw, id) => path.join(dw.paths.bridge, "annotate-shown", `${id}.json`);
+/**
+* Hands a request to the HUD, in a file of its own: two callers never write over each other. Gives its id, or undefined
+* when the file could not be written.
+*/
+function askHud(dw, request) {
+	const id = `${process.pid}-${randomInt(1e6)}`;
+	const file = path.join(requestFolder(dw), `${dw.now()}-${id}.json`);
+	return works(() => {
+		mkdirSync(requestFolder(dw), { recursive: true });
+		replaceFile(file, `${JSON.stringify({
+			v: 1,
+			id,
+			...request
+		})}\n`);
+	}) ? id : void 0;
+}
+/** Gives a request up: what is written stays, the rest does not come. */
+function cancelRequest(dw, id) {
+	works(() => replaceFile(path.join(requestFolder(dw), `${id}.cancel`), ""));
+}
+/** The receipt of a request; undefined until the HUD took it. */
+function readReceipt(dw, id) {
+	const receipt = readObject(receiptFile(dw, id));
+	if (!receipt) return void 0;
+	const missing = Array.isArray(receipt["missing"]) ? receipt["missing"].map(fieldsOf) : [];
+	return {
+		drawn: Number(receipt["drawn"]) || 0,
+		written: Number(receipt["written"]) || 0,
+		missing: missing.map((one) => ({
+			line: textOf(one["line"]),
+			why: textOf(one["why"]),
+			near: Array.isArray(one["near"]) ? one["near"].map(textOf) : []
+		})),
+		state: textOf(receipt["state"]),
+		why: textOf(receipt["why"])
+	};
+}
+/** Takes a receipt away once it was read to its end. */
+function dropReceipt(dw, id) {
+	works(() => remove(receiptFile(dw, id)));
+}
+/**
+* Takes what is out off the screen, without a wait.
+*
+* Called where something else begins: dw step, dw act, dw clear. A Side answer that was not read yet stays.
+*/
+function clearAnnotations(dw) {
+	if (hudAlive(dw)) askHud(dw, { text: "" });
+}
 // src/explain/filter.ts
 /**
 * Words a page uses for the HUD itself. They mean nothing to a reader of a Handout: outside a hud-only block they give a
@@ -2507,23 +2576,6 @@ function stays(dw, { ref }, { status, file }) {
 	if (!isCommit(ref) || status === "unread" || status === "") return false;
 	return status !== "ok" || isKept(dw, file);
 }
-// src/os/json.ts
-/** A JSON value as an object whose fields the caller checks; undefined when it is none (a list, a text, null). */
-function objectOf(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
-}
-/** The fields of a JSON object, none for any other value: the caller checks each field it takes. */
-function fieldsOf(value) {
-	return objectOf(value) ?? {};
-}
-/** The JSON object of a file; undefined when the file cannot be read or holds anything else. */
-function readObject(file) {
-	return objectOf(readJson(file));
-}
-/** A field that is a text, '' for any other. */
-function textOf(value) {
-	return typeof value === "string" ? value : "";
-}
 // src/note/files.ts
 /** The files of the Note without --keep. */
 function plainNote(dw) {
@@ -3929,7 +3981,7 @@ var DEFAULTS = {
 var READING = "読んでいます";
 var ANCHOR = /^-?[0-9]+(?:\.[0-9]+)?(?:,-?[0-9]+(?:\.[0-9]+)?){3}$/;
 /** The place of --anchor; undefined without one. Ends the command for a text that is no place. */
-function placeOf$2(kind, anchor) {
+function placeOf$3(kind, anchor) {
 	if (anchor === "") return void 0;
 	const place = anchor.split(",").map(Number);
 	const [, , width = 0, height = 0] = place;
@@ -3939,7 +3991,7 @@ function placeOf$2(kind, anchor) {
 /** Refuses options about the place of what the card explains that cannot go together. The open card keeps its own place. */
 function checkPlace(kind, { anchor, noAnchor, read, again }) {
 	if (anchor !== "" && again) die(`dw ${kind}: --anchor goes with a new card, not with --wait`);
-	placeOf$2(kind, anchor);
+	placeOf$3(kind, anchor);
 	if (!noAnchor) return;
 	if (!read || again) die(`dw ${kind}: --no-anchor goes with --read, on a new card`);
 	if (anchor !== "") die(`dw ${kind}: --no-anchor says that the text is about nothing on the screen: leave out --anchor, or leave out --no-anchor`);
@@ -3964,7 +4016,7 @@ function describeCard(dw, kind, asked) {
 	const { read, noAnchor } = asked;
 	const { DW_ASK_OK, DW_ASK_NO, DW_ASK_ICON } = dw.env;
 	const usual = DEFAULTS[kind];
-	const place = placeOf$2(kind, asked.anchor);
+	const place = placeOf$3(kind, asked.anchor);
 	const shown = read ? shownLast(dw) : void 0;
 	const forPage = read && !place && !noAnchor && cardIsForPage(dw, shown);
 	const isPlaceless = read && !place && !noAnchor && !forPage && !noteNamesPlace(dw, shown);
@@ -5081,7 +5133,7 @@ function startStep(dw, wait, step) {
 			dw.err(`dw: the --then step did not start (${error.message}).\nFix: 次へ closed its card: run the step yourself (dw ${step.kind} …).\n`);
 			finish(126);
 		});
-		watcher.on("exit", (code, signal) => finish(statusOf(code, signal)));
+		watcher.on("exit", (code, signal) => finish(statusOf$1(code, signal)));
 	});
 	const { pid } = watcher;
 	const acting = path.join(dw.paths.bridge, "acting");
@@ -5105,7 +5157,7 @@ function startStep(dw, wait, step) {
 }
 // src/ask/runStep.ts
 /** How often the wait looks whether its step has to give way. */
-var LOOK_MS$1 = 50;
+var LOOK_MS$2 = 50;
 /**
 * Says why a prepared step gives way, and gives the status of the wait.
 *
@@ -5165,7 +5217,7 @@ async function gaveWay(dw, { wait }, running) {
 	while (!running.hasEnded()) {
 		const status = preparedStepStatus(dw, wait);
 		if (status !== 0) return status;
-		await Promise.race([running.ended, dw.sleep(LOOK_MS$1)]);
+		await Promise.race([running.ended, dw.sleep(LOOK_MS$2)]);
 	}
 	return dw.call.ending ? new Promise(() => {}) : void 0;
 }
@@ -5509,7 +5561,7 @@ function sayNo(dw, { id, no, read }) {
 }
 // src/ask/wait.ts
 /** How often a wait looks for its answer. */
-var LOOK_MS = 50;
+var LOOK_MS$1 = 50;
 /** A HUD that a new build replaces is back within seconds, with the card still open. One that stays away this long is gone. */
 var HUD_GONE_MS = 15e3;
 /** How long a message has to reach the session. The wait then ends without that word. */
@@ -5521,7 +5573,7 @@ function looksOf(dw) {
 	const looks = {
 		passed: 0,
 		next: async () => {
-			await dw.sleep(LOOK_MS);
+			await dw.sleep(LOOK_MS$1);
 			const now = dw.now();
 			looks.passed += Math.min(Math.max(now - last, 0), 1e3);
 			last = now;
@@ -7407,6 +7459,7 @@ async function act(dw, args) {
 	if (context === void 0) die("dw act needs a running HUD in the current walkthrough. Run dw go first, then check the current turn");
 	dw.call.actContext = context;
 	const screen = await screenBefore(dw, arrangement);
+	clearAnnotations(dw);
 	await endDemonstration(dw);
 	return askWith(dw, {
 		ok: "実演を始める",
@@ -7448,6 +7501,603 @@ async function actEnd(dw) {
 		await dw.sleep(100);
 	}
 	die("the demonstration ended but the HUD has not confirmed it");
+}
+// src/windows/shot.ts
+/** The longer side of a picture, in pixels: more is lost on the agent. */
+var LONGEST_SIDE = 1300;
+/**
+* The window as it is on screen now; undefined when it is not, or when agent-desktop leaves out anything about it.
+*
+* The capture and the click compare what this gives. A missing origin is no zero: a click would go elsewhere.
+*
+* @param which - `focused` takes an app's name too, and only its window that has the focus.
+*/
+async function shownWindow(dw, target, which = "named") {
+	for (const { id, app, pid, visible, focused, frame } of await listWindows(dw) ?? []) {
+		if (!(which === "focused" ? focused === true && (id === target || app === target) : id === target) || visible !== true || focused === void 0 || !isWindowId(id)) continue;
+		if (pid === void 0 || !Number.isInteger(pid) || pid <= 0) continue;
+		if (frame && frame.width > 0 && frame.height > 0) return {
+			id,
+			pid,
+			bounds: frame,
+			focused
+		};
+	}
+}
+/** Whether nothing about a window changed between two looks. */
+function isSameWindow(one, other) {
+	return other !== void 0 && one.id === other.id && one.pid === other.pid && one.focused === other.focused && one.bounds.x === other.bounds.x && one.bounds.y === other.bounds.y && isSameSize(one.bounds, other.bounds);
+}
+var isSameSize = (one, other) => one.width === other.width && one.height === other.height;
+/**
+* `dw shot <w-ID>`: prints the path of a picture of the window without its shadow, at most 1300 pixels long.
+*
+* What the window was is kept beside it in a .json, which dw click-xy --shot measures on. The pictures are the user's
+* alone, stay while the walkthrough runs and go with it (`clearShots`), so none is taken outside one (issue 262).
+*/
+async function shot(dw, args) {
+	const [id = ""] = args;
+	if (!isWindowId(id) || args.length !== 1) die("usage: dw shot <w-ID>");
+	stopGate(dw);
+	const window = await shownWindow(dw, id);
+	if (!window) die(`${id} is not on screen`);
+	const generation = bridgeWord(dw, "watch.gen");
+	if (generation === "") die(`no walkthrough runs: nobody would take the picture of ${id} away again`);
+	const shots = path.join(dw.paths.home, "shots");
+	let folder = "";
+	if (!works(() => {
+		mkdirSync(shots, {
+			recursive: true,
+			mode: 448
+		});
+		folder = mkdtempSync(`${shots}/`);
+	})) die("cannot make the shot folder");
+	const png = path.join(folder, "window.png");
+	const keep = dw.onExit(() => {
+		works(() => remove(png, `${png}.json`));
+		works(() => rmdirSync(folder));
+		works(() => rmdirSync(shots));
+	});
+	if ((await dw.run("screencapture", [
+		"-x",
+		"-o",
+		"-l",
+		id.slice(2),
+		png
+	], { stdout: "inherit" })).status !== 0 || fileSize(png) === 0) die(`could not capture ${id}`);
+	works(() => chmodSync(png, 384));
+	if (!isSameWindow(window, await shownWindow(dw, id))) die(`${id} changed during capture: take another shot`);
+	let size = pictureSize(png);
+	if (!size) die(`cannot read ${png}`);
+	if (Math.max(size.width, size.height) > LONGEST_SIDE) {
+		const { status } = await dw.run("sips", [
+			"-Z",
+			String(LONGEST_SIDE),
+			png
+		], { stdout: "ignore" });
+		if (status !== 0) die(`cannot scale ${png}`);
+		size = pictureSize(png);
+		if (!size) die("cannot read the resized shot");
+	}
+	const { x, y, width, height } = window.bounds;
+	const kept = {
+		bounds: {
+			height,
+			width,
+			x,
+			y
+		},
+		id: window.id,
+		is_focused: window.focused,
+		pid: window.pid,
+		pixels: [size.width, size.height]
+	};
+	if (!works(() => writeFileSync(`${png}.json`, `${JSON.stringify(kept)}\n`, { mode: 384 }))) die("cannot save the shot dimensions");
+	if (bridgeWord(dw, "watch.gen") !== generation) die("the walkthrough ended meanwhile: no picture is kept");
+	keep();
+	dw.out(`${png}\n`);
+	return 0;
+}
+/**
+* Takes the pictures of dw shot away. False, and said, when one stays: it shows a window of the user's (issue 262).
+*
+* Called at the end of the walkthrough, after its generation is gone, and at the next start when it did not come to its
+* end.
+*/
+function clearShots(dw) {
+	const shots = path.join(dw.paths.home, "shots");
+	works(() => rmSync(shots, {
+		recursive: true,
+		force: true
+	}));
+	if (!isThere(shots)) return true;
+	dw.err(`dw: cannot remove ${shots}, which holds pictures of windows. Unlock the files or restore permission to remove them, then run dw end again\n`);
+	return false;
+}
+/** The pixels of a PNG, out of its header; undefined when the file is none. */
+function pictureSize(file) {
+	const found = readPlain(file);
+	if (found.kind !== "read") return void 0;
+	const { bytes } = found;
+	if (bytes.length < 24 || bytes.toString("latin1", 1, 4) !== "PNG" || bytes.toString("latin1", 12, 16) !== "IHDR") return void 0;
+	const size = {
+		width: bytes.readUInt32BE(16),
+		height: bytes.readUInt32BE(20)
+	};
+	return size.width > 0 && size.height > 0 ? size : void 0;
+}
+/**
+* Finds the point of the screen that a pixel of a shot shows now, wherever the window has moved since.
+*
+* Only while the window has the focus, its process and its size are the same, and the picture is as dw shot left it.
+* Ends the command otherwise. Called by dw click-xy --shot, before and after the look at the element there.
+*/
+async function shotPoint(dw, png, target, pixel) {
+	if (!isFile(png) || !isFile(`${png}.json`)) die("use the PNG from dw shot (keep its .json beside it)");
+	const size = pictureSize(png);
+	if (!size) die(`cannot read ${png}`);
+	const window = await shownWindow(dw, target);
+	if (!window) {
+		yieldToUser(dw);
+		die(`${target} is not on screen`);
+	}
+	const taken = keptShot(readJson(`${png}.json`));
+	if (!(taken !== void 0 && taken.id === window.id && taken.pid === window.pid && window.focused && isSameSize(taken.bounds, window.bounds) && isSameSize(taken.pixels, size) && pixel.x >= 0 && pixel.x < size.width && pixel.y >= 0 && pixel.y < size.height)) {
+		yieldToUser(dw);
+		die(`refused: point outside the shot, or image, focus or window changed. Run dw shot ${target} again`);
+	}
+	const { bounds } = window;
+	return {
+		window,
+		x: Math.floor(bounds.x + pixel.x * bounds.width / size.width),
+		y: Math.floor(bounds.y + pixel.y * bounds.height / size.height)
+	};
+}
+/**
+* The window of a picture and where its pixels are on the screen now, whether or not the window has the focus.
+*
+* Only while the window has the same process and size, and the picture is as dw shot left it. Called by dw annotate --shot,
+* which only shows something: a click asks for more ({@link shotPoint}).
+*/
+async function shotFrame(dw, png) {
+	if (!isFile(png) || !isFile(`${png}.json`)) die("use the PNG from dw shot (keep its .json beside it)");
+	const size = pictureSize(png);
+	const taken = keptShot(readJson(`${png}.json`));
+	if (!size || !taken) die(`cannot read ${png} or its .json: take another shot`);
+	const window = await shownWindow(dw, taken.id);
+	if (!window) die(`${taken.id} is not on screen`);
+	if (window.pid !== taken.pid || !isSameSize(taken.bounds, window.bounds) || !isSameSize(taken.pixels, size)) die(`the window or the picture changed. Run dw shot ${taken.id} again`);
+	const { x, y, width, height } = window.bounds;
+	return {
+		window: taken.id,
+		picture: {
+			...size,
+			frame: [
+				x,
+				y,
+				width,
+				height
+			]
+		}
+	};
+}
+/** What dw shot kept beside a picture; undefined when anything of it is missing. */
+function keptShot(value) {
+	if (typeof value !== "object" || value === null) return void 0;
+	const { id, pid, bounds, pixels } = value;
+	const frame = frameOf(bounds);
+	const [width, height] = Array.isArray(pixels) ? pixels : [];
+	if (typeof id !== "string" || typeof pid !== "number" || !frame) return void 0;
+	if (typeof width !== "number" || typeof height !== "number") return void 0;
+	return {
+		id,
+		pid,
+		bounds: frame,
+		pixels: {
+			width,
+			height
+		}
+	};
+}
+// src/narration/say.ts
+var NEAR_USAGE = "usage: dw say --near X,Y,W,H \"<one short sentence>\" (screen points, positive width and height)";
+/** What the bar shows of a line; a Caption has to fit whole. */
+var LINE_CHARACTERS = 70;
+/** How often `dw say --near` looks for its Caption, 50 ms apart: 1.5 s, and 1 s more while the HUD writes its text out. */
+var CAPTION_LOOKS = 30;
+var WRITING_LOOKS = 20;
+/** Words that count something: a line that begins with one has lost its number. */
+var COUNTERS = [
+	"行目",
+	"列目",
+	"番目",
+	"件目",
+	"個目",
+	"回目",
+	"枚目",
+	"段目",
+	"つ目",
+	"ページ目",
+	"文字目"
+];
+/** A particle and then a word: a line that begins so has lost the word before it. */
+var LOOSE_PARTICLE = /^[にへとでのがはも][\u{4E00}-\u{9FFF}\u{30A1}-\u{30FA}A-Za-z0-9\u{FF10}-\u{FF19}\u{FF21}-\u{FF3A}\u{FF41}-\u{FF5A}「『（("“]/u;
+/**
+* What is missing in a line that is no sentence the owner can read; undefined when the line may be shown (issue 127).
+*
+* Called by dw say and dw step on the words as they were given, before any file is written.
+*/
+function missingValue(line) {
+	const bare = withoutBlanks(line);
+	if (bare.includes("「」")) return "empty 「」";
+	if (bare.includes("『』")) return "empty 『』";
+	const start = line.replace(/^[ \t\n　]+/, "");
+	const counter = COUNTERS.find((word) => start.startsWith(word));
+	if (counter) return `starts with ${counter}`;
+	if (start.startsWith("を")) return "starts with を";
+	if (!start.startsWith("は行") && LOOSE_PARTICLE.test(start)) return "starts with a particle";
+}
+/** A text without its blanks, the full-width one included. */
+function withoutBlanks(text) {
+	return text.replace(/[ \t\n\v\f\r　]/g, "");
+}
+/** What dw say and dw step answer to a line with a value missing. */
+function valueMissing(detail) {
+	return `dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it\n`;
+}
+/**
+* `dw say [--near X,Y,W,H] "<what and why>"`: the line on the Status bar, and with `--near` a Caption beside its target.
+*
+* A line takes no keyboard: Stop ends it, a user who types does not. Called by the agent before each action, and by
+* dw step for the section's line. Ends with 3 when the HUD could not be built.
+*/
+async function say(dw, args, options = {}) {
+	stopGate(dw);
+	let words = args;
+	let anchor;
+	if (args[0] === "--near" && !options.forSection) {
+		anchor = {
+			text: args[1] ?? "",
+			rect: rectangle(args)
+		};
+		words = args.slice(2);
+		const line = words.join(" ");
+		if (withoutBlanks(line) === "" || /[\n\r]/.test(line)) die(NEAR_USAGE);
+	}
+	const sentence = words.join(" ");
+	const detail = missingValue(sentence);
+	if (detail) {
+		dw.err(valueMissing(detail));
+		return 1;
+	}
+	const length = [...sentence].length;
+	if (length > LINE_CHARACTERS) {
+		if (anchor) die("dw say --near: shorten the Caption to at most 70 characters");
+		dw.err(`dw say: this line has ${length} characters and the bar shows about 70. The user can open the whole line.\n`);
+	}
+	if (!await ensureHud(dw)) return 3;
+	markNarration(dw);
+	const section = readBody(path.join(dw.paths.home, "step"));
+	const text = `${section === "" ? "" : `【${section}】 `}${sentence}`;
+	if (!writeStatus(dw, "narration", text)) return 1;
+	const log = path.join(dw.paths.home, "narration.log");
+	writes(log, dw.err, () => appendFileSync(log, `${clockTime(dw.now())} ${text}\n`));
+	if (!options.forSection) journal(dw, `▶ ${sentence}`);
+	if (anchor) await showCaption(dw, anchor, sentence);
+	else works(() => remove(path.join(dw.paths.bridge, "caption.json")));
+	return 0;
+}
+/** Whether the HUD writes a Caption out one character at a time: `text.stream` in settings.json, off when it is absent. */
+function writesTextOut(dw) {
+	const settings = readJson(path.join(dw.paths.home, "settings.json"));
+	return typeof settings === "object" && settings !== null && "text.stream" in settings && settings["text.stream"] === 1;
+}
+function rectangle(args) {
+	const [, place = ""] = args;
+	const number = String.raw`-?[0-9]+(?:\.[0-9]+)?`;
+	const rect = place.split(",").map(Number);
+	const [, , width = 0, height = 0] = rect;
+	if (args.length < 3 || !new RegExp(`^${number}(?:,${number}){3}$`).test(place) || width <= 0 || height <= 0) die(NEAR_USAGE);
+	return rect;
+}
+/**
+* Hands one whole Caption to the HUD and waits until this very one is shown, before dw say lets the caller click.
+*
+* A stale acknowledgment, even for the same text, never lets it through. The HUD looks every quarter second, and with the
+* setting 文を1文字ずつ表示 it takes up to a second more to write the sentence out.
+*/
+async function showCaption(dw, anchor, text) {
+	const file = path.join(dw.paths.bridge, "caption.json");
+	const id = `${process.pid}-${randomInt(32768)}-${dw.now()}`;
+	const part = `${file}.${id}`;
+	const request = {
+		id,
+		demonstration: dw.call.demonstration,
+		anchor: anchor.rect,
+		text
+	};
+	if (!works(() => {
+		writeFileSync(part, `${JSON.stringify(request)}\n`);
+		renameSync(part, file);
+	})) {
+		works(() => remove(part));
+		die("could not write the Caption");
+	}
+	const looks = CAPTION_LOOKS + (writesTextOut(dw) ? WRITING_LOOKS : 0);
+	for (let look = 0; look < looks; look++) {
+		yieldToUser(dw);
+		if (bridgeWord(dw, "caption-shown") === id) return;
+		await dw.sleep(50);
+	}
+	const now = readJson(file);
+	if (typeof now === "object" && now !== null && "id" in now && now.id === id) works(() => remove(file));
+	die("the HUD could not show the Caption. Check X,Y,W,H in screen points and leave room beside the target");
+}
+var NUMBER = String.raw`-?[0-9]+(?:\.[0-9]+)?`;
+var TARGETS = {
+	block: /^@p[1-9][0-9]{0,3}\.b[1-9][0-9]{0,3}$/,
+	name: /^@".+"(?:\[[1-9][0-9]*\])?$/,
+	rectangle: new RegExp(`^@${NUMBER}(?:, ?${NUMBER}){3}$`),
+	pixel: /^@x[0-9]+(?:\.[0-9]+)?, ?[0-9]+(?:\.[0-9]+)?$/
+};
+/**
+* Reads a script of Annotations: lines that begin with `@` name a target, the lines under one are its words.
+*
+* The HUD reads the same text again (`AnnotationScript` in hud/AnnotationRules.swift). Called by dw annotate for its checks
+* and for the time the words take.
+*
+* @example
+* ```ts
+* scriptParts('@300,400,84,26\nこの列で\n並べ替えます') // [{ target: '@300,400,84,26', lines: ['この列で', '並べ替えます'] }]
+* ```
+*/
+function scriptParts(text) {
+	const parts = [];
+	for (const line of text.split(/\r?\n/).map((one) => one.trim())) {
+		if (line === "") continue;
+		if (line.startsWith("@")) parts.push({
+			target: line,
+			lines: []
+		});
+		else if (parts.length === 0) parts.push({
+			target: "",
+			lines: [line]
+		});
+		else parts.at(-1).lines.push(line);
+	}
+	return parts;
+}
+/** The width of a line in full-width characters. */
+function columnsOf(line) {
+	return [...line].reduce((width, letter) => width + (isNarrow(letter) ? .5 : 1), 0);
+}
+/** ASCII, and the half-width kana. */
+function isNarrow(letter) {
+	const code = letter.codePointAt(0) ?? 0;
+	return code < 128 || code >= 65377 && code <= 65439;
+}
+/**
+* What of a script cannot be shown, one sentence each; empty when all of it can.
+*
+* Every mistake is named at once, so that a correction takes one round.
+*
+* @param hasShot - Whether `--shot` gave a picture that `@x…,…` counts in.
+*/
+function scriptProblems(parts, hasShot) {
+	if (parts.length === 0) return ["there are no words to show"];
+	const problems = [];
+	if (parts.length > 12) problems.push(`${parts.length} Annotations: 12 at most`);
+	for (const [index, { target, lines }] of parts.entries()) {
+		const where = `Annotation ${index + 1}${target === "" ? "" : ` (${target})`}`;
+		if (target !== "") problems.push(...targetProblems(target, hasShot).map((said) => `${where}: ${said}`));
+		if (lines.length === 0) problems.push(`${where}: it has no words`);
+		if (lines.length > 4) problems.push(`${where}: ${lines.length} lines, 4 at most`);
+		for (const line of lines) {
+			if (line.startsWith(">")) problems.push(`${where}: a line cannot begin with >: ${line}`);
+			const width = columnsOf(line);
+			if (width > 28) problems.push(`${where}: a line is ${width} full-width characters wide, 28 at most: ${line}`);
+		}
+		const missing = lines[0] === void 0 ? void 0 : missingValue(lines[0]);
+		if (missing) problems.push(`${where}: a value is missing (${missing})`);
+	}
+	return problems;
+}
+function targetProblems(target, hasShot) {
+	if (/^@[em][0-9]+$/.test(target)) return ["e and m numbers are for a Side question; name the element: @\"<name>\""];
+	if (TARGETS.pixel.test(target)) return hasShot ? [] : ["a pixel needs --shot <png>"];
+	if (TARGETS.block.test(target) || TARGETS.name.test(target)) return [];
+	if (TARGETS.rectangle.test(target)) {
+		const [, , width = 0, height = 0] = target.slice(1).split(",").map(Number);
+		return width > 0 && height > 0 ? [] : ["its width and height have to be positive"];
+	}
+	return ["a target is @\"<name>\", @X,Y,W,H, @p<page>.b<block> or, with --shot, @xX,Y"];
+}
+/** Milliseconds from the first character of a part to that of the next one, as the HUD counts them. */
+function readingTime({ lines }) {
+	const { length } = [...lines.join("")];
+	return Math.max(800 + length * 100, length / 73 * 1e3 + 550);
+}
+// src/annotate/command.ts
+var USAGE$11 = `usage: dw annotate [--in <w-ID> | --shot <png>] [--no-wait] <file.md>|-
+       dw annotate [--no-wait] --near X,Y,W,H "<words>"
+       dw annotate --clear`;
+/** How often the receipt is looked at. */
+var LOOK_MS = 50;
+/** The HUD says nothing new for this long beyond the time the words take: it hangs. */
+var SILENCE_MS = 15e3;
+/** A demonstration that no command renews ends after 30 s. */
+var RENEW_MS = 5e3;
+/**
+* `dw annotate`: a few words beside each of several places on the screen, one after the other, with the Guide pointer on it.
+*
+* It takes no focus and clicks nothing, so it needs no approval; without one the HUD scrolls no other app. Called by the
+* agent to say where something is, and in an explanation that goes over the screen.
+*
+* @returns 0 when all were shown, 1 when at least one was not, 2 for a wrong use, 3 when the HUD is closed, 76 for a message
+*   of the user, 77 when a newer call took its place, 130 for Stop.
+*/
+async function annotate(dw, args) {
+	if (args.length === 1 && args[0] === "--clear") return clearAll(dw);
+	const asked = await askOf(dw, args);
+	if (!asked) {
+		dw.err(`${USAGE$11}\n`);
+		return 2;
+	}
+	const parts = scriptParts(asked.text);
+	const problems = scriptProblems(parts, asked.shot !== "");
+	if (problems.length > 0) {
+		dw.err(`dw annotate: nothing was shown:\n${problems.map((one) => `  ${one}\n`).join("")}`);
+		return 2;
+	}
+	stopGate(dw);
+	const inbox = inboxSize(dw);
+	const shot = asked.shot === "" ? void 0 : await shotFrame(dw, asked.shot);
+	if (!await ensureHud(dw)) return 3;
+	markNarration(dw);
+	const id = askHud(dw, {
+		text: asked.text,
+		...placeOf$2(asked, shot),
+		demonstration: approval(dw)
+	});
+	if (id === void 0) die("could not write the request of dw annotate");
+	const forget = asked.waits ? dw.onExit(() => cancelRequest(dw, id)) : void 0;
+	journal(dw, `✎ ${parts.length} 個の注釈：${parts[0].lines[0]}`);
+	hiddenNote(dw, "an Annotation");
+	const status = await waitForReceipt(dw, id, parts, asked.waits, inbox);
+	forget?.();
+	return status;
+}
+var approval = (dw) => dw.call.demonstration || void 0;
+function placeOf$2({ window }, shot) {
+	const id = shot?.window ?? window;
+	return {
+		...id === "" ? {} : { window: Number(id.slice(2)) },
+		...shot ? { shot: shot.picture } : {}
+	};
+}
+/** What the arguments ask for; undefined for a wrong use. */
+async function askOf(dw, args) {
+	const asked = {
+		text: "",
+		window: "",
+		shot: "",
+		waits: true
+	};
+	const words = [];
+	let near = "";
+	for (let at = 0; at < args.length; at++) {
+		const word = args[at];
+		if (word === "--no-wait") asked.waits = false;
+		else if (word === "--in") asked.window = args[++at] ?? "";
+		else if (word === "--shot") asked.shot = args[++at] ?? "";
+		else if (word === "--near") near = args[++at] ?? "";
+		else if (word.startsWith("--")) return void 0;
+		else words.push(word);
+	}
+	const isPlaced = args.includes("--in") || args.includes("--shot");
+	if (args.includes("--near")) {
+		if (isPlaced || near === "" || words.length === 0) return void 0;
+		return {
+			...asked,
+			text: `@${near}\n${words.join(" ")}`
+		};
+	}
+	if (words.length !== 1 || args.includes("--in") && args.includes("--shot")) return void 0;
+	if (args.includes("--in") && !isWindowId(asked.window)) return void 0;
+	if (args.includes("--shot") && asked.shot === "") return void 0;
+	return {
+		...asked,
+		text: await readScript(words[0])
+	};
+}
+async function readScript(source) {
+	if (source === "-") {
+		const bytes = await readStandardInput();
+		return bytes === void 0 ? die("dw annotate: the standard input could not be read") : bytes.toString("utf8");
+	}
+	if (!isFile(source)) die(`no such file: ${source}`);
+	let text;
+	works(() => text = readFileSync(source, "utf8"));
+	return text ?? die(`${source} could not be read`);
+}
+/** `dw annotate --clear`: takes them away. With no HUD there are none. */
+async function clearAll(dw) {
+	if (!hudAlive(dw)) return 0;
+	const id = askHud(dw, { text: "" });
+	if (id === void 0) die("could not write the request of dw annotate");
+	for (let look = 0; look < 40; look++) {
+		if (readReceipt(dw, id)) {
+			dropReceipt(dw, id);
+			return 0;
+		}
+		await dw.sleep(LOOK_MS);
+	}
+	dw.err("dw annotate: the HUD did not answer\n");
+	return 3;
+}
+/** Waits until the last words were read, or with `--no-wait` until the first ones began. */
+async function waitForReceipt(dw, id, parts, waits, inbox) {
+	const patience = SILENCE_MS + Math.max(...parts.map(readingTime));
+	let heard = "";
+	let heardAt = dw.now();
+	let renewedAt = dw.now();
+	while (true) {
+		const receipt = readReceipt(dw, id);
+		const said = JSON.stringify(receipt);
+		if (said !== heard || receipt?.state === "waiting") [heard, heardAt] = [said, dw.now()];
+		const status = receipt && statusOf(dw, receipt, waits);
+		if (status !== void 0) {
+			if (receipt?.state !== "writing") dropReceipt(dw, id);
+			return status;
+		}
+		stopGate(dw);
+		if (inboxSize(dw) > inbox) {
+			cancelRequest(dw, id);
+			dw.err(`✍️ the user sent a message in the HUD after ${receipt?.drawn ?? 0} of ${parts.length} Annotations: read it before you go on\n`);
+			return 76;
+		}
+		if (!hudAlive(dw) || dw.now() - heardAt > patience) {
+			cancelRequest(dw, id);
+			dw.err("dw annotate: the HUD is closed or does not answer\n");
+			return 3;
+		}
+		if (dw.now() - renewedAt >= RENEW_MS) {
+			renewedAt = dw.now();
+			renewDemonstration(dw);
+		}
+		await dw.sleep(LOOK_MS);
+	}
+}
+/** Keeps the demonstration this call belongs to alive. One that ended, or another one, is left as it is. */
+function renewDemonstration(dw) {
+	const request = path.join(dw.paths.bridge, "demonstration");
+	if (dw.call.demonstration !== "" && firstLine$1(request) === dw.call.demonstration) touchExisting(request);
+}
+/** The status a receipt ends the command with; undefined while there is more to wait for. */
+function statusOf(dw, receipt, waits) {
+	const { state, why, missing, drawn } = receipt;
+	if (state === "ended") return M(why).with("stop", () => {
+		stopGate(dw);
+		return 130;
+	}).with("replaced", () => {
+		dw.err("⏭ superseded: a newer dw annotate took the place of this one\n");
+		return 77;
+	}).with("hidden", () => {
+		dw.err("dw annotate: the user has hidden the HUD: nothing is shown until they bring it back\n");
+		return 1;
+	}).otherwise(() => {
+		dw.err("dw annotate: the Annotations were taken away before the last one was read\n");
+		return 1;
+	});
+	if (state !== "done" && (waits || drawn + missing.length === 0)) return void 0;
+	if (missing.length === 0) return 0;
+	dw.err(`dw annotate: ${missing.length} not shown:\n${missing.map((one) => `  ${missingLine(dw, one)}\n`).join("")}`);
+	return 1;
+}
+function missingLine(dw, { line, why, near }) {
+	const reason = M(why).with("notFound", () => "not found").with("outOfView", () => dw.call.demonstration === "" ? "out of view, and outside a demonstration no other app is scrolled" : "out of view, and it could not be scrolled there").with("noPlace", () => "no free place for its words beside it").with("covered", () => "another window or a surface of the HUD lies over it").with("gone", () => "it left the screen before its words were written").otherwise(() => why);
+	const names = near.length === 0 ? "" : `. Names like it: ${near.map((name) => `@"${name}"`).join(", ")}`;
+	return `${line === "" ? "words without a target" : line}: ${reason}${names}`;
 }
 // src/usage.ts
 /**
@@ -7491,6 +8141,17 @@ Usage: dw <command> [args]
   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
   say --near X,Y,W,H "<line>"    in a demonstration, also show a Caption beside the target (screen points from
                                  top left). Wait for it before acting. Plain say or the end clears the Caption.
+  annotate [--in <w-ID> | --shot <png>] [--no-wait] <file.md|->
+                                 a few words beside each of several places, one after the other, with the Guide pointer
+                                 on it: 1 to 12 Annotations of 1 to 4 lines, 28 full-width characters a line. Each is a
+                                 line with its target and its words under it: @"<name>" (an element's accessibility
+                                 name; [2] after it takes the second), @X,Y,W,H (screen points), @p2.b3 (block 3 of
+                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No approval; only inside a
+                                 demonstration it scrolls another app. Ends when the last words were read: 0, or 1 with
+                                 the targets it could not show, 76 user message, 77 a newer one, 130 Stop.
+                                 --no-wait: ends once the first one is written
+  annotate --near X,Y,W,H "<words>" | annotate --clear
+                                 one, beside a rectangle | takes them away (dw step and dw act do too)
   explain <file.md|-> [--title "<title>"] [--replace]
                                  show a long explanation (Markdown, \`\`\`mermaid diagrams, code) as a page in the
                                  HUD's Explainer; pages are kept, --replace rewrites the newest one. Its last lines
@@ -12052,175 +12713,6 @@ function lateSessionLine(dw, { id, others }) {
 		return M(others).with("none", () => `agent-desktop did not start within ${limit}`).with("ended", () => `agent-desktop did not start within ${limit} (the session it made was ended)`).with("open", () => `agent-desktop did not start within ${limit}, and a session ${mayBeOpen}`).exhaustive();
 	})()}. Fix: run dw doctor.`;
 }
-// src/windows/shot.ts
-/** The longer side of a picture, in pixels: more is lost on the agent. */
-var LONGEST_SIDE = 1300;
-/**
-* The window as it is on screen now; undefined when it is not, or when agent-desktop leaves out anything about it.
-*
-* The capture and the click compare what this gives. A missing origin is no zero: a click would go elsewhere.
-*
-* @param which - `focused` takes an app's name too, and only its window that has the focus.
-*/
-async function shownWindow(dw, target, which = "named") {
-	for (const { id, app, pid, visible, focused, frame } of await listWindows(dw) ?? []) {
-		if (!(which === "focused" ? focused === true && (id === target || app === target) : id === target) || visible !== true || focused === void 0 || !isWindowId(id)) continue;
-		if (pid === void 0 || !Number.isInteger(pid) || pid <= 0) continue;
-		if (frame && frame.width > 0 && frame.height > 0) return {
-			id,
-			pid,
-			bounds: frame,
-			focused
-		};
-	}
-}
-/** Whether nothing about a window changed between two looks. */
-function isSameWindow(one, other) {
-	return other !== void 0 && one.id === other.id && one.pid === other.pid && one.focused === other.focused && one.bounds.x === other.bounds.x && one.bounds.y === other.bounds.y && isSameSize(one.bounds, other.bounds);
-}
-var isSameSize = (one, other) => one.width === other.width && one.height === other.height;
-/**
-* `dw shot <w-ID>`: prints the path of a picture of the window without its shadow, at most 1300 pixels long.
-*
-* What the window was is kept beside it in a .json, which dw click-xy --shot measures on. The pictures are the user's
-* alone, stay while the walkthrough runs and go with it (`clearShots`), so none is taken outside one (issue 262).
-*/
-async function shot(dw, args) {
-	const [id = ""] = args;
-	if (!isWindowId(id) || args.length !== 1) die("usage: dw shot <w-ID>");
-	stopGate(dw);
-	const window = await shownWindow(dw, id);
-	if (!window) die(`${id} is not on screen`);
-	const generation = bridgeWord(dw, "watch.gen");
-	if (generation === "") die(`no walkthrough runs: nobody would take the picture of ${id} away again`);
-	const shots = path.join(dw.paths.home, "shots");
-	let folder = "";
-	if (!works(() => {
-		mkdirSync(shots, {
-			recursive: true,
-			mode: 448
-		});
-		folder = mkdtempSync(`${shots}/`);
-	})) die("cannot make the shot folder");
-	const png = path.join(folder, "window.png");
-	const keep = dw.onExit(() => {
-		works(() => remove(png, `${png}.json`));
-		works(() => rmdirSync(folder));
-		works(() => rmdirSync(shots));
-	});
-	if ((await dw.run("screencapture", [
-		"-x",
-		"-o",
-		"-l",
-		id.slice(2),
-		png
-	], { stdout: "inherit" })).status !== 0 || fileSize(png) === 0) die(`could not capture ${id}`);
-	works(() => chmodSync(png, 384));
-	if (!isSameWindow(window, await shownWindow(dw, id))) die(`${id} changed during capture: take another shot`);
-	let size = pictureSize(png);
-	if (!size) die(`cannot read ${png}`);
-	if (Math.max(size.width, size.height) > LONGEST_SIDE) {
-		const { status } = await dw.run("sips", [
-			"-Z",
-			String(LONGEST_SIDE),
-			png
-		], { stdout: "ignore" });
-		if (status !== 0) die(`cannot scale ${png}`);
-		size = pictureSize(png);
-		if (!size) die("cannot read the resized shot");
-	}
-	const { x, y, width, height } = window.bounds;
-	const kept = {
-		bounds: {
-			height,
-			width,
-			x,
-			y
-		},
-		id: window.id,
-		is_focused: window.focused,
-		pid: window.pid,
-		pixels: [size.width, size.height]
-	};
-	if (!works(() => writeFileSync(`${png}.json`, `${JSON.stringify(kept)}\n`, { mode: 384 }))) die("cannot save the shot dimensions");
-	if (bridgeWord(dw, "watch.gen") !== generation) die("the walkthrough ended meanwhile: no picture is kept");
-	keep();
-	dw.out(`${png}\n`);
-	return 0;
-}
-/**
-* Takes the pictures of dw shot away. False, and said, when one stays: it shows a window of the user's (issue 262).
-*
-* Called at the end of the walkthrough, after its generation is gone, and at the next start when it did not come to its
-* end.
-*/
-function clearShots(dw) {
-	const shots = path.join(dw.paths.home, "shots");
-	works(() => rmSync(shots, {
-		recursive: true,
-		force: true
-	}));
-	if (!isThere(shots)) return true;
-	dw.err(`dw: cannot remove ${shots}, which holds pictures of windows. Unlock the files or restore permission to remove them, then run dw end again\n`);
-	return false;
-}
-/** The pixels of a PNG, out of its header; undefined when the file is none. */
-function pictureSize(file) {
-	const found = readPlain(file);
-	if (found.kind !== "read") return void 0;
-	const { bytes } = found;
-	if (bytes.length < 24 || bytes.toString("latin1", 1, 4) !== "PNG" || bytes.toString("latin1", 12, 16) !== "IHDR") return void 0;
-	const size = {
-		width: bytes.readUInt32BE(16),
-		height: bytes.readUInt32BE(20)
-	};
-	return size.width > 0 && size.height > 0 ? size : void 0;
-}
-/**
-* Finds the point of the screen that a pixel of a shot shows now, wherever the window has moved since.
-*
-* Only while the window has the focus, its process and its size are the same, and the picture is as dw shot left it.
-* Ends the command otherwise. Called by dw click-xy --shot, before and after the look at the element there.
-*/
-async function shotPoint(dw, png, target, pixel) {
-	if (!isFile(png) || !isFile(`${png}.json`)) die("use the PNG from dw shot (keep its .json beside it)");
-	const size = pictureSize(png);
-	if (!size) die(`cannot read ${png}`);
-	const window = await shownWindow(dw, target);
-	if (!window) {
-		yieldToUser(dw);
-		die(`${target} is not on screen`);
-	}
-	const taken = keptShot(readJson(`${png}.json`));
-	if (!(taken !== void 0 && taken.id === window.id && taken.pid === window.pid && window.focused && isSameSize(taken.bounds, window.bounds) && isSameSize(taken.pixels, size) && pixel.x >= 0 && pixel.x < size.width && pixel.y >= 0 && pixel.y < size.height)) {
-		yieldToUser(dw);
-		die(`refused: point outside the shot, or image, focus or window changed. Run dw shot ${target} again`);
-	}
-	const { bounds } = window;
-	return {
-		window,
-		x: Math.floor(bounds.x + pixel.x * bounds.width / size.width),
-		y: Math.floor(bounds.y + pixel.y * bounds.height / size.height)
-	};
-}
-/** What dw shot kept beside a picture; undefined when anything of it is missing. */
-function keptShot(value) {
-	if (typeof value !== "object" || value === null) return void 0;
-	const { id, pid, bounds, pixels } = value;
-	const frame = frameOf(bounds);
-	const [width, height] = Array.isArray(pixels) ? pixels : [];
-	if (typeof id !== "string" || typeof pid !== "number" || !frame) return void 0;
-	if (typeof width !== "number" || typeof height !== "number") return void 0;
-	return {
-		id,
-		pid,
-		bounds: frame,
-		pixels: {
-			width,
-			height
-		}
-	};
-}
 // src/lifecycle/leftovers.ts
 /** What belongs to one walkthrough alone. A start and an end both take it away. */
 var OF_A_WALKTHROUGH = [
@@ -12234,6 +12726,8 @@ var OF_A_WALKTHROUGH = [
 	"go-checks",
 	"go-rules",
 	"bridge/acting",
+	"bridge/annotate",
+	"bridge/annotate-shown",
 	"ask.json",
 	"ask-waiter",
 	"ask-answer.*",
@@ -14444,140 +14938,6 @@ function handOverWords(dw) {
 	const missing = last.missing.length > 0 ? `, missing: ${last.missing.join(", ")}` : "";
 	return `${last.files} file(s) to ${to} at ${dayOf(last.at)} ${hourMinute(last.at)} (${last.why}), ${last.state}${missing}`;
 }
-// src/narration/say.ts
-var NEAR_USAGE = "usage: dw say --near X,Y,W,H \"<one short sentence>\" (screen points, positive width and height)";
-/** What the bar shows of a line; a Caption has to fit whole. */
-var LINE_CHARACTERS = 70;
-/** How often `dw say --near` looks for its Caption, 50 ms apart: 1.5 s, and 1 s more while the HUD writes its text out. */
-var CAPTION_LOOKS = 30;
-var WRITING_LOOKS = 20;
-/** Words that count something: a line that begins with one has lost its number. */
-var COUNTERS = [
-	"行目",
-	"列目",
-	"番目",
-	"件目",
-	"個目",
-	"回目",
-	"枚目",
-	"段目",
-	"つ目",
-	"ページ目",
-	"文字目"
-];
-/** A particle and then a word: a line that begins so has lost the word before it. */
-var LOOSE_PARTICLE = /^[にへとでのがはも][\u{4E00}-\u{9FFF}\u{30A1}-\u{30FA}A-Za-z0-9\u{FF10}-\u{FF19}\u{FF21}-\u{FF3A}\u{FF41}-\u{FF5A}「『（("“]/u;
-/**
-* What is missing in a line that is no sentence the owner can read; undefined when the line may be shown (issue 127).
-*
-* Called by dw say and dw step on the words as they were given, before any file is written.
-*/
-function missingValue(line) {
-	const bare = withoutBlanks(line);
-	if (bare.includes("「」")) return "empty 「」";
-	if (bare.includes("『』")) return "empty 『』";
-	const start = line.replace(/^[ \t\n　]+/, "");
-	const counter = COUNTERS.find((word) => start.startsWith(word));
-	if (counter) return `starts with ${counter}`;
-	if (start.startsWith("を")) return "starts with を";
-	if (!start.startsWith("は行") && LOOSE_PARTICLE.test(start)) return "starts with a particle";
-}
-/** A text without its blanks, the full-width one included. */
-function withoutBlanks(text) {
-	return text.replace(/[ \t\n\v\f\r　]/g, "");
-}
-/** What dw say and dw step answer to a line with a value missing. */
-function valueMissing(detail) {
-	return `dw: the line was not shown: a value is missing (${detail}). Say it again with the value in it\n`;
-}
-/**
-* `dw say [--near X,Y,W,H] "<what and why>"`: the line on the Status bar, and with `--near` a Caption beside its target.
-*
-* A line takes no keyboard: Stop ends it, a user who types does not. Called by the agent before each action, and by
-* dw step for the section's line. Ends with 3 when the HUD could not be built.
-*/
-async function say(dw, args, options = {}) {
-	stopGate(dw);
-	let words = args;
-	let anchor;
-	if (args[0] === "--near" && !options.forSection) {
-		anchor = {
-			text: args[1] ?? "",
-			rect: rectangle(args)
-		};
-		words = args.slice(2);
-		const line = words.join(" ");
-		if (withoutBlanks(line) === "" || /[\n\r]/.test(line)) die(NEAR_USAGE);
-	}
-	const sentence = words.join(" ");
-	const detail = missingValue(sentence);
-	if (detail) {
-		dw.err(valueMissing(detail));
-		return 1;
-	}
-	const length = [...sentence].length;
-	if (length > LINE_CHARACTERS) {
-		if (anchor) die("dw say --near: shorten the Caption to at most 70 characters");
-		dw.err(`dw say: this line has ${length} characters and the bar shows about 70. The user can open the whole line.\n`);
-	}
-	if (!await ensureHud(dw)) return 3;
-	markNarration(dw);
-	const section = readBody(path.join(dw.paths.home, "step"));
-	const text = `${section === "" ? "" : `【${section}】 `}${sentence}`;
-	if (!writeStatus(dw, "narration", text)) return 1;
-	const log = path.join(dw.paths.home, "narration.log");
-	writes(log, dw.err, () => appendFileSync(log, `${clockTime(dw.now())} ${text}\n`));
-	if (!options.forSection) journal(dw, `▶ ${sentence}`);
-	if (anchor) await showCaption(dw, anchor, sentence);
-	else works(() => remove(path.join(dw.paths.bridge, "caption.json")));
-	return 0;
-}
-/** Whether the HUD writes a Caption out one character at a time: `text.stream` in settings.json, off when it is absent. */
-function writesTextOut(dw) {
-	const settings = readJson(path.join(dw.paths.home, "settings.json"));
-	return typeof settings === "object" && settings !== null && "text.stream" in settings && settings["text.stream"] === 1;
-}
-function rectangle(args) {
-	const [, place = ""] = args;
-	const number = String.raw`-?[0-9]+(?:\.[0-9]+)?`;
-	const rect = place.split(",").map(Number);
-	const [, , width = 0, height = 0] = rect;
-	if (args.length < 3 || !new RegExp(`^${number}(?:,${number}){3}$`).test(place) || width <= 0 || height <= 0) die(NEAR_USAGE);
-	return rect;
-}
-/**
-* Hands one whole Caption to the HUD and waits until this very one is shown, before dw say lets the caller click.
-*
-* A stale acknowledgment, even for the same text, never lets it through. The HUD looks every quarter second, and with the
-* setting 文を1文字ずつ表示 it takes up to a second more to write the sentence out.
-*/
-async function showCaption(dw, anchor, text) {
-	const file = path.join(dw.paths.bridge, "caption.json");
-	const id = `${process.pid}-${randomInt(32768)}-${dw.now()}`;
-	const part = `${file}.${id}`;
-	const request = {
-		id,
-		demonstration: dw.call.demonstration,
-		anchor: anchor.rect,
-		text
-	};
-	if (!works(() => {
-		writeFileSync(part, `${JSON.stringify(request)}\n`);
-		renameSync(part, file);
-	})) {
-		works(() => remove(part));
-		die("could not write the Caption");
-	}
-	const looks = CAPTION_LOOKS + (writesTextOut(dw) ? WRITING_LOOKS : 0);
-	for (let look = 0; look < looks; look++) {
-		yieldToUser(dw);
-		if (bridgeWord(dw, "caption-shown") === id) return;
-		await dw.sleep(50);
-	}
-	const now = readJson(file);
-	if (typeof now === "object" && now !== null && "id" in now && now.id === id) works(() => remove(file));
-	die("the HUD could not show the Caption. Check X,Y,W,H in screen points and leave room beside the target");
-}
 // src/narration/step.ts
 /**
 * `dw step "<section>" [--flow "<flow>"]`: a new section, the prefix of the Status bar's lines and a heading in the
@@ -14611,6 +14971,7 @@ async function step(dw, args) {
 	}
 	try {
 		stopGate(dw);
+		clearAnnotations(dw);
 		return await writeSection(dw, section);
 	} finally {
 		notes.release();
@@ -15343,6 +15704,10 @@ var COMMANDS = {
 	ad: {
 		run: ad,
 		demonstration: adDemonstration
+	},
+	annotate: {
+		run: annotate,
+		demonstration: (dw, [option]) => option !== "--clear" && isFile(path.join(dw.paths.bridge, "demonstration")) ? "acts" : "none"
 	},
 	build: { run: build },
 	clear: {

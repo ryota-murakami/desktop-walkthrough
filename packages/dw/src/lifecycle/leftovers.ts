@@ -22,6 +22,9 @@ export const OF_A_WALKTHROUGH = [
   'go-rules',
   // The Prompt card, its waiter and its answer
   'bridge/acting',
+  // The Annotations asked for, and how far each request is (issue 319)
+  'bridge/annotate',
+  'bridge/annotate-shown',
   'ask.json',
   'ask-waiter',
   'ask-answer.*',

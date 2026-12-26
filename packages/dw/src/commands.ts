@@ -1,6 +1,7 @@
 import path from 'node:path'
 
 import { act } from './act/command.ts'
+import { annotate } from './annotate/command.ts'
 import { ask, waitUser } from './ask/command.ts'
 import { debug, debugAccess, debugDemonstration } from './debug/command.ts'
 import { pause } from './debug/pause.ts'
@@ -58,6 +59,12 @@ export const COMMANDS = {
   // It ends the demonstration before itself, once it has looked that the screen can come
   act: { run: act },
   ad: { run: ad, demonstration: adDemonstration },
+  // It takes no focus, so it needs no approval. Inside a demonstration it belongs to it, as a Diff page does
+  annotate: {
+    run: annotate,
+    demonstration: (dw, [option]) =>
+      option !== '--clear' && isFile(path.join(dw.paths.bridge, 'demonstration')) ? 'acts' : 'none',
+  },
   build: { run: build },
   clear: { run: clear, access: endsWalkthrough, demonstration: clearNeeds },
   // A wait for the user hands the Mac back
