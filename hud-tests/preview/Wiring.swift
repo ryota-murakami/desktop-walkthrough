@@ -129,7 +129,7 @@ final class PreviewCheck {
         isPinnedByADrag()
         opensNoSecondCopy()
         followsAgainWhenUnpinned()
-        // A drag of a preview's border (Resizing.swift: W76 to W80)
+        // A drag of a preview's border (Resizing.swift: W76 to W81)
         resizing()
         hasEvenHeaderButtons()
         opensOnTheEdgesOfAFile()

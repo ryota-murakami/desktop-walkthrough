@@ -960,6 +960,7 @@ extension PreviewCheck {
                     counted[name, default: 0] += 1
                 }
             }
+            let edges = views(EdgeResizeHandle.self, in: previews.panels.first?.panel.contentView).map(\.edges.rawValue).sorted()
             startOver()
             // Assert: the handles were there to ask (eight edges and a grip on a panel, two grips on a code preview; two edges, a
             // corner and a grip on the bar)
@@ -967,6 +968,7 @@ extension PreviewCheck {
             for (name, count) in least {
                 expect.isTrue((counted[name] ?? 0) >= count, found: "\(counted[name] ?? 0) handles read on \(name)", expected: "\(count) or more")
             }
+            expect.equal(edges, [1, 2, 4, 5, 6, 8, 9, 10], "the edges of the code preview's handles: left 1, right 2, bottom 4, top 8, a corner their sum")
         }
     }
 
