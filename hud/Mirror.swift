@@ -93,7 +93,8 @@ final class EdgeResizeHandle: HoverCursorView {
         return yields(at: convert(point, to: superview)) ? .arrow : resizeCursor
     }
     override func mouseDown(with event: NSEvent) {
-        start = NSEvent.mouseLocation
+        // Where the press was made: the pointer has gone on when a busy HUD hears of it, and that way counts too
+        start = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         startFrame = window?.frame ?? .zero
     }
     override func mouseDragged(with event: NSEvent) {
@@ -122,7 +123,8 @@ final class EdgeResizeHandle: HoverCursorView {
 }
 
 /// Pin resize handles to the borders of a floating panel's root view (6pt sides, 14pt corners).
-/// Call it after the content was added, so the handles sit above it. Used by the mirror and the explainer.
+/// Call it after the content was added, so the handles sit above it. Used by the mirror, the explainer
+/// and the code previews.
 ///
 /// @param sibling - A subview the handles go under (the first button of the header): a corner
 ///   handle that lay over the close button turned a click near the corner into a resize.

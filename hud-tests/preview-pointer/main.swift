@@ -9,7 +9,7 @@
 //      Enforces S3 guards (scratch marker, no live scratch HUD, no live walkthrough HUD, quiet
 //      settings, no running StatusHUD), verifies screen (N0) and Accessibility permission (N4),
 //      starts the inert backdrop child, starts the real HUD with no mocked pointer, clock, button or clipboard
-//      seams, runs P1 to P4, P15 and P20 to P22, and restores the clipboard, pointer position and screen before exiting.
+//      seams, runs P1 to P4, P15 and P20 to P23, and restores the clipboard, pointer position and screen before exiting.
 import AppKit
 import ApplicationServices
 @testable import StatusHUD

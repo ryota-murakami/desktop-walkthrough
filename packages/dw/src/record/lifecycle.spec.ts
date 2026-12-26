@@ -268,7 +268,8 @@ echo '{"ok":true,"data":{}}'`,
 // Value: protects=issue 172: a dw explain --clear that waits up to 2 s for the Bridge before it begins changes nothing when
 //   another walkthrough takes the panel in that time
 //   fails_when=the panel is first read once that wait is over: the clear empties the other one's panel and Record
-//   seam=a go-rules file whose Bridge never answers, and the other start's watch.gen after 0.5 s
+//   seam=a go-rules file whose Bridge never answers, and the other start's watch.gen once dw took that file, which it does
+//   after its first look at the panel and before the wait
 test('a dw explain --clear that waited for the Bridge while another walkthrough took the panel removes nothing', async () => {
   // Arrange
   const scratch = makePageScratch()
@@ -277,9 +278,11 @@ test('a dw explain --clear that waited for the Bridge while another walkthrough 
   showThreePages(scratch)
   scratch.write('explain/.walkthrough', 'generation-1\n')
   scratch.write('go-rules', `generation-1 ${SESSION}\n`)
-  setTimeout(() => scratch.write('bridge/watch.gen', 'gen-new\n'), 500)
   // Act
-  const { status, output } = await scratch.dw('explain', '--clear')
+  const clearing = scratch.dw('explain', '--clear')
+  await eventually(() => scratch.read('go-rules') === undefined, 20_000)
+  scratch.write('bridge/watch.gen', 'gen-new\n')
+  const { status, output } = await clearing
   // Assert
   expect([status, output]).toEqual([1, `dw: explain --clear: nothing was removed: ${TAKEN_OVER}\n`])
   expect(listedPages(scratch)).toHaveLength(3)
