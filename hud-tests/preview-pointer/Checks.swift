@@ -861,9 +861,12 @@ final class PointerPreviewCheck {
             let after = panel.panel.frame
             let isPinned = panel.isPinned
             capture(panel, "p23-after")
-            // Act: the pointer leaves the preview, then rests on the middle of its right edge
+            // Act: the pointer leaves the preview, goes round it and rests on the middle of its right edge. Straight from the
+            // backdrop it crosses the page, and an edge reached from the page can keep the arrow (issue 329)
             let edge = views(EdgeResizeHandle.self, in: panel.panel.contentView).first(where: { $0.edges == [.right] })
-            pointer.move(to: neutralBackdropPoint(), steps: 6, stepDelay: 0.01)
+            for outside in [NSPoint(x: after.maxX + 40, y: after.minY - 40), NSPoint(x: after.maxX + 40, y: after.midY)] {
+                pointer.move(to: outside, steps: 6, stepDelay: 0.01)
+            }
             spin(0.2)
             pointer.move(to: NSPoint(x: after.maxX - 3, y: after.midY), steps: 8, stepDelay: 0.015)
             spin(0.4)
