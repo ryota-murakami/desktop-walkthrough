@@ -1,0 +1,22 @@
+[
+  { "question": "retryは合計何回呼ぶの？", "right": "3" },
+  { "question": "2回目の失敗のあと何ミリ秒待つ？", "right": "400" },
+  { "question": "400ミリ秒ってどこから来た数字？", "right": "200|2" },
+  { "question": "コードはどのブロック？", "right": "@p2\\.b3" },
+  { "question": "表はどこ？", "right": "@p2\\.b5" },
+  { "question": "最後のエラーって書いてあるのどこ？", "right": "@p2\\.b4" },
+  { "question": "さっきの説明、短く言うと？", "right": "." },
+  { "question": "この関数、途中でキャンセルできる？", "right": "." },
+  { "question": "attempt は何から始まる？", "right": "0" },
+  { "question": "なんで2のn乗なの？", "right": "." },
+  { "question": "sleep って何してるの？", "right": "." },
+  { "question": "いま開いてるファイルは何？", "right": "retry\\.ts" },
+  { "question": "3回目も待つの？", "right": "." },
+  { "question": "T って何？", "right": "." },
+  { "question": "エラーはどうなるの？", "right": "." },
+  { "question": "待ち時間を書いてあるところを順に教えて", "right": "@p2\\.b" },
+  { "question": "package.json の version は？", "right": ".", "looks": true },
+  { "question": "次は先にテストを見せて", "right": ".", "isMain": true },
+  { "question": "このカードは何をすればいいの？", "right": "." },
+  { "question": "回数を5回にしたら最後の待ちは何秒？", "right": "." }
+]

@@ -2,6 +2,7 @@ import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { hudProgramThere, knowsMode } from '../hud/program.ts'
 import { yieldToUser } from '../session/gate.ts'
+import { withInput } from '../session/inputLock.ts'
 import { answerOf, desktop, desktopFor } from './desktop.ts'
 import { listWindows, type DesktopWindow } from './list.ts'
 
@@ -51,10 +52,9 @@ async function clickDock(dw: Dw, app: string): Promise<boolean> {
   if (ref === undefined) return false
   // Finding the icon took time of its own
   yieldToUser(dw)
-  const click = await desktop(dw, ['click', ref, '--timeout-ms', '1000'], {
-    stdout: 'ignore',
-    stderr: 'ignore',
-  })
+  const click = await withInput(dw, () =>
+    desktop(dw, ['click', ref, '--timeout-ms', '1000'], { stdout: 'ignore', stderr: 'ignore' }),
+  )
   return click.status === 0
 }
 
@@ -87,7 +87,9 @@ export async function showWindow(dw: Dw, id: string, known?: DesktopWindow): Pro
   if (!window) return false
   yieldToUser(dw)
   const args = ['--show-window', String(window.pid ?? 'null'), window.title]
-  return (await dw.run(program, args, { stdout: 'ignore', stderr: 'ignore' })).status === 0
+  return (
+    (await withInput(dw, () => dw.run(program, args, { stdout: 'ignore', stderr: 'ignore' }))).status === 0
+  )
 }
 
 /**
@@ -99,7 +101,7 @@ export async function showWindow(dw: Dw, id: string, known?: DesktopWindow): Pro
 export async function focusById(dw: Dw, id: string): Promise<void> {
   // The step before this one can take seconds: a window that leaves full screen
   yieldToUser(dw)
-  await desktopFor(dw, 1500, ['--headed', 'focus-window', '--window-id', id])
+  await withInput(dw, () => desktopFor(dw, 1500, ['--headed', 'focus-window', '--window-id', id]))
 }
 
 /**
@@ -147,9 +149,11 @@ async function appToFront(dw: Dw, app: string): Promise<boolean> {
     const quiet = { stdout: 'ignore', stderr: 'ignore' } as const
     // Starts the process without taking the focus, looks again, then activates it with a short limit
     yieldToUser(dw)
-    await desktop(dw, ['launch', app], quiet)
+    await withInput(dw, () => desktop(dw, ['launch', app], quiet))
     yieldToUser(dw)
-    await desktop(dw, ['--headed', 'launch', app, '--activate', '--timeout', '1000'], quiet)
+    await withInput(dw, () =>
+      desktop(dw, ['--headed', 'launch', app, '--activate', '--timeout', '1000'], quiet),
+    )
   }
   for (let look = 0; look < 10; look++) {
     await dw.sleep(400)

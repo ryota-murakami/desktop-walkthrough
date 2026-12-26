@@ -19,13 +19,34 @@ let mirrorInputHeightPath = "\(stateDir)/mirror-input-height"
 /// asks its box for those keys and leaves every other key to `NSTextView`. Created and owned by {@link InputBox}.
 final class InputTextView: NSTextView {
     /// The box that decides about the keys.
-    weak var box: InputBox?
+    weak var box: (any InputTextOwner)?
     /// What an empty box says.
     var placeholder = ""
     /// The key now handled, nil between two keys.
     private var keyEvent: NSEvent?
     /// True while the key now handled went down with a composition open.
     private var composingAtKeyDown = false
+
+    /// Plain text and nothing that changes it on its own: no quotes, dashes, corrections or predictions. The same for the
+    /// Input box and the Question field.
+    static func makePlain(_ textView: InputTextView) {
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = true
+        textView.usesFontPanel = false
+        textView.usesFindBar = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticTextCompletionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.smartInsertDeleteEnabled = false
+        textView.inlinePredictionType = .no
+    }
 
     /// A click puts the caret where it lands, also while another app is in front and the Mirror is not key.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -57,14 +78,18 @@ final class InputTextView: NSTextView {
 
     /// A click in the box ends the wait for the second Esc.
     override func mouseDown(with event: NSEvent) {
-        box?.beginInput()
+        box?.beginInput(isEscape: false)
         super.mouseDown(with: event)
     }
 
     /// A key equivalent (Command-A, Command-C) is a key too: it ends the wait for the second Esc. Such a key
     /// goes to the menu and never comes through {@link keyDown}, so Esc, Command-A, Esc cleared the Draft.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self { box?.beginInput(isEscape: event.keyCode == UInt16(kVK_Escape)) }
+        guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        box?.beginInput(isEscape: event.keyCode == UInt16(kVK_Escape))
+        // Command+Return asks beside the work. A Return that confirms a conversion is the input method's
+        if event.type == .keyDown, [UInt16(kVK_Return), UInt16(kVK_ANSI_KeypadEnter)].contains(event.keyCode), !event.isARepeat, !hasMarkedText(),
+           event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, box?.sendAside() == true { return true }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -79,7 +104,7 @@ final class InputTextView: NSTextView {
 
     /// Keep the usual text editing path for a paste or drop. All paths form one step of undo.
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard let box, type == .fileURL || InputAttachments.pictureTypes.contains(type) else {
+        guard let box, box.takesAttachments, type == .fileURL || InputAttachments.pictureTypes.contains(type) else {
             return super.readSelection(from: board, type: type)
         }
         do {
@@ -244,7 +269,7 @@ final class InputSurface: HoverCursorView {
     /// into a line that left the box.
     override func mouseDown(with event: NSEvent) {
         guard let textView, isOverText(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
-        textView.box?.beginInput()
+        textView.box?.beginInput(isEscape: false)
         window?.makeFirstResponder(textView)
         let visible = textView.visibleRect
         let point = textView.convert(event.locationInWindow, from: nil)
@@ -404,7 +429,7 @@ final class HeightGrip: HoverCursorView {
 ///
 /// Created by {@link HUD} as `inputBox`; {@link HUD.buildMirror} wires its closures and calls {@link build}.
 /// The HUD tells it when the Mirror's key state, height, zoom or the display options change.
-final class InputBox: NSView, NSTextViewDelegate {
+final class InputBox: NSView, NSTextViewDelegate, InputTextOwner {
     let textView: InputTextView
     let scrollView = NSScrollView()
     let surface = InputSurface()
@@ -425,7 +450,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     var onSend: (String) -> Bool = { _ in false }
     /// Stop the running turn (`HUD.requestStop`).
     var onInterrupt: () -> Void = {}
-    var focusAnswers: () -> Bool = { false }
+    var onFocusAnswers: () -> Bool = { false }
+    /// Hand a text to a copy of the conversation (`HUD.askAside`); false when it could not be written.
+    var onAskAside: (String) -> Bool = { _ in false }
     /// Only the latest Shift+Tab may transfer focus when WebKit answers.
     var pendingAnswerFocus: UUID?
     /// Give the keyboard back to the app the user came from (`HUD.returnMirrorFocus`).
@@ -528,22 +555,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         textView.delegate = self
         textView.placeholder = "エージェントへのメッセージ"
         // Pictures and files go in as paths. All edits stay plain text.
-        textView.isRichText = false
-        textView.importsGraphics = false
-        textView.allowsUndo = true
-        textView.usesFontPanel = false
-        textView.usesFindBar = false
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.isAutomaticSpellingCorrectionEnabled = false
-        textView.isAutomaticLinkDetectionEnabled = false
-        textView.isAutomaticDataDetectionEnabled = false
-        textView.isAutomaticTextCompletionEnabled = false
-        textView.isContinuousSpellCheckingEnabled = false
-        textView.isGrammarCheckingEnabled = false
-        textView.smartInsertDeleteEnabled = false
-        textView.inlinePredictionType = .no
+        InputTextView.makePlain(textView)
         textView.drawsBackground = false
         textView.textColor = .textColor
         textView.insertionPointColor = accent
@@ -570,7 +582,7 @@ final class InputBox: NSView, NSTextViewDelegate {
 
         hintLabel.lineBreakMode = .byTruncatingTail
         hintLabel.maximumNumberOfLines = 1
-        hintLabel.toolTip = "⏎ 送信 · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
+        hintLabel.toolTip = "⏎ 送信 · ⌘⏎ すぐ質問 · ⇧⏎ / ⌥⏎ / \\⏎ 改行 · Esc 2 回で消去 · 空のとき ↑↓ で履歴"
         // The text view carries the hint as its help: VoiceOver does not meet the row a second time
         hintLabel.setAccessibilityElement(false)
         hintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -706,6 +718,21 @@ final class InputBox: NSView, NSTextViewDelegate {
         guard !isEscape, rule.awaitsSecondEsc(now: clock()) else { return }
         rule.endEscWait()
         refresh()
+    }
+
+    func focusAnswers() -> Bool { onFocusAnswers() }
+    var takesAttachments: Bool { true }
+
+    /// Command+Return: the text goes to a copy of the conversation, and the Demonstration, if one is on, has ended with the
+    /// click into this box already.
+    func sendAside() -> Bool {
+        let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, onAskAside(text) else { return !text.isEmpty }
+        InputAttachments.sent(text)
+        finishSend(text, now: clock())
+        syncAfterEdit()
+        onRelease()
+        return true
     }
 
     /// The send button: it sends the trimmed text, also one that ends in a backslash.
@@ -904,9 +931,9 @@ final class InputBox: NSView, NSTextViewDelegate {
     private func show(_ hint: InputHint) {
         let font = hintLabel.font ?? NSFont.systemFont(ofSize: 12)
         let room = hintLabel.frame.width
-        let needed = ceil((hint.text as NSString).size(withAttributes: [.font: font]).width) + 4
+        func fits(_ words: String) -> Bool { ceil((words as NSString).size(withAttributes: [.font: font]).width) + 4 <= room }
         // Before the first layout the row has no width yet: the long words stand until it has
-        let words = room > 0 && needed > room ? hint.shortText : hint.text
+        let words = room <= 0 || fits(hint.longText) ? hint.longText : fits(hint.text) ? hint.text : hint.shortText
         if hintLabel.stringValue != words { hintLabel.stringValue = words }
         let colour: NSColor
         switch hint {
@@ -917,7 +944,7 @@ final class InputBox: NSView, NSTextViewDelegate {
         hintLabel.textColor = colour
         guard hint != shownHint else { return }
         shownHint = hint
-        textView.setAccessibilityHelp(hint.text)
+        textView.setAccessibilityHelp(hint.longText)
         if let words = hint.announcement { announce(words) }
     }
 

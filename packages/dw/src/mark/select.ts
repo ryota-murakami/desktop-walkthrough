@@ -3,6 +3,7 @@ import { die, Exit } from '../exit.ts'
 import { keycast } from '../narration/status.ts'
 import { objectOf } from '../os/json.ts'
 import { yieldToUser } from '../session/gate.ts'
+import { withInput } from '../session/inputLock.ts'
 import { answerOf, desktop } from '../windows/desktop.ts'
 import { requireFocus } from '../windows/focus.ts'
 import { areasWith, editorState, selectedLines, selectionsBrief, type EditorWindow } from './editor.ts'
@@ -62,10 +63,12 @@ async function selectNextLine(
     await requireFocus(dw, ['--in', window])
     yieldToUser(dw)
     keycast(dw, 'shift+down')
-    const { stdout } = await desktop(dw, ['press', 'shift+down', '--window-id', window], {
-      stderr: 'ignore',
-      finishes: true,
-    })
+    const args = ['press', 'shift+down', '--window-id', window]
+    const { stdout } = await withInput(
+      dw,
+      () => desktop(dw, args, { stderr: 'ignore', finishes: true }),
+      () => requireFocus(dw, ['--in', window]),
+    )
     const answer = answerOf(stdout)
     if (answer?.['ok'] === true) return
     // agent-desktop may give up on a key that is already on its way: the selection is read once the IDE had time for it

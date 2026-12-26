@@ -222,6 +222,18 @@ _On screen_: 回答欄
 **Whole line**:
 The complete text of a Status bar line the user opens when its sentence did not fit.
 
+**Side question**:
+A question the user asks beside the work. A copy of the conversation answers it at once, while the main conversation goes on: it ends no Demonstration and never stands in the inbox.
+_On screen_: すぐ質問
+_Avoid_: fork question, quick question
+
+**Side answer**:
+What the copy says to a Side question, drawn as Annotations beside what it is about. The last five stand folded in the Mirror, and the main conversation is told question and answer.
+_Avoid_: Answer (that is the main conversation's)
+
+**Question field**:
+The small field at the pointer that takes a Side question. `右⇧右⌘` opens and closes it.
+
 **Input box**:
 The place in the Mirror where the user writes a Prompt: a text view of the HUD's own at the Mirror's foot, under the conversation, with a row that names its keys and a send button.
 _On screen_: 入力欄

@@ -121,7 +121,7 @@ extension HUD {
     private func enterNextLook() -> EnterNextTracker.Look {
         let allowed = EnterNextRule.isAllowed(optionOn: settings.isOn("ask.enterNext"), hudHidden: hudHidden, stopped: isStopOn(),
                                               performing: lastActivity == .performing,
-                                              hudHasKeyboard: inputBox.surface.hasKeyboard || isRecordingShortcut)
+                                              hudHasKeyboard: inputBox.surface.hasKeyboard || side.field.isOpen || isRecordingShortcut)
         return EnterNextTracker.Look(card: askIsReadingCard && !askID.isEmpty ? askID : nil,
                                      isReady: allowed && askInSight && askOK.isEnabled && !askIgnoresPress()
                                          && enterNext.buttonsSeen == enterNext.buttonCount(),

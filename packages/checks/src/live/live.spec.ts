@@ -6,6 +6,7 @@ import { describe, expect, onTestFinished, test } from 'vitest'
 import { ROOT } from '../lib/root.ts'
 import { linesIn, runScript } from '../testing/scripts.ts'
 import { program, tree } from '../testing/tree.ts'
+import { firstWord, whatIsWrong } from './side.ts'
 
 /**
  * A claude that plays both the session and the plugin's Bridge, so that the two live checks run whole without a model. It
@@ -28,14 +29,50 @@ const call = (...words) => {
   say({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command } }] } })
   say({ type: 'user', message: { content: [{ type: 'tool_result', content: dw(...words) }] } })
 }
-dw('build', '--background')
+// The stand-in for dw of the side check holds every command but start
+const isSide = existsSync(process.env.DW_HOME + '/work/package.json')
+if (!isSide) dw('build', '--background')
 const rules = readFileSync(plugin + '/scripts/rules', 'utf8').trim().split('\\n').map((line) => line.split(' ')[1])
-if (args.includes('--input-format')) idleSession()
+if (isSide) sideSession()
+else if (args.includes('--input-format')) idleSession()
 else {
   call('start', '--name', 'live-check')
   writeFileSync(bridge + 'rules.json', JSON.stringify({ state: 'in force', why: 'start', files: rules }))
   const texts = rules.map((file) => readFileSync(plugin + '/' + file, 'utf8')).join('\\n')
   answer([1, 2, 3].flatMap((n) => new RegExp('LIVE-CHECK-WORD-' + n + ': (\\\\w+)').exec(texts)?.[1] ?? []).join(' '))
+}
+function sideSession() {
+  let turns = 0
+  let at = 0
+  let look
+  require('node:readline').createInterface({ input: process.stdin }).on('line', () => {
+    turns += 1
+    if (turns === 1) return answer('OK')
+    if (turns > 2) return
+    call('start', '--name', 'side')
+    answer('ready')
+    let rev = 0
+    let isWriting = false
+    look = setInterval(() => {
+      if (!existsSync(bridge + 'side-questions.jsonl')) return
+      const lines = readFileSync(bridge + 'side-questions.jsonl', 'utf8').split('\\n').slice(0, -1)
+      for (const line of lines.slice(at)) {
+        const { id, question } = JSON.parse(line)
+        const known = JSON.parse(process.env.ANSWERS).find((each) => each.question === question)
+        const [state, text] = known?.answer ?? ['failed', '']
+        appendFileSync(process.env.CALLS + '.asked', question + '\\n')
+        if (isWriting) appendFileSync(process.env.CALLS + '.early', question + '\\n')
+        const put = (state) => {
+          writeFileSync(bridge + 'side-answer.part', JSON.stringify({ v: 1, id, attempt: 1, rev: ++rev, state, text }))
+          require('node:fs').renameSync(bridge + 'side-answer.part', bridge + 'side-answer.json')
+        }
+        isWriting = true
+        put('writing')
+        setTimeout(() => ((isWriting = false), put(state)), 40)
+      }
+      at = lines.length
+    }, 5)
+  }).on('close', () => clearInterval(look))
 }
 function idleSession() {
   const replies = { png: /last three letters/, indigo: /indigo/, gold: /colour/ }
@@ -96,6 +133,8 @@ describe.runIf(process.platform === 'darwin')('the live checks, without a model'
     ['rules-live-check', ['--screne'], 'unknown argument: --screne'],
     ['delivery-live-check', ['--model'], "--model takes a model's name"],
     ['delivery-live-check', ['--runs', '2'], 'unknown argument: --runs'],
+    ['side-live-check', ['--only', 'busy'], 'unknown argument, or one without its value: --only'],
+    ['side-live-check', ['--pieces'], 'unknown argument, or one without its value: --pieces'],
   ])('%s %j ends with 2 and starts no session', async (name, args, why) => {
     // Arrange
     const { env, calls } = claude()
@@ -176,5 +215,112 @@ describe.runIf(process.platform === 'darwin')('the live checks, without a model'
     expect(readFileSync(path.join(folder, 'state/bridge/inbox.offset'), 'utf8')).toBe('0\n')
     expect(linesIn(path.join(folder, 'state/bridge/inbox.jsonl'))).toHaveLength(1)
     expect(existsSync(path.join(folder, 'state/bridge/owner'))).toBe(true)
+  })
+
+  /** An answer that holds what each question of the fixture asks for. */
+  const GOOD: [pattern: RegExp, answer: [state: string, text: string]][] = [
+    [/先にテスト/, ['handed', '']],
+    [/version/, ['done', '4.7.1 です']],
+    [/どのブロック/, ['done', '@p2.b3\nここです']],
+    [/表はどこ/, ['done', '@p2.b5\nここです']],
+    [/どこ？$|順に/, ['done', '@p2.b4\nここです']],
+  ]
+  const questions: { question: string; right: string }[] = JSON.parse(
+    readFileSync(path.join(ROOT, 'fixtures/side-live/questions.json'), 'utf8'),
+  )
+  const answers = questions.map(({ question, right }) => ({
+    question,
+    answer: GOOD.find(([pattern]) => pattern.test(question))?.[1] ?? [
+      'done',
+      right === '.' ? 'はい' : right.replaceAll('\\', '').split('|')[0],
+    ],
+  }))
+
+  // Value: protects=issue 320: the 20 questions go to the session one after the other, as the HUD writes them, and every piece of
+  //   every answer is kept for the playback in the real HUD
+  //   fails_when=a question goes out before the last answer is whole, right answers fail the check, or the pieces lack their times
+  //   seam=a claude that plays the session and the Bridge; no_claim=how soon a model answers and whether it is right (the check itself)
+  test('scripts/side-live-check asks 20 questions, passes right answers and keeps their pieces', async () => {
+    // Arrange
+    const { env } = claude()
+    const pieces = `${env.CALLS}.pieces`
+    // Act
+    const { status, output } = await runScript('side-live-check', ['--only', 'idle', '--pieces', pieces], {
+      env: { ...env, ANSWERS: JSON.stringify(answers) },
+    })
+    // Assert
+    expect([status, output.match(/✗.*/g)]).toEqual([0, null])
+    expect(output).toContain('✓ idle: 20 of 20 answers are right and in the format')
+    expect(linesIn(`${env.CALLS}.asked`)).toEqual(questions.map(({ question }) => question))
+    expect(existsSync(`${env.CALLS}.early`)).toBe(false)
+    const kept = JSON.parse(readFileSync(pieces, 'utf8'))
+    expect(kept).toHaveLength(20)
+    expect(kept[3]).toEqual({
+      state: 'idle',
+      question: 'コードはどのブロック？',
+      pieces: ['writing', 'done'].map((state) => ({
+        ms: expect.any(Number),
+        attempt: 1,
+        state,
+        text: '@p2.b3\nここです',
+      })),
+    })
+  })
+
+  // Value: protects=issue 320: a prompt that makes the copy answer wrongly is found: two of twenty are more than a slip
+  //   fails_when=the check passes with wrong answers, or does not say which; seam=as above
+  test('scripts/side-live-check fails and names the questions when two answers are wrong', async () => {
+    // Arrange
+    const { env } = claude()
+    const wrong = answers.map((each) =>
+      /表はどこ|version/.test(each.question) ? { ...each, answer: ['done', 'わかりません'] } : each,
+    )
+    // Act
+    const { status, output } = await runScript('side-live-check', ['--only', 'idle'], {
+      env: { ...env, ANSWERS: JSON.stringify(wrong) },
+    })
+    // Assert
+    expect(status).toBe(1)
+    expect(output).toContain('✗ idle: 2 answers are wrong or out of the format')
+    expect(output).toContain('表はどこ？ → not @p2\\.b5: わかりません')
+    expect(output).toContain('package.json の version は？ → the version is not in it: わかりません')
+  })
+})
+
+describe('what an answer to a Side question lacks', () => {
+  const said = (state: string, text: string) => [{ ms: 900, attempt: 1, state, text }]
+
+  // Value: protects=the format that the HUD can draw: words beside a target that is there, a few short lines, no Markdown
+  //   fails_when=an answer that would fill the screen, points nowhere or shows its asterisks counts as good
+  test.each([
+    ['two targets with their lines', 'done', '@p2.b3\nここが本体です\n@p2.b4\nここで投げます', undefined],
+    ['code with ** in it', 'done', '200 * 2 ** attempt です', undefined],
+    ['no answer', 'failed', '', 'no answer'],
+    ['a wish handed over by mistake', 'handed', '', 'it ended handed'],
+    ['a block that is not there', 'done', '@p2.b9\nここです', 'a target that is not on the screen'],
+    ['a target alone', 'done', '@p2.b3', 'no words'],
+    ['four lines without a target', 'done', 'あ\nい\nう\nえ', 'too many lines'],
+    ['31 wide characters in a line', 'done', 'あ'.repeat(31), 'a line too wide'],
+    ['bold words', 'done', 'これは**大事**です', 'Markdown'],
+    ['one bold letter', 'done', 'ここが**要**です', 'Markdown'],
+  ])('%s', (_name, state, text, expected) => {
+    expect(whatIsWrong({ question: 'なぜ？', right: '.' }, said(state, text))).toBe(expected)
+  })
+
+  // Value: protects=the time that is measured: the first word the user can read, not the first sign of life
+  //   fails_when=a target alone, which draws no word, counts as one
+  test('the first word is the first one that is drawn, and a lookup counts from its line on', () => {
+    const piece = (ms: number, state: string, text: string) => ({ ms, attempt: 1, state, text })
+    expect(
+      firstWord([
+        piece(30, 'received', ''),
+        piece(700, 'writing', '@p2.b3\n'),
+        piece(780, 'writing', '@p2.b3\nこ'),
+      ]),
+    ).toBe(780)
+    expect(
+      firstWord([piece(30, 'received', ''), piece(650, 'looking', ''), piece(4000, 'done', '4.7.1')]),
+    ).toBe(650)
+    expect(firstWord([piece(30, 'received', ''), piece(900, 'failed', '')])).toBeUndefined()
   })
 })

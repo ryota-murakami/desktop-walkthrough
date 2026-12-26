@@ -395,6 +395,8 @@ func inputBoxHintTests(_ report: TestReport) {
             "画像が大きすぎます（20 MB まで）", "画像を保存できませんでした", "下書きを復元しました", "送信しました",
             "⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で中断", "⇧⏎ 改行 · Esc で戻る",
         ], "the words of the hints, in the order they win")
+        expect.equal([InputHint.holdsText.longText, InputHint.emptyWhileIdle.longText], ["⌘⏎ すぐ質問 · ⇧⏎ 改行 · Esc 2 回で消去", "⇧⏎ 改行 · Esc で戻る"],
+                     "the words with room for all: over a text also how to ask beside the work")
         expect.equal(afterUndo, .holdsText, "the hint 1 s after a clear that Command-Z undid")
         expect.equal(sentThenTyped, .holdsText, "the hint over a text typed 0.5 s after a Prompt was sent")
         expect.equal(nothingDueAfterTyping, nil, "the next change by itself once that text is there")

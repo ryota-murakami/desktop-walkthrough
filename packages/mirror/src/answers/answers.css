@@ -128,3 +128,18 @@
     opacity: 1;
   }
 }
+.side-answers summary {
+  cursor: pointer;
+  color: var(--inactive);
+}
+.side-answers[open] {
+  overflow: auto;
+}
+.side-answer {
+  color: var(--text);
+  white-space: pre-wrap;
+  margin-top: 0.4lh;
+}
+.side-answer > div:first-child {
+  color: var(--inactive);
+}

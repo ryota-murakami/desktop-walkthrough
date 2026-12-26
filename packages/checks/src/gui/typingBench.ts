@@ -60,6 +60,7 @@ const SETTINGS = {
   'mirror.summonKey': 0,
   'mirror.visible': 1,
   'sound.volume': 0,
+  'side.askKey': 0,
   'stop.hotkey': 0,
 }
 

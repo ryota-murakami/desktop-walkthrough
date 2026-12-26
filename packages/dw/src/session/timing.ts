@@ -38,7 +38,7 @@ export interface TimingLine {
 }
 
 const EVENTS = new Set(
-  'dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first'.split(
+  'dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent side.sent side.look side.text prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first'.split(
     ' ',
   ),
 )

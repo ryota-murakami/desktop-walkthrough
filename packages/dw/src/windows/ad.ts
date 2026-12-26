@@ -6,6 +6,8 @@ import { keycast, markAction } from '../narration/status.ts'
 import { isFile } from '../os/files.ts'
 import { endDemonstration, type DemonstrationNeed } from '../session/demonstration.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
+import { withInput } from '../session/inputLock.ts'
+import type { RunResult } from '../os/run.ts'
 import { desktop } from './desktop.ts'
 
 /** Commands of agent-desktop that read in the background: they need no demonstration without `--headed` and modifiers. */
@@ -41,11 +43,11 @@ export async function ad(dw: Dw, args: string[]): Promise<number> {
   yieldToUser(dw)
   const [name, combo = ''] = args
   if (name === 'press' && combo !== '' && !combo.startsWith('-')) keycast(dw, combo)
-  const { status } = await desktop(dw, args, {
-    stdin: 'inherit',
-    stdout: 'inherit',
-    finishes: true,
-  })
+  const run = (): Promise<RunResult> =>
+    desktop(dw, args, { stdin: 'inherit', stdout: 'inherit', finishes: true })
+  // A batch is one act of agent-desktop's: the field opens after its last step
+  const isAct = args[commandAt(args)] !== 'wait' && !onlyReads(args)
+  const { status } = isAct ? await withInput(dw, run) : await run()
   // Also when it failed: its events may have gone out. A batch may hold such an action
   if (name === 'batch' || args.some(namesModifiers)) await releaseModifiers(dw)
   return status
@@ -88,7 +90,12 @@ export async function adDemonstration(dw: Dw, args: string[]): Promise<Demonstra
     if (takesTheMac) die('dw ad wait gives the Mac back: remove --headed and --modifiers')
     return 'none'
   }
-  return READS.has(args[0] ?? '') && !takesTheMac ? 'none' : 'acts'
+  return onlyReads(args) ? 'none' : 'acts'
+}
+
+/** Whether a call reads in the background and takes no focus. */
+function onlyReads(args: readonly string[]): boolean {
+  return READS.has(args[0] ?? '') && !args.some((word) => isHeaded(word) || namesModifiers(word))
 }
 
 /** Where the command stands behind the global options, so that an argument of a click is never taken for a wait. */

@@ -160,6 +160,9 @@ final class SettingsStore {
                 kind: .shortcut, defaultValue: Shortcut.toggleDefault.packed, short: "表示／非表示キー"),
         Setting(id: "mirror.summonKey", section: "general", title: "ミラーを呼び出して入力", symbol: "bubble.left.and.text.bubble.right",
                 kind: .shortcut, defaultValue: Shortcut.summonMirrorDefault.packed, short: "ミラー呼出キー"),
+        // A field at the pointer: a copy of the conversation answers beside the work (issue 320)
+        Setting(id: "side.askKey", section: "general", title: "すぐ質問する", symbol: "questionmark.bubble",
+                kind: .shortcut, defaultValue: Shortcut.askDefault.packed, short: "すぐ質問キー"),
         Setting(id: "hud.quit", section: "general", title: "HUD", symbol: "power",
                 kind: .action(button: "終了", destructive: true), short: "HUDを終了"),
     ]

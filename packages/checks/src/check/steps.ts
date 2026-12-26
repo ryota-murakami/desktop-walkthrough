@@ -16,6 +16,7 @@ import {
   skillManual,
 } from '../static/rules.ts'
 import { bashSyntax, multibyteAfterVariable, shellFiles } from '../static/shell.ts'
+import { sideAnswerStreams } from '../static/sideAnswers.ts'
 import { fixedTools, macos26DarkModeOnly, oneDisplay } from '../static/thisMac.ts'
 import { usableFrameOnly } from '../static/usableFrame.ts'
 import type { Machine } from './machine.ts'
@@ -56,6 +57,7 @@ const DOCUMENTS: readonly Step[] = [
 /** The checks of the sources that read the tree alone. */
 const SOURCES: readonly StaticStep[] = [
   sources('Navigation covers Status bar lines and web states', navigationSources),
+  sources('hooks: no hook hears the calls of a model, so that a Side answer streams', sideAnswerStreams),
   sources('bash syntax (/bin/bash 3.2)', bashSyntax),
   sources('bash 3.2: brace a variable followed by a multibyte character', multibyteAfterVariable),
   sources('only this Mac: use the fixed paths in scripts/tools', fixedTools),

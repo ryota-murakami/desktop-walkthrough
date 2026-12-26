@@ -1,5 +1,5 @@
-// Render tests of hud/AnnotationView.swift and hud/GuidePointer.swift (V14 to V16, issue 319): a block and the Guide pointer
-// drawn off screen at scale 2, in a window that is never shown.
+// Render tests of hud/AnnotationView.swift and hud/GuidePointer.swift (V14 to V17, issues 319 and 320): a block, the Guide pointer
+// and the dot drawn off screen at scale 2, in a window that is never shown.
 import AppKit
 
 private let scale: CGFloat = 2
@@ -97,5 +97,24 @@ func annotationRenderTests(_ report: TestReport) {
         expect.isTrue(body.red < 20 && body.blue < 20, found: "\(body)", expected: "black inside")
         expect.isTrue(before.blue > 100 && before.red < 60, found: "\(before)", expected: "the ground, before its point")
         expect.isTrue(whites > 0, found: "no white beside it", expected: "an outline")
+    }
+
+    // Value: protects=the user sees that their question was sent, on the dark Explainer and on a white page: the dot alone tells it
+    //   for a second; fails_when=the dot has no outline and is black on black; seam=the layer drawn into a bitmap
+    report.test("V17", "the dot has an outline in the other colour, whatever stands behind it") { expect in
+        for isDark in [false, true] {
+            let host = NSView(frame: stage), dot = AnnotationDot()
+            host.wantsLayer = true
+            host.layer?.addSublayer(dot)
+            dot.place(CGPoint(x: 100, y: 80), scale: 1, opacity: 1, look: AnnotationLook(zoom: 1, isDark: isDark))
+            guard let grid = drawing([host]) else { expect.equal("no picture", "a picture", "the dot"); return }
+            // Along the row through its centre: the dot, its outline, the ground
+            let row = (0..<Int(16 * scale)).map { grid.pixel(Int(100 * scale) + $0, Int((stage.height - 80) * scale)) }
+            let rowOf = isDark ? row.map { 255 - Int($0.red) } : row.map { Int($0.red) }
+            expect.isTrue(rowOf[0] < 10, found: "\(row[0])", expected: isDark ? "white inside" : "black inside")
+            let outline = rowOf[Int(8.5 * scale)..<Int(10.5 * scale)].filter { $0 > 200 }.count
+            expect.isTrue(outline >= 2, found: "\(outline) pixels", expected: "an outline of at least two pixels")
+            expect.isTrue(row[Int(12 * scale)].blue > 100, found: "\(row[Int(12 * scale)])", expected: "the ground beside it")
+        }
     }
 }

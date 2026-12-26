@@ -251,6 +251,8 @@ final class PageSelection {
     private var wentElsewhereAt: TimeInterval?
     /// Called when {@link PageSelection.canCopy} may have changed.
     var onChange: (() -> Void)?
+    /// The selected text, whoever Command-C belongs to now.
+    var selected: String { text }
     /// Where the pointer is on screen. A property so that the preview check can say where it is for a
     /// code preview's selection without the user's pointer (hud-tests/preview, W33).
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
@@ -1462,6 +1464,17 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             }
         }
         again()
+    }
+
+    /// The blocks of the page on screen, for a question about it; none while the panel is out of sight or the page is drawn.
+    func blocks(_ then: @escaping ([QuestionFieldRule.Block]) -> Void) {
+        guard isInSight, shown > 0, !top.isLoading else { then([]); return }
+        top.webView.evaluateJavaScript("window.dwBlocks ? dwBlocks.list() : []") { value, _ in
+            then((value as? [[String: Any]] ?? []).compactMap { block in
+                guard let number = block["index"] as? Int, let kind = block["kind"] as? String, let text = block["text"] as? String else { return nil }
+                return QuestionFieldRule.Block(number: number, kind: kind, text: text, inView: block["inView"] as? Bool ?? false)
+            })
+        }
     }
 
     /// Ask a page about a block (`window.dwBlocks` of explainer/page.html).

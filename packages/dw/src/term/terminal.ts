@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
 import { readBody } from '../os/files.ts'
+import { withInput } from '../session/inputLock.ts'
 
 /** A window of the Terminal that belongs to the walkthrough, by the name the agent gave it. */
 export interface Terminal {
@@ -77,5 +78,8 @@ export async function tell(dw: Dw, request: string): Promise<string | undefined>
  * Control-U goes first: what already stands on the prompt line, which the user may have typed, never merges with it.
  */
 export async function send(dw: Dw, { window }: Terminal, line: string): Promise<boolean> {
-  return (await dw.run('osascript', ['-', window, line], { input: SEND, stdout: 'ignore' })).status === 0
+  const typed = await withInput(dw, () =>
+    dw.run('osascript', ['-', window, line], { input: SEND, stdout: 'ignore' }),
+  )
+  return typed.status === 0
 }

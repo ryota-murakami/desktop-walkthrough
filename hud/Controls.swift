@@ -1351,6 +1351,8 @@ struct Shortcut: Equatable {
     static let toggleDefault = Shortcut(keyCode: modifiersOnly, modifiers: ModifierKeys.rightCommand | ModifierKeys.rightOption)
     /// Summons the Mirror on the active Space with its message box focused: `⌃⌥⌘M` (no standard HIG conflict).
     static let summonMirrorDefault = Shortcut(keyCode: ShortcutConflictRule.summonMirrorKeyCode, modifiers: ShortcutConflictRule.summonMirrorModifiers)
+    /// Opens the Question field: right Shift with right Command, under the same hand as the keys that hide the HUD.
+    static let askDefault = Shortcut(keyCode: modifiersOnly, modifiers: ModifierKeys.rightShift | ModifierKeys.rightCommand)
     /// Stops the agent ({@link HUD.stopHotKey}): `⌃⌥⌘S` (moved off `⌃⌥⌘.`, which is HIG Increase screen contrast).
     static let stop = Shortcut(keyCode: ShortcutConflictRule.stopKeyCode, modifiers: ShortcutConflictRule.stopModifiers)
     /// Copies a selection in a page or note ({@link HUD.copyHotKey}).

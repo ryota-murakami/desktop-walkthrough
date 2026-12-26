@@ -92,6 +92,7 @@ scripts/dw-bench --runs 10                         # The commands' share of a wa
 scripts/hud-typing-bench --check                   # How long a key takes to show in the Mirror's Input box on the real HUD (VM or CI only); --tree <checkout> measures another version
 scripts/dw timing [<record>]                       # Where the time of a walkthrough went: each wait split into commands and the rest
 scripts/rules-live-check --runs 3                  # Real headless Claudes: one is handed the rules and gives three random words written into them, five show that no command acts before the rules (asks a model: by hand)
+scripts/side-live-check --pieces <file>            # 80 Side questions to a real Claude: how soon the first word comes and whether the answers hold; `scripts/hud-acting-check --phase side --pieces <file>` in the VM plays them into the real HUD (asks a model: by hand)
 scripts/delivery-live-check                        # A real, idle headless Claude gets three messages (a leading path, ordinary text and a question with an image path) and answers each; --before-first-tick: a message written before the Bridge's first look (asks a model: by hand)
 ```
 

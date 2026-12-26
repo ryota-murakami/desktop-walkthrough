@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 
+import { isFile } from '../../dw/src/os/files.ts'
 import { GuiCheck } from './gui/check.ts'
 import { ending } from './gui/ending.ts'
 import { print } from './gui/print.ts'
@@ -25,7 +26,10 @@ system-wide shortcut and it says nothing to VoiceOver. scripts/hud-cases <id>
 says what a case covers, and docs/development/acting-ui.md, "Checks for the acting UI", what each S and N asks of whoever reads it.
 
 Usage: scripts/hud-acting-check [--no-screen] [--keep] [--phase navigation | --part 1/2 | --part 2/2]
+       scripts/hud-acting-check --phase side --pieces <file> [--keep]
          --phase navigation   run just the Navigation checks, in their own HUD
+         --phase side  play the answers of a real Claude, which scripts/side-live-check --pieces kept with their times,
+                       into the real Question field, and measure from Return to the first character drawn
          --part 1/2, --part 2/2   run the first or the second part of the phases (ActingCheck.parts in
                        hud-tests/acting/Wiring.swift), in a HUD of its own: CI runs the two on a Mac each. Without it
                        both parts run in one HUD, one after the other
@@ -61,6 +65,7 @@ const SETTINGS = {
   'keycast.show': 0,
   'mirror.summonKey': 0,
   'mirror.visible': 0,
+  'side.askKey': 0,
   'stop.hotkey': 0,
 }
 
@@ -74,9 +79,17 @@ function read(args: string[]): { flags: string[]; part: '1/2' | '2/2' | undefine
     switch (word) {
       case '--phase': {
         const asked = args[++at] ?? ''
-        if (asked !== 'navigation') throw new UsageError(`--phase takes navigation, not "${asked}"`)
+        if (asked !== 'navigation' && asked !== 'side') {
+          throw new UsageError(`--phase takes navigation or side, not "${asked}"`)
+        }
         phase = true
-        flags.push('--navigation')
+        if (asked === 'navigation') flags.push('--navigation')
+        else if (args[at + 1] !== '--pieces' || !isFile(args[at + 2] ?? '')) {
+          throw new UsageError('--phase side takes --pieces <file> right behind it')
+        } else {
+          flags.push(`--side=${path.resolve(args[at + 2]!)}`)
+          at += 2
+        }
         break
       }
       case '--part': {
@@ -93,7 +106,7 @@ function read(args: string[]): { flags: string[]; part: '1/2' | '2/2' | undefine
         break
       default:
         throw new UsageError(
-          `unknown argument: ${word} (it takes --phase navigation, --part, --no-screen, --keep and -h)`,
+          `unknown argument: ${word} (it takes --phase navigation, --phase side, --part, --no-screen, --keep and -h)`,
         )
     }
   }

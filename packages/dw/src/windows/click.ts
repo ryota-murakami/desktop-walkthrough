@@ -6,6 +6,7 @@ import { buildHud, knowsMode } from '../hud/program.ts'
 import { markAction } from '../narration/status.ts'
 import { remove, touch, works } from '../os/files.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
+import { withInput } from '../session/inputLock.ts'
 import { answerOf, desktop } from './desktop.ts'
 import { requireFocus } from './focus.ts'
 import { isWindowId } from './list.ts'
@@ -45,10 +46,12 @@ export async function clickXy(dw: Dw, args: string[]): Promise<number> {
   try {
     await dw.sleep(450)
     yieldToUser(dw)
-    return await clickAt(
-      dw,
-      click.shot === '' ? await onScreen(dw, click, hud) : await onShot(dw, click, hud),
-    )
+    const find = () => (click.shot === '' ? onScreen(dw, click, hud) : onShot(dw, click, hud))
+    const { x, y } = await find()
+    return await clickAt(dw, { x, y }, async () => {
+      const again = await find()
+      if (again.x !== x || again.y !== y) die('the window moved while the user asked something: click again')
+    })
   } finally {
     resume()
     forget()
@@ -145,11 +148,13 @@ async function expectElement(
 }
 
 /** Clicks and prints agent-desktop's answer, a refusal too. Gives the status of the command. */
-async function clickAt(dw: Dw, { x, y }: { x: number; y: number }): Promise<number> {
-  yieldToUser(dw)
-  const { status, stdout } = await desktop(dw, ['--headed', 'mouse-click', '--xy', `${x},${y}`], {
-    finishes: true,
-  })
+async function clickAt(
+  dw: Dw,
+  { x, y }: { x: number; y: number },
+  look: () => Promise<void>,
+): Promise<number> {
+  const args = ['--headed', 'mouse-click', '--xy', `${x},${y}`]
+  const { status, stdout } = await withInput(dw, () => desktop(dw, args, { finishes: true }), look)
   // The app gets the click before the Mirror comes back over it
   await dw.sleep(300)
   const answer = answerOf(stdout)

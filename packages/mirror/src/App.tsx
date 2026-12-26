@@ -2,6 +2,7 @@ import type { TranscriptDocument } from '@dw/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { AnswersArea, withPrompts } from './answers/AnswersArea'
+import { SideAnswers } from './answers/SideAnswers'
 import { LiveArea } from './live/LiveArea'
 import { Transcript } from './rows/Transcript'
 import { useAnswers, useLive, useTranscript } from './store'
@@ -158,6 +159,7 @@ export function App() {
         )}
       </div>
       {answers && <AnswersArea key={answers.generation} document={answers} />}
+      <SideAnswers answers={live?.sideAnswers ?? []} />
       <LiveArea live={live} />
     </div>
   )

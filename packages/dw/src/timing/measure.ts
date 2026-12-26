@@ -2,8 +2,8 @@ import { match } from 'ts-pattern'
 
 import type { TimingLine } from '../session/timing.ts'
 
-/** The waits that issue 80 sets a limit for. */
-export type Wait = 'hud' | 'first-page' | 'next-prepared' | 'next' | 'question'
+/** The waits that issue 80 sets a limit for, and the two of a Side question (issue 320). */
+export type Wait = 'hud' | 'first-page' | 'next-prepared' | 'next' | 'question' | 'side' | 'side-lookup'
 
 /** What the time of a wait went into. Every millisecond is in exactly one of dw, webkit, tools, model and answering. */
 interface Spent {
@@ -52,6 +52,8 @@ interface Mark extends Spent {
  *   and to the first page or Note after it.
  * - next-prepared, next: from 次へ to the next page or Note; prepared when no tool call began in between.
  * - question: from a message that left the Mirror to the first text of the reply, or to the answer's kept Note.
+ * - side: from the Return of a Side question to the first character of its answer, or to the line that says what is looked
+ *   up. side-lookup: from the same Return to the first character of an answer that needed a lookup.
  *
  * A page counts when a dw explain put it in front (dw.page), a Note when it arrived on screen (note.shown). A log
  * without the HUD's own lines is measured to dw's (dw.hud, dw.note). Called by dw timing, for a table and for --tsv.
@@ -66,6 +68,7 @@ export function measure(lines: readonly TimingLine[]): Measurement[] {
   let start: Mark | undefined
   let press: (Mark & { began: boolean }) | undefined
   let asked: Mark | undefined
+  let side: (Mark & { isLookedUp: boolean }) | undefined
   let hudDone = false
   let pageDone = false
   // dw start ran outside a tool call: its time counts as a command until it is over
@@ -179,6 +182,17 @@ export function measure(lines: readonly TimingLine[]): Measurement[] {
       case 'mirror.sent':
         asked = from(at)
         break
+      case 'side.sent':
+        side = { ...from(at), isLookedUp: false }
+        break
+      case 'side.look':
+        if (side && !side.isLookedUp) emit('side', at, side)
+        if (side) side.isLookedUp = true
+        break
+      case 'side.text':
+        if (side) emit(side.isLookedUp ? 'side-lookup' : 'side', at, side)
+        side = undefined
+        break
       case 'reply.first':
         if (asked) emit('question', at, asked)
         asked = undefined
@@ -213,5 +227,7 @@ export function rowOf(wait: Wait): { limit: number; words: string } {
     .with('next-prepared', () => ({ limit: 3000, words: '次へ → the next Note or page, prepared' }))
     .with('next', () => ({ limit: 10_000, words: '次へ → the next Note or page, not prepared' }))
     .with('question', () => ({ limit: 5000, words: 'a Mirror question → the first line of the answer' }))
+    .with('side', () => ({ limit: 1500, words: 'a Side question → the first character of the answer' }))
+    .with('side-lookup', () => ({ limit: 10_000, words: 'a Side question → an answer with a lookup' }))
     .exhaustive()
 }

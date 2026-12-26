@@ -16,7 +16,7 @@ const MISTYPED = {
   check: 'check: unknown argument: --screne (it takes --screen, --strict, --docs, --only and -h)',
   'hud-unit': 'hud-unit: unknown argument: --screne (it takes --write-navigation; -h prints this text)',
   'hud-acting-check':
-    'hud-acting-check: unknown argument: --screne (it takes --phase navigation, --part, --no-screen, --keep and -h)',
+    'hud-acting-check: unknown argument: --screne (it takes --phase navigation, --phase side, --part, --no-screen, --keep and -h)',
   'hud-preview-check': 'hud-preview-check: unknown argument: --screne (it takes --captures, --keep and -h)',
   'hud-preview-pointer-check':
     'hud-preview-pointer-check: unknown argument: --screne (it takes --captures, --keep and -h)',

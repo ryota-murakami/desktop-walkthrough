@@ -6,6 +6,8 @@ import { firstLine, readText } from '../os/files.ts'
 import { isAlive } from '../os/process.ts'
 import { markAction } from '../narration/status.ts'
 import { yieldToUser } from '../session/gate.ts'
+import type { RunResult } from '../os/run.ts'
+import { withInput } from '../session/inputLock.ts'
 import { answerOf, desktop } from './desktop.ts'
 import { frameOf, isWindowId, listWindows } from './list.ts'
 
@@ -147,6 +149,7 @@ export async function placeWindow(
     String(frame.height),
   ]
   const quiet = { stdout: 'ignore', stderr: 'ignore' } as const
+  const resize = (): Promise<RunResult> => withInput(dw, () => desktop(dw, size, quiet))
   // Fitting prefers the old lower edge and allows a window's own least height down to the Dock
   const limit = fitBottom ?? frame.y + frame.height
   let { y } = frame
@@ -156,7 +159,7 @@ export async function placeWindow(
     checkLayout()
     yieldToUser(dw)
     if (measured) {
-      await desktop(dw, size, quiet)
+      await resize()
       let read: number | undefined = y
       if (fitBottom !== undefined && frame.y > room.top) read = await upperEdge(dw, id, frame.y, fitBottom)
       checkLayout()
@@ -167,16 +170,13 @@ export async function placeWindow(
     }
     // In its place already, and only too short a moment ago
     if (!grows) {
-      const move = await desktop(
-        dw,
-        ['move-window', '--window-id', id, '--x', String(frame.x), '--y', String(y)],
-        quiet,
-      )
+      const place = ['move-window', '--window-id', id, '--x', String(frame.x), '--y', String(y)]
+      const move = await withInput(dw, () => desktop(dw, place, quiet))
       if (move.status !== 0) die(`cannot move ${id}${moveHint}`)
     }
     if (!measured) {
       yieldToUser(dw)
-      await desktop(dw, size, quiet)
+      await resize()
       if (match === 'layout') return
     }
     const windows = await listWindows(dw, { short: true, of: id })

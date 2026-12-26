@@ -61,6 +61,7 @@ const SETTINGS = {
   'keycast.show': 0,
   'mirror.summonKey': 0,
   'mirror.visible': 0,
+  'side.askKey': 0,
   'stop.hotkey': 0,
 }
 
