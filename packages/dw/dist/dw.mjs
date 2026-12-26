@@ -483,7 +483,7 @@ async function contained(work, print) {
 /** `open(2)` takes the file's advisory lock with this flag on macOS, the lock `flock(2)` takes. Node has no name for it. */
 var O_EXLOCK = 32;
 /** How often a lock that another `dw` holds is asked for again. */
-var LOOK_MS$3 = 15;
+var LOOK_MS$4 = 15;
 /**
 * Holds the lock file while the caller changes what it guards; undefined, with the reason said, when it is not had.
 *
@@ -518,7 +518,7 @@ async function holdLock(dw, file, options = {}) {
 			} };
 		}
 		if (dw.now() >= end) return say(`${path.dirname(file)} is being changed by another dw: nothing changed; run the command again`);
-		await dw.sleep(LOOK_MS$3);
+		await dw.sleep(LOOK_MS$4);
 	}
 }
 /** Runs WORK under the lock, and lets the lock go however WORK ends. Undefined when the lock is not had. */
@@ -5157,7 +5157,7 @@ function startStep(dw, wait, step) {
 }
 // src/ask/runStep.ts
 /** How often the wait looks whether its step has to give way. */
-var LOOK_MS$2 = 50;
+var LOOK_MS$3 = 50;
 /**
 * Says why a prepared step gives way, and gives the status of the wait.
 *
@@ -5217,7 +5217,7 @@ async function gaveWay(dw, { wait }, running) {
 	while (!running.hasEnded()) {
 		const status = preparedStepStatus(dw, wait);
 		if (status !== 0) return status;
-		await Promise.race([running.ended, dw.sleep(LOOK_MS$2)]);
+		await Promise.race([running.ended, dw.sleep(LOOK_MS$3)]);
 	}
 	return dw.call.ending ? new Promise(() => {}) : void 0;
 }
@@ -5240,7 +5240,7 @@ async function savePageLeft(dw) {
 	}
 }
 // src/session/timing.ts
-var EVENTS = new Set("dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first".split(" "));
+var EVENTS = new Set("dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent side.sent side.look side.text prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first".split(" "));
 var DETAILS = /* @__PURE__ */ new Set([
 	"",
 	"skill",
@@ -5561,7 +5561,7 @@ function sayNo(dw, { id, no, read }) {
 }
 // src/ask/wait.ts
 /** How often a wait looks for its answer. */
-var LOOK_MS$1 = 50;
+var LOOK_MS$2 = 50;
 /** A HUD that a new build replaces is back within seconds, with the card still open. One that stays away this long is gone. */
 var HUD_GONE_MS = 15e3;
 /** How long a message has to reach the session. The wait then ends without that word. */
@@ -5573,7 +5573,7 @@ function looksOf(dw) {
 	const looks = {
 		passed: 0,
 		next: async () => {
-			await dw.sleep(LOOK_MS$1);
+			await dw.sleep(LOOK_MS$2);
 			const now = dw.now();
 			looks.passed += Math.min(Math.max(now - last, 0), 1e3);
 			last = now;
@@ -6587,6 +6587,7 @@ function keycast(dw, combo) {
 */
 async function gate(dw) {
 	stopGate(dw);
+	await waitForQuestion(dw);
 	const base = dw.env["DW_INBOX_BASE"];
 	dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw);
 	if (dw.call.demonstration !== "") return yieldToUser(dw);
@@ -6621,6 +6622,72 @@ function yieldToUser(dw) {
 		throw new Exit(75, `dw: the demonstration ended. For a new one run ${ACT_FORM}`);
 	}
 	touchExisting(path.join(dw.paths.bridge, "demonstration"));
+}
+// src/session/inputLock.ts
+/** How long a command waits for a question to be written. As long as `gate` waits for the Input box. */
+var LONGEST_QUESTION_MS = 1e5;
+/** How often it is looked again whether the field is closed. */
+var LOOK_MS$1 = 50;
+/** Whether the user writes a question in the Question field. Only a live HUD says so. */
+function userAsks(dw) {
+	return isFile(path.join(dw.paths.home, "side-typing")) && hudAlive(dw);
+}
+/**
+* Waits while the user writes a Side question (issue 320). It ends no demonstration: the HUD keeps that alive meanwhile.
+*
+* Called by `gate` before a command, and by `withInput` before each act.
+*
+* @returns Whether it had to wait: what was looked at before may be another thing now.
+*/
+async function waitForQuestion(dw) {
+	if (!userAsks(dw)) return false;
+	const end = dw.now() + LONGEST_QUESTION_MS;
+	while (userAsks(dw)) {
+		stopGate(dw);
+		if (dw.now() >= end) throw new Exit(75, "✍️ the user is still writing a question: do nothing else; run 'dw gate' to wait for them, then run this command again");
+		await dw.sleep(LOOK_MS$1);
+	}
+	return true;
+}
+/**
+* Does one act that sends input or moves a window, while the Question field cannot take the keyboard.
+*
+* Why: the agent's keys go to whatever has the keyboard. The field takes the same lock before it becomes the key window, and
+* holds it until the app has its keys again (`InputLock` in hud/QuestionField.swift). So every program that acts on another
+* app runs in here, one act at a time; a test fails on one that does not.
+*
+* @param act - One act: one call of a program.
+* @param look - What the act relies on, looked at again when the user asked something meanwhile: the focus, a place, a name.
+*   It ends the command when that is no longer so.
+*/
+async function withInput(dw, act, look = () => Promise.resolve()) {
+	if (dw.call.hasInput) return act();
+	let hasWaited = false;
+	while (true) {
+		if (await waitForQuestion(dw)) hasWaited = true;
+		if (!isFolder(dw.paths.bridge)) return act();
+		const lock = await holdLock(dw, path.join(dw.paths.bridge, "input.lock"), {
+			fixed: true,
+			wait: 0,
+			quiet: true
+		});
+		if (!lock) {
+			hasWaited = true;
+			stopGate(dw);
+			await dw.sleep(15);
+			continue;
+		}
+		try {
+			if (userAsks(dw)) continue;
+			yieldToUser(dw);
+			if (hasWaited) await look();
+			dw.call.hasInput = true;
+			return await act();
+		} finally {
+			dw.call.hasInput = false;
+			lock.release();
+		}
+	}
 }
 // src/windows/focus.ts
 /**
@@ -6664,7 +6731,7 @@ async function clickDock(dw, app) {
 	const ref = refNamed(answerOf(stdout), app);
 	if (ref === void 0) return false;
 	yieldToUser(dw);
-	return (await desktop(dw, [
+	return (await withInput(dw, () => desktop(dw, [
 		"click",
 		ref,
 		"--timeout-ms",
@@ -6672,7 +6739,7 @@ async function clickDock(dw, app) {
 	], {
 		stdout: "ignore",
 		stderr: "ignore"
-	})).status === 0;
+	}))).status === 0;
 }
 /** The reference of the first element of that name in a snapshot, wherever it lies in it. */
 function refNamed(value, name) {
@@ -6703,10 +6770,10 @@ async function showWindow(dw, id, known) {
 		String(window.pid ?? "null"),
 		window.title
 	];
-	return (await dw.run(program, args, {
+	return (await withInput(dw, () => dw.run(program, args, {
 		stdout: "ignore",
 		stderr: "ignore"
-	})).status === 0;
+	}))).status === 0;
 }
 /**
 * Has agent-desktop raise a window and give it the focus, for 1.5 s at most. Whether it came is `isFocused`'s to say.
@@ -6716,12 +6783,12 @@ async function showWindow(dw, id, known) {
 */
 async function focusById(dw, id) {
 	yieldToUser(dw);
-	await desktopFor(dw, 1500, [
+	await withInput(dw, () => desktopFor(dw, 1500, [
 		"--headed",
 		"focus-window",
 		"--window-id",
 		id
-	]);
+	]));
 }
 /**
 * Gives a window or an app the focus, also from another desktop, from behind a full-screen app and out of the Dock. Ends
@@ -6764,16 +6831,16 @@ async function appToFront(dw, app) {
 			stderr: "ignore"
 		};
 		yieldToUser(dw);
-		await desktop(dw, ["launch", app], quiet);
+		await withInput(dw, () => desktop(dw, ["launch", app], quiet));
 		yieldToUser(dw);
-		await desktop(dw, [
+		await withInput(dw, () => desktop(dw, [
 			"--headed",
 			"launch",
 			app,
 			"--activate",
 			"--timeout",
 			"1000"
-		], quiet);
+		], quiet));
 	}
 	for (let look = 0; look < 10; look++) {
 		await dw.sleep(400);
@@ -6895,6 +6962,7 @@ async function placeWindow(dw, id, frame, room, options = {}) {
 		stdout: "ignore",
 		stderr: "ignore"
 	};
+	const resize = () => withInput(dw, () => desktop(dw, size, quiet));
 	const limit = fitBottom ?? frame.y + frame.height;
 	let { y } = frame;
 	let grows = false;
@@ -6903,7 +6971,7 @@ async function placeWindow(dw, id, frame, room, options = {}) {
 		checkLayout();
 		yieldToUser(dw);
 		if (measured) {
-			await desktop(dw, size, quiet);
+			await resize();
 			let read = y;
 			if (fitBottom !== void 0 && frame.y > room.top) read = await upperEdge(dw, id, frame.y, fitBottom);
 			checkLayout();
@@ -6913,7 +6981,7 @@ async function placeWindow(dw, id, frame, room, options = {}) {
 			if (y < room.top) die(noRoom);
 		}
 		if (!grows) {
-			if ((await desktop(dw, [
+			const place = [
 				"move-window",
 				"--window-id",
 				id,
@@ -6921,11 +6989,12 @@ async function placeWindow(dw, id, frame, room, options = {}) {
 				String(frame.x),
 				"--y",
 				String(y)
-			], quiet)).status !== 0) die(`cannot move ${id}${moveHint}`);
+			];
+			if ((await withInput(dw, () => desktop(dw, place, quiet))).status !== 0) die(`cannot move ${id}${moveHint}`);
 		}
 		if (!measured) {
 			yieldToUser(dw);
-			await desktop(dw, size, quiet);
+			await resize();
 			if (match === "layout") return;
 		}
 		const found = (await listWindows(dw, {
@@ -7347,7 +7416,7 @@ async function bringWindows(dw, program, left, right) {
 			window.id,
 			String(window.pid ?? "null")
 		];
-		if ((await dw.run(program, args, { stdout: "ignore" })).status !== 0) die(`${window.id} stays in full screen`);
+		if ((await withInput(dw, () => dw.run(program, args, { stdout: "ignore" }))).status !== 0) die(`${window.id} stays in full screen`);
 	}
 	if (!right) return;
 	await raiseRight(dw, program, right, left);
@@ -7367,10 +7436,10 @@ async function raiseRight(dw, program, right, left) {
 		String(right.pid ?? "null"),
 		right.title
 	];
-	await dw.run(program, args, {
+	await withInput(dw, () => dw.run(program, args, {
 		stdout: "ignore",
 		stderr: "ignore"
-	});
+	}));
 	if (right.pid === left.pid) await focusLeft(dw, left);
 }
 async function focusLeft(dw, left) {
@@ -9271,6 +9340,17 @@ function selectionsBrief(state) {
 * Prompt card among them.
 */
 async function moveKeyboardOut(dw, lines, editor) {
+	try {
+		return await moveOut(dw, lines, editor);
+	} catch (error) {
+		if (error instanceof Exit && (error.status === 75 || error.status === 130)) return {
+			kind: "interrupted",
+			status: error.status
+		};
+		throw error;
+	}
+}
+async function moveOut(dw, lines, editor) {
 	const taken = () => dw.call.demonstration !== "" && !demonstrationShown(dw) ? {
 		kind: "interrupted",
 		status: stopOn(dw) ? 130 : 75
@@ -9283,17 +9363,18 @@ async function moveKeyboardOut(dw, lines, editor) {
 	}[lines.ide.bundle];
 	const project = projectOf(lines.file);
 	if (ide !== void 0 && project !== void 0) {
-		const { status } = await runDebug(dw, [
+		const action = [
 			"ide-action",
 			"--ide",
 			ide,
 			"--project",
 			project,
 			"ActivateProjectToolWindow"
-		], {
+		];
+		const { status } = await withInput(dw, () => runDebug(dw, action, {
 			stdout: "ignore",
 			stderr: "ignore"
-		});
+		}));
 		if (status === 0) return { kind: "out" };
 		if (status === 75 || status === 130) return {
 			kind: "interrupted",
@@ -9307,10 +9388,10 @@ async function moveKeyboardOut(dw, lines, editor) {
 		String(editor.pid),
 		editor.title
 	];
-	const { status } = await dw.run(editor.hud, args, {
+	const { status } = await withInput(dw, () => dw.run(editor.hud, args, {
 		stderr: "ignore",
 		stdout: "ignore"
-	});
+	}));
 	return { kind: status === 0 ? "out" : "failed" };
 }
 /**
@@ -9488,15 +9569,16 @@ async function selectNextLine(dw, window, editor, key, count) {
 		await requireFocus(dw, ["--in", window]);
 		yieldToUser(dw);
 		keycast(dw, "shift+down");
-		const { stdout } = await desktop(dw, [
+		const args = [
 			"press",
 			"shift+down",
 			"--window-id",
 			window
-		], {
+		];
+		const { stdout } = await withInput(dw, () => desktop(dw, args, {
 			stderr: "ignore",
 			finishes: true
-		});
+		}), () => requireFocus(dw, ["--in", window]));
 		const answer = answerOf(stdout);
 		if (answer?.["ok"] === true) return;
 		await dw.sleep(500);
@@ -12334,14 +12416,14 @@ async function tell(dw, request) {
 * Control-U goes first: what already stands on the prompt line, which the user may have typed, never merges with it.
 */
 async function send(dw, { window }, line) {
-	return (await dw.run("osascript", [
+	return (await withInput(dw, () => dw.run("osascript", [
 		"-",
 		window,
 		line
 	], {
 		input: SEND,
 		stdout: "ignore"
-	})).status === 0;
+	}))).status === 0;
 }
 // src/term/command.ts
 /** The shells a terminal can have. */
@@ -12393,7 +12475,8 @@ async function open(dw, { name, folder }, start) {
 	await gate(dw);
 	mkdirSync(folder, { recursive: true });
 	yieldToUser(dw);
-	const opened = await dw.run("osascript", ["-e", "tell application \"Terminal\" to do script \"\""], { stderr: "pipe" });
+	const script = "tell application \"Terminal\" to do script \"\"";
+	const opened = await withInput(dw, () => dw.run("osascript", ["-e", script], { stderr: "pipe" }));
 	const said = `${opened.stdout}${opened.stderr}`.trimEnd();
 	if (opened.status !== 0) die(`cannot drive Terminal.app (grant Automation permission): ${said}`);
 	const [, window] = /window id ([0-9]+)/.exec(said) ?? [];
@@ -12537,7 +12620,7 @@ async function close(dw, terminal, why) {
 	}
 	if (!inDemonstration) die(`outside a demonstration. First run ${ACT_FORM}`);
 	yieldToUser(dw);
-	await tell(dw, `close window id ${window}`);
+	await withInput(dw, () => tell(dw, `close window id ${window}`));
 	forget();
 	dw.out(`closed terminal '${name}'\n`);
 	return 0;
@@ -12730,6 +12813,10 @@ var OF_A_WALKTHROUGH = [
 	"bridge/acting",
 	"bridge/annotate",
 	"bridge/annotate-shown",
+	"bridge/side-questions.jsonl",
+	"bridge/side-answer.json",
+	"bridge/side-answer.json.part",
+	"side-typing",
 	"ask.json",
 	"ask-waiter",
 	"ask-answer.*",
@@ -15094,6 +15181,8 @@ var AFTER_START = /* @__PURE__ */ new Set([
 *   and to the first page or Note after it.
 * - next-prepared, next: from 次へ to the next page or Note; prepared when no tool call began in between.
 * - question: from a message that left the Mirror to the first text of the reply, or to the answer's kept Note.
+* - side: from the Return of a Side question to the first character of its answer, or to the line that says what is looked
+*   up. side-lookup: from the same Return to the first character of an answer that needed a lookup.
 *
 * A page counts when a dw explain put it in front (dw.page), a Note when it arrived on screen (note.shown). A log
 * without the HUD's own lines is measured to dw's (dw.hud, dw.note). Called by dw timing, for a table and for --tsv.
@@ -15113,6 +15202,7 @@ function measure(lines) {
 	let start;
 	let press;
 	let asked;
+	let side;
 	let hudDone = false;
 	let pageDone = false;
 	let ownStart = false;
@@ -15222,6 +15312,20 @@ function measure(lines) {
 			case "mirror.sent":
 				asked = from(at);
 				break;
+			case "side.sent":
+				side = {
+					...from(at),
+					isLookedUp: false
+				};
+				break;
+			case "side.look":
+				if (side && !side.isLookedUp) emit("side", at, side);
+				if (side) side.isLookedUp = true;
+				break;
+			case "side.text":
+				if (side) emit(side.isLookedUp ? "side-lookup" : "side", at, side);
+				side = void 0;
+				break;
 			case "reply.first":
 				if (asked) emit("question", at, asked);
 				asked = void 0;
@@ -15260,6 +15364,12 @@ function rowOf(wait) {
 	})).with("question", () => ({
 		limit: 5e3,
 		words: "a Mirror question → the first line of the answer"
+	})).with("side", () => ({
+		limit: 1500,
+		words: "a Side question → the first character of the answer"
+	})).with("side-lookup", () => ({
+		limit: 1e4,
+		words: "a Side question → an answer with a lookup"
 	})).exhaustive();
 }
 // src/timing/command.ts
@@ -15268,7 +15378,9 @@ var WAITS = [
 	"first-page",
 	"next-prepared",
 	"next",
-	"question"
+	"question",
+	"side",
+	"side-lookup"
 ];
 /**
 * `dw timing [<record>] [--tsv]`: where the time of a walkthrough went (issue 80).
@@ -15309,7 +15421,8 @@ function tsvLine(one) {
 var seconds = (ms) => `${(ms / 1e3).toFixed(1)} s`;
 var columns = (n, figures, limit, ok, words) => `${n.padStart(3)} ${figures.map((figure) => figure.padStart(9)).join(" ")} ${limit.padStart(6)}  ${ok}  ${words}\n`;
 /**
-* The table of dw timing: for each wait how often it was measured, the median with its own split, and the worst.
+* The table of dw timing: for each wait how often it was measured, the median with its own split, what 95 of 100 stay
+* under, and the worst.
 *
 * The median is a measurement that was made: the upper of two middle ones. The words come last, as they hold wide
 * characters, which no column width counts right.
@@ -15317,6 +15430,7 @@ var columns = (n, figures, limit, ok, words) => `${n.padStart(3)} ${figures.map(
 function timingTable(measured) {
 	let table = columns("n", [
 		"median",
+		"95 of 100",
 		"worst",
 		"commands",
 		"outside",
@@ -15330,12 +15444,13 @@ function timingTable(measured) {
 		const median = all[Math.floor(all.length / 2)];
 		const worst = all.at(-1);
 		if (!median || !worst) {
-			table += columns("0", Array(7).fill("-"), `${limit / 1e3} s`, "  ", words);
+			table += columns("0", Array(8).fill("-"), `${limit / 1e3} s`, "  ", words);
 			continue;
 		}
 		const { total, commands, outside, dw, webkit, answering } = median;
 		const figures = [
 			total,
+			(all[Math.ceil(all.length * .95) - 1] ?? worst).total,
 			worst.total,
 			commands,
 			outside,
@@ -15379,11 +15494,12 @@ async function ad(dw, args) {
 	yieldToUser(dw);
 	const [name, combo = ""] = args;
 	if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
-	const { status } = await desktop(dw, args, {
+	const run = () => desktop(dw, args, {
 		stdin: "inherit",
 		stdout: "inherit",
 		finishes: true
 	});
+	const { status } = args[commandAt(args)] !== "wait" && !onlyReads(args) ? await withInput(dw, run) : await run();
 	if (name === "batch" || args.some(namesModifiers)) await releaseModifiers(dw);
 	return status;
 }
@@ -15418,7 +15534,11 @@ async function adDemonstration(dw, args) {
 		if (takesTheMac) die("dw ad wait gives the Mac back: remove --headed and --modifiers");
 		return "none";
 	}
-	return READS.has(args[0] ?? "") && !takesTheMac ? "none" : "acts";
+	return onlyReads(args) ? "none" : "acts";
+}
+/** Whether a call reads in the background and takes no focus. */
+function onlyReads(args) {
+	return READS.has(args[0] ?? "") && !args.some((word) => isHeaded(word) || namesModifiers(word));
 }
 /** Where the command stands behind the global options, so that an argument of a click is never taken for a wait. */
 function commandAt(args) {
@@ -15453,7 +15573,15 @@ async function clickXy(dw, args) {
 	try {
 		await dw.sleep(450);
 		yieldToUser(dw);
-		return await clickAt(dw, click.shot === "" ? await onScreen(dw, click, hud) : await onShot(dw, click, hud));
+		const find = () => click.shot === "" ? onScreen(dw, click, hud) : onShot(dw, click, hud);
+		const { x, y } = await find();
+		return await clickAt(dw, {
+			x,
+			y
+		}, async () => {
+			const again = await find();
+			if (again.x !== x || again.y !== y) die("the window moved while the user asked something: click again");
+		});
 	} finally {
 		resume();
 		forget();
@@ -15553,14 +15681,14 @@ async function expectElement(dw, hud, { window, x, y }, expected) {
 	if (name !== expected) die(`refused: expected '${expected}' at ${at}, found '${name}'`);
 }
 /** Clicks and prints agent-desktop's answer, a refusal too. Gives the status of the command. */
-async function clickAt(dw, { x, y }) {
-	yieldToUser(dw);
-	const { status, stdout } = await desktop(dw, [
+async function clickAt(dw, { x, y }, look) {
+	const args = [
 		"--headed",
 		"mouse-click",
 		"--xy",
 		`${x},${y}`
-	], { finishes: true });
+	];
+	const { status, stdout } = await withInput(dw, () => desktop(dw, args, { finishes: true }), look);
 	await dw.sleep(300);
 	const answer = answerOf(stdout);
 	if (!answer) die("could not read the click result");
@@ -15607,10 +15735,10 @@ async function focusChat(dw) {
 	yieldToUser(dw);
 	works(() => remove(path.join(dw.paths.home, "ask.json")));
 	showChatQuestion(dw);
-	const { stdout } = await dw.run("osascript", ["-", `/dev/${tty}`], {
+	const { stdout } = await withInput(dw, () => dw.run("osascript", ["-", `/dev/${tty}`], {
 		input: SELECT_TAB,
 		stderr: "ignore"
-	});
+	}));
 	const window = stdout.trim();
 	if (window === "") die(`the chat is not in Terminal.app (tty ${tty}): ask the user to switch to it`);
 	dw.out(`chat in front: Terminal window ${window} (${tty})\n`);
@@ -15633,12 +15761,12 @@ async function press(dw, [combo = "", ...focus]) {
 	let target = focus[1];
 	yieldToUser(dw);
 	markAction(dw);
-	const send = async (to) => keyAnswer((await desktop(dw, [
+	const send = async (to) => keyAnswer((await withInput(dw, () => desktop(dw, [
 		"press",
 		combo,
 		to,
 		target
-	], { finishes: true })).stdout);
+	], { finishes: true }), () => requireFocus(dw, ["--in", target]))).stdout);
 	let answer = await send(target.startsWith("w-") ? "--window-id" : "--app");
 	if (answer && hasNoKeyboardYet(answer)) {
 		target = window.id;
@@ -15972,6 +16100,7 @@ function createDw(env) {
 		actContext: "",
 		appOfWindow: /* @__PURE__ */ new Map(),
 		placed: /* @__PURE__ */ new Map(),
+		hasInput: false,
 		inboxAtGate: void 0,
 		panelAtBegin: "",
 		githubStopped: false,
