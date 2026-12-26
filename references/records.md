@@ -52,7 +52,7 @@ One line each, in this order; a line that does not apply is left out.
 - the starting state (branch, data, running services) and how to get there
 - the chapters in order, with what each one proves
 - what the walkthrough changes and how to put it back
-- when paused, append a `## Resume` heading and the resume point (the last step done, the next page, drafts not shown yet), and the user's preferences learned in this run
+- when paused, append a `## Resume` heading and the resume point (the last step done, the next page, drafts not shown yet), the way it explains by its option's name, and the user's preferences learned in this run
 
 ## Resume a paused walkthrough
 
