@@ -206,6 +206,28 @@ describe('a page that is written out', () => {
     expect(seen(root)).toHaveLength(500)
   })
 
+  // Value: protects=WebKit draws each letter again once it is written, and the page is left as it was; fails_when=the last
+  // letter of a line stays unseen (it did, on macOS 26), or the style that asks for the drawing stays on the page;
+  // no_claim=the drawing itself, which only a film shows
+  test('each text is asked to be drawn again as it is written, and nothing of that is left at the end', () => {
+    const { root } = write('<p id="a">あい</p><p id="b">うえ</p>')
+    const asked = (id: string) => document.getElementById(id)!.getAttribute('style') ?? ''
+
+    frameAt(0)
+    frameAt(1.5 / 73)
+    const during = [asked('a'), asked('b')]
+    frameAt(2.5 / 73)
+    const first = asked('a')
+    frameAt(1)
+    const atTheEnd = root.getAttribute('style') ?? ''
+    frameAt(1.02)
+
+    expect(during).toEqual([expect.stringContaining('text-stroke-color'), ''])
+    expect(first).not.toBe(during[0])
+    expect(atTheEnd).toContain('text-stroke-color')
+    expect(root.outerHTML).not.toContain('text-stroke-color')
+  })
+
   // Value: protects=nobody waits for the writing; fails_when=a click, a key, a wheel or a scroll leaves text unseen;
   // no_claim=the hover on a code link, which the page's own script asks for
   test.each(['pointerdown', 'keydown', 'wheel', 'scroll'])('%s shows the rest at once', (type) => {

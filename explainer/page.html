@@ -1478,11 +1478,23 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   let opened = 0;
   const ENDS = ['pointerdown', 'keydown', 'wheel', 'scroll'];
 
+  // WebKit does not draw a text again when a highlight leaves it: the last letters of a line stayed unseen for good (seen
+  // on video, macOS 26). A colour that shows nowhere, for a stroke of no width, makes it draw the letters under it
+  const REDRAW = '-webkit-text-stroke-color';
+  let isOdd = false;
+  const redraw = element => element.style.setProperty(REDRAW, isOdd ? 'rgb(0, 0, 1)' : 'rgb(0, 0, 2)');
+  /** The elements that carry that colour. */
+  const redrawn = new Set();
+
   /** Everything is on screen, and nothing of the writing is left. */
   function finish() {
     if (!isWriting && !page.classList.contains('dw-writing')) return;
     isWriting = false;
     CSS.highlights.delete(NAME);
+    for (const element of redrawn) element.style.removeProperty(REDRAW);
+    // All that was ahead, in one go; the frame after takes the colour away
+    redraw(root);
+    requestAnimationFrame(() => root.style.removeProperty(REDRAW));
     for (const { element } of shapes) element.classList.remove('dw-later');
     page.classList.remove('dw-writing');
     for (const type of ENDS) removeEventListener(type, finish, true);
@@ -1502,9 +1514,15 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
     began ??= time;
     // By the clock, never by the frame: a slow frame brings more characters at once
     const now = (time - began) / 1000;
+    const before = passed;
     while (passed < stops.length && stops[passed].at <= now) passed++;
     if (passed === stops.length) { finish(); return; }
     show(stops[passed - 1], now);
+    isOdd = !isOdd;
+    for (const element of new Set(stops.slice(before, passed).map(({ node }) => node.parentElement))) {
+      redrawn.add(element);
+      redraw(element);
+    }
     requestAnimationFrame(step);
   }
 
