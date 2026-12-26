@@ -1432,7 +1432,8 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
     const range = document.createRange();
     range.selectNodeContents(node);
     const box = range.getBoundingClientRect();
-    if (isUndrawn(box)) return;
+    // A line break of code has no box of its own
+    if (isUndrawn(box) && node.data.trim()) return;
     if (isBelow(box)) { isPastView = true; return; }
     // A long paragraph can begin in view and end below it: then each of its characters is asked where it is
     const crosses = box.bottom > innerHeight;
