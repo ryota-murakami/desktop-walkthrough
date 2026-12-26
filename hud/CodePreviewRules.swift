@@ -1393,13 +1393,16 @@ func codePreviewResized(_ frame: CGRect, to size: CGSize, visible: CGRect) -> CG
 /// // (272, 500, 360, 184)
 /// ```
 func codePreviewDragged(_ proposed: CGRect, from current: CGRect, least: CGSize, usable: CGRect) -> CGRect {
+    // Read off the origin and the size: past the side across the size is negative, and minX would give the other edge
+    let asked = (left: proposed.origin.x, right: proposed.origin.x + proposed.size.width,
+                 bottom: proposed.origin.y, top: proposed.origin.y + proposed.size.height)
     // A left or a bottom edge moves the origin and the size: their sum comes back a hair off
     func isDragged(_ edge: CGFloat, from: CGFloat) -> Bool { abs(edge - from) > 0.01 }
     var (left, right, bottom, top) = (current.minX, current.maxX, current.minY, current.maxY)
-    if isDragged(proposed.minX, from: left) { left = min(max(proposed.minX, usable.minX), usable.maxX, right - least.width) }
-    if isDragged(proposed.maxX, from: right) { right = max(min(proposed.maxX, usable.maxX), usable.minX, left + least.width) }
-    if isDragged(proposed.minY, from: bottom) { bottom = min(max(proposed.minY, usable.minY), usable.maxY, top - least.height) }
-    if isDragged(proposed.maxY, from: top) { top = max(min(proposed.maxY, usable.maxY), usable.minY, bottom + least.height) }
+    if isDragged(asked.left, from: left) { left = min(max(asked.left, usable.minX), usable.maxX, right - least.width) }
+    if isDragged(asked.right, from: right) { right = max(min(asked.right, usable.maxX), usable.minX, left + least.width) }
+    if isDragged(asked.bottom, from: bottom) { bottom = min(max(asked.bottom, usable.minY), usable.maxY, top - least.height) }
+    if isDragged(asked.top, from: top) { top = max(min(asked.top, usable.maxY), usable.minY, bottom + least.height) }
     return CGRect(x: left, y: bottom, width: right - left, height: top - bottom)
 }
 

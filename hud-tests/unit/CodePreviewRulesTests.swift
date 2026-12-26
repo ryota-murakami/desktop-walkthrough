@@ -1379,12 +1379,16 @@ func codePreviewDragTests(_ report: TestReport) {
     report.test("U589", "a drag past the least size stops there, with the side across from it in place") { expect in
         // Arrange
         let drags = [asked(opened, left: 700), asked(opened, right: -700), asked(opened, bottom: 170), asked(opened, top: -170)]
+        // The pointer past the side across: the size it asks for is negative
+        let farDrags = [asked(opened, left: 1200), asked(opened, right: -1200), asked(opened, bottom: 400), asked(opened, top: -400)]
         // Act
         let frames = drags.map { codePreviewDragged($0, from: opened, least: least, usable: screen) }
+        let farFrames = farDrags.map { codePreviewDragged($0, from: opened, least: least, usable: screen) }
         // Assert
-        expect.equal(frames, [CGRect(x: 632, y: 500, width: 360, height: 184), CGRect(x: 272, y: 500, width: 360, height: 184),
-                              CGRect(x: 272, y: 580, width: 720, height: 104), CGRect(x: 272, y: 500, width: 720, height: 104)],
-                     "left edge to the right, right edge to the left, bottom edge up, top edge down")
+        let smallest = [CGRect(x: 632, y: 500, width: 360, height: 184), CGRect(x: 272, y: 500, width: 360, height: 184),
+                        CGRect(x: 272, y: 580, width: 720, height: 104), CGRect(x: 272, y: 500, width: 720, height: 104)]
+        expect.equal(frames, smallest, "left edge to the right, right edge to the left, bottom edge up, top edge down")
+        expect.equal(farFrames, smallest, "the same drags, on past the side across")
     }
 
     // Value: protects=issue 317: a dragged edge stays on the part of the screen the HUD may take (under the Status bar in
