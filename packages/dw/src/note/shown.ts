@@ -3,22 +3,16 @@ import path from 'node:path'
 
 import { codeLinks } from '../codeLinks/index.ts'
 import type { Dw } from '../dw.ts'
-import { filterMarkdown } from '../explain/filter.ts'
 import { isThere, readPlain, readText, readWord, remove, works, writtenAt } from '../os/files.ts'
 import { objectOf, readObject } from '../os/json.ts'
 import { everyNote, noteEntry, plainNote } from './files.ts'
-
-/** Languages of a fenced block that holds no code to run: a diagram, values, a recorded log, a command's output. */
-const NO_CODE = new Set(
-  'mermaid values record text txt plain plaintext output console log'.split(' ').concat(''),
-)
 
 /**
  * What the agent showed last, which is what a reading card that opens now is about: the file of the newest Note on screen
  * (.json), or the Markdown of the newest page (.md); undefined for neither.
  *
- * It goes by what was shown last also when the user has gone back to an earlier page. Called once for a card, whose
- * buttons and light then never speak of two things, and by dw note.
+ * It goes by what was shown last also when the user has gone back to an earlier page. Called for the light around a card, and
+ * by dw note.
  */
 export function shownLast(dw: Dw): string | undefined {
   const plain = plainNote(dw).json
@@ -47,44 +41,6 @@ function newestPage(dw: Dw): string | undefined {
     .toSorted((one, other) => Number.parseInt(one, 10) - Number.parseInt(other, 10))
     .at(-1)
   return newest === undefined ? undefined : path.join(folder, newest)
-}
-
-/**
- * Whether the Markdown, as the HUD shows it, holds code that can run: a code link, or a fenced block that names a language.
- *
- * A page of dw diff show has a block of its own, which counts. Called for the reading card's Playground (issue 238) and for
- * what a Note's file says of its text.
- */
-export function hasCode(markdownFile: string): boolean {
-  const source = readText(markdownFile)
-  if (source === undefined) return false
-  let open = ''
-  for (const raw of filterMarkdown(source, 'hud').text.split('\n')) {
-    const line = raw.replace(/\r$/, '').replace(/^[ \t>]*(?:[-*+]|[0-9]+[.)])?[ \t>]*/, '')
-    if (open !== '') {
-      if (line.startsWith(open) && /^(?:`{3,}|~{3,})[ \t]*$/.test(line)) open = ''
-      continue
-    }
-    const [, fence, info = ''] = /^(`{3,}|~{3,})(.*)$/.exec(line) ?? []
-    if (fence !== undefined) {
-      open = fence
-      const language = info.toLowerCase().replace(/^[ \t]+/, '')
-      if (!NO_CODE.has(language.replace(/[ \t{,].*$/, ''))) return true
-    } else if (/https:\/\/github\.com\/[^/ \t]+\/[^/ \t]+\/blob\//.test(line)) return true
-  }
-  return false
-}
-
-/**
- * What a reading card about to open explains, when it is code: `src/Cart.php:7-13` as dw note --code marked it, `-` for
- * code dw cannot name; undefined when it is no code.
- *
- * Called by the reading card, which has a Playground button only then (issue 238).
- */
-export function explainedCode(dw: Dw, shown = shownLast(dw)): string | undefined {
-  if (shown === undefined) return undefined
-  if (shown.endsWith('.json')) return noteEntry(shown)?.code || undefined
-  return hasCode(shown) ? '-' : undefined
 }
 
 /**

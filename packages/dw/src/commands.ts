@@ -25,7 +25,6 @@ import { code } from './mark/command.ts'
 import { note } from './note/command.ts'
 import { opensCode } from './note/options.ts'
 import { isFile } from './os/files.ts'
-import { playground } from './playground/command.ts'
 import { record } from './record/command.ts'
 import { records } from './record/records.ts'
 import { rules } from './rules/command.ts'
@@ -95,7 +94,6 @@ export const COMMANDS = {
     demonstration: (_dw, args) => (opensCode(args) ? 'acts' : 'none'),
   },
   pause: { run: (dw, args) => pause(dw, args), demonstration: () => 'ends' },
-  playground: { run: playground },
   record: { run: record, access: (args) => (args.length === 0 ? 'reads' : 'changes') },
   records: { run: records, access: reads },
   resume: { run: resume },

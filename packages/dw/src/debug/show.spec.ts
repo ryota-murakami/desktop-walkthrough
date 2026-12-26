@@ -374,18 +374,6 @@ test('dw debug show puts the Note at the place dw debug layout left for it, and 
   expect(noteJson(debugging)).toMatchObject({ anchor: null, noAnchor: true })
 })
 
-// Value: protects=issue 238: the reading card beside a Pause has Playground, and its message the place, though the Note's text
-//   holds no code
-//   fails_when=dw debug show keeps the place to itself; no_claim=the card itself
-test('dw debug show tells the reading card which code the Pause is about', async () => {
-  // Arrange
-  const debugging = await DebugWalkthrough.paused()
-  // Act
-  await show(debugging, '送信', '--no-shot', '--no-page')
-  // Assert
-  expect(noteJson(debugging)['code']).toBe('a.ts:3')
-})
-
 // Value: protects=the user hears how long the request that the Pause holds still has
 //   fails_when=the line is missing, or names seconds that are left after the limit has passed
 //   seam=the Pause's recorded start is moved back; no_claim=what the held request really did

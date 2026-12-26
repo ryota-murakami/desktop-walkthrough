@@ -8,7 +8,6 @@ import { die } from '../exit.ts'
 import { quitHud } from '../hud/launch.ts'
 import { isFile, remove, works } from '../os/files.ts'
 import { holdLock, underLock } from '../os/lock.ts'
-import { putAway } from '../playground/away.ts'
 import { savePendingAtEnd } from '../record/pending.ts'
 import { journalTo, recordDir } from '../record/store.ts'
 import { DEBUG_CLOSE_RETRY, endDemonstration, type DemonstrationNeed } from '../session/demonstration.ts'
@@ -169,8 +168,6 @@ async function dismantle(dw: Dw): Promise<boolean> {
   const record = recordDir(dw)
   await endDemonstration(dw)
   timingArchive(dw)
-  // What Playground put into the user's projects goes into the Record, but for what they changed (issue 238)
-  if (record !== undefined && !(await putAway(dw, record, true))) isClean = false
   // The panel's mark goes first: dw explain reads the two the other way round
   takeAway(dw, ['explain/.walkthrough', 'record_dir'])
   if (!(await savePendingAtEnd(dw))) isClean = false

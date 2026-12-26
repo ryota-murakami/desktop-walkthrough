@@ -60,7 +60,6 @@ test("dw rules lists Claude Code's rule files in order with the missing ones and
       'records',
       'handout',
       'debug',
-      'playground',
       'agent-desktop!',
       'agent-desktop-macos!',
     ],

@@ -23,7 +23,7 @@ import { readyToStart, succeeds, type Around } from '../testing/walkthrough.ts'
 
 /** The names of scripts/rules, in its order. */
 const RULES =
-  'skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, playground, agent-desktop, agent-desktop-macos'
+  'skill, this-mac, notes, pitfalls, hud, explainer-markup, records, handout, debug, agent-desktop, agent-desktop-macos'
 
 function ready(around: Around = {}): Scratch {
   const scratch = makeScratch()
