@@ -27,16 +27,19 @@ const PAGE = `<h2>割引の計算</h2>
 <div class="rd-block" data-top="100" data-height="48">${MARK}<ul><li>会員は 10% 引き</li></ul></div>
 <div class="rd-block" data-top="900" data-height="110">${MARK}<pre>def total</pre></div>
 <div class="rd-block" data-top="1100" data-height="80">${MARK}<div class="table-wrap"><table></table></div></div>
-<div class="rd-block" data-top="1300" data-height="300">${MARK}<div class="diagram">図</div></div>`
+<div class="rd-block" data-top="1300" data-height="700">${MARK}<div class="diagram">図</div></div>`
 
 /** The page in a window 768 px high. jsdom lays nothing out: each block says where its text is, and its mark lies left of it. */
 function page() {
   document.body.innerHTML = `<main>${PAGE}</main>`
-  const scrolled: string[] = []
+  let scrolled = 0
+  vi.stubGlobal('scrollTo', (_x: number, y: number) => void (scrolled = y))
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrolled)
+  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(2000)
   const placeOf = (element: Element | null) => {
     const block = element?.closest<HTMLElement>('.rd-block')
     const isMark = Boolean(element?.closest('.rd-mark'))
-    const top = Number(block?.dataset['top'])
+    const top = Number(block?.dataset['top']) - scrolled
     const height = isMark ? 18 : Number(block?.dataset['height'])
     return { left: isMark ? 0 : 24, top, width: isMark ? 18 : 412, height, bottom: top + height }
   }
@@ -46,15 +49,17 @@ function page() {
       startContainer instanceof Element ? startContainer : startContainer.parentElement,
     ) as DOMRect
   }
-  Element.prototype.scrollIntoView = function (options) {
-    scrolled.push(`${this.textContent} ${JSON.stringify(options)}`)
-  }
-  return { blocks: startBlocks(document.querySelector('main')!), scrolled }
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return placeOf(this) as DOMRect
+  })
+  return { blocks: startBlocks(document.querySelector('main')!) }
 }
 
 afterEach(() => {
   document.body.innerHTML = ''
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 // Value: protects=issue 319: words beside a block of a page stand beside its text; fails_when=a heading is counted, the
@@ -85,20 +90,42 @@ test('the list of blocks says what each one is and says', () => {
   ])
 })
 
-// Value: protects=the block that is explained comes into view softly; fails_when=it jumps, or a block higher than the window
-//   is shown from its middle, without its beginning
-test('a block is scrolled to the middle of the window, and a high one to its top', () => {
+// Value: protects=the block that is explained comes into view softly, and the arrow sets off to where it will stand
+//   fails_when=it jumps, a block higher than the window is shown from its middle, the page's end is passed, or the place said
+//   beforehand is not the one it stands at; seam=a page that scrolls in the spec's own hands
+test('a block glides to the middle of the window, a high one to its top, and the place is said beforehand', () => {
   // Arrange
-  const { blocks, scrolled } = page()
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.textContent === '図' ? 700 : 110
-  })
-  // Act
+  const { blocks } = page()
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'performance'] })
+  const places: number[] = []
+  const show = (number: number) => {
+    const said = blocks.show(number)?.rect[1]
+    vi.advanceTimersByTime(120)
+    places.push(Math.round(scrollY))
+    vi.advanceTimersByTime(400)
+    return { said, stands: blocks.at(number)?.rect[1], scrolled: scrollY }
+  }
+  // Act and assert: 110 px of the third one in the middle of 768 px
+  expect(show(3)).toEqual({ said: 329, stands: 329, scrolled: 571 })
+  expect(places[0]).toBeGreaterThan(100)
+  expect(places[0]).toBeLessThan(471)
+  // The page is 2,000 px high, so it ends before the high one is at the top
+  expect(show(5)).toEqual({ said: 68, stands: 68, scrolled: 1232 })
+  expect(show(1)).toEqual({ said: 60, stands: 60, scrolled: 0 })
+})
+
+// Value: protects=the page is the reader's: their wheel ends the glide; fails_when=the page pulls against the wheel
+test("the reader's wheel ends the glide", () => {
+  // Arrange
+  const { blocks } = page()
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'performance'] })
   blocks.show(3)
-  blocks.show(5)
+  vi.advanceTimersByTime(100)
+  const place = scrollY
+  // Act
+  dispatchEvent(new Event('wheel'))
+  vi.advanceTimersByTime(400)
   // Assert
-  expect(scrolled).toEqual([
-    'def total {"block":"center","behavior":"smooth"}',
-    '図 {"block":"start","behavior":"smooth"}',
-  ])
+  expect(place).toBeGreaterThan(0)
+  expect(scrollY).toBe(place)
 })

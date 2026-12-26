@@ -75,7 +75,8 @@ struct AnnotationWorld {
     var find: (String, Int, Int?) -> Result<ScreenTarget, ScreenTargets.Missing> = { ScreenTargets.find($0, nth: $1, in: $2) }
     var at: (CGRect) -> ScreenTarget? = { ScreenTargets.at($0) }
     var look: (ScreenTarget) -> AnnotationLookResult = { ScreenTargets.look(at: $0) }
-    var scroll: (ScreenTarget) -> CGRect? = { ScreenTargets.scrollIntoView($0) }
+    /// Brings a thing into view. Its second argument hears before the scroll where the thing will stand, when that is known.
+    var scroll: (ScreenTarget, @escaping (CGRect) -> Void) -> CGRect? = { ScreenTargets.scrollIntoView($0, planned: $1) }
     /// The user's pointer.
     var mouse: () -> CGPoint = { CGEvent(source: nil)?.location ?? .zero }
     /// How often the user clicked or typed, and the app in front.
@@ -208,6 +209,8 @@ final class AnnotationStage {
     var page: () -> CGRect? = { nil }
     /// Scrolls a block of a page into view and says where it is then.
     var showBlock: (_ page: Int, _ block: Int, _ scrolls: Bool, _ then: @escaping (AnnotationLookResult) -> Void) -> Void = { _, _, _, then in then(.gone) }
+    /// How long a scroll takes and a browser needs after it to say where things are: a target on its way is not looked at.
+    private static let scrollSettles = 0.9
     var look = AnnotationLook()
 
     private let root = StageView()
@@ -533,18 +536,27 @@ final class AnnotationStage {
             player.needsScroll = false
             self.start(player, index, part, hold, result)
         }
+        // The pointer and the dot set off with the scroll, to where the target will stand
+        let setOff: (CGRect) -> Void = { [weak self, weak player] place in
+            guard let self, let player, player.next == index else { return }
+            player.needsScroll = false
+            self.start(player, index, part, hold, .at(place), looksAfter: Self.scrollSettles)
+        }
         switch hold {
         case .app(let thing):
             player.isLooking = true
             let mayScroll = scrolls && isApproved(player.demonstration), world = world
             work.async {
                 var result = world.look(thing)
-                if result == .outOfView, mayScroll, let place = world.scroll(thing) { result = .at(place) }
+                if result == .outOfView, mayScroll, let place = world.scroll(thing, { place in DispatchQueue.main.async { setOff(place) } }) { result = .at(place) }
                 DispatchQueue.main.async { take(hold, result) }
             }
         case .page(let page, let block):
             player.isLooking = true
-            showBlock(page, block, scrolls) { take(hold, $0) }
+            showBlock(page, block, scrolls) { result in
+                // The page glides for a quarter of a second, and says beforehand where the block will stand
+                if scrolls, case .at(let place) = result { player.isLooking = false; setOff(place) } else { take(hold, result) }
+            }
         case .place, .none:
             start(player, index, part, hold, .at(target ?? .null))
         }
@@ -556,7 +568,8 @@ final class AnnotationStage {
         return approved.trimmingCharacters(in: .newlines) == demonstration.trimmingCharacters(in: .newlines)
     }
 
-    private func start(_ player: AnnotationPlayer, _ index: Int, _ part: AnnotationScript.Part, _ hold: AnnotationHold, _ result: AnnotationLookResult) {
+    private func start(_ player: AnnotationPlayer, _ index: Int, _ part: AnnotationScript.Part, _ hold: AnnotationHold, _ result: AnnotationLookResult,
+                       looksAfter pause: Double = 0) {
         guard !player.isEnded, player.next == index, player.lookups[index] != nil else { return }
         let now = annotationClock()
         var target: CGRect?
@@ -589,7 +602,7 @@ final class AnnotationStage {
         let shown = ShownAnnotation(index: index, part: part, view: view, hold: hold, wordsBegin: begins + flight)
         shown.targetFrom = target
         shown.targetTo = target
-        shown.lookedAt = now
+        shown.lookedAt = now + pause
         shown.columns = columns
         shown.reserved = place.size
         shown.offset = CGPoint(x: place.minX - (target?.minX ?? 0), y: place.minY - (target?.minY ?? 0))

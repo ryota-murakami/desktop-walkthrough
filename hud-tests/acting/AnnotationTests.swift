@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W388, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W389, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -12,6 +12,8 @@ private final class MadeUpApps {
     var page: CGRect?
     /// Texts and buttons around every thing.
     var around: [CGRect] = []
+    /// A browser's scroll: where the thing will stand is known at once, and said only when this is signalled.
+    var browserSays: DispatchSemaphore?
     var clicks: UInt32 = 0
     var front: pid_t = 1
 
@@ -29,10 +31,14 @@ private final class MadeUpApps {
         }
         world.at = { _ in nil }
         world.look = { target in self.lock.withLock { self.things[target.name] ?? .gone } }
-        world.scroll = { target in
-            self.lock.withLock {
+        world.scroll = { target, planned in
+            let place = CGRect(x: 300, y: 400, width: 80, height: 24)
+            if let browserSays = self.browserSays {
+                planned(place)
+                browserSays.wait()
+            }
+            return self.lock.withLock {
                 self.scrolled.append(target.name)
-                let place = CGRect(x: 300, y: 400, width: 80, height: 24)
                 self.things[target.name] = .at(place)
                 return place
             }
@@ -337,6 +343,35 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=issue 322: with a scroll the next words follow within 0.4 s, though a browser says the new place half a
+        //   second later; fails_when=the pointer waits for the browser, or the words leave because it still says the old place;
+        //   seam=a made-up scroll that ends when the check says so; no_claim=Chrome itself (the VM's film)
+        report.test("W389", "the pointer sets off with the scroll and does not wait for the browser") { expect in
+            apps.put("Total", .outOfView)
+            let browser = DispatchSemaphore(value: 0)
+            apps.browserSays = browser
+            defer { apps.browserSays = nil }
+            Session.busy(true, turnId: "scroll")
+            Session.act(turnId: "scroll")
+            self.hud.refresh()
+            // Act
+            let asked = now
+            self.annotate("soon", "@\"Total\"\n合計はここ", demonstration: try? String(contentsOfFile: demonstrationPath, encoding: .utf8))
+            var first: Double?
+            pass(0.8) { if first == nil, self.blocks.first?.written.isEmpty == false { first = now - asked } }
+            let during = self.blocks.map(\.written)
+            browser.signal()
+            pass(1)
+            // Assert
+            expect.isTrue((first ?? 9) <= 0.4, found: "\(first ?? 9) s", expected: "0.4 s at most to the first character")
+            expect.equal(during, ["合計はここ"], "while the browser still says the old place")
+            expect.equal(self.blocks.map(\.written), ["合計はここ"], "once it says the new one")
+            Session.endAct()
+            Session.busy(false)
+            self.hud.refresh()
+            empty()
+        }
+
         // Value: protects=what is pointed at is never in the dark; fails_when=the card's Dimming leaves the target dark, or words
         //   alone darken a bright screen; seam=the real Prompt card and Dimming; no_claim=the depth of the dark (W160)
         report.test("W381", "the target of an Annotation is lit while a card darkens the screen") { expect in
@@ -439,10 +474,11 @@ extension ActingCheck {
             reach(within: 20) { pass(0.05); return self.receipt("page")["state"] as? String == "done" }
             let shown = self.blocks.first, block = shown?.block ?? .zero, words = shown?.written
             var text: [Double] = []
-            self.hud.explainer.webView.evaluateJavaScript("dwBlocks.at(2).rect") { value, _ in text = value as? [Double] ?? [-1] }
+            let page = views(PageSheet.self, in: self.hud.explainer.panel.contentView).last { $0.page == 1 }?.webView
+            page?.evaluateJavaScript("dwBlocks.at(2).rect") { value, _ in text = value as? [Double] ?? [-1] }
             reach(within: 5) { !text.isEmpty }
             let height = NSScreen.main?.frame.maxY ?? 0
-            let place = text.count == 4 ? self.hud.explainer.webView.screenRect(ofPage: NSRect(x: text[0], y: text[1], width: text[2], height: text[3])) ?? .zero : .zero
+            let place = text.count == 4 ? page?.screenRect(ofPage: NSRect(x: text[0], y: text[1], width: text[2], height: text[3])) ?? .zero : .zero
             let target = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
             // Assert
             expect.equal([before, self.hud.explainer.shown], [2, 1], "the page in sight before and after")

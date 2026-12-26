@@ -296,20 +296,25 @@ enum ScreenTargets {
     /// is left is asked by accessibility, which jumps in one frame.
     /// Called off the main thread, only inside an approved Demonstration.
     ///
+    /// @param planned - Called before the scroll when it is known where the target will stand, so that the pointer and the dot
+    ///   set off with it: a browser says the new place up to half a second after the scroll.
     /// @returns Where the target is then; nil when it could not be brought into view.
-    static func scrollIntoView(_ target: ScreenTarget) -> CGRect? {
+    static func scrollIntoView(_ target: ScreenTarget, planned: (CGRect) -> Void = { _ in }) -> CGRect? {
         guard let element = target.element, let scroller = scroller(of: element) else { return nil }
         let view = scroller.view
         func place() -> CGRect? { look(element)?.frame.map { frame in target.part.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame } }
         guard let cut = place() else { return nil }
-        let start = scroller.isPage ? wholePlace(element) ?? cut : cut
-        let way = start.midY - view.midY
         var hasScrolled = false
-        if abs(way) > view.height * 0.1 {
-            if let bar = axValue(scroller.element, kAXVerticalScrollBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
-                turn(bar as! AXUIElement, by: way) { place()?.midY }
+        if let bar = axValue(scroller.element, kAXVerticalScrollBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
+            if abs(cut.midY - view.midY) > view.height * 0.1 {
+                turn(bar as! AXUIElement, by: cut.midY - view.midY, { place()?.midY }) { way in planned(cut.offsetBy(dx: 0, dy: -way)) }
                 hasScrolled = true
-            } else if start.height >= 2, let point = free(view, of: target.window) {
+            }
+        } else if let start = scroller.isPage ? wholePlace(element, cut: cut) : (cut, true), let point = free(view, of: target.window) {
+            let way = start.place.midY - view.midY
+            if abs(way) > view.height * 0.1 {
+                // Near the page's end nobody knows how far it goes
+                if start.isSure, !isNearEnd(element, way: way, view: view) { planned(start.place.offsetBy(dx: 0, dy: -way)) }
                 wheel(by: way, at: point)
                 hasScrolled = true
             }
@@ -323,20 +328,50 @@ enum ScreenTargets {
         return at.flatMap { isInView(element, $0, view) ? $0 : nil }
     }
 
+    /// Whether a page ends before a way is scrolled: its first and its last text say how far it reaches.
+    private static func isNearEnd(_ element: AXUIElement, way: CGFloat, view: CGRect) -> Bool {
+        var parent: AnyObject? = element
+        while let holder = parent, CFGetTypeID(holder) == AXUIElementGetTypeID(), axValue(holder as! AXUIElement, kAXRoleAttribute) as? String != "AXWebArea" {
+            parent = axValue(holder as! AXUIElement, kAXParentAttribute)
+        }
+        guard let page = parent, CFGetTypeID(page) == AXUIElementGetTypeID(),
+              let blocks = axValue(page as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement] else { return true }
+        guard let edge = way > 0 ? blocks.reversed().prefix(4).lazy.compactMap({ textBounds([$0]) }).first
+            : blocks.prefix(4).lazy.compactMap({ textBounds([$0]) }).first else { return true }
+        // A page may have a margin of about this much around its text
+        return way > 0 ? edge.maxY - way < view.maxY : edge.minY - way > view.minY - 40
+    }
+
     /// The place of a thing on a web page that lies out of view. A browser cuts `AXFrame` at the edge of the page, and gives
-    /// the bounds of a text whole. A button or a picture has no text to ask: the text nearest to it in the page stands for it,
-    /// which is near enough to scroll by.
-    private static func wholePlace(_ element: AXUIElement) -> CGRect? {
-        if let own = textBounds([element]) { return own }
+    /// the bounds of a text whole. A button or a picture has no text to ask: the texts before and after it say where it is.
+    ///
+    /// @param cut - The element's place as the browser gives it: how high it stands is lost, not where from left to right.
+    /// @returns The place, and whether it is near enough to send the pointer there.
+    private static func wholePlace(_ element: AXUIElement, cut: CGRect) -> (place: CGRect, isSure: Bool)? {
+        if let own = textBounds([element]) { return (own, true) }
+        let before = neighbour(of: element, step: -1), after = neighbour(of: element, step: 1)
+        let height = max(cut.height, 24)
+        func at(_ middle: CGFloat) -> CGRect { CGRect(x: cut.minX, y: middle - height / 2, width: cut.width, height: height) }
+        switch (before, after) {
+        case (let before?, let after?):
+            // In one line with it, or between two lines. Farther apart nobody knows where between them
+            if abs(before.midY - after.midY) < 12 { return (at(before.midY), true) }
+            return (at((before.maxY + after.minY) / 2), after.minY - before.maxY < 90)
+        case (let near?, nil), (nil, let near?): return (at(near.midY), false)
+        case (nil, nil): return nil
+        }
+    }
+
+    /// The nearest text before or after an element in its page.
+    private static func neighbour(of element: AXUIElement, step: Int) -> CGRect? {
         var child = element
-        for _ in 0..<4 {
+        for _ in 0..<5 {
             guard let parent = axValue(child, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID(),
                   let children = axValue(parent as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement], let own = children.firstIndex(of: child) else { return nil }
-            // From the element outward, the ones before it first
-            for step in 1..<max(children.count, 2) where step <= 6 {
-                for index in [own - step, own + step] where children.indices.contains(index) {
-                    if let near = textBounds([children[index]]) { return near }
-                }
+            var index = own + step
+            while children.indices.contains(index), abs(index - own) <= 4 {
+                if let near = textBounds([children[index]]) { return near }
+                index += step
             }
             child = parent as! AXUIElement
         }
@@ -371,16 +406,20 @@ enum ScreenTargets {
     }
 
     /// Set a scroll bar step by step. How far a step goes is measured with a first small one.
-    private static func turn(_ bar: AXUIElement, by way: CGFloat, _ middle: () -> CGFloat?) {
+    ///
+    /// @param planned - Called once that is known, with the way the content will go in the end.
+    private static func turn(_ bar: AXUIElement, by way: CGFloat, _ middle: () -> CGFloat?, planned: (CGFloat) -> Void) {
         guard let from = (axValue(bar, kAXValueAttribute) as? NSNumber)?.doubleValue, let before = middle() else { return }
         func set(_ value: Double) { AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, min(max(value, 0), 1) as CFNumber) }
         let first = way > 0 ? 0.01 : -0.01
         set(from + first)
         usleep(20_000)
         guard let after = middle(), abs(after - before) > 0.5 else { return }
-        let whole = first * Double(way / (before - after))
+        // The end of the content stops it earlier
+        let end = min(max(from + first * Double(way / (before - after)), 0), 1)
+        planned((before - after) * CGFloat((end - from) / first))
         for step in 1...14 {
-            set(from + first + (whole - first) * AnnotationRule.smooth(Double(step) / 14))
+            set(from + first + (end - from - first) * AnnotationRule.smooth(Double(step) / 14))
             usleep(17_000)
         }
     }

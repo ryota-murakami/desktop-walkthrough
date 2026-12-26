@@ -1444,40 +1444,38 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
             if shown != n { show(n) }
             if !isInSight { bringToFront() }
         }
-        guard scrolls else { lookAtBlock(n, number) { result, _ in then(result) }; return }
-        // Until the page is there and the block stands still: a page takes up to some seconds to be drawn, a scroll 0.3 s
-        var tries = 0, before: AnnotationLookResult?, hasAsked = false
+        guard scrolls else { askBlock("at(\(number))", page: n) { result, _ in then(result) }; return }
+        // Until the page is there: one with diagrams takes some seconds to be drawn
+        var tries = 0
         func again() {
             tries += 1
-            guard tries < 100 else { then(before == .outOfView ? .outOfView : .gone); return }
-            lookAtBlock(n, number) { [weak self] result, isDrawn in
+            askBlock("at(\(number))", page: n) { [weak self] result, isDrawn in
                 guard let self else { return }
-                switch result {
-                case .gone where tries < 60 && !isDrawn: break
-                case .outOfView where !hasAsked:
-                    hasAsked = true
-                    self.evaluate("window.dwBlocks && dwBlocks.show(\(number))", page: n)
-                case .at where hasAsked && result != before: break
-                case .outOfView where tries < 40: break
-                default: then(result); return
+                if !isDrawn, tries < 100 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { again() }
+                } else if result == .outOfView {
+                    // It says at once where the block will stand
+                    self.askBlock("show(\(number))", page: n) { result, _ in then(result) }
+                } else {
+                    then(result)
                 }
-                before = result
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { again() }
             }
         }
         again()
     }
 
-    /// One look at a block. The second value of `then` is false while the page is not drawn yet, with its diagrams.
-    private func lookAtBlock(_ n: Int, _ number: Int, _ answer: @escaping (AnnotationLookResult, Bool) -> Void) {
+    /// Ask a page about a block (`window.dwBlocks` of explainer/page.html).
+    ///
+    /// @param answer - Its second value is false while the page is not drawn yet, with its diagrams.
+    private func askBlock(_ question: String, page n: Int, _ answer: @escaping (AnnotationLookResult, Bool) -> Void) {
         let then: (AnnotationLookResult) -> Void = { answer($0, true) }
         guard let sheet = ([base] + stacked).last(where: { $0.page == n }), sheet === top else { then(.gone); return }
         guard panel.isVisible, panel.alphaValue > 0, panel.isOnActiveSpace, let height = NSScreen.main?.frame.height else { then(.covered); return }
-        sheet.webView.evaluateJavaScript("window.dwBlocks ? dwBlocks.at(\(number)) : 'later'") { [weak self, weak sheet] value, _ in
+        sheet.webView.evaluateJavaScript("window.dwBlocks ? dwBlocks.\(question) : 'later'") { [weak self, weak sheet] value, _ in
             guard value as? String != "later", sheet?.isLoading == false else { answer(.gone, false); return }
             guard let self, let found = value as? [String: Any], let rect = found["rect"] as? [Double], rect.count == 4,
                   let place = sheet?.webView.screenRect(ofPage: NSRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])) else { then(.gone); return }
-            guard found["inView"] as? Bool == true, let view = sheet?.webView.screenRect(ofPage: .zero), !view.isNull else { then(.outOfView); return }
+            guard found["inView"] as? Bool == true else { then(.outOfView); return }
             let frame = CGRect(x: place.minX, y: height - place.maxY, width: place.width, height: place.height)
             let rest = AnnotationRule.rest(on: frame)
             // Under the Mirror or a card nobody sees it: scrolled away from there it can be seen, moved it cannot

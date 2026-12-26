@@ -2136,8 +2136,8 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
  * `window.dwBlocks` (`Explainer.block` in hud/Explainer.swift).
  *
  * @param content - The element that holds the page's text.
- * @returns `list()` says what each block is, `at(number)` where one is now, and `show(number)` scrolls it to the middle.
- *   All give null for a block that is not there.
+ * @returns `list()` says what each block is, `at(number)` where one is now, and `show(number)` scrolls it to the middle and
+ *   says where it will be then. The last two give null for a block that is not there.
  *
  * @example
  * ```js
@@ -2164,14 +2164,32 @@ function startBlocks(content) {
     const seen = Math.min(box.bottom, innerHeight) - Math.max(box.top, 0);
     return { rect: [box.left, box.top, box.width, box.height], inView: seen >= Math.min(box.height, innerHeight) / 2 };
   };
+  let glide = 0;
+  /** Scroll there in a quarter of a second. The reader's own wheel ends it: from then on the page is theirs. */
+  const glideTo = (end) => {
+    const from = scrollY, began = performance.now(), mine = ++glide;
+    addEventListener('wheel', () => { if (mine === glide) glide += 1; }, { once: true, passive: true });
+    const step = () => {
+      if (mine !== glide) return;
+      const share = Math.min((performance.now() - began) / 250, 1);
+      scrollTo(0, from + (end - from) * share * share * (3 - 2 * share));
+      if (share < 1) requestAnimationFrame(step);
+    };
+    step();
+  };
   return {
     at,
     show(number) {
       const block = all()[number - 1];
       if (!block) return null;
+      const box = block.getBoundingClientRect();
       // Its top for one that is higher than the window: there it begins
-      block.scrollIntoView({ block: block.offsetHeight > innerHeight * 0.8 ? 'start' : 'center', behavior: 'smooth' });
-      return at(number);
+      const above = box.height > innerHeight * 0.8 ? 0 : (innerHeight - box.height) / 2;
+      const end = Math.min(Math.max(scrollY + box.top - above, 0), Math.max(document.documentElement.scrollHeight - innerHeight, 0));
+      const { rect } = at(number), way = end - scrollY;
+      glideTo(end);
+      // Where it will be: an arrow that sets off now lands on it as the page stands still
+      return { rect: [rect[0], rect[1] - way, rect[2], rect[3]], inView: true };
     },
     list() {
       return all().map((block, i) => {
