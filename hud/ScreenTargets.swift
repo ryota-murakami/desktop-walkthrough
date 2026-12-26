@@ -32,9 +32,11 @@ enum ScreenTargetMiss: String, Error { case notFound, outOfView }
 enum ScreenTargets {
     /// The most elements a search by name reads, and the most time it takes.
     static let mostElements = 3000, longestSearch = 1.0
-    /// A window with fewer elements than this has not begun to tell what is in it: Chrome and Electron apps build their tree
-    /// only once somebody asks for it, which took 2.1 to 2.3 s (measured 2026-12-27).
-    private static let sleepingTree = 40, longestWaking = 3.0
+    /// How long an app that draws with Chromium may take to tell what is on its page: it builds that tree only once somebody
+    /// asks for it, which took 2.1 to 2.3 s in Chrome and VS Code (measured 2026-12-27).
+    private static let longestWaking = 3.0
+    /// The apps that were asked for it. One that shows an empty page is not waited for again.
+    private static var woken: Set<pid_t> = []
     private static let read: [String] = [
         kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute,
         kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute,
@@ -111,15 +113,14 @@ enum ScreenTargets {
             return .failure(Missing(miss: .notFound, near: []))
         }
         var seen = search(root, name)
-        if seen.matches.isEmpty, seen.count < sleepingTree {
-            wake(window.pid)
+        if seen.matches.isEmpty, !seen.hasPage, wake(window.pid) {
             let began = CFAbsoluteTimeGetCurrent()
             while seen.matches.isEmpty, CFAbsoluteTimeGetCurrent() - began < longestWaking {
                 usleep(150_000)
                 let before = seen.count
                 seen = search(root, name)
-                // The whole tree is there, and the name is not in it
-                if seen.count >= sleepingTree, seen.count == before { break }
+                // The whole page is there, and the name is not on it
+                if seen.hasPage, seen.count == before { break }
             }
         }
         // A button and the text in it have one name: the outer one is meant
@@ -140,26 +141,39 @@ enum ScreenTargets {
     }
 
     /// Read a window's elements, those near its top first.
-    private static func search(_ root: AXUIElement, _ name: String) -> (matches: [Seen], names: Set<String>, count: Int) {
+    ///
+    /// @returns The elements with the name, the other names, how many elements were read, and whether a web page among them
+    ///   says what is on it.
+    private static func search(_ root: AXUIElement, _ name: String) -> (matches: [Seen], names: Set<String>, count: Int, hasPage: Bool) {
         let began = CFAbsoluteTimeGetCurrent()
-        var queue = [root], next = 0, matches: [Seen] = [], names: Set<String> = []
+        var queue = [root], next = 0, matches: [Seen] = [], names: Set<String> = [], hasPage = false
         while next < queue.count, next < mostElements, CFAbsoluteTimeGetCurrent() - began < longestSearch {
             defer { next += 1 }
             guard let seen = look(queue[next]) else { continue }
             queue.append(contentsOf: seen.children)
+            if seen.role == "AXWebArea", !seen.children.isEmpty { hasPage = true }
             // The window itself has the name of its document
             guard next > 0, seen.frame != nil else { continue }
             if seen.names.contains(name) { matches.append(seen) } else { names.formUnion(seen.names.filter { $0.count <= 60 }) }
         }
-        return (matches, names, next)
+        return (matches, names, next, hasPage)
     }
 
-    /// Ask an app that draws its windows with Chromium to tell what is in them. Electron listens to the first, Chrome to the
-    /// second, though it answers that it does not know it. Every other app passes over both.
-    private static func wake(_ pid: pid_t) {
+    /// Ask an app that draws with Chromium to tell what is on its page. Electron listens to the first attribute, Chrome to the
+    /// second, though it answers that it does not know it.
+    ///
+    /// @returns Whether it is worth a wait: false for every other app, and for one that was asked before.
+    private static func wake(_ pid: pid_t) -> Bool {
+        guard !woken.contains(pid), let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+        woken.insert(pid)
+        let frameworks = bundle.appendingPathComponent("Contents/Frameworks")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
+        // Every app built on Chromium carries this helper, whatever its framework is called
+        guard names.contains(where: { exists("\(frameworks.path)/\($0)/Helpers/chrome_crashpad_handler") }) else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        return true
     }
 
     struct Missing: Error { let miss: ScreenTargetMiss, near: [String] }
@@ -176,8 +190,7 @@ enum ScreenTargets {
         }
         var seen = hit()
         // A page that has not told yet what is in it: the element found now would be another one a moment later
-        if let role = seen?.role, holders.contains(role), let root = element(of: window), search(root, "").count < sleepingTree {
-            wake(window.pid)
+        if let role = seen?.role, holders.contains(role), let root = element(of: window), !search(root, "").hasPage, wake(window.pid) {
             let began = CFAbsoluteTimeGetCurrent()
             while seen.map({ holders.contains($0.role) }) != false, CFAbsoluteTimeGetCurrent() - began < longestWaking {
                 usleep(150_000)
