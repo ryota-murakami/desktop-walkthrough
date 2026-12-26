@@ -832,7 +832,7 @@ final class PointerPreviewCheck {
         //   why_new=W76 calls the handle itself, which no press has to reach;
         //   seam=the real pointer's posted events over the inert backdrop; NSCursor.currentSystem for the shape on screen;
         //   no_claim=the other six handles (W76 and U588 hold their arithmetic), how the drag looks, and the shape of a pointer
-        //   that goes from the page onto the edge or from a drag onto the page, which can lag on every panel (issue ISSUE)
+        //   that goes from the page onto the edge or from a drag onto the page, which can lag on every panel (issue 329)
         report.test("P23", "a drag of the real pointer from a preview's bottom right corner changes its size by that way and pins it, and its right edge shows the resize cursor while another app is active") { expect in
             // Arrange: no size kept, a preview that follows the pointer
             resetState()
