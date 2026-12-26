@@ -336,6 +336,18 @@ async function shouldWait($: EngineInterface): Promise<boolean> {
   return isHudAlive($)
 }
 
+/**
+ * How long the HUD's inbox is: a message the user sends makes it grow.
+ *
+ * Why it exists: the hold of a command ends at the moment the user sends what they typed, and only the inbox tells that from
+ * a draft they cleared. The `tool.call` hook asks before and after the hold, as `dw`'s own `gate` does with its `inboxSize`.
+ *
+ * @returns The size in bytes; 0 for an inbox that is not there or cannot be looked at.
+ */
+async function inboxSize($: EngineInterface, p: Paths): Promise<number> {
+  return $.fs.stat(p.inbox).then(({ size }) => size, () => 0)
+}
+
 /** Append one diagnostic line to `bridge/errors.txt` without discarding earlier lines. */
 function appendError($: EngineInterface, errorPath: string, message: string): Promise<void> {
   const run = async () => {
@@ -1988,6 +2000,7 @@ export const register: Register = on => {
       // What acts on another app waits while the person types a message in the HUD; what only shows something
       // on the HUD does not (waitsWhileTyping)
       if (waitsWhileTyping(command)) {
+        const inboxBefore = await inboxSize($, p)
         let waited = false
         while (await shouldWait($)) {
           waited = true
@@ -1996,6 +2009,12 @@ export const register: Register = on => {
         }
         // Another session may have taken the walkthrough over during the wait: its bar is not this call's to write
         if (waited && !(await isOwner($))) return next(e)
+        // Typing ends when the message is sent, too: the message may say not to do this very thing (issue 327)
+        if (waited && (await inboxSize($, p)) > inboxBefore) {
+          return {
+            deny: `${$.plugin.name}: the user sent a message in the HUD, so this did not run. Read their message before you go on.`,
+          }
+        }
       }
       // The class of this call, for the state badge of the bar. The sentence on the bar is what `dw say` wrote
       const toolClass = classifyTool(e.tool, input)

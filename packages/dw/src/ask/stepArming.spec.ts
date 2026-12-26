@@ -131,7 +131,9 @@ test('wait-user refuses --then from a session that does not own the walkthrough,
   await flickers(flickering, 'bridge/owner')
   const { dw } = flickering.call()
   const said = new Set<string>()
-  for (let look = 0; look < 3000; look++) {
+  // A busy Mac can leave the other program standing through many looks: go on until the file was there once
+  const end = Date.now() + 20_000
+  for (let look = 0; look < 3000 || (!said.has(ofAnother('sess-b')) && Date.now() < end); look++) {
     try {
       refuseStepOfAnother(dw)
       said.add('taken')

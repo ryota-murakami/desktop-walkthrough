@@ -4125,6 +4125,38 @@ test('while the person types, a line for the bar runs at once and a click waits 
   expect(clickDone).toBe(true)
 })
 
+// Value: protects=issue 327: a message that the person sends while the Bridge holds a command ends that command, as dw ends
+//   one it holds itself: the click does not run, and the agent is told to read the message first. A draft that the person
+//   clears again, and a message from before the command, end nothing;
+//   fails_when=the hold looks at the typing alone, so a click goes out right after "wait, do not press that"; or it counts
+//   what stood in the inbox before the command;
+//   seam=the inbox line and the end of typing as the HUD writes them, in that order;
+//   no_claim=when the agent reads the message, and dw's own wait (packages/dw)
+test('a message sent while a click waits for the typing to end refuses the click, and a cleared draft lets it run', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"earlier","at":1}\n')
+  const clickWhileTyping = async (meanwhile: () => void) => {
+    h.writeFile(`${h.home}/typing`, '1')
+    const click = $.tool.call({ tool: 'Bash', command: '$DW ad click @e1' } as never)
+    await h.clock.advance(100)
+    meanwhile()
+    h.files.delete(`${h.home}/typing`)
+    await h.clock.advance(500)
+    return ((await click) as { deny?: string } | undefined)?.deny
+  }
+
+  // Act
+  const afterCleared = await clickWhileTyping(() => undefined)
+  const afterSent = await clickWhileTyping(() => h.appendFile(`${h.bridge}/inbox.jsonl`, '{"text":"待って、そこは押さないで","at":2}\n'))
+  const next = await clickWhileTyping(() => undefined)
+
+  // Assert
+  expect(afterCleared).toBeUndefined()
+  expect(afterSent).toBe('desktop-walkthrough: the user sent a message in the HUD, so this did not run. Read their message before you go on.')
+  expect(next).toBeUndefined()
+})
+
 // Value: protects=a click that waited while the person typed writes nothing onto the bar once another session took
 //   the walkthrough over during the wait: the bar and its state badge belong to the new owner;
 //   fails_when=the hook reads the owner only before the wait and writes this call's tool class and line afterwards;
