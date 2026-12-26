@@ -24,6 +24,8 @@ struct ScreenTarget {
     /// What scrolls around it, for a thing on a web page. A browser gives new places only every half second while the page
     /// scrolls, so the stage counts the user's scrolling itself meanwhile ({@link AnnotationStage.scrolled}).
     var page: CGRect?
+    /// Texts and buttons around it, which words beside it leave free where they can.
+    var around: [CGRect] = []
 }
 
 /// How a target can be missing.
@@ -127,7 +129,8 @@ enum ScreenTargets {
             let inView = inOrder.filter { isInView($0.element, $0.frame ?? .null, window.frame) }
             guard let chosen = inView.count >= nth ? inView[nth - 1] : inOrder.count >= nth ? inOrder[nth - 1] : nil, let frame = chosen.frame else { continue }
             let target = ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: chosen.element, role: chosen.role,
-                                      name: name, part: nil, frame: frame, page: page(around: chosen.element))
+                                      name: name, part: nil, frame: frame, page: page(around: chosen.element),
+                                      around: found.texts.filter { $0 != frame && !$0.contains(frame) && !frame.contains($0) && $0.intersects(frame.insetBy(dx: -640, dy: -240)) })
             if inView.count >= nth { return .success(target) }
             outOfView = outOfView ?? target
         }
@@ -135,9 +138,9 @@ enum ScreenTargets {
     }
 
     /// Search a window, and once more when its app had to be asked first to tell what is on its page.
-    private static func search(_ root: AXUIElement, _ name: String, of pid: pid_t) -> (matches: [Seen], names: Set<String>) {
+    private static func search(_ root: AXUIElement, _ name: String, of pid: pid_t) -> (matches: [Seen], names: Set<String>, texts: [CGRect]) {
         var seen = search(root, name)
-        guard seen.matches.isEmpty, !seen.hasPage, wake(pid) else { return (seen.matches, seen.names) }
+        guard seen.matches.isEmpty, !seen.hasPage, wake(pid) else { return (seen.matches, seen.names, seen.texts) }
         let began = CFAbsoluteTimeGetCurrent()
         while seen.matches.isEmpty, CFAbsoluteTimeGetCurrent() - began < longestWaking {
             usleep(150_000)
@@ -146,27 +149,35 @@ enum ScreenTargets {
             // The whole page is there, and the name is not on it
             if seen.hasPage, seen.count == before { break }
         }
-        return (seen.matches, seen.names)
+        return (seen.matches, seen.names, seen.texts)
     }
 
     /// Read a window's elements, those near its top first.
     ///
-    /// @returns The elements with the name, the other names, how many elements were read, and whether a web page among them
-    ///   says what is on it.
-    private static func search(_ root: AXUIElement, _ name: String) -> (matches: [Seen], names: Set<String>, count: Int, hasPage: Bool) {
+    /// @returns The elements with the name, the other names, where the texts and buttons are, how many elements were read, and
+    ///   whether a web page among them says what is on it.
+    private static func search(_ root: AXUIElement, _ name: String)
+        -> (matches: [Seen], names: Set<String>, texts: [CGRect], count: Int, hasPage: Bool) {
         let began = CFAbsoluteTimeGetCurrent()
-        var queue = [root], next = 0, matches: [Seen] = [], names: Set<String> = [], hasPage = false
+        var queue = [root], next = 0, matches: [Seen] = [], names: Set<String> = [], texts: [CGRect] = [], hasPage = false
         while next < queue.count, next < mostElements, CFAbsoluteTimeGetCurrent() - began < longestSearch {
             defer { next += 1 }
             guard let seen = look(queue[next]) else { continue }
             queue.append(contentsOf: seen.children)
             if seen.role == "AXWebArea", !seen.children.isEmpty { hasPage = true }
             // The window itself has the name of its document
-            guard next > 0, seen.frame != nil else { continue }
+            guard next > 0, let frame = seen.frame else { continue }
+            // A line of text or a control, not a paragraph's box or a whole list
+            if words.contains(seen.role), frame.height >= 6, frame.height <= 80 { texts.append(frame) }
             if seen.names.contains(name) { matches.append(seen) } else { names.formUnion(seen.names.filter { $0.count <= 60 }) }
         }
-        return (matches, names, next, hasPage)
+        return (matches, names, texts, next, hasPage)
     }
+
+    /// Roles that show the user something to read or to press.
+    private static let words: Set<String> = [
+        kAXStaticTextRole, kAXButtonRole, "AXLink", kAXTextFieldRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXPopUpButtonRole, kAXMenuButtonRole, "AXHeading",
+    ]
 
     /// Ask an app that draws with Chromium to tell what is on its page. Electron listens to the first attribute, Chrome to the
     /// second, though it answers that it does not know it.

@@ -2147,10 +2147,12 @@ function startExplainSelection(post, { content, selectedText, onArea = () => {} 
 function startBlocks(content) {
   const KINDS = { P: 'paragraph', UL: 'list', OL: 'list', PRE: 'code', BLOCKQUOTE: 'quote' };
   const all = () => [...content.querySelectorAll(':scope > .rd-block')];
+  /** What the reader sees of a block: its reading mark, which is the HUD's, comes before it. */
+  const textOf = (block) => block.querySelector(':scope > :not(.rd-ui)') || block;
   /** Where the text of a block is: a short paragraph is as wide as its words, not as the page. */
   const boxOf = (block) => {
     const range = document.createRange();
-    range.selectNodeContents(block.firstElementChild || block);
+    range.selectNodeContents(textOf(block));
     const words = range.getBoundingClientRect();
     return words.width > 0 && words.height > 0 ? words : block.getBoundingClientRect();
   };
@@ -2173,7 +2175,7 @@ function startBlocks(content) {
     },
     list() {
       return all().map((block, i) => {
-        const source = block.firstElementChild;
+        const source = textOf(block);
         const kind = source.matches('.diagram') ? 'diagram' : source.matches('.table-wrap') ? 'table' : KINDS[source.tagName] || 'text';
         return { index: i + 1, kind, text: (source.innerText || source.textContent || '').trim(), ...at(i + 1) };
       });

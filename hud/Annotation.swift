@@ -557,8 +557,13 @@ final class AnnotationStage {
         // Words without a place stand at the dot, or in the lower third
         let anchor = target ?? player.dotAt.map { CGRect(x: $0.x - 8, y: $0.y - 8, width: 16, height: 16) }
             ?? CGRect(x: area.midX, y: area.minY + area.height * 5 / 6, width: 1, height: 1)
+        var around: [CGRect] = []
+        if case .app(let thing) = hold, let target {
+            // They stand where they were found: a target that was scrolled since took them along
+            around = thing.around.map { $0.offsetBy(dx: target.minX - thing.frame.minX, dy: target.minY - thing.frame.minY) }
+        }
         let isPartWhole = player.isWhole || index < player.script.parts.count - 1
-        guard let (place, columns) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, last: nil) else {
+        guard let (place, columns) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around) else {
             miss(player, "noPlace", [])
             return
         }
@@ -608,7 +613,9 @@ final class AnnotationStage {
     }
 
     /// A place for words beside a target, and the width they are broken at.
-    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, last: CGRect?) -> (CGRect, Double)? {
+    ///
+    /// @param around - Texts and buttons near the target, which stay in view where there is a place that leaves them free.
+    private func room(for words: [String], isWhole: Bool, beside target: CGRect, of player: AnnotationPlayer, around: [CGRect]) -> (CGRect, Double)? {
         let options: [(columns: Double, size: CGSize)]
         if isWhole {
             options = AnnotationRule.columns.map { columns in
@@ -630,7 +637,7 @@ final class AnnotationStage {
         let rest = AnnotationRule.rest(on: target)
         taken.append(CGRect(x: rest.x - 3, y: rest.y - 3, width: 17, height: 18))
         let sizes = options.map(\.size), area = area(), page = page()
-        func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, last: last) }
+        func place(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: sizes, target: target, area: area, taken: taken, texts: around) }
         let isInPage = page?.contains(CGPoint(x: target.midX, y: target.midY)) == true
         guard let place = (page.flatMap { isInPage ? nil : place(taken + [$0]) }) ?? place(taken) else { return nil }
         return (place.frame, options[place.size].columns)

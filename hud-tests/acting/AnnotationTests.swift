@@ -1,4 +1,4 @@
-// Annotations and the Guide pointer (W374 to W386, issue 319): the real stage of the HUD, driven by a clock of the check and
+// Annotations and the Guide pointer (W374 to W387, issue 319): the real stage of the HUD, driven by a clock of the check and
 // by things in apps that the check makes up. How it looks and what a real app does with it is read from a video in the VM.
 import AppKit
 @testable import StatusHUD
@@ -10,6 +10,8 @@ private final class MadeUpApps {
     private var scrolled: [String] = []
     /// The part of the display in which a web page scrolls, for a thing on one.
     var page: CGRect?
+    /// Texts and buttons around every thing.
+    var around: [CGRect] = []
     var clicks: UInt32 = 0
     var front: pid_t = 1
 
@@ -23,7 +25,7 @@ private final class MadeUpApps {
                 return .failure(.init(miss: .notFound, near: ["Split Editor Right", "Split Editor Down"]))
             }
             let frame = if case .at(let place) = result { place } else { CGRect(x: 300, y: 300, width: 80, height: 24) }
-            return .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: frame, page: self.page))
+            return .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: frame, page: self.page, around: self.around))
         }
         world.at = { _ in nil }
         world.look = { target in self.lock.withLock { self.things[target.name] ?? .gone } }
@@ -120,6 +122,23 @@ extension ActingCheck {
             expect.equal(self.blocks.count, 1, "it stays after that")
             expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "the app in front")
             expect.isTrue(NSApp.keyWindow === key && !self.stage.panel.isKeyWindow, found: "a new key window", expected: "the one before")
+            empty()
+        }
+
+        // Value: protects=words beside a thing leave what stands around it to be read; fails_when=the block lies over the next
+        //   button though there is free room a little farther; seam=made-up places; no_claim=what accessibility lists in a real
+        //   app (the VM's film)
+        report.test("W387", "words beside a button leave the button next to it free") { expect in
+            apps.put("New", .at(button))
+            let next = CGRect(x: 392, y: 400, width: 120, height: 26), field = CGRect(x: 520, y: 400, width: 160, height: 26)
+            apps.around = [next, field]
+            defer { apps.around = [] }
+            // Act
+            self.annotate("free", "@\"New\"\n注文を1件足すボタンです")
+            pass(1)
+            let block = self.blocks.first?.block ?? .zero
+            // Assert
+            expect.isTrue(!block.isEmpty && !block.intersects(next) && !block.intersects(field), found: "\(block)", expected: "beside neither \(next) nor \(field)")
             empty()
         }
 
