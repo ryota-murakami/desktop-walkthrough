@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { HUD_SWIFTC_FLAGS, swiftSourcesDigest } from '../../../dw/src/hud/sources.ts'
+import { HUD_SWIFTC_FLAGS, infoFlags, swiftSourcesDigest } from '../../../dw/src/hud/sources.ts'
 import { errorCode } from '../../../dw/src/os/files.ts'
 import { ROOT } from '../lib/root.ts'
 import { run } from '../lib/run.ts'
@@ -103,7 +103,10 @@ async function makeProgram({ name, tree, say }: HudBuild, store: string): Promis
       what: name,
       digest: () => swiftSourcesDigest(hud, [...HUD_SWIFTC_FLAGS, compiler]),
       make: (folder) =>
-        swiftc([...HUD_SWIFTC_FLAGS, ...swiftFiles(hud), '-o', path.join(folder, 'program')], say),
+        swiftc(
+          [...HUD_SWIFTC_FLAGS, ...infoFlags(hud), ...swiftFiles(hud), '-o', path.join(folder, 'program')],
+          say,
+        ),
     })
   }
   const library = await keptOrMade(store, {

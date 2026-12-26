@@ -386,6 +386,26 @@ test("dw builds the HUD again when swiftc's flags change, though no file of hud/
   expect(targets(scratch)).toEqual(['arm64-apple-macos26.0', 'arm64-apple-macos27.0'])
 })
 
+// Value: protects=issue 323: the HUD carries hud/Info.plist, whose text macOS shows when it asks for the microphone, and a
+//   changed one builds it again; fails_when=swiftc is not told of the file, or the old program with the old text stays
+//   seam=a stand-in for swiftc; no_claim=that the linker puts it in (StatusHUD --microphone was run by hand), and what macOS shows
+test('dw builds the HUD with its Info.plist inside, and again when that file changes', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  compiler(scratch, { text: 'built' })
+  const version = (text: string): string =>
+    scratch.pluginWith({ 'hud/HUD.swift': '// the same\n', 'hud/Info.plist': text }, `plist-${text}`)
+  const [first, second] = [version('one'), version('two')]
+  // Act
+  const built = [await buildIn(scratch, first), await buildIn(scratch, first), await buildIn(scratch, second)]
+  // Assert
+  expect(built.map(({ status }) => status)).toEqual([0, 0, 0])
+  expect(scratch.calls('swiftc').map((args) => args[args.indexOf('__info_plist') + 2])).toEqual([
+    path.join(first, 'hud/Info.plist'),
+    path.join(second, 'hud/Info.plist'),
+  ])
+})
+
 // Value: protects=issue 210: the build puts its program over no folder and into none: a launch would start the folder
 //   fails_when=it ends with 0; no_claim=who made the folder
 test("a folder at the HUD's path takes no program: the build names it and ends with 3", async () => {

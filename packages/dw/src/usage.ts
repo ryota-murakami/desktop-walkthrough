@@ -11,7 +11,7 @@ following SKILL.md. The programs it runs are the fixed paths of scripts/tools; w
 are read at run time.
 
 Usage: dw <command> [args]
-  doctor                         check agent-desktop install, permissions, tools
+  doctor                         check agent-desktop install, permissions (the microphone's too, for 声で質問する), tools
   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
                                  by itself: the list and the last hand-over, or with NAME the text of one file
   build [--background]           prepare the HUD and the Explainer libraries before the first request

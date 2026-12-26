@@ -29,6 +29,9 @@ export const OF_A_WALKTHROUGH = [
   'bridge/side-questions.jsonl',
   'bridge/side-answer.json',
   'bridge/side-answer.json.part',
+  // What became of the last spoken one (issue 323)
+  'bridge/side-spoken.json',
+  'bridge/side-spoken.json.part',
   'side-typing',
   'ask.json',
   'ask-waiter',
