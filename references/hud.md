@@ -27,7 +27,7 @@ After approval, read the element's current bounds in screen points from the top 
 
 ## Text that is written out
 
-With `文を1文字ずつ表示` on (settings → 解説パネル, off as installed) a new Explainer page, a new Note, a Caption and the sentence of a reading card come in one character at a time, 73 a second. Everything has its final place from the start. A click, a key, a scroll or the pointer on a code link shows the rest of a page or Note at once. A page shown again, corrected with `--page N` or brought with `--back` is whole. `$DW say --near` comes back when the last character is there, up to a second later.
+With `文を1文字ずつ表示` on (settings → 解説パネル, off as installed) a new Explainer page, a new Note, a Caption and the sentence of a reading card come in one character at a time, 73 a second. Everything has its final place from the start. A click, a key, a scroll or the pointer on a code link shows the rest of a page or Note at once. A page shown again, corrected with `--page N` or brought with `--back` is whole, and so is a Diff page. `$DW say --near` comes back when the last character is there, up to a second later.
 
 ## Dimming
 

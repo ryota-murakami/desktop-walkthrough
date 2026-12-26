@@ -181,6 +181,16 @@ describe('a page that is not written out', () => {
     expect(document.documentElement.className).toBe('')
   })
 
+  // Value: protects=a Diff page, whose files come out by a clock of their own; fails_when=its lines wait for two clocks;
+  // no_claim=that clock (diffPage.spec.ts)
+  test('a Diff page is there whole, though the HUD asked', () => {
+    const { root, writing } = write('<div class="diff-page"><p>1 / 5 ファイル</p></div>')
+
+    expect(writing.isWriting()).toBe(false)
+    expect(seen(root)).toBe('1 / 5 ファイル')
+    expect(document.documentElement.className).toBe('')
+  })
+
   // Value: protects=no flash of the whole text before the writing; fails_when=the page is seen while its diagrams are
   // drawn; no_claim=the CSS that hides it, which the next test reads
   test('from the first line of the script the page is hidden, and 3 seconds later it shows whole', () => {

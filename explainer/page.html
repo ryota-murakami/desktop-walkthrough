@@ -1402,7 +1402,8 @@ function startWriting(root, { rate = 73, codeLines = 5 } = {}) {
   const nothing = { isWriting: () => false, finish() {} };
   // Not asked for, or the page took longer than the limit above: the whole text is on screen already
   if (!page.classList.contains('dw-writing')) return nothing;
-  if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') {
+  // A Diff page brings its files out by a clock of its own
+  if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined' || root.querySelector('.diff-page')) {
     page.classList.remove('dw-writing');
     return nothing;
   }
