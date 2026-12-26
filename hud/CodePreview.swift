@@ -13,6 +13,8 @@ let codePagePath = "\(explainDir)/code.html"
 let codeIndexPath = "\(explainDir)/code/index.json"
 /// The kept files themselves, `NNNN.txt`.
 let codeFilesDir = "\(explainDir)/code/files"
+/// The size the reader gave a preview last, by a drag of its border: `<width>,<height>` in points ({@link codePreviewSavedSize}).
+let codePreviewSizePath = "\(stateDir)/code-preview-size"
 /// The largest file `dw explain` keeps, in bytes. A larger file under one of its names is not its work.
 private let codeFileLimit = 1_048_576
 
@@ -31,7 +33,7 @@ struct CodePreviewContent {
     /// for in the file on this Mac with it ({@link codeEditorPlace}).
     var kept: String?
     /// The rows in view when the preview opens.
-    let open: ClosedRange<Int>
+    var open: ClosedRange<Int>
     /// The rows marked as linked; nil when none is.
     let marked: ClosedRange<Int>?
     /// The two rows shown in place of the code, when there is no code to show.
@@ -275,6 +277,16 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     /// When the primary button was first seen up while this drag stayed open, on {@link CodePreviews.clock};
     /// nil while the button has stayed down since the drag began, or when no drag is running.
     private var dragButtonUpSince: TimeInterval?
+    /// The size the reader gave this panel by a drag of its border, or gave one before it: its header and its editor buttons
+    /// included. Nil for the computed size ({@link codePreviewSize}).
+    var chosenSize: CGSize?
+    /// True from the first step of a drag of the border until the button is up: {@link CodePreviews.tick} ends it.
+    var isResizing = false
+    /// The border: eight handles over the page, under the buttons.
+    private let edges: [EdgeResizeHandle] = [
+        EdgeResizeHandle([.left]), EdgeResizeHandle([.right]), EdgeResizeHandle([.top]), EdgeResizeHandle([.bottom]),
+        EdgeResizeHandle([.left, .top]), EdgeResizeHandle([.right, .top]), EdgeResizeHandle([.left, .bottom]), EdgeResizeHandle([.right, .bottom]),
+    ]
     /// True while this panel has an active drag whose button has not yet been seen up: a lost drag cannot
     /// be re-held by a second press elsewhere inside 0.3 s.
     var isDragHeld: Bool { isDragging && dragButtonUpSince == nil }
@@ -296,6 +308,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
     var onClose: ((CodePreviewPanel) -> Void)?
     /// The reader dragged the panel.
     var onDragged: ((CodePreviewPanel) -> Void)?
+    /// The reader drags an edge or a corner of the panel: the frame the pointer asks for.
+    var onResize: ((CodePreviewPanel, NSRect) -> Void)?
     /// The path was pressed: the link to open.
     var onOpen: ((CodeLink) -> Void)?
     /// A selection drag in the code ended with the release of the button: what the page says of it.
@@ -450,6 +464,9 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
             editorRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
         ])
         loading.install(over: webView)
+        for edge in edges { edge.onResize = { [weak self] proposed in self.map { $0.onResize?($0, proposed) } } }
+        // Under the header's buttons and the editors', which a press on them then reaches
+        pinEdgeHandles(edges, to: root, below: copyButton)
         panel.contentView = root
     }
 
@@ -507,6 +524,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         pathControl.toolTip = "\(content.link.path) — GitHub で開く（\(content.link.owner)/\(content.link.repo) @ \(content.link.ref.prefix(12))）"
         repoRefLabel.stringValue = "\(content.link.owner)/\(content.link.repo)@\(content.link.ref.prefix(7))"
         let hasCode = content.notice == nil
+        // A notice is two rows: a larger panel would show nothing more
+        for edge in edges { edge.isHidden = !hasCode }
         linesControl.text = codeLinesLabel(content.link.lines)
         linesControl.isHidden = content.link.lines == nil
         linesControl.isInteractive = hasCode
@@ -638,6 +657,8 @@ final class CodePreviewPanel: NSObject, WKNavigationDelegate, WKScriptMessageHan
         isDrawn = false
         isDragging = false
         dragButtonUpSince = nil
+        chosenSize = nil
+        isResizing = false
         setPinned(false)
         selection.reset()
         panel.orderOut(nil)
@@ -961,6 +982,9 @@ final class CodePreviews {
     /// When `explain/code/local.tsv`, `worktrees.tsv`, `clones.tsv` and the folder `local/` last changed, at the last
     /// refresh: the tables the editor buttons come from.
     private var editorTables: [Date?] = []
+    /// The size of the reader's last drag of a border: the next preview of code opens at it, also after the HUD starts again
+    /// ({@link codePreviewSizePath}). Nil until there was one, and after a reset.
+    private(set) var readerSize = (try? String(contentsOfFile: codePreviewSizePath, encoding: .utf8)).flatMap(codePreviewSavedSize)
 
     /// The selections of the previews, for Command-C.
     var selections: [PageSelection] { panels.map(\.selection) }
@@ -1036,6 +1060,7 @@ final class CodePreviews {
     func tick() {
         // A selection let go outside its preview owns Command-C for 10 s: the HUD hears when they are over
         for panel in panels { panel.selection.expireCopyAfterRelease() }
+        if buttons() & 1 == 0 { for panel in panels { panel.isResizing = false } }
         endLostDrags()
         keepHeadersInSight()
         guard settings.isOn("explain.codePreview") else { return }
@@ -1056,8 +1081,9 @@ final class CodePreviews {
             panel.panel.frame.contains(pt) && topWindowAt(pt) != panel.panel.windowNumber
         } ?? false
         // A selection drag in any preview (unpinned or pinned), as its page reported it, while the primary
-        // button has stayed down: a drag out of a pinned preview holds hover off, and a lost end cannot hold it
-        let held = panels.contains(where: \.isDragHeld) && buttons() & 1 == 1
+        // button has stayed down: a drag out of a pinned preview holds hover off, and a lost end cannot hold it. A drag
+        // of a border holds it off too
+        let held = panels.contains { $0.isDragHeld || $0.isResizing } && buttons() & 1 == 1
         switch hover.step(now: clock(), point: pt, link: link, unpinned: following,
                           pinned: pinned.filter { $0.origin == origin }.compactMap(\.link), held: held, isCovered: isCovered) {
         case .none: break
@@ -1121,7 +1147,7 @@ final class CodePreviews {
             let next = self.content(for: content.link, anchor: content.anchor, origin: panel.origin)
             if next.notice != content.notice {
                 panel.showEditors(editorChoices(content.link, origin: panel.origin))
-                panel.present(next, at: frame(for: next, in: panel), forward: false)
+                present(next, in: panel, forward: false)
             } else {
                 // Another editor than the one the row names came or went: its icon with it
                 askForEditors(panel, content: content)
@@ -1394,8 +1420,47 @@ final class CodePreviews {
         panel.fromNote = linkFromNote
         panel.origin = linkOrigin
         panel.showEditors(editorChoices(link, origin: panel.origin))
-        panel.present(content, at: frame(for: content, in: panel), forward: true)
+        present(content, in: panel, forward: true)
         hearClicks()
+    }
+
+    /// Show `content` in a panel, code at the size the reader chose last. Called for a link's preview, and for a notice whose
+    /// code arrived.
+    private func present(_ content: CodePreviewContent, in panel: CodePreviewPanel, forward: Bool) {
+        panel.chosenSize = content.notice == nil ? readerSize : nil
+        var content = content
+        if panel.chosenSize != nil {
+            let zoom = CGFloat(settings.value("explain.zoom"))
+            let aroundTheCode = CodePreviewLayout.header + panel.editorHeight + (content.note == nil ? 0 : CodePreviewLayout.row * zoom)
+            content.open = codePreviewOpened(content.open, marked: content.marked,
+                                             height: frame(for: content, in: panel).height - aroundTheCode, zoom: zoom)
+        }
+        panel.present(content, at: frame(for: content, in: panel), forward: forward)
+    }
+
+    /// The reader drags an edge or a corner of a preview: only that side moves, the preview is pinned as by a drag of its
+    /// header, and its size is kept for the next ones.
+    private func resize(_ panel: CodePreviewPanel, to proposed: NSRect) {
+        guard let content = panel.content, content.notice == nil, let screen = panel.panel.screen ?? NSScreen.main else { return }
+        let least = CGSize(width: CodePreviewLayout.minWidth, height: leastHeight(of: content, in: panel))
+        let frame = codePreviewDragged(proposed, from: panel.panel.frame, least: least, usable: usableFrame(screen))
+        panel.place(frame)
+        panel.isResizing = true
+        panel.chosenSize = frame.size
+        readerSize = frame.size
+        try? "\(frame.width),\(frame.height)".write(toFile: codePreviewSizePath, atomically: true, encoding: .utf8)
+        pin(panel)
+    }
+
+    /// Settings → explainer → reset: the next preview has its computed size again. One on screen keeps the size it has.
+    func forgetReaderSize() {
+        readerSize = nil
+        try? FileManager.default.removeItem(atPath: codePreviewSizePath)
+    }
+
+    /// The least height of a preview: 3 rows of code or the 2 of a notice, and the row of editor buttons when there is one.
+    private func leastHeight(of content: CodePreviewContent, in panel: CodePreviewPanel) -> CGFloat {
+        codePreviewHeight(rows: content.minRows, zoom: CGFloat(settings.value("explain.zoom"))) + panel.editorHeight
     }
 
     /// Hear every mouse-down from here on, in any app: one outside the preview that follows the pointer closes it.
@@ -1409,16 +1474,21 @@ final class CodePreviews {
         let zoom = CGFloat(settings.value("explain.zoom"))
         let current = panel.panel.frame
         let owner = panel.fromNote ? note?.panel : explainer?.panel
+        let least = leastHeight(of: content, in: panel)
+        // The size the reader chose, as far as there is room for it, else the computed one
+        func size(room: CGFloat, visible: CGRect, most: CGSize) -> CGSize {
+            if let chosen = panel.chosenSize { return codePreviewChosenSize(chosen, most: most, minHeight: least) }
+            var size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible, room: room, minRows: content.minRows)
+            size.height += panel.editorHeight
+            return size
+        }
         guard !panel.isPinned, let owner, let visible = (owner.screen ?? NSScreen.main).map(usableFrame) else {
             let visible = (panel.panel.screen ?? NSScreen.main).map(usableFrame) ?? current
-            var size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible, room: current.width, minRows: content.minRows)
-            size.height += panel.editorHeight
-            return codePreviewResized(current, to: size, visible: visible)
+            return codePreviewResized(current, to: size(room: current.width, visible: visible, most: visible.size), visible: visible)
         }
         let beside = owner.frame
-        var size = codePreviewSize(rows: content.rows, zoom: zoom, visible: visible,
-                                   room: codePreviewRoom(explainer: beside, visible: visible).room, minRows: content.minRows)
-        size.height += panel.editorHeight
+        let room = codePreviewRoom(explainer: beside, visible: visible).room
+        let size = size(room: room, visible: visible, most: CGSize(width: room, height: visible.height - 2 * CodePreviewLayout.gap))
         // The page's fallback can cover its other rows. Leave every row of a Note clear.
         if panel.fromNote, codePreviewRoom(explainer: beside, visible: visible).side == nil {
             return popupFrame(size: size, anchor: beside, visible: visible, sides: [.below, .above],
@@ -1426,8 +1496,7 @@ final class CodePreviews {
         }
         return codePreviewFrame(size: size, link: content.anchor,
                                 firstLinkedRowOffset: codePreviewRowOffset(rowsAbove: content.rowsAboveLinked, zoom: zoom),
-                                explainer: beside, visible: visible, taken: pinned.map(\.panel.frame),
-                                minHeight: codePreviewHeight(rows: content.minRows, zoom: zoom) + panel.editorHeight)
+                                explainer: beside, visible: visible, taken: pinned.map(\.panel.frame), minHeight: least)
     }
 
     /// A panel that shows nothing: one made before, or a new one.
@@ -1440,6 +1509,7 @@ final class CodePreviews {
         }
         panel.onClose = { [weak self] in self?.close($0) }
         panel.onDragged = { [weak self] in self?.pin($0) }
+        panel.onResize = { [weak self] in self?.resize($0, to: $1) }
         panel.onOpen = { [weak self] link in
             // Rebuilt from the link's parts: never the text the page handed over
             if let url = URL(string: link.url) { self?.open(url) }

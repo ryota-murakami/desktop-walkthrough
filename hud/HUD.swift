@@ -924,7 +924,10 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         effects.attach()
         startReading()
         startExplaining()
-        settings.actions["explain.reset"] = { [weak self] in self?.explainer.resetFrame() }
+        settings.actions["explain.reset"] = { [weak self] in
+            self?.explainer.resetFrame()
+            self?.codePreviews.forgetReaderSize()
+        }
         settings.actions["ask.reset"] = { [weak self] in self?.resetAskPosition() }
         settings.actions["mirror.reset"] = { [weak self] in self?.resetMirrorFrame() }
         settings.actions["bar.reset"] = { [weak self] in self?.resetBarFrame() }

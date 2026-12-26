@@ -1344,6 +1344,116 @@ func codePreviewFrameTests(_ report: TestReport) {
     }
 }
 
+/// U588 to U593: the size the reader gives a preview by a drag of its border (issue 317).
+func codePreviewDragTests(_ report: TestReport) {
+    let screen = CGRect(x: 0, y: 0, width: 1728, height: 1079)
+    let least = CGSize(width: 360, height: 104)
+    let opened = CGRect(x: 272, y: 500, width: 720, height: 184)
+    /// What a handle asks for when the pointer moves by `x` and `y` ({@link EdgeResizeHandle}).
+    func asked(_ frame: CGRect, left: CGFloat = 0, right: CGFloat = 0, bottom: CGFloat = 0, top: CGFloat = 0) -> CGRect {
+        CGRect(x: frame.minX + left, y: frame.minY + bottom, width: frame.width - left + right, height: frame.height - bottom + top)
+    }
+
+    // Value: protects=issue 317: each of the eight handles moves its own sides alone;
+    //   fails_when=the side across moves too, a corner moves one of its sides, or the left and the right are confused;
+    //   no_claim=that a press on an edge reaches its handle (P23)
+    report.test("U588", "a drag of an edge or a corner moves that side of the preview and leaves the sides across from it") { expect in
+        // Arrange
+        let drags = [asked(opened, left: -100), asked(opened, right: 200), asked(opened, bottom: -80), asked(opened, top: 60),
+                     asked(opened, left: -100, top: 60), asked(opened, right: 200, top: 60),
+                     asked(opened, left: -100, bottom: -80), asked(opened, right: 200, bottom: -80)]
+        // Act
+        let frames = drags.map { codePreviewDragged($0, from: opened, least: least, usable: screen) }
+        // Assert
+        expect.equal(frames, [CGRect(x: 172, y: 500, width: 820, height: 184), CGRect(x: 272, y: 500, width: 920, height: 184),
+                              CGRect(x: 272, y: 420, width: 720, height: 264), CGRect(x: 272, y: 500, width: 720, height: 244),
+                              CGRect(x: 172, y: 500, width: 820, height: 244), CGRect(x: 272, y: 500, width: 920, height: 244),
+                              CGRect(x: 172, y: 420, width: 820, height: 264), CGRect(x: 272, y: 420, width: 920, height: 264)],
+                     "left, right, bottom, top, then the corners top left, top right, bottom left, bottom right")
+    }
+
+    // Value: protects=issue 317: a preview is never narrower than 360 pt or lower than its least rows, and the side across
+    //   stays where it was when the drag goes on past that;
+    //   fails_when=a drag past the least size pushes the preview along, or makes it smaller;
+    //   no_claim=how large the least height is (W78)
+    report.test("U589", "a drag past the least size stops there, with the side across from it in place") { expect in
+        // Arrange
+        let drags = [asked(opened, left: 700), asked(opened, right: -700), asked(opened, bottom: 170), asked(opened, top: -170)]
+        // Act
+        let frames = drags.map { codePreviewDragged($0, from: opened, least: least, usable: screen) }
+        // Assert
+        expect.equal(frames, [CGRect(x: 632, y: 500, width: 360, height: 184), CGRect(x: 272, y: 500, width: 360, height: 184),
+                              CGRect(x: 272, y: 580, width: 720, height: 104), CGRect(x: 272, y: 500, width: 720, height: 104)],
+                     "left edge to the right, right edge to the left, bottom edge up, top edge down")
+    }
+
+    // Value: protects=issue 317: a dragged edge stays on the part of the screen the HUD may take (under the Status bar in
+    //   Default Layout), and an edge that lies outside it already is left alone by a drag of another;
+    //   fails_when=an edge can be dragged off the screen or under the bar, a drag of one edge pulls another one in, or the
+    //   edge of the screen makes the preview smaller than its least size;
+    //   no_claim=which part of the screen that is (HUD.usableFrame, W43)
+    report.test("U590", "a dragged edge stops at the edge of the screen, an edge outside it stays, and the least size wins over both") { expect in
+        // Arrange: a preview that lies 200 pt over the left edge, and one with 100 pt of it left on the right
+        let overTheLeft = CGRect(x: -200, y: 500, width: 720, height: 184)
+        let mostlyOutside = CGRect(x: 1628, y: 500, width: 720, height: 184)
+        // Act
+        let all = codePreviewDragged(asked(opened, right: 900, top: 600), from: opened, least: least, usable: screen)
+        let other = codePreviewDragged(asked(overTheLeft, right: 100), from: overTheLeft, least: least, usable: screen)
+        let small = codePreviewDragged(asked(mostlyOutside, right: -100), from: mostlyOutside, least: least, usable: screen)
+        // Assert
+        expect.equal(all, CGRect(x: 272, y: 500, width: 1456, height: 579), "the top right corner dragged past the screen's")
+        expect.equal(other, CGRect(x: -200, y: 500, width: 820, height: 184), "the right edge of a preview whose left edge lies outside")
+        expect.equal(small, CGRect(x: 1628, y: 500, width: 360, height: 184), "the right edge of a preview that begins 100 pt before the screen's edge")
+    }
+
+    // Value: protects=issue 317: the size the reader chose is kept for the next preview, cut to the room there is;
+    //   fails_when=a preview covers the page beside it, is taller than the screen, or is under its least size;
+    //   no_claim=the place it gets (codePreviewFrame)
+    report.test("U591", "a chosen size is cut to the room and the screen, and never under the least size") { expect in
+        // Arrange
+        let chosen = CGSize(width: 900, height: 700)
+        // Act
+        let sizes = [codePreviewChosenSize(chosen, most: CGSize(width: 982, height: 1059), minHeight: 104),
+                     codePreviewChosenSize(chosen, most: CGSize(width: 600, height: 500), minHeight: 104),
+                     codePreviewChosenSize(CGSize(width: 200, height: 60), most: CGSize(width: 982, height: 1059), minHeight: 136),
+                     codePreviewChosenSize(chosen, most: CGSize(width: 300, height: 90), minHeight: 104)]
+        // Assert
+        expect.equal(sizes, [CGSize(width: 900, height: 700), CGSize(width: 600, height: 500), CGSize(width: 360, height: 136), CGSize(width: 360, height: 104)],
+                     "room for all of it, room for less, a size under the least one, room under the least size")
+    }
+
+    // Value: protects=issue 317: a preview the reader made low still opens on the lines the link names;
+    //   fails_when=three rows of context fill a preview three rows high, or a preview with room for all loses its context;
+    //   no_claim=that the page puts the first of these rows at its top (dwCode.spec)
+    report.test("U592", "a low preview opens with fewer rows over the linked ones, down to none") { expect in
+        // Arrange: L289-L307 opens on rows 286 to 310; L12 on 9 to 15
+        let opened: [ClosedRange<Int>] = [
+            // Act: 25 rows, 20 rows, 3 rows
+            codePreviewOpened(286...310, marked: 289...307, height: 512, zoom: 1),
+            codePreviewOpened(286...310, marked: 289...307, height: 412, zoom: 1),
+            codePreviewOpened(286...310, marked: 289...307, height: 72, zoom: 1),
+            codePreviewOpened(9...15, marked: 12...12, height: 72, zoom: 1),
+            // 3 rows at 150 %, and a link without lines
+            codePreviewOpened(9...15, marked: 12...12, height: 108, zoom: 1.5),
+            codePreviewOpened(1...20, marked: nil, height: 72, zoom: 1),
+        ]
+        // Assert
+        expect.equal(opened, [286...310, 288...310, 289...310, 10...15, 10...15, 1...20], "the rows each preview opens on")
+    }
+
+    // Value: protects=issue 317: a file that holds no size counts as none, so a preview then has its computed size;
+    //   fails_when=an empty, half-written or edited file gives a size that is not a number, and AppKit raises on the frame;
+    //   no_claim=the read of the file itself (W77)
+    report.test("U593", "code-preview-size is read as two positive numbers, and anything else counts as no size") { expect in
+        // Act
+        let sizes = ["900.5,420", " 900 , 420\n"].map(codePreviewSavedSize)
+        let none = ["", "900", "nan,420", "inf,420", "-900,420", "900,0", "wide,tall", "900,420,1", "900,,420", "1e9,420"].filter { codePreviewSavedSize($0) != nil }
+        // Assert
+        expect.equal(sizes, [CGSize(width: 900.5, height: 420), CGSize(width: 900, height: 420)], "two numbers")
+        expect.equal(none, [], "texts that gave a size")
+    }
+}
+
 /// U65 to U68: when the wait for a pointer at rest starts, in the cases a reader meets less often.
 func codePreviewRestTests(_ report: TestReport) {
     let onBoardLink = CGPoint(x: 1190, y: 609)
