@@ -3760,6 +3760,46 @@ test('dw is told that its command was held back for a Side question, as long as 
   expect(after).toBe(false)
 })
 
+// Value: protects=the same for commands side by side, and when the disk is full; fails_when=the first command to end takes the mark away
+//   from one that has not begun, or a command whose mark could not be written runs all the same; seam=the engine's files
+test('the mark of a held command stays for the one beside it, and without a mark the command does not run', async ($, on) => {
+  // Arrange: two commands wait, and the first ends while the second still runs
+  const h = await setupBridgeHarness($, on)
+  const mark = `${h.bridge}/held-for-question`
+  const finish: Record<string, () => void> = {}
+  h.toolRunBehavior.set(async (e) => {
+    await new Promise<void>((resolve) => (finish[String(e['command'])] = resolve))
+    return { result: 'ok' }
+  })
+  const press = (key: string) => $.tool.call({ tool: 'Bash', command: `dw ad press ${key}` } as never)
+  h.writeFile(`${h.home}/side-typing`, '1')
+  const first = press('a'), second = press('b')
+  await h.clock.advance(100)
+  h.files.delete(`${h.home}/side-typing`)
+  await h.clock.advance(500)
+  const began = Object.keys(finish)
+  finish['dw ad press a']?.()
+  await first
+  const whileSecondRuns = h.files.has(mark)
+  finish['dw ad press b']?.()
+  await second
+  const afterBoth = h.files.has(mark)
+  // Act: the mark cannot be written
+  h.writeBlocker.set(async (path) => {
+    if (path === mark) throw new Error('no space')
+  })
+  h.writeFile(`${h.home}/side-typing`, '1')
+  const refused = press('c')
+  await h.clock.advance(100)
+  h.files.delete(`${h.home}/side-typing`)
+  await h.clock.advance(500)
+  // Assert
+  expect(began).toEqual(['dw ad press a', 'dw ad press b'])
+  expect([whileSecondRuns, afterBoth]).toEqual([true, false])
+  expect(Object.keys(finish)).toEqual(began)
+  expect(JSON.stringify(await refused)).toContain('the user asked a question meanwhile')
+})
+
 // Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line
 //   on the bar, a page, a Note, a card and a file written into the record folder go through at once, also when
 //   their quoted text names an acting command; a program called by its path, a command whose program cannot be

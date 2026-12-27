@@ -52,8 +52,10 @@ const P = {
   isNeeded: () => false,
 }
 
-/** A title without the sign that a terminal turns before it while a program works. `.env` keeps its dot. */
-const plain = (title: string): string => title.replace(/^[^\p{L}\p{N}\s]{1,2}\s+/u, '')
+/** The signs that programs turn in a terminal's title while they work: Braille dots, stars, a dot, a circle, a line. */
+const TURNING_SIGN = /^[\u2800-\u28FF\u2722-\u274B·∙*◐-◓|/\\-]\s+/u
+/** A title without the sign that turns before it. `.env` keeps its dot, and `🔒 Notes` its lock. */
+const plain = (title: string): string => title.replace(TURNING_SIGN, '')
 
 const isSameWindow = (one: SideWindow, other: SideWindow): boolean =>
   one.number === other.number && plain(one.title) === plain(other.title) && one.frame.join() === other.frame.join()
@@ -128,7 +130,15 @@ export function endPictures(): void {
   P.draft = undefined
 }
 
-/** A window as it is now, for a question about it; undefined when there is no picture in time. */
+/**
+ * The window of a spoken question at this moment. Nobody else gets this picture: it may be of words that were no question, and
+ * a written one takes its own.
+ */
+export async function pictureNow($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
+  return take($, bridge, window, draftFile(bridge, (P.turn = (P.turn + 1) % DRAFTS)))
+}
+
+/** A window for a written question about it; undefined when there is no picture in time. */
 export async function pictureOf($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
   const isRight = (picture: SidePicture | undefined): picture is SidePicture =>
     picture !== undefined && isSameWindow(picture.window, window) && Date.now() - picture.at <= FRESH_MS

@@ -15,7 +15,7 @@ import {
   type SideAsk,
   type SideEarlier,
 } from './sidePrompt'
-import { endPictures, keepPicture, keepPicturesWhile, lookAgain, nowFile, pictureOf, type SidePicture } from './sidePicture'
+import { endPictures, keepPicture, keepPicturesWhile, lookAgain, nowFile, pictureNow, pictureOf, type SidePicture } from './sidePicture'
 
 /** How far an answer is (`bridge/side-answer.json`, `SideAnswer` in hud/SideAnswer.swift). */
 type SideState = 'received' | 'writing' | 'looking' | 'done' | 'handed' | 'failed' | SpokenState
@@ -295,7 +295,7 @@ export async function askSide($: EngineInterface, ask: SideAsk, place: SidePlace
     dropSpoken()
     Q.spoken = run
     // Of now: until the copy asks for it the user may have gone to another tab of the same window
-    if (ask.window) run.seen = pictureOf($, place.bridge, ask.window).catch(() => undefined)
+    if (ask.window) run.seen = pictureNow($, place.bridge, ask.window).catch(() => undefined)
   } else {
     stopSide()
     Q.current = run

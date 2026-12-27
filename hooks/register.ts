@@ -196,6 +196,8 @@ const S = {
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
+  /** Commands that run now after they waited for a Side question ({@link markHeld}). */
+  heldCalls: 0,
   wasActive: false,
   /**
    * The tokens of the /desktop-walkthrough submissions whose turn has not begun, oldest first (issue 181). A drop or a
@@ -256,6 +258,7 @@ function resetSessionState() {
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
+  S.heldCalls = 0
   S.wasActive = false
   S.polling = false
   S.controlPolling = false
@@ -365,12 +368,34 @@ async function isStopOn($: EngineInterface): Promise<boolean> {
   }
 }
 
-/** True while a live HUD asks GUI automation to wait: the person is typing a message in it. */
-async function shouldWait($: EngineInterface): Promise<boolean> {
+/** What a live HUD asks GUI automation to wait for: a message that the person types in it, or a Side question. */
+async function whatIsTyped($: EngineInterface): Promise<'message' | 'question' | undefined> {
   const p = await paths($)
   // The Question field takes keys as the Input box does, though it ends no demonstration
-  if (!(await $.fs.exists(p.typing)) && !(await $.fs.exists(p.sideTyping))) return false
-  return isHudAlive($)
+  const typed = (await $.fs.exists(p.sideTyping)) ? 'question' : (await $.fs.exists(p.typing)) ? 'message' : undefined
+  return typed !== undefined && (await isHudAlive($)) ? typed : undefined
+}
+
+/**
+ * Leaves the mark by which `dw` knows that its command waited for a Side question, and takes it away again. Several commands can
+ * run side by side: the last one takes it away.
+ *
+ * @returns Whether the mark is there: without it the command must not run.
+ */
+async function markHeld($: EngineInterface): Promise<boolean> {
+  S.heldCalls += 1
+  try {
+    await $.fs.write((await paths($)).heldForQuestion, '')
+    return true
+  } catch {
+    S.heldCalls -= 1
+    return false
+  }
+}
+
+async function unmarkHeld($: EngineInterface): Promise<void> {
+  S.heldCalls -= 1
+  if (S.heldCalls === 0) await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
 }
 
 /**
@@ -1710,6 +1735,8 @@ async function pollInbox($: EngineInterface) {
   }
 }
 
+/** A window is taken for a question about it only this long after it was asked. */
+const SIDE_WINDOW_AGE_MS = 2_000
 /** A question older than this was asked of a Bridge that is gone: its answer would come out of nowhere. */
 const SIDE_QUESTION_AGE_MS = 10_000
 /** One that a reload cut off may be as old as a lookup takes. */
@@ -1763,13 +1790,15 @@ async function pollSideQuestions($: EngineInterface) {
     const isStopped = await isStopOn($)
     if (isStopped && parsed.underStop === false) continue
     S.sideAskedUnderStop = isStopped
+    // Asked anew after a reload of the plugin: the window may show something else by now
+    const isOfNow = Date.now() - at <= SIDE_WINDOW_AGE_MS
     const ask = {
       at,
       id: parsed.id,
       question: parsed.question,
       screen: typeof parsed.screen === 'string' ? parsed.screen : '',
       ...(parsed.isSpoken === true ? { isSpoken: true } : {}),
-      ...(window ? { window } : {}),
+      ...(window && isOfNow ? { window } : {}),
       ...(typeof parsed.elements === 'string' ? { elements: parsed.elements } : {}),
       ...(typeof parsed.card === 'string' ? { card: parsed.card } : {}),
     }
@@ -2110,7 +2139,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined && command !== '' && actsOnAnApp(command) && (await isOwner($))) {
       return { deny: rulesSubagentLine($.plugin.name) }
     }
-    let heldForQuestion: string | undefined
+    let wasHeldForQuestion = false
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
     if (e.agentId === undefined && (await isOwner($))) {
       if (S.retryCorrection || S.retryLift) await retryFailedLift($, await paths($))
@@ -2136,9 +2165,9 @@ export const register: Register = on => {
       if (waitsWhileTyping(command)) {
         const inboxBefore = await inboxSize($, p)
         let waited = false
-        while (await shouldWait($)) {
+        for (let typed = await whatIsTyped($); typed !== undefined; typed = await whatIsTyped($)) {
           waited = true
-          if (await $.fs.exists(p.sideTyping)) heldForQuestion = p.heldForQuestion
+          if (typed === 'question') wasHeldForQuestion = true
           await $.clock.sleep(500, { signal: next.signal })
           if (await isStopOn($)) return { deny: `${$.plugin.name}: stopped from the HUD while waiting.` }
         }
@@ -2158,13 +2187,15 @@ export const register: Register = on => {
     // For dw timing: the user's own time over a question in the chat (issue 261)
     const asks = e.tool === 'AskUserQuestion' && e.agentId === undefined
     // `dw` begins after the question: it cannot see that there was one, and that the user may be in another app now
-    if (heldForQuestion !== undefined) await $.fs.write(heldForQuestion, '').catch(() => undefined)
+    if (wasHeldForQuestion && !(await markHeld($))) {
+      return { deny: `${$.plugin.name}: the user asked a question meanwhile, and the focus may be somewhere else now, so this did not run. Look at the screen, then run it again.` }
+    }
     if (asks) noteTimingQuestion($, 'question.asked')
     let result
     try {
       result = await next(e)
     } finally {
-      if (heldForQuestion !== undefined) await $.fs.remove(heldForQuestion).catch(() => undefined)
+      if (wasHeldForQuestion) await unmarkHeld($)
       if (asks) {
         noteTimingQuestion($, 'question.answered')
         await endChatQuestion($).catch(() => undefined)

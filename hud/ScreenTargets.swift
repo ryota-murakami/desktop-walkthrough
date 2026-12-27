@@ -457,7 +457,7 @@ enum ScreenTargets {
     ///
     /// @param planned - Called once that is known, with the way the content will go in the end.
     private static func turn(_ bar: AXUIElement, by way: CGFloat, while mayGoOn: () -> Bool, _ middle: () -> CGFloat?, planned: (CGFloat) -> Void) {
-        guard let from = (axValue(bar, kAXValueAttribute) as? NSNumber)?.doubleValue, let before = middle() else { return }
+        guard let from = (axValue(bar, kAXValueAttribute) as? NSNumber)?.doubleValue, let before = middle(), mayGoOn() else { return }
         func set(_ value: Double) { AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, min(max(value, 0), 1) as CFNumber) }
         let first = way > 0 ? 0.01 : -0.01
         set(from + first)

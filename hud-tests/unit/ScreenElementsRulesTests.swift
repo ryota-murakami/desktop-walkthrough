@@ -90,6 +90,8 @@ func screenElementsRulesTests(_ report: TestReport) {
         expect.equal(before.isSame(as: after), true, "minutes and seconds")
         (before.title, after.title) = (".env", "env")
         expect.equal(before.isSame(as: after), false, "a file whose name begins with a dot")
+        (before.title, after.title) = ("🔒 Notes", "Notes")
+        expect.equal(before.isSame(as: after), false, "a sign that does not turn")
     }
 
     // Value: protects=what the user typed stays on this Mac, also where a page makes elements of it; fails_when=the words of an

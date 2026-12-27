@@ -44,10 +44,10 @@ struct WindowStamp: Equatable {
         return names.map(Self.timeless) == other.names.map(Self.timeless)
     }
 
-    /// A title without the sign that a terminal turns before it: one, with a space after it. `.env` keeps its dot.
-    private static func plain(_ title: String) -> Substring {
-        guard let sign = title.first, !sign.isLetter, !sign.isNumber, title.dropFirst().first?.isWhitespace == true else { return title[...] }
-        return title.dropFirst().drop { $0.isWhitespace }
+    /// A title without the sign that a program turns before it in a terminal while it works: Braille dots, stars, a dot, a circle, a
+    /// line (`TURNING_SIGN` in hooks/sidePicture.ts). `.env` keeps its dot, and `🔒 Notes` its lock.
+    private static func plain(_ title: String) -> String {
+        title.replacingOccurrences(of: #"^[\u2800-\u28FF\u2722-\u274B·∙*◐-◓|/\\-]\s+"#, with: "", options: .regularExpression)
     }
 
     /// A name without what goes on by itself in it: a clock, a time that something took, a percentage. `retry2.ts` keeps its number.

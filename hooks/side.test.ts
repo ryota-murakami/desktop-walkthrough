@@ -728,6 +728,21 @@ test('a spoken question sends the window as it was asked, and only once it was l
   await endOf(e)
 })
 
+// Value: protects=a picture that was taken for words in the room goes to nobody; fails_when=a written question about the same window
+//   takes it from there within a second; seam=a stand-in for the engine
+test('a written question does not get the picture of a spoken one', async () => {
+  const e = engine()
+  e.waitForReal()
+  const window = { ...TERMINAL, number: 53 }
+  e.pictures.push(shown('AAAA'), shown('BBBB'))
+  e.replies.push({ pieces: ['>none\n'], result: { isAnswered: true, text: '' } }, { pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  void askSide(e.$, { at: 1, id: 'aside-2', question: 'お昼どうする', screen: 'On screen', isSpoken: true, window }, e.place)
+  for (let turn = 0; turn < 4; turn++) await rest()
+  await e.ask('この行は？', window)
+  expect(JSON.stringify(e.requests[1]?.prompt)).toContain('BBBB')
+  await endOf(e)
+})
+
 // Value: protects=the answer that the user reads: words to somebody else in the room do not take it away; fails_when=a copy that
 //   needs the picture to know that they were no question has taken its place by then, or an empty answer is kept and told
 test('words that turn out to be no question once the window was seen leave the answer before them alone', async () => {
@@ -809,13 +824,27 @@ test('a picture is of the same window though the sign in its title has turned, a
   await e.ask('進んでる？', tab('⠂ build'))
   const taken = e.taken.length
   await e.ask('これは？', tab('⠂ test'))
-  await e.ask('この鍵は？', tab('.build'))
+  await e.ask('この鍵は？', tab('🔒 build'))
   // Assert
   expect(taken).toBe(1)
   expect(JSON.stringify(e.requests[0]?.prompt)).toContain('AAAA')
   expect(e.taken).toHaveLength(3)
   expect(JSON.stringify(e.requests.slice(1).map(({ prompt }) => prompt))).not.toContain('AAAA')
   await endOf(e)
+})
+
+// Value: protects=a question that is asked anew after a reload of the plugin shows nothing that it is not about; fails_when=the window
+//   is taken as it is then, seconds after the question; seam=a line that is five seconds old
+test('a question from before a reload is answered without a picture of what the window shows now', async ($, on) => {
+  const taken: string[] = []
+  on('process.run', (_: unknown, e: any) => {
+    if (e.argv.some((word: string) => word.includes('screencapture'))) taken.push(e.argv.at(-1))
+    return { value: { ...shown('AAAA'), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const w = await walkthrough($, on)
+  await w.ask('late', 'このエラーの行どこ？', { at: Date.now() - 5_000, window: { ...TERMINAL, number: 54 } })
+  expect(w.last()).toMatchObject({ id: 'late', state: 'done' })
+  expect(taken).toEqual([])
 })
 
 // Value: protects=the second place in a terminal's answer is compared with a picture of that moment; fails_when=the HUD's line
