@@ -6646,6 +6646,9 @@ function yieldToUser(dw) {
 // src/session/inputLock.ts
 /** How long a command waits for a question to be written. As long as `gate` waits for the Input box. */
 var LONGEST_QUESTION_MS = 1e5;
+/** An older mark of a held command is one that a session left as it ended: the Bridge writes the mark of a command that waits or
+*  runs anew every 5 s. */
+var OLDEST_MARK_MS = 15e4;
 /** How often it is looked again whether the field is closed. */
 var LOOK_MS$1 = 50;
 /** Whether the user writes a question in the Question field. Only a live HUD says so. */
@@ -6654,10 +6657,12 @@ function userAsks(dw) {
 }
 /**
 * Whether the Bridge held this command back while the user wrote a question, before `dw` began (`tool.call` in
-* hooks/register.ts). The question is over by now: nothing else tells of it. The mark is there as long as that call runs.
+* hooks/register.ts). The question is over by now: nothing else tells of it. Each held call has a mark, as long as it runs.
 */
 function wasHeldForQuestion(dw) {
-	return isFile(path.join(dw.paths.bridge, "held-for-question")) && hudAlive(dw);
+	let names = [];
+	works(() => names = readdirSync(dw.paths.bridge));
+	return names.filter((name) => name.startsWith("held-for-question.")).some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? 0) < OLDEST_MARK_MS) && hudAlive(dw);
 }
 /**
 * Waits while the user writes a Side question (issue 320). It ends no demonstration: the HUD keeps that alive meanwhile.
@@ -8022,6 +8027,8 @@ function readingTime({ lines }) {
 var USAGE$11 = `usage: dw annotate [--in <w-ID> | --shot <png>] [--no-wait] <file.md>|-
        dw annotate [--no-wait] --near X,Y,W,H "<words>"
        dw annotate --clear`;
+/** A target line that gives a place on the display: nobody scrolls that into view. */
+var RECTANGLE = /^@-?[0-9]/;
 /** How often the receipt is looked at. */
 var LOOK_MS = 50;
 /** The HUD says nothing new for this long beyond the time the words take: it hangs. */
@@ -8196,7 +8203,7 @@ function statusOf(dw, receipt, waits) {
 	return 1;
 }
 function missingLine(dw, { line, why, near }) {
-	const reason = M(why).with("notFound", () => "not found").with("outOfView", () => dw.call.demonstration === "" ? "out of view, and outside a demonstration no other app is scrolled" : "out of view, and it could not be scrolled there").with("noPlace", () => "no free place for its words beside it").with("covered", () => "another window or a surface of the HUD lies over it").with("gone", () => "it left the screen before its words were written").otherwise(() => why);
+	const reason = M(why).with("notFound", () => "not found").when((one) => one === "outOfView" && RECTANGLE.test(line), () => "it lies outside the display, or under the menu bar or the Dock").with("outOfView", () => dw.call.demonstration === "" ? "out of view, and outside a demonstration no other app is scrolled" : "out of view, and it could not be scrolled there").with("noPlace", () => "no free place for its words beside it").with("covered", () => "another window or a surface of the HUD lies over it").with("gone", () => "it left the screen before its words were written").otherwise(() => why);
 	const names = near.length === 0 ? "" : `. Names like it: ${near.map((name) => `@"${name}"`).join(", ")}`;
 	return `${line === "" ? "words without a target" : line}: ${reason}${names}`;
 }
@@ -12862,7 +12869,7 @@ var OF_A_WALKTHROUGH = [
 	"bridge/side-spoken.json",
 	"bridge/side-spoken.json.part",
 	"side-typing",
-	"bridge/held-for-question",
+	"bridge/held-for-question.*",
 	"ask.json",
 	"ask-waiter",
 	"ask-answer.*",
@@ -15547,7 +15554,7 @@ async function ad(dw, args) {
 	*/
 	const knowsItsPlace = () => {
 		if (namesTarget(args)) return Promise.resolve();
-		throw new Exit(75, "✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again");
+		throw new Exit(75, "✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again, or name the place: --window-id <w-ID>, or the ref of an element");
 	};
 	await gate(dw);
 	if (!await ensureHud(dw)) return 3;

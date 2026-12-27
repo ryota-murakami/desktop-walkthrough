@@ -2165,10 +2165,10 @@ function startBlocks(content) {
     return { rect: [box.left, box.top, box.width, box.height], inView: seen >= Math.min(box.height, innerHeight) / 2 };
   };
   let glide = 0;
+  addEventListener('wheel', () => { glide += 1; }, { passive: true });
   /** Scroll there in a quarter of a second. The reader's own wheel ends it: from then on the page is theirs. */
   const glideTo = (end) => {
     const from = scrollY, began = performance.now(), mine = ++glide;
-    addEventListener('wheel', () => { if (mine === glide) glide += 1; }, { once: true, passive: true });
     const step = () => {
       if (mine !== glide) return;
       const share = Math.min((performance.now() - began) / 250, 1);

@@ -161,12 +161,17 @@ test('dw ad press that waited for the act of another dw sends nothing without a 
 test('a key without a target is not sent after the Bridge held it back for a question', async () => {
   const { scratch } = demonstration()
   inFront(scratch)
-  scratch.write('bridge/held-for-question', '')
+  scratch.write('bridge/held-for-question.1-1', '')
   const untargeted = await scratch.start(['ad', 'press', 'return']).done
   const targeted = await scratch.start(['ad', 'press', 'return', '--window-id', 'w-42']).done
   expect([untargeted.status, targeted.status]).toEqual([75, 0])
   expect(untargeted.stderr).toContain('the focus may be somewhere else now')
   expect(actions(scratch)).toEqual(['press return --window-id w-42'])
+  // A session that ended left it: it must not hold every key back for good
+  scratch.age('bridge/held-for-question.1-1', 90)
+  expect((await scratch.start(['ad', 'press', 'escape']).done).status).toBe(75)
+  scratch.age('bridge/held-for-question.1-1', 200)
+  expect((await scratch.start(['ad', 'press', 'tab']).done).status).toBe(0)
 })
 
 // Value: protects=Stop counts until the key goes out; fails_when=it is pressed while dw looks once more at the focus after its wait, and

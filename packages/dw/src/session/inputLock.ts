@@ -1,8 +1,9 @@
+import { readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { Exit } from '../exit.ts'
-import { isFile, isFolder } from '../os/files.ts'
+import { isFile, isFolder, works, writtenAt } from '../os/files.ts'
 import { holdLock } from '../os/lock.ts'
 import { yieldToUser } from './gate.ts'
 import { hudAlive } from './state.ts'
@@ -10,6 +11,9 @@ import { stopGate } from './stop.ts'
 
 /** How long a command waits for a question to be written. As long as `gate` waits for the Input box. */
 const LONGEST_QUESTION_MS = 100_000
+/** An older mark of a held command is one that a session left as it ended: the Bridge writes the mark of a command that waits or
+ *  runs anew every 5 s. */
+const OLDEST_MARK_MS = 150_000
 /** How often it is looked again whether the field is closed. */
 const LOOK_MS = 50
 
@@ -20,10 +24,15 @@ export function userAsks(dw: Dw): boolean {
 
 /**
  * Whether the Bridge held this command back while the user wrote a question, before `dw` began (`tool.call` in
- * hooks/register.ts). The question is over by now: nothing else tells of it. The mark is there as long as that call runs.
+ * hooks/register.ts). The question is over by now: nothing else tells of it. Each held call has a mark, as long as it runs.
  */
 export function wasHeldForQuestion(dw: Dw): boolean {
-  return isFile(path.join(dw.paths.bridge, 'held-for-question')) && hudAlive(dw)
+  let names: string[] = []
+  works(() => (names = readdirSync(dw.paths.bridge)))
+  const isHeld = names
+    .filter((name) => name.startsWith('held-for-question.'))
+    .some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? 0) < OLDEST_MARK_MS)
+  return isHeld && hudAlive(dw)
 }
 
 /**

@@ -75,9 +75,12 @@ struct SpokenDraft {
 
 extension HUD {
     /// The user begins to speak.
-    func beginSpoken() {
-        listening.point = annotations.world.mouse()
-        listening.card = askIsReadingCard && !askID.isEmpty ? askID : nil
+    ///
+    /// @param utterance - The first one of the question. The words of the question before may still be on their way.
+    func beginSpoken(_ utterance: Int) {
+        listening.begun[utterance] = (annotations.world.mouse(), askIsReadingCard && !askID.isEmpty ? askID : nil)
+        // Noises begin questions too, and are never asked
+        listening.begun[utterance - 100] = nil
         // The list of the window in front is there by the time the sentence is. Nobody speaks one for longer
         let began = actingClock()
         prepareSideQuestion(while: { [weak self] in
@@ -108,10 +111,13 @@ extension HUD {
     /// Ask the Bridge at once, beside what it answers now, and show the words where the question began.
     private func askSpoken(_ turn: Int, _ text: String) {
         let date = Date(), id = "\(getpid())-voice-\(turn)-\(Int(date.timeIntervalSince1970 * 1000))"
-        listening.draft = SpokenDraft(turn: turn, id: id, question: text, point: listening.point ?? annotations.world.mouse())
+        let first = listening.voice.firstUtterance(of: turn) ?? 0, begun = listening.begun[first]
+        // The questions are asked in their order. This one stays: more may be said, and it is asked again
+        listening.begun = listening.begun.filter { $0.key >= first }
+        listening.draft = SpokenDraft(turn: turn, id: id, question: text, point: begun?.point ?? annotations.world.mouse())
         showSpoken()
         // 次 presses the card beside which it was said, or none
-        let card = listening.card.flatMap { $0 == askID ? $0 : nil }
+        let card = begun?.card.flatMap { $0 == askID ? $0 : nil }
         sideLine(id: id, question: text, at: date) { [weak self] line in
             guard let self else { return }
             let spoken = line.merging(["isSpoken": true]) { $1 }.merging(card.map { ["card": $0] } ?? [:]) { $1 }

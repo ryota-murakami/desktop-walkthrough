@@ -29,6 +29,8 @@ const USAGE = `usage: dw annotate [--in <w-ID> | --shot <png>] [--no-wait] <file
        dw annotate [--no-wait] --near X,Y,W,H "<words>"
        dw annotate --clear`
 
+/** A target line that gives a place on the display: nobody scrolls that into view. */
+const RECTANGLE = /^@-?[0-9]/
 /** How often the receipt is looked at. */
 const LOOK_MS = 50
 /** The HUD says nothing new for this long beyond the time the words take: it hangs. */
@@ -231,6 +233,10 @@ function statusOf(dw: Dw, receipt: AnnotateReceipt, waits: boolean): number | un
 function missingLine(dw: Dw, { line, why, near }: MissingTarget): string {
   const reason = match(why)
     .with('notFound', () => 'not found')
+    .when(
+      (one) => one === 'outOfView' && RECTANGLE.test(line),
+      () => 'it lies outside the display, or under the menu bar or the Dock',
+    )
     .with('outOfView', () =>
       dw.call.demonstration === ''
         ? 'out of view, and outside a demonstration no other app is scrolled'

@@ -120,7 +120,7 @@ private func turnTests(_ report: TestReport) {
             _ = turn.wrote("この関数は", for: 1)
             expect.equal(turn.began(2), [.cancel(id: 1)], "speech goes on after \(pause) ms")
             turn.ended(2, at: ms(3000 + pause + 900))
-            expect.equal(turn.judged(through: ms(9000), pending: nil), [], "no word of the second half yet")
+            expect.equal(turn.judged(through: ms(3000 + pause + 1880), pending: nil), [], "no word of the second half yet")
             expect.equal(turn.wrote("どこから呼ばれているの", for: 2), [.ask(id: 2, text: "この関数はどこから呼ばれているの")], "both halves")
             expect.equal(turn.judged(through: ms(3000 + pause + 1900), pending: nil), [.commit(id: 2)], "let go")
         }
@@ -228,8 +228,8 @@ private func turnTests(_ report: TestReport) {
 }
 
 private func stateTests(_ report: TestReport) {
-    func state(_ mode: VoiceMode, explaining: Bool = false, held: Bool = false, muted: Bool = false, elsewhere: Bool = false, stopped: Bool = false, allowed: Bool = true) -> VoiceState {
-        VoiceRule.state(mode: mode, isExplaining: explaining, isHeld: held, isMuted: muted, isRecordingElsewhere: elsewhere, isStopped: stopped, isAllowed: allowed)
+    func state(_ mode: VoiceMode, explaining: Bool = false, hidden: Bool = false, held: Bool = false, muted: Bool = false, elsewhere: Bool = false, stopped: Bool = false, allowed: Bool = true) -> VoiceState {
+        VoiceRule.state(mode: mode, isExplaining: explaining, isHidden: hidden, isHeld: held, isMuted: muted, isRecordingElsewhere: elsewhere, isStopped: stopped, isAllowed: allowed)
     }
 
     // Value: protects=issue 323: the microphone opens only when the user chose it, and is closed for a call or a dictation;
@@ -243,6 +243,8 @@ private func stateTests(_ report: TestReport) {
                      [.listening, .listening, .listening], "the held keys ask for it with the hand")
         expect.equal([state(.always, stopped: true), state(.whileHeld, held: true, stopped: true), state(.always, held: true, muted: true, stopped: true)],
                      [.listening, .resting, .mutedByUser], "Stop ends a hold and nothing else")
+        expect.equal([state(.always, hidden: true), state(.whileExplaining, explaining: true, hidden: true), state(.whileHeld, hidden: true, held: true)],
+                     [.resting, .resting, .listening], "a hidden HUD hears nothing, but for the held keys")
     }
 
     // Value: protects=issue 323: the same keys open the Question field with a press and listen while held; fails_when=the field
@@ -287,10 +289,10 @@ private func stateTests(_ report: TestReport) {
         expect.equal(top(500, [CGRect(x: 0, y: 40, width: 1728, height: 1077)]), 500, "no room anywhere: at the pointer")
     }
 
-    // Value: protects=issue 323: a question asked right after the microphone was opened again is let go after a second like any
-    //   other; fails_when=the end of the words before it, counted from the earlier opening, holds it back for minutes;
-    //   seam=samples as numbers; no_claim=how often the microphone opens so soon
-    report.test("U670", "words that are still written down as the microphone closes do not hold the next question back") { expect in
+    // Value: protects=issue 323: two holds of the keys are two questions, each let go in its time; fails_when=the words of the first
+    //   come after the second began and both are asked as one, the second is asked first, or the end of the first, counted
+    //   from the earlier opening, holds the second back for minutes; seam=samples as numbers; no_claim=the keys
+    report.test("U670", "words that are still written down as the microphone closes are a question of their own, before the next one") { expect in
         var turn = VoiceTurn()
         _ = turn.began(1)
         turn.ended(1, at: 9_600_000)
@@ -298,9 +300,72 @@ private func stateTests(_ report: TestReport) {
         // Opened again: the samples begin at 0
         _ = turn.began(2)
         turn.ended(2, at: 8_000)
-        _ = turn.wrote("この関数は。", for: 1)
-        expect.equal(turn.wrote("何をするの？", for: 2), [.ask(id: 1, text: "この関数は、何をするの？")], "asked as one question")
-        expect.equal(turn.judged(through: 24_000, pending: nil), [.commit(id: 1)], "let go a second after its end")
+        expect.equal(turn.wrote("何をするの？", for: 2), [], "the second one's words come first: it waits for its turn")
+        expect.equal(turn.wrote("これは何。", for: 1), [.ask(id: 1, text: "これは何。"), .commit(id: 1), .ask(id: 2, text: "何をするの？")], "each asked by itself")
+        expect.equal(turn.judged(through: 24_000, pending: nil), [.commit(id: 2)], "let go a second after its end")
+        expect.equal(turn.isEmpty, true, "nothing is waited for")
+        // A first one that no words come for, and one that esc takes back
+        _ = turn.began(3)
+        turn.ended(3, at: 8_000)
+        _ = turn.close()
+        _ = turn.began(4)
+        turn.ended(4, at: 8_000)
+        expect.equal(turn.wrote("次は？", for: 4) + turn.wrote(nil, for: 3), [.ask(id: 3, text: "次は？")], "one without words lets the next one go on")
+        _ = turn.close()
+        _ = turn.began(5)
+        turn.ended(5, at: 8_000)
+        _ = turn.close()
+        expect.equal(turn.drop() + turn.wrote("消して", for: 5), [], "esc takes back one that is still written down")
+    }
+
+    // Value: protects=issue 323: a second of quiet ends a question however long the transcriber takes; fails_when=the next question
+    //   is joined to the one before because its words were late, the two are asked in the wrong order, or speech that began
+    //   within the second is cut off from its sentence; seam=samples as numbers; no_claim=how long Apple's transcriber takes
+    report.test("U683", "after a second of quiet the next words are another question, also while the first ones are still written down") { expect in
+        let ms = VoiceRule.samples(ms:)
+        var turn = VoiceTurn()
+        _ = turn.began(1)
+        turn.ended(1, at: ms(3000))
+        expect.equal(turn.judged(through: ms(3980), pending: nil), [], "20 ms before the second is over")
+        expect.equal(turn.beginsQuestion, false, "what is said now goes on with it")
+        expect.equal(turn.judged(through: ms(4000), pending: nil), [], "a second after, without a word yet")
+        expect.equal([turn.beginsQuestion, turn.isEmpty], [true, false], "what is said now is another question, and the first is waited for")
+        _ = turn.began(2)
+        turn.ended(2, at: ms(5000))
+        expect.equal(turn.wrote("何をするの？", for: 2), [], "the second one's words come first: it waits for its turn")
+        expect.equal(turn.wrote("これは何。", for: 1), [.ask(id: 1, text: "これは何。"), .commit(id: 1), .ask(id: 2, text: "何をするの？")], "each asked by itself")
+        expect.equal(turn.judged(through: ms(6000), pending: nil), [.commit(id: 2)], "the second one a second after its own end")
+        expect.equal([turn.firstUtterance[1], turn.firstUtterance[2]], [1, 2], "where each began")
+        // Speech that began within the second
+        _ = turn.began(3)
+        turn.ended(3, at: ms(9000))
+        expect.equal(turn.judged(through: ms(10_000), pending: ms(9900)), [], "a loud sample 0.9 s after the end")
+        expect.equal(turn.beginsQuestion, false, "the same question")
+    }
+
+    // Value: protects=issue 323: a question that waited behind many others still knows its card and its place; fails_when=what is
+    //   kept of the first ones goes before their words were asked; seam=samples as numbers
+    report.test("U685", "of ten questions whose words come at once each knows where it began") { expect in
+        var turn = VoiceTurn()
+        for question in 1...10 {
+            _ = turn.began(question)
+            turn.ended(question, at: 8_000)
+            _ = turn.close()
+        }
+        let early = (2...10).flatMap { turn.wrote("質問\($0)", for: $0) }
+        let steps = turn.wrote("質問1", for: 1)
+        expect.equal(early, [], "all wait for the first one")
+        expect.equal(steps.count, 20, "ten asked and let go")
+        expect.equal((1...10).map { turn.firstUtterance[$0] ?? 0 }, Array(1...10), "where each began")
+    }
+
+    // Value: protects=issue 323: no microphone is opened into a call that CoreAudio did not tell of; fails_when=a process that gave
+    //   no answer reads as one that does not record; seam=its answers as values; no_claim=when CoreAudio gives none
+    report.test("U684", "a process that did not say whether it records leaves it open, unless another one does") { expect in
+        expect.equal(VoiceRule.isRecording([]), false, "no process")
+        expect.equal(VoiceRule.isRecording([.no, .no]), false, "none records")
+        expect.equal(VoiceRule.isRecording([.no, .unknown]), nil, "one did not answer")
+        expect.equal(VoiceRule.isRecording([.unknown, .yes]), true, "one did not answer, another one records")
     }
 
     // Value: protects=issue 323: settings.json is a file that a hand can edit; fails_when=a number that no mode has ends the HUD

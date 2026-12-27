@@ -1,4 +1,4 @@
-// A spoken Side question (W410 to W419, W450 and W451, issue 323): from the words to the lines the Bridge reads, and from its answer to the
+// A spoken Side question (W410 to W419, W450, W451 and W478, issue 323): from the words to the lines the Bridge reads, and from its answer to the
 // screen, a card or nothing. The Bridge's part is tested in hooks/side.test.ts, the words themselves in VoiceTests.swift.
 import AppKit
 @testable import StatusHUD
@@ -271,6 +271,40 @@ extension ActingCheck {
             sound.play(ms: 300, level: -62)
             expect.equal(reach { !self.lines.isEmpty }, true, "asked")
             expect.equal(lines.first?["card"] == nil, true, "the word was said beside another card, so it names none")
+        }
+
+        // Value: protects=issue 323: a word that is written down late belongs to the card and the place where it was said;
+        //   fails_when=the user turned to the next card and spoke again meanwhile, and 次 presses that card unseen, or its words
+        //   stand where the pointer is now; seam=an ear whose words are late; no_claim=how late Apple's words come
+        report.test("W478", "words that come late name neither the next card nor the next place") { expect in
+            readingCard("read-8")
+            try? FileManager.default.removeItem(atPath: sideQuestionsPath)
+            hud.side.sent = nil
+            let sound = HandSound(), slow = HandEar("次。")
+            slow.isSlow = true
+            _ = listen(sound, [slow, HandEar("これは何。"), HandEar(nil)], asks: true)
+            hud.listening.voice.answerLimit = 5
+            defer { hud.annotations.world.mouse = { CGPoint(x: 420, y: 360) }; stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            spin(0.05)
+            // Act: said beside one card, and the next question beside another one, a second of quiet later
+            sound.say()
+            sound.play(ms: 760, level: -62)
+            readingCard("read-9")
+            hud.annotations.world.mouse = { CGPoint(x: 900, y: 500) }
+            // The next ear is ready long before the next question
+            spin(0.05)
+            sound.say()
+            spin(0.1)
+            let early = said
+            slow.isSlow = false
+            expect.equal(reach { self.said.count == 3 }, true, "both are asked (\(said))")
+            // Assert
+            expect.equal(early, [], "nothing before the first words are there")
+            expect.equal(said, ["ask 次。", "commit", "ask これは何。"], "each by itself, in their order")
+            let asked = lines.filter { $0["kind"] as? String == "ask" }.map { $0["card"] as? String ?? "none" }
+            expect.equal(asked, ["none", "read-9"], "the cards they name")
+            expect.equal([hud.listening.letGo.first?.point, hud.listening.draft?.point], [CGPoint(x: 420, y: 360), CGPoint(x: 900, y: 500)], "where each began")
         }
 
         // Value: protects=issue 323: a press by voice that no `dw` took is taken back and said, where a press by hand becomes a

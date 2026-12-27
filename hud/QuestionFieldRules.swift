@@ -42,6 +42,9 @@ struct AnnotationShot: Decodable, Equatable {
     var file: String?
     var now: String?
 
+    /// Whether anybody can say that the window still shows what the picture does: by a second picture, or at least by its place.
+    var canBeChecked: Bool { file != nil || window != nil }
+
     /// A pixel of the picture on the display; nil for one outside it.
     func point(_ pixel: CGPoint) -> CGPoint? {
         guard frame.count == 4, width > 0, height > 0, pixel.x <= width, pixel.y <= height else { return nil }

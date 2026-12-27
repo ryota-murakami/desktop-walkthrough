@@ -1,4 +1,4 @@
-// Places on the screen as targets of a Side answer (W452 to W463, W466 and W467, issue 321): the real field, stage and snapshot of the HUD, a
+// Places on the screen as targets of a Side answer (W452 to W463, W466 to W468, W477 and W479, issue 321): the real field, stage and snapshot of the HUD, a
 // clock of the check, and a window that the check makes up. Real windows are read in the VM (scripts/hud-acting-check --phase places).
 import AppKit
 @testable import StatusHUD
@@ -141,6 +141,24 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=an answer is read to its last line wherever the question was asked; fails_when=the room for three lines is kept
+        //   at the display's lower edge and the fourth is written below it; seam=the stage alone, with the text as it arrives
+        report.test("W468", "a long answer without a place stays on the display, also when the question was asked at its lower edge") { expect in
+            let area = stage.area()
+            stage.wait(id: "long", at: CGPoint(x: area.midX, y: area.maxY - 130), underStop: false)
+            pass(0.2)
+            stage.answer(id: "long", text: "1 行目の答えです", isWhole: false)
+            pass(0.4)
+            let first = blocks.last?.block ?? .zero
+            stage.answer(id: "long", text: (1...6).map { "\($0) 行目の答えです" }.joined(separator: "\n"), isWhole: true)
+            reach(within: 6) { pass(0.1); return self.words.last?.hasSuffix("6 行目の答えです") == true }
+            pass(0.5)
+            let block = blocks.last?.block ?? .zero
+            expect.isTrue(area.contains(first) && first.maxY > area.maxY - 130, found: "\(first)", expected: "the first line where the question was asked")
+            expect.isTrue(block.height > 150 && area.contains(block), found: "\(block) in \(area)", expected: "all six lines on the display")
+            empty()
+        }
+
         // Value: protects=a menu item is shown without opening the menu; fails_when=the pointer stays away because the menu bar lies
         //   above the usable part of the display, or the words cover it
         report.test("W454", "a menu item is pointed at by its title in the menu bar, with the words below it") { expect in
@@ -261,6 +279,33 @@ extension ActingCheck {
             empty()
         }
 
+        // Value: protects=an answer that failed moves nothing any more; fails_when=the note of the failure is out, and the look that was
+        //   under way for its first target still scrolls the app; seam=an app that takes its time
+        report.test("W479", "a scroll that was asked for before the answer failed is not made after it") { expect in
+            lock.withLock { looks["below"] = .outOfView; scrolls = [] }
+            let look = stage.world.look, hangs = DispatchSemaphore(value: 0)
+            defer { stage.world.look = look }
+            var calls = 0
+            stage.world.look = { target in
+                if lock.withLock({ calls += 1; return calls }) == 2 { hangs.wait() }
+                return look(target)
+            }
+            let id = ask("保存ってどこ？")["id"] as? String ?? ""
+            bridgeWrites(id, rev: 1, "writing", "@e2\nここで保存")
+            reach(within: 4) { pass(0.05); return lock.withLock { calls } >= 2 }
+            // Act
+            bridgeWrites(id, rev: 2, "failed", "@e2\nここで保存")
+            pass(0.3)
+            hangs.signal()
+            pass(1)
+            spin(0.3)
+            // Assert
+            expect.equal(lock.withLock { calls } >= 2, true, "the app was asked right before the scroll")
+            expect.equal(lock.withLock { scrolls }, [], "scrolled")
+            expect.equal(words.contains { $0.contains("ここで保存") }, false, "half an answer on the screen (\(words))")
+            empty()
+        }
+
         // Value: protects=a page stands still from the moment of Stop; fails_when=a scroll of 14 steps asks once before the first one, and
         //   goes on to its end; seam=a scroll of the check's own; no_claim=that the real one asks before each step (by reading)
         report.test("W467", "a scroll that is under way hears of Stop") { expect in
@@ -308,6 +353,20 @@ extension ActingCheck {
             expect.equal(snapshot.newest?.window.pid ?? 0, finder.processIdentifier, "the newest list")
         }
 
+        // Value: protects=a name in an answer is looked for in the window that the user asked about; fails_when=another window is in front by
+        //   the time of the answer, and its button of that name is pointed at; seam=the window as the stage asks for it
+        report.test("W477", "a name in an answer is looked for in the window of the question") { expect in
+            let find = stage.world.find
+            var windows: [Int?] = []
+            stage.world.find = { _, _, window in lock.withLock { windows.append(window) }; return .success(target("in view")) }
+            let line = ask("閉じるのはどれ？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@\"Close\"\nこれで閉じます")
+            reach(within: 4) { pass(0.05); return self.words.first == "これで閉じます" }
+            expect.equal(lock.withLock { windows }, [7], "the window that was searched")
+            stage.world.find = find
+            empty()
+        }
+
         // Value: protects=a question over a terminal has a picture ready; fails_when=nobody tells the Bridge which window, or pictures
         //   go on after the field has closed; seam=the lines for the Bridge; no_claim=the pictures (hooks/side.test.ts)
         report.test("W457", "over a window with few elements the Bridge is told to take pictures until the question goes out") { expect in
@@ -333,7 +392,7 @@ extension ActingCheck {
         report.test("W466", "speech over a window with few elements has its list read and no picture taken") { expect in
             let before = (elements, lines("prepare").count, reads)
             elements = Array(elements.prefix(3))
-            hud.beginSpoken()
+            hud.beginSpoken(1)
             expect.equal(reach(within: 4) { reads > before.2 + 1 }, true, "the list is read, and again")
             expect.equal(lines("prepare").count, before.1, "lines that ask for a picture")
             now += 11

@@ -164,27 +164,38 @@ final class Microphone: SoundSource {
 /// Why it exists: a dictation into the Mirror's Input box would otherwise be asked a second time, and a call written down.
 /// Reads properties of CoreAudio alone: no device is opened and no permission needed.
 enum OtherRecordings {
-    static func isRunning() -> Bool {
+    /// @returns nil when CoreAudio did not say it ({@link VoiceRule.isRecording}).
+    static func isRunning() -> Bool? {
         let own = ProcessInfo.processInfo.processIdentifier
-        return processes().contains { value($0, kAudioProcessPropertyIsRunningInput, UInt32(0)) == 1 && value($0, kAudioProcessPropertyPID, pid_t(0)) != own }
+        return processes().flatMap { VoiceRule.isRecording($0.map { recording($0, own: own) }) }
+    }
+
+    private static func recording(_ process: AudioObjectID, own: pid_t) -> VoiceRule.Recording {
+        let running = value(process, kAudioProcessPropertyIsRunningInput, UInt32(0)), pid = value(process, kAudioProcessPropertyPID, pid_t(0))
+        // It ended since the list was read
+        if [running.status, pid.status].contains(kAudioHardwareBadObjectError) { return .no }
+        guard running.status == noErr else { return .unknown }
+        guard running.found == 1 else { return .no }
+        guard pid.status == noErr else { return .unknown }
+        return pid.found == own ? .no : .yes
     }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
-    private static func value<Value: FixedWidthInteger>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: Value) -> Value {
+    private static func value<Value: FixedWidthInteger>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: Value) -> (found: Value, status: OSStatus) {
         var place = address(selector), found = initial, size = UInt32(MemoryLayout<Value>.size)
-        AudioObjectGetPropertyData(object, &place, 0, nil, &size, &found)
-        return found
+        let status = AudioObjectGetPropertyData(object, &place, 0, nil, &size, &found)
+        return (found, status)
     }
 
-    private static func processes() -> [AudioObjectID] {
+    private static func processes() -> [AudioObjectID]? {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var place = address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &place, 0, nil, &size) == noErr else { return [] }
+        guard AudioObjectGetPropertyDataSize(system, &place, 0, nil, &size) == noErr else { return nil }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &place, 0, nil, &size, &ids) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(system, &place, 0, nil, &size, &ids) == noErr else { return nil }
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 }
@@ -198,17 +209,21 @@ final class RecordingWatch {
     private var timer: DispatchSourceTimer?
     /// What the last look found. Main thread only.
     private(set) var isRecording = false
+    /// Whether there was one since it was switched on: before that nobody knows of a call that goes on.
+    private(set) var hasLooked = false
+    /// Replaced by the acting check.
+    var look: () -> Bool? = OtherRecordings.isRunning
 
     /// Look, or stop looking.
     func run(_ isOn: Bool) {
         guard isOn != (timer != nil) else { return }
-        guard isOn else { timer?.cancel(); timer = nil; isRecording = false; return }
+        guard isOn else { timer?.cancel(); timer = nil; (isRecording, hasLooked) = (false, false); return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 0.5, leeway: .milliseconds(50))
-        timer.setEventHandler { [weak self, weak timer] in
-            let found = OtherRecordings.isRunning()
+        timer.setEventHandler { [weak self, weak timer, look] in
+            guard let found = look() else { return }
             // Not after it was stopped: the look that was under way says nothing any more
-            DispatchQueue.main.async { if let self, let timer, self.timer === timer { self.isRecording = found } }
+            DispatchQueue.main.async { if let self, let timer, self.timer === timer { (self.isRecording, self.hasLooked) = (found, true) } }
         }
         timer.resume()
         self.timer = timer
@@ -225,7 +240,9 @@ final class Voice {
     var onStep: (VoiceTurn.Step) -> Void = { _ in }
     /// The first words of a question begin: where the pointer is, and which card is open, counts now and not when they are
     /// written down a second later.
-    var onBegin: () -> Void = {}
+    ///
+    /// @param utterance - The first of its utterances ({@link firstUtterance}).
+    var onBegin: (Int) -> Void = { _ in }
     /// The level of the sound in dBFS and whether it is speech, 50 times a second.
     var onLevel: (_ level: Double, _ isSpeech: Bool) -> Void = { _, _ in }
     /// The microphone could not be opened three times in a row, with the reason.
@@ -235,6 +252,8 @@ final class Voice {
 
     /// How long an ear may take ({@link VoiceRule.answerLimit}).
     var answerLimit = VoiceRule.answerLimit
+    /// How long making one may take ({@link VoiceRule.makeLimit}).
+    var makeLimit = VoiceRule.makeLimit
     /// Between two tries to open the source.
     var retryPause = 0.5
 
@@ -258,6 +277,8 @@ final class Voice {
     private(set) var isOpen = false
     /// Whether nothing is being spoken, written down or waited for.
     var isEmpty: Bool { turn.isEmpty }
+    /// The first utterance of a question, by its number.
+    func firstUtterance(of question: Int) -> Int? { turn.firstUtterance[question] }
 
     /// One stretch of speech and the ear that writes it down.
     private final class Utterance {
@@ -366,7 +387,7 @@ final class Voice {
             // The gate names the sample it begins at; `before` ends with this piece
             let kept = min(before.count, (gate.judged - from) / VoiceRule.piece)
             current = Utterance(id: lastUtterance, samples: before.suffix(kept).flatMap { $0 })
-            if turn.isEmpty { onBegin() }
+            if turn.beginsQuestion { onBegin(lastUtterance) }
             steps(turn.began(lastUtterance))
             current?.ear = nextEar
             nextEar = nil
@@ -391,11 +412,28 @@ final class Voice {
 
     // MARK: ears
 
+    /// Make an ear, and wait no longer than the limit: a making that hangs would hold back every question after it.
+    ///
+    /// @param settle - Called once, with nil when there is none.
+    private func makeOne(_ settle: @escaping (VoiceEar?) -> Void) {
+        // Let go with the first answer: one that hangs must not keep the sound of its utterance
+        var waiting: ((VoiceEar?) -> Void)? = settle
+        let once: (VoiceEar?) -> Void = { ear in
+            guard let settle = waiting else { ear?.drop(); return }
+            waiting = nil
+            settle(ear)
+        }
+        let making = Task { @MainActor [makeEar] in once(try? await makeEar()) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + makeLimit) {
+            making.cancel()
+            once(nil)
+        }
+    }
+
     private func prepareEar() {
         guard nextEar == nil, !isMakingEar else { return }
         isMakingEar = true
-        Task { @MainActor [weak self, makeEar] in
-            let ear = try? await makeEar()
+        makeOne { [weak self] ear in
             guard let self else { ear?.drop(); return }
             self.isMakingEar = false
             // Speech began before it was ready: it gets what was said so far
@@ -451,8 +489,7 @@ final class Voice {
             feed(utterance)
             return prepareEar()
         }
-        Task { @MainActor [weak self, makeEar] in
-            let ear = try? await makeEar()
+        makeOne { [weak self] ear in
             guard let self else { ear?.drop(); return }
             guard let ear else { return self.steps(self.turn.wrote(nil, for: utterance.id)) }
             utterance.ear = ear

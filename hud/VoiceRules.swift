@@ -67,6 +67,19 @@ enum VoiceRule {
     static let quietBeforeCommit = 16_000
     /// How long the transcriber may take for its last word before a new one gets the same samples.
     static let answerLimit = 1.5
+    /// How long making a transcriber may take: the first one after the Mac was started loads Apple's model.
+    static let makeLimit = 10.0
+    /// What CoreAudio said of one process: that it records, that it does not (or is the HUD, or has ended), or nothing.
+    enum Recording { case no, yes, unknown }
+
+    /// Whether another app records.
+    ///
+    /// @returns nil when nobody knows: one process gave no answer, and none of the others records.
+    static func isRecording(_ processes: [Recording]) -> Bool? {
+        if processes.contains(.yes) { return true }
+        return processes.contains(.unknown) ? nil : false
+    }
+
     /// How long the keys are held until the press is a hold.
     static let holdAfter = 0.3
 
@@ -126,17 +139,19 @@ enum VoiceRule {
     /// Whether the microphone is open now.
     ///
     /// @param isExplaining - A page, a Note, a card, an Annotation or a Demonstration is on the screen.
+    /// @param isHidden - The user has hidden the HUD: no answer would show, so nothing is heard. A hold shows it again first.
     /// @param isHeld - The keys of `side.askKey` are held: the user asks for it with the hand, so neither the mute nor
     ///   another recording stands in the way.
     /// @param isStopped - Stop was pressed. It ends a hold, and nothing else.
     /// @returns The state, in the order of what the user should know first.
-    static func state(mode: VoiceMode, isExplaining: Bool, isHeld: Bool, isMuted: Bool, isRecordingElsewhere: Bool, isStopped: Bool,
+    static func state(mode: VoiceMode, isExplaining: Bool, isHidden: Bool, isHeld: Bool, isMuted: Bool, isRecordingElsewhere: Bool, isStopped: Bool,
                       isAllowed: Bool) -> VoiceState {
         guard mode != .off else { return .off }
         guard isAllowed else { return .notAllowed }
         if isHeld, !isStopped { return .listening }
         if isMuted { return .mutedByUser }
         if isRecordingElsewhere { return .mutedByRecording }
+        if isHidden { return .resting }
         switch mode {
         case .always: return .listening
         case .whileExplaining: return isExplaining ? .listening : .resting
@@ -265,18 +280,22 @@ struct VoiceTurn {
         var text: String?
     }
 
+    /// The question that goes on.
     private var said: [Int: Utterance] = [:]
+    /// Questions that are over and whose words are still on their way, the earliest first: each is asked and let go once they are there.
+    private var over: [[Int: Utterance]] = []
     private var draft: Int?
     private var lastDraft = 0
-    /// Nothing more will be said: the words are let go as soon as they are there.
-    private var isClosed = false
+    /// The first utterance of each of the questions asked last, by their numbers.
+    private(set) var firstUtterance: [Int: Int] = [:]
 
-    /// Whether a question is being spoken, written down or waited for.
-    var isEmpty: Bool { said.isEmpty }
+    /// Whether nothing is being spoken, written down or waited for.
+    var isEmpty: Bool { said.isEmpty && over.isEmpty }
+    /// Whether the next utterance begins a question, and does not go on with one.
+    var beginsQuestion: Bool { said.isEmpty }
 
     /// An utterance has begun: a draft that is out is not the whole question.
     mutating func began(_ utterance: Int) -> [Step] {
-        isClosed = false
         said[utterance] = Utterance()
         defer { draft = nil }
         return draft.map { [.cancel(id: $0)] } ?? []
@@ -287,56 +306,81 @@ struct VoiceTurn {
 
     /// The transcriber's last word on an utterance; nil for none in time.
     mutating func wrote(_ text: String?, for utterance: Int) -> [Step] {
-        // An utterance from before an esc: its words are not wanted any more
-        guard said[utterance] != nil else { return [] }
-        said[utterance]?.text = text.map { VoiceRule.hasWords($0) ? $0 : "" } ?? ""
+        let words = text.map { VoiceRule.hasWords($0) ? $0 : "" } ?? ""
+        if let at = over.firstIndex(where: { $0[utterance] != nil }) {
+            over[at][utterance]?.text = words
+        } else if said[utterance] != nil {
+            said[utterance]?.text = words
+        } else {
+            // From before an esc: its words are not wanted any more
+            return []
+        }
         return ask()
     }
 
-    /// Ask what was said once every utterance has its text.
-    private mutating func ask() -> [Step] {
-        guard draft == nil, !said.isEmpty, said.values.allSatisfy({ $0.end != nil && $0.text != nil }) else { return [] }
-        let text = VoiceRule.joined(said.sorted { $0.key < $1.key }.compactMap(\.value.text))
-        // Noises alone
-        guard !text.isEmpty else { said = [:]; return [] }
+    private mutating func number(_ question: [Int: Utterance]) -> Int {
         lastDraft += 1
-        guard !isClosed else {
-            said = [:]
-            return [.ask(id: lastDraft, text: text), .commit(id: lastDraft)]
+        firstUtterance[lastDraft] = question.keys.min()
+        // Far more than can wait for their words at once
+        firstUtterance[lastDraft - 100] = nil
+        return lastDraft
+    }
+
+    /// The words of a question once each of its utterances has its text; nil until then. Empty for noises alone.
+    private static func whole(_ question: [Int: Utterance]) -> String? {
+        guard question.values.allSatisfy({ $0.end != nil && $0.text != nil }) else { return nil }
+        return VoiceRule.joined(question.sorted { $0.key < $1.key }.compactMap(\.value.text))
+    }
+
+    /// Ask what was said once every utterance has its text, the questions in their order.
+    private mutating func ask() -> [Step] {
+        var steps: [Step] = []
+        while let first = over.first, let text = Self.whole(first) {
+            over.removeFirst()
+            guard !text.isEmpty else { continue }
+            let id = number(first)
+            steps += [.ask(id: id, text: text), .commit(id: id)]
         }
-        draft = lastDraft
-        return [.ask(id: lastDraft, text: text)]
+        guard over.isEmpty, draft == nil, !said.isEmpty, let text = Self.whole(said) else { return steps }
+        // Noises alone
+        guard !text.isEmpty else { said = [:]; return steps }
+        let id = number(said)
+        draft = id
+        return steps + [.ask(id: id, text: text)]
     }
 
-    /// The microphone was closed: there is no second of quiet to wait for. Speech that was not over is dropped; words that
-    /// are still being written down are asked and let go when they come.
+    /// The microphone was closed: there is no second of quiet to wait for, and what is said after it is another question. Speech
+    /// that was not over is dropped; words that are still being written down are asked and let go when they come.
     mutating func close() -> [Step] {
-        // The next opening counts its samples from 0 again
-        said = said.filter { $0.value.end != nil }.mapValues { Utterance(end: 0, text: $0.text) }
-        isClosed = true
-        guard let id = draft else { return ask() }
-        draft = nil
+        let ended = said.filter { $0.value.end != nil }
         said = [:]
-        return [.commit(id: id)]
+        if let id = draft {
+            draft = nil
+            return [.commit(id: id)]
+        }
+        if !ended.isEmpty { over.append(ended) }
+        return ask()
     }
 
-    /// Let the draft go once a second of quiet has been judged after the end of speech.
+    /// Let the draft go once a second of quiet has been judged after the end of speech. A question whose words are not there by
+    /// then is over as well: it goes when they come, and what is said meanwhile is another one.
     ///
     /// @param through - The samples the gate has judged.
     /// @param pending - The first loud sample of what may be speech ({@link VoiceGate.pending}): speech that begins within
     ///   the second stops the commit before a word of it is known.
     mutating func judged(through: Int, pending: Int?) -> [Step] {
-        guard let id = draft, let end = said.values.compactMap(\.end).max() else { return [] }
+        guard said.values.allSatisfy({ $0.end != nil }), let end = said.values.compactMap(\.end).max() else { return [] }
         let due = end + VoiceRule.quietBeforeCommit
         guard through >= due, pending.map({ $0 >= due }) ?? true else { return [] }
-        draft = nil
-        said = [:]
-        return [.commit(id: id)]
+        defer { (said, draft) = ([:], nil) }
+        if let id = draft { return [.commit(id: id)] }
+        over.append(said)
+        return []
     }
 
     /// The user pressed esc, muted, or the question's walkthrough ended: nothing said so far is asked.
     mutating func drop() -> [Step] {
-        defer { said = [:]; draft = nil }
+        defer { (said, over, draft) = ([:], [], nil) }
         return draft.map { [.cancel(id: $0)] } ?? []
     }
 }

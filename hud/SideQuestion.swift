@@ -282,10 +282,10 @@ extension HUD {
                 side.sent?.isLookedUp = true
                 timingMark(.sideLook)
             }
-            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: false, shot: answer.picture)
+            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: false, window: side.list(of: answer.id)?.window.number, shot: answer.picture)
             return false
         case .done:
-            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: true, shot: answer.picture)
+            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: true, window: side.list(of: answer.id)?.window.number, shot: answer.picture)
             let words = answer.text.components(separatedBy: "\n").first { !$0.hasPrefix("@") && !$0.isEmpty } ?? ""
             _ = appendJournal("❔ \(QuestionFieldRule.oneLine(side.sent?.question ?? "", 120)) → \(QuestionFieldRule.oneLine(words, 200))")
             side.sent = nil

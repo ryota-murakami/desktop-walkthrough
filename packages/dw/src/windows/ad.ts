@@ -56,7 +56,7 @@ export async function ad(dw: Dw, args: string[]): Promise<number> {
     if (namesTarget(args)) return Promise.resolve()
     throw new Exit(
       75,
-      '✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again',
+      '✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again, or name the place: --window-id <w-ID>, or the ref of an element',
     )
   }
   await gate(dw)
