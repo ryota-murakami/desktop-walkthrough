@@ -35,9 +35,9 @@ test('dw start and dw end remove ask.json, ask-waiter and every ask-answer.<id>'
   expect([afterStart, afterEnd]).toEqual([[], []])
 })
 
-// Value: protects=no picture of the user's screen outlives the walkthrough, one that was cut off included; fails_when=the names in
-//   the list of leftovers no longer fit those that hooks/sidePicture.ts writes; seam=files planted in the state folder
-//   no_claim=that the Bridge removes them earlier (hooks/side.test.ts)
+// Value: protects=no picture of the user's screen outlives the walkthrough, one that was cut off included; fails_when=the list of
+//   leftovers loses its line for them, or its `*` no longer takes in half a file; seam=files planted in the state folder
+//   no_claim=the names that hooks/sidePicture.ts writes, and that the Bridge removes them earlier (hooks/side.test.ts)
 test('dw start and dw end remove every picture of a window, also half of one', async () => {
   // Arrange
   const scratch = makeScratch()

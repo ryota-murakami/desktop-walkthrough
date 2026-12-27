@@ -320,7 +320,7 @@ extension ActingCheck {
         }
 
         // Value: protects=Stop stops this too; fails_when=words stay, or a later piece comes; and a user who asks while the agent
-        //   stands still gets an answer; seam=the switch's file
+        //   stands still gets an answer; or the Bridge is not told which question was sent before Stop; seam=the switch's file
         report.test("W427", "Stop takes the answer away for good, and a question asked under Stop is answered") { expect in
             let id = ask("止める前の質問")
             bridgeWrites(id, rev: 2, "writing", "途中の答え")
