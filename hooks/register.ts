@@ -27,7 +27,6 @@ import {
   isReportOfCopy,
   restoreSideRows,
   stopSide,
-  warmSide,
   wasCutOff,
 } from './side'
 import { endPictures, lookAgain, preparePictures, windowOf } from './sidePicture'
@@ -1742,19 +1741,25 @@ async function pollSideQuestions($: EngineInterface) {
   if (S.sideAnchoredKey !== ownerKey) return
   if (lines.length > 0 && !(await isSameActiveOwner($, p, ownerKey))) return
   S.sideOffset = lines.find((line) => !line.complete)?.startOffset ?? offset
+  // A draft that is over already is not taken, also when both lines are read at once after a reload
+  const over = new Set(lines.flatMap(({ parsed }) => (parsed?.kind === 'end' ? [parsed.id] : [])))
   for (const { complete, parsed } of lines) {
     if (!complete || !parsed || typeof parsed.id !== 'string') continue
     if (parsed.kind === 'cancel') cancelSide(parsed.id)
     const window = windowOf(parsed.window)
-    if (parsed.kind === 'prepare' && window) void preparePictures($, p.bridge, parsed.id, window)
-    if (parsed.kind === 'prepare' && typeof parsed.elements === 'string') void warmSide($, parsed.elements)
+    const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
+    // After a reload of the plugin the file is read from its beginning: nobody writes those questions any more
+    const isNew = Date.now() - at <= SIDE_QUESTION_AGE_MS
+    if (isNew && parsed.kind === 'prepare' && window && !over.has(parsed.id)) void preparePictures($, p.bridge, parsed.id, window)
+    if (isNew && parsed.kind === 'look') void lookAgain($, p.bridge, parsed.id)
     if (parsed.kind === 'end') endPictures()
-    if (parsed.kind === 'look') void lookAgain($, p.bridge, parsed.id)
     if (parsed.kind === 'commit') commitSide($, parsed.id)
     if (parsed.kind !== 'ask' || typeof parsed.question !== 'string' || parsed.question.trim() === '') continue
-    const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
-    if (Date.now() - at > (wasCutOff(parsed.id) ? SIDE_CUT_OFF_AGE_MS : SIDE_QUESTION_AGE_MS)) continue
-    S.sideAskedUnderStop = await isStopOn($)
+    if (!isNew && !(wasCutOff(parsed.id) && Date.now() - at <= SIDE_CUT_OFF_AGE_MS)) continue
+    // Sent before Stop was pressed, it ends with the rest. The HUD says of each whether Stop was on
+    const isStopped = await isStopOn($)
+    if (isStopped && parsed.underStop === false) continue
+    S.sideAskedUnderStop = isStopped
     const ask = {
       at,
       id: parsed.id,

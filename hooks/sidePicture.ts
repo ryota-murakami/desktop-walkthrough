@@ -52,8 +52,11 @@ const P = {
   isNeeded: () => false,
 }
 
+/** A title without its signs: a terminal turns one while a program works. */
+const plain = (title: string): string => title.replace(/^[^\p{L}\p{N}]+/u, '')
+
 const isSameWindow = (one: SideWindow, other: SideWindow): boolean =>
-  one.number === other.number && one.title === other.title && one.frame.join() === other.frame.join()
+  one.number === other.number && plain(one.title) === plain(other.title) && one.frame.join() === other.frame.join()
 
 const files = (bridge: string, place: number) => ({
   file: `${bridge}/side-window-asked-${place}.jpg`,
@@ -108,9 +111,13 @@ export async function preparePictures($: EngineInterface, bridge: string, id: st
   if (P.isPreparing) return
   P.isPreparing = true
   const began = Date.now()
-  while (P.draft && Date.now() - began < LONGEST_DRAFT_MS) {
-    await takeDraft($, bridge, P.draft.window)
-    await $.clock.sleep(AGAIN_AFTER_MS)
+  try {
+    while (P.draft && Date.now() - began < LONGEST_DRAFT_MS) {
+      await takeDraft($, bridge, P.draft.window)
+      await $.clock.sleep(AGAIN_AFTER_MS)
+    }
+  } catch {
+    // The plugin is unloaded: its clock has stopped
   }
   P.isPreparing = false
   P.draft = undefined

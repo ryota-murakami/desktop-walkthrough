@@ -52,9 +52,8 @@ const LOOK =
 const MAIN =
   '>main   alone, first: this is no question but a wish that changes the work (do, change, skip, show). The main conversation gets it.'
 
-/** What a request says: the part that stays the same while the user looks at one window, and what is new with each question. */
-export type SideWords = { fixed: string; own: string }
-
+const SEE =
+  '>see   alone, first: the answer is in the window in front, and neither its list nor this conversation holds it. You get a picture of the window and answer then.'
 const NONE = '>none   alone, first: the words were not meant for you.'
 const NEXT =
   '>next   alone, first: the user asks to go on to the next step (次, 次いって, 進んで). A question or a wish that only holds such a word is none.'
@@ -65,8 +64,6 @@ const SPOKEN =
 /**
  * The words a copy without tools gets.
  *
- * What stays the same comes first: it is in the prompt cache by the time the question goes out ({@link warmWords}).
- *
  * @param work - What the main conversation does now ({@link mainWork}).
  * @param picture - The size of the picture that goes along.
  */
@@ -74,36 +71,33 @@ export function sidePrompt(
   ask: SideAsk,
   earlier: readonly SideEarlier[],
   work: string,
-  picture?: { width: number; height: number },
-): SideWords {
-  const lines = [REF, ...(picture ? [pictureLine(picture)] : []), LOOK, MAIN]
-  return { fixed: fixedPart(`${OPENING}${NO_TOOLS}`, lines, ask.elements), own: ownPart(ask, earlier, work) }
-}
-
-/** The part of {@link sidePrompt} that is known before the question is. */
-export function warmWords(elements: string): string {
-  return fixedPart(`${OPENING}${NO_TOOLS}`, [REF, LOOK, MAIN], elements)
+  picture?: { width?: number; height?: number; isAsked?: boolean },
+): string {
+  const { width, height, isAsked } = picture ?? {}
+  const lines = [REF, ...(width && height ? [pictureLine({ width, height })] : []), LOOK, MAIN]
+  if (ask.isSpoken) lines.push(NONE, ...(ask.card === undefined ? [] : [NEXT]), ...(ask.window && !isAsked ? [SEE] : []), '', SPOKEN)
+  return prompt(`${OPENING}${NO_TOOLS}`, lines, ask, earlier, work)
 }
 
 /** The words a copy with tools gets, once the first one asked for a lookup. */
 export function lookupPrompt(ask: SideAsk, earlier: readonly SideEarlier[], work: string, looking: string): string {
   const opening = `${OPENING}${READS_ONLY}\nWhat to look up: ${oneLine(looking) || oneLine(ask.question)}`
-  return `${fixedPart(opening, [REF], ask.elements)}\n\n${ownPart(ask, earlier, work)}`
+  return prompt(opening, [REF], ask, earlier, work)
 }
 
-function fixedPart(opening: string, lines: string[], elements: string | undefined): string {
-  const list = elements ? ['', elements.trim()] : []
-  return [opening, '', HOW, '', 'Lines with a meaning of their own', ...lines, ...list].join('\n')
-}
-
-function ownPart(ask: SideAsk, earlier: readonly SideEarlier[], work: string): string {
+function prompt(opening: string, lines: string[], ask: SideAsk, earlier: readonly SideEarlier[], work: string): string {
   const before = earlier
     .slice(-EARLIER_LIMIT)
     .map(({ question, answer }) => `- 「${oneLine(question)}」 You answered: 「${oneLine(answer)}」`)
-  // Not among the lines before: a spoken question then begins like a written one, whose beginning is in the prompt cache
-  const spoken = ask.isSpoken ? [NONE, ...(ask.card === undefined ? [] : [NEXT]), '', SPOKEN, ''] : []
   return [
-    ...(spoken.length > 0 ? ['Lines with a meaning of their own, for this question', ...spoken] : []),
+    opening,
+    '',
+    HOW,
+    '',
+    'Lines with a meaning of their own',
+    ...lines,
+    '',
+    ...(ask.elements ? [ask.elements.trim(), ''] : []),
     ask.screen.trim(),
     ...(before.length > 0 ? ['', 'Asked beside the work before', ...before] : []),
     '',
@@ -133,6 +127,8 @@ export type SideReading = {
   isMain: boolean
   /** A spoken question's answer alone: its words were for nobody here, or ask for 次へ (issue 323). */
   alone?: 'none' | 'next'
+  /** A spoken question whose answer is in the window: it asks for a picture of it. */
+  wantsPicture?: boolean
 }
 
 /** The lines that stand alone and first, beside `>main`. */
@@ -167,6 +163,7 @@ export function readSide(raw: string, isWhole: boolean): SideReading {
       if (!hasBegun && words.trim() === '>main') return { text: '', isMain: true }
       const alone = hasBegun ? undefined : ALONE[words.trim()]
       if (alone) return { text: '', isMain: false, alone }
+      if (!hasBegun && words.trim() === '>see') return { text: '', isMain: false, wantsPicture: true }
       const [, looked] = /^>look\b\s*(.*)$/.exec(words) ?? []
       if (looked !== undefined) reading.look ??= looked.trim()
       hasBegun = true
