@@ -61,9 +61,12 @@ struct SpokenBeginning {
     let point: CGPoint
     /// The reading card that was open.
     let card: String?
-    /// The app in front, and what its window showed first: the user may go to another one before the words are there.
+    /// The app in front, its window, and what was read of that app since.
     let app: String
-    var list: ElementList?
+    var stamp: WindowStamp?
+    var lists: [ElementList] = []
+    /// What the window from then showed: the user may go to another one before the words are there.
+    var list: ElementList? { lists.last { $0.stamp.isSame(as: stamp) } }
 }
 
 /// A question on its way: said, asked of the Bridge, and not known yet to be one that gets an answer.
@@ -95,14 +98,19 @@ extension HUD {
                                                      app: questionApp?.localizedName ?? "none")
         // Noises begin questions too, and are never asked
         listening.begun[utterance - 100] = nil
+        if let app = questionApp {
+            let stamp = side.snapshot.stamp
+            DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                let now = stamp(app)
+                DispatchQueue.main.async { self?.listening.begun[utterance]?.stamp = now }
+            }
+        }
         // The list of the window in front is there by the time the sentence is. Nobody speaks one for longer
         let began = actingClock()
         prepareSideQuestion(while: { [weak self] in
             guard let self else { return false }
             return self.listening.draft == nil && !self.listening.voice.isOver(utterance) && self.actingClock() - began < 10
-        }, isSpoken: true, onList: { [weak self] list in
-            if let self, self.listening.begun[utterance]?.list == nil { self.listening.begun[utterance]?.list = list }
-        })
+        }, isSpoken: true, onList: { [weak self] in self?.listening.begun[utterance]?.lists.append($0) })
     }
 
     /// Do what {@link VoiceTurn} says: ask a question, let it go, take it back.
@@ -154,13 +162,12 @@ extension HUD {
     /// question, and one screen takes longer to read than another.
     private func writeAsked() {
         for at in listening.letGo.indices where !listening.letGo[at].isWritten {
-            guard let line = listening.letGo[at].line else { return }
-            _ = appendedLineEnd(sideQuestionsPath, line)
+            // One that could not be written is tried again at the next tick
+            guard let line = listening.letGo[at].line, appendedLineEnd(sideQuestionsPath, line) != nil else { return }
             listening.letGo[at].isWritten = true
             writeAboutSpoken(listening.letGo[at], "commit")
         }
-        guard let draft = listening.draft, !draft.isWritten, let line = draft.line else { return }
-        _ = appendedLineEnd(sideQuestionsPath, line)
+        guard let draft = listening.draft, !draft.isWritten, let line = draft.line, appendedLineEnd(sideQuestionsPath, line) != nil else { return }
         listening.draft?.isWritten = true
     }
 
@@ -175,7 +182,7 @@ extension HUD {
     /// Follow the questions that were let go until each is known to be one. Called by {@link HUD.updateSideQuestion} before it
     /// reads the answer's file.
     func updateSpokenQuestion(_ now: TimeInterval) {
-        // One that was given up held those after it back
+        // One that was given up, or could not be written, held those after it back
         writeAsked()
         guard !listening.letGo.isEmpty else { return }
         if let answer = news(SideAnswer.self, at: sideAnswerPath, since: &listening.answerStamp), let question = listening.letGo.first(where: { $0.id == answer.id }) {

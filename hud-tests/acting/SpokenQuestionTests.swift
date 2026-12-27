@@ -1,4 +1,4 @@
-// A spoken Side question (W410 to W419, W450, W451, W478, W484 and W485, issue 323): from the words to the lines the Bridge reads, and from its answer to the
+// A spoken Side question (W410 to W419, W450, W451, W478 and W484 to W486, issue 323): from the words to the lines the Bridge reads, and from its answer to the
 // screen, a card or nothing. The Bridge's part is tested in hooks/side.test.ts, the words themselves in VoiceTests.swift.
 import AppKit
 @testable import StatusHUD
@@ -279,11 +279,13 @@ extension ActingCheck {
         //   windows made up; no_claim=how late Apple's words come
         report.test("W478", "words that come late name neither the next card nor the next place, and carry the window they were said over") { expect in
             let snapshot = hud.side.snapshot, before = (snapshot.read, snapshot.stamp), lock = NSLock()
-            var shown = "first.ts"
+            var shown = "first.ts", isUnderWay = false
             func stamp() -> WindowStamp { WindowStamp(number: 7, title: lock.withLock { shown }, frame: CGRect(x: 100, y: 60, width: 1200, height: 800)) }
             snapshot.stamp = { _ in stamp() }
             snapshot.read = { app, _ in
-                let now = stamp(), window = ScreenTargets.Window(number: now.number, pid: app.processIdentifier, frame: now.frame, title: now.title)
+                var now = stamp()
+                if lock.withLock({ defer { isUnderWay = false }; return isUnderWay }) { now.title = "before.ts" }
+                let window = ScreenTargets.Window(number: now.number, pid: app.processIdentifier, frame: now.frame, title: now.title)
                 return ElementList(window: window, app: "com.example.editor", stamp: now, elements: [ListedElement(role: "button", name: "in \(now.title)", frame: CGRect(x: 200, y: 200, width: 60, height: 20))], behind: [], isCut: false)
             }
             defer { (snapshot.read, snapshot.stamp) = before }
@@ -297,7 +299,9 @@ extension ActingCheck {
             defer { hud.annotations.world.mouse = { CGPoint(x: 420, y: 360) }; stopListening() }
             expect.equal(reach { sound.isOpen }, true, "it listens")
             spin(0.05)
-            // Act: said beside one card, and the next question beside another one, a second of quiet later
+            // Act: said beside one card, and the next question beside another one, a second of quiet later. The first read still
+            // finds the tab from before
+            lock.withLock { isUnderWay = true }
             sound.say()
             expect.equal(reach { self.hud.listening.begun[1]?.list != nil }, true, "the window is read while the user speaks")
             // The user turns to another tab within the second of quiet, and it is read again
@@ -318,7 +322,7 @@ extension ActingCheck {
             expect.equal(said, ["ask 次。", "commit", "ask これは何。"], "each by itself, in their order")
             let asked = lines.filter { $0["kind"] as? String == "ask" }.map { $0["card"] as? String ?? "none" }
             expect.equal(asked, ["none", "read-9"], "the cards they name")
-            let windows = lines.filter { $0["kind"] as? String == "ask" }.map { line in ["first.ts", "second.ts"].filter { (line["elements"] as? String)?.contains("in \($0)") == true }.joined(separator: "+") }
+            let windows = lines.filter { $0["kind"] as? String == "ask" }.map { line in ["before.ts", "first.ts", "second.ts"].filter { (line["elements"] as? String)?.contains("in \($0)") == true }.joined(separator: "+") }
             expect.equal(windows, ["first.ts", "second.ts"], "the windows whose lists go along")
             expect.equal(lines.filter { $0["kind"] as? String == "ask" }.map { $0["window"] != nil }, [false, true], "whose picture the Bridge may take: the first window shows another tab now")
             expect.equal([hud.listening.letGo.first?.point, hud.listening.draft?.point], [CGPoint(x: 420, y: 360), CGPoint(x: 900, y: 500)], "where each began")
@@ -395,6 +399,22 @@ extension ActingCheck {
             // Assert
             expect.equal(both, true, "both are asked, also when the app never answers (\(said))")
             expect.equal(said, ["ask これは何。", "commit", "ask それは何。", "commit"], "in their order")
+        }
+
+        // Value: protects=issue 323: a question is not lost with a line that could not be written; fails_when=it counts as asked, the Bridge
+        //   hears only of its end, and a later one goes before it; seam=a folder in the place of the file
+        report.test("W486", "a question whose line could not be written is written at the next look") { expect in
+            let sound = speaking("これは何。")
+            defer { try? FileManager.default.removeItem(atPath: sideQuestionsPath); stopListening() }
+            try? FileManager.default.createDirectory(atPath: sideQuestionsPath, withIntermediateDirectories: true)
+            sound.say()
+            expect.equal(reach { self.hud.listening.draft?.line != nil }, true, "the screen was read")
+            sound.play(ms: 760, level: -62)
+            // Act
+            try? FileManager.default.removeItem(atPath: sideQuestionsPath)
+            hud.updateSideQuestion()
+            // Assert
+            expect.equal(said, ["ask これは何。", "commit"], "the lines")
         }
 
         // Value: protects=issue 323: a press by voice that no `dw` took is taken back and said, where a press by hand becomes a
