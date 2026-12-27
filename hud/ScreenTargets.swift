@@ -155,14 +155,13 @@ enum ScreenTargets {
     /// @returns Also whether the page still says nothing: the name may be on it all the same.
     private static func search(_ root: AXUIElement, _ name: String, of window: Window, left: inout Double) -> (found: Search, saysNothing: Bool) {
         let first = search(root, name)
-        guard first.matches.isEmpty, !first.hasPage, isChromium(window.pid) else { return (first, false) }
+        // A look that finds the page goes there too: a window that was given up may say nothing again, as its next page loads
+        guard isChromium(window.pid) else { return (first, false) }
         let last = waits.look(at: window.number, left: &left, first: first.look, ask: { ask(window.pid) }, again: { search(root, name).look })
         return (last.found, !last.isThere && !last.hasPage && waits.isWorthAWait(window.number))
     }
 
     /// Read a window's elements, those near its top first.
-    ///
-    /// @returns The elements with the name, and the other names.
     private static func search(_ root: AXUIElement, _ name: String) -> Search {
         let began = CFAbsoluteTimeGetCurrent()
         var queue = [root], next = 0, found = Search()
