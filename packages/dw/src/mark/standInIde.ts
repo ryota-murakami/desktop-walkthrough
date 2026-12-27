@@ -60,6 +60,8 @@ export interface IdeState {
   keyboard: 'editor' | 'tool'
   /** The program that waits after its work until the test lets it go on, such as `key 2` or `picture` */
   holdAt: string
+  /** The process of the tests: a program that waits ends with it */
+  tests: number
 }
 
 const [folder = '', program = '', ...args] = process.argv.slice(2)
@@ -81,11 +83,12 @@ function isFirst(name: string): boolean {
   return true
 }
 
-/** Tells the test that this program is where it was to wait, and waits for the test's word. */
+/** Tells the test that this program is where it was to wait, and waits for the test's word, no longer than the tests run. */
 function hold(at: string): void {
   if (state.holdAt !== at) return
   writeFileSync(path.join(folder, 'held'), '')
-  while (!existsSync(path.join(folder, 'go-on')))
+  // The signal 0 throws, and so ends the program, once the process of the tests is gone
+  while (process.kill(state.tests, 0) && !existsSync(path.join(folder, 'go-on')))
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
 }
 

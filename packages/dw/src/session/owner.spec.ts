@@ -390,14 +390,14 @@ test("a call of the earlier owner leaves the pid that another session's dw go wr
 
 /**
  * The part of another session's dw go that names it: for each file `go-<n>` it waits for bridge.lock, writes its session and
- * its pid under it, and leaves `gone-<n>`.
+ * its pid under it, and leaves `gone-<n>`. The signal 0 throws, and so ends it, once the process of the tests is gone.
  */
 const NAMES_ITSELF = `const { closeSync, existsSync, openSync, writeFileSync } = require('node:fs')
 const [state] = process.argv.slice(1)
 const O_EXLOCK = 0x20
 writeFileSync(state + '/ready', '')
 for (let round = 0; ; round++) {
-  while (!existsSync(state + '/go-' + round)) {}
+  while (process.kill(${process.pid}, 0) && !existsSync(state + '/go-' + round)) {}
   const lock = openSync(state + '/bridge/bridge.lock', 0x2 | 0x200 | O_EXLOCK, 0o644)
   writeFileSync(state + '/bridge/owner', 'sess-b')
   writeFileSync(state + '/owner.pid', '2222')

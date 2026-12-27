@@ -109,7 +109,7 @@ Only the session that owns a walkthrough can change it (issue 185): `refuseAnoth
 - **While editing**, run the files you change: `pnpm --filter @dw/dw exec vitest run src/note`. `-t "<part of a title>"` runs one test.
 - **Only what lies outside `dw` has a stand-in**: a program (`scratch.program`), the HUD (`scratch.hud()`, or `placeHud` for a HUD that is a process of its own), an IDE (`fixtures/debug/`). A fault is a real one: a locked file (`chflags uchg`), a folder where a file belongs, a lock that the test holds. A function of `dw` is called only for an order of events that cannot be made from outside, or for a plain computation.
 - **No test shows a HUD.** `makeScratch` puts a `swiftc` there that builds nothing: a `dw` that finds no HUD would build the real one and show it.
-- **No test reaches the network, a real IDE or a real `agent-desktop`**, and none leaves a process running: what it starts in the background ends with `onTestFinished`.
+- **No test reaches the network, a real IDE or a real `agent-desktop`**, and none leaves a process running: what it starts in the background ends with `onTestFinished`. A run that is killed never gets there, so a stand-in that waits for the test waits with `standWhile`, which also ends once the process of the tests is gone (issue 350).
 - The title says what the user or the agent sees. The table cells "Held by" name tests by it.
 - CI's job `dw` runs them in two shards (`vitest --shard`), on a Mac each. The runner has three cores: a test that measures how soon something happens needs a limit far from the usual time.
 - The tests of `dw handout` on its real renderer are in `src/handout/webkit`; `scripts/handout-check` runs them, `pnpm --filter @dw/dw test` and CI do not.

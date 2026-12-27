@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { onTestFinished } from 'vitest'
 
-import { eventually, makeScratch, type Outcome, type Scratch } from './scratch.ts'
+import { eventually, makeScratch, type Outcome, type Scratch, standWhile } from './scratch.ts'
 
 /*
  * What the tests of the Explainer and of the Records share: a state folder without a network, the panel of a dw explain
@@ -22,7 +22,7 @@ export function makePageScratch(): Scratch {
     'curl',
     `if [ -n "$HOLD" ] && [ -e "$HOLD" ] && { [ -z "$HOLD_WITHOUT" ] || [ ! -e "$HOLD_WITHOUT" ]; }; then
   : > "$HOLD.reached"
-  while [ -e "$HOLD" ]; do sleep 0.02; done
+  ${standWhile('[ -e "$HOLD" ]')}
 fi
 exit 22`,
   )

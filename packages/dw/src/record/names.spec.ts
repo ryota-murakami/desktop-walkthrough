@@ -7,7 +7,7 @@ import { expect, onTestFinished, test } from 'vitest'
 import { hudProgram } from '../hud/program.ts'
 import { drawPages, listedPages, makePageScratch, namesIn, said, twoPageRecord } from '../testing/panel.ts'
 import { runs } from '../testing/runs.ts'
-import { eventually, SESSION, type Scratch } from '../testing/scratch.ts'
+import { eventually, SESSION, type Scratch, standWhile } from '../testing/scratch.ts'
 import { readyToStart, type Around } from '../testing/walkthrough.ts'
 import { record as dwRecord } from './command.ts'
 
@@ -113,7 +113,7 @@ const noJournal = (command: string, folder: string): string =>
 //   seam=a HUD that comes up when the test says so, and a compiler that changes the folder; no_claim=how long a start takes
 test('a dw record that renames the running Record into the name a start switches to waits for that start and names nothing, and dw go looks at the folder again after its build', async () => {
   // Arrange
-  const scratch = ready({ hud: 'until [ -e "$1/hud-may-come" ]; do sleep 0.02; done' })
+  const scratch = ready({ hud: standWhile('[ ! -e "$1/hud-may-come" ]') })
   const running = twoPageRecord(scratch, 'running')
   // Act: the start holds bridge.lock until its HUD is up
   const starting = scratch.start(['start', '--name', 'renamed'])

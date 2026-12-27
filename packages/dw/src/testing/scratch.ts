@@ -58,6 +58,19 @@ export interface Running {
   done: Promise<Outcome>
 }
 
+/**
+ * Shell text that stands still while CONDITION holds, and no longer than the tests run.
+ *
+ * Why it exists: what a stand-in waits for, a file or the end of its folder, comes from the test. A run of the tests that
+ * is killed never gives it and leaves the folder: a stand-in that asks for nothing else would run for good (issue 350).
+ *
+ * @param condition - A command of the shell: `[ ! -e may-end ]`.
+ * @param turn - What it does each time around, with a pause in it.
+ */
+export function standWhile(condition: string, turn = 'sleep 0.02'): string {
+  return `while ${condition} && kill -0 ${process.pid} 2> /dev/null; do ${turn}; done`
+}
+
 /** The session that owns the walkthrough of a scratch folder. */
 export const SESSION = 'session-of-the-test'
 
@@ -213,7 +226,8 @@ export class Scratch {
 
   /**
    * Puts a stand-in for the HUD's program where `dw` keeps the HUD of the plugin's sources, with its digest: `dw` takes it
-   * and builds nothing. It writes the files a HUD writes as it starts and ends when the quit file or its folder goes.
+   * and builds nothing. It writes the files a HUD writes as it starts and ends when the quit file is there, or when its
+   * folder or the tests are gone.
    *
    * @param body - Shell text it runs first: the windowless modes, for one. The arguments are in "$@".
    */
@@ -226,10 +240,11 @@ export class Scratch {
 echo "$$ $*" >> '${path.join(this.folder, 'huds')}'
 ${body}
 printf '%s' "$$" > "$1/.pid" && mv "$1/.pid" "$1/hud.pid"
-while [ -d "$1" ] && [ ! -e "$1/quit" ]; do
-  printf '%s %s' "$(date +%s)" "$$" > "$1/.alive" && mv "$1/.alive" "$1/hud.alive"
-  sleep 0.05
-done
+${standWhile(
+  '[ -d "$1" ] && [ ! -e "$1/quit" ]',
+  `printf '%s %s' "$(date +%s)" "$$" > "$1/.alive" && mv "$1/.alive" "$1/hud.alive"
+  sleep 0.05`,
+)}
 rm -f "$1/hud.pid"
 `,
     )

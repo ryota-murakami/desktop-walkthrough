@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
 
 import { isAlive } from '../os/process.ts'
-import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
+import { eventually, makeScratch, type Scratch, standWhile } from '../testing/scratch.ts'
 import { readyToStart, succeeds } from '../testing/walkthrough.ts'
 import { layoutRoom } from '../windows/place.ts'
 import { launchHud, type Launch } from './launch.ts'
@@ -212,7 +212,7 @@ test("a HUD starts with the Mirror's page of its own checkout: another checkout'
   scratch.placeHud('cat "$1/mirror/index.html" >> "$1/page-at-start"; printf %s "$$" > "$1/hud.pid"; sleep 1')
   scratch.program(
     'python3',
-    'mkdir -p "$3"; touch "$DW_HOME/renders"; until [ -e "$DW_HOME/looked" ]; do sleep 0.02; done; echo "{}" > "$3/sounds.json"',
+    `mkdir -p "$3"; touch "$DW_HOME/renders"; ${standWhile('[ ! -e "$DW_HOME/looked" ]')}; echo "{}" > "$3/sounds.json"`,
   )
   // Act: the launch, with a look at its lock while it renders the sounds
   const launching = scratch.start(['say', '進みます'], ofVersion(own))
@@ -247,7 +247,7 @@ async function besideABuild(comes: 'during' | 'after'): Promise<unknown[]> {
   scratch.write('next-hud', readFileSync(program, 'utf8').replace('echo older', 'echo newer'))
   scratch.program(
     'swiftc',
-    `cd "$DW_HOME"; until [ -e may-end ]; do sleep 0.02; done; cp next-hud "\${!#}"; chmod +x "\${!#}"`,
+    `cd "$DW_HOME"; ${standWhile('[ ! -e may-end ]')}; cp next-hud "\${!#}"; chmod +x "\${!#}"`,
   )
   const isBuilt = (): boolean => existsSync(`${hudProgram(scratch.call().dw)!.file}.sources`)
   await scratch.start(['build', '--background'], ofVersion(newer)).done
@@ -336,8 +336,7 @@ async function launchOnAFastClock(scratch: Scratch): Promise<{ launch: Launch; p
 //   seam=the function on a fast clock for the 200 looks; dw start waits its 10 s
 test('a launch gives up after 200 × 0.05 s (10 s) without a heartbeat, and dw start reports NOT started', async () => {
   // Arrange
-  const hangs =
-    'printf %s "$$" > "$1/hud.pid"; while [ ! -e "$1/quit" ] && [ -d "$1" ]; do sleep 0.05; done; exit'
+  const hangs = `printf %s "$$" > "$1/hud.pid"; ${standWhile('[ ! -e "$1/quit" ] && [ -d "$1" ]', 'sleep 0.05')}; exit`
   const [launched, starting] = [withoutHud(hangs), withoutHud(hangs)]
   // Act
   const [{ launch, pauses }, { output }] = await Promise.all([

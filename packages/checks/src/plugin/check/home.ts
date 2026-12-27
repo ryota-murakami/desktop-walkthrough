@@ -40,12 +40,13 @@ export interface Walk {
 }
 
 /**
- * The HUD's stand-in: until it is told to quit it says that it lives, and that the newest page rendered, as the HUD does.
+ * The HUD's stand-in: until it is told to quit, or this process is gone (issue 350), it says that it lives, and that the
+ * newest page rendered, as the HUD does.
  * A walkthrough's swiftc puts it where the program goes, so dw builds, names and starts it as its own.
  */
 const HUD = `#!/bin/bash
 echo $$ > "$1/hud.pid"
-until [ -e "$1/quit" ]; do
+while [ ! -e "$1/quit" ] && kill -0 ${process.pid} 2> /dev/null; do
   printf '%s %s\\n' "$(date +%s)" $$ > "$1/hud.alive"
   page=$(ls -t "$1"/explain/pages/*.html 2>/dev/null | head -n 1)
   build=$([ -z "$page" ] || grep -oE '"buildId": ?"[^"]+"' "$page" | head -n 1 | cut -d '"' -f 4)

@@ -42,7 +42,7 @@ function desktop() {
     `cd "${root}" || exit 1`,
     `trap 'rm -rf "$1"' EXIT`,
     'echo "mute ${DW_HUD_MUTE:-}" > running',
-    '[ ! -e hold ] || until [ -e end ]; do sleep 0.05; done',
+    `[ ! -e hold ] || ${UNTIL_END}`,
   ])
   program(root, 'bin/swiftc', [
     '#!/bin/bash',

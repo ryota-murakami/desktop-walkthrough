@@ -473,4 +473,9 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     toolsFile: option('--tools'),
   })
   fs.writeFileSync(option('--port-file'), `${ide.port}\n`)
+  // A run of the tests that is killed ends nothing: without this look the server would stay for good (issue 350)
+  const starter = process.ppid
+  setInterval(() => {
+    if (process.ppid !== starter) process.exit()
+  }, 1000)
 }

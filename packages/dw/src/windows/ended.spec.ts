@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { expect, test } from 'vitest'
 
 import { isAlive } from '../os/process.ts'
-import { eventually } from '../testing/scratch.ts'
+import { eventually, standWhile } from '../testing/scratch.ts'
 import { demonstration, list } from './standIns.ts'
 
 const FOCUSED = list({
@@ -30,7 +30,7 @@ test.each([
     'agent-desktop',
     `if [ "$1" = list-windows ]; then echo '${FOCUSED}'; exit; fi
 cd "$DW_HOME"; echo down >> event
-while [ ! -e go-on ]; do sleep 0.02; done
+${standWhile('[ ! -e go-on ]')}
 [ ! -e mirror-suspend ] || echo hidden >> event
 echo up >> event; echo '{"ok":true}'`,
   )

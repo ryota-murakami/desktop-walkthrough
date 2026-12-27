@@ -524,11 +524,14 @@ test("two dw waiting: ask-waiter names the card, the first dw neither takes the 
   ])
 })
 
-/** Renames FILE away as soon as it is there, as fast as a process can, into OUT0, OUT1, …: the HUD taking answers back. */
+/**
+ * Renames FILE away as soon as it is there, as fast as a process can, into OUT0, OUT1, …: the HUD taking answers back. The
+ * signal 0 throws, and so ends it, once the process of the tests is gone.
+ */
 const TAKES_BACK = `const { renameSync, writeFileSync } = require('node:fs')
 const [file, out] = process.argv.slice(1)
 writeFileSync(out + 'ready', '')
-for (let taken = 0; ; ) try { renameSync(file, out + taken); taken++ } catch {}`
+for (let taken = 0; process.kill(${process.pid}, 0); ) try { renameSync(file, out + taken); taken++ } catch {}`
 
 // Value: protects=issue 71: an answer is delivered once: what the HUD took back for a message is not dw's too
 //   fails_when=dw reads the answer and removes it afterwards; seam=the function that takes an answer, beside a program that

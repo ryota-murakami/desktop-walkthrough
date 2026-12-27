@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
+import { eventually, makeScratch, type Scratch, standWhile } from '../testing/scratch.ts'
 import { isAlive } from './process.ts'
 
 /** Bash that does not hear these signals from here on. */
@@ -63,7 +63,7 @@ test.each([
   scratch.program(
     'starts-a-child',
     `( trap 'sleep 0.3; echo in order > "${scratch.folder}/child"; exit' TERM; touch "${scratch.folder}/ready"
-while :; do sleep 0.05; done ) &
+${standWhile(':', 'sleep 0.05')} ) &
 wait`,
   )
   const ready = (): boolean => existsSync(path.join(scratch.folder, 'ready'))

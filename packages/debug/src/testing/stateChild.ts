@@ -7,7 +7,7 @@
  * - `add <prefix> <n>`: adds the sessions `<prefix>-1` to `<prefix>-<n>`, one at a time
  * - `pause <name> <n>`: sees the Pause of session `<name>` at `/web/a.ts:3` `n` times, and prints the numbers
  *   it was given as one JSON list
- * - `hold`: takes the lock, prints `held` and keeps it until it is killed
+ * - `hold`: takes the lock, prints `held` and keeps it until it is killed, a minute at most
  */
 import fs from 'node:fs'
 
@@ -51,7 +51,7 @@ if (action === 'count') {
   state.locked(() => {
     // Written at once, not through a stream: the parent kills this process as soon as it reads it
     fs.writeSync(1, 'held\n')
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)
   })
 } else {
   throw new Error(`stateChild: no such action: ${action}`)

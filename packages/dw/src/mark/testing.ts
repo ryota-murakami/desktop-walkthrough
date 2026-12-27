@@ -64,6 +64,7 @@ export class StandInIde {
       keys: 0,
       keyboard: 'editor',
       holdAt: '',
+      tests: process.pid,
     }
     writeFileSync(path.join(this.folder, 'state.json'), JSON.stringify(state))
     const run = (program: string): string =>
