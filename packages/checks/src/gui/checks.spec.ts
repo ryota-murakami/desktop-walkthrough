@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import { ROOT } from '../lib/root.ts'
-import { linesIn, needTheScreen, runScript, startProgram } from '../testing/scripts.ts'
+import { describeAtTheScreen, linesIn, runScript, startProgram } from '../testing/scripts.ts'
 import { copyOfScripts, program, runIn, tree, write } from '../testing/tree.ts'
 import { atTheScreen } from './check.ts'
 import { RULE_SOURCES } from './rules.ts'
@@ -106,6 +106,80 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
     expect(bench('--tree', 'closed')).toEqual([1, 'hud-typing-bench: --tree closed cannot be entered'])
   })
 
+  // Value: protects=a build that fails says so first in its S2 line, shows the compiler's errors, ends on its counts line and
+  //   exits 1
+  //   fails_when=the S2 branch loses its counts line, prints the log after it or stops exiting 1, so a broken build ends on a
+  //   compiler line or passes in scripts/check
+  //   seam=copies of the scripts beside a hud folder whose one file is not Swift. Away from the screen hud-preview-check says
+  //   "not checked" before it builds: there the test holds it to that line and exit 3
+  //   no_claim=S1 (no swiftc) and the HUD's own compiler errors
+  test("a failed build of hud-unit, hud-acting-check or hud-preview-check says so first, shows the compiler's errors, ends on its counts line and exits 1", async () => {
+    // Arrange
+    const root = copyOfScripts({
+      ...Object.fromEntries(RULE_SOURCES.map((file) => [file, ''])),
+      'hud/ActingRules.swift': 'this is not Swift\n',
+      'hud-tests/support/Report.swift': '',
+      'hud-tests/unit/main.swift': '',
+      'hud-tests/acting/main.swift': '',
+      'hud-tests/preview/main.swift': '',
+    })
+    const env = { HUD_LIBRARY: '', DW_GUI_LOCK_FILE: path.join(root, 'gui.lock') }
+    const run = async (name: string, ...args: string[]) => {
+      const { status, output } = await startProgram(`${root}/scripts/${name}`, args, { env, cwd: root }).ended
+      const lines = output.trimEnd().split('\n')
+      return {
+        status,
+        first: lines[0],
+        shows: /ActingRules\.swift:1:[0-9]+: error/.test(output),
+        last: lines.at(-1),
+      }
+    }
+    // Act
+    const unit = await run('hud-unit')
+    const acting = await run('hud-acting-check', '--no-screen')
+    const preview = await run('hud-preview-check')
+    // Assert
+    expect(unit).toEqual(failed('hud-unit', 'the tests'))
+    expect(acting).toEqual(failed('hud-acting-check', 'the HUD and the check'))
+    if (atTheScreen()) expect(preview).toEqual(failed('hud-preview-check', 'the HUD and the check'))
+    else expect([preview.status, preview.last]).toEqual([3, expect.stringContaining('not checked: N2, ')])
+  }, 60_000)
+
+  // Value: protects=hud-unit exits 1 when one of its tests fails, names that test with what it found and expected, and ends
+  //   on its counts line
+  //   fails_when=the test program's status is lost on its way out of the script, so a failing U or V test passes
+  //   scripts/check and CI
+  //   seam=the real rules and a test program of two tests, one of which fails; no_claim=the real U and V tests
+  test('a failed unit test ends hud-unit with exit 1: the test named with what it found and expected, the counts line last', async () => {
+    // Arrange
+    const root = copyOfScripts()
+    mkdirSync(path.join(root, 'hud'))
+    for (const file of RULE_SOURCES) cpSync(path.join(ROOT, file), path.join(root, file))
+    cpSync(path.join(ROOT, 'hud-tests/support'), path.join(root, 'hud-tests/support'), { recursive: true })
+    write(root, {
+      'hud-tests/unit/main.swift': `import Foundation
+
+let report = TestReport(script: "hud-unit")
+report.test("X1", "a test that holds") { expect in
+    expect.equal(1 + 1, 2, "one and one")
+}
+report.test("X2", "a test that fails") { expect in
+    expect.equal(1 + 1, 3, "one and one")
+}
+exit(report.finish())
+`,
+    })
+    // Act
+    const { status, output } = await startProgram(`${root}/scripts/hud-unit`, [], { cwd: root }).ended
+    // Assert
+    expect(status).toBe(1)
+    expect(output).toMatch(/^ {2}✓ X1 a test that holds$/m)
+    expect(output).toMatch(/^ {2}✗ X2 a test that fails: one and one: 2, expected 3$/m)
+    expect(output.trimEnd().split('\n').at(-1)).toMatch(/^hud-unit: 1 of 2 failed in [0-9]+\.[0-9] s$/)
+  }, 60_000)
+})
+
+describeAtTheScreen('scripts/hud-typing-bench', () => {
   // Value: protects=the limits of scripts/hud-typing-bench --check, which CI holds the Input box to: an idle row whose times
   //   alone are over (median 50 ms, 95th percentile 100 ms) is measured again, up to three times in all, and passes with the
   //   first run within both limits, each run judged by its own pair of numbers; a row that lost a key fails at once and is
@@ -116,9 +190,8 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
   //   seam=a swiftc that "builds" a program printing rows from a list, one a call, in the format of the real program's
   //   rows; the script's own guards (the console's user, no HUD running) are the real ones
   //   no_claim=what the real program measures (CI's HUD job and the VM run it)
-  test('hud-typing-bench --check measures an idle row over its time limit again and passes it with the first of three runs within both limits, and never measures a row with a lost key again', async (context) => {
+  test('hud-typing-bench --check measures an idle row over its time limit again and passes it with the first of three runs within both limits, and never measures a row with a lost key again', async () => {
     // Arrange
-    await needTheScreen(context)
     const root = tree()
     program(root, 'row', [
       '#!/bin/bash',
@@ -194,78 +267,6 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
       ],
     })
   })
-
-  // Value: protects=a build that fails says so first in its S2 line, shows the compiler's errors, ends on its counts line and
-  //   exits 1
-  //   fails_when=the S2 branch loses its counts line, prints the log after it or stops exiting 1, so a broken build ends on a
-  //   compiler line or passes in scripts/check
-  //   seam=copies of the scripts beside a hud folder whose one file is not Swift. Away from the screen hud-preview-check says
-  //   "not checked" before it builds: there the test holds it to that line and exit 3
-  //   no_claim=S1 (no swiftc) and the HUD's own compiler errors
-  test("a failed build of hud-unit, hud-acting-check or hud-preview-check says so first, shows the compiler's errors, ends on its counts line and exits 1", async () => {
-    // Arrange
-    const root = copyOfScripts({
-      ...Object.fromEntries(RULE_SOURCES.map((file) => [file, ''])),
-      'hud/ActingRules.swift': 'this is not Swift\n',
-      'hud-tests/support/Report.swift': '',
-      'hud-tests/unit/main.swift': '',
-      'hud-tests/acting/main.swift': '',
-      'hud-tests/preview/main.swift': '',
-    })
-    const env = { HUD_LIBRARY: '', DW_GUI_LOCK_FILE: path.join(root, 'gui.lock') }
-    const run = async (name: string, ...args: string[]) => {
-      const { status, output } = await startProgram(`${root}/scripts/${name}`, args, { env, cwd: root }).ended
-      const lines = output.trimEnd().split('\n')
-      return {
-        status,
-        first: lines[0],
-        shows: /ActingRules\.swift:1:[0-9]+: error/.test(output),
-        last: lines.at(-1),
-      }
-    }
-    // Act
-    const unit = await run('hud-unit')
-    const acting = await run('hud-acting-check', '--no-screen')
-    const preview = await run('hud-preview-check')
-    // Assert
-    expect(unit).toEqual(failed('hud-unit', 'the tests'))
-    expect(acting).toEqual(failed('hud-acting-check', 'the HUD and the check'))
-    if (atTheScreen()) expect(preview).toEqual(failed('hud-preview-check', 'the HUD and the check'))
-    else expect([preview.status, preview.last]).toEqual([3, expect.stringContaining('not checked: N2, ')])
-  }, 60_000)
-
-  // Value: protects=hud-unit exits 1 when one of its tests fails, names that test with what it found and expected, and ends
-  //   on its counts line
-  //   fails_when=the test program's status is lost on its way out of the script, so a failing U or V test passes
-  //   scripts/check and CI
-  //   seam=the real rules and a test program of two tests, one of which fails; no_claim=the real U and V tests
-  test('a failed unit test ends hud-unit with exit 1: the test named with what it found and expected, the counts line last', async () => {
-    // Arrange
-    const root = copyOfScripts()
-    mkdirSync(path.join(root, 'hud'))
-    for (const file of RULE_SOURCES) cpSync(path.join(ROOT, file), path.join(root, file))
-    cpSync(path.join(ROOT, 'hud-tests/support'), path.join(root, 'hud-tests/support'), { recursive: true })
-    write(root, {
-      'hud-tests/unit/main.swift': `import Foundation
-
-let report = TestReport(script: "hud-unit")
-report.test("X1", "a test that holds") { expect in
-    expect.equal(1 + 1, 2, "one and one")
-}
-report.test("X2", "a test that fails") { expect in
-    expect.equal(1 + 1, 3, "one and one")
-}
-exit(report.finish())
-`,
-    })
-    // Act
-    const { status, output } = await startProgram(`${root}/scripts/hud-unit`, [], { cwd: root }).ended
-    // Assert
-    expect(status).toBe(1)
-    expect(output).toMatch(/^ {2}✓ X1 a test that holds$/m)
-    expect(output).toMatch(/^ {2}✗ X2 a test that fails: one and one: 2, expected 3$/m)
-    expect(output.trimEnd().split('\n').at(-1)).toMatch(/^hud-unit: 1 of 2 failed in [0-9]+\.[0-9] s$/)
-  }, 60_000)
 })
 
 const within: Measured = { median: 12, p95: 40, lost: 0, textIsRight: true }

@@ -9,18 +9,18 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 
-import { describe, expect, onTestFinished, test, type TestContext } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 
 import { createDw } from '../../../dw/src/dw.ts'
 import { builtHud } from '../../../dw/src/hud/program.ts'
 import { HUD_SWIFTC_FLAGS, swiftSourcesDigest } from '../../../dw/src/hud/sources.ts'
 import { ROOT } from '../lib/root.ts'
 import {
+  describeAtTheScreen,
   eventually,
   holdLock,
   isThere,
   linesIn,
-  needTheScreen,
   runScript,
   startProgram,
 } from '../testing/scripts.ts'
@@ -39,8 +39,7 @@ const bench = (args: string[], env: Record<string, string>) => runScript('dw-ben
  * A bench whose session never answers: a claude that writes the timing log of a walkthrough whose bar was shown after 2 s
  * and then sleeps, on a marked Mac, with a limit of 3 s for the first card. No HUD is started: nothing of it calls dw go.
  */
-async function neverAnswers(context: TestContext) {
-  await needTheScreen(context)
+async function neverAnswers() {
   const root = tree({ [MARK]: '' })
   program(root, 'bin/claude', [
     '#!/bin/bash',
@@ -230,14 +229,16 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
     appendFileSync(at('timing/hud.tsv'), sent)
     expect(second.questionLeft()).toBe(true)
   })
+})
 
+describeAtTheScreen('scripts/dw-bench at the screen', () => {
   // Value: protects=issue 80: a session that never answers is ended with its group when the first card's limit is hit, no HUD
   //   of the bench is left, and the bench ends with 1
   //   fails_when=the stand-in is still running after the bench, a StatusHUD the bench started is still running, or the bench
   //   does not name the step whose limit was hit; no_claim=a real session's table (the bench in the VM)
-  test('a session that never answers is ended when its step limit is hit, and no HUD of the bench is left', async (context) => {
+  test('a session that never answers is ended when its step limit is hit, and no HUD of the bench is left', async () => {
     // Act
-    const { root, kept, status } = await neverAnswers(context)
+    const { root, kept, status } = await neverAnswers()
     // Assert
     expect(status).toBe(1)
     expect(kept('run-1.log')).toContain('the first card did not open within 3s')
@@ -249,9 +250,9 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
   //   and the turn's start), in the kept log
   //   fails_when=the end discards the first turn's timing log, or keeps dw's file without the turn's
   //   no_claim=a successful run's samples
-  test("dw-bench keeps the partial timing log when a session times out, the turn's two events too", async (context) => {
+  test("dw-bench keeps the partial timing log when a session times out, the turn's two events too", async () => {
     // Act
-    const { kept } = await neverAnswers(context)
+    const { kept } = await neverAnswers()
     // Assert
     expect(kept('run-1-timing/dw.tsv')).toContain('dw.start')
     expect(kept('run-1-timing/turn-d1ad5422-1797340000000-1.tsv')).toBe(
@@ -261,9 +262,9 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
 
   // Value: protects=issue 80: a failed run shows the stages it reached but contributes no complete samples
   //   fails_when=an empty table claims zero dw time or a partial run goes into the percentiles; no_claim=VM latency
-  test('a timeout after the bar shows its latency without a false dw + HUD pass', async (context) => {
+  test('a timeout after the bar shows its latency without a false dw + HUD pass', async () => {
     // Act
-    const { kept, output } = await neverAnswers(context)
+    const { kept, output } = await neverAnswers()
     // Assert
     expect(output).toContain('  run 1 incomplete (excluded from percentiles)\n    hud 2.00 s ')
     expect(output).toContain('dw + HUD: not measured (no complete runs)\n')
@@ -274,9 +275,8 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
   //   keeps its results
   //   fails_when=a session goes on out of sight and brings a HUD back; why_new=above the bench ends by itself
   //   no_claim=a HUD that runs (the VM)
-  test('dw-bench that is ended leaves no session and no state folder', async (context) => {
+  test('dw-bench that is ended leaves no session and no state folder', async () => {
     // Arrange
-    await needTheScreen(context)
     const root = tree({ [MARK]: '', 'tmp/.kept': '' })
     program(root, 'bin/claude', ['#!/bin/bash', `sleep 300 & echo "$$ $!" > "${root}/claude.pids"`, 'wait'])
     program(root, 'bin/agent-desktop', ['#!/bin/bash', 'exit 0'])
@@ -310,9 +310,8 @@ describe.runIf(process.platform === 'darwin')('scripts/dw-bench', () => {
   //   compiler, frees the desktop and takes its state away, and says nothing of a build that failed
   //   fails_when=the bench ends alone: swiftc goes on with the desktop's lock, so the next GUI check waits for it, and the
   //   state folder stays; why_new=above the bench is past its set-up; no_claim=a compiler that ignores TERM
-  test('dw-bench that is ended during its set-up leaves no compiler, no held desktop and no state folder', async (context) => {
+  test('dw-bench that is ended during its set-up leaves no compiler, no held desktop and no state folder', async () => {
     // Arrange
-    await needTheScreen(context)
     const root = tree({ 'home/.kept': '', 'tmp/.kept': '' })
     program(root, 'bin/swiftc', ['#!/bin/bash', `sleep 300 & echo "$$ $!" > "${root}/swiftc.pids"`, 'wait'])
     program(root, 'bin/agent-desktop', ['#!/bin/bash', 'exit 0'])

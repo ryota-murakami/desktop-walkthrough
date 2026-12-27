@@ -3,7 +3,7 @@ import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, st
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
-import { onTestFinished, type TestContext } from 'vitest'
+import { beforeEach, describe, onTestFinished } from 'vitest'
 
 import { errorCode, readText } from '../../../dw/src/os/files.ts'
 import { statusOf } from '../../../dw/src/os/run.ts'
@@ -101,24 +101,46 @@ export function noScreen(): string | undefined {
   return spawnSync('pgrep', ['-x', 'StatusHUD']).status === 0 ? 'a StatusHUD runs' : undefined
 }
 
+/** How long a test waits for the turns before its own. */
+const TURN_SECONDS = 300
+
 /**
- * Has a test of programs that look for the screen take its turn, and skips it where they cannot look.
+ * Tests of programs that look for the screen: each takes its turn first, and is skipped where they cannot look.
  *
  * In CI, and under `scripts/check --strict`, it fails there: what such a test holds was not looked at, and a skipped test
  * is no failure of the run.
+ *
+ * The turn is waited for before the test begins: files of tests run side by side, so on a busy Mac the wait alone is
+ * longer than the time limit of a test (issue 344).
+ *
+ * @param title - The title of the `describe`.
+ * @param tests - Declares the tests, as in a `describe`.
+ *
+ * @example
+ * describeAtTheScreen('scripts/handout-check', () => {
+ *   test('...', async () => {})
+ * })
  */
-export async function needTheScreen(context: TestContext): Promise<void> {
-  await statusHudTurn()
-  const why = noScreen()
-  if (why) cannotLook(context, why)
+export function describeAtTheScreen(title: string, tests: () => void): void {
+  describe.runIf(process.platform === 'darwin')(title, () => {
+    beforeEach(
+      async (context) => {
+        await statusHudTurn()
+        const why = noScreen()
+        if (why) cannotLook(context, why)
+      },
+      (TURN_SECONDS + 10) * 1000,
+    )
+    tests()
+  })
 }
 
 /**
  * Takes the turn of the tests that start a process named StatusHUD, or look whether one runs, until the end of the test:
  * files of tests run side by side, and so do two runs on one Mac, and such a test would see another's stand-in.
  */
-export async function statusHudTurn(): Promise<void> {
-  await holdLock(`/tmp/desktop-walkthrough-tests-hud-${process.getuid?.()}.lock`, 300)
+async function statusHudTurn(): Promise<void> {
+  await holdLock(`/tmp/desktop-walkthrough-tests-hud-${process.getuid?.()}.lock`, TURN_SECONDS)
 }
 
 /** Holds a lock file until the end of the test, or until the function it gives is called. */

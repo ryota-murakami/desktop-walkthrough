@@ -7,12 +7,12 @@ import { describe, expect, onTestFinished, test } from 'vitest'
 import { cannotLook } from '../../../dw/src/testing/cannotLook.ts'
 import { ROOT } from '../lib/root.ts'
 import {
+  describeAtTheScreen,
   type Ended,
   eventually,
   gone,
   holdLock,
   linesIn,
-  needTheScreen,
   runScript,
   startProgram,
 } from '../testing/scripts.ts'
@@ -109,35 +109,6 @@ const REFUSALS = {
 } as const
 
 describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a desktop (issue 205)', () => {
-  // Value: protects=a GUI check started while another holds this desktop's lock stops at once (the wait at 0 s) before it
-  //   builds or starts anything, with the line that names the run that holds it (script, pid, start, folder)
-  //   fails_when=any of the six builds, starts its run, waits for nothing, or stops without naming the holder
-  //   seam=a shell that takes the lock as a check of an older checkout does; no_claim=the real HUD (CI's HUD jobs, the VM)
-  test("a GUI check started while another holds this desktop's lock stops before it builds, naming the run that holds it", async (context) => {
-    // Arrange
-    await needTheScreen(context)
-    const { at, run, holder, builds } = desktop()
-    const pid = await holder('hud-preview-check', 'exec sleep 60')
-    const args: Record<string, string[]> = {
-      'hud-acting-check': ['--no-screen'],
-      'hud-typing-bench': ['--keys', '3', '--idle-only'],
-      'dw-bench': ['--runs', '1', '--out', at('out')],
-    }
-    for (const [script, [says, status]] of Object.entries(REFUSALS)) {
-      // Act
-      const ended = await run(script, args[script])
-      // Assert
-      expect(ended.status, script).toBe(status)
-      const last = lines(ended.output).at(-1)
-      const line = `${says}another GUI check runs on this desktop: hud-preview-check (pid ${pid}, since `
-      expect(last?.startsWith(line), ended.output).toBe(true)
-      expect(last?.endsWith(`, in ${ROOT})`), ended.output).toBe(true)
-    }
-    const { output } = await run('hud-acting-check')
-    expect(lines(output)[0]).toMatch(/^hud-acting-check: 0 passed in [0-9]+\.0 s$/)
-    expect([builds(), existsSync(at('out'))]).toEqual([0, false])
-  }, 60_000)
-
   // Value: protects=a run that cannot run stops at once beside a held lock: each of the six with an option it does not take,
   //   and beside a live walkthrough's hud.pid the four that look for one, each with no waiting line and no N5
   //   fails_when=the lock is taken before a quick guard: such a run waits up to DW_GUI_LOCK_WAIT seconds, or says N5, before
@@ -175,68 +146,6 @@ describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a de
     )
     expect(builds()).toBe(0)
   }, 60_000)
-
-  // Value: protects=dw-bench's HUD (a process named StatusHUD) holds the bench's lock with it, and a GUI check started then
-  //   stops for the lock as beside any holder; a StatusHUD that holds no lock (as a HUD a killed check left) still stops each
-  //   of the four once it has the lock
-  //   fails_when=the four look for a StatusHUD process before they take the lock (a run beside dw-bench ends at once, as if a
-  //   walkthrough's HUD ran, instead of waiting for it), or no longer look for one
-  //   seam=a shell that takes the lock as dw-bench would and goes on as a process named StatusHUD; no DW_HOME, as in a run by
-  //   hand (only then do the two pointer checks look for such a process); no_claim=the real HUD
-  test("a GUI check stops for the lock that dw-bench's HUD holds, naming dw-bench, and still stops beside a StatusHUD that holds no lock", async (context) => {
-    // Arrange: a real GUI check of this desktop stops beside such a process too, and waits for this test instead
-    await needTheScreen(context)
-    await holdLock(`/tmp/desktop-walkthrough-gui-${process.getuid?.()}.lock`).catch(() => {
-      cannotLook(context, 'another run holds the lock of the desktop')
-    })
-    const { at, run, holder, builds } = desktop()
-    const byHand = async (script: string, ...args: string[]) => {
-      const { status, output } = await run(script, args, {
-        DW_HOME: undefined,
-        DW_CONFIG: undefined,
-        HOME: at('home'),
-      })
-      return `${output}exit ${status}`
-    }
-    const benchArgs = ['--runs', '1', '--out', at('out')]
-    const held = await holder('dw-bench', 'exec -a StatusHUD sleep 60')
-    await named(held)
-    // Act: beside the HUD that holds the lock
-    const beside = [
-      await byHand('hud-preview-pointer-check'),
-      await byHand('hud-mirror-pointer-check'),
-      await byHand('hud-typing-bench', '--keys', '3', '--idle-only'),
-      await byHand('dw-bench', ...benchArgs),
-    ]
-    await kill(held)
-    // Act: beside one that holds none
-    const stray = startProgram('/bin/bash', ['-c', 'exec -a StatusHUD sleep 60']).pid
-    await named(stray)
-    const alone = [
-      await byHand('hud-preview-pointer-check'),
-      await byHand('hud-mirror-pointer-check'),
-      await byHand('hud-typing-bench', '--keys', '3', '--idle-only'),
-      await byHand('dw-bench', ...benchArgs),
-    ]
-    await kill(stray)
-    // Assert
-    const line = `another GUI check runs on this desktop: dw-bench (pid ${held}, since `
-    expect(beside).toEqual([
-      expect.stringContaining(`hud-preview-pointer-check: not checked: N5, ${line}`),
-      expect.stringContaining(`hud-mirror-pointer-check: not checked: N5, ${line}`),
-      expect.stringContaining(`hud-typing-bench: not measured: ${line}`),
-      expect.stringContaining(`dw-bench: not run: ${line}`),
-    ])
-    expect(beside.map((output) => output.split('exit ')[1])).toEqual(['3', '3', '3', '2'])
-    const s0 = `✗ S0 live-hud: a StatusHUD process is running (process ${stray}), expected no live HUD before`
-    expect(alone).toEqual([
-      expect.stringContaining(`${s0} driving the real pointer`),
-      expect.stringContaining(`${s0} posting real clicks and keys`),
-      'hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it\nexit 1',
-      'dw-bench: not run: a StatusHUD process runs: end it first\nexit 2',
-    ])
-    expect([builds(), existsSync(at('out'))]).toEqual([0, false])
-  }, 90_000)
 
   // Value: protects=pull request 312's review: the acting check's program runs in the repository, wherever the check was
   //   called from: it reads files of the tree by relative paths (the block of CLAUDE.md that puts back the frames, W47)
@@ -412,4 +321,95 @@ describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a de
     writeFileSync(at('end'), '')
     expect((await check.ended).status).toBe(0)
   }, 60_000)
+})
+
+describeAtTheScreen('GUI checks at the screen: one at a time on a desktop (issue 205)', () => {
+  // Value: protects=a GUI check started while another holds this desktop's lock stops at once (the wait at 0 s) before it
+  //   builds or starts anything, with the line that names the run that holds it (script, pid, start, folder)
+  //   fails_when=any of the six builds, starts its run, waits for nothing, or stops without naming the holder
+  //   seam=a shell that takes the lock as a check of an older checkout does; no_claim=the real HUD (CI's HUD jobs, the VM)
+  test("a GUI check started while another holds this desktop's lock stops before it builds, naming the run that holds it", async () => {
+    // Arrange
+    const { at, run, holder, builds } = desktop()
+    const pid = await holder('hud-preview-check', 'exec sleep 60')
+    const args: Record<string, string[]> = {
+      'hud-acting-check': ['--no-screen'],
+      'hud-typing-bench': ['--keys', '3', '--idle-only'],
+      'dw-bench': ['--runs', '1', '--out', at('out')],
+    }
+    for (const [script, [says, status]] of Object.entries(REFUSALS)) {
+      // Act
+      const ended = await run(script, args[script])
+      // Assert
+      expect(ended.status, script).toBe(status)
+      const last = lines(ended.output).at(-1)
+      const line = `${says}another GUI check runs on this desktop: hud-preview-check (pid ${pid}, since `
+      expect(last?.startsWith(line), ended.output).toBe(true)
+      expect(last?.endsWith(`, in ${ROOT})`), ended.output).toBe(true)
+    }
+    const { output } = await run('hud-acting-check')
+    expect(lines(output)[0]).toMatch(/^hud-acting-check: 0 passed in [0-9]+\.0 s$/)
+    expect([builds(), existsSync(at('out'))]).toEqual([0, false])
+  }, 60_000)
+
+  // Value: protects=dw-bench's HUD (a process named StatusHUD) holds the bench's lock with it, and a GUI check started then
+  //   stops for the lock as beside any holder; a StatusHUD that holds no lock (as a HUD a killed check left) still stops each
+  //   of the four once it has the lock
+  //   fails_when=the four look for a StatusHUD process before they take the lock (a run beside dw-bench ends at once, as if a
+  //   walkthrough's HUD ran, instead of waiting for it), or no longer look for one
+  //   seam=a shell that takes the lock as dw-bench would and goes on as a process named StatusHUD; no DW_HOME, as in a run by
+  //   hand (only then do the two pointer checks look for such a process); no_claim=the real HUD
+  test("a GUI check stops for the lock that dw-bench's HUD holds, naming dw-bench, and still stops beside a StatusHUD that holds no lock", async (context) => {
+    // Arrange: a real GUI check of this desktop stops beside such a process too, and waits for this test instead
+    await holdLock(`/tmp/desktop-walkthrough-gui-${process.getuid?.()}.lock`).catch(() => {
+      cannotLook(context, 'another run holds the lock of the desktop')
+    })
+    const { at, run, holder, builds } = desktop()
+    const byHand = async (script: string, ...args: string[]) => {
+      const { status, output } = await run(script, args, {
+        DW_HOME: undefined,
+        DW_CONFIG: undefined,
+        HOME: at('home'),
+      })
+      return `${output}exit ${status}`
+    }
+    const benchArgs = ['--runs', '1', '--out', at('out')]
+    const held = await holder('dw-bench', 'exec -a StatusHUD sleep 60')
+    await named(held)
+    // Act: beside the HUD that holds the lock
+    const beside = [
+      await byHand('hud-preview-pointer-check'),
+      await byHand('hud-mirror-pointer-check'),
+      await byHand('hud-typing-bench', '--keys', '3', '--idle-only'),
+      await byHand('dw-bench', ...benchArgs),
+    ]
+    await kill(held)
+    // Act: beside one that holds none
+    const stray = startProgram('/bin/bash', ['-c', 'exec -a StatusHUD sleep 60']).pid
+    await named(stray)
+    const alone = [
+      await byHand('hud-preview-pointer-check'),
+      await byHand('hud-mirror-pointer-check'),
+      await byHand('hud-typing-bench', '--keys', '3', '--idle-only'),
+      await byHand('dw-bench', ...benchArgs),
+    ]
+    await kill(stray)
+    // Assert
+    const line = `another GUI check runs on this desktop: dw-bench (pid ${held}, since `
+    expect(beside).toEqual([
+      expect.stringContaining(`hud-preview-pointer-check: not checked: N5, ${line}`),
+      expect.stringContaining(`hud-mirror-pointer-check: not checked: N5, ${line}`),
+      expect.stringContaining(`hud-typing-bench: not measured: ${line}`),
+      expect.stringContaining(`dw-bench: not run: ${line}`),
+    ])
+    expect(beside.map((output) => output.split('exit ')[1])).toEqual(['3', '3', '3', '2'])
+    const s0 = `✗ S0 live-hud: a StatusHUD process is running (process ${stray}), expected no live HUD before`
+    expect(alone).toEqual([
+      expect.stringContaining(`${s0} driving the real pointer`),
+      expect.stringContaining(`${s0} posting real clicks and keys`),
+      'hud-typing-bench: a StatusHUD process is running: the bench posts real keys and does not run beside it\nexit 1',
+      'dw-bench: not run: a StatusHUD process runs: end it first\nexit 2',
+    ])
+    expect([builds(), existsSync(at('out'))]).toEqual([0, false])
+  }, 90_000)
 })
