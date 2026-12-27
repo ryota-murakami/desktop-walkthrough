@@ -3760,6 +3760,42 @@ test('dw is told that its command was held back for a Side question, as long as 
   expect(after).toBe(false)
 })
 
+// Value: protects=keys without a target go out again after a session that began anew; fails_when=the mark of a command that a restart or
+//   a reload cut off stays, or the count of held commands goes below none, and every such key ends with 75; seam=the engine's files
+test('a mark that a session before left is taken away, also while a held command still runs', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const mark = `${h.bridge}/held-for-question`
+  let finish: () => void = () => undefined
+  h.toolRunBehavior.set(async () => {
+    await new Promise<void>((resolve) => (finish = resolve))
+    return { result: 'ok' }
+  })
+  const pressAfterQuestion = async () => {
+    h.writeFile(`${h.home}/side-typing`, '1')
+    const pending = $.tool.call({ tool: 'Bash', command: 'dw ad press return' } as never)
+    await h.clock.advance(100)
+    h.files.delete(`${h.home}/side-typing`)
+    await h.clock.advance(500)
+    return pending
+  }
+  // Act: the session begins anew while the first command runs, and a second one is held after that
+  const first = pressAfterQuestion()
+  await h.clock.advance(700)
+  const before = h.files.has(mark)
+  await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
+  const atStart = h.files.has(mark)
+  finish()
+  await first
+  const second = pressAfterQuestion()
+  await h.clock.advance(700)
+  const again = h.files.has(mark)
+  finish()
+  await second
+  // Assert
+  expect([before, atStart, again, h.files.has(mark)]).toEqual([true, false, true, false])
+})
+
 // Value: protects=the same for commands side by side, and when the disk is full; fails_when=the first command to end takes the mark away
 //   from one that has not begun, or a command whose mark could not be written runs all the same; seam=the engine's files
 test('the mark of a held command stays for the one beside it, and without a mark the command does not run', async ($, on) => {

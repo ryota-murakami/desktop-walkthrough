@@ -198,6 +198,7 @@ const S = {
   nextToolSeq: 0,
   /** Commands that run now after they waited for a Side question ({@link markHeld}). */
   heldCalls: 0,
+  heldChain: Promise.resolve() as Promise<unknown>,
   wasActive: false,
   /**
    * The tokens of the /desktop-walkthrough submissions whose turn has not begun, oldest first (issue 181). A drop or a
@@ -382,20 +383,27 @@ async function whatIsTyped($: EngineInterface): Promise<'message' | 'question' |
  *
  * @returns Whether the mark is there: without it the command must not run.
  */
-async function markHeld($: EngineInterface): Promise<boolean> {
-  S.heldCalls += 1
-  try {
-    await $.fs.write((await paths($)).heldForQuestion, '')
-    return true
-  } catch {
-    S.heldCalls -= 1
-    return false
-  }
+function markHeld($: EngineInterface): Promise<boolean> {
+  return inTurn(async () => {
+    const isWritten = await $.fs.write((await paths($)).heldForQuestion, '').then(() => true, () => false)
+    if (isWritten) S.heldCalls += 1
+    return isWritten
+  })
 }
 
-async function unmarkHeld($: EngineInterface): Promise<void> {
-  S.heldCalls -= 1
-  if (S.heldCalls === 0) await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
+function unmarkHeld($: EngineInterface): Promise<void> {
+  return inTurn(async () => {
+    // A session that began meanwhile counts from none
+    S.heldCalls = Math.max(0, S.heldCalls - 1)
+    if (S.heldCalls === 0) await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
+  })
+}
+
+/** One write or removal of the mark after the other: a late removal would take the mark of the next command. */
+function inTurn<Result>(step: () => Promise<Result>): Promise<Result> {
+  const next = S.heldChain.then(step, step)
+  S.heldChain = next
+  return next
 }
 
 /**
@@ -1825,6 +1833,7 @@ export const register: Register = on => {
     // Clear any leftover tool-running marker from an earlier crashed run if we already own the HUD
     if (await isOwner($)) {
       await $.fs.remove((await paths($)).toolRunning).catch(() => undefined)
+      await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
     }
     // Fast non-overlapping timers for HUD stops and inbox messages while this session owns a live HUD:
     // control polling runs independently of inbox IO/prompt submissions so Stop always aborts immediately.

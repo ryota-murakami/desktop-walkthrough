@@ -654,7 +654,7 @@ test('pictures go once no question needs them, also when none was asked', async 
   for (let turn = 0; turn < 4; turn++) await e.pass(21_000)
   // Assert
   expect(during).toBe(0)
-  expect(e.removed.filter((file) => /-draft-\d\.jpg$/.test(file))).toHaveLength(3)
+  expect(e.removed.filter((file) => /-draft-\d\.jpg$/.test(file))).toHaveLength(8)
   expect(e.removed.filter((file) => /-(?:asked|now)-\d\.jpg$/.test(file))).toHaveLength(8)
 })
 

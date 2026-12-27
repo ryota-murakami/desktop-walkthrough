@@ -48,19 +48,22 @@ export async function ad(dw: Dw, args: string[]): Promise<number> {
   // A batch is one act of agent-desktop's: the field opens after its last step
   const isAct = args[commandAt(args)] !== 'wait' && !onlyReads(args)
   const wasAsking = userAsks(dw) || wasHeldForQuestion(dw)
-  /** After a question the user may be in another app, window or field: a key that names none would land there. */
-  const knowsItsPlace = async (hasAsked: boolean): Promise<void> => {
-    if (!(hasAsked || wasAsking) || namesTarget(args)) return
+  /**
+   * After a question the user may be in another app, window or field, and after the act of another `dw` the focus too: a key that
+   * names no place would land there.
+   */
+  const knowsItsPlace = (): Promise<void> => {
+    if (namesTarget(args)) return Promise.resolve()
     throw new Exit(
       75,
-      '✍️ the user asked a question meanwhile, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run this command again',
+      '✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again',
     )
   }
   await gate(dw)
   if (!(await ensureHud(dw))) return 3
   markAction(dw)
   yieldToUser(dw)
-  if (isAct) await knowsItsPlace(false)
+  if (isAct && wasAsking) await knowsItsPlace()
   const [name, combo = ''] = args
   const run = (): Promise<RunResult> => {
     // After the last look: a key that was not sent must not be shown

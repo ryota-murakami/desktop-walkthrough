@@ -64,8 +64,8 @@ const files = (bridge: string, place: number) => ({
   file: `${bridge}/side-window-asked-${place}.jpg`,
   now: `${bridge}/side-window-now-${place}.jpg`,
 })
-/** Pictures for a question that is being written take turns: the newest one is copied while the next is taken already. */
-const DRAFTS = 3
+/** Pictures take turns: the next is taken while the newest is still read, and spoken questions take theirs beside a written one. */
+const DRAFTS = 8
 const draftFile = (bridge: string, turn: number): string => `${bridge}/side-window-draft-${turn}.jpg`
 
 /** Reads a window out of a line of the HUD; undefined when it says none. */

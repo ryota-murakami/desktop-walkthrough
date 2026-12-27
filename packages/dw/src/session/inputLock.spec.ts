@@ -110,23 +110,25 @@ test.each([
   }
 })
 
-// Value: protects=two dw at once: the second waits for the act of the first, and then its key goes out; fails_when=that wait counts
-//   as a question of the user, and the key ends with 75 and a reason that is not true; seam=the lock, taken by the test
-test('dw ad press waits for the act of another dw and is sent after it', async () => {
+// Value: protects=two dw at once: the second waits for the act of the first, which may move the focus; fails_when=the key is sent while
+//   the other one acts, or after it to wherever the focus is then; seam=the lock, taken by the test
+test('dw ad press that waited for the act of another dw sends nothing without a target, and its key with one', async () => {
   // Arrange
   const { scratch } = demonstration()
   inFront(scratch)
   const act = await holdLock(scratch.call().dw, scratch.at('bridge/input.lock'), { wait: 5 })
   // Act
-  const pressing = scratch.start(['ad', 'press', 'return'])
+  const untargeted = scratch.start(['ad', 'press', 'return'])
+  const targeted = scratch.start(['ad', 'press', 'tab', '--window-id', 'w-42'])
   await rest(600)
   const during = actions(scratch)
   act?.release()
-  const { status, stderr } = await pressing.done
+  const ends = [await untargeted.done, await targeted.done]
   // Assert
   expect(during).toEqual([])
-  expect([status, stderr]).toEqual([0, ''])
-  expect(actions(scratch)).toEqual(['press return'])
+  expect(ends.map(({ status }) => status)).toEqual([75, 0])
+  expect(ends[0]?.stderr).toContain('or for another dw command')
+  expect(actions(scratch)).toEqual(['press tab --window-id w-42'])
 })
 
 // Value: protects=the usual way of a question: the Bridge holds the command back before dw begins, and the question is over by then

@@ -6685,14 +6685,13 @@ async function waitForQuestion(dw) {
 *
 * @param act - One act: one call of a program.
 * @param look - What the act relies on, looked at again when it had to wait: the focus, a place, a name. It ends the command
-*   when that is no longer so. It is told whether the user asked something meanwhile, or only another `dw` acted.
+*   when that is no longer so.
 */
 async function withInput(dw, act, look = () => Promise.resolve()) {
 	if (dw.call.hasInput) return act();
 	let hasWaited = false;
-	let hasAsked = false;
 	while (true) {
-		if (await waitForQuestion(dw)) hasWaited = hasAsked = true;
+		if (await waitForQuestion(dw)) hasWaited = true;
 		if (!isFolder(dw.paths.bridge)) return act();
 		const lock = await holdLock(dw, path.join(dw.paths.bridge, "input.lock"), {
 			fixed: true,
@@ -6709,7 +6708,7 @@ async function withInput(dw, act, look = () => Promise.resolve()) {
 			if (userAsks(dw)) continue;
 			yieldToUser(dw);
 			if (hasWaited) {
-				await look(hasAsked);
+				await look();
 				yieldToUser(dw);
 			}
 			dw.call.hasInput = true;
@@ -15542,16 +15541,19 @@ var namesTarget = (args) => args[commandAt(args)] !== "batch" && args.some((word
 async function ad(dw, args) {
 	const isAct = args[commandAt(args)] !== "wait" && !onlyReads(args);
 	const wasAsking = userAsks(dw) || wasHeldForQuestion(dw);
-	/** After a question the user may be in another app, window or field: a key that names none would land there. */
-	const knowsItsPlace = async (hasAsked) => {
-		if (!(hasAsked || wasAsking) || namesTarget(args)) return;
-		throw new Exit(75, "✍️ the user asked a question meanwhile, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run this command again");
+	/**
+	* After a question the user may be in another app, window or field, and after the act of another `dw` the focus too: a key that
+	* names no place would land there.
+	*/
+	const knowsItsPlace = () => {
+		if (namesTarget(args)) return Promise.resolve();
+		throw new Exit(75, "✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again");
 	};
 	await gate(dw);
 	if (!await ensureHud(dw)) return 3;
 	markAction(dw);
 	yieldToUser(dw);
-	if (isAct) await knowsItsPlace(false);
+	if (isAct && wasAsking) await knowsItsPlace();
 	const [name, combo = ""] = args;
 	const run = () => {
 		if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
