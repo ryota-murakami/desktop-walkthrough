@@ -1,0 +1,22 @@
+[
+  { "window": "editor", "question": "これってどこで表示するファイル切り替えるの？", "targets": [["tab", "cart.ts"], ["tab", "retry.ts"], ["tab", "orders.spec.ts"], ["treeitem", "cart.ts"], ["treeitem", "retry.ts"], ["group", "Open files"], ["tablist", "Open files"]] },
+  { "window": "editor", "question": "デバッグはどこから始める？", "targets": [["button", "Debug"]] },
+  { "window": "editor", "question": "エディタを左右に分けたい。どこを押す？", "targets": [["button", "Split editor right"]] },
+  { "window": "editor", "question": "package.jsonどこ？", "targets": [["treeitem", "package.json"]] },
+  { "window": "editor", "question": "このエディタの設定を開くボタンは？", "targets": [["button", "Settings"]] },
+  { "window": "editor", "question": "いまのブランチってどこに出てる？", "targets": [["button", "Git branch"]] },
+  { "window": "editor", "question": "問題の一覧を見るには？", "targets": [["button", "Problems: 2"]] },
+  { "window": "settings", "question": "テーマはどこで変えるの？", "targets": [["button", "Theme"], ["text", "Theme"]] },
+  { "window": "settings", "question": "パスワード変えたいんだけど", "targets": [["button", "Change password"], ["text", "Change password"]] },
+  { "window": "settings", "question": "注文が来たときの音を切りたい。どこ？", "targets": [["checkbox", "Sound on new order"], ["text", "Sound on new order"]] },
+  { "window": "settings", "question": "税番号はどこに入れる？", "targets": [["button", "Tax number"], ["text", "Tax number"]] },
+  { "window": "settings", "question": "注文を全部書き出すのはどこ？", "targets": [["button", "Export all orders"], ["text", "Export all orders"]] },
+  { "window": "settings", "question": "変更を保存するボタンはどこ？", "targets": [["button", "Save changes"]] },
+  { "window": "textedit", "question": "文字を太字にするのはどのメニュー？", "targets": [["menu", "Format"]] },
+  { "window": "textedit", "question": "印刷はどこから？", "targets": [["menu", "File"]] },
+  { "window": "textedit", "question": "この書類の名前はどこに出てる？", "targets": [["text", "note.txt"]] },
+  { "window": "terminal", "question": "落ちたテストどれ？", "targets": [["line", "× rounds down to whole yen"], ["line", "FAIL  tests/discount.spec.ts"], ["line", "tests/discount.spec.ts (6 tests"]] },
+  { "window": "terminal", "question": "このエラーの行どこ？", "targets": [["line", "AssertionError: expected 899"], ["line", "→ expected 899 to be 898"], ["line", "expect(price).toBe(898)"], ["line", "tests/discount.spec.ts:31:24"]] },
+  { "window": "terminal", "question": "全部で何件通った？どこに書いてある？", "targets": [["line", "Tests  1 failed | 26 passed"]] },
+  { "window": "terminal", "question": "かかった時間はどこ？", "targets": [["line", "Duration  412ms"]] }
+]

@@ -22,19 +22,6 @@ struct AnnotateRequest: Decodable {
     var demonstration: String?
 }
 
-/// The picture that `@x…,…` counts in: its size in pixels, and where it was taken in points.
-struct AnnotationShot: Decodable {
-    let width: Double
-    let height: Double
-    let frame: [Double]
-
-    /// A pixel of the picture on the display; nil for one outside it.
-    func point(_ pixel: CGPoint) -> CGPoint? {
-        guard frame.count == 4, width > 0, height > 0, pixel.x <= width, pixel.y <= height else { return nil }
-        return CGPoint(x: frame[0] + pixel.x * frame[2] / width, y: frame[1] + pixel.y * frame[3] / height)
-    }
-}
-
 /// How far a request is (`bridge/annotate-shown/<id>.json`), for the `dw annotate` that waits.
 struct AnnotateReceipt: Encodable, Equatable {
     struct Miss: Encodable, Equatable { let line: String, why: String, near: [String] }
@@ -78,6 +65,19 @@ struct AnnotationWorld {
     var look: (ScreenTarget) -> (result: AnnotationLookResult, page: CGRect?) = { ScreenTargets.look(at: $0) }
     /// Brings a thing into view. Its second argument hears before the scroll where the thing will stand, when that is known.
     var scroll: (ScreenTarget, @escaping (CGRect) -> Void) -> CGRect? = { ScreenTargets.scrollIntoView($0, planned: $1) }
+    /// What a ref of the list stands for that went with the question (`@e10`, `@m4`).
+    /// Asked for on the main thread with the question's id; the look itself runs off it.
+    var list: (_ question: String) -> (String) -> ElementList.Found = { _ in { _ in .unknown } }
+    /// Where a thing out of view would come from.
+    var edge: (ScreenTarget) -> CGRect? = { ScreenTargets.edge(of: $0) }
+    /// How much of a place differs between two pictures of one window, from 0 to 1; nil when one cannot be read.
+    var change: (_ shot: AnnotationShot, _ pixel: CGPoint) -> Double? = { ScreenPicture.change($0, at: $1) }
+    /// Whether the window of a picture is the one at a point, where it was then.
+    var isThere: (_ shot: AnnotationShot, _ point: CGPoint) -> Bool = { ScreenPicture.isThere($0, at: $1) }
+    /// Since when the second picture lies there; nil while there is none.
+    var takenAt: (_ shot: AnnotationShot) -> Date? = { $0.now.flatMap(mtime) }
+    /// Asks the Bridge for another one, for the question with this id.
+    var takeAgain: (String) -> Void = { _ in }
     /// The user's pointer.
     var mouse: () -> CGPoint = { CGEvent(source: nil)?.location ?? .zero }
     /// The window of the HUD that takes a click at a point; nil where an app or the desktop does. Asked on the main thread.
@@ -156,8 +156,10 @@ private final class AnnotationPlayer {
 
     let source: Source
     let window: Int?
-    let shot: AnnotationShot?
+    var shot: AnnotationShot?
     let demonstration: String?
+    /// Parts whose place was on the screen when the user asked and is not any more: their words say so.
+    var goneParts: Set<Int> = []
     var script: AnnotationScript
     var isWhole: Bool
     var receipt: AnnotateReceipt
@@ -170,6 +172,9 @@ private final class AnnotationPlayer {
     var lookups: [Int: Lookup] = [:]
     /// A look at the next target is under way, and it was found out of view: it is scrolled once the words before were read.
     var isLooking = false, needsScroll = false
+    /// Two pictures of its window are compared, the second one was asked for, and since when the part that is next waits for it.
+    var isComparing = false, hasAsked = false
+    var comparesSince: (index: Int, at: Date)?
     var out: [ShownAnnotation] = []
     let pointer: GuidePointerView
     let dot = AnnotationDot()
@@ -200,6 +205,11 @@ private final class AnnotationPlayer {
         dot.isHidden = true
     }
 
+    /// The words of a part, with what became of its place once they are whole.
+    func words(_ index: Int, isWhole: Bool) -> [String] {
+        script.parts[index].words + (isWhole && goneParts.contains(index) ? [QuestionFieldRule.notOnScreen] : [])
+    }
+
     /// The one that is being written or read.
     var current: ShownAnnotation? { out.last { $0.leavingSince == nil } }
     /// Every word that comes was read: the other source may go on, and a click takes the words away.
@@ -222,6 +232,8 @@ final class AnnotationStage {
     var surfaces: () -> [CGRect] = { [] }
     /// The Explainer while it is in sight: words beside a thing in an app leave it free where they can.
     var page: () -> CGRect? = { nil }
+    /// Whether the agent has the Mac: nothing in an app is scrolled then, or its next action would miss.
+    var isDemonstrating: () -> Bool = { false }
     /// Whether a window of the HUD is the Explainer's.
     var isPage: (NSWindow) -> Bool = { _ in false }
     /// Scrolls a block of a page into view and says where it is then.
@@ -372,6 +384,7 @@ final class AnnotationStage {
             // What was looked up or looked at for the attempt before comes to nothing (`find`, `begin`)
             if player.attempt != attempt { (player.lookups, player.next, player.isLooking, player.needsScroll) = ([:], 0, false, false) }
             player.attempt = attempt
+            player.shot = shot ?? player.shot
             player.script = script
             player.isWhole = isWhole
             // A copy that wrote nothing at all
@@ -574,6 +587,8 @@ final class AnnotationStage {
         case nil:
             find(player, player.next)
         case .looking(let since):
+            // A place in a picture waits for the second one ({@link AnnotationShot.now})
+            if case .pixel(let pixel) = player.script.parts[player.next].target, player.shot?.file != nil { compare(player, player.next, pixel) }
             // A name that takes longer than a tenth of a second: the dot is out meanwhile
             if isFree, player.waitingDot == nil, player.clock - since > 0.08, player.clock >= player.due - AnnotationRule.birth {
                 let area = area()
@@ -582,7 +597,10 @@ final class AnnotationStage {
         case .missing(let why, let near):
             guard isFree else { return }
             // The words of an answer are read also when nobody can say where their place is
-            if player.source == .answer { player.lookups[player.next] = .found(.none, nil) } else { miss(player, why.rawValue, near) }
+            if player.source == .answer {
+                if why == .gone { player.goneParts.insert(player.next) }
+                player.lookups[player.next] = .found(.none, nil)
+            } else { miss(player, why.rawValue, near) }
         case .found(let hold, let target):
             guard isFree else { return }
             begin(player, hold, target, now)
@@ -631,16 +649,26 @@ final class AnnotationStage {
             run()
         }
         switch target {
-        case .listed:
-            found(.missing(.notFound, near: []))
+        case .listed(let ref):
+            let find = world.list(player.receipt.id)
+            work.async {
+                let result = find(ref)
+                DispatchQueue.main.async {
+                    switch result {
+                    case .element(let target): found(.found(.app(target), target.frame))
+                    case .menu(let title): found(.found(.place(title, at: CGPoint(x: title.midX, y: title.midY)), title))
+                    case .gone: found(.missing(.gone, near: []))
+                    case .unknown: found(.missing(.notFound, near: []))
+                    }
+                }
+            }
         case .rectangle(let place):
             // At once: what lies there is named while the pointer is on its way
             found(.found(.place(place, at: CGPoint(x: place.midX, y: place.midY)), place))
         case .pixel(let pixel):
-            guard let point = player.shot?.point(pixel) else { found(.missing(.notFound, near: [])); return }
-            // The pointer rests 3 pt inside the lower edge: on the pixel itself
-            let place = CGRect(x: point.x - 12, y: point.y - 21, width: 24, height: 24)
-            found(.found(.place(place, at: point), place))
+            guard let place = place(of: pixel, in: player.shot) else { found(.missing(.notFound, near: [])); return }
+            // The picture of a question is compared with a new one first
+            if player.shot?.file == nil { found(.found(.place(place.frame, at: place.point), place.frame)) } else { compare(player, index, pixel) }
         case .named(let name, let nth):
             let window = player.window, world = world
             work.async {
@@ -655,6 +683,43 @@ final class AnnotationStage {
         case .block(let page, let block):
             // Whether it is there shows when its page is: that may be another one than the page the reader sees now
             found(.found(.page(page, block: block), nil))
+        }
+    }
+
+    /// A pixel of a picture on the display. The pointer rests 3 pt inside the lower edge: on the pixel itself.
+    private func place(of pixel: CGPoint, in shot: AnnotationShot?) -> (frame: CGRect, point: CGPoint)? {
+        shot?.point(pixel).map { (CGRect(x: $0.x - 12, y: $0.y - 21, width: 24, height: 24), $0) }
+    }
+
+    /// Compare what the copy saw around a pixel with what is there now. Nobody is sent to a line of a terminal that has scrolled
+    /// away, nor to a window that went: each place is compared as its turn comes, with a picture of that moment.
+    private func compare(_ player: AnnotationPlayer, _ index: Int, _ pixel: CGPoint) {
+        guard let shot = player.shot, let place = place(of: pixel, in: shot), !player.isComparing else { return }
+        // Its turn comes when the words before were read
+        guard player.clock >= player.due - AnnotationRule.birth - 0.45 || player.current == nil else { return }
+        if player.comparesSince?.index != index { (player.comparesSince, player.hasAsked) = ((index, Date()), false) }
+        guard let began = player.comparesSince?.at else { return }
+        guard let taken = world.takenAt(shot), taken > began.addingTimeInterval(-0.7) else {
+            // The Bridge takes one by itself as the copy writes its first place
+            let waits = Date().timeIntervalSince(began)
+            if !player.hasAsked, index > 0 || waits > 0.35 {
+                player.hasAsked = true
+                world.takeAgain(player.receipt.id)
+            }
+            // It never came: the words are read without the pointer
+            if waits > 1.2 { player.lookups[index] = .missing(.notFound, near: []) }
+            return
+        }
+        player.isComparing = true
+        let world = world, attempt = player.attempt
+        looks.async {
+            let isSame = world.isThere(shot, place.point) && (world.change(shot, pixel).map { $0 <= ScreenElementsRule.mostChange } == true)
+            DispatchQueue.main.async {
+                player.isComparing = false
+                guard player.attempt == attempt, player.next <= index else { return }
+                player.lookups[index] = isSame ? .found(.place(place.frame, at: place.point), place.frame) : .missing(.gone, near: [])
+                self.run()
+            }
         }
     }
 
@@ -685,9 +750,14 @@ final class AnnotationStage {
         switch hold {
         case .app(let thing):
             player.isLooking = true
-            let mayScroll = scrolls && isApproved(player.demonstration), world = world
+            // The user has just asked to see it. In a Demonstration the agent's next action has to find its target
+            let isAnswer = player.source == .answer, mayScroll = scrolls && (isAnswer ? !isDemonstrating() : isApproved(player.demonstration)), world = world
             work.async {
                 var result = world.look(thing).result
+                if scrolls, isAnswer, !mayScroll, result == .outOfView, let edge = world.edge(thing) {
+                    DispatchQueue.main.async { take(.place(edge, at: CGPoint(x: edge.midX, y: edge.midY)), .at(edge)) }
+                    return
+                }
                 if result == .outOfView, mayScroll, let place = world.scroll(thing, { place in DispatchQueue.main.async { setOff(place) } }) { result = .at(place) }
                 DispatchQueue.main.async { take(hold, result) }
             }
@@ -715,16 +785,25 @@ final class AnnotationStage {
         var target: CGRect?
         switch result {
         case .at(let place): target = place.isNull ? nil : place
-        case _ where !result.isInSight && player.source == .answer: return start(player, index, part, .none, .at(.null))
+        case _ where !result.isInSight && player.source == .answer:
+            if case .listed = part.target, result == .gone { player.goneParts.insert(index) }
+            return start(player, index, part, .none, .at(.null))
         case .outOfView: miss(player, "outOfView", []); return
         case .covered: miss(player, "covered", []); return
         case .gone: miss(player, "notFound", []); return
         }
         let area = area()
-        if case .app = hold, let target, player.source == .answer, isUnderHUD(target) || !area.intersects(target) { return start(player, index, part, .none, .at(.null)) }
+        // A title in the menu bar lies above the usable part of the display: the pointer goes there, and the words stand below it
+        let isMenu = if case .listed(let ref) = part.target { ref.hasPrefix("m") } else { false }
+        // The words of an answer are read also where the pointer cannot go
+        if let target, player.source == .answer {
+            var isHidden = !area.intersects(target) && !isMenu
+            if case .app = hold { isHidden = isHidden || isUnderHUD(target) }
+            if isHidden { return start(player, index, part, .none, .at(.null)) }
+        }
         // Words about a thing in an app say nothing about what the HUD shows over it. A rectangle may well mean the HUD
         if case .app = hold, let target, isUnderHUD(target) { miss(player, "covered", []); return }
-        if let target, !area.intersects(target) { miss(player, "outOfView", []); return }
+        if let target, !area.intersects(target), !isMenu { miss(player, "outOfView", []); return }
         // Words without a place stand at the dot, or in the lower third
         let anchor = target ?? player.dotAt.map { CGRect(x: $0.x - 8, y: $0.y - 8, width: 16, height: 16) }
             ?? CGRect(x: area.midX, y: area.minY + area.height * 5 / 6, width: 1, height: 1)
@@ -735,7 +814,7 @@ final class AnnotationStage {
         }
         let isPartWhole = player.isWhole || index < player.script.parts.count - 1
         let atDot = target == nil ? player.dotAt : nil
-        guard let (place, columns, inTheWay) = room(for: part.words, isWhole: isPartWhole, beside: anchor, of: player, around: around, at: atDot) else {
+        guard let (place, columns, inTheWay) = room(for: player.words(index, isWhole: isPartWhole), isWhole: isPartWhole, beside: anchor, of: player, around: around, at: atDot) else {
             miss(player, "noPlace", [])
             return
         }
@@ -849,8 +928,8 @@ final class AnnotationStage {
     /// Bring the words of the current Annotation as far as the clock is.
     private func write(_ shown: ShownAnnotation, of player: AnnotationPlayer, _ now: TimeInterval) {
         guard shown.writtenAt == nil, player.clock >= shown.wordsBegin, shown.index < player.script.parts.count else { return }
-        let words = player.script.parts[shown.index].words
         let isWhole = player.isWhole || shown.index < player.script.parts.count - 1 || player.isEnded
+        let words = player.words(shown.index, isWhole: isWhole)
         let rows = AnnotationRule.wrapped(AnnotationRule.ready(words, isWhole: isWhole), at: shown.columns)
         if rows != shown.rows { grow(shown, to: rows, of: player, now) }
         // By the clock, not by the frame: a slow frame shows more characters, and text that is late is waited for
@@ -1136,6 +1215,12 @@ extension HUD {
             guard let self, self.explainer.isInSight, let screen = NSScreen.main else { return nil }
             return Self.fromTop(self.explainer.panel.frame, of: screen)
         }
+        annotations.isDemonstrating = { [weak self] in self?.demonstration != nil }
+        annotations.world.list = { [weak self] question in
+            let list = self?.side.list(of: question)
+            return { list?.find($0) ?? .unknown }
+        }
+        annotations.world.takeAgain = { _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": $0, "kind": "look"]) }
         annotations.isPage = { [weak self] in $0 === self?.explainer.panel }
         annotations.showBlock = { [weak self] page, block, scrolls, then in
             guard let self else { then(.gone); return }

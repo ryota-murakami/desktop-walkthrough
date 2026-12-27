@@ -29,6 +29,18 @@ export const OF_A_WALKTHROUGH = [
   'bridge/side-questions.jsonl',
   'bridge/side-answer.json',
   'bridge/side-answer.json.part',
+  // Pictures of a window for a question (hooks/sidePicture.ts)
+  'bridge/side-window-draft-0.jpg',
+  'bridge/side-window-draft-1.jpg',
+  'bridge/side-window-draft-2.jpg',
+  'bridge/side-window-asked-0.jpg',
+  'bridge/side-window-now-0.jpg',
+  'bridge/side-window-asked-1.jpg',
+  'bridge/side-window-now-1.jpg',
+  'bridge/side-window-asked-2.jpg',
+  'bridge/side-window-now-2.jpg',
+  'bridge/side-window-asked-3.jpg',
+  'bridge/side-window-now-3.jpg',
   // What became of the last spoken one (issue 323)
   'bridge/side-spoken.json',
   'bridge/side-spoken.json.part',

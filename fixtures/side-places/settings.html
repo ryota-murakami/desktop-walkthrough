@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — shop</title>
+<style>
+  :root { color-scheme: dark; font: 14px/1.6 -apple-system, sans-serif; }
+  body { margin: 0; background: #1e1f22; color: #dfe1e5; }
+  button, a, input, select { font: inherit; color: inherit; }
+  button { background: #3c3f41; border: 1px solid #55585c; border-radius: 5px; padding: 4px 12px; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px; } h2 { margin: 56px 0 8px; } section > div { display: flex; justify-content: space-between; align-items: center; padding: 18px 0; border-bottom: 1px solid #3a3c40; }
+  nav { position: sticky; top: 0; display: flex; gap: 16px; padding: 10px 24px; background: #2b2d30; border-bottom: 1px solid #43454a; } nav a { text-decoration: none; }
+</style>
+</head>
+<body>
+<nav aria-label="Sections"><a href="#account">Go to Account</a> <a href="#appearance">Go to Appearance</a> <a href="#notifications">Go to Notifications</a> <a href="#orders">Go to Orders</a> <a href="#shipping">Go to Shipping</a> <a href="#taxes">Go to Taxes</a> <a href="#team">Go to Team</a> <a href="#data">Go to Data</a></nav>
+<main>
+<h1>Settings</h1>
+<section id="account"><h2>Account</h2>
+  <div><span>Display name</span><button aria-label="Display name">Change</button></div>
+  <div><span>Email address</span><button aria-label="Email address">Change</button></div>
+  <div><span>Change password</span><button aria-label="Change password">Change</button></div>
+  <div><span>Two-step sign-in</span><input type="checkbox" aria-label="Two-step sign-in"></div>
+</section>
+<section id="appearance"><h2>Appearance</h2>
+  <div><span>Theme</span><button aria-label="Theme">Change</button></div>
+  <div><span>Accent colour</span><button aria-label="Accent colour">Change</button></div>
+  <div><span>Font size</span><button aria-label="Font size">Change</button></div>
+  <div><span>Show sidebar</span><input type="checkbox" aria-label="Show sidebar"></div>
+</section>
+<section id="notifications"><h2>Notifications</h2>
+  <div><span>Email me about orders</span><button aria-label="Email me about orders">Change</button></div>
+  <div><span>Sound on new order</span><input type="checkbox" aria-label="Sound on new order"></div>
+  <div><span>Quiet hours</span><button aria-label="Quiet hours">Change</button></div>
+</section>
+<section id="orders"><h2>Orders</h2>
+  <div><span>Default currency</span><button aria-label="Default currency">Change</button></div>
+  <div><span>Round prices to whole numbers</span><input type="checkbox" aria-label="Round prices to whole numbers"></div>
+  <div><span>Send receipts</span><button aria-label="Send receipts">Change</button></div>
+</section>
+<section id="shipping"><h2>Shipping</h2>
+  <div><span>Free shipping from</span><button aria-label="Free shipping from">Change</button></div>
+  <div><span>Countries we ship to</span><button aria-label="Countries we ship to">Change</button></div>
+  <div><span>Print labels</span><button aria-label="Print labels">Change</button></div>
+</section>
+<section id="taxes"><h2>Taxes</h2>
+  <div><span>Tax included in prices</span><button aria-label="Tax included in prices">Change</button></div>
+  <div><span>Tax number</span><button aria-label="Tax number">Change</button></div>
+</section>
+<section id="team"><h2>Team</h2>
+  <div><span>Invite a member</span><button aria-label="Invite a member">Change</button></div>
+  <div><span>Roles</span><button aria-label="Roles">Change</button></div>
+</section>
+<section id="data"><h2>Data</h2>
+  <div><span>Export all orders</span><button aria-label="Export all orders">Change</button></div>
+  <div><span>Import products</span><button aria-label="Import products">Change</button></div>
+  <div><span>Delete the shop</span><button aria-label="Delete the shop">Change</button></div>
+</section>
+<p><button>Save changes</button></p>
+</main>
+</body>
+</html>

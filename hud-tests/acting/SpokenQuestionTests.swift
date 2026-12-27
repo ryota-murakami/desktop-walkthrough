@@ -48,10 +48,12 @@ extension ActingCheck {
         let world = hud.annotations.world, readWindow = hud.side.readWindow
         hud.annotations.world.mouse = { CGPoint(x: 420, y: 360) }
         hud.side.readWindow = { _ in "retry.ts" }
+        let reader = noWindow()
         defer {
             hud.annotations.clear(also: true)
             hud.annotations.world = world
             hud.side.readWindow = readWindow
+            reader()
             hud.side.sent = nil
             for path in [askPath, askWaiterPath] { try? FileManager.default.removeItem(atPath: path) }
             hud.refresh()

@@ -1,6 +1,8 @@
 // What a copy of the conversation is told when it answers a Side question (issue 320). Plain functions, no engine: the text
 // was tried with 20 questions on real conversations, so a change of its words is a change to try again.
 
+import type { SideWindow } from './sidePicture'
+
 /** A Side question as the HUD wrote it (`bridge/side-questions.jsonl`). */
 export type SideAsk = {
   at: number
@@ -8,6 +10,10 @@ export type SideAsk = {
   question: string
   /** What the user sees: the HUD's own surfaces, the app in front, the blocks and elements that can be pointed at. */
   screen: string
+  /** The elements and menu items of the window in front, each with its ref. */
+  elements?: string
+  /** The window in front, when its list says too little: a picture of it goes along. */
+  window?: SideWindow
   /**
    * The user spoke it (issue 323). They may go on, and it may be meant for somebody else in the room: nothing of its answer has
    * an effect before a line `commit` lets it go ({@link commitSide}).
@@ -33,15 +39,21 @@ const HOW = `How to answer
 - At once. The answer first, no greeting, no repeat of the question.
 - In the user's language. One fact a line, 24 full-width characters a line at most, 3 lines at most. No Markdown.
 - Names from the screen and the code stay as they are.
-- What you have not checked, you say so on the last line (未確認).
+- A fact about the code or its behaviour that you have not checked: you say so on the last line (未確認). Where a thing on the screen is, and what a button, a tab or a menu item does by its name, you know: one short line about it, and never 未確認.
 - A question about a place on the screen is answered by pointing at it: a line with only the target's ref, then the words. The words do not describe where it is: the pointer shows that.
-- Up to 3 places, in the order the user goes through them, each as its ref line and its words.`
+- Up to 3 places, in the order the user goes through them, each as its ref line and its words.
+- A menu item is a place too: use its @m ref, and give its shortcut in the words.`
 
-const REF = '@<ref>   alone on a line, before the words about that place. Only a ref from the lists below.'
+const REF = '@<ref>   alone on a line, before the words about that place. Only a ref from the lists.'
+const pictureLine = ({ width, height }: { width: number; height: number }): string =>
+  `@x<x>,<y>   alone on a line, before the words about that place: a place in the picture, in its pixels (${width} × ${height}, from its top left). The picture shows the front window. Point into the middle of the thing. A ref from the lists goes first where there is one.`
 const LOOK =
   '>look <what you will look up, under 20 characters>   alone, last: the answer needs a file, a command or a page you do not have here. A copy with tools goes on.'
 const MAIN =
   '>main   alone, first: this is no question but a wish that changes the work (do, change, skip, show). The main conversation gets it.'
+
+/** What a request says: the part that stays the same while the user looks at one window, and what is new with each question. */
+export type SideWords = { fixed: string; own: string }
 
 const NONE = '>none   alone, first: the words were not meant for you.'
 const NEXT =
@@ -53,32 +65,45 @@ const SPOKEN =
 /**
  * The words a copy without tools gets.
  *
+ * What stays the same comes first: it is in the prompt cache by the time the question goes out ({@link warmWords}).
+ *
  * @param work - What the main conversation does now ({@link mainWork}).
+ * @param picture - The size of the picture that goes along.
  */
-export function sidePrompt(ask: SideAsk, earlier: readonly SideEarlier[], work: string): string {
-  const lines = [REF, LOOK, MAIN]
-  if (ask.isSpoken) lines.push(NONE, ...(ask.card === undefined ? [] : [NEXT]), '', SPOKEN)
-  return prompt(`${OPENING}${NO_TOOLS}`, lines, ask, earlier, work)
+export function sidePrompt(
+  ask: SideAsk,
+  earlier: readonly SideEarlier[],
+  work: string,
+  picture?: { width: number; height: number },
+): SideWords {
+  const lines = [REF, ...(picture ? [pictureLine(picture)] : []), LOOK, MAIN]
+  return { fixed: fixedPart(`${OPENING}${NO_TOOLS}`, lines, ask.elements), own: ownPart(ask, earlier, work) }
+}
+
+/** The part of {@link sidePrompt} that is known before the question is. */
+export function warmWords(elements: string): string {
+  return fixedPart(`${OPENING}${NO_TOOLS}`, [REF, LOOK, MAIN], elements)
 }
 
 /** The words a copy with tools gets, once the first one asked for a lookup. */
 export function lookupPrompt(ask: SideAsk, earlier: readonly SideEarlier[], work: string, looking: string): string {
   const opening = `${OPENING}${READS_ONLY}\nWhat to look up: ${oneLine(looking) || oneLine(ask.question)}`
-  return prompt(opening, [REF], ask, earlier, work)
+  return `${fixedPart(opening, [REF], ask.elements)}\n\n${ownPart(ask, earlier, work)}`
 }
 
-function prompt(opening: string, lines: string[], ask: SideAsk, earlier: readonly SideEarlier[], work: string): string {
+function fixedPart(opening: string, lines: string[], elements: string | undefined): string {
+  const list = elements ? ['', elements.trim()] : []
+  return [opening, '', HOW, '', 'Lines with a meaning of their own', ...lines, ...list].join('\n')
+}
+
+function ownPart(ask: SideAsk, earlier: readonly SideEarlier[], work: string): string {
   const before = earlier
     .slice(-EARLIER_LIMIT)
     .map(({ question, answer }) => `- 「${oneLine(question)}」 You answered: 「${oneLine(answer)}」`)
+  // Not among the lines before: a spoken question then begins like a written one, whose beginning is in the prompt cache
+  const spoken = ask.isSpoken ? [NONE, ...(ask.card === undefined ? [] : [NEXT]), '', SPOKEN, ''] : []
   return [
-    opening,
-    '',
-    HOW,
-    '',
-    'Lines with a meaning of their own',
-    ...lines,
-    '',
+    ...(spoken.length > 0 ? ['Lines with a meaning of their own, for this question', ...spoken] : []),
     ask.screen.trim(),
     ...(before.length > 0 ? ['', 'Asked beside the work before', ...before] : []),
     '',

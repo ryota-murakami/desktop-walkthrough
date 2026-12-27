@@ -64,19 +64,19 @@ describe.runIf(process.platform === 'darwin')('the GUI checks', () => {
 
   // Value: protects=issue 320: the playback of a real Claude's answers is never run without them
   //   fails_when=--phase side without its file, or with one that is not there, builds a HUD and measures nothing
-  test('hud-acting-check --phase side without a file of answers stops with exit 2 before anything is built', () => {
+  test('hud-acting-check --phase side and places without their file or folder stop with exit 2 before anything is built', () => {
     // Arrange
     const root = copyOfScripts()
     // Act
-    const refused = ['--phase side', '--phase side --pieces', '--phase side --pieces no-such-file'].map(
-      (args) => {
-        const { status, stderr } = runIn(root, 'scripts/hud-acting-check', args.split(' '))
-        return [status, stderr.split('\n')[0]]
-      },
-    )
+    const asked = ['side', 'side --pieces', 'side --pieces no-such-file', 'places', 'places --in']
+    const refused = asked.map((args) => {
+      const { status, stderr } = runIn(root, 'scripts/hud-acting-check', ['--phase', ...args.split(' ')])
+      return [status, stderr.split('\n')[0]]
+    })
     // Assert
-    const why = 'hud-acting-check: --phase side takes --pieces <file> right behind it'
-    expect(refused).toEqual([1, 2, 3].map(() => [2, why]))
+    const side = 'hud-acting-check: --phase side takes --pieces <file> right behind it'
+    const places = 'hud-acting-check: --phase places takes --in <folder> right behind it'
+    expect(refused).toEqual([side, side, side, places, places].map((why) => [2, why]))
   })
 
   // Value: protects=an option of scripts/hud-typing-bench that takes a value and comes without one stops the bench with exit

@@ -78,6 +78,12 @@ extension HUD {
     func beginSpoken() {
         listening.point = annotations.world.mouse()
         listening.card = askIsReadingCard && !askID.isEmpty ? askID : nil
+        // The list of the window in front is there by the time the sentence is. Nobody speaks one for longer
+        let began = actingClock()
+        prepareSideQuestion(while: { [weak self] in
+            guard let self else { return false }
+            return self.listening.draft == nil && self.actingClock() - began < 10
+        }, warms: false)
     }
 
     /// Do what {@link VoiceTurn} says: ask a question, let it go, take it back.

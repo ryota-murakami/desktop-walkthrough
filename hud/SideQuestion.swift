@@ -29,6 +29,21 @@ final class SideQuestions {
     let chord = ModifierChord()
     let hotKey = HotKey(id: 7, keyCode: kVK_ANSI_Slash, modifiers: controlKey | optionKey | cmdKey)
     var sent: Sent?
+    /// The elements of the window in front, and the lists that went with the last questions, each with its question's id: a
+    /// spoken one may go out while the one before is still answered.
+    let snapshot = ScreenSnapshot()
+    private var lists: [(id: String, list: ElementList)] = []
+    func keep(_ list: ElementList?, for id: String) {
+        guard let list else { return }
+        // Each spoken sentence brings one, and an answer that is looked up can take longer than some of them
+        let answered = lists.filter { $0.id == sent?.id }
+        lists = answered + lists.filter { $0.id != sent?.id }.suffix(3) + [(id, list)]
+    }
+    func list(of id: String) -> ElementList? { lists.last { $0.id == id }?.list }
+    /// The question that is being written: the Bridge takes pictures for it while the list says too little.
+    var draft: (id: String, window: Int?)?
+    /// The list that the Bridge was told of last, and when: it has it in the prompt cache by the time the question goes out.
+    var warmed: (words: String, at: TimeInterval)?
     /// `side-answer.json` as it was read last.
     var stamp: Date?
     /// When the Demonstration was renewed last while the field is open.
@@ -54,6 +69,12 @@ extension HUD {
         side.field.clock = { [weak self] in self?.actingClock() ?? 0 }
         side.field.onSend = { [weak self] question, point in self?.askAside(question, at: point) ?? false }
         side.field.onClose = { [weak self] in self?.cancelSideQuestion() }
+        side.field.onEnd = { [weak self] in self?.endDraft() }
+        // Chrome and Electron say what is on their page only some seconds after somebody asked
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != getpid() else { return }
+            self.side.snapshot.refresh(app)
+        }
         side.field.onKeyboard = { [weak self] takes in
             // An Enter that the HUD holds for a reading card would press 次へ out of the middle of the question
             if takes, let self { self.enterNext.take(false, now: self.actingClock()) }
@@ -89,6 +110,53 @@ extension HUD {
         guard !isRecordingShortcut else { return }
         if hudHidden { toggleHidden() }
         side.field.open(at: annotations.world.mouse())
+        prepareSideQuestion(while: { [weak self] in self?.side.field.isOpen == true })
+    }
+
+    /// The app that a question is about: the one in front, or the one before when the HUD itself is.
+    var questionApp: NSRunningApplication? {
+        let front = NSWorkspace.shared.frontmostApplication
+        return front?.processIdentifier == getpid() ? lastOtherApp : front
+    }
+
+    /// Read the window in front while the user writes or speaks a question, so that its list is there when it goes out.
+    ///
+    /// Called as the Question field opens and as speech begins ({@link HUD.beginSpoken}).
+    ///
+    /// @param isNeeded - Asked before each read: whether they still do.
+    /// @param warms - Put the list into the prompt cache as well: one request more for a question, and none for words that the
+    ///   microphone hears and nobody asked.
+    func prepareSideQuestion(while isNeeded: @escaping () -> Bool, warms: Bool = true) {
+        side.snapshot.keepFresh({ [weak self] in self?.questionApp }, while: isNeeded, { [weak self] list in
+            guard let self, isNeeded() else { return }
+            guard list.needsPicture else { if warms { self.warm(list) }; return }
+            guard self.side.draft?.window != list.window.number else { return }
+            // The Bridge takes a picture now and then until the question comes, or its end
+            let id = self.side.draft?.id ?? "draft-\(getpid())-\(Int(Date().timeIntervalSince1970 * 1000))"
+            self.side.draft = (id, list.window.number)
+            _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": id, "kind": "prepare", "window": Self.told(list)])
+        }, isOver: { [weak self] in self?.endDraft() })
+    }
+
+    /// Tell the Bridge of a list that no question went with yet. Not of each one of a window that changes all the time.
+    private func warm(_ list: ElementList) {
+        let words = list.words, now = ProcessInfo.processInfo.systemUptime
+        if let warmed = side.warmed, warmed.words == words && now - warmed.at < 240 || now - warmed.at < 4 { return }
+        side.warmed = (words, now)
+        _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": "warm-\(getpid())-\(Int(now * 1000))", "kind": "prepare", "elements": words])
+    }
+
+    /// The question was sent or given up: no more pictures.
+    func endDraft() {
+        guard let draft = side.draft else { return }
+        side.draft = nil
+        _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": draft.id, "kind": "end"])
+    }
+
+    /// A window as the Bridge is told of it.
+    private static func told(_ list: ElementList) -> [String: Any] {
+        let frame = list.stamp.frame
+        return ["number": list.stamp.number, "title": list.stamp.title, "frame": [frame.minX, frame.minY, frame.width, frame.height].map { Double($0) }]
     }
 
     /// The user takes back a question that is still being answered.
@@ -126,18 +194,26 @@ extension HUD {
     /// Called by {@link HUD.askAside} and for a spoken question (SpokenQuestion.swift).
     ///
     /// @param then - Gets the line on the main thread, once the app in front and the page have answered.
-    func sideLine(id: String, question: String, at sentDate: Date, then: @escaping ([String: Any]) -> Void) {
-        let front = NSWorkspace.shared.frontmostApplication, app = front?.processIdentifier == getpid() ? lastOtherApp : front
-        let readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = app?.localizedName ?? "none"
+    func sideLine(id: String, question: String, at sentDate: Date, then told: @escaping ([String: Any]) -> Void) {
+        let app = questionApp, readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = app?.localizedName ?? "none"
         // The app answers beside the main thread: a slow one must not hold the dot
-        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-            let title = pid == 0 ? "" : readWindow(pid)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.explainer.blocks { blocks in
-                    let screen = self.screenWords(app: name, window: title, blocks: blocks)
-                    then(["at": Int(sentDate.timeIntervalSince1970 * 1000), "id": id, "kind": "ask", "question": question, "screen": screen])
-                }
+        let then: (ElementList?, String) -> Void = { [weak self] list, title in
+            guard let self else { return }
+            self.side.keep(list, for: id)
+            self.explainer.blocks { blocks in
+                let screen = self.screenWords(app: name, window: title, blocks: blocks)
+                var line: [String: Any] = ["at": Int(sentDate.timeIntervalSince1970 * 1000), "id": id, "kind": "ask", "question": question, "screen": screen,
+                                           "elements": list?.words ?? ScreenElementsRule.words(elements: nil, isCut: false, menus: [])]
+                if let list, list.needsPicture { line["window"] = Self.told(list) }
+                told(line)
+            }
+        }
+        guard let app else { then(nil, ""); return }
+        side.snapshot.forQuestion(app) { list in
+            if let list { then(list, list.stamp.title); return }
+            DispatchQueue.global(qos: .userInteractive).async {
+                let title = readWindow(pid)
+                DispatchQueue.main.async { then(nil, title) }
             }
         }
     }
@@ -203,10 +279,10 @@ extension HUD {
                 side.sent?.isLookedUp = true
                 timingMark(.sideLook)
             }
-            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: false)
+            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: false, shot: answer.picture)
             return false
         case .done:
-            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: true)
+            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: true, shot: answer.picture)
             let words = answer.text.components(separatedBy: "\n").first { !$0.hasPrefix("@") && !$0.isEmpty } ?? ""
             _ = appendJournal("❔ \(QuestionFieldRule.oneLine(side.sent?.question ?? "", 120)) → \(QuestionFieldRule.oneLine(words, 200))")
             side.sent = nil

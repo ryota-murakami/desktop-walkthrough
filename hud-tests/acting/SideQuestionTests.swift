@@ -10,6 +10,18 @@ extension ActingCheck {
     private var words: [String] { blocks.map(\.written) }
     private var note: String? { views(AnnotationNote.self, in: hud.annotations.panel.contentView).last { !$0.isHidden }?.text }
 
+    /// No window in front is read: how long a real app takes to answer is no part of what these cases ask. Gives the way back.
+    func noWindow() -> () -> Void {
+        let snapshot = hud.side.snapshot, before = (snapshot.read, snapshot.stamp)
+        snapshot.read = { _, _ in nil }
+        snapshot.stamp = { _ in nil }
+        // One that is under way still reads the real one
+        var isOver = false
+        snapshot.refresh(NSRunningApplication.current) { _ in isOver = true }
+        reach(within: 5) { isOver }
+        return { (snapshot.read, snapshot.stamp) = before }
+    }
+
     /// The lines of bridge/side-questions.jsonl.
     private func asked() -> [[String: Any]] {
         let text = (try? String(contentsOfFile: sideQuestionsPath, encoding: .utf8)) ?? ""
@@ -33,7 +45,7 @@ extension ActingCheck {
         try? FileManager.default.removeItem(atPath: sideQuestionsPath)
         hud.refresh()
         var now = 2000.0
-        let clocks = (hud.actingClock, annotationClock, hud.annotations.world, side.readWindow)
+        let clocks = (hud.actingClock, annotationClock, hud.annotations.world, side.readWindow), reader = noWindow()
         hud.actingClock = { now }
         annotationClock = { now }
         let pointer = CGPoint(x: 420, y: 360)
@@ -47,6 +59,7 @@ extension ActingCheck {
             now += 5
             hud.annotations.step(now)
             (hud.actingClock, annotationClock, hud.annotations.world, side.readWindow) = clocks
+            reader()
             try? FileManager.default.removeItem(atPath: askPath)
             Session.stop(false)
             Session.endAct()

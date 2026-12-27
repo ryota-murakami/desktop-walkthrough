@@ -27,8 +27,10 @@ import {
   isReportOfCopy,
   restoreSideRows,
   stopSide,
+  warmSide,
   wasCutOff,
 } from './side'
+import { endPictures, lookAgain, preparePictures, windowOf } from './sidePicture'
 import { mainWork } from './sidePrompt'
 import type { RuleText, RulesMessage, RulesWhy } from './rules'
 import { forgetRules, lookAgainAtRules, mainLoopRequests, readRulesState, resetRulesRecord, writeRulesHanded } from './rulesRecord'
@@ -1743,6 +1745,11 @@ async function pollSideQuestions($: EngineInterface) {
   for (const { complete, parsed } of lines) {
     if (!complete || !parsed || typeof parsed.id !== 'string') continue
     if (parsed.kind === 'cancel') cancelSide(parsed.id)
+    const window = windowOf(parsed.window)
+    if (parsed.kind === 'prepare' && window) void preparePictures($, p.bridge, parsed.id, window)
+    if (parsed.kind === 'prepare' && typeof parsed.elements === 'string') void warmSide($, parsed.elements)
+    if (parsed.kind === 'end') endPictures()
+    if (parsed.kind === 'look') void lookAgain($, p.bridge, parsed.id)
     if (parsed.kind === 'commit') commitSide($, parsed.id)
     if (parsed.kind !== 'ask' || typeof parsed.question !== 'string' || parsed.question.trim() === '') continue
     const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
@@ -1754,6 +1761,8 @@ async function pollSideQuestions($: EngineInterface) {
       question: parsed.question,
       screen: typeof parsed.screen === 'string' ? parsed.screen : '',
       ...(parsed.isSpoken === true ? { isSpoken: true } : {}),
+      ...(window ? { window } : {}),
+      ...(typeof parsed.elements === 'string' ? { elements: parsed.elements } : {}),
       ...(typeof parsed.card === 'string' ? { card: parsed.card } : {}),
     }
     const work = mainWork(S.runningTools.at(-1), S.runningTurn !== undefined, Date.now())

@@ -2,7 +2,7 @@
 // scratch state folder, made to act through the files a session writes, and read from inside this
 // same process. Compiled against every hud/*.swift but hud/main.swift, whose place this file takes.
 //
-// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep] [--navigation | --side=<pieces> | --part=1 | --part=2]
+// Usage: hud-acting-check <scratch state folder> [--no-screen] [--keep] [--navigation | --side=<pieces> | --places=<folder> | --part=1 | --part=2]
 //        hud-acting-check <scratch state folder> --first-launch   (started by the check itself: one first
 //                                                                 launch of the HUD, see FirstLaunch.swift)
 //        hud-acting-check <scratch state folder> --second-hud     (started by the check itself on a folder whose
@@ -104,7 +104,7 @@ if let dup = strdup("hud-acting-check: ended before finishing (quit through AppK
 // its moves played in full, the suite no longer finishes inside 180 s on the CI runner. The limit is the suite's
 // own budget. It is not a looser assertion. Both parts in one run take twice that at most: with the cases of Side
 // questions and spoken ones they no longer end within 270 s in the VM (310 of 320 had passed, issue 323).
-let isWholeRun = !flags.contains { $0.hasPrefix("--part=") || $0.hasPrefix("--side=") || $0 == "--navigation" }
+let isWholeRun = !flags.contains { $0.hasPrefix("--part=") || $0.hasPrefix("--side=") || $0.hasPrefix("--places=") || $0 == "--navigation" }
 installEndings(folder: scratchFolder, limit: flags.contains("--first-launch") ? 30 : isWholeRun ? 540 : 270)
 
 // N0: no screen to draw on (no window server session, as over ssh)
@@ -170,6 +170,13 @@ Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in
     spin(0.1)
     if flags.contains("--navigation") {
         check.phaseNavigation()
+        endRun()
+    }
+    // Real windows and a real Claude's answers: the first run writes what a question carries, the second scores
+    if let places = flags.first(where: { $0.hasPrefix("--places=") }) {
+        hud.actingClock = { ProcessInfo.processInfo.systemUptime }
+        let folder = String(places.dropFirst("--places=".count)), fixtures = "\(FileManager.default.currentDirectoryPath)/fixtures/side-places"
+        if exists("\(folder)/answers.json") { check.scorePlaces(from: fixtures, answers: folder) } else { check.writePlaces(from: fixtures, to: folder) }
         endRun()
     }
     // Beside the clock of the machine: how long a real Claude's answers take from Return to the screen
