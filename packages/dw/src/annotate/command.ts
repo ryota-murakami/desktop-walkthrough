@@ -233,6 +233,7 @@ function statusOf(dw: Dw, receipt: AnnotateReceipt, waits: boolean): number | un
 function missingLine(dw: Dw, { line, why, near }: MissingTarget): string {
   const reason = match(why)
     .with('notFound', () => 'not found')
+    .with('asleep', () => 'its app does not say yet what is on its page: try again in a few seconds')
     .when(
       (one) => one === 'outOfView' && RECTANGLE.test(line),
       () => 'it lies outside the display, or under the menu bar, the Status bar or the Dock',

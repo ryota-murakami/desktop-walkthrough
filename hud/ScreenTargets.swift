@@ -31,16 +31,14 @@ struct ScreenTarget {
 /// How a target can be missing.
 ///
 /// `gone`: it was on the list that the answer was written from, and is not on the screen any more.
-enum ScreenTargetMiss: String, Error { case notFound, outOfView, gone }
+/// `asleep`: nobody knows yet, as the app has not said what is on its page. Another try some seconds later finds out.
+enum ScreenTargetMiss: String, Error { case notFound, asleep, outOfView, gone }
 
 enum ScreenTargets {
     /// The most elements a search by name reads, and the most time it takes.
     static let mostElements = 3000, longestSearch = 1.0
-    /// How long an app that draws with Chromium may take to tell what is on its page: it builds that tree only once somebody
-    /// asks for it, which took 2.1 to 2.3 s in Chrome and VS Code (measured 2026-12-27).
-    private static let longestWaking = 3.0
-    /// The apps that were asked for it. One that shows an empty page is not waited for again.
-    private static var woken: Set<pid_t> = []
+    /// The pages of apps that draw with Chromium and say nothing yet.
+    private static let waits = PageWaits()
     private static let read: [String] = [
         kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute,
         kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute,
@@ -115,10 +113,11 @@ enum ScreenTargets {
     static func find(_ name: String, nth: Int, in number: Int?) -> Result<ScreenTarget, Missing> {
         let all = windows(), front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let windows = number.map { n in all.filter { $0.number == n } } ?? (all.filter { $0.pid == front } + all.filter { $0.pid != front })
-        var names: Set<String> = [], outOfView: ScreenTarget?
+        var names: Set<String> = [], outOfView: ScreenTarget?, left = PageWaits.longest, isAsleep = false
         for window in windows.prefix(5) {
             guard let root = element(of: window) else { continue }
-            let found = search(root, name, of: window.pid)
+            let (found, saysNothing) = search(root, name, of: window, left: &left)
+            isAsleep = isAsleep || saysNothing
             names.formUnion(found.names)
             // A button and the text in it have one name: the outer one is meant
             let outer = found.matches.filter { inner in
@@ -136,44 +135,50 @@ enum ScreenTargets {
             if inView.count >= nth { return .success(target) }
             outOfView = outOfView ?? target
         }
-        return outOfView.map { .success($0) } ?? .failure(Missing(miss: .notFound, near: AnnotationRule.near(name, among: names)))
+        return outOfView.map { .success($0) } ?? .failure(Missing(miss: isAsleep ? .asleep : .notFound, near: AnnotationRule.near(name, among: names)))
     }
 
-    /// Search a window, and once more when its app had to be asked first to tell what is on its page.
-    private static func search(_ root: AXUIElement, _ name: String, of pid: pid_t) -> (matches: [Seen], names: Set<String>, texts: [CGRect]) {
-        var seen = search(root, name)
-        guard seen.matches.isEmpty, !seen.hasPage, wake(pid) else { return (seen.matches, seen.names, seen.texts) }
-        let began = CFAbsoluteTimeGetCurrent()
-        while seen.matches.isEmpty, CFAbsoluteTimeGetCurrent() - began < longestWaking {
-            usleep(150_000)
-            let before = seen.count
-            seen = search(root, name)
-            // The whole page is there, and the name is not on it
-            if seen.hasPage, seen.count == before { break }
-        }
-        return (seen.matches, seen.names, seen.texts)
+    /// What a search of a window found.
+    private struct Search {
+        var matches: [Seen] = [], names: Set<String> = []
+        /// Where its texts and buttons are.
+        var texts: [CGRect] = []
+        /// How many elements were read, and whether a web page among them says what is on it.
+        var count = 0, hasPage = false
+
+        var look: PageLook<Search> { PageLook(found: self, isThere: !matches.isEmpty, hasPage: hasPage, count: count) }
+    }
+
+    /// Search a window, and again while its page says nothing yet.
+    ///
+    /// @param left - The seconds this may still wait.
+    /// @returns Also whether the page still says nothing: the name may be on it all the same.
+    private static func search(_ root: AXUIElement, _ name: String, of window: Window, left: inout Double) -> (found: Search, saysNothing: Bool) {
+        let first = search(root, name)
+        guard first.matches.isEmpty, !first.hasPage, isChromium(window.pid) else { return (first, false) }
+        let last = waits.look(at: window.number, left: &left, first: first.look, ask: { ask(window.pid) }, again: { search(root, name).look })
+        return (last.found, !last.isThere && !last.hasPage && waits.isWorthAWait(window.number))
     }
 
     /// Read a window's elements, those near its top first.
     ///
-    /// @returns The elements with the name, the other names, where the texts and buttons are, how many elements were read, and
-    ///   whether a web page among them says what is on it.
-    private static func search(_ root: AXUIElement, _ name: String)
-        -> (matches: [Seen], names: Set<String>, texts: [CGRect], count: Int, hasPage: Bool) {
+    /// @returns The elements with the name, and the other names.
+    private static func search(_ root: AXUIElement, _ name: String) -> Search {
         let began = CFAbsoluteTimeGetCurrent()
-        var queue = [root], next = 0, matches: [Seen] = [], names: Set<String> = [], texts: [CGRect] = [], hasPage = false
+        var queue = [root], next = 0, found = Search()
         while next < queue.count, next < mostElements, CFAbsoluteTimeGetCurrent() - began < longestSearch {
             defer { next += 1 }
             guard let seen = look(queue[next]) else { continue }
             queue.append(contentsOf: seen.children)
-            if seen.role == "AXWebArea", !seen.children.isEmpty { hasPage = true }
+            if seen.role == "AXWebArea", !seen.children.isEmpty { found.hasPage = true }
             // The window itself has the name of its document
             guard next > 0, let frame = seen.frame else { continue }
             // A line of text or a control, not a paragraph's box or a whole list
-            if words.contains(seen.role), frame.height >= 6, frame.height <= 80 { texts.append(frame) }
-            if seen.names.contains(name) { matches.append(seen) } else { names.formUnion(seen.names.filter { $0.count <= 60 }) }
+            if words.contains(seen.role), frame.height >= 6, frame.height <= 80 { found.texts.append(frame) }
+            if seen.names.contains(name) { found.matches.append(seen) } else { found.names.formUnion(seen.names.filter { $0.count <= 60 }) }
         }
-        return (matches, names, texts, next, hasPage)
+        found.count = next
+        return found
     }
 
     /// Roles that show the user something to read or to press.
@@ -181,24 +186,16 @@ enum ScreenTargets {
         kAXStaticTextRole, kAXButtonRole, "AXLink", kAXTextFieldRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXPopUpButtonRole, kAXMenuButtonRole, "AXHeading",
     ]
 
-    /// Ask an app that draws with Chromium to tell what is on its page. Electron listens to the first attribute, Chrome to the
-    /// second, though it answers that it does not know it.
-    ///
-    /// @returns Whether it is worth a wait: false for every other app, and for one that was asked before.
-    @discardableResult
-    static func wake(_ pid: pid_t) -> Bool {
-        guard isChromium(pid), askedLock.withLock({ woken.insert(pid).inserted }) else { return false }
-        ask(pid)
-        return true
-    }
-
     /// When each app was asked last. Only touched under its lock: the stage and the snapshot ask on queues of their own.
     private static var asked: [pid_t: TimeInterval] = [:]
     private static var chromium: [pid_t: Bool] = [:]
     private static let askedLock = NSLock()
 
-    /// Ask such an app, also again: one that was still starting when it was asked forgets it. Not more often than every five
-    /// seconds: Chrome begins two seconds after it was asked last, and an ask in between starts them over.
+    /// Ask an app that draws with Chromium to tell what is on its page. Electron listens to the first attribute, Chrome to the
+    /// second, though it answers that it does not know it.
+    ///
+    /// Also again: one that was still starting when it was asked forgets it. Not more often than every five seconds: Chrome
+    /// begins two seconds after it was asked last, and an ask in between starts them over.
     static func ask(_ pid: pid_t) {
         let now = ProcessInfo.processInfo.systemUptime
         guard askedLock.withLock({
@@ -234,14 +231,16 @@ enum ScreenTargets {
             guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success else { return nil }
             return element.flatMap(look)
         }
+        /// The same with what its page says. A thing that holds others says nothing about what the user sees there.
+        func hit(in root: AXUIElement) -> PageLook<Seen?> {
+            let page = search(root, ""), seen = hit()
+            return PageLook(found: seen, isThere: seen.map { !holders.contains($0.role) } ?? false, hasPage: page.hasPage, count: page.count)
+        }
         var seen = hit()
         // A page that has not told yet what is in it: the element found now would be another one a moment later
-        if let role = seen?.role, holders.contains(role), let root = element(of: window), !search(root, "").hasPage, wake(window.pid) {
-            let began = CFAbsoluteTimeGetCurrent()
-            while seen.map({ holders.contains($0.role) }) != false, CFAbsoluteTimeGetCurrent() - began < longestWaking {
-                usleep(150_000)
-                seen = hit()
-            }
+        if let role = seen?.role, holders.contains(role), isChromium(window.pid), let root = element(of: window) {
+            var left = PageWaits.longest
+            seen = waits.look(at: window.number, left: &left, first: hit(in: root), ask: { ask(window.pid) }, again: { hit(in: root) }).found
         }
         guard let seen, let frame = seen.frame else {
             return ScreenTarget(window: window.number, title: window.title, pid: window.pid, element: nil, role: "", name: "",
