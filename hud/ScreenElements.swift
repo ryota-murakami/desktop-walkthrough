@@ -169,9 +169,9 @@ enum ScreenElements {
         let began = CFAbsoluteTimeGetCurrent()
         guard let (root, window) = mainWindow(pid) else { return nil }
         let stamp = stamp(root, window)
-        struct Way { let element: AXUIElement, shown: CGRect, scrolls: Bool, above: String?, group: Int? }
+        struct Way { let element: AXUIElement, shown: CGRect, scrolls: Bool, above: String?, group: Int?, isInField: Bool }
         // What a long list shows is read first: the rest of its rows waits in `later`
-        var queue = [Way(element: root, shown: window.frame, scrolls: false, above: nil, group: nil)], later: [Way] = [], next = 0
+        var queue = [Way(element: root, shown: window.frame, scrolls: false, above: nil, group: nil, isInField: false)], later: [Way] = [], next = 0
         var elements: [ListedElement] = [], behind: [AXUIElement] = [], outOfView = 0, isCut = false, isRoot = true, hasPage = false
         while true {
             if next >= queue.count {
@@ -184,6 +184,7 @@ enum ScreenElements {
             guard let seen = look(way.element) else { continue }
             if seen.axRole == "AXWebArea", !seen.children.isEmpty { hasPage = true }
             var name = way.above, shown = way.shown, scrolls = way.scrolls, group = way.group
+            let isInField = way.isInField || ScreenElementsRule.fields.contains(seen.role)
             if seen.axRole == kAXScrollAreaRole, let frame = seen.frame { (shown, scrolls) = (shown.intersection(frame), true) }
             if !isRoot, let frame = seen.frame {
                 let isEmpty = frame.width <= 0 && frame.height <= 0
@@ -192,7 +193,7 @@ enum ScreenElements {
                 if !isEmpty, view == nil { continue }
                 if view == .above || view == .below, outOfView >= ScreenElementsRule.mostOutOfView { isCut = true; continue }
                 // The text in a button says what the button says
-                if let view, let own = seen.name, own != way.above, !ScreenElementsRule.isHolder(seen.role, frame, window: window.frame) {
+                if let view, ScreenElementsRule.isListed(seen.role, inField: way.isInField), let own = seen.name, own != way.above, !ScreenElementsRule.isHolder(seen.role, frame, window: window.frame) {
                     name = own
                     elements.append(ListedElement(role: seen.role, name: own, frame: frame, view: view))
                     behind.append(seen.element)
@@ -206,16 +207,16 @@ enum ScreenElements {
             if [kAXOutlineRole, kAXTableRole, kAXListRole].contains(seen.axRole), children.count > 40 {
                 visible = (axValue(seen.element, kAXVisibleRowsAttribute) ?? axValue(seen.element, kAXVisibleChildrenAttribute)) as? [AXUIElement] ?? []
                 children = children.filter { child in !visible.contains { CFEqual($0, child) } }
-                queue += visible.map { Way(element: $0, shown: shown, scrolls: scrolls, above: name, group: group) }
-                later += children.prefix(200).map { Way(element: $0, shown: shown, scrolls: scrolls, above: name, group: group) }
+                queue += visible.map { Way(element: $0, shown: shown, scrolls: scrolls, above: name, group: group, isInField: isInField) }
+                later += children.prefix(200).map { Way(element: $0, shown: shown, scrolls: scrolls, above: name, group: group, isInField: isInField) }
             } else {
-                queue += children.map { Way(element: $0, shown: shown, scrolls: scrolls, above: name, group: group) }
+                queue += children.map { Way(element: $0, shown: shown, scrolls: scrolls, above: name, group: group, isInField: isInField) }
             }
         }
         let kept = ScreenElementsRule.kept(elements, pointer: pointer)
         let menus = menus(pid)
         return ElementList(window: window, app: bundle, stamp: stamp, elements: kept.indices.map { elements[$0] }, behind: kept.indices.map { behind[$0] },
-                           isCut: isCut || kept.isCut, isAsleep: !hasPage && !isCut && ScreenTargets.isChromium(pid), menus: menus.items, titles: menus.titles)
+                           isCut: isCut || kept.isCut, isAsleep: !hasPage && ScreenTargets.isChromium(pid), menus: menus.items, titles: menus.titles)
     }
 
     // MARK: menus
@@ -229,7 +230,7 @@ enum ScreenElements {
         let known = menusOf[pid], now = ProcessInfo.processInfo.systemUptime
         if let known, known.isWhole || now - known.at < 3 { return (known.items, known.titles) }
         menusOf = menusOf.filter { NSRunningApplication(processIdentifier: $0.key) != nil }
-        guard let bar = axValue(app(pid), kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return ([], []) }
+        guard let bar = axValue(app(pid), kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return (known?.items ?? [], known?.titles ?? []) }
         let asked = [kAXTitleAttribute, kAXMenuItemCmdCharAttribute, kAXMenuItemCmdModifiersAttribute, kAXMenuItemCmdGlyphAttribute, kAXChildrenAttribute]
         var found: [(item: ListedMenuItem, title: AXUIElement)] = []
         let began = CFAbsoluteTimeGetCurrent()
@@ -272,8 +273,8 @@ final class ScreenSnapshot {
     private(set) var newest: ElementList?
     private let queue = DispatchQueue(label: "screen.elements", qos: .userInitiated)
     private var isReading = false
-    /// Hear of the next list that is there.
-    private var waiting: [(ElementList?) -> Void] = []
+    /// Hear of the next list of an app that is there.
+    private var waiting: [(app: NSRunningApplication, then: (ElementList?) -> Void)] = []
 
     /// The acting check puts its own in place.
     var read: (NSRunningApplication, CGPoint) -> ElementList? = { ScreenElements.list(pid: $0.processIdentifier, bundle: $0.bundleIdentifier ?? "", pointer: $1) }
@@ -282,9 +283,10 @@ final class ScreenSnapshot {
 
     /// Read the window in front of an app, beside whatever goes on.
     ///
-    /// @param then - Told of the list on the main thread. While another read runs, of that one's.
+    /// @param then - Told of the list on the main thread. While this app is read already, of that read's list; while another one
+    ///   is, this app comes next.
     func refresh(_ app: NSRunningApplication, _ then: @escaping (ElementList?) -> Void = { _ in }) {
-        waiting.append(then)
+        waiting.append((app, then))
         guard !isReading else { return }
         isReading = true
         let read = read, pointer = pointer()
@@ -295,9 +297,11 @@ final class ScreenSnapshot {
             DispatchQueue.main.async {
                 self.isReading = false
                 if let list { self.newest = list }
-                let told = self.waiting
-                self.waiting = []
-                told.forEach { $0(list) }
+                let told = self.waiting.filter { $0.app.processIdentifier == app.processIdentifier }
+                self.waiting.removeAll { $0.app.processIdentifier == app.processIdentifier }
+                told.forEach { $0.then(list) }
+                // The user went to another app meanwhile
+                if !self.isReading, let next = self.waiting.last?.app { self.refresh(next) }
             }
         }
     }
@@ -333,7 +337,12 @@ final class ScreenSnapshot {
             DispatchQueue.main.async {
                 same = newest.flatMap { $0.window.pid == app.processIdentifier && $0.stamp.isSame(as: now) ? $0 : nil }
                 if let same, ProcessInfo.processInfo.systemUptime - same.at <= ScreenElementsRule.freshFor { return tell(same) }
-                self.refresh(app) { list in tell(list.flatMap { $0.stamp.isSame(as: now) ? $0 : nil } ?? same) }
+                func isRight(_ list: ElementList?) -> Bool { list?.stamp.isSame(as: now) == true }
+                self.refresh(app) { list in
+                    if isRight(list) { return tell(list) }
+                    // That read began over another window of the app
+                    self.refresh(app) { tell(isRight($0) ? $0 : same) }
+                }
             }
         }
     }

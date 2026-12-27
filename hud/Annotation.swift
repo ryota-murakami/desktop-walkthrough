@@ -63,8 +63,9 @@ struct AnnotationWorld {
     var at: (CGRect, CGPoint) -> ScreenTarget? = { ScreenTargets.at($0, point: $1) }
     /// Where a thing is, and the page it is on as far as that is in view.
     var look: (ScreenTarget) -> (result: AnnotationLookResult, page: CGRect?) = { ScreenTargets.look(at: $0) }
-    /// Brings a thing into view. Its second argument hears before the scroll where the thing will stand, when that is known.
-    var scroll: (ScreenTarget, @escaping (CGRect) -> Void) -> CGRect? = { ScreenTargets.scrollIntoView($0, planned: $1) }
+    /// Brings a thing into view. Its second argument is asked before each step whether it may go on. The third hears before the
+    /// scroll where the thing will stand, when that is known.
+    var scroll: (ScreenTarget, @escaping () -> Bool, @escaping (CGRect) -> Void) -> CGRect? = { ScreenTargets.scrollIntoView($0, while: $1, planned: $2) }
     /// What a ref of the list stands for that went with the question (`@e10`, `@m4`).
     /// Asked for on the main thread with the question's id; the look itself runs off it.
     var list: (_ question: String) -> (String) -> ElementList.Found = { _ in { _ in .unknown } }
@@ -382,7 +383,7 @@ final class AnnotationStage {
         let player = players.first { $0.source == .answer && $0.receipt.id == id && !$0.isEnded }
         if let player, player.attempt == attempt || player.out.isEmpty {
             // What was looked up or looked at for the attempt before comes to nothing (`find`, `begin`)
-            if player.attempt != attempt { (player.lookups, player.next, player.isLooking, player.needsScroll) = ([:], 0, false, false) }
+            if player.attempt != attempt { (player.lookups, player.next, player.isLooking, player.needsScroll, player.goneParts) = ([:], 0, false, false, []) }
             player.attempt = attempt
             player.shot = shot ?? player.shot
             player.script = script
@@ -754,11 +755,17 @@ final class AnnotationStage {
             let isAnswer = player.source == .answer, mayScroll = scrolls && (isAnswer ? !isDemonstrating() : isApproved(player.demonstration)), world = world
             work.async {
                 var result = world.look(thing).result
-                if scrolls, isAnswer, !mayScroll, result == .outOfView, let edge = world.edge(thing) {
+                // Stop, another question or a Demonstration may have come while the app answered, or comes while its page moves
+                let may: () -> Bool = { DispatchQueue.main.sync { [weak self, weak player] in
+                    guard let self, let player, !player.isEnded, player.attempt == attempt else { return false }
+                    return isAnswer ? !self.isDemonstrating() : self.isApproved(player.demonstration)
+                } }
+                let mayStill = mayScroll && result == .outOfView && may()
+                if scrolls, isAnswer, !mayStill, result == .outOfView, let edge = world.edge(thing) {
                     DispatchQueue.main.async { take(.place(edge, at: CGPoint(x: edge.midX, y: edge.midY)), .at(edge)) }
                     return
                 }
-                if result == .outOfView, mayScroll, let place = world.scroll(thing, { place in DispatchQueue.main.async { setOff(place) } }) { result = .at(place) }
+                if mayStill, let place = world.scroll(thing, may, { place in DispatchQueue.main.async { setOff(place) } }) { result = .at(place) }
                 DispatchQueue.main.async { take(hold, result) }
             }
         case .page(let page, let block):

@@ -6653,6 +6653,13 @@ function userAsks(dw) {
 	return isFile(path.join(dw.paths.home, "side-typing")) && hudAlive(dw);
 }
 /**
+* Whether the Bridge held this command back while the user wrote a question, before `dw` began (`tool.call` in
+* hooks/register.ts). The question is over by now: nothing else tells of it. The mark is there as long as that call runs.
+*/
+function wasHeldForQuestion(dw) {
+	return isFile(path.join(dw.paths.bridge, "held-for-question")) && hudAlive(dw);
+}
+/**
 * Waits while the user writes a Side question (issue 320). It ends no demonstration: the HUD keeps that alive meanwhile.
 *
 * Called by `gate` before a command, and by `withInput` before each act.
@@ -6677,8 +6684,8 @@ async function waitForQuestion(dw) {
 * app runs in here, one act at a time; a test fails on one that does not.
 *
 * @param act - One act: one call of a program.
-* @param look - What the act relies on, looked at again when the user asked something meanwhile: the focus, a place, a name.
-*   It ends the command when that is no longer so.
+* @param look - What the act relies on, looked at again when it had to wait: the focus, a place, a name. It ends the command
+*   when that is no longer so.
 */
 async function withInput(dw, act, look = () => Promise.resolve()) {
 	if (dw.call.hasInput) return act();
@@ -6700,7 +6707,10 @@ async function withInput(dw, act, look = () => Promise.resolve()) {
 		try {
 			if (userAsks(dw)) continue;
 			yieldToUser(dw);
-			if (hasWaited) await look();
+			if (hasWaited) {
+				await look();
+				yieldToUser(dw);
+			}
 			dw.call.hasInput = true;
 			return await act();
 		} finally {
@@ -12848,20 +12858,11 @@ var OF_A_WALKTHROUGH = [
 	"bridge/side-questions.jsonl",
 	"bridge/side-answer.json",
 	"bridge/side-answer.json.part",
-	"bridge/side-window-draft-0.jpg",
-	"bridge/side-window-draft-1.jpg",
-	"bridge/side-window-draft-2.jpg",
-	"bridge/side-window-asked-0.jpg",
-	"bridge/side-window-now-0.jpg",
-	"bridge/side-window-asked-1.jpg",
-	"bridge/side-window-now-1.jpg",
-	"bridge/side-window-asked-2.jpg",
-	"bridge/side-window-now-2.jpg",
-	"bridge/side-window-asked-3.jpg",
-	"bridge/side-window-now-3.jpg",
+	"bridge/side-window-*",
 	"bridge/side-spoken.json",
 	"bridge/side-spoken.json.part",
 	"side-typing",
+	"bridge/held-for-question",
 	"ask.json",
 	"ask-waiter",
 	"ask-answer.*",
@@ -15528,23 +15529,41 @@ var READS = /* @__PURE__ */ new Set([
 var isHeaded = (word) => word === "--headed" || word.startsWith("--headed=");
 var namesModifiers = (word) => word === "--modifiers" || word.startsWith("--modifiers=");
 /**
+* Whether an action says itself where it goes: a window, or an element of a snapshot. An app alone does not say it: its key goes to
+* whichever window of the app has the focus.
+*/
+var namesTarget = (args) => args[commandAt(args)] !== "batch" && args.some((word) => /^--window-id(?:=|$)|^@(?:[a-z0-9]+:)?e\d+$/.test(word));
+/**
 * `dw ad <agent-desktop args>`: agent-desktop in the session of the walkthrough, after the gate. Gives its status.
 *
 * A key sent this way is shown like one of dw press, and the modifiers that an action names are released after it.
 */
 async function ad(dw, args) {
+	const isAct = args[commandAt(args)] !== "wait" && !onlyReads(args);
+	const wasAsking = userAsks(dw) || wasHeldForQuestion(dw);
+	/**
+	* After a question the user may be in another app, window or field, and after the act of another `dw` the focus too: a key that
+	* names no place would land there.
+	*/
+	const knowsItsPlace = () => {
+		if (namesTarget(args)) return Promise.resolve();
+		throw new Exit(75, "✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again");
+	};
 	await gate(dw);
 	if (!await ensureHud(dw)) return 3;
 	markAction(dw);
 	yieldToUser(dw);
+	if (isAct && wasAsking) await knowsItsPlace();
 	const [name, combo = ""] = args;
-	if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
-	const run = () => desktop(dw, args, {
-		stdin: "inherit",
-		stdout: "inherit",
-		finishes: true
-	});
-	const { status } = args[commandAt(args)] !== "wait" && !onlyReads(args) ? await withInput(dw, run) : await run();
+	const run = () => {
+		if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
+		return desktop(dw, args, {
+			stdin: "inherit",
+			stdout: "inherit",
+			finishes: true
+		});
+	};
+	const { status } = isAct ? await withInput(dw, run, knowsItsPlace) : await run();
 	if (name === "batch" || args.some(namesModifiers)) await releaseModifiers(dw);
 	return status;
 }

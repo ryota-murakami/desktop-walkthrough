@@ -1,4 +1,4 @@
-// Places on the screen as targets of a Side answer (W452 to W460, issue 321): the real field, stage and snapshot of the HUD, a
+// Places on the screen as targets of a Side answer (W452 to W463, W466 and W467, issue 321): the real field, stage and snapshot of the HUD, a
 // clock of the check, and a window that the check makes up. Real windows are read in the VM (scripts/hud-acting-check --phase places).
 import AppKit
 @testable import StatusHUD
@@ -67,7 +67,7 @@ extension ActingCheck {
         stage.world.at = { _, _ in nil }
         let area = stage.area(), edge = CGRect(x: area.maxX - 300, y: area.maxY - 60, width: 24, height: 24)
         stage.world.edge = { _ in edge }
-        stage.world.scroll = { target, _ in lock.withLock { scrolls.append(target.name); looks[target.name] = .at(button); return button } }
+        stage.world.scroll = { target, _, _ in lock.withLock { scrolls.append(target.name); looks[target.name] = .at(button); return button } }
         stage.world.list = { _ in { ref in
             switch ref {
             case "e1": .element(target("in view"))
@@ -119,12 +119,11 @@ extension ActingCheck {
         //   pointer goes to the element it names; fails_when=the question goes without the list, or the ref leads nowhere
         //   seam=a made-up window; no_claim=a real app's elements (the check of places in the VM)
         report.test("W452", "a question carries what the window in front shows, and its answer points at an element of it") { expect in
-            let line = ask("実行はどこ？"), screen = line["elements"] as? String ?? "", warm = lines("prepare").last?["elements"] as? String
+            let line = ask("実行はどこ？"), screen = line["elements"] as? String ?? ""
             bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e1\nここで実行します")
             pass(1)
             let point = arrow?.point ?? .zero
             expect.isTrue(screen.contains("@e2 button \"b2\" 60,100,24,20") && screen.contains("@m1 \"View ▸ Panel\" ⌘J"), found: screen, expected: "the element and the menu item")
-            expect.equal(warm ?? "none", screen, "what the Bridge had before the question")
             expect.isTrue(line["window"] == nil, found: "\(line["window"] ?? "")", expected: "no picture for a window with 20 elements")
             expect.equal(words, ["ここで実行します"], "the words")
             expect.isTrue(button.insetBy(dx: -4, dy: -4).contains(point), found: "\(point)", expected: "in \(button)")
@@ -209,6 +208,106 @@ extension ActingCheck {
             spin(0.8)
         }
 
+        // Value: protects=a page that the agent acts on does not move under its next click; fails_when=a scroll that was allowed as the
+        //   question came is made though a Demonstration has begun while the app answered; seam=an app that takes its time
+        report.test("W462", "a scroll that was asked for before a Demonstration is not made during one") { expect in
+            lock.withLock { looks["below"] = .outOfView; scrolls = [] }
+            let look = stage.world.look, hangs = DispatchSemaphore(value: 0)
+            var calls = 0
+            stage.world.look = { target in
+                // The second look is the one right before the scroll
+                if lock.withLock({ calls += 1; return calls }) == 2 { hangs.wait() }
+                return look(target)
+            }
+            let line = ask("保存はどこだっけ？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e2\nここで保存します")
+            reach(within: 4) { pass(0.05); return lock.withLock { calls } >= 2 }
+            Session.busy(true, turnId: "late")
+            Session.act(turnId: "late")
+            hud.refresh()
+            hangs.signal()
+            reach(within: 4) { pass(0.05); return self.words.first == "ここで保存します" }
+            expect.equal(lock.withLock { scrolls }, [], "scrolled")
+            expect.equal(words, ["ここで保存します"], "the words")
+            expect.isTrue(edge.insetBy(dx: -4, dy: -4).contains(arrow?.point ?? .zero), found: "\(arrow?.point ?? .zero)", expected: "the pointer at the lower edge")
+            stage.world.look = look
+            Session.endAct()
+            Session.busy(false)
+            hud.refresh()
+            empty()
+        }
+
+        // Value: protects=after Stop the HUD moves no page; fails_when=the look right before the scroll asks for a Demonstration alone, and
+        //   an answer that was stopped still scrolls; seam=an app that takes its time
+        report.test("W463", "a scroll that was asked for before Stop is not made after it") { expect in
+            lock.withLock { looks["below"] = .outOfView; scrolls = [] }
+            let look = stage.world.look, hangs = DispatchSemaphore(value: 0)
+            var calls = 0
+            stage.world.look = { target in
+                if lock.withLock({ calls += 1; return calls }) == 2 { hangs.wait() }
+                return look(target)
+            }
+            let line = ask("保存するのはどこ？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e2\nここで保存します")
+            reach(within: 4) { pass(0.05); return lock.withLock { calls } >= 2 }
+            stage.clear(also: true)
+            hangs.signal()
+            pass(1)
+            spin(0.3)
+            expect.equal(lock.withLock { calls } >= 2, true, "the app was asked again right before the scroll")
+            expect.equal(lock.withLock { scrolls }, [], "scrolled")
+            expect.equal(words, [], "the words")
+            stage.world.look = look
+            empty()
+        }
+
+        // Value: protects=a page stands still from the moment of Stop; fails_when=a scroll of 14 steps asks once before the first one, and
+        //   goes on to its end; seam=a scroll of the check's own; no_claim=that the real one asks before each step (by reading)
+        report.test("W467", "a scroll that is under way hears of Stop") { expect in
+            lock.withLock { looks["below"] = .outOfView }
+            let scroll = stage.world.scroll, hangs = DispatchSemaphore(value: 0)
+            var heard: [Bool] = []
+            stage.world.scroll = { _, mayGoOn, _ in
+                let first = mayGoOn()
+                lock.withLock { heard.append(first) }
+                hangs.wait()
+                let second = mayGoOn()
+                lock.withLock { heard.append(second) }
+                return nil
+            }
+            let line = ask("どこで保存する？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e2\nここで保存します")
+            reach(within: 4) { pass(0.05); return lock.withLock { heard.count } == 1 }
+            stage.clear(also: true)
+            hangs.signal()
+            reach(within: 4) { pass(0.05); return lock.withLock { heard.count } == 2 }
+            expect.equal(lock.withLock { heard }, [true, false], "whether it may go on, before Stop and after it")
+            expect.equal(words, [], "the words")
+            stage.world.scroll = scroll
+            empty()
+        }
+
+        // Value: protects=a user who goes to another app and asks at once gets that app's list; fails_when=the read of the app before
+        //   is taken for the new one's, and the new one is never read; seam=a read that takes its time
+        report.test("W461", "an app that comes to the front while another one is read is read next") { expect in
+            let snapshot = ScreenSnapshot(), hangs = DispatchSemaphore(value: 0)
+            guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return expect.isTrue(false, found: "no Finder", expected: "the Finder") }
+            let me = NSRunningApplication.current
+            snapshot.read = { app, _ in
+                if app.processIdentifier == me.processIdentifier { hangs.wait() }
+                let window = ScreenTargets.Window(number: Int(app.processIdentifier), pid: app.processIdentifier, frame: .zero, title: "")
+                return ElementList(window: window, app: "", stamp: WindowStamp(), elements: [], behind: [], isCut: false)
+            }
+            var told: [String: pid_t] = [:]
+            snapshot.refresh(me) { told["first"] = $0?.window.pid }
+            snapshot.refresh(finder) { told["second"] = $0?.window.pid }
+            hangs.signal()
+            reach(within: 5) { told.count == 2 }
+            expect.equal(told["first"] ?? 0, me.processIdentifier, "the list of the first app")
+            expect.equal(told["second"] ?? 0, finder.processIdentifier, "the list of the second one")
+            expect.equal(snapshot.newest?.window.pid ?? 0, finder.processIdentifier, "the newest list")
+        }
+
         // Value: protects=a question over a terminal has a picture ready; fails_when=nobody tells the Bridge which window, or pictures
         //   go on after the field has closed; seam=the lines for the Bridge; no_claim=the pictures (hooks/side.test.ts)
         report.test("W457", "over a window with few elements the Bridge is told to take pictures until the question goes out") { expect in
@@ -226,6 +325,21 @@ extension ActingCheck {
             elements = before.0
             empty()
             spin(0.8)
+        }
+
+        // Value: protects=while the microphone hears a talk no picture of the user's screen is taken; fails_when=speech over a terminal
+        //   counts as a question that is being written, and the Bridge is told to take the window; seam=a made-up window
+        //   no_claim=the question itself (hooks/side.test.ts)
+        report.test("W466", "speech over a window with few elements has its list read and no picture taken") { expect in
+            let before = (elements, lines("prepare").count, reads)
+            elements = Array(elements.prefix(3))
+            hud.beginSpoken()
+            expect.equal(reach(within: 4) { reads > before.2 + 1 }, true, "the list is read, and again")
+            expect.equal(lines("prepare").count, before.1, "lines that ask for a picture")
+            now += 11
+            spin(1.2)
+            elements = before.0
+            empty()
         }
 
         // Value: protects=in a terminal the pointer goes to the line that is meant, or nowhere; fails_when=it goes to where the line was

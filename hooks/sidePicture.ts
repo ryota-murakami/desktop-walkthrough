@@ -52,15 +52,20 @@ const P = {
   isNeeded: () => false,
 }
 
+/** The signs that programs turn in a terminal's title while they work: Braille dots, stars, a dot, a circle, a line. */
+const TURNING_SIGN = /^[\u2800-\u28FF\u2722-\u274B·∙*◐-◓|/\\-]\s+/u
+/** A title without the sign that turns before it. `.env` keeps its dot, and `🔒 Notes` its lock. */
+const plain = (title: string): string => title.replace(TURNING_SIGN, '')
+
 const isSameWindow = (one: SideWindow, other: SideWindow): boolean =>
-  one.number === other.number && one.title === other.title && one.frame.join() === other.frame.join()
+  one.number === other.number && plain(one.title) === plain(other.title) && one.frame.join() === other.frame.join()
 
 const files = (bridge: string, place: number) => ({
   file: `${bridge}/side-window-asked-${place}.jpg`,
   now: `${bridge}/side-window-now-${place}.jpg`,
 })
-/** Pictures for a question that is being written take turns: the newest one is copied while the next is taken already. */
-const DRAFTS = 3
+/** Pictures take turns: the next is taken while the newest is still read, and spoken questions take theirs beside a written one. */
+const DRAFTS = 8
 const draftFile = (bridge: string, turn: number): string => `${bridge}/side-window-draft-${turn}.jpg`
 
 /** Reads a window out of a line of the HUD; undefined when it says none. */
@@ -108,9 +113,13 @@ export async function preparePictures($: EngineInterface, bridge: string, id: st
   if (P.isPreparing) return
   P.isPreparing = true
   const began = Date.now()
-  while (P.draft && Date.now() - began < LONGEST_DRAFT_MS) {
-    await takeDraft($, bridge, P.draft.window)
-    await $.clock.sleep(AGAIN_AFTER_MS)
+  try {
+    while (P.draft && Date.now() - began < LONGEST_DRAFT_MS) {
+      await takeDraft($, bridge, P.draft.window)
+      await $.clock.sleep(AGAIN_AFTER_MS)
+    }
+  } catch {
+    // The plugin is unloaded: its clock has stopped
   }
   P.isPreparing = false
   P.draft = undefined
@@ -122,27 +131,39 @@ export function endPictures(): void {
 }
 
 /**
- * The picture for a question that goes out now; undefined when there is none in time.
- *
- * It gets a file of the question's own: pictures for the next question are taken while this one is still answered.
+ * The window of a spoken question at this moment. Nobody else gets this picture: it may be of words that were no question, and
+ * a written one takes its own.
  */
-export async function pictureFor($: EngineInterface, bridge: string, id: string, window: SideWindow): Promise<SidePicture | undefined> {
+export async function pictureNow($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
+  return take($, bridge, window, draftFile(bridge, (P.turn = (P.turn + 1) % DRAFTS)))
+}
+
+/** A window for a written question about it; undefined when there is no picture in time. */
+export async function pictureOf($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
   const isRight = (picture: SidePicture | undefined): picture is SidePicture =>
     picture !== undefined && isSameWindow(picture.window, window) && Date.now() - picture.at <= FRESH_MS
   const late = $.clock.sleep(LONGEST_WAIT_MS).then(() => undefined)
   // One under way may be of the window before
   if (P.taking) await Promise.race([P.taking, late])
   const picture = isRight(P.newest) ? P.newest : await Promise.race([takeDraft($, bridge, window), late])
-  if (!isRight(picture)) return undefined
+  return isRight(picture) ? picture : undefined
+}
+
+/**
+ * Gives the picture that goes out with a question a file of its own, for the HUD to compare with: pictures for the next question
+ * are taken while this one is still answered. Undefined when it cannot be written.
+ */
+export async function keepPicture($: EngineInterface, bridge: string, id: string, picture: SidePicture): Promise<SidePicture | undefined> {
   const place = (P.count = (P.count + 1) % QUESTIONS)
   const { file } = files(bridge, place)
   try {
-    const { exitCode } = await $.process.run(['/bin/sh', '-c', 'umask 077; /bin/cp "$1" "$2"', 'sh', picture.file, file], { timeoutMs: 1_000 })
+    // From the bytes that the copy sees: the file they were read from may hold the next picture by now
+    const { exitCode } = await $.process.run(['/bin/sh', '-c', 'umask 077; /usr/bin/base64 -D -o "$1"', 'sh', file], { stdin: picture.data, timeoutMs: 1_000 })
     if (exitCode !== 0) return undefined
   } catch {
     return undefined
   }
-  P.asked = [...P.asked.slice(1 - QUESTIONS), { id, window, place }]
+  P.asked = [...P.asked.slice(1 - QUESTIONS), { id, window: picture.window, place }]
   P.uses += 1
   return { ...picture, file }
 }

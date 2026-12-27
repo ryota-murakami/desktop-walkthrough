@@ -11,10 +11,9 @@ import {
   sideRows,
   stepOfAgent,
   stopSide,
-  warmSide,
 } from './side'
 import { endPictures, lookAgain, preparePictures, type SideWindow } from './sidePicture'
-import { mainWork, lookupPrompt, readSide, sideMayUse, sidePrompt, warmWords } from './sidePrompt'
+import { mainWork, lookupPrompt, readSide, sideMayUse, sidePrompt } from './sidePrompt'
 
 const HOME = '/virtual/dw-home'
 const BRIDGE = `${HOME}/bridge`
@@ -306,7 +305,7 @@ function engine() {
     process: {
       run: async (argv: string[]) => {
         // A copy of a picture that was taken already
-        if (argv.some((word) => word.includes('/bin/cp'))) return { exitCode: 0, stdout: '', stderr: '' }
+        if (argv.some((word) => word.includes('base64 -D'))) return { exitCode: 0, stdout: '', stderr: '' }
         taken.push(argv.at(-2) ?? '')
         pictureFiles.push(argv.at(-1) ?? '')
         return { stderr: '', ...(await (pictures.shift() ?? { exitCode: 1, stdout: '' })) }
@@ -325,9 +324,10 @@ function engine() {
     },
     model: {
       stream: (request: { prompt: unknown }) => {
-        requests.push(request)
         const reply = replies.shift() ?? { pieces: [], result: { isAnswered: false, reason: 'empty-reply' } }
         const pieces = async function* () {
+          // As the engine does it: nothing goes out before the first piece is asked for
+          requests.push(request)
           for (const text of reply.pieces) {
             await rest()
             yield { text: await text }
@@ -416,6 +416,23 @@ async function copyWrites($: never, index: number, pieces: string[], agentId = '
   for await (const _ of stepOfAgent($, { turnId: 't9', index, agentId, effort: 'max' } as never, next as never)) void _
   return effort
 }
+
+// Value: protects=a copy that outlived a reload of the plugin changes nothing while the engine cannot say whose agents run
+//   fails_when=what the answer's file says of a lookup is not taken up, and its Write passes; seam=a list that fails, before any
+//   test here has started a copy
+test('while a copy from before a reload may still run, an agent that nobody can name does not write', async () => {
+  const e = engine()
+  ;(e.$ as { agent: { list: () => Promise<unknown> } }).agent.list = () => Promise.reject(new Error('busy'))
+  const write = () => copyMayCall(e.$, 'who', 'Write', { file_path: '/a/x', content: '' })
+  heardBefore(undefined)
+  const before = await write()
+  // It had begun to write its answer
+  heardBefore(JSON.stringify({ v: 1, id: 'cut', attempt: 2, rev: 3, state: 'writing', text: '見つけた' }))
+  const after = await write()
+  heardBefore(undefined)
+  expect(before).toBeUndefined()
+  expect(after).toEqual({ deny: 'it is not known yet who asks: try again in a moment' })
+})
 
 // Value: protects=the words come while the model writes them, and a mark never shows; fails_when=the file is written once at
 //   the end, a piece is written twice over, or half a mark is in it; seam=a stand-in for the engine
@@ -637,7 +654,7 @@ test('pictures go once no question needs them, also when none was asked', async 
   for (let turn = 0; turn < 4; turn++) await e.pass(21_000)
   // Assert
   expect(during).toBe(0)
-  expect(e.removed.filter((file) => /-draft-\d\.jpg$/.test(file))).toHaveLength(3)
+  expect(e.removed.filter((file) => /-draft-\d\.jpg$/.test(file))).toHaveLength(8)
   expect(e.removed.filter((file) => /-(?:asked|now)-\d\.jpg$/.test(file))).toHaveLength(8)
 })
 
@@ -663,20 +680,234 @@ test('the picture of a question is not written over by pictures for the next one
   await endOf(e)
 })
 
-// Value: protects=the first word comes as soon over a window with 400 elements as over none; fails_when=the list is not in the prompt
-//   cache when the question goes out, or a request goes out for a list that is there already
-//   seam=the request as the engine gets it; no_claim=the time it saves (scripts/side-live-check --places)
-test('the list of a window is put into the prompt cache once, before the question about it', async () => {
+// Value: protects=a reload of the plugin takes no picture of the screen; fails_when=the windows of questions that were written since
+//   the walkthrough began are taken again; seam=the file as the plugin left it
+test('windows from before a reload are not taken again', async ($, on) => {
+  const taken: string[] = []
+  on('process.run', (_: unknown, e: any) => {
+    taken.push(e.argv.at(-2))
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const end = (id: string) => `${JSON.stringify({ at: Date.now(), id, kind: 'end' })}\n`
+  const line = (id: string, at: number) => `${JSON.stringify({ at, id, kind: 'prepare', window: { number: { old: 7, new: 8 }[id] ?? 9, title: 'zsh', frame: [0, 0, 800, 600] } })}\n`
+  const w = await walkthrough($, on, (write) => write(QUESTIONS, line('old', Date.now() - 60_000) + line('closed', Date.now()) + end('closed')))
+  await w.clock.advance(300)
+  expect(taken).toEqual([])
+  w.write(QUESTIONS, `${w.files.get(QUESTIONS)?.text}${line('new', Date.now())}`)
+  await w.clock.advance(300)
+  expect(new Set(taken)).toEqual(new Set(['8']))
+})
+
+// Value: protects=the user's screen: a picture goes out only when a copy says that the question needs it, and it is of what the user
+//   asked about; fails_when=it goes with the first request, before anybody knows that it is a question; or it is taken seconds
+//   later, of a tab that the user has gone to since; seam=a stand-in for the engine; no_claim=that a model asks for it when it should
+test('a spoken question sends the window as it was asked, and only once it was let go and its copy asked to see it', async () => {
+  // Arrange
   const e = engine()
-  e.replies.push({ pieces: ['.'], result: { isAnswered: true, text: '.' } }, { pieces: ['答え'], result: { isAnswered: true, text: '' } })
-  await warmSide(e.$, '@e1 button "Run" 1,2,3,4')
-  await warmSide(e.$, '@e1 button "Run" 1,2,3,4')
-  await askSide(e.$, { at: 1, id: 'warm', question: '実行は？', screen: 'On screen', elements: '@e1 button "Run" 1,2,3,4' }, e.place)
-  const [warm, asked] = e.requests.map(({ prompt }) => (prompt as { text: string; cache?: true }[])[0])
+  e.waitForReal()
+  e.pictures.push(shown('AAAA'), shown('BBBB'))
+  e.replies.push(
+    { pieces: ['>see\n'], result: { isAnswered: true, text: '' } },
+    { pieces: ['@x400,310\nこの行です'], result: { isAnswered: true, text: '' } },
+  )
+  const ask = (id: string, question: string) => askSide(e.$, { at: 1, id, question, screen: 'On screen', isSpoken: true, window: { ...TERMINAL, number: 47 } }, e.place)
+  // Act
+  void ask('said', 'このエラーの行どこ')
+  for (let turn = 0; turn < 4; turn++) await rest()
+  const before = [e.requests.length, e.taken.length]
+  await e.pass(2_000)
+  commitSide(e.$, 'said')
+  for (let turn = 0; turn < 8; turn++) await rest()
+  // Assert
+  expect(before).toEqual([1, 1])
+  expect(String(e.requests[0]?.prompt)).toContain('>see')
+  expect(JSON.stringify(e.requests[0]?.prompt)).not.toContain('AAAA')
+  expect(JSON.stringify(e.requests[1]?.prompt)).toContain('AAAA')
+  expect(JSON.stringify(e.requests[1]?.prompt)).not.toContain('>see')
+  expect(e.answers.at(-1)).toMatchObject({ id: 'said', attempt: 2, state: 'done', text: '@x400,310\nこの行です' })
+  await endOf(e)
+})
+
+// Value: protects=a picture that was taken for words in the room goes to nobody; fails_when=a written question about the same window
+//   takes it from there within a second; seam=a stand-in for the engine
+test('a written question does not get the picture of a spoken one', async () => {
+  const e = engine()
+  e.waitForReal()
+  const window = { ...TERMINAL, number: 53 }
+  e.pictures.push(shown('AAAA'), shown('BBBB'))
+  e.replies.push({ pieces: ['>none\n'], result: { isAnswered: true, text: '' } }, { pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  void askSide(e.$, { at: 1, id: 'aside-2', question: 'お昼どうする', screen: 'On screen', isSpoken: true, window }, e.place)
+  for (let turn = 0; turn < 4; turn++) await rest()
+  await e.ask('この行は？', window)
+  expect(JSON.stringify(e.requests[1]?.prompt)).toContain('BBBB')
+  await endOf(e)
+})
+
+// Value: protects=the answer that the user reads: words to somebody else in the room do not take it away; fails_when=a copy that
+//   needs the picture to know that they were no question has taken its place by then, or an empty answer is kept and told
+test('words that turn out to be no question once the window was seen leave the answer before them alone', async () => {
+  // Arrange: a written question is still answered
+  const e = engine()
+  e.waitForReal()
+  let finish: (text: string) => void = () => undefined
+  e.pictures.push(shown('AAAA'))
+  e.replies.push(
+    { pieces: ['一つ目の', new Promise<string>((resolve) => (finish = resolve))], result: { isAnswered: true, text: '' } },
+    { pieces: ['>see\n'], result: { isAnswered: true, text: '' } },
+    { pieces: ['>none\n'], result: { isAnswered: true, text: '' } },
+  )
+  void e.ask('一つ目の質問')
+  await rest()
+  // Act
+  void askSide(e.$, { at: 1, id: 'aside', question: 'これ変じゃない', screen: 'On screen', isSpoken: true, window: { ...TERMINAL, number: 48 } }, e.place)
+  for (let turn = 0; turn < 4; turn++) await rest()
+  commitSide(e.$, 'aside')
+  for (let turn = 0; turn < 8; turn++) await rest()
+  finish('答え')
+  for (let turn = 0; turn < 4; turn++) await rest()
+  // Assert
+  expect(e.requests).toHaveLength(3)
+  expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '一つ目の答え' })
+  expect(sideRows().some(({ id }) => id === 'aside')).toBe(false)
+  expect(e.appended).toHaveLength(1)
+  await endOf(e)
+})
+
+// Value: protects=a spoken question has an end also without Screen Recording; fails_when=its second request may ask for the window
+//   again, or a second `>see` starts a third one; seam=a program that takes no picture; no_claim=what a model does then
+test('a spoken question whose window gives no picture ends after its second request', async () => {
+  // Arrange
+  const e = engine()
+  e.waitForReal()
+  e.replies.push(
+    { pieces: ['>see\n'], result: { isAnswered: true, text: '' } },
+    { pieces: ['>see\n'], result: { isAnswered: true, text: '' } },
+    { pieces: ['もう一度'], result: { isAnswered: true, text: '' } },
+  )
+  // Act
+  void askSide(e.$, { at: 1, id: 'dark', question: 'このエラーの行どこ', screen: 'On screen', isSpoken: true, window: { ...TERMINAL, number: 50 } }, e.place)
+  for (let turn = 0; turn < 4; turn++) await rest()
+  commitSide(e.$, 'dark')
+  for (let turn = 0; turn < 8; turn++) await rest()
+  // Assert
   expect(e.requests).toHaveLength(2)
-  expect(warm).toMatchObject({ cache: true })
-  expect(asked).toEqual(warm)
-  expect(e.answers.every(({ id }) => id === 'warm')).toBe(true)
+  expect(JSON.stringify(e.requests[1]?.prompt)).not.toContain('>see')
+  expect(e.answers.at(-1)).toMatchObject({ id: 'dark', attempt: 2, state: 'failed' })
+  expect(e.appended).toEqual([])
+  await endOf(e)
+})
+
+// Value: protects=the user is told when a copy wrote no words, and the main conversation hears of no answer; fails_when=a ref alone
+//   counts as an answer: a dot goes and nothing comes, and the row says that the user got one; seam=a stand-in for the engine
+test('an answer without words has failed', async () => {
+  const e = engine()
+  e.replies.push({ pieces: ['@e1\n'], result: { isAnswered: true, text: '' } })
+  await e.ask('実行はどこ？')
+  expect(e.answers.at(-1)).toMatchObject({ state: 'failed', status: null })
+  expect(e.appended).toEqual([])
+  stopSide()
+})
+
+// Value: protects=over a terminal in which a program works the picture is ready as the question goes out, and one of another tab
+//   never goes; fails_when=the title is compared with the sign that turns in it, or not at all; seam=the engine's stand-in
+test('a picture is of the same window though the sign in its title has turned, and not when the title is another one', async () => {
+  // Arrange
+  const e = engine()
+  e.waitForReal()
+  const tab = (title: string): SideWindow => ({ ...TERMINAL, number: 51, title })
+  e.pictures.push(shown('AAAA'))
+  e.replies.push(...['一つ目', '二つ目', '三つ目'].map((text) => ({ pieces: [text], result: { isAnswered: true, text: '' } })))
+  void preparePictures(e.$, '/b', 'draft', tab('✳ build'))
+  await rest()
+  endPictures()
+  // Act
+  await e.ask('進んでる？', tab('⠂ build'))
+  const taken = e.taken.length
+  await e.ask('これは？', tab('⠂ test'))
+  await e.ask('この鍵は？', tab('🔒 build'))
+  // Assert
+  expect(taken).toBe(1)
+  expect(JSON.stringify(e.requests[0]?.prompt)).toContain('AAAA')
+  expect(e.taken).toHaveLength(3)
+  expect(JSON.stringify(e.requests.slice(1).map(({ prompt }) => prompt))).not.toContain('AAAA')
+  await endOf(e)
+})
+
+// Value: protects=a question that is asked anew after a reload of the plugin shows nothing that it is not about; fails_when=the window
+//   is taken as it is then, seconds after the question; seam=a line that is five seconds old
+test('a question from before a reload is answered without a picture of what the window shows now', async ($, on) => {
+  const taken: string[] = []
+  on('process.run', (_: unknown, e: any) => {
+    if (e.argv.some((word: string) => word.includes('screencapture'))) taken.push(e.argv.at(-1))
+    return { value: { ...shown('AAAA'), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const w = await walkthrough($, on)
+  await w.ask('late', 'このエラーの行どこ？', { at: Date.now() - 5_000, window: { ...TERMINAL, number: 54 } })
+  expect(w.last()).toMatchObject({ id: 'late', state: 'done' })
+  expect(taken).toEqual([])
+})
+
+// Value: protects=the second place in a terminal's answer is compared with a picture of that moment; fails_when=the HUD's line
+//   `look` no longer reaches the Bridge, and each further place loses its pointer; seam=the lines of the HUD and a stand-in for
+//   the program that takes pictures; no_claim=the comparing (W458, W459)
+test('a look line takes the window of the question once more', async ($, on) => {
+  const taken: string[] = []
+  on('process.run', (_: unknown, e: any) => {
+    if (e.argv.some((word: string) => word.includes('screencapture'))) taken.push(e.argv.at(-1))
+    return { value: { ...shown('AAAA'), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const w = await walkthrough($, on)
+  w.model.reply = async () => ({ text: '@x400,310\nこの行です' })
+  await w.ask('q', 'このエラーの行どこ？', { window: { ...TERMINAL, number: 52 } })
+  const before = taken.length
+  w.write(QUESTIONS, `${w.files.get(QUESTIONS)?.text}${JSON.stringify({ at: Date.now(), id: 'q', kind: 'look' })}\n`)
+  await w.clock.advance(100)
+  expect(w.last()).toMatchObject({ id: 'q', state: 'done' })
+  expect(before).toBe(2)
+  expect(taken).toHaveLength(3)
+  expect(taken.at(-1)).toContain('/side-window-now-')
+})
+
+// Value: protects=a copy with tools changes nothing also when nobody can say whose it is; fails_when=the engine's list of agents
+//   fails or lacks a copy that has just begun, and the copy passes for one of the agent's own; seam=a list that fails
+test('an agent that nobody can name only reads as long as it may be a copy of ours', async () => {
+  const e = engine()
+  const agents = (e.$ as { agent: { list: () => Promise<unknown> } }).agent
+  const write = () => copyMayCall(e.$, 'who', 'Write', { file_path: '/a/x', content: '' })
+  agents.list = () => Promise.reject(new Error('busy'))
+  heardBefore(JSON.stringify({ v: 1, id: 'cut', attempt: 2, rev: 3, state: 'looking', text: '' }))
+  const without = await write()
+  const reads = await copyMayCall(e.$, 'who', 'Read', { file_path: '/a/x' })
+  // The engine answers, and names it not: a workflow's agent, or one of the engine's own
+  agents.list = () => Promise.resolve([])
+  const unlisted = await write()
+  // One of ours is being started, and has begun before the engine lists it
+  let started: (agent: object) => void = () => undefined
+  const { agent } = e.$ as { agent: { spawn: () => Promise<unknown> } }
+  agent.spawn = () => new Promise((resolve) => (started = resolve))
+  e.replies.push({ pieces: ['>look x'], result: { isAnswered: true, text: '' } })
+  void e.ask('調べもの')
+  for (let turn = 0; turn < 4; turn++) await rest()
+  const early = await write()
+  started({ model: 'm', agentId: 'late' })
+  await rest()
+  expect(without).toEqual({ deny: 'it is not known yet who asks: try again in a moment' })
+  expect(reads).toBeUndefined()
+  expect(unlisted).toBeUndefined()
+  expect(early).toEqual({ deny: 'it is not known yet who asks: try again in a moment' })
+  stopSide()
+})
+
+// Value: protects=Stop ends what was sent before it; fails_when=a question that the Bridge reads a moment after Stop counts as one
+//   asked under Stop, is answered, and stands in the conversation; seam=the HUD's word whether Stop was on
+test('a question sent right before Stop is not answered, and one asked under Stop is', async ($, on) => {
+  const w = await walkthrough($, on)
+  w.write(`${BRIDGE}/stop`, 'on')
+  await w.ask('before', 'なぜ400？', { underStop: false })
+  const ended = w.requests.length
+  await w.ask('under', 'なぜ400？', { underStop: true })
+  expect(ended).toBe(0)
+  expect(w.last()).toMatchObject({ id: 'under', state: 'done' })
 })
 
 // Value: protects=no question waits for a picture that does not come; fails_when=a terminal without the leave for pictures, or a
@@ -766,7 +997,7 @@ test('a lookup ends after 45 s, and a newer question ends it at once', async () 
 //   only that it failed
 test('without a conversation to copy the last messages go along as text', async () => {
   const e = engine()
-  const asked: { from?: object; model?: string; prompt: { text: string }[] }[] = []
+  const asked: { from?: object; model?: string; prompt: string }[] = []
   const { model } = e.$ as { model: { stream: (request: never) => unknown } }
   const stream = model.stream
   model.stream = (request: never) => (asked.push(request), stream(request))
@@ -776,7 +1007,7 @@ test('without a conversation to copy the last messages go along as text', async 
     [true, undefined],
     [false, 'm'],
   ])
-  expect(asked[1]?.prompt[0]?.text).toContain('The conversation so far\nuser: 割引を直して')
+  expect(asked[1]?.prompt).toContain('The conversation so far\nuser: 割引を直して')
   expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '答え' })
 })
 
@@ -855,12 +1086,8 @@ test('a copy is told how to answer, what is on the screen and what goes on', () 
   const elements = 'Elements of the front window\n@e1 tab "retry.ts" 1,2,3,4'
   const ask = { at: 1, id: 'q', question: ' なぜ400？ ', screen: 'On screen\nFront app: Code', elements }
   const work = mainWork({ name: 'Bash pnpm test', startedAt: 1_000 }, true, 13_400)
-  const { fixed, own } = sidePrompt(ask, [{ question: '前の\n質問', answer: '前の答え' }], work)
-  const prompt = `${fixed}\n\n${own}`
-  // What the cache was warmed with is what the question begins with, to the letter
-  expect(fixed).toBe(warmWords(elements))
-  expect(fixed.endsWith(elements)).toBe(true)
-  expect(own).not.toContain('@e1')
+  const prompt = sidePrompt(ask, [{ question: '前の\n質問', answer: '前の答え' }], work)
+  expect(prompt).toContain(elements)
   expect(prompt.startsWith('[HUD] Side question. The user watches the screen while the main conversation goes on, and asks this beside it.')).toBe(true)
   for (const part of [
     'You have no tools, and nothing you write reaches the main conversation\'s work.',

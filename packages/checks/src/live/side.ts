@@ -204,7 +204,29 @@ export class SideCheck {
       }
       writeFileSync(path.join(folder, 'answers.json'), `${JSON.stringify(answers, null, 1)}\n`)
       this.#judgeTimes('places', firsts)
+      await this.#askTerminalBySpeech(carried)
     })
+  }
+
+  /** A spoken question about a terminal: its first request carries no picture, so its copy has to ask for one. */
+  async #askTerminalBySpeech(carried: readonly Carried[]): Promise<void> {
+    const number = carried.findIndex(({ window }) => window === 'terminal') + 1
+    const terminal = carried[number - 1]
+    if (!terminal) return
+    const { app, title, frame, words } = terminal
+    const pieces = await this.#ask('このエラーの行はどこ', {
+      screen: `On screen\nFront app: ${app}, window "${title}"`,
+      elements: words,
+      window: { number, title, frame },
+      isSpoken: true,
+    })
+    const last = pieces.at(-1)
+    const said = `${last?.state ?? 'no answer'}: ${last?.text.replaceAll('\n', ' / ') ?? ''}`
+    this.#findings.check(
+      last?.state === 'done' && /^@x\s*\d/m.test(last.text) && last.picture !== undefined,
+      `spoken over a terminal, the copy asks for the picture and points into it (${said}, ${firstWord(pieces)} ms)`,
+      () => `spoken over a terminal, no place in a picture: ${said}`,
+    )
   }
 
   /** @param withSpoken - Ask the spoken sentences too, beside a reading card. */
@@ -319,19 +341,19 @@ export class SideCheck {
     const id = `live-${++this.#count}`
     const { screen = readFileSync(path.join(ROOT, 'fixtures/side-live/screen.txt'), 'utf8'), ...rest } = marks
     // As the HUD does while the question is written
-    if (rest.elements !== undefined) {
-      const { window, elements } = rest
+    if (rest.window !== undefined && !rest.isSpoken) {
+      const { window } = rest
       const prepare = {
         at: Date.now(),
         id: `draft-${id}`,
         kind: 'prepare',
-        ...(window ? { window } : { elements }),
+        window,
       }
       appendFileSync(this.#file('side-questions.jsonl'), `${JSON.stringify(prepare)}\n`)
       await unlessEnded(() => sleep(2000))
       appendFileSync(this.#file('side-questions.jsonl'), `${JSON.stringify({ ...prepare, kind: 'end' })}\n`)
     }
-    const line = { at: Date.now(), id, kind: 'ask', question, screen, ...rest }
+    const line = { at: Date.now(), id, kind: 'ask', question, screen, underStop: false, ...rest }
     const began = performance.now()
     appendFileSync(this.#file('side-questions.jsonl'), `${JSON.stringify(line)}\n`)
     if (marks.isSpoken) {

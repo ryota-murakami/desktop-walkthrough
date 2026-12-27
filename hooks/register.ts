@@ -27,7 +27,6 @@ import {
   isReportOfCopy,
   restoreSideRows,
   stopSide,
-  warmSide,
   wasCutOff,
 } from './side'
 import { endPictures, lookAgain, preparePictures, windowOf } from './sidePicture'
@@ -100,6 +99,7 @@ import {
  * - `bridge/side-answer.json`  mod → HUD  how far the answer to the current one is: `{ v, id, attempt, rev, text, state, looking?, status? }`
  * - `bridge/side-spoken.json`  mod → HUD  `{ v, verdicts: [{ id, state, card? }] }`, five at most: a spoken one was received, was for
  *                                    nobody here (`none`), or asks for 次へ (`next`)
+ * - `bridge/held-for-question`  mod → dw  there while a command runs that waited for a Side question to be written: the focus may be elsewhere
  * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
@@ -114,6 +114,7 @@ type Paths = {
   inbox: string
   sideQuestions: string
   sideAnswer: string
+  heldForQuestion: string
   control: string
   stop: string
   stopAt: string
@@ -195,6 +196,9 @@ const S = {
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
+  /** Commands that run now after they waited for a Side question ({@link markHeld}). */
+  heldCalls: 0,
+  heldChain: Promise.resolve() as Promise<unknown>,
   wasActive: false,
   /**
    * The tokens of the /desktop-walkthrough submissions whose turn has not begun, oldest first (issue 181). A drop or a
@@ -255,6 +259,7 @@ function resetSessionState() {
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
+  S.heldCalls = 0
   S.wasActive = false
   S.polling = false
   S.controlPolling = false
@@ -284,6 +289,7 @@ async function paths($: EngineInterface): Promise<Paths> {
     inbox: `${bridge}/inbox.jsonl`,
     sideQuestions: `${bridge}/side-questions.jsonl`,
     sideAnswer: `${bridge}/side-answer.json`,
+    heldForQuestion: `${bridge}/held-for-question`,
     control: `${bridge}/control.jsonl`,
     stop: `${bridge}/stop`,
     stopAt: `${bridge}/stop-at`,
@@ -363,12 +369,41 @@ async function isStopOn($: EngineInterface): Promise<boolean> {
   }
 }
 
-/** True while a live HUD asks GUI automation to wait: the person is typing a message in it. */
-async function shouldWait($: EngineInterface): Promise<boolean> {
+/** What a live HUD asks GUI automation to wait for: a message that the person types in it, or a Side question. */
+async function whatIsTyped($: EngineInterface): Promise<'message' | 'question' | undefined> {
   const p = await paths($)
   // The Question field takes keys as the Input box does, though it ends no demonstration
-  if (!(await $.fs.exists(p.typing)) && !(await $.fs.exists(p.sideTyping))) return false
-  return isHudAlive($)
+  const typed = (await $.fs.exists(p.sideTyping)) ? 'question' : (await $.fs.exists(p.typing)) ? 'message' : undefined
+  return typed !== undefined && (await isHudAlive($)) ? typed : undefined
+}
+
+/**
+ * Leaves the mark by which `dw` knows that its command waited for a Side question, and takes it away again. Several commands can
+ * run side by side: the last one takes it away.
+ *
+ * @returns Whether the mark is there: without it the command must not run.
+ */
+function markHeld($: EngineInterface): Promise<boolean> {
+  return inTurn(async () => {
+    const isWritten = await $.fs.write((await paths($)).heldForQuestion, '').then(() => true, () => false)
+    if (isWritten) S.heldCalls += 1
+    return isWritten
+  })
+}
+
+function unmarkHeld($: EngineInterface): Promise<void> {
+  return inTurn(async () => {
+    // A session that began meanwhile counts from none
+    S.heldCalls = Math.max(0, S.heldCalls - 1)
+    if (S.heldCalls === 0) await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
+  })
+}
+
+/** One write or removal of the mark after the other: a late removal would take the mark of the next command. */
+function inTurn<Result>(step: () => Promise<Result>): Promise<Result> {
+  const next = S.heldChain.then(step, step)
+  S.heldChain = next
+  return next
 }
 
 /**
@@ -1708,6 +1743,8 @@ async function pollInbox($: EngineInterface) {
   }
 }
 
+/** A window is taken for a question about it only this long after it was asked. */
+const SIDE_WINDOW_AGE_MS = 2_000
 /** A question older than this was asked of a Bridge that is gone: its answer would come out of nowhere. */
 const SIDE_QUESTION_AGE_MS = 10_000
 /** One that a reload cut off may be as old as a lookup takes. */
@@ -1742,26 +1779,34 @@ async function pollSideQuestions($: EngineInterface) {
   if (S.sideAnchoredKey !== ownerKey) return
   if (lines.length > 0 && !(await isSameActiveOwner($, p, ownerKey))) return
   S.sideOffset = lines.find((line) => !line.complete)?.startOffset ?? offset
+  // A draft that is over already is not taken, also when both lines are read at once after a reload
+  const over = new Set(lines.flatMap(({ parsed }) => (parsed?.kind === 'end' ? [parsed.id] : [])))
   for (const { complete, parsed } of lines) {
     if (!complete || !parsed || typeof parsed.id !== 'string') continue
     if (parsed.kind === 'cancel') cancelSide(parsed.id)
     const window = windowOf(parsed.window)
-    if (parsed.kind === 'prepare' && window) void preparePictures($, p.bridge, parsed.id, window)
-    if (parsed.kind === 'prepare' && typeof parsed.elements === 'string') void warmSide($, parsed.elements)
+    const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
+    // After a reload of the plugin the file is read from its beginning: nobody writes those questions any more
+    const isNew = Date.now() - at <= SIDE_QUESTION_AGE_MS
+    if (isNew && parsed.kind === 'prepare' && window && !over.has(parsed.id)) void preparePictures($, p.bridge, parsed.id, window)
+    if (isNew && parsed.kind === 'look') void lookAgain($, p.bridge, parsed.id)
     if (parsed.kind === 'end') endPictures()
-    if (parsed.kind === 'look') void lookAgain($, p.bridge, parsed.id)
     if (parsed.kind === 'commit') commitSide($, parsed.id)
     if (parsed.kind !== 'ask' || typeof parsed.question !== 'string' || parsed.question.trim() === '') continue
-    const at = typeof parsed.at === 'number' ? parsed.at : Date.now()
-    if (Date.now() - at > (wasCutOff(parsed.id) ? SIDE_CUT_OFF_AGE_MS : SIDE_QUESTION_AGE_MS)) continue
-    S.sideAskedUnderStop = await isStopOn($)
+    if (!isNew && !(wasCutOff(parsed.id) && Date.now() - at <= SIDE_CUT_OFF_AGE_MS)) continue
+    // Sent before Stop was pressed, it ends with the rest. The HUD says of each whether Stop was on
+    const isStopped = await isStopOn($)
+    if (isStopped && parsed.underStop === false) continue
+    S.sideAskedUnderStop = isStopped
+    // Asked anew after a reload of the plugin: the window may show something else by now
+    const isOfNow = Date.now() - at <= SIDE_WINDOW_AGE_MS
     const ask = {
       at,
       id: parsed.id,
       question: parsed.question,
       screen: typeof parsed.screen === 'string' ? parsed.screen : '',
       ...(parsed.isSpoken === true ? { isSpoken: true } : {}),
-      ...(window ? { window } : {}),
+      ...(window && isOfNow ? { window } : {}),
       ...(typeof parsed.elements === 'string' ? { elements: parsed.elements } : {}),
       ...(typeof parsed.card === 'string' ? { card: parsed.card } : {}),
     }
@@ -1788,6 +1833,7 @@ export const register: Register = on => {
     // Clear any leftover tool-running marker from an earlier crashed run if we already own the HUD
     if (await isOwner($)) {
       await $.fs.remove((await paths($)).toolRunning).catch(() => undefined)
+      await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
     }
     // Fast non-overlapping timers for HUD stops and inbox messages while this session owns a live HUD:
     // control polling runs independently of inbox IO/prompt submissions so Stop always aborts immediately.
@@ -2102,6 +2148,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined && command !== '' && actsOnAnApp(command) && (await isOwner($))) {
       return { deny: rulesSubagentLine($.plugin.name) }
     }
+    let wasHeldForQuestion = false
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
     if (e.agentId === undefined && (await isOwner($))) {
       if (S.retryCorrection || S.retryLift) await retryFailedLift($, await paths($))
@@ -2127,8 +2174,9 @@ export const register: Register = on => {
       if (waitsWhileTyping(command)) {
         const inboxBefore = await inboxSize($, p)
         let waited = false
-        while (await shouldWait($)) {
+        for (let typed = await whatIsTyped($); typed !== undefined; typed = await whatIsTyped($)) {
           waited = true
+          if (typed === 'question') wasHeldForQuestion = true
           await $.clock.sleep(500, { signal: next.signal })
           if (await isStopOn($)) return { deny: `${$.plugin.name}: stopped from the HUD while waiting.` }
         }
@@ -2147,11 +2195,16 @@ export const register: Register = on => {
     }
     // For dw timing: the user's own time over a question in the chat (issue 261)
     const asks = e.tool === 'AskUserQuestion' && e.agentId === undefined
+    // `dw` begins after the question: it cannot see that there was one, and that the user may be in another app now
+    if (wasHeldForQuestion && !(await markHeld($))) {
+      return { deny: `${$.plugin.name}: the user asked a question meanwhile, and the focus may be somewhere else now, so this did not run. Look at the screen, then run it again.` }
+    }
     if (asks) noteTimingQuestion($, 'question.asked')
     let result
     try {
       result = await next(e)
     } finally {
+      if (wasHeldForQuestion) await unmarkHeld($)
       if (asks) {
         noteTimingQuestion($, 'question.answered')
         await endChatQuestion($).catch(() => undefined)

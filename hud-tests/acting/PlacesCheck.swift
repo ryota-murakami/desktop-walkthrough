@@ -11,7 +11,7 @@ extension ActingCheck {
     private struct Place: Decodable { let window: String, question: String, targets: [[String]] }
     private struct Answer: Decodable { struct Size: Decodable { let width: Double, height: Double }; let question: String, text: String, picture: Size? }
 
-    private static let apps = ["editor": "com.google.Chrome", "settings": "com.google.Chrome", "many": "com.google.Chrome", "textedit": "com.apple.TextEdit", "terminal": "com.apple.Terminal"]
+    private static let apps = ["editor": "com.google.Chrome", "settings": "com.google.Chrome", "many": "com.google.Chrome", "typed": "com.google.Chrome", "textedit": "com.apple.TextEdit", "terminal": "com.apple.Terminal"]
 
     /// Bring one of the four windows to the front, always at one place and as big.
     private func show(_ window: String, from folder: String) -> NSRunningApplication? {
@@ -20,7 +20,7 @@ extension ActingCheck {
         try? "A note about the shop\nwith two lines\n".write(toFile: "\(opened)/note.txt", atomically: true, encoding: .utf8)
         try? "#!/bin/sh\nprintf '\\\\033]0;places\\\\007'; clear; cat '\(folder)/log.txt'; sleep 600\n".replacingOccurrences(of: "\\\\", with: "\\").write(toFile: "\(opened)/log.command", atomically: true, encoding: .utf8)
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: "\(opened)/log.command")
-        let file = ["editor": "\(folder)/editor.html", "settings": "\(folder)/settings.html", "textedit": "\(opened)/note.txt", "many": "\(opened)/many.html", "terminal": "\(opened)/log.command"][window] ?? ""
+        let file = ["editor": "\(folder)/editor.html", "settings": "\(folder)/settings.html", "textedit": "\(opened)/note.txt", "many": "\(opened)/many.html", "typed": "\(opened)/typed.html", "terminal": "\(opened)/log.command"][window] ?? ""
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         // A Chrome of the check's own: no bubble of the user's profile lies over the page
@@ -117,6 +117,16 @@ extension ActingCheck {
             print(String(format: "  · many: %d elements in %.0f ms", list.elements.count, ms))
             expect.equal([list.elements.count, list.isCut ? 1 : 0], [400, 1], "lines, and that it was cut")
             expect.isTrue(ms <= 300 && list.words.contains("(The window has more than this list.)"), found: "\(ms) ms", expected: "about 250 ms and the line that says so")
+        }
+        // Value: protects=what the user typed into a page's field stays on this Mac; fails_when=the words of an editor are read as a text of
+        //   the page, and go to the model with the list; seam=a page in Chrome; no_claim=a picture, which shows the field (issue 321)
+        report.test("L-typed", "the words in the fields of a page are not listed, and the fields are") { expect in
+            let page = "<!doctype html><title>typed</title><p>Shipping</p><input aria-label='Name' value='typed-one'> <textarea aria-label='Memo'>typed-two</textarea>"
+                + "<div contenteditable role='textbox' aria-label='Message'>typed-three <b>typed-four</b></div>" + (1...20).map { "<button>Order \($0)</button>" }.joined(separator: " ")
+            try? page.write(toFile: "\(stateDir)/places/typed.html", atomically: true, encoding: .utf8)
+            guard let app = self.show("typed", from: folder), case let (list?, _) = self.read(app) else { expect.equal("no list", "a list", "typed"); return }
+            expect.isTrue(!list.words.contains("typed-"), found: list.words, expected: "nothing that stands in a field")
+            expect.equal(["Shipping", "\"Name\"", "\"Memo\"", "\"Message\""].filter { !list.words.contains($0) }, [], "missing: the page's own text and its fields")
         }
         try? JSONEncoder().encode(all).write(to: URL(fileURLWithPath: "\(out)/carried.json"))
     }

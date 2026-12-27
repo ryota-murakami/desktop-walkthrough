@@ -63,7 +63,7 @@ enum ScreenTargets {
         let role = found[0] as? String ?? ""
         var names = found[1...3].compactMap { $0 as? String }
         // A field's contents are what the user wrote, never its name
-        if role == kAXStaticTextRole, let text = found[4] as? String { names.append(text) }
+        if role == kAXStaticTextRole || role == "AXHeading", let text = found[4] as? String { names.append(text) }
         return Seen(element: element, role: role, names: names.filter { !$0.isEmpty }, frame: rect(found[5], found[6]),
                     children: found[7] as? [AXUIElement] ?? [])
     }
@@ -274,7 +274,7 @@ enum ScreenTargets {
         let place: CGRect
         var page: CGRect?
         if let element = target.element {
-            guard let seen = look(element), seen.role == target.role, target.name.isEmpty || seen.names.contains(target.name), let frame = seen.frame else { return (.gone, nil) }
+            guard let seen = look(element), seen.role == target.role, target.name.isEmpty || seen.names.contains(where: { ScreenElementsRule.lasting($0) == ScreenElementsRule.lasting(target.name) }), let frame = seen.frame else { return (.gone, nil) }
             place = target.part.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame
             // A browser cuts a place at the edge of its page: half of it is left, or a strip of a point
             let scroller = scroller(of: element)
@@ -337,12 +337,13 @@ enum ScreenTargets {
     /// (`postToPid`) moved nothing in any of them. A scroll area of AppKit has a scroll bar whose value can be set, which
     /// needs no event. A browser has none: there the wheel turns at the place of the pointer, which goes back afterwards. What
     /// is left is asked by accessibility, which jumps in one frame.
-    /// Called off the main thread, only inside an approved Demonstration.
+    /// Called off the main thread: for a script only inside an approved Demonstration, for a Side answer only outside one.
     ///
+    /// @param mayGoOn - Asked before each step: Stop or a Demonstration may come while the page moves.
     /// @param planned - Called before the scroll when it is known where the target will stand, so that the pointer and the dot
     ///   set off with it: a browser says the new place up to half a second after the scroll.
     /// @returns Where the target is then; nil when it could not be brought into view.
-    static func scrollIntoView(_ target: ScreenTarget, planned: (CGRect) -> Void = { _ in }) -> CGRect? {
+    static func scrollIntoView(_ target: ScreenTarget, while mayGoOn: () -> Bool, planned: (CGRect) -> Void = { _ in }) -> CGRect? {
         guard let element = target.element, let scroller = scroller(of: element) else { return nil }
         let view = scroller.view
         func place() -> CGRect? { look(element)?.frame.map { frame in target.part.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame } }
@@ -350,7 +351,7 @@ enum ScreenTargets {
         var hasScrolled = false
         if let bar = axValue(scroller.element, kAXVerticalScrollBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() {
             if abs(cut.midY - view.midY) > view.height * 0.1 {
-                turn(bar as! AXUIElement, by: cut.midY - view.midY, { place()?.midY }) { way in planned(cut.offsetBy(dx: 0, dy: -way)) }
+                turn(bar as! AXUIElement, by: cut.midY - view.midY, while: mayGoOn, { place()?.midY }) { way in planned(cut.offsetBy(dx: 0, dy: -way)) }
                 hasScrolled = true
             }
         } else if let start = scroller.isPage ? wholePlace(element, cut: cut) : (cut, true), let point = free(view, of: target.window) {
@@ -358,12 +359,13 @@ enum ScreenTargets {
             if abs(way) > view.height * 0.1 {
                 // Near the page's end nobody knows how far it goes
                 if start.isSure, !isNearEnd(element, way: way, view: view) { planned(start.place.offsetBy(dx: 0, dy: -way)) }
-                wheel(by: way, at: point)
+                wheel(by: way, at: point, while: mayGoOn)
                 hasScrolled = true
             }
         }
+        guard mayGoOn() else { return nil }
         var at = hasScrolled ? settled(scroller.isPage, place) : cut
-        if at.map({ isInView(element, $0, view) }) != true {
+        if at.map({ isInView(element, $0, view) }) != true, mayGoOn() {
             AXUIElementPerformAction(element, "AXScrollToVisible" as CFString)
             usleep(150_000)
             at = settled(scroller.isPage, place)
@@ -454,8 +456,8 @@ enum ScreenTargets {
     /// Set a scroll bar step by step. How far a step goes is measured with a first small one.
     ///
     /// @param planned - Called once that is known, with the way the content will go in the end.
-    private static func turn(_ bar: AXUIElement, by way: CGFloat, _ middle: () -> CGFloat?, planned: (CGFloat) -> Void) {
-        guard let from = (axValue(bar, kAXValueAttribute) as? NSNumber)?.doubleValue, let before = middle() else { return }
+    private static func turn(_ bar: AXUIElement, by way: CGFloat, while mayGoOn: () -> Bool, _ middle: () -> CGFloat?, planned: (CGFloat) -> Void) {
+        guard let from = (axValue(bar, kAXValueAttribute) as? NSNumber)?.doubleValue, let before = middle(), mayGoOn() else { return }
         func set(_ value: Double) { AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, min(max(value, 0), 1) as CFNumber) }
         let first = way > 0 ? 0.01 : -0.01
         set(from + first)
@@ -464,17 +466,19 @@ enum ScreenTargets {
         // The end of the content stops it earlier
         let end = min(max(from + first * Double(way / (before - after)), 0), 1)
         planned((before - after) * CGFloat((end - from) / first))
-        for step in 1...14 {
+        for step in 1...14 where mayGoOn() {
             set(from + first + (end - from - first) * AnnotationRule.smooth(Double(step) / 14))
             usleep(17_000)
         }
     }
 
     /// Turn the wheel in small steps where the pointer is, or carry the pointer there and back.
-    private static func wheel(by way: CGFloat, at point: CGPoint) {
+    private static func wheel(by way: CGFloat, at point: CGPoint, while mayGoOn: () -> Bool) {
         let before = CGEvent(source: nil)?.location ?? point
         var sent = 0.0
         for step in 1...14 {
+            // The pointer goes back all the same
+            guard mayGoOn() else { break }
             let due = Double(way) * AnnotationRule.smooth(Double(step) / 14)
             let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32((sent - due).rounded()), wheel2: 0, wheel3: 0)
             turn?.location = point

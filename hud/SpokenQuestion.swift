@@ -83,7 +83,7 @@ extension HUD {
         prepareSideQuestion(while: { [weak self] in
             guard let self else { return false }
             return self.listening.draft == nil && self.actingClock() - began < 10
-        }, warms: false)
+        }, isSpoken: true)
     }
 
     /// Do what {@link VoiceTurn} says: ask a question, let it go, take it back.
@@ -166,6 +166,8 @@ extension HUD {
             if QuestionFieldRule.isGivenUp(question.heardAt == nil ? nil : .received, silentFor: now - (question.heardAt ?? letGoAt)) {
                 // Nobody knows whether it was a question, so it takes nothing away: the bar says it, and its words wait in the field
                 if side.field.text.isEmpty { side.field.setText(question.question) }
+                // A Bridge that comes back must not answer it any more
+                writeAboutSpoken(question, "cancel")
                 endSpoken(question.id)
                 showVoiceNotice(VoiceRule.unanswered)
                 continue
@@ -199,6 +201,7 @@ extension HUD {
         side.sent = SideQuestions.Sent(id: question.id, question: question.question, line: question.line ?? [:], at: letGoAt.clock, point: question.point, hasWrittenAgain: true, isSpoken: true)
         // What the Bridge wrote so far was looked at for the spoken ones alone
         side.stamp = nil
+        side.awaited = question.id
         timingMark(.sideSent, at: letGoAt.date)
     }
 

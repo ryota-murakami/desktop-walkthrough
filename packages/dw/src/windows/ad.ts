@@ -1,12 +1,12 @@
 import type { Dw } from '../dw.ts'
-import { die } from '../exit.ts'
+import { die, Exit } from '../exit.ts'
 import { ensureHud } from '../hud/launch.ts'
 import { hudProgram, hudProgramThere, knowsMode } from '../hud/program.ts'
 import { keycast, markAction } from '../narration/status.ts'
 import { isFile } from '../os/files.ts'
 import { endDemonstration, type DemonstrationNeed } from '../session/demonstration.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
-import { withInput } from '../session/inputLock.ts'
+import { userAsks, wasHeldForQuestion, withInput } from '../session/inputLock.ts'
 import type { RunResult } from '../os/run.ts'
 import { desktop } from './desktop.ts'
 
@@ -32,22 +32,45 @@ const isHeaded = (word: string): boolean => word === '--headed' || word.startsWi
 const namesModifiers = (word: string): boolean => word === '--modifiers' || word.startsWith('--modifiers=')
 
 /**
+ * Whether an action says itself where it goes: a window, or an element of a snapshot. An app alone does not say it: its key goes to
+ * whichever window of the app has the focus.
+ */
+const namesTarget = (args: readonly string[]): boolean =>
+  args[commandAt(args)] !== 'batch' &&
+  args.some((word) => /^--window-id(?:=|$)|^@(?:[a-z0-9]+:)?e\d+$/.test(word))
+
+/**
  * `dw ad <agent-desktop args>`: agent-desktop in the session of the walkthrough, after the gate. Gives its status.
  *
  * A key sent this way is shown like one of dw press, and the modifiers that an action names are released after it.
  */
 export async function ad(dw: Dw, args: string[]): Promise<number> {
+  // A batch is one act of agent-desktop's: the field opens after its last step
+  const isAct = args[commandAt(args)] !== 'wait' && !onlyReads(args)
+  const wasAsking = userAsks(dw) || wasHeldForQuestion(dw)
+  /**
+   * After a question the user may be in another app, window or field, and after the act of another `dw` the focus too: a key that
+   * names no place would land there.
+   */
+  const knowsItsPlace = (): Promise<void> => {
+    if (namesTarget(args)) return Promise.resolve()
+    throw new Exit(
+      75,
+      '✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again',
+    )
+  }
   await gate(dw)
   if (!(await ensureHud(dw))) return 3
   markAction(dw)
   yieldToUser(dw)
+  if (isAct && wasAsking) await knowsItsPlace()
   const [name, combo = ''] = args
-  if (name === 'press' && combo !== '' && !combo.startsWith('-')) keycast(dw, combo)
-  const run = (): Promise<RunResult> =>
-    desktop(dw, args, { stdin: 'inherit', stdout: 'inherit', finishes: true })
-  // A batch is one act of agent-desktop's: the field opens after its last step
-  const isAct = args[commandAt(args)] !== 'wait' && !onlyReads(args)
-  const { status } = isAct ? await withInput(dw, run) : await run()
+  const run = (): Promise<RunResult> => {
+    // After the last look: a key that was not sent must not be shown
+    if (name === 'press' && combo !== '' && !combo.startsWith('-')) keycast(dw, combo)
+    return desktop(dw, args, { stdin: 'inherit', stdout: 'inherit', finishes: true })
+  }
+  const { status } = isAct ? await withInput(dw, run, knowsItsPlace) : await run()
   // Also when it failed: its events may have gone out. A batch may hold such an action
   if (name === 'batch' || args.some(namesModifiers)) await releaseModifiers(dw)
   return status

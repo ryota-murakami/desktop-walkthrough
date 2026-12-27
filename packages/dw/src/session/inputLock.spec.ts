@@ -3,9 +3,13 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
+import type { Dw } from '../dw.ts'
+import { Exit } from '../exit.ts'
 import { holdLock } from '../os/lock.ts'
 import type { Scratch } from '../testing/scratch.ts'
 import { eventually } from '../testing/scratch.ts'
+import { ad } from '../windows/ad.ts'
+import { press } from '../windows/press.ts'
 import { actions, demonstration, list, user } from '../windows/standIns.ts'
 
 const EDITOR = { id: 'w-42', app_name: 'Code', visible: true, bounds: { height: 800 } }
@@ -27,6 +31,30 @@ const inFront = (scratch: Scratch, windows = FOCUSED): void =>
   scratch.program('agent-desktop', `[ "$1" = list-windows ] && echo '${windows}' || echo '{"ok":true}'`)
 
 const rest = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * A command of `dw` in the test's own process, which says when it begins to wait. A `dw` of its own takes a second to start on a
+ * busy Mac: what the test does meanwhile would be over before it looks.
+ */
+function runs(
+  scratch: Scratch,
+  command: (dw: Dw) => Promise<number>,
+): { waits: Promise<void>; done: Promise<{ status: number; said: string }> } {
+  let hears = (): void => {}
+  const waits = new Promise<void>((resolve) => (hears = resolve))
+  const sleep = (ms: number): Promise<void> => {
+    hears()
+    return rest(ms)
+  }
+  const done = command(scratch.call({ sleep }).dw).then(
+    (status) => ({ status, said: '' }),
+    (error: unknown) => {
+      if (error instanceof Exit) return { status: error.status, said: error.message }
+      throw error
+    },
+  )
+  return { waits, done }
+}
 
 // Value: protects=issue 320: a question does not cost the demonstration, and no key of the agent lands in it
 //   fails_when=the command ends with 75, sends its key while the field is open, or never goes on
@@ -76,6 +104,113 @@ echo '{"ok":true}'`,
   // Assert
   expect([status, actions(scratch)]).toEqual([1, []])
   expect(stderr).toContain('Code is not focused')
+})
+
+// Value: protects=a key goes where it was meant to; fails_when=the user clicks into another app, window or field with the field open,
+//   and `dw ad press return` sends the message they were writing there; seam=agent-desktop's stand-in
+//   no_claim=that agent-desktop refuses a window that has lost the focus
+test.each([
+  { args: ['press', 'return'], status: 75, sent: [] },
+  // The key goes to whichever window of the app has the focus
+  { args: ['press', 'return', '--app', 'Code'], status: 75, sent: [] },
+  { args: ['press', 'return', '--window-id', 'w-42'], status: 0, sent: ['press return --window-id w-42'] },
+  { args: ['click', '@s8f3k2p9:e5'], status: 0, sent: ['click @s8f3k2p9:e5'] },
+])('dw ad $args ends with $status after a question', async (each) => {
+  // Arrange
+  const { scratch } = demonstration()
+  inFront(scratch)
+  const close = await fieldOpens(scratch)
+  // Act
+  const pressing = runs(scratch, (dw) => ad(dw, each.args))
+  await pressing.waits
+  close()
+  const { status, said } = await pressing.done
+  // Assert
+  expect([status, actions(scratch)]).toEqual([each.status, each.sent])
+  if (each.status === 75) {
+    expect(said).toContain('the focus may be somewhere else now')
+    // The key display shows what was sent, and nothing was
+    expect(scratch.read('keycast')).toBeUndefined()
+  }
+})
+
+// Value: protects=two dw at once: the second waits for the act of the first, which may move the focus; fails_when=the key is sent while
+//   the other one acts, or after it to wherever the focus is then; seam=the lock, taken by the test
+test('dw ad press that waited for the act of another dw sends nothing without a target, and its key with one', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  inFront(scratch)
+  const act = await holdLock(scratch.call().dw, scratch.at('bridge/input.lock'), { wait: 5 })
+  // Act
+  const untargeted = runs(scratch, (dw) => ad(dw, ['press', 'return']))
+  const targeted = runs(scratch, (dw) => ad(dw, ['press', 'tab', '--window-id', 'w-42']))
+  await Promise.all([untargeted.waits, targeted.waits])
+  const during = actions(scratch)
+  act?.release()
+  const ends = [await untargeted.done, await targeted.done]
+  // Assert
+  expect(during).toEqual([])
+  expect(ends.map(({ status }) => status)).toEqual([75, 0])
+  expect(ends[0]?.said).toContain('or for another dw command')
+  expect(actions(scratch)).toEqual(['press tab --window-id w-42'])
+})
+
+// Value: protects=the usual way of a question: the Bridge holds the command back before dw begins, and the question is over by then
+//   fails_when=dw sees no question and sends the key to the window that the user went to; seam=the mark as the Bridge leaves it
+//   no_claim=that the Bridge writes it (hooks/register.test.ts)
+test('a key without a target is not sent after the Bridge held it back for a question', async () => {
+  const { scratch } = demonstration()
+  inFront(scratch)
+  scratch.write('bridge/held-for-question', '')
+  const untargeted = await scratch.start(['ad', 'press', 'return']).done
+  const targeted = await scratch.start(['ad', 'press', 'return', '--window-id', 'w-42']).done
+  expect([untargeted.status, targeted.status]).toEqual([75, 0])
+  expect(untargeted.stderr).toContain('the focus may be somewhere else now')
+  expect(actions(scratch)).toEqual(['press return --window-id w-42'])
+})
+
+// Value: protects=Stop counts until the key goes out; fails_when=it is pressed while dw looks once more at the focus after its wait, and
+//   the key is sent all the same; seam=the lock taken by the test, and agent-desktop's list of windows
+test('a key is not sent when the user presses Stop during the last look at the focus', async () => {
+  // Arrange: another dw acts, and Stop comes with the first look after that
+  const { scratch } = demonstration()
+  scratch.program(
+    'agent-desktop',
+    `if [ "$1" = list-windows ]; then
+  if [ -e "$DW_HOME/free" ]; then echo on > "$DW_HOME/bridge/stop"; fi
+  echo '${FOCUSED}'
+  exit 0
+fi
+echo '{"ok":true}'`,
+  )
+  const act = await holdLock(scratch.call().dw, scratch.at('bridge/input.lock'), { wait: 5 })
+  // Act
+  const pressing = runs(scratch, (dw) => press(dw, ['cmd+k', '--in', 'Code']))
+  await pressing.waits
+  scratch.write('free', '')
+  act?.release()
+  const { status } = await pressing.done
+  // Assert
+  expect([status, actions(scratch)]).toEqual([130, []])
+})
+
+// Value: protects=the key display shows what was sent; fails_when=a key is shown before the wait in which a question begins, and then
+//   it is not sent; seam=the lock, taken by the test
+test('a key is not shown when a question begins while it waits', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  inFront(scratch)
+  const act = await holdLock(scratch.call().dw, scratch.at('bridge/input.lock'), { wait: 5 })
+  // Act
+  const pressing = runs(scratch, (dw) => ad(dw, ['press', 'return']))
+  await pressing.waits
+  scratch.write('side-typing', '')
+  act?.release()
+  await rest(200)
+  rmSync(scratch.at('side-typing'))
+  const { status } = await pressing.done
+  // Assert
+  expect([status, actions(scratch), scratch.read('keycast')]).toEqual([75, [], undefined])
 })
 
 // Value: protects=a message sent while a question is written is read before the agent acts; fails_when=the command takes the

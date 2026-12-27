@@ -34,9 +34,25 @@ struct WindowStamp: Equatable {
     var names: [String] = []
 
     /// Whether another look found the same window with the same thing in it.
+    ///
+    /// A terminal turns a sign in its title while a program works, and a clock in a window goes on: neither makes it another one.
     func isSame(as other: WindowStamp?) -> Bool {
-        guard let other, number == other.number, title == other.title, frame == other.frame, address == other.address else { return false }
-        return !address.isEmpty || names == other.names
+        guard let other, number == other.number, frame == other.frame, address == other.address else { return false }
+        // A page can become another one at the same address
+        guard Self.plain(title) == Self.plain(other.title) else { return false }
+        if !address.isEmpty { return true }
+        return names.map(Self.timeless) == other.names.map(Self.timeless)
+    }
+
+    /// A title without the sign that a program turns before it in a terminal while it works: Braille dots, stars, a dot, a circle, a
+    /// line (`TURNING_SIGN` in hooks/sidePicture.ts). `.env` keeps its dot, and `🔒 Notes` its lock.
+    private static func plain(_ title: String) -> String {
+        title.replacingOccurrences(of: #"^[\u2800-\u28FF\u2722-\u274B·∙*◐-◓|/\\-]\s+"#, with: "", options: .regularExpression)
+    }
+
+    /// A name without what goes on by itself in it: a clock, a time that something took, a percentage. `retry2.ts` keeps its number.
+    private static func timeless(_ name: String) -> String {
+        plain(name).replacingOccurrences(of: #"\b[0-9]+(:[0-9]{2})+\b|\b[0-9]+([.,][0-9]+)? ?(ms|s|sec|m|min|h|秒|分|時間|%)(?![\p{L}\p{N}])"#, with: "0", options: .regularExpression)
     }
 }
 
@@ -85,9 +101,8 @@ enum ScreenElementsRule {
     /// writes in, never what is in it.
     static func name(role: String, title: String, description: String, help: String, value: String) -> String? {
         let own = [title, description, help].map(oneLine).first { !$0.isEmpty }
-        guard var name = own ?? (role == "AXStaticText" || role == "AXHeading" ? oneLine(value) : nil), !name.isEmpty else { return nil }
-        // Chrome says of a tab how much memory it has now
-        if let memory = name.range(of: #" - Memory usage - [\d.,]+ [KMG]B$"#, options: .regularExpression) { name.removeSubrange(memory) }
+        guard let whole = own ?? (role == "AXStaticText" || role == "AXHeading" ? oneLine(value) : nil), !whole.isEmpty else { return nil }
+        let name = lasting(whole)
         return name.count > nameLength ? String(name.prefix(nameLength)) + "…" : name
     }
 
@@ -98,6 +113,16 @@ enum ScreenElementsRule {
     static func isHolder(_ role: String, _ frame: CGRect, window: CGRect) -> Bool {
         ["group", "webarea", "scrollarea", "splitgroup", "window", "layoutarea"].contains(role) && frame.width * frame.height > window.width * window.height * 0.3
     }
+
+    /// A name without what changes by itself: Chrome says of a tab how much memory it has now, `High memory usage` of a big one.
+    static func lasting(_ name: String) -> String {
+        name.replacingOccurrences(of: #" - (High memory|Memory) usage - [\d.,]+ [KMG]B$"#, with: "", options: .regularExpression)
+    }
+
+    /// Roles that hold what the user writes. In a page the words in such a field are elements of their own: they stay on this
+    /// Mac, and only what can be pressed in it is listed.
+    static let fields: Set<String> = ["textfield", "searchfield", "textarea", "combobox"]
+    static func isListed(_ role: String, inField: Bool) -> Bool { !inField || ["button", "menubutton", "popup"].contains(role) }
 
     /// Of an element that is partly or wholly outside what is in view around it: where it is. nil for one that is out to the
     /// side, or out of a window that does not scroll: nothing brings that into view.

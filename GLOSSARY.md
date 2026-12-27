@@ -166,7 +166,7 @@ _On screen_: 停止, 解除
 The icon and words that stand in the Stop button's place the rest of the time and say what the Session does: 考え中, 待機中 and the like.
 
 **Navigation**:
-What a surface shows, in each of its states, about where the user is (its Place) and what they can do next (its Next move). `references/hud.md` lists them in one table for each of eight surfaces.
+What a surface shows, in each of its states, about where the user is (its Place) and what they can do next (its Next move). `references/hud.md` lists them in one table for each of eleven surfaces.
 
 ### Debugging
 
@@ -232,7 +232,7 @@ What the copy says to a Side question, drawn as Annotations beside what it is ab
 _Avoid_: Answer (that is the main conversation's)
 
 **List of elements**:
-What a Side question says of the window in front: its elements and menu items, each with a ref (`@e10`, `@m4`) that the answer can point at.
+What a Side question says of the window in front: its elements and menu items, each with a ref (`@e10`, `@m4`) that the answer can point at. What stands in a text field is not in it.
 _Avoid_: snapshot (agent-desktop's), element tree
 
 **Question field**:

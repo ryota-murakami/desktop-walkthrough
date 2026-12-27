@@ -179,8 +179,8 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 323: a spoken question that reaches nobody is asked once more, and then says that it failed;
-        //   fails_when=the words stand on the screen for ever, or are asked again and again; seam=a clock of the check and no
-        //   Bridge; no_claim=why a Bridge does not answer
+        //   fails_when=the words stand on the screen for ever, are asked again and again, or are answered by a Bridge that comes back
+        //   after they were given up; seam=a clock of the check and no Bridge; no_claim=why a Bridge does not answer
         report.test("W451", "a question without a Bridge is written once more after 1.5 s, and has failed after 5 s") { expect in
             let sound = speaking("これは何。")
             let clock = hud.actingClock
@@ -199,6 +199,7 @@ extension ActingCheck {
             expect.equal([hud.listening.words.panel.isVisible, hud.side.sent == nil], [false, true], "its words go, and it takes no answer's place")
             expect.equal(hud.listening.notice?.text, "声の質問に答えを取れませんでした", "the bar says it")
             expect.equal(hud.side.field.text, "これは何。", "and its words are in the Question field")
+            expect.equal(said.last ?? "none", "cancel", "the last word to a Bridge that may come back")
         }
 
         // Value: protects=issue 323: a wish by voice does not lift Stop, which only the user's hand does; fails_when=a word said in
