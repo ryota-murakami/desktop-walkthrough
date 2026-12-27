@@ -14,7 +14,10 @@ import {
   sidePrompt,
   type SideAsk,
   type SideEarlier,
+  type SideWords,
+  warmWords,
 } from './sidePrompt'
+import { endPictures, keepPicturesWhile, lookAgain, nowFile, pictureFor, type SidePicture } from './sidePicture'
 
 /** How far an answer is (`bridge/side-answer.json`, `SideAnswer` in hud/SideAnswer.swift). */
 type SideState = 'received' | 'writing' | 'looking' | 'done' | 'handed' | 'failed' | SpokenState
@@ -45,6 +48,9 @@ type SideRun = {
   state: SideState
   looking?: string
   status?: number | null
+  /** What the copy saw of the window, and whether it was taken once more ({@link lookAgain}). */
+  picture?: SidePicture
+  isTakenAgain?: boolean
   abort: AbortController
   /** Something came: what is late from here on is the model, not the start. */
   hasBegun: boolean
@@ -90,6 +96,8 @@ const Q = {
   rowsOwner: undefined as string | undefined,
   /** Copies with tools, by the id their events carry. They stay known after the question: their late calls are refused. */
   copies: new Map<string, SideRun>(),
+  /** The list that was put into the prompt cache last. */
+  warmed: undefined as string | undefined,
   /** Agents that somebody else started: looked up once. */
   others: new Set<string>(),
   /** A copy is being started: its first call can come before its id is known. */
@@ -114,6 +122,7 @@ export function beginSide(owner: string): void {
 
 /** End the questions under way: Stop, another owner, the end of the session. Nothing of them is written any more. */
 export function stopSide(): void {
+  endPictures()
   dropSpoken()
   Q.unjudged.splice(0).forEach(withdraw)
   stopCurrent()
@@ -135,6 +144,9 @@ function withdraw(run: SideRun): void {
   run.abort.abort()
   run.endSpoken()
 }
+
+// A question that is written or answered now may still need its pictures
+keepPicturesWhile(() => [Q.current, Q.spoken, ...Q.unjudged].some((run) => run?.ask.window !== undefined))
 
 /** Whether a run is a spoken question that has no place yet. */
 const isBeside = (run: SideRun): boolean => Q.spoken === run || Q.unjudged.includes(run)
@@ -303,12 +315,16 @@ type CopyResult = { isAnswered: true } | { isAnswered: false; isEmpty: boolean; 
 
 /** One request to a copy. Its text goes to the HUD as it comes. */
 async function askCopy($: EngineInterface, run: SideRun): Promise<CopyResult> {
-  const words = sidePrompt(run.ask, Q.earlier, run.place.work)
-  const inConversation = await streamCopy($, run, { from: {}, prompt: words })
+  if (run.ask.window && !run.picture) {
+    run.picture = await pictureFor($, run.place.bridge, run.ask.id, run.ask.window)
+    if (!isLive(run)) return { isAnswered: false, isEmpty: false, status: null, why: 'withdrawn' }
+  }
+  const words = sidePrompt(run.ask, Q.earlier, run.place.work, run.picture)
+  const inConversation = await streamCopy($, run, { from: {} }, words)
   // A conversation without a request yet (right after /clear or a resume) has nothing to copy: the words of its messages do
   if (inConversation !== 'nothing to copy') return inConversation
   const model = await $.session.model()
-  const plain = await streamCopy($, run, { model, prompt: `${await recentWords($)}\n\n${words}` })
+  const plain = await streamCopy($, run, { model }, { fixed: `${await recentWords($)}\n\n${words.fixed}`, own: words.own })
   return plain === 'nothing to copy' ? { isAnswered: false, isEmpty: false, status: null, why: plain } : plain
 }
 
@@ -323,15 +339,18 @@ async function recentWords($: EngineInterface): Promise<string> {
 async function streamCopy(
   $: EngineInterface,
   run: SideRun,
-  request: { prompt: string } & ({ from: object } | { model: string }),
+  request: { from: object } | { model: string },
+  words: SideWords,
 ): Promise<CopyResult | 'nothing to copy'> {
   try {
-    const stream = $.model.stream({ ...request, effort: 'low', maxTokens: ANSWER_TOKENS }, { signal: run.abort.signal })
+    const prompt = run.picture ? withPicture(words, run.picture) : [{ text: words.fixed, cache: true as const }, { text: words.own }]
+    const stream = $.model.stream({ ...request, prompt, effort: 'low', maxTokens: ANSWER_TOKENS }, { signal: run.abort.signal })
     for await (const { text } of stream) {
       if (!isLive(run)) return { isAnswered: false, isEmpty: false, status: null, why: 'withdrawn' }
       hear(run, text)
       if (!isBeside(run)) void publish($, run)
       else if (run.state !== 'received') judgeSpoken($, run)
+      checkPlace($, run)
       // The main conversation takes it from here, or nobody: nothing more of this copy is read
       if (WITHOUT_ANSWER.has(run.state)) return { isAnswered: true }
     }
@@ -348,6 +367,39 @@ async function streamCopy(
     if ('from' in request && /nothing|fork|transcript|conversation/i.test(String(error))) return 'nothing to copy'
     return { isAnswered: false, isEmpty: false, status: null, why: String(error) }
   }
+}
+
+/** A message with the picture before the words about it. */
+function withPicture({ fixed, own }: SideWords, { data }: SidePicture) {
+  const source = { type: 'base64' as const, media_type: 'image/jpeg' as const, data }
+  return [{ role: 'user' as const, content: [{ type: 'image' as const, source }, { type: 'text' as const, text: `${fixed}\n\n${own}` }] }]
+}
+
+/**
+ * Put what the next question will say about the window into the prompt cache while the user still writes it. A list of 400
+ * lines costs the first word some tenths of a second otherwise.
+ *
+ * Called by `pollSideQuestions` for the HUD's `prepare` line, so only while the Question field is open.
+ */
+export async function warmSide($: EngineInterface, elements: string): Promise<void> {
+  if (Q.warmed === elements || Q.current) return
+  Q.warmed = elements
+  try {
+    const prompt = [{ text: warmWords(elements), cache: true as const }, { text: 'The question comes in a moment. Answer with a dot.' }]
+    await $.model.stream({ from: {}, prompt, effort: 'low', maxTokens: 1 }).result
+  } catch {
+    // Then the question reads its list itself
+  }
+}
+
+/**
+ * The copy points into its picture: take the window once more, so that the HUD can see whether the place still shows the same.
+ * A terminal scrolls on while the copy writes.
+ */
+function checkPlace($: EngineInterface, run: SideRun): void {
+  if (!run.picture || run.isTakenAgain || !/^@x\s*\d/m.test(run.raw)) return
+  run.isTakenAgain = true
+  void lookAgain($, run.place.bridge, run.ask.id)
 }
 
 /** Nothing more is read of a copy that wrote one of these: the main conversation has the question, or it was none. */
@@ -446,7 +498,7 @@ async function fail($: EngineInterface, run: SideRun, status: number | null, why
  */
 function publish($: EngineInterface, run: SideRun): Promise<boolean> {
   run.rev += 1
-  const { rev, attempt, state, looking, status } = run
+  const { rev, attempt, state, looking, status, picture } = run
   const answer = {
     v: 1,
     id: run.ask.id,
@@ -456,6 +508,9 @@ function publish($: EngineInterface, run: SideRun): Promise<boolean> {
     state,
     ...(looking === undefined ? {} : { looking }),
     ...(status === undefined ? {} : { status }),
+    ...(picture
+      ? { picture: { width: picture.width, height: picture.height, frame: picture.window.frame, window: picture.window.number, file: picture.file, now: nowFile(picture) } }
+      : {}),
   }
   Q.writes = Q.writes.then(async () => {
     if (rev < run.rev || Q.current !== run || !(await run.place.isStillOwner())) return true

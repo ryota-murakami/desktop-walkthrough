@@ -11,8 +11,10 @@ import {
   sideRows,
   stepOfAgent,
   stopSide,
+  warmSide,
 } from './side'
-import { mainWork, lookupPrompt, readSide, sideMayUse, sidePrompt } from './sidePrompt'
+import { endPictures, lookAgain, preparePictures, type SideWindow } from './sidePicture'
+import { mainWork, lookupPrompt, readSide, sideMayUse, sidePrompt, warmWords } from './sidePrompt'
 
 const HOME = '/virtual/dw-home'
 const BRIDGE = `${HOME}/bridge`
@@ -263,6 +265,9 @@ async function rest(): Promise<void> {
   for (let turn = 0; turn < 50; turn++) await Promise.resolve()
 }
 
+/** Counts over all tests: a question heard once is not asked again, in whichever test it was. */
+let asked = 0
+
 /**
  * An engine in a few lines, for what the test kit cannot stand in for: a model that writes in pieces, and a copy with tools,
  * whose id the kit takes out of a stand-in's answer. Time stands still until the test lets it go on.
@@ -282,6 +287,12 @@ function engine() {
   let now = 0
   /** The pieces of each request to come, and what it ends with. */
   const replies: { pieces: (string | Promise<string>)[]; result: unknown }[] = []
+  const requests: { prompt: unknown }[] = []
+  /** What the program that takes pictures prints, one after the other, and the windows it was asked for. */
+  const pictures: { exitCode: number; stdout: string }[] = []
+  const taken: string[] = []
+  const pictureFiles: string[] = []
+  const removed: string[] = []
   const $ = {
     clock: {
       after: (ms: number, run: () => void) => {
@@ -289,10 +300,20 @@ function engine() {
         timers.push(timer)
         return { cancel: () => void timers.splice(timers.indexOf(timer) >>> 0, 1) }
       },
-      sleep: () => Promise.resolve(),
+      sleep: (_ms: number): Promise<void> => Promise.resolve(),
+    },
+    process: {
+      run: async (argv: string[]) => {
+        // A copy of a picture that was taken already
+        if (argv.some((word) => word.includes('/bin/cp'))) return { exitCode: 0, stdout: '', stderr: '' }
+        taken.push(argv.at(-2) ?? '')
+        pictureFiles.push(argv.at(-1) ?? '')
+        return { stderr: '', ...(pictures.shift() ?? { exitCode: 1, stdout: '' }) }
+      },
     },
     fs: {
       write: async (path: string, text: string) => void files.set(path, text),
+      remove: async (path: string) => void removed.push(path),
       rename: async (from: string, to: string) => {
         if (refusedStates.includes(JSON.parse(files.get(from) ?? '{}').state)) throw new Error('no space')
         files.set(to, files.get(from) ?? '')
@@ -302,7 +323,8 @@ function engine() {
       },
     },
     model: {
-      stream: () => {
+      stream: (request: { prompt: unknown }) => {
+        requests.push(request)
         const reply = replies.shift() ?? { pieces: [], result: { isAnswered: false, reason: 'empty-reply' } }
         const pieces = async function* () {
           for (const text of reply.pieces) {
@@ -337,7 +359,6 @@ function engine() {
     },
   }
   const place = { bridge: '/b', ownerKey: 'o', isStillOwner: async () => true, work: 'The main conversation: it is writing.', log: () => undefined }
-  let asked = 0
   return {
     $: $ as never,
     place,
@@ -348,7 +369,16 @@ function engine() {
     spawned,
     refusals,
     refusedStates,
-    ask: (question: string) => askSide($ as never, { at: 1, id: `e${++asked}-${question}`, question, screen: 'On screen' }, place),
+    requests,
+    pictures,
+    taken,
+    /** The file of each picture. */
+    files: () => pictureFiles,
+    removed,
+    /** Waits take their time from here on: {@link pass} ends them. */
+    waitForReal: () => ($.clock.sleep = (ms) => new Promise((resolve) => timers.push({ at: now + ms, run: () => resolve() }))),
+    ask: (question: string, window?: SideWindow) =>
+      askSide($ as never, { at: 1, id: `e${++asked}-${question}`, question, screen: 'On screen', ...(window ? { window } : {}) }, place),
     /** The user says something (issue 323). Its request goes on by itself. */
     speak: async (id: string, question: string) => {
       void askSide($ as never, { at: 1, id, question, screen: 'On screen', isSpoken: true }, place)
@@ -364,7 +394,9 @@ function engine() {
     /** Let the time go on, and what is due run. */
     pass: async (ms: number) => {
       now += ms
-      for (const timer of timers.filter(({ at }) => at <= now)) timer.run()
+      const due = timers.filter(({ at }) => at <= now)
+      due.forEach((timer) => timers.splice(timers.indexOf(timer), 1))
+      due.forEach(({ run }) => run())
       await rest()
     },
   }
@@ -541,6 +573,149 @@ test('a copy reports to nobody and may do nothing once its question is unknown, 
   stopSide()
 })
 
+/** Ends what a test's pictures left: the module keeps one watch over the files, on the clock of the engine that began it. */
+async function endOf(e: ReturnType<typeof engine>): Promise<void> {
+  stopSide()
+  for (let turn = 0; turn < 4; turn++) await e.pass(21_000)
+}
+
+const TERMINAL: SideWindow = { number: 41, title: 'zsh', frame: [60, 40, 1200, 750] }
+const shown = (data: string) => ({ exitCode: 0, stdout: `/b/side-window-draft.jpg\n  pixelWidth: 1568\n  pixelHeight: 980\n${data}\n` })
+
+// Value: protects=issue 321: a question about a terminal is answered from what is on it, and the HUD can see whether the line is
+//   still there; fails_when=the copy gets no picture or not its size, the HUD does not learn what the pixels count in, or the
+//   second picture comes after the answer has ended; seam=a stand-in for the program that takes pictures
+//   no_claim=a real picture (scripts/side-live-check --places)
+test('a window that says too little goes along as a picture, and is taken again when the copy points into it', async () => {
+  // Arrange
+  const e = engine()
+  e.waitForReal()
+  e.pictures.push(shown('AAAA\nBBBB'), shown('CCCC'))
+  e.replies.push({ pieces: ['@x400,', '310\nこの行', 'です'], result: { isAnswered: true, text: '' } })
+  // Act
+  await e.ask('このエラーの行どこ？', TERMINAL)
+  // Assert
+  const [message] = (e.requests[0]?.prompt ?? []) as { content: { type: string; text?: string; source?: unknown }[] }[]
+  expect(message?.content[0]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAABBBB' } })
+  expect(message?.content[1]?.text).toContain('1568 × 980')
+  expect(e.taken).toEqual(['41', '41'])
+  const { picture } = e.answers.at(-1) as { picture: Record<string, unknown> }
+  expect(picture).toMatchObject({ width: 1568, height: 980, frame: [60, 40, 1200, 750], window: 41 })
+  expect(String(picture['file'])).toMatch(/^\/b\/side-window-asked-\d\.jpg$/)
+  expect(picture['now']).toBe(String(picture['file']).replace('asked', 'now'))
+  // The HUD asks once more before each further place, and nobody else's question is looked at
+  await lookAgain(e.$, '/b', String(e.answers.at(-1)?.['id']))
+  await lookAgain(e.$, '/b', 'another')
+  expect(e.taken).toEqual(['41', '41', '41'])
+  await endOf(e)
+})
+
+// Value: protects=no picture of the user's screen stays on the disk, whatever became of the question: nobody asked it, it was for
+//   somebody else in the room, or it was handed over; fails_when=only an answer takes them away, or they go while a question that
+//   needs them is still answered; seam=a stand-in for the engine's clock and files
+test('pictures go once no question needs them, also when none was asked', async () => {
+  // Arrange: the field opens over a terminal and closes again
+  const e = engine()
+  e.waitForReal()
+  const window = { ...TERMINAL, number: 44 }
+  void preparePictures(e.$, '/b', 'draft', window)
+  await rest()
+  endPictures()
+  await e.pass(600)
+  // Act: a question that is answered for longer than the pictures stay
+  let finish: (text: string) => void = () => undefined
+  e.pictures.push(shown('AAAA'))
+  e.replies.push({ pieces: [new Promise<string>((resolve) => (finish = resolve))], result: { isAnswered: true, text: '' } })
+  void e.ask('長い答え', window)
+  await rest()
+  await e.pass(19_000)
+  await e.pass(19_000)
+  const during = e.removed.length
+  finish('>main\n')
+  await rest()
+  for (let turn = 0; turn < 4; turn++) await e.pass(21_000)
+  // Assert
+  expect(during).toBe(0)
+  expect(e.removed).toContain('/b/side-window-draft.jpg')
+  expect(e.removed.filter((file) => /-(?:asked|now)-\d\.jpg$/.test(file))).toHaveLength(8)
+})
+
+// Value: protects=a line that has scrolled away is told from one that is there, also when the next question is prepared
+//   meanwhile; fails_when=pictures for the next question are written over the one that the copy saw; seam=the files' names
+test('the picture of a question is not written over by pictures for the next one', async () => {
+  const e = engine()
+  e.waitForReal()
+  const window = { ...TERMINAL, number: 45 }
+  e.pictures.push(shown('AAAA'))
+  e.replies.push({ pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  await e.ask('この行は？', window)
+  const { picture } = e.answers.at(-1) as { picture: { file: string; now: string } }
+  const count = e.files().length
+  void preparePictures(e.$, '/b', 'next', window)
+  for (let turn = 0; turn < 6; turn++) await e.pass(600)
+  endPictures()
+  await e.pass(600)
+  const later = e.files().slice(count)
+  expect(later.length).toBeGreaterThan(4)
+  expect(later).not.toContain(picture.file)
+  expect(later).not.toContain(picture.now)
+  await endOf(e)
+})
+
+// Value: protects=the first word comes as soon over a window with 400 elements as over none; fails_when=the list is not in the prompt
+//   cache when the question goes out, or a request goes out for a list that is there already
+//   seam=the request as the engine gets it; no_claim=the time it saves (scripts/side-live-check --places)
+test('the list of a window is put into the prompt cache once, before the question about it', async () => {
+  const e = engine()
+  e.replies.push({ pieces: ['.'], result: { isAnswered: true, text: '.' } }, { pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  await warmSide(e.$, '@e1 button "Run" 1,2,3,4')
+  await warmSide(e.$, '@e1 button "Run" 1,2,3,4')
+  await askSide(e.$, { at: 1, id: 'warm', question: '実行は？', screen: 'On screen', elements: '@e1 button "Run" 1,2,3,4' }, e.place)
+  const [warm, asked] = e.requests.map(({ prompt }) => (prompt as { text: string; cache?: true }[])[0])
+  expect(e.requests).toHaveLength(2)
+  expect(warm).toMatchObject({ cache: true })
+  expect(asked).toEqual(warm)
+  expect(e.answers.every(({ id }) => id === 'warm')).toBe(true)
+})
+
+// Value: protects=no question waits for a picture that does not come; fails_when=a terminal without the leave for pictures, or a
+//   program that hangs, costs the answer
+test('a question goes without its picture when there is none', async () => {
+  const e = engine()
+  e.pictures.push({ exitCode: 1, stdout: '' })
+  e.replies.push({ pieces: ['見えません'], result: { isAnswered: true, text: '' } })
+  await e.ask('この画面は？', { ...TERMINAL, number: 42 })
+  expect(JSON.stringify(e.requests[0]?.prompt)).not.toMatch(/"image"|@x<x>/)
+  expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '見えません' })
+  expect(e.answers.at(-1)).not.toHaveProperty('picture')
+  await endOf(e)
+})
+
+// Value: protects=the first word does not wait for the picture: it is there when the question goes out; fails_when=it is taken only
+//   then, one of the window before is sent, or pictures go on after the question
+test('pictures are taken while a question is written, and end with it', async () => {
+  // Arrange
+  const e = engine()
+  e.waitForReal()
+  const window = { ...TERMINAL, number: 43 }
+  e.pictures.push(shown('ONE1'), shown('TWO2'), shown('LAST'))
+  e.replies.push({ pieces: ['答え'], result: { isAnswered: true, text: '' } })
+  // Act
+  void preparePictures(e.$, '/b', 'draft', window)
+  await rest()
+  await e.pass(600)
+  await e.pass(600)
+  endPictures()
+  await e.ask('この行は？', window)
+  const whenSent = e.taken.length
+  await e.pass(5_000)
+  // Assert
+  const [message] = (e.requests[0]?.prompt ?? []) as { content: { source?: { data: string } }[] }[]
+  expect(message?.content[0]?.source?.data).toBe('LAST')
+  expect([whenSent, e.taken.length]).toEqual([3, 3])
+  await endOf(e)
+})
+
 // Value: protects=a lookup has an end, and nothing of it comes after a newer question; fails_when=the user waits for ever, or
 //   the copy of an old question writes into the new one's answer
 test('a lookup ends after 45 s, and a newer question ends it at once', async () => {
@@ -567,7 +742,7 @@ test('a lookup ends after 45 s, and a newer question ends it at once', async () 
 //   only that it failed
 test('without a conversation to copy the last messages go along as text', async () => {
   const e = engine()
-  const asked: { from?: object; model?: string; prompt: string }[] = []
+  const asked: { from?: object; model?: string; prompt: { text: string }[] }[] = []
   const { model } = e.$ as { model: { stream: (request: never) => unknown } }
   const stream = model.stream
   model.stream = (request: never) => (asked.push(request), stream(request))
@@ -577,7 +752,7 @@ test('without a conversation to copy the last messages go along as text', async 
     [true, undefined],
     [false, 'm'],
   ])
-  expect(asked[1]?.prompt).toContain('The conversation so far\nuser: 割引を直して')
+  expect(asked[1]?.prompt[0]?.text).toContain('The conversation so far\nuser: 割引を直して')
   expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '答え' })
 })
 
@@ -653,9 +828,15 @@ test('a copy may use what reads and nothing else', () => {
 // Value: protects=the words that were tried with 20 questions; fails_when=one is lost on a rewrite
 //   no_claim=that a model follows them (scripts/side-live-check)
 test('a copy is told how to answer, what is on the screen and what goes on', () => {
-  const ask = { at: 1, id: 'q', question: ' なぜ400？ ', screen: 'On screen\nFront app: Code' }
+  const elements = 'Elements of the front window\n@e1 tab "retry.ts" 1,2,3,4'
+  const ask = { at: 1, id: 'q', question: ' なぜ400？ ', screen: 'On screen\nFront app: Code', elements }
   const work = mainWork({ name: 'Bash pnpm test', startedAt: 1_000 }, true, 13_400)
-  const prompt = sidePrompt(ask, [{ question: '前の\n質問', answer: '前の答え' }], work)
+  const { fixed, own } = sidePrompt(ask, [{ question: '前の\n質問', answer: '前の答え' }], work)
+  const prompt = `${fixed}\n\n${own}`
+  // What the cache was warmed with is what the question begins with, to the letter
+  expect(fixed).toBe(warmWords(elements))
+  expect(fixed.endsWith(elements)).toBe(true)
+  expect(own).not.toContain('@e1')
   expect(prompt.startsWith('[HUD] Side question. The user watches the screen while the main conversation goes on, and asks this beside it.')).toBe(true)
   for (const part of [
     'You have no tools, and nothing you write reaches the main conversation\'s work.',
