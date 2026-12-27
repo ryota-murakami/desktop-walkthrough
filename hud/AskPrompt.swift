@@ -132,10 +132,10 @@ struct AskAnswerOut: Codable {
     }
 
     /// Stage both the waiter's plain line and the recovery data before publishing either.
-    /// Only the live waiter may approve a demonstration. A press without a walkthrough cannot be replayed.
+    /// A press without a walkthrough cannot be replayed.
     mutating func stage(_ answer: String, at file: String) -> Bool {
         guard (try? "\(cardID) \(answer)".write(toFile: file, atomically: true, encoding: .utf8)) != nil else { return false }
-        guard walkthrough != nil, !cardID.hasPrefix("act-") else { return true }
+        guard walkthrough != nil else { return true }
         // The inbox spans walkthroughs. A restart need only read lines written since this claim.
         var info = stat()
         if lstat(inboxPath, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG { inboxStart = UInt64(info.st_size) }
@@ -154,7 +154,7 @@ struct AskAnswerOut: Codable {
             var data = Data(count: size)
             guard data.withUnsafeMutableBytes({ getxattr(path, attribute, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }) == size,
                   var out = try? JSONDecoder().decode(Self.self, from: data), out.walkthrough == current,
-                  !out.cardID.hasPrefix("act-"), out.path == path || out.path + ".pending" == path else { return nil }
+                  out.path == path || out.path + ".pending" == path else { return nil }
             out.claimed = out.path != path
             out.checkInbox = out.claimed
             return out
@@ -984,23 +984,11 @@ extension HUD {
                     answerID: route == .answer ? cardID : nil)
     }
 
-    /// Publish a complete answer for the waiter. Only an approval releases typing, just before
-    /// the waiter can see it. Restore the Input box if the final rename fails.
+    /// Publish a complete answer for the waiter: `dw` must never read half of one.
     private func publishAnswer(_ answer: String, out: inout AskAnswerOut) -> Bool {
         let staged = "\(stateDir)/.ask-answer-\(out.claimID)"
         defer { unlink(staged) }
-        guard out.stage(answer, at: staged) else { return false }
-        guard answer == "ok", out.cardID.hasPrefix("act-") else { return rename(staged, out.path) == 0 }
-        let responder = mirror.firstResponder
-        let previous = draftClock
-        guard mirror.makeFirstResponder(nil) else { return false }
-        draftClock = DraftClock(leftAt: actingClock())
-        updateTypingFlag()
-        if !exists(typingPath), rename(staged, out.path) == 0 { return true }
-        mirror.makeFirstResponder(responder)
-        draftClock = previous
-        updateTypingFlag()
-        return false
+        return out.stage(answer, at: staged) && rename(staged, out.path) == 0
     }
 
     /// Follow an answer written for a waiting `dw` until `dw` takes it, and take it back when no `dw`

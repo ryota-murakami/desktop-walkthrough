@@ -1757,7 +1757,7 @@ const SIDE_CUT_OFF_AGE_MS = 45_000
 /**
  * Take the user's Side questions and hand each to a copy of the conversation (side.ts).
  *
- * Its own file beside the inbox: a Demonstration is approved for the inbox as it is, and a question must not end it.
+ * Its own file beside the inbox: a Demonstration belongs to the inbox as it is, and a question must not end it.
  * Called by the 100 ms timer while this session owns a live HUD. An answer goes on beside this poll.
  */
 async function pollSideQuestions($: EngineInterface) {

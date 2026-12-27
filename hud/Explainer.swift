@@ -1436,7 +1436,7 @@ final class Explainer: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// Called by the HUD's {@link AnnotationStage}: with `scrolls` once before the pointer starts, then every 0.1 s while an
     /// Annotation stands beside it.
     ///
-    /// @param scrolls - Turn to the page and scroll the block into view: the panel is the HUD's own, so no approval is asked.
+    /// @param scrolls - Turn to the page and scroll the block into view: the panel is the HUD's own, so it needs no demonstration.
     /// @param then - Gets the block's frame in points from the top left of the display, on the main thread.
     func block(_ n: Int, _ number: Int, scrolls: Bool, then: @escaping (AnnotationLookResult) -> Void) {
         guard pages.contains(where: { $0.n == n }) else { then(.gone); return }

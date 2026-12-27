@@ -1,6 +1,7 @@
 import { match } from 'ts-pattern'
 
 import { die } from '../exit.ts'
+import { missingValue } from '../narration/say.ts'
 import { ACT_FORM } from '../session/demonstration.ts'
 import { isWindowId } from '../windows/list.ts'
 import type { Arrangement } from './screen.ts'
@@ -9,7 +10,7 @@ type Option = '--left' | '--right' | '--full' | '--as-is'
 
 const isOption = (word: string): word is Option => ['--left', '--right', '--full', '--as-is'].includes(word)
 
-/** The arguments of dw act: the words of its card and the screen. */
+/** The arguments of dw act: its line on the Status bar and the screen. */
 export interface ActArguments {
   text: string
   arrangement: Arrangement
@@ -18,9 +19,8 @@ export interface ActArguments {
 /**
  * Reads the arguments of dw act. Ends the command for a call that names no screen.
  *
- * Why the screen is asked for: the user watches a video or reads mail until the card comes, so whatever the agent saw
- * before is gone, and a demonstration began over another app (issue 244). Called by `act` before a card is shown and
- * before an earlier demonstration ends.
+ * Why the screen is asked for: the user watches a video or reads mail while the agent prepares, so whatever the agent saw
+ * before is gone, and a demonstration began over another app (issue 244). Called by `act` before anything is taken away.
  */
 export function actArguments(args: readonly string[]): ActArguments {
   let text = ''
@@ -32,10 +32,15 @@ export function actArguments(args: readonly string[]): ActArguments {
     } else if (word.startsWith('--')) {
       die(`dw act: no such option: ${word}. Usage: ${ACT_FORM}, or dw act --end`)
     } else if (word === '' || text !== '') {
-      die(`dw act takes one text for the card. Usage: ${ACT_FORM}, or dw act --end`)
+      die(`dw act takes one text for the Status bar. Usage: ${ACT_FORM}, or dw act --end`)
     } else text = word
   }
   if (text === '') die(`usage: ${ACT_FORM}, or dw act --end`)
+  const missing = missingValue(text)
+  if (missing !== undefined)
+    die(
+      `dw act: a value is missing in the text (${missing}): nothing was changed. Say it again with the value in it`,
+    )
   const arrangement = arrangementOf(named)
   if (arrangement.kind === 'halves' && arrangement.left === arrangement.right)
     die('dw act: --left and --right name the same window')
@@ -51,7 +56,7 @@ function arrangementOf(named: ReadonlyMap<Option, string>): Arrangement {
   const full = named.get('--full')
   const reason = named.get('--as-is')
   if (named.size === 0) {
-    die(`dw act: name the screen the demonstration starts from, no card was shown. Usage: ${ACT_FORM}`)
+    die(`dw act: name the screen the demonstration starts from, nothing was changed. Usage: ${ACT_FORM}`)
   }
   if (named.size === 1 && full !== undefined) return { kind: 'full', window: full }
   if (named.size === 1 && reason !== undefined) return { kind: 'asIs', reason }

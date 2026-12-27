@@ -447,7 +447,7 @@ test("dw debug show ended by a signal leaves no scratch folder with the paused f
   const { scratch } = debugging
   scratch.program('screencapture', 'sleep 20')
   scratch.program('node', `exec '${process.execPath}' "$@"`)
-  debugging.hud.approve()
+  debugging.hud.demonstrate()
   const args = ['debug', 'show', 's', '--title', '送信', '--meaning', debugging.meaning]
   const showing = scratch.start(args, { ownGroup: true })
   await eventually(() => scratch.calls('screencapture').length === 1, 15_000)

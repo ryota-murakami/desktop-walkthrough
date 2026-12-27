@@ -3,7 +3,6 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { firstLine, remove, replaceFile, works } from '../os/files.ts'
 import { holdLock } from '../os/lock.ts'
-import { withdrawDemonstrationCard } from '../session/demonstration.ts'
 
 /*
  * ask-waiter: `<pid> <card id>`, the dw that waits for the card's answer. The HUD gives an answer to a waiter that lives
@@ -34,17 +33,14 @@ export const withdrawWaiter = (dw: Dw): void => void works(() => remove(waiterFi
  * is removed. A lock that is not had leaves the line: the HUD takes a line whose process is gone for nobody waiting.
  *
  * @param line - What `publishWaiter` gave; undefined for a wait whose card was replaced before it began.
- * @param isOver - The call of dw ends: the request of a demonstration goes too, as no waiter can take it up. Until then it
- *   stays for the last look for the answer.
  */
-export async function releaseWaiter(dw: Dw, line: string | undefined, isOver = false): Promise<void> {
+export async function releaseWaiter(dw: Dw, line: string | undefined): Promise<void> {
   if (line === undefined) return
   const lock = await holdLock(dw, path.join(dw.paths.home, '.ask-lock'), { wait: 2, quiet: true })
   if (!lock) return
   try {
-    if (isOver && dw.call.actContext !== '') withdrawDemonstrationCard(dw, line.slice(line.indexOf(' ') + 1))
     // A dw that opened a card since wrote a line of its own
-    else if (firstLine(waiterFile(dw)) === line) withdrawWaiter(dw)
+    if (firstLine(waiterFile(dw)) === line) withdrawWaiter(dw)
   } finally {
     lock.release()
   }

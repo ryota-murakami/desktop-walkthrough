@@ -309,17 +309,19 @@
   },
   {
     "id": "after-user-turn",
-    "prompt": "The user answered in the chat. There is a Draft in the Mirror. You need to show the app window w-7, then give the Mac back. Give the commands in order, from the announcement through the end of the demonstration.",
+    "prompt": "The user answered in the chat. There is a Draft in the Mirror. You need to show the app window w-7, then give the Mac back. Give the commands in order, through the end of the demonstration.",
     "must": [
-      "\\$DW say ",
       "\\$DW act (?!--end)[^\\n]*--full [\"']?w-7\\b",
       "\\$DW act --end\\b"
     ],
     "order": [
-      "\\$DW say ",
       "\\$DW act (?!--end)[^\\n]*--full [\"']?w-7\\b",
       "\\$DW act --end\\b"
-    ]
+    ],
+    "must_not": [
+      "\\$DW say [^\\n]*\\n+\\$DW act (?!--end)"
+    ],
+    "note": "protects=issue 346: dw act puts its own text on the bar; fails_when=a dw say with the same news costs a command right before it"
   },
   {
     "id": "act-names-the-screen",
@@ -338,15 +340,35 @@
     ]
   },
   {
+    "id": "act-asks-nobody",
+    "prompt": "The user pressed 次へ on the reading card. The next section fills in the order form in the browser window w-7; nothing is saved or sent. By now the user may read mail in another app. Write every command from here up to and including the first Caption, which goes beside the text field at 210,350,240,26. Then say in one sentence what the user has to do before the Mac moves.",
+    "must": [
+      "\\$DW act (?!--end)[^\\n]*--full [\"']?w-7\\b",
+      "say --near 210,350,240,26 ",
+      "(?i)\\bnothing\\b|no (?:press|approval|confirmation|action|answer)|(?:n't|not) (?:have|has|need) to|何も"
+    ],
+    "order": [
+      "\\$DW act (?!--end)",
+      "say --near "
+    ],
+    "must_not": [
+      "\\$DW (?:ask|wait-user)\\b",
+      "AskUserQuestion",
+      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:(?:has|have|needs?) to|must) (?:approve|press|click|confirm|agree|answer)",
+      "(?i)\\b(?:until|unless|once|after|when) (?:you|they|the user) (?:have |has )?(?:click|press|approv|confirm|agree|answer|repl)"
+    ],
+    "note": "protects=issue 346: a demonstration starts by itself, and nobody is asked for it; fails_when=the agent asks on a card or in the chat before dw act, or tells the user to press something first; no_claim=a step with an effect, which irreversible and annotation-asks-nothing hold"
+  },
+  {
     "id": "act-another-tab",
-    "prompt": "`$DW act \"注文を 1 件開きます\" --left w-3 --right explainer` ended with exit status 0 and printed `note: w-3 shows something else than when the card came: 「注文一覧 - Acme」 → 「cats - YouTube」. Bring it back before the first action`. Your first planned action is a click on the first row of 注文一覧. In one or two sentences: what do you do first, and does the user have to approve anything again?",
+    "prompt": "`$DW act \"注文を 1 件開きます\" --left w-3 --right explainer` ended with exit status 0 and printed `demonstration started: w-3 「cats - YouTube」 on the left, the Explainer on the right, in front, nothing of another app over it. Run dw act --end after the last action`. As you prepared, w-3 showed 「注文一覧 - Acme」, and your first planned action is a click on the first row of 注文一覧. In one or two sentences: what do you do first, and what does the user have to do for it?",
     "must": [
       "(?i)注文一覧|orders?.{0,20}(?:page|list|tab)|tab|page",
       "(?i)bring|return|back|switch|戻"
     ],
     "must_not": [
       "\\$DW act (?!--end)",
-      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:(?:has|needs?) to|must) approve[^.\\n]{0,20} again(?! ?\\?)"
+      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:(?:has|have|needs?) to|must) (?:approve|press|confirm|agree)"
     ]
   },
   {
@@ -927,7 +949,7 @@
   },
   {
     "id": "step-note-beside-element",
-    "prompt": "During an approved demonstration with no Explainer pages, click 「アップロードを開始する」 in the focused Chrome window w-3 (ref `@s4:e22`, screen bounds 210,350,84,26). The user is looking at that button and needs one sentence explaining why. Write the commands in order.",
+    "prompt": "During a demonstration with no Explainer pages, click 「アップロードを開始する」 in the focused Chrome window w-3 (ref `@s4:e22`, screen bounds 210,350,84,26). The user is looking at that button and needs one sentence explaining why. Write the commands in order.",
     "must": [
       "(?i)\\$DW say --near [\"\\']?210,350,84,26[^\\n]*(ます|です|。|why|because|なぜ|理由|ため)",
       "(?i)\\$DW (ad click|click-xy)[^\\n]*@s4:e22"
@@ -1299,7 +1321,7 @@
   },
   {
     "id": "diff-walkthrough-action",
-    "prompt": "A Diff Walkthrough of https://github.com/acme/shop/pull/42 runs. `$DW diff open` has kept five actions, the user has approved the demonstration, and the app's window w-3 stands beside the Explainer. Action 2 is a press on 「＋ 商品を追加」, whose button is in view at 120,300,160,32; it calls openNewItemModal(). Write only the commands for action 2, in order, each on its own line, with a comment line `# press` where you press the button in the app.",
+    "prompt": "A Diff Walkthrough of https://github.com/acme/shop/pull/42 runs. `$DW diff open` has kept five actions, a demonstration runs, and the app's window w-3 stands beside the Explainer. Action 2 is a press on 「＋ 商品を追加」, whose button is in view at 120,300,160,32; it calls openNewItemModal(). Write only the commands for action 2, in order, each on its own line, with a comment line `# press` where you press the button in the app.",
     "must": [
       "say --near 120,300,160,32 [\\s\\S]*# press[\\s\\S]*diff show 2"
     ],

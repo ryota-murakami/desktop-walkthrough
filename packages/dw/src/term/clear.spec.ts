@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs'
 import { expect, test } from 'vitest'
 
 import { makeScratch, type Scratch } from '../testing/scratch.ts'
-import { approveOnHud, debuggerProgram, hudBeside, readyToStart } from '../testing/walkthrough.ts'
+import { demonstrateOnHud, debuggerProgram, hudBeside, readyToStart } from '../testing/walkthrough.ts'
 import { terminalWindow, user } from '../windows/standIns.ts'
 
 /** A walkthrough that no HUD shows any more. */
@@ -18,7 +18,7 @@ function withoutHud(): Scratch {
 async function inDemonstration(): Promise<Scratch> {
   const scratch = makeScratch()
   await hudBeside(scratch)
-  approveOnHud(scratch)
+  demonstrateOnHud(scratch)
   return scratch
 }
 
@@ -46,7 +46,7 @@ test('dw end leaves terminals open and explains how to close them after the HUD 
   expect(left(scratch)).toEqual([true, false, false])
 })
 
-// Value: protects=after dw end no HUD can ask for approval: the window stays, and the owner reads how to close it
+// Value: protects=after dw end no HUD can show a demonstration: the window stays, and the owner reads how to close it
 //   fails_when=the agent is sent to a dw act that cannot come
 test('dw clear after dw end keeps an idle terminal open and offers a usable next step', async () => {
   // Arrange
@@ -63,7 +63,7 @@ test('dw clear after dw end keeps an idle terminal open and offers a usable next
 })
 
 // Value: protects=dw clear on a stopped walkthrough whose last Terminal window is gone
-//   fails_when=forgetting its record waits for an approval
+//   fails_when=forgetting its record waits for a demonstration
 test('dw clear forgets an already closed terminal and ends even on Stop', async () => {
   // Arrange
   const scratch = withoutHud()
@@ -134,7 +134,7 @@ test('dw clear closes an idle terminal during a demonstration and ends the walkt
   expect(left(scratch)).toEqual([false, false, true])
 })
 
-test('dw clear requires approval before closing an idle terminal in a walkthrough', async () => {
+test('dw clear needs a demonstration to close an idle terminal in a walkthrough', async () => {
   // Arrange
   const scratch = withoutHud()
   terminalWindow(scratch)

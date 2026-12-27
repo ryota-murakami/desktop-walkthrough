@@ -21,7 +21,7 @@ A Walkthrough of one pull request: the agent uses the app, and beside it the use
 _Avoid_: PR tour, diff review (nobody approves a file in it)
 
 **Demonstration**:
-The part of a Walkthrough when the agent drives the Mac. It starts with approval on the Prompt card of `dw act`, which then brings the windows it names to the front before the agent acts, and ends with `dw act --end`, an interruption, a wait or the end of the turn.
+The part of a Walkthrough when the agent drives the Mac. It starts with `dw act`, which asks nobody, shows the Screen border and brings the windows it names to the front before the agent acts, and ends with `dw act --end`, an interruption, a wait or the end of the turn.
 _On screen_: 実演
 
 **Prepared step**:

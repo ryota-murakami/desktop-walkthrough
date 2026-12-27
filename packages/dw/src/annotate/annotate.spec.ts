@@ -310,16 +310,16 @@ test('dw annotate ends when a newer one took its place, when the HUD is hidden a
   expect(unseen.stderr).toContain('the user has hidden the HUD')
 })
 
-// Value: protects=the HUD scrolls an app only under the approval the user gave, which lasts as long as the script
-//   fails_when=the approval is not named, one is named that is none, or the HUD ends it after 30 s in the middle
-test('inside a demonstration dw annotate names the approval and keeps it alive', async () => {
+// Value: protects=the HUD scrolls an app only in the demonstration that is on, which lasts as long as the script
+//   fails_when=the demonstration is not named, one is named that is none, or the HUD ends it after 30 s in the middle
+test('inside a demonstration dw annotate names it and keeps it alive', async () => {
   // Arrange
   let isOver = false
   const { scratch, hud, requests } = hudAnnotates(() =>
     isOver ? { state: 'done', drawn: 1, written: 1 } : { drawn: 1 },
   )
   await scratch.dw('annotate', '--no-wait', '--near', '1,2,3,4', 'ここです')
-  const request = hud.approve()
+  const request = hud.demonstrate()
   const file = scratch.at('bridge/demonstration')
   // Act: a clock that goes 100 times as fast, so that the 5 s come at once
   const began = Date.now()

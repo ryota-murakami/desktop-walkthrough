@@ -8,7 +8,7 @@ import { expect, onTestFinished, test } from 'vitest'
 import { asking, press } from '../ask/testing.ts'
 import { isAlive } from '../os/process.ts'
 import { eventually, makeScratch, SESSION, type Outcome, type Scratch } from '../testing/scratch.ts'
-import { approveOnHud, debuggerProgram, hudBeside, readyToStart } from '../testing/walkthrough.ts'
+import { demonstrateOnHud, debuggerProgram, hudBeside, readyToStart } from '../testing/walkthrough.ts'
 import { noteOwner } from './owner.ts'
 
 const OTHER = 'sess-b'
@@ -49,14 +49,12 @@ async function walkthroughOf(owner: string): Promise<Scratch> {
 //   fails_when=the refusal comes after the look at the demonstration or after the mark in the timing log, a read is refused,
 //   or the refusal covers dw go: the user could start no walkthrough while the owner's Claude Code runs
 //   no_claim=a dw go of another session after the dispatcher's look
-test("a session that does not own the walkthrough changes nothing of it: its demonstration, its dw act card, the bar's line, its timing log and the walkthrough stay; reads are taken, and dw go and dw resume reach their own checks", async () => {
-  // Arrange: a demonstration that is on, and a card of dw act that waits
+test("a session that does not own the walkthrough changes nothing of it: its demonstration, its card, the bar's line, its timing log and the walkthrough stay; reads are taken, and dw go and dw resume reach their own checks", async () => {
+  // Arrange: a demonstration that is on, and a card
   const scratch = await walkthroughOf(OTHER)
-  approveOnHud(scratch)
-  const card =
-    '{"id": "act-2", "text": "実演中は Mac を操作します。", "ok": "実演を始める", "no": "今はしない"}\n'
+  demonstrateOnHud(scratch)
+  const card = '{"id": "1-2", "text": "続けますか", "ok": "続ける", "no": "キャンセル"}\n'
   scratch.write('bridge/caption.json', '{}')
-  scratch.write('bridge/demonstration-pending.act-2', 'ctx/act-2')
   scratch.write('ask.json', card)
   scratch.write('status.txt', '在庫を確保します')
   scratch.write('timing/walkthrough', '')
@@ -66,7 +64,6 @@ test("a session that does not own the walkthrough changes nothing of it: its dem
       'bridge/owner',
       'bridge/demonstration',
       'bridge/caption.json',
-      'bridge/demonstration-pending.act-2',
       'ask.json',
       'status.txt',
       'timing/dw.tsv',

@@ -143,7 +143,7 @@ export function ideIsOpen(
 ): { scratch: Scratch; hud: StandInHud; ide: StandInIde } {
   const { scratch, hud } = notesAreShown()
   const ide = new StandInIde(scratch, scenario, front)
-  hud.approve()
+  hud.demonstrate()
   return { scratch, hud, ide }
 }
 

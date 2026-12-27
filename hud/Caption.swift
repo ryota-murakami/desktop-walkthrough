@@ -5,7 +5,7 @@ let captionPath = "\(bridgeDir)/caption.json"
 let captionShownPath = "\(bridgeDir)/caption-shown"
 
 /// A text-only panel that follows dw say --near without taking input from the target app.
-/// HUD.confirmDemonstration updates it only while the approved controls are on screen.
+/// HUD.confirmDemonstration updates it only while the demonstration's controls are on screen.
 final class Caption {
     let panel = ReadingPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     let label = NSTextField(wrappingLabelWithString: "")

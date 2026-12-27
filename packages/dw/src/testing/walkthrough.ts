@@ -93,17 +93,10 @@ export async function succeeds(scratch: Scratch, ...args: string[]): Promise<Out
 }
 
 /**
- * The user said yes to a demonstration on the HUD that hud.pid names, and its screen is arranged. That HUD's program is no
- * HUD: the test renews its sign, as the HUD does while the demonstration is on.
- *
- * @param turn - The turn of the agent, as bridge/state.json has it; `none` without that file.
+ * Shows every demonstration that is asked for, as a HUD does. For the HUD that `placeHud` puts there, whose program is none.
+ * It ends with the test.
  */
-export function approveOnHud(scratch: Scratch, turn = 'none'): void {
-  const word = (name: string): string => scratch.read(name)?.trim() ?? ''
-  const inbox = Buffer.byteLength(scratch.read('bridge/inbox.jsonl') ?? '')
-  const request = `${word('hud.pid')}/${word('bridge/watch.gen')}/${turn}/${inbox}/act-1`
-  scratch.write('bridge/demonstration', request)
-  scratch.write('bridge/demonstration-ready', request)
+export function showDemonstrations(scratch: Scratch): void {
   const shown = scratch.at('bridge/demonstration-shown')
   const show = (): void => {
     try {
@@ -117,6 +110,21 @@ export function approveOnHud(scratch: Scratch, turn = 'none'): void {
   show()
   const timer = setInterval(show, 100)
   onTestFinished(() => clearInterval(timer))
+}
+
+/**
+ * A demonstration on the HUD that hud.pid names, whose screen is arranged. That HUD's program is no HUD: the test renews its
+ * sign, as the HUD does while the demonstration is on.
+ *
+ * @param turn - The turn of the agent, as bridge/state.json has it; `none` without that file.
+ */
+export function demonstrateOnHud(scratch: Scratch, turn = 'none'): void {
+  const word = (name: string): string => scratch.read(name)?.trim() ?? ''
+  const inbox = Buffer.byteLength(scratch.read('bridge/inbox.jsonl') ?? '')
+  const request = `${word('hud.pid')}/${word('bridge/watch.gen')}/${turn}/${inbox}/act-1`
+  scratch.write('bridge/demonstration', request)
+  scratch.write('bridge/demonstration-ready', request)
+  showDemonstrations(scratch)
 }
 
 /**

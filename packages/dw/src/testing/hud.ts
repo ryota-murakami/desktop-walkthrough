@@ -47,11 +47,11 @@ export class StandInHud {
   }
 
   /**
-   * The user said yes to a demonstration, and its screen is arranged: the state in which a command may act.
+   * A demonstration is on, and its screen is arranged: the state in which a command may act.
    *
    * @param turn - The turn of the agent, `none` while the Bridge wrote no state.json.
    */
-  approve(turn = 'none'): string {
+  demonstrate(turn = 'none'): string {
     const generation = this.#read('bridge/watch.gen')?.trim() ?? ''
     const inbox = this.#read('bridge/inbox.jsonl')
     const request = `${this.pid}/${generation}/${turn}/${Buffer.byteLength(inbox ?? '')}/act-1`

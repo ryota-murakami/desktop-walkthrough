@@ -277,7 +277,7 @@ test('opening the same pull request again keeps the files that were shown', asyn
   expect(stdout).toContain('4 files in 3 actions, 2 excluded, 4 shown so far\n')
 })
 
-// Value: protects=a long action keeps the demonstration it is part of, and a page outside one needs no approval
+// Value: protects=a long action keeps the demonstration it is part of, and a page outside one needs none
 //   fails_when=dw diff show leaves the request to the HUD's 30 s limit, so that the next dw say --near is refused, or asks for
 //   dw act; no_claim=the HUD's own limit (hud/Bar.swift)
 test('dw diff show keeps the demonstration it is part of, and needs none', async () => {
@@ -285,7 +285,7 @@ test('dw diff show keeps the demonstration it is part of, and needs none', async
   const { scratch, hud } = await pullRequestIsOpen()
   // Act
   const without = await showQuickly(scratch, 1)
-  hud.approve()
+  hud.demonstrate()
   const release = scratch.hold('.diff-lock')
   const showing = scratch.start(['diff', 'show', '1', '--pace', '0.5'])
   await eventually(() => showing.output().includes('explainer: page 2 shown'), 15_000)

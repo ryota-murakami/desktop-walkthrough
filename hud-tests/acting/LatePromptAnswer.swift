@@ -425,14 +425,13 @@ extension ActingCheck {
         }
 
         // Value: protects=walkthrough boundaries after a restart
-        //   fails_when=a retry replays an approval or crosses a walkthrough
-        //   seam=two claims, watch.gen, owner and the inbox
-        //   no_claim=dw act granting permission, which only a live waiter can do;
-        //   detail=the restarted HUD skips demonstration approvals and claims from a different walkthrough or Session
-        report.test("W271", "a restart leaves approvals and other walkthroughs alone") { expect in
+        //   fails_when=a retry crosses a walkthrough
+        //   seam=a claim, watch.gen, owner and the inbox
+        //   no_claim=none beyond protects;
+        //   detail=the restarted HUD skips claims from a different walkthrough or Session
+        report.test("W271", "a restart leaves the answers of other walkthroughs alone") { expect in
             // Arrange
             let before = inboxTexts().count
-            leaveAnswer("act-w271")
             leaveAnswer("w271")
             let held = answerFiles()
             // Act
@@ -446,9 +445,9 @@ extension ActingCheck {
             try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: inboxPath)
             hud.followAskAnswer()
             // Assert
-            expect.equal(held, ["ask-answer.act-w271.pending", "ask-answer.w271.pending"], "both claims exist before restart")
+            expect.equal(held, ["ask-answer.w271.pending"], "the claim exists before restart")
             expect.equal([anotherWalkthrough.count, anotherOwner.count], [0, 0], "no recovery in another walkthrough or Session")
-            expect.equal(Array(inboxTexts().dropFirst(before)), ["answer w271"], "only the ordinary answer")
+            expect.equal(Array(inboxTexts().dropFirst(before)), ["answer w271"], "delivered in its own walkthrough")
         }
     }
 }

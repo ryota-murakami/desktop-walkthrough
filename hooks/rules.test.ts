@@ -190,7 +190,7 @@ test('a command that acts on another app is held for the rules, and one that beg
     // Issue 103: a wrapper's program is found behind the wrapper's own words
     'sudo -E bash -c "dw front w-42"',
     'sudo -u me env LANG=C "$DW" press Return --in w-42',
-    // Issue 244: after the press it brings the windows to the front and places them itself
+    // Issue 244: it brings the windows to the front and places them itself
     '$DW act "Show the orders" --left w-42 --right explainer',
     '$DW act "Show the orders" --full w-42',
     // Issue 300: what the shell makes of the window's word is not always seen here, so the rules come first whatever it is

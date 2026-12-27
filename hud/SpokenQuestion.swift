@@ -270,7 +270,7 @@ extension HUD {
         showSpoken()
     }
 
-    /// `次` was spoken beside a reading card. The one button a voice can press: 実演を始める, 続ける and 完了しました need a hand.
+    /// `次` was spoken beside a reading card. The one button a voice can press: 続ける and 完了しました need a hand.
     ///
     /// @param card - The card that was open as the word was spoken.
     func pressByVoice(card: String) {

@@ -43,8 +43,8 @@ beforeAll(async () => {
 
 afterAll(() => fs.rmSync(plugin, { recursive: true, force: true }))
 
-/** A live HUD approves one request before the test starts dw or while the IDE answers. */
-function approve(id: string): void {
+/** A live HUD shows one demonstration before the test starts dw or while the IDE answers. */
+function demonstrate(id: string): void {
   const request = `${process.pid}/walkthrough/turn/0/act-${id}`
   fs.writeFileSync(path.join(bridge, 'demonstration'), request)
   fs.writeFileSync(path.join(bridge, 'demonstration-shown'), request)
@@ -68,9 +68,9 @@ beforeEach(async () => {
     toolsFile: TOOLS_FILE,
     onTool: (name) => onTool?.(name),
   })
-  approve('original')
+  demonstrate('original')
   // As the HUD does: dw takes an acknowledgment of more than 2 s for one of a HUD that hangs, and a slow Mac needs longer
-  // than that between an approval and the next dw
+  // than that between a demonstration and the next dw
   renewing = setInterval(() => {
     const shown = path.join(bridge, 'demonstration-shown')
     if (fs.existsSync(shown)) fs.utimesSync(shown, new Date(), new Date())
@@ -164,14 +164,14 @@ function arrangeBrowserSession(): void {
   }))
 }
 
-// Value: protects=one approval for one demonstration even when another starts in the same turn (#93)
-//   fails_when=dw takes a later approval for the same turn to end a browser session, or forgets it on interruption
+// Value: protects=a browser session ends in the demonstration it began in even when another starts in the same turn (#93)
+//   fails_when=dw takes a later demonstration of the same turn to end a browser session, or forgets it on interruption
 //   no_claim=the IDE closing Chrome in response to STOP
 test('a replacement demonstration during breakpoint removal leaves the Debug browser session available for retry', async () => {
   // Arrange
   arrangeBrowserSession()
   onTool = (tool) => {
-    if (tool === 'xdebug_remove_breakpoints') approve('next')
+    if (tool === 'xdebug_remove_breakpoints') demonstrate('next')
   }
   // Act
   const status = await debug('end', 'fe', '--forget')
@@ -232,7 +232,7 @@ test('Stop after the IDE ends a session keeps only the leftover Debug browser fo
 
   // The next demonstration cleans the stale profile without asking the IDE to stop again.
   fs.rmSync(path.join(bridge, 'stop'))
-  approve('next')
+  demonstrate('next')
   expect(await debug('end', 'fe')).toBe(0)
   expect(scratch.requests().filter((request) => request['tool'] === 'xdebug_control_session')).toHaveLength(1)
   expect(state.records()).toEqual({})
@@ -246,7 +246,7 @@ test('the original demonstration still starts an IDE session after the IDE lists
   // Assert
   expect(status).toBe(0)
   expect(state.storedSession('be').sessionId).toBe('sess-1')
-  // Ending a session without a Debug browser must still release the program without approval.
+  // Ending a session without a Debug browser must still release the program without a demonstration.
   fs.rmSync(path.join(bridge, 'demonstration'))
   expect(await debug('end', 'be')).toBe(0)
   expect(state.records()).toEqual({})

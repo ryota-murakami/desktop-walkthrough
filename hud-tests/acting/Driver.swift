@@ -59,7 +59,7 @@ enum Session {
         try? FileManager.default.removeItem(atPath: statePath)
     }
 
-    /// Publish the request that dw act writes after the user approves one demonstration.
+    /// Publish the request that dw act writes for one demonstration.
     static func act(turnId: String? = nil) {
         let turn = turnId ?? (exists(statePath) ? "busy" : "none")
         let size = (try? FileManager.default.attributesOfItem(atPath: inboxPath)[.size] as? NSNumber)?.int64Value ?? 0

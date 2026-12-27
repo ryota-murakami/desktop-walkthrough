@@ -399,7 +399,7 @@ function demonstrationIsOn(): { scratch: Scratch; hud: ReturnType<Scratch['hud']
   const scratch = makeScratch()
   scratch.own()
   const hud = scratch.hud()
-  hud.approve()
+  hud.demonstrate()
   scratch.write('step', '並べ替え')
   scratch.write('status.txt', '前の説明\n')
   return { scratch, hud }

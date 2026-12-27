@@ -8,7 +8,7 @@ import { isFile, isFolder, readBody, remove, touch, works } from '../os/files.ts
 import { journal } from '../record/store.ts'
 import { processField } from '../session/owner.ts'
 import { withInput } from '../session/inputLock.ts'
-import { ACT_FORM, approvalNeedsStart, type DemonstrationNeed } from '../session/demonstration.ts'
+import { ACT_FORM, closeNeedsWalkthrough, type DemonstrationNeed } from '../session/demonstration.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
 import { stopGate } from '../session/stop.ts'
 import { fitWindow } from '../windows/place.ts'
@@ -266,11 +266,11 @@ function terminals(dw: Dw): Terminal[] {
 /**
  * Whether dw clear has a window to close, which only a demonstration may do: one that is open, with no command running.
  *
- * Not once no HUD is there to approve it: the window then stays open for the user. Called by the dispatcher's look at dw
+ * Not once no HUD is there to show it: the window then stays open for the user. Called by the dispatcher's look at dw
  * clear, for `closesTerminal`.
  */
-export async function terminalNeedsApproval(dw: Dw): Promise<boolean> {
-  if (approvalNeedsStart(dw)) return false
+export async function terminalNeedsDemonstration(dw: Dw): Promise<boolean> {
+  if (closeNeedsWalkthrough(dw)) return false
   for (const terminal of terminals(dw))
     if ((await isOpen(dw, terminal)) && !(await isBusy(dw, terminal))) return true
   return false

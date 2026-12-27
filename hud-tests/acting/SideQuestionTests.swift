@@ -200,7 +200,7 @@ extension ActingCheck {
         }
 
         // Value: protects=the question reaches the Bridge with what the user sees, and never the inbox, for which a
-        //   Demonstration is approved; fails_when=the text is lost, the inbox grows, or nothing shows that it was sent
+        //   Demonstration began; fails_when=the text is lost, the inbox grows, or nothing shows that it was sent
         report.test("W422", "Return sends the question beside the inbox, and a dot waits where the field was") { expect in
             let inbox = (try? Data(contentsOf: URL(fileURLWithPath: inboxPath)))?.count ?? 0
             // Act
@@ -247,15 +247,15 @@ extension ActingCheck {
             empty()
         }
 
-        // Value: protects=a question does not cost the Demonstration the user has just approved; fails_when=it ends while the
-        //   user writes, on the HUD's side or on dw's; seam=the approval's file; no_claim=dw's own look at it (gate.spec.ts)
+        // Value: protects=a question does not cost the Demonstration that has just begun; fails_when=it ends while the
+        //   user writes, on the HUD's side or on dw's; seam=the demonstration's file; no_claim=dw's own look at it (gate.spec.ts)
         report.test("W424", "a Demonstration goes on while the field is open for 35 s") { expect in
             Session.busy(true, turnId: "side")
             Session.act(turnId: "side")
             self.hud.refresh()
             let began = self.hud.demonstration != nil
             self.hud.toggleQuestionField()
-            // Act: the user writes for 35 s. Each second the approval stands as old as it may become, and must be renewed
+            // Act: the user writes for 35 s. Each second the request stands as old as it may become, and must be renewed
             var oldest = 0.0, stays = true
             for _ in 1...35 {
                 try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -29)], ofItemAtPath: demonstrationPath)

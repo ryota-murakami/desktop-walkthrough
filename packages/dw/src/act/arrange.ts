@@ -8,51 +8,46 @@ import type { Dw } from '../dw.ts'
 import { contained, die, Exit } from '../exit.ts'
 import { markAction } from '../narration/status.ts'
 import { works } from '../os/files.ts'
-import { ACT_FORM, endDemonstration } from '../session/demonstration.ts'
+import { ACT_FORM } from '../session/demonstration.ts'
 import { withInput } from '../session/inputLock.ts'
 import { yieldToUser } from '../session/gate.ts'
-import { bridgeWord } from '../session/state.ts'
 import { bringToFront, focusById, isOnAnotherDesktop, showWindow } from '../windows/focus.ts'
 import { tileWindows } from '../windows/place.ts'
 import { placeStage } from '../windows/stage.ts'
 import { windowsOf } from './arguments.ts'
-import type { ActScreen, Arrangement } from './screen.ts'
+import type { Arrangement } from './screen.ts'
 import { screenSeen, type Placed, type ScreenSeen } from './seen.ts'
-import { changedTitles } from './titles.ts'
 import { actProgram, openWindows, type ActWindow } from './windows.ts'
 
 /** How often the screen is looked over before dw act gives up. */
 const LOOKS = 8
 
+const END_LATER = 'Run dw act --end after the last action'
+
 /**
  * Arranges the screen that dw act named, once the HUD shows the demonstration, then writes demonstration-ready: only then
  * does another command act.
  *
- * A screen that does not come ends the demonstration, and what refused it has said why. Stop (130), typing (75) and a
- * refusal (1) end it alike and are the status of the command. Called by the waiter of the card after `beginDemonstration`.
+ * A screen that does not come ends the call, and what refused it has said why. Stop (130), typing or a message (75) and a
+ * refusal (1) end it alike and are the status of the command. Called by `act` after `beginDemonstration`.
  */
-export async function readyDemonstration(dw: Dw, screen: ActScreen): Promise<void> {
-  const { arrangement } = screen
-  // A message sent while the screen is arranged names itself, as at every gate: the card's context ends with the size
-  dw.call.inboxAtGate = Number(dw.call.actContext.slice(dw.call.actContext.lastIndexOf('/') + 1))
+export async function readyDemonstration(dw: Dw, arrangement: Arrangement): Promise<void> {
   const status = await contained(async () => {
-    if (arrangement.kind === 'asIs') {
-      dw.out(
-        `demonstration started, the screen as it is (${arrangement.reason}). Run dw act --end after the last action\n`,
-      )
-    } else await arrangeScreen(dw, arrangement, screen.before)
-    // Reading the titles took time: nothing may act for a user who stopped or types since
+    const started =
+      arrangement.kind === 'asIs'
+        ? [`demonstration started, the screen as it is (${arrangement.reason}). ${END_LATER}`]
+        : await arrangeScreen(dw, arrangement)
+    // The last look took time: nothing may act for a user who stopped or types since
     yieldToUser(dw)
     const file = path.join(dw.paths.bridge, 'demonstration-ready')
     if (!works(() => writeFileSync(file, `${dw.call.demonstration}\n`))) die(`cannot write ${file}`)
+    for (const line of started) dw.out(`${line}\n`)
     return 0
   }, dw.err)
   if (status === 0) return
-  // Another dw act may have withdrawn this request and asked anew: its card and its demonstration stay
-  if (bridgeWord(dw, 'demonstration') === dw.call.demonstration) await endDemonstration(dw)
   if (status === 1) {
     dw.err(
-      `The demonstration ended before the first action. Correct what the line above names, then ask again: ${ACT_FORM}\n`,
+      `The demonstration ended before the first action. Correct what the line above names, then start it again: ${ACT_FORM}\n`,
     )
   }
   throw new Exit(status)
@@ -60,18 +55,18 @@ export async function readyDemonstration(dw: Dw, screen: ActScreen): Promise<voi
 
 /**
  * Brings the windows to the front, places them, and looks that the user sees them: the whole of each, and nothing of
- * another app over it. Prints what the agent needs for its first action; ends the command when the screen does not come.
+ * another app over it. Gives the lines that the agent needs for its first action; ends the command when the screen does
+ * not come.
  *
  * The windows come first and are placed then, as a window of another desktop takes no frame.
  */
 export async function arrangeScreen(
   dw: Dw,
   arrangement: Exclude<Arrangement, { kind: 'asIs' }>,
-  before: readonly ActWindow[],
-): Promise<void> {
+): Promise<string[]> {
   const ids = windowsOf(arrangement)
   const nothingMoved = 'nothing was moved'
-  // Typing, Stop, and a window closed while the card was open: before the first window moves
+  // Typing, Stop, and a window closed since the first look: before the first window moves
   yieldToUser(dw)
   const windows = await openWindows(dw, ids, nothingMoved)
   const program = await actProgram(dw, nothingMoved)
@@ -81,20 +76,13 @@ export async function arrangeScreen(
   try {
     const [left, right] = windows
     // Every arrangement that comes here names a window
-    if (!left) return
+    if (!left) return []
     await bringWindows(dw, program, left, right)
     const { seen, now } = await untilSeen(dw, program, arrangement, left, right)
-    dw.out(
-      `demonstration started: ${inWords(arrangement)} in front, nothing of another app over it. Run dw act --end after the last action\n`,
-    )
-    for (const note of seen.notes) dw.out(`${note}\n`)
-    let changed = changedTitles(before, now)
-    // A page that loads shows its address first, an unread mark blinks: what still differs at a second look counts
-    if (changed.length > 0) {
-      await dw.sleep(500)
-      changed = changedTitles(before, await openWindows(dw, ids, NOT_WITHOUT_IT))
-    }
-    for (const line of changed) dw.out(`${line}\n`)
+    return [
+      `demonstration started: ${inWords(arrangement, now)} in front, nothing of another app over it. ${END_LATER}`,
+      ...seen.notes,
+    ]
   } finally {
     dw.call.appOfWindow = new Map()
   }
@@ -102,11 +90,25 @@ export async function arrangeScreen(
 
 const NOT_WITHOUT_IT = 'the demonstration does not start without it'
 
-function inWords(arrangement: Exclude<Arrangement, { kind: 'asIs' }>): string {
+/**
+ * The screen in one line, each window with the title it has now: the user may have gone to another tab or file in it while
+ * the agent prepared, and the first action would go there (issue 244).
+ */
+function inWords(arrangement: Exclude<Arrangement, { kind: 'asIs' }>, windows: readonly ActWindow[]): string {
+  const named = (id: string): string => {
+    const title = windows
+      .find((window) => window.id === id)
+      ?.title.replace(/\s+/g, ' ')
+      .trim()
+    return title ? `${id} 「${title}」` : `${id} (no title)`
+  }
   return match(arrangement)
-    .with({ kind: 'halves' }, ({ left, right }) => `${left} on the left, ${right} on the right,`)
-    .with({ kind: 'explainer' }, ({ left }) => `${left} on the left, the Explainer on the right,`)
-    .with({ kind: 'full' }, ({ window }) => `${window} alone,`)
+    .with(
+      { kind: 'halves' },
+      ({ left, right }) => `${named(left)} on the left, ${named(right)} on the right,`,
+    )
+    .with({ kind: 'explainer' }, ({ left }) => `${named(left)} on the left, the Explainer on the right,`)
+    .with({ kind: 'full' }, ({ window }) => `${named(window)} alone,`)
     .exhaustive()
 }
 

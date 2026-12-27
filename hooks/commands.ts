@@ -21,8 +21,6 @@ export interface SimpleCommand {
   inLoop?: true
   /** This command redirects stdout or stderr to /dev/null. */
   discardsOutput?: true
-  /** `xargs` runs it: words of its input come among these, or in the place of one. */
-  takesWordsOfItsInput?: true
 }
 
 /** One word of a command as the scanner read it. */
@@ -889,8 +887,9 @@ function isAgentDesktopExecutable(cmd: SimpleCommand): boolean {
  * Terminal and the IDE, and those that close the HUD or start it anew (`go`, `start`, `resume`, `end`, `clear`), which
  * would take the Mirror's Input box away with the text being typed in it.
  *
- * `diff show` is none of them, though it waits for the typing too (issue 300): it takes no keyboard, and `dw` holds it back
- * by itself (`gate`), which also hears a message that the user sends meanwhile and then shows no page.
+ * `diff show` and `act` are none of them, though they wait for the typing too (issues 300 and 346): `dw` holds them back by
+ * itself (`gate`), which also hears a message that the user sends meanwhile. This hook is cut off after ten seconds, and a
+ * user can write for longer than that before a demonstration.
  */
 const HELD_SUBCOMMANDS: ReadonlySet<string> = new Set([
   'ad',
@@ -1028,8 +1027,7 @@ function unwrapped(cmd: SimpleCommand, depth = 0): SimpleCommand {
     }
   }
   if (at === -1) return cmd
-  const run = unwrapped(commandAt(cmd, at), depth + 1)
-  return wrapper === 'xargs' ? { ...run, takesWordsOfItsInput: true } : run
+  return unwrapped(commandAt(cmd, at), depth + 1)
 }
 
 /** Read only the program and arguments a wrapper or shell passes to a script, leaving out its own options. */
@@ -1190,13 +1188,10 @@ function matchesCommand(
 /** What `dw act` takes to name the screen a demonstration starts from: one of the values, in this order of options. */
 const ACT_SCREENS: ReadonlySet<string> = new Set(['--left --right', '--full', '--as-is'])
 
-/** The Explainer beside the window, with its share of the screen or without (`explainer:25`): only `--right` takes it. */
-const EXPLAINER_SIDE = /^explainer(?::[1-9][0-9])?$/
-
 /**
  * The screen that the arguments of `dw act` ask for, as `actArguments` (packages/dw/src/act/arguments.ts) reads them: the value
- * of each option, beside one text for the card. Undefined for `--end`, which only dismisses the demonstration, and for a call
- * that names no screen.
+ * of each option, beside one text for the Status bar. Undefined for `--end`, which only dismisses the demonstration, and for a
+ * call that names no screen.
  *
  * @param args - The words after `act`.
  */
@@ -1221,24 +1216,7 @@ function actScreen(args: readonly string[]): ReadonlyMap<string, string> | undef
 }
 
 /**
- * Whether `dw act` opens its Prompt card: it refuses a window that is no window's id, and one window named twice, before a card
- * (issue 300). packages/dw/src/readAlike.spec.ts holds the two together. Called by {@link waitsForUser}.
- *
- * @param cmd - A `dw act`. A window that comes at run time (`"$id"`, a substitution, a word of `xargs`) may be one.
- */
-function actOpensACard(cmd: SimpleCommand): boolean {
-  const screen = actScreen(cmd.words.slice(1))
-  if (screen === undefined) return false
-  if (cmd.takesWordsOfItsInput) return true
-  const windows = [...screen]
-    .filter(([option, value]) => option !== '--as-is' && !(option === '--right' && EXPLAINER_SIDE.test(value)))
-    .map(([, value]) => value)
-  if (!windows.every((window) => /^w-[0-9]+$/.test(window) || window.includes('$'))) return false
-  return windows.length < 2 || windows[0] !== windows[1] || windows[0]!.includes('$')
-}
-
-/**
- * Whether the arguments of `dw act` name windows, which it moves itself after the press (issue 244).
+ * Whether the arguments of `dw act` name windows, which it moves itself (issue 244).
  *
  * It asks for their options alone: what the shell makes of a word is not always seen here (a pattern, a word of `xargs`), and
  * an action must never run without the rules. Called by {@link actsOnAnApp}.
@@ -1257,8 +1235,7 @@ export function waitsForUser(command: string): boolean {
     command,
     (cmd) => {
       if (!isDwExecutable(cmd)) return false
-      if (cmd.firstArg === 'ask' || cmd.firstArg === 'wait-user') return true
-      return cmd.firstArg === 'act' && actOpensACard(cmd)
+      return cmd.firstArg === 'ask' || cmd.firstArg === 'wait-user'
     },
     undefined,
     'foreground',
@@ -1657,7 +1634,7 @@ export function waitsWhileTyping(command: string): boolean {
  *
  * @param command - The command's text.
  * @returns True for a command {@link waitsWhileTyping} holds for another reason than beginning or ending a walkthrough,
- *   and for `dw act` with windows, whose card may come up while the user types.
+ *   and for `dw act` with windows, which waits for the user's typing by itself.
  *
  * @example
  * actsOnAnApp('$DW front w-42')              // true

@@ -113,8 +113,8 @@ export async function releaseModifiers(dw: Dw): Promise<boolean> {
 export async function adDemonstration(dw: Dw, args: string[]): Promise<DemonstrationNeed> {
   const takesTheMac = args.some((word) => isHeaded(word) || namesModifiers(word))
   if (args[commandAt(args)] === 'wait') {
-    await endDemonstration(dw)
-    // A wait can take no focus and hold no key, also with a new approval
+    endDemonstration(dw)
+    // A wait can take no focus and hold no key, also in a new demonstration
     if (takesTheMac) die('dw ad wait gives the Mac back: remove --headed and --modifiers')
     return 'none'
   }

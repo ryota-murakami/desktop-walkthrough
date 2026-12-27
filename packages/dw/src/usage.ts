@@ -33,7 +33,7 @@ Usage: dw <command> [args]
                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
                                  each model step of the walkthrough's session at that level, never harder than the
                                  session's own; session leaves every step as the session sends it. No word: print it
-  clear                          end and close idle walkthrough terminals with approval. After end or a HUD quit,
+  clear                          end and close idle walkthrough terminals in a demonstration. After end or a HUD quit,
                                  remaining windows stay open for the user to close in Terminal
   step "<name>" [--flow "<flow>"]  set the section name and optional flow on the Status bar
   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
@@ -44,7 +44,7 @@ Usage: dw <command> [args]
                                  on it: 1 to 12 Annotations of 1 to 4 lines, 28 full-width characters a line. Each is a
                                  line with its target and its words under it: @"<name>" (an element's accessibility
                                  name; [2] after it takes the second), @X,Y,W,H (screen points), @p2.b3 (block 3 of
-                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No approval; only inside a
+                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No demonstration needed; only inside a
                                  demonstration it scrolls another app. Ends when the last words were read: 0, or 1 with
                                  the targets it could not show, 76 user message, 77 a newer one, 130 Stop.
                                  --no-wait: ends once the first one is written
@@ -104,10 +104,11 @@ Usage: dw <command> [args]
   act "<what to show>" --left <w-ID> --right <w-ID>|explainer[:PERCENT]
   act "<what to show>" --full <w-ID>
   act "<what to show>" --as-is "<reason>"
-                                 ask once on the Prompt card, wait for the HUD to show who has the Mac, then bring the
-                                 named windows to the front by themselves, place them (halves, or one window wide) and
-                                 check that nothing covers them. No other command acts before that. Ends with 1 and the
-                                 reason when they do not come. Nothing moves before the press. PERCENT: the Explainer's
+                                 take the Mac at once: put the text on the bar, wait for the HUD to show who has the
+                                 Mac, then bring the named windows to the front by themselves, place them (halves, or one
+                                 window wide) and check that nothing covers them. No other command acts before that. Ends
+                                 with 1 and the reason when they do not come. Waits only while the user writes in the HUD:
+                                 75 after 100 s or for a message. An open Prompt card goes. PERCENT: the Explainer's
                                  width (50). --as-is: move nothing (the demonstration opens the app, only closes a window)
   act --end                      give the Mac back (also at a wait, Stop or turn end)
   code <file>:<line> --in <w-ID> open the file at that line without selecting text
@@ -126,7 +127,7 @@ Usage: dw <command> [args]
   wait-user --wait --until-answered --then pause|note|explain ARGS
                                  the same on the reading card that is still open, after a message ended its wait (76)
   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
-                                 (it ends with 77 when its card is gone: another dw go, dw end or a newer card)
+                                 (it ends with 77 when its card is gone: another dw go, dw end, dw act or a newer card)
   ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)

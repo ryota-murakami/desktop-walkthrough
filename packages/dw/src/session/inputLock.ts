@@ -9,7 +9,7 @@ import { yieldToUser } from './gate.ts'
 import { hudAlive } from './state.ts'
 import { stopGate } from './stop.ts'
 
-/** How long a command waits for a question to be written. As long as `gate` waits for the Input box. */
+/** How long an act waits for a question to be written. As long as `gate` waits for both fields. */
 const LONGEST_QUESTION_MS = 100_000
 /** An older mark of a held command is one that a session left as it ended: the Bridge writes the mark of a command that waits or
  *  runs anew every 5 s. */
@@ -43,11 +43,11 @@ export function wasHeldForQuestion(dw: Dw): boolean {
  *
  * Called by `gate` before a command, and by `withInput` before each act.
  *
+ * @param end - The moment (`dw.now`) at which the wait is given up: `gate` waits for more than the question.
  * @returns Whether it had to wait: what was looked at before may be another thing now.
  */
-export async function waitForQuestion(dw: Dw): Promise<boolean> {
+export async function waitForQuestion(dw: Dw, end = dw.now() + LONGEST_QUESTION_MS): Promise<boolean> {
   if (!userAsks(dw)) return false
-  const end = dw.now() + LONGEST_QUESTION_MS
   while (userAsks(dw)) {
     stopGate(dw)
     if (dw.now() >= end) {

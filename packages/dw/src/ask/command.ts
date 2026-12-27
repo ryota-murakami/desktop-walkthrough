@@ -9,7 +9,7 @@ import { hiddenNote, hudAlive, inboxSize, stopOn } from '../session/state.ts'
 import { STOPPED } from '../session/stop.ts'
 import type { OpenCard } from './answer.ts'
 import { cardArguments, type CardKind } from './arguments.ts'
-import { type NewCard, openCard, refuseStepOfAnother, takeUpCard, type WaitedCard } from './card.ts'
+import { openCard, refuseStepOfAnother, takeUpCard, type WaitedCard } from './card.ts'
 import { checkPlace, checkReading, describeCard } from './newCard.ts'
 import { type ArmedStep, givesWay } from './runStep.ts'
 import { preparedStep, type PreparedStep } from './step.ts'
@@ -78,26 +78,6 @@ async function askUser(dw: Dw, kind: CardKind, args: string[]): Promise<number> 
   hiddenNote(dw, 'the question')
   const waited = await takeUpCard(dw, card, () => idOnHud(dw) === card.id, step)
   return waitForAnswer(dw, { ...waited, limit, inbox: now.inbox, step: armed(waited, now, step) })
-}
-
-/** A Prompt card with two answers, for a command of its own. */
-export interface TwoAnswers extends Pick<NewCard, 'text' | 'ok' | 'no'> {
-  /** Runs once the user has said yes, in the wait for the card, before the command ends with 0. Its Exit ends the command */
-  onYes: (card: string) => Promise<void>
-}
-
-/**
- * Shows a Prompt card, waits for its answer and gives the exit status of the command that asked.
- *
- * With `dw.call.actContext` set it is the card of a demonstration: its request goes with the waiter. Called by dw act.
- */
-export async function askWith(dw: Dw, { onYes, ...answers }: TwoAnswers): Promise<number> {
-  const { inbox } = stateBefore(dw)
-  const icon = dw.env['DW_ASK_ICON'] || '❓'
-  const plain = { read: false, forPage: false, buttons: [], anchor: undefined, code: '' }
-  const waited = await openCard(dw, { ...plain, ...answers, kind: 'ask', icon }, undefined)
-  hiddenNote(dw, 'the question')
-  return waitForAnswer(dw, { ...waited, limit: limitOf(dw, 'ask'), inbox, onYes })
 }
 
 /** What was there before the card: what comes after it is judged by this. */

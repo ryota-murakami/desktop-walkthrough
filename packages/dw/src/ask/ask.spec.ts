@@ -11,6 +11,26 @@ import { type OpenCard, takeAnswer } from './answer.ts'
 import { ask as askCommand } from './command.ts'
 import { acknowledge, asking, cardOf, cardWalkthrough, holdCard, press, send } from './testing.ts'
 
+/** A clock that only a wait moves, for a limit of minutes. AT is told the time at each wait. */
+function countedClock(at: (waited: number) => void = () => {}): {
+  now: () => number
+  sleep: (ms: number) => Promise<void>
+  waited: () => number
+} {
+  const began = Date.now()
+  let waited = 0
+  return {
+    now: () => began + waited,
+    sleep: (ms) => {
+      waited += ms
+      if (waited > 250_000) throw new Error('the gate waits on')
+      at(waited)
+      return Promise.resolve()
+    },
+    waited: () => waited,
+  }
+}
+
 /** How long WORK takes, in ms. */
 async function timed(work: () => Promise<unknown>): Promise<number> {
   const from = performance.now()
@@ -67,35 +87,28 @@ test('dw ask publishes the chosen label for its own card without changing narrat
 })
 
 // Value: protects=the bar never shows the answer to a card that it no longer shows (issue 173)
-//   fails_when=the receipt goes out for any card, or one of a declined demonstration says paused false
+//   fails_when=the receipt goes out for any card, or one of a paused reading says paused false
 //   seam=the function that takes an answer: a card that lost the bar while its dw waits comes from no single command
 //   no_claim=the HUD reading the receipt
-test("dw writes an answer's receipt only while the bar shows its card, paused for a declined demonstration", () => {
+test("dw writes an answer's receipt only while the bar shows its card, paused for a reading that an earlier HUD's card paused", () => {
   // Arrange
   const scratch = makeScratch()
-  scratch.write('bridge/status-card', 'act-1')
-  scratch.write('bridge/demonstration-pending.act-1', '')
-  scratch.write('ask-answer.act-1', 'act-1 no\n')
+  scratch.write('bridge/status-card', 'read-1')
+  scratch.write('ask-answer.read-1', 'read-1 no\n')
   scratch.write('ask-answer.ask-2', 'ask-2 ok\n')
-  scratch.age('ask-answer.act-1', 60)
-  const pressedAt = statSync(scratch.at('ask-answer.act-1')).mtimeMs
+  scratch.age('ask-answer.read-1', 60)
+  const pressedAt = statSync(scratch.at('ask-answer.read-1')).mtimeMs
   const { dw } = scratch.call()
-  const demonstration: OpenCard = {
-    id: 'act-1',
-    kind: 'ask',
-    ok: '実演を始める',
-    no: '今はしない',
-    read: false,
-  }
+  const reading: OpenCard = { id: 'read-1', kind: 'wait-user', ok: '次へ', no: '中断', read: true }
   const question: OpenCard = { id: 'ask-2', kind: 'ask', ok: '続ける', no: 'キャンセル', read: false }
   // Act
-  const declined = takeAnswer({ ...dw, call: { ...dw.call, actContext: 'test' } }, demonstration)
+  const paused = takeAnswer(dw, reading)
   const receipt = scratch.read('bridge/answered.json')
   const datedAs = statSync(scratch.at('bridge/answered.json')).mtimeMs
   rmSync(scratch.at('bridge/answered.json'))
   const other = takeAnswer(dw, question)
   // Assert: the receipt has the time of the press, so newer narration wins
-  expect([declined, JSON.parse(receipt!)]).toEqual(['no', { id: 'act-1', label: '今はしない', paused: true }])
+  expect([paused, JSON.parse(receipt!)]).toEqual(['no', { id: 'read-1', label: '中断', paused: true }])
   expect(datedAs).toBeCloseTo(pressedAt, -1)
   expect([other, scratch.read('bridge/answered.json')]).toEqual(['ok', undefined])
 })
@@ -212,7 +225,7 @@ test('dw wait-user --until-answered ends with exit 77 once its card is gone, and
   // Assert
   expect([outlivesPress, status]).toEqual([true, 77])
   expect(stderr).toBe(
-    '⏭ the card of this wait is gone (another dw go, dw end or a newer card took its place): do not wait for it again\n',
+    '⏭ the card of this wait is gone (another dw go, dw end, dw act or a newer card took its place): do not wait for it again\n',
   )
 })
 
@@ -586,17 +599,37 @@ test('gate keeps its limit of 100 s for a DW_GATE_WAIT that is no number', async
   const { scratch, hud } = cardWalkthrough()
   hud.typing(true)
   scratch.env['DW_GATE_WAIT'] = 'abc'
-  let waited = 0
-  const { dw, printed } = scratch.call({
-    sleep: (ms) => {
-      waited += ms
-      if (waited > 200_000) throw new Error('the gate waits on')
-      return Promise.resolve()
-    },
-  })
+  const clock = countedClock()
+  const { dw, printed } = scratch.call(clock)
   // Act
   const status = await contained(async () => (await gate(dw), 0), dw.err)
   // Assert
-  expect([status, waited]).toEqual([75, 100_000])
+  expect([status, clock.waited()]).toEqual([75, 100_000])
   expect(printed()).toContain('still typing after 100s')
+})
+
+// Value: protects=issue 346: dw ends before the 120 s after which Claude Code moves a call to the background, where dw act would
+//   go on and take the screen late
+//   fails_when=the Question field and the Input box have a limit each, or a user who goes from the one to the other is not
+//   waited for; seam=time is counted, not waited for; no_claim=Claude Code's own limit
+test('gate waits 100 s in all for a user who goes from the Question field to the Input box and back', async () => {
+  // Arrange: 60 s in the Question field, 30 s in the Input box, and then the Question field again
+  const { scratch } = cardWalkthrough()
+  scratch.write('side-typing', '')
+  const clock = countedClock((waited) => {
+    if (waited === 60_000) {
+      rmSync(scratch.at('side-typing'))
+      scratch.write('typing', '')
+    }
+    if (waited === 90_000) {
+      rmSync(scratch.at('typing'))
+      scratch.write('side-typing', '')
+    }
+  })
+  const { dw, printed } = scratch.call(clock)
+  // Act
+  const status = await contained(async () => (await gate(dw), 0), dw.err)
+  // Assert
+  expect([status, clock.waited()]).toEqual([75, 100_000])
+  expect(printed()).toContain('still writing a question')
 })

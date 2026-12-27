@@ -2,12 +2,9 @@ import { renameSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
-import { die } from '../exit.ts'
 import { readingBrief } from '../explain/reading.ts'
 import { firstLine, isFile, partOf, readWord, remove, works, writes } from '../os/files.ts'
 import { journal } from '../record/store.ts'
-import { ACT_FORM } from '../session/demonstration.ts'
-import { timingUserBack } from '../session/timing.ts'
 import type { CardKind } from './arguments.ts'
 
 /** The card that a wait is for. */
@@ -28,15 +25,9 @@ export const answerFile = (dw: Dw, card: string): string => path.join(dw.paths.h
  * Takes the answer to a card; undefined while there is none.
  *
  * By rename, as the HUD takes one back whose waiter looks gone: exactly one of the two has it, and an answer is never
- * delivered twice (issue 71). Ends the command for a demonstration that was withdrawn: dw act --end wakes the waiter though
- * the user pressed nothing. Called at every look of a wait, and once more after `releaseWaiter`.
+ * delivered twice (issue 71). Called at every look of a wait, and once more after `releaseWaiter`.
  */
 export function takeAnswer(dw: Dw, card: OpenCard): 'ok' | 'no' | undefined {
-  const isAct = dw.call.actContext !== ''
-  if (isAct && !isFile(path.join(dw.paths.bridge, `demonstration-pending.${card.id}`))) {
-    timingUserBack(dw)
-    die(`the demonstration is no longer current. For a new one run ${ACT_FORM}`)
-  }
   const file = answerFile(dw, card.id)
   const taken = path.join(dw.paths.home, `.ask-answer.${card.id}.${process.pid}`)
   if (!isFile(file) || !works(() => renameSync(file, taken))) return undefined
@@ -54,7 +45,7 @@ export function takeAnswer(dw: Dw, card: OpenCard): 'ok' | 'no' | undefined {
  */
 function writeReceipt(dw: Dw, { id, ok, no, read }: OpenCard, isYes: boolean, taken: string): void {
   if (readWord(path.join(dw.paths.bridge, 'status-card')) !== id) return
-  const receipt = { id, label: isYes ? ok : no, paused: !isYes && (read || dw.call.actContext !== '') }
+  const receipt = { id, label: isYes ? ok : no, paused: !isYes && read }
   const file = path.join(dw.paths.bridge, 'answered.json')
   const part = partOf(file)
   const isWritten = works(() => {
@@ -82,12 +73,9 @@ export function sayYes(dw: Dw, { kind, ok }: OpenCard): void {
 }
 
 /** Tells the agent that the user said no, and what that asks of it. */
-export function sayNo(dw: Dw, { id, no, read }: OpenCard): void {
+export function sayNo(dw: Dw, { no, read }: OpenCard): void {
   journal(dw, `  → 「${no}」`)
-  if (dw.call.actContext !== '') {
-    works(() => remove(path.join(dw.paths.bridge, `demonstration-pending.${id}`)))
-    say(dw, `⏸ ${no}: the user declined this demonstration. Leave the Mac with them\n`)
-  } else if (read && no !== '') {
+  if (read && no !== '') {
     // A reading card that an earlier HUD left has 中断
     say(
       dw,

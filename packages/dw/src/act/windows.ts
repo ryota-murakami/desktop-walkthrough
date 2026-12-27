@@ -9,10 +9,10 @@ export type ActWindow = DesktopWindow
 /**
  * The windows with these ids as they are now, in their order. Ends the command when one is closed, or without a list.
  *
- * Asked twice: while an app is busy the list can fail or leave its windows out. Called by `act` before the card and by
- * `arrangeScreen` after the press.
+ * Asked twice: while an app is busy the list can fail or leave its windows out. Called by `screenBefore`, before anything is
+ * taken away, and by `arrangeScreen` once the HUD shows the demonstration.
  *
- * @param consequence - What does not happen for it, for the message: `no card was shown`.
+ * @param consequence - What does not happen for it, for the message: `nothing was changed`.
  */
 export async function openWindows(dw: Dw, ids: readonly string[], consequence: string): Promise<ActWindow[]> {
   let found = await lookFor(dw, ids)
@@ -46,7 +46,7 @@ async function lookFor(
  * The HUD's program for the windowless modes of dw act. Ends the command when it has none.
  *
  * One built before them would take the flag for no state folder and start a second HUD: /reload-plugins brings a new `dw`
- * and leaves the program until dw go. Called before the card and before the first window moves.
+ * and leaves the program until dw go. Called before anything is taken away and before the first window moves.
  */
 export async function actProgram(dw: Dw, consequence: string): Promise<string> {
   const program = await hudProgramThere(dw)

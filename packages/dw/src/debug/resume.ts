@@ -21,7 +21,7 @@ export async function resume(dw: Dw, args: string[]): Promise<number> {
   if (resumed !== 0 || seconds === '') return resumed
   // A Stop pressed while the IDE was told to resume ends the command here: no wait is started after it
   yieldToUser(dw)
-  await endDemonstration(dw)
+  endDemonstration(dw)
   return wait(dw, ['--timeout', seconds])
 }
 
