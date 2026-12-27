@@ -514,8 +514,7 @@ extension HUD {
             question: askLabel.stringValue,
             okLabel: askOK.label,
             noLabel: askNo.isHidden ? "" : askNo.label,
-            urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive(for: askID)),
-            sound: settings.isOn("ask.sound") && !hudMuted
+            urgency: AskNotificationRule.urgency(waiterAlive: askWaiterAlive(for: askID))
         )
         deliverAskNotification(payload)
     }

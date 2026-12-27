@@ -3,7 +3,7 @@ import WebKit
 @testable import StatusHUD
 
 extension ActingCheck {
-    /// Run eight independent checks under the usual acting time limit.
+    /// Run ten independent checks under the usual acting time limit.
     func phaseNavigation() {
         hud.layoutNotice = nil
         Session.stop(false)
@@ -18,6 +18,8 @@ extension ActingCheck {
         previewNavigation()
         keyNavigation()
         menuNavigation()
+        mainMenuKeys()
+        aboutWindow()
     }
 
     /// Seconds a surface's web page has to load and to answer. The cases hold that a page shows, not how fast: WebKit took
@@ -505,6 +507,78 @@ extension ActingCheck {
             expect.equal(menu.items.first?.title, "状態：停止中", "stopped")
             expect.equal(menu.items.contains { $0.title == "停止を解除" }, true, "resume")
             Session.stop(false)
+        }
+    }
+
+    private func mainMenuKeys() {
+        // Value: protects=the keys every Mac app has work while the user types in the Mirror, and lose nothing they typed
+        //   fails_when=Command-Comma opens no settings, Command-W closes the Mirror under the open card or clears the Draft,
+        //   Command-H leaves the HUD in sight, or Command-Q ends it although the menu bar shows the app before it
+        //   seam=key events handed to the main menu, as AppKit does; no_claim=which app the keyboard goes back to
+        report.test("W491", "Command-Comma opens the settings, Command-W closes them and then the Mirror with the Draft kept, Command-H hides the HUD, and Command-Q does nothing") { expect in
+            // Arrange
+            let savedIsKey = hud.mirrorIsKey, visible = settings.value("mirror.visible"), draft = hud.inputBox.textView.string
+            // The check runs without the shortcut that hides the HUD, and Command-H asks for a way back
+            let menuBarItem = settings.value("bar.menuBarItem")
+            settings.set("bar.menuBarItem", 1)
+            settings.set("mirror.visible", 1)
+            hud.mirrorIsKey = { true }
+            hud.mirrorPreviousApp = nil
+            hud.inputBox.textView.string = "書きかけ"
+            defer {
+                if hudHidden { hud.toggleHidden() }
+                hud.settingsCard.dismiss()
+                hud.mirrorIsKey = savedIsKey
+                hud.inputBox.textView.string = draft
+                settings.set("mirror.visible", visible)
+                settings.set("bar.menuBarItem", menuBarItem)
+            }
+            func press(_ key: String) -> Bool {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                             characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)
+                return event.map { NSApp.mainMenu?.performKeyEquivalent(with: $0) == true } ?? false
+            }
+            // Act
+            _ = press(",")
+            let opened = hud.settingsCard.isOpen
+            _ = press("w")
+            let afterFirst = (hud.settingsCard.isOpen, settings.isOn("mirror.visible"))
+            _ = press("w")
+            let afterSecond = (settings.isOn("mirror.visible"), hud.inputBox.textView.string)
+            _ = press("h")
+            let hidden = hudHidden
+            let quits = press("q")
+            // Assert
+            expect.equal(opened, true, "the settings card after Command-Comma")
+            expect.equal(afterFirst.0, false, "the settings card after Command-W")
+            expect.equal(afterFirst.1, true, "the Mirror under it")
+            expect.equal(afterSecond.0, false, "the Mirror after a second Command-W")
+            expect.equal(afterSecond.1, "書きかけ", "the Draft")
+            expect.equal(hidden, true, "the HUD after Command-H")
+            expect.equal(quits, false, "Command-Q finds an item")
+        }
+    }
+
+    private func aboutWindow() {
+        // Value: protects=the user can see which version of the HUD is on the screen, from the settings
+        //   fails_when=the row opens nothing, the window lies behind the app in front or takes the keyboard from it, or it shows
+        //   no version or build; seam=the version set as dw hands it over; no_claim=the icon (the check runs outside the app)
+        report.test("W492", "HUD について in the settings opens the About window with the version and the build, over the app in front") { expect in
+            // Arrange
+            setenv("DW_HUD_VERSION", "1.2.3 0123456789ab", 1)
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            // Act
+            settings.actions["hud.about"]?()
+            reach(within: 2) { self.hud.aboutWindow != nil }
+            // Assert
+            let window = hud.aboutWindow
+            let texts = window.map { labels($0) + views($0.contentView).compactMap { ($0 as? NSTextView)?.string } } ?? []
+            expect.equal(texts.contains { $0.contains("1.2.3") && $0.contains("0123456789ab") }, true, "version and build in \(texts)")
+            expect.equal(window?.level, .statusBar, "level")
+            expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier, front, "the app in front")
+            window?.performClose(nil)
+            expect.equal(reach(within: 2) { self.hud.aboutWindow == nil }, true, "closes")
+            unsetenv("DW_HUD_VERSION")
         }
     }
 }

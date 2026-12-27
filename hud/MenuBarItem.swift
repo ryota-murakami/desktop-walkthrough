@@ -1,6 +1,6 @@
 // Menu bar extra (NSStatusItem) of the HUD: compact session state as a monochrome SF Symbol in the
 // macOS menu bar, opening a standard NSMenu (never a popover) with stop, summon Mirror, settings,
-// hide/show HUD, and quit. Strictly opt-in via the `bar.menuBarItem` setting (HIG: The menu bar).
+// hide/show HUD, About, and quit. Strictly opt-in via the `bar.menuBarItem` setting (HIG: The menu bar).
 import AppKit
 
 /// Owns the optional `NSStatusItem` and builds its dynamic pull-down menu.
@@ -108,6 +108,12 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let aboutItem = NSMenuItem(title: "HUD について", action: #selector(aboutTapped), keyEquivalent: "")
+        aboutItem.target = self
+        menu.addItem(aboutItem)
+        // Apart from Quit, which is pressed by mistake when it lies next to another item
+        menu.addItem(.separator())
+
         let quitItem = NSMenuItem(title: "HUD を終了", action: #selector(quitTapped), keyEquivalent: "")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -118,10 +124,6 @@ final class MenuBarItemController: NSObject, NSMenuDelegate {
     @objc private func toggleHiddenTapped() { hud?.toggleHidden() }
     @objc private func quitTapped() { hud?.quitByUser() }
 
-    @objc private func openSettingsTapped() {
-        guard let hud else { return }
-        // If HUD surfaces are hidden, bring them back first so the settings card is visible
-        if hudHidden { hud.toggleHidden() }
-        if !hud.settingsCard.isOpen { hud.toggleSettings() }
-    }
+    @objc private func openSettingsTapped() { hud?.openSettings() }
+    @objc private func aboutTapped() { hud?.showAbout() }
 }

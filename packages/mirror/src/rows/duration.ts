@@ -25,10 +25,10 @@ export function formatDuration(durationMs: number): string {
  *
  * @param epochMs - Milliseconds since 1970.
  * @param timeZone - An IANA zone; the reader's own when omitted.
- * @returns Hours and minutes in the reader's locale.
+ * @returns Hours and minutes in English, as the terminal writes them: the page's own language is the HUD's, Japanese.
  */
 export function formatClockTime(epochMs: number, timeZone?: string): string {
-  return new Date(epochMs).toLocaleTimeString(undefined, {
+  return new Date(epochMs).toLocaleTimeString('en-US', {
     hour: 'numeric',
     minute: '2-digit',
     ...(timeZone ? { timeZone } : {}),

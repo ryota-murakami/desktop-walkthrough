@@ -144,6 +144,11 @@ The icon in the macOS menu bar with the HUD's state and controls in its menu. It
 _On screen_: 状態アイコン
 _Avoid_: menu bar icon, status item (that is AppKit's name)
 
+**About window**:
+The standard macOS window with the HUD's icon, the version of the plugin it belongs to and the build of its program. The Settings card and the Menu bar item open it.
+_On screen_: HUD について
+_Avoid_: version dialog, info panel
+
 **Screen border**:
 The glowing line around the screen while the agent operates the Mac. Without the Acting label and the Stop button it is a sample: the user is moving a slider of its settings.
 _On screen_: 枠 (its glow: 光)

@@ -19,8 +19,10 @@ import {
 } from '../os/files.ts'
 import { holdLock } from '../os/lock.ts'
 import { isAlive, waitGone } from '../os/process.ts'
+import { pluginVersion } from '../pluginVersion.ts'
 import { hudAlive } from '../session/state.ts'
 import { timingMark } from '../session/timing.ts'
+import { hudAppProgram } from './app.ts'
 import { prepareAssets } from './assets.ts'
 import { buildHud, hudProgram, isBuiltFrom, runningHudDigest } from './program.ts'
 
@@ -119,9 +121,10 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
     )
     // The sign of life and the request of an earlier HUD
     works(() => remove(state('hud.alive'), state('place.json')))
+    const inApp = await hudAppProgram(dw, program.file)
     let hud: ReturnType<typeof spawn>
     try {
-      hud = startHud(dw, program.file)
+      hud = startHud(dw, inApp, program.digest)
     } catch (error) {
       // A damaged program, or a hud.log that cannot be opened
       dw.err(`dw: the HUD could not be started: ${String(error)}\n`)
@@ -142,8 +145,8 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
 }
 
 /** Starts the program apart from this call: a process group of its own, which an end of a prepared step never reaches. */
-function startHud(dw: Dw, program: string): ReturnType<typeof spawn> {
-  const { home } = dw.paths
+function startHud(dw: Dw, program: string, digest: string): ReturnType<typeof spawn> {
+  const { home, plugin } = dw.paths
   const log = openSync(path.join(home, 'hud.log'), 'w')
   const hud = spawn(program, [home], {
     detached: true,
@@ -152,6 +155,8 @@ function startHud(dw: Dw, program: string): ReturnType<typeof spawn> {
       ...(dw.env as NodeJS.ProcessEnv),
       AGENT_DESKTOP_BIN: dw.tools.AGENT_DESKTOP_BIN,
       DW_CLAUDE_WINDOW: readBody(path.join(home, 'chat_window')),
+      // For its About window. Not in hud/Info.plist: every raise of the version would build the HUD again
+      DW_HUD_VERSION: `${pluginVersion(plugin)} ${digest.slice(0, 12)}`,
       DW_OWNER_PID: readBody(path.join(home, 'owner.pid')),
     },
   })

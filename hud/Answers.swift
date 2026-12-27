@@ -469,7 +469,7 @@ final class Answers {
                     AskNotificationPayload(
                         askID: "answer:\(id)", title: "回答が届きました",
                         question: String(question.prefix(16)), okLabel: "回答欄を開く", noLabel: "",
-                        urgency: AskNotificationRule.urgency(waiterAlive: false), sound: false))
+                        urgency: AskNotificationRule.urgency(waiterAlive: false)))
             }
         }
     }

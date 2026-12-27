@@ -2,7 +2,7 @@ import type { Row } from '@dw/protocol'
 import { render, screen } from '@testing-library/react'
 import { expect, test } from 'vitest'
 
-import { formatDuration } from './duration'
+import { formatClockTime, formatDuration } from './duration'
 import { RowView } from './RowView'
 
 /** Draw one Row and return its container. */
@@ -113,6 +113,20 @@ test('words the duration of a finished turn as the terminal does', () => {
 
   // Assert
   expect(words).toEqual(['0s', '7s', '1m 6s', '1h 2m 3s', '1d 2h 3m'])
+})
+
+// Value: protects=the Mirror writes the time a turn ended as the terminal does, whatever language the HUD's app declares
+//   fails_when=the time follows the page's language, which is Japanese in StatusHUD.app: 15:04
+//   seam=a time zone of the test's own; no_claim=a terminal whose LANG is not English
+test('a turn that ended in the afternoon shows its time as the terminal writes it, with PM', () => {
+  // Arrange
+  const finishedAt = Date.UTC(2026, 11, 27, 15, 4)
+
+  // Act
+  const words = formatClockTime(finishedAt, 'UTC')
+
+  // Assert
+  expect(words.replace(/\s/u, ' ')).toBe('3:04 PM')
 })
 
 test('closes a turn with the dim marker, the verb and the time it took', () => {

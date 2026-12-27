@@ -17,6 +17,7 @@ export type Tool =
   | 'PHPSTORM_BIN'
   | 'WEBSTORM_BIN'
   | 'SWIFTC_BIN'
+  | 'CODESIGN_BIN'
   | 'PYTHON_BIN'
   | 'SSH_BIN'
   | 'PGREP_BIN'
