@@ -164,7 +164,7 @@ test('dw annotate ends with 1 and names each target that was not shown, with nam
     `dw annotate: 6 not shown:
   @"Split": not found. Names like it: @"Split Editor Right", @"Split Editor Down"
   @"Total": out of view, and outside a demonstration no other app is scrolled
-  @9000,2,3,4: it lies outside the display, or under the menu bar or the Dock
+  @9000,2,3,4: it lies outside the display, or under the menu bar, the Status bar or the Dock
   @1,2,3,4: no free place for its words beside it
   @"Run": another window or a surface of the HUD lies over it
   @"Close": it left the screen before its words were written

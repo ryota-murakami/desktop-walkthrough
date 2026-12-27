@@ -54,9 +54,14 @@ export async function ad(dw: Dw, args: string[]): Promise<number> {
    */
   const knowsItsPlace = (): Promise<void> => {
     if (namesTarget(args)) return Promise.resolve()
+    // The steps of a batch name their places themselves, and nothing here reads them
+    const orNameIt =
+      args[commandAt(args)] === 'batch'
+        ? ''
+        : ', or name the place: --window-id <w-ID>, or the ref of an element'
     throw new Exit(
       75,
-      '✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again, or name the place: --window-id <w-ID>, or the ref of an element',
+      `✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again${orNameIt}`,
     )
   }
   await gate(dw)

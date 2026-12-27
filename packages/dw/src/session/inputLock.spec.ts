@@ -113,6 +113,8 @@ test.each([
   { args: ['press', 'return'], status: 75, sent: [] },
   // The key goes to whichever window of the app has the focus
   { args: ['press', 'return', '--app', 'Code'], status: 75, sent: [] },
+  // Its steps name their places, and `dw` does not read them
+  { args: ['batch', '--window-id', 'w-42'], status: 75, sent: [] },
   { args: ['press', 'return', '--window-id', 'w-42'], status: 0, sent: ['press return --window-id w-42'] },
   { args: ['click', '@s8f3k2p9:e5'], status: 0, sent: ['click @s8f3k2p9:e5'] },
 ])('dw ad $args ends with $status after a question', async (each) => {
@@ -129,6 +131,7 @@ test.each([
   expect([status, actions(scratch)]).toEqual([each.status, each.sent])
   if (each.status === 75) {
     expect(said).toContain('the focus may be somewhere else now')
+    expect(said.includes('name the place: --window-id')).toBe(each.args[0] !== 'batch')
     // The key display shows what was sent, and nothing was
     expect(scratch.read('keycast')).toBeUndefined()
   }

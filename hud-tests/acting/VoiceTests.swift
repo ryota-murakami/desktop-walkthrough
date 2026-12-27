@@ -1,4 +1,4 @@
-// Listening (W400 to W409, W473 to W476, W481 and W482, issue 323): the real HUD with sound made by hand in place of the microphone, and an ear that
+// Listening (W400 to W409, W473 to W476, W481, W482 and W487, issue 323): the real HUD with sound made by hand in place of the microphone, and an ear that
 // writes down what the case tells it. A real voice, a real microphone and Apple's transcriber are not in it.
 import AppKit
 import AVFoundation
@@ -171,6 +171,25 @@ extension ActingCheck {
             clock.now += 0.2
             hud.updateListening()
             expect.equal(sound.isOpen, true, "1.1 s after it")
+        }
+
+        // Value: protects=the first words of a call or of a dictation are not asked; fails_when=the microphone closes for the other app, and
+        //   the closing lets grey words go without their second of quiet; seam=the other recording as a value
+        report.test("W487", "what was said right before another app records, or before nobody knows whether one does, is taken back") { expect in
+            for (what, begins) in [("another app records", { self.hud.listening.isRecordingElsewhere = { true } }), ("macOS does not say", { self.hud.listening.knowsOtherRecordings = { false } })] {
+                let sound = HandSound()
+                let steps = listen(sound, [HandEar("もしもし。"), HandEar("もしもし。"), HandEar(nil), HandEar(nil)])
+                expect.equal(reach { sound.isOpen }, true, "\(what): it listens before")
+                spin(0.05)
+                sound.say()
+                expect.equal(reach { !steps().isEmpty }, true, "\(what): a sentence is asked as a draft")
+                begins()
+                hud.updateListening()
+                expect.equal(steps(), [.ask(id: 1, text: "もしもし。"), .cancel(id: 1)], "\(what): taken back")
+                expect.equal(sound.isOpen, false, "\(what): closed")
+                stopListening()
+                clock.now += 2
+            }
         }
 
         // Value: protects=issue 323: a transcriber that never answers loses no words: a new one hears the kept sound again;

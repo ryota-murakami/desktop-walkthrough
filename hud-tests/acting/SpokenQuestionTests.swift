@@ -1,4 +1,4 @@
-// A spoken Side question (W410 to W419, W450, W451, W478 and W484 to W486, issue 323): from the words to the lines the Bridge reads, and from its answer to the
+// A spoken Side question (W410 to W419, W450, W451, W478, W484 to W486 and W488, issue 323): from the words to the lines the Bridge reads, and from its answer to the
 // screen, a card or nothing. The Bridge's part is tested in hooks/side.test.ts, the words themselves in VoiceTests.swift.
 import AppKit
 @testable import StatusHUD
@@ -354,6 +354,40 @@ extension ActingCheck {
             // Assert
             expect.equal(reach { self.said.count == 2 }, true, "asked (\(said))")
             expect.equal(said, ["ask どのテストが落ちた？", "commit"], "the lines")
+            expect.equal((lines.first?["window"] as? [String: Any])?["number"] as? Int, 7, "the window to take")
+        }
+
+        // Value: protects=issue 323: a short question with the keys held still says what is on the screen; fails_when=the window is slow to
+        //   read, the keys are let go before, and what comes then is thrown away; seam=a read that hangs until after the keys
+        report.test("W488", "a read of the window that ends after the keys were let go still goes along") { expect in
+            let snapshot = hud.side.snapshot, before = (snapshot.read, snapshot.stamp), hangs = DispatchSemaphore(value: 0)
+            let stamp = WindowStamp(number: 7, title: "zsh", frame: CGRect(x: 100, y: 60, width: 1200, height: 800))
+            snapshot.stamp = { _ in stamp }
+            snapshot.read = { app, _ in
+                hangs.wait()
+                return ElementList(window: ScreenTargets.Window(number: 7, pid: app.processIdentifier, frame: stamp.frame, title: "zsh"), app: "com.example.terminal", stamp: stamp, elements: [], behind: [], isCut: false)
+            }
+            defer { for _ in 0..<20 { hangs.signal() }; (snapshot.read, snapshot.stamp) = before }
+            try? FileManager.default.removeItem(atPath: sideQuestionsPath)
+            hud.side.sent = nil
+            let sound = HandSound(), slow = HandEar("これは何。")
+            slow.isSlow = true
+            _ = listen(sound, [slow, HandEar(nil), HandEar(nil)], mode: .whileHeld, asks: true)
+            hud.listening.voice.answerLimit = 5
+            defer { stopListening() }
+            hud.holdToSpeak(true)
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            spin(0.05)
+            sound.play(ms: 400, level: -62)
+            sound.play(ms: 500, level: -25)
+            spin(0.05)
+            hud.holdToSpeak(false)
+            // Act: the read ends, and then the words come
+            for _ in 0..<20 { hangs.signal() }
+            spin(0.2)
+            slow.isSlow = false
+            // Assert
+            expect.equal(reach { self.said.count == 2 }, true, "asked (\(said))")
             expect.equal((lines.first?["window"] as? [String: Any])?["number"] as? Int, 7, "the window to take")
         }
 

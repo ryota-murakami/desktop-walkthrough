@@ -235,7 +235,7 @@ function missingLine(dw: Dw, { line, why, near }: MissingTarget): string {
     .with('notFound', () => 'not found')
     .when(
       (one) => one === 'outOfView' && RECTANGLE.test(line),
-      () => 'it lies outside the display, or under the menu bar or the Dock',
+      () => 'it lies outside the display, or under the menu bar, the Status bar or the Dock',
     )
     .with('outOfView', () =>
       dw.call.demonstration === ''

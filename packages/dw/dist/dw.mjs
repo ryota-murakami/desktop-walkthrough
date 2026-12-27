@@ -8202,7 +8202,7 @@ function statusOf(dw, receipt, waits) {
 	return 1;
 }
 function missingLine(dw, { line, why, near }) {
-	const reason = M(why).with("notFound", () => "not found").when((one) => one === "outOfView" && RECTANGLE.test(line), () => "it lies outside the display, or under the menu bar or the Dock").with("outOfView", () => dw.call.demonstration === "" ? "out of view, and outside a demonstration no other app is scrolled" : "out of view, and it could not be scrolled there").with("noPlace", () => "no free place for its words beside it").with("covered", () => "another window or a surface of the HUD lies over it").with("gone", () => "it left the screen before its words were written").otherwise(() => why);
+	const reason = M(why).with("notFound", () => "not found").when((one) => one === "outOfView" && RECTANGLE.test(line), () => "it lies outside the display, or under the menu bar, the Status bar or the Dock").with("outOfView", () => dw.call.demonstration === "" ? "out of view, and outside a demonstration no other app is scrolled" : "out of view, and it could not be scrolled there").with("noPlace", () => "no free place for its words beside it").with("covered", () => "another window or a surface of the HUD lies over it").with("gone", () => "it left the screen before its words were written").otherwise(() => why);
 	const names = near.length === 0 ? "" : `. Names like it: ${near.map((name) => `@"${name}"`).join(", ")}`;
 	return `${line === "" ? "words without a target" : line}: ${reason}${names}`;
 }
@@ -15553,7 +15553,7 @@ async function ad(dw, args) {
 	*/
 	const knowsItsPlace = () => {
 		if (namesTarget(args)) return Promise.resolve();
-		throw new Exit(75, "✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again, or name the place: --window-id <w-ID>, or the ref of an element");
+		throw new Exit(75, `✍️ this waited for a question of the user, or for another dw command, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run it again${args[commandAt(args)] === "batch" ? "" : ", or name the place: --window-id <w-ID>, or the ref of an element"}`);
 	};
 	await gate(dw);
 	if (!await ensureHud(dw)) return 3;

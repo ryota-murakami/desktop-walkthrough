@@ -129,8 +129,9 @@ extension HUD {
     /// @param onList - Gets each list.
     func prepareSideQuestion(while isNeeded: @escaping () -> Bool, isSpoken: Bool = false, onList: @escaping (ElementList) -> Void = { _ in }) {
         side.snapshot.keepFresh({ [weak self] in self?.questionApp }, while: isNeeded, { [weak self] list in
-            guard let self, isNeeded() else { return }
+            // Also a read that ends after the question did: it began before
             onList(list)
+            guard let self, isNeeded() else { return }
             guard list.needsPicture, !isSpoken, self.side.draft?.window != list.window.number else { return }
             // The Bridge takes a picture now and then until the question comes, or its end
             let id = self.side.draft?.id ?? "draft-\(getpid())-\(Int(Date().timeIntervalSince1970 * 1000))"

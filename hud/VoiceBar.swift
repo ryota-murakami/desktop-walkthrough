@@ -129,12 +129,15 @@ extension HUD {
                                     isAllowed: permission == .authorized || permission == .notDetermined)
         if state == .listening, !isReadyToListen(permission) { state = .resting }
         // A call may be going on: the first look at other recordings comes a moment after the setting. The keys ask all the same
-        if state == .listening, !listening.isHeld, !listening.knowsOtherRecordings() { state = .resting }
+        let isUnknown = state == .listening && !listening.isHeld && !listening.knowsOtherRecordings()
+        if isUnknown { state = .resting }
         // The setting switched off takes back what is not let go yet, as the mute does. So does Stop, and hiding the HUD, where no
         // answer would show: each also a question that was let go. All before the microphone closes, which lets go what was said
         let isStopped = isStopOn(), hasGone = (isStopped && !listening.wasStopped) || (hudHidden && !listening.wasHidden)
         (listening.wasStopped, listening.wasHidden) = (isStopped, hudHidden)
-        if hasGone { dropSpoken(alsoLetGo: true) } else if mode == .off, listening.state != .off { dropSpoken() }
+        // What was said right before another app records may have been meant for that one
+        let isForAnother = listening.state == .listening && (state == .mutedByRecording || isUnknown)
+        if hasGone { dropSpoken(alsoLetGo: true) } else if (mode == .off && listening.state != .off) || isForAnother { dropSpoken() }
         // The last word is often still in the air as the keys are let go
         let letGo = listening.state == .listening && listening.wasHeld && !listening.isHeld && !isStopped
         if state.isOpen { listening.voice.open() } else { listening.voice.close(keepsSpeech: letGo) }
