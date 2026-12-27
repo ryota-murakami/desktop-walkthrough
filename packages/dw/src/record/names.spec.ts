@@ -5,9 +5,11 @@ import path from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
 
 import { hudProgram } from '../hud/program.ts'
-import { listedPages, makePageScratch, namesIn, said, twoPageRecord } from '../testing/panel.ts'
+import { drawPages, listedPages, makePageScratch, namesIn, said, twoPageRecord } from '../testing/panel.ts'
+import { runs } from '../testing/runs.ts'
 import { eventually, SESSION, type Scratch } from '../testing/scratch.ts'
 import { readyToStart, type Around } from '../testing/walkthrough.ts'
+import { record as dwRecord } from './command.ts'
 
 /** A scratch folder without a network in which a walkthrough can start. */
 function ready(around: Around = {}): Scratch {
@@ -66,6 +68,7 @@ test("the folder check quotes the name in its Fix lines, dw record keeps the spe
   const spaced = twoPageRecord(scratch, 'Demo Walkthrough', false)
   const record = scratch.record('demo')
   const text = scratch.writeAt(path.join(scratch.folder, 'page.md'), '# 一枚目\n\n記録し直す本文\n')
+  drawPages(scratch)
   await scratch.dw('explain', text)
   // Act
   const start = await scratch.dw('start', '--name', 'Demo Walkthrough')
@@ -115,11 +118,8 @@ test('a dw record that renames the running Record into the name a start switches
   // Act: the start holds bridge.lock until its HUD is up
   const starting = scratch.start(['start', '--name', 'renamed'])
   await eventually(() => scratch.hudStarts().length === 1)
-  const naming = scratch.start(['record', 'renamed'])
-  let isNamed = false
-  void naming.done.then(() => (isNamed = true))
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  const waited = !isNamed
+  const naming = runs(scratch, (dw) => dwRecord(dw, ['renamed']))
+  const waited = await naming.waits
   scratch.write('hud-may-come', '')
   const [started, named] = await Promise.all([starting.done, naming.done])
   const after = [recording(scratch), namesIn(path.join(running, 'pages'))]
@@ -177,6 +177,7 @@ test('dw go puts back a page a dw set aside before it restores the panel, and re
   const record = writeInRecord(scratch, 'aside', 'journal.md', '# 記録：aside\n')
   writeInRecord(scratch, 'aside', 'pages/01-一枚目.md', '# 一枚目\n\n本文 1\n')
   writeInRecord(scratch, 'aside', 'pages/.02.aside.4242.0', '# 二枚目\n\n本文 2\n')
+  drawPages(scratch)
   // Act
   const taken = await scratch.dw('go', 'aside')
   const panel = listedPages(scratch).map(({ n }) => n)

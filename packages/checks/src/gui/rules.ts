@@ -24,6 +24,7 @@ export const RULE_SOURCES = [
   'hud/AnnotationRules.swift',
   'hud/QuestionFieldRules.swift',
   'hud/ScreenElementsRules.swift',
+  'hud/PageWaitRules.swift',
   'hud/AnnotationView.swift',
   'hud/GuidePointer.swift',
   'hud/VoiceRules.swift',

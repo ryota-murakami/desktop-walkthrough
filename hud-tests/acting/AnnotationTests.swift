@@ -31,7 +31,7 @@ private final class MadeUpApps {
         var world = AnnotationWorld()
         world.find = { name, _, _ in
             guard let result = self.lock.withLock({ self.things[name] }) else {
-                return .failure(.init(miss: .notFound, near: ["Split Editor Right", "Split Editor Down"]))
+                return name == "Go to Shipping" ? .failure(.init(miss: .asleep, near: [])) : .failure(.init(miss: .notFound, near: ["Split Editor Right", "Split Editor Down"]))
             }
             let frame = if case .at(let place) = result { place } else { CGRect(x: 300, y: 300, width: 80, height: 24) }
             return .success(ScreenTarget(window: 7, title: "Shop", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: frame, page: self.page, around: self.around))
@@ -433,12 +433,13 @@ extension ActingCheck {
         }
 
         // Value: protects=a wrong name costs one line, not the rest, and no app is scrolled without the user's approval;
-        //   fails_when=the script stops at it, the receipt hides it, or the HUD scrolls an app on its own;
+        //   fails_when=the script stops at it, the receipt hides it or says "not found" of a page that says nothing yet (issue
+        //   342), or the HUD scrolls an app on its own;
         //   seam=made-up places, the approval's file; no_claim=wheel events in a real app (the VM's run)
-        report.test("W380", "a target that is not there is named with names like it, and one out of view is scrolled only with an approval") { expect in
+        report.test("W380", "a target that is not there is named with names like it, one on a page that says nothing yet as that, and one out of view is scrolled only with an approval") { expect in
             apps.put("Total", .outOfView)
             // Act
-            self.annotate("miss", "@\"Split Editor\"\n分割はここ\n@\"Total\"\n合計はここ\n@300,400,84,26\nこれは出ます")
+            self.annotate("miss", "@\"Split Editor\"\n分割はここ\n@\"Total\"\n合計はここ\n@\"Go to Shipping\"\n次へ進みます\n@300,400,84,26\nこれは出ます")
             pass(3)
             let shown = self.blocks.map(\.written), receipt = self.receipt("miss")
             let missing = (receipt["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "") \($0["near"] ?? "")" }
@@ -456,7 +457,7 @@ extension ActingCheck {
             pass(2)
             // Assert
             expect.equal(shown, ["これは出ます"], "what is shown")
-            expect.equal(missing, ["@\"Split Editor\" notFound (\n    \"Split Editor Right\",\n    \"Split Editor Down\"\n)", "@\"Total\" outOfView (\n)"], "what is missing")
+            expect.equal(missing, ["@\"Split Editor\" notFound (\n    \"Split Editor Right\",\n    \"Split Editor Down\"\n)", "@\"Total\" outOfView (\n)", "@\"Go to Shipping\" asleep (\n)"], "what is missing")
             expect.equal(receipt["state"] as? String ?? "none", "done", "the receipt")
             expect.equal(scrollsWithout + scrollsOther, [], "scrolls without this approval")
             expect.equal(apps.scrolls, ["Total"], "scrolls with it")

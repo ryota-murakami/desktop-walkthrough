@@ -1,11 +1,11 @@
 import { cpSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
-import { describe, expect, onTestFinished, test, type TestContext } from 'vitest'
+import { describe, expect, onTestFinished, test } from 'vitest'
 
 import { onPath } from '../gui/check.ts'
 import { StandInGitHub } from '../plugin/check/github.ts'
-import { eventually, isThere, linesIn, needTheScreen, startProgram } from '../testing/scripts.ts'
+import { describeAtTheScreen, eventually, isThere, linesIn, startProgram } from '../testing/scripts.ts'
 import { gitIn, program, tree, write } from '../testing/tree.ts'
 import { ROOT } from './root.ts'
 
@@ -137,13 +137,14 @@ describe.runIf(process.platform === 'darwin')('a signal to a program of scripts/
     // Act and assert
     expect(await endedDuring(root, 'SIGINT', script('plugin-update'), [])).toBe(130)
   })
+})
 
+describeAtTheScreen('a signal to a program that measures a HUD', () => {
   // Value: protects=the HUD of the typing bench, which types real keys, goes with the bench
   //   fails_when=TERM ends the bench alone, and its HUD stays on the screen and types on
   //   seam=a swiftc whose program goes on; no_claim=the real HUD (the VM)
-  test('TERM ends the HUD that scripts/hud-typing-bench measures', async (context: TestContext) => {
+  test('TERM ends the HUD that scripts/hud-typing-bench measures', async () => {
     // Arrange
-    await needTheScreen(context)
     const root = tree()
     program(root, 'hud', ['#!/bin/bash', goesOn(root)])
     program(root, 'bin/swiftc', [

@@ -3,14 +3,14 @@ import path from 'node:path'
 
 import { expect, test } from 'vitest'
 
-import type { Dw } from '../dw.ts'
-import { Exit } from '../exit.ts'
 import { holdLock } from '../os/lock.ts'
+import { runs } from '../testing/runs.ts'
 import type { Scratch } from '../testing/scratch.ts'
 import { eventually } from '../testing/scratch.ts'
 import { ad } from '../windows/ad.ts'
 import { press } from '../windows/press.ts'
 import { actions, demonstration, list, user } from '../windows/standIns.ts'
+import { checkDemonstration } from './demonstration.ts'
 
 const EDITOR = { id: 'w-42', app_name: 'Code', visible: true, bounds: { height: 800 } }
 const FOCUSED = list({ ...EDITOR, is_focused: true })
@@ -32,30 +32,6 @@ const inFront = (scratch: Scratch, windows = FOCUSED): void =>
 
 const rest = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/**
- * A command of `dw` in the test's own process, which says when it begins to wait. A `dw` of its own takes a second to start on a
- * busy Mac: what the test does meanwhile would be over before it looks.
- */
-function runs(
-  scratch: Scratch,
-  command: (dw: Dw) => Promise<number>,
-): { waits: Promise<void>; done: Promise<{ status: number; said: string }> } {
-  let hears = (): void => {}
-  const waits = new Promise<void>((resolve) => (hears = resolve))
-  const sleep = (ms: number): Promise<void> => {
-    hears()
-    return rest(ms)
-  }
-  const done = command(scratch.call({ sleep }).dw).then(
-    (status) => ({ status, said: '' }),
-    (error: unknown) => {
-      if (error instanceof Exit) return { status: error.status, said: error.message }
-      throw error
-    },
-  )
-  return { waits, done }
-}
-
 // Value: protects=issue 320: a question does not cost the demonstration, and no key of the agent lands in it
 //   fails_when=the command ends with 75, sends its key while the field is open, or never goes on
 //   seam=a stand-in HUD; no_claim=the field itself (W420, W421)
@@ -65,8 +41,13 @@ test('a command waits while the user writes a question, inside a demonstration t
   inFront(scratch)
   const close = await fieldOpens(scratch)
   // Act
-  const pressing = scratch.start(['press', 'cmd+k', '--in', 'Code'])
-  await rest(600)
+  const pressing = runs(scratch, async (dw) => {
+    // As the dispatcher does before it: the command knows that it is in a demonstration
+    await checkDemonstration(dw, 'acts')
+    return press(dw, ['cmd+k', '--in', 'Code'])
+  })
+  await pressing.waits
+  await rest(300)
   const during = actions(scratch)
   const closedAt = Date.now()
   close()
