@@ -1,7 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -69,6 +77,8 @@ export interface Piece {
   state: string
   text: string
   looking?: string
+  /** The size of the picture that the copy saw. */
+  picture?: { width: number; height: number }
 }
 
 /** One question of a run, with its pieces. The acting check plays them back (`--pieces`). */
@@ -84,6 +94,26 @@ const FAILED_MS = 20_000
 /** Issue 320's targets, less the 0.3 s that the HUD takes from the first piece to the first character. */
 const MEDIAN_LIMIT_MS = 1300
 const MOST_LIMIT_MS = 2500
+
+/** What a line says beside the question itself: that it was spoken, or what the window shows that it is about. */
+interface Marks {
+  isSpoken?: true
+  card?: string
+  /** What the user sees; `fixtures/side-live/screen.txt` when left out. */
+  screen?: string
+  elements?: string
+  window?: { number: number; title: string; frame: Carried['frame'] }
+}
+
+/** What a question about a window of the VM carries (`hud-acting-check --phase places`). */
+interface Carried {
+  window: string
+  app: string
+  title: string
+  frame: [number, number, number, number]
+  words: string
+  isPicture: boolean
+}
 
 /**
  * One run of scripts/side-live-check: a headless session that owns a walkthrough, with a long conversation, asked 20 Side
@@ -122,8 +152,70 @@ export class SideCheck {
     return path.join(this.#state, 'bridge', name)
   }
 
+  /**
+   * Asks where things are in the windows whose lists and pictures `hud-acting-check --phase places` left in a folder, and
+   * puts the answers there for its second run.
+   */
+  async askPlaces(folder: string): Promise<void> {
+    const carried: Carried[] = JSON.parse(readFileSync(path.join(folder, 'carried.json'), 'utf8'))
+    const places: { window: string; question: string }[] = JSON.parse(
+      readFileSync(path.join(ROOT, 'fixtures/side-places/questions.json'), 'utf8'),
+    )
+    // The windows are in the VM: the Bridge gets their pictures from the folder
+    const bridge = path.join(this.#plugin, 'hooks/sidePicture.ts')
+    const takes = '/usr/sbin/screencapture -x -o -l "$1" -t jpg "$2.part.jpg"'
+    const text = readFileSync(bridge, 'utf8')
+    if (!text.includes(takes)) throw new Error(`${bridge} takes its pictures in another way`)
+    writeFileSync(bridge, text.replace(takes, `/bin/cp "$DW_HOME/windows/$1.jpg" "$2.part.jpg"`))
+    mkdirSync(path.join(this.#state, 'windows'), { recursive: true })
+    for (const [index, { window, isPicture }] of carried.entries()) {
+      if (isPicture)
+        copyFileSync(
+          path.join(folder, `${window}.jpg`),
+          path.join(this.#state, 'windows', `${index + 1}.jpg`),
+        )
+    }
+    await this.#inSession(async () => {
+      const answers: object[] = []
+      const firsts: number[] = []
+      for (const { window, question } of places) {
+        const number = carried.findIndex((each) => each.window === window) + 1
+        const of = carried[number - 1]
+        if (!of) continue
+        const screen = `On screen\nFront app: ${of.app}, window "${of.title}"`
+        const told = of.isPicture ? { number, title: of.title, frame: of.frame } : undefined
+        const pieces = await this.#ask(question, {
+          screen,
+          elements: of.words,
+          ...(told ? { window: told } : {}),
+        })
+        const last = pieces.at(-1)
+        answers.push({
+          window,
+          question,
+          text: last?.text ?? '',
+          ...(last?.picture ? { picture: last.picture } : {}),
+        })
+        firsts.push(firstWord(pieces) ?? FAILED_MS)
+        this.#findings.say(
+          `  · ${window}: ${question} → ${(last?.text ?? 'no answer').replaceAll('\n', ' / ')} (${firsts.at(-1)} ms)`,
+        )
+      }
+      writeFileSync(path.join(folder, 'answers.json'), `${JSON.stringify(answers, null, 1)}\n`)
+      this.#judgeTimes('places', firsts)
+    })
+  }
+
   /** @param withSpoken - Ask the spoken sentences too, beside a reading card. */
   async run(states: readonly SideState[], withSpoken: boolean): Promise<void> {
+    await this.#inSession(async () => {
+      for (const state of states) await this.#askAll(state)
+      if (withSpoken) await this.#askSpoken()
+    })
+  }
+
+  /** A session with a long conversation that owns a walkthrough, for as long as `asks` takes. */
+  async #inSession(asks: () => Promise<void>): Promise<void> {
     const stopBeat = beat(this.#state)
     const session = this.#start(randomUUID())
     this.#say(`Read these notes, then answer with the single word OK.\n${longText()}`)
@@ -136,10 +228,7 @@ export class SideCheck {
       'a session with a long conversation owns the walkthrough',
       () => `the session did not come up: ${answersOf(this.#events).join('|').slice(0, 200)}`,
     )
-    if (this.#findings.failures === 0) {
-      for (const state of states) await this.#askAll(state)
-      if (withSpoken) await this.#askSpoken()
-    }
+    if (this.#findings.failures === 0) await asks()
     // The report of a copy with tools would start a turn about now
     if (this.asked.some(({ pieces }) => pieces.some(({ state }) => state === 'looking'))) {
       await this.#until(10, () => answersOf(this.#events).length > this.#told)
@@ -222,12 +311,26 @@ export class SideCheck {
   /**
    * Writes a question as the HUD does, and reads the answer's file until it is whole.
    *
-   * @param marks - What a spoken question says of itself. It is let go {@link COMMIT_AFTER_MS} later.
+   * @param marks - What a spoken question says of itself (it is let go {@link COMMIT_AFTER_MS} later), or what is in the
+   *   window that it is about.
    */
-  async #ask(question: string, marks: { isSpoken?: true; card?: string } = {}): Promise<Piece[]> {
+  async #ask(question: string, marks: Marks = {}): Promise<Piece[]> {
     const id = `live-${++this.#count}`
-    const screen = readFileSync(path.join(ROOT, 'fixtures/side-live/screen.txt'), 'utf8')
-    const line = { at: Date.now(), id, kind: 'ask', question, screen, ...marks }
+    const { screen = readFileSync(path.join(ROOT, 'fixtures/side-live/screen.txt'), 'utf8'), ...rest } = marks
+    // As the HUD does while the question is written
+    if (rest.elements !== undefined) {
+      const { window, elements } = rest
+      const prepare = {
+        at: Date.now(),
+        id: `draft-${id}`,
+        kind: 'prepare',
+        ...(window ? { window } : { elements }),
+      }
+      appendFileSync(this.#file('side-questions.jsonl'), `${JSON.stringify(prepare)}\n`)
+      await unlessEnded(() => sleep(2000))
+      appendFileSync(this.#file('side-questions.jsonl'), `${JSON.stringify({ ...prepare, kind: 'end' })}\n`)
+    }
+    const line = { at: Date.now(), id, kind: 'ask', question, screen, ...rest }
     const began = performance.now()
     appendFileSync(this.#file('side-questions.jsonl'), `${JSON.stringify(line)}\n`)
     if (marks.isSpoken) {
@@ -243,13 +346,14 @@ export class SideCheck {
       const answer = readJson(this.#file('side-answer.json'))
       if (isAnswer(answer) && answer.id === id && answer.rev > rev) {
         rev = answer.rev
-        const { attempt, state, text, looking } = answer
+        const { attempt, state, text, looking, picture } = answer
         pieces.push({
           ms: Math.round(performance.now() - began),
           attempt,
           state,
           text,
           ...(looking ? { looking } : {}),
+          ...(picture ? { picture: { width: picture.width, height: picture.height } } : {}),
         })
         if (LAST_STATES.includes(state)) break
       }
@@ -266,17 +370,26 @@ export class SideCheck {
   }
 
   #judge(state: string, found: readonly { question: Question; pieces: Piece[] }[]): void {
-    const firsts = found
-      .map(({ pieces }) => firstWord(pieces) ?? FAILED_MS)
-      .toSorted((one, other) => one - other)
+    this.#judgeTimes(
+      state,
+      found.map(({ pieces }) => firstWord(pieces) ?? FAILED_MS),
+    )
+    this.#judgeAnswers(state, found)
+  }
+
+  #judgeTimes(state: string, times: readonly number[]): void {
+    const firsts = times.toSorted((one, other) => one - other)
     const median = firsts[Math.floor(firsts.length / 2)] ?? FAILED_MS
     const most = firsts[Math.ceil(firsts.length * 0.95) - 1] ?? FAILED_MS
     const said = `median ${median} ms, 95 of 100 within ${most} ms, worst ${firsts.at(-1)} ms`
     this.#findings.check(
       median <= MEDIAN_LIMIT_MS && most <= MOST_LIMIT_MS,
-      `${state}: the first word of ${found.length} answers: ${said}`,
+      `${state}: the first word of ${firsts.length} answers: ${said}`,
       () => `${state}: too slow: ${said}`,
     )
+  }
+
+  #judgeAnswers(state: string, found: readonly { question: Question; pieces: Piece[] }[]): void {
     const wrong = found.flatMap(({ question, pieces }) => {
       const why = whatIsWrong(question, pieces)
       return why === undefined

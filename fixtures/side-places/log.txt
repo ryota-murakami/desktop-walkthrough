@@ -1,0 +1,27 @@
+$ pnpm test
+
+> shop@4.7.1 test
+> vitest run
+
+ RUN  v5.1.1 /Users/me/shop
+
+ ✓ tests/cart.spec.ts (12 tests) 41ms
+ ✓ tests/orders.spec.ts (9 tests) 38ms
+ ❯ tests/discount.spec.ts (6 tests | 1 failed) 22ms
+   ✓ takes 10 percent off
+   × rounds down to whole yen 7ms
+     → expected 899 to be 898
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/discount.spec.ts > rounds down to whole yen
+AssertionError: expected 899 to be 898
+ ❯ tests/discount.spec.ts:31:24
+     29|   const price = discount(999, 0.1)
+     30|
+     31|   expect(price).toBe(898)
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  1 failed | 26 passed (27)
+   Start at  10:24:18
+   Duration  412ms

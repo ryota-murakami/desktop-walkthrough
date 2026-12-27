@@ -27,10 +27,14 @@ into the real HUD, which measures from Return to the first character drawn.
 
 Asks a model (the session's own account), so it is run by hand: scripts/check does not run it.
 
-Usage: scripts/side-live-check [--model MODEL] [--pieces FILE] [--only STATE] [--keep]
+With --places it asks where things are, 20 times, over the lists and pictures that scripts/hud-acting-check --phase places
+--in <folder> left in a folder, and puts the answers there: the same command in the VM then scores them.
+
+Usage: scripts/side-live-check [--model MODEL] [--pieces FILE] [--only STATE] [--places FOLDER] [--keep]
   --model MODEL   the session's model (default: opus)
   --pieces FILE   write every piece of every answer to a written question here
   --only STATE    one state alone: idle, card, command or demonstration; or spoken, the spoken sentences alone
+  --places FOLDER ask about the windows of this folder, and write answers.json into it
   --keep          keep the scratch folder (its path is printed)
 Exit: 0 all of it held; 1 otherwise; 2 usage.
 `
@@ -48,6 +52,7 @@ async function sideLiveCheck(args: string[]): Promise<number> {
   let model = 'opus'
   let keep = false
   let pieces = ''
+  let places = ''
   let states = Object.values(NAMES)
   let withSpoken = true
   for (let at = 0; at < args.length; at++) {
@@ -56,6 +61,7 @@ async function sideLiveCheck(args: string[]): Promise<number> {
     if (word === '--keep') keep = true
     else if (word === '--model' && value) model = args[++at]!
     else if (word === '--pieces' && value) pieces = path.resolve(args[++at]!)
+    else if (word === '--places' && value) places = path.resolve(args[++at]!)
     else if (word === '--only' && (isName(value) || value === 'spoken')) {
       states = isName(value) ? [NAMES[value]] : []
       withSpoken = value === 'spoken'
@@ -74,10 +80,13 @@ async function sideLiveCheck(args: string[]): Promise<number> {
   return cleaningUp(leave, async () => {
     const findings = new Findings(print)
     const check = new SideCheck(findings, scratch, model)
-    print(
-      `== Side questions to a real session (model ${model}), in ${states.length} of ${Object.keys(SIDE_STATES).length} states${withSpoken ? ', and spoken ones' : ''}`,
-    )
-    await check.run(states, withSpoken)
+    const about =
+      places === ''
+        ? `in ${states.length} of ${Object.keys(SIDE_STATES).length} states${withSpoken ? ', and spoken ones' : ''}`
+        : 'about places in four windows'
+    print(`== Side questions to a real session (model ${model}), ${about}`)
+    if (places === '') await check.run(states, withSpoken)
+    else await check.askPlaces(places)
     check.checkConversation()
     if (pieces !== '') writeFileSync(pieces, `${JSON.stringify(check.asked, null, 1)}\n`)
     print(

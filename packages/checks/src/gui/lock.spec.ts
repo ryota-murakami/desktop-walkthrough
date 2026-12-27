@@ -155,7 +155,7 @@ describe.runIf(process.platform === 'darwin')('GUI checks: one at a time on a de
     const option = '--no-such-option'
     const takes = `unknown argument: ${option} (it takes --captures, --keep and -h) | 2`
     expect(await quick('hud-acting-check', option)).toBe(
-      `hud-acting-check: unknown argument: ${option} (it takes --phase navigation, --phase side, --part, --no-screen, --keep and -h) | 2`,
+      `hud-acting-check: unknown argument: ${option} (it takes --phase navigation, --phase side, --phase places, --part, --no-screen, --keep and -h) | 2`,
     )
     expect(await quick('hud-preview-check', option)).toBe(`hud-preview-check: ${takes}`)
     expect(await quick('hud-preview-pointer-check', option)).toBe(`hud-preview-pointer-check: ${takes}`)

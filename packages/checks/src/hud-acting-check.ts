@@ -27,9 +27,13 @@ says what a case covers, and docs/development/acting-ui.md, "Checks for the acti
 
 Usage: scripts/hud-acting-check [--no-screen] [--keep] [--phase navigation | --part 1/2 | --part 2/2]
        scripts/hud-acting-check --phase side --pieces <file> [--keep]
+       scripts/hud-acting-check --phase places --in <folder> [--keep]
          --phase navigation   run just the Navigation checks, in their own HUD
          --phase side  play the answers of a real Claude, which scripts/side-live-check --pieces kept with their times,
                        into the real Question field, and measure from Return to the first character drawn
+         --phase places  open four windows (fixtures/side-places) and write into the folder what a question about each would
+                       carry; once scripts/side-live-check --places <folder> has put a real Claude's answers there, play
+                       them and look whether the Guide pointer rests on what was asked for
          --part 1/2, --part 2/2   run the first or the second part of the phases (ActingCheck.parts in
                        hud-tests/acting/Wiring.swift), in a HUD of its own: CI runs the two on a Mac each. Without it
                        both parts run in one HUD, one after the other
@@ -79,12 +83,18 @@ function read(args: string[]): { flags: string[]; part: '1/2' | '2/2' | undefine
     switch (word) {
       case '--phase': {
         const asked = args[++at] ?? ''
-        if (asked !== 'navigation' && asked !== 'side') {
-          throw new UsageError(`--phase takes navigation or side, not "${asked}"`)
+        if (asked !== 'navigation' && asked !== 'side' && asked !== 'places') {
+          throw new UsageError(`--phase takes navigation, side or places, not "${asked}"`)
         }
         phase = true
         if (asked === 'navigation') flags.push('--navigation')
-        else if (args[at + 1] !== '--pieces' || !isFile(args[at + 2] ?? '')) {
+        else if (asked === 'places') {
+          if (args[at + 1] !== '--in' || !args[at + 2]) {
+            throw new UsageError('--phase places takes --in <folder> right behind it')
+          }
+          flags.push(`--places=${path.resolve(args[at + 2]!)}`)
+          at += 2
+        } else if (args[at + 1] !== '--pieces' || !isFile(args[at + 2] ?? '')) {
           throw new UsageError('--phase side takes --pieces <file> right behind it')
         } else {
           flags.push(`--side=${path.resolve(args[at + 2]!)}`)
@@ -106,7 +116,7 @@ function read(args: string[]): { flags: string[]; part: '1/2' | '2/2' | undefine
         break
       default:
         throw new UsageError(
-          `unknown argument: ${word} (it takes --phase navigation, --phase side, --part, --no-screen, --keep and -h)`,
+          `unknown argument: ${word} (it takes --phase navigation, --phase side, --phase places, --part, --no-screen, --keep and -h)`,
         )
     }
   }
