@@ -55,6 +55,18 @@ final class SpokenWords {
     func hide() { panel.orderOut(nil) }
 }
 
+/// What was there as the user began to speak: the words of a question can come after they went on.
+struct SpokenBeginning {
+    /// Where the pointer was.
+    let point: CGPoint
+    /// The reading card that was open.
+    let card: String?
+    /// The app in front, and what its window showed last while the question went on: the user may have gone to another one before the
+    /// words are there.
+    let app: String
+    var list: ElementList?
+}
+
 /// A question on its way: said, asked of the Bridge, and not known yet to be one that gets an answer.
 struct SpokenDraft {
     /// Its number in {@link VoiceTurn}.
@@ -78,15 +90,16 @@ extension HUD {
     ///
     /// @param utterance - The first one of the question. The words of the question before may still be on their way.
     func beginSpoken(_ utterance: Int) {
-        listening.begun[utterance] = (annotations.world.mouse(), askIsReadingCard && !askID.isEmpty ? askID : nil)
+        listening.begun[utterance] = SpokenBeginning(point: annotations.world.mouse(), card: askIsReadingCard && !askID.isEmpty ? askID : nil,
+                                                     app: questionApp?.localizedName ?? "none")
         // Noises begin questions too, and are never asked
         listening.begun[utterance - 100] = nil
         // The list of the window in front is there by the time the sentence is. Nobody speaks one for longer
         let began = actingClock()
         prepareSideQuestion(while: { [weak self] in
             guard let self else { return false }
-            return self.listening.draft == nil && self.actingClock() - began < 10
-        }, isSpoken: true)
+            return self.listening.draft == nil && !self.listening.voice.isOver(utterance) && self.actingClock() - began < 10
+        }, isSpoken: true, onList: { [weak self] in self?.listening.begun[utterance]?.list = $0 })
     }
 
     /// Do what {@link VoiceTurn} says: ask a question, let it go, take it back.
@@ -118,7 +131,8 @@ extension HUD {
         showSpoken()
         // 次 presses the card beside which it was said, or none
         let card = begun?.card.flatMap { $0 == askID ? $0 : nil }
-        sideLine(id: id, question: text, at: date) { [weak self] line in
+        // Words that came late are about the window from then, and never about the one in front now
+        sideLine(id: id, question: text, at: date, beside: listening.voice.isLate(turn) ? begun : nil) { [weak self] line in
             guard let self else { return }
             let spoken = line.merging(["isSpoken": true]) { $1 }.merging(card.map { ["card": $0] } ?? [:]) { $1 }
             if self.listening.draft?.id == id {

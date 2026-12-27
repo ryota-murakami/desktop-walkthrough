@@ -6661,8 +6661,7 @@ function userAsks(dw) {
 */
 function wasHeldForQuestion(dw) {
 	let names = [];
-	works(() => names = readdirSync(dw.paths.bridge));
-	return names.filter((name) => name.startsWith("held-for-question.")).some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? 0) < OLDEST_MARK_MS) && hudAlive(dw);
+	return (works(() => names = readdirSync(dw.paths.bridge)) ? names.filter((name) => name.startsWith("held-for-question.")).some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? 0) < OLDEST_MARK_MS) : isFolder(dw.paths.bridge)) && hudAlive(dw);
 }
 /**
 * Waits while the user writes a Side question (issue 320). It ends no demonstration: the HUD keeps that alive meanwhile.

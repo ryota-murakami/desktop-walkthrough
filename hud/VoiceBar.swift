@@ -35,8 +35,8 @@ final class Listening {
     var letGo: [SpokenDraft] = []
     /// `side-answer.json` and `side-spoken.json` as they were read last for them.
     var answerStamp: Date?, verdictStamp: Date?
-    /// Where the pointer was as each question began that is not over yet, and the reading card that was open, by its first utterance.
-    var begun: [Int: (point: CGPoint, card: String?)] = [:]
+    /// What was there as each question began that is not over yet, by its first utterance.
+    var begun: [Int: SpokenBeginning] = [:]
     /// Takes a spoken question back; registered while its words are grey, a second or two.
     let escape = HotKey(id: 9, keyCode: kVK_Escape, modifiers: 0)
     /// The keys asked for.

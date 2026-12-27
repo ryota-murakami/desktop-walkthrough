@@ -126,9 +126,11 @@ extension HUD {
     /// @param isNeeded - Asked before each read: whether they still do.
     /// @param isSpoken - The Bridge is asked for no picture meanwhile: the microphone hears more than questions. It takes one as the
     ///   question comes, and sends it only when the copy asks to see the window.
-    func prepareSideQuestion(while isNeeded: @escaping () -> Bool, isSpoken: Bool = false) {
+    /// @param onList - Gets each list.
+    func prepareSideQuestion(while isNeeded: @escaping () -> Bool, isSpoken: Bool = false, onList: @escaping (ElementList) -> Void = { _ in }) {
         side.snapshot.keepFresh({ [weak self] in self?.questionApp }, while: isNeeded, { [weak self] list in
             guard let self, isNeeded() else { return }
+            onList(list)
             guard list.needsPicture, !isSpoken, self.side.draft?.window != list.window.number else { return }
             // The Bridge takes a picture now and then until the question comes, or its end
             let id = self.side.draft?.id ?? "draft-\(getpid())-\(Int(Date().timeIntervalSince1970 * 1000))"
@@ -189,11 +191,12 @@ extension HUD {
     ///
     /// Called by {@link HUD.askAside} and for a spoken question (SpokenQuestion.swift).
     ///
+    /// @param beginning - Of a question that was over before its words came: its window goes along, and no other one.
     /// @param then - Gets the line on the main thread, once the app in front and the page have answered.
-    func sideLine(id: String, question: String, at sentDate: Date, then told: @escaping ([String: Any]) -> Void) {
+    func sideLine(id: String, question: String, at sentDate: Date, beside beginning: SpokenBeginning? = nil, then told: @escaping ([String: Any]) -> Void) {
         // The Bridge reads the line up to a tenth of a second later: Stop may be pressed by then, and ends this question too
         let underStop = isStopOn()
-        let app = questionApp, readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = app?.localizedName ?? "none"
+        let app = questionApp, readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = beginning?.app ?? app?.localizedName ?? "none"
         // The app answers beside the main thread: a slow one must not hold the dot
         let then: (ElementList?, String) -> Void = { [weak self] list, title in
             guard let self else { return }
@@ -207,6 +210,7 @@ extension HUD {
                 told(line)
             }
         }
+        if let beginning { return then(beginning.list, beginning.list?.stamp.title ?? "") }
         guard let app else { then(nil, ""); return }
         side.snapshot.forQuestion(app) { list in
             if let list { then(list, list.stamp.title); return }

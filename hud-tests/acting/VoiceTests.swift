@@ -345,10 +345,14 @@ extension ActingCheck {
             let hidden = (sound.isOpen, hud.listening.state, hud.listening.letGo.count)
             hud.holdToSpeak(true)
             let held = (reach { sound.isOpen }, hudHidden)
+            hud.toggleHidden()
+            hud.updateListening()
+            let hiddenInHold = sound.isOpen
             hud.holdToSpeak(false)
             // Assert
             expect.equal([hidden.0, hidden.1 == .resting, hidden.2 == 0], [false, true, true], "closed, and no question on its way")
             expect.equal([held.0, held.1], [true, false], "the keys bring the HUD back and listen")
+            expect.equal(hiddenInHold, false, "hidden while they are held: closed")
         }
 
         // Value: protects=no question goes out that the user cannot see an answer to; fails_when=Stop and the hidden HUD count as one
@@ -439,8 +443,11 @@ extension ActingCheck {
             let unanswered = watch.hasLooked
             lock.withLock { answer = true }
             let answered = reach { watch.hasLooked }
+            let said = watch.isRecording
+            lock.withLock { answer = nil }
+            let forgotten = reach { !watch.hasLooked }
             // Assert
-            expect.equal([unanswered, answered, watch.isRecording], [false, true, true], "known after a look without an answer, after one with it, and what it said")
+            expect.equal([unanswered, answered, said, forgotten], [false, true, true, true], "known after a look without an answer, after one with it, what that said, and unknown again")
         }
 
         // Value: protects=one transcriber that cannot be made does not make the HUD deaf; fails_when=an utterance without a text is

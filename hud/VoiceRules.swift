@@ -139,7 +139,8 @@ enum VoiceRule {
     /// Whether the microphone is open now.
     ///
     /// @param isExplaining - A page, a Note, a card, an Annotation or a Demonstration is on the screen.
-    /// @param isHidden - The user has hidden the HUD: no answer would show, so nothing is heard. A hold shows it again first.
+    /// @param isHidden - The user has hidden the HUD: no answer would show, so nothing is heard. A hold shows it again first; the
+    ///   HUD hidden during one hears nothing either.
     /// @param isHeld - The keys of `side.askKey` are held: the user asks for it with the hand, so neither the mute nor
     ///   another recording stands in the way.
     /// @param isStopped - Stop was pressed. It ends a hold, and nothing else.
@@ -148,7 +149,7 @@ enum VoiceRule {
                       isAllowed: Bool) -> VoiceState {
         guard mode != .off else { return .off }
         guard isAllowed else { return .notAllowed }
-        if isHeld, !isStopped { return .listening }
+        if isHeld, !isStopped, !isHidden { return .listening }
         if isMuted { return .mutedByUser }
         if isRecordingElsewhere { return .mutedByRecording }
         if isHidden { return .resting }
@@ -288,9 +289,13 @@ struct VoiceTurn {
     private var lastDraft = 0
     /// The first utterance of each of the questions asked last, by their numbers.
     private(set) var firstUtterance: [Int: Int] = [:]
+    /// Those of them whose words came after they were over: the user may look at something else by then.
+    private(set) var late: Set<Int> = []
 
     /// Whether nothing is being spoken, written down or waited for.
     var isEmpty: Bool { said.isEmpty && over.isEmpty }
+    /// Whether an utterance is in a question that is over and waits for its words.
+    func isOver(_ utterance: Int) -> Bool { over.contains { $0[utterance] != nil } }
     /// Whether the next utterance begins a question, and does not go on with one.
     var beginsQuestion: Bool { said.isEmpty }
 
@@ -323,6 +328,7 @@ struct VoiceTurn {
         firstUtterance[lastDraft] = question.keys.min()
         // Far more than can wait for their words at once
         firstUtterance[lastDraft - 100] = nil
+        late.remove(lastDraft - 100)
         return lastDraft
     }
 
@@ -339,6 +345,7 @@ struct VoiceTurn {
             over.removeFirst()
             guard !text.isEmpty else { continue }
             let id = number(first)
+            late.insert(id)
             steps += [.ask(id: id, text: text), .commit(id: id)]
         }
         guard over.isEmpty, draft == nil, !said.isEmpty, let text = Self.whole(said) else { return steps }

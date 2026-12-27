@@ -244,7 +244,7 @@ private func stateTests(_ report: TestReport) {
         expect.equal([state(.always, stopped: true), state(.whileHeld, held: true, stopped: true), state(.always, held: true, muted: true, stopped: true)],
                      [.listening, .resting, .mutedByUser], "Stop ends a hold and nothing else")
         expect.equal([state(.always, hidden: true), state(.whileExplaining, explaining: true, hidden: true), state(.whileHeld, hidden: true, held: true)],
-                     [.resting, .resting, .listening], "a hidden HUD hears nothing, but for the held keys")
+                     [.resting, .resting, .resting], "a hidden HUD hears nothing: the keys show it again first")
     }
 
     // Value: protects=issue 323: the same keys open the Question field with a press and listen while held; fails_when=the field
@@ -336,6 +336,7 @@ private func stateTests(_ report: TestReport) {
         expect.equal(turn.wrote("これは何。", for: 1), [.ask(id: 1, text: "これは何。"), .commit(id: 1), .ask(id: 2, text: "何をするの？")], "each asked by itself")
         expect.equal(turn.judged(through: ms(6000), pending: nil), [.commit(id: 2)], "the second one a second after its own end")
         expect.equal([turn.firstUtterance[1], turn.firstUtterance[2]], [1, 2], "where each began")
+        expect.equal(turn.late, [1], "whose words came after it was over")
         // Speech that began within the second
         _ = turn.began(3)
         turn.ended(3, at: ms(9000))

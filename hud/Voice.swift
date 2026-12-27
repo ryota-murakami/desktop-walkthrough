@@ -209,7 +209,7 @@ final class RecordingWatch {
     private var timer: DispatchSourceTimer?
     /// What the last look found. Main thread only.
     private(set) var isRecording = false
-    /// Whether there was one since it was switched on: before that nobody knows of a call that goes on.
+    /// Whether macOS answered the last one: without that nobody knows of a call that goes on.
     private(set) var hasLooked = false
     /// Replaced by the acting check.
     var look: () -> Bool? = OtherRecordings.isRunning
@@ -221,9 +221,9 @@ final class RecordingWatch {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 0.5, leeway: .milliseconds(50))
         timer.setEventHandler { [weak self, weak timer, look] in
-            guard let found = look() else { return }
+            let found = look()
             // Not after it was stopped: the look that was under way says nothing any more
-            DispatchQueue.main.async { if let self, let timer, self.timer === timer { (self.isRecording, self.hasLooked) = (found, true) } }
+            DispatchQueue.main.async { if let self, let timer, self.timer === timer { (self.isRecording, self.hasLooked) = (found == true, found != nil) } }
         }
         timer.resume()
         self.timer = timer
@@ -279,6 +279,10 @@ final class Voice {
     var isEmpty: Bool { turn.isEmpty }
     /// The first utterance of a question, by its number.
     func firstUtterance(of question: Int) -> Int? { turn.firstUtterance[question] }
+    /// Whether the words of a question came after it was over ({@link VoiceTurn.late}).
+    func isLate(_ question: Int) -> Bool { turn.late.contains(question) }
+    /// Whether the question that an utterance is in is over and waits for its words.
+    func isOver(_ utterance: Int) -> Bool { turn.isOver(utterance) }
 
     /// One stretch of speech and the ear that writes it down.
     private final class Utterance {
@@ -423,11 +427,9 @@ final class Voice {
             waiting = nil
             settle(ear)
         }
-        let making = Task { @MainActor [makeEar] in once(try? await makeEar()) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + makeLimit) {
-            making.cancel()
-            once(nil)
-        }
+        // Not cancelled at the limit: one that is loading Apple's model makes the next one quick
+        Task { @MainActor [makeEar] in once(try? await makeEar()) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + makeLimit) { once(nil) }
     }
 
     private func prepareEar() {

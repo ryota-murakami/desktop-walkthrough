@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 
 import { expect, test } from 'vitest'
@@ -174,6 +174,19 @@ test('a key without a target is not sent after the Bridge held it back for a que
   expect((await scratch.start(['ad', 'press', 'tab']).done).status).toBe(0)
 })
 
+// Value: protects=the same when the folder of the marks cannot be listed; fails_when=an error reads as "no command was held", and the
+//   key goes to the window that the user went to; seam=a folder without the right to list it
+test('a key without a target is not sent when the folder of the marks cannot be read', async () => {
+  const { scratch } = demonstration()
+  inFront(scratch)
+  const bridge = scratch.at('bridge')
+  chmodSync(bridge, 0o300)
+  const untargeted = await scratch.start(['ad', 'press', 'return']).done
+  chmodSync(bridge, 0o700)
+  expect(untargeted.status).toBe(75)
+  expect(actions(scratch)).toEqual([])
+})
+
 // Value: protects=Stop counts until the key goes out; fails_when=it is pressed while dw looks once more at the focus after its wait, and
 //   the key is sent all the same; seam=the lock taken by the test, and agent-desktop's list of windows
 test('a key is not sent when the user presses Stop during the last look at the focus', async () => {
@@ -225,18 +238,18 @@ test('a message that comes while a command waits for a question ends it', async 
   const { scratch } = demonstration()
   inFront(scratch)
   const close = await fieldOpens(scratch)
-  const pressing = scratch.start(['press', 'cmd+k', '--in', 'Code'])
-  await rest(400)
+  const pressing = runs(scratch, (dw) => press(dw, ['cmd+k', '--in', 'Code']))
+  await pressing.waits
   // Act
   scratch.write(
     'bridge/inbox.jsonl',
     `${scratch.read('bridge/inbox.jsonl') ?? ''}{"text":"先にテストを見せて"}\n`,
   )
   close()
-  const { status, stderr } = await pressing.done
+  const { status, said } = await pressing.done
   // Assert
   expect([status, actions(scratch)]).toEqual([75, []])
-  expect(stderr).toContain('the user sent a message in the HUD')
+  expect(said).toContain('the user sent a message in the HUD')
 })
 
 // Value: protects=Stop and a message count while a question is written; fails_when=the command waits on after Stop
@@ -245,8 +258,8 @@ test('Stop ends a command that waits for a question', async () => {
   const { scratch } = demonstration()
   inFront(scratch)
   const close = await fieldOpens(scratch)
-  const pressing = scratch.start(['press', 'cmd+k', '--in', 'Code'])
-  await rest(300)
+  const pressing = runs(scratch, (dw) => press(dw, ['cmd+k', '--in', 'Code']))
+  await pressing.waits
   // Act
   scratch.write('bridge/stop', 'on\n')
   const { status } = await pressing.done

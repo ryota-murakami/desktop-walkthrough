@@ -275,8 +275,18 @@ extension ActingCheck {
 
         // Value: protects=issue 323: a word that is written down late belongs to the card and the place where it was said;
         //   fails_when=the user turned to the next card and spoke again meanwhile, and 次 presses that card unseen, or its words
-        //   stand where the pointer is now; seam=an ear whose words are late; no_claim=how late Apple's words come
-        report.test("W478", "words that come late name neither the next card nor the next place") { expect in
+        //   stand where the pointer is now, or what another window shows goes out with them; seam=an ear whose words are late, and
+        //   windows made up; no_claim=how late Apple's words come
+        report.test("W478", "words that come late name neither the next card nor the next place, and carry the window they were said over") { expect in
+            let snapshot = hud.side.snapshot, before = (snapshot.read, snapshot.stamp), lock = NSLock()
+            var shown = "first.ts"
+            func stamp() -> WindowStamp { WindowStamp(number: 7, title: lock.withLock { shown }, frame: CGRect(x: 100, y: 60, width: 1200, height: 800)) }
+            snapshot.stamp = { _ in stamp() }
+            snapshot.read = { app, _ in
+                let now = stamp(), window = ScreenTargets.Window(number: now.number, pid: app.processIdentifier, frame: now.frame, title: now.title)
+                return ElementList(window: window, app: "com.example.editor", stamp: now, elements: [ListedElement(role: "button", name: "in \(now.title)", frame: CGRect(x: 200, y: 200, width: 60, height: 20))], behind: [], isCut: false)
+            }
+            defer { (snapshot.read, snapshot.stamp) = before }
             readingCard("read-8")
             try? FileManager.default.removeItem(atPath: sideQuestionsPath)
             hud.side.sent = nil
@@ -289,7 +299,9 @@ extension ActingCheck {
             spin(0.05)
             // Act: said beside one card, and the next question beside another one, a second of quiet later
             sound.say()
+            expect.equal(reach { self.hud.listening.begun[1]?.list != nil }, true, "the window is read while the user speaks")
             sound.play(ms: 760, level: -62)
+            lock.withLock { shown = "second.ts" }
             readingCard("read-9")
             hud.annotations.world.mouse = { CGPoint(x: 900, y: 500) }
             // The next ear is ready long before the next question
@@ -304,6 +316,8 @@ extension ActingCheck {
             expect.equal(said, ["ask 次。", "commit", "ask これは何。"], "each by itself, in their order")
             let asked = lines.filter { $0["kind"] as? String == "ask" }.map { $0["card"] as? String ?? "none" }
             expect.equal(asked, ["none", "read-9"], "the cards they name")
+            let windows = lines.filter { $0["kind"] as? String == "ask" }.map { line in ["first.ts", "second.ts"].filter { (line["elements"] as? String)?.contains("in \($0)") == true }.joined(separator: "+") }
+            expect.equal(windows, ["first.ts", "second.ts"], "the windows whose lists go along")
             expect.equal([hud.listening.letGo.first?.point, hud.listening.draft?.point], [CGPoint(x: 420, y: 360), CGPoint(x: 900, y: 500)], "where each began")
         }
 

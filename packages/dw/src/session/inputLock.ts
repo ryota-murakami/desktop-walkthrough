@@ -28,10 +28,13 @@ export function userAsks(dw: Dw): boolean {
  */
 export function wasHeldForQuestion(dw: Dw): boolean {
   let names: string[] = []
-  works(() => (names = readdirSync(dw.paths.bridge)))
-  const isHeld = names
-    .filter((name) => name.startsWith('held-for-question.'))
-    .some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? 0) < OLDEST_MARK_MS)
+  const isRead = works(() => (names = readdirSync(dw.paths.bridge)))
+  // A folder that is there and cannot be read may hold a mark
+  const isHeld = isRead
+    ? names
+        .filter((name) => name.startsWith('held-for-question.'))
+        .some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? 0) < OLDEST_MARK_MS)
+    : isFolder(dw.paths.bridge)
   return isHeld && hudAlive(dw)
 }
 
