@@ -121,6 +121,12 @@ extension ActingCheck {
         try? JSONEncoder().encode(all).write(to: URL(fileURLWithPath: "\(out)/carried.json"))
     }
 
+    /// How many menus are open on the display, whichever app's.
+    private func openMenus() -> Int {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.filter { ($0[kCGWindowLayer as String] as? NSNumber)?.int32Value == CGWindowLevelForKey(.popUpMenuWindow) }.count
+    }
+
     // MARK: scoring
 
     /// Where a target is, found without the list: by its role and name, by its menu, or by the line of the terminal.
@@ -185,7 +191,7 @@ extension ActingCheck {
                 let changed = used.filter { line($0, before.words) != line($0, list.words) }
                 expect.equal(changed, [], "refs that stand for something else now")
             }
-            let pointer = CGEvent(source: nil)?.location, front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let menus = openMenus(), pointer = CGEvent(source: nil)?.location, front = NSWorkspace.shared.frontmostApplication?.processIdentifier
             for place in places where place.window == before.window {
                 count += 1
                 guard let answer = answers.first(where: { $0.question == place.question }) else { wrong.append("\(place.question): no answer"); continue }
@@ -238,6 +244,7 @@ extension ActingCheck {
                 let after = CGEvent(source: nil)?.location ?? .zero
                 expect.isTrue(pointer.map { hypot($0.x - after.x, $0.y - after.y) < 3 } == true, found: "\(after)", expected: "\(pointer ?? .zero)")
                 expect.equal(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0, front ?? 0, "the app in front")
+                expect.equal(self.openMenus(), menus, "menus that are open")
             }
         }
         // Value: protects=issue 321, its fifth criterion: what lies below comes to the middle, where the user looks; fails_when=a

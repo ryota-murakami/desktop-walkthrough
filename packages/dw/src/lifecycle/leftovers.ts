@@ -30,7 +30,9 @@ export const OF_A_WALKTHROUGH = [
   'bridge/side-answer.json',
   'bridge/side-answer.json.part',
   // Pictures of a window for a question (hooks/sidePicture.ts)
-  'bridge/side-window-draft.jpg',
+  'bridge/side-window-draft-0.jpg',
+  'bridge/side-window-draft-1.jpg',
+  'bridge/side-window-draft-2.jpg',
   'bridge/side-window-asked-0.jpg',
   'bridge/side-window-now-0.jpg',
   'bridge/side-window-asked-1.jpg',

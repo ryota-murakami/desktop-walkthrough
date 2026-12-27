@@ -289,7 +289,8 @@ function engine() {
   const replies: { pieces: (string | Promise<string>)[]; result: unknown }[] = []
   const requests: { prompt: unknown }[] = []
   /** What the program that takes pictures prints, one after the other, and the windows it was asked for. */
-  const pictures: { exitCode: number; stdout: string }[] = []
+  type Shot = { exitCode: number; stdout: string }
+  const pictures: (Shot | Promise<Shot>)[] = []
   const taken: string[] = []
   const pictureFiles: string[] = []
   const removed: string[] = []
@@ -308,7 +309,7 @@ function engine() {
         if (argv.some((word) => word.includes('/bin/cp'))) return { exitCode: 0, stdout: '', stderr: '' }
         taken.push(argv.at(-2) ?? '')
         pictureFiles.push(argv.at(-1) ?? '')
-        return { stderr: '', ...(pictures.shift() ?? { exitCode: 1, stdout: '' }) }
+        return { stderr: '', ...(await (pictures.shift() ?? { exitCode: 1, stdout: '' })) }
       },
     },
     fs: {
@@ -636,7 +637,7 @@ test('pictures go once no question needs them, also when none was asked', async 
   for (let turn = 0; turn < 4; turn++) await e.pass(21_000)
   // Assert
   expect(during).toBe(0)
-  expect(e.removed).toContain('/b/side-window-draft.jpg')
+  expect(e.removed.filter((file) => /-draft-\d\.jpg$/.test(file))).toHaveLength(3)
   expect(e.removed.filter((file) => /-(?:asked|now)-\d\.jpg$/.test(file))).toHaveLength(8)
 })
 
@@ -688,6 +689,29 @@ test('a question goes without its picture when there is none', async () => {
   expect(JSON.stringify(e.requests[0]?.prompt)).not.toMatch(/"image"|@x<x>/)
   expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '見えません' })
   expect(e.answers.at(-1)).not.toHaveProperty('picture')
+  await endOf(e)
+})
+
+// Value: protects=as above, for a program that never ends; fails_when=the question waits for its picture for ever
+test('a question waits a second for its picture and no longer', async () => {
+  // Arrange
+  const e = engine()
+  e.waitForReal()
+  let end: (shot: { exitCode: number; stdout: string }) => void = () => undefined
+  e.pictures.push(new Promise((resolve) => (end = resolve)))
+  e.replies.push({ pieces: ['見えません'], result: { isAnswered: true, text: '' } })
+  // Act
+  void e.ask('この画面は何？', { ...TERMINAL, number: 46 })
+  await rest()
+  await e.pass(900)
+  const early = e.answers.at(-1)
+  await e.pass(200)
+  await rest()
+  // Assert
+  expect(early).toMatchObject({ state: 'received' })
+  expect(e.answers.at(-1)).toMatchObject({ state: 'done', text: '見えません' })
+  end({ exitCode: 1, stdout: '' })
+  await rest()
   await endOf(e)
 })
 

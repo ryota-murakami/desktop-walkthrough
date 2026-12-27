@@ -73,6 +73,8 @@ func screenElementsRulesTests(_ report: TestReport) {
     report.test("U644", "what is out of view keeps the page's own order") { expect in
         let all = [element("text", "Theme", 234, 1007, 40, 1, .below), element("button", "Theme on", 919, 1007, 40, 1, .below), element("text", "Font", 234, 1007, 40, 1, .below), element("button", "Save", 10, 500)]
         expect.equal(Rule.kept(all, pointer: .zero).indices, [3, 0, 1, 2], "the order")
+        let row = [element("button", "c", 300, 100), element("button", "b", 200, 103), element("button", "a", 100, 106), element("text", "top", 500, 40, 10, 10, .above)]
+        expect.equal(Rule.kept(row, pointer: .zero).indices.map { row[$0].name }, ["top", "b", "c", "a"], "a row takes what begins within four points of its first element")
     }
 
     // Value: protects=the refs that the answer uses and the lines that carry them; fails_when=a quote in a name ends it early, or the

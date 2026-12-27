@@ -189,6 +189,7 @@ export class SideCheck {
           elements: of.words,
           ...(told ? { window: told } : {}),
         })
+        this.asked.push({ state: 'places', question, pieces })
         const last = pieces.at(-1)
         answers.push({
           window,

@@ -44,6 +44,7 @@ const P = {
   /** The last questions that a picture went with. Each has two files of its own: another one's must not change them. */
   asked: [] as { id: string; window: SideWindow; place: number }[],
   count: 0,
+  turn: 0,
   /** How often one was taken or asked for. */
   uses: 0,
   isWatched: false,
@@ -58,7 +59,9 @@ const files = (bridge: string, place: number) => ({
   file: `${bridge}/side-window-asked-${place}.jpg`,
   now: `${bridge}/side-window-now-${place}.jpg`,
 })
-const draftFile = (bridge: string): string => `${bridge}/side-window-draft.jpg`
+/** Pictures for a question that is being written take turns: the newest one is copied while the next is taken already. */
+const DRAFTS = 3
+const draftFile = (bridge: string, turn: number): string => `${bridge}/side-window-draft-${turn}.jpg`
 
 /** Reads a window out of a line of the HUD; undefined when it says none. */
 export function windowOf(value: unknown): SideWindow | undefined {
@@ -90,7 +93,7 @@ async function take($: EngineInterface, bridge: string, window: SideWindow, file
 
 /** One picture for a question that is being written, at a time: a second one asked for meanwhile is the same. */
 function takeDraft($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
-  P.taking ??= take($, bridge, window, draftFile(bridge)).then((picture) => {
+  P.taking ??= take($, bridge, window, draftFile(bridge, (P.turn = (P.turn + 1) % DRAFTS))).then((picture) => {
     P.taking = undefined
     if (picture) P.newest = picture
     return picture
@@ -181,6 +184,7 @@ function watch($: EngineInterface, bridge: string): void {
 async function forgetPictures($: EngineInterface, bridge: string): Promise<void> {
   P.newest = undefined
   P.asked = []
-  const all = [draftFile(bridge), ...Array.from({ length: QUESTIONS }, (_, place) => Object.values(files(bridge, place))).flat()]
+  const drafts = Array.from({ length: DRAFTS }, (_, turn) => draftFile(bridge, turn))
+  const all = [...drafts, ...Array.from({ length: QUESTIONS }, (_, place) => Object.values(files(bridge, place))).flat()]
   await Promise.all(all.flatMap((file) => [file, `${file}.part.jpg`]).map((file) => $.fs.remove(file).catch(() => undefined)))
 }

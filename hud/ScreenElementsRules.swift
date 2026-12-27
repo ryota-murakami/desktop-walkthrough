@@ -128,13 +128,14 @@ enum ScreenElementsRule {
             }
             chosen = Array(chosen.sorted { (rank(elements[$0].role), way($0), $0) < (rank(elements[$1].role), way($1), $1) }.prefix(most))
         }
-        let inOrder = chosen.sorted { one, other in
-            let a = elements[one].frame, b = elements[other].frame
-            // A browser gives all that is out of view one place at the edge: the page's own order says more
-            if elements[one].view != .inView, elements[one].view == elements[other].view { return one < other }
-            if abs(a.minY - b.minY) > 4 { return a.minY < b.minY }
-            return a.minX != b.minX ? a.minX < b.minX : one < other
+        // A browser gives all that is out of view one place at the edge: the page's own order says more
+        func outOfView(_ view: ListedElement.View) -> [Int] { chosen.filter { elements[$0].view == view }.sorted() }
+        // In rows: what begins within four points of a row's first element stands in it
+        var rows: [[Int]] = []
+        for index in chosen.filter({ elements[$0].view == .inView }).sorted(by: { (elements[$0].frame.minY, $0) < (elements[$1].frame.minY, $1) }) {
+            if let first = rows.last?.first, elements[index].frame.minY - elements[first].frame.minY <= 4 { rows[rows.count - 1].append(index) } else { rows.append([index]) }
         }
+        let inOrder = outOfView(.above) + rows.flatMap { $0.sorted { (elements[$0].frame.minX, $0) < (elements[$1].frame.minX, $1) } } + outOfView(.below)
         return (inOrder, elements.count > most)
     }
 

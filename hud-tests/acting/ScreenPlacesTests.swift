@@ -1,4 +1,4 @@
-// Places on the screen as targets of a Side answer (W452 to W459, issue 321): the real field, stage and snapshot of the HUD, a
+// Places on the screen as targets of a Side answer (W452 to W460, issue 321): the real field, stage and snapshot of the HUD, a
 // clock of the check, and a window that the check makes up. Real windows are read in the VM (scripts/hud-acting-check --phase places).
 import AppKit
 @testable import StatusHUD
@@ -65,7 +65,8 @@ extension ActingCheck {
         func target(_ name: String) -> ScreenTarget { ScreenTarget(window: 7, title: "retry.ts", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: button) }
         stage.world.look = { target in (lock.withLock { looks[target.name] ?? .at(button) }, nil) }
         stage.world.at = { _, _ in nil }
-        stage.world.edge = { _ in CGRect(x: 900, y: 836, width: 24, height: 24) }
+        let area = stage.area(), edge = CGRect(x: area.maxX - 300, y: area.maxY - 60, width: 24, height: 24)
+        stage.world.edge = { _ in edge }
         stage.world.scroll = { target, _ in lock.withLock { scrolls.append(target.name); looks[target.name] = .at(button); return button } }
         stage.world.list = { _ in { ref in
             switch ref {
@@ -173,10 +174,21 @@ extension ActingCheck {
             expect.equal(outside.0, ["below"], "scrolled to outside a Demonstration")
             expect.isTrue(button.insetBy(dx: -4, dy: -4).contains(outside.1), found: "\(outside.1)", expected: "in \(button)")
             expect.equal(during.0, [], "scrolled to during one")
-            expect.isTrue(CGRect(x: 896, y: 832, width: 32, height: 32).contains(during.1), found: "\(during.1)", expected: "at the lower edge")
+            expect.isTrue(edge.insetBy(dx: -4, dy: -4).contains(during.1), found: "\(during.1)", expected: "at the lower edge")
             Session.endAct()
             Session.busy(false)
             hud.refresh()
+            empty()
+        }
+
+        // Value: protects=an answer is read also where the pointer cannot go; fails_when=its words are dropped with the place, so that
+        //   the dot goes and nothing comes; seam=a place beside the display
+        report.test("W460", "the words of an answer come also when its place lies outside the display") { expect in
+            let line = ask("どこかにある？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@9000,9000,20,20\nここにあります")
+            reach(within: 4) { pass(0.05); return self.words.first == "ここにあります" }
+            expect.equal(words, ["ここにあります"], "the words")
+            expect.isTrue(arrow == nil, found: "a pointer at \(arrow?.point ?? .zero)", expected: "none")
             empty()
         }
 

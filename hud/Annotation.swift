@@ -793,11 +793,16 @@ final class AnnotationStage {
         case .gone: miss(player, "notFound", []); return
         }
         let area = area()
-        if case .app = hold, let target, player.source == .answer, isUnderHUD(target) || !area.intersects(target) { return start(player, index, part, .none, .at(.null)) }
-        // Words about a thing in an app say nothing about what the HUD shows over it. A rectangle may well mean the HUD
-        if case .app = hold, let target, isUnderHUD(target) { miss(player, "covered", []); return }
         // A title in the menu bar lies above the usable part of the display: the pointer goes there, and the words stand below it
         let isMenu = if case .listed(let ref) = part.target { ref.hasPrefix("m") } else { false }
+        // The words of an answer are read also where the pointer cannot go
+        if let target, player.source == .answer {
+            var isHidden = !area.intersects(target) && !isMenu
+            if case .app = hold { isHidden = isHidden || isUnderHUD(target) }
+            if isHidden { return start(player, index, part, .none, .at(.null)) }
+        }
+        // Words about a thing in an app say nothing about what the HUD shows over it. A rectangle may well mean the HUD
+        if case .app = hold, let target, isUnderHUD(target) { miss(player, "covered", []); return }
         if let target, !area.intersects(target), !isMenu { miss(player, "outOfView", []); return }
         // Words without a place stand at the dot, or in the lower third
         let anchor = target ?? player.dotAt.map { CGRect(x: $0.x - 8, y: $0.y - 8, width: 16, height: 16) }
