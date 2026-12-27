@@ -33,7 +33,7 @@ export function wasHeldForQuestion(dw: Dw): boolean {
   const isHeld = isRead
     ? names
         .filter((name) => name.startsWith('held-for-question.'))
-        .some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? 0) < OLDEST_MARK_MS)
+        .some((name) => dw.now() - (writtenAt(path.join(dw.paths.bridge, name)) ?? dw.now()) < OLDEST_MARK_MS)
     : isFolder(dw.paths.bridge)
   return isHeld && hudAlive(dw)
 }

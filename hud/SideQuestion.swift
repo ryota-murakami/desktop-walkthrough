@@ -198,7 +198,7 @@ extension HUD {
         let underStop = isStopOn()
         let app = questionApp, readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = beginning?.app ?? app?.localizedName ?? "none"
         // The app answers beside the main thread: a slow one must not hold the dot
-        let then: (ElementList?, String) -> Void = { [weak self] list, title in
+        let then: (ElementList?, String, Bool) -> Void = { [weak self] list, title, isShown in
             guard let self else { return }
             self.side.keep(list, for: id)
             self.explainer.blocks { blocks in
@@ -206,17 +206,35 @@ extension HUD {
                 var line: [String: Any] = ["at": Int(sentDate.timeIntervalSince1970 * 1000), "id": id, "kind": "ask", "question": question, "screen": screen,
                                            "underStop": underStop,
                                            "elements": list?.words ?? ScreenElementsRule.words(elements: nil, isCut: false, menus: [])]
-                if let list, list.needsPicture { line["window"] = Self.told(list) }
+                if let list, list.needsPicture, isShown { line["window"] = Self.told(list) }
                 told(line)
             }
         }
-        if let beginning { return then(beginning.list, beginning.list?.stamp.title ?? "") }
-        guard let app else { then(nil, ""); return }
+        if let beginning {
+            let list = beginning.list, title = list?.stamp.title ?? ""
+            guard let list, list.needsPicture, let app = NSRunningApplication(processIdentifier: list.window.pid) else { return then(list, title, false) }
+            // The Bridge takes the picture now: the window may show another tab than the one the question is about
+            let stamp = side.snapshot.stamp
+            var isTold = false
+            func tell(_ isShown: Bool) {
+                guard !isTold else { return }
+                isTold = true
+                then(list, title, isShown)
+            }
+            // An app that does not answer must not hold the question
+            DispatchQueue.main.asyncAfter(deadline: .now() + ScreenElementsRule.longestWait) { tell(false) }
+            DispatchQueue.global(qos: .userInteractive).async {
+                let isShown = list.stamp.isSame(as: stamp(app))
+                DispatchQueue.main.async { tell(isShown) }
+            }
+            return
+        }
+        guard let app else { then(nil, "", true); return }
         side.snapshot.forQuestion(app) { list in
-            if let list { then(list, list.stamp.title); return }
+            if let list { then(list, list.stamp.title, true); return }
             DispatchQueue.global(qos: .userInteractive).async {
                 let title = readWindow(pid)
-                DispatchQueue.main.async { then(nil, title) }
+                DispatchQueue.main.async { then(nil, title, true) }
             }
         }
     }
