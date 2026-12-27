@@ -3730,110 +3730,107 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   expect(writesAfterWait).toBe(1)
 })
 
+/** Commands that a Side question holds back: each runs until the test ends it, and says how many marks there were as it began. */
+function heldCommands(h: Awaited<ReturnType<typeof setupBridgeHarness>>, $: HarnessEngine) {
+  const marks = () => [...h.files.keys()].filter((path) => path.startsWith(`${h.bridge}/held-for-question.`))
+  const began: Record<string, number> = {}
+  const end: Record<string, () => void> = {}
+  h.toolRunBehavior.set(async (e) => {
+    const key = String(e['command']).split(' ').at(-1)!
+    began[key] = marks().length
+    await new Promise<void>((resolve) => (end[key] = resolve))
+    return { result: 'ok' }
+  })
+  /** The user writes in a field of the HUD while these commands wait, and closes it. */
+  const holds = async (keys: string[], field = 'side-typing') => {
+    h.writeFile(`${h.home}/${field}`, '1')
+    const calls = keys.map((key) => $.tool.call({ tool: 'Bash', command: `dw ad press ${key}` } as never) as Promise<unknown>)
+    await h.clock.advance(100)
+    h.files.delete(`${h.home}/${field}`)
+    await h.clock.advance(500)
+    return calls
+  }
+  return { marks, began, end, holds }
+}
+
 // Value: protects=a key without a target does not go to the window that the user went to with their question; fails_when=dw is not told
 //   that its command was held back for one, or the mark stays for the commands after it; or a message typed in the Input box,
 //   which ends such a command by itself, leaves one; seam=side-typing as the HUD writes it; no_claim=what dw makes of it
 //   (packages/dw/src/session/inputLock.spec.ts)
 test('dw is told that its command was held back for a Side question, as long as that command runs', async ($, on) => {
-  // Arrange
   const h = await setupBridgeHarness($, on)
-  const mark = `${h.bridge}/held-for-question`
-  const during: boolean[] = []
-  h.toolRunBehavior.set(async () => {
-    during.push(h.files.has(mark))
-    return { result: 'ok' }
-  })
-  const pressWhile = async (name: string): Promise<void> => {
-    h.writeFile(`${h.home}/${name}`, '1')
-    const pending = $.tool.call({ tool: 'Bash', command: 'dw ad press return' } as never)
-    await h.clock.advance(100)
-    h.files.delete(`${h.home}/${name}`)
-    await h.clock.advance(500)
-    await pending
-  }
-  // Act
-  await pressWhile('side-typing')
-  const after = h.files.has(mark)
-  await pressWhile('typing')
-  // Assert
-  expect(during).toEqual([true, false])
-  expect(after).toBe(false)
+  const { marks, began, end, holds } = heldCommands(h, $)
+  const [question] = await holds(['a'])
+  end['a']?.()
+  await question
+  const after = marks()
+  const [message] = await holds(['b'], 'typing')
+  end['b']?.()
+  await message
+  expect(began).toEqual({ a: 1, b: 0 })
+  expect(after).toEqual([])
 })
 
-// Value: protects=keys without a target go out again after a session that began anew; fails_when=the mark of a command that a restart or
-//   a reload cut off stays, or the count of held commands goes below none, and every such key ends with 75; seam=the engine's files
-test('a mark that a session before left is taken away, also while a held command still runs', async ($, on) => {
+// Value: protects=the same for commands side by side, over a session that begins anew, and when the disk is full; fails_when=what ends
+//   beside a held command takes its mark away before dw has read it, or a command without a mark runs all the same
+//   seam=the engine's files
+test('the mark of a held command stays until that command ends, and without one it does not run', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
-  const mark = `${h.bridge}/held-for-question`
-  let finish: () => void = () => undefined
-  h.toolRunBehavior.set(async () => {
-    await new Promise<void>((resolve) => (finish = resolve))
-    return { result: 'ok' }
-  })
-  const pressAfterQuestion = async () => {
-    h.writeFile(`${h.home}/side-typing`, '1')
-    const pending = $.tool.call({ tool: 'Bash', command: 'dw ad press return' } as never)
-    await h.clock.advance(100)
-    h.files.delete(`${h.home}/side-typing`)
-    await h.clock.advance(500)
-    return pending
-  }
-  // Act: the session begins anew while the first command runs, and a second one is held after that
-  const first = pressAfterQuestion()
-  await h.clock.advance(700)
-  const before = h.files.has(mark)
+  const { marks, began, end, holds } = heldCommands(h, $)
+  // Act: one ends while the other runs, a session begins, and a third one is held after that
+  const [first, second] = await holds(['a', 'b'])
+  end['a']?.()
+  await first
+  const besideSecond = marks().length
   await $.session.start({ cwd: '/virtual', surface: null, isInteractive: true })
-  const atStart = h.files.has(mark)
-  finish()
-  await first
-  const second = pressAfterQuestion()
-  await h.clock.advance(700)
-  const again = h.files.has(mark)
-  finish()
+  const [third] = await holds(['c'])
+  end['b']?.()
   await second
+  const besideThird = marks().length
+  end['c']?.()
+  await third
+  const afterAll = marks().length
+  h.writeBlocker.set(async (path) => {
+    if (path.includes('held-for-question')) throw new Error('no space')
+  })
+  const [refused] = await holds(['d'])
   // Assert
-  expect([before, atStart, again, h.files.has(mark)]).toEqual([true, false, true, false])
+  expect(Object.keys(began)).toEqual(['a', 'b', 'c'])
+  expect([besideSecond, besideThird, afterAll]).toEqual([1, 1, 0])
+  expect(JSON.stringify(await refused)).toContain('the user asked a question meanwhile')
 })
 
-// Value: protects=the same for commands side by side, and when the disk is full; fails_when=the first command to end takes the mark away
-//   from one that has not begun, or a command whose mark could not be written runs all the same; seam=the engine's files
-test('the mark of a held command stays for the one beside it, and without a mark the command does not run', async ($, on) => {
-  // Arrange: two commands wait, and the first ends while the second still runs
+// Value: protects=a held command that waits minutes for the user's permission is still known as held: `dw` passes over a mark older
+//   than 150 s (packages/dw/src/session/inputLock.ts); fails_when=the mark is written once, or a write that is under way as the
+//   command ends brings its mark back for the commands after it, also when the next write has ended before; seam=the engine's clock and files
+test('the mark of a held command is written anew every 5 s while it runs, and never after it', async ($, on) => {
+  // Arrange
   const h = await setupBridgeHarness($, on)
-  const mark = `${h.bridge}/held-for-question`
-  const finish: Record<string, () => void> = {}
-  h.toolRunBehavior.set(async (e) => {
-    await new Promise<void>((resolve) => (finish[String(e['command'])] = resolve))
-    return { result: 'ok' }
-  })
-  const press = (key: string) => $.tool.call({ tool: 'Bash', command: `dw ad press ${key}` } as never)
-  h.writeFile(`${h.home}/side-typing`, '1')
-  const first = press('a'), second = press('b')
-  await h.clock.advance(100)
-  h.files.delete(`${h.home}/side-typing`)
-  await h.clock.advance(500)
-  const began = Object.keys(finish)
-  finish['dw ad press a']?.()
-  await first
-  const whileSecondRuns = h.files.has(mark)
-  finish['dw ad press b']?.()
-  await second
-  const afterBoth = h.files.has(mark)
-  // Act: the mark cannot be written
+  const { marks, end, holds } = heldCommands(h, $)
+  const [held] = await holds(['a'])
+  const [mark] = marks()
+  const writesOfMark = () => h.fsCalls.filter((call) => call.op === 'write' && call.path === mark).length
+  // Act: time passes, then one write takes longer than the next one's turn, and the command ends meanwhile
+  await h.clock.advance(10_000)
+  const writesWhileItRuns = writesOfMark()
+  let finishWrite: (() => void) | undefined
   h.writeBlocker.set(async (path) => {
-    if (path === mark) throw new Error('no space')
+    if (path === mark && finishWrite === undefined) await new Promise<void>((resolve) => (finishWrite = resolve))
   })
-  h.writeFile(`${h.home}/side-typing`, '1')
-  const refused = press('c')
+  await h.clock.advance(10_000)
+  end['a']?.()
   await h.clock.advance(100)
-  h.files.delete(`${h.home}/side-typing`)
-  await h.clock.advance(500)
+  finishWrite?.()
+  await held
+  await h.clock.advance(100)
+  const marksAfterIt = marks()
+  const writesAsItEnded = writesOfMark()
+  await h.clock.advance(5_000)
   // Assert
-  expect(began).toEqual(['dw ad press a', 'dw ad press b'])
-  expect([whileSecondRuns, afterBoth]).toEqual([true, false])
-  expect(Object.keys(finish)).toEqual(began)
-  expect(JSON.stringify(await refused)).toContain('the user asked a question meanwhile')
+  expect(writesWhileItRuns).toBe(3)
+  expect(marksAfterIt).toEqual([])
+  expect(writesOfMark()).toBe(writesAsItEnded)
 })
 
 // Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line

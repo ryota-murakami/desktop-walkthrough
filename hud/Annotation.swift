@@ -120,6 +120,8 @@ private final class ShownAnnotation {
     var page: CGRect?
     /// What a browser said last about the target's place, and when that changed ({@link AnnotationStage.scrolled}).
     var told: (place: CGRect, since: TimeInterval)?
+    /// Until then the HUD's own turns of the wheel brought its target to where it stands: they do not move it.
+    var ownScrollEnds = -Double.infinity
 
     init(index: Int, part: AnnotationScript.Part, view: AnnotationView, hold: AnnotationHold, wordsBegin: Double) {
         (self.index, self.part, self.view, self.hold, self.wordsBegin) = (index, part, view, hold, wordsBegin)
@@ -156,7 +158,8 @@ private final class AnnotationPlayer {
     enum Lookup { case looking(since: Double), found(AnnotationHold, CGRect?), missing(ScreenTargetMiss, near: [String]) }
 
     let source: Source
-    let window: Int?
+    /// The window that names are looked for in; the frontmost one without it.
+    var window: Int?
     var shot: AnnotationShot?
     let demonstration: String?
     /// Parts whose place was on the screen when the user asked and is not any more: their words say so.
@@ -250,7 +253,7 @@ final class AnnotationStage {
     private var folderStamp: Date?
     private var inputBefore: (keys: UInt32, clicks: UInt32)?
     /// How far the user scrolled in the last moments, and where, while an Annotation stands on a web page.
-    private var wheels: [(at: TimeInterval, by: CGPoint, place: CGPoint)] = []
+    private var wheels: [(at: TimeInterval, by: CGPoint, place: CGPoint, isOwn: Bool)] = []
     private var wheelMonitor: Any?
     /// Finding and scrolling take up to some seconds. What is out is looked at beside them, or it would stay over a window
     /// that came in front.
@@ -347,7 +350,9 @@ final class AnnotationStage {
             write(AnnotateReceipt(id: request.id, state: "done"))
             return
         }
-        add(AnnotationPlayer(id: request.id, source: .script, script: script, isWhole: true, window: request.window, shot: request.shot,
+        var shot = request.shot
+        shot?.window = request.window
+        add(AnnotationPlayer(id: request.id, source: .script, script: script, isWhole: true, window: request.window, shot: shot,
                              demonstration: request.demonstration, zoom: look.zoom))
     }
 
@@ -378,14 +383,18 @@ final class AnnotationStage {
     /// @param attempt - Another copy writes: what the one before wrote is no answer any more.
     /// @param text - All of it so far.
     /// @param isWhole - Nothing more comes.
+    /// @param window - The one that the question is about: another may be in front by now.
     func answer(id: String, attempt: Int = 0, text: String, isWhole: Bool, window: Int? = nil, shot: AnnotationShot? = nil) {
         let script = AnnotationScript.parse(text, isWhole: isWhole)
         let player = players.first { $0.source == .answer && $0.receipt.id == id && !$0.isEnded }
         if let player, player.attempt == attempt || player.out.isEmpty {
             // What was looked up or looked at for the attempt before comes to nothing (`find`, `begin`)
-            if player.attempt != attempt { (player.lookups, player.next, player.isLooking, player.needsScroll, player.goneParts) = ([:], 0, false, false, []) }
+            if player.attempt != attempt {
+                (player.lookups, player.next, player.isLooking, player.needsScroll, player.goneParts, player.comparesSince) = ([:], 0, false, false, [], nil)
+            }
             player.attempt = attempt
             player.shot = shot ?? player.shot
+            player.window = window ?? player.window
             player.script = script
             player.isWhole = isWhole
             // A copy that wrote nothing at all
@@ -422,7 +431,8 @@ final class AnnotationStage {
             player.isPulsing = false
             for shown in player.out where shown.leavingSince == nil { shown.leavingSince = annotationClock() }
         }
-        // Also while its first target is still looked for: half an answer must not come after the note
+        // Also while its first target is still looked for: half an answer must not come after the note, nor scroll a page
+        player.attempt = .min
         player.script = AnnotationScript()
         (player.next, player.lookups, player.dotWay) = (0, [:], nil)
         note(id, text)
@@ -548,7 +558,7 @@ final class AnnotationStage {
                 player.receipt.state = waits ? "waiting" : "writing"
                 write(player.receipt)
             }
-            if !waits { advance(player, now) }
+            if waits { lookLater(player) } else { advance(player, now) }
         }
         for player in players {
             for shown in player.out { lookAgain(shown, of: player, now) }
@@ -571,6 +581,13 @@ final class AnnotationStage {
 
     // MARK: playing
 
+    /// While a Side answer is read a window can move: a place in a picture that was checked before it is checked again after it.
+    private func lookLater(_ player: AnnotationPlayer) {
+        guard player.next < player.script.parts.count, case .pixel = player.script.parts[player.next].target,
+              case .found = player.lookups[player.next] else { return }
+        player.lookups[player.next] = nil
+    }
+
     private func advance(_ player: AnnotationPlayer, _ now: TimeInterval) {
         if let shown = player.current { write(shown, of: player, now) }
         guard !player.isEnded else { return }
@@ -589,7 +606,7 @@ final class AnnotationStage {
             find(player, player.next)
         case .looking(let since):
             // A place in a picture waits for the second one ({@link AnnotationShot.now})
-            if case .pixel(let pixel) = player.script.parts[player.next].target, player.shot?.file != nil { compare(player, player.next, pixel) }
+            if case .pixel(let pixel) = player.script.parts[player.next].target, player.shot?.canBeChecked == true { compare(player, player.next, pixel) }
             // A name that takes longer than a tenth of a second: the dot is out meanwhile
             if isFree, player.waitingDot == nil, player.clock - since > 0.08, player.clock >= player.due - AnnotationRule.birth {
                 let area = area()
@@ -668,8 +685,8 @@ final class AnnotationStage {
             found(.found(.place(place, at: CGPoint(x: place.midX, y: place.midY)), place))
         case .pixel(let pixel):
             guard let place = place(of: pixel, in: player.shot) else { found(.missing(.notFound, near: [])); return }
-            // The picture of a question is compared with a new one first
-            if player.shot?.file == nil { found(.found(.place(place.frame, at: place.point), place.frame)) } else { compare(player, index, pixel) }
+            // The picture of a question is compared with a new one first, and the window of `dw annotate --shot` has to be there still
+            if player.shot?.canBeChecked != true { found(.found(.place(place.frame, at: place.point), place.frame)) } else { compare(player, index, pixel) }
         case .named(let name, let nth):
             let window = player.window, world = world
             work.async {
@@ -698,6 +715,7 @@ final class AnnotationStage {
         guard let shot = player.shot, let place = place(of: pixel, in: shot), !player.isComparing else { return }
         // Its turn comes when the words before were read
         guard player.clock >= player.due - AnnotationRule.birth - 0.45 || player.current == nil else { return }
+        guard shot.file != nil else { return check(player, index, place) { $0.isThere(shot, place.point) } }
         if player.comparesSince?.index != index { (player.comparesSince, player.hasAsked) = ((index, Date()), false) }
         guard let began = player.comparesSince?.at else { return }
         guard let taken = world.takenAt(shot), taken > began.addingTimeInterval(-0.7) else {
@@ -711,10 +729,15 @@ final class AnnotationStage {
             if waits > 1.2 { player.lookups[index] = .missing(.notFound, near: []) }
             return
         }
+        check(player, index, place) { $0.isThere(shot, place.point) && ($0.change(shot, pixel).map { $0 <= ScreenElementsRule.mostChange } == true) }
+    }
+
+    /// Ask off the main thread whether a place in a picture still shows the same, and look up its part with the answer.
+    private func check(_ player: AnnotationPlayer, _ index: Int, _ place: (frame: CGRect, point: CGPoint), _ holds: @escaping (AnnotationWorld) -> Bool) {
         player.isComparing = true
         let world = world, attempt = player.attempt
         looks.async {
-            let isSame = world.isThere(shot, place.point) && (world.change(shot, pixel).map { $0 <= ScreenElementsRule.mostChange } == true)
+            let isSame = holds(world)
             DispatchQueue.main.async {
                 player.isComparing = false
                 guard player.attempt == attempt, player.next <= index else { return }
@@ -740,13 +763,13 @@ final class AnnotationStage {
             if case .page = hold { isPage = true }
             if !scrolls, result == .outOfView || (isPage && !result.isInSight) { player.needsScroll = true; self.run(); return }
             player.needsScroll = false
-            self.start(player, index, part, hold, result)
+            self.start(player, index, part, hold, result, followsScroll: scrolls)
         }
         // The pointer and the dot set off with the scroll, to where the target will stand
         let setOff: (CGRect) -> Void = { [weak self, weak player] place in
             guard let self, let player, player.next == index, player.attempt == attempt else { return }
             player.needsScroll = false
-            self.start(player, index, part, hold, .at(place), looksAfter: Self.scrollSettles)
+            self.start(player, index, part, hold, .at(place), looksAfter: Self.scrollSettles, followsScroll: true)
         }
         switch hold {
         case .app(let thing):
@@ -786,7 +809,7 @@ final class AnnotationStage {
     }
 
     private func start(_ player: AnnotationPlayer, _ index: Int, _ part: AnnotationScript.Part, _ hold: AnnotationHold, _ result: AnnotationLookResult,
-                       looksAfter pause: Double = 0) {
+                       looksAfter pause: Double = 0, followsScroll: Bool = false) {
         guard !player.isEnded, player.next == index, player.lookups[index] != nil else { return }
         let now = annotationClock()
         var target: CGRect?
@@ -837,6 +860,8 @@ final class AnnotationStage {
         shown.targetFrom = target
         shown.targetTo = target
         shown.lookedAt = now + pause
+        // Where it stands is where the HUD's own turns of the wheel end, or ended
+        if followsScroll { shown.ownScrollEnds = now + pause }
         shown.columns = columns
         shown.reserved = place.size
         shown.offset = CGPoint(x: place.minX - (target?.minX ?? 0), y: place.minY - (target?.minY ?? 0))
@@ -966,17 +991,23 @@ final class AnnotationStage {
             && target.map { !AnnotationRule.core(of: $0).insetBy(dx: -AnnotationRule.clearance, dy: -AnnotationRule.clearance).intersects(place) } != false
         let before = shown.place(at: now).origin
         shown.reserved = place.size
-        guard !fits, let target else { return }
+        guard !fits else { return }
+        guard let target else { keepOnDisplay(shown, place, from: before, now); return }
         func find(_ taken: [CGRect]) -> AnnotationPlace? { AnnotationRule.place(sizes: [place.size], target: target, area: area, taken: taken) }
-        // Over another surface it can still be read; off the display it cannot
-        guard let other = find(others) ?? find([]) else {
-            if !player.isEnded { report(shown.part, of: player, "noPlace") }
-            shown.writtenAt = player.clock
-            leave(shown, of: player, now)
-            return
-        }
+        // Over another surface it can still be read, and where nothing is free over its own target; off the display it cannot
+        guard let other = find(others) ?? find([]) else { keepOnDisplay(shown, place, from: before, now); return }
         shown.offset = CGPoint(x: other.frame.minX - target.minX, y: other.frame.minY - target.minY)
         shown.shift = (CGPoint(x: other.frame.minX - before.x, y: other.frame.minY - before.y), now)
+    }
+
+    /// Words without a target stand where the question was asked, which may be at the display's lower edge: they move up, or to the
+    /// left, as far as their last line needs. So do words that have no place beside their target any more.
+    private func keepOnDisplay(_ shown: ShownAnnotation, _ place: CGRect, from before: CGPoint, _ now: TimeInterval) {
+        let area = area(), corner = shown.target(at: now)?.origin ?? .zero
+        let origin = CGPoint(x: max(min(place.minX, area.maxX - place.width), area.minX), y: max(min(place.minY, area.maxY - place.height), area.minY))
+        guard origin != place.origin else { return }
+        shown.offset = CGPoint(x: origin.x - corner.x, y: origin.y - corner.y)
+        shown.shift = (CGPoint(x: origin.x - before.x, y: origin.y - before.y), now)
     }
 
     // MARK: going along
@@ -1039,7 +1070,8 @@ final class AnnotationStage {
             wheelMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 // A wheel with steps says lines: how far a browser goes for one is its own business
                 guard event.hasPreciseScrollingDeltas, let place = event.cgEvent?.location else { return }
-                self?.scrolled(by: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY), at: place)
+                let isOwn = event.cgEvent?.getIntegerValueField(.eventSourceUserData) == ScreenTargets.ownWheel
+                self?.scrolled(by: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY), at: place, isOwn: isOwn)
             }
         } else if !isWanted, let monitor = wheelMonitor {
             NSEvent.removeMonitor(monitor)
@@ -1054,11 +1086,12 @@ final class AnnotationStage {
     /// for that long point at another line.
     ///
     /// @param place - The pointer, in points from the top left of the display.
-    func scrolled(by way: CGPoint, at place: CGPoint) {
+    /// @param isOwn - The HUD turned the wheel, to bring a target into view: what set off to that target stands where it will be.
+    func scrolled(by way: CGPoint, at place: CGPoint, isOwn: Bool = false) {
         let now = annotationClock()
-        wheels.append((now, way, place))
+        wheels.append((now, way, place, isOwn))
         wheels.removeAll { now - $0.at > 2 }
-        for shown in players.flatMap(\.out) where shown.page?.contains(place) == true {
+        for shown in players.flatMap(\.out) where shown.page?.contains(place) == true && !(isOwn && now <= shown.ownScrollEnds) {
             shown.targetFrom = shown.targetFrom?.offsetBy(dx: way.x, dy: way.y)
             shown.targetTo = shown.targetTo?.offsetBy(dx: way.x, dy: way.y)
         }
@@ -1072,7 +1105,7 @@ final class AnnotationStage {
         if shown.told?.place != told { shown.told = (told, shown.told == nil ? now - 2 : now - Self.pageDelay) }
         // At the end of a page the wheel turns and nothing moves: what is older than the browser's silence did not happen
         let since = max(shown.told?.since ?? now, now - Self.pageSilence)
-        return wheels.filter { $0.at > since && page.contains($0.place) }.reduce(told) { $0.offsetBy(dx: $1.by.x, dy: $1.by.y) }
+        return wheels.filter { $0.at > since && page.contains($0.place) && !($0.isOwn && $0.at <= shown.ownScrollEnds) }.reduce(told) { $0.offsetBy(dx: $1.by.x, dy: $1.by.y) }
     }
 
     /// A target that moved may take its block out of the usable area or over a surface of the HUD: it gets a new place then.
@@ -1158,7 +1191,13 @@ final class AnnotationStage {
     }
 
     private func drawPointer(_ player: AnnotationPlayer, _ now: TimeInterval) {
-        guard let way = player.pointerWay, let shown = player.out.last(where: { $0.targetTo != nil }) else { return }
+        guard let way = player.pointerWay else { return }
+        // Its target went, and only words without one are out
+        guard let shown = player.out.last(where: { $0.targetTo != nil }) else {
+            player.pointer.isHidden = true
+            (player.pointerAt, player.pointerWay) = (nil, nil)
+            return
+        }
         guard let target = shown.target(at: now), player.clock >= way.since else { return }
         let rest = AnnotationRule.rest(on: target)
         let share = (player.clock - way.since) / way.takes, eased = CGFloat(AnnotationRule.ease(share))

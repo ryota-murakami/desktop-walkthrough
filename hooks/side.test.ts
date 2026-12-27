@@ -648,13 +648,18 @@ test('pictures go once no question needs them, also when none was asked', async 
   await rest()
   await e.pass(19_000)
   await e.pass(19_000)
-  const during = e.removed.length
+  // Only the bytes of a draft are wanted: its file has gone already, so that a reload of the plugin leaves none
+  const drafts = e.files().filter((file) => file.includes('-draft-'))
+  const early = [...e.removed]
+  const during = e.removed.filter((file) => /-(?:asked|now)-\d\.jpg$/.test(file)).length
   finish('>main\n')
   await rest()
   for (let turn = 0; turn < 4; turn++) await e.pass(21_000)
   // Assert
+  expect(drafts.length).toBeGreaterThan(1)
+  expect(new Set(drafts).size).toBe(drafts.length)
+  expect(early).toEqual(expect.arrayContaining(drafts))
   expect(during).toBe(0)
-  expect(e.removed.filter((file) => /-draft-\d\.jpg$/.test(file))).toHaveLength(8)
   expect(e.removed.filter((file) => /-(?:asked|now)-\d\.jpg$/.test(file))).toHaveLength(8)
 })
 
@@ -834,17 +839,40 @@ test('a picture is of the same window though the sign in its title has turned, a
 })
 
 // Value: protects=a question that is asked anew after a reload of the plugin shows nothing that it is not about; fails_when=the window
-//   is taken as it is then, seconds after the question; seam=a line that is five seconds old
+//   is taken as it is then, after the question: one from half a second ago counts too, as the user may be in another tab since; or
+//   one that came as this Bridge began loses its picture; seam=lines that stand there as the plugin is loaded, and an old one
 test('a question from before a reload is answered without a picture of what the window shows now', async ($, on) => {
   const taken: string[] = []
   on('process.run', (_: unknown, e: any) => {
     if (e.argv.some((word: string) => word.includes('screencapture'))) taken.push(e.argv.at(-1))
     return { value: { ...shown('AAAA'), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  const w = await walkthrough($, on)
-  await w.ask('late', 'このエラーの行どこ？', { at: Date.now() - 5_000, window: { ...TERMINAL, number: 54 } })
+  const window = { ...TERMINAL, number: 54 }
+  const before = JSON.stringify({ at: Date.now() - 500, id: 'before', kind: 'ask', question: 'この行は？', screen: 'On screen', window })
+  const w = await walkthrough($, on, (write) => write(QUESTIONS, `${before}\n`))
+  const first = w.last()
+  expect(taken).toEqual([])
+  await w.ask('late', 'このエラーの行どこ？', { at: Date.now() - 5_000, window })
+  expect(first).toMatchObject({ id: 'before', state: 'done' })
   expect(w.last()).toMatchObject({ id: 'late', state: 'done' })
   expect(taken).toEqual([])
+  await w.ask('now', 'こっちは？', { window })
+  expect(taken).not.toEqual([])
+})
+
+// Value: protects=a question that comes as the Bridge begins has its picture; fails_when=all that stands in the file at the first look
+//   counts as asked before a reload; seam=a line of the moment the session starts
+test('a question of the moment the plugin was loaded goes with its picture', async ($, on) => {
+  const taken: string[] = []
+  on('process.run', (_: unknown, e: any) => {
+    if (e.argv.some((word: string) => word.includes('screencapture'))) taken.push(e.argv.at(-1))
+    return { value: { ...shown('AAAA'), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // The clock of the check begins after this line is written
+  const line = () => JSON.stringify({ at: Date.now() + 50, id: 'first', kind: 'ask', question: 'この行は？', screen: 'On screen', window: { ...TERMINAL, number: 55 } })
+  const w = await walkthrough($, on, (write) => write(QUESTIONS, `${line()}\n`))
+  expect(w.last()).toMatchObject({ id: 'first', state: 'done' })
+  expect(taken).not.toEqual([])
 })
 
 // Value: protects=the second place in a terminal's answer is compared with a picture of that moment; fails_when=the HUD's line

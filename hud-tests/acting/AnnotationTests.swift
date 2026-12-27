@@ -14,6 +14,11 @@ private final class MadeUpApps {
     var around: [CGRect] = []
     /// A browser's scroll: where the thing will stand is known at once, and said only when this is signalled.
     var browserSays: DispatchSemaphore?
+    /// False: where the scroll ends is not known before it is over.
+    var isEndKnown = true
+    private var isTurning = false
+    /// Whether a scroll has begun that waits for the browser.
+    var isScrolling: Bool { lock.withLock { isTurning } }
     var keys: UInt32 = 0, clicks: UInt32 = 0
     var front: pid_t = 1
     /// The HUD's own window that lies over every target, and the one under the user's pointer.
@@ -37,8 +42,10 @@ private final class MadeUpApps {
         world.scroll = { target, _, planned in
             let place = CGRect(x: 300, y: 400, width: 80, height: 24)
             if let browserSays = self.browserSays {
-                planned(place)
+                if self.isEndKnown { planned(place) }
+                self.lock.withLock { self.isTurning = true }
                 browserSays.wait()
+                self.lock.withLock { self.isTurning = false }
             }
             return self.lock.withLock {
                 self.scrolled.append(target.name)
@@ -490,6 +497,159 @@ extension ActingCheck {
             Session.endAct()
             Session.busy(false)
             self.hud.refresh()
+            empty()
+        }
+
+        // Value: protects=the pointer lands on what the HUD has scrolled to; fails_when=the HUD's own turns of the wheel count as the user's
+        //   and carry the words and the pointer past it by the whole way; or what stood on the page before stays behind
+        //   seam=made-up turns of the wheel; no_claim=that macOS hands the mark on (L2 of --phase places, in a real Chrome)
+        report.test("W469", "the HUD's own scroll takes along what stood on the page, and not what sets off to its end") { expect in
+            apps.page = CGRect(x: 100, y: 100, width: 800, height: 700)
+            apps.put("Save", .at(button))
+            apps.put("Total", .outOfView)
+            let browser = DispatchSemaphore(value: 0)
+            apps.browserSays = browser
+            defer { (apps.page, apps.browserSays) = (nil, nil) }
+            self.stage.answer(id: "own", text: "@\"Save\"\n保存はここです\n@\"Total\"\n合計はここ", isWhole: true)
+            var hasBegun = false
+            for _ in 0..<400 where !hasBegun { pass(1.0 / 60); hasBegun = self.blocks.contains { $0.written.hasPrefix("合") } }
+            pass(0.1)
+            let before = self.blocks.map(\.block.minY), tip = self.arrow?.point ?? .zero
+            // Act
+            for _ in 0..<4 { self.stage.scrolled(by: CGPoint(x: 0, y: -20), at: CGPoint(x: 400, y: 300), isOwn: true) }
+            pass(0.1)
+            let after = self.blocks.map(\.block.minY), tipAfter = self.arrow?.point ?? .zero
+            self.stage.scrolled(by: CGPoint(x: 0, y: -20), at: CGPoint(x: 400, y: 300))
+            pass(0.1)
+            let user = self.blocks.map(\.block.minY)
+            browser.signal()
+            // Assert
+            expect.equal([before.count, after.count, user.count], [2, 2, 2], "both stand")
+            if before.count == 2, after.count == 2, user.count == 2 {
+                expect.equal([after[0] - before[0], after[1] - before[1]].map { Int($0.rounded()) }, [-80, 0], "their ways with the HUD's scroll")
+                expect.equal([user[0] - after[0], user[1] - after[1]].map { Int($0.rounded()) }, [-20, -20], "with the user's")
+            }
+            expect.isTrue(abs(tipAfter.y - tip.y) < 1, found: "\(tip) to \(tipAfter)", expected: "the pointer where it was")
+            pass(1)
+            empty()
+        }
+
+        // Value: protects=the words stand beside what the HUD has scrolled to from their first moment on; fails_when=the end of the scroll
+        //   was not known before, and the HUD's own turns of the wheel are added to the place that the browser says after them
+        //   seam=made-up turns of the wheel
+        report.test("W483", "what is shown after a scroll without a known end stands still where the browser says") { expect in
+            apps.page = CGRect(x: 100, y: 100, width: 800, height: 700)
+            apps.put("Save", .at(button))
+            apps.put("Total", .outOfView)
+            let browser = DispatchSemaphore(value: 0)
+            (apps.browserSays, apps.isEndKnown) = (browser, false)
+            defer { (apps.page, apps.browserSays, apps.isEndKnown) = (nil, nil, true) }
+            // What stands on the page before makes the HUD hear the wheel
+            self.stage.answer(id: "late-end", text: "@\"Save\"\n保存はここです\n@\"Total\"\n合計はここ", isWhole: true)
+            for _ in 0..<600 where !apps.isScrolling { pass(1.0 / 60) }
+            expect.equal(apps.isScrolling, true, "the page is scrolled")
+            // Act
+            for _ in 0..<4 { self.stage.scrolled(by: CGPoint(x: 0, y: -20), at: CGPoint(x: 400, y: 300), isOwn: true) }
+            browser.signal()
+            var places: Set<Int> = []
+            pass(1.2) { self.blocks.first { $0.written.hasPrefix("合") }.map { places.insert(Int($0.block.minY.rounded())); return } }
+            // Assert
+            expect.equal(places.count, 1, "the heights at which the words stood (\(places.sorted()))")
+            let tip = self.arrow?.point ?? .zero
+            expect.isTrue(abs(tip.x - 340) < 1 && abs(tip.y - 421) < 1, found: "\(tip)", expected: "340, 421: the middle of the target's lower edge")
+            empty()
+        }
+
+        // Value: protects=no arrow points at nothing; fails_when=its target goes while words without a place are read, and the pointer
+        //   stays where that was; seam=made-up places
+        report.test("W470", "the Guide pointer goes with its target, also when other words are out by then") { expect in
+            apps.put("Save", .at(button))
+            self.stage.answer(id: "left", text: "@\"Save\"\n保存はここです\n@\"Nowhere\"\nこれは見つかりません", isWhole: true)
+            for _ in 0..<400 where !self.blocks.contains(where: { $0.written.hasPrefix("これ") }) { pass(1.0 / 60) }
+            let before = self.arrow != nil
+            apps.put("Save", .gone)
+            pass(0.6)
+            expect.equal([before, self.arrow == nil], [true, true], "the pointer, before its target went and after")
+            expect.equal(self.blocks.map(\.written), ["これは見つかりません"], "the words that are left")
+            empty()
+        }
+
+        // Value: protects=dw annotate comes back, and an answer is read to its end, also where nothing is free; fails_when=words that
+        //   outgrow every place never count as read, and a script waits for them for good; seam=a small display
+        report.test("W471", "words that outgrow every free place stay on the display, and the next script begins after them") { expect in
+            let area = self.stage.area
+            defer { self.stage.area = area }
+            let display = CGRect(x: 0, y: 40, width: 640, height: 330)
+            self.stage.area = { display }
+            // Six rows fit neither above nor below it
+            var text = "@280,190,60,26\n"
+            for row in 1...6 {
+                text += "\(row) 行目の答えです\n"
+                self.stage.answer(id: "tight", text: text, isWhole: row == 6)
+                pass(0.4)
+            }
+            let block = self.blocks.first?.block ?? .zero, written = self.blocks.first?.written ?? ""
+            self.annotate("after", "@20,60,40,20\n次の案内です")
+            pass(12)
+            expect.isTrue(written.hasSuffix("6 行目の答えです") && display.contains(block), found: "\(written) at \(block)", expected: "all six rows in \(display)")
+            expect.equal(self.receipt("after")["state"] as? String ?? "none", "done", "the script behind it")
+            empty()
+        }
+
+        // Value: protects=each place of a picture is right as the pointer gets there; fails_when=the window of `dw annotate --shot` moves
+        //   or is covered while the first words are read, and the pointer goes to what lies at the old place now
+        //   seam=what the window server says of the window
+        report.test("W472", "a pixel of a shot is not pointed at once its window has gone from there") { expect in
+            let isThere = self.stage.world.isThere, lock = NSLock()
+            var stands = true
+            self.stage.world.isThere = { shot, _ in lock.withLock { shot.window == 7 && stands } }
+            defer { self.stage.world.isThere = isThere }
+            let request: [String: Any] = ["v": 1, "id": "shot", "text": "@x100,100\n一つ目の場所です\n@x300,300\n二つ目の場所です", "window": 7,
+                                          "shot": ["width": 800, "height": 600, "frame": [200, 100, 800, 600]]]
+            try? FileManager.default.createDirectory(atPath: annotateDir, withIntermediateDirectories: true)
+            try? JSONSerialization.data(withJSONObject: request).write(to: URL(fileURLWithPath: "\(annotateDir)/1-shot.json"), options: .atomic)
+            self.hud.updateAnnotations()
+            for _ in 0..<120 where self.blocks.isEmpty { pass(1.0 / 60) }
+            pass(0.6)
+            let first = self.arrow?.point ?? .zero
+            lock.withLock { stands = false }
+            pass(5)
+            let missing = (self.receipt("shot")["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "")" }
+            expect.isTrue(abs(first.x - 300) < 5 && abs(first.y - 200) < 5, found: "\(first)", expected: "about 300, 200")
+            expect.equal(missing, ["@x300,300 gone"], "what dw hears")
+            empty()
+        }
+
+        // Value: protects=the same when a Side answer comes in between; fails_when=a place that was checked right before the question is
+        //   pointed at after its answer was read, though the user has moved the window meanwhile
+        //   seam=what the window server says of the window
+        report.test("W480", "a pixel of a shot that was checked before a Side answer is checked again after it") { expect in
+            let isThere = self.stage.world.isThere, lock = NSLock()
+            var stands = true, checks = 0
+            self.stage.world.isThere = { shot, point in
+                lock.withLock {
+                    if point.x == 500 { checks += 1 }
+                    return stands
+                }
+            }
+            defer { self.stage.world.isThere = isThere }
+            let request: [String: Any] = ["v": 1, "id": "again", "text": "@x100,100\n一つ目の場所です\n@x300,300\n二つ目の場所です", "window": 7,
+                                          "shot": ["width": 800, "height": 600, "frame": [200, 100, 800, 600]]]
+            try? FileManager.default.createDirectory(atPath: annotateDir, withIntermediateDirectories: true)
+            try? JSONSerialization.data(withJSONObject: request).write(to: URL(fileURLWithPath: "\(annotateDir)/1-again.json"), options: .atomic)
+            self.hud.updateAnnotations()
+            for _ in 0..<900 where lock.withLock({ checks }) == 0 { pass(1.0 / 60) }
+            pass(2.0 / 60)
+            // Act: the question comes, and the window goes while its answer is read
+            self.stage.answer(id: "between", text: "@300,600,84,26\n合計です", isWhole: true)
+            pass(0.5)
+            let during = (self.receipt("again")["state"] as? String ?? "none", lock.withLock { checks })
+            lock.withLock { stands = false }
+            pass(12)
+            // Assert
+            expect.equal([during.0, "\(during.1)"], ["waiting", "1"], "the script and its checks while the answer is read")
+            let missing = (self.receipt("again")["missing"] as? [[String: Any]] ?? []).map { "\($0["line"] ?? "") \($0["why"] ?? "")" }
+            expect.equal(missing, ["@x300,300 gone"], "what dw hears")
             empty()
         }
 

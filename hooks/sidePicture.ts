@@ -64,9 +64,16 @@ const files = (bridge: string, place: number) => ({
   file: `${bridge}/side-window-asked-${place}.jpg`,
   now: `${bridge}/side-window-now-${place}.jpg`,
 })
-/** Pictures take turns: the next is taken while the newest is still read, and spoken questions take theirs beside a written one. */
-const DRAFTS = 8
-const draftFile = (bridge: string, turn: number): string => `${bridge}/side-window-draft-${turn}.jpg`
+/**
+ * A picture that only its bytes are wanted of: its file goes at once, so that none is left when the plugin is reloaded a moment
+ * later. A name of its own for each: one may be taken while others are still read.
+ */
+async function takeBytes($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
+  const file = `${bridge}/side-window-draft-${Date.now()}-${(P.turn += 1)}.jpg`
+  const picture = await take($, bridge, window, file)
+  await Promise.all([file, `${file}.part.jpg`].map((one) => $.fs.remove(one).catch(() => undefined)))
+  return picture
+}
 
 /** Reads a window out of a line of the HUD; undefined when it says none. */
 export function windowOf(value: unknown): SideWindow | undefined {
@@ -98,7 +105,7 @@ async function take($: EngineInterface, bridge: string, window: SideWindow, file
 
 /** One picture for a question that is being written, at a time: a second one asked for meanwhile is the same. */
 function takeDraft($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
-  P.taking ??= take($, bridge, window, draftFile(bridge, (P.turn = (P.turn + 1) % DRAFTS))).then((picture) => {
+  P.taking ??= takeBytes($, bridge, window).then((picture) => {
     P.taking = undefined
     if (picture) P.newest = picture
     return picture
@@ -135,7 +142,7 @@ export function endPictures(): void {
  * a written one takes its own.
  */
 export async function pictureNow($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
-  return take($, bridge, window, draftFile(bridge, (P.turn = (P.turn + 1) % DRAFTS)))
+  return takeBytes($, bridge, window)
 }
 
 /** A window for a written question about it; undefined when there is no picture in time. */
@@ -205,7 +212,6 @@ function watch($: EngineInterface, bridge: string): void {
 async function forgetPictures($: EngineInterface, bridge: string): Promise<void> {
   P.newest = undefined
   P.asked = []
-  const drafts = Array.from({ length: DRAFTS }, (_, turn) => draftFile(bridge, turn))
-  const all = [...drafts, ...Array.from({ length: QUESTIONS }, (_, place) => Object.values(files(bridge, place))).flat()]
+  const all = Array.from({ length: QUESTIONS }, (_, place) => Object.values(files(bridge, place))).flat()
   await Promise.all(all.flatMap((file) => [file, `${file}.part.jpg`]).map((file) => $.fs.remove(file).catch(() => undefined)))
 }

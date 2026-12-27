@@ -472,6 +472,9 @@ enum ScreenTargets {
         }
     }
 
+    /// What the HUD's own turns of the wheel carry, so that it does not take them for the user's ({@link AnnotationStage.scrolled}).
+    static let ownWheel: Int64 = 0x6477_7363
+
     /// Turn the wheel in small steps where the pointer is, or carry the pointer there and back.
     private static func wheel(by way: CGFloat, at point: CGPoint, while mayGoOn: () -> Bool) {
         let before = CGEvent(source: nil)?.location ?? point
@@ -482,6 +485,7 @@ enum ScreenTargets {
             let due = Double(way) * AnnotationRule.smooth(Double(step) / 14)
             let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32((sent - due).rounded()), wheel2: 0, wheel3: 0)
             turn?.location = point
+            turn?.setIntegerValueField(.eventSourceUserData, value: ownWheel)
             turn?.post(tap: .cghidEventTap)
             sent += ((due - sent)).rounded()
             usleep(17_000)

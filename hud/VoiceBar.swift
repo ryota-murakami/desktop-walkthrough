@@ -20,8 +20,8 @@ final class Listening {
     var wasHeld = false
     var state = VoiceState.off
     var model = Model.unknown
-    /// Stop was on at the last look.
-    var wasStopped = false
+    /// Stop was on at the last look, and the HUD was hidden.
+    var wasStopped = false, wasHidden = false
     /// When another recording was last heard of: the HUD listens again a second after it.
     var recordedElsewhereAt = -Double.infinity
     /// What the bar says for a while, and since when.
@@ -33,11 +33,10 @@ final class Listening {
     let words = SpokenWords()
     var draft: SpokenDraft?
     var letGo: [SpokenDraft] = []
-    /// Where the pointer was as the question began, and the reading card that was open.
     /// `side-answer.json` and `side-spoken.json` as they were read last for them.
     var answerStamp: Date?, verdictStamp: Date?
-    var point: CGPoint?
-    var card: String?
+    /// What was there as each question began that is not over yet, by its first utterance.
+    var begun: [Int: SpokenBeginning] = [:]
     /// Takes a spoken question back; registered while its words are grey, a second or two.
     let escape = HotKey(id: 9, keyCode: kVK_Escape, modifiers: 0)
     /// The keys asked for.
@@ -60,6 +59,7 @@ final class Listening {
         AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async(execute: done) }
     }
     lazy var isRecordingElsewhere: () -> Bool = { [watch] in watch.isRecording }
+    lazy var knowsOtherRecordings: () -> Bool = { [watch] in watch.hasLooked }
     var prepareModel: (_ onInstall: @escaping () -> Void) async throws -> Void = { onInstall in try await SpeechEar.prepare(onInstall: onInstall) }
 
     init(voice: Voice = Voice(source: Microphone(), makeEar: { try await SpeechEar.make() })) { self.voice = voice }
@@ -98,7 +98,7 @@ extension HUD {
         listening.muteHotKey.onPress = { [weak self] in self?.toggleVoiceMute() }
         listening.escape.onPress = { [weak self] in self?.dropSpoken() }
         listening.voice.onStep = { [weak self] step in self?.followVoice(step) }
-        listening.voice.onBegin = { [weak self] in self?.beginSpoken() }
+        listening.voice.onBegin = { [weak self] in self?.beginSpoken($0) }
         listening.voice.isPlaying = { [weak self] in self?.sounds.isPlaying == true }
         listening.voice.onLevel = { [weak self] level, isSpeech in self?.showVoiceLevel(level, isSpeech: isSpeech) }
         listening.voice.onFailure = { [weak self] reason in
@@ -113,7 +113,7 @@ extension HUD {
     /// Whether something that explains is on the screen: a page, a Note, a card, an Annotation or a Demonstration.
     private var isExplaining: Bool {
         guard !hudHidden else { return false }
-        return explainer.panel.isVisible || notePopup.panel.isVisible || askPanel.isVisible || annotations.explained != nil || demonstration != nil
+        return explainer.panel.isVisible || notePopup.panel.isVisible || askPanel.isVisible || !annotations.written.isEmpty || demonstration != nil
     }
 
     /// Open or close the microphone, and show on the bar which it is. Called on every refresh tick, and right after the
@@ -124,20 +124,28 @@ extension HUD {
         // Off takes the keys' own callbacks away, so nobody would tell of their end
         if mode == .off { (listening.isMuted, listening.isHeld) = (false, false) } else if listening.isRecordingElsewhere() { listening.recordedElsewhereAt = actingClock() }
         let permission = mode == .off ? .authorized : listening.permission()
-        var state = VoiceRule.state(mode: mode, isExplaining: isExplaining, isHeld: listening.isHeld, isMuted: listening.isMuted,
+        var state = VoiceRule.state(mode: mode, isExplaining: isExplaining, isHidden: hudHidden, isHeld: listening.isHeld, isMuted: listening.isMuted,
                                     isRecordingElsewhere: actingClock() - listening.recordedElsewhereAt < 1, isStopped: isStopOn(),
                                     isAllowed: permission == .authorized || permission == .notDetermined)
         if state == .listening, !isReadyToListen(permission) { state = .resting }
+        // A call may be going on: the first look at other recordings comes a moment after the setting. The keys ask all the same
+        let isUnknown = state == .listening && !listening.isHeld && !listening.knowsOtherRecordings()
+        if isUnknown { state = .resting }
+        // The setting switched off takes back what is not let go yet, as the mute does. So does Stop, and hiding the HUD, where no
+        // answer would show: each also a question that was let go. All before the microphone closes, which lets go what was said
+        let isStopped = isStopOn(), hasGone = (isStopped && !listening.wasStopped) || (hudHidden && !listening.wasHidden)
+        (listening.wasStopped, listening.wasHidden) = (isStopped, hudHidden)
+        // What was said right before another app records may have been meant for that one. With the keys held it was meant for the HUD
+        let isForAnother = listening.state == .listening && !listening.wasHeld && (state == .mutedByRecording || isUnknown)
+        if hasGone { dropSpoken(alsoLetGo: true) } else if (mode == .off && listening.state != .off) || isForAnother { dropSpoken() }
         // The last word is often still in the air as the keys are let go
-        let letGo = listening.state == .listening && listening.wasHeld && !listening.isHeld && !isStopOn()
+        let letGo = listening.state == .listening && listening.wasHeld && !listening.isHeld && !isStopped
         if state.isOpen { listening.voice.open() } else { listening.voice.close(keepsSpeech: letGo) }
         listening.wasHeld = listening.isHeld
         if !state.isOpen { listening.step = nil }
         listening.state = state
-        // Stop takes back what is not let go yet, and grey words whose question went (the microphone was opened anew) go too
-        let isStopped = isStopOn(), hasStopped = isStopped && !listening.wasStopped
-        listening.wasStopped = isStopped
-        if hasStopped || (listening.words.panel.isVisible && listening.draft == nil && listening.letGo.isEmpty && listening.voice.isEmpty) { dropSpoken(alsoLetGo: true) }
+        // Grey words whose question went: the microphone was opened anew
+        if listening.words.panel.isVisible && listening.draft == nil && listening.letGo.isEmpty && listening.voice.isEmpty { dropSpoken(alsoLetGo: true) }
         if listening.holds(listening.muteHotKey) != (mode != .off) {
             listening.take(listening.muteHotKey, mode != .off)
             // Held, the keys that open the Question field listen; with the setting off a long press opens it as a short one does
@@ -201,6 +209,8 @@ extension HUD {
 
     /// The keys of `side.askKey` are held, or were let go.
     func holdToSpeak(_ isHeld: Bool) {
+        // As the Question field does: the answer has to be seen
+        if isHeld, hudHidden { toggleHidden() }
         listening.isHeld = isHeld
         updateListening()
     }

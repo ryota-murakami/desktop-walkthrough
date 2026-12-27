@@ -1,4 +1,4 @@
-// Listening (W400 to W409, issue 323): the real HUD with sound made by hand in place of the microphone, and an ear that
+// Listening (W400 to W409, W473 to W476, W481, W482, W487 and W489, issue 323): the real HUD with sound made by hand in place of the microphone, and an ear that
 // writes down what the case tells it. A real voice, a real microphone and Apple's transcriber are not in it.
 import AppKit
 import AVFoundation
@@ -49,12 +49,17 @@ final class HandSound: SoundSource {
 final class HandEar: VoiceEar {
     let words: String?
     let hangs: Bool
+    /// Making it never ends.
+    var isNeverMade = false
+    /// Its words do not come before this is false again.
+    var isSlow = false
     private(set) var heard = 0
     private(set) var isDropped = false
     init(_ words: String?, hangs: Bool = false) { self.words = words; self.hangs = hangs }
     func hear(_ sound: [Int16]) { heard += sound.count }
     func finish() async -> String? {
         if hangs { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
+        while isSlow { try? await Task.sleep(for: .milliseconds(10)) }
         return words
     }
     func drop() { isDropped = true }
@@ -69,14 +74,18 @@ extension ActingCheck {
         var next = 0
         let listening = Listening(voice: Voice(source: sound, makeEar: {
             guard next < ears.count else { throw HandSound.Refused() }
-            defer { next += 1 }
-            return ears[next]
+            let ear = ears[next]
+            next += 1
+            if ear.isNeverMade { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
+            return ear
         }))
         listening.register = { _, _ in }
         listening.permission = { .authorized }
         listening.isRecordingElsewhere = { false }
+        listening.knowsOtherRecordings = { true }
         listening.prepareModel = { _ in }
         listening.voice.answerLimit = 0.3
+        listening.voice.makeLimit = 0.3
         listening.voice.retryPause = 0.05
         var steps: [VoiceTurn.Step] = []
         hud.listening = listening
@@ -162,6 +171,47 @@ extension ActingCheck {
             clock.now += 0.2
             hud.updateListening()
             expect.equal(sound.isOpen, true, "1.1 s after it")
+        }
+
+        // Value: protects=the first words of a call or of a dictation are not asked; fails_when=the microphone closes for the other app, and
+        //   the closing lets grey words go without their second of quiet; seam=the other recording as a value
+        report.test("W487", "what was said right before another app records, or before nobody knows whether one does, is taken back") { expect in
+            for (what, begins) in [("another app records", { self.hud.listening.isRecordingElsewhere = { true } }), ("macOS does not say", { self.hud.listening.knowsOtherRecordings = { false } })] {
+                let sound = HandSound()
+                let steps = listen(sound, [HandEar("もしもし。"), HandEar("もしもし。"), HandEar(nil), HandEar(nil)])
+                expect.equal(reach { sound.isOpen }, true, "\(what): it listens before")
+                spin(0.05)
+                sound.say()
+                expect.equal(reach { !steps().isEmpty }, true, "\(what): a sentence is asked as a draft")
+                begins()
+                hud.updateListening()
+                expect.equal(steps(), [.ask(id: 1, text: "もしもし。"), .cancel(id: 1)], "\(what): taken back")
+                expect.equal(sound.isOpen, false, "\(what): closed")
+                stopListening()
+                clock.now += 2
+            }
+        }
+
+        // Value: protects=issue 323: with the keys held a question is asked during a call too; fails_when=letting the keys go counts as the
+        //   other recording beginning, and the question that was just spoken is taken back; seam=the other recording as a value
+        report.test("W489", "what is said with the keys held while another app records is asked as they are let go") { expect in
+            let sound = HandSound()
+            let steps = listen(sound, [HandEar("これは何。"), HandEar("これは何。"), HandEar(nil), HandEar(nil)])
+            defer { stopListening(); clock.now += 2 }
+            hud.listening.isRecordingElsewhere = { true }
+            hud.updateListening()
+            expect.equal([sound.isOpen, hud.listening.state == .mutedByRecording], [false, true], "another app records")
+            hud.holdToSpeak(true)
+            expect.equal(reach { sound.isOpen }, true, "the keys open it all the same")
+            spin(0.05)
+            sound.play(ms: 400, level: -62)
+            sound.play(ms: 600, level: -25)
+            // Act
+            hud.holdToSpeak(false)
+            // Assert
+            expect.equal(reach { steps().count == 2 }, true, "asked (\(steps()))")
+            expect.equal(steps(), [.ask(id: 1, text: "これは何。"), .commit(id: 1)], "and let go")
+            expect.equal(sound.isOpen, false, "closed again")
         }
 
         // Value: protects=issue 323: a transcriber that never answers loses no words: a new one hears the kept sound again;
@@ -310,7 +360,150 @@ extension ActingCheck {
             hud.explainer.panel.orderFrontRegardless()
             hud.updateListening()
             expect.equal(reach { sound.isOpen }, true, "a page is up")
-            if !wasUp { hud.explainer.panel.orderOut(nil) }
+            hud.explainer.panel.orderOut(nil)
+            hud.updateListening()
+            expect.equal(sound.isOpen, false, "the page is gone")
+            // Words without a place explain as well
+            hud.annotations.answer(id: "words", text: "ここには場所がありません", isWhole: true)
+            expect.equal(reach { self.hud.updateListening(); return sound.isOpen }, true, "words of an Annotation without a target are out")
+            hud.annotations.clear(also: true)
+            if wasUp { hud.explainer.panel.orderFrontRegardless() }
+        }
+
+        // Value: protects=nothing is heard or sent whose answer the user could not see; fails_when=`いつも` goes on listening after the
+        //   HUD was hidden, the grey words are asked all the same, or held keys listen behind a hidden HUD; seam=sound by hand
+        report.test("W473", "a hidden HUD does not listen, takes grey words back, and comes back for the held keys") { expect in
+            let sound = HandSound()
+            let steps = listen(sound, [HandEar("これは何。"), HandEar(nil), HandEar(nil), HandEar(nil)])
+            defer { if hudHidden { hud.toggleHidden() }; stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            spin(0.05)
+            sound.say()
+            expect.equal(reach { !steps().isEmpty }, true, "a sentence is asked as a draft")
+            // Act
+            hud.toggleHidden()
+            hud.updateListening()
+            let hidden = (sound.isOpen, hud.listening.state, hud.listening.letGo.count)
+            hud.holdToSpeak(true)
+            let held = (reach { sound.isOpen }, hudHidden)
+            hud.toggleHidden()
+            hud.updateListening()
+            let hiddenInHold = sound.isOpen
+            hud.holdToSpeak(false)
+            // Assert
+            expect.equal([hidden.0, hidden.1 == .resting, hidden.2 == 0], [false, true, true], "closed, and no question on its way")
+            expect.equal([held.0, held.1], [true, false], "the keys bring the HUD back and listen")
+            expect.equal(hiddenInHold, false, "hidden while they are held: closed")
+        }
+
+        // Value: protects=no question goes out that the user cannot see an answer to; fails_when=Stop and the hidden HUD count as one
+        //   state, so that hiding the HUD during Stop takes nothing back and the closing microphone lets the words go
+        //   seam=sound by hand, Stop's file
+        report.test("W482", "hiding the HUD during Stop takes the grey words back") { expect in
+            let sound = HandSound()
+            let steps = listen(sound, [HandEar("これは何。"), HandEar(nil), HandEar(nil)])
+            defer { if hudHidden { hud.toggleHidden() }; Session.stop(false); stopListening(); hud.refresh() }
+            Session.stop(true)
+            hud.refresh()
+            expect.equal(reach { sound.isOpen }, true, "it listens during Stop")
+            spin(0.05)
+            sound.say()
+            expect.equal(reach { steps() == [.ask(id: 1, text: "これは何。")] }, true, "a sentence is asked as a draft (\(steps()))")
+            // Act
+            hud.toggleHidden()
+            hud.updateListening()
+            // Assert
+            expect.equal(steps(), [.ask(id: 1, text: "これは何。"), .cancel(id: 1)], "taken back, and not let go")
+            expect.equal(sound.isOpen, false, "closed")
+        }
+
+        // Value: protects=nothing is asked after the user switched the setting off; fails_when=the end of the hold that the setting
+        //   brings about counts as letting the keys go, or a sentence that is written down meanwhile is asked; seam=the setting as
+        //   the card writes it
+        report.test("W474", "switching the setting off asks nothing, in the middle of a hold or while the words are written down") { expect in
+            let sound = HandSound()
+            let steps = listen(sound, [HandEar("消して。"), HandEar("これも消して。"), HandEar(nil)], mode: .whileHeld)
+            defer { stopListening() }
+            hud.listening.isHeld = true
+            hud.updateListening()
+            expect.equal(reach { sound.isOpen }, true, "held: open")
+            spin(0.05)
+            sound.play(ms: 400, level: -62)
+            sound.play(ms: 700, level: -25)
+            settings.set(VoiceRule.setting, 0)
+            hud.updateListening()
+            spin(0.5)
+            expect.equal(sound.isOpen, false, "closed")
+            expect.equal(steps(), [], "what was asked of half a sentence")
+            // Act: a whole one, whose words are on their way
+            settings.set(VoiceRule.setting, Double(VoiceMode.always.rawValue))
+            hud.updateListening()
+            expect.equal(reach { sound.isOpen }, true, "open again")
+            spin(0.05)
+            sound.say()
+            settings.set(VoiceRule.setting, 0)
+            hud.updateListening()
+            spin(0.5)
+            expect.equal(steps(), [], "what was asked of a whole one")
+        }
+
+        // Value: protects=a call that goes on as the setting is switched on is not heard, not for a moment; fails_when=the microphone
+        //   opens before anybody has looked for another recording; seam=the first look as a value; no_claim=CoreAudio's list
+        report.test("W475", "the microphone waits for the first look at other recordings, and not when the keys are held") { expect in
+            let sound = HandSound()
+            var hasLooked = false
+            _ = listen(sound, [HandEar(nil), HandEar(nil), HandEar(nil)], mode: .off)
+            defer { stopListening() }
+            hud.listening.knowsOtherRecordings = { hasLooked }
+            settings.set(VoiceRule.setting, Double(VoiceMode.always.rawValue))
+            hud.updateListening()
+            spin(0.05)
+            hud.updateListening()
+            let before = sound.isOpen
+            hud.holdToSpeak(true)
+            let held = reach { sound.isOpen }
+            hud.holdToSpeak(false)
+            let after = sound.isOpen
+            hasLooked = true
+            hud.updateListening()
+            expect.equal([before, held, after, sound.isOpen], [false, true, false, true], "before the look, while the keys are held, after them, after the look")
+        }
+
+        // Value: protects=the microphone stays closed while nobody knows whether a call goes on; fails_when=an error of CoreAudio reads as
+        //   "no other app records", and the first look lets the microphone open in the middle of a call; seam=the look's answer
+        //   no_claim=when CoreAudio fails
+        report.test("W481", "a look at other recordings that macOS does not answer counts as none") { expect in
+            let watch = RecordingWatch(), lock = NSLock()
+            var answer: Bool?, looks = 0
+            watch.look = { lock.withLock { looks += 1; return answer } }
+            defer { watch.run(false) }
+            // Act
+            watch.run(true)
+            expect.equal(reach { lock.withLock { looks } > 0 }, true, "it looks")
+            spin(0.1)
+            let unanswered = watch.hasLooked
+            lock.withLock { answer = true }
+            let answered = reach { watch.hasLooked }
+            let said = watch.isRecording
+            lock.withLock { answer = nil }
+            let forgotten = reach { !watch.hasLooked }
+            // Assert
+            expect.equal([unanswered, answered, said, forgotten], [false, true, true, true], "known after a look without an answer, after one with it, what that said, and unknown again")
+        }
+
+        // Value: protects=one transcriber that cannot be made does not make the HUD deaf; fails_when=an utterance without a text is
+        //   waited for for good, and every later question with it; seam=ears that are never made; no_claim=why making one hangs
+        report.test("W476", "when no transcriber can be made for a sentence the next one is asked all the same") { expect in
+            let sound = HandSound(), first = HandEar(nil), second = HandEar(nil)
+            (first.isNeverMade, second.isNeverMade) = (true, true)
+            let steps = listen(sound, [first, second, HandEar("これは何。"), HandEar("これは何。")])
+            defer { stopListening() }
+            expect.equal(reach { sound.isOpen }, true, "it listens")
+            spin(0.05)
+            sound.say()
+            spin(0.6)
+            sound.say()
+            expect.equal(reach { steps() == [.ask(id: 1, text: "これは何。")] }, true, "the second sentence (\(steps()))")
         }
     }
 }

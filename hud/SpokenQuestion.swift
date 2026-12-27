@@ -55,6 +55,20 @@ final class SpokenWords {
     func hide() { panel.orderOut(nil) }
 }
 
+/// What was there as the user began to speak: the words of a question can come after they went on.
+struct SpokenBeginning {
+    /// Where the pointer was.
+    let point: CGPoint
+    /// The reading card that was open.
+    let card: String?
+    /// The app in front, its window, and what was read of that app since.
+    let app: String
+    var stamp: WindowStamp?
+    var lists: [ElementList] = []
+    /// What the window from then showed: the user may go to another one before the words are there.
+    var list: ElementList? { lists.last { $0.stamp.isSame(as: stamp) } }
+}
+
 /// A question on its way: said, asked of the Bridge, and not known yet to be one that gets an answer.
 struct SpokenDraft {
     /// Its number in {@link VoiceTurn}.
@@ -64,8 +78,10 @@ struct SpokenDraft {
     let question: String
     /// Where the user's pointer was as they began to speak, from the top left of the display.
     let point: CGPoint
-    /// Its line, once the screen was read and it is written; nil until then.
+    /// Its line, once the screen was read; nil until then.
     var line: [String: Any]?
+    /// Whether the Bridge has it in its file ({@link HUD.writeAsked}).
+    var isWritten = false
     /// When the user had said no more, by the HUD's clock and by the wall's.
     var letGoAt: (clock: TimeInterval, date: Date)?
     /// When the Bridge said that it has it.
@@ -75,15 +91,26 @@ struct SpokenDraft {
 
 extension HUD {
     /// The user begins to speak.
-    func beginSpoken() {
-        listening.point = annotations.world.mouse()
-        listening.card = askIsReadingCard && !askID.isEmpty ? askID : nil
+    ///
+    /// @param utterance - The first one of the question. The words of the question before may still be on their way.
+    func beginSpoken(_ utterance: Int) {
+        listening.begun[utterance] = SpokenBeginning(point: annotations.world.mouse(), card: askIsReadingCard && !askID.isEmpty ? askID : nil,
+                                                     app: questionApp?.localizedName ?? "none")
+        // Noises begin questions too, and are never asked
+        listening.begun[utterance - 100] = nil
+        if let app = questionApp {
+            let stamp = side.snapshot.stamp
+            DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                let now = stamp(app)
+                DispatchQueue.main.async { self?.listening.begun[utterance]?.stamp = now }
+            }
+        }
         // The list of the window in front is there by the time the sentence is. Nobody speaks one for longer
         let began = actingClock()
         prepareSideQuestion(while: { [weak self] in
             guard let self else { return false }
-            return self.listening.draft == nil && self.actingClock() - began < 10
-        }, isSpoken: true)
+            return self.listening.draft == nil && !self.listening.voice.isOver(utterance) && self.actingClock() - began < 10
+        }, isSpoken: true, onList: { [weak self] in self?.listening.begun[utterance]?.lists.append($0) })
     }
 
     /// Do what {@link VoiceTurn} says: ask a question, let it go, take it back.
@@ -95,24 +122,28 @@ extension HUD {
             draft.letGoAt = (actingClock(), Date())
             listening.draft = nil
             listening.letGo.append(draft)
-            if draft.line != nil { writeAboutSpoken(draft, "commit") }
+            if draft.isWritten { writeAboutSpoken(draft, "commit") }
             showSpoken()
         case .cancel(let turn):
             guard let draft = listening.draft, draft.turn == turn else { return }
             // The words stay: the user goes on, and the whole question stands in their place
             listening.draft = nil
-            if draft.line != nil { writeAboutSpoken(draft, "cancel") }
+            if draft.isWritten { writeAboutSpoken(draft, "cancel") }
         }
     }
 
     /// Ask the Bridge at once, beside what it answers now, and show the words where the question began.
     private func askSpoken(_ turn: Int, _ text: String) {
         let date = Date(), id = "\(getpid())-voice-\(turn)-\(Int(date.timeIntervalSince1970 * 1000))"
-        listening.draft = SpokenDraft(turn: turn, id: id, question: text, point: listening.point ?? annotations.world.mouse())
+        let first = listening.voice.firstUtterance(of: turn) ?? 0, begun = listening.begun[first]
+        // The questions are asked in their order. This one stays: more may be said, and it is asked again
+        listening.begun = listening.begun.filter { $0.key >= first }
+        listening.draft = SpokenDraft(turn: turn, id: id, question: text, point: begun?.point ?? annotations.world.mouse())
         showSpoken()
         // 次 presses the card beside which it was said, or none
-        let card = listening.card.flatMap { $0 == askID ? $0 : nil }
-        sideLine(id: id, question: text, at: date) { [weak self] line in
+        let card = begun?.card.flatMap { $0 == askID ? $0 : nil }
+        // Words that came late are about the window from then, and never about the one in front now
+        sideLine(id: id, question: text, at: date, beside: listening.voice.isLate(turn) ? begun : nil) { [weak self] line in
             guard let self else { return }
             let spoken = line.merging(["isSpoken": true]) { $1 }.merging(card.map { ["card": $0] } ?? [:]) { $1 }
             if self.listening.draft?.id == id {
@@ -123,9 +154,21 @@ extension HUD {
                 // The user went on, or took it back
                 return
             }
-            _ = appendedLineEnd(sideQuestionsPath, spoken)
-            self.listening.letGo.first { $0.id == id }.map { self.writeAboutSpoken($0, "commit") }
+            self.writeAsked()
         }
+    }
+
+    /// Write the questions whose screen was read, in the order in which they were asked: the Bridge takes the later line for the newer
+    /// question, and one screen takes longer to read than another.
+    private func writeAsked() {
+        for at in listening.letGo.indices where !listening.letGo[at].isWritten {
+            // One that could not be written is tried again at the next tick
+            guard let line = listening.letGo[at].line, appendedLineEnd(sideQuestionsPath, line) != nil else { return }
+            listening.letGo[at].isWritten = true
+            writeAboutSpoken(listening.letGo[at], "commit")
+        }
+        guard let draft = listening.draft, !draft.isWritten, let line = draft.line, appendedLineEnd(sideQuestionsPath, line) != nil else { return }
+        listening.draft?.isWritten = true
     }
 
     /// Show the words of the last question that has no answer yet: grey while it may go on, and then until the Bridge knows
@@ -139,6 +182,8 @@ extension HUD {
     /// Follow the questions that were let go until each is known to be one. Called by {@link HUD.updateSideQuestion} before it
     /// reads the answer's file.
     func updateSpokenQuestion(_ now: TimeInterval) {
+        // One that was given up, or could not be written, held those after it back
+        writeAsked()
         guard !listening.letGo.isEmpty else { return }
         if let answer = news(SideAnswer.self, at: sideAnswerPath, since: &listening.answerStamp), let question = listening.letGo.first(where: { $0.id == answer.id }) {
             // A Prompt lifts Stop, and a voice may not
@@ -173,7 +218,7 @@ extension HUD {
                 continue
             }
             // A line can be lost with the Bridge itself
-            guard question.heardAt == nil, now - letGoAt >= QuestionFieldRule.writesAgainAfter, !question.hasWrittenAgain, let line = question.line,
+            guard question.heardAt == nil, now - letGoAt >= QuestionFieldRule.writesAgainAfter, question.isWritten, !question.hasWrittenAgain, let line = question.line,
                   let at = listening.letGo.firstIndex(where: { $0.id == question.id }) else { continue }
             listening.letGo[at].hasWrittenAgain = true
             _ = appendedLineEnd(sideQuestionsPath, line)
@@ -219,7 +264,7 @@ extension HUD {
     /// @param alsoLetGo - Also what was let go and has no word of an answer yet (Stop, a written question).
     func dropSpoken(alsoLetGo: Bool = false) {
         listening.voice.drop()
-        for question in [listening.draft].compactMap({ $0 }) + (alsoLetGo ? listening.letGo : []) where question.line != nil { writeAboutSpoken(question, "cancel") }
+        for question in [listening.draft].compactMap({ $0 }) + (alsoLetGo ? listening.letGo : []) where question.isWritten { writeAboutSpoken(question, "cancel") }
         listening.draft = nil
         if alsoLetGo { listening.letGo = [] }
         showSpoken()

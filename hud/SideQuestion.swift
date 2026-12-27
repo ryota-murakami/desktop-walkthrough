@@ -126,8 +126,11 @@ extension HUD {
     /// @param isNeeded - Asked before each read: whether they still do.
     /// @param isSpoken - The Bridge is asked for no picture meanwhile: the microphone hears more than questions. It takes one as the
     ///   question comes, and sends it only when the copy asks to see the window.
-    func prepareSideQuestion(while isNeeded: @escaping () -> Bool, isSpoken: Bool = false) {
+    /// @param onList - Gets each list.
+    func prepareSideQuestion(while isNeeded: @escaping () -> Bool, isSpoken: Bool = false, onList: @escaping (ElementList) -> Void = { _ in }) {
         side.snapshot.keepFresh({ [weak self] in self?.questionApp }, while: isNeeded, { [weak self] list in
+            // Also a read that ends after the question did: it began before
+            onList(list)
             guard let self, isNeeded() else { return }
             guard list.needsPicture, !isSpoken, self.side.draft?.window != list.window.number else { return }
             // The Bridge takes a picture now and then until the question comes, or its end
@@ -189,13 +192,14 @@ extension HUD {
     ///
     /// Called by {@link HUD.askAside} and for a spoken question (SpokenQuestion.swift).
     ///
+    /// @param beginning - Of a question that was over before its words came: its window goes along, and no other one.
     /// @param then - Gets the line on the main thread, once the app in front and the page have answered.
-    func sideLine(id: String, question: String, at sentDate: Date, then told: @escaping ([String: Any]) -> Void) {
+    func sideLine(id: String, question: String, at sentDate: Date, beside beginning: SpokenBeginning? = nil, then told: @escaping ([String: Any]) -> Void) {
         // The Bridge reads the line up to a tenth of a second later: Stop may be pressed by then, and ends this question too
         let underStop = isStopOn()
-        let app = questionApp, readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = app?.localizedName ?? "none"
+        let app = questionApp, readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = beginning?.app ?? app?.localizedName ?? "none"
         // The app answers beside the main thread: a slow one must not hold the dot
-        let then: (ElementList?, String) -> Void = { [weak self] list, title in
+        let then: (ElementList?, String, Bool) -> Void = { [weak self] list, title, isShown in
             guard let self else { return }
             self.side.keep(list, for: id)
             self.explainer.blocks { blocks in
@@ -203,16 +207,35 @@ extension HUD {
                 var line: [String: Any] = ["at": Int(sentDate.timeIntervalSince1970 * 1000), "id": id, "kind": "ask", "question": question, "screen": screen,
                                            "underStop": underStop,
                                            "elements": list?.words ?? ScreenElementsRule.words(elements: nil, isCut: false, menus: [])]
-                if let list, list.needsPicture { line["window"] = Self.told(list) }
+                if let list, list.needsPicture, isShown { line["window"] = Self.told(list) }
                 told(line)
             }
         }
-        guard let app else { then(nil, ""); return }
+        if let beginning {
+            let list = beginning.list, title = list?.stamp.title ?? ""
+            guard let list, list.needsPicture, let app = NSRunningApplication(processIdentifier: list.window.pid) else { return then(list, title, false) }
+            // The Bridge takes the picture now: the window may show another tab than the one the question is about
+            let stamp = side.snapshot.stamp
+            var isTold = false
+            func tell(_ isShown: Bool) {
+                guard !isTold else { return }
+                isTold = true
+                then(list, title, isShown)
+            }
+            // An app that does not answer must not hold the question
+            DispatchQueue.main.asyncAfter(deadline: .now() + ScreenElementsRule.longestWait) { tell(false) }
+            DispatchQueue.global(qos: .userInteractive).async {
+                let isShown = list.stamp.isSame(as: stamp(app))
+                DispatchQueue.main.async { tell(isShown) }
+            }
+            return
+        }
+        guard let app else { then(nil, "", true); return }
         side.snapshot.forQuestion(app) { list in
-            if let list { then(list, list.stamp.title); return }
+            if let list { then(list, list.stamp.title, true); return }
             DispatchQueue.global(qos: .userInteractive).async {
                 let title = readWindow(pid)
-                DispatchQueue.main.async { then(nil, title) }
+                DispatchQueue.main.async { then(nil, title, true) }
             }
         }
     }
@@ -282,10 +305,10 @@ extension HUD {
                 side.sent?.isLookedUp = true
                 timingMark(.sideLook)
             }
-            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: false, shot: answer.picture)
+            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: false, window: side.list(of: answer.id)?.window.number, shot: answer.picture)
             return false
         case .done:
-            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: true, shot: answer.picture)
+            annotations.answer(id: answer.id, attempt: answer.attempt, text: answer.text, isWhole: true, window: side.list(of: answer.id)?.window.number, shot: answer.picture)
             let words = answer.text.components(separatedBy: "\n").first { !$0.hasPrefix("@") && !$0.isEmpty } ?? ""
             _ = appendJournal("❔ \(QuestionFieldRule.oneLine(side.sent?.question ?? "", 120)) → \(QuestionFieldRule.oneLine(words, 200))")
             side.sent = nil

@@ -36,7 +36,7 @@ export const OF_A_WALKTHROUGH = [
   'bridge/side-spoken.json.part',
   'side-typing',
   // The Bridge held a command back for one of them
-  'bridge/held-for-question',
+  'bridge/held-for-question.*',
   'ask.json',
   'ask-waiter',
   'ask-answer.*',

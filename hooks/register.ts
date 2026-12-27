@@ -99,7 +99,8 @@ import {
  * - `bridge/side-answer.json`  mod → HUD  how far the answer to the current one is: `{ v, id, attempt, rev, text, state, looking?, status? }`
  * - `bridge/side-spoken.json`  mod → HUD  `{ v, verdicts: [{ id, state, card? }] }`, five at most: a spoken one was received, was for
  *                                    nobody here (`none`), or asks for 次へ (`next`)
- * - `bridge/held-for-question`  mod → dw  there while a command runs that waited for a Side question to be written: the focus may be elsewhere
+ * - `bridge/held-for-question.*`  mod → dw  one for each command that waited for a Side question to be written, as long as it runs: the
+ *                                    focus may be elsewhere
  * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
@@ -196,9 +197,10 @@ const S = {
   runningTurn: undefined as string | undefined,
   runningTools: [] as RunningTool[],
   nextToolSeq: 0,
-  /** Commands that run now after they waited for a Side question ({@link markHeld}). */
+  /** Commands so far that waited for a Side question: each has a mark of its own ({@link markHeld}). */
   heldCalls: 0,
-  heldChain: Promise.resolve() as Promise<unknown>,
+  /** The marks of those that run now, each with the end of its last write ({@link renewHeld}). */
+  heldMarks: new Map<string, Promise<unknown>>(),
   wasActive: false,
   /**
    * The tokens of the /desktop-walkthrough submissions whose turn has not begun, oldest first (issue 181). A drop or a
@@ -214,6 +216,8 @@ const S = {
   inboxPolling: false,
   /** How far bridge/side-questions.jsonl was read, for which walkthrough, and whether a look is under way. */
   sideOffset: 0,
+  /** When this Bridge began: a question from before that was asked of the one it took over from. */
+  startedAt: 0,
   sideAnchoredKey: undefined as string | undefined,
   sidePolling: false,
   /** The question under way came while Stop was on: that Stop does not end it. */
@@ -259,7 +263,6 @@ function resetSessionState() {
   S.runningTurn = undefined
   S.runningTools = []
   S.nextToolSeq = 0
-  S.heldCalls = 0
   S.wasActive = false
   S.polling = false
   S.controlPolling = false
@@ -378,32 +381,33 @@ async function whatIsTyped($: EngineInterface): Promise<'message' | 'question' |
 }
 
 /**
- * Leaves the mark by which `dw` knows that its command waited for a Side question, and takes it away again. Several commands can
- * run side by side: the last one takes it away.
+ * Leaves the mark by which `dw` knows that its command waited for a Side question. Each held command has a file of its own, so that
+ * nothing which ends beside it, a restart of the session included, takes it away.
  *
- * @returns Whether the mark is there: without it the command must not run.
+ * @returns The file, for the caller to remove; undefined when it could not be written: the command must not run then.
  */
-function markHeld($: EngineInterface): Promise<boolean> {
-  return inTurn(async () => {
-    const isWritten = await $.fs.write((await paths($)).heldForQuestion, '').then(() => true, () => false)
-    if (isWritten) S.heldCalls += 1
-    return isWritten
-  })
+async function markHeld($: EngineInterface): Promise<string | undefined> {
+  const mark = `${(await paths($)).heldForQuestion}.${Date.now()}-${(S.heldCalls += 1)}`
+  const isWritten = await $.fs.write(mark, '').then(() => true, () => false)
+  if (isWritten) S.heldMarks.set(mark, Promise.resolve())
+  return isWritten ? mark : undefined
 }
 
-function unmarkHeld($: EngineInterface): Promise<void> {
-  return inTurn(async () => {
-    // A session that began meanwhile counts from none
-    S.heldCalls = Math.max(0, S.heldCalls - 1)
-    if (S.heldCalls === 0) await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
-  })
+/** Takes the mark of a held command away, after the writes of it that are under way. */
+async function unmarkHeld($: EngineInterface, mark: string) {
+  const last = S.heldMarks.get(mark)
+  S.heldMarks.delete(mark)
+  await last
+  await $.fs.remove(mark).catch(() => undefined)
 }
 
-/** One write or removal of the mark after the other: a late removal would take the mark of the next command. */
-function inTurn<Result>(step: () => Promise<Result>): Promise<Result> {
-  const next = S.heldChain.then(step, step)
-  S.heldChain = next
-  return next
+/** `dw` passes over a mark older than 150 s (packages/dw/src/session/inputLock.ts). */
+const HELD_MARK_RENEWAL_MS = 5_000
+
+/** Writes the marks of the commands that still run anew: one may wait long for a permission. */
+function renewHeld($: EngineInterface) {
+  // One after the other: a late write must not bring back the mark of a command that has ended
+  for (const [mark, last] of S.heldMarks) S.heldMarks.set(mark, last.then(() => $.fs.write(mark, '')).catch(() => undefined))
 }
 
 /**
@@ -1798,8 +1802,8 @@ async function pollSideQuestions($: EngineInterface) {
     const isStopped = await isStopOn($)
     if (isStopped && parsed.underStop === false) continue
     S.sideAskedUnderStop = isStopped
-    // Asked anew after a reload of the plugin: the window may show something else by now
-    const isOfNow = Date.now() - at <= SIDE_WINDOW_AGE_MS
+    // Asked of the Bridge before a reload of the plugin, or long ago: the window may show something else by now
+    const isOfNow = at >= S.startedAt && Date.now() - at <= SIDE_WINDOW_AGE_MS
     const ask = {
       at,
       id: parsed.id,
@@ -1828,12 +1832,12 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     resetSessionState()
+    S.startedAt = Date.now()
     const started = await next(e)
     await logLoaded($).catch(() => undefined)
     // Clear any leftover tool-running marker from an earlier crashed run if we already own the HUD
     if (await isOwner($)) {
       await $.fs.remove((await paths($)).toolRunning).catch(() => undefined)
-      await $.fs.remove((await paths($)).heldForQuestion).catch(() => undefined)
     }
     // Fast non-overlapping timers for HUD stops and inbox messages while this session owns a live HUD:
     // control polling runs independently of inbox IO/prompt submissions so Stop always aborts immediately.
@@ -1866,6 +1870,7 @@ export const register: Register = on => {
           })
       }
     })
+    $.clock.every(HELD_MARK_RENEWAL_MS, () => renewHeld($))
     // The Mirror's documents are written a few times a second, while this session owns a live HUD
     $.clock.every(200, () => {
       if (!S.wasActive) return
@@ -2196,7 +2201,8 @@ export const register: Register = on => {
     // For dw timing: the user's own time over a question in the chat (issue 261)
     const asks = e.tool === 'AskUserQuestion' && e.agentId === undefined
     // `dw` begins after the question: it cannot see that there was one, and that the user may be in another app now
-    if (wasHeldForQuestion && !(await markHeld($))) {
+    const held = wasHeldForQuestion ? await markHeld($) : undefined
+    if (wasHeldForQuestion && held === undefined) {
       return { deny: `${$.plugin.name}: the user asked a question meanwhile, and the focus may be somewhere else now, so this did not run. Look at the screen, then run it again.` }
     }
     if (asks) noteTimingQuestion($, 'question.asked')
@@ -2204,7 +2210,7 @@ export const register: Register = on => {
     try {
       result = await next(e)
     } finally {
-      if (wasHeldForQuestion) await unmarkHeld($)
+      if (held !== undefined) await unmarkHeld($, held)
       if (asks) {
         noteTimingQuestion($, 'question.answered')
         await endChatQuestion($).catch(() => undefined)
