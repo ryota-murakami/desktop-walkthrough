@@ -94,7 +94,7 @@ scripts/hud-typing-bench --check                   # How long a key takes to sho
 scripts/dw timing [<record>]                       # Where the time of a walkthrough went: each wait split into commands and the rest
 scripts/rules-live-check --runs 3                  # Real headless Claudes: one is handed the rules and gives three random words written into them, five show that no command acts before the rules (asks a model: by hand)
 scripts/side-live-check --pieces <file>            # 80 Side questions to a real Claude: how soon the first word comes and whether the answers hold; `scripts/hud-acting-check --phase side --pieces <file>` in the VM plays them into the real HUD (asks a model: by hand)
-scripts/side-live-check --places <folder>          # The same for 20 places in four real windows: `scripts/hud-acting-check --phase places --in <folder>` in the VM writes their lists and pictures, this puts a real Claude's answers there, and the VM's second run scores where the Guide pointer rests (by hand)
+scripts/side-live-check --places <folder>          # The same for 20 places in four real windows: `scripts/hud-acting-check --phase places --in <folder>` in the VM writes their lists and pictures, this puts a real Claude's answers there, and the VM's second run scores where the Guide pointer rests; one more question is asked as if spoken, over the terminal (by hand)
 scripts/delivery-live-check                        # A real, idle headless Claude gets three messages (a leading path, ordinary text and a question with an image path) and answers each; --before-first-tick: a message written before the Bridge's first look (asks a model: by hand)
 ```
 

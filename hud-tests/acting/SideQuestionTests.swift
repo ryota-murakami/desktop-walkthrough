@@ -1,4 +1,4 @@
-// The Question field and a Side answer (W420 to W431 and W440 to W446, issue 320): the real field and stage of the HUD, a clock of the check, and
+// The Question field and a Side answer (W420 to W431, W440 to W447, W464 and W465, issue 320): the real field and stage of the HUD, a clock of the check, and
 // the Bridge's file written by the check in its place. The Bridge itself is tested in hooks/side.test.ts.
 import AppKit
 @testable import StatusHUD
@@ -157,12 +157,45 @@ extension ActingCheck {
             now += 0.3
             spin(0.1)
             let waits = (self.field.isOpen, self.field.hasKeyboard, self.field.waiting.isHidden)
+            let letsClicksThrough = self.field.panel.ignoresMouseEvents
             act.release()
             let gets = reach(within: 2) { self.field.hasKeyboard }
             // Assert
             expect.equal([waits.0, waits.1, waits.2], [true, false, false], "open, without the keyboard, with the note")
             expect.equal(gets, true, "the keyboard once the act is over")
+            expect.equal([letsClicksThrough, self.field.panel.ignoresMouseEvents], [true, false], "a click of the agent's goes through the field while it waits, and afterwards")
             expect.equal(self.field.waiting.isHidden, true, "the note is gone")
+            empty()
+        }
+
+        // Value: protects=no key of the agent lands in a question when the lock cannot be had; fails_when=a file that cannot be opened
+        //   counts as taken, and the field gets the keyboard beside an act; seam=a folder where the lock's file belongs
+        report.test("W464", "without a lock file the field does not take the keyboard, and takes it once there is one") { expect in
+            try? FileManager.default.removeItem(atPath: inputLockPath)
+            try? FileManager.default.createDirectory(atPath: inputLockPath, withIntermediateDirectories: true)
+            self.hud.toggleQuestionField()
+            spin(0.1)
+            now += 0.3
+            spin(0.2)
+            expect.equal([self.field.isOpen, self.field.panel.isKeyWindow, self.field.panel.ignoresMouseEvents], [true, false, true], "open, without the keyboard, and clicks go through")
+            try? FileManager.default.removeItem(atPath: inputLockPath)
+            expect.equal(reach(within: 2) { self.field.hasKeyboard }, true, "the keyboard once the lock can be had")
+            empty()
+        }
+
+        // Value: protects=`dw timing` counts the wait for each Side question, also for one that is answered in one piece; fails_when=the
+        //   mark needs a question that is still waited for, which an answer in one piece is not; seam=the timing folder
+        report.test("W465", "the first word of an answer in one piece leaves its mark for dw timing") { expect in
+            let folder = "\(stateDir)/timing", isThere = exists(folder)
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            defer { if !isThere { try? FileManager.default.removeItem(atPath: folder) } }
+            func marks(_ name: String) -> Int { ((try? String(contentsOfFile: "\(folder)/hud.tsv", encoding: .utf8)) ?? "").components(separatedBy: name).count - 1 }
+            let before = (marks("side.sent"), marks("side.text"))
+            let id = ask("合計は？")
+            bridgeWrites(id, rev: 1, "done", "898 です")
+            pass(0.6)
+            expect.equal(words, ["898 です"], "the answer")
+            expect.equal([marks("side.sent") - before.0, marks("side.text") - before.1], [1, 1], "marks of the question and of its first word")
             empty()
         }
 
@@ -301,12 +334,14 @@ extension ActingCheck {
             pass(0.5)
             let after = self.words
             let next = ask("止めたあとの質問")
+            let marks = [id, next].map { id in self.asked().first { $0["id"] as? String == id && $0["kind"] as? String == "ask" }?["underStop"] as? Bool }
             self.hud.updateAnnotations()
             bridgeWrites(next, rev: 1, "done", "止まっています")
             pass(0.6)
             self.hud.updateAnnotations()
             // Assert
             expect.equal(after, [], "after Stop")
+            expect.equal(marks, [false, true], "what the Bridge is told of Stop with each question")
             let underStop = self.words
             Session.stop(false)
             self.hud.refresh()
@@ -344,6 +379,7 @@ extension ActingCheck {
             expect.equal(later ?? "none", "none", "after six seconds")
             expect.equal(text, "なぜ緑？", "the field")
             expect.equal(lines, 2, "lines of a question that nobody took")
+            expect.equal(self.asked().last?["kind"] as? String ?? "none", "cancel", "the last word to a Bridge that may come back")
             expect.equal(self.note ?? "none", "答えを取れませんでした。もう一度質問してください", "after 5 s without a receipt")
             empty()
         }
@@ -449,6 +485,25 @@ extension ActingCheck {
             pass(0.2)
             expect.equal([hidden.0, hidden.1], [false, false], "the field open, side-typing there")
             expect.equal(field.text, "あとで聞く", "its text")
+            field.setText("")
+            empty()
+        }
+
+        // Value: protects=a wish is not lost behind a word that says it was handed over; fails_when=the inbox cannot be written, the note
+        //   says メインに渡しました, and the text is gone; seam=an inbox that is a folder
+        report.test("W447", "a wish that cannot be handed over has failed, and its text is in the field again") { expect in
+            let inbox = try? Data(contentsOf: URL(fileURLWithPath: inboxPath))
+            try? FileManager.default.removeItem(atPath: inboxPath)
+            try? FileManager.default.createDirectory(atPath: inboxPath, withIntermediateDirectories: true)
+            defer {
+                try? FileManager.default.removeItem(atPath: inboxPath)
+                if let inbox { try? inbox.write(to: URL(fileURLWithPath: inboxPath)) }
+            }
+            let id = ask("次は先にテストを見せて")
+            bridgeWrites(id, rev: 1, "handed")
+            pass(0.3)
+            expect.equal(note?.hasPrefix("答えを取れませんでした") ?? false, true, "the note (\(note ?? "none"))")
+            expect.equal(field.text, "次は先にテストを見せて", "the field")
             field.setText("")
             empty()
         }

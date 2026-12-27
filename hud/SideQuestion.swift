@@ -20,7 +20,7 @@ final class SideQuestions {
         var hasWrittenAgain = false
         /// When it came to an end that a note tells of (handed over, failed).
         var endedAt: TimeInterval?
-        var hasFirstWord = false, isLookedUp = false
+        var isLookedUp = false
         /// The user spoke it: a wish of it does not lift Stop (issue 323).
         var isSpoken = false
     }
@@ -42,8 +42,8 @@ final class SideQuestions {
     func list(of id: String) -> ElementList? { lists.last { $0.id == id }?.list }
     /// The question that is being written: the Bridge takes pictures for it while the list says too little.
     var draft: (id: String, window: Int?)?
-    /// The list that the Bridge was told of last, and when: it has it in the prompt cache by the time the question goes out.
-    var warmed: (words: String, at: TimeInterval)?
+    /// The question whose first word is still to be drawn: a short answer is whole before that.
+    var awaited: String?
     /// `side-answer.json` as it was read last.
     var stamp: Date?
     /// When the Demonstration was renewed last while the field is open.
@@ -82,8 +82,8 @@ extension HUD {
         // Its keys are no sign that the user went on in the app: the words out there are what the question is about
         annotations.isHeld = { [weak self] in self?.side.field.isOpen == true }
         annotations.onFirstWord = { [weak self] id in
-            guard let self, self.side.sent?.id == id, self.side.sent?.hasFirstWord == false else { return }
-            self.side.sent?.hasFirstWord = true
+            guard let self, self.side.awaited == id else { return }
+            self.side.awaited = nil
             timingMark(.sideText)
         }
     }
@@ -124,26 +124,16 @@ extension HUD {
     /// Called as the Question field opens and as speech begins ({@link HUD.beginSpoken}).
     ///
     /// @param isNeeded - Asked before each read: whether they still do.
-    /// @param warms - Put the list into the prompt cache as well: one request more for a question, and none for words that the
-    ///   microphone hears and nobody asked.
-    func prepareSideQuestion(while isNeeded: @escaping () -> Bool, warms: Bool = true) {
+    /// @param isSpoken - No picture is taken: the microphone hears more than questions, and the Bridge takes one once it knows.
+    func prepareSideQuestion(while isNeeded: @escaping () -> Bool, isSpoken: Bool = false) {
         side.snapshot.keepFresh({ [weak self] in self?.questionApp }, while: isNeeded, { [weak self] list in
             guard let self, isNeeded() else { return }
-            guard list.needsPicture else { if warms { self.warm(list) }; return }
-            guard self.side.draft?.window != list.window.number else { return }
+            guard list.needsPicture, !isSpoken, self.side.draft?.window != list.window.number else { return }
             // The Bridge takes a picture now and then until the question comes, or its end
             let id = self.side.draft?.id ?? "draft-\(getpid())-\(Int(Date().timeIntervalSince1970 * 1000))"
             self.side.draft = (id, list.window.number)
             _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": id, "kind": "prepare", "window": Self.told(list)])
         }, isOver: { [weak self] in self?.endDraft() })
-    }
-
-    /// Tell the Bridge of a list that no question went with yet. Not of each one of a window that changes all the time.
-    private func warm(_ list: ElementList) {
-        let words = list.words, now = ProcessInfo.processInfo.systemUptime
-        if let warmed = side.warmed, warmed.words == words && now - warmed.at < 240 || now - warmed.at < 4 { return }
-        side.warmed = (words, now)
-        _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": "warm-\(getpid())-\(Int(now * 1000))", "kind": "prepare", "elements": words])
     }
 
     /// The question was sent or given up: no more pictures.
@@ -162,9 +152,13 @@ extension HUD {
     /// The user takes back a question that is still being answered.
     private func cancelSideQuestion() {
         guard let sent = side.sent, sent.endedAt == nil else { return }
-        _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": sent.id, "kind": "cancel"])
+        writeCancel(sent.id)
         side.sent = nil
         annotations.dismiss(sent.id)
+    }
+
+    private func writeCancel(_ id: String) {
+        _ = appendedLineEnd(sideQuestionsPath, ["at": Int(Date().timeIntervalSince1970 * 1000), "id": id, "kind": "cancel"])
     }
 
     /// Hand a question to the Bridge, with what the user sees.
@@ -180,6 +174,7 @@ extension HUD {
         dropSpoken(alsoLetGo: true)
         annotations.wait(id: id, at: place, underStop: isStopOn())
         side.sent = SideQuestions.Sent(id: id, question: question, line: [:], at: now, point: place)
+        side.awaited = id
         timingMark(.sideSent, at: sentDate)
         sideLine(id: id, question: question, at: sentDate) { [weak self] line in
             guard let self, let waiting = self.side.sent, waiting.id == id, waiting.endedAt == nil else { return }
@@ -195,6 +190,8 @@ extension HUD {
     ///
     /// @param then - Gets the line on the main thread, once the app in front and the page have answered.
     func sideLine(id: String, question: String, at sentDate: Date, then told: @escaping ([String: Any]) -> Void) {
+        // The Bridge reads the line up to a tenth of a second later: Stop may be pressed by then, and ends this question too
+        let underStop = isStopOn()
         let app = questionApp, readWindow = side.readWindow, pid = app?.processIdentifier ?? 0, name = app?.localizedName ?? "none"
         // The app answers beside the main thread: a slow one must not hold the dot
         let then: (ElementList?, String) -> Void = { [weak self] list, title in
@@ -203,6 +200,7 @@ extension HUD {
             self.explainer.blocks { blocks in
                 let screen = self.screenWords(app: name, window: title, blocks: blocks)
                 var line: [String: Any] = ["at": Int(sentDate.timeIntervalSince1970 * 1000), "id": id, "kind": "ask", "question": question, "screen": screen,
+                                           "underStop": underStop,
                                            "elements": list?.words ?? ScreenElementsRule.words(elements: nil, isCut: false, menus: [])]
                 if let list, list.needsPicture { line["window"] = Self.told(list) }
                 told(line)
@@ -261,7 +259,11 @@ extension HUD {
         }
         let waited = now - sent.at
         // Also when the page never said its blocks, so that no line went out
-        if QuestionFieldRule.isGivenUp(sent.answer?.state, silentFor: now - (sent.heardAt ?? sent.at)) { return endSideQuestion(.failed) }
+        if QuestionFieldRule.isGivenUp(sent.answer?.state, silentFor: now - (sent.heardAt ?? sent.at)) {
+            // A Bridge that comes back must not answer it any more: the user has the question again and may send it anew
+            writeCancel(sent.id)
+            return endSideQuestion(.failed)
+        }
         // The Bridge finds the walkthrough only every 600 ms, and a line can be lost with the Bridge itself
         if sent.answer == nil, !sent.line.isEmpty, waited >= QuestionFieldRule.writesAgainAfter, !sent.hasWrittenAgain {
             side.sent?.hasWrittenAgain = true
@@ -304,13 +306,14 @@ extension HUD {
     private func endSideQuestion(_ state: SideAnswer.State) {
         guard let sent = side.sent else { return }
         side.sent?.endedAt = actingClock()
-        if state == .handed {
-            // As if it had been written in the Input box: its receipts, its Answer and its way back are those of a Prompt
-            _ = submitPrompt(sent.question)
+        // As if it had been written in the Input box: its receipts, its Answer and its way back are those of a Prompt
+        if state == .handed, submitPrompt(sent.question) {
             annotations.note(sent.id, QuestionFieldRule.note(for: sent.answer, waited: 0, keys: askKeys))
         } else {
             if side.field.text.isEmpty { side.field.setText(sent.question) }
             annotations.fail(sent.id, QuestionFieldRule.failure(status: sent.answer?.status, keys: askKeys), at: sent.point)
+            // Also a hand-over that failed stays as long as every failure does
+            side.sent?.answer = nil
         }
     }
 

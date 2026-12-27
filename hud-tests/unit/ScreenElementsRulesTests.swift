@@ -18,6 +18,7 @@ func screenElementsRulesTests(_ report: TestReport) {
         expect.equal(Rule.name(role: "AXStaticText", title: "", description: "", help: "", value: String(repeating: "あ", count: 70)), String(repeating: "あ", count: 60) + "…", "a long text")
         expect.equal(Rule.name(role: "AXImage", title: "", description: " ", help: "", value: "x"), nil, "nothing to call it by")
         expect.equal(Rule.name(role: "AXRadioButton", title: "", description: "retry.ts - Memory usage - 32.8 MB", help: "", value: ""), "retry.ts", "a tab of Chrome, whose memory changes by the second")
+        expect.equal(Rule.lasting("retry.ts - High memory usage - 1.2 GB"), "retry.ts", "a tab that uses much of it")
         expect.equal([Rule.windowButton("AXFullScreenButton"), Rule.windowButton("AXTabButton")], ["Full screen", nil], "the window's own buttons")
     }
 
@@ -62,10 +63,33 @@ func screenElementsRulesTests(_ report: TestReport) {
         expect.equal(page.isSame(as: other), true, "a page whose clock went on")
         other.address = "http://localhost/b"
         expect.equal([page.isSame(as: other), page.isSame(as: nil)], [false, false], "another tab, and no window")
+        other = page
+        other.title = "Orders"
+        expect.equal(page.isSame(as: other), false, "a page that became another one at its address")
         plain.address = ""
         var changed = plain
         changed.names = ["Save"]
         expect.equal([plain.isSame(as: plain), plain.isSame(as: changed)], [true, false], "without an address")
+        // A terminal without an address, while a program works in it
+        var before = plain, after = plain
+        (before.title, before.names) = ("✳ fix the discount", ["Run", "retry.ts", "✳ 11 s"])
+        (after.title, after.names) = ("⠂ fix the discount", ["Run", "retry.ts", "⠂ 12 s"])
+        expect.equal(before.isSame(as: after), true, "a sign that turns in the title, and a clock")
+        after.title = "✳ write the tests"
+        expect.equal(before.isSame(as: after), false, "another tab of the terminal")
+        after.title = "✳ fix/the discount"
+        expect.equal(before.isSame(as: after), false, "a title that differs by a sign within it")
+        after = before
+        after.names[1] = "other.ts"
+        expect.equal(before.isSame(as: after), false, "another file under one title")
+    }
+
+    // Value: protects=what the user typed stays on this Mac, also where a page makes elements of it; fails_when=the words of an
+    //   editor in a page are listed as texts; seam=none; no_claim=what a browser makes of a field (the check of places, L-many)
+    report.test("U682", "in a field only what can be pressed is listed") { expect in
+        expect.equal(["text", "heading", "link", "button"].map { Rule.isListed($0, inField: true) }, [false, false, false, true], "in a field")
+        expect.equal(Rule.isListed("text", inField: false), true, "beside one")
+        expect.equal(["textfield", "textarea", "combobox", "searchfield"].allSatisfy { Rule.fields.contains($0) }, true, "the fields")
     }
 
     // Value: protects=label and control of one row stay together where a browser gives all of them one place; fails_when=what is

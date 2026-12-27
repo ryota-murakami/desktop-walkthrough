@@ -382,7 +382,7 @@ final class AnnotationStage {
         let player = players.first { $0.source == .answer && $0.receipt.id == id && !$0.isEnded }
         if let player, player.attempt == attempt || player.out.isEmpty {
             // What was looked up or looked at for the attempt before comes to nothing (`find`, `begin`)
-            if player.attempt != attempt { (player.lookups, player.next, player.isLooking, player.needsScroll) = ([:], 0, false, false) }
+            if player.attempt != attempt { (player.lookups, player.next, player.isLooking, player.needsScroll, player.goneParts) = ([:], 0, false, false, []) }
             player.attempt = attempt
             player.shot = shot ?? player.shot
             player.script = script
@@ -754,11 +754,16 @@ final class AnnotationStage {
             let isAnswer = player.source == .answer, mayScroll = scrolls && (isAnswer ? !isDemonstrating() : isApproved(player.demonstration)), world = world
             work.async {
                 var result = world.look(thing).result
-                if scrolls, isAnswer, !mayScroll, result == .outOfView, let edge = world.edge(thing) {
+                // Stop, another question or a Demonstration may have come while the app answered: its page must not move then
+                let mayStill = mayScroll && result == .outOfView && DispatchQueue.main.sync { [weak self, weak player] in
+                    guard let self, let player, !player.isEnded, player.attempt == attempt else { return false }
+                    return isAnswer ? !self.isDemonstrating() : self.isApproved(player.demonstration)
+                }
+                if scrolls, isAnswer, !mayStill, result == .outOfView, let edge = world.edge(thing) {
                     DispatchQueue.main.async { take(.place(edge, at: CGPoint(x: edge.midX, y: edge.midY)), .at(edge)) }
                     return
                 }
-                if result == .outOfView, mayScroll, let place = world.scroll(thing, { place in DispatchQueue.main.async { setOff(place) } }) { result = .at(place) }
+                if mayStill, let place = world.scroll(thing, { place in DispatchQueue.main.async { setOff(place) } }) { result = .at(place) }
                 DispatchQueue.main.async { take(hold, result) }
             }
         case .page(let page, let block):

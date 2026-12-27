@@ -39,7 +39,8 @@ final class InputLock {
     func take() -> Bool {
         guard !isHeld else { return true }
         let file = open(inputLockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-        guard file >= 0 else { return true }
+        // Not opened is not taken: a key of the agent could land in the question
+        guard file >= 0 else { return false }
         guard flock(file, LOCK_EX | LOCK_NB) == 0 else { close(file); return false }
         descriptor = file
         return true
@@ -154,6 +155,8 @@ final class QuestionField: NSObject, InputTextOwner, NSTextViewDelegate {
         // Before the lock is asked for: dw looks at it inside the lock
         FileManager.default.createFile(atPath: sideTypingPath, contents: Data())
         layout()
+        // Until no act is under way a click of the agent's goes through to the app under it
+        panel.ignoresMouseEvents = true
         panel.orderFrontOnActiveSpace()
         takeKeyboard()
         guard !lock.isHeld else { return }
@@ -173,6 +176,7 @@ final class QuestionField: NSObject, InputTextOwner, NSTextViewDelegate {
         lockTimer = nil
         waiting.isHidden = true
         layout()
+        panel.ignoresMouseEvents = false
         onKeyboard(true)
         makeKey(panel)
         panel.makeFirstResponder(textView)

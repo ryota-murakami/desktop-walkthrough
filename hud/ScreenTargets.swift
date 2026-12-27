@@ -63,7 +63,7 @@ enum ScreenTargets {
         let role = found[0] as? String ?? ""
         var names = found[1...3].compactMap { $0 as? String }
         // A field's contents are what the user wrote, never its name
-        if role == kAXStaticTextRole, let text = found[4] as? String { names.append(text) }
+        if role == kAXStaticTextRole || role == "AXHeading", let text = found[4] as? String { names.append(text) }
         return Seen(element: element, role: role, names: names.filter { !$0.isEmpty }, frame: rect(found[5], found[6]),
                     children: found[7] as? [AXUIElement] ?? [])
     }
@@ -274,7 +274,7 @@ enum ScreenTargets {
         let place: CGRect
         var page: CGRect?
         if let element = target.element {
-            guard let seen = look(element), seen.role == target.role, target.name.isEmpty || seen.names.contains(target.name), let frame = seen.frame else { return (.gone, nil) }
+            guard let seen = look(element), seen.role == target.role, target.name.isEmpty || seen.names.contains(where: { ScreenElementsRule.lasting($0) == ScreenElementsRule.lasting(target.name) }), let frame = seen.frame else { return (.gone, nil) }
             place = target.part.map { $0.offsetBy(dx: frame.minX, dy: frame.minY) } ?? frame
             // A browser cuts a place at the edge of its page: half of it is left, or a strip of a point
             let scroller = scroller(of: element)

@@ -74,7 +74,7 @@ enum VoiceRule {
     static func mode(_ value: Double) -> VoiceMode { Int(exactly: value).flatMap(VoiceMode.init) ?? .off }
 
     /// What the bar says as the setting is switched on: where the sound stays, and what goes to the session.
-    static let whatIsSent = "音声はこの Mac の中で文字にし、文字だけを \(AgentIdentity.app) に送ります"
+    static let whatIsSent = "音声はこの Mac の中で文字にします。\(AgentIdentity.app) に送るのは、その文字と前面のウィンドウの内容です"
     /// What it says when nothing came of a spoken question. The answer on the screen stays.
     static let unanswered = "声の質問に答えを取れませんでした"
     /// What the bar says when a wish was spoken during Stop, which only a hand lifts, and when `次` pressed nothing.

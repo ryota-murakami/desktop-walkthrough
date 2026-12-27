@@ -70,7 +70,7 @@ The same card brings the Explainer in front of the app that covers it, once a ca
 
 ## Questions beside the work
 
-`右⇧右⌘` (settings → 全般 → `すぐ質問する`) opens the **Question field** at the pointer, and `⌘Return` in the Mirror's Input box sends its text the same way. A copy of this conversation answers on the screen in about a second; it can read files and change nothing. It sees the elements and menus of the window in front, so "where is that?" gets the Guide pointer on the place and a few words, without a Demonstration. The last five stand under `すぐ質問` in the Mirror. While the user writes, `$DW` holds each command that acts, then goes on by itself.
+`右⇧右⌘` (settings → 全般 → `すぐ質問する`) opens the **Question field** at the pointer, and `⌘Return` in the Mirror's Input box sends its text the same way. A copy of this conversation answers on the screen in about a second; it can read files and change nothing. It sees the elements and menus of the window in front, so "where is that?" gets the Guide pointer on the place and a few words, without a Demonstration. The last five stand under `すぐ質問` in the Mirror. While the user writes, `$DW` holds each command that acts, then goes on by itself. An action of `$DW ad` that names no app, window or element sends nothing and ends with 75 when another window may have the focus by then: look at the screen, then run it again, a key with `--app` or `--window-id`.
 
 The user can also speak a question (settings → 全般 → `声で質問する`). `次` spoken beside a reading card presses 次へ, and `$DW wait-user` returns as for a press by hand. A voice presses no other button and lifts no Stop.
 
