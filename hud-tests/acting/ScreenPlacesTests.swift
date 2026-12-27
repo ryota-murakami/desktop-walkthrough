@@ -1,0 +1,285 @@
+// Places on the screen as targets of a Side answer (W452 to W459, issue 321): the real field, stage and snapshot of the HUD, a
+// clock of the check, and a window that the check makes up. Real windows are read in the VM (scripts/hud-acting-check --phase places).
+import AppKit
+@testable import StatusHUD
+
+extension ActingCheck {
+    private var stage: AnnotationStage { hud.annotations }
+    private var side: SideQuestions { hud.side }
+    private var blocks: [AnnotationView] { views(AnnotationView.self, in: stage.panel.contentView).filter { !$0.isHidden && !$0.isLeaving } }
+    private var words: [String] { blocks.map(\.written) }
+    private var arrow: GuidePointerView? { views(GuidePointerView.self, in: stage.panel.contentView).last { !$0.isHidden } }
+
+    private func lines(_ kind: String) -> [[String: Any]] {
+        let text = (try? String(contentsOfFile: sideQuestionsPath, encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").compactMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }.filter { $0["kind"] as? String == kind }
+    }
+
+    private func bridgeWrites(_ id: String, rev: Int, _ state: String, _ text: String, picture: [String: Any]? = nil) {
+        var answer: [String: Any] = ["v": 1, "id": id, "attempt": 1, "rev": rev, "state": state, "text": text]
+        answer["picture"] = picture
+        try? JSONSerialization.data(withJSONObject: answer).write(to: URL(fileURLWithPath: sideAnswerPath), options: .atomic)
+    }
+
+    /// A picture of one colour with a bright stripe, as a file.
+    private func picture(_ name: String, stripeAt y: Int) -> String {
+        let path = "\(stateDir)/\(name).png"
+        let context = CGContext(data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.setFillColor(.black)
+        context?.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+        context?.setFillColor(.white)
+        context?.fill(CGRect(x: 0, y: 600 - y - 20, width: 800, height: 20))
+        if let image = context?.makeImage() { try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) }
+        return path
+    }
+
+    func phaseScreenPlaces() {
+        Session.stop(false)
+        Session.endAct()
+        Session.busy(false)
+        clearNotes()
+        for path in [askPath, sideQuestionsPath, sideAnswerPath] { try? FileManager.default.removeItem(atPath: path) }
+        hud.refresh()
+        var now = 3000.0
+        let clocks = (hud.actingClock, annotationClock, stage.world, side.snapshot.read, side.snapshot.stamp)
+        hud.actingClock = { now }
+        annotationClock = { now }
+        stage.world.mouse = { CGPoint(x: 420, y: 360) }
+        stage.world.own = { _ in nil }
+        stage.world.input = { (0, 0, 1) }
+        let button = CGRect(x: 900, y: 300, width: 80, height: 24)
+        var stamp = WindowStamp(number: 7, title: "retry.ts", frame: CGRect(x: 100, y: 60, width: 1200, height: 800), address: "file:///retry.ts", names: ["Run"])
+        var reads = 0, elements = (1...20).map { ListedElement(role: "button", name: "b\($0)", frame: CGRect(x: CGFloat($0) * 30, y: 100, width: 24, height: 20)) }
+        side.snapshot.stamp = { _ in stamp }
+        side.snapshot.read = { app, _ in
+            reads += 1
+            let window = ScreenTargets.Window(number: stamp.number, pid: app.processIdentifier, frame: stamp.frame, title: stamp.title)
+            return ElementList(window: window, app: "com.example.editor", stamp: stamp, elements: elements, behind: [], isCut: false, menus: [ListedMenuItem(path: ["View", "Panel"], shortcut: "⌘J")])
+        }
+        // A read of the real window may be under way
+        var isRead = false
+        side.snapshot.refresh(NSRunningApplication.current) { _ in isRead = true }
+        reach(within: 5) { isRead }
+        var looks: [String: AnnotationLookResult] = [:], scrolls: [String] = []
+        let lock = NSLock()
+        func target(_ name: String) -> ScreenTarget { ScreenTarget(window: 7, title: "retry.ts", pid: 77, element: nil, role: "AXButton", name: name, part: nil, frame: button) }
+        stage.world.look = { target in (lock.withLock { looks[target.name] ?? .at(button) }, nil) }
+        stage.world.at = { _, _ in nil }
+        stage.world.edge = { _ in CGRect(x: 900, y: 836, width: 24, height: 24) }
+        stage.world.scroll = { target, _ in lock.withLock { scrolls.append(target.name); looks[target.name] = .at(button); return button } }
+        stage.world.list = { _ in { ref in
+            switch ref {
+            case "e1": .element(target("in view"))
+            case "e2": .element(target("below"))
+            case "e3": .gone
+            case "m1": .menu(CGRect(x: 300, y: 0, width: 44, height: 24))
+            default: .unknown
+            }
+        } }
+        defer {
+            side.field.close(keepsText: false)
+            side.field.setText("")
+            stage.clear(also: true)
+            now += 5
+            stage.step(now)
+            (hud.actingClock, annotationClock, stage.world, side.snapshot.read, side.snapshot.stamp) = clocks
+            Session.endAct()
+            Session.busy(false)
+            hud.refresh()
+        }
+
+        func pass(_ seconds: Double) {
+            for _ in 0..<max(Int((seconds * 60).rounded()), 1) {
+                now += 1.0 / 60
+                stage.step(now)
+                hud.updateSideQuestion()
+                spin(0.001)
+            }
+        }
+        /// Open the field, write a question and send it. Gives its line.
+        func ask(_ question: String, isListed: Bool = true) -> [String: Any] {
+            hud.toggleQuestionField()
+            reach(within: 3) { self.side.field.hasKeyboard }
+            // It is read while the user writes
+            if isListed { reach(within: 3) { self.side.snapshot.newest.map { $0.window.pid == self.hud.questionApp?.processIdentifier && $0.stamp == stamp } == true } }
+            side.field.setText(question)
+            _ = side.field.press(.enter(shift: false, option: false), composing: false)
+            reach(within: 3) { pass(0.02); return self.lines("ask").last?["question"] as? String == question }
+            return lines("ask").last ?? [:]
+        }
+        func empty() {
+            side.field.close(keepsText: false)
+            stage.clear(also: true)
+            side.sent = nil
+            pass(1)
+        }
+
+        // Value: protects=issue 321: "where is that?" needs no prepared step: the copy knows what the window in front shows, and the
+        //   pointer goes to the element it names; fails_when=the question goes without the list, or the ref leads nowhere
+        //   seam=a made-up window; no_claim=a real app's elements (the check of places in the VM)
+        report.test("W452", "a question carries what the window in front shows, and its answer points at an element of it") { expect in
+            let line = ask("実行はどこ？"), screen = line["elements"] as? String ?? "", warm = lines("prepare").last?["elements"] as? String
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e1\nここで実行します")
+            pass(1)
+            let point = arrow?.point ?? .zero
+            expect.isTrue(screen.contains("@e2 button \"b2\" 60,100,24,20") && screen.contains("@m1 \"View ▸ Panel\" ⌘J"), found: screen, expected: "the element and the menu item")
+            expect.equal(warm ?? "none", screen, "what the Bridge had before the question")
+            expect.isTrue(line["window"] == nil, found: "\(line["window"] ?? "")", expected: "no picture for a window with 20 elements")
+            expect.equal(words, ["ここで実行します"], "the words")
+            expect.isTrue(button.insetBy(dx: -4, dy: -4).contains(point), found: "\(point)", expected: "in \(button)")
+            empty()
+        }
+
+        // Value: protects=no pointer goes to a place that is another one now; fails_when=the words come with a pointer to where the
+        //   element was, or say nothing of it; seam=a list whose element is gone
+        report.test("W453", "an element that went away since the question gets words that say so, and no pointer") { expect in
+            let line = ask("さっきのボタンは？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e3\n保存するボタンです")
+            pass(1.2)
+            expect.equal(words, ["保存するボタンです（今は画面にありません）"], "the words")
+            expect.isTrue(arrow == nil, found: "a pointer at \(arrow?.point ?? .zero)", expected: "none")
+            empty()
+        }
+
+        // Value: protects=a menu item is shown without opening the menu; fails_when=the pointer stays away because the menu bar lies
+        //   above the usable part of the display, or the words cover it
+        report.test("W454", "a menu item is pointed at by its title in the menu bar, with the words below it") { expect in
+            let line = ask("パネルはどう開く？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@m1\nView の Panel です。⌘J")
+            pass(1)
+            let point = arrow?.point ?? .zero, block = blocks.first?.block ?? .zero
+            expect.isTrue(CGRect(x: 296, y: 0, width: 52, height: 28).contains(point), found: "\(point)", expected: "on the title")
+            expect.isTrue(block.minY >= 24 && block.minY < 140, found: "\(block)", expected: "below the menu bar")
+            empty()
+        }
+
+        // Value: protects=the user sees what they asked for, and the agent's next action still finds its target; fails_when=a page
+        //   moves during a Demonstration, or outside one the pointer goes to a place that nobody sees; seam=made-up scrolling
+        report.test("W455", "what is out of view is scrolled to, and during a Demonstration pointed at from the edge") { expect in
+            lock.withLock { looks["below"] = .outOfView }
+            var line = ask("保存はどこ？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e2\nここで保存します")
+            reach(within: 4) { pass(0.05); return self.words.first == "ここで保存します" }
+            let outside = (lock.withLock { scrolls }, arrow?.point ?? .zero)
+            empty()
+            lock.withLock { looks["below"] = .outOfView; scrolls = [] }
+            Session.busy(true, turnId: "places")
+            Session.act(turnId: "places")
+            hud.refresh()
+            line = ask("保存はどこにある？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e2\nこの下で保存します")
+            reach(within: 4) { pass(0.05); return self.words.first == "この下で保存します" }
+            let during = (lock.withLock { scrolls }, arrow?.point ?? .zero)
+            expect.equal(outside.0, ["below"], "scrolled to outside a Demonstration")
+            expect.isTrue(button.insetBy(dx: -4, dy: -4).contains(outside.1), found: "\(outside.1)", expected: "in \(button)")
+            expect.equal(during.0, [], "scrolled to during one")
+            expect.isTrue(CGRect(x: 896, y: 832, width: 32, height: 32).contains(during.1), found: "\(during.1)", expected: "at the lower edge")
+            Session.endAct()
+            Session.busy(false)
+            hud.refresh()
+            empty()
+        }
+
+        // Value: protects=the copy never gets the list of another window or tab; fails_when=an old list goes with the question
+        //   because its title is the same; seam=a window whose address changes, and a reader that hangs
+        report.test("W456", "a list of another tab does not go with a question") { expect in
+            _ = ask("一つ目")
+            empty()
+            let read = side.snapshot.read, hangs = DispatchSemaphore(value: 0)
+            side.snapshot.read = { app, pointer in hangs.wait(); return read(app, pointer) }
+            stamp.address = "file:///other.ts"
+            let line = ask("二つ目", isListed: false), screen = line["elements"] as? String ?? ""
+            (0..<50).forEach { _ in hangs.signal() }
+            expect.isTrue(screen.contains("The list of elements is not there.") && !screen.contains("@e1"), found: screen, expected: "that there is no list")
+            side.snapshot.read = read
+            stamp.address = "file:///retry.ts"
+            empty()
+            spin(0.8)
+        }
+
+        // Value: protects=a question over a terminal has a picture ready; fails_when=nobody tells the Bridge which window, or pictures
+        //   go on after the field has closed; seam=the lines for the Bridge; no_claim=the pictures (hooks/side.test.ts)
+        report.test("W457", "over a window with few elements the Bridge is told to take pictures until the question goes out") { expect in
+            let before = (elements, lines("prepare").count)
+            elements = Array(elements.prefix(3))
+            hud.toggleQuestionField()
+            reach(within: 4) { self.lines("prepare").count > before.1 }
+            let prepared = lines("prepare").last ?? [:], window = prepared["window"] as? [String: Any]
+            hud.toggleQuestionField()
+            let ended = lines("end").last?["id"] as? String
+            let line = ask("このエラーは？")
+            expect.equal([window?["number"] as? Int ?? 0, (window?["frame"] as? [Any])?.count ?? 0], [7, 4], "the window to take")
+            expect.equal(ended ?? "none", prepared["id"] as? String ?? "", "the end of it when the field closes")
+            expect.isTrue((line["window"] as? [String: Any])?["number"] as? Int == 7, found: "\(line["window"] ?? "none")", expected: "the window with the question")
+            elements = before.0
+            empty()
+            spin(0.8)
+        }
+
+        // Value: protects=in a terminal the pointer goes to the line that is meant, or nowhere; fails_when=it goes to where the line was
+        //   before the text scrolled, over an app that came to the front meanwhile, or before anybody has looked again
+        //   seam=two pictures of the check's own, and what the window server says of the window
+        report.test("W458", "a place in a picture is pointed at only while it shows the same") { expect in
+            let seen = picture("seen", stripeAt: 280), same = picture("same", stripeAt: 280), other = picture("other", stripeAt: 330)
+            var taken: Date?, isThere = true
+            stage.world.takenAt = { _ in taken }
+            stage.world.isThere = { _, _ in lock.withLock { isThere } }
+            stage.world.takeAgain = { _ in }
+            func shot(_ now: String) -> [String: Any] { ["width": 800, "height": 600, "frame": [200, 100, 800, 600], "window": 7, "file": seen, "now": now] }
+            func answers(_ question: String, _ now: String) -> [String] {
+                let line = ask(question)
+                bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@x400,290\n失敗した行です", picture: shot(now))
+                reach(within: 4) { pass(0.05); return self.words.first?.hasSuffix("ません）") == true }
+                return words
+            }
+            let line = ask("この行は？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "writing", "@x400,290\n失敗した", picture: shot(same))
+            pass(0.3)
+            let early = arrow == nil && words.isEmpty
+            taken = Date()
+            bridgeWrites(line["id"] as? String ?? "", rev: 2, "done", "@x400,290\n失敗した行です", picture: shot(same))
+            reach(within: 4) { pass(0.05); return self.words.first == "失敗した行です" }
+            let point = arrow?.point ?? .zero
+            empty()
+            taken = Date()
+            let scrolled = answers("この行はどれ？", other), scrolledArrow = arrow == nil
+            empty()
+            taken = Date()
+            lock.withLock { isThere = false }
+            let covered = answers("この行はまだある？", same), coveredArrow = arrow == nil
+            expect.equal(early, true, "nothing before the second picture is there")
+            expect.isTrue(abs(point.x - 600) <= 4 && abs(point.y - 390) <= 4, found: "\(point)", expected: "about 600, 390")
+            let gone = ["失敗した行です（今は画面にありません）"]
+            expect.equal([scrolled, covered], [gone, gone], "after the text scrolled, and with another window in front")
+            expect.equal([scrolledArrow, coveredArrow], [true, true], "without a pointer")
+            empty()
+        }
+
+        // Value: protects=each place of an answer is right when the pointer gets there; fails_when=the second one is compared with a
+        //   picture of some seconds ago, so that the pointer stands on another line of a log that goes on
+        //   seam=as above, and the HUD's line for the Bridge
+        report.test("W459", "before each further place in a picture the window is looked at again") { expect in
+            let seen = picture("seen", stripeAt: 280), same = picture("same", stripeAt: 280)
+            var taken = Date(), looks = 0
+            stage.world.takenAt = { _ in taken }
+            stage.world.isThere = { _, _ in true }
+            stage.world.takeAgain = { _ in looks += 1; if looks == 1 { taken = Date() } }
+            let line = ask("どことどこ？")
+            let shot: [String: Any] = ["width": 800, "height": 600, "frame": [200, 100, 800, 600], "window": 7, "file": seen, "now": same]
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@x100,290\n一つ目\n@x400,290\n二つ目\n@x600,290\n三つ目", picture: shot)
+            reach(within: 4) { pass(0.05); return self.words == ["一つ目"] }
+            let first = looks
+            // The words are read; on the check's clock that is a moment, on the wall's the picture gets old
+            spin(0.9)
+            reach(within: 6) { pass(0.05); return self.words.last == "二つ目" }
+            let second = (looks, words)
+            spin(0.9)
+            // Nobody takes the third one
+            reach(within: 8) { pass(0.05); return self.words.last == "三つ目" }
+            expect.equal([first, second.0], [0, 1], "asked for before the first and before the second place")
+            expect.equal(second.1, ["一つ目", "二つ目"], "the words")
+            expect.isTrue(words.count == 3 && looks == 2 && abs((arrow?.point.x ?? 0) - 600) < 5, found: "\(words), \(looks) looks, the pointer at \(arrow?.point ?? .zero)", expected: "the third words with the pointer still at the second place")
+            empty()
+        }
+    }
+}
