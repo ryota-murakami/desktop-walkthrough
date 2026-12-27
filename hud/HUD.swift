@@ -402,7 +402,7 @@ final class DragHandle: HoverCursorView {
 /// Prepare the app the HUD lives in and create the HUD.
 ///
 /// Why it exists: the launch has one order (the lock on the state folder, the activation policy, the
-/// appearance, the cursor, the edit menu, the activation observer, then the HUD), and two programs start a HUD: hud/main.swift,
+/// appearance, the cursor, the activation observer, the HUD, then the main menu), and two programs start a HUD: hud/main.swift,
 /// and the acting check, which runs the real HUD inside its own process (hud-tests/acting). Both
 /// call this, so a check never tests a HUD started another way.
 ///
@@ -436,9 +436,10 @@ func startHUD() -> HUD {
     // Dark Aqua for every window, as this Mac runs in Dark Mode
     app.appearance = hudAppearance
     allowCursorInBackground()
-    installEditMenu()
     startActivationObserver()
-    return HUD()
+    let hud = HUD()
+    installMainMenu(for: hud)
+    return hud
 }
 
 /// The HUD: status bar, conversation mirror and approval prompt.
@@ -451,6 +452,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let menuBarItem = MenuBarItemController()
     /// Delivers a system notification when a prompt card is out of sight or unanswered for a while.
     let askNotifier = AskNotifier()
+    /// Watches the About window's end ({@link HUD.showAbout}).
+    var aboutClosing: NSObjectProtocol? { didSet { oldValue.map(NotificationCenter.default.removeObserver) } }
     /// Seam for notification delivery (tests may override this without touching Notification Center).
     lazy var deliverAskNotification: (AskNotificationPayload) -> Void = { [unowned self] payload in
         self.askNotifier.deliver(payload)
@@ -932,6 +935,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         settings.actions["ask.reset"] = { [weak self] in self?.resetAskPosition() }
         settings.actions["mirror.reset"] = { [weak self] in self?.resetMirrorFrame() }
         settings.actions["bar.reset"] = { [weak self] in self?.resetBarFrame() }
+        settings.actions["hud.about"] = { [weak self] in self?.showAbout() }
         settings.actions["hud.quit"] = { [weak self] in self?.quitByUser() }
         // The `Layout` menu: choosing Default Layout applies it, its last item turns it off, and the row names it
         // while the bar is in it
@@ -969,6 +973,8 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             self.answerAsk(answer)
         }
         askNotifier.onReveal = { [weak self] id in
+            // The press brings the HUD to the front, and the card takes no keys
+            defer { self?.giveFocusBackAfterNotification() }
             if id.hasPrefix("answer:") { self?.showNotifiedAnswer(id); return }
             guard let self, self.askID == id else { return }
             self.revealAskOnActiveSpace()
@@ -1167,6 +1173,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             let keys = Shortcut(packed: settings.value("hud.toggleKey"))?.display ?? ""
             try? keys.write(toFile: hiddenPath, atomically: true, encoding: .utf8)
             settingsCard.dismiss()
+            closeAbout()
             effects.hide()
             keyCast.hide()
             // An Input box left focused would take the user's typing unseen
@@ -1347,7 +1354,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         inputBox.flushDraft()
         pointerMoveWatcher.stop()
         menuBarItem.remove()
-        if !askID.isEmpty { askNotifier.cancel(askID: askID) }
+        askNotifier.withdrawAll()
         for path in [typingPath, mirrorSuspendPath, quitRequestPath, pidPath, alivePath, hiddenPath, placeRequestPath] {
             try? FileManager.default.removeItem(atPath: path)
         }

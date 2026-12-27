@@ -631,6 +631,38 @@ enum PromptCardLayoutRule {
     }
 }
 
+// MARK: - Keys of the main menu
+
+/// Pure rules for the keys every Mac app has, while a surface of the HUD has the keyboard.
+///
+/// Why it exists: the HUD has several surfaces and no windows in the usual sense, so what Command-W closes, and when
+/// Command-H may hide everything, is the HUD's own decision. Read by {@link HUD.validateMenuItem}.
+enum ShellCommandRule {
+    /// A surface that Command-W can close.
+    enum Surface: Equatable { case about, settings, questionField, mirror }
+
+    /// The surface Command-W closes: the About window with the keyboard, then the settings card, which opens over the
+    /// others, then the one the user types in. Nil when none is there: the key beeps.
+    ///
+    /// @example
+    /// ```swift
+    /// ShellCommandRule.surfaceToClose(aboutHasKeyboard: false, settingsOpen: true, questionHasKeyboard: false, mirrorHasKeyboard: true)
+    /// // => .settings
+    /// ```
+    static func surfaceToClose(aboutHasKeyboard: Bool, settingsOpen: Bool, questionHasKeyboard: Bool, mirrorHasKeyboard: Bool) -> Surface? {
+        if aboutHasKeyboard { return .about }
+        if settingsOpen { return .settings }
+        if questionHasKeyboard { return .questionField }
+        return mirrorHasKeyboard ? .mirror : nil
+    }
+
+    /// Command-H hides a HUD in sight, and only when something the user can press brings it back: without its shortcut and
+    /// without the menu bar item, a hidden HUD would stay away until the end of the walkthrough.
+    static func canHide(hudHidden: Bool, hasToggleKey: Bool, hasMenuBarItem: Bool) -> Bool {
+        !hudHidden && (hasToggleKey || hasMenuBarItem)
+    }
+}
+
 // MARK: - System Notifications for Prompt Card
 
 /// Pure rules for sending a system notification when a prompt card waits out of sight or unanswered,
@@ -692,6 +724,37 @@ enum AskNotificationRule {
         canUseUserNotifications(bundleIdentifier: bundleIdentifier, bundlePathExtension: bundlePathExtension)
             ? .userNotifications
             : .osascriptFallback
+    }
+
+    /// What macOS says of the HUD's notifications.
+    enum Permission: Equatable {
+        case allowed
+        /// macOS has not asked the user yet
+        case notAsked
+        /// Refused in the question or in System Settings, or the question went away without an answer
+        case refused
+    }
+
+    /// How a notification goes out while the HUD runs in its app.
+    enum Delivery: Equatable {
+        /// By the HUD itself, with the buttons of the card
+        case withButtons
+        /// By `/usr/bin/osascript`, as without an app
+        case plain
+        /// The same, and macOS asks the user whether the HUD may show notifications
+        case plainAndAsk
+    }
+
+    /// Choose the delivery by the HUD's permission.
+    ///
+    /// macOS asks once, and a question that nobody answered before the HUD ended counts as a refusal from then on. So a
+    /// refusal never silences the HUD, whose agent waits for the answer: the setting `ask.notify` does.
+    static func delivery(permission: Permission) -> Delivery {
+        switch permission {
+        case .allowed: .withButtons
+        case .notAsked: .plainAndAsk
+        case .refused: .plain
+        }
     }
 
     /// Decide whether to send a notification for the currently open question.

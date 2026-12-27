@@ -2,6 +2,7 @@
 // - Menu bar NSStatusItem state presentation (U245 to U247)
 // - Stop shortcut move, summon-Mirror default, and macOS HIG shortcut conflict detection (U248 to U250)
 // - System notifications for out-of-sight / unanswered Prompt cards, safe backend selection, and verb defaults (U251 to U254)
+// - A notification with and without macOS's permission (U690), and the keys of the main menu (U691 and U692)
 // - The surfaces' dark palettes and the Mirror's tint, under Reduce transparency too (U256 and U257)
 // - Optional Liquid Glass gating and dark dimming scrim (U260 to U261)
 // - Parked Prompt card strip click and hand-button reveal state machine (U262 to U265)
@@ -151,6 +152,20 @@ func askNotificationRuleTests(_ report: TestReport) {
         expect.equal(bareWithId, .osascriptFallback, "non-.app executable uses safe fallback")
         expect.equal(appNoId, .osascriptFallback, ".app without bundle ID uses safe fallback")
         expect.equal(bundledApp, .userNotifications, "proper .app bundle with bundle ID uses UNUserNotificationCenter")
+    }
+
+    // Value: protects=a waiting card is always notified, also when the question of macOS went unanswered or was refused
+    //   fails_when=the rule gives a refused HUD no notification, or asks again after a refusal
+    //   no_claim=that the notifier follows the rule (W494), and what macOS shows
+    report.test("U690", "a waiting card is notified with its buttons once macOS allows it, and without them before that and after a refusal") { expect in
+        // Arrange & Act
+        let allowed = AskNotificationRule.delivery(permission: .allowed)
+        let notAsked = AskNotificationRule.delivery(permission: .notAsked)
+        let refused = AskNotificationRule.delivery(permission: .refused)
+        // Assert
+        expect.equal(allowed, .withButtons, "allowed")
+        expect.equal(notAsked, .plainAndAsk, "not asked yet")
+        expect.equal(refused, .plain, "refused or left unanswered")
     }
 
     report.test("U254", "prompt notification fires at most once per question after 2 s out of sight or 30 s unanswered") { expect in
@@ -1308,5 +1323,38 @@ func shortcutCaptureTests(_ report: TestReport) {
         expect.equal(allUp.chord, rightOption | rightCommand, "the shortcut after Right Option and Right Command were let go")
         expect.equal(afterKey.chord, nil, "a shortcut after Left Command served a key press")
         expect.equal(afterKey.capture, ModifierCapture(), "what the recorder holds once every modifier is up")
+    }
+}
+
+/// U691 and U692: Command-W and Command-H while a surface of the HUD has the keyboard.
+func shellCommandRuleTests(_ report: TestReport) {
+    // Value: protects=Command-W closes the surface the user looks at, as in any app
+    //   fails_when=it closes the Mirror under an open settings card, or something while no surface has the keyboard
+    report.test("U691", "Command-W closes the About window, then the settings card, then the surface the user types in") { expect in
+        // Arrange
+        func closes(about: Bool = false, settings: Bool = false, question: Bool = false, mirror: Bool = false) -> ShellCommandRule.Surface? {
+            ShellCommandRule.surfaceToClose(aboutHasKeyboard: about, settingsOpen: settings, questionHasKeyboard: question, mirrorHasKeyboard: mirror)
+        }
+        // Act & Assert
+        expect.equal(closes(about: true, settings: true), .about, "the About window has the keyboard")
+        expect.equal(closes(settings: true, mirror: true), .settings, "the settings card is open over the Mirror")
+        expect.equal(closes(question: true), .questionField, "the Question field has the keyboard")
+        expect.equal(closes(mirror: true), .mirror, "the Mirror has the keyboard")
+        expect.equal(closes(), nil, "nothing to close")
+    }
+
+    // Value: protects=a HUD hidden with Command-H can be brought back
+    //   fails_when=Command-H hides it while neither the shortcut nor the menu bar item is there, or shows a hidden one
+    report.test("U692", "Command-H hides the HUD only when its shortcut or the menu bar item can bring it back") { expect in
+        // Arrange & Act
+        let withShortcut = ShellCommandRule.canHide(hudHidden: false, hasToggleKey: true, hasMenuBarItem: false)
+        let withMenuBarItem = ShellCommandRule.canHide(hudHidden: false, hasToggleKey: false, hasMenuBarItem: true)
+        let withNeither = ShellCommandRule.canHide(hudHidden: false, hasToggleKey: false, hasMenuBarItem: false)
+        let alreadyHidden = ShellCommandRule.canHide(hudHidden: true, hasToggleKey: true, hasMenuBarItem: true)
+        // Assert
+        expect.equal(withShortcut, true, "the shortcut brings it back")
+        expect.equal(withMenuBarItem, true, "the menu bar item brings it back")
+        expect.equal(withNeither, false, "nothing brings it back")
+        expect.equal(alreadyHidden, false, "a hidden HUD stays hidden")
     }
 }

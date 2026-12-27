@@ -464,17 +464,22 @@ test("dw build takes away the HUDs that no launch used for 14 days, and never th
 // Value: protects=issue 260: dw act, a window brought forward and the release of modifiers find a program in the middle of a
 //   walkthrough after /reload-plugins brought a dw whose own HUD is not built
 //   fails_when=they find none until dw go, or take one that nobody runs
-//   seam=the function; a HUD that runs from another version's place, and from the one that all versions shared before
+//   seam=the function; a HUD that runs from another version's place, in its app too, and from the one that all versions
+//   shared before
 test("a command that builds nothing runs this version's HUD program when it is built, else the one of the HUD on screen", async () => {
   // Arrange
-  const found = async (row: 'own' | 'running' | 'before 260' | 'gone'): Promise<string | undefined> => {
+  type Row = 'own' | 'running' | 'running in its app' | 'before 260' | 'gone'
+  const found = async (row: Row): Promise<string | undefined> => {
     const scratch = makeScratch()
     const own = scratch.placeHud()
     const other = scratch.at('bin', row === 'before 260' ? '' : 'aaaaaaaaaaaa', 'StatusHUD')
     mkdirSync(path.dirname(other), { recursive: true })
     copyFileSync(own, other)
     if (row !== 'own') rmSync(path.dirname(own), { recursive: true })
-    const { pid } = spawnSync('/bin/bash', ['-c', `'${other}' "$0" > /dev/null 2>&1 &`, scratch.state])
+    const started = row === 'running in its app' ? `${other}.app/Contents/MacOS/StatusHUD` : other
+    mkdirSync(path.dirname(started), { recursive: true })
+    if (started !== other) copyFileSync(other, started)
+    const { pid } = spawnSync('/bin/bash', ['-c', `'${started}' "$0" > /dev/null 2>&1 &`, scratch.state])
     expect(pid).toBeGreaterThan(0)
     const hud = await eventually(() => scratch.read('hud.pid'))
     onTestFinished(() => void spawnSync('/bin/kill', ['-KILL', hud]))
@@ -488,9 +493,16 @@ test("a command that builds nothing runs this version's HUD program when it is b
     return program?.replace(own, 'own').replace(`${scratch.at('bin')}/`, '')
   }
   // Act
-  const programs = await Promise.all([found('own'), found('running'), found('before 260'), found('gone')])
-  // Assert
-  expect(programs).toEqual(['own', 'aaaaaaaaaaaa/StatusHUD', 'StatusHUD', undefined])
+  const rows: Row[] = ['own', 'running', 'running in its app', 'before 260', 'gone']
+  const programs = await Promise.all(rows.map(found))
+  // Assert: the program beside the app, which every windowless mode runs
+  expect(programs).toEqual([
+    'own',
+    'aaaaaaaaaaaa/StatusHUD',
+    'aaaaaaaaaaaa/StatusHUD',
+    'StatusHUD',
+    undefined,
+  ])
 })
 
 /** A walkthrough of another session runs, the Record `saved` is there, and this version's program is of other sources. */

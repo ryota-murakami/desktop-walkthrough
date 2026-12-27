@@ -108,6 +108,8 @@ export class Scratch {
     this.program('claude', 'exit 1')
     // Nor builds the real HUD, which would then show on the screen of whoever runs the tests: `placeHud` gives a stand-in
     this.program('swiftc', 'exit 1')
+    // The app around such a stand-in needs no signature, and every launch would wait for one
+    this.program('codesign', 'exit 0')
   }
 
   /** The path of a file of the state folder. */

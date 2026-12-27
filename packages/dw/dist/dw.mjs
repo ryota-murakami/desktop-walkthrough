@@ -3681,6 +3681,18 @@ var R = class R {
 function F(t) {
 	throw new I(t);
 }
+// src/pluginVersion.ts
+/**
+* The version of the plugin in a folder. Called by dw doctor, and by a launch for the About window of the HUD.
+*
+* @param folder - The plugin's folder.
+* @returns `version` of its .claude-plugin/plugin.json, or '?' when the file cannot be read or has none.
+* @example
+* pluginVersion('/plugins/desktop-walkthrough') // => '0.22.50'
+*/
+function pluginVersion(folder) {
+	return textOf(readObject(path.join(folder, ".claude-plugin/plugin.json"))?.["version"]) || "?";
+}
 // src/session/timing.ts
 var EVENTS = new Set("dw.start dw.hud dw.page dw.note dw.in dw.out hud.page hud.shown note.shown card.press mirror.sent side.sent side.look side.text prompt turn.start turn.end tool.start tool.end question.asked question.answered reply.first".split(" "));
 var DETAILS = /* @__PURE__ */ new Set([
@@ -3876,6 +3888,86 @@ function turnFiles(folder, tag) {
 		const [b, partB] = order(other);
 		return a < b ? -1 : a > b ? 1 : partA - partB;
 	});
+}
+// src/hud/app.ts
+/**
+* The program to start the HUD with: the one in StatusHUD.app beside the built program, made first when it is not there or
+* is of another program, Info.plist or icon.
+*
+* Why: macOS gives a notification with buttons, an icon and the details of the About window to an app alone. The app holds
+* a copy, so every caller of a windowless mode goes on with the built program. Called by a launch, under build.lock.
+*
+* @param program - The built program, `<state>/bin/<12 characters>/StatusHUD`.
+* @returns
+* - the program inside the app
+* - `program` itself for a folder of sources without an Info.plist, or when the app could not be made, which is said
+* @example
+* await hudAppProgram(dw, '/state/bin/0123456789ab/StatusHUD')
+* // => '/state/bin/0123456789ab/StatusHUD.app/Contents/MacOS/StatusHUD'
+*/
+async function hudAppProgram(dw, program) {
+	const sources = path.join(dw.paths.plugin, "hud");
+	const info = path.join(sources, "Info.plist");
+	if (!isFile(info)) return program;
+	const app = `${program}.app`;
+	const inApp = path.join(app, "Contents/MacOS/StatusHUD");
+	const part = `${program}.part.${process.pid}`;
+	const forget = dw.onExit(() => removeFolder(part));
+	try {
+		const contents = [
+			[program, "MacOS/StatusHUD"],
+			[info, "Info.plist"],
+			...resources(path.join(sources, "Resources"))
+		];
+		const digest = contentsDigest(contents);
+		if (isProgram(inApp) && firstLine$1(`${app}.sources`) === digest) return inApp;
+		removeFolder(part);
+		for (const [from, to] of contents) {
+			const file = path.join(part, "StatusHUD.app/Contents", to);
+			mkdirSync(path.dirname(file), { recursive: true });
+			copyFileSync(from, file);
+		}
+		const signed = await dw.run(dw.tools.CODESIGN_BIN, [
+			"--force",
+			"--sign",
+			"-",
+			path.join(part, "StatusHUD.app")
+		], {
+			stderr: "pipe",
+			stdout: "ignore"
+		});
+		if (signed.status !== 0) throw new Error(signed.stderr.trim() || `codesign ended with ${signed.status}`);
+		remove(`${app}.sources`);
+		removeFolder(app);
+		renameSync(path.join(part, "StatusHUD.app"), app);
+		writeFileSync(`${app}.sources`, `${digest}\n`);
+		return inApp;
+	} catch (error) {
+		dw.err(`dw: ${app} could not be made (${reasonOf$1(error)}): the HUD runs without its icon and buttons on notifications\n`);
+		return program;
+	} finally {
+		works(() => removeFolder(part));
+		forget();
+	}
+}
+/** Lets the next launch make the app of a program anew. Called when a HUD did not start in it. */
+function forgetHudApp(program) {
+	works(() => remove(`${program}.app.sources`));
+}
+var removeFolder = (folder) => rmSync(folder, {
+	recursive: true,
+	force: true
+});
+/** The files of hud/Resources and their places in the app: the icon, as `actool` made it from hud/AppIcon.icon. */
+function resources(folder) {
+	if (!isFolder(folder)) return [];
+	return readdirSync(folder).filter((name) => !name.startsWith(".")).toSorted().map((name) => [path.join(folder, name), `Resources/${name}`]);
+}
+/** The digest of everything that goes into the app, by the bytes: two plugins with one HUD can have two icons. */
+function contentsDigest(contents) {
+	const digest = createHash("md5");
+	for (const [from, to] of contents) digest.update(`${to}\n`).update(readFileSync(from));
+	return digest.digest("hex");
 }
 // src/hud/assets.ts
 /**
@@ -4277,31 +4369,52 @@ async function launchHud(dw, why) {
 		const digest = firstLine$1(`${program.file}.sources`);
 		works(() => copyFileSync(path.join(plugin, "packages/mirror/dist/index.html"), state("mirror/index.html")));
 		works(() => remove(state("hud.alive"), state("place.json")));
-		let hud;
-		try {
-			hud = startHud(dw, program.file);
-		} catch (error) {
-			dw.err(`dw: the HUD could not be started: ${String(error)}\n`);
-			return { kind: "ended" };
+		const inApp = await hudAppProgram(dw, program.file);
+		let start = await startAndWait(dw, inApp, program.digest);
+		if (inApp !== program.file && start.kind !== "up") {
+			forgetHudApp(program.file);
+			if (start.kind === "ended" && start.hasFailed) {
+				start = await startAndWait(dw, program.file, program.digest);
+				if (start.kind === "up") dw.err("dw: the HUD did not start in StatusHUD.app: it runs without its icon and buttons on notifications\n");
+			}
 		}
-		if (!await hasHeartbeat(dw, hud)) {
-			if (hud.pid === void 0 || hud.exitCode !== null || hud.signalCode !== null) return { kind: "ended" };
-			hud.kill("SIGKILL");
-			return {
-				kind: "silent",
-				pid: hud.pid
-			};
-		}
-		nameHudSources(dw, hud.pid, digest);
+		if (start.kind !== "up") return start;
+		nameHudSources(dw, start.pid, digest);
 		timingMark(dw, "dw.hud");
 		return { kind: "up" };
 	} finally {
 		lock.release();
 	}
 }
+/** Starts a program of the HUD and waits for its first heartbeat, or for its end. */
+async function startAndWait(dw, program, digest) {
+	let hud;
+	try {
+		hud = startHud(dw, program, digest);
+	} catch (error) {
+		dw.err(`dw: the HUD could not be started: ${String(error)}\n`);
+		return {
+			kind: "ended",
+			hasFailed: true
+		};
+	}
+	if (await hasHeartbeat(dw, hud)) return {
+		kind: "up",
+		pid: hud.pid
+	};
+	if (hud.pid === void 0 || hud.exitCode !== null || hud.signalCode !== null) return {
+		kind: "ended",
+		hasFailed: hud.exitCode !== 0
+	};
+	hud.kill("SIGKILL");
+	return {
+		kind: "silent",
+		pid: hud.pid
+	};
+}
 /** Starts the program apart from this call: a process group of its own, which an end of a prepared step never reaches. */
-function startHud(dw, program) {
-	const { home } = dw.paths;
+function startHud(dw, program, digest) {
+	const { home, plugin } = dw.paths;
 	const log = openSync(path.join(home, "hud.log"), "w");
 	const hud = spawn(program, [home], {
 		detached: true,
@@ -4314,6 +4427,7 @@ function startHud(dw, program) {
 			...dw.env,
 			AGENT_DESKTOP_BIN: dw.tools.AGENT_DESKTOP_BIN,
 			DW_CLAUDE_WINDOW: readBody(path.join(home, "chat_window")),
+			DW_HUD_VERSION: `${pluginVersion(plugin)} ${digest.slice(0, 12)}`,
 			DW_OWNER_PID: readBody(path.join(home, "owner.pid"))
 		}
 	});
@@ -11620,7 +11734,7 @@ var LIST_MS = 5e3;
 */
 async function installLine(dw) {
 	const { plugin } = dw.paths;
-	const here = `desktop-walkthrough ${versionOf(plugin)} (${plugin})`;
+	const here = `desktop-walkthrough ${pluginVersion(plugin)} (${plugin})`;
 	const { status, stdout, ended } = await dw.run(dw.tools.CLAUDE_BIN, [
 		"plugin",
 		"list",
@@ -11633,10 +11747,7 @@ async function installLine(dw) {
 	const installed = installedFolder(stdout);
 	if (installed === "") return `• ${here}: Claude Code has no enabled ${INSTALLED_AS} (README.md, Install)`;
 	if (isSamePlace(installed, plugin)) return `✓ ${here}`;
-	return `• ${here}: a new session loads ${versionOf(installed)} (${installed})`;
-}
-function versionOf(folder) {
-	return textOf(readObject(path.join(folder, ".claude-plugin/plugin.json"))?.["version"]) || "?";
+	return `• ${here}: a new session loads ${pluginVersion(installed)} (${installed})`;
 }
 /** The folder of the enabled plugin, '' for none. A marketplace added from a folder is read in place, whatever its copy holds. */
 function installedFolder(list) {

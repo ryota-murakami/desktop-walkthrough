@@ -1,8 +1,7 @@
-import path from 'node:path'
-
 import type { Dw } from '../dw.ts'
 import { isSamePlace } from '../os/files.ts'
-import { fieldsOf, readObject, textOf } from '../os/json.ts'
+import { fieldsOf, textOf } from '../os/json.ts'
+import { pluginVersion } from '../pluginVersion.ts'
 
 /** The plugin as Claude Code names it: `<plugin>@<marketplace>`. */
 const INSTALLED_AS = 'desktop-walkthrough@desktop-walkthrough'
@@ -18,7 +17,7 @@ const LIST_MS = 5000
  */
 export async function installLine(dw: Dw): Promise<string> {
   const { plugin } = dw.paths
-  const here = `desktop-walkthrough ${versionOf(plugin)} (${plugin})`
+  const here = `desktop-walkthrough ${pluginVersion(plugin)} (${plugin})`
   const { status, stdout, ended } = await dw.run(dw.tools.CLAUDE_BIN, ['plugin', 'list', '--json'], {
     stderr: 'ignore',
     limitMs: LIST_MS,
@@ -30,11 +29,7 @@ export async function installLine(dw: Dw): Promise<string> {
   const installed = installedFolder(stdout)
   if (installed === '') return `• ${here}: Claude Code has no enabled ${INSTALLED_AS} (README.md, Install)`
   if (isSamePlace(installed, plugin)) return `✓ ${here}`
-  return `• ${here}: a new session loads ${versionOf(installed)} (${installed})`
-}
-
-function versionOf(folder: string): string {
-  return textOf(readObject(path.join(folder, '.claude-plugin/plugin.json'))?.['version']) || '?'
+  return `• ${here}: a new session loads ${pluginVersion(installed)} (${installed})`
 }
 
 /** The folder of the enabled plugin, '' for none. A marketplace added from a folder is read in place, whatever its copy holds. */
