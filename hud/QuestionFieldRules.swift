@@ -27,6 +27,26 @@ struct SideAnswer: Decodable, Equatable {
     let state: State
     var looking: String?
     var status: Int?
+    /// The picture of a window that the copy saw, for a place in it (`@x…,…`).
+    var picture: AnnotationShot?
+}
+
+/// The picture that `@x…,…` counts in: its size in pixels, and where it was taken in points.
+struct AnnotationShot: Decodable, Equatable {
+    let width: Double
+    let height: Double
+    let frame: [Double]
+    /// The number of its window.
+    var window: Int?
+    /// Its file, and where the same window lies as it was taken later: a terminal goes on while the copy writes.
+    var file: String?
+    var now: String?
+
+    /// A pixel of the picture on the display; nil for one outside it.
+    func point(_ pixel: CGPoint) -> CGPoint? {
+        guard frame.count == 4, width > 0, height > 0, pixel.x <= width, pixel.y <= height else { return nil }
+        return CGPoint(x: frame[0] + pixel.x * frame[2] / width, y: frame[1] + pixel.y * frame[3] / height)
+    }
 }
 
 enum QuestionFieldRule {
@@ -34,6 +54,8 @@ enum QuestionFieldRule {
     /// From the pointer to the field's corner.
     static let gap: CGFloat = 12
     static let placeholder = "質問（⏎ で送信・esc で閉じる）"
+    /// Behind words whose place was on the screen when the user asked.
+    static let notOnScreen = "（今は画面にありません）"
     static let waitsForAct = "操作が終わるのを待っています"
 
     /// What a key does.

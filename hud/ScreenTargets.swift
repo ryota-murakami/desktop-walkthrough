@@ -29,7 +29,9 @@ struct ScreenTarget {
 }
 
 /// How a target can be missing.
-enum ScreenTargetMiss: String, Error { case notFound, outOfView }
+///
+/// `gone`: it was on the list that the answer was written from, and is not on the screen any more.
+enum ScreenTargetMiss: String, Error { case notFound, outOfView, gone }
 
 enum ScreenTargets {
     /// The most elements a search by name reads, and the most time it takes.
@@ -92,7 +94,7 @@ enum ScreenTargets {
     }
 
     /// The accessibility element of a window: the one of its app that lies exactly there.
-    private static func element(of window: Window) -> AXUIElement? {
+    static func element(of window: Window) -> AXUIElement? {
         let app = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(app, 1)
         guard let all = axValue(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
@@ -183,17 +185,41 @@ enum ScreenTargets {
     /// second, though it answers that it does not know it.
     ///
     /// @returns Whether it is worth a wait: false for every other app, and for one that was asked before.
-    private static func wake(_ pid: pid_t) -> Bool {
-        guard !woken.contains(pid), let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
-        woken.insert(pid)
-        let frameworks = bundle.appendingPathComponent("Contents/Frameworks")
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
-        // Every app built on Chromium carries this helper, whatever its framework is called
-        guard names.contains(where: { exists("\(frameworks.path)/\($0)/Helpers/chrome_crashpad_handler") }) else { return false }
+    @discardableResult
+    static func wake(_ pid: pid_t) -> Bool {
+        guard isChromium(pid), askedLock.withLock({ woken.insert(pid).inserted }) else { return false }
+        ask(pid)
+        return true
+    }
+
+    /// When each app was asked last. Only touched under its lock: the stage and the snapshot ask on queues of their own.
+    private static var asked: [pid_t: TimeInterval] = [:]
+    private static var chromium: [pid_t: Bool] = [:]
+    private static let askedLock = NSLock()
+
+    /// Ask such an app, also again: one that was still starting when it was asked forgets it. Not more often than every five
+    /// seconds: Chrome begins two seconds after it was asked last, and an ask in between starts them over.
+    static func ask(_ pid: pid_t) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard askedLock.withLock({
+            guard now - (asked[pid] ?? -10) > 5 else { return false }
+            asked[pid] = now
+            return true
+        }) else { return }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-        return true
+    }
+
+    /// Whether an app draws with Chromium. Every one of them carries this helper, whatever its framework is called.
+    static func isChromium(_ pid: pid_t) -> Bool {
+        if let known = askedLock.withLock({ chromium[pid] }) { return known }
+        guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return false }
+        let frameworks = bundle.appendingPathComponent("Contents/Frameworks")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: frameworks.path)) ?? []
+        let isOne = names.contains { exists("\(frameworks.path)/\($0)/Helpers/chrome_crashpad_handler") }
+        askedLock.withLock { chromium[pid] = isOne }
+        return isOne
     }
 
     struct Missing: Error { let miss: ScreenTargetMiss, near: [String] }
@@ -291,8 +317,16 @@ enum ScreenTargets {
         return nil
     }
 
-    private static func page(around element: AXUIElement) -> CGRect? {
+    static func page(around element: AXUIElement) -> CGRect? {
         scroller(of: element).flatMap { $0.isPage ? $0.view : nil }
+    }
+
+    /// Where a thing that is out of view would come from: a small place at that edge of what scrolls around it.
+    static func edge(of target: ScreenTarget) -> CGRect? {
+        guard let element = target.element, let frame = look(element)?.frame ?? Optional(target.frame),
+              let view = scroller(of: element)?.view ?? windows().first(where: { $0.number == target.window })?.frame else { return nil }
+        let x = min(max(frame.midX, view.minX + 16), view.maxX - 16), isBelow = frame.midY >= view.midY
+        return CGRect(x: x - 12, y: isBelow ? view.maxY - 24 : view.minY, width: 24, height: 24)
     }
 
     // MARK: scrolling
@@ -365,6 +399,9 @@ enum ScreenTargets {
         case (let before?, let after?):
             // In one line with it, or between two lines. Farther apart nobody knows where between them
             if abs(before.midY - after.midY) < 12 { return (at(before.midY), true) }
+            // Right of its label, or a box left of it: in the label's line. What stands under a text begins further left
+            if cut.minX >= before.maxX { return (at(before.midY), true) }
+            if cut.maxX <= after.minX { return (at(after.midY), true) }
             return (at((before.maxY + after.minY) / 2), after.minY - before.maxY < 90)
         case (let near?, nil), (nil, let near?): return (at(near.midY), false)
         case (nil, nil): return nil

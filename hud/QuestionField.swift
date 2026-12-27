@@ -81,6 +81,8 @@ final class QuestionField: NSObject, InputTextOwner, NSTextViewDelegate {
     var onSend: (String, CGPoint) -> Bool = { _, _ in false }
     /// Esc, or the shortcut again.
     var onClose: () -> Void = {}
+    /// It closed, whatever became of the text.
+    var onEnd: () -> Void = {}
     /// Called before the field takes the keyboard, and after it gave it back.
     var onKeyboard: (Bool) -> Void = { _ in }
     /// The acting check takes no keyboard from the desktop it runs on.
@@ -195,6 +197,7 @@ final class QuestionField: NSObject, InputTextOwner, NSTextViewDelegate {
             app.activate()
         }
         appBefore = nil
+        onEnd()
         try? FileManager.default.removeItem(atPath: sideTypingPath)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             guard let self, !self.isOpen else { return }
