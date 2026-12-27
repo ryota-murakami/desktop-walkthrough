@@ -135,8 +135,8 @@ extension HUD {
         // answer would show: each also a question that was let go. All before the microphone closes, which lets go what was said
         let isStopped = isStopOn(), hasGone = (isStopped && !listening.wasStopped) || (hudHidden && !listening.wasHidden)
         (listening.wasStopped, listening.wasHidden) = (isStopped, hudHidden)
-        // What was said right before another app records may have been meant for that one
-        let isForAnother = listening.state == .listening && (state == .mutedByRecording || isUnknown)
+        // What was said right before another app records may have been meant for that one. With the keys held it was meant for the HUD
+        let isForAnother = listening.state == .listening && !listening.wasHeld && (state == .mutedByRecording || isUnknown)
         if hasGone { dropSpoken(alsoLetGo: true) } else if (mode == .off && listening.state != .off) || isForAnother { dropSpoken() }
         // The last word is often still in the air as the keys are let go
         let letGo = listening.state == .listening && listening.wasHeld && !listening.isHeld && !isStopped

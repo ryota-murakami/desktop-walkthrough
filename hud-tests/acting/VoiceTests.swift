@@ -1,4 +1,4 @@
-// Listening (W400 to W409, W473 to W476, W481, W482 and W487, issue 323): the real HUD with sound made by hand in place of the microphone, and an ear that
+// Listening (W400 to W409, W473 to W476, W481, W482, W487 and W489, issue 323): the real HUD with sound made by hand in place of the microphone, and an ear that
 // writes down what the case tells it. A real voice, a real microphone and Apple's transcriber are not in it.
 import AppKit
 import AVFoundation
@@ -190,6 +190,28 @@ extension ActingCheck {
                 stopListening()
                 clock.now += 2
             }
+        }
+
+        // Value: protects=issue 323: with the keys held a question is asked during a call too; fails_when=letting the keys go counts as the
+        //   other recording beginning, and the question that was just spoken is taken back; seam=the other recording as a value
+        report.test("W489", "what is said with the keys held while another app records is asked as they are let go") { expect in
+            let sound = HandSound()
+            let steps = listen(sound, [HandEar("これは何。"), HandEar("これは何。"), HandEar(nil), HandEar(nil)])
+            defer { stopListening(); clock.now += 2 }
+            hud.listening.isRecordingElsewhere = { true }
+            hud.updateListening()
+            expect.equal([sound.isOpen, hud.listening.state == .mutedByRecording], [false, true], "another app records")
+            hud.holdToSpeak(true)
+            expect.equal(reach { sound.isOpen }, true, "the keys open it all the same")
+            spin(0.05)
+            sound.play(ms: 400, level: -62)
+            sound.play(ms: 600, level: -25)
+            // Act
+            hud.holdToSpeak(false)
+            // Assert
+            expect.equal(reach { steps().count == 2 }, true, "asked (\(steps()))")
+            expect.equal(steps(), [.ask(id: 1, text: "これは何。"), .commit(id: 1)], "and let go")
+            expect.equal(sound.isOpen, false, "closed again")
         }
 
         // Value: protects=issue 323: a transcriber that never answers loses no words: a new one hears the kept sound again;

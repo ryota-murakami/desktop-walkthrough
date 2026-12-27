@@ -213,6 +213,8 @@ enum ScreenElements {
                 queue += children.map { Way(element: $0, shown: shown, scrolls: scrolls, above: name, group: group, isInField: isInField) }
             }
         }
+        // Another tab may have come while it was read: a list of two of them says nothing true of either
+        guard stamp.isSame(as: Self.stamp(root, window)) else { return nil }
         let kept = ScreenElementsRule.kept(elements, pointer: pointer)
         let menus = menus(pid)
         return ElementList(window: window, app: bundle, stamp: stamp, elements: kept.indices.map { elements[$0] }, behind: kept.indices.map { behind[$0] },
