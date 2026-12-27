@@ -4,8 +4,8 @@ import type { Scratch } from './scratch.ts'
 
 /** A command that runs in the test's own process. */
 export interface RunningHere {
-  /** It has begun to wait for something: another `dw`, a lock, the user. */
-  waits: Promise<void>
+  /** Resolves with true as it begins to wait (for another `dw`, a lock, the user), with false when it ended without a wait. */
+  waits: Promise<boolean>
   done: Promise<{ status: number; said: string }>
 }
 
@@ -23,10 +23,10 @@ export interface RunningHere {
  * await naming.waits
  */
 export function runs(scratch: Scratch, command: (dw: Dw) => Promise<number>): RunningHere {
-  let hears = (): void => {}
-  const waits = new Promise<void>((resolve) => (hears = resolve))
+  let hears = (_didWait: boolean): void => {}
+  const waits = new Promise<boolean>((resolve) => (hears = resolve))
   const sleep = (ms: number): Promise<void> => {
-    hears()
+    hears(true)
     return new Promise((resolve) => setTimeout(resolve, ms))
   }
   const done = command(scratch.call({ sleep }).dw).then(
@@ -35,6 +35,11 @@ export function runs(scratch: Scratch, command: (dw: Dw) => Promise<number>): Ru
       if (error instanceof Exit) return { status: error.status, said: error.message }
       throw error
     },
+  )
+  // Also after a wait, where it changes nothing. How it failed is told by `done`
+  void done.then(
+    () => hears(false),
+    () => hears(false),
   )
   return { waits, done }
 }

@@ -119,7 +119,7 @@ test('a dw record that renames the running Record into the name a start switches
   const starting = scratch.start(['start', '--name', 'renamed'])
   await eventually(() => scratch.hudStarts().length === 1)
   const naming = runs(scratch, (dw) => dwRecord(dw, ['renamed']))
-  const waited = await Promise.race([naming.waits.then(() => true), naming.done.then(() => false)])
+  const waited = await naming.waits
   scratch.write('hud-may-come', '')
   const [started, named] = await Promise.all([starting.done, naming.done])
   const after = [recording(scratch), namesIn(path.join(running, 'pages'))]

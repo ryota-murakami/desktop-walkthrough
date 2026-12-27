@@ -10,6 +10,7 @@ import { eventually } from '../testing/scratch.ts'
 import { ad } from '../windows/ad.ts'
 import { press } from '../windows/press.ts'
 import { actions, demonstration, list, user } from '../windows/standIns.ts'
+import { checkDemonstration } from './demonstration.ts'
 
 const EDITOR = { id: 'w-42', app_name: 'Code', visible: true, bounds: { height: 800 } }
 const FOCUSED = list({ ...EDITOR, is_focused: true })
@@ -40,7 +41,11 @@ test('a command waits while the user writes a question, inside a demonstration t
   inFront(scratch)
   const close = await fieldOpens(scratch)
   // Act
-  const pressing = runs(scratch, (dw) => press(dw, ['cmd+k', '--in', 'Code']))
+  const pressing = runs(scratch, async (dw) => {
+    // As the dispatcher does before it: the command knows that it is in a demonstration
+    await checkDemonstration(dw, 'acts')
+    return press(dw, ['cmd+k', '--in', 'Code'])
+  })
   await pressing.waits
   await rest(300)
   const during = actions(scratch)

@@ -144,8 +144,8 @@ test('dw annotate names every line that cannot be shown, and shows nothing', asy
 })
 
 // Value: protects=the agent can correct a wrong name at once, and does not change a right one because its app has just started
-//   (issue 342); fails_when=a target that was not shown is not said, the reason or the names like it are lost, or a page that
-//   says nothing yet reads as "not found"
+//   (issue 342); fails_when=a target that was not shown is not said, the reason or the names like it are lost, or the HUD's
+//   `asleep` reads as "not found"; no_claim=when the HUD says `asleep` (U686 to U689, the VM)
 test('dw annotate ends with 1 and names each target that was not shown, with names like it', async () => {
   // Arrange
   const missing = [
