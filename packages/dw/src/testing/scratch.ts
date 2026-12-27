@@ -24,6 +24,7 @@ import { inject, onTestFinished } from 'vitest'
 
 import { createDw, type Dw } from '../dw.ts'
 import { hudProgram } from '../hud/program.ts'
+import { errorCode } from '../os/files.ts'
 import { signalAll } from '../os/process.ts'
 import { statusOf } from '../os/run.ts'
 import { StandInHud } from './hud.ts'
@@ -133,7 +134,13 @@ export class Scratch {
   /** The text of a file of the state folder; undefined when it is not there. */
   read(name: string): string | undefined {
     const file = this.at(name)
-    return existsSync(file) ? readFileSync(file, 'utf8') : undefined
+    try {
+      return readFileSync(file, 'utf8')
+    } catch (error) {
+      // Not looked for first: a dw beside the test can take the file away, or write it anew, at any moment
+      if (errorCode(error) === 'ENOENT' || !existsSync(file)) return undefined
+      throw error
+    }
   }
 
   /** Dates a file: SECONDS ago. */
