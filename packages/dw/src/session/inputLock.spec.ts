@@ -78,44 +78,33 @@ echo '{"ok":true}'`,
   expect(stderr).toContain('Code is not focused')
 })
 
-// Value: protects=a key that names no app goes where it was meant to; fails_when=the user clicks into another app with the field
-//   open, and `dw ad press return` sends the message they were writing there; seam=agent-desktop's list of windows
+// Value: protects=a key goes where it was meant to; fails_when=the user clicks into another app, window or field with the field open,
+//   and `dw ad press return` sends the message they were writing there; seam=agent-desktop's stand-in
+//   no_claim=that agent-desktop refuses a window that has lost the focus
 test.each([
-  { goes: 'another window', args: ['ad', 'press', 'return'], status: 75, sent: [] },
-  { goes: 'the same window', args: ['ad', 'press', 'return'], status: 0, sent: ['press return'] },
+  { args: ['ad', 'press', 'return'], status: 75, sent: [] },
+  // The key goes to whichever window of the app has the focus
+  { args: ['ad', 'press', 'return', '--app', 'Code'], status: 75, sent: [] },
   {
-    goes: 'another window',
-    args: ['ad', 'press', 'return', '--app', 'Code'],
+    args: ['ad', 'press', 'return', '--window-id', 'w-42'],
     status: 0,
-    sent: ['press return --app Code'],
+    sent: ['press return --window-id w-42'],
   },
-  { goes: 'another window', args: ['ad', 'click', '@s8f3k2p9:e5'], status: 0, sent: ['click @s8f3k2p9:e5'] },
-])('dw $args.1 $args.2 after a question, with the focus in $goes, ends with $status', async (each) => {
+  { args: ['ad', 'click', '@s8f3k2p9:e5'], status: 0, sent: ['click @s8f3k2p9:e5'] },
+])('dw $args.1 $args.2 $args.3 ends with $status after a question', async (each) => {
   // Arrange
   const { scratch } = demonstration()
-  scratch.program(
-    'agent-desktop',
-    `if [ "$1" = list-windows ]; then
-  if [ -e "$DW_HOME/elsewhere" ]; then echo '${list({ ...EDITOR, is_focused: false }, { id: 'w-7', app_name: 'Chat', visible: true, is_focused: true, bounds: { height: 600 } })}'; else echo '${FOCUSED}'; fi
-  touch "$DW_HOME/looked"
-  exit 0
-fi
-echo '{"ok":true}'`,
-  )
+  inFront(scratch)
   const close = await fieldOpens(scratch)
   // Act
   const pressing = scratch.start(each.args)
-  // It has seen where the focus was, unless the command names its target and need not look
-  if (each.status === 75 || each.goes === 'the same window')
-    await eventually(() => scratch.read('looked') !== undefined)
-  await rest(200)
-  if (each.goes === 'another window') scratch.write('elsewhere', '')
+  await rest(400)
   close()
   const { status, stderr } = await pressing.done
   // Assert
   expect([status, actions(scratch)]).toEqual([each.status, each.sent])
   if (each.status === 75) {
-    expect(stderr).toContain('another window may have the focus now')
+    expect(stderr).toContain('the focus may be somewhere else now')
     // The key display shows what was sent, and nothing was
     expect(scratch.read('keycast')).toBeUndefined()
   }
@@ -138,6 +127,66 @@ test('dw ad press waits for the act of another dw and is sent after it', async (
   expect(during).toEqual([])
   expect([status, stderr]).toEqual([0, ''])
   expect(actions(scratch)).toEqual(['press return'])
+})
+
+// Value: protects=the usual way of a question: the Bridge holds the command back before dw begins, and the question is over by then
+//   fails_when=dw sees no question and sends the key to the window that the user went to; seam=the mark as the Bridge leaves it
+//   no_claim=that the Bridge writes it (hooks/register.test.ts)
+test('a key without a target is not sent after the Bridge held it back for a question', async () => {
+  const { scratch } = demonstration()
+  inFront(scratch)
+  scratch.write('bridge/held-for-question', '')
+  const untargeted = await scratch.start(['ad', 'press', 'return']).done
+  const targeted = await scratch.start(['ad', 'press', 'return', '--window-id', 'w-42']).done
+  expect([untargeted.status, targeted.status]).toEqual([75, 0])
+  expect(untargeted.stderr).toContain('the focus may be somewhere else now')
+  expect(actions(scratch)).toEqual(['press return --window-id w-42'])
+})
+
+// Value: protects=Stop counts until the key goes out; fails_when=it is pressed while dw looks once more at the focus after its wait, and
+//   the key is sent all the same; seam=the lock taken by the test, and agent-desktop's list of windows
+test('a key is not sent when the user presses Stop during the last look at the focus', async () => {
+  // Arrange: another dw acts, and Stop comes with the first look after that
+  const { scratch } = demonstration()
+  scratch.program(
+    'agent-desktop',
+    `if [ "$1" = list-windows ]; then
+  touch "$DW_HOME/looked"
+  if [ -e "$DW_HOME/free" ]; then echo on > "$DW_HOME/bridge/stop"; fi
+  echo '${FOCUSED}'
+  exit 0
+fi
+echo '{"ok":true}'`,
+  )
+  const act = await holdLock(scratch.call().dw, scratch.at('bridge/input.lock'), { wait: 5 })
+  // Act
+  const pressing = scratch.start(['press', 'cmd+k', '--in', 'Code'])
+  await eventually(() => scratch.read('looked') !== undefined)
+  await rest(300)
+  scratch.write('free', '')
+  act?.release()
+  const { status } = await pressing.done
+  // Assert
+  expect([status, actions(scratch)]).toEqual([130, []])
+})
+
+// Value: protects=the key display shows what was sent; fails_when=a key is shown before the wait in which a question begins, and then
+//   it is not sent; seam=the lock, taken by the test
+test('a key is not shown when a question begins while it waits', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  inFront(scratch)
+  const act = await holdLock(scratch.call().dw, scratch.at('bridge/input.lock'), { wait: 5 })
+  // Act
+  const pressing = scratch.start(['ad', 'press', 'return'])
+  await rest(600)
+  scratch.write('side-typing', '')
+  act?.release()
+  await rest(200)
+  rmSync(scratch.at('side-typing'))
+  const { status } = await pressing.done
+  // Assert
+  expect([status, actions(scratch), scratch.read('keycast')]).toEqual([75, [], undefined])
 })
 
 // Value: protects=a message sent while a question is written is read before the agent acts; fails_when=the command takes the

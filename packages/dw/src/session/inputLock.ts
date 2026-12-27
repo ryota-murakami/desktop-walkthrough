@@ -19,6 +19,14 @@ export function userAsks(dw: Dw): boolean {
 }
 
 /**
+ * Whether the Bridge held this command back while the user wrote a question, before `dw` began (`tool.call` in
+ * hooks/register.ts). The question is over by now: nothing else tells of it. The mark is there as long as that call runs.
+ */
+export function wasHeldForQuestion(dw: Dw): boolean {
+  return isFile(path.join(dw.paths.bridge, 'held-for-question')) && hudAlive(dw)
+}
+
+/**
  * Waits while the user writes a Side question (issue 320). It ends no demonstration: the HUD keeps that alive meanwhile.
  *
  * Called by `gate` before a command, and by `withInput` before each act.
@@ -81,7 +89,11 @@ export async function withInput<Result>(
       // The field shows before it asks for the lock
       if (userAsks(dw)) continue
       yieldToUser(dw)
-      if (hasWaited) await look(hasAsked)
+      if (hasWaited) {
+        await look(hasAsked)
+        // The look takes its time, and Stop or a message may have come meanwhile
+        yieldToUser(dw)
+      }
       dw.call.hasInput = true
       return await act()
     } finally {

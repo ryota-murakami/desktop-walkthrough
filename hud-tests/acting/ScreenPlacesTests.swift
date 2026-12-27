@@ -1,4 +1,4 @@
-// Places on the screen as targets of a Side answer (W452 to W463 and W466, issue 321): the real field, stage and snapshot of the HUD, a
+// Places on the screen as targets of a Side answer (W452 to W463, W466 and W467, issue 321): the real field, stage and snapshot of the HUD, a
 // clock of the check, and a window that the check makes up. Real windows are read in the VM (scripts/hud-acting-check --phase places).
 import AppKit
 @testable import StatusHUD
@@ -67,7 +67,7 @@ extension ActingCheck {
         stage.world.at = { _, _ in nil }
         let area = stage.area(), edge = CGRect(x: area.maxX - 300, y: area.maxY - 60, width: 24, height: 24)
         stage.world.edge = { _ in edge }
-        stage.world.scroll = { target, _ in lock.withLock { scrolls.append(target.name); looks[target.name] = .at(button); return button } }
+        stage.world.scroll = { target, _, _ in lock.withLock { scrolls.append(target.name); looks[target.name] = .at(button); return button } }
         stage.world.list = { _ in { ref in
             switch ref {
             case "e1": .element(target("in view"))
@@ -258,6 +258,32 @@ extension ActingCheck {
             expect.equal(lock.withLock { scrolls }, [], "scrolled")
             expect.equal(words, [], "the words")
             stage.world.look = look
+            empty()
+        }
+
+        // Value: protects=a page stands still from the moment of Stop; fails_when=a scroll of 14 steps asks once before the first one, and
+        //   goes on to its end; seam=a scroll of the check's own; no_claim=that the real one asks before each step (by reading)
+        report.test("W467", "a scroll that is under way hears of Stop") { expect in
+            lock.withLock { looks["below"] = .outOfView }
+            let scroll = stage.world.scroll, hangs = DispatchSemaphore(value: 0)
+            var heard: [Bool] = []
+            stage.world.scroll = { _, mayGoOn, _ in
+                let first = mayGoOn()
+                lock.withLock { heard.append(first) }
+                hangs.wait()
+                let second = mayGoOn()
+                lock.withLock { heard.append(second) }
+                return nil
+            }
+            let line = ask("どこで保存する？")
+            bridgeWrites(line["id"] as? String ?? "", rev: 1, "done", "@e2\nここで保存します")
+            reach(within: 4) { pass(0.05); return lock.withLock { heard.count } == 1 }
+            stage.clear(also: true)
+            hangs.signal()
+            reach(within: 4) { pass(0.05); return lock.withLock { heard.count } == 2 }
+            expect.equal(lock.withLock { heard }, [true, false], "whether it may go on, before Stop and after it")
+            expect.equal(words, [], "the words")
+            stage.world.scroll = scroll
             empty()
         }
 

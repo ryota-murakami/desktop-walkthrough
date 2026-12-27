@@ -6,10 +6,9 @@ import { keycast, markAction } from '../narration/status.ts'
 import { isFile } from '../os/files.ts'
 import { endDemonstration, type DemonstrationNeed } from '../session/demonstration.ts'
 import { gate, yieldToUser } from '../session/gate.ts'
-import { userAsks, withInput } from '../session/inputLock.ts'
+import { userAsks, wasHeldForQuestion, withInput } from '../session/inputLock.ts'
 import type { RunResult } from '../os/run.ts'
 import { desktop } from './desktop.ts'
-import { listWindows } from './list.ts'
 
 /** Commands of agent-desktop that read in the background: they need no demonstration without `--headed` and modifiers. */
 const READS = new Set([
@@ -32,14 +31,13 @@ const READS = new Set([
 const isHeaded = (word: string): boolean => word === '--headed' || word.startsWith('--headed=')
 const namesModifiers = (word: string): boolean => word === '--modifiers' || word.startsWith('--modifiers=')
 
-/** Whether an action says itself where it goes: an app, a window, or an element of a snapshot. */
+/**
+ * Whether an action says itself where it goes: a window, or an element of a snapshot. An app alone does not say it: its key goes to
+ * whichever window of the app has the focus.
+ */
 const namesTarget = (args: readonly string[]): boolean =>
   args[commandAt(args)] !== 'batch' &&
-  args.some((word) => /^(?:--app|--window-id)(?:=|$)|^@(?:[a-z0-9]+:)?e\d+$/.test(word))
-
-/** The window that has the focus. */
-const focusedId = async (dw: Dw): Promise<string | undefined> =>
-  (await listWindows(dw))?.find(({ focused }) => focused)?.id
+  args.some((word) => /^--window-id(?:=|$)|^@(?:[a-z0-9]+:)?e\d+$/.test(word))
 
 /**
  * `dw ad <agent-desktop args>`: agent-desktop in the session of the walkthrough, after the gate. Gives its status.
@@ -49,27 +47,27 @@ const focusedId = async (dw: Dw): Promise<string | undefined> =>
 export async function ad(dw: Dw, args: string[]): Promise<number> {
   // A batch is one act of agent-desktop's: the field opens after its last step
   const isAct = args[commandAt(args)] !== 'wait' && !onlyReads(args)
-  const wasAsking = userAsks(dw)
-  const before = isAct && wasAsking ? await focusedId(dw) : undefined
-  /** After a question the user may be in another app: a key that names none would land there. */
-  const hasSameFocus = async (hasAsked: boolean): Promise<void> => {
-    if (!hasAsked || namesTarget(args) || (before !== undefined && (await focusedId(dw)) === before)) return
+  const wasAsking = userAsks(dw) || wasHeldForQuestion(dw)
+  /** After a question the user may be in another app, window or field: a key that names none would land there. */
+  const knowsItsPlace = async (hasAsked: boolean): Promise<void> => {
+    if (!(hasAsked || wasAsking) || namesTarget(args)) return
     throw new Exit(
       75,
-      '✍️ the user asked a question meanwhile, and another window may have the focus now: nothing was sent. Look at the screen, then run this command again, with --app or --window-id for a key',
+      '✍️ the user asked a question meanwhile, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run this command again',
     )
   }
   await gate(dw)
   if (!(await ensureHud(dw))) return 3
   markAction(dw)
   yieldToUser(dw)
-  // Before the key is shown: one that was not sent must not be
-  if (isAct && wasAsking) await hasSameFocus(true)
+  if (isAct) await knowsItsPlace(false)
   const [name, combo = ''] = args
-  if (name === 'press' && combo !== '' && !combo.startsWith('-')) keycast(dw, combo)
-  const run = (): Promise<RunResult> =>
-    desktop(dw, args, { stdin: 'inherit', stdout: 'inherit', finishes: true })
-  const { status } = isAct ? await withInput(dw, run, hasSameFocus) : await run()
+  const run = (): Promise<RunResult> => {
+    // After the last look: a key that was not sent must not be shown
+    if (name === 'press' && combo !== '' && !combo.startsWith('-')) keycast(dw, combo)
+    return desktop(dw, args, { stdin: 'inherit', stdout: 'inherit', finishes: true })
+  }
+  const { status } = isAct ? await withInput(dw, run, knowsItsPlace) : await run()
   // Also when it failed: its events may have gone out. A batch may hold such an action
   if (name === 'batch' || args.some(namesModifiers)) await releaseModifiers(dw)
   return status

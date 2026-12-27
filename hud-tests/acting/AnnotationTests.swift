@@ -34,7 +34,7 @@ private final class MadeUpApps {
         world.at = { _, _ in nil }
         world.look = { target in (self.lock.withLock { self.things[target.name] ?? .gone }, self.page) }
         world.own = { $0 == CGPoint(x: 40, y: 700) ? self.clicked : self.own }
-        world.scroll = { target, planned in
+        world.scroll = { target, _, planned in
             let place = CGRect(x: 300, y: 400, width: 80, height: 24)
             if let browserSays = self.browserSays {
                 planned(place)

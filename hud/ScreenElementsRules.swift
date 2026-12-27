@@ -44,12 +44,15 @@ struct WindowStamp: Equatable {
         return names.map(Self.timeless) == other.names.map(Self.timeless)
     }
 
-    /// A title without the sign that a terminal turns before it.
-    private static func plain(_ title: String) -> Substring { title.drop { !$0.isLetter && !$0.isNumber } }
+    /// A title without the sign that a terminal turns before it: one, with a space after it. `.env` keeps its dot.
+    private static func plain(_ title: String) -> Substring {
+        guard let sign = title.first, !sign.isLetter, !sign.isNumber, title.dropFirst().first?.isWhitespace == true else { return title[...] }
+        return title.dropFirst().drop { $0.isWhitespace }
+    }
 
-    /// A name whose numbers go on by themselves: a clock, a count of seconds.
+    /// A name without what goes on by itself in it: a clock, a time that something took, a percentage. `retry2.ts` keeps its number.
     private static func timeless(_ name: String) -> String {
-        plain(name).replacingOccurrences(of: "[0-9]+", with: "0", options: .regularExpression)
+        plain(name).replacingOccurrences(of: #"\b[0-9]+(:[0-9]{2})+\b|\b[0-9]+([.,][0-9]+)? ?(ms|s|sec|m|min|h|秒|分|時間|%)(?![\p{L}\p{N}])"#, with: "0", options: .regularExpression)
     }
 }
 

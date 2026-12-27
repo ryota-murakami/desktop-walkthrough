@@ -6653,6 +6653,13 @@ function userAsks(dw) {
 	return isFile(path.join(dw.paths.home, "side-typing")) && hudAlive(dw);
 }
 /**
+* Whether the Bridge held this command back while the user wrote a question, before `dw` began (`tool.call` in
+* hooks/register.ts). The question is over by now: nothing else tells of it. The mark is there as long as that call runs.
+*/
+function wasHeldForQuestion(dw) {
+	return isFile(path.join(dw.paths.bridge, "held-for-question")) && hudAlive(dw);
+}
+/**
 * Waits while the user writes a Side question (issue 320). It ends no demonstration: the HUD keeps that alive meanwhile.
 *
 * Called by `gate` before a command, and by `withInput` before each act.
@@ -6701,7 +6708,10 @@ async function withInput(dw, act, look = () => Promise.resolve()) {
 		try {
 			if (userAsks(dw)) continue;
 			yieldToUser(dw);
-			if (hasWaited) await look(hasAsked);
+			if (hasWaited) {
+				await look(hasAsked);
+				yieldToUser(dw);
+			}
 			dw.call.hasInput = true;
 			return await act();
 		} finally {
@@ -12853,6 +12863,7 @@ var OF_A_WALKTHROUGH = [
 	"bridge/side-spoken.json",
 	"bridge/side-spoken.json.part",
 	"side-typing",
+	"bridge/held-for-question",
 	"ask.json",
 	"ask-waiter",
 	"ask-answer.*",
@@ -15518,10 +15529,11 @@ var READS = /* @__PURE__ */ new Set([
 ]);
 var isHeaded = (word) => word === "--headed" || word.startsWith("--headed=");
 var namesModifiers = (word) => word === "--modifiers" || word.startsWith("--modifiers=");
-/** Whether an action says itself where it goes: an app, a window, or an element of a snapshot. */
-var namesTarget = (args) => args[commandAt(args)] !== "batch" && args.some((word) => /^(?:--app|--window-id)(?:=|$)|^@(?:[a-z0-9]+:)?e\d+$/.test(word));
-/** The window that has the focus. */
-var focusedId = async (dw) => (await listWindows(dw))?.find(({ focused }) => focused)?.id;
+/**
+* Whether an action says itself where it goes: a window, or an element of a snapshot. An app alone does not say it: its key goes to
+* whichever window of the app has the focus.
+*/
+var namesTarget = (args) => args[commandAt(args)] !== "batch" && args.some((word) => /^--window-id(?:=|$)|^@(?:[a-z0-9]+:)?e\d+$/.test(word));
 /**
 * `dw ad <agent-desktop args>`: agent-desktop in the session of the walkthrough, after the gate. Gives its status.
 *
@@ -15529,26 +15541,27 @@ var focusedId = async (dw) => (await listWindows(dw))?.find(({ focused }) => foc
 */
 async function ad(dw, args) {
 	const isAct = args[commandAt(args)] !== "wait" && !onlyReads(args);
-	const wasAsking = userAsks(dw);
-	const before = isAct && wasAsking ? await focusedId(dw) : void 0;
-	/** After a question the user may be in another app: a key that names none would land there. */
-	const hasSameFocus = async (hasAsked) => {
-		if (!hasAsked || namesTarget(args) || before !== void 0 && await focusedId(dw) === before) return;
-		throw new Exit(75, "✍️ the user asked a question meanwhile, and another window may have the focus now: nothing was sent. Look at the screen, then run this command again, with --app or --window-id for a key");
+	const wasAsking = userAsks(dw) || wasHeldForQuestion(dw);
+	/** After a question the user may be in another app, window or field: a key that names none would land there. */
+	const knowsItsPlace = async (hasAsked) => {
+		if (!(hasAsked || wasAsking) || namesTarget(args)) return;
+		throw new Exit(75, "✍️ the user asked a question meanwhile, and the focus may be somewhere else now: nothing was sent. Look at the screen, then run this command again");
 	};
 	await gate(dw);
 	if (!await ensureHud(dw)) return 3;
 	markAction(dw);
 	yieldToUser(dw);
-	if (isAct && wasAsking) await hasSameFocus(true);
+	if (isAct) await knowsItsPlace(false);
 	const [name, combo = ""] = args;
-	if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
-	const run = () => desktop(dw, args, {
-		stdin: "inherit",
-		stdout: "inherit",
-		finishes: true
-	});
-	const { status } = isAct ? await withInput(dw, run, hasSameFocus) : await run();
+	const run = () => {
+		if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
+		return desktop(dw, args, {
+			stdin: "inherit",
+			stdout: "inherit",
+			finishes: true
+		});
+	};
+	const { status } = isAct ? await withInput(dw, run, knowsItsPlace) : await run();
 	if (name === "batch" || args.some(namesModifiers)) await releaseModifiers(dw);
 	return status;
 }

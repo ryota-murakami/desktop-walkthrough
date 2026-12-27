@@ -99,6 +99,7 @@ import {
  * - `bridge/side-answer.json`  mod → HUD  how far the answer to the current one is: `{ v, id, attempt, rev, text, state, looking?, status? }`
  * - `bridge/side-spoken.json`  mod → HUD  `{ v, verdicts: [{ id, state, card? }] }`, five at most: a spoken one was received, was for
  *                                    nobody here (`none`), or asks for 次へ (`next`)
+ * - `bridge/held-for-question`  mod → dw  there while a command runs that waited for a Side question to be written: the focus may be elsewhere
  * - `status.txt`           dw → HUD   the status line: what `dw say` or `dw step` said last. A tool call does not write it
  * - `typing`, `hud.alive`   HUD → mod  message being typed, heartbeat
  * - `agent-effort`         dw → mod   how hard the agent thinks during the walkthrough: low, medium, high or session (dw effort)
@@ -113,6 +114,7 @@ type Paths = {
   inbox: string
   sideQuestions: string
   sideAnswer: string
+  heldForQuestion: string
   control: string
   stop: string
   stopAt: string
@@ -283,6 +285,7 @@ async function paths($: EngineInterface): Promise<Paths> {
     inbox: `${bridge}/inbox.jsonl`,
     sideQuestions: `${bridge}/side-questions.jsonl`,
     sideAnswer: `${bridge}/side-answer.json`,
+    heldForQuestion: `${bridge}/held-for-question`,
     control: `${bridge}/control.jsonl`,
     stop: `${bridge}/stop`,
     stopAt: `${bridge}/stop-at`,
@@ -2107,6 +2110,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined && command !== '' && actsOnAnApp(command) && (await isOwner($))) {
       return { deny: rulesSubagentLine($.plugin.name) }
     }
+    let heldForQuestion: string | undefined
     // Other sessions' tools are never touched: only the walkthrough's owner is gated
     if (e.agentId === undefined && (await isOwner($))) {
       if (S.retryCorrection || S.retryLift) await retryFailedLift($, await paths($))
@@ -2134,6 +2138,7 @@ export const register: Register = on => {
         let waited = false
         while (await shouldWait($)) {
           waited = true
+          if (await $.fs.exists(p.sideTyping)) heldForQuestion = p.heldForQuestion
           await $.clock.sleep(500, { signal: next.signal })
           if (await isStopOn($)) return { deny: `${$.plugin.name}: stopped from the HUD while waiting.` }
         }
@@ -2152,11 +2157,14 @@ export const register: Register = on => {
     }
     // For dw timing: the user's own time over a question in the chat (issue 261)
     const asks = e.tool === 'AskUserQuestion' && e.agentId === undefined
+    // `dw` begins after the question: it cannot see that there was one, and that the user may be in another app now
+    if (heldForQuestion !== undefined) await $.fs.write(heldForQuestion, '').catch(() => undefined)
     if (asks) noteTimingQuestion($, 'question.asked')
     let result
     try {
       result = await next(e)
     } finally {
+      if (heldForQuestion !== undefined) await $.fs.remove(heldForQuestion).catch(() => undefined)
       if (asks) {
         noteTimingQuestion($, 'question.answered')
         await endChatQuestion($).catch(() => undefined)

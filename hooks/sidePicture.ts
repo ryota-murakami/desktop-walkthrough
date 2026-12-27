@@ -52,8 +52,8 @@ const P = {
   isNeeded: () => false,
 }
 
-/** A title without its signs: a terminal turns one while a program works. */
-const plain = (title: string): string => title.replace(/^[^\p{L}\p{N}]+/u, '')
+/** A title without the sign that a terminal turns before it while a program works. `.env` keeps its dot. */
+const plain = (title: string): string => title.replace(/^[^\p{L}\p{N}\s]{1,2}\s+/u, '')
 
 const isSameWindow = (one: SideWindow, other: SideWindow): boolean =>
   one.number === other.number && plain(one.title) === plain(other.title) && one.frame.join() === other.frame.join()
@@ -128,28 +128,32 @@ export function endPictures(): void {
   P.draft = undefined
 }
 
-/**
- * The picture for a question that goes out now; undefined when there is none in time.
- *
- * It gets a file of the question's own: pictures for the next question are taken while this one is still answered.
- */
-export async function pictureFor($: EngineInterface, bridge: string, id: string, window: SideWindow): Promise<SidePicture | undefined> {
+/** A window as it is now, for a question about it; undefined when there is no picture in time. */
+export async function pictureOf($: EngineInterface, bridge: string, window: SideWindow): Promise<SidePicture | undefined> {
   const isRight = (picture: SidePicture | undefined): picture is SidePicture =>
     picture !== undefined && isSameWindow(picture.window, window) && Date.now() - picture.at <= FRESH_MS
   const late = $.clock.sleep(LONGEST_WAIT_MS).then(() => undefined)
   // One under way may be of the window before
   if (P.taking) await Promise.race([P.taking, late])
   const picture = isRight(P.newest) ? P.newest : await Promise.race([takeDraft($, bridge, window), late])
-  if (!isRight(picture)) return undefined
+  return isRight(picture) ? picture : undefined
+}
+
+/**
+ * Gives the picture that goes out with a question a file of its own, for the HUD to compare with: pictures for the next question
+ * are taken while this one is still answered. Undefined when it cannot be written.
+ */
+export async function keepPicture($: EngineInterface, bridge: string, id: string, picture: SidePicture): Promise<SidePicture | undefined> {
   const place = (P.count = (P.count + 1) % QUESTIONS)
   const { file } = files(bridge, place)
   try {
-    const { exitCode } = await $.process.run(['/bin/sh', '-c', 'umask 077; /bin/cp "$1" "$2"', 'sh', picture.file, file], { timeoutMs: 1_000 })
+    // From the bytes that the copy sees: the file they were read from may hold the next picture by now
+    const { exitCode } = await $.process.run(['/bin/sh', '-c', 'umask 077; /usr/bin/base64 -D -o "$1"', 'sh', file], { stdin: picture.data, timeoutMs: 1_000 })
     if (exitCode !== 0) return undefined
   } catch {
     return undefined
   }
-  P.asked = [...P.asked.slice(1 - QUESTIONS), { id, window, place }]
+  P.asked = [...P.asked.slice(1 - QUESTIONS), { id, window: picture.window, place }]
   P.uses += 1
   return { ...picture, file }
 }

@@ -3730,6 +3730,36 @@ test('tool.call writes bridge/tool-at before waiting for typing and does not rew
   expect(writesAfterWait).toBe(1)
 })
 
+// Value: protects=a key without a target does not go to the window that the user went to with their question; fails_when=dw is not told
+//   that its command was held back for one, or the mark stays for the commands after it; or a message typed in the Input box,
+//   which ends such a command by itself, leaves one; seam=side-typing as the HUD writes it; no_claim=what dw makes of it
+//   (packages/dw/src/session/inputLock.spec.ts)
+test('dw is told that its command was held back for a Side question, as long as that command runs', async ($, on) => {
+  // Arrange
+  const h = await setupBridgeHarness($, on)
+  const mark = `${h.bridge}/held-for-question`
+  const during: boolean[] = []
+  h.toolRunBehavior.set(async () => {
+    during.push(h.files.has(mark))
+    return { result: 'ok' }
+  })
+  const pressWhile = async (name: string): Promise<void> => {
+    h.writeFile(`${h.home}/${name}`, '1')
+    const pending = $.tool.call({ tool: 'Bash', command: 'dw ad press return' } as never)
+    await h.clock.advance(100)
+    h.files.delete(`${h.home}/${name}`)
+    await h.clock.advance(500)
+    await pending
+  }
+  // Act
+  await pressWhile('side-typing')
+  const after = h.files.has(mark)
+  await pressWhile('typing')
+  // Assert
+  expect(during).toEqual([true, false])
+  expect(after).toBe(false)
+})
+
 // Value: protects=issue 96: only a command that acts on another app waits while the person types a message: a line
 //   on the bar, a page, a Note, a card and a file written into the record folder go through at once, also when
 //   their quoted text names an acting command; a program called by its path, a command whose program cannot be

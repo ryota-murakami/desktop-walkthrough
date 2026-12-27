@@ -15,7 +15,7 @@ import {
   type SideAsk,
   type SideEarlier,
 } from './sidePrompt'
-import { endPictures, keepPicturesWhile, lookAgain, nowFile, pictureFor, type SidePicture } from './sidePicture'
+import { endPictures, keepPicture, keepPicturesWhile, lookAgain, nowFile, pictureOf, type SidePicture } from './sidePicture'
 
 /** How far an answer is (`bridge/side-answer.json`, `SideAnswer` in hud/SideAnswer.swift). */
 type SideState = 'received' | 'writing' | 'looking' | 'done' | 'handed' | 'failed' | SpokenState
@@ -48,6 +48,8 @@ type SideRun = {
   status?: number | null
   /** What the copy saw of the window, and whether it was taken once more ({@link lookAgain}). */
   picture?: SidePicture
+  /** The window as a spoken question was asked. It stays on this Mac unless the copy asks for it ({@link seeWindow}). */
+  seen?: Promise<SidePicture | undefined>
   isTakenAgain?: boolean
   /** The user has let the spoken question go, and its copy asked to see the window. */
   maySee?: boolean
@@ -100,7 +102,7 @@ const Q = {
   copies: new Map<string, SideRun>(),
   /** Agents that somebody else started: looked up once. */
   others: new Set<string>(),
-  /** A lookup was under way as the plugin was reloaded: its copy may still run until then. */
+  /** An answer was under way as the plugin was reloaded: a copy with tools may still run until then. */
   strayUntil: 0,
   /** A copy is being started: its first call can come before its id is known. */
   starting: undefined as Promise<unknown> | undefined,
@@ -135,7 +137,13 @@ function stopCurrent(): void {
   Q.current = undefined
   if (!run) return
   run.abort.abort()
+  letGoOfPicture(run)
+}
+
+/** A copy with tools keeps its question, so that its late calls are refused, but not a picture of the screen. */
+function letGoOfPicture(run: SideRun): void {
   run.picture = undefined
+  run.seen = undefined
 }
 
 function dropSpoken(): void {
@@ -227,8 +235,11 @@ export function heardBefore(answerFile: string | undefined): void {
     const { id, attempt, state } = JSON.parse(answerFile ?? '{}') as { id?: unknown; attempt?: unknown; state?: SideState }
     if (typeof id !== 'string') return
     if (state === 'done' || state === 'handed' || state === 'failed') Q.heard = [...Q.heard, id]
-    else if (typeof attempt === 'number') Q.cutOff = { id, attempt }
-    if (state === 'looking') Q.strayUntil = Date.now() + STRAY_MS
+    else if (typeof attempt === 'number') {
+      Q.cutOff = { id, attempt }
+      // Also while it writes: the words may be those of a copy with tools
+      Q.strayUntil = Date.now() + STRAY_MS
+    }
   } catch {
     // Half a file: its question is asked again
   }
@@ -283,6 +294,8 @@ export async function askSide($: EngineInterface, ask: SideAsk, place: SidePlace
   if (ask.isSpoken) {
     dropSpoken()
     Q.spoken = run
+    // Of now: until the copy asks for it the user may have gone to another tab of the same window
+    if (ask.window) run.seen = pictureOf($, place.bridge, ask.window).catch(() => undefined)
   } else {
     stopSide()
     Q.current = run
@@ -322,7 +335,8 @@ type CopyResult = { isAnswered: true } | { isAnswered: false; isEmpty: boolean; 
 async function askCopy($: EngineInterface, run: SideRun): Promise<CopyResult> {
   // The microphone hears more than questions: a picture goes along only once the copy has asked for one ({@link seeWindow})
   if (run.ask.window && !run.picture && (!run.ask.isSpoken || run.maySee)) {
-    run.picture = await pictureFor($, run.place.bridge, run.ask.id, run.ask.window)
+    const picture = await (run.seen ?? pictureOf($, run.place.bridge, run.ask.window))
+    run.picture = picture && (await keepPicture($, run.place.bridge, run.ask.id, picture))
     if (!isLive(run)) return { isAnswered: false, isEmpty: false, status: null, why: 'withdrawn' }
   }
   const words = sidePrompt(run.ask, Q.earlier, run.place.work, run.maySee ? { ...run.picture, isAsked: true } : run.picture)
@@ -452,8 +466,7 @@ async function settle($: EngineInterface, run: SideRun, text: string): Promise<v
   keepRow(run, answer, 'done')
   Q.earlier = [...Q.earlier, { question: run.ask.question, answer }].slice(-EARLIER_LIMIT)
   Q.current = undefined
-  // A copy with tools keeps its question, so that its late calls are refused, but not a picture of the screen
-  run.picture = undefined
+  letGoOfPicture(run)
   if (!(await run.place.isStillOwner())) return
   // A row starts no turn. Without it the main conversation would answer from something else than the user was told
   const row = `[HUD] For your record. The user asked beside your work: 「${run.ask.question.trim()}」. A copy of you answered: 「${answer}」. Do not answer it again; keep to it, or correct it when it is wrong.`
@@ -668,7 +681,7 @@ export async function endCopy($: EngineInterface, agentId: string): Promise<void
   const run = Q.copies.get(agentId)
   if (!run || Q.current !== run) return
   const { text } = readSide(run.raw, true)
-  if (text.trim() === '') await fail($, run, null, 'the copy with tools wrote nothing')
+  if (words(text) === '') await fail($, run, null, 'the copy with tools wrote nothing')
   else await settle($, run, text)
 }
 

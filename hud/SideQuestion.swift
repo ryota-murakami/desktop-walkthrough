@@ -124,7 +124,8 @@ extension HUD {
     /// Called as the Question field opens and as speech begins ({@link HUD.beginSpoken}).
     ///
     /// @param isNeeded - Asked before each read: whether they still do.
-    /// @param isSpoken - No picture is taken: the microphone hears more than questions, and the Bridge takes one once it knows.
+    /// @param isSpoken - The Bridge is asked for no picture meanwhile: the microphone hears more than questions. It takes one as the
+    ///   question comes, and sends it only when the copy asks to see the window.
     func prepareSideQuestion(while isNeeded: @escaping () -> Bool, isSpoken: Bool = false) {
         side.snapshot.keepFresh({ [weak self] in self?.questionApp }, while: isNeeded, { [weak self] list in
             guard let self, isNeeded() else { return }

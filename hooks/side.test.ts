@@ -305,7 +305,7 @@ function engine() {
     process: {
       run: async (argv: string[]) => {
         // A copy of a picture that was taken already
-        if (argv.some((word) => word.includes('/bin/cp'))) return { exitCode: 0, stdout: '', stderr: '' }
+        if (argv.some((word) => word.includes('base64 -D'))) return { exitCode: 0, stdout: '', stderr: '' }
         taken.push(argv.at(-2) ?? '')
         pictureFiles.push(argv.at(-1) ?? '')
         return { stderr: '', ...(await (pictures.shift() ?? { exitCode: 1, stdout: '' })) }
@@ -420,13 +420,14 @@ async function copyWrites($: never, index: number, pieces: string[], agentId = '
 // Value: protects=a copy that outlived a reload of the plugin changes nothing while the engine cannot say whose agents run
 //   fails_when=what the answer's file says of a lookup is not taken up, and its Write passes; seam=a list that fails, before any
 //   test here has started a copy
-test('while a lookup from before a reload may still run, an agent that nobody can name does not write', async () => {
+test('while a copy from before a reload may still run, an agent that nobody can name does not write', async () => {
   const e = engine()
   ;(e.$ as { agent: { list: () => Promise<unknown> } }).agent.list = () => Promise.reject(new Error('busy'))
   const write = () => copyMayCall(e.$, 'who', 'Write', { file_path: '/a/x', content: '' })
   heardBefore(undefined)
   const before = await write()
-  heardBefore(JSON.stringify({ v: 1, id: 'cut', attempt: 2, rev: 3, state: 'looking', text: '' }))
+  // It had begun to write its answer
+  heardBefore(JSON.stringify({ v: 1, id: 'cut', attempt: 2, rev: 3, state: 'writing', text: '見つけた' }))
   const after = await write()
   heardBefore(undefined)
   expect(before).toBeUndefined()
@@ -697,14 +698,14 @@ test('windows from before a reload are not taken again', async ($, on) => {
   expect(new Set(taken)).toEqual(new Set(['8']))
 })
 
-// Value: protects=the user's screen: what the microphone hears of a talk with somebody else sends no picture of the window in
-//   front; fails_when=the picture goes with the first request, before anybody knows that it is a question, or a question that
-//   needs it gets none; seam=a stand-in for the engine; no_claim=that a model asks for it when it should
-test('a spoken question sends a picture only once it was let go and its copy asked to see the window', async () => {
+// Value: protects=the user's screen: a picture goes out only when a copy says that the question needs it, and it is of what the user
+//   asked about; fails_when=it goes with the first request, before anybody knows that it is a question; or it is taken seconds
+//   later, of a tab that the user has gone to since; seam=a stand-in for the engine; no_claim=that a model asks for it when it should
+test('a spoken question sends the window as it was asked, and only once it was let go and its copy asked to see it', async () => {
   // Arrange
   const e = engine()
   e.waitForReal()
-  e.pictures.push(shown('AAAA'))
+  e.pictures.push(shown('AAAA'), shown('BBBB'))
   e.replies.push(
     { pieces: ['>see\n'], result: { isAnswered: true, text: '' } },
     { pieces: ['@x400,310\nこの行です'], result: { isAnswered: true, text: '' } },
@@ -714,12 +715,14 @@ test('a spoken question sends a picture only once it was let go and its copy ask
   void ask('said', 'このエラーの行どこ')
   for (let turn = 0; turn < 4; turn++) await rest()
   const before = [e.requests.length, e.taken.length]
+  await e.pass(2_000)
   commitSide(e.$, 'said')
   for (let turn = 0; turn < 8; turn++) await rest()
   // Assert
-  expect(before).toEqual([1, 0])
+  expect(before).toEqual([1, 1])
   expect(String(e.requests[0]?.prompt)).toContain('>see')
-  expect(JSON.stringify(e.requests[1]?.prompt)).toContain('"image"')
+  expect(JSON.stringify(e.requests[0]?.prompt)).not.toContain('AAAA')
+  expect(JSON.stringify(e.requests[1]?.prompt)).toContain('AAAA')
   expect(JSON.stringify(e.requests[1]?.prompt)).not.toContain('>see')
   expect(e.answers.at(-1)).toMatchObject({ id: 'said', attempt: 2, state: 'done', text: '@x400,310\nこの行です' })
   await endOf(e)
@@ -797,8 +800,8 @@ test('a picture is of the same window though the sign in its title has turned, a
   const e = engine()
   e.waitForReal()
   const tab = (title: string): SideWindow => ({ ...TERMINAL, number: 51, title })
-  e.pictures.push(shown('AAAA'), { exitCode: 1, stdout: '' }, shown('CCCC'))
-  e.replies.push({ pieces: ['一つ目'], result: { isAnswered: true, text: '' } }, { pieces: ['二つ目'], result: { isAnswered: true, text: '' } })
+  e.pictures.push(shown('AAAA'))
+  e.replies.push(...['一つ目', '二つ目', '三つ目'].map((text) => ({ pieces: [text], result: { isAnswered: true, text: '' } })))
   void preparePictures(e.$, '/b', 'draft', tab('✳ build'))
   await rest()
   endPictures()
@@ -806,11 +809,12 @@ test('a picture is of the same window though the sign in its title has turned, a
   await e.ask('進んでる？', tab('⠂ build'))
   const taken = e.taken.length
   await e.ask('これは？', tab('⠂ test'))
+  await e.ask('この鍵は？', tab('.build'))
   // Assert
   expect(taken).toBe(1)
   expect(JSON.stringify(e.requests[0]?.prompt)).toContain('AAAA')
-  expect(e.taken).toHaveLength(2)
-  expect(JSON.stringify(e.requests[1]?.prompt)).not.toContain('AAAA')
+  expect(e.taken).toHaveLength(3)
+  expect(JSON.stringify(e.requests.slice(1).map(({ prompt }) => prompt))).not.toContain('AAAA')
   await endOf(e)
 })
 

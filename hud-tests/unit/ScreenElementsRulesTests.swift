@@ -82,6 +82,14 @@ func screenElementsRulesTests(_ report: TestReport) {
         after = before
         after.names[1] = "other.ts"
         expect.equal(before.isSame(as: after), false, "another file under one title")
+        after.names[1] = "retry2.ts"
+        before.names[1] = "retry1.ts"
+        expect.equal(before.isSame(as: after), false, "a file with another number")
+        after.names = before.names.map { $0 == "✳ 11 s" ? "✳ 1m 02 s" : $0 }
+        before.names[2] = "✳ 1m 01 s"
+        expect.equal(before.isSame(as: after), true, "minutes and seconds")
+        (before.title, after.title) = (".env", "env")
+        expect.equal(before.isSame(as: after), false, "a file whose name begins with a dot")
     }
 
     // Value: protects=what the user typed stays on this Mac, also where a page makes elements of it; fails_when=the words of an
