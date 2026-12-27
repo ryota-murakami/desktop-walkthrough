@@ -3,7 +3,6 @@ import path from 'node:path'
 import type { Dw } from '../dw.ts'
 import { isFile, readJson, remove, replaceFile, works } from '../os/files.ts'
 import { fieldsOf } from '../os/json.ts'
-import { ACT_FORM, askNames } from '../session/demonstration.ts'
 import { noteOwner } from '../session/owner.ts'
 import { type GivesWay, preparedStepStatus, SUPERSEDED } from '../session/preparedStep.ts'
 import { hudAlive, inboxSize, stopOn } from '../session/state.ts'
@@ -32,8 +31,6 @@ export interface Wait {
   /** The size of the Mirror's inbox before the card went out: a message sent since ends the wait */
   inbox: number
   step?: ArmedStep | undefined
-  /** Runs once the user has said yes, before the command ends with 0. Its Exit ends the command */
-  onYes?: ((card: string) => Promise<void>) | undefined
 }
 
 /** A wait that goes on. */
@@ -68,12 +65,12 @@ function looksOf(dw: Dw): Looks {
  * Waits for the answer to a card, does what follows it, and gives the status of the command: 0 for yes, 1 for no, 75 for no
  * answer yet, 76 for a message, 77 for a card that is gone, 3 for a HUD that is gone, 130 for Stop.
  *
- * However the call ends, its line of ask-waiter goes and its prepared step ends. Called by dw ask, dw wait-user and dw act.
+ * However the call ends, its line of ask-waiter goes and its prepared step ends. Called by dw ask and dw wait-user.
  */
 export async function waitForAnswer(dw: Dw, wait: Wait): Promise<number> {
   dw.onExit(async () => {
     await wait.step?.running?.end()
-    await releaseWaiter(dw, wait.waiter, true)
+    await releaseWaiter(dw, wait.waiter)
   })
   tellBridge(dw, wait)
   // Until the answer, Stop or the limit the user reads, and that time is not dw's
@@ -139,7 +136,7 @@ async function untilOver(waiting: Waiting): Promise<number> {
       // wait can be the last call for minutes (issue 185)
       await noteOwner(dw)
       missed = askNames(dw, card.id) ? 0 : missed + 1
-      // Another dw go, dw end or a newer card took it: nobody can answer it any more
+      // Another dw go, dw end, dw act or a newer card took it: nobody can answer it any more
       if (limit === undefined && missed >= LOST_LOOKS) return lastLook(waiting, () => cardIsGone(dw))
     }
     if (limit !== undefined && looks.passed >= limit * 1000) return noAnswer(waiting, limit)
@@ -149,7 +146,7 @@ async function untilOver(waiting: Waiting): Promise<number> {
 
 /** Does what follows the answer, and gives the status of the command; undefined while there is none. */
 async function afterAnswer(waiting: Waiting, atPress?: GivesWay): Promise<number | undefined> {
-  const { dw, card, step, onYes } = waiting
+  const { dw, card, step } = waiting
   const answer = takeAnswer(dw, card)
   if (answer === undefined) return undefined
   if (answer === 'no') {
@@ -159,7 +156,6 @@ async function afterAnswer(waiting: Waiting, atPress?: GivesWay): Promise<number
   sayYes(dw, card)
   // The wait is over: what follows is dw's own time again
   timingUserBack(dw)
-  await onYes?.(card.id)
   if (!step) return 0
   return runStep(dw, step, atPress)
 }
@@ -191,9 +187,15 @@ function stopped(waiting: Waiting): number {
   })
 }
 
+/** Whether ask.json is there and names the card. A press takes the file away by rename for the length of one call. */
+function askNames(dw: Dw, card: string): boolean {
+  const ask = readJson(path.join(dw.paths.home, 'ask.json'))
+  return typeof ask === 'object' && ask !== null && 'id' in ask && ask.id === card
+}
+
 function cardIsGone(dw: Dw): number {
   dw.err(
-    '⏭ the card of this wait is gone (another dw go, dw end or a newer card took its place): do not wait for it again\n',
+    '⏭ the card of this wait is gone (another dw go, dw end, dw act or a newer card took its place): do not wait for it again\n',
   )
   return SUPERSEDED
 }
@@ -228,15 +230,6 @@ function isMessageDelivered(dw: Dw, before: number, size: number): boolean {
 }
 
 function sayMessage({ dw, card }: Waiting, isDelivered: boolean): void {
-  if (dw.call.actContext !== '') {
-    dw.err(
-      isDelivered
-        ? '✉️ the user sent a message from the HUD. Read and answer it first.\n'
-        : '✉️ a HUD message was queued. Check whether it arrived in the session before continuing.\n',
-    )
-    dw.err(`The demonstration request ended. For a new one run ${ACT_FORM}\n`)
-    return
-  }
   const said = isDelivered
     ? '✉️ the user sent a message from the HUD while the question was open: read it and answer it first.'
     : '✉️ a HUD message was queued while the question was open, but delivery was not confirmed within 2 s: check whether it arrived in the session (or inspect bridge/errors.txt).'
@@ -249,9 +242,7 @@ function noAnswer(waiting: Waiting, limit: number): Promise<number> {
   const { dw, card } = waiting
   return lastLook(waiting, () => {
     dw.err(
-      dw.call.actContext === ''
-        ? `⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw ${card.kind} --wait' to keep waiting, or end the turn\n`
-        : `⏳ no answer after ${limit}s. The demonstration request ended. For a new one run ${ACT_FORM}\n`,
+      `⏳ no answer after ${limit}s (the question stays on the HUD; a later click arrives as a chat message): run 'dw ${card.kind} --wait' to keep waiting, or end the turn\n`,
     )
     return 75
   })

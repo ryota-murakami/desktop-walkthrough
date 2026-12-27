@@ -299,22 +299,16 @@ test('a question left waiting in the background does not count as waiting', () =
 })
 
 // Value: protects=the Status bar and the end of the current Answer
-//   fails_when=examples or background commands count as waits, or a real approval goes missing
+//   fails_when=examples, background commands or a demonstration count as waits, or a real question goes missing
 //   no_claim=whether the running HUD accepts the request
 test('the Status bar counts only foreground Prompt cards as waits', () => {
   // Arrange
   const waiting = [
     'dw ask "Ready & willing?"',
     'command "$DW" "wait-user" --read "Read"',
-    'true && bash scripts/dw act "Show the file" --full w-12',
-    'dw act --left w-12 --right explainer "Show the file"',
-    'dw act "Close the window" --as-is "--end of the chapter"',
-    // Issue 300: a window's id that the shell puts in at run time may be one
-    'dw act "Show the file" --full "$id"',
-    'dw act --left "$(dw front Finder)" --right "$(dw front Safari)" "Show the files"',
-    'dw act --left w-12 --right explainer:25 "Show the file"',
-    "printf '%s\\n' w-12 | xargs -I WIN dw act 'Show the file' --full WIN",
-    "bash -c 'dw act \"Open the editor\" --as-is \"the editor is closed\"'",
+    'true && bash scripts/dw ask "Show the file?"',
+    "printf '%s\\n' w-12 | xargs -I WIN dw ask 'Show WIN?'",
+    "bash -c 'dw ask \"Open the editor?\"'",
     'dw ask later & dw wait-user now',
     'dw ask now; echo ready &',
     'dw ask "Ready?" 2>&1',
@@ -323,18 +317,11 @@ test('the Status bar counts only foreground Prompt cards as waits', () => {
     'dw say "Use dw ask later"',
     "dw note --title 'try dw wait-user' note.md",
     'printf "%s" "dw act" "Open the editor"',
+    // Issue 346: a demonstration starts by itself
+    'dw act "Show the file" --full w-12',
+    'dw act --left w-12 --right explainer "Show the file"',
+    "bash -c 'dw act \"Open the editor\" --as-is \"the editor is closed\"'",
     'dw act "--end"',
-    'dw act "" --full w-12',
-    'dw act too many words --full w-12',
-    'dw act "Show the file"',
-    'dw act "Show the file" --left w-12',
-    'dw act "Show the file" --full w-12 --as-is "both"',
-    'dw act "Show the file" --full',
-    // Issue 300: dw refuses these before a card: no window's id, one window named twice, a share it does not know
-    'dw act "Show the file" --full 42',
-    'dw act "Show the file" --left w-12 --right w-12',
-    'dw act "Show the file" --left w-12 --right explainer:5',
-    'dw act "Show the file" --left explainer --right w-12',
     'bash scripts/dw say "Use dw act next"',
     'dw say done # dw ask later',
     'dw ask later & echo ready',
@@ -367,11 +354,11 @@ test('the Status bar recognizes a Prompt card in shell input and skips inert tex
     "echo 'dw ask Ready' | bash",
     "echo 'dw ask Ready' | # continue\n\n  bash",
     "cat <<'EOF' |\ndw ask Ready\nEOF\nbash -s",
-    "cat <<'EOF' | sh\ndw act 'Open file' --full w-12\nEOF",
+    "cat <<'EOF' | sh\ndw wait-user 'Open file'\nEOF",
     "bash <<< 'scripts/dw ask Ready'",
     "env bash -s 0<<<'scripts/dw wait-user Ready'",
     "bash <<'EOF' <<< 'scripts/dw ask Ready'\necho done\nEOF",
-    "<<<'dw act Demo --full w-12' bash",
+    "<<<'dw ask Demo' bash",
     "printf '%s\\n' 'scripts/dw ask Ready' | bash",
     'printf "%s\\n" "echo now" "dw ask Ready" | sh',
     "printf '%s' 'scripts/dw ' 'ask Ready' | bash",
@@ -438,7 +425,7 @@ test('background conditionals and here-document substitutions leave the Answer o
     'cat <<EOF\n$(dw ask Ready)\nEOF',
     'cat <<EOF\n$(dw ask Ready)\nEOF\necho done &',
     'dw ask Ready &>file',
-    'dw act Demo --full w-12&>>file',
+    'dw wait-user Demo&>>file',
     'dw ask Ready; if true; then echo x; fi &',
   ]
   const working = [
@@ -6907,10 +6894,11 @@ test('the Answers area shows only replies to delivered Prompts, through the firs
   ])
 })
 
-// Value: protects=the Answer across narration and background work until a demonstration needs approval
-//   fails_when=quoted words cut off the reply or text after approval joins the Answer
+// Value: protects=the Answer goes on until the agent waits for the user (Yield): through narration, background work and a
+//   demonstration, which waits for nobody
+//   fails_when=quoted words or dw act cut off the reply, or text after a question joins the Answer
 //   no_claim=the Prompt card's display
-test('the Answer includes replies through narration and background waits and ends at dw act approval', async ($, on) => {
+test('the Answer includes replies through narration, background waits and a demonstration, and ends at dw ask', async ($, on) => {
   // Arrange
   const h = await setupBridgeHarness($, on)
   await h.clock.advance(600)
@@ -6928,12 +6916,19 @@ test('the Answer includes replies through narration and background waits and end
   await $.tool.run({ tool: 'Bash', command: 'dw wait-user Later &' } as never)
   await askModel($, 'run', 1, ['hooks/commands.ts'])
   await $.tool.run({ tool: 'Bash', command: '"$DW" act "Show the file" --full w-12' } as never)
-  await askModel($, 'run', 2, ['After approval'])
+  await askModel($, 'run', 2, ['Line 12 is the cause.'])
+  await $.tool.run({ tool: 'Bash', command: '"$DW" ask "Fix it?"' } as never)
+  await askModel($, 'run', 3, ['After the question'])
   await h.clock.advance(200)
 
   // Assert
   const answer = JSON.parse(h.readFile(h.bridge + '/mirror-live.json') ?? '{}').answers[0]
-  expect(answer.items.map((item: { text: string }) => item.text)).toEqual(['Which file?', 'Found it.', 'hooks/commands.ts'])
+  expect(answer.items.map((item: { text: string }) => item.text)).toEqual([
+    'Which file?',
+    'Found it.',
+    'hooks/commands.ts',
+    'Line 12 is the cause.',
+  ])
   expect(answer.end.reason).toBe('wait')
 })
 

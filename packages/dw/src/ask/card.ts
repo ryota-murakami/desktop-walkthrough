@@ -7,7 +7,6 @@ import { clockTime } from '../os/clock.ts'
 import { partOf, remove, works, writes } from '../os/files.ts'
 import { holdLock, type Lock } from '../os/lock.ts'
 import { journal } from '../record/store.ts'
-import { withdrawDemonstrationCard } from '../session/demonstration.ts'
 import { anotherSessionRefused, ownerOfAnother } from '../session/owner.ts'
 import type { OpenCard } from './answer.ts'
 import { keepSource, type PreparedStep } from './step.ts'
@@ -80,7 +79,7 @@ async function holdCardFiles(dw: Dw): Promise<Lock> {
  */
 export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undefined): Promise<WaitedCard> {
   const { home } = dw.paths
-  const id = `${dw.call.actContext === '' ? '' : 'act-'}${Math.floor(dw.now() / 1000)}-${process.pid}`
+  const id = `${Math.floor(dw.now() / 1000)}-${process.pid}`
   const part = partOf(path.join(home, 'ask.json'))
   const drop = (): void => void works(() => remove(part))
   const forget = dw.onExit(drop)
@@ -110,14 +109,8 @@ export async function openCard(dw: Dw, card: NewCard, step: PreparedStep | undef
 /** Puts the written card PART, its waiter and what goes with them in place. Gives the waiter's line. Under the lock. */
 function publish(dw: Dw, id: string, part: string, step: PreparedStep | undefined): string {
   const { home, bridge } = dw.paths
-  const isAct = dw.call.actContext !== ''
-  // The request of a demonstration goes out with its card, so that an end withdraws both
-  const pending = path.join(bridge, `demonstration-pending.${id}`)
-  if (isAct && !works(() => writeFileSync(pending, `${dw.call.actContext}/${id}\n`)))
-    die('cannot request a demonstration')
   const waiter = publishWaiter(dw, id)
   const giveUp = (reason: string): never => {
-    if (isAct) withdrawDemonstrationCard(dw, id)
     // Without a line of its own the one that is there is another dw's
     if (waiter !== undefined) withdrawWaiter(dw)
     return die(reason)
@@ -134,6 +127,33 @@ function publish(dw: Dw, id: string, part: string, step: PreparedStep | undefine
     giveUp(`the question could not be published to ${home}/ask.json`)
   }
   return waiter
+}
+
+/**
+ * Takes the Prompt card that is open away, whichever it is, with all that goes with it.
+ *
+ * A dw that waits for it ends by itself: 77 for a wait without a limit or with a step, 75 at its limit for another one.
+ * Called by dw act: the HUD shows no demonstration beside a card, and another screen comes now.
+ *
+ * @throws Exit with 1 when another session has the walkthrough by now, or a file stays. Nothing is taken away for the first.
+ */
+export async function withdrawCard(dw: Dw): Promise<void> {
+  const { home, bridge } = dw.paths
+  const lock = await holdCardFiles(dw)
+  try {
+    // Under the lock: a dw go of another session that finished meanwhile opens its cards under it (issue 185)
+    if (ownerOfAnother(dw) !== undefined) die('another session has the walkthrough now: its card stays')
+    const files = [
+      path.join(home, 'ask.json'),
+      path.join(home, 'ask-waiter'),
+      path.join(home, 'ask-step-file'),
+      path.join(bridge, 'answered.json'),
+      path.join(bridge, 'status-card'),
+    ]
+    if (!works(() => remove(...files))) die('the open Prompt card could not be taken away')
+  } finally {
+    lock.release()
+  }
 }
 
 /** Writes the card into the narration's log and the Record's journal. */

@@ -229,8 +229,8 @@ extension ActingCheck {
         }
 
         // Value: protects=issue 323: a voice presses 次へ on the card that was open as it spoke, and nothing else: not a card that
-        //   came since, not another button, not during Stop, and never as a message; fails_when=a word in the room approves a
-        //   demonstration or skips a page the user has not seen; seam=the card's files, the Bridge's file; no_claim=the
+        //   came since, not another button, not during Stop, and never as a message; fails_when=a word in the room answers a
+        //   question or skips a page the user has not seen; seam=the card's files, the Bridge's file; no_claim=the
         //   prepared step behind it (the dw tests)
         report.test("W415", "次 by voice presses that very reading card, and no other card, label or stopped one") { expect in
             defer { stopListening(); Session.stop(false) }
@@ -245,7 +245,7 @@ extension ActingCheck {
             stopListening()
             // Another card came, the card is no longer waited for, its button has another name, it is no reading card, Stop is on
             for (what, card, ok, waits, isRead, stopped) in [("another card", "read-3", "次へ", true, true, false), ("nobody waits", "read-2", "次へ", false, true, false),
-                                                             ("another label", "read-2", "実演を始める", true, true, false), ("a demonstration's card", "act-2", "次へ", true, false, false),
+                                                             ("another label", "read-2", "完了しました", true, true, false), ("a question's card", "ask-2", "次へ", true, false, false),
                                                              ("Stop", "read-2", "次へ", true, true, true)] {
                 try? FileManager.default.removeItem(atPath: askPath)
                 hud.refresh()

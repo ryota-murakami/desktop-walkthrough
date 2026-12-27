@@ -187,45 +187,6 @@ extension ActingCheck {
             expect.equal(exists(askWaiterPath) && !exists(inboxPath), true, "wait stays open without sending")
         }
 
-        // Value: protects=the Draft and its keyboard while publishing a demonstration approval
-        //   fails_when=an unsuccessful rename blurs the Input box or a successful one leaves typing up
-        //   seam=a directory blocks the final rename; no_claim=real keyboard input
-        report.test("W293", "failed approval preserves the Input box and a retry releases typing before dw takes it") { expect in
-            // Arrange
-            let path = askAnswerPath(for: "act-w293")
-            let oldKey = hud.mirrorIsKey
-            defer {
-                try? FileManager.default.removeItem(atPath: path)
-                try? reading.write(toFile: askPath, atomically: true, encoding: .utf8)
-                waitAsThisProcess(for: "questions")
-                boxText("")
-                hud.mirror.makeFirstResponder(nil)
-                hud.mirrorIsKey = oldKey
-                hud.refresh()
-            }
-            waitAsThisProcess(for: "act-w293")
-            try? #"{"id":"act-w293","text":"実演しますか","ok":"実演を始める","no":"今はしない"}"#.write(
-                toFile: askPath, atomically: true, encoding: .utf8)
-            hud.refresh()
-            hud.mirrorIsKey = { true }
-            hud.mirror.makeFirstResponder(hud.inputBox.textView)
-            boxText("下書き")
-            hud.updateTypingFlag()
-            let clock = hud.draftClock
-            try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
-            // Act
-            hud.askOKTapped()
-            // Assert
-            expect.equal(hud.askID, "act-w293", "the card is still open")
-            expect.equal(hud.inputBox.hasFirstResponder && exists(typingPath), true, "still editing")
-            expect.equal(hud.draftClock, clock, "the Draft clock did not change")
-            try? FileManager.default.removeItem(atPath: path)
-            hud.askOKTapped()
-            expect.equal(answerFile("act-w293"), "act-w293 ok", "the waiter can take the approval")
-            expect.equal(exists(typingPath), false, "approval releases typing")
-            expect.equal(hud.inputBox.text, "下書き", "approval keeps the Draft")
-        }
-
         let prompts = ["並べ替えのやり方は？", "/tmp/grid.png", "この画像を Issue に登録して /tmp/gold.png"]
         var items: [[String: Any]] = []
         // Value: protects=in-flight local sends (#99, #128); fails_when=three Prompts need the next

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync, rmSync, statSync } from 'node:fs'
+import { rmSync, statSync } from 'node:fs'
 
 import { expect, test } from 'vitest'
 
@@ -7,7 +7,7 @@ import { contained } from '../exit.ts'
 import { makeScratch, type Outcome, type Scratch } from '../testing/scratch.ts'
 import { approveOnHud, debuggerProgram, hudBeside, readyToStart } from '../testing/walkthrough.ts'
 import { actions, demonstration, list, walkthrough } from '../windows/standIns.ts'
-import { beginDemonstration, checkDemonstration, demonstrationContext } from './demonstration.ts'
+import { checkDemonstration } from './demonstration.ts'
 import { yieldToUser } from './gate.ts'
 
 /** What the agent reads when a command needs a demonstration. */
@@ -194,62 +194,10 @@ test.each([
   },
 )
 
-/** The user presses 実演を始める on a card that has been open for years, whose request may have been withdrawn. */
-async function approveLate(request: 'open' | 'withdrawn'): Promise<{
-  scratch: Scratch
-  status: number
-  printed: string
-}> {
-  const { scratch, hud } = walkthrough()
-  // As HUD.requestedDemonstration does: a request that is over goes at the HUD's first look
-  hud.showsDemonstrations = false
-  hud.also(() => {
-    const file = scratch.at('bridge/demonstration')
-    const written = statSync(file, { throwIfNoEntry: false })?.mtimeMs
-    if (written === undefined) return
-    if (Date.now() - written >= 30_000) rmSync(file, { force: true })
-    else scratch.write('bridge/demonstration-shown', readFileSync(file, 'utf8'))
-  })
-  const { dw, printed } = scratch.call()
-  dw.call.actContext = demonstrationContext(dw)!
-  if (request === 'open') {
-    scratch.write('bridge/demonstration-pending.act-late', `${dw.call.actContext}/act-late\n`)
-    scratch.age('bridge/demonstration-pending.act-late', YEARS)
-  }
-  const status = await contained(async () => {
-    await beginDemonstration(dw, 'act-late')
-    return 0
-  }, dw.err)
-  return { scratch, status, printed: printed() }
-}
-
-// Value: protects=issue 93: the idle limit of 30 s begins with the approval, however long the card was open
-//   fails_when=the HUD's first look sees the age of the card
-//   seam=the function that takes the answer
-test('dw act publishes a fresh request when the user approves after more than 30 seconds', async () => {
-  // Act
-  const { scratch, status } = await approveLate('open')
-  // Assert
-  expect(status).toBe(0)
-  expect(scratch.read('bridge/demonstration-shown')).toMatch(/\/act-late\n$/)
-})
-
-test('dw act cannot recreate a withdrawn request on a late approval', async () => {
-  // Act
-  const { scratch, status, printed } = await approveLate('withdrawn')
-  // Assert
-  expect(status).toBe(1)
-  expect(printed).toContain('no longer current')
-  expect([scratch.read('bridge/demonstration'), scratch.read('bridge/demonstration-shown')]).toEqual([
-    undefined,
-    undefined,
-  ])
-})
-
 const RETRY =
-  'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ". After approval, retry the command.'
+  'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ". Then retry the command.'
 const OWNER_RETRY =
-  'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act … --as-is "<reason>" and retry after approval.'
+  'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act … --as-is "<reason>" and retry.'
 
 /** A debugger that would end what it is asked to end, and no HUD. */
 function withDebugFiles(files: { browser?: object; sessions?: object }): Scratch {

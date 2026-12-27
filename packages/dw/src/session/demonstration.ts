@@ -1,14 +1,23 @@
-import { readdirSync, renameSync } from 'node:fs'
 import path from 'node:path'
 
 import type { Dw } from '../dw.ts'
 import { die } from '../exit.ts'
-import { firstLine, isFile, isThere, readJson, remove, touchExisting, works, writtenAt } from '../os/files.ts'
-import { holdLock } from '../os/lock.ts'
+import {
+  firstLine,
+  isFile,
+  isThere,
+  readJson,
+  remove,
+  replaceFile,
+  touchExisting,
+  works,
+  writtenAt,
+} from '../os/files.ts'
+import { yieldToUser } from './gate.ts'
 import { bridgeWord, hudAlive, inboxSize, stopOn } from './state.ts'
 import { stopGate } from './stop.ts'
 
-/** How every message tells the agent to ask for a demonstration. */
+/** How every message tells the agent to start a demonstration. */
 export const ACT_FORM =
   'dw act "<what to show>" --left <w-ID> --right <w-ID>|explainer (one window: --full <w-ID>, nothing to arrange: --as-is "<reason>")'
 
@@ -16,12 +25,15 @@ export const ACT_FORM =
 const REQUEST_MS = 30_000
 /** The HUD renews its acknowledgment every quarter second. An older one is a HUD that hangs. */
 const SHOWN_MS = 2_000
+/** How often, and how many times, dw act looks whether the HUD shows its demonstration: 5 s in all. */
+const CONFIRM_LOOK_MS = 100
+const CONFIRM_LOOKS = 50
 
 /**
- * What one press of 実演を始める covers: this HUD, walkthrough, turn and inbox. Undefined outside a walkthrough of this
+ * What one demonstration belongs to: this HUD, walkthrough, turn and inbox. Undefined outside a walkthrough of this
  * session with a HUD.
  *
- * `dw act` keeps it with its card, and each later command compares: a Bridge can queue another turn without an idle
+ * `dw act` puts it into its request, and each later command compares: a Bridge can queue another turn without an idle
  * moment in between.
  */
 export function demonstrationContext(dw: Dw): string | undefined {
@@ -75,66 +87,53 @@ function isYoung(dw: Dw, file: string, limit: number): boolean {
   return age > -50 && age <= limit
 }
 
-/** Whether ask.json is there and names the card. Called by the wait of a card and by what takes one away. */
-export function askNames(dw: Dw, card: string): boolean {
-  const ask = readJson(path.join(dw.paths.home, 'ask.json'))
-  return typeof ask === 'object' && ask !== null && 'id' in ask && ask.id === card
-}
-
-/**
- * Takes the card of a demonstration away: its request, and the card and the waiter if they are still this one's.
- *
- * Called under .ask-lock, by `endDemonstration` and by the waiter of the card as it ends.
- */
-export function withdrawDemonstrationCard(dw: Dw, card: string): void {
-  const { bridge, home } = dw.paths
-  remove(path.join(bridge, `demonstration-pending.${card}`))
-  if (askNames(dw, card)) remove(path.join(home, 'ask.json'))
-  const waiter = path.join(home, 'ask-waiter')
-  if (firstLine(waiter).endsWith(` ${card}`)) remove(waiter)
-}
-
-/** Ends the demonstration, and a question for one that is still open: a late answer cannot start it again. */
-export async function endDemonstration(dw: Dw): Promise<void> {
-  const { bridge, home } = dw.paths
-  for (const name of readdirSync(bridge).toSorted()) {
-    if (!name.startsWith('demonstration-pending.act-') || !isFile(path.join(bridge, name))) continue
-    const lock = await holdLock(dw, path.join(home, '.ask-lock'), { wait: 5 })
-    const gone =
-      lock !== undefined && works(() => withdrawDemonstrationCard(dw, name.slice(name.lastIndexOf('.') + 1)))
-    lock?.release()
-    if (!gone) die('cannot withdraw the demonstration request')
-  }
+/** Ends the demonstration that is on, whichever it is. Called by dw act and by every command that hands the Mac back. */
+export function endDemonstration(dw: Dw): void {
   const files = ['demonstration', 'demonstration-ready', 'caption.json', 'caption-shown']
-  if (!works(() => remove(...files.map((name) => path.join(bridge, name)))))
+  if (!works(() => remove(...files.map((name) => path.join(dw.paths.bridge, name)))))
     die('cannot end the demonstration')
 }
 
 /**
- * Starts the demonstration the user has just said yes to, and waits until the HUD shows it.
+ * The words that a demonstration of this call goes by, in its request and in the HUD's sign. Called by dw act.
  *
- * It waits through the border's fade, so that a command chained to `dw act` finds the display there. Called by the
- * waiter of the card `dw act` opened, for an affirmative answer alone.
+ * @param context - What it belongs to, as {@link demonstrationContext} gave it before the wait for the user.
+ * @returns The context, and an id that no other dw act has.
+ *
+ * @example
+ * demonstrationRequest(dw, '501/generation-1/turn-7/0') // => '501/generation-1/turn-7/0/act-1798371262-4711'
  */
-export async function beginDemonstration(dw: Dw, card: string): Promise<void> {
-  const { bridge } = dw.paths
-  const request = `${dw.call.actContext}/${card}`
-  const pending = path.join(bridge, `demonstration-pending.${card}`)
-  stopGate(dw)
-  // The HUD can check the age of the request as soon as it has its name. Never recreate one that was withdrawn
-  const current =
-    demonstrationContext(dw) === dw.call.actContext &&
-    touchExisting(pending) &&
-    works(() => renameSync(pending, path.join(bridge, 'demonstration')))
-  if (!current) die(`the demonstration is no longer current. For a new one run ${ACT_FORM}`)
-  dw.call.demonstration = request
-  for (let look = 0; look < 50; look++) {
-    stopGate(dw)
+export const demonstrationRequest = (dw: Dw, context: string): string =>
+  `${context}/act-${Math.floor(dw.now() / 1000)}-${process.pid}`
+
+/**
+ * Asks the HUD for a demonstration, and waits until it shows it.
+ *
+ * It waits through the border's fade, so that a command chained to `dw act` finds the display there. Called by dw act, which
+ * takes away a request that did not become a demonstration.
+ *
+ * @param request - What {@link demonstrationRequest} gave.
+ * @throws Exit with 130 for Stop and 75 for typing or a message, as the HUD takes the request away for each of them and says
+ *   no reason; with 1 when the HUD shows nothing.
+ */
+export async function beginDemonstration(dw: Dw, request: string): Promise<void> {
+  // Whole at once: the HUD can look at it in the middle of a write, and takes one that it cannot read away
+  if (!works(() => replaceFile(path.join(dw.paths.bridge, 'demonstration'), `${request}\n`)))
+    die('cannot ask the HUD for the demonstration')
+  for (let look = 0; look < CONFIRM_LOOKS; look++) {
+    // The call is in no demonstration yet, so this speaks of the user alone
+    yieldToUser(dw)
     if (bridgeWord(dw, 'demonstration') !== request) break
-    if (bridgeWord(dw, 'demonstration-shown') === request && demonstrationShown(dw)) return
-    await dw.sleep(100)
+    if (bridgeWord(dw, 'demonstration-shown') === request) {
+      dw.call.demonstration = request
+      if (demonstrationShown(dw)) return
+      dw.call.demonstration = ''
+    }
+    await dw.sleep(CONFIRM_LOOK_MS)
   }
-  if (bridgeWord(dw, 'demonstration') === request) await endDemonstration(dw)
+  // At Stop the HUD takes the request away a moment before it writes bridge/stop
+  await dw.sleep(CONFIRM_LOOK_MS)
+  yieldToUser(dw)
   die('the HUD did not confirm the demonstration. Check the bar, the screen border setting and the Input box')
 }
 
@@ -146,24 +145,24 @@ export type DemonstrationNeed =
   | 'ends'
   /** It takes the focus, sends keys or moves a window */
   | 'acts'
-  /** It closes a window of the Terminal, which only the owner's HUD can approve */
+  /** It closes a window of the Terminal, which only a demonstration on the owner's HUD may do */
   | 'closesTerminal'
   /** It closes the Debug browser */
   | 'closesBrowser'
 
-/** A failed close of the Debug browser leaves its records, and dw end takes the HUD away: where the next approval is had. */
+/** A failed close of the Debug browser leaves its records, and dw end takes the HUD away: how it is closed then. */
 export const DEBUG_CLOSE_RETRY =
-  'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ". After approval, retry the command.'
+  'The Debug browser may still be open. When the user requests a new walkthrough, run dw go, then dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ". Then retry the command.'
 
-/** Whether no HUD is there to approve a close: only a HUD that crashed comes back at `dw act`. */
-export function approvalNeedsStart(dw: Dw): boolean {
+/** Whether no HUD is there to show a close: only a HUD that crashed comes back at `dw act`. */
+export function closeNeedsWalkthrough(dw: Dw): boolean {
   const gone =
     !isFile(path.join(dw.paths.bridge, 'owner')) || isFile(path.join(dw.paths.home, 'hud-closed-by-user'))
   return gone && !hudAlive(dw)
 }
 
 /**
- * Lets a command that acts through only inside a demonstration the user approved, whose screen is arranged.
+ * Lets a command that acts through only inside a demonstration that the HUD shows, whose screen is arranged.
  *
  * Even a click by reference can focus an app. Called by the dispatcher with what the command says of its own arguments.
  */
@@ -173,22 +172,22 @@ export async function checkDemonstration(dw: Dw, need: DemonstrationNeed): Promi
   if (need === 'ends') return endDemonstration(dw)
   stopGate(dw)
   // The close of a Debug browser can change the focus even after a shutdown that failed
-  if (need === 'closesBrowser' && approvalNeedsStart(dw)) die(DEBUG_CLOSE_RETRY)
+  if (need === 'closesBrowser' && closeNeedsWalkthrough(dw)) die(DEBUG_CLOSE_RETRY)
   if (isFile(path.join(home, 'hud-closed-by-user')) && !hudAlive(dw)) {
     die(
       'outside a demonstration. The user quit the HUD. Continue in chat until the user requests a new walkthrough.',
     )
   }
-  // Only the owner of the walkthrough can ask this HUD to approve the close of a window
+  // Only the owner of the walkthrough can start a demonstration on this HUD, in which a window is closed
   const owner = path.join(bridge, 'owner')
   if (need !== 'acts' && isFile(owner) && bridgeWord(dw, 'owner') !== dw.session) {
     die(
-      'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act … --as-is "<reason>" and retry after approval.',
+      'Retry with dw act in the owning session. If it is gone, wait for the user to request a new walkthrough, run dw go, then dw act … --as-is "<reason>" and retry.',
     )
   }
   dw.call.demonstration = bridgeWord(dw, 'demonstration')
   if (!demonstrationShown(dw)) die(`outside a demonstration. First run ${ACT_FORM}`)
-  // The press alone moves nothing: dw act arranges the screen first, then names its request here
+  // The border alone lets nothing act: dw act arranges the screen first, then names its request here
   if (bridgeWord(dw, 'demonstration-ready') !== dw.call.demonstration) {
     die('dw act still arranges the screen: wait until it ends. If it has ended, run dw act again')
   }

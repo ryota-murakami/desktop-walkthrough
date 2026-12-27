@@ -253,7 +253,35 @@ extension ActingCheck {
         }
     }
 
-    /// W180 to W183, W350, W351, W186 to W188, W190, W191, W240, W285 and W286 cover the Status bar, Stop and Prompt card.
+    /// Check that an open card gives way to a demonstration. Called by phaseStatusLine.
+    private func checkCardGivesWay() {
+        // Value: protects=issue 346: dw act takes an open reading card away and starts, between two looks of the HUD
+        //   fails_when=the HUD ends the demonstration for the card that it still shows, or the card stays over the screen
+        //   why_new=W186 refreshes between the two; seam=the files as dw act leaves them; no_claim=dw act itself (begin.spec.ts)
+        report.test("W490", "a reading card that dw act took away leaves the screen in the look that shows the demonstration") { expect in
+            // Arrange
+            defer {
+                Session.endAct()
+                try? FileManager.default.removeItem(atPath: askPath)
+                hud.refresh()
+            }
+            Session.busy(true)
+            try? #"{"id":"w490","text":"読んでください","ok":"次へ","no":"","read":true}"#.write(toFile: askPath, atomically: true, encoding: .utf8)
+            hud.refresh()
+            let before = [hud.askPanel.isVisible, hud.askIsReadingCard]
+            // Act
+            try? FileManager.default.removeItem(atPath: askPath)
+            Session.act()
+            hud.refresh()
+            // Assert
+            expect.equal(before, [true, true], "the reading card was open")
+            expect.equal([hud.askPanel.isVisible, hud.askIsReadingCard], [false, false], "the card after dw act")
+            expect.equal(hud.lastActivity, .performing, "activity in the same look")
+            expect.equal([exists(demonstrationPath), hud.stopButton.isHidden], [true, false], "the request, and the Stop button hidden")
+        }
+    }
+
+    /// W180 to W183, W350, W351, W186 to W188, W490, W190, W191, W240, W285 and W286 cover the Status bar, Stop and Prompt card.
     func phaseStatusLine() {
         defer {
             settings.set("bar.flash", 1)
@@ -391,6 +419,7 @@ extension ActingCheck {
         }
 
         checkPromptCardHandoff()
+        checkCardGivesWay()
 
         // Value: protects=issue 132: a card published after an input settles the wait for the agent's reaction, and a
         //   note's notice ends when a card opens, the way a narration used to end it by writing status.txt;

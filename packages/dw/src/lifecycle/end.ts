@@ -15,7 +15,7 @@ import { yieldToUser } from '../session/gate.ts'
 import { anotherSessionRefused, ownerOfAnother, ownerProcess } from '../session/owner.ts'
 import { bridgeWord, hudAlive } from '../session/state.ts'
 import { timingArchive } from '../session/timing.ts'
-import { clearTerminals, terminalNeedsApproval } from '../term/command.ts'
+import { clearTerminals, terminalNeedsDemonstration } from '../term/command.ts'
 import { endDesktopSession } from '../windows/desktopSession.ts'
 import { clearShots } from '../windows/shot.ts'
 import { AT_AN_END, OF_A_WALKTHROUGH, takeAway } from './leftovers.ts'
@@ -55,7 +55,7 @@ export function endNeeds(dw: Dw, args: string[]): DemonstrationNeed {
 /** The same for dw clear. */
 export async function clearNeeds(dw: Dw): Promise<DemonstrationNeed> {
   if (debugBrowserRuns(dw)) return 'closesBrowser'
-  return (await terminalNeedsApproval(dw)) ? 'closesTerminal' : 'none'
+  return (await terminalNeedsDemonstration(dw)) ? 'closesTerminal' : 'none'
 }
 
 const bridgeLock = (dw: Dw): string => path.join(dw.paths.bridge, 'bridge.lock')
@@ -166,7 +166,7 @@ async function dismantle(dw: Dw): Promise<boolean> {
   let isClean = true
   // While its name is still known
   const record = recordDir(dw)
-  await endDemonstration(dw)
+  endDemonstration(dw)
   timingArchive(dw)
   // The panel's mark goes first: dw explain reads the two the other way round
   takeAway(dw, ['explain/.walkthrough', 'record_dir'])

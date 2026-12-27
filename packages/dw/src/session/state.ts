@@ -25,6 +25,25 @@ export function inboxSize(dw: Dw): number {
 }
 
 /**
+ * Says that the user has taken the HUD off the screen, with the keys that bring it back; undefined while it is there.
+ *
+ * Called by {@link hiddenNote}, and by dw act, which needs the border and the Stop button on the screen.
+ *
+ * @returns
+ * - Undefined while the HUD is in sight, or gone
+ * - A clause without its full stop: `the user has hidden the HUD (they bring it back with ⌃⌥H)`
+ *
+ * @example
+ * hiddenHud(dw) // => 'the user has hidden the HUD (they bring it back with ⌃⌥H)'
+ */
+export function hiddenHud(dw: Dw): string | undefined {
+  const file = path.join(dw.paths.home, 'hud-hidden')
+  if (!isFile(file) || !hudAlive(dw)) return undefined
+  const keys = readBody(file)
+  return `the user has hidden the HUD${keys ? ` (they bring it back with ${keys})` : ''}`
+}
+
+/**
  * Tells the agent that what was just shown waits out of sight: the user has taken the HUD off the screen.
  *
  * Called by the commands that show something, after they did.
@@ -32,11 +51,10 @@ export function inboxSize(dw: Dw): number {
  * @param what - What was shown, such as `the page`.
  */
 export function hiddenNote(dw: Dw, what: string): void {
-  const file = path.join(dw.paths.home, 'hud-hidden')
-  if (!isFile(file) || !hudAlive(dw)) return
-  const keys = readBody(file)
+  const hidden = hiddenHud(dw)
+  if (hidden === undefined) return
   dw.err(
-    `note: the user has hidden the HUD${keys ? ` (they bring it back with ${keys})` : ''}: ${what} shows when they do. Leave it hidden; say in the chat what is waiting if it cannot wait.\n`,
+    `note: ${hidden}: ${what} shows when they do. Leave it hidden; say in the chat what is waiting if it cannot wait.\n`,
   )
 }
 

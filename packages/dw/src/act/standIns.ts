@@ -1,48 +1,11 @@
-import { chmodSync, rmSync } from 'node:fs'
+import { chmodSync } from 'node:fs'
 
 import type { StandInHud } from '../testing/hud.ts'
-import { eventually, type Outcome, type Running, type Scratch } from '../testing/scratch.ts'
+import type { Outcome, Scratch } from '../testing/scratch.ts'
 import { walkthrough } from '../windows/standIns.ts'
 
-/** A dw act up to its card. */
-export interface Asked extends Running {
-  /** The id of the card, undefined when dw act ended without one */
-  card: string | undefined
-}
-
-/** Starts dw act and waits for its card, or for its end. */
-export async function ask(scratch: Scratch, ...args: string[]): Promise<Asked> {
-  const running = scratch.start(['act', ...args], { env: { DW_ASK_WAIT: '10' } })
-  let hasEnded = false
-  void running.done.then(() => (hasEnded = true))
-  await eventually(() => cardOf(scratch) !== undefined || hasEnded)
-  return { ...running, card: cardOf(scratch) }
-}
-
-/** The card of a demonstration that is on the HUD. */
-function cardOf(scratch: Scratch): string | undefined {
-  const { id } = JSON.parse(scratch.read('ask.json') ?? '{}') as { id?: string }
-  return id?.startsWith('act-') ? id : undefined
-}
-
-/** The user presses 実演を始める, or 今はしない: the HUD takes the card and leaves the answer. */
-export function press(scratch: Scratch, { card }: Asked, answer: 'ok' | 'no' = 'ok'): void {
-  rmSync(scratch.at('ask.json'), { force: true })
-  scratch.write(`ask-answer.${card}`, `${card} ${answer}`)
-}
-
-/** dw act from its first word to its last one, with the user's yes. MEANWHILE runs while the card is open. */
-export async function act(
-  scratch: Scratch,
-  args: string[],
-  meanwhile: () => void = () => {},
-): Promise<Outcome> {
-  const asked = await ask(scratch, ...args)
-  if (asked.card === undefined) throw new Error(`no card came: ${asked.output()}`)
-  meanwhile()
-  press(scratch, asked)
-  return asked.done
-}
+/** dw act from its first word to its last one. */
+export const act = (scratch: Scratch, args: string[]): Promise<Outcome> => scratch.dw('act', ...args)
 
 /** A window of the pretended Mac. The list of them is front to back. */
 export interface PretendWindow {
@@ -183,7 +146,7 @@ const EDITOR: PretendWindow = {
   bounds: { x: 300, y: 90, width: 900, height: 700 },
 }
 
-/** A pretended Mac, whose user watches a film in full screen while the agent asks for a demonstration. */
+/** A pretended Mac, whose user watches a film in full screen while the agent prepares a demonstration. */
 export interface PretendMac {
   scratch: Scratch
   hud: StandInHud

@@ -27,7 +27,7 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 
 `dw debug status` lists the sessions; `dw debug wait <name>` waits for one. `dw debug end` and `dw end` end every session, so no program stays paused, and remove dw's breakpoints, its state in `~/.local/state/desktop-walkthrough/debug/` and `.idea/runConfigurations/dw_debug_page.xml` if unchanged. The Debug browser's profile and login stay. `dw end` names a session that cannot end and exits 1.
 
-If the user ends the walkthrough but keeps the Debug browser, run `dw end --keep-debug` (the browser, IDE sessions and records stay) and tell them about any paused program in `dw debug status`, to resume it in the IDE. Close the browser later only in a requested walkthrough, with approval (`dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ"`) before `dw debug end`.
+If the user ends the walkthrough but keeps the Debug browser, run `dw end --keep-debug` (the browser, IDE sessions and records stay) and tell them about any paused program in `dw debug status`, to resume it in the IDE. Close the browser later only in a requested walkthrough, in a demonstration (`dw act "デバッグ用のブラウザを閉じます" --as-is "閉じるだけ"`), with `dw debug end`.
 
 ## Preparing a session
 

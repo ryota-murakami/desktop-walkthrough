@@ -2,12 +2,12 @@ import { rmSync } from 'node:fs'
 
 import { expect, test } from 'vitest'
 
+import { eventually } from '../testing/scratch.ts'
 import { walkthrough } from '../windows/standIns.ts'
 import { screenSeen } from './seen.ts'
-import { act, ask, EDITOR, FILM, pretendMac, SHOP, type PretendMac, type PretendWindow } from './standIns.ts'
-import { changedTitles } from './titles.ts'
+import { act, EDITOR, FILM, pretendMac, SHOP, type PretendMac, type PretendWindow } from './standIns.ts'
 
-// These start the whole dw act, card included
+// These start the whole dw act
 
 /** The windows on the desktop the user sees, front to back: `w-1 0,60 864x1040`. */
 const inView = ({ windows }: PretendMac): string[] =>
@@ -22,6 +22,7 @@ const keyboardOf = ({ windows }: PretendMac): string | undefined =>
 const moves = ({ scratch }: PretendMac): string[] => scratch.read('moves')?.trimEnd().split('\n') ?? []
 
 const HALVES = ['注文を見せます', '--left', 'w-1', '--right', 'w-2']
+const CARD = '{"id":"1-1","text":"続けますか"}'
 const SIDE_BY_SIDE = ['w-1 0,60 864x1040', 'w-2 864,60 864x1040']
 
 test('dw act asks for the windows again before it calls one closed', async () => {
@@ -29,17 +30,15 @@ test('dw act asks for the windows again before it calls one closed', async () =>
   const { scratch } = pretendMac()
   scratch.write('leaves-out', 'w-1\n')
   // Act
-  const asked = await ask(scratch, '注文を見せます', '--full', 'w-1')
-  await scratch.dw('act', '--end')
-  await asked.done
+  const { status, output } = await act(scratch, ['注文を見せます', '--full', 'w-1'])
   // Assert
-  expect(asked.card).toMatch(/^act-/)
+  expect([status, output]).toEqual([0, expect.stringContaining('demonstration started: w-1')])
 })
 
-// Value: protects=issue 244: a demonstration cannot be asked for without the screen it starts from, and what can never come is
-//   said before the user reads a card
-//   fails_when=dw act shows its card for one of these, or ends the demonstration that runs
-test('dw act without a screen that can come is refused: no card, nothing moved, the running demonstration stays', async () => {
+// Value: protects=issue 244: no demonstration starts without the screen it starts from, and what can never come is said before
+//   anything of the user's screen changes
+//   fails_when=dw act ends the demonstration that runs, takes the open card or the bar's line, or moves a window for one of these
+test('dw act without a screen that can come is refused: nothing moved, the running demonstration, the open card and the line on the bar stay', async () => {
   // Arrange
   const text = '注文を見せます'
   const calls: [string, string[]][] = [
@@ -53,43 +52,55 @@ test('dw act without a screen that can come is refused: no card, nothing moved, 
     ['no such option', [text, '--top', 'w-1']],
     ['usage: dw act', ['--full', 'w-1']],
     ['takes one text', ['注文を', '見せます', '--full', 'w-1']],
+    // A shell variable that was empty
+    ['a value is missing', ['「」の注文を見せます', '--full', 'w-1']],
     ['w-77 is not open', [text, '--left', 'w-1', '--right', 'w-77']],
     ['the Explainer has no page', [text, '--left', 'w-1', '--right', 'explainer']],
     // A HUD's program from before the modes of dw act, as after /reload-plugins
-    ['older than this dw: no card was shown. Run dw go', [text, '--full', 'w-1']],
+    ['older than this dw: nothing was changed. Run dw go', [text, '--full', 'w-1']],
   ]
   // Act
   const results = await Promise.all(
     calls.map(async ([, args], at) => {
       const mac = pretendMac()
       mac.hud.approve('one')
+      mac.scratch.write('ask.json', CARD)
+      mac.scratch.write('status.txt', '在庫を確保します')
       if (at === calls.length - 1) mac.scratch.placeHud()
       const { status, output } = await mac.scratch.dw('act', ...args)
       const stays = mac.scratch.read('bridge/demonstration') !== undefined
-      return { status, output, card: mac.scratch.read('ask.json'), moves: moves(mac), stays }
+      const [card, line] = [mac.scratch.read('ask.json'), mac.scratch.read('status.txt')]
+      return { status, output, card, line, moves: moves(mac), stays }
     }),
   )
   // Assert
   for (const [at, { output, ...left }] of results.entries()) {
     expect(output).toContain(calls[at]![0])
-    expect(left).toEqual({ status: 1, card: undefined, moves: [], stays: true })
+    expect(left).toEqual({ status: 1, card: CARD, line: '在庫を確保します', moves: [], stays: true })
   }
 })
 
-// Value: protects=issue 244: over another app in full screen the two windows come after the press, and nothing moves before
-//   fails_when=dw act moves a window while the card is open, or returns before the last one stands
-//   no_claim=a real desktop (the VM)
-test('after the press dw act brings the two windows from behind a full-screen app and puts them side by side, and moves nothing before it', async () => {
-  // Arrange
+// Value: protects=issue 244: over another app in full screen the two windows come, and nothing moves before the border shows who
+//   has the Mac; the agent reads which page or file each window shows, as the user may have gone to another one
+//   fails_when=dw act moves a window before the HUD shows the demonstration, returns before the last one stands, or leaves a
+//   title out; no_claim=a real desktop (the VM)
+test('dw act brings the two windows from behind a full-screen app and puts them side by side once the border shows, and names the title of each', async () => {
+  // Arrange: the HUD takes half a second for its border
   const mac = pretendMac()
+  mac.hud.showsDemonstrations = false
   let before: string[] = ['not looked at']
   // Act
-  const { status, output } = await act(mac.scratch, HALVES, () => (before = moves(mac)))
+  const acting = act(mac.scratch, HALVES)
+  await eventually(() => mac.scratch.read('bridge/demonstration') !== undefined)
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  before = moves(mac)
+  mac.hud.showsDemonstrations = true
+  const { status, output } = await acting
   // Assert
   expect(before).toEqual([])
   expect([status, inView(mac)]).toEqual([0, SIDE_BY_SIDE])
   expect(output).toContain(
-    'demonstration started: w-1 on the left, w-2 on the right, in front, nothing of another app over it. Run dw act --end after the last action\n',
+    'demonstration started: w-1 「Acme Shop」 on the left, w-2 「Order.php」 on the right, in front, nothing of another app over it. Run dw act --end after the last action\n',
   )
 })
 
@@ -219,7 +230,7 @@ test('dw act --full gives one window the whole width, and --as-is moves nothing'
   const click = await asIs.scratch.dw('ad', 'click', '@e2')
   // Assert
   expect([alone.status, inView(full)[0]]).toEqual([0, 'w-2 0,60 1728x1040'])
-  expect(alone.output).toContain('demonstration started: w-2 alone, in front')
+  expect(alone.output).toContain('demonstration started: w-2 「Order.php」 alone, in front')
   expect([untouched.status, movedByAct, click.status]).toEqual([0, [], 0])
   expect(untouched.output).toContain(
     'demonstration started, the screen as it is (アプリはまだ開いていない). Run dw act --end after the last action\n',
@@ -242,7 +253,7 @@ test('dw act --right explainer puts the Explainer beside the window and in front
   const results = await Promise.all([beside(half, 'explainer'), beside(quarter, 'explainer:25')])
   // Assert
   expect(results.map(({ status }) => status)).toEqual([0, 0])
-  expect(results[0]!.output).toContain('w-1 on the left, the Explainer on the right, in front')
+  expect(results[0]!.output).toContain('w-1 「Acme Shop」 on the left, the Explainer on the right, in front')
   const left = [half, quarter].map((mac) => [
     inView(mac)[0],
     (JSON.parse(mac.scratch.read('place.json')!) as { explain: number[] }).explain,
@@ -346,8 +357,12 @@ test.each(TROUBLES)(
 test('dw act ends the demonstration and says why when the screen does not come (closed: w-2 is not open)', async () => {
   // Arrange
   const mac = pretendMac()
-  // Act: the user closes the window while the card is open
-  const { status, output } = await act(mac.scratch, HALVES, () => mac.put(FILM, SHOP))
+  // The user closes the window as the border comes up
+  mac.hud.also(() => {
+    if (mac.scratch.read('bridge/demonstration') !== undefined) mac.put(FILM, SHOP)
+  })
+  // Act
+  const { status, output } = await act(mac.scratch, HALVES)
   // Assert
   expect(status).toBe(1)
   expect(output).toContain('dw act: w-2 is not open (dw windows lists the windows): nothing was moved')
@@ -403,78 +418,20 @@ test('Stop (130) and typing (75) end dw act at the window it was moving, and the
 })
 
 // Value: protects=issue 244: a dw act that gives up takes its own demonstration away alone
-//   fails_when=the first dw act, whose request a second one withdrew while it placed a window, removes the second one's card
-//   seam=the second call's files come inside the first one's move; no_claim=why two ran
-test('a dw act whose request another one replaced leaves the card of that one alone', async () => {
+//   fails_when=the first dw act, whose request a second one replaced while it placed a window, removes the second one's
+//   seam=the second call's file comes inside the first one's move; no_claim=why two ran
+test('a dw act whose request another one replaced leaves the demonstration of that one alone', async () => {
   // Arrange
   const mac = pretendMac()
   mac.on(
     'on-move',
     `[ "$1" = move-window ] && [ ! -e second ] || exit 0
 touch second
-rm -f bridge/demonstration
-echo another/act-2 > bridge/demonstration-pending.act-2
-echo '{"id":"act-2"}' > ask.json`,
+echo another/act-2 > bridge/demonstration`,
   )
   // Act
   const { status } = await act(mac.scratch, HALVES)
   // Assert
   expect(status).toBe(75)
-  expect(mac.scratch.read('bridge/demonstration-pending.act-2')).toBe('another/act-2\n')
-  expect(mac.scratch.read('ask.json')).toBe('{"id":"act-2"}\n')
-})
-
-// Value: protects=issue 244: the agent hears that a window shows another page than when the card came
-//   fails_when=another tab goes unsaid, and the first action goes there
-test('dw act names the title from before and the one now when a window shows something else', async () => {
-  // Arrange
-  const mac = pretendMac()
-  // Act: the user looks at another tab while the card is open
-  const { status, output } = await act(mac.scratch, ['注文を見せます', '--full', 'w-1'], () =>
-    mac.put(FILM, { ...SHOP, title: 'cats - YouTube' }, EDITOR),
-  )
-  // Assert
-  expect(status).toBe(0)
-  expect(output.trimEnd().split('\n').at(-1)).toBe(
-    'note: w-1 shows something else than when the card came: 「Acme Shop」 → 「cats - YouTube」. Bring it back before the first action',
-  )
-})
-
-// Value: protects=issue 244: nothing is said of a title that changes by itself
-//   fails_when=a count of unread mail, Terminal's size, an unsaved mark, or an address that became a title is told as another
-//   page at each start; no_claim=two pages with the same title
-test('dw act tells another order or file by the title, and says nothing of a count, a size, an unsaved mark or a page that loaded', () => {
-  // Arrange
-  const cases: ['told' | 'quiet', string, string, string][] = [
-    ['told', 'Google Chrome', 'Order #41 - Acme', 'Order #42 - Acme'],
-    ['told', 'Google Chrome', 'Order [41]', 'Order [42]'],
-    ['told', 'Code', 'Order.php:42', 'Cart.php:17'],
-    ['told', 'Code', 'main.C++', 'main.C#'],
-    ['told', 'TextEdit', 'Order (1).txt', 'Order (2).txt'],
-    ['told', 'Code', '.env', 'env'],
-    ['told', 'PhpStorm', 'acme – Order.php', 'acme – Cart.php'],
-    ['quiet', 'Google Chrome', '(3) Inbox - me - Google Chrome', '(1,204) Inbox - me - Google Chrome'],
-    ['quiet', 'Google Chrome', 'localhost:3000/orders', 'Orders | Acme'],
-    ['quiet', 'Google Chrome', '', 'Orders'],
-    ['quiet', 'Terminal', 'acme — pnpm — 80×24', 'acme — -zsh — 212×61'],
-    ['told', 'Terminal', 'acme — -zsh — 80×24', 'shop — -zsh — 80×24'],
-    ['quiet', 'Code', '● Order.php', 'Order.php'],
-    ['quiet', 'Ghostty', '✳ Fix the cart', '⠂ Fix the cart'],
-    ['quiet', 'TextEdit', 'a.txt', 'a.txt — Edited'],
-    ['quiet', 'Slack', 'general - Acme - Slack', '* general - Acme - 3 new items - Slack'],
-  ]
-  // Act
-  const lines = cases.map(([, app, old, now]) =>
-    changedTitles([{ id: 'w-1', app, title: old }], [{ id: 'w-1', app, title: now }]),
-  )
-  // Assert
-  expect(lines).toEqual(
-    cases.map(([wanted, , old, now]) =>
-      wanted === 'quiet'
-        ? []
-        : [
-            `note: w-1 shows something else than when the card came: 「${old}」 → 「${now}」. Bring it back before the first action`,
-          ],
-    ),
-  )
+  expect(mac.scratch.read('bridge/demonstration')).toBe('another/act-2\n')
 })

@@ -52,18 +52,19 @@ const ACT_CALLS: string[][] = [
   [],
 ]
 
-// Value: protects=issue 300: the Status bar says that a Prompt card waits for the user exactly when dw act opens one
-//   fails_when=one side takes a word the other refuses: `--full 42` or one window named twice showed a wait for a card that
-//   never came; no_claim=words the shell makes at run time (hooks/register.test.ts)
+// Value: protects=issues 300 and 346: every dw act that may move a window has the rules before it, and none counts as a wait
+//   for the user
+//   fails_when=the Bridge reads a call that dw takes as one without a window, or the Status bar says 待機中 during it
+//   no_claim=words the shell makes at run time (hooks/rules.test.ts)
 test.each(ACT_CALLS.map((args) => [args.join(' '), args] as const))(
-  'the Bridge expects a Prompt card from dw act %s only when dw opens one',
+  'the Bridge has the rules before dw act %s when dw takes it and it names a window, and never expects a Prompt card from it',
   (_name, args) => {
     // Act
-    const opens = isTaken(() => actArguments(args))
+    const isStarted = isTaken(() => actArguments(args))
     // Assert
-    expect(waitsForUser(line('act', ...args))).toBe(opens)
-    // The rules come before every call that may move a window. One that dw refuses may ask for them too
-    if (opens) expect(actsOnAnApp(line('act', ...args))).toBe(!args.includes('--as-is'))
+    expect(waitsForUser(line('act', ...args))).toBe(false)
+    // One that dw refuses may ask for the rules too
+    if (isStarted) expect(actsOnAnApp(line('act', ...args))).toBe(!args.includes('--as-is'))
   },
 )
 

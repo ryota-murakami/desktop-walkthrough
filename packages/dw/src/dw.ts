@@ -34,8 +34,6 @@ export interface Frame {
 export interface CallState {
   /** The demonstration this call acts in ('' outside one): only the dispatcher and `dw act` set it. */
   demonstration: string
-  /** The context `dw act` asked its card in ('' for any other card). */
-  actContext: string
   /** The app of each window that `dw act` places: agent-desktop then lists that app alone, four times as fast. */
   appOfWindow: ReadonlyMap<string, string>
   /** An act of this call is under way: it holds the lock that keeps the Question field shut (`withInput`). */
@@ -102,7 +100,6 @@ export function createDw(env: Record<string, string | undefined>): Dw {
   }
   const call: CallState = {
     demonstration: '',
-    actContext: '',
     appOfWindow: new Map(),
     placed: new Map(),
     hasInput: false,

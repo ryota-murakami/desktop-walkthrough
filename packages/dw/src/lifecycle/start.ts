@@ -182,7 +182,7 @@ async function takePanel(dw: Dw, plan: StartPlan): Promise<TakenPanel | undefine
 
 /** Ends the walkthrough before this one, empties its panel, and puts the pages of a Record to take up into it. */
 async function replaceWalkthrough(dw: Dw, { restore }: StartPlan): Promise<TakenPanel> {
-  await endDemonstration(dw)
+  endDemonstration(dw)
   if (hudAlive(dw)) await quitHud(dw)
   takeAway(dw, [...OF_A_WALKTHROUGH, ...PANEL_BEFORE_A_START])
   // The Record goes with its panel, under this lock: a page of the new panel would take its page's place there

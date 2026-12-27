@@ -11,34 +11,38 @@ import { STOPPED, stopGate } from './stop.ts'
 /**
  * Honors the HUD before a command acts: Stop ends it (130), a message that is being typed is waited for.
  *
- * The wait has a limit, so a tool call never hangs the session: 75 means "still typing". Called first by every command
- * that takes the keyboard or moves a window, and by dw gate.
+ * The wait has one limit for both fields, 100 s or `DW_GATE_WAIT`, so a tool call never hangs the session: 75 means "still
+ * typing". Claude Code moves a call of 120 s to the background, where it would go on and take the screen late. Called first
+ * by every command that takes the keyboard or moves a window, and by dw gate.
  */
 export async function gate(dw: Dw): Promise<void> {
   stopGate(dw)
   const base = dw.env['DW_INBOX_BASE']
   // Before the wait: a message that comes meanwhile is read before the command acts
   dw.call.inboxAtGate = base ? Number(base) : inboxSize(dw)
-  // A question beside the work ends nothing: the command goes on once it is asked
-  await waitForQuestion(dw)
-  // A new focus change ends the demonstration. Waiting here would act on a past approval
-  if (dw.call.demonstration !== '') return yieldToUser(dw)
   const asked = dw.env['DW_GATE_WAIT'] ?? ''
   const limit = /^[0-9]+$/.test(asked) ? Number(asked) : 100
-  let looks = 0
-  while (userTypes(dw)) {
-    if (looks === 0) dw.err('✍️ the user is typing a message in the HUD: waiting\n')
+  const end = dw.now() + limit * 1000
+  let hasTyped = false
+  // The user can go from the one field to the other: both are looked at again after each wait
+  while (true) {
+    // A question beside the work ends nothing: the command goes on once it is asked
+    await waitForQuestion(dw, end)
+    // A new focus change ends the demonstration: there is nothing to wait for in one
+    if (dw.call.demonstration !== '') return yieldToUser(dw)
+    if (!userTypes(dw)) break
+    if (!hasTyped) dw.err('✍️ the user is typing a message in the HUD: waiting\n')
+    hasTyped = true
     await dw.sleep(200)
-    looks++
     if (stopOn(dw)) throw new Exit(130, STOPPED)
-    if (looks >= limit * 5) {
+    if (dw.now() >= end) {
       throw new Exit(
         75,
         `✍️ the user is still typing after ${limit}s: do nothing else; run 'dw gate' again to keep waiting`,
       )
     }
   }
-  if (looks === 0) return
+  if (!hasTyped) return
   dw.err('▶ resumed\n')
   await dw.sleep(500)
   // Typing resumed, Stop pressed or a message sent during that pause ends the command before it acts
