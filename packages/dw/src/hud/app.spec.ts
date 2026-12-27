@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { expect, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 
-import { makeScratch, type Scratch } from '../testing/scratch.ts'
+import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
 import { readyToStart, succeeds } from '../testing/walkthrough.ts'
 import { hudAppProgram } from './app.ts'
 import { hudProgram } from './program.ts'
@@ -89,8 +89,79 @@ test('a HUD whose app cannot be signed starts without it, and dw says so in one 
     0,
     `dw: ${program}.app could not be made (no identity found): the HUD runs without its icon and buttons on notifications\ndw: the HUD was not running: relaunched it\n`,
   ])
-  expect(scratch.read('started')).toMatch(`${program}|`)
+  expect(scratch.read('started')?.split('|')[0]).toBe(program)
   expect(existsSync(`${program}.app`)).toBe(false)
+})
+
+// Value: protects=the same way back when hud/Resources cannot be read, which no launch needed before the app
+//   fails_when=the launch ends with the file system's error and no HUD
+test('a HUD whose icon folder cannot be read starts without its app', async () => {
+  // Arrange
+  const scratch = withPlugin()
+  const program = programOf(scratch)
+  const resources = path.join(scratch.env['DW_SKILL_DIR']!, 'hud/Resources')
+  chmodSync(resources, 0o111)
+  onTestFinished(() => chmodSync(resources, 0o755))
+  // Act
+  const { status, output } = await scratch.dw('say', '進みます')
+  // Assert
+  expect(status).toBe(0)
+  expect(output).toMatch(
+    /^dw: .*StatusHUD\.app could not be made \(EACCES: permission denied\): the HUD runs without/,
+  )
+  expect(scratch.read('started')?.split('|')[0]).toBe(program)
+})
+
+// Value: protects=an app that macOS will not start, or that was damaged on the disk, leaves the walkthrough its HUD
+//   fails_when=the launch gives up although the program itself runs, or the next launch takes the same app again
+//   seam=a HUD that fails in its app alone; no_claim=what makes macOS refuse one
+test('a HUD that fails in its app starts without it, and the next launch makes the app anew', async () => {
+  // Arrange
+  const scratch = withPlugin()
+  const program = programOf(scratch)
+  scratch.write('refused', '')
+  writeFileSync(
+    program,
+    readFileSync(program, 'utf8').replace(
+      '#!/bin/bash\n',
+      '#!/bin/bash\ncase "$0" in *.app/*) [ -e "$1/refused" ] && exit 9 ;; esac\n',
+    ),
+  )
+  scratch.writeAt(`${program}.sources`, readFileSync(`${program}.sources`, 'utf8'))
+  // Act
+  const refused = await scratch.dw('say', '進みます')
+  const startedOutside = scratch.read('started')?.split('|')[0]
+  rmSync(scratch.at('refused'))
+  process.kill(Number(scratch.read('hud.pid')), 'SIGKILL')
+  rmSync(scratch.at('hud.pid'))
+  const again = await scratch.dw('say', '進みます')
+  // Assert
+  expect([refused.status, refused.output]).toEqual([
+    0,
+    'dw: the HUD did not start in StatusHUD.app: it runs without its icon and buttons on notifications\ndw: the HUD was not running: relaunched it\n',
+  ])
+  expect(startedOutside).toBe(program)
+  expect([again.status, again.output]).toEqual([0, 'dw: the HUD was not running: relaunched it\n'])
+  expect(scratch.read('started')?.split('|')[0]).toBe(`${program}.app/Contents/MacOS/StatusHUD`)
+  expect(scratch.calls('codesign').length).toBe(2)
+})
+
+// Value: protects=no half-made app of about 7 MB stays when the user ends the call while codesign runs
+//   fails_when=the part is taken away only by a call that goes on to its end
+test('a call that ends while the app is signed takes the part away', async () => {
+  // Arrange
+  const scratch = withPlugin()
+  const folder = path.dirname(programOf(scratch))
+  const parts = (): string[] => readdirSync(folder).filter((name) => name.includes('.part.'))
+  scratch.program('codesign', 'touch "$DW_HOME/signing"; sleep 20')
+  const call = scratch.start(['say', '進みます'])
+  await eventually(() => scratch.read('signing') !== undefined)
+  const during = parts().length
+  // Act
+  process.kill(call.pid, 'SIGINT')
+  await call.done
+  // Assert
+  expect([during, parts()]).toEqual([1, []])
 })
 
 // Value: protects=macOS starts the app dw makes: its signature covers the program, the Info.plist and the icon

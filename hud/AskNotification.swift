@@ -16,111 +16,95 @@ struct AskNotificationPayload: Equatable {
     let urgency: AskNotificationRule.Urgency
 }
 
+/// What the HUD asks of macOS for a notification.
+///
+/// Why it exists: Notification Center answers only an app that the user allowed, so the acting check gives {@link AskNotifier}
+/// a stand-in. {@link SystemNotifications} is the real one.
+protocol NotificationDelivery: AnyObject {
+    /// Hand over what macOS says of the HUD's permission, on the main queue.
+    func permission(_ answer: @escaping (AskNotificationRule.Permission) -> Void)
+    /// Have macOS ask the user for the permission.
+    func askForPermission()
+    /// Show a notification with the buttons of its card. `open` are all cards whose notification can be on the screen.
+    func show(_ payload: AskNotificationPayload, open: [AskNotificationPayload])
+    /// Take the notifications of these cards away.
+    func withdraw(askIDs: [String])
+}
+
 /// Delivers at most one system notification per question and routes action clicks back to the HUD.
 ///
 /// Why it exists: when the user is on another Space, in a full-screen app, or behind the Explainer,
 /// a prompt card waits silently. Owned by {@link HUD}; called from {@link HUD.updateAsk} through
 /// `HUD.deliverAskNotification` so tests can intercept deliveries without hitting Notification Center.
-final class AskNotifier: NSObject, UNUserNotificationCenterDelegate {
-    private static let okActionID = "dw.ask.ok"
-    private static let noActionID = "dw.ask.no"
-
+final class AskNotifier {
     /// Called on the main queue when the user picks an answer button on a notification ("ok" / "no").
     var onAnswer: ((_ askID: String, _ answer: String) -> Void)?
     /// Called on the main queue when the user clicks the notification body itself.
     var onReveal: ((_ askID: String) -> Void)?
 
-    /// Nil outside an app, where asking for it would end the process.
-    private let center: UNUserNotificationCenter?
-    /// The questions whose notification is wanted, with their buttons: one that closes while macOS is asked for the
-    /// permission is no longer among them, and gets none.
-    private var categories: [String: UNNotificationCategory] = [:]
+    /// Nil outside an app.
+    private let system: NotificationDelivery?
+    /// Shows a notification without buttons.
+    private let showPlain: (AskNotificationPayload) -> Void
+    /// The cards whose notification is wanted: one that closes while macOS is asked for the permission gets none.
+    private var open: [String: AskNotificationPayload] = [:]
 
-    override init() {
+    /// @param system - The way to Notification Center, nil for a HUD outside its app.
+    /// @param showPlain - The way without buttons.
+    init(system: NotificationDelivery?, showPlain: @escaping (AskNotificationPayload) -> Void) {
+        self.system = system
+        self.showPlain = showPlain
+    }
+
+    /// The HUD's own, with Notification Center when it runs in its app.
+    convenience init() {
         let backend = AskNotificationRule.backend(
             bundleIdentifier: Bundle.main.bundleIdentifier,
             bundlePathExtension: Bundle.main.bundleURL.pathExtension
         )
-        center = backend == .userNotifications ? .current() : nil
-        super.init()
-        guard let center else { return }
-        // macOS allows no notification to an app it does not know, and nobody has opened this one in the Finder
-        LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
-        center.delegate = self
-        // Those of a HUD that could not take them away itself: their questions are gone
-        center.removeAllDeliveredNotifications()
+        let system = backend == .userNotifications ? SystemNotifications() : nil
+        self.init(system: system, showPlain: Self.showViaOsascript)
+        system?.onPress = { [weak self] askID, press in
+            switch press {
+            case .ok: self?.onAnswer?(askID, "ok")
+            case .no: self?.onAnswer?(askID, "no")
+            case .body: self?.onReveal?(askID)
+            }
+        }
     }
 
     /// Send one notification for `payload`, with buttons when the user allowed the HUD to show notifications.
     func deliver(_ payload: AskNotificationPayload) {
-        guard let center else { return deliverViaOsascript(payload) }
-        categories[payload.askID] = Self.category(for: payload)
-        center.getNotificationSettings { [weak self] current in
-            let permission: AskNotificationRule.Permission = switch current.authorizationStatus {
-            case .authorized, .provisional: .allowed
-            case .notDetermined: .notAsked
-            default: .refused
+        guard let system else { return showPlain(payload) }
+        open[payload.askID] = payload
+        system.permission { [weak self] permission in
+            // Not one that was answered or replaced meanwhile
+            guard let self, self.open[payload.askID] != nil else { return }
+            switch AskNotificationRule.delivery(permission: permission) {
+            case .withButtons: system.show(payload, open: Array(self.open.values))
+            case .plain: self.showPlain(payload)
+            case .plainAndAsk:
+                // This one is shown at once: the answer to macOS counts from the next question on
+                self.showPlain(payload)
+                system.askForPermission()
             }
-            // Hop back to the main queue: UNUserNotificationCenter invokes its handlers off-main
-            DispatchQueue.main.async { self?.deliver(payload, through: center, permission: permission) }
-        }
-    }
-
-    private func deliver(_ payload: AskNotificationPayload, through center: UNUserNotificationCenter, permission: AskNotificationRule.Permission) {
-        // Answered or replaced meanwhile
-        guard categories[payload.askID] != nil else { return }
-        switch AskNotificationRule.delivery(permission: permission) {
-        case .withButtons: deliverWithButtons(payload, through: center)
-        case .plain: deliverViaOsascript(payload)
-        case .plainAndAsk:
-            // This one is shown at once: the answer to macOS counts from the next question on
-            deliverViaOsascript(payload)
-            center.requestAuthorization(options: [.alert]) { _, _ in }
         }
     }
 
     /// Withdraw any pending or delivered notification for `askID` once the question closes.
     func cancel(askID: String) {
-        guard let center, categories.removeValue(forKey: askID) != nil else { return }
-        let identifier = Self.identifier(for: askID)
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        center.removeDeliveredNotifications(withIdentifiers: [identifier])
+        guard open.removeValue(forKey: askID) != nil else { return }
+        system?.withdraw(askIDs: [askID])
     }
 
     /// Withdraw all of them. Called when the HUD quits: a press on one that stays would start a HUD without a walkthrough.
     func withdrawAll() {
-        categories = [:]
-        center?.removeAllPendingNotificationRequests()
-        center?.removeAllDeliveredNotifications()
+        system?.withdraw(askIDs: Array(open.keys))
+        open = [:]
     }
-
-    private static func identifier(for askID: String) -> String { "dw.ask.\(askID)" }
-
-    // MARK: UNUserNotificationCenter (only in StatusHUD.app)
-
-    private static func category(for payload: AskNotificationPayload) -> UNNotificationCategory {
-        let ok = UNNotificationAction(identifier: okActionID, title: payload.okLabel, options: [])
-        let no = UNNotificationAction(identifier: noActionID, title: payload.noLabel, options: [])
-        return UNNotificationCategory(identifier: identifier(for: payload.askID), actions: payload.noLabel.isEmpty ? [ok] : [ok, no],
-                                      intentIdentifiers: [], options: [])
-    }
-
-    private func deliverWithButtons(_ payload: AskNotificationPayload, through center: UNUserNotificationCenter) {
-        // The whole set: one that is left out takes the buttons off its notification
-        center.setNotificationCategories(Set(categories.values))
-        let content = UNMutableNotificationContent()
-        content.title = payload.title
-        content.body = payload.question
-        content.categoryIdentifier = Self.identifier(for: payload.askID)
-        content.userInfo = ["askID": payload.askID]
-        content.interruptionLevel = payload.urgency == .timeSensitive ? .timeSensitive : .active
-        center.add(UNNotificationRequest(identifier: content.categoryIdentifier, content: content, trigger: nil))
-    }
-
-    // MARK: Without buttons
 
     /// Post a macOS notification via `/usr/bin/osascript` using argv parameters (never string interpolation).
-    private func deliverViaOsascript(_ payload: AskNotificationPayload) {
+    private static func showViaOsascript(_ payload: AskNotificationPayload) {
         let subtitle = payload.noLabel.isEmpty ? payload.okLabel : "「\(payload.okLabel)」／「\(payload.noLabel)」"
         let script = """
         on run argv
@@ -141,6 +125,77 @@ final class AskNotifier: NSObject, UNUserNotificationCenterDelegate {
         // Launch asynchronously so Notification Center never blocks the HUD main run loop
         try? process.run()
     }
+}
+
+/// Notification Center for a HUD that runs in StatusHUD.app.
+///
+/// Why it exists: only here does the HUD touch `UNUserNotificationCenter`, which ends a process outside an app. Two HUDs with
+/// a state folder each, the user's and one that is tried out, are one app to macOS, so every notification carries the folder
+/// of its HUD. Made by {@link AskNotifier}.
+final class SystemNotifications: NSObject, NotificationDelivery, UNUserNotificationCenterDelegate {
+    /// Where the user pressed a notification.
+    enum Press { case ok, no, body }
+
+    private static let okActionID = "dw.ask.ok"
+    private static let noActionID = "dw.ask.no"
+
+    /// Called on the main queue with the card and the place of a press.
+    var onPress: ((_ askID: String, _ press: Press) -> Void)?
+    private let center = UNUserNotificationCenter.current()
+
+    override init() {
+        super.init()
+        // macOS allows no notification to an app it does not know, and nobody has opened this one in the Finder
+        LSRegisterURL(Bundle.main.bundleURL as CFURL, true)
+        center.delegate = self
+        // Those of a HUD on this state folder that could not take them away itself: their questions are gone
+        let center = center
+        center.getDeliveredNotifications { delivered in
+            let left = delivered.filter { $0.request.content.userInfo["stateDir"] as? String == stateDir }
+            center.removeDeliveredNotifications(withIdentifiers: left.map(\.request.identifier))
+        }
+    }
+
+    func permission(_ answer: @escaping (AskNotificationRule.Permission) -> Void) {
+        center.getNotificationSettings { current in
+            let permission: AskNotificationRule.Permission = switch current.authorizationStatus {
+            case .authorized, .provisional: .allowed
+            case .notDetermined: .notAsked
+            default: .refused
+            }
+            // Hop back to the main queue: UNUserNotificationCenter invokes its handlers off-main
+            DispatchQueue.main.async { answer(permission) }
+        }
+    }
+
+    func askForPermission() { center.requestAuthorization(options: [.alert]) { _, _ in } }
+
+    func show(_ payload: AskNotificationPayload, open: [AskNotificationPayload]) {
+        // The whole set: one that is left out takes the buttons off its notification
+        center.setNotificationCategories(Set(open.map(Self.category)))
+        let content = UNMutableNotificationContent()
+        content.title = payload.title
+        content.body = payload.question
+        content.categoryIdentifier = Self.identifier(for: payload.askID)
+        content.userInfo = ["askID": payload.askID, "stateDir": stateDir]
+        content.interruptionLevel = payload.urgency == .timeSensitive ? .timeSensitive : .active
+        center.add(UNNotificationRequest(identifier: content.categoryIdentifier, content: content, trigger: nil))
+    }
+
+    func withdraw(askIDs: [String]) {
+        let identifiers = askIDs.map(Self.identifier)
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
+
+    private static func identifier(for askID: String) -> String { "dw.ask.\(askID)" }
+
+    private static func category(for payload: AskNotificationPayload) -> UNNotificationCategory {
+        let ok = UNNotificationAction(identifier: okActionID, title: payload.okLabel, options: [])
+        let no = UNNotificationAction(identifier: noActionID, title: payload.noLabel, options: [])
+        return UNNotificationCategory(identifier: identifier(for: payload.askID), actions: payload.noLabel.isEmpty ? [ok] : [ok, no],
+                                      intentIdentifiers: [], options: [])
+    }
 
     // MARK: UNUserNotificationCenterDelegate
 
@@ -154,18 +209,13 @@ final class AskNotifier: NSObject, UNUserNotificationCenterDelegate {
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let askID = (response.notification.request.content.userInfo["askID"] as? String) ?? ""
-        DispatchQueue.main.async { [weak self] in
-            switch response.actionIdentifier {
-            case Self.okActionID:
-                self?.onAnswer?(askID, "ok")
-            case Self.noActionID:
-                self?.onAnswer?(askID, "no")
-            case UNNotificationDefaultActionIdentifier:
-                self?.onReveal?(askID)
-            default:
-                break
-            }
+        let press: Press? = switch response.actionIdentifier {
+        case Self.okActionID: .ok
+        case Self.noActionID: .no
+        case UNNotificationDefaultActionIdentifier: .body
+        default: nil
         }
+        if let press { DispatchQueue.main.async { [weak self] in self?.onPress?(askID, press) } }
         completionHandler()
     }
 }

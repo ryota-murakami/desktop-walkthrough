@@ -1,6 +1,6 @@
 import type { Row } from '@dw/protocol'
 import { render, screen } from '@testing-library/react'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 import { formatClockTime, formatDuration } from './duration'
 import { RowView } from './RowView'
@@ -117,13 +117,23 @@ test('words the duration of a finished turn as the terminal does', () => {
 
 // Value: protects=the Mirror writes the time a turn ended as the terminal does, whatever language the HUD's app declares
 //   fails_when=the time follows the page's language, which is Japanese in StatusHUD.app: 15:04
-//   seam=a time zone of the test's own; no_claim=a terminal whose LANG is not English
+//   seam=a default language that is Japanese, as in the app, and a time zone of the test's own
+//   no_claim=a terminal whose LANG is not English
 test('a turn that ended in the afternoon shows its time as the terminal writes it, with PM', () => {
   // Arrange
   const finishedAt = Date.UTC(2026, 11, 27, 15, 4)
+  const write = Date.prototype.toLocaleTimeString
+  const inJapanese = vi.spyOn(Date.prototype, 'toLocaleTimeString').mockImplementation(function (
+    this: Date,
+    language,
+    options,
+  ) {
+    return write.call(this, language ?? 'ja-JP', options)
+  })
 
   // Act
   const words = formatClockTime(finishedAt, 'UTC')
+  inJapanese.mockRestore()
 
   // Assert
   expect(words.replace(/\s/u, ' ')).toBe('3:04 PM')

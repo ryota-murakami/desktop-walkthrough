@@ -3911,13 +3911,14 @@ async function hudAppProgram(dw, program) {
 	if (!isFile(info)) return program;
 	const app = `${program}.app`;
 	const inApp = path.join(app, "Contents/MacOS/StatusHUD");
-	const contents = [
-		[program, "MacOS/StatusHUD"],
-		[info, "Info.plist"],
-		...resources(path.join(sources, "Resources"))
-	];
 	const part = `${program}.part.${process.pid}`;
+	const forget = dw.onExit(() => removeFolder(part));
 	try {
+		const contents = [
+			[program, "MacOS/StatusHUD"],
+			[info, "Info.plist"],
+			...resources(path.join(sources, "Resources"))
+		];
 		const digest = contentsDigest(contents);
 		if (isProgram(inApp) && firstLine$1(`${app}.sources`) === digest) return inApp;
 		removeFolder(part);
@@ -3946,7 +3947,12 @@ async function hudAppProgram(dw, program) {
 		return program;
 	} finally {
 		works(() => removeFolder(part));
+		forget();
 	}
+}
+/** Lets the next launch make the app of a program anew. Called when a HUD did not start in it. */
+function forgetHudApp(program) {
+	works(() => remove(`${program}.app.sources`));
 }
 var removeFolder = (folder) => rmSync(folder, {
 	recursive: true,
@@ -4364,27 +4370,47 @@ async function launchHud(dw, why) {
 		works(() => copyFileSync(path.join(plugin, "packages/mirror/dist/index.html"), state("mirror/index.html")));
 		works(() => remove(state("hud.alive"), state("place.json")));
 		const inApp = await hudAppProgram(dw, program.file);
-		let hud;
-		try {
-			hud = startHud(dw, inApp, program.digest);
-		} catch (error) {
-			dw.err(`dw: the HUD could not be started: ${String(error)}\n`);
-			return { kind: "ended" };
+		let start = await startAndWait(dw, inApp, program.digest);
+		if (inApp !== program.file && start.kind !== "up") {
+			forgetHudApp(program.file);
+			if (start.kind === "ended" && start.hasFailed) {
+				start = await startAndWait(dw, program.file, program.digest);
+				if (start.kind === "up") dw.err("dw: the HUD did not start in StatusHUD.app: it runs without its icon and buttons on notifications\n");
+			}
 		}
-		if (!await hasHeartbeat(dw, hud)) {
-			if (hud.pid === void 0 || hud.exitCode !== null || hud.signalCode !== null) return { kind: "ended" };
-			hud.kill("SIGKILL");
-			return {
-				kind: "silent",
-				pid: hud.pid
-			};
-		}
-		nameHudSources(dw, hud.pid, digest);
+		if (start.kind !== "up") return start;
+		nameHudSources(dw, start.pid, digest);
 		timingMark(dw, "dw.hud");
 		return { kind: "up" };
 	} finally {
 		lock.release();
 	}
+}
+/** Starts a program of the HUD and waits for its first heartbeat, or for its end. */
+async function startAndWait(dw, program, digest) {
+	let hud;
+	try {
+		hud = startHud(dw, program, digest);
+	} catch (error) {
+		dw.err(`dw: the HUD could not be started: ${String(error)}\n`);
+		return {
+			kind: "ended",
+			hasFailed: true
+		};
+	}
+	if (await hasHeartbeat(dw, hud)) return {
+		kind: "up",
+		pid: hud.pid
+	};
+	if (hud.pid === void 0 || hud.exitCode !== null || hud.signalCode !== null) return {
+		kind: "ended",
+		hasFailed: hud.exitCode !== 0
+	};
+	hud.kill("SIGKILL");
+	return {
+		kind: "silent",
+		pid: hud.pid
+	};
 }
 /** Starts the program apart from this call: a process group of its own, which an end of a prepared step never reaches. */
 function startHud(dw, program, digest) {

@@ -155,7 +155,8 @@ func askNotificationRuleTests(_ report: TestReport) {
     }
 
     // Value: protects=a waiting card is always notified, also when the question of macOS went unanswered or was refused
-    //   fails_when=a HUD without the permission stays silent, or asks for it at every card; no_claim=what macOS shows
+    //   fails_when=the rule gives a refused HUD no notification, or asks again after a refusal
+    //   no_claim=that the notifier follows the rule (W494), and what macOS shows
     report.test("U690", "a waiting card is notified with its buttons once macOS allows it, and without them before that and after a refusal") { expect in
         // Arrange & Act
         let allowed = AskNotificationRule.delivery(permission: .allowed)

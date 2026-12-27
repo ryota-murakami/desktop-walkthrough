@@ -1173,6 +1173,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
             let keys = Shortcut(packed: settings.value("hud.toggleKey"))?.display ?? ""
             try? keys.write(toFile: hiddenPath, atomically: true, encoding: .utf8)
             settingsCard.dismiss()
+            closeAbout()
             effects.hide()
             keyCast.hide()
             // An Input box left focused would take the user's typing unseen

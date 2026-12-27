@@ -116,6 +116,14 @@ extension HUD: NSMenuItemValidation {
         }
     }
 
+    /// Take the About window away with the other surfaces. Called by {@link HUD.toggleHidden}.
+    func closeAbout() {
+        guard let window = aboutWindow else { return }
+        let hadKeyboard = window.isKeyWindow
+        window.close()
+        if hadKeyboard { giveFocusBack() }
+    }
+
     /// Give the keyboard back after a press on a notification of the HUD, unless the HUD was in front before it.
     ///
     /// Why it exists: macOS hands the press over first and brings the HUD to the front a moment later. Called for a press on

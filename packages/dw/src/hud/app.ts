@@ -34,14 +34,16 @@ export async function hudAppProgram(dw: Dw, program: string): Promise<string> {
   if (!isFile(info)) return program
   const app = `${program}.app`
   const inApp = path.join(app, 'Contents/MacOS/StatusHUD')
-  const contents: [from: string, to: string][] = [
-    [program, 'MacOS/StatusHUD'],
-    [info, 'Info.plist'],
-    ...resources(path.join(sources, 'Resources')),
-  ]
   // Made under another name and renamed into place: an app that a cut-off build left would have no signature
   const part = `${program}.part.${process.pid}`
+  // Also when the user ends the call while codesign runs
+  const forget = dw.onExit(() => removeFolder(part))
   try {
+    const contents: [from: string, to: string][] = [
+      [program, 'MacOS/StatusHUD'],
+      [info, 'Info.plist'],
+      ...resources(path.join(sources, 'Resources')),
+    ]
     const digest = contentsDigest(contents)
     if (isProgram(inApp) && firstLine(`${app}.sources`) === digest) return inApp
     removeFolder(part)
@@ -70,7 +72,13 @@ export async function hudAppProgram(dw: Dw, program: string): Promise<string> {
     return program
   } finally {
     works(() => removeFolder(part))
+    forget()
   }
+}
+
+/** Lets the next launch make the app of a program anew. Called when a HUD did not start in it. */
+export function forgetHudApp(program: string): void {
+  works(() => remove(`${program}.app.sources`))
 }
 
 const removeFolder = (folder: string): void => rmSync(folder, { recursive: true, force: true })

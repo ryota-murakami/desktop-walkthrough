@@ -22,7 +22,7 @@ import { isAlive, waitGone } from '../os/process.ts'
 import { pluginVersion } from '../pluginVersion.ts'
 import { hudAlive } from '../session/state.ts'
 import { timingMark } from '../session/timing.ts'
-import { hudAppProgram } from './app.ts'
+import { forgetHudApp, hudAppProgram } from './app.ts'
 import { prepareAssets } from './assets.ts'
 import { buildHud, hudProgram, isBuiltFrom, runningHudDigest } from './program.ts'
 
@@ -122,26 +122,53 @@ export async function launchHud(dw: Dw, why: 'join' | 'own'): Promise<Launch> {
     // The sign of life and the request of an earlier HUD
     works(() => remove(state('hud.alive'), state('place.json')))
     const inApp = await hudAppProgram(dw, program.file)
-    let hud: ReturnType<typeof spawn>
-    try {
-      hud = startHud(dw, inApp, program.digest)
-    } catch (error) {
-      // A damaged program, or a hud.log that cannot be opened
-      dw.err(`dw: the HUD could not be started: ${String(error)}\n`)
-      return { kind: 'ended' }
+    let start = await startAndWait(dw, inApp, program.digest)
+    if (inApp !== program.file && start.kind !== 'up') {
+      // The app can be what is wrong, as after damage on the disk: the next launch makes it anew
+      forgetHudApp(program.file)
+      // A HUD that ended by itself with 0 found another one on its state folder
+      if (start.kind === 'ended' && start.hasFailed) {
+        start = await startAndWait(dw, program.file, program.digest)
+        // Said only when the app was to blame
+        if (start.kind === 'up') {
+          dw.err(
+            'dw: the HUD did not start in StatusHUD.app: it runs without its icon and buttons on notifications\n',
+          )
+        }
+      }
     }
-    if (!(await hasHeartbeat(dw, hud))) {
-      if (hud.pid === undefined || hud.exitCode !== null || hud.signalCode !== null) return { kind: 'ended' }
-      // AppKit can hang before it writes hud.pid and open the HUD long after dw end. TERM can go unheard
-      hud.kill('SIGKILL')
-      return { kind: 'silent', pid: hud.pid }
-    }
-    nameHudSources(dw, hud.pid!, digest)
+    if (start.kind !== 'up') return start
+    nameHudSources(dw, start.pid, digest)
     timingMark(dw, 'dw.hud')
     return { kind: 'up' }
   } finally {
     lock.release()
   }
+}
+
+/** Starts a program of the HUD and waits for its first heartbeat, or for its end. */
+async function startAndWait(
+  dw: Dw,
+  program: string,
+  digest: string,
+): Promise<
+  { kind: 'up'; pid: number } | { kind: 'ended'; hasFailed: boolean } | { kind: 'silent'; pid: number }
+> {
+  let hud: ReturnType<typeof spawn>
+  try {
+    hud = startHud(dw, program, digest)
+  } catch (error) {
+    // A damaged program, or a hud.log that cannot be opened
+    dw.err(`dw: the HUD could not be started: ${String(error)}\n`)
+    return { kind: 'ended', hasFailed: true }
+  }
+  if (await hasHeartbeat(dw, hud)) return { kind: 'up', pid: hud.pid! }
+  if (hud.pid === undefined || hud.exitCode !== null || hud.signalCode !== null) {
+    return { kind: 'ended', hasFailed: hud.exitCode !== 0 }
+  }
+  // AppKit can hang before it writes hud.pid and open the HUD long after dw end. TERM can go unheard
+  hud.kill('SIGKILL')
+  return { kind: 'silent', pid: hud.pid }
 }
 
 /** Starts the program apart from this call: a process group of its own, which an end of a prepared step never reaches. */

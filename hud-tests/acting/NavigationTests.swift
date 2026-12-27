@@ -3,7 +3,7 @@ import WebKit
 @testable import StatusHUD
 
 extension ActingCheck {
-    /// Run ten independent checks under the usual acting time limit.
+    /// Run twelve independent checks under the usual acting time limit.
     func phaseNavigation() {
         hud.layoutNotice = nil
         Session.stop(false)
@@ -20,6 +20,7 @@ extension ActingCheck {
         menuNavigation()
         mainMenuKeys()
         aboutWindow()
+        notifications()
     }
 
     /// Seconds a surface's web page has to load and to answer. The cases hold that a page shows, not how fast: WebKit took
@@ -580,5 +581,64 @@ extension ActingCheck {
             expect.equal(reach(within: 2) { self.hud.aboutWindow == nil }, true, "closes")
             unsetenv("DW_HUD_VERSION")
         }
+
+        // Value: protects=a hidden HUD leaves nothing on the screen, for a screenshot or a call
+        //   fails_when=the About window stays over the app while dw is told that the HUD is hidden
+        report.test("W493", "hiding the HUD takes the About window off the screen too") { expect in
+            // Arrange
+            hud.showAbout()
+            let shown = reach(within: 2) { self.hud.aboutWindow != nil }
+            // Act
+            hud.toggleHidden()
+            // Assert
+            expect.equal(shown, true, "the About window before")
+            expect.equal(hud.aboutWindow == nil, true, "gone with the HUD")
+            hud.toggleHidden()
+        }
     }
+
+    private func notifications() {
+        // Value: protects=every card out of sight is notified once, whatever macOS says of the permission, and goes with its card
+        //   fails_when=a card is not shown without the permission, macOS is asked at every card, a card that closed while macOS
+        //   was asked still gets a notification, or one stays after its card or the HUD
+        //   seam=a stand-in for Notification Center; no_claim=what macOS shows (tried in the VM)
+        report.test("W494", "a card out of sight is notified without buttons until macOS allows them, macOS is asked once, and a notification goes with its card") { expect in
+            // Arrange
+            let system = StandInNotifications()
+            var plain: [String] = []
+            let notifier = AskNotifier(system: system) { plain.append($0.askID) }
+            func card(_ id: String) -> AskNotificationPayload {
+                AskNotificationPayload(askID: id, title: "確認", question: "読んでください", okLabel: "次へ", noLabel: "", urgency: .active)
+            }
+            // Act: before the question, after a refusal, then allowed
+            for (id, permission) in [("1", AskNotificationRule.Permission.notAsked), ("2", .refused), ("3", .allowed), ("4", .allowed)] {
+                notifier.deliver(card(id))
+                system.answer?(permission)
+            }
+            // Act: a card that closes before macOS has answered, one that closes later, and the end of the HUD
+            notifier.deliver(card("5"))
+            notifier.cancel(askID: "5")
+            system.answer?(.allowed)
+            notifier.cancel(askID: "3")
+            notifier.withdrawAll()
+            // Assert
+            expect.equal(plain, ["1", "2"], "without buttons")
+            expect.equal(system.asked, 1, "times macOS was asked")
+            expect.equal(system.shown, ["3", "4"], "with buttons")
+            expect.equal(system.withdrawn, [["5"], ["3"], ["1", "2", "4"]], "taken away")
+        }
+    }
+}
+
+/// Notification Center as W494 plays it: it says what the test says, and keeps what it was asked.
+private final class StandInNotifications: NotificationDelivery {
+    var answer: ((AskNotificationRule.Permission) -> Void)?
+    private(set) var asked = 0
+    private(set) var shown: [String] = []
+    private(set) var withdrawn: [[String]] = []
+
+    func permission(_ answer: @escaping (AskNotificationRule.Permission) -> Void) { self.answer = answer }
+    func askForPermission() { asked += 1 }
+    func show(_ payload: AskNotificationPayload, open: [AskNotificationPayload]) { shown.append(payload.askID) }
+    func withdraw(askIDs: [String]) { withdrawn.append(askIDs.sorted()) }
 }
