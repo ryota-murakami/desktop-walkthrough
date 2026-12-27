@@ -34,3 +34,27 @@ test('dw start and dw end remove ask.json, ask-waiter and every ask-answer.<id>'
   // Assert
   expect([afterStart, afterEnd]).toEqual([[], []])
 })
+
+// Value: protects=no picture of the user's screen outlives the walkthrough, one that was cut off included; fails_when=the names in
+//   the list of leftovers no longer fit those that hooks/sidePicture.ts writes; seam=files planted in the state folder
+//   no_claim=that the Bridge removes them earlier (hooks/side.test.ts)
+test('dw start and dw end remove every picture of a window, also half of one', async () => {
+  // Arrange
+  const scratch = makeScratch()
+  readyToStart(scratch)
+  const pictures = [
+    'bridge/side-window-draft-1.jpg',
+    'bridge/side-window-asked-0.jpg',
+    'bridge/side-window-now-0.jpg.part.jpg',
+  ]
+  const leave = (): void => pictures.forEach((name) => scratch.write(name, 'a picture'))
+  const stay = (): string[] => pictures.filter((name) => scratch.read(name) !== undefined)
+  leave()
+  // Act
+  await succeeds(scratch, 'start', '--name', 'pictures')
+  const afterStart = stay()
+  leave()
+  await succeeds(scratch, 'end')
+  // Assert
+  expect([afterStart, stay()]).toEqual([[], []])
+})

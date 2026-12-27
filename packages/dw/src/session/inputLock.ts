@@ -49,19 +49,20 @@ export async function waitForQuestion(dw: Dw): Promise<boolean> {
  * app runs in here, one act at a time; a test fails on one that does not.
  *
  * @param act - One act: one call of a program.
- * @param look - What the act relies on, looked at again when the user asked something meanwhile: the focus, a place, a name.
- *   It ends the command when that is no longer so.
+ * @param look - What the act relies on, looked at again when it had to wait: the focus, a place, a name. It ends the command
+ *   when that is no longer so. It is told whether the user asked something meanwhile, or only another `dw` acted.
  */
 export async function withInput<Result>(
   dw: Dw,
   act: () => Promise<Result>,
-  look: () => Promise<unknown> = () => Promise.resolve(),
+  look: (hasAsked: boolean) => Promise<unknown> = () => Promise.resolve(),
 ): Promise<Result> {
   // What a command that a signal ended still has to do: the act it was in has the lock
   if (dw.call.hasInput) return act()
   let hasWaited = false
+  let hasAsked = false
   while (true) {
-    if (await waitForQuestion(dw)) hasWaited = true
+    if (await waitForQuestion(dw)) hasWaited = hasAsked = true
     // Outside a walkthrough there is no field
     if (!isFolder(dw.paths.bridge)) return act()
     const lock = await holdLock(dw, path.join(dw.paths.bridge, 'input.lock'), {
@@ -80,7 +81,7 @@ export async function withInput<Result>(
       // The field shows before it asks for the lock
       if (userAsks(dw)) continue
       yieldToUser(dw)
-      if (hasWaited) await look()
+      if (hasWaited) await look(hasAsked)
       dw.call.hasInput = true
       return await act()
     } finally {

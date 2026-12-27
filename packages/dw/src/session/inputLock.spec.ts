@@ -78,6 +78,68 @@ echo '{"ok":true}'`,
   expect(stderr).toContain('Code is not focused')
 })
 
+// Value: protects=a key that names no app goes where it was meant to; fails_when=the user clicks into another app with the field
+//   open, and `dw ad press return` sends the message they were writing there; seam=agent-desktop's list of windows
+test.each([
+  { goes: 'another window', args: ['ad', 'press', 'return'], status: 75, sent: [] },
+  { goes: 'the same window', args: ['ad', 'press', 'return'], status: 0, sent: ['press return'] },
+  {
+    goes: 'another window',
+    args: ['ad', 'press', 'return', '--app', 'Code'],
+    status: 0,
+    sent: ['press return --app Code'],
+  },
+  { goes: 'another window', args: ['ad', 'click', '@s8f3k2p9:e5'], status: 0, sent: ['click @s8f3k2p9:e5'] },
+])('dw $args.1 $args.2 after a question, with the focus in $goes, ends with $status', async (each) => {
+  // Arrange
+  const { scratch } = demonstration()
+  scratch.program(
+    'agent-desktop',
+    `if [ "$1" = list-windows ]; then
+  if [ -e "$DW_HOME/elsewhere" ]; then echo '${list({ ...EDITOR, is_focused: false }, { id: 'w-7', app_name: 'Chat', visible: true, is_focused: true, bounds: { height: 600 } })}'; else echo '${FOCUSED}'; fi
+  touch "$DW_HOME/looked"
+  exit 0
+fi
+echo '{"ok":true}'`,
+  )
+  const close = await fieldOpens(scratch)
+  // Act
+  const pressing = scratch.start(each.args)
+  // It has seen where the focus was, unless the command names its target and need not look
+  if (each.status === 75 || each.goes === 'the same window')
+    await eventually(() => scratch.read('looked') !== undefined)
+  await rest(200)
+  if (each.goes === 'another window') scratch.write('elsewhere', '')
+  close()
+  const { status, stderr } = await pressing.done
+  // Assert
+  expect([status, actions(scratch)]).toEqual([each.status, each.sent])
+  if (each.status === 75) {
+    expect(stderr).toContain('another window may have the focus now')
+    // The key display shows what was sent, and nothing was
+    expect(scratch.read('keycast')).toBeUndefined()
+  }
+})
+
+// Value: protects=two dw at once: the second waits for the act of the first, and then its key goes out; fails_when=that wait counts
+//   as a question of the user, and the key ends with 75 and a reason that is not true; seam=the lock, taken by the test
+test('dw ad press waits for the act of another dw and is sent after it', async () => {
+  // Arrange
+  const { scratch } = demonstration()
+  inFront(scratch)
+  const act = await holdLock(scratch.call().dw, scratch.at('bridge/input.lock'), { wait: 5 })
+  // Act
+  const pressing = scratch.start(['ad', 'press', 'return'])
+  await rest(600)
+  const during = actions(scratch)
+  act?.release()
+  const { status, stderr } = await pressing.done
+  // Assert
+  expect(during).toEqual([])
+  expect([status, stderr]).toEqual([0, ''])
+  expect(actions(scratch)).toEqual(['press return'])
+})
+
 // Value: protects=a message sent while a question is written is read before the agent acts; fails_when=the command takes the
 //   message for one that was there before, and sends its key; seam=a line in the inbox during the wait
 test('a message that comes while a command waits for a question ends it', async () => {

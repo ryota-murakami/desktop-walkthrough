@@ -6677,14 +6677,15 @@ async function waitForQuestion(dw) {
 * app runs in here, one act at a time; a test fails on one that does not.
 *
 * @param act - One act: one call of a program.
-* @param look - What the act relies on, looked at again when the user asked something meanwhile: the focus, a place, a name.
-*   It ends the command when that is no longer so.
+* @param look - What the act relies on, looked at again when it had to wait: the focus, a place, a name. It ends the command
+*   when that is no longer so. It is told whether the user asked something meanwhile, or only another `dw` acted.
 */
 async function withInput(dw, act, look = () => Promise.resolve()) {
 	if (dw.call.hasInput) return act();
 	let hasWaited = false;
+	let hasAsked = false;
 	while (true) {
-		if (await waitForQuestion(dw)) hasWaited = true;
+		if (await waitForQuestion(dw)) hasWaited = hasAsked = true;
 		if (!isFolder(dw.paths.bridge)) return act();
 		const lock = await holdLock(dw, path.join(dw.paths.bridge, "input.lock"), {
 			fixed: true,
@@ -6700,7 +6701,7 @@ async function withInput(dw, act, look = () => Promise.resolve()) {
 		try {
 			if (userAsks(dw)) continue;
 			yieldToUser(dw);
-			if (hasWaited) await look();
+			if (hasWaited) await look(hasAsked);
 			dw.call.hasInput = true;
 			return await act();
 		} finally {
@@ -12848,17 +12849,7 @@ var OF_A_WALKTHROUGH = [
 	"bridge/side-questions.jsonl",
 	"bridge/side-answer.json",
 	"bridge/side-answer.json.part",
-	"bridge/side-window-draft-0.jpg",
-	"bridge/side-window-draft-1.jpg",
-	"bridge/side-window-draft-2.jpg",
-	"bridge/side-window-asked-0.jpg",
-	"bridge/side-window-now-0.jpg",
-	"bridge/side-window-asked-1.jpg",
-	"bridge/side-window-now-1.jpg",
-	"bridge/side-window-asked-2.jpg",
-	"bridge/side-window-now-2.jpg",
-	"bridge/side-window-asked-3.jpg",
-	"bridge/side-window-now-3.jpg",
+	"bridge/side-window-*",
 	"bridge/side-spoken.json",
 	"bridge/side-spoken.json.part",
 	"side-typing",
@@ -15527,16 +15518,29 @@ var READS = /* @__PURE__ */ new Set([
 ]);
 var isHeaded = (word) => word === "--headed" || word.startsWith("--headed=");
 var namesModifiers = (word) => word === "--modifiers" || word.startsWith("--modifiers=");
+/** Whether an action says itself where it goes: an app, a window, or an element of a snapshot. */
+var namesTarget = (args) => args[commandAt(args)] !== "batch" && args.some((word) => /^(?:--app|--window-id)(?:=|$)|^@(?:[a-z0-9]+:)?e\d+$/.test(word));
+/** The window that has the focus. */
+var focusedId = async (dw) => (await listWindows(dw))?.find(({ focused }) => focused)?.id;
 /**
 * `dw ad <agent-desktop args>`: agent-desktop in the session of the walkthrough, after the gate. Gives its status.
 *
 * A key sent this way is shown like one of dw press, and the modifiers that an action names are released after it.
 */
 async function ad(dw, args) {
+	const isAct = args[commandAt(args)] !== "wait" && !onlyReads(args);
+	const wasAsking = userAsks(dw);
+	const before = isAct && wasAsking ? await focusedId(dw) : void 0;
+	/** After a question the user may be in another app: a key that names none would land there. */
+	const hasSameFocus = async (hasAsked) => {
+		if (!hasAsked || namesTarget(args) || before !== void 0 && await focusedId(dw) === before) return;
+		throw new Exit(75, "✍️ the user asked a question meanwhile, and another window may have the focus now: nothing was sent. Look at the screen, then run this command again, with --app or --window-id for a key");
+	};
 	await gate(dw);
 	if (!await ensureHud(dw)) return 3;
 	markAction(dw);
 	yieldToUser(dw);
+	if (isAct && wasAsking) await hasSameFocus(true);
 	const [name, combo = ""] = args;
 	if (name === "press" && combo !== "" && !combo.startsWith("-")) keycast(dw, combo);
 	const run = () => desktop(dw, args, {
@@ -15544,7 +15548,7 @@ async function ad(dw, args) {
 		stdout: "inherit",
 		finishes: true
 	});
-	const { status } = args[commandAt(args)] !== "wait" && !onlyReads(args) ? await withInput(dw, run) : await run();
+	const { status } = isAct ? await withInput(dw, run, hasSameFocus) : await run();
 	if (name === "batch" || args.some(namesModifiers)) await releaseModifiers(dw);
 	return status;
 }
