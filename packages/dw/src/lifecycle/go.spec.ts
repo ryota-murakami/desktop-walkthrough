@@ -7,7 +7,7 @@ import { expect, test } from 'vitest'
 import { hudProgram } from '../hud/program.ts'
 import { resumePoint } from '../record/resume.ts'
 import { timingLines } from '../session/timing.ts'
-import { eventually, makeScratch, SESSION, type Scratch } from '../testing/scratch.ts'
+import { eventually, makeScratch, SESSION, type Scratch, standWhile } from '../testing/scratch.ts'
 import { debuggerProgram, go, readyToStart, type Around } from '../testing/walkthrough.ts'
 import { timeRestoredPage } from './behind.ts'
 
@@ -264,7 +264,7 @@ test('dw go creates and restores the record before a 5 s IDE check ends, and tel
   })
   debuggerProgram(
     scratch,
-    'until [ -e "$DW_HOME/ide-answers" ]; do sleep 0.02; done; echo "• PhpStorm debugger: not reachable"',
+    `${standWhile('[ ! -e "$DW_HOME/ide-answers" ]')}; echo "• PhpStorm debugger: not reachable"`,
   )
   // Act: a new Record
   const first = await scratch.dw('go', 'demo')

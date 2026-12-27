@@ -202,7 +202,8 @@ test('Stop after the IDE ends a session keeps only the leftover Debug browser fo
   })
   const owner = spawn(process.execPath, [
     '-e',
-    'setInterval(() => {}, 1000)',
+    // The signal 0 throws once the process of the tests is gone: nobody else would end it then
+    `setInterval(() => process.kill(${process.pid}, 0), 1000)`,
     '--',
     `--user-data-dir=${profile}`,
   ])

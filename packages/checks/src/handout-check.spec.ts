@@ -39,7 +39,8 @@ if (process.env.DW_TEST_WAITS) {
   writeFileSync('${root}/mounted', '/dev/disk9 on ' + process.env.TMPDIR + 'dw-test-1/fat (msdos, local)\\n')
   const renderer = spawn('/bin/sleep', ['61'], { stdio: 'ignore' })
   writeFileSync('${root}/renderer', String(renderer.pid))
-  setInterval(() => {}, 1000)
+  // Until it is ended, and no longer than the tests run: the signal 0 throws once their process is gone
+  setInterval(() => process.kill(${process.pid}, 0), 1000)
 } else process.exitCode = Number(process.env.DW_TEST_STATUS ?? 0)
 `,
   })

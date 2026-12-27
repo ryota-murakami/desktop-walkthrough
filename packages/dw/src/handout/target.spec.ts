@@ -6,7 +6,7 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 
 import { twoPageRecord } from '../testing/panel.ts'
-import { eventually, type Scratch } from '../testing/scratch.ts'
+import { eventually, type Scratch, standWhile } from '../testing/scratch.ts'
 import { Exit } from '../exit.ts'
 import { handout } from './command.ts'
 import {
@@ -31,7 +31,7 @@ function slowRenderer(scratch: Scratch, stay: { seconds: number } | 'until told'
   const goOn = path.join(scratch.folder, 'go-on')
   const wait =
     stay === 'until told'
-      ? `while [ -d '${scratch.folder}' ] && [ ! -e '${goOn}' ]; do sleep 0.02; done`
+      ? standWhile(`[ -d '${scratch.folder}' ] && [ ! -e '${goOn}' ]`)
       : `sleep ${stay.seconds}`
   const trace = path.join(scratch.folder, 'trace')
   placeRenderer(scratch, `echo enter >> '${trace}'\n${wait}\necho leave >> '${trace}'\n${PUBLISHED}`)

@@ -6,7 +6,7 @@ import { showsNotes } from '../note/testing.ts'
 import { existsInGroup, isAlive } from '../os/process.ts'
 import { signalGroup } from '../os/run.ts'
 import { isMarked, leaveMark, namesIn, showThreePages, twoPageRecord } from '../testing/panel.ts'
-import { eventually, type Scratch, type StartOptions } from '../testing/scratch.ts'
+import { eventually, type Scratch, standWhile, type StartOptions } from '../testing/scratch.ts'
 import {
   arm,
   type Asking,
@@ -28,7 +28,7 @@ const NOTE = ['note', 'one; two']
 /** A step that does not hear TERM and runs until it is KILLed. */
 const DEAF = `trap '' TERM
 echo "$$" > "$DW_HOME/step"
-while :; do /bin/sleep 0.05; done`
+${standWhile(':', '/bin/sleep 0.05')}`
 
 /** Arms STEP, presses 次へ, and waits until the stand-in has written its file `step`. What is left goes with the test. */
 async function running(scratch: Scratch, step = NOTE, options: StartOptions = {}): Promise<RunningStep> {

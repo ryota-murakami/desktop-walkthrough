@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { beforeEach, expect, test } from 'vitest'
 
-import { eventually, type Outcome } from '../testing/scratch.ts'
+import { eventually, type Outcome, standWhile } from '../testing/scratch.ts'
 import {
   copy,
   linkPage,
@@ -59,7 +59,7 @@ function holdGithub(): { isAsked: () => boolean; release: () => void } {
   const held = path.join(scratch.folder, 'held')
   const released = path.join(scratch.folder, 'released')
   for (const one of [held, released]) rmSync(one, { recursive: true, force: true })
-  scratch.gh(`if mkdir '${held}' 2>/dev/null; then until [ -e '${released}' ]; do sleep 0.02; done; fi`)
+  scratch.gh(`if mkdir '${held}' 2>/dev/null; then ${standWhile(`[ ! -e '${released}' ]`)}; fi`)
   return { isAsked: () => existsSync(held), release: () => void scratch.writeAt(released, '') }
 }
 

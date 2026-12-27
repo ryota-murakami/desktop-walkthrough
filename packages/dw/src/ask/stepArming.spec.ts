@@ -77,7 +77,10 @@ const OUTSIDE =
 
 const CARD_B = '{"id": "card-b", "text": "読んでください", "ok": "次へ", "no": "", "read": true}\n'
 
-/** Takes a file away and puts it back, as fast as a process can, until the test ends. */
+/**
+ * Takes a file away and puts it back, as fast as a process can, until the test ends. The signal 0 throws, and so ends it,
+ * once the process of the tests is gone.
+ */
 async function flickers(scratch: Scratch, name: string): Promise<void> {
   const [file, held, ready] = [
     scratch.at(name),
@@ -87,7 +90,7 @@ async function flickers(scratch: Scratch, name: string): Promise<void> {
   const code = `const { renameSync, writeFileSync } = require('node:fs')
 const [file, held, ready] = process.argv.slice(1)
 writeFileSync(ready, '')
-while (true) { renameSync(file, held); renameSync(held, file) }`
+while (process.kill(${process.pid}, 0)) { renameSync(file, held); renameSync(held, file) }`
   const program = spawn(process.execPath, ['-e', code, file, held, ready], { stdio: 'ignore' })
   onTestFinished(() => void program.kill('SIGKILL'))
   await eventually(() => existsSync(ready))

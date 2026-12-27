@@ -116,7 +116,8 @@ export async function startIde(stage: Stage): Promise<boolean> {
   const plays = ['--tools', path.join(ROOT, 'fixtures/debug/tools-list.json'), '--scene', sceneFile(stage)]
   const writes = ['--requests', path.join(stage.scratch, 'requests.jsonl'), '--port-file', port]
   // It runs as long as the bench
-  const running = stage.start(process.execPath, [ide, ...plays, ...writes], {
+  const until = ['--starter', String(process.pid)]
+  const running = stage.start(process.execPath, [ide, ...plays, ...writes, ...until], {
     seconds: 24 * 60 * 60,
     lasting: true,
   })

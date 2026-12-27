@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { expect, onTestFinished, test } from 'vitest'
 
 import { isAlive, signalAll } from '../os/process.ts'
-import { eventually, makeScratch, type Scratch } from '../testing/scratch.ts'
+import { eventually, makeScratch, type Scratch, standWhile } from '../testing/scratch.ts'
 import { hudBeside, readyToStart } from '../testing/walkthrough.ts'
 
 /**
@@ -15,7 +15,7 @@ import { hudBeside, readyToStart } from '../testing/walkthrough.ts'
 async function hudThat(scratch: Scratch, doing: string): Promise<number> {
   readyToStart(scratch)
   scratch.own()
-  const program = `cd "$0"; until [ -e quit ]; do sleep 0.02; done; : > asked; ${doing}; : > ended`
+  const program = `cd "$0"; ${standWhile('[ ! -e quit ]')}; : > asked; ${doing}; : > ended`
   const { pid } = spawn('/bin/bash', ['-c', program, scratch.state], { stdio: 'ignore' })
   onTestFinished(() => signalAll([pid!], 'SIGKILL'))
   scratch.write('hud.pid', String(pid))

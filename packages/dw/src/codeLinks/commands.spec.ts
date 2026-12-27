@@ -6,7 +6,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { committedBuilds } from '../../../checks/src/static/builds.ts'
 import { prepareAssets } from '../hud/assets.ts'
 import { timingLines } from '../session/timing.ts'
-import { eventually, type Outcome } from '../testing/scratch.ts'
+import { eventually, type Outcome, standWhile } from '../testing/scratch.ts'
 import { readyToStart } from '../testing/walkthrough.ts'
 import {
   copy,
@@ -117,7 +117,7 @@ test('dw explain keeps its exit status and prints the code report last on every 
 test("a code read inside a command leaves the command's dw.out to the command", async () => {
   // Arrange
   scratch.write('timing/walkthrough', '00000000')
-  scratch.git('touch "$DW_HOME/reads"; until [ -e "$DW_HOME/may-read" ]; do sleep 0.02; done')
+  scratch.git(`touch "$DW_HOME/reads"; ${standWhile('[ ! -e "$DW_HOME/may-read" ]')}`)
   const events = (): string[] =>
     timingLines(scratch.at('timing')).flatMap(({ event }) => (/^dw\.(?:in|out)$/.test(event) ? [event] : []))
   // Act

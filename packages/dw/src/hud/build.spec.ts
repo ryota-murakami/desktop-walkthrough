@@ -17,7 +17,14 @@ import { expect, onTestFinished, test } from 'vitest'
 
 import { libraryText, standInLibraries } from '../testing/libraries.ts'
 import { said } from '../testing/panel.ts'
-import { eventually, makeScratch, type Outcome, type Running, type Scratch } from '../testing/scratch.ts'
+import {
+  eventually,
+  makeScratch,
+  type Outcome,
+  type Running,
+  type Scratch,
+  standWhile,
+} from '../testing/scratch.ts'
 import { readyToStart } from '../testing/walkthrough.ts'
 import { hudProgram, hudProgramThere } from './program.ts'
 
@@ -66,7 +73,7 @@ test("dw build and a session start's build share a build with a launch and keep 
     scratch.own()
     compiler(scratch, {
       before: `echo unfinished > "\${!#}"
-until [ -e may-end ]; do sleep 0.02; done
+${standWhile('[ ! -e may-end ]')}
 if [ -e broken ]; then echo 'error: bad source' >&2; exit 1; fi`,
     })
     const complete = scratch.read('next-program')
@@ -165,7 +172,7 @@ test('a HUD that is not built for this version is built after one line on standa
   // Arrange
   const scratch = makeScratch()
   standInLibraries(scratch)
-  compiler(scratch, { before: 'until [ -e may-end ]; do sleep 0.02; done', text: 'built' })
+  compiler(scratch, { before: standWhile('[ ! -e may-end ]'), text: 'built' })
   const locked = makeScratch()
   standInLibraries(locked)
   locked.hold(path.relative(locked.state, path.join(path.dirname(placeOf(locked)), 'build.lock')))
@@ -607,7 +614,7 @@ test('dw start exits 3 on build.lock contention and keeps the current walkthroug
 test('dw build --background returns while its build still runs, and leaves no stream of the hook open', async () => {
   // Arrange
   const scratch = makeScratch()
-  scratch.program('swiftc', 'until [ -e "$DW_HOME/may-end" ]; do sleep 0.02; done; exit 1')
+  scratch.program('swiftc', `${standWhile('[ ! -e "$DW_HOME/may-end" ]')}; exit 1`)
   // Act: done comes once both streams are closed
   const { status, output } = await scratch.dw('build', '--background')
   await eventually(() => scratch.calls('swiftc').length === 1)

@@ -29,7 +29,7 @@ import {
   twoPageRecord,
   writeHtml,
 } from '../testing/panel.ts'
-import { eventually, SESSION, type Outcome, type Scratch } from '../testing/scratch.ts'
+import { eventually, SESSION, type Outcome, type Scratch, standWhile } from '../testing/scratch.ts'
 import { go, readyToStart } from '../testing/walkthrough.ts'
 
 /*
@@ -156,7 +156,7 @@ async function beginsInEarlier(
 ): Promise<{ done: Promise<Outcome> }> {
   scratch.write('go-notice', 'gen-old sess-old\nbegun\n')
   if (hold !== undefined) scratch.writeAt(hold, '')
-  const wait = `{ while [ -e "$HOLD" ]; do sleep 0.02; done; cat '${scratch.folder}/late.md'; }`
+  const wait = `{ ${standWhile('[ -e "$HOLD" ]')}; cat '${scratch.folder}/late.md'; }`
   const command = [path.join(scratch.plugin, 'scripts/dw'), ...args].map((word) => `'${word}'`).join(' ')
   const child = spawn('/bin/bash', ['-c', hold === undefined ? `exec ${command}` : `${wait} | ${command}`], {
     env: {
@@ -203,7 +203,7 @@ test("a dw explain of the earlier walkthrough, a page or a clear, that waited fo
   scratch.program(
     'agent-desktop',
     `if [ "$1 $2" = "session start" ]; then : > "${session.env['HOLD']}.reached"
-  while [ -e "${session.env['HOLD']}" ]; do sleep 0.02; done
+  ${standWhile(`[ -e "${session.env['HOLD']}" ]`)}
 fi
 echo '{"ok":true,"data":{}}'`,
   )
