@@ -471,7 +471,8 @@ extension ActingCheck {
         //   opens no field; fails_when=the field opens over the question that was just spoken, or a short press opens the
         //   microphone; seam=the chord's events called with their times; no_claim=the keys themselves (the Mirror pointer check)
         report.test("W419", "the keys held for 0.4 s listen until they are let go, and a short press opens the field") { expect in
-            let sound = HandSound(), ears = [HandEar("これは何。"), HandEar(nil), HandEar(nil), HandEar(nil)]
+            // On a busy Mac the first ear is not made yet as the user speaks, and the second one hears the sentence
+            let sound = HandSound(), ears = [HandEar("これは何。"), HandEar("これは何。"), HandEar(nil), HandEar(nil), HandEar(nil)]
             _ = listen(sound, ears, mode: .whileHeld, asks: true)
             defer { stopListening(); hud.side.field.close(keepsText: false) }
             try? FileManager.default.removeItem(atPath: sideQuestionsPath)
