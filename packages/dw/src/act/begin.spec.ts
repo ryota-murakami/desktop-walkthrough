@@ -3,6 +3,8 @@ import { rmSync } from 'node:fs'
 import { expect, test } from 'vitest'
 
 import { arm, asking, cardOf, send } from '../ask/testing.ts'
+import { contained } from '../exit.ts'
+import { beginDemonstration, demonstrationContext, demonstrationRequest } from '../session/demonstration.ts'
 import { runs } from '../testing/runs.ts'
 import { eventually, makeScratch, type Outcome, type Running, type Scratch } from '../testing/scratch.ts'
 import { readyToStart, showDemonstrations } from '../testing/walkthrough.ts'
@@ -257,16 +259,6 @@ async function beforeTheBorder(): Promise<{ scratch: Scratch; acting: Running }>
 //   seam=a HUD that shows no border; no_claim=a real press
 test.each<[string, number, string, (scratch: Scratch) => void]>([
   ['Stop', 130, '⏹ stopped by the user', (scratch) => void scratch.write('bridge/stop', 'on\n')],
-  [
-    // As HUD.performStop does it: the request goes first, and the file comes a moment later
-    'Stop, whose file comes after the request went',
-    130,
-    '⏹ stopped by the user',
-    (scratch) => {
-      rmSync(scratch.at('bridge/demonstration'))
-      setTimeout(() => scratch.write('bridge/stop', 'on\n'), 25)
-    },
-  ],
   ['a message', 75, 'the user sent a message in the HUD', (scratch) => void send(scratch)],
   ['typing', 75, 'the user has begun to type', (scratch) => void scratch.write('typing', '')],
 ])(
@@ -282,6 +274,33 @@ test.each<[string, number, string, (scratch: Scratch) => void]>([
     expect([requestOf(scratch), scratch.read('bridge/demonstration-ready')]).toEqual([undefined, undefined])
   },
 )
+
+// Value: protects=issue 346: a Stop that dw sees half way is told as Stop (130), and not as a HUD that failed (1)
+//   fails_when=dw act takes the missing request for the last word
+//   seam=the pauses of the function: the request goes in the first one and bridge/stop comes in the second, as performStop
+//   (hud/HUD.swift) does the one before the other; no_claim=how long the HUD takes between them
+test('Stop, whose request went before its file came, ends dw act with 130', async () => {
+  // Arrange
+  const { scratch, hud } = walkthrough()
+  hud.showsDemonstrations = false
+  let pauses = 0
+  const { dw } = scratch.call({
+    sleep: () => {
+      pauses++
+      if (pauses === 1) rmSync(scratch.at('bridge/demonstration'))
+      if (pauses === 2) scratch.write('bridge/stop', 'on\n')
+      return Promise.resolve()
+    },
+  })
+  dw.call.inboxAtGate = 0
+  // Act
+  const status = await contained(async () => {
+    await beginDemonstration(dw, demonstrationRequest(dw, demonstrationContext(dw)!))
+    return 0
+  }, dw.err)
+  // Assert
+  expect([status, pauses]).toEqual([130, 2])
+})
 
 test('dw act that is ended by a signal before the border shows takes its request with it', async () => {
   // Arrange

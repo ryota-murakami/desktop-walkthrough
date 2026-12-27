@@ -60,12 +60,12 @@ export async function act(dw: Dw, args: string[]): Promise<number> {
   if (said !== 0) return said
   const request = demonstrationRequest(dw, context)
   // However dw act ends before the screen is ready, by a signal too, its request goes. Another dw act may have asked since
-  const isReady = dw.onExit(() => {
+  const forget = dw.onExit(() => {
     if (bridgeWord(dw, 'demonstration') === request) endDemonstration(dw)
   })
   await beginDemonstration(dw, request)
   await readyDemonstration(dw, arrangement)
-  isReady()
+  forget()
   return 0
 }
 

@@ -147,8 +147,13 @@ async function frontWhile(
     else if (doing !== undefined) writeFileSync(scratch.at('typing'), '')
     if (doing === 'types and quits the HUD') rmSync(scratch.at('hud.pid'))
   }
+  // The pauses move the clock, as the limit of the gate goes by it
+  let paused = 0
+  const began = Date.now()
   const { dw, printed } = scratch.call({
+    now: () => began + paused,
     sleep: (ms) => {
+      paused += ms
       // The gate looks every 0.2 s, and leaves half a second to a user who has just finished
       if (ms === 200 || ms === 500) {
         if (doing === 'types briefly') rmSync(scratch.at('typing'), { force: true })

@@ -5820,12 +5820,12 @@ async function act(dw, args) {
 	const said = await say$1(dw, [text]);
 	if (said !== 0) return said;
 	const request = demonstrationRequest(dw, context);
-	const isReady = dw.onExit(() => {
+	const forget = dw.onExit(() => {
 		if (bridgeWord(dw, "demonstration") === request) endDemonstration(dw);
 	});
 	await beginDemonstration(dw, request);
 	await readyDemonstration(dw, arrangement);
-	isReady();
+	forget();
 	return 0;
 }
 /**
