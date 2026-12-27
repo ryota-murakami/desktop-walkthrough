@@ -508,7 +508,7 @@ func activityRuleTests(_ report: TestReport) {
                      "raw activities across running, thinking, tool classes, idle and stopped")
     }
 
-    // Value: protects=with an older Bridge (toolRunning == nil), demonstrations still require approval;
+    // Value: protects=with an older Bridge (toolRunning == nil), only a demonstration takes the Mac;
     //   fails_when=an older Bridge without tools: true returns .thinking or breaks no-bridge fallback;
     //   no_claim=reading tools: true from state.json (HUD.swift / Mirror.swift)
     report.test("U144", "ActivityRule.raw requires a demonstration to show acting when toolRunning is nil (older Bridge or no Bridge)") { expect in

@@ -21,7 +21,7 @@ export interface AnnotateRequest {
   /** The window that names are looked for in: its number, as in `w-<number>`. */
   window?: number | undefined
   shot?: AnnotationShot | undefined
-  /** The approval it runs under: without one the HUD scrolls no other app. */
+  /** The demonstration it runs in: without one the HUD scrolls no other app. */
   demonstration?: string | undefined
 }
 

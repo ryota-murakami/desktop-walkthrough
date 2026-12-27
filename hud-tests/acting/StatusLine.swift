@@ -104,7 +104,7 @@ extension ActingCheck {
             Session.act()
             hud.refresh()
             expect.equal(hud.lastActivity, .waiting, "card still waiting")
-            expect.equal(exists(demonstrationPath), false, "no approval while a card is open")
+            expect.equal(exists(demonstrationPath), false, "no demonstration while a card is open")
 
             // Close the card before the next demonstration. Its question must not silence this handoff.
             try? FileManager.default.removeItem(atPath: askPath)
@@ -355,7 +355,7 @@ extension ActingCheck {
 
             // Assert
             expect.equal(started, true, "the step's process started")
-            expect.equal(acted.0, .waiting, "a step has no demonstration approval")
+            expect.equal(acted.0, .waiting, "a step has no demonstration")
             expect.equal(acted.1, "次の手順を実行中です。停止で中断できます", "a prepared step is not an idle invitation")
             expect.equal(acted.2, 0, "no blue border")
             expect.equal(acted.3, false, "Stop while the step acts")

@@ -432,11 +432,11 @@ extension ActingCheck {
             empty()
         }
 
-        // Value: protects=a wrong name costs one line, not the rest, and no app is scrolled without the user's approval;
+        // Value: protects=a wrong name costs one line, not the rest, and no app is scrolled outside a demonstration;
         //   fails_when=the script stops at it, the receipt hides it or says "not found" of a page that says nothing yet (issue
         //   342), or the HUD scrolls an app on its own;
-        //   seam=made-up places, the approval's file; no_claim=wheel events in a real app (the VM's run)
-        report.test("W380", "a target that is not there is named with names like it, one on a page that says nothing yet as that, and one out of view is scrolled only with an approval") { expect in
+        //   seam=made-up places, the demonstration's file; no_claim=wheel events in a real app (the VM's run)
+        report.test("W380", "a target that is not there is named with names like it, one on a page that says nothing yet as that, and one out of view is scrolled only in a demonstration") { expect in
             apps.put("Total", .outOfView)
             // Act
             self.annotate("miss", "@\"Split Editor\"\n分割はここ\n@\"Total\"\n合計はここ\n@\"Go to Shipping\"\n次へ進みます\n@300,400,84,26\nこれは出ます")
@@ -448,18 +448,18 @@ extension ActingCheck {
             Session.busy(true, turnId: "scroll")
             Session.act(turnId: "scroll")
             self.hud.refresh()
-            let approved = try? String(contentsOfFile: demonstrationPath, encoding: .utf8)
-            self.annotate("other", "@\"Total\"\n合計はここ", demonstration: "another approval")
+            let current = try? String(contentsOfFile: demonstrationPath, encoding: .utf8)
+            self.annotate("other", "@\"Total\"\n合計はここ", demonstration: "another one")
             pass(2)
             let scrollsOther = apps.scrolls
             empty()
-            self.annotate("with", "@\"Total\"\n合計はここ", demonstration: approved ?? "?")
+            self.annotate("with", "@\"Total\"\n合計はここ", demonstration: current ?? "?")
             pass(2)
             // Assert
             expect.equal(shown, ["これは出ます"], "what is shown")
             expect.equal(missing, ["@\"Split Editor\" notFound (\n    \"Split Editor Right\",\n    \"Split Editor Down\"\n)", "@\"Total\" outOfView (\n)", "@\"Go to Shipping\" asleep (\n)"], "what is missing")
             expect.equal(receipt["state"] as? String ?? "none", "done", "the receipt")
-            expect.equal(scrollsWithout + scrollsOther, [], "scrolls without this approval")
+            expect.equal(scrollsWithout + scrollsOther, [], "scrolls outside this demonstration")
             expect.equal(apps.scrolls, ["Total"], "scrolls with it")
             expect.equal(self.blocks.map(\.written), ["合計はここ"], "after the scroll")
             Session.endAct()

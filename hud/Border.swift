@@ -85,7 +85,7 @@ extension HUD {
     func stepBorderFade() {
         let now = actingClock()
         let sample = borderSample.stepped(at: now, buttonDown: NSEvent.pressedMouseButtons & 1 == 1)
-        // A demonstration approved since the last refresh is about to take the border over: no fade out before it does
+        // A demonstration that began since the last refresh is about to take the border over: no fade out before it does
         if sample != borderSample, sample != .none || !exists(demonstrationPath) {
             borderSample = sample
             updatePerformingBorder()

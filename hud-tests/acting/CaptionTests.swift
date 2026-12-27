@@ -20,7 +20,7 @@ extension ActingCheck {
             finishFade()
             hud.refresh()
             let request = hud.demonstration?.trimmingCharacters(in: .newlines)
-            expect.equal(request != nil, true, "the demonstration is approved")
+            expect.equal(request != nil, true, "the demonstration is on")
             let panel = hud.caption.panel
             let focused = NSApp.keyWindow
             let first = NSRect(x: area.minX + 40, y: area.midY, width: 80, height: 28)

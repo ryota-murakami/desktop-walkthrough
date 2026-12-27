@@ -12,7 +12,7 @@ import { moveKeyboardOut } from './keyboard.ts'
 //   seam=the function; the demonstration ends as the IDE is asked for a session, and the HUD's program notes a call
 test.each([
   ['Stop', 130],
-  ['replacement approval', 75],
+  ['another demonstration', 75],
 ] as const)(
   '%s while the IDE connects prevents both ways of moving focus to the Project tool window',
   async (reason, status) => {

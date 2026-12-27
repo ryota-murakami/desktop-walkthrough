@@ -353,8 +353,8 @@ final class ActingCheck {
 
         // Written by the coverage audit of /gstack-ship.
         // Value: protects=hiding the HUD removes the border at once and stops drawing the label.
-        //   Showing the HUD leaves the border off and approval absent until a new demonstration.
-        //   fails_when=the border fades out, the hidden label draws, or unhiding restores the border or approval;
+        //   Showing the HUD leaves the border off and no demonstration until a new one.
+        //   fails_when=the border fades out, the hidden label draws, or unhiding restores the border or the demonstration;
         //   why_new=U17 and U18 hold the two rules as plain functions; nothing hid the running HUD;
         //   seam=none;
         //   no_claim=the shortcut's keys (the scratch HUD registers none) and what the window server shows
@@ -375,7 +375,7 @@ final class ActingCheck {
         hud.toggleHidden()
         // Assert: unhiding must never resume a demonstration.
         w24.equal(hud.borderTarget, 0, "border wanted after the HUD came back")
-        w24.equal(exists(demonstrationPath), false, "approval after hiding")
+        w24.equal(exists(demonstrationPath), false, "demonstration after hiding")
         let restarted = clock.now
         Session.act()
         reach { self.hud.borderTarget == 1 }
@@ -520,11 +520,11 @@ final class ActingCheck {
         w7.equal(hud.borderTarget, 0, "border wanted while typing")
         w7.equal(bordersOnScreen, 0, "border windows on screen while typing")
         w7.equal(hud.stopButton.isHidden, true, "stop button hidden while typing")
-        w7.equal(exists(demonstrationPath), false, "approval after typing")
-        // Act: the draft is gone, and a new approval. The box looks at an edit a moment later (on the main queue), and
-        // only that look drops typing; a refresh that ran first read the approval while typing stood and ended it (issue
+        w7.equal(exists(demonstrationPath), false, "demonstration after typing")
+        // Act: the draft is gone, and a new demonstration. The box looks at an edit a moment later (on the main queue), and
+        // only that look drops typing; a refresh that ran first read the request while typing stood and ended it (issue
         // 168: W7, W11 and W207 in 3 of 30 runs on hosted Macs, run 50774242153). The look at the typing flag is taken
-        // before the approval, and a refresh right after it stands for a tick that comes before the box's own look
+        // before the request, and a refresh right after it stands for a tick that comes before the box's own look
         boxText("")
         hud.updateTypingFlag()
         Session.act()
@@ -539,7 +539,7 @@ final class ActingCheck {
         w7.isTrue(back, found: release,
                   expected: "no typing file, the mode running, the plate and the border back")
         w7.equal(bordersOnScreen, 1, "border windows on screen after typing")
-        report.record("W7", "while the user types in the Mirror neither the border nor the plate shows, and a new demonstration needs a new approval", w7)
+        report.record("W7", "while the user types in the Mirror neither the border nor the plate shows, and a demonstration it ended does not come back", w7)
 
         // W11, in between. Assert: typing takes the Mac away in the mode's own line; when it ends
         // while the agent acts, the takeover is said first, in one line with the status
@@ -551,8 +551,8 @@ final class ActingCheck {
         // W207. Value: protects=issue 93, taking the keyboard ends permission at once;
         //   fails_when=the refresh misses an empty Input box gaining and losing focus between ticks
         var w207 = Expectation()
-        // Arrange: the demonstration just approved after W7 is visible.
-        let approved = reach { exists(demonstrationPath) && exists(demonstrationShownPath) }
+        // Arrange: the demonstration that began after W7 is visible.
+        let isShown = reach { exists(demonstrationPath) && exists(demonstrationShownPath) }
         let window = KeyWindowStandIn()
         let savedIsKey = hud.mirrorIsKey
         hud.mirrorIsKey = { window.isKey }
@@ -563,11 +563,11 @@ final class ActingCheck {
         boxKeyboard(false, window: window)
         hud.mirrorIsKey = savedIsKey
         // Assert
-        w207.equal(approved, true, "a visible demonstration before focus")
+        w207.equal(isShown, true, "a visible demonstration before focus")
         w207.equal(typingBegan, true, "typing as the empty Input box took the keyboard")
-        w207.equal(revoked, true, "approval and acknowledgment gone on focus")
+        w207.equal(revoked, true, "request and acknowledgment gone on focus")
         w207.equal(exists(typingPath), false, "typing after the empty Input box gave the keyboard back")
-        w207.equal(exists(demonstrationPath), false, "approval after focus left")
+        w207.equal(exists(demonstrationPath), false, "demonstration after focus left")
         w207.equal(exists(demonstrationShownPath), false, "acknowledgment after focus left")
         report.record("W207", "an empty Input box taking and releasing the keyboard between refreshes ends the demonstration", w207)
         // The next check presses Stop during a new demonstration.
@@ -599,7 +599,7 @@ final class ActingCheck {
         w15.equal(slotWidth, slotBefore, "slot while stopped")
         // Act: the stop is cleared
         Session.stop(false)
-        w15.equal(exists(demonstrationPath), false, "approval after Stop")
+        w15.equal(exists(demonstrationPath), false, "demonstration after Stop")
         Session.act()
         let back = reach { self.hud.lastActivity == .performing && !self.hud.actingLabel.isHidden && self.hud.borderTarget == 1 }
         finishFade()

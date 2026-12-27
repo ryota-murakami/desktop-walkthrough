@@ -1743,7 +1743,7 @@ async function endSession(
       )
     }
   }
-  // If the IDE stopped but Chrome survived, a later approval needs the profile for cleanup.
+  // If the IDE stopped but Chrome survived, a later demonstration needs the profile for cleanup.
   if ((isChromeLeft || isConfigLeft) && (!forgets || result.interrupted !== undefined)) {
     // The debugger is stopped and dw's breakpoints are gone: the record keeps only what is still to
     // clean up, so that a second end tries that alone
@@ -1905,7 +1905,7 @@ async function ideAction(context: Context, args: string[]): Promise<number> {
   const client = new McpClient({ url: jetbrainsEndpoint(ide, context.env), headers: mcpHeaders(context.env) })
   openedAtIde.push(client)
   await client.initialize()
-  // Stop or a new approval can arrive while the IDE connects.
+  // Stop or a new demonstration can arrive while the IDE connects.
   requireDemonstration()
   await client.callTool('invoke_ide_action', { actionId, projectPath: project })
   context.print(`ide-action: ${actionId}`)

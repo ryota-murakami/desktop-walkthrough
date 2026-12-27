@@ -1086,7 +1086,7 @@ extension HUD {
         }
     }
 
-    /// Read the same walkthrough, turn and inbox position that dw act got approval for. Called by
+    /// Read the request of dw act, if it is for this walkthrough, turn and inbox position. Called by
     /// currentActivity before laying out the bar. An abandoned demonstration expires after 30 s.
     private func requestedDemonstration() -> String? {
         guard let request = try? String(contentsOfFile: demonstrationPath, encoding: .utf8) else { return nil }
@@ -1124,7 +1124,7 @@ extension HUD {
         return obj["class"] as? String ?? ""
     }
 
-    /// Choose the bar's state on each HUD refresh. Only an approved demonstration takes the Mac.
+    /// Choose the bar's state on each HUD refresh. Only a demonstration takes the Mac.
     func currentActivity() -> Activity {
         let now = Date()
         let runningInfo = modReportsTools ? readToolRunning() : nil

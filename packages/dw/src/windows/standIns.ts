@@ -15,10 +15,10 @@ export function walkthrough(): { scratch: Scratch; hud: StandInHud } {
   return { scratch, hud: scratch.hud() }
 }
 
-/** The same with a demonstration that the user said yes to: a command may act. */
+/** The same with a demonstration that is on: a command may act. */
 export function demonstration(): { scratch: Scratch; hud: StandInHud } {
   const begun = walkthrough()
-  begun.hud.approve()
+  begun.hud.demonstrate()
   return begun
 }
 

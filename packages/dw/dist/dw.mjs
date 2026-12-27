@@ -6155,7 +6155,7 @@ var RENEW_MS = 5e3;
 /**
 * `dw annotate`: a few words beside each of several places on the screen, one after the other, with the Guide pointer on it.
 *
-* It takes no focus and clicks nothing, so it needs no approval; without one the HUD scrolls no other app. Called by the
+* It takes no focus and clicks nothing, so it needs no demonstration; without one the HUD scrolls no other app. Called by the
 * agent to say where something is, and in an explanation that goes over the screen.
 *
 * @returns 0 when all were shown, 1 when at least one was not, 2 for a wrong use, 3 when the HUD is closed, 76 for a message
@@ -6182,7 +6182,7 @@ async function annotate(dw, args) {
 	const id = askHud(dw, {
 		text: asked.text,
 		...placeOf$3(asked, shot),
-		demonstration: approval(dw)
+		demonstration: demonstrationOn(dw)
 	});
 	if (id === void 0) die("could not write the request of dw annotate");
 	const forget = dw.onExit(() => cancelRequest(dw, id));
@@ -6192,7 +6192,7 @@ async function annotate(dw, args) {
 	forget();
 	return status;
 }
-var approval = (dw) => dw.call.demonstration || void 0;
+var demonstrationOn = (dw) => dw.call.demonstration || void 0;
 function placeOf$3({ window }, shot) {
 	const id = shot?.window ?? window;
 	return {
@@ -8209,7 +8209,7 @@ Usage: dw <command> [args]
                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
                                  each model step of the walkthrough's session at that level, never harder than the
                                  session's own; session leaves every step as the session sends it. No word: print it
-  clear                          end and close idle walkthrough terminals with approval. After end or a HUD quit,
+  clear                          end and close idle walkthrough terminals in a demonstration. After end or a HUD quit,
                                  remaining windows stay open for the user to close in Terminal
   step "<name>" [--flow "<flow>"]  set the section name and optional flow on the Status bar
   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
@@ -8220,7 +8220,7 @@ Usage: dw <command> [args]
                                  on it: 1 to 12 Annotations of 1 to 4 lines, 28 full-width characters a line. Each is a
                                  line with its target and its words under it: @"<name>" (an element's accessibility
                                  name; [2] after it takes the second), @X,Y,W,H (screen points), @p2.b3 (block 3 of
-                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No approval; only inside a
+                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No demonstration needed; only inside a
                                  demonstration it scrolls another app. Ends when the last words were read: 0, or 1 with
                                  the targets it could not show, 76 user message, 77 a newer one, 130 Stop.
                                  --no-wait: ends once the first one is written

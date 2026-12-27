@@ -18,7 +18,7 @@ struct AnnotateRequest: Decodable {
     /// The window that names are looked for in; the frontmost one without it.
     var window: Int?
     var shot: AnnotationShot?
-    /// The approval it runs under: without one no other app is scrolled.
+    /// The demonstration it runs in: without one no other app is scrolled.
     var demonstration: String?
 }
 
@@ -775,13 +775,13 @@ final class AnnotationStage {
         case .app(let thing):
             player.isLooking = true
             // The user has just asked to see it. In a Demonstration the agent's next action has to find its target
-            let isAnswer = player.source == .answer, mayScroll = scrolls && (isAnswer ? !isDemonstrating() : isApproved(player.demonstration)), world = world
+            let isAnswer = player.source == .answer, mayScroll = scrolls && (isAnswer ? !isDemonstrating() : isCurrent(player.demonstration)), world = world
             work.async {
                 var result = world.look(thing).result
                 // Stop, another question or a Demonstration may have come while the app answered, or comes while its page moves
                 let may: () -> Bool = { DispatchQueue.main.sync { [weak self, weak player] in
                     guard let self, let player, !player.isEnded, player.attempt == attempt else { return false }
-                    return isAnswer ? !self.isDemonstrating() : self.isApproved(player.demonstration)
+                    return isAnswer ? !self.isDemonstrating() : self.isCurrent(player.demonstration)
                 } }
                 let mayStill = mayScroll && result == .outOfView && may()
                 if scrolls, isAnswer, !mayStill, result == .outOfView, let edge = world.edge(thing) {
@@ -802,10 +802,10 @@ final class AnnotationStage {
         }
     }
 
-    private func isApproved(_ demonstration: String?) -> Bool {
+    private func isCurrent(_ demonstration: String?) -> Bool {
         guard let demonstration, !demonstration.isEmpty,
-              let approved = try? String(contentsOfFile: demonstrationPath, encoding: .utf8) else { return false }
-        return approved.trimmingCharacters(in: .newlines) == demonstration.trimmingCharacters(in: .newlines)
+              let current = try? String(contentsOfFile: demonstrationPath, encoding: .utf8) else { return false }
+        return current.trimmingCharacters(in: .newlines) == demonstration.trimmingCharacters(in: .newlines)
     }
 
     private func start(_ player: AnnotationPlayer, _ index: Int, _ part: AnnotationScript.Part, _ hold: AnnotationHold, _ result: AnnotationLookResult,

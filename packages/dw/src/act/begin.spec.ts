@@ -197,7 +197,7 @@ test.each([
 test('dw act that waited for the lock of the card leaves the card of a session that took the walkthrough over', async () => {
   // Arrange: a demonstration runs, whose end says that dw act has come to the card
   const { scratch, hud } = walkthrough()
-  hud.approve()
+  hud.demonstrate()
   const release = scratch.hold('.ask-lock')
   // Act
   const acting = scratch.start(['act', ...GRID])

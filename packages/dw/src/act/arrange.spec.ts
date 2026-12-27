@@ -63,7 +63,7 @@ test('dw act without a screen that can come is refused: nothing moved, the runni
   const results = await Promise.all(
     calls.map(async ([, args], at) => {
       const mac = pretendMac()
-      mac.hud.approve('one')
+      mac.hud.demonstrate('one')
       mac.scratch.write('ask.json', CARD)
       mac.scratch.write('status.txt', '在庫を確保します')
       if (at === calls.length - 1) mac.scratch.placeHud()

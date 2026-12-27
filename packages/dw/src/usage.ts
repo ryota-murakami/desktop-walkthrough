@@ -33,7 +33,7 @@ Usage: dw <command> [args]
                                  how hard the agent thinks during a walkthrough (default medium): the bridge sends
                                  each model step of the walkthrough's session at that level, never harder than the
                                  session's own; session leaves every step as the session sends it. No word: print it
-  clear                          end and close idle walkthrough terminals with approval. After end or a HUD quit,
+  clear                          end and close idle walkthrough terminals in a demonstration. After end or a HUD quit,
                                  remaining windows stay open for the user to close in Terminal
   step "<name>" [--flow "<flow>"]  set the section name and optional flow on the Status bar
   say "<what and why>"           show the current action on the Status bar (honors Stop, even while the user types)
@@ -44,7 +44,7 @@ Usage: dw <command> [args]
                                  on it: 1 to 12 Annotations of 1 to 4 lines, 28 full-width characters a line. Each is a
                                  line with its target and its words under it: @"<name>" (an element's accessibility
                                  name; [2] after it takes the second), @X,Y,W,H (screen points), @p2.b3 (block 3 of
-                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No approval; only inside a
+                                 Explainer page 2), @xX,Y (a pixel of --shot's picture). No demonstration needed; only inside a
                                  demonstration it scrolls another app. Ends when the last words were read: 0, or 1 with
                                  the targets it could not show, 76 user message, 77 a newer one, 130 Stop.
                                  --no-wait: ends once the first one is written

@@ -49,7 +49,7 @@ interface AnnotateAsk {
 /**
  * `dw annotate`: a few words beside each of several places on the screen, one after the other, with the Guide pointer on it.
  *
- * It takes no focus and clicks nothing, so it needs no approval; without one the HUD scrolls no other app. Called by the
+ * It takes no focus and clicks nothing, so it needs no demonstration; without one the HUD scrolls no other app. Called by the
  * agent to say where something is, and in an explanation that goes over the screen.
  *
  * @returns 0 when all were shown, 1 when at least one was not, 2 for a wrong use, 3 when the HUD is closed, 76 for a message
@@ -73,7 +73,7 @@ export async function annotate(dw: Dw, args: string[]): Promise<number> {
   const shot = asked.shot === '' ? undefined : await shotFrame(dw, asked.shot)
   if (!(await ensureHud(dw))) return 3
   markNarration(dw)
-  const id = askHud(dw, { text: asked.text, ...placeOf(asked, shot), demonstration: approval(dw) })
+  const id = askHud(dw, { text: asked.text, ...placeOf(asked, shot), demonstration: demonstrationOn(dw) })
   if (id === undefined) die('could not write the request of dw annotate')
   // Also when this process is ended: a script that nobody waits for must not begin, nor its rest go on
   const forget = dw.onExit(() => cancelRequest(dw, id))
@@ -84,7 +84,7 @@ export async function annotate(dw: Dw, args: string[]): Promise<number> {
   return status
 }
 
-const approval = (dw: Dw): string | undefined => dw.call.demonstration || undefined
+const demonstrationOn = (dw: Dw): string | undefined => dw.call.demonstration || undefined
 
 function placeOf(
   { window }: AnnotateAsk,

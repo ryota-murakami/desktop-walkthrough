@@ -62,7 +62,7 @@ func popupFrame(size: NSSize, anchor: NSRect, visible: NSRect, sides: [PopupSide
     return frame(side, NSSize(width: min(size.width, area.width), height: min(size.height, max(minHeight, room(side)))))
 }
 
-/// One sentence from dw say --near, scoped to a single approved demonstration.
+/// One sentence from dw say --near, scoped to a single demonstration.
 struct CaptionRequest: Decodable {
     let id: String
     let demonstration: String

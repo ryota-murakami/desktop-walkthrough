@@ -59,7 +59,7 @@ export const COMMANDS = {
   // It ends the demonstration before itself, once it has looked that the screen can come
   act: { run: act },
   ad: { run: ad, demonstration: adDemonstration },
-  // It takes no focus, so it needs no approval. Inside a demonstration it belongs to it, as a Diff page does
+  // It takes no focus, so it needs no demonstration. Inside one it belongs to it, as a Diff page does
   annotate: {
     run: annotate,
     demonstration: (dw, [option]) =>
@@ -75,7 +75,7 @@ export const COMMANDS = {
   diff: {
     run: diff,
     access: ([verb]) => (verb === 'progress' ? 'reads' : 'changes'),
-    // A Diff page takes no focus, so it needs no approval. Inside a demonstration it belongs to it: the wait for its files
+    // A Diff page takes no focus, so it needs no demonstration. Inside one it belongs to it: the wait for its files
     // can outlast the 30 s after which the HUD ends one that no command renews
     demonstration: (dw, [verb]) =>
       verb === 'show' && isFile(path.join(dw.paths.bridge, 'demonstration')) ? 'acts' : 'none',

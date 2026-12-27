@@ -260,7 +260,7 @@ export class DebugWalkthrough {
 
   /** Starts dw debug. The user has said yes to a demonstration, as the commands that move windows need one. */
   start(args: string[], options: StartOptions = {}): Running {
-    this.hud.approve()
+    this.hud.demonstrate()
     return this.scratch.start(['debug', ...args], options)
   }
 

@@ -5,13 +5,13 @@ import { expect, test } from 'vitest'
 
 import { contained } from '../exit.ts'
 import { makeScratch, type Outcome, type Scratch } from '../testing/scratch.ts'
-import { approveOnHud, debuggerProgram, hudBeside, readyToStart } from '../testing/walkthrough.ts'
+import { demonstrateOnHud, debuggerProgram, hudBeside, readyToStart } from '../testing/walkthrough.ts'
 import { actions, demonstration, list, walkthrough } from '../windows/standIns.ts'
 import { checkDemonstration } from './demonstration.ts'
 import { yieldToUser } from './gate.ts'
 
 /** What the agent reads when a command needs a demonstration. */
-const ASK_FIRST = 'outside a demonstration. First run dw act "'
+const ACT_FIRST = 'outside a demonstration. First run dw act "'
 
 /** Everything that takes the focus, sends keys or moves a window. */
 const TAKES_THE_MAC = [
@@ -49,7 +49,7 @@ const TAKES_THE_MAC = [
   ['ad', 'launch', 'Finder'],
 ]
 
-// Value: protects=no command takes the focus, sends keys or moves a window before the user has said yes
+// Value: protects=no command takes the focus, sends keys or moves a window before the HUD shows the demonstration
 //   fails_when=the dispatcher lets one of them through, or reads the value of an option as the option itself
 test.each(TAKES_THE_MAC.map((args) => [args.join(' '), args] as const))(
   'dw %s cannot take the Mac outside a demonstration',
@@ -60,7 +60,7 @@ test.each(TAKES_THE_MAC.map((args) => [args.join(' '), args] as const))(
     const { status, output } = await scratch.dw(...args)
     // Assert
     expect(status).toBe(1)
-    expect(output).toContain(ASK_FIRST)
+    expect(output).toContain(ACT_FIRST)
     expect([actions(scratch), scratch.calls('osascript')]).toEqual([[], []])
   },
 )
@@ -69,13 +69,13 @@ test.each(TAKES_THE_MAC.map((args) => [args.join(' '), args] as const))(
 function inTurnOne(): ReturnType<typeof walkthrough> {
   const begun = walkthrough()
   begun.scratch.write('bridge/state.json', '{"busy":true,"turnId":"one"}')
-  begun.hud.approve('one')
+  begun.hud.demonstrate('one')
   return begun
 }
 
 const YEARS = 200_000_000
 
-// Value: protects=an old yes is no yes: it ends with the idle limit, a HUD that hangs, another walkthrough, a new turn, a
+// Value: protects=an old demonstration is none: it ends with the idle limit, a HUD that hangs, another walkthrough, a new turn, a
 //   message and typing
 //   fails_when=one of them no longer counts
 test.each<[string, string[], (begun: ReturnType<typeof walkthrough>) => void]>([
@@ -104,7 +104,7 @@ test.each<[string, string[], (begun: ReturnType<typeof walkthrough>) => void]>([
   const { status, output } = await begun.scratch.dw(...args)
   // Assert
   expect(status).toBe(1)
-  expect(output).toContain(ASK_FIRST)
+  expect(output).toContain(ACT_FIRST)
   expect(actions(begun.scratch)).toEqual([])
 })
 
@@ -121,7 +121,7 @@ test('dw front w-13 cannot take the Mac outside a demonstration', async () => {
   }, dw.err)
   // Assert
   expect(status).toBe(1)
-  expect(printed()).toContain(ASK_FIRST)
+  expect(printed()).toContain(ACT_FIRST)
 })
 
 const mtime = (scratch: Scratch, name: string): number => statSync(scratch.at(name)).mtimeMs
@@ -160,12 +160,12 @@ test('dw note can link a file named --code without asking for the Mac', async ()
   const url = 'https://github.com/acme/shop/blob/main/a.ts'
   const { output } = await scratch.dw('note', 'read', '--no-anchor', '--local', url, '--code')
   // Assert
-  expect(output).not.toContain(ASK_FIRST)
+  expect(output).not.toContain(ACT_FIRST)
   expect(scratch.read('explain/note.json')).toBeDefined()
 })
 
 // Value: protects=issue 93: one dw command may act for longer than the idle limit of 30 s, and each action renews the request
-//   fails_when=an approved action does not renew it, or one that was withdrawn is renewed
+//   fails_when=an action does not renew it, or one that was withdrawn is renewed
 //   seam=the function between two actions of one command
 test.each([
   ['shown', 0, true],
@@ -224,12 +224,12 @@ const CLOSE_CASES = CLOSES.flatMap((args) =>
   BROWSERS.map(([kind, files]) => [args.join(' '), kind, args, files] as const),
 )
 
-// Value: protects=issue 93: the close of a Debug browser, tried again after dw end took the HUD away, needs an approval, and
-//   the agent reads where it can get one
-//   fails_when=the retry takes the focus without one, or sends the agent to a card that cannot come
-//   no_claim=what the IDE does once the user approved
+// Value: protects=issue 93: the close of a Debug browser, tried again after dw end took the HUD away, needs a demonstration,
+//   and the agent reads where it can start one
+//   fails_when=the retry takes the focus without one, or sends the agent to a HUD that is not there
+//   no_claim=what the IDE does in the demonstration
 test.each(CLOSE_CASES)(
-  'dw %s explains which session can approve the Debug browser close (%s)',
+  'dw %s explains which session can close the Debug browser (%s)',
   async (_words, _kind, args, files) => {
     // Arrange: the Claude Code of the owning session has quit, so another session may end the walkthrough
     const scratch = withDebugFiles(files)
@@ -244,7 +244,7 @@ test.each(CLOSE_CASES)(
 )
 
 test.each(CLOSE_CASES)(
-  'dw %s explains how to approve the Debug browser close after dw end (%s)',
+  'dw %s explains how to close the Debug browser after dw end (%s)',
   async (_words, _kind, args, files) => {
     // Arrange
     const scratch = withDebugFiles(files)
@@ -258,7 +258,7 @@ test.each(CLOSE_CASES)(
 
 // A quit from the HUD's settings leaves the walkthrough its owner, and dw act starts no HUD
 test.each(CLOSE_CASES)(
-  'dw %s explains how to approve the Debug browser close after quitting the HUD (%s)',
+  'dw %s explains how to close the Debug browser after quitting the HUD (%s)',
   async (_words, _kind, args, files) => {
     // Arrange
     const scratch = withDebugFiles(files)
@@ -376,17 +376,20 @@ test.each(
       'end',
     ].map((words) => [words, field] as const),
   ),
-)("dw %s asks for approval to close fe's browser (%s), dw debug end be does not", async (words, field) => {
-  // Arrange
-  const scratch = withDebugFiles({ sessions: FIELDS[field] })
-  // Act
-  const be = await scratch.dw('debug', 'end', 'be')
-  const { status, output } = await scratch.dw(...words.split(' '))
-  // Assert
-  expect(be.status).toBe(0)
-  expect([status, output]).toEqual([1, `dw: ${RETRY}\n`])
-  expect(debuggerCalls(scratch)).toEqual(['end be'])
-})
+)(
+  "dw %s asks for a demonstration to close fe's browser (%s), dw debug end be does not",
+  async (words, field) => {
+    // Arrange
+    const scratch = withDebugFiles({ sessions: FIELDS[field] })
+    // Act
+    const be = await scratch.dw('debug', 'end', 'be')
+    const { status, output } = await scratch.dw(...words.split(' '))
+    // Assert
+    expect(be.status).toBe(0)
+    expect([status, output]).toEqual([1, `dw: ${RETRY}\n`])
+    expect(debuggerCalls(scratch)).toEqual(['end be'])
+  },
+)
 
 test('dw front stays off the Mac and directs the agent to chat after the user quits the HUD', async () => {
   // Arrange
@@ -465,7 +468,7 @@ async function closingInDemonstration(): Promise<Scratch> {
   await hudBeside(scratch)
   debuggerProgram(scratch, ':')
   scratch.write('debug/browser.json', '{}')
-  approveOnHud(scratch)
+  demonstrateOnHud(scratch)
   return scratch
 }
 
@@ -529,6 +532,6 @@ test('dw --check-demonstration lets the debugger act only in the demonstration i
   // Assert
   expect([same, newer, none, stopped].map(({ status }) => status)).toEqual([0, 75, 75, 130])
   expect(newer.output).toContain('the demonstration ended')
-  expect(none.output).toContain(ASK_FIRST)
+  expect(none.output).toContain(ACT_FIRST)
   expect(scratch.read('timing/dw.tsv')).toBeUndefined()
 })

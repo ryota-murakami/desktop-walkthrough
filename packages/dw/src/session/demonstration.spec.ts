@@ -13,7 +13,7 @@ test('a demonstration counts as shown in the same millisecond in which the HUD a
   const now = 1_797_340_000_000
   const scratch = makeScratch()
   scratch.own()
-  const request = scratch.hud().approve()
+  const request = scratch.hud().demonstrate()
   const { dw } = scratch.call({ now: () => now })
   dw.call.demonstration = request
   const shownAt = (ms: number): boolean => {

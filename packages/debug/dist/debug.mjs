@@ -133,9 +133,9 @@ var DemonstrationInterrupted = class extends Error {
 /**
 * Check the original dw act request before moving IDE focus, launching or closing a Debug browser.
 * The IDE may have waited for a reply since the dispatcher's last check. Ask dw to run its own
-* `yieldToUser` again so a new approval in the same turn cannot replace the original one.
+* `yieldToUser` again so a new demonstration in the same turn cannot replace the original one.
 *
-* @throws DemonstrationInterrupted on Stop (130), withdrawn approval or an unavailable check (75).
+* @throws DemonstrationInterrupted on Stop (130), a demonstration that ended or an unavailable check (75).
 */
 function requireDemonstration() {
 	if (process.env["DW_DEBUG_DEMONSTRATION"] === void 0) return;

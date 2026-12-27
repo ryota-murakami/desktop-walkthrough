@@ -107,7 +107,7 @@ test('a Chrome that stays after it was asked is sent SIGTERM', async () => {
 
 // Value: protects=the user taking the Mac back before dw sends SIGTERM (#93)
 //   fails_when=dw signals the Debug browser after its demonstration ended
-test('the Debug browser stays open when approval ends during Browser.close', async () => {
+test('the Debug browser stays open when the demonstration ends during Browser.close', async () => {
   // Arrange
   const profile = makeProfile(PROFILE_NAME, 4242)
   const { host } = hostWithChrome()

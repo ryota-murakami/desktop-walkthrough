@@ -335,7 +335,7 @@ enum ScreenTargets {
     /// (`postToPid`) moved nothing in any of them. A scroll area of AppKit has a scroll bar whose value can be set, which
     /// needs no event. A browser has none: there the wheel turns at the place of the pointer, which goes back afterwards. What
     /// is left is asked by accessibility, which jumps in one frame.
-    /// Called off the main thread: for a script only inside an approved Demonstration, for a Side answer only outside one.
+    /// Called off the main thread: for a script only inside a Demonstration, for a Side answer only outside one.
     ///
     /// @param mayGoOn - Asked before each step: Stop or a Demonstration may come while the page moves.
     /// @param planned - Called before the scroll when it is known where the target will stand, so that the pointer and the dot

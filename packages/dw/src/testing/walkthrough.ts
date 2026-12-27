@@ -118,7 +118,7 @@ export function showDemonstrations(scratch: Scratch): void {
  *
  * @param turn - The turn of the agent, as bridge/state.json has it; `none` without that file.
  */
-export function approveOnHud(scratch: Scratch, turn = 'none'): void {
+export function demonstrateOnHud(scratch: Scratch, turn = 'none'): void {
   const word = (name: string): string => scratch.read(name)?.trim() ?? ''
   const inbox = Buffer.byteLength(scratch.read('bridge/inbox.jsonl') ?? '')
   const request = `${word('hud.pid')}/${word('bridge/watch.gen')}/${turn}/${inbox}/act-1`

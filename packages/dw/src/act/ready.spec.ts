@@ -21,7 +21,7 @@ async function arranged(
   const status = await contained(async () => {
     const { arrangement } = actArguments(args)
     await screenBefore(dw, arrangement)
-    hud.approve('one')
+    hud.demonstrate('one')
     scratch.write('bridge/demonstration-ready', '')
     dw.call.inboxAtGate = inboxSize(dw)
     dw.call.demonstration = scratch.read('bridge/demonstration')!
