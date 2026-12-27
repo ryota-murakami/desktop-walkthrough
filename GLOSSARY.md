@@ -231,6 +231,10 @@ _Avoid_: fork question, quick question
 What the copy says to a Side question, drawn as Annotations beside what it is about. The last five stand folded in the Mirror, and the main conversation is told question and answer.
 _Avoid_: Answer (that is the main conversation's)
 
+**List of elements**:
+What a Side question says of the window in front: its elements and menu items, each with a ref (`@e10`, `@m4`) that the answer can point at.
+_Avoid_: snapshot (agent-desktop's), element tree
+
 **Question field**:
 The small field at the pointer that takes a Side question. `右⇧右⌘` opens and closes it.
 
