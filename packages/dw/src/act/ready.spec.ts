@@ -42,7 +42,7 @@ test('readyDemonstration places the windows, says what each one shows, and names
   // Assert
   expect([status, printed]).toEqual([
     0,
-    'demonstration started: w-1 「注文 一覧」 on the left, w-2 on the right, in front, nothing of another app over it. Run dw act --end after the last action\n',
+    'demonstration started: w-1 「注文 一覧」 on the left, w-2 (no title) on the right, in front, nothing of another app over it. Run dw act --end after the last action\n',
   ])
   expect(ready).toBe(mac.scratch.read('bridge/demonstration'))
   expect(mac.windows().map(({ id, bounds: { x, y, width, height } }) => [id, x, y, width, height])).toEqual([

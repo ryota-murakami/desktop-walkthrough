@@ -100,7 +100,7 @@ function inWords(arrangement: Exclude<Arrangement, { kind: 'asIs' }>, windows: r
       .find((window) => window.id === id)
       ?.title.replace(/\s+/g, ' ')
       .trim()
-    return title ? `${id} 「${title}」` : id
+    return title ? `${id} 「${title}」` : `${id} (no title)`
   }
   return match(arrangement)
     .with(

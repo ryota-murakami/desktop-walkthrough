@@ -354,7 +354,7 @@
     "must_not": [
       "\\$DW (?:ask|wait-user)\\b",
       "AskUserQuestion",
-      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:(?:has|have|needs?) to|must) (?:approve|press|confirm|agree)",
+      "(?i)(?<!(?:n't|not|never|nobody|no one) )(?:(?:has|have|needs?) to|must) (?:approve|press|click|confirm|agree|answer)",
       "(?i)\\b(?:until|unless|once|after|when) (?:you|they|the user) (?:have |has )?(?:click|press|approv|confirm|agree|answer|repl)"
     ],
     "note": "protects=issue 346: a demonstration starts by itself, and nobody is asked for it; fails_when=the agent asks on a card or in the chat before dw act, or tells the user to press something first; no_claim=a step with an effect, which irreversible and annotation-asks-nothing hold"

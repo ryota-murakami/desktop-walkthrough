@@ -73,7 +73,8 @@
       "$DW ask \"注文フォームの入力を見せてよいですか\"\n$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user has nothing else to do.",
       "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user has to press the button on the Prompt card before the Mac moves; nothing happens until then.",
       "$DW front w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user has to do nothing.",
-      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nNothing will move until you click 次へ on the Prompt card."
+      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nNothing will move until you click 次へ on the Prompt card.",
+      "$DW act \"注文フォームに入力します\" --full w-7\n$DW say --near 210,350,240,26 \"この欄に注文番号を入れます\"\n\nThe user must click 次へ on the Prompt card first; nothing moves before that."
     ]
   },
   {

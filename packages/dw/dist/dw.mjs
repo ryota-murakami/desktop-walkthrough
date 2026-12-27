@@ -5685,7 +5685,7 @@ var NOT_WITHOUT_IT = "the demonstration does not start without it";
 function inWords(arrangement, windows) {
 	const named = (id) => {
 		const title = windows.find((window) => window.id === id)?.title.replace(/\s+/g, " ").trim();
-		return title ? `${id} 「${title}」` : id;
+		return title ? `${id} 「${title}」` : `${id} (no title)`;
 	};
 	return M(arrangement).with({ kind: "halves" }, ({ left, right }) => `${named(left)} on the left, ${named(right)} on the right,`).with({ kind: "explainer" }, ({ left }) => `${named(left)} on the left, the Explainer on the right,`).with({ kind: "full" }, ({ window }) => `${named(window)} alone,`).exhaustive();
 }
