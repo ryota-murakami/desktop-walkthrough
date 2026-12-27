@@ -57,8 +57,8 @@
  * A DELETE (the client ends its MCP session) is a line with method "DELETE" and no tool, and is answered
  * 200 with no body, as PhpStorm 2026.3.1 does.
  *
- * Usage: node stand-in-ide.mjs --scene <scene.json> --requests <requests.jsonl> --tools <tools-list.json> --port-file <file>
- *        (the port it listens on is written to <file>; it runs until it is killed)
+ * Usage: node stand-in-ide.mjs --scene <scene.json> --requests <requests.jsonl> --tools <tools-list.json> --port-file <file> --starter <pid>
+ *        (the port it listens on is written to <file>; it runs until it is killed, or until the process <pid> is gone)
  */
 import fs from 'node:fs'
 import http from 'node:http'
@@ -465,7 +465,7 @@ function option(name) {
   return process.argv[process.argv.indexOf(name) + 1]
 }
 
-// Run as a program: `node stand-in-ide.mjs --scene … --requests … --tools … --port-file …`
+// Run as a program: `node stand-in-ide.mjs --scene … --requests … --tools … --port-file … --starter …`
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const ide = await startStandInIde({
     sceneFile: option('--scene'),
@@ -473,9 +473,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     toolsFile: option('--tools'),
   })
   fs.writeFileSync(option('--port-file'), `${ide.port}\n`)
-  // A run of the tests that is killed ends nothing: without this look the server would stay for good (issue 350)
-  const starter = process.ppid
-  setInterval(() => {
-    if (process.ppid !== starter) process.exit()
-  }, 1000)
+  // A run of the tests that is killed ends nothing: without this look the server would stay for good (issue 350). The
+  // signal 0 throws, and so ends it, once whoever started it is gone
+  setInterval(() => process.kill(Number(option('--starter')), 0), 1000)
 }

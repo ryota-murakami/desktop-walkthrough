@@ -195,6 +195,8 @@ async function mcpServer(folder: string): Promise<{ url: string; calls: () => un
       at('requests.jsonl'),
       '--port-file',
       at('port'),
+      '--starter',
+      String(process.pid),
     ],
     { stdio: 'ignore' },
   )
