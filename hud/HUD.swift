@@ -862,6 +862,7 @@ final class HUD: NSObject, NSWindowDelegate, NSTextViewDelegate {
         codePreviews.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         keyDisplay.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
         uiTermLabel.usableFrame = { [unowned self] in self.usableFrame(of: $0) }
+        uiTermLabel.finder.menuBarIcon = { [weak self] in self?.menuBarItem.button }
         uiTermLabel.apply(isOn: settings.isOn(UITermRule.setting))
         if !loadBeforeMirror { explainer.attach() }
         // A click in the explainer puts it over the Dialog too

@@ -57,10 +57,12 @@ final class ActingCheck {
              // It reads the border's window, which the HUD makes when the agent first acts
              phaseSurfaces,
              // Before the layouts: they move the bar, and these cases read it where the fixture put it
-             phaseStatusLine],
+             phaseStatusLine,
+             // Here for the time alone: on GitHub's runners the second part came to 270 s, the limit of a run (#362)
+             phaseUITerm],
             [// It moves the bar to the top of the screen
              phaseLayout,
-             phaseAnswers, phaseCaption, phaseDimming, phasePageDialogs, phaseSwitches, phaseEnterNext, phaseExplain, phaseWriting, phaseAnnotation, phaseSideQuestion, phaseScreenPlaces, phaseVoice, phaseSpokenQuestion, phaseBorderSample, phaseUITerm,
+             phaseAnswers, phaseCaption, phaseDimming, phasePageDialogs, phaseSwitches, phaseEnterNext, phaseExplain, phaseWriting, phaseAnnotation, phaseSideQuestion, phaseScreenPlaces, phaseVoice, phaseSpokenQuestion, phaseBorderSample,
              // Last of all: it turns Liquid Glass on and off again
              phaseLiquidGlass]
         )

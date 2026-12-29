@@ -1,4 +1,4 @@
-// The UI term label (W500 to W504, issue 356): the real label on the real surfaces, with a pointer, a mouse and a clock of the
+// The UI term label (W500 to W504, W518 and W520, issues 356 and 362; W519 stands with the Annotations): the real label on the real surfaces, with a pointer, a mouse and a clock of the
 // check. What only the window server does with a real pointer is in scripts/hud-mirror-pointer-check (P29, P30).
 import AppKit
 import WebKit
@@ -15,7 +15,7 @@ extension ActingCheck {
     }
 
     /// Rest the pointer at a place and read the label once it says something, or nil after a second and a half without one.
-    private func rest(at place: NSPoint, clicks: UInt32 = 0) -> UITermFound? {
+    func rest(at place: NSPoint, clicks: UInt32 = 0) -> UITermFound? {
         label.pointer = { place }
         label.counts = { (clicks, 0) }
         // The label of the place before goes first
@@ -25,7 +25,7 @@ extension ActingCheck {
     }
 
     /// Turn the setting on with nothing of the Mac's own pointer in the check, and everything back at the end.
-    private func withUITerms(_ body: () -> Void) {
+    func withUITerms(_ body: () -> Void) {
         let real = (label.pointer, label.isHeld, label.counts)
         label.pointer = { NSPoint(x: -5000, y: -5000) }
         label.isHeld = { false }
@@ -48,6 +48,18 @@ extension ActingCheck {
         guard let rect, let window = web.window else { return nil }
         let zoom = web.pageZoom
         return window.convertPoint(toScreen: web.convert(NSPoint(x: rect.midX * zoom, y: web.isFlipped ? rect.midY * zoom : web.bounds.height - rect.midY * zoom), to: nil))
+    }
+
+    /// Where the Menu bar item's icon is, once macOS has put it there: its window starts at another place.
+    private func iconPlace(on screen: NSScreen) -> NSRect {
+        var last = NSRect.zero, since = Date()
+        reach(within: 6) {
+            let now = self.hud.menuBarItem.button?.window?.frame ?? .zero
+            if now != last { (last, since) = (now, Date()) }
+            // At the top of the screen, and there for half a second
+            return now.maxY > screen.frame.maxY - 8 && now.minX > 0 && -since.timeIntervalSinceNow > 0.5
+        }
+        return last
     }
 
     func phaseUITerm() {
@@ -133,10 +145,13 @@ extension ActingCheck {
         report.test("W502", "surfaces that let clicks through are named where they draw: the Screen border, a Key display, Dimming under what lies on it") { expect in
             let realWindows = hud.dimming.windows, realLanding = hud.dimming.landsOnHUD
             defer { (hud.dimming.windows, hud.dimming.landsOnHUD) = (realWindows, realLanding) }
-            let mirrorBefore = settings.isOn("mirror.visible")
-            defer { settings.set("mirror.visible", mirrorBefore ? 1 : 0) }
+            let before = ["mirror.visible", "explain.visible"].map { ($0, settings.value($0)) }
+            defer { for (id, value) in before { settings.set(id, value) } }
             settings.set("mirror.visible", 1)
+            // A page left open lies over the middle of a small display
+            settings.set("explain.visible", 0)
             hud.refresh()
+            reach { !self.hud.explainer.panel.isVisible }
             let empty = NSPoint(x: screen.frame.midX, y: screen.frame.minY + 200)
             var border: String?, inside: String?, keys: String?, dark: String?, lit: String?, onMirror: String?
             withUITerms {
@@ -153,6 +168,9 @@ extension ActingCheck {
                 self.finishFade()
                 // Act: a key the agent sends
                 settings.set("keycast.show", 1)
+                // The display goes on from the byte it stopped at: a file as long as the one before would hold no news
+                try? FileManager.default.removeItem(atPath: keyCastPath)
+                self.hud.keyDisplay.poll(avoiding: nil)
                 try? "\(Date().timeIntervalSince1970)\tcmd+v\n".write(toFile: keyCastPath, atomically: true, encoding: .utf8)
                 reach { self.hud.keyDisplay.panel.isVisible }
                 keys = self.rest(at: NSPoint(x: self.hud.keyDisplay.panel.frame.minX + 30, y: self.hud.keyDisplay.panel.frame.midY))?.words
@@ -291,6 +309,123 @@ extension ActingCheck {
             expect.equal(elsewhere, "Status bar › Mirror button", "on the next button")
             expect.equal(back, "Status bar › Settings button", "back on the first")
             expect.equal(passedBy, "Status bar › Settings button", "after the pointer left the pressed button for a moment")
+        }
+
+        // Value: protects=issue 362: the Menu bar item's icon has its name, though macOS draws it in a process of its own, and so
+        //   have the Caption, the Question field and what celebrates; fails_when=the finder asks the list of the HUD's windows
+        //   alone, or the page of the effects has no names; why_new=W502 shows three of the surfaces that let clicks through;
+        //   seam=the settings and files a session writes, the effects as the HUD plays them; no_claim=the menu, once it is open
+        report.test("W518", "the Menu bar item, a Caption, the Question field, a Clear banner and an Achievement are named") { expect in
+            func middle(_ frame: NSRect) -> NSPoint { NSPoint(x: frame.midX, y: frame.midY) }
+            let kept = ["bar.menuBarItem", "feedback.effects", "mirror.visible", "explain.visible"].map { ($0, settings.value($0)) }
+            defer { for (id, value) in kept { settings.set(id, value) } }
+            // Nothing else lies where these show
+            for id in ["mirror.visible", "explain.visible"] { settings.set(id, 0) }
+            for id in ["bar.menuBarItem", "feedback.effects"] { settings.set(id, 1) }
+            try? FileManager.default.createDirectory(atPath: explainDir, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(atPath: effectsPagePath)
+            try? FileManager.default.copyItem(atPath: "explainer/effects.html", toPath: effectsPagePath)
+            let area = hud.usableFrame(of: screen)
+            var icon: UITermFound?, caption: String?, field: String?, banner: String?, achievement: String?
+            withUITerms {
+                // Act: the icon, once the menu bar has given it a place
+                icon = self.rest(at: middle(self.iconPlace(on: screen)))
+                // Act: a Caption of a demonstration
+                Session.busy(true, turnId: "term-caption")
+                Session.act(turnId: "term-caption")
+                self.hud.refresh()
+                self.finishFade()
+                self.hud.refresh()
+                let near = NSRect(x: area.minX + 40, y: area.midY, width: 80, height: 28)
+                let request: [String: Any] = ["id": "term-caption", "text": "金額の小さい順に並べ替えます",
+                                              "anchor": [near.minX, screen.frame.height - near.maxY, near.width, near.height].map(Double.init),
+                                              "demonstration": self.hud.demonstration?.trimmingCharacters(in: .newlines) ?? ""]
+                try? JSONSerialization.data(withJSONObject: request).write(to: URL(fileURLWithPath: captionPath), options: .atomic)
+                self.hud.refresh()
+                if self.hud.caption.panel.isVisible { caption = self.rest(at: middle(self.hud.caption.panel.frame))?.words }
+                Session.endAct()
+                Session.busy(false)
+                self.hud.refresh()
+                self.finishFade()
+                // Act: the Question field
+                self.hud.toggleQuestionField()
+                reach { self.hud.side.field.panel.isVisible }
+                field = self.rest(at: middle(self.hud.side.field.panel.frame))?.words
+                self.hud.side.field.close(keepsText: false)
+                // Act: what celebrates, for the second or two it is there; the pointer waits at its place
+                let page = NSRect(x: area.midX - 300, y: area.midY - 150, width: 600, height: 300)
+                func play(_ name: String, _ payload: [String: Any], at place: NSPoint) -> String? {
+                    self.label.pointer = { place }
+                    reach { self.label.shown == nil }
+                    self.hud.effects.play(name, payload, on: screen)
+                    reach(within: 6) { self.label.shown != nil }
+                    let said = self.label.shown?.words
+                    // It leaves by itself, and the label with it
+                    reach(within: 6) { self.label.shown == nil }
+                    return said
+                }
+                var strip = self.hud.effects.rect(page, on: screen)
+                strip["title"] = "解説 1"
+                strip["stats"] = ["✓ 読んだまとまり 3/3"]
+                banner = play("banner", strip, at: middle(page))
+                let top = self.hud.effects.point(NSPoint(x: page.midX, y: page.maxY), on: screen)
+                achievement = play("toast", ["cx": top.x, "top": top.y, "title": "はじめの一歩", "desc": "最初のまとまりを読んだ", "points": 5],
+                                   at: NSPoint(x: page.midX, y: page.maxY - 26))
+            }
+            hud.refresh()
+            // Assert
+            let place = hud.menuBarItem.button?.window?.frame ?? .zero
+            expect.equal(icon?.words, "Menu bar item", "on the icon (at \(place), where a click goes to window \(label.finder.windowAt(middle(place))))")
+            expect.equal(icon?.help?.hasPrefix("状態：") ?? false, true, "the state under it")
+            expect.equal(caption, "Caption", "on a Caption")
+            expect.equal(field, "Question field", "on the Question field")
+            expect.equal(banner, "Clear banner", "on the banner across a cleared page")
+            expect.equal(achievement, "Achievement", "on an Achievement")
+        }
+
+        // Value: protects=issue 362: the icon has its name up to the edge of the screen while the Screen border shows, and none
+        //   where an app in full screen has the menu bar away; fails_when=the room beside the border's line wins, or the place
+        //   the icon's window keeps is enough; seam=the window that takes the click: a real one of another app, as full screen
+        //   would answer; no_claim=full screen itself
+        report.test("W520", "the Menu bar item keeps its name beside the Screen border, and has none under an app in full screen") { expect in
+            let kept = settings.value("bar.menuBarItem"), windowAt = label.finder.windowAt
+            defer {
+                settings.set("bar.menuBarItem", kept)
+                label.finder.windowAt = windowAt
+            }
+            settings.set("bar.menuBarItem", 1)
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            // An app's window or the desktop: anything that belongs under the menu bar
+            let other = windows.first {
+                ($0[kCGWindowLayer as String] as? Int ?? 1) <= 0 && $0[kCGWindowOwnerPID as String] as? Int32 != ProcessInfo.processInfo.processIdentifier
+            }?[kCGWindowNumber as String] as? Int
+            var besideBorder: String?, border: String?, covered: String?, back: String?
+            withUITerms {
+                let place = self.iconPlace(on: screen)
+                // Act: the edge of the screen in a demonstration, on the icon and in the middle
+                Session.busy(true, turnId: "term-icon")
+                Session.act(turnId: "term-icon")
+                self.hud.refresh()
+                self.finishFade()
+                besideBorder = self.rest(at: NSPoint(x: place.midX, y: screen.frame.maxY - 4))?.words
+                border = self.rest(at: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 4))?.words
+                Session.endAct()
+                Session.busy(false)
+                self.hud.refresh()
+                self.finishFade()
+                // Act: another app's window takes the click there, and goes again
+                if let other { self.label.finder.windowAt = { _ in other } }
+                covered = self.rest(at: NSPoint(x: place.midX, y: place.midY))?.words
+                self.label.finder.windowAt = windowAt
+                back = self.rest(at: NSPoint(x: place.midX, y: place.midY))?.words
+            }
+            hud.refresh()
+            // Assert
+            expect.isTrue(other != nil, found: "no window of another app", expected: "one")
+            expect.equal(besideBorder, "Menu bar item", "on the icon, 4 pt from the edge")
+            expect.equal(border, "Screen border", "beside the icon, 4 pt from the edge")
+            expect.equal(covered, nil, "where another app's window lies")
+            expect.equal(back, "Menu bar item", "once it is gone")
         }
     }
 }

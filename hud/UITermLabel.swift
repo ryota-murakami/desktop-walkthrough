@@ -21,6 +21,11 @@ struct UITermFound: Equatable {
 /// nothing of the pointer, and the parts of a page are in no view. This one asks the windows from front to back, then the
 /// views, then the page. Owned by {@link UITermLabel}.
 final class UITermFinder {
+    /// The Menu bar item's icon, handed over by the HUD at launch; nil while it is not in the menu bar.
+    var menuBarIcon: () -> NSView? = { nil }
+    /// The number of the window that takes a click at a place, 0 for none; a check gives another one.
+    var windowAt: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
+
     /// A window whose views have an answer. A page has still to be asked about its part.
     private struct Candidate {
         let view: NSView
@@ -69,7 +74,7 @@ final class UITermFinder {
     }
 
     private func candidates(at point: NSPoint, skipping label: NSWindow) -> [Candidate] {
-        let hit = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        let hit = windowAt(point)
         // Another app's window takes the click there: the HUD's windows that take clicks lie under it
         let isCovered = hit != 0 && NSApp.window(withWindowNumber: hit) == nil
         var found: [Candidate] = [], last: [Candidate] = []
@@ -79,6 +84,13 @@ final class UITermFinder {
                   let candidate = look(in: root, at: window.convertPoint(fromScreen: point)) else { continue }
             // What lies dark under it is what the user points at: Dimming is named where nothing else is
             if candidate.surface == .dimming { last.append(candidate) } else { found.append(candidate) }
+        }
+        // The menu bar draws the icon in a process of its own: the icon's window is in no list here, and knows its place. Under
+        // an app in full screen the menu bar is away, and the window keeps that place
+        if !isCovered, let icon = menuBarIcon(), let window = icon.window, window.frame.contains(point) {
+            // The line of the Screen border lies over the menu bar, and the room beside it counts: the icon goes before it
+            let item = Candidate(view: icon, surface: .menuBarItem, part: .menuBarItem, help: icon.helpText, page: nil)
+            found.insert(item, at: found.firstIndex { $0.surface == .screenBorder } ?? found.endIndex)
         }
         return found + last
     }
@@ -158,7 +170,7 @@ final class UITermLabel {
     let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     private let name = NSTextField(labelWithString: "")
     private let help = NSTextField(wrappingLabelWithString: "")
-    private let finder = UITermFinder()
+    let finder = UITermFinder()
     private var watch = UITermRest()
     /// What the label says now; nil while it is away.
     private(set) var shown: UITermFound?
