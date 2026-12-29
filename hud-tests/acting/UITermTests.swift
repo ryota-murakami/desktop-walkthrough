@@ -145,10 +145,13 @@ extension ActingCheck {
         report.test("W502", "surfaces that let clicks through are named where they draw: the Screen border, a Key display, Dimming under what lies on it") { expect in
             let realWindows = hud.dimming.windows, realLanding = hud.dimming.landsOnHUD
             defer { (hud.dimming.windows, hud.dimming.landsOnHUD) = (realWindows, realLanding) }
-            let mirrorBefore = settings.isOn("mirror.visible")
-            defer { settings.set("mirror.visible", mirrorBefore ? 1 : 0) }
+            let before = ["mirror.visible", "explain.visible"].map { ($0, settings.value($0)) }
+            defer { for (id, value) in before { settings.set(id, value) } }
             settings.set("mirror.visible", 1)
+            // A page left open lies over the middle of a small display
+            settings.set("explain.visible", 0)
             hud.refresh()
+            reach { !self.hud.explainer.panel.isVisible }
             let empty = NSPoint(x: screen.frame.midX, y: screen.frame.minY + 200)
             var border: String?, inside: String?, keys: String?, dark: String?, lit: String?, onMirror: String?
             withUITerms {
