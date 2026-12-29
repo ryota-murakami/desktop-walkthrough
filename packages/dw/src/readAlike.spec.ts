@@ -57,7 +57,7 @@ const ACT_CALLS: string[][] = [
 //   fails_when=the Bridge reads a call that dw takes as one without a window, or the Status bar says 待機中 during it
 //   no_claim=words the shell makes at run time (hooks/rules.test.ts)
 test.each(ACT_CALLS.map((args) => [args.join(' '), args] as const))(
-  'the Bridge has the rules before dw act %s when dw takes it and it names a window, and never expects a Prompt card from it',
+  'the Bridge has the rules before dw act %s when dw takes it and it names a window, and never expects a Dialog from it',
   (_name, args) => {
     // Act
     const isStarted = isTaken(() => actArguments(args))

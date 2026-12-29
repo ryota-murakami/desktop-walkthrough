@@ -19,7 +19,7 @@ final class IconButton: NSButton {
     /// Background while `isActive` (nil uses a translucent white plate).
     var activeFill: NSColor? = nil { didSet { updateLook() } }
     /// Colour of a dot at the button's corner, nil for none: what the button stands for waits out of
-    /// sight (the hand button while an open question is not before the user).
+    /// sight (the Dialog button while an open question is not before the user).
     var badgeColor: NSColor? {
         didSet {
             guard oldValue != badgeColor else { return }
@@ -246,7 +246,7 @@ final class BadgeDot: NSView {
 /// system's colour for the primary control) or one of the other buttons (a quiet plate).
 ///
 /// Why it exists: a system push button's bezel turns grey in a panel that is never the key window,
-/// and it is not as tall as a button drawn by hand. Every button of the prompt card is this one
+/// and it is not as tall as a button drawn by hand. Every button of the Dialog is this one
 /// control instead: the same size, told apart by style, with the hover and press states a custom
 /// button owes the user. Created by {@link HUD} for the two answers and the feedback buttons.
 final class CapsuleButton: NSButton {
@@ -265,8 +265,8 @@ final class CapsuleButton: NSButton {
     private var isPressed = false { didSet { if oldValue != isPressed { updateLook() } } }
     private var trackingArea: NSTrackingArea?
 
-    /// A light that swells and fades around the button: the next move is here. Set by the prompt card
-    /// while the page in front is read to its end ({@link HUD.updateAskBreathing}).
+    /// A light that swells and fades around the button: the next move is here. Set by the Dialog
+    /// while the page in front is read to its end ({@link HUD.updateDialogBreathing}).
     var isBreathing = false {
         didSet {
             guard oldValue != isBreathing else { return }
@@ -810,7 +810,7 @@ final class SettingsList: NSStackView {
         spacing = Self.rowGap
         translatesAutoresizingMaskIntoConstraints = false
         for section in sections {
-            let items = SettingsStore.registry.filter { $0.section == section.id && include($0) }
+            let items = SettingsStore.registry.filter { $0.isListed && $0.section == section.id && include($0) }
             guard !items.isEmpty else { continue }
             if showHeadings {
                 let heading = sectionHeading(section.title)

@@ -57,9 +57,9 @@ enum CodePreviewPalette {
 }
 /// Heading text/icon colour of the note: bright yellow on its dark surface.
 let noteHeadingColor = NSColor(rgba: AppearanceRule.noteHeadingColor)
-/// Corner radius of every floating surface (explainer, note, mirror, prompt card, settings card).
+/// Corner radius of every floating surface (explainer, note, mirror, Dialog, settings card).
 let surfaceCornerRadius: CGFloat = 14
-/// Width of the outline of every surface (bar, explainer, note, mirror, prompt card, settings card):
+/// Width of the outline of every surface (bar, explainer, note, mirror, Dialog, settings card):
 /// one point. The colour says which surface it is; the line itself stays as thin as a window's edge.
 let surfaceBorderWidth: CGFloat = 1
 

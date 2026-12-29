@@ -1136,9 +1136,9 @@ test('a copy is told how to answer, what is on the screen and what goes on', () 
 // Spoken questions (issue 323)
 
 // Value: protects=issue 323: a copy knows that a question was spoken and may be meant for somebody else, and hears of `>next`
-//   only with a reading card open; fails_when=a phone call is answered, or a voice presses a card that is not there;
+//   only with a Next dialog open; fails_when=a phone call is answered, or a voice presses a Dialog that is not there;
 //   no_claim=how well a model judges it (scripts/side-live-check and the user's own voice)
-test('a copy is told of a spoken question that it may be for nobody here, and of 次へ only beside a reading card', async ($, on) => {
+test('a copy is told of a spoken question that it may be for nobody here, and of 次へ only beside a Next dialog', async ($, on) => {
   const w = await walkthrough($, on)
   await w.ask('q1', '書いた質問')
   await w.ask('q2', '話した質問', { isSpoken: true })
@@ -1172,8 +1172,8 @@ test('words that were for nobody here leave nothing, and the question before the
   expect(isAnsweringSide()).toBe(true)
 })
 
-// Value: protects=issue 323: a voice presses the one card that was open as it spoke; fails_when=the press names no card, so the
-//   HUD would press whichever is there; seam=the card's id in the question; no_claim=the press itself (W415)
+// Value: protects=issue 323: a voice presses the one Dialog that was open as it spoke; fails_when=the press names no Dialog, so the
+//   HUD would press whichever is there; seam=the Dialog's id in the question; no_claim=the press itself (W415)
 test('a wish to go on names the card that was open when it was spoken', async ($, on) => {
   const w = await walkthrough($, on)
   w.model.reply = async () => ({ text: '>next' })

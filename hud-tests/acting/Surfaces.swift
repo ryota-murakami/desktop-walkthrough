@@ -39,7 +39,7 @@ extension ActingCheck {
 
         // Value: protects=issue 84, the Explainer and the Note covered the user's mail on another desktop: only the
         //   status bar and the screen border join every desktop; a page, a Note, a question, the Mirror, the settings
-        //   card and the Key display stay on the desktop where they were shown, and come to the active desktop only
+        //   Dialog and the Key display stay on the desktop where they were shown, and come to the active desktop only
         //   when ordered in again (transient);
         //   fails_when=a surface but the bar and the border gets canJoinAllSpaces (hudCollectionBehavior) again, or
         //   loses .transient (it would come back to its old desktop when a new page asks for it here);
@@ -51,7 +51,7 @@ extension ActingCheck {
             var everywhere: [(String, NSWindow)] = [("the status bar", hud.panel)]
             if let border = hud.screenBorder { everywhere.append(("the border window", border)) }
             var staying: [(String, NSWindow)] = [("the Explainer", hud.explainer.panel), ("the Note panel", hud.notePanel.panel),
-                                                 ("the Prompt card", hud.askPanel), ("the Mirror", hud.mirror), ("the Key display", hud.keyDisplay.panel)]
+                                                 ("the Dialog", hud.dialog.panel), ("the Mirror", hud.mirror), ("the Key display", hud.keyDisplay.panel)]
             if let card = hud.settingsCard.list?.window { staying.append(("the settings card", card)) }
             staying += hud.codePreviews.panels.map { ("a code preview", $0.panel as NSWindow) }
             // Act & Assert

@@ -32,7 +32,7 @@ export class StandInHud {
   }
 
   /**
-   * Adds something this HUD does at each of its looks: a page it draws, a Note it shows, a card it answers. The helper of
+   * Adds something this HUD does at each of its looks: a page it draws, a Note it shows, a Dialog it answers. The helper of
    * a folder under src/ that needs it keeps it there.
    */
   also(look: () => void): this {

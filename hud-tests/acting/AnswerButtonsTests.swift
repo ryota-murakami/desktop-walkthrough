@@ -35,9 +35,6 @@ extension ActingCheck {
         }
     }
 
-    /// The button right of the Answer buttons: the hand while a Prompt card is open, else the Explainer's.
-    private var besideAnswers: NSView { hud.askButton.isHidden ? hud.explainerButton : hud.askButton }
-
     /// A sentence about as wide as asked for in the bar's own font, and how wide it is.
     private func sentence(of width: CGFloat) -> (text: String, width: CGFloat) {
         func measured(_ text: String) -> CGFloat {
@@ -55,46 +52,48 @@ extension ActingCheck {
     func answerButtonsOnTheBar() {
         let saved = hud.panel.frame, notches = hud.sentenceNotches
         let cursor = "\(bridgeDir)/inbox.offset", delivered = FileManager.default.contents(atPath: cursor)
-        try? FileManager.default.removeItem(atPath: askPath)
+        try? FileManager.default.removeItem(atPath: dialogPath)
         defer {
             hud.sentenceNotches = notches
-            try? FileManager.default.removeItem(atPath: askPath)
+            try? FileManager.default.removeItem(atPath: dialogPath)
             // Back as the case before left it, or gone
             if (try? delivered?.write(to: URL(fileURLWithPath: cursor))) == nil { try? FileManager.default.removeItem(atPath: cursor) }
             hud.setBarFrameSilently(saved)
             hud.layoutBarForHeight()
             settle()
         }
-        let card = #"{"id":"answers-gap","text":"見えますか","line":"確認待ち：見えますか","ok":"見た"}"#
-        /// Open or close a Prompt card, which shows the hand on the bar.
+        let dialog = #"{"id":"answers-gap","text":"見えますか","line":"確認待ち：見えますか","ok":"見た"}"#
+        /// Open or close a Dialog, which shows the Dialog button on the bar.
         func hand(_ shown: Bool) {
-            if shown { try? card.write(toFile: askPath, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(atPath: askPath) }
+            if shown { try? dialog.write(toFile: dialogPath, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(atPath: dialogPath) }
             settle()
         }
 
         // Value: protects=issue 353: 質問の回答を準備中, 回答が届きました and ⌄ stand 6 pt from the button on their right, as the
         //   bar's other buttons do from each other, and the words of the two have room on both sides;
-        //   fails_when=the last of them touches the hand or the Explainer's button, or the words touch the plate's ends;
-        //   seam=the Bridge's file and the Prompt card's file, the frames of the real bar; no_claim=the drawn pixels
+        //   fails_when=the last of them touches the Dialog button or the Explainer's button, the Explainer switched off (issue 354) leaves two
+        //   gaps or none, or the words touch the plate's ends;
+        //   seam=the Bridge's file and the Dialog's file, the frames of the real bar; no_claim=the drawn pixels
         report.test("W497", "each Answer button and ⌄ stand 6 pt from the button on their right, and the words have 8 pt on both sides") { expect in
             // Arrange: a bar with room for the long words, and a sentence too long for it
             hud.setBarFrameSilently(NSRect(x: saved.minX, y: saved.minY, width: 1400, height: 35))
             hud.layoutBarForHeight()
             let long = String(repeating: "長い文", count: 80)
             for (index, shown) in [(preparing: 1, unread: 0), (preparing: 0, unread: 1), (preparing: 1, unread: 1), (preparing: 0, unread: 0)].enumerated() {
-                for withHand in [false, true] {
+                for (withHand, withBook) in [(false, true), (true, true), (false, false), (true, false)] {
                     // Act
-                    publishAnswers(preparing: shown.preparing, unread: shown.unread, owner: "gap-\(index)-\(withHand)")
+                    settings.set("explain.on", withBook ? 1 : 0)
+                    publishAnswers(preparing: shown.preparing, unread: shown.unread, owner: "gap-\(index)-\(withHand)-\(withBook)")
                     hand(withHand)
                     hud.sentenceLabel.stringValue = long
                     hud.updateWholeLine()
                     hud.box.layoutSubtreeIfNeeded()
                     // Assert
-                    let what = "\(shown.preparing) preparing, \(shown.unread) unread, the hand \(withHand ? "on" : "off") the bar"
-                    expect.equal([hud.answerPreparingButton.isHidden, hud.answerArrivedButton.isHidden, hud.wholeLineButton.isHidden, hud.askButton.isHidden],
+                    let what = "\(shown.preparing) preparing, \(shown.unread) unread, the Dialog button \(withHand ? "on" : "off") the bar, the book \(withBook ? "on" : "off") it"
+                    expect.equal([hud.answerPreparingButton.isHidden, hud.answerArrivedButton.isHidden, hud.wholeLineButton.isHidden, hud.dialogButton.isHidden],
                                  [shown.preparing == 0, shown.unread == 0, false, !withHand], "hidden buttons: \(what)")
                     let last = [hud.answerArrivedButton, hud.answerPreparingButton, hud.wholeLineButton].first { !$0.isHidden } ?? hud.wholeLineButton
-                    expect.near(Double(besideAnswers.frame.minX - last.convert(last.bounds, to: hud.box).maxX), 6, within: 0.01, "the gap: \(what)")
+                    expect.near(Double(hud.besideAnswers.frame.minX - last.convert(last.bounds, to: hud.box).maxX), 6, within: 0.01, "the gap: \(what)")
                     for button in [hud.answerPreparingButton, hud.answerArrivedButton] where !button.isHidden {
                         let room = Double(button.bounds.width - button.attributedTitle.size().width) / 2
                         expect.isTrue(room >= 8, found: "\(room) pt beside \(button.title)", expected: "8 pt or more on each side: \(what)")
@@ -102,6 +101,7 @@ extension ActingCheck {
                 }
             }
             hand(false)
+            settings.set("explain.on", 1)
         }
 
         // Value: protects=issue 353: a bar without Answer buttons gives its sentence all the room it had before the gap came, and
@@ -125,7 +125,7 @@ extension ActingCheck {
                 // Assert: 12 pt to the button beside it, and nothing else between them
                 let whole = hud.sentenceLabel.frame.width
                 expect.equal(hud.wholeLineButton.isHidden, true, "⌄ beside a short sentence")
-                expect.near(Double(besideAnswers.frame.minX - hud.sentenceLabel.frame.maxX), 12, within: 0.01, "from the sentence to the next button, the hand \(withHand)")
+                expect.near(Double(hud.besideAnswers.frame.minX - hud.sentenceLabel.frame.maxX), 12, within: 0.01, "from the sentence to the next button, the Dialog button \(withHand)")
                 // Act: sentences from 40 pt shorter to 12 pt longer than that room, each after a short one and after a long one
                 for wanted in stride(from: CGFloat(-12), through: 40, by: 2) {
                     let words = sentence(of: whole - wanted), spare = whole - words.width
@@ -195,9 +195,9 @@ extension ActingCheck {
                 }
                 // Assert
                 expect.equal(hud.wholeLineButton.isHidden, false, "⌄ beside the long sentence")
-                expect.isTrue(left.allSatisfy { $0 >= 956.5 }, found: "the Answer buttons from \(left), the hand \(withHand), every button \(withAll)", expected: "right of the notch's end, 956.5")
+                expect.isTrue(left.allSatisfy { $0 >= 956.5 }, found: "the Answer buttons from \(left), the Dialog button \(withHand), every button \(withAll)", expected: "right of the notch's end, 956.5")
                 expect.equal(words[0], words[1], "the words without ⌄ and with it")
-                // With the hand alone the long words end so near the notch that the system's font decides
+                // With the Dialog button alone the long words end so near the notch that the system's font decides
                 if withHand == withAll {
                     expect.equal(words[1], withAll ? ["準備中 2", "回答 2"] : ["質問の回答を準備中 2", "回答が届きました 2"], "the words, every button \(withAll)")
                 }

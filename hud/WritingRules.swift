@@ -5,7 +5,7 @@ import Foundation
 /// The rules of a text that is written out.
 ///
 /// Why it exists: a page and a Note write themselves out in their own script (`startWriting` in explainer/page.html), a
-/// Caption and a Prompt card in {@link LabelWriter}. Both follow one pace, and the HUD alone knows whether a text is new.
+/// Caption and a Dialog in {@link LabelWriter}. Both follow one pace, and the HUD alone knows whether a text is new.
 enum WritingRule {
     /// The setting that switches it on; off as installed.
     static let setting = "text.stream"

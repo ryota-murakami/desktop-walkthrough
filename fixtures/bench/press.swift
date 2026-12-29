@@ -1,6 +1,6 @@
 // press — the bench's hand: clicks a button of another app, found by its accessibility label.
 //
-// Why it exists: scripts/dw-bench measures from a press of 次へ on the HUD's Prompt card. The press must be a real
+// Why it exists: scripts/dw-bench measures from a press of 次へ on the HUD's Dialog. The press must be a real
 // one, so that the HUD writes its time itself; the card is a panel that window lists leave out, and its place
 // moves with the bar, so the button is found through accessibility and clicked where it is.
 //

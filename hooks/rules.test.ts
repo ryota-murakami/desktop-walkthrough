@@ -562,17 +562,17 @@ test('a substitution is read by itself, and the words behind it stay with the co
 })
 
 // Value: protects=issue 80: rules reach the agent before a prepared step can act;
-//   fails_when=a deferred Pause slips past the rules or a label alone holds a reading card;
+//   fails_when=a deferred Pause slips past the rules or a label alone holds a Next dialog;
 //   no_claim=which Pause the debugger reaches
 test('starting a Pause or arming a prepared step needs the rules, reading alone does not', () => {
   // Arrange
   const commands = [
     '$DW pause s --at src/a.ts:10',
-    '$DW wait-user --read page --then pause s --at src/a.ts:10',
-    '$DW wait-user --read page --then note chapter.md',
-    "echo 'dw wait-user --read page --then pause s' | sh",
-    '$DW wait-user --read page --button "--then"',
-    '$DW wait-user --read page',
+    '$DW wait-user --next --then pause s --at src/a.ts:10',
+    '$DW wait-user --next --then note chapter.md',
+    "echo 'dw wait-user --next --then pause s' | sh",
+    '$DW wait-user --next --button "--then"',
+    '$DW wait-user --next',
   ]
 
   // Act

@@ -7,19 +7,25 @@ import { pageHoldsBuild, readPanel } from '../explain/panel.ts'
 import { showPage, type ShownPage } from '../explain/show.ts'
 import { isFile, readText, replaceFile, works } from '../os/files.ts'
 import { underLock } from '../os/lock.ts'
+import { surfaceOn } from '../session/surfaces.ts'
 
 /**
- * Shows page.md of FOLDER as a page behind the app's window, or in the place of the page that CORRECTS names while it still
- * holds that build.
+ * Shows page.md of FOLDER as a page.
+ *
+ * @param place - `behind` the app's window, in `front` of it, or the page to put it in the place of while that still holds
+ *   its build.
  */
 export function explainPause(
   dw: Dw,
   folder: string,
   title: string,
-  corrects?: ShownPage,
+  place: 'front' | 'behind' | ShownPage,
 ): Promise<ShownPage> {
-  const place = corrects ? { page: corrects.number, expectedBuild: corrects.build } : { back: true }
-  return showPage(dw, { source: path.join(folder, 'page.md'), title, byDw: true, ...place })
+  const where =
+    typeof place === 'string'
+      ? { back: place === 'behind' }
+      : { page: place.number, expectedBuild: place.build }
+  return showPage(dw, { source: path.join(folder, 'page.md'), title, byDw: true, ...where })
 }
 
 /**
@@ -80,6 +86,26 @@ export async function hidePause(dw: Dw, { number, build }: ShownPage): Promise<b
   if (asked !== undefined) return asked
   dw.err('debug show: skipped hiding the Explainer because the page lock was unavailable\n')
   return false
+}
+
+/**
+ * Asks the HUD to put the page of this Pause in front again. False while another page is the panel's, or when it could not
+ * be asked: the Pause is not what the user would see.
+ *
+ * Called when the user switched the banner off after the page went behind the Explainer button (issue 354).
+ */
+export async function raisePause(dw: Dw, number: number): Promise<boolean> {
+  const { explain } = dw.paths
+  const asked = await underLock(
+    dw,
+    path.join(explain, '.dw-lock'),
+    {},
+    () =>
+      surfaceOn(dw, 'explainer') &&
+      readPanel(dw)?.current === number &&
+      works(() => replaceFile(path.join(explain, 'visibility-request'), 'show')),
+  )
+  return asked ?? false
 }
 
 /** Whether a page of the Explainer holds the picture. */

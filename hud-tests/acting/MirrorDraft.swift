@@ -133,7 +133,7 @@ extension ActingCheck {
 
         // W100. Value: protects=issue 77: a draft left in the box when it lost the keyboard keeps the agent waiting for
         //   30 s on the HUD's clock, with the bar's notice in place of the typing line, then lets it go and the Mirror's
-        //   button carries the dot of a waiting card; fails_when=the draft holds for good (the bug), not at all, or the
+        //   button carries the dot of a waiting Dialog; fails_when=the draft holds for good (the bug), not at all, or the
         //   bar and the button do not say it; no_claim=the boundary at exactly 30 s (U168)
         var w100 = Expectation()
         w100.isTrue(paged, found: "the page hidden", expected: "the Mirror's page shown")
@@ -273,7 +273,7 @@ extension ActingCheck {
             func barIsReady() -> Bool {
                 self.hud.panel.isVisible && self.hud.barReportedVisible()
                     && self.hud.draftHold == .typing && !self.hud.settingsCard.isOpen
-                    && !(self.hud.askPanel.isVisible && self.hud.panel.frame.intersects(self.hud.askPanel.frame))
+                    && !(self.hud.dialog.panel.isVisible && self.hud.panel.frame.intersects(self.hud.dialog.panel.frame))
             }
             var ready = reach { barIsReady() }
             // On hosted Macs the window server at times never reports a window of a HUD that just started as visible,
@@ -343,25 +343,25 @@ extension ActingCheck {
         hud.pendingBar.removeFromSuperlayer()
         report.record("W105", "a sent Prompt empties the box and lowers typing at once, and a new draft without the keyboard holds with the notice", w105)
 
-        // W115. Value: protects=issue 71 with issue 77: while the box holds a draft (typing is on), a press on a Prompt card
-        //   that could not be written is said on the bar ahead of the typing line: the card takes no keyboard from the
+        // W115. Value: protects=issue 71 with issue 77: while the box holds a draft (typing is on), a press on a Dialog
+        //   that could not be written is said on the bar ahead of the typing line: the Dialog takes no keyboard from the
         //   box, so typing stays on; fails_when=the typing line hides the line of a press that was not sent (HUD.refresh
         //   read it in the default branch only); no_claim=the 6 s the line shows (W92)
         var w115 = Expectation()
         boxKeyboard(true, window: window)
         w115.isTrue(reach { exists(typingPath) && self.hud.sentenceLabel.stringValue == self.typingLine }, found: draftSeen(), expected: "typing and the typing line")
-        for path in [askWaiterPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
-        try? "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w115-1\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"このまま進めますか\"}".write(toFile: askPath, atomically: true, encoding: .utf8)
-        w115.isTrue(reach { self.hud.askID == "w115-1" && self.hud.askOK.isEnabled }, found: "card \(hud.askID)", expected: "the card w115-1 with its answers enabled")
+        for path in [dialogWaiterPath, dialogHeldPath] { try? FileManager.default.removeItem(atPath: path) }
+        try? "{\"buttons\":[],\"icon\":\"❓\",\"id\":\"w115-1\",\"no\":\"キャンセル\",\"ok\":\"続ける\",\"text\":\"このまま進めますか\"}".write(toFile: dialogPath, atomically: true, encoding: .utf8)
+        w115.isTrue(reach { self.hud.dialog.id == "w115-1" && self.hud.dialog.okButton.isEnabled }, found: "Dialog \(hud.dialog.id)", expected: "the Dialog w115-1 with its answers enabled")
         if !FileManager.default.fileExists(atPath: inboxPath) { FileManager.default.createFile(atPath: inboxPath, contents: nil) }
         try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: inboxPath)
-        hud.askOK.performClick(nil)
+        hud.dialog.okButton.performClick(nil)
         w115.equal(hud.sentenceLabel.stringValue, "「続ける」を送れませんでした。もう一度押してください", "the bar's line after a press that was not sent, while typing")
         w115.equal(exists(typingPath), true, "typing while that line shows")
         try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: inboxPath)
-        for path in [askPath, askHeldPath] { try? FileManager.default.removeItem(atPath: path) }
+        for path in [dialogPath, dialogHeldPath] { try? FileManager.default.removeItem(atPath: path) }
         hud.pendingInput = nil
-        reach { self.hud.askID.isEmpty }
+        reach { self.hud.dialog.id.isEmpty }
         report.record("W115", "while a draft keeps typing on, a press that was not sent is said on the bar ahead of the typing line", w115)
 
         // W116. Value: protects=issue 77: a draft in a Mirror the user closed holds nothing back (they cannot see that it

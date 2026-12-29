@@ -235,7 +235,7 @@ test('dw code in a PhpStorm that answers nothing moves the keyboard out over MCP
 
 // Value: protects=issue 76: dw note --code marks the lines first and shows the Note with their rectangle as its anchor and the
 //   lines in their own label, with whether the IDE read them back (未確認 when it did not)
-//   fails_when=the Note is shown without its code marked, claims lines the IDE did not read back, or the reading card beside it
+//   fails_when=the Note is shown without its code marked, claims lines the IDE did not read back, or the Next dialog beside it
 //   is not told which code it is about (issue 238); no_claim=the row's drawing (U315)
 test('dw note --code marks the lines first, anchors the Note to them and labels them, with whether the IDE read them back', async () => {
   // Arrange: the project is no git checkout, so the place is the whole path

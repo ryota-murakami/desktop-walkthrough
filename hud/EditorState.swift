@@ -158,7 +158,7 @@ private func editorWindow(of app: AXUIElement, title: String?) -> AXUIElement? {
 ///
 /// Why it exists: after `dw code` selected lines, the next key the user types would replace them. Its first way
 /// out of the editor is the IDE's own action over MCP; this is the other one. A click on the tool window did the
-/// same until a Prompt card lay over it.
+/// same until a Dialog lay over it.
 ///
 /// What the IDE shows (IntelliJ IDEA 2025.2, CI on 2026-12-15): a group described "Project Tool Window" that
 /// holds the tree as an outline.

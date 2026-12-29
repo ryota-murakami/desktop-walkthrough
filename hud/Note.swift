@@ -79,7 +79,7 @@ final class NoteHeader: HoverCursorView {
     /// Shown once the reader pressed "理解した" in the open row (see Reading.swift).
     let readingMark = NSTextField(labelWithString: "✓ 理解")
     private var readingMarkWidth: NSLayoutConstraint?
-    private(set) lazy var closeButton = IconButton(symbol: "xmark", label: "メモを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
+    private(set) lazy var closeButton = IconButton(symbol: "xmark", label: "説明バナーを閉じる", pointSize: 12, target: self, action: #selector(closeTapped))
     private(set) var isOpen = false
     /// Where the press began and where the panel was then; nil while no press is held.
     private var press: (pointer: NSPoint, origin: NSPoint)?
@@ -278,7 +278,7 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     private var placementAnchor: NSRect?
     /// What the status bar says for 4 s after a sixth kept Note closed the oldest, from when, on
     /// {@link NotePanel.clock}, and the time `status.txt` was last written then.
-    private var notice: (text: String, since: TimeInterval, statusStamp: Date?, askStamp: Date?)?
+    private var notice: (text: String, since: TimeInterval, statusStamp: Date?, dialogStamp: Date?)?
     /// The open Note's selection, for Command-C (see {@link PageSelection}).
     private(set) lazy var selection = PageSelection(panel: panel, webView: webView)
     /// "理解した" was pressed in the open Note: its id and title.
@@ -301,6 +301,9 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     /// The area of a screen the panel may take: {@link HUD.usableFrame}, handed over by the HUD at
     /// launch. The whole screen until then.
     var usableFrame: (NSScreen) -> NSRect = { $0.frame }
+    /// Where words of Annotations stand, handed over by the HUD at launch: they lie in front of the panel, often beside
+    /// the same lines.
+    var writtenWords: () -> [NSRect] = { [] }
     /// The Status bar's frame and whether it is in Default Layout, handed over by the HUD at launch.
     var barFrame: () -> NSRect = { .zero }
     var barInLayout: () -> Bool = { false }
@@ -383,6 +386,10 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if let open = openID, let report = shownLog.pending(of: open) { reportShown(report.frame) }
     }
 
+    /// The switch moved: the panel goes at once, or comes back with the Notes that are still there.
+    /// Called by {@link HUD.applySetting}.
+    func switched() { showOrHide() }
+
     /// Order the panel in or out for the Note that is open, and write the moment an arrived Note is on screen.
     ///
     /// Called on every refresh tick, and at once when the open Note's page said how high it is: the Note then
@@ -392,8 +399,10 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         // user is looking at when `dw note` runs: the one of the app it points into
         // A row the reader opens in a panel on screen keeps the panel there while its page loads: only a Note that
         // arrives waits out of sight for its height
-        let wanted = openID.map { (heights[$0] ?? 0) > 0 || (panel.isVisible && !placesBesideAnchor) } ?? false
-        // Out of the way while `dw click-xy` clicks: a floating card would swallow a click that lands on it.
+        // Never while the user has the banner switched off, whatever dw wrote (issue 354)
+        let wanted = settings.isOn("note.on")
+            && (openID.map { (heights[$0] ?? 0) > 0 || (panel.isVisible && !placesBesideAnchor) } ?? false)
+        // Out of the way while `dw click-xy` clicks: a floating panel would swallow a click that lands on it.
         // Concealed before it is ordered in: a note that opens while the HUD is hidden never shows
         panel.setConcealed(exists(mirrorSuspendPath))
         if wanted, !panel.isVisible { panel.orderFrontRegardless() }
@@ -609,7 +618,7 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
         if let anchor = held.anchor {
             // Beside the code first (nothing is covered), else under it, else over it
             frame = popupFrame(size: size, anchor: anchor, visible: visible, sides: [.right, .below, .above, .left], gap: 10,
-                               minHeight: CGFloat(NoteRule.leastHeight(rows: rows.count, panelHeight: height)))
+                               minHeight: CGFloat(NoteRule.leastHeight(rows: rows.count, panelHeight: height)), avoiding: writtenWords())
         } else {
             frame = NSRect(x: visible.maxX - size.width - 24, y: visible.minY + 24, width: size.width, height: size.height)
         }
@@ -659,7 +668,7 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
 
     /// Put a closed Note or a failed editor jump on the Status bar until the next narration.
     func showNotice(_ line: String) {
-        notice = (line, clock(), mtime(statusPath), mtime(askPath))
+        notice = (line, clock(), mtime(statusPath), mtime(dialogPath))
     }
 
     /// The latest editor warning or the notice that a sixth kept Note closed the oldest.
@@ -671,8 +680,8 @@ final class NotePanel: NSObject, WKNavigationDelegate, WKScriptMessageHandler, N
     func noticeLine() -> String? {
         guard let notice else { return nil }
         // A narration replaces it sooner; the time is up otherwise
-        // A narration, or a card that opens, replaces the notice. The card's time is the file's, not the HUD clock.
-        guard mtime(statusPath) == notice.statusStamp, mtime(askPath) == notice.askStamp,
+        // A narration, or a Dialog that opens, replaces the notice. The Dialog's time is the file's, not the HUD clock.
+        guard mtime(statusPath) == notice.statusStamp, mtime(dialogPath) == notice.dialogStamp,
               clock() - notice.since < NoteRule.noticeSeconds else {
             self.notice = nil
             return nil

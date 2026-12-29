@@ -343,10 +343,10 @@ func activityRuleTests(_ report: TestReport) {
                      "plate while preparing with room, on a narrow bar, under the notch; at rest; at rest on a narrow bar under the notch")
     }
 
-    // Value: protects=the Prompt card's notification title names Claude and the delivery notice names Claude Code;
+    // Value: protects=the Dialog's notification title names Claude and the delivery notice names Claude Code;
     //   fails_when=either text names another agent or loses the name;
     //   no_claim=what Notification Center draws
-    report.test("U138", "the Prompt card names Claude and the delivery notice names Claude Code") { expect in
+    report.test("U138", "the Dialog names Claude and the delivery notice names Claude Code") { expect in
         // Arrange & Act
         let title = NavigationRule.notificationTitle
         let delivery = NavigationRule.delivered("次へ")
@@ -398,7 +398,7 @@ func activityRuleTests(_ report: TestReport) {
     }
 
     // Value: protects=issue 126: bridge/inbox-failed.json is read as the list of the deliveries the Bridge gave up, each
-    //   with the message's text, whether it was a card's press, where its line ends in the inbox and when it was given up;
+    //   with the message's text, whether it was a Dialog's press, where its line ends in the inbox and when it was given up;
     //   fails_when=a failed delivery is taken for nothing, one without its line's end is taken for some input, an
     //   ordinary ack (inbox, control) or a half-written file is taken for an empty list (the HUD would not look again),
     //   or a list with no failure is taken for a file that cannot be read;
@@ -422,9 +422,9 @@ func activityRuleTests(_ report: TestReport) {
         let noFile = BridgeAckRule.failedDeliveries(recordData: nil)
         // Assert
         expect.equal(read, [
-            BridgeAckRule.FailedDelivery(text: "/Users/me/a.png 見て", isCard: false, lineEnd: 39, at: Date(timeIntervalSince1970: 101)),
-            BridgeAckRule.FailedDelivery(text: "[HUD] フィードバック「読んでいます」", isCard: true, lineEnd: 120, at: Date(timeIntervalSince1970: 102)),
-        ], "a typed message and a card's press the Bridge gave up; the entry without its line's end is left out")
+            BridgeAckRule.FailedDelivery(text: "/Users/me/a.png 見て", isDialog: false, lineEnd: 39, at: Date(timeIntervalSince1970: 101)),
+            BridgeAckRule.FailedDelivery(text: "[HUD] フィードバック「読んでいます」", isDialog: true, lineEnd: 120, at: Date(timeIntervalSince1970: 102)),
+        ], "a typed message and a Dialog's press the Bridge gave up; the entry without its line's end is left out")
         expect.equal(readNone, [], "a record that lists no failure")
         expect.equal([arrival == nil, broken == nil, noFile == nil], [true, true, true],
                      "nothing is read from an ack, from a half-written file, or from no file")
@@ -449,7 +449,7 @@ func activityRuleTests(_ report: TestReport) {
         ]
         /// A delivery the Bridge gave up at second 105, or at another time.
         func failed(_ text: String, _ lineEnd: Int, at seconds: TimeInterval = 105) -> BridgeAckRule.FailedDelivery {
-            BridgeAckRule.FailedDelivery(text: text, isCard: false, lineEnd: lineEnd, at: Date(timeIntervalSince1970: seconds))
+            BridgeAckRule.FailedDelivery(text: text, isDialog: false, lineEnd: lineEnd, at: Date(timeIntervalSince1970: seconds))
         }
         // Act
         let secondOfTwo = BridgeAckRule.sentInput(named: failed("同じ文", 140), among: sent)
@@ -502,7 +502,7 @@ func activityRuleTests(_ report: TestReport) {
         let idle = ActivityRule.raw(stopped: false, busy: false, toolRunning: false, toolClass: "other", demonstrating: false, askOpen: false)
         let stopped = ActivityRule.raw(stopped: true, busy: true, toolRunning: true, toolClass: "other", demonstrating: true, askOpen: false)
         // Assert
-        expect.equal([reading, answering], [.waiting, .thinking], "the reading card stays open while Claude answers")
+        expect.equal([reading, answering], [.waiting, .thinking], "the Next dialog stays open while Claude answers")
         expect.equal([acting, thinking, runningOther, runningSkill, runningWait, idle, stopped],
                      [.performing, .thinking, .other, .skill, .waiting, .waiting, .stopped],
                      "raw activities across running, thinking, tool classes, idle and stopped")
@@ -917,7 +917,7 @@ func actingFollowupTests(_ report: TestReport) {
         let bar = CGRect(x: 270, y: 1081, width: 1000, height: 36)
         let notches = [CGRect(x: 771.5, y: 1085, width: 185, height: 32)]
         // Act
-        let plan = TrailingSlot.plan(barFrame: bar, plateWidth: 145, hasAskButton: false, notches: notches)
+        let plan = TrailingSlot.plan(barFrame: bar, plateWidth: 145, hasDialogButton: false, notches: notches)
         // Assert: compact slot moves icon buttons from [860, 986] to [969, 1095], clear of 966.5
         expect.equal(plan, TrailingSlot.NotchControlPlan(useFullSlot: false, slotTrailingInset: 0, controlsExtraGap: 0),
                      "compact slot clears icon buttons from the notch with no extra offsets")
@@ -925,7 +925,7 @@ func actingFollowupTests(_ report: TestReport) {
 
     // Value: protects=issue 353: the buttons about the user's questions stay out from under the notch of this Mac's Default
     //   Layout: 準備中 and 回答 take the place of the long words where those would reach under it;
-    //   fails_when=the hand on the bar pushes 質問の回答を準備中 under the camera housing, the margin beside the notch is left
+    //   fails_when=the Dialog button pushes 質問の回答を準備中 under the camera housing, the margin beside the notch is left
     //   out, the short words show where the long ones have room, or a bar of 980 pt gets the long ones;
     //   seam=the numbers of the bar and the notch by hand; no_claim=the width of the real words (W499)
     report.test("U693", "the long words of the Answer buttons show on a wide bar unless they would reach under the notch") { expect in
@@ -935,7 +935,7 @@ func actingFollowupTests(_ report: TestReport) {
         func long(_ bar: CGRect, to trailing: Double, notches: [CGRect]) -> Bool {
             AnswerWordsRule.areLong(bar: bar, trailing: trailing, width: 320, notches: notches)
         }
-        // Act: they end beside the Explainer's button, beside the hand, and where they touch the margin
+        // Act: they end beside the Explainer's button, beside the Dialog button, and where they touch the margin
         let besideExplainer = long(bar, to: 1312, notches: notches)
         let besideHand = long(bar, to: 1268, notches: notches)
         let touching = long(bar, to: 1286.5, notches: notches), inMargin = long(bar, to: 1286, notches: notches)
@@ -958,8 +958,8 @@ func actingFollowupTests(_ report: TestReport) {
         let stopUnderNotchBar = CGRect(x: 0, y: 1081, width: 900, height: 36)
         let iconsUnderNotchBar = CGRect(x: 200, y: 1081, width: 920, height: 36)
         // Act
-        let stopPlan = TrailingSlot.plan(barFrame: stopUnderNotchBar, plateWidth: 145, hasAskButton: false, notches: notches)
-        let iconsPlan = TrailingSlot.plan(barFrame: iconsUnderNotchBar, plateWidth: 145, hasAskButton: false, notches: notches)
+        let stopPlan = TrailingSlot.plan(barFrame: stopUnderNotchBar, plateWidth: 145, hasDialogButton: false, notches: notches)
+        let iconsPlan = TrailingSlot.plan(barFrame: iconsUnderNotchBar, plateWidth: 145, hasDialogButton: false, notches: notches)
         // Assert: stop [794, 882] needs inset 882 - 761.5 = 120.5; icons [819, 945] need gap 945 - 761.5 = 183.5
         expect.equal(stopPlan.useFullSlot, false, "stop-under-notch uses compact slot")
         expect.near(stopPlan.slotTrailingInset, 120.5, within: 1e-9, "trailing inset moving stop button left of notch")
@@ -981,8 +981,8 @@ func actingFollowupTests(_ report: TestReport) {
         let swallowedStatusBar = CGRect(x: 715, y: 1081, width: 735, height: 36)
         let belowNotchBar = CGRect(x: 270, y: 1000, width: 1000, height: 36)
         // Act
-        let swallowedPlan = TrailingSlot.plan(barFrame: swallowedStatusBar, plateWidth: 145, hasAskButton: true, notches: notches)
-        let clearPlan = TrailingSlot.plan(barFrame: belowNotchBar, plateWidth: 145, hasAskButton: false, notches: notches)
+        let swallowedPlan = TrailingSlot.plan(barFrame: swallowedStatusBar, plateWidth: 145, hasDialogButton: true, notches: notches)
+        let clearPlan = TrailingSlot.plan(barFrame: belowNotchBar, plateWidth: 145, hasDialogButton: false, notches: notches)
         // Assert
         expect.equal(swallowedPlan, TrailingSlot.NotchControlPlan(useFullSlot: false, slotTrailingInset: 0, controlsExtraGap: 0),
                      "yields full slot so status line gets a 126.5 pt readable span")

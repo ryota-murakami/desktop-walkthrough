@@ -10,6 +10,8 @@ window, a session blocked on a slow command, a HUD nobody could dismiss). Called
 following SKILL.md. The programs it runs are the fixed paths of scripts/tools; window ids, shells and owners
 are read at run time.
 
+Exit 78: the user has switched the surface off in the settings (Explainer, 説明バナー): go on with dw annotate.
+
 Usage: dw <command> [args]
   doctor                         check agent-desktop install, permissions (the microphone's too, for 声で質問する), tools
   rules [NAME]                   the rule files of a walkthrough (scripts/rules), which the plugin hands to the agent
@@ -108,7 +110,7 @@ Usage: dw <command> [args]
                                  Mac, then bring the named windows to the front by themselves, place them (halves, or one
                                  window wide) and check that nothing covers them. No other command acts before that. Ends
                                  with 1 and the reason when they do not come. Waits only while the user writes in the HUD:
-                                 75 after 100 s or for a message. An open Prompt card goes. PERCENT: the Explainer's
+                                 75 after 100 s or for a message. An open Dialog goes. PERCENT: the Explainer's
                                  width (50). --as-is: move nothing (the demonstration opens the app, only closes a window)
   act --end                      give the Mac back (also at a wait, Stop or turn end)
   code <file>:<line> --in <w-ID> open the file at that line without selecting text
@@ -122,26 +124,31 @@ Usage: dw <command> [args]
   pause SESSION --at FILE:LINE --title TEXT --meaning FILE [--first] [--no-page]
                                  resume unless --first, wait for a watched Pause there, show it without taking focus;
                                  FILE relative to its project, in full when two watched projects hold it
-  wait-user --read TEXT --until-answered --then pause|note|explain ARGS
-                                 run one prepared command on 次へ while this card still owns the wait
+  wait-user --next --until-answered --then pause|note|explain ARGS
+                                 run one prepared command on 次へ while this Dialog still owns the wait
   wait-user --wait --until-answered --then pause|note|explain ARGS
-                                 the same on the reading card that is still open, after a message ended its wait (76)
+                                 the same on the Next dialog that is still open, after a message ended its wait (76)
   ask … --until-answered | wait-user … --until-answered   the same wait without its time limit, for a background task
-                                 (it ends with 77 when its card is gone: another dw go, dw end, dw act or a newer card)
-  ask "<question>" | ask --wait  one-click approval on the HUD: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
+                                 (it ends with 77 when its Dialog is gone: another dw go, dw end, dw act or a newer one;
+                                 --wait does too when none is open)
+  ask "<question>" | ask --wait  a Dialog with one short question: 続ける (exit 0) / キャンセル (1) / no answer yet (75) / user message (76)
   wait-user "<what to do>" | wait-user --wait   the user does a step themselves (login, approval):
                                  HUD shows 完了しました (exit 0) / できない・中断 (1) / no answer yet (75) / user message (76)
-  wait-user --read "<what to read>"             the user reads: 次へ (exit 0) and the feedback button 読んでいます; a question comes
-                                 from the mirror (76)
-  wait-user --read --step ["<text>"]            the reading card of the current step: it says
-                                 ステップ 3/5「<name>」のメモを読んでください from the run (dw note --step)
-    both take: --ok "<label>" --no "<label>"   rename the answers. Omit --no with --read
-               --anchor X,Y,W,H                what the card explains on the screen (points from the top-left corner):
-                                               the HUD keeps it and the card lit and the rest dark. Without it the
-                                               place of the open note counts. A card to read (--read) needs none when
-                                               the page is what you showed last: the HUD brings the explainer in front
-                                               and lights it (after --back or a demonstration: explain --show first)
-               --no-anchor (with --read)       the text is about nothing on the screen: nothing is dark, no page comes
+  ask --banner                   the one question about 説明バナー, for a walkthrough about code: コードの横に説明バナーも
+                                 出しますか. 出す (0) switches it ON until the walkthrough ends, 出さない is 1. Nobody is
+                                 asked while it is ON (0)
+    both take one line of 60 full-width characters at most: what it is about stands beside the thing (dw annotate),
+    not in the Dialog. 1 is the second answer and nothing else: a longer text or any other mistake ends with 2
+  wait-user --next               次へ alone (exit 0), in dw's own words: 解説 3 を読み終えたら when the page is what you showed
+                                 last, else 続けますか. A question comes from the mirror (76)
+  wait-user --next --step        the same for the step on screen: ステップ 3/5「<name>」 from the run (dw note --step)
+    all take:  --ok "<label>" --no "<label>"   rename the answers. No --no with --next
+               --anchor X,Y,W,H                what the Dialog is about on the screen (points from the top-left corner):
+                                               the HUD keeps it and the Dialog lit and the rest dark. Without it the
+                                               place of the open note counts. --next needs none when the page is what you
+                                               showed last: the HUD brings the explainer in front and lights it (after
+                                               --back or a demonstration: explain --show first)
+               --no-anchor (with --next)       about nothing on the screen: nothing is dark, no page comes
                --button "<label>" (repeatable)  feedback buttons: a press reaches the agent as a message and
                                                 the question stays open (e.g. --button "読んでいます")
   focus-chat                     bring Claude Code's Terminal tab to the front for a longer question
@@ -177,9 +184,10 @@ Usage: dw <command> [args]
   debug wait [<name>...] [--timeout SECONDS]   (60 s unless given, 90 s at most)
                                  wait for a Pause: paused (exit 0) / still running (75) / the session ended (1)
   debug show <name> --title "<title>" --meaning <file.md> [--values a,b.c,expr] [--shot <w-ID>|--no-shot] [--no-page] [--no-note] [--no-step]
-                                 show the Pause: a Note under the browser, and an explainer page (the line's meaning,
-                                 the code with its run-time values, a picture of the browser) in the closed panel:
-                                 the Explainer button opens it
+                                 show the Pause on what the user has ON: a Note under the browser, with an explainer
+                                 page (the line's meaning, the code with its run-time values, a picture of the browser)
+                                 behind the Explainer button. With 説明バナー OFF the page is in front; with nothing left to
+                                 show it on the Pause is printed (78). --no-note, --no-page: without the one
   debug resume <name> [--wait SECONDS] [--keep-note]
                                  let the session run on (--wait: then wait for the next Pause of any session)
   debug status

@@ -495,3 +495,95 @@ test('dw debug show keeps the picture of a page that dw explain --clear archives
   expect(status).toBe(0)
   expect(debugging.kept('images')).toHaveLength(1)
 })
+
+/** Shows the Pause of a.ts:3 after the user chose the two switches, and gives what the agent and the reader got. */
+async function shownWith(switches: Record<string, number>, ...more: string[]) {
+  const debugging = await DebugWalkthrough.paused()
+  const { scratch, meaning } = debugging
+  scratch.write('settings.json', JSON.stringify(switches))
+  const { status, output } = await debugging.debug(
+    'show',
+    's',
+    '--title',
+    '送信',
+    '--meaning',
+    meaning,
+    ...more,
+  )
+  return {
+    status,
+    output,
+    pages: debugging.kept('pages').filter((name) => name.endsWith('.md')).length,
+    hasNote: debugging.noteIsThere(),
+    // What the panel was asked last: `hide-pause …` puts the page behind the Explainer button
+    asked: scratch.read('explain/visibility-request')?.split(' ')[0],
+  }
+}
+
+// Value: protects=issue 354: a Pause is explained on what the user left switched on, and the page is in front when it is alone
+//   fails_when=the banner comes while it is off, a page alone is hidden behind the Explainer button, or a page is made for an
+//   Explainer that is off
+//   no_claim=how the HUD draws them
+test('dw debug show explains a Pause on the page alone, in front, while the banner is off, and on the banner alone while the Explainer is off', async () => {
+  // Act
+  const [asInstalled, both, bannerAlone] = await Promise.all([
+    shownWith({}),
+    shownWith({ 'note.on': 1 }),
+    shownWith({ 'note.on': 1, 'explain.on': 0 }),
+  ])
+  // Assert
+  expect(asInstalled).toMatchObject({ status: 0, pages: 1, hasNote: false, asked: undefined })
+  expect(both).toMatchObject({ status: 0, pages: 1, hasNote: true, asked: 'hide-pause' })
+  expect(bannerAlone).toMatchObject({ status: 0, pages: 0, hasNote: true })
+})
+
+// Value: protects=issue 354: with nothing to show a Pause on, the agent gets the place, the meaning and the values to write itself
+//   fails_when=the command ends with 0 and nothing is on the screen, or the values are lost
+test('dw debug show hands the agent the place, meaning and values of a Pause while every surface it asked for is off', async () => {
+  // Act
+  const [bothOff, noPage] = await Promise.all([shownWith({ 'explain.on': 0 }), shownWith({}, '--no-page')])
+  // Assert
+  for (const { status, output, pages, hasNote } of [bothOff, noPage]) {
+    expect([status, pages, hasNote]).toEqual([78, 0, false])
+    expect(output).toContain('paused: a.ts:3\nカートの中身をサーバーに送る行。')
+    expect(output).toContain('count = 3')
+  }
+  expect(bothOff.output).toContain("dw debug show: Explainer and 説明バナー are OFF in the user's settings")
+  expect(noPage.output).toContain("dw debug show: 説明バナー is OFF in the user's settings")
+})
+
+// Value: protects=issue 354: a banner switched off while the Pause is being shown leaves the user the page, in front
+//   fails_when=the switches count as they were at the start: the page goes behind the Explainer button for a Note that is refused,
+//   and nothing is on the screen
+//   seam=the HUD switches the banner off as it draws the page; no_claim=the panel itself
+test('dw debug show brings the page in front when the banner is switched off while the Pause comes up', async () => {
+  // Arrange
+  const debugging = await DebugWalkthrough.paused()
+  const { scratch, meaning } = debugging
+  scratch.write('settings.json', '{"note.on": 1}')
+  debugging.whenDrawn = () => void scratch.write('settings.json', '{"note.on": 0}')
+  // Act
+  const { status } = await debugging.debug('show', 's', '--title', '送信', '--meaning', meaning)
+  // Assert
+  expect([status, debugging.noteIsThere()]).toEqual([0, false])
+  expect(scratch.read('explain/visibility-request')).toBe('show')
+  // The run never got the step, so neither the page nor the Record lists it
+  expect(debugging.newestPage()).not.toContain('ステップ 1')
+})
+
+// Value: protects=issue 354: with the banner alone, one switched off during the read of the IDE still gets the agent the Pause
+//   fails_when=the agent hears that the banner is off and has neither the place nor the values
+//   seam=the HUD switches both off as it draws the page
+test('dw debug show prints the Pause when the last surface is switched off while it comes up', async () => {
+  // Arrange
+  const debugging = await DebugWalkthrough.paused()
+  const { scratch, meaning } = debugging
+  scratch.write('settings.json', '{"note.on": 0}')
+  debugging.whenDrawn = () => void scratch.write('settings.json', '{"note.on": 0, "explain.on": 0}')
+  // Act
+  const { status, output } = await debugging.debug('show', 's', '--title', '送信', '--meaning', meaning)
+  // Assert
+  expect(status).toBe(78)
+  expect(output).toContain('paused: a.ts:3\nカートの中身をサーバーに送る行。')
+  expect(output).toContain('Explainer and 説明バナー are OFF')
+})

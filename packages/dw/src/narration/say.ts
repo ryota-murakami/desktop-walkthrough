@@ -10,6 +10,7 @@ import { readBody, readJson, remove, works, writes } from '../os/files.ts'
 import { journal } from '../record/store.ts'
 import { yieldToUser } from '../session/gate.ts'
 import { bridgeWord } from '../session/state.ts'
+import { settingOn } from '../session/settings.ts'
 import { stopGate } from '../session/stop.ts'
 import { markNarration, writeStatus } from './status.ts'
 
@@ -121,16 +122,8 @@ export async function say(dw: Dw, args: string[], options: SayOptions = {}): Pro
   return 0
 }
 
-/** Whether the HUD writes a Caption out one character at a time: `text.stream` in settings.json, off when it is absent. */
-function writesTextOut(dw: Dw): boolean {
-  const settings = readJson(path.join(dw.paths.home, 'settings.json'))
-  return (
-    typeof settings === 'object' &&
-    settings !== null &&
-    'text.stream' in settings &&
-    settings['text.stream'] === 1
-  )
-}
+/** Whether the HUD writes a Caption out one character at a time. */
+const writesTextOut = (dw: Dw): boolean => settingOn(dw, 'text.stream', false)
 
 function rectangle(args: string[]): number[] {
   const [, place = ''] = args

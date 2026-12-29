@@ -12,7 +12,7 @@ enum UITerm: String, CaseIterable {
     // Surfaces
     case statusBar = "Status bar", wholeLine = "Whole line", screenBorder = "Screen border", dimming = "Dimming"
     case explainer = "Explainer", stackedPage = "Stacked page", note = "Note", codePreview = "Code preview"
-    case promptCard = "Prompt card", mirror = "Mirror", settingsCard = "Settings card", menuBarItem = "Menu bar item"
+    case dialog = "Dialog", mirror = "Mirror", settingsCard = "Settings card", menuBarItem = "Menu bar item"
     case annotation = "Annotation", guidePointer = "Guide pointer", caption = "Caption", keyDisplay = "Key display"
     case questionField = "Question field", spokenQuestion = "Spoken question"
     // Parts that several surfaces have
@@ -20,7 +20,7 @@ enum UITerm: String, CaseIterable {
     case copyButton = "Copy button", deliveryLine = "Delivery line", readingMark = "Reading mark"
     // Status bar
     case sentence = "Sentence", sentenceIcon = "Sentence icon", answerButtons = "Answer buttons", wholeLineButton = "Whole line button"
-    case promptCardButton = "Prompt card button", explainerButton = "Explainer button", microphone = "Microphone"
+    case dialogButton = "Dialog button", explainerButton = "Explainer button", microphone = "Microphone"
     case mirrorButton = "Mirror button", settingsButton = "Settings button", actingLabel = "Acting label"
     case preparingLabel = "Preparing label", compactActingMark = "Compact acting mark", stopButton = "Stop button", stateBadge = "State badge"
     // Explainer
@@ -30,7 +30,7 @@ enum UITerm: String, CaseIterable {
     case noteHeader = "Note header"
     // Code preview
     case pathButton = "Path button", linesButton = "Lines button", pinButton = "Pin button", editorButtons = "Editor buttons"
-    // Prompt card
+    // Dialog
     case okButton = "OK button", noButton = "No button", feedbackButtons = "Feedback buttons", answerLine = "Answer line"
     // Mirror
     case mirrorState = "Mirror state", transcript = "Transcript", inputBox = "Input box", heightGrip = "Height grip"

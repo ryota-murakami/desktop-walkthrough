@@ -12,6 +12,7 @@ import { goNotice } from './session/notices.ts'
 import { noteOwner, refuseAnotherSession } from './session/owner.ts'
 import { panelOf } from './session/panel.ts'
 import { stopGate } from './session/stop.ts'
+import { sayChangedSurfaces } from './session/surfaces.ts'
 import { timingCommandBegin, timingCommandEnd } from './session/timing.ts'
 import { USAGE } from './usage.ts'
 
@@ -79,19 +80,28 @@ async function dispatch(dw: Dw, name: string, args: string[]): Promise<number> {
       await noteOwner(dw)
       timingCommandBegin(dw)
       await goNotice(dw, name)
+      // An ending walkthrough shows nothing more
+      if (name !== 'end' && name !== 'clear') sayChangedSurfaces(dw)
     }
     await checkDemonstration(dw, (await command.demonstration?.(dw, args)) ?? 'none')
     return await command.run(dw, args)
   } catch (error) {
     if (error instanceof Exit) {
       if (error.message !== '') dw.err(`${error.message}\n`)
-      return error.status
+      return mistake(name, error.status)
     }
     // A file that cannot be written, for one: the agent reads one line, and the clean-up of the call still runs
     dw.err(`dw: ${name} could not go on: ${error instanceof Error ? error.message : String(error)}\n`)
-    return 1
+    return mistake(name, 1)
   }
 }
+
+/**
+ * The status of a call that ended before its answer: 1 of dw ask and dw wait-user is the user's second answer and nothing
+ * else, as the agent goes on by it (issue 354). What went wrong before that ends with 2.
+ */
+const mistake = (name: string, status: number): number =>
+  status === 1 && (name === 'ask' || name === 'wait-user') ? 2 : status
 
 /**
  * Looks at the demonstration again for packages/debug, after it waited for the IDE or for Chrome: 0 while the one that dw
@@ -109,7 +119,7 @@ function checkAgain(dw: Dw): number {
   return 0
 }
 
-/** Whether a card is asked to run a step at 次へ. --ok, --no and --button take a value, which may read like an option. */
+/** Whether a Dialog is asked to run a step at 次へ. --ok, --no and --button take a value, which may read like an option. */
 function armsStep(name: string, args: string[]): boolean {
   if (name !== 'wait-user') return false
   for (let at = 0; at < args.length; at++) {

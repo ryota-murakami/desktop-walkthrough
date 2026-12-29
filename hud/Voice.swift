@@ -238,7 +238,7 @@ final class RecordingWatch {
 final class Voice {
     /// What to do with the words: ask a draft, let it go, take it back.
     var onStep: (VoiceTurn.Step) -> Void = { _ in }
-    /// The first words of a question begin: where the pointer is, and which card is open, counts now and not when they are
+    /// The first words of a question begin: where the pointer is, and which Dialog is open, counts now and not when they are
     /// written down a second later.
     ///
     /// @param utterance - The first of its utterances ({@link firstUtterance}).

@@ -49,8 +49,10 @@ struct SpokenVerdicts: Decodable, Equatable {
         enum State: String, Decodable { case received, none, next }
         let id: String
         let state: State
-        /// The reading card that was open as `次` was spoken.
-        var card: String?
+        /// The Next dialog that was open as `次` was spoken.
+        var dialog: String?
+        /// The Bridge's name for it in the file.
+        private enum CodingKeys: String, CodingKey { case id, state, dialog = "card" }
     }
     let verdicts: [Verdict]
 }
@@ -138,7 +140,7 @@ enum VoiceRule {
 
     /// Whether the microphone is open now.
     ///
-    /// @param isExplaining - A page, a Note, a card, an Annotation or a Demonstration is on the screen.
+    /// @param isExplaining - A page, a Note, a Dialog, an Annotation or a Demonstration is on the screen.
     /// @param isHidden - The user has hidden the HUD: no answer would show, so nothing is heard. A hold shows it again first; the
     ///   HUD hidden during one hears nothing either.
     /// @param isHeld - The keys of `side.askKey` are held: the user asks for it with the hand, so neither the mute nor

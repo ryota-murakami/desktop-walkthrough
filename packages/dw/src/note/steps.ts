@@ -79,7 +79,7 @@ const stepsFolder = (dw: Dw): string => path.join(dw.paths.explain, 'steps')
 const runFile = (dw: Dw): string => path.join(stepsFolder(dw), 'run.json')
 const textFile = (dw: Dw, n: number): string => path.join(stepsFolder(dw), `${n}.md`)
 
-/** Reads the run of the current section. Called by dw note, and by the reading card that names its step. */
+/** Reads the run of the current section. Called by dw note, and by the Next dialog that names its step. */
 export function runOnFile(dw: Dw): RunOnFile {
   const file = runFile(dw)
   if (!isFile(file)) return { kind: 'none' }

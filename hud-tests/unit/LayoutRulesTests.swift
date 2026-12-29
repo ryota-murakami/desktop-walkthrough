@@ -180,14 +180,14 @@ func clearedTests(_ report: TestReport) {
     //   why_new=nothing moved a surface for the bar before;
     //   seam=none, a pure function;
     //   no_claim=none beyond protects
-    report.test("U117", "a Prompt card as high as the strip goes under the bar, though its lower edge then passes the screen's") { expect in
-        // Arrange: a screen 60 pt high whose bar lies at 20 to 44, and a card 58 pt high over it
+    report.test("U117", "a Dialog as high as the strip goes under the bar, though its lower edge then passes the screen's") { expect in
+        // Arrange: a screen 60 pt high whose bar lies at 20 to 44, and a Dialog 58 pt high over it
         let bar = CGRect(x: 0, y: 20, width: 800, height: 24)
-        let card = CGRect(x: 100, y: 2, width: 420, height: 58)
+        let dialog = CGRect(x: 100, y: 2, width: 420, height: 58)
         // Act
-        let frame = LayoutRule.cleared(card, of: bar, minHeight: 58)
+        let frame = LayoutRule.cleared(dialog, of: bar, minHeight: 58)
         // Assert
-        expect.equal(frame, CGRect(x: 100, y: -38, width: 420, height: 58), "the card's frame")
+        expect.equal(frame, CGRect(x: 100, y: -38, width: 420, height: 58), "the Dialog's frame")
         expect.isTrue(frame.minY < 0, found: "lower edge at \(frame.minY)", expected: "under the screen's lower edge at 0")
     }
 
@@ -709,59 +709,59 @@ func layoutEdgeTests(_ report: TestReport) {
         expect.equal(offScreen, .offScreenFallback(layoutBar), "off-screen custom bar falls back without touching files")
     }
 
-    // Value: protects=issue 22: a Prompt card saved partly above the top edge stays parked (not pulled under
+    // Value: protects=issue 22: a Dialog saved partly above the top edge stays parked (not pulled under
     //   usable top before parked is decided) and reveals under the bar (not against screen.maxY behind the bar),
-    //   while an unparked card that grows on a taller question stays unparked under the bar (W53);
-    //   fails_when=askFrame clamps to visible.maxY before checking parked, or reveals at screen.maxY - h;
-    //   why_new=nothing tested top-parked cards under Default Layout;
+    //   while an unparked Dialog that grows on a taller question stays unparked under the bar (W53);
+    //   fails_when=dialogFrame clamps to visible.maxY before checking parked, or reveals at screen.maxY - h;
+    //   why_new=nothing tested top-parked Dialogs under Default Layout;
     //   seam=none, a pure function
-    report.test("U222", "a Prompt card saved partly above the top edge stays parked and reveals under the bar, while a card grown from unparked stays unparked under the bar") { expect in
+    report.test("U222", "a Dialog saved partly above the top edge stays parked and reveals under the bar, while a Dialog grown from unparked stays unparked under the bar") { expect in
         // Arrange: 1728 x 1117 screen with Default Layout bar ending at y=1069
         let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
         let visible = CGRect(x: 0, y: 0, width: 1728, height: 1069)
-        // Act: 100 pt card saved partly above top edge (origin.y=1050 < visible.maxY=1069, maxY=1150 > screen.maxY=1117)
-        let topParked = LayoutRule.askPlacement(origin: CGPoint(x: 200, y: 1050), size: CGSize(width: 420, height: 100),
+        // Act: 100 pt Dialog saved partly above top edge (origin.y=1050 < visible.maxY=1069, maxY=1150 > screen.maxY=1117)
+        let topParked = LayoutRule.dialogPlacement(origin: CGPoint(x: 200, y: 1050), size: CGSize(width: 420, height: 100),
                                                 screen: screen, visible: visible)
-        // Act: 58 pt card completely on screen inside the bar strip (origin.y=1030, maxY=1088 <= 1117)
-        let inBarStrip = LayoutRule.askPlacement(origin: CGPoint(x: 200, y: 1030), size: CGSize(width: 420, height: 58),
+        // Act: 58 pt Dialog completely on screen inside the bar strip (origin.y=1030, maxY=1088 <= 1117)
+        let inBarStrip = LayoutRule.dialogPlacement(origin: CGPoint(x: 200, y: 1030), size: CGSize(width: 420, height: 58),
                                                  screen: screen, visible: visible)
-        // Act: W53 card placed under bar at y=1011 (58 pt) that grows to 150 pt (1011+150=1161 > 1117)
-        let grown = LayoutRule.askPlacement(origin: CGPoint(x: 200, y: 1011), size: CGSize(width: 420, height: 150),
+        // Act: W53 Dialog placed under bar at y=1011 (58 pt) that grows to 150 pt (1011+150=1161 > 1117)
+        let grown = LayoutRule.dialogPlacement(origin: CGPoint(x: 200, y: 1011), size: CGSize(width: 420, height: 150),
                                             screen: screen, visible: visible, grewFromUnparked: true)
         // Assert
-        expect.equal(topParked.parked, true, "card saved partly above top edge stays parked")
-        expect.equal(topParked.resting, CGRect(x: 200, y: 1050, width: 420, height: 100), "top-parked card keeps parked resting frame")
-        expect.equal(topParked.revealed, CGRect(x: 200, y: 969, width: 420, height: 100), "top-parked card reveals under the bar (maxY=1069)")
-        expect.equal(inBarStrip.parked, false, "card completely on screen is not parked")
-        expect.equal(inBarStrip.resting, CGRect(x: 200, y: 1011, width: 420, height: 58), "card inside bar strip is pulled under bar")
-        expect.equal(grown.parked, false, "unparked card grown taller stays unparked")
-        expect.equal(grown.resting, CGRect(x: 200, y: 919, width: 420, height: 150), "grown card keeps upper edge at bar's lower edge")
+        expect.equal(topParked.parked, true, "Dialog saved partly above top edge stays parked")
+        expect.equal(topParked.resting, CGRect(x: 200, y: 1050, width: 420, height: 100), "top-parked Dialog keeps parked resting frame")
+        expect.equal(topParked.revealed, CGRect(x: 200, y: 969, width: 420, height: 100), "top-parked Dialog reveals under the bar (maxY=1069)")
+        expect.equal(inBarStrip.parked, false, "Dialog completely on screen is not parked")
+        expect.equal(inBarStrip.resting, CGRect(x: 200, y: 1011, width: 420, height: 58), "Dialog inside bar strip is pulled under bar")
+        expect.equal(grown.parked, false, "unparked Dialog grown taller stays unparked")
+        expect.equal(grown.resting, CGRect(x: 200, y: 919, width: 420, height: 150), "grown Dialog keeps upper edge at bar's lower edge")
     }
 
-    // Value: protects=issue 22 review: growing an unparked Prompt card suppresses parking ONLY for upward
+    // Value: protects=issue 22 review: growing an unparked Dialog suppresses parking ONLY for upward
     //   top growth (clamped under visible.maxY first), not for horizontal or bottom screen-edge overflow;
-    //   fails_when=askPlacement forces parked=false whenever grewFromUnparked is true, leaving a widened
-    //   card hanging off the right edge with hover-reveal disabled;
+    //   fails_when=dialogPlacement forces parked=false whenever grewFromUnparked is true, leaving a widened
+    //   Dialog hanging off the right edge with hover-reveal disabled;
     //   why_new=U222 only checked upward growth well inside the horizontal edges;
     //   seam=none, a pure function
-    report.test("U223", "an unparked Prompt card that grows past the right or bottom edge still parks with hover-reveal enabled") { expect in
+    report.test("U223", "an unparked Dialog that grows past the right or bottom edge still parks with hover-reveal enabled") { expect in
         // Arrange: 1728 x 1117 screen with Default Layout bar ending at y=1069
         let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
         let visible = CGRect(x: 0, y: 0, width: 1728, height: 1069)
-        // Act 1: unparked card near right edge (x=1380, w=340) grows wider (w=600 -> maxX=1980 > 1728)
-        let widenedRight = LayoutRule.askPlacement(origin: CGPoint(x: 1380, y: 500), size: CGSize(width: 600, height: 150),
+        // Act 1: unparked Dialog near right edge (x=1380, w=340) grows wider (w=600 -> maxX=1980 > 1728)
+        let widenedRight = LayoutRule.dialogPlacement(origin: CGPoint(x: 1380, y: 500), size: CGSize(width: 600, height: 150),
                                                    screen: screen, visible: visible, grewFromUnparked: true)
-        // Act 2: unparked card at top-right under bar (x=1380, y=1011) grows both wider and taller (600 x 150)
-        let widenedTopRight = LayoutRule.askPlacement(origin: CGPoint(x: 1380, y: 1011), size: CGSize(width: 600, height: 150),
+        // Act 2: unparked Dialog at top-right under bar (x=1380, y=1011) grows both wider and taller (600 x 150)
+        let widenedTopRight = LayoutRule.dialogPlacement(origin: CGPoint(x: 1380, y: 1011), size: CGSize(width: 600, height: 150),
                                                       screen: screen, visible: visible, grewFromUnparked: true)
-        // Act 3: unparked card whose pulled height exceeds visible.maxY - screen.minY overflows bottom
-        let overflowBottom = LayoutRule.askPlacement(origin: CGPoint(x: 200, y: 1011), size: CGSize(width: 420, height: 1200),
+        // Act 3: unparked Dialog whose pulled height exceeds visible.maxY - screen.minY overflows bottom
+        let overflowBottom = LayoutRule.dialogPlacement(origin: CGPoint(x: 200, y: 1011), size: CGSize(width: 420, height: 1200),
                                                      screen: screen, visible: visible, grewFromUnparked: true)
         // Assert
         expect.equal(widenedRight.parked, true, "horizontal overflow past right edge parks")
         expect.equal(widenedRight.resting, CGRect(x: 1380, y: 500, width: 600, height: 150), "right-edge resting frame")
-        expect.equal(widenedRight.revealed, CGRect(x: 1128, y: 500, width: 600, height: 150), "right-edge hover reveals full card")
-        expect.equal(widenedTopRight.parked, true, "top-right card grown wider still parks horizontally")
+        expect.equal(widenedRight.revealed, CGRect(x: 1128, y: 500, width: 600, height: 150), "right-edge hover reveals full Dialog")
+        expect.equal(widenedTopRight.parked, true, "top-right Dialog grown wider still parks horizontally")
         expect.equal(widenedTopRight.resting, CGRect(x: 1380, y: 919, width: 600, height: 150), "top-right resting frame stays clear under bar")
         expect.equal(widenedTopRight.revealed, CGRect(x: 1128, y: 919, width: 600, height: 150), "top-right hover reveals inside visible under bar")
         expect.equal(overflowBottom.parked, true, "bottom overflow after clamping under bar still parks")
@@ -822,7 +822,7 @@ func layoutOffTests(_ report: TestReport) {
         expect.equal(plan.barSet, 0, "the set the bar's files come from")
         expect.equal(plan.explainer, .kept(set: 0, place: CGRect(x: 1000, y: 100, width: 700, height: 900)), "the Explainer")
         expect.equal(plan.mirror, .kept(set: 0, place: CGRect(x: 40, y: 120, width: 700, height: 400)), "the Mirror")
-        expect.equal(plan.promptCard, .kept(set: 0, place: CGPoint(x: 500, y: 600)), "the Prompt card the user placed")
+        expect.equal(plan.dialog, .kept(set: 0, place: CGPoint(x: 500, y: 600)), "the Dialog the user placed")
     }
 
     // Value: protects=issue 75: a set whose copies were not all made (no mark .kept: a copy failed, or the HUD stopped
@@ -841,7 +841,7 @@ func layoutOffTests(_ report: TestReport) {
         expect.equal(plan.barSet, 1, "the set the bar's files come from")
         expect.equal(plan.explainer, .kept(set: 1, place: CGRect(x: 1002, y: 0, width: 726, height: 1069)), "the Explainer")
         expect.equal(plan.mirror, .kept(set: 1, place: CGRect(x: 60, y: 140, width: 640, height: 380)), "the Mirror")
-        expect.equal(plan.promptCard, .kept(set: 1, place: CGPoint(x: 520, y: 620)), "the Prompt card the user placed")
+        expect.equal(plan.dialog, .kept(set: 1, place: CGPoint(x: 520, y: 620)), "the Dialog the user placed")
     }
 
     // Value: protects=issue 75: a kept frame of the bar that is Default Layout itself (the layout was applied twice) or
@@ -884,7 +884,7 @@ func layoutOffTests(_ report: TestReport) {
         let unmarked = offPlan([KeptFrames(whole: false, files: lastFiles), KeptFrames(whole: false, files: beforeFiles)])
         let onNarrow = LayoutRule.offPlan(sets: [], screen: narrow, layout: CGRect(x: 0, y: 720, width: 1024, height: 24))
         // Assert
-        expect.equal(none, LayoutOffPlan(bar: CGRect(x: 244, y: 22, width: 1240, height: 60), barSet: nil, explainer: .byDefault, mirror: .byDefault, promptCard: .byDefault),
+        expect.equal(none, LayoutOffPlan(bar: CGRect(x: 244, y: 22, width: 1240, height: 60), barSet: nil, explainer: .byDefault, mirror: .byDefault, dialog: .byDefault),
                      "with no set")
         expect.equal(unmarked, none, "with two sets without their mark")
         expect.equal(onNarrow.bar, CGRect(x: 20, y: 22, width: 984, height: 60), "the bar on a screen 1024 pt wide")
@@ -905,7 +905,7 @@ func layoutOffTests(_ report: TestReport) {
         let plan = offPlan([KeptFrames(whole: true, files: last), KeptFrames(whole: true, files: beforeFiles)])
         // Assert
         expect.equal(plan.explainer, .byDefault, "the Explainer")
-        expect.equal(plan.promptCard, .byDefault, "the Prompt card (it follows the bar)")
+        expect.equal(plan.dialog, .byDefault, "the Dialog (it follows the bar)")
         expect.equal(plan.mirror, .kept(set: 0, place: CGRect(x: 40, y: 120, width: 700, height: 400)), "the Mirror, whose file is there")
     }
 
@@ -917,7 +917,7 @@ func layoutOffTests(_ report: TestReport) {
     //   why_new=nothing turned the layout off before;
     //   seam=none, a pure function; the test of a frame on a screen is the one the Explainer and the Mirror use for their
     //   saved frames (a connected screen's frame intersects it);
-    //   no_claim=a Prompt card on no screen (the card keeps a strip of itself on screen wherever its place is)
+    //   no_claim=a Dialog on no screen (the Dialog keeps a strip of itself on screen wherever its place is)
     report.test("U295", "a kept surface frame on no connected screen, or a file that cannot be read, gives way to the next set") { expect in
         // Arrange: layout-last/ with the Explainer on a display that is gone, a broken mirror-frame and ask-position
         var last = lastFiles
@@ -930,9 +930,9 @@ func layoutOffTests(_ report: TestReport) {
         // Assert
         expect.equal(plan.explainer, .kept(set: 1, place: CGRect(x: 1002, y: 0, width: 726, height: 1069)), "the Explainer")
         expect.equal(plan.mirror, .kept(set: 1, place: CGRect(x: 60, y: 140, width: 640, height: 380)), "the Mirror")
-        expect.equal(plan.promptCard, .kept(set: 1, place: CGPoint(x: 520, y: 620)), "the Prompt card")
+        expect.equal(plan.dialog, .kept(set: 1, place: CGPoint(x: 520, y: 620)), "the Dialog")
         expect.equal([alone.explainer, alone.mirror], [.byDefault, .byDefault], "the Explainer and the Mirror with no next set")
-        expect.equal(alone.promptCard, .byDefault, "the Prompt card with no next set")
+        expect.equal(alone.dialog, .byDefault, "the Dialog with no next set")
     }
 
     // Value: protects=issue 75: a bar kept as a place alone (an install made before layouts saved its width and height
@@ -955,40 +955,40 @@ func layoutOffTests(_ report: TestReport) {
     }
 }
 
-/// U330: a Prompt card over the Explainer (`LayoutRule.askStepAside`).
-func askStepAsideTests(_ report: TestReport) {
-    // Value: protects=issue 84, the card dropped in the middle of the screen: a card the user dropped over the
-    //   Explainer stays where it was dropped; a card that follows the bar steps aside to the Explainer's free side
-    //   (its left, else its right, else under it), 8 pt from it; a card clear of the Explainer, or with the Explainer
+/// U330: a Dialog over the Explainer (`LayoutRule.dialogStepAside`).
+func dialogStepAsideTests(_ report: TestReport) {
+    // Value: protects=issue 84, the Dialog dropped in the middle of the screen: a Dialog the user dropped over the
+    //   Explainer stays where it was dropped; a Dialog that follows the bar steps aside to the Explainer's free side
+    //   (its left, else its right, else under it), 8 pt from it; a Dialog clear of the Explainer, or with the Explainer
     //   closed, stays;
-    //   fails_when=askStepAside moves a card the user placed (it jumps back to the Explainer's free side on the next
-    //   refresh), or leaves a bar-following card over the page being read;
-    //   why_new=the step-aside lived in HUD.askFrame, where no case had a card over the Explainer;
-    //   seam=frames as numbers, as HUD.askFrame hands them over;
-    //   no_claim=the click in the page that sends a placed card behind the Explainer (HUD.tuckAsk)
-    report.test("U330", "a Prompt card dropped over the Explainer stays where it was dropped, and one that follows the bar steps aside to the Explainer's free side") { expect in
-        // Arrange: a screen 1440 × 875 pt, the Explainer on its right half, and a card of 400 × 60 pt over it
+    //   fails_when=dialogStepAside moves a Dialog the user placed (it jumps back to the Explainer's free side on the next
+    //   refresh), or leaves a bar-following Dialog over the page being read;
+    //   why_new=the step-aside lived in HUD.dialogFrame, where no case had a Dialog over the Explainer;
+    //   seam=frames as numbers, as HUD.dialogFrame hands them over;
+    //   no_claim=the click in the page that sends a placed Dialog behind the Explainer (HUD.tuckDialog)
+    report.test("U330", "a Dialog dropped over the Explainer stays where it was dropped, and one that follows the bar steps aside to the Explainer's free side") { expect in
+        // Arrange: a screen 1440 × 875 pt, the Explainer on its right half, and a Dialog of 400 × 60 pt over it
         let visible = CGRect(x: 0, y: 0, width: 1440, height: 875)
         let reading = CGRect(x: 820, y: 0, width: 620, height: 875)
-        let card = CGRect(x: 900, y: 400, width: 400, height: 60)
+        let dialog = CGRect(x: 900, y: 400, width: 400, height: 60)
         let wideReading = CGRect(x: 0, y: 300, width: 1440, height: 575)
         // Act
-        let dropped = LayoutRule.askStepAside(card, reading: reading, visible: visible, userPlaced: true)
-        let following = LayoutRule.askStepAside(card, reading: reading, visible: visible, userPlaced: false)
-        let underAWidePage = LayoutRule.askStepAside(card, reading: wideReading, visible: visible, userPlaced: false)
-        let closed = LayoutRule.askStepAside(card, reading: nil, visible: visible, userPlaced: false)
-        let clear = LayoutRule.askStepAside(CGRect(x: 100, y: 400, width: 400, height: 60), reading: reading, visible: visible, userPlaced: false)
+        let dropped = LayoutRule.dialogStepAside(dialog, reading: reading, visible: visible, userPlaced: true)
+        let following = LayoutRule.dialogStepAside(dialog, reading: reading, visible: visible, userPlaced: false)
+        let underAWidePage = LayoutRule.dialogStepAside(dialog, reading: wideReading, visible: visible, userPlaced: false)
+        let closed = LayoutRule.dialogStepAside(dialog, reading: nil, visible: visible, userPlaced: false)
+        let clear = LayoutRule.dialogStepAside(CGRect(x: 100, y: 400, width: 400, height: 60), reading: reading, visible: visible, userPlaced: false)
         // The Explainer on the left half (no room on its left), and one as wide as the screen at the bottom (no room under it)
-        let rightOfIt = LayoutRule.askStepAside(CGRect(x: 100, y: 400, width: 400, height: 60), reading: CGRect(x: 0, y: 0, width: 620, height: 875),
+        let rightOfIt = LayoutRule.dialogStepAside(CGRect(x: 100, y: 400, width: 400, height: 60), reading: CGRect(x: 0, y: 0, width: 620, height: 875),
                                                visible: visible, userPlaced: false)
-        let aboveIt = LayoutRule.askStepAside(card, reading: CGRect(x: 0, y: 0, width: 1440, height: 575), visible: visible, userPlaced: false)
+        let aboveIt = LayoutRule.dialogStepAside(dialog, reading: CGRect(x: 0, y: 0, width: 1440, height: 575), visible: visible, userPlaced: false)
         // Assert
-        expect.equal(dropped, CGRect(x: 900, y: 400, width: 400, height: 60), "a card the user dropped over the Explainer")
-        expect.equal(following, CGRect(x: 412, y: 400, width: 400, height: 60), "a card following the bar: left of the Explainer, 820 - 400 - 8")
-        expect.equal(underAWidePage, CGRect(x: 900, y: 232, width: 400, height: 60), "a card over an Explainer as wide as the screen: under it, 300 - 60 - 8")
-        expect.equal(closed, CGRect(x: 900, y: 400, width: 400, height: 60), "a card following the bar with the Explainer closed")
-        expect.equal(clear, CGRect(x: 100, y: 400, width: 400, height: 60), "a card following the bar clear of the Explainer")
-        expect.equal(rightOfIt, CGRect(x: 628, y: 400, width: 400, height: 60), "a card over an Explainer on the left half: right of it, 620 + 8")
-        expect.equal(aboveIt, CGRect(x: 900, y: 583, width: 400, height: 60), "a card over an Explainer as wide as the screen at the bottom: above it, 575 + 8")
+        expect.equal(dropped, CGRect(x: 900, y: 400, width: 400, height: 60), "a Dialog the user dropped over the Explainer")
+        expect.equal(following, CGRect(x: 412, y: 400, width: 400, height: 60), "a Dialog following the bar: left of the Explainer, 820 - 400 - 8")
+        expect.equal(underAWidePage, CGRect(x: 900, y: 232, width: 400, height: 60), "a Dialog over an Explainer as wide as the screen: under it, 300 - 60 - 8")
+        expect.equal(closed, CGRect(x: 900, y: 400, width: 400, height: 60), "a Dialog following the bar with the Explainer closed")
+        expect.equal(clear, CGRect(x: 100, y: 400, width: 400, height: 60), "a Dialog following the bar clear of the Explainer")
+        expect.equal(rightOfIt, CGRect(x: 628, y: 400, width: 400, height: 60), "a Dialog over an Explainer on the left half: right of it, 620 + 8")
+        expect.equal(aboveIt, CGRect(x: 900, y: 583, width: 400, height: 60), "a Dialog over an Explainer as wide as the screen at the bottom: above it, 575 + 8")
     }
 }

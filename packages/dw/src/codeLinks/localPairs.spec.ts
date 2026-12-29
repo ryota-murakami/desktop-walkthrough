@@ -215,7 +215,7 @@ test('a page keeps the --local table of its newest build: not a later read of an
   // Act
   const afterALaterBuild = await afterTheEarlierRead(later)
   const afterARebuild = await afterTheEarlierRead(later, ['explain', '--rebuild'])
-  scratch.write('settings.json', '{"explain.codePreview": 0}\n')
+  scratch.write('settings.json', '{"explain.codePreview": 0, "note.on": 1}\n')
   await dw('explain', page, '--page', '1')
   // Assert
   expect(afterALaterBuild).toEqual([row('two'), row('two')])
@@ -303,7 +303,7 @@ test("a Note's --local pair is in its own table before the Note is on screen, an
 test('dw note reads no code or dependency when explain.codePreview is off', async () => {
   // Arrange
   showsNotes(scratch, scratch.hud())
-  scratch.write('settings.json', '{"explain.codePreview": 0}\n')
+  scratch.write('settings.json', '{"explain.codePreview": 0, "note.on": 1}\n')
   // Act
   const { status } = await dw('note', scratch.text(linkPage(link())), '--local', link(), 'vendor/one/a.ts')
   // Assert

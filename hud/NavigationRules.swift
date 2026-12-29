@@ -28,7 +28,7 @@ enum NavigationAnswer {
 
 /// Each case owns one table of the HUD manual.
 enum NavigationSurface: String, CaseIterable {
-    case bar = "Status bar", explainer = "Explainer", note = "Note", card = "Prompt card"
+    case bar = "Status bar", explainer = "Explainer", note = "Note", dialog = "Dialog"
     case mirror = "Mirror", preview = "Code preview", keys = "Key display", annotation = "Annotation", question = "Question field", microphone = "Microphone", menu = "Menu bar item"
 }
 
@@ -57,7 +57,7 @@ enum NavigationRule {
     /// The same when there is no kept code to compare the file with, and its folder is at another commit.
     static let versionUnconfirmed = "手元のファイルが、リンクのコミットと同じ内容か確認できません"
     static let moreNote = "↓ 続きがあります"
-    static let openNote = "メモを開く"
+    static let openNote = "説明バナーを開く"
     /// The Explainer's close button: the next move on its last and only page, which have no next page.
     static let closeExplainer = "解説を閉じる"
     /// The same button while a stacked page lies over another: it closes that one.
@@ -69,7 +69,7 @@ enum NavigationRule {
     static let stopping = "停止を送信中です。もう一度押すと再送します"
     static let stopped = "停止しました。ミラーの入力欄からメッセージを送ると再開します"
 
-    /// Keep the recovery instruction intact when a card has a long answer.
+    /// Keep the recovery instruction intact when a Dialog has a long answer.
     static func short(_ label: String) -> String { String(label.prefix(12)) + (label.count > 12 ? "…" : "") }
     static func notSent(_ label: String) -> String { "「\(short(label))」を送れませんでした。もう一度押してください" }
     /// An answer already saved by the HUD retries on each refresh without another press.
@@ -138,7 +138,7 @@ enum NavigationRule {
                 .init("retrying", .words(retrying("<label>")), .none("The HUD retries the saved answer")),
                 .init("restored", .words(failed("<label>", restored: true)), message),
                 .init("keptDraft", .words(failed("<label>", restored: false)), mirror),
-                .init("cardFailed", .words(failed("<label>", restored: nil)), mirror),
+                .init("dialogFailed", .words(failed("<label>", restored: nil)), mirror),
                 .init("layoutApplied", .words(LayoutNotice.applied.line), .control("slider.horizontal.3", "設定")),
                 .init("layoutTurnedOff", .words(LayoutNotice.turnedOff.line), .control("slider.horizontal.3", "設定")),
                 .init("layoutRestoreFailed", .words(LayoutNotice.restoreFailed(file: "<file>", more: 0).line), .control("slider.horizontal.3", "設定")),
@@ -196,7 +196,7 @@ enum NavigationRule {
                 .init("editorFileUnconfirmed", .words(versionUnconfirmed), .words("Code preview")),
                 .init("codeLinkUnverified", .words("<lines> 未確認"), .words("理解した")),
             ]
-        case .card:
+        case .dialog:
             return [
                 .init("question", .words("<question>"), .words("<ok>／<no>")),
                 .init("userStep", .words("<step>"), .words("<ok>")),
@@ -244,7 +244,7 @@ enum NavigationRule {
         case .keys:
             return [.init("showing", .words("<keys>"), .none("The Key display fades after 2.5 s"))]
         case .annotation:
-            // It takes no click: what to do next stands on the bar or on a card
+            // It takes no click: what to do next stands on the bar or on a Dialog
             return [
                 .init("writing", .words("<words beside the target>"), .none("The words come at 73 characters a second")),
                 .init("written", .words("<words beside the target>"), .none("The next one follows after its reading time; a click in the target's app takes a read one away")),

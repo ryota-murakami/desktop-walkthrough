@@ -49,8 +49,8 @@ async function walkthroughOf(owner: string): Promise<Scratch> {
 //   fails_when=the refusal comes after the look at the demonstration or after the mark in the timing log, a read is refused,
 //   or the refusal covers dw go: the user could start no walkthrough while the owner's Claude Code runs
 //   no_claim=a dw go of another session after the dispatcher's look
-test("a session that does not own the walkthrough changes nothing of it: its demonstration, its card, the bar's line, its timing log and the walkthrough stay; reads are taken, and dw go and dw resume reach their own checks", async () => {
-  // Arrange: a demonstration that is on, and a card
+test("a session that does not own the walkthrough changes nothing of it: its demonstration, its Dialog, the bar's line, its timing log and the walkthrough stay; reads are taken, and dw go and dw resume reach their own checks", async () => {
+  // Arrange: a demonstration that is on, and a Dialog
   const scratch = await walkthroughOf(OTHER)
   demonstrateOnHud(scratch)
   const card = '{"id": "1-2", "text": "続けますか", "ok": "続ける", "no": "キャンセル"}\n'
@@ -78,7 +78,7 @@ test("a session that does not own the walkthrough changes nothing of it: its dem
     ['say', '在庫を戻します'],
     ['end'],
   ]
-  const step = ['wait-user', '--read', '読んでください', '--until-answered', '--then', 'note', '次']
+  const step = ['wait-user', '--next', '--until-answered', '--then', 'note', '次']
   // Act
   const said: Outcome[] = []
   for (const args of refused) said.push(await scratch.dw(...args))
@@ -117,8 +117,8 @@ note --clear n-1
 ask 続けますか
 ask --wait
 wait-user 確認してください
-wait-user --read 読んでください --until-answered --then note 次
-wait-user --read 読んでください --button --then
+wait-user --next 読んでください --until-answered --then note 次
+wait-user --next 読んでください --button --then
 gate
 act 実演します
 act --end
@@ -212,7 +212,7 @@ test('a session that does not own the walkthrough may run only the commands that
   expect(fromAnother).toEqual(READS)
   expect(ofNobody).toEqual(READS)
   expect(CALLS.filter((words) => !fromTerminal.includes(words))).toEqual([
-    'wait-user --read 読んでください --until-answered --then note 次',
+    'wait-user --next 読んでください --until-answered --then note 次',
   ])
   expect(output).toBe(
     `dw say: ${OUTSIDE_WORDS}: this command is not taken.\nFix: leave the HUD to whoever started the walkthrough, and answer in this chat.\n`,
@@ -320,7 +320,7 @@ test("another session ends a walkthrough whose owner's Claude Code has quit or i
     const cleared = await leftBySession(ownerPid)
     // Act
     const say = await scratch.dw('say', '次へ進みます')
-    const step = await scratch.dw('wait-user', '--read', '読んでください', '--then', 'note', '次')
+    const step = await scratch.dw('wait-user', '--next', '--then', 'note', '次')
     const card = scratch.read('ask.json')
     const clearsNotes = await scratch.dw('note', '--clear')
     const note = scratch.read('explain/note.json')
@@ -457,7 +457,7 @@ test('every call of the owning session writes the pid of its restarted Claude Co
   const scratch = await walkthroughOf(SESSION)
   const old = deadPid()
   const calls = [
-    ['wait-user', '--read', '読んでください'],
+    ['wait-user', '--next'],
     ['ask', '--wait'],
     ['act', '--end'],
     ['gate'],
@@ -487,12 +487,12 @@ test("a wait of the owning session writes the pid of its restarted Claude Code o
   const old = deadPid()
   scratch.write('owner.pid', old)
   const release = scratch.hold('bridge/bridge.lock')
-  const { card, done } = await asking(scratch, ['wait-user', '--read', '読んでください'])
+  const { dialog, done } = await asking(scratch, ['wait-user', '--next'])
   const whileHeld = scratch.read('owner.pid')
   // Act
   release()
   await eventually(() => scratch.read('owner.pid') === String(process.pid))
-  press(scratch, card)
+  press(scratch, dialog)
   const { status } = await done
   // Assert
   expect([whileHeld, status]).toEqual([old, 0])
@@ -509,14 +509,14 @@ test('a wait that outlives its own Claude Code, and a call after it, leave the p
   const mine = runningClaude()
   scratch.env['CLAUDE_PID'] = mine.pid
   scratch.write('owner.pid', mine.pid)
-  const { card, done } = await asking(scratch, ['wait-user', '--read', '読んでください'])
+  const { dialog, done } = await asking(scratch, ['wait-user', '--next'])
   // Act: this wait's Claude Code ends, and the restarted one's first call writes its pid. The wait looks once a second
   await mine.end()
   const restarted = String(process.pid)
   scratch.write('owner.pid', restarted)
   await new Promise((resolve) => setTimeout(resolve, 2300))
   const afterLooks = scratch.read('owner.pid')
-  press(scratch, card)
+  press(scratch, dialog)
   const { status } = await done
   const later = await scratch.dw('say', '次の行です')
   // Assert

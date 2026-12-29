@@ -126,6 +126,8 @@ export async function showNote(scratch: string, markdown: string, cwd?: string):
     const folder = path.join(scratch, 'explain', name)
     if (existsSync(folder)) cpSync(folder, path.join(explain, name), { recursive: true })
   }
+  // The banner is off as installed
+  writeFileSync(path.join(state, 'settings.json'), '{"note.on": 1}\n')
   const shown = dw(state, ['note', markdown], cwd)
   const call = { over: false }
   void shown.finally(() => (call.over = true))

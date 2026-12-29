@@ -60,8 +60,8 @@ final class SpokenQuestionPanel {
 struct SpokenBeginning {
     /// Where the pointer was.
     let point: CGPoint
-    /// The reading card that was open.
-    let card: String?
+    /// The Next dialog that was open.
+    let dialog: String?
     /// The app in front, its window, and what was read of that app since.
     let app: String
     var stamp: WindowStamp?
@@ -95,7 +95,7 @@ extension HUD {
     ///
     /// @param utterance - The first one of the question. The words of the question before may still be on their way.
     func beginSpoken(_ utterance: Int) {
-        listening.begun[utterance] = SpokenBeginning(point: annotations.world.mouse(), card: askIsReadingCard && !askID.isEmpty ? askID : nil,
+        listening.begun[utterance] = SpokenBeginning(point: annotations.world.mouse(), dialog: dialog.isNext && !dialog.id.isEmpty ? dialog.id : nil,
                                                      app: questionApp?.localizedName ?? "none")
         // Noises begin questions too, and are never asked
         listening.begun[utterance - 100] = nil
@@ -141,12 +141,12 @@ extension HUD {
         listening.begun = listening.begun.filter { $0.key >= first }
         listening.draft = SpokenDraft(turn: turn, id: id, question: text, point: begun?.point ?? annotations.world.mouse())
         showSpoken()
-        // 次 presses the card beside which it was said, or none
-        let card = begun?.card.flatMap { $0 == askID ? $0 : nil }
+        // 次 presses the Dialog beside which it was said, or none
+        let asked = begun?.dialog.flatMap { $0 == dialog.id ? $0 : nil }
         // Words that came late are about the window from then, and never about the one in front now
         sideLine(id: id, question: text, at: date, beside: listening.voice.isLate(turn) ? begun : nil) { [weak self] line in
             guard let self else { return }
-            let spoken = line.merging(["isSpoken": true]) { $1 }.merging(card.map { ["card": $0] } ?? [:]) { $1 }
+            let spoken = line.merging(["isSpoken": true]) { $1 }.merging(asked.map { ["card": $0] } ?? [:]) { $1 }
             if self.listening.draft?.id == id {
                 self.listening.draft?.line = spoken
             } else if let at = self.listening.letGo.firstIndex(where: { $0.id == id }) {
@@ -203,7 +203,7 @@ extension HUD {
                 case .none: endSpoken(verdict.id)
                 case .next:
                     endSpoken(verdict.id)
-                    pressByVoice(card: verdict.card ?? "")
+                    pressByVoice(dialog: verdict.dialog ?? "")
                 }
             }
         }
@@ -271,12 +271,12 @@ extension HUD {
         showSpoken()
     }
 
-    /// `次` was spoken beside a reading card. The one button a voice can press: 続ける and 完了しました need a hand.
+    /// `次` was spoken beside a Next dialog. The one button a voice can press: 続ける and 完了しました need a hand.
     ///
-    /// @param card - The card that was open as the word was spoken.
-    func pressByVoice(card: String) {
-        guard !card.isEmpty, askID == card, askIsReadingCard, askOK.attributedTitle.string == "次へ", askWaiterAlive(for: card),
-              !isStopOn(), !askIgnoresPress() else { return showVoiceNotice(VoiceRule.notPressed) }
-        answerAsk("ok", byVoice: true)
+    /// @param asked - The id of the Dialog that was open as the word was spoken.
+    func pressByVoice(dialog asked: String) {
+        guard !asked.isEmpty, dialog.id == asked, dialog.isNext, dialog.okButton.attributedTitle.string == "次へ", dialogWaiterAlive(for: asked),
+              !isStopOn(), !dialogIgnoresPress() else { return showVoiceNotice(VoiceRule.notPressed) }
+        answerDialog("ok", byVoice: true)
     }
 }

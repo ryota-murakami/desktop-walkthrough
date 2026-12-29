@@ -58,7 +58,7 @@ async function measured(log: Log): Promise<string> {
 
 /**
  * The command at 0; a tool call of 1 s; dw start from 15 s, the bar drawn at 17 s; the first page on screen at 32 s, its dw
- * explain back 0.9 s later; a reading card pressed at 394 s with the next Note chained behind the wait, on screen 1.1 s
+ * explain back 0.9 s later; a Next dialog pressed at 394 s with the next Note chained behind the wait, on screen 1.1 s
  * later; a question from the Mirror at 500 s, answered from 500.5 s.
  */
 const WALKTHROUGH: Log = {
@@ -113,7 +113,7 @@ test("dw timing measures each stretch to the HUD's own moment and splits it into
   expect(table.output).toBe(
     '  n    median 95 of 100     worst  commands   outside    dw+HUD    WebKit answering  limit      from → to\n' +
       '  1    17.0 s    17.0 s    17.0 s     3.0 s    14.0 s     0.0 s     0.0 s     0.0 s    5 s  ✗   /desktop-walkthrough → the HUD on screen\n' +
-      '  1    32.0 s    32.0 s    32.0 s     5.5 s    26.5 s     0.0 s     0.0 s     0.0 s   20 s  ✗   /desktop-walkthrough → the first page or Note\n' +
+      '  1    32.0 s    32.0 s    32.0 s     5.5 s    26.5 s     0.0 s     0.0 s     0.0 s   20 s  ✗   /desktop-walkthrough → the first explanation\n' +
       '  1     1.1 s     1.1 s     1.1 s     1.1 s     0.0 s     0.0 s     0.0 s     0.0 s    3 s  ok  次へ → the next Note or page, prepared\n' +
       '  0         -         -         -         -         -         -         -         -   10 s      次へ → the next Note or page, not prepared\n' +
       '  1     0.5 s     0.5 s     0.5 s     0.0 s     0.5 s     0.0 s     0.0 s     0.0 s    5 s  ok  a Mirror question → the first line of the answer\n' +
@@ -197,7 +197,7 @@ test("dw timing takes the user's time over a question in the chat out of the wai
     'hud\t2000\t1000\t1000\t0\t0\t1000\t1000\t0\nfirst-page\t7000\t3000\t4000\t0\t0\t3000\t4000\t9000\n',
   )
   expect(table.output).toContain(
-    '  1     7.0 s     7.0 s     7.0 s     3.0 s     4.0 s     0.0 s     0.0 s     9.0 s   20 s  ok  /desktop-walkthrough → the first page or Note\n',
+    '  1     7.0 s     7.0 s     7.0 s     3.0 s     4.0 s     0.0 s     0.0 s     9.0 s   20 s  ok  /desktop-walkthrough → the first explanation\n',
   )
   expect(onlyAsked).toContain('first-page\t16000\t12000\t4000\t0\t0\t12000\t4000\t0\n')
   expect(onlyAnswered).toContain('first-page\t16000\t12000\t4000\t0\t0\t12000\t4000\t0\n')
@@ -581,5 +581,33 @@ test('a page that came up with a problem ends the wait after 次へ when it was 
       model: 500,
       answering: 0,
     },
+  ])
+})
+
+// Value: protects=issue 354: the first words written on the screen end the wait for the first explanation, for the next one
+//   after 次へ and for an answer
+//   fails_when=a walkthrough that explains by Annotations alone has no such row, or a later Annotation counts again
+//   seam=a log written by hand; no_claim=when the HUD draws them
+test('an Annotation ends the wait for the first explanation, for the next one and for an answer', async () => {
+  // Arrange
+  const log: Log = {
+    'turn-d1ad5422-1797340000000-1.tsv': lines([0, 'prompt', 'skill']),
+    'dw.tsv': lines(
+      [1_000, 'dw.start'],
+      [9_000, 'dw.annotate'],
+      [12_000, 'dw.annotate'],
+      [21_500, 'dw.annotate'],
+      [32_000, 'dw.annotate'],
+    ),
+    'hud.tsv': lines([2_000, 'hud.shown'], [20_000, 'card.press', 'ok read'], [30_000, 'mirror.sent']),
+  }
+  // Act
+  const rows = (await measured(log)).trimEnd().split('\n')
+  // Assert
+  expect(rows.map((row) => row.split('\t').slice(0, 2))).toEqual([
+    ['hud', '2000'],
+    ['first-page', '9000'],
+    ['next-prepared', '1500'],
+    ['question', '2000'],
   ])
 })

@@ -92,8 +92,9 @@ async function setTheStage(stage: Stage): Promise<void> {
   } catch {
     await refuse(`${out} could not be made`)
   }
-  // The Mirror is open when the session starts, so the question has an Input box to land in
-  if (options.mode === 'session') stage.writeSettings({ 'mirror.visible': 1 })
+  // The bench times banners, which are off as installed. The Mirror is open when a session starts, so the question has an
+  // Input box to land in
+  stage.writeSettings({ 'note.on': 1, ...(options.mode === 'session' && { 'mirror.visible': 1 }) })
   const machine = path.join(process.env['HOME'] || homedir(), '.local/state/desktop-walkthrough')
   copyHudPrograms(machine, stage.state)
   copyLibraries(machine, stage.state)
