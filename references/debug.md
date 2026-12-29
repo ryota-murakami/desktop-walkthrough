@@ -1,15 +1,15 @@
 # dw debug: pause the IDE's debugger and explain each Pause
 
-`dw debug` drives PhpStorm's own debugger and shows each Pause in the IDE, the browser and a Note; with pages, `show` adds an Explainer page and closes the panel if it shows that Pause. `dw doctor` says whether the IDE's debugger answers.
+`dw debug` drives PhpStorm's own debugger and shows each Pause in the IDE, in the browser and on what the user has ON: a Note, and with pages an Explainer page, which goes behind the Explainer button beside a Note and comes to the front without one. `dw doctor` says whether the IDE's debugger answers.
 
 Opening and placing the Debug browser, bringing the IDE forward and ending a session that closes a Debug browser are demonstrations: `dw act "<what to show>"` first, with the screen it needs (`--full <ide w-ID>` before `attach`, `--as-is "閉じるだけ"` before an end that closes the browser), `dw act --end` after the last GUI action.
 
-For a prepared Pause, `dw pause <session> --at <file>:<line> --title "<title>" --meaning <file>` resumes that session, waits for any watched session to pause (`--first` only waits) and shows it as `dw debug show` does (`--no-page`: a Note alone), leaving focus alone. If two watched projects hold the file, give `--at` its full path. Exit 4: another line (nothing shown) or a cut Note (it stays). Exit 3: still running after 60 s; check the request, then wait again with `--first`.
+For a prepared Pause, `dw pause <session> --at <file>:<line> --title "<title>" --meaning <file>` resumes that session, waits for any watched session to pause (`--first` only waits) and shows it as `dw debug show` does (`--no-page`: no page), leaving focus alone. Exit 78: with neither surface ON it printed the Pause for you to write (The rhythm of one Pause, 4). If two watched projects hold the file, give `--at` its full path. Exit 4: another line (nothing shown) or a cut Note (it stays). Exit 3: still running after 60 s; check the request, then wait again with `--first`.
 
 Once a page renders, a prepared Pause is one background wait:
 
 ```sh
-$DW wait-user --read "Read the introduction" --until-answered --then pause cart --at src/store.ts:42 --title "Save" --meaning save.md
+$DW wait-user --next --until-answered --then pause cart --at src/store.ts:42 --title "Save" --meaning save.md
 ```
 
 ## The rhythm of one Pause
@@ -17,12 +17,13 @@ $DW wait-user --read "Read the introduction" --until-answered --then pause cart 
 1. `dw say` what you are about to do in the browser. Show it in a demonstration.
 2. `dw debug wait` (60 s unless `--timeout`, 90 s at most). Exit 75 with a `running <names>` line: say so and wait again; without it, the user is typing or sent a message: do what its line says (`dw gate` waits for them), read any message, then wait again. Exit 130: stop pressed.
 3. `dw act "<what paused>" --as-is "dw debug layout の並びのまま"`, then `dw front <the IDE window of the paused session>`; end it once the IDE is in front. Any other screen in `dw act` takes the free strip that `dw debug layout` keeps for the Note.
-4. Show the Pause as the user chose at the start.
-   - **「Prompt card で補足しながら実演」**, **「画面に書きながら案内」** (no pages) — `dw debug show <name> --title "<what runs here>" --meaning <file.md> --no-page` keeps the Note and skips the Explainer page.
-   - **「ページあり」** — `dw debug show <name> --title "<what runs here>" --meaning <file.md>` adds the page.
+4. Show the Pause with `dw debug show <name> --title "<what runs here>" --meaning <file.md>`. It uses what the user has ON.
+   - Without pages add `--no-page`. With 説明バナー ON the Note beside the line says it all.
+   - With pages and 説明バナー OFF the page comes to the front.
+   - With neither it ends with 78 and prints `paused: <file>:<line>`, the meaning and the values: write them beside the line with `dw annotate`, and go on.
 
    In a few sentences: what the line does, why it runs now, what changes on screen next. Each Pause is a step of the Note's Stepper: leave the count out of the title. `--no-step` shows a Pause outside the run; showing a Pause again rewrites its step.
-5. `dw say` where to look, then `dw wait-user --read --step`. After `--no-step`: `dw wait-user --read "<what to read>"`.
+5. `dw say` where to look. After a page `dw wait-user --next`; beside a Note `dw wait-user --next --step`. After `dw annotate` go on: it came back when the words were read.
 6. `dw debug resume <name>`, then step 2. The Note of that Pause goes with it (`--keep-note` leaves it).
 
 `dw debug status` lists the sessions; `dw debug wait <name>` waits for one. `dw debug end` and `dw end` end every session, so no program stays paused, and remove dw's breakpoints, its state in `~/.local/state/desktop-walkthrough/debug/` and `.idea/runConfigurations/dw_debug_page.xml` if unchanged. The Debug browser's profile and login stay. `dw end` names a session that cannot end and exits 1.
