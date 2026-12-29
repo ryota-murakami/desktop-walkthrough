@@ -658,6 +658,8 @@ extension ActingCheck {
             expect.equal(hud.answers.unread, [0], "reopening the read Answer leaves the other unread")
         }
 
+        answerButtonsOnTheBar()
+
         // Value: protects=an Answer with more Prompts than the Transcript retains
         //   fails_when=the first local Prompt ages out and the reply or its actions disappear
         //   seam=one grouped Bridge snapshot; no_claim=the terminal's own scrollback
