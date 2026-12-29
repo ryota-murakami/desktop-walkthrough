@@ -23,6 +23,36 @@ final class BarResizeHandle: HoverCursorView {
     }
 }
 
+/// A button of the Status bar about the user's questions: how many wait for an Answer, or how many Answers are unread.
+///
+/// Why it exists: a borderless `NSButton` is as wide as its words, and on a coloured plate they touched its ends.
+/// The two of them are {@link HUD.answerPreparingButton} and {@link HUD.answerArrivedButton}.
+final class AnswerButton: NSButton {
+    /// Room on each side of the words. With more, both buttons, ⌄, the hand and the microphone do not fit beside the notch
+    /// of Default Layout, not even with the short words ({@link AnswerWordsRule}).
+    private static let sideRoom: CGFloat = 8
+    private static let words = NSFont.systemFont(ofSize: 13, weight: .semibold)
+
+    /// How wide the button is with these words. Asked before they are on it ({@link HUD.updateAnswerButtons}).
+    static func width(of text: String) -> CGFloat {
+        ceil(NSAttributedString(string: text, attributes: [.font: words]).size().width) + 2 * sideRoom
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        font = Self.words
+        wantsLayer = true
+        layer?.cornerRadius = 10
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: Self.width(of: title), height: super.intrinsicContentSize.height)
+    }
+}
+
 /// The status line of the bar: text that fills the bar's height line by line and leaves a hole empty.
 ///
 /// Why it exists: on a MacBook the bar can be dragged up beside the display notch, and text drawn
@@ -381,7 +411,7 @@ extension HUD {
         wholeLineButton.target = self
         wholeLineButton.action = #selector(toggleWholeLine)
         wholeLineButton.isHidden = true
-        wholeLineButton.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        wholeLineButton.widthAnchor.constraint(equalToConstant: Self.wholeLineButtonWidth).isActive = true
         wholeLineButton.heightAnchor.constraint(equalToConstant: 22).isActive = true
         answerButtons.addArrangedSubview(wholeLineButton)
         wholeLine.level = .statusBar
@@ -399,10 +429,6 @@ extension HUD {
             button.target = self
             button.action = #selector(showAnswer(_:))
             button.isHidden = true
-            button.isBordered = false
-            button.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-            button.wantsLayer = true
-            button.layer?.cornerRadius = 10
             button.layer?.backgroundColor = (button === answerArrivedButton ? NSColor.systemGreen.withAlphaComponent(0.35) : NSColor.white.withAlphaComponent(0.12)).cgColor
             button.heightAnchor.constraint(equalToConstant: 22).isActive = true
             answerButtons.addArrangedSubview(button)
@@ -442,6 +468,9 @@ extension HUD {
         voiceButtonWidth = voiceSlot
         voiceButtonGap = voiceGap
         askButtonGap = askGap
+        // Nor do the buttons about the user's questions, and ⌄, while none of them shows (updateAnswersGap)
+        let answersGap = answerButtons.trailingAnchor.constraint(equalTo: askButton.leadingAnchor)
+        self.answersGap = answersGap
         // The leading symbol takes room only while a line has one
         let iconSlot = sentenceIcon.widthAnchor.constraint(equalToConstant: 0)
         let iconGap = sentenceLabel.leadingAnchor.constraint(equalTo: sentenceIcon.trailingAnchor, constant: 0)
@@ -459,7 +488,7 @@ extension HUD {
             iconSlot,
             iconGap,
             sentenceLabel.trailingAnchor.constraint(equalTo: answerButtons.leadingAnchor, constant: -12),
-            answerButtons.trailingAnchor.constraint(equalTo: askButton.leadingAnchor),
+            answersGap,
             answerButtons.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             askSlot,
             askGap,
@@ -919,13 +948,25 @@ extension HUD {
         }
     }
 
+    /// Width of ⌄, the button of the Whole line.
+    static let wholeLineButtonWidth: CGFloat = 26
+
+    /// Set {@link HUD.answerButtons} off from the button on their right while one of them shows, as far as they stand from
+    /// each other. With all of them hidden the status line keeps that room. Called where one of them shows or hides:
+    /// {@link HUD.updateAnswerButtons} and {@link HUD.updateWholeLine}.
+    func updateAnswersGap() {
+        let isEmpty = answerButtons.arrangedSubviews.allSatisfy(\.isHidden)
+        answersGap?.constant = isEmpty ? 0 : -answerButtons.spacing
+    }
+
     /// Keep clicks on the text going through to the app. Only the button can open this panel.
     func updateWholeLine(mouse: NSPoint? = nil, now: Date = Date()) {
-        // A lone button has no stack spacing. Check the sentence with all of that room available.
-        let gap = answerPreparingButton.isHidden && answerArrivedButton.isHidden ? 0 : answerButtons.spacing
-        sentenceLabel.wholeLineButtonSpace = wholeLineButton.isHidden ? 0 : wholeLineButton.frame.width + gap
+        // The room the sentence gets when ⌄ goes: its width and one gap, to the button beside it or, for the last one, to the
+        // hand or the Explainer's button. With less, ⌄ would stay for a sentence that fits without it
+        sentenceLabel.wholeLineButtonSpace = wholeLineButton.isHidden ? 0 : Self.wholeLineButtonWidth + answerButtons.spacing
         if sentenceLabel.needsWholeLine == wholeLineButton.isHidden {
             wholeLineButton.isHidden = !sentenceLabel.needsWholeLine
+            updateAnswersGap()
             box.layoutSubtreeIfNeeded()
         }
         if wholeLine.isVisible && sentenceLabel.stringValue != wholeLineLabel.stringValue { wholePinned = false; wholeHover = nil }

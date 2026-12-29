@@ -603,12 +603,23 @@ extension HUD {
 
     /// Two small controls keep unread Answers reachable after a new Status bar sentence.
     func updateAnswerButtons() {
-        let wide = panel.frame.width > 980
-        for (button, title, count) in [
-            (answerPreparingButton, "質問の回答を準備中", answers.preparing.count),
-            (answerArrivedButton, "回答が届きました", answers.unread.count),
-        ] {
-            let text = (wide ? title : (button === answerArrivedButton ? "回答" : "準備中")) + (count > 1 ? " \(count)" : "")
+        let buttons = [
+            (button: answerPreparingButton, title: "質問の回答を準備中", short: "準備中", count: answers.preparing.count),
+            (button: answerArrivedButton, title: "回答が届きました", short: "回答", count: answers.unread.count),
+        ]
+        /// The words with their number, which one alone does not need.
+        func words(_ text: String, _ count: Int) -> String { text + (count > 1 ? " \(count)" : "") }
+        let long = buttons.filter { $0.count > 0 }.map { AnswerButton.width(of: words($0.title, $0.count)) + answerButtons.spacing }
+        var wide = true
+        if !long.isEmpty {
+            // The hand may have come or gone in this refresh
+            box.layoutSubtreeIfNeeded()
+            let beside = screenRect(of: askButton.isHidden ? explainerButton : askButton)
+            wide = AnswerWordsRule.areLong(bar: panel.frame, trailing: Double(beside.minX - answerButtons.spacing),
+                                           width: Double(long.reduce(Self.wholeLineButtonWidth, +)), notches: sentenceNotches())
+        }
+        for (button, title, short, count) in buttons {
+            let text = words(wide ? title : short, count)
             if button.title != text {
                 button.title = text
                 button.helpText = title + "・ミラーの回答欄"
@@ -616,5 +627,6 @@ extension HUD {
             }
             if button.isHidden != (count == 0) { button.isHidden = count == 0 }
         }
+        updateAnswersGap()
     }
 }

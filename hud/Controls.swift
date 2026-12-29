@@ -556,6 +556,8 @@ func sectionHeading(_ title: String) -> NSTextField {
 /// Why it exists: every setting is shown the same way, whatever its kind; the settings card only
 /// places the list. Created by {@link SettingsList}.
 final class SettingRow: NSView {
+    /// Height of a row whose title takes one line.
+    static let minimumHeight: CGFloat = 30
     let setting: Setting
     private let store: SettingsStore
     private var toggle: HUDSwitch?
@@ -635,7 +637,7 @@ final class SettingRow: NSView {
                 control.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
                 body = column
             } else {
-                // Room for a title of eight characters beside a scroll bar that always shows
+                // Room for a title of eight characters
                 control.widthAnchor.constraint(equalToConstant: 116).isActive = true
                 line.addArrangedSubview(control)
                 line.addArrangedSubview(value)
@@ -704,6 +706,8 @@ final class SettingRow: NSView {
             body.trailingAnchor.constraint(equalTo: trailingAnchor),
             body.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            // As high as the highest control (a pull-down button), whatever the row holds: the rows keep one distance
+            heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minimumHeight),
         ])
         sync()
     }
@@ -711,8 +715,7 @@ final class SettingRow: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     /// Give a title too long for the room beside its switch a second line: cut off, it did not say what the switch does.
-    /// Decided from the width the row got, which a scroll bar that always shows makes narrower; a title that fits keeps the
-    /// height of one line.
+    /// Decided from the width the row got; a title that fits keeps the height of one line.
     override func layout() {
         super.layout()
         // The row's own width: the views inside it have theirs from the layout before
@@ -788,6 +791,9 @@ final class SettingRow: NSView {
 /// Why it exists: the settings UI is this list in a container; a different container (a panel with
 /// panes, say) can reuse it. It keeps its rows in step with the store on its own.
 final class SettingsList: NSStackView {
+    /// Between two rows of a group; over the heading of the next group; between a heading and its first row. A heading stands
+    /// much nearer to its own group than to the one above, so that the groups can be told apart while the list scrolls.
+    private static let rowGap: CGFloat = 2, groupGap: CGFloat = 22, headingGap: CGFloat = 6
     private var rows: [SettingRow] = []
     private var observer: NSObjectProtocol?
 
@@ -801,16 +807,16 @@ final class SettingsList: NSStackView {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = 2
+        spacing = Self.rowGap
         translatesAutoresizingMaskIntoConstraints = false
         for section in sections {
             let items = SettingsStore.registry.filter { $0.section == section.id && include($0) }
             guard !items.isEmpty else { continue }
             if showHeadings {
                 let heading = sectionHeading(section.title)
-                if let last = arrangedSubviews.last { setCustomSpacing(12, after: last) }
+                if let last = arrangedSubviews.last { setCustomSpacing(Self.groupGap, after: last) }
                 addArrangedSubview(heading)
-                setCustomSpacing(4, after: heading)
+                setCustomSpacing(Self.headingGap, after: heading)
             }
             for item in items {
                 let row = SettingRow(item, store: store, compact: compact)
@@ -956,9 +962,13 @@ final class FlippedView: NSView {
 
 /// Wrap a settings list (or any tall view) so it scrolls when its container is shorter than it.
 ///
-/// - Parameter inset: Padding around the content inside the scroll view.
+/// - Parameters:
+///   - inset: Padding around the content inside the scroll view.
+///   - sideMargin: Room kept free on the left and the right instead of `inset`, for the scroll bar to lie in. The content is
+///     then as wide beside every kind of scroll bar: one that floats over the list and one with a place of its own (17 pt)
+///     take the same room. Nil: the content gets narrower beside the second kind.
 /// - Returns: A transparent scroll view; pin it wherever the list should appear.
-func makeScrollable(_ content: NSView, inset: CGFloat) -> NSScrollView {
+func makeScrollable(_ content: NSView, inset: CGFloat, sideMargin: CGFloat? = nil) -> NSScrollView {
     let scroll = NSScrollView()
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
@@ -973,8 +983,10 @@ func makeScrollable(_ content: NSView, inset: CGFloat) -> NSScrollView {
         document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
         document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
         document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-        content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: inset),
-        content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -inset),
+        content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: sideMargin ?? inset),
+        // Measured from the scroll view itself: a scroll bar with a place of its own takes that from the document's width
+        sideMargin.map { content.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -2 * $0) }
+            ?? content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -inset),
         content.topAnchor.constraint(equalTo: document.topAnchor, constant: inset),
         content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -inset),
     ])
